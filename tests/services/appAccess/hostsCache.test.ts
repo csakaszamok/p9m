@@ -7,6 +7,7 @@ vi.mock('../../../services/docker', () => ({ getSandboxState: vi.fn(async () => 
 vi.mock('../../../services/appLinks', () => ({
   rememberedAccess: vi.fn(() => { count.access++; return { 'shop-own': 'owner' } }),
   freshAccess: vi.fn(async () => { count.fresh++; return { 'shop-own': 'owner' } }),
+  rememberedPublicPaths: vi.fn(() => null),
 }))
 
 describe('accessOfHost: cached for a few seconds (every request of a non-public app asks)', () => {

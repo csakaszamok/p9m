@@ -1,5 +1,5 @@
 import { listSandboxDirs } from '../sandboxPaths'
-import { rememberedAccess, appLinks, forgetAppLinks, type AppLink, type AccessMap } from '../appLinks'
+import { rememberedAccess, rememberedPublicPaths, appLinks, forgetAppLinks, type AppLink, type AccessMap } from '../appLinks'
 import { listManagedContainers } from '../docker'
 import { sandboxAccess } from './hosts'
 import { rebuildIndex } from './index'
@@ -45,7 +45,7 @@ export async function refreshRunningLinks(deps: Partial<RefreshDeps> = {}): Prom
 async function refreshAccess(): Promise<void> {
   // Reading the links also remembers every app's level from the labels (appLinks)
   await refreshRunningLinks()
-  rebuildIndex({ sandboxes: listSandboxDirs().map(e => ({ name: e.name, owner: e.owner })), accessOf: rememberedAccess, env: process.env })
+  rebuildIndex({ sandboxes: listSandboxDirs().map(e => ({ name: e.name, owner: e.owner })), accessOf: rememberedAccess, pathsOf: rememberedPublicPaths, env: process.env })
 }
 
 let timer: NodeJS.Timeout | null = null

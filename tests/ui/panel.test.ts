@@ -669,6 +669,23 @@ describe('Apps: access', () => {
   })
 })
 
+describe('Apps: public paths', () => {
+  const app = { url: 'shop-inner-web-port8080.lvh.me', port: 8080, service: 'web', answers: true, access: 'domain' }
+  const withPaths = { ...running, apps: [{ ...app, public_paths: ['/manifest.webmanifest', '/icon-*.png'] }] }
+  it('a protected app with public paths: a tag that names them', () => {
+    const apps = panelOf(P.renderPanel(withPaths, { ...ctx, simple: true }), 'apps')
+    expect(apps).toContain('<span class="tag" title="p9m.public_paths: /manifest.webmanifest, /icon-*.png">Public: 2 paths</span>')
+  })
+  it('a public app: no such tag', () => {
+    const apps = panelOf(P.renderPanel({ ...running, apps: [{ ...app, access: 'public', public_paths: ['/sw.js'] }] }, { ...ctx, simple: true }), 'apps')
+    expect(apps).not.toContain('Public:')
+  })
+  it('Details warns about an invalid p9m.public_paths', () => {
+    const d = panelOf(P.renderPanel({ ...running, apps: [{ ...app, public_paths_invalid: true }] }, ctx), 'settings')
+    expect(d).toContain('web: p9m.public_paths is not valid; no path is public')
+  })
+})
+
 describe('loadingPanel', () => {
   it("right after a click: the new sandbox's name and status at once, its details loading (no tabs yet)", () => {
     const html = P.loadingPanel({ name: 'p9m-shop', status: 'exited' }, ctx)

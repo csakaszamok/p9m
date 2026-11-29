@@ -1,17 +1,20 @@
 import { findSandboxDirByHost } from '../wake'
 import { listSandboxDirs } from '../sandboxPaths'
-import { rememberedAccess, freshAccess, type AccessMap } from '../appLinks'
+import { rememberedAccess, rememberedPublicPaths, freshAccess, type AccessMap, type PathMap } from '../appLinks'
 import { getSandboxState } from '../docker'
 import { mostRestrictive, type Access } from './level'
 import { indexed } from './index'
 import { rawNameOf } from '../naming'
 
-export interface HostAccess { sandbox: string; owner: string; access: Access }
+/** publicPaths: p9m.public_paths of this app (none when absent) */
+export interface HostAccess { sandbox: string; owner: string; access: Access; publicPaths?: string[] }
 export interface HostDeps {
   sandboxOf: (host: string) => string | null
   ownerOf: (name: string) => string
   /** Every app's level by its link name, as last read from the labels (null if never) */
   accessMap: (name: string) => AccessMap | null
+  /** Every app's public paths by its link name, as last read from the labels */
+  pathsMap: (name: string) => PathMap | null
   /** The same, read now from the inner Docker (null when it is not running or cannot be asked) */
   fresh: (name: string) => Promise<AccessMap | null>
   env: NodeJS.ProcessEnv
@@ -26,6 +29,7 @@ const defaults: HostDeps = {
   sandboxOf: findSandboxDirByHost,
   ownerOf: name => listSandboxDirs().find(e => e.name === name)?.owner ?? 'admin',
   accessMap: rememberedAccess,
+  pathsMap: rememberedPublicPaths,
   fresh: async name => {
     const now = Date.now()
     if (now - (freshAt.get(name) ?? 0) < FRESH_MS) return null
@@ -54,7 +58,7 @@ export async function accessOfHost(host: string, deps: Partial<HostDeps> = {}): 
   const d = { ...defaults, ...deps }
   const h = host.replace(/:\d+$/, '').toLowerCase()
   // Cached only with the real sources (tests that pass their own get fresh answers)
-  const cacheable = !deps.sandboxOf && !deps.accessMap && !deps.fresh && !deps.ownerOf
+  const cacheable = !deps.sandboxOf && !deps.accessMap && !deps.fresh && !deps.ownerOf && !deps.pathsMap
   if (cacheable) {
     const known = indexed(h)
     if (known !== undefined) return known
@@ -78,5 +82,6 @@ async function lookUp(h: string, d: HostDeps): Promise<HostAccess | null> {
   // p9m's own Sablier session probe (wake.ts primeSablierSession): it must reach Sablier, else a sandbox with a
   // non-public app never gets a session and never sleeps. Nothing answers there but frps's 404
   if (access === undefined && label === `${rawNameOf(sandbox) ?? sandbox}-p9m-wake`) access = 'public'
-  return { sandbox, owner: d.ownerOf(sandbox), access: access ?? 'owner' }
+  const p = d.pathsMap(sandbox)?.[label]
+  return { sandbox, owner: d.ownerOf(sandbox), access: access ?? 'owner', ...(Array.isArray(p) && p.length ? { publicPaths: p } : {}) }
 }

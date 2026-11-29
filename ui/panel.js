@@ -97,7 +97,7 @@
       const a = apps.get(url) || {}
       const i = tcp.findIndex(t => firstLabel(t.address) === `${firstLabel(url)}-tcp`)
       const own = i >= 0 ? tcp.splice(i, 1)[0] : null
-      return { service: a.service || firstLabel(url), project: a.project, url, answers: a.answers ?? null, ...(a.access ? { access: a.access } : {}), tcp: own }
+      return { service: a.service || firstLabel(url), project: a.project, url, answers: a.answers ?? null, ...(a.access ? { access: a.access } : {}), ...(a.public_paths ? { public_paths: a.public_paths } : {}), tcp: own }
     })
     // A service name in more than one compose project (web in each): the project in front tells them apart
     const projectsOf = new Map()
@@ -179,9 +179,12 @@
     // Who may open it (p9m.access): no tag for public
     const ACCESS_TAG = { owner: 'Owner only', domain: 'Your domain' }
     const accessTag = r => ACCESS_TAG[r.access] ? ` <span class="tag" title="p9m.access: ${esc(r.access)}">${ACCESS_TAG[r.access]}</span>` : ''
+    // p9m.public_paths of an app that is not public: anyone fetches those
+    const pathsTag = r => ACCESS_TAG[r.access] && r.public_paths && r.public_paths.length
+      ? ` <span class="tag" title="p9m.public_paths: ${esc(r.public_paths.join(', '))}">Public: ${r.public_paths.length} path${r.public_paths.length === 1 ? '' : 's'}</span>` : ''
     const body = rows.map(r => `<tr>
       <td>${esc(r.service)}</td>
-      <td>${r.url ? `<a href="${esc(appHref(`${ctx.protocol}//${r.url}`, ctx))}" target="_blank" rel="noopener" title="${esc(r.url)}">open ↗</a>${mark(r.answers)}${accessTag(r)}${onHub(r)}` : '<span class="muted">—</span>'}</td>
+      <td>${r.url ? `<a href="${esc(appHref(`${ctx.protocol}//${r.url}`, ctx))}" target="_blank" rel="noopener" title="${esc(r.url)}">open ↗</a>${mark(r.answers)}${accessTag(r)}${pathsTag(r)}${onHub(r)}` : '<span class="muted">—</span>'}</td>
       ${ctx.simple ? '' : `<td>${r.tcp ? `<span class="tcp">${esc(r.tcp.address)}</span> ${copyButton(r.tcp.address)}` : ''}</td>
       <td>${r.tcp ? `<button class="link" data-connect="${esc(r.tcp.address)}" data-port="${esc(r.tcp.port ?? '')}" data-user="${esc(r.tcp.user ?? '')}"${extras.demo_password ? ` data-demo-password="${esc(extras.demo_password)}"` : ''}>Connect…</button>` : ''}</td>`}
     </tr>`)
@@ -279,6 +282,7 @@
       ...(hub.unlinked || []).map(n => `${esc(n)}: published, but has no web address (publish a port on all interfaces)`),
       ...(hub.bad_image || []).map(n => `${esc(n)}: p9m.image is ignored: use a path inside the app, e.g. /shot.png`),
       ...(s.apps || []).filter(a => a.access_invalid).map(a => `${esc(a.service)}: p9m.access is not public, domain or owner; only the owner can open it`),
+      ...(s.apps || []).filter(a => a.public_paths_invalid).map(a => `${esc(a.service)}: p9m.public_paths is not valid; no path is public`),
       ...(hub.owner_only || []).map(n => `${esc(n)}: published, but only its owner can open it: set p9m.access: domain`),
     ]
     return lines.length ? `<div class="warnings"><h3>Warnings</h3><ul>${lines.map(l => `<li>⚠ ${l}</li>`).join('')}</ul></div>` : ''

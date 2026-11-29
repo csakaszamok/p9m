@@ -6,6 +6,7 @@ vi.mock('../../../services/appLinks', () => ({
   forgetAppLinks: vi.fn((n: string) => { calls.push(`forget ${n}`) }),
   rememberedApps: vi.fn(() => null),
   rememberedAccess: vi.fn(() => null),
+  rememberedPublicPaths: vi.fn(() => null),
   freshAccess: vi.fn(async () => null),
 }))
 vi.mock('../../../services/docker', () => ({ listManagedContainers: vi.fn(async () => [{ name: 'p9m-a', status: 'running' }, { name: 'p9m-b', status: 'exited' }]) }))

@@ -7,6 +7,7 @@ const deps = (over: Record<string, unknown> = {}) => ({
   sandboxOf: (h: string) => h.startsWith('shop-') ? 'p9m-shop' : null,
   ownerOf: () => 'bob@example.com',
   accessMap: () => map,
+  pathsMap: () => null,
   fresh: async () => null,
   env: {} as NodeJS.ProcessEnv,
   ...over,
@@ -30,6 +31,10 @@ describe('accessOfHost', () => {
   it("p9m's own Sablier probe address: public, unless an app has taken it", async () => {
     expect((await accessOfHost('shop-p9m-wake.example.com', deps()))!.access).toBe('public')
     expect((await accessOfHost('shop-p9m-wake.example.com', deps({ accessMap: () => ({ 'shop-p9m-wake': 'owner' }) })))!.access).toBe('owner')
+  })
+  it("an app's public paths come with its level; none remembered: none", async () => {
+    expect(await accessOfHost('shop-dom.example.com', deps({ pathsMap: () => ({ 'shop-dom': ['/sw.js'] }) }))).toEqual({ sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'domain', publicPaths: ['/sw.js'] })
+    expect(await accessOfHost('shop-web.example.com', deps({ pathsMap: () => ({ 'shop-dom': ['/sw.js'] }) }))).toEqual({ sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'public' })
   })
   it('not a sandbox host: null', async () => {
     expect(await accessOfHost('p9m.example.com', deps())).toBeNull()
