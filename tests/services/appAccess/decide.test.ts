@@ -130,4 +130,26 @@ describe('/auth/app', () => {
       expect(r.headers.Location).toContain('/auth/app/start?rd=')
     })
   })
+
+  describe('p9m.public_paths', () => {
+    const pdeps = { ...deps, access: async (h: string) => levels[h] ? { sandbox: 'p9m-shop', owner: 'bob@example.com', access: levels[h], publicPaths: ['/sw.js', '/icon-*.png'] } : null }
+    const at = (uri: string, extra: Record<string, unknown> = {}, cookie = '') => ({ ...req('shop-dom.example.com', uri, cookie), method: 'GET', rawUri: true, ...extra })
+    it('a public path of a protected app: 200, nobody, the app cookie taken off, the rest kept', async () => {
+      const c = appCookieValue('shop-dom.example.com', bob)
+      const r = await decide(at('/sw.js', {}, `theirs=1; __p9m_app=${c}`), pdeps)
+      expect(r).toEqual({ status: 200, headers: { Cookie: 'theirs=1', 'X-P9m-User': '' } })
+      expect((await decide(at('/icon-192.png', { method: 'HEAD' }), pdeps)).status).toBe(200)
+    })
+    it('not where the URI is not vouched raw, not for other methods, not with a query: the protected way', async () => {
+      expect((await decide(at('/sw.js', { rawUri: undefined }), pdeps)).status).toBe(302)
+      expect((await decide(at('/sw.js', { method: 'POST' }), pdeps)).status).toBe(302)
+      expect((await decide(at('/sw.js', { method: undefined }), pdeps)).status).toBe(302)
+      expect((await decide(at('/sw.js?x'), pdeps)).status).toBe(302)
+      expect((await decide(at('/%73w.js'), pdeps)).status).toBe(302)
+      expect((await decide(at('/x/../sw.js'), pdeps)).status).toBe(302)
+    })
+    it('an app without public paths: as before', async () => {
+      expect((await decide(at('/sw.js'), deps)).status).toBe(302)
+    })
+  })
 })
