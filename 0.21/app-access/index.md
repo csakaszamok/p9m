@@ -32,6 +32,22 @@ An asleep app is woken only for someone who may open it: an anonymous visitor of
 
 Behind `domain` and `owner`, every request to the app carries `X-P9m-User: <their e-mail>` (`admin` for the admin). An app can greet its visitor with it, or use it as its own sign-in. Purgatorium removes an `X-P9m-User` that a visitor sends themselves, also for public apps, so the header can be trusted, but only behind Purgatorium.
 
+## From an agent, a script or CI
+
+An app that is not public sends a request without its cookie to the browser sign-in, so an agent or script that manages the sandbox cannot open it with a plain `curl`. With the sandbox's access token it asks for a ticket instead: `POST /sandboxes/<name>/app-ticket` with `{ "app": "<the app's address>" }` (the MCP tool `app_ticket`). The answer is a URL that works once, for 60 seconds; opening it sets that app's cookie, for 1 hour:
+
+```
+url=$(curl -sf -X POST -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' -d '{"app":"https://shop-web.example.com/"}' https://p9m.example.com/sandboxes/p9m-shop/app-ticket | jq -r .url)
+jar=$(mktemp)
+curl -sf -c "$jar" -L "$url" > /dev/null
+curl -sf -b "$jar" https://shop-web.example.com/api/health
+rm -f "$jar"
+```
+
+The cookie file opens the app as its owner for an hour: keep it out of the project folder (a temporary file, as above), so it never ends up in a commit.
+
+The app sees the sandbox's owner in `X-P9m-User`. Only the owner may ask, and only for the sandbox's own apps (the admin too: not for someone else's); the token never reaches the app. A public app needs no ticket.
+
 ## Streaming
 
 An app's web address passes a response on as the app writes it: Server-Sent Events and streamed answers work behind `domain` and `owner` as well. A long-open stream or WebSocket does not by itself keep a sandbox awake: without other web requests it sleeps after its idle timeout and the connection drops, so a client should reconnect.
