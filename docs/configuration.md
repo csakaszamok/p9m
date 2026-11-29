@@ -21,6 +21,7 @@ Main settings in `.env`:
 | `OIDC_ADMIN_EMAILS` | — (none) | Addresses (comma list) that are the admin when they sign in with OIDC in the browser, as the local admin is: all sandboxes, the Overview, users, no limits, host folders. They may sign in even if `OIDC_ALLOWED_*` leaves them out. Their tokens stay a user's. Taken off the list (after a restart), their session is a user's again at once. The local admin (`ADMIN_USER`) stays |
 | `APPS_ACCESS_DEFAULT` | `owner` | Who opens a sandbox app without a `p9m.access` label: `owner` (its sandbox's owner and the admin), `domain` (anyone who can sign in to Purgatorium) or `public` (anyone; the default before 0.12.12) (see [App access](app-access.md)) |
 | `APP_ACCESS_SECRET` | generated into `data/app-access.key` | Signs the app access cookies and sign-in tickets |
+| `APP_COOKIE_HOURS` | `8` | How long a sandbox app's cookie lasts after signing in for it: whole hours, 1 to 168; never longer than the Purgatorium sign-in it came from (7 days at most). Signing out ends it. `168` suits an installed app (PWA) used daily (see [App access](app-access.md#installable-apps-pwa)) |
 | `HUB_ENABLED` | `false` | The [Hub](hub.md), the team's published apps at their own address: off unless `true`. |
 | `HUB_HOST` | `hub.<HOST_DOMAIN>` | The Hub's address. |
 | `HUB_ALLOWED_DOMAINS`, `HUB_ALLOWED_EMAILS` | (empty) | Who may look at the Hub besides the builders (`OIDC_ALLOWED_*`): viewers, who cannot sign in to Purgatorium itself. Empty: only builders. |

@@ -13,6 +13,7 @@ describe('docker-compose.yml', () => {
     const env = compose.services.p9m.environment ?? {}
     expect(env.APPS_ACCESS_DEFAULT).toBe('${APPS_ACCESS_DEFAULT:-owner}')
     expect(env.APP_ACCESS_SECRET).toBe('${APP_ACCESS_SECRET:-}')
+    expect(env.APP_COOKIE_HOURS).toBe('${APP_COOKIE_HOURS:-}')
   })
   it('passes the sleep limits to Purgatorium', () => {
     const env = compose.services.p9m.environment ?? {}
