@@ -39,6 +39,8 @@ export async function appTicket(p: Principal, name: string, app: unknown, deps: 
   Promise<{ status: number; body: object }> {
   const d = { ...defaults, ...deps }
   const notFound = { status: 404, body: { error: `Sandbox not found: ${name}` } }
+  // A token limited to one sandbox: that one only (getOwnedSandbox checks it too; this does not rely on it)
+  if (p.sandbox && p.sandbox !== name) return notFound
   let owner: string
   try { owner = (await d.owned(p, name)).owner } catch { return notFound }
   // Only the owner, even the admin: the ticket opens the app as its owner

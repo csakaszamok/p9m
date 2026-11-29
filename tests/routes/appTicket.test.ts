@@ -8,11 +8,12 @@ import type { Principal } from '../../services/principal'
 
 const bob: Principal = { sub: 'bob@example.com', role: 'user', via: 'token', sandbox: 'p9m-shop' }
 const admin: Principal = { sub: 'admin', role: 'admin', via: 'admin-token' }
-const owners: Record<string, string> = { 'p9m-shop': 'bob@example.com', 'p9m-other': 'ann@example.com' }
+const owners: Record<string, string> = { 'p9m-shop': 'bob@example.com', 'p9m-shop2': 'bob@example.com', 'p9m-other': 'ann@example.com' }
 const hosts: Record<string, { sandbox: string; owner: string; access: 'public' | 'domain' | 'owner' }> = {
   'shop-web.example.com': { sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'domain' },
   'shop-pub.example.com': { sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'public' },
   'other-web.example.com': { sandbox: 'p9m-other', owner: 'ann@example.com', access: 'owner' },
+  'shop2-web.example.com': { sandbox: 'p9m-shop2', owner: 'bob@example.com', access: 'owner' },
 }
 const log = vi.fn()
 const deps = {
@@ -60,6 +61,13 @@ describe('POST /sandboxes/:name/app-ticket', () => {
 
   it("a sandbox that is not the caller's: 404", async () => {
     expect((await appTicket(bob, 'p9m-other', 'other-web.example.com', deps)).status).toBe(404)
+  })
+
+  it("a token limited to one sandbox: 404 for another sandbox of the same owner, even if the ownership check let it by", async () => {
+    // owned() here ignores the token's scope, as a future change to getOwnedSandbox might: the route must still refuse
+    const r = await appTicket(bob, 'p9m-shop2', 'shop2-web.example.com', deps)
+    expect(r.status).toBe(404)
+    expect(log).not.toHaveBeenCalled()
   })
 
   it("an admin may not get a ticket for a user's app: 404", async () => {

@@ -38,9 +38,13 @@ An app that is not public sends a request without its cookie to the browser sign
 
 ```sh
 url=$(curl -sf -X POST -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json'   -d '{"app":"https://shop-web.example.com/"}' https://p9m.example.com/sandboxes/p9m-shop/app-ticket | jq -r .url)
-curl -sf -c jar -L "$url" > /dev/null
-curl -sf -b jar https://shop-web.example.com/api/health
+jar=$(mktemp)
+curl -sf -c "$jar" -L "$url" > /dev/null
+curl -sf -b "$jar" https://shop-web.example.com/api/health
+rm -f "$jar"
 ```
+
+The cookie file opens the app as its owner for an hour: keep it out of the project folder (a temporary file, as above), so it never ends up in a commit.
 
 The app sees the sandbox's owner in `X-P9m-User`. Only the owner may ask, and only for the sandbox's own apps (the admin too: not for someone else's); the token never reaches the app. A public app needs no ticket.
 
