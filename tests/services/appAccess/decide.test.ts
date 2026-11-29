@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
 import { decide, withoutAppCookie } from '../../../services/appAccess/decide'
-import { issueTicket, appCookieValue, _resetSign } from '../../../services/appAccess/sign'
+import { issueTicket, appCookieValue, readAppCookie, _resetSign } from '../../../services/appAccess/sign'
 
 const bob = { sub: 'bob@example.com', role: 'user' as const }
 const ann = { sub: 'ann@example.com', role: 'user' as const }
@@ -46,6 +46,14 @@ describe('/auth/app', () => {
     const r = await decide(req('shop-own.example.com', `/__p9m/auth?ticket=${encodeURIComponent(t)}`), deps)
     expect(r.status).toBe(302)
     expect(r.headers['Set-Cookie']).toMatch(/; Max-Age=3600; /)
+  })
+  it('a 2-day ticket sets a 2-day cookie that keeps the ticket issue time', async () => {
+    const issued = Date.now() - 10_000
+    const t = issueTicket('shop-own.example.com', bob, issued, 172800)
+    const r = await decide(req('shop-own.example.com', `/__p9m/auth?ticket=${encodeURIComponent(t)}`), deps)
+    expect(r.headers['Set-Cookie']).toMatch(/; Max-Age=172800; /)
+    const value = r.headers['Set-Cookie'].split(';')[0].slice('__p9m_app='.length)
+    expect(readAppCookie(value, 'shop-own.example.com')).toEqual({ ...bob, issuedAt: issued })
   })
   it('a landing rd that leaves the host is ignored (to /)', async () => {
     const t = issueTicket('shop-own.example.com', bob)

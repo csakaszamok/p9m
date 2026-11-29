@@ -36,7 +36,7 @@ export async function decide(r: { host: string; proto: string; uri: string; cook
   if (url.pathname === LANDING) {
     const viewer = redeemTicket(url.searchParams.get('ticket') ?? '', host)
     if (viewer && mayOpen(a.access, viewer, a.owner, d.env)) {
-      return { status: 302, headers: { Location: `${proto}://${host}${localPath(url.searchParams.get('rd'))}`, 'Set-Cookie': appCookieHeader(appCookieValue(host, viewer, Date.now(), viewer.cookieS), proto === 'https', viewer.cookieS), 'Cache-Control': 'no-store' } }
+      return { status: 302, headers: { Location: `${proto}://${host}${localPath(url.searchParams.get('rd'))}`, 'Set-Cookie': appCookieHeader(appCookieValue(host, { sub: viewer.sub, role: viewer.role }, Date.now(), viewer.cookieS, viewer.issuedAt), proto === 'https', viewer.cookieS), 'Cache-Control': 'no-store' } }
     }
     return { status: 302, headers: { Location: startUrl(`${proto}://${host}/`, d.env), 'Cache-Control': 'no-store' } }
   }
