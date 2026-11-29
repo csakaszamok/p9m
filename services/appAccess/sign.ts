@@ -12,6 +12,8 @@ import type { Viewer } from './level'
 export const APP_COOKIE = '__p9m_app'
 const TICKET_MS = 60_000
 const COOKIE_S = 8 * 3600
+/** The cookie of a ticket from POST /sandboxes/:name/app-ticket: 1 h, so a revoked token's cookies end within the hour */
+export const ROUTE_COOKIE_S = 3600
 
 let key: string | null = null
 const used = new Map<string, number>()
@@ -43,24 +45,25 @@ function verify<T>(value: string | undefined): T | null {
   try { return JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as T } catch { return null }
 }
 
-interface Signed { k: 't' | 'c'; h: string; s: string; r: 'user' | 'admin'; e: number; n?: string }
+interface Signed { k: 't' | 'c'; h: string; s: string; r: 'user' | 'admin'; e: number; n?: string; c?: number }
 const viewerOf = (p: Signed): Viewer => ({ sub: p.s, role: p.r })
 
-export function issueTicket(host: string, viewer: Viewer, now = Date.now()): string {
-  return sign({ k: 't', h: host.toLowerCase(), s: viewer.sub, r: viewer.role, e: now + TICKET_MS, n: crypto.randomBytes(12).toString('base64url') })
+/** cookieS: the lifetime of the cookie the ticket turns into (8 h when not given) */
+export function issueTicket(host: string, viewer: Viewer, now = Date.now(), cookieS?: number): string {
+  return sign({ k: 't', h: host.toLowerCase(), s: viewer.sub, r: viewer.role, e: now + TICKET_MS, n: crypto.randomBytes(12).toString('base64url'), ...(cookieS ? { c: cookieS } : {}) })
 }
 
-export function redeemTicket(ticket: string, host: string, now = Date.now()): Viewer | null {
+export function redeemTicket(ticket: string, host: string, now = Date.now()): (Viewer & { cookieS?: number }) | null {
   const p = verify<Signed>(ticket)
   if (!p || p.k !== 't' || p.h !== host.toLowerCase() || p.e < now || !p.n) return null
   for (const [n, e] of used) if (e < now) used.delete(n)
   if (used.has(p.n)) return null
   used.set(p.n, p.e)
-  return viewerOf(p)
+  return typeof p.c === 'number' && p.c > 0 ? { ...viewerOf(p), cookieS: p.c } : viewerOf(p)
 }
 
-export function appCookieValue(host: string, viewer: Viewer, now = Date.now()): string {
-  return sign({ k: 'c', h: host.toLowerCase(), s: viewer.sub, r: viewer.role, e: now + COOKIE_S * 1000 })
+export function appCookieValue(host: string, viewer: Viewer, now = Date.now(), cookieS = COOKIE_S): string {
+  return sign({ k: 'c', h: host.toLowerCase(), s: viewer.sub, r: viewer.role, e: now + cookieS * 1000 })
 }
 
 export function readAppCookie(value: string | undefined, host: string, now = Date.now()): Viewer | null {
@@ -69,8 +72,8 @@ export function readAppCookie(value: string | undefined, host: string, now = Dat
 }
 
 /** Host-only (no Domain): the browser sends it to this app's address alone. */
-export function appCookieHeader(value: string, secure: boolean): string {
-  return `${APP_COOKIE}=${value}; Path=/; Max-Age=${COOKIE_S}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`
+export function appCookieHeader(value: string, secure: boolean, maxAge = COOKIE_S): string {
+  return `${APP_COOKIE}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`
 }
 
 /** Where to go back to after signing in (p9m_next), signed: a sandbox app on a sibling address can set a cookie

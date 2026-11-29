@@ -136,6 +136,8 @@ describe('sandbox-scoped tokens', () => {
       ['GET', '/sandboxes/p9m-shop/containers'],
       // a single-use link to the .p9m folder (get_sandbox gives it the keys anyway)
       ['POST', '/sandboxes/p9m-shop/project-link'],
+      // a one-time way into its own non-public apps
+      ['POST', '/sandboxes/p9m-shop/app-ticket'],
     ]
     for (const [m, p] of allowed) expect(scopedTokenAllows(m, p), `${m} ${p}`).toBe(true)
     const denied: Array<[string, string]> = [
@@ -183,6 +185,7 @@ describe('scoped-token allowlist against the real routes', () => {
       'sandboxes/GET.ts',
       'sandboxes/[name]/GET.ts',
       'sandboxes/[name]/PATCH.ts',
+      'sandboxes/[name]/app-ticket/POST.ts',
       'sandboxes/[name]/compose/GET.ts',
       'sandboxes/[name]/containers/GET.ts',
       'sandboxes/[name]/deep-sleep/POST.ts',

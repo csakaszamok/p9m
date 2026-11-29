@@ -25,6 +25,8 @@ const SCOPED_ALLOWED: Array<[string, RegExp]> = [
   ['POST', /^\/sandboxes\/[^/]+\/(start|stop|restart|deep-sleep|keep-awake)$/],
   // A single-use link to its .p9m folder (the Docker keys reach the disk, not the agent's model)
   ['POST', /^\/sandboxes\/[^/]+\/project-link$/],
+  // A one-time way into its own non-public apps (POST /sandboxes/:name/app-ticket)
+  ['POST', /^\/sandboxes\/[^/]+\/app-ticket$/],
   ['GET', /^\/sandboxes\/[^/]+\/compose$/],
   ['GET', /^\/sandboxes\/[^/]+\/logs\/stream$/],
   ['GET', /^\/sandboxes\/[^/]+\/registry$/],

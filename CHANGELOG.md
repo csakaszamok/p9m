@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **An agent, a script or CI can open the sandbox's own non-public apps:** `POST /sandboxes/:name/app-ticket` (MCP `app_ticket`) answers, for the sandbox's owner and its token, a URL that works once, for 60 seconds, and sets that app's cookie for 1 hour; the app sees the owner in `X-P9m-User`. The token never reaches the app, and only the sandbox's own apps can be opened this way. See [App access](https://csakaszamok.github.io/p9m/latest/app-access/#from-an-agent-a-script-or-ci).
+
 ## [0.21.3] - 2026-11-28
 
 Upgrading from 0.21.2: `docker compose pull && docker compose up -d` where `.env` has `P9M_VERSION=0.21`; otherwise first download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml`, which names this version.
