@@ -23,6 +23,13 @@ describe('tickets and the app cookie', () => {
     expect(redeemTicket(t2, 'shop-web.example.com', T + 1000)).toEqual(ann)
     expect(redeemTicket(t2, 'shop-web.example.com', T + 2000)).toBeNull()
   })
+  it('a ticket may carry a shorter cookie lifetime', () => {
+    const h = 'shop-web.example.com'
+    expect(redeemTicket(issueTicket(h, ann, T, 3600), h, T)).toEqual({ ...ann, cookieS: 3600 })
+    expect(appCookieHeader('v', true, 3600)).toContain('Max-Age=3600')
+    expect(readAppCookie(appCookieValue(h, ann, T, 3600), h, T + 3_599_000)).toEqual(ann)
+    expect(readAppCookie(appCookieValue(h, ann, T, 3600), h, T + 3_601_000)).toBeNull()
+  })
   it('the cookie is for its host only and lasts 8 h', () => {
     const c = appCookieValue('shop-web.example.com', ann, T)
     expect(readAppCookie(c, 'shop-web.example.com', T + 3600_000)).toEqual(ann)

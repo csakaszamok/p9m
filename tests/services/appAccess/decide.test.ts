@@ -41,6 +41,12 @@ describe('/auth/app', () => {
     expect(r.headers.Location).toBe('https://shop-own.example.com/x?y=1')
     expect(r.headers['Set-Cookie']).toMatch(/^__p9m_app=.+; Path=\/; Max-Age=28800; HttpOnly; SameSite=Lax; Secure$/)
   })
+  it('a ticket with a 1 h lifetime sets a 1 h cookie', async () => {
+    const t = issueTicket('shop-own.example.com', bob, Date.now(), 3600)
+    const r = await decide(req('shop-own.example.com', `/__p9m/auth?ticket=${encodeURIComponent(t)}`), deps)
+    expect(r.status).toBe(302)
+    expect(r.headers['Set-Cookie']).toMatch(/; Max-Age=3600; /)
+  })
   it('a landing rd that leaves the host is ignored (to /)', async () => {
     const t = issueTicket('shop-own.example.com', bob)
     const r = await decide(req('shop-own.example.com', `/__p9m/auth?ticket=${encodeURIComponent(t)}&rd=${encodeURIComponent('//evil.example/x')}`), deps)
