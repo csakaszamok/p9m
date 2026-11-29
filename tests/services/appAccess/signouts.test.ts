@@ -21,12 +21,13 @@ describe('sign-outs (they end the app cookies)', () => {
     recordSignOut('bob@example.com', 2000)
     expect(signedOutAt('bob@example.com')).toBe(2000)
   })
-  it('a corrupt file counts as none, and recording still works', () => {
+  it('a corrupt file counts as none, recording still works, and the corrupt one is kept aside (not overwritten)', () => {
     fs.writeFileSync(file, 'not json')
     expect(signedOutAt('bob@example.com')).toBeNull()
     recordSignOut('bob@example.com', 3000)
     _resetSignOuts()
     expect(signedOutAt('bob@example.com')).toBe(3000)
+    expect(fs.readFileSync(`${file}.corrupt`, 'utf8')).toBe('not json')
   })
   it('a file that is not a map of numbers counts as none', () => {
     fs.writeFileSync(file, JSON.stringify(['x']))

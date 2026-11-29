@@ -6,8 +6,8 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Added
 
-- **Installable apps (PWA) behind `p9m.access`:** the label `p9m.public_paths` (e.g. `"/manifest.webmanifest,/icon-*.png,/sw.js"`) lets anyone fetch those few paths of a `domain` or `owner` app, so a browser can install it. Strict: GET and HEAD only, exact matches (`*` only in the file name), nothing encoded, no query; the app gets no `X-P9m-User` for them. The **App ports** tab and the API show them. See [App access](https://csakaszamok.github.io/p9m/latest/app-access/#installable-apps-pwa).
-- **`APP_COOKIE_HOURS`:** how long an app's cookie lasts after signing in for it, 1 to 168 hours (8 unless set), never longer than the Purgatorium sign-in it came from. With 168, an app used at least weekly opens without the sign-in hop.
+- **Installable apps (PWA) behind `p9m.access`:** the label `p9m.public_paths` (e.g. `"/manifest.webmanifest,/icon-*.png,/sw.js"`) lets anyone fetch those few paths of a `domain` or `owner` app, so a browser can install it. Strict: GET and HEAD only, exact matches (`*` only in the file name, after a letter or digit), nothing encoded, no query; the app gets no `X-P9m-User` for them. The **App ports** tab and the API show them. See [App access](https://csakaszamok.github.io/p9m/latest/app-access/#installable-apps-pwa).
+- **`APP_COOKIE_HOURS`:** how long an app's cookie lasts after signing in for it, 1 to 168 hours (8 unless set), never past the 7-day end of the Purgatorium sign-in it came from. With 168, an app used at least weekly opens without the sign-in hop.
 
 ### Changed
 

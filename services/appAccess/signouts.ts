@@ -13,12 +13,18 @@ let map: Map<string, number> | null = null
 function load(): Map<string, number> {
   if (map) return map
   map = new Map()
+  let text: string
+  try { text = fs.readFileSync(file(), 'utf8') } catch { return map /* none yet */ }
   try {
-    const data: unknown = JSON.parse(fs.readFileSync(file(), 'utf8'))
+    const data: unknown = JSON.parse(text)
     if (data && typeof data === 'object' && !Array.isArray(data)) {
       for (const [sub, at] of Object.entries(data)) if (typeof at === 'number' && Number.isFinite(at)) map.set(sub.toLowerCase(), at)
     }
-  } catch { /* none yet, or unreadable: none */ }
+  } catch {
+    // Not overwritten by the next sign-out: kept aside, for the admin to look at
+    try { fs.renameSync(file(), `${file()}.corrupt`) } catch { /* left as it is */ }
+    console.warn(`[app-access] ${file()} is not readable JSON: kept as ${file()}.corrupt, starting empty`)
+  }
   return map
 }
 

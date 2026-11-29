@@ -23,9 +23,9 @@ export function withoutAppCookie(cookie: string): string {
 }
 /** Every __p9m_app sent: a sibling app can set a junk one for the whole domain, which the browser sends first */
 const cookieValues = (cookie: string) => cookie.split(';').map(c => c.trim()).filter(c => c.startsWith(`${APP_COOKIE}=`)).map(c => c.slice(APP_COOKIE.length + 1))
-/** A path on this host only: "/…", not "//…" or "/\…" (another host) */
-/** Issued before its user last signed out of Purgatorium: ended (null never signed out) */
+/** Issued before its user last signed out of Purgatorium: ended */
 const signedOutSince = (v: { sub: string; issuedAt: number }) => { const at = signedOutAt(v.sub); return at !== null && v.issuedAt < at }
+/** A path on this host only: "/…", not "//…" or "/\…" (another host) */
 const localPath = (p: string | null) => p && p.startsWith('/') && !p.startsWith('//') && !p.startsWith('/\\') ? p : '/'
 
 /** method and rawUri: only the forwardAuth route has Traefik's raw URI and the method; without both, no public path */

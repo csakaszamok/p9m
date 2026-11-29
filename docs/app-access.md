@@ -22,7 +22,7 @@ An app without the label gets the server's default, `APPS_ACCESS_DEFAULT` (`owne
 
 ## What a visitor sees
 
-The first time someone opens an app that is not public, their browser makes a short hop to Purgatorium: they sign in if they are not signed in yet, and come straight back to the app. That gives them a cookie for that one app's address, for 8 hours (`APP_COOKIE_HOURS`, up to 7 days, never longer than their Purgatorium sign-in). Signing out of Purgatorium ends that person's app cookies on every app and device. Someone who may not open it sees a page that says so (*This app is open only to its owner*) and which account they are signed in with.
+The first time someone opens an app that is not public, their browser makes a short hop to Purgatorium: they sign in if they are not signed in yet, and come straight back to the app. That gives them a cookie for that one app's address, for 8 hours (`APP_COOKIE_HOURS`, up to 7 days, never past the 7-day end of the Purgatorium sign-in it came from; the sign-in's idle timeout does not end it). Signing out of Purgatorium ends that person's app cookies on every app and device. Someone who may not open it sees a page that says so (*This app is open only to its owner*) and which account they are signed in with.
 
 Purgatorium's own sign-in never reaches an app: the cookie an app's address gets says only that this person may view this app, and Purgatorium takes it off every request before the app sees it, so an app cannot use it to act as its visitor.
 
@@ -62,9 +62,10 @@ services:
       p9m.public_paths: "/manifest.webmanifest,/icon-*.png,/sw.js"
 ```
 
-- A pattern is a plain path: letters, digits, `.`, `_`, `-` between slashes; `*` only in its last part (`/icon-*.png`), never a whole folder. Not `/`, nothing under `/__p9m`, at most 20. One pattern that is not valid makes the whole label ignored (no path is public), and the sandbox's **Details** tab says so.
+- A pattern is a plain path: letters, digits, `.`, `_`, `-` between slashes; `*` only in its last part, after a letter or digit (`/icon-*.png`), and it stands for at least one character: never `/*`, `/assets/*`, `*.json` or `.*`. Not `/`, nothing under `/__p9m`, at most 20. One pattern that is not valid makes the whole label ignored (no path is public), and the sandbox's **Details** tab says so.
 - A request is public only when it is a `GET` or `HEAD` of exactly such a path, as sent: no query (`?v=2`), nothing encoded (`%2e`), no `//`, `.` or `..`. Anything else goes the usual way. Matched case-sensitively.
-- A public path's request carries no `X-P9m-User` (even for a signed-in visitor) and not the app cookie. Keep only static files there.
+- A public path's request carries no `X-P9m-User` (even for a signed-in visitor) and not the app cookie. Keep only static files there: a pattern is matched against what the app routes, so name exact files where you can (a framework that serves `/users.json` from its users page would make that page public too).
+- A request for a public path counts as a visit: anyone who fetches one keeps the sandbox awake, as with a public app.
 - A public path does not wake a sandbox from deep sleep: the installer fetches while the app is in use, and a later update check against a sleeping sandbox only fails (the installed app stays).
 - The **App ports** tab marks such an app *Public: 2 paths*; the API lists them as `public_paths`.
 
@@ -99,5 +100,5 @@ An owner-only app is not published on the [Hub](hub.md), even with `p9m.publish`
 | Variable | Default | |
 |---|---|---|
 | `APPS_ACCESS_DEFAULT` | `owner` | The level of an app without `p9m.access`: `owner`, `domain` or `public`. |
-| `APP_COOKIE_HOURS` | `8` | How long an app's cookie lasts after signing in for it: whole hours, 1 to 168, never longer than the Purgatorium sign-in it came from. |
+| `APP_COOKIE_HOURS` | `8` | How long an app's cookie lasts after signing in for it: whole hours, 1 to 168, never past the 7-day end of the Purgatorium sign-in it came from. |
 | `APP_ACCESS_SECRET` | generated | Signs the app cookies and the one-time sign-in tickets. Without it Purgatorium generates one into `data/app-access.key` and keeps it. |
