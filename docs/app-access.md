@@ -37,7 +37,7 @@ Behind `domain` and `owner`, every request to the app carries `X-P9m-User: <thei
 An app that is not public sends a request without its cookie to the browser sign-in, so an agent or script that manages the sandbox cannot open it with a plain `curl`. With the sandbox's access token it asks for a ticket instead: `POST /sandboxes/<name>/app-ticket` with `{ "app": "<the app's address>" }` (the MCP tool `app_ticket`). The answer is a URL that works once, for 60 seconds; opening it sets that app's cookie, for 1 hour:
 
 ```sh
-url=$(curl -sf -X POST -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json'   -d '{"app":"https://shop-web.example.com/"}' https://p9m.example.com/sandboxes/p9m-shop/app-ticket | jq -r .url)
+url=$(curl -sf -X POST -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' -d '{"app":"https://shop-web.example.com/"}' https://p9m.example.com/sandboxes/p9m-shop/app-ticket | jq -r .url)
 jar=$(mktemp)
 curl -sf -c "$jar" -L "$url" > /dev/null
 curl -sf -b "$jar" https://shop-web.example.com/api/health
