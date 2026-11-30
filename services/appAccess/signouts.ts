@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { writeFileAtomic } from '../atomicWrite'
+import { SESSION_MAX_AGE } from '../session'
 
 /**
  * When each user last signed out of Purgatorium (ms): an app cookie or ticket issued before that is refused, so
@@ -28,8 +29,13 @@ function load(): Map<string, number> {
   return map
 }
 
+/**
+ * A cookie or ticket never outlives the Purgatorium sign-in it came from (SESSION_MAX_AGE from its issue), so a
+ * sign-out older than that ends nothing still valid: dropped when the next one is recorded.
+ */
 export function recordSignOut(sub: string, now = Date.now()): void {
   const m = load()
+  for (const [s, at] of m) if (at < now - SESSION_MAX_AGE * 1000) m.delete(s)
   m.set(sub.toLowerCase(), now)
   try {
     fs.mkdirSync(path.dirname(file()), { recursive: true })
