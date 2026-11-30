@@ -8,7 +8,6 @@ vi.mock('../../../services/docker', () => ({ getSandboxState: vi.fn(async () => 
 vi.mock('../../../services/appLinks', () => ({
   rememberedAccess: vi.fn(() => { count.access++; return { 'new-web': 'public' } }),
   freshAccess: vi.fn(async () => { count.fresh++; return { 'new-web': 'public' } }),
-  rememberedPublicPaths: vi.fn(() => null),
 }))
 
 const env = { HOST_DOMAIN: 'example.com' } as NodeJS.ProcessEnv
@@ -37,14 +36,5 @@ describe('the in-memory access index', () => {
     expect((await accessOfHost('new-web.example.com'))!.access).toBe('public')
     await accessOfHost('new-web.example.com')
     expect(count.access).toBe(1)
-  })
-  it("an indexed address carries its app's public paths; a sandbox with none remembered (before 0.21.5): none, same level", async () => {
-    const { rebuildIndex } = await import('../../../services/appAccess/index')
-    const { accessOfHost } = await import('../../../services/appAccess/hosts')
-    rebuildIndex({ sandboxes: [{ name: 'p9m-shop', owner: 'bob@example.com' }], accessOf: () => shop, pathsOf: () => ({ 'shop-own': ['/sw.js'] }), env })
-    expect(await accessOfHost('shop-own.example.com')).toEqual({ sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'owner', publicPaths: ['/sw.js'] })
-    expect(await accessOfHost('shop-web.example.com')).toEqual({ sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'public' })
-    rebuildIndex({ sandboxes: [{ name: 'p9m-shop', owner: 'bob@example.com' }], accessOf: () => shop, pathsOf: () => null, env })
-    expect(await accessOfHost('shop-own.example.com')).toEqual({ sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'owner' })
   })
 })

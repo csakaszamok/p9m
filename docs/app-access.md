@@ -50,29 +50,9 @@ The app sees the sandbox's owner in `X-P9m-User`. The owner signing out of Purga
 
 ## Installable apps (PWA)
 
-An app that is not public can still be installed (Chrome's WebAPK, an iPhone's home screen): the installer fetches the manifest and the icons without the visitor's cookies, so name those paths public with `p9m.public_paths`:
+An installed app (Chrome's WebAPK, an iPhone's home screen) opens without the hop to Purgatorium as long as its cookie lasts: set `APP_COOKIE_HOURS=168` for an app used daily (a sign-in hop about once a week remains; it opens in the browser that one time).
 
-```yaml
-services:
-  web:
-    build: .
-    ports: ["8080:8080"]
-    labels:
-      p9m.access: domain
-      p9m.public_paths: "/manifest.webmanifest,/icon-*.png,/sw.js"
-```
-
-- A pattern is a plain path: letters, digits, `.`, `_`, `-` between slashes; `*` only in its last part, after a letter or digit (`/icon-*.png`), and it stands for at least one character: never `/*`, `/assets/*`, `*.json` or `.*`. Not `/`, nothing under `/__p9m`, at most 20. One pattern that is not valid makes the whole label ignored (no path is public), and the sandbox's **Details** tab says so.
-- A request is public only when it is a `GET` or `HEAD` of exactly such a path, as sent: no query (`?v=2`), nothing encoded (`%2e`), no `//`, `.` or `..`. Anything else goes the usual way. Matched case-sensitively.
-- A public path's request carries no `X-P9m-User` (even for a signed-in visitor) and not the app cookie. Keep only static files there: a pattern is matched against what the app routes, so name exact files where you can (a framework that serves `/users.json` from its users page would make that page public too).
-- A request for a public path counts as a visit: anyone who fetches one keeps the sandbox awake, as with a public app.
-- A public path does not wake a sandbox from deep sleep: the installer fetches while the app is in use, and a later update check against a sleeping sandbox only fails (the installed app stays).
-- The **App ports** tab marks such an app *Public: 2 paths*; the API lists them as `public_paths`.
-
-An installed app opens without the hop to Purgatorium as long as its cookie lasts: set `APP_COOKIE_HOURS=168` for an app used daily (a sign-in hop about once a week remains; it opens in the browser that one time).
-
-!!! warning "A proxy in front of Traefik"
-    The check reads the path and method Traefik passes on (`X-Forwarded-Uri`, `X-Forwarded-Method`), and Traefik drops those headers when a client sends them. If you put a proxy in front that Traefik trusts (`forwardedHeaders.trustedIPs`), that proxy must not pass these headers on from clients.
+The installer fetches the manifest and the icons without the visitor's cookies, so an app behind `domain` or `owner` cannot hand them out itself. Serve the files the installer needs from a `public` app (its own container with `p9m.access: public`), and keep the app itself protected.
 
 ## Streaming
 

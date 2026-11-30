@@ -3,7 +3,6 @@ import { mayOpen } from './level'
 import { userUrl } from '../userHost'
 import { APP_COOKIE, redeemTicket, readAppCookie, appCookieValue, appCookieHeader } from './sign'
 import { signedOutAt } from './signouts'
-import { isPublicPath } from './publicPaths'
 
 /**
  * May this request open this sandbox app (p9m.access)? Traefik's forwardAuth asks for every request to a sandbox
@@ -28,8 +27,7 @@ const signedOutSince = (v: { sub: string; issuedAt: number }) => { const at = si
 /** A path on this host only: "/…", not "//…" or "/\…" (another host) */
 const localPath = (p: string | null) => p && p.startsWith('/') && !p.startsWith('//') && !p.startsWith('/\\') ? p : '/'
 
-/** method and rawUri: only the forwardAuth route has Traefik's raw URI and the method; without both, no public path */
-export async function decide(r: { host: string; proto: string; uri: string; cookie: string; method?: string; rawUri?: boolean }, deps: Partial<DecideDeps> = {}):
+export async function decide(r: { host: string; proto: string; uri: string; cookie: string }, deps: Partial<DecideDeps> = {}):
   Promise<{ status: 200 | 302 | 404; headers: Record<string, string> }> {
   const d = { ...defaults, ...deps }
   const host = r.host.replace(/:\d+$/, '').toLowerCase()
@@ -37,8 +35,6 @@ export async function decide(r: { host: string; proto: string; uri: string; cook
   const a = await d.access(host)
   if (!a) return { status: 404, headers: {} }
   if (a.access === 'public') return { status: 200, headers: { Cookie: r.cookie, 'X-P9m-User': '' } }
-  // p9m.public_paths: anyone, as nobody, without the app cookie (strict match on the raw URI)
-  if (r.rawUri === true && isPublicPath(r.method, r.uri, a.publicPaths ?? [])) return { status: 200, headers: { Cookie: withoutAppCookie(r.cookie), 'X-P9m-User': '' } }
   const url = new URL(r.uri || '/', `${proto}://${host}`)
   if (url.pathname === LANDING) {
     const viewer = redeemTicket(url.searchParams.get('ticket') ?? '', host)

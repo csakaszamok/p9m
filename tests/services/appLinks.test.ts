@@ -22,20 +22,6 @@ describe('publicAppNames', () => {
       ['web', 'domain', false], ['api', 'owner', true], ['doc', 'public', false],
     ])
   })
-  it('p9m.public_paths: its paths on the link; an invalid label marked, no paths', () => {
-    const m = publicAppNames('shop', [
-      ct('web', [['0.0.0.0', 8080]], { 'p9m.access': 'domain', 'p9m.public_paths': '/manifest.webmanifest, /icon-*.png' }),
-      ct('api', [['0.0.0.0', 9000]], { 'p9m.access': 'domain', 'p9m.public_paths': '/../x' }),
-      ct('doc', [['0.0.0.0', 9001]], { 'p9m.access': 'domain' }),
-    ])
-    const v = [...m.values()]
-    expect(v[0].public_paths).toEqual(['/manifest.webmanifest', '/icon-*.png'])
-    expect(v[0].public_paths_invalid).toBeUndefined()
-    expect(v[1].public_paths).toBeUndefined()
-    expect(v[1].public_paths_invalid).toBe(true)
-    expect(v[2].public_paths).toBeUndefined()
-    expect(v[2].public_paths_invalid).toBeUndefined()
-  })
   it('names only the ports published on all interfaces', () => {
     const names = publicAppNames('shop', [
       ct('web', [['0.0.0.0', 8080], ['::', 8080]]),
@@ -69,7 +55,6 @@ describe('appLinks', () => {
       tick: (ms: number) => { t += ms },
       remember: vi.fn(),
       rememberAccess: vi.fn(),
-      rememberPaths: vi.fn(),
     }
   }
 
@@ -96,13 +81,6 @@ describe('appLinks', () => {
     d.domains = vi.fn(async () => ['shop-inner-web-port8080.lvh.me']) // only web registered so far
     await appLinks('p9m-shop', d)
     expect(remembered).toEqual([{ 'shop-inner-web-port8080': 'public', 'shop-inner-own-port8081': 'owner' }])
-  })
-
-  it('remembers every app public paths with the levels (an app without any: not in the map)', async () => {
-    const paths: Array<Record<string, string[]>> = []
-    const d = { ...deps([ct('web', [['0.0.0.0', 8080]], { 'p9m.public_paths': '/sw.js' }), ct('own', [['0.0.0.0', 8081]], { 'p9m.access': 'owner', 'p9m.public_paths': 'bad' })]), rememberPaths: (_n: string, m: Record<string, string[]>) => { paths.push(m) } }
-    await appLinks('p9m-shop', d)
-    expect(paths).toEqual([{ 'shop-inner-web-port8080': ['/sw.js'] }])
   })
 
   // Right after a create or a wake frps has no proxy yet: the next ask must see the app as soon as it registers

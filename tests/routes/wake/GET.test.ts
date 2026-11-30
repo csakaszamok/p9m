@@ -31,15 +31,6 @@ describe('GET /wake', () => {
     expect(res.headers.get('location')).toBe('https://mv-web.p9m.app/a/b?q=1')
   })
 
-  it('asks app access without a method or a raw URI: a public path never wakes a sandbox from here', async () => {
-    const { decide } = await import('../../../services/appAccess/decide')
-    await handler(new Request('http://localhost/wake', { headers: { host: 'ds-web.lvh.me', 'x-replaced-path': '/sw.js' } }))
-    const r = vi.mocked(decide).mock.calls.at(-1)![0] as Record<string, unknown>
-    expect(r.uri).toBe('/sw.js')
-    expect(r.rawUri).toBeUndefined()
-    expect(r.method).toBeUndefined()
-  })
-
   it('404s for hosts without a sandbox', async () => {
     expect((await handler(req('nope.lvh.me'))).status).toBe(404)
   })

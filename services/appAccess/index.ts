@@ -1,5 +1,5 @@
 import { appsDomain } from '../domains'
-import type { AccessMap, PathMap } from '../appLinks'
+import type { AccessMap } from '../appLinks'
 import type { HostAccess } from './hosts'
 
 /**
@@ -11,8 +11,6 @@ export interface IndexDeps {
   sandboxes: Array<{ name: string; owner: string }>
   /** Every app's level by its link name, as last read from the labels */
   accessOf: (name: string) => AccessMap | null
-  /** Every app's public paths by its link name, as last read from the labels */
-  pathsOf?: (name: string) => PathMap | null
   env: NodeJS.ProcessEnv
 }
 
@@ -22,11 +20,7 @@ let domain = ''
 export function rebuildIndex(d: IndexDeps): void {
   const next = new Map<string, HostAccess>()
   for (const { name, owner } of d.sandboxes) {
-    const paths = d.pathsOf?.(name) ?? {}
-    for (const [label, access] of Object.entries(d.accessOf(name) ?? {})) {
-      const p = paths[label]
-      next.set(label.toLowerCase(), { sandbox: name, owner, access, ...(Array.isArray(p) && p.length ? { publicPaths: p } : {}) })
-    }
+    for (const [label, access] of Object.entries(d.accessOf(name) ?? {})) next.set(label.toLowerCase(), { sandbox: name, owner, access })
   }
   labels = next
   domain = appsDomain(d.env)

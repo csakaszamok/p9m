@@ -5,14 +5,11 @@ import { sandboxParent } from './sandboxPaths'
 import { rememberLastSeen, lastSeen } from './lastSeen'
 import { frpsApiAuth } from './frpsApi'
 import { accessOfLabel, type Access } from './appAccess/level'
-import { parsePublicPaths } from './appAccess/publicPaths'
 
 /** project: its compose project (tells apart services of the same name); access: who opens it (p9m.access, else
- * the default); access_invalid: its label is not a level (so: owner); public_paths: p9m.public_paths, anyone fetches
- * these of a protected app; public_paths_invalid: that label is not valid (so: none) */
-type Paths = { public_paths?: string[]; public_paths_invalid?: true }
-export interface AppLink extends Paths { url: string; port: number; service: string; project?: string; access: Access; access_invalid?: true }
-type AppName = Paths & { port: number; service: string; project?: string; access: Access; access_invalid?: true }
+ * the default); access_invalid: its label is not a level (so: owner) */
+export interface AppLink { url: string; port: number; service: string; project?: string; access: Access; access_invalid?: true }
+type AppName = { port: number; service: string; project?: string; access: Access; access_invalid?: true }
 export interface AppLinkDeps {
   domains: (name: string) => Promise<string[]>
   containers: (name: string) => Promise<InnerContainer[]>
@@ -22,15 +19,11 @@ export interface AppLinkDeps {
   remember: (name: string, links: AppLink[]) => void
   /** Keeps every app's level (link name → p9m.access) from the labels, whatever frps serves yet */
   rememberAccess: (name: string, access: AccessMap) => void
-  /** Keeps every app's public paths (link name → p9m.public_paths), with the levels */
-  rememberPaths: (name: string, paths: PathMap) => void
   /** The links it last answered with (rememberedApps) */
   recall: (name: string) => AppLink[] | null
 }
 /** Each app's level by its link name (the first label of its address), from its container's p9m.access */
 export type AccessMap = Record<string, Access>
-/** Each app's public paths by its link name; an app without any is not in it */
-export type PathMap = Record<string, string[]>
 
 /** Link names (no domain, lowercase) → host port and app name (compose service, else container name),
  * for TCP ports published on all interfaces. A port bound to 127.0.0.1 (or any one address) has no name. */
@@ -41,11 +34,9 @@ export function publicAppNames(instance: string, containers: InnerContainer[]): 
     const service = c.Labels['com.docker.compose.service'] || (c.Names[0] ?? '').replace(/^\//, '')
     const project = c.Labels['com.docker.compose.project']
     const a = accessOfLabel(c.Labels['p9m.access'])
-    const pp = parsePublicPaths(c.Labels['p9m.public_paths'])
-    const paths: Paths = pp.invalid ? { public_paths_invalid: true } : pp.paths.length ? { public_paths: pp.paths } : {}
     for (const port of ports) {
       const name = frpcName(instance, c.Labels, c.Names[0] ?? '', port).toLowerCase()
-      if (!out.has(name)) out.set(name, { port, service, ...(project ? { project } : {}), access: a.access, ...(a.invalid ? { access_invalid: true as const } : {}), ...paths })
+      if (!out.has(name)) out.set(name, { port, service, ...(project ? { project } : {}), access: a.access, ...(a.invalid ? { access_invalid: true as const } : {}) })
     }
   }
   return out
@@ -77,13 +68,6 @@ function rememberApps(name: string, links: AppLink[]): void {
 }
 
 const accessMapOf = (allowed: Map<string, { access: Access }>): AccessMap => Object.fromEntries([...allowed].map(([n, v]) => [n, v.access]))
-const pathMapOf = (allowed: Map<string, Paths>): PathMap => Object.fromEntries([...allowed].filter(([, v]) => v.public_paths?.length).map(([n, v]) => [n, v.public_paths!]))
-
-/** Every app's public paths as last read from the labels (null: never read, or not a map) */
-export function rememberedPublicPaths(name: string): PathMap | null {
-  const m = lastSeen(dirOf(name), 'public_paths')
-  return m && typeof m === 'object' && !Array.isArray(m) ? m as PathMap : null
-}
 
 /** Every app's level as last read from the labels; for a sandbox not read since 0.9, from its remembered links. */
 export function rememberedAccess(name: string): AccessMap | null {
@@ -97,9 +81,8 @@ export function rememberedAccess(name: string): AccessMap | null {
 export async function freshAccess(name: string, deps: Partial<AppLinkDeps> = {}): Promise<AccessMap | null> {
   const d = { ...defaults, ...deps }
   try {
-    const allowed = publicAppNames(d.instance(name), await d.containers(name))
-    const map = accessMapOf(allowed)
-    if (Object.keys(map).length) { d.rememberAccess(name, map); d.rememberPaths(name, pathMapOf(allowed)) }
+    const map = accessMapOf(publicAppNames(d.instance(name), await d.containers(name)))
+    if (Object.keys(map).length) d.rememberAccess(name, map)
     return map
   } catch { return null }
 }
@@ -118,7 +101,6 @@ const defaults: AppLinkDeps = {
   now: Date.now,
   remember: rememberApps,
   rememberAccess: (name, access) => rememberLastSeen(dirOf(name), 'access', access),
-  rememberPaths: (name, paths) => rememberLastSeen(dirOf(name), 'public_paths', paths),
   recall: name => rememberedApps(name),
 }
 const TTL_MS = 10_000
@@ -164,7 +146,7 @@ async function readLinks(name: string, d: AppLinkDeps): Promise<AppLink[]> {
     const [domains, containers] = await Promise.all([d.domains(name), d.containers(name)])
     const allowed = publicAppNames(d.instance(name), containers)
     // Every app's level from the labels, also those frps does not serve yet
-    if (allowed.size) { d.rememberAccess(name, accessMapOf(allowed)); d.rememberPaths(name, pathMapOf(allowed)) }
+    if (allowed.size) d.rememberAccess(name, accessMapOf(allowed))
     for (const url of domains) {
       const hit = allowed.get(url.toLowerCase().split('.')[0])
       if (hit) links.push({ url, ...hit })
