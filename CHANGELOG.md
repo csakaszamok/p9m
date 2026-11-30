@@ -4,6 +4,14 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.21.6] - 2026-12-01
+
+Upgrading from 0.21.5: `docker compose pull && docker compose up -d` where `.env` has `P9M_VERSION=0.21`; otherwise first download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml`, which names this version.
+
+### Fixed
+
+- **`data/app-signouts.json` no longer grows with everyone who ever signed out:** a sign-out older than 7 days is dropped at the next one. Nothing it ended is still valid then, since an app cookie never outlives the Purgatorium sign-in it came from.
+
 ## [0.21.5] - 2026-11-30
 
 Upgrading from 0.21.4: `docker compose pull && docker compose up -d` where `.env` has `P9M_VERSION=0.21`; otherwise first download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml`, which names this version (it also passes the new `APP_COOKIE_HOURS` setting on).
