@@ -71,6 +71,23 @@ describe('admin login', () => {
     expect((await loginPost(other)).headers.get('location')).toBe('/')
   })
 
+  it('logging out records the sign-out (it ends the app cookies), also for an idle-expired session', async () => {
+    const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path')
+    vi.stubEnv('APP_SIGNOUTS_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'so-')), 'app-signouts.json'))
+    const { _resetSignOuts, signedOutAt } = await import('../../services/appAccess/signouts')
+    const { createSession } = await import('../../services/session')
+    _resetSignOuts()
+    const at = (cookie?: string) => new Request('http://p9m.lvh.me/logout', { method: 'POST', headers: { origin: 'http://p9m.lvh.me', host: 'p9m.lvh.me', ...(cookie ? { cookie } : {}) } })
+    let res = await logout(at())
+    expect(res.status).toBe(303)
+    expect(signedOutAt('carol@example.com')).toBeNull()
+    // Made 2 h ago: past the 30 min idle timeout, still signed
+    const before = Date.now()
+    res = await logout(at(`p9m_session=${createSession('Carol@example.com', 'user', Date.now() - 2 * 3600_000)}`))
+    expect(res.status).toBe(303)
+    expect(res.headers.getSetCookie()[0]).toMatch(/^p9m_session=; .*Max-Age=0/)
+    expect(signedOutAt('carol@example.com')).toBeGreaterThanOrEqual(before)
+  })
   it('logs out by clearing the cookie', async () => {
     const res = await logout(new Request('http://p9m.lvh.me/logout', { method: 'POST', headers: { origin: 'http://p9m.lvh.me', host: 'p9m.lvh.me' } }))
     expect(res.status).toBe(303)

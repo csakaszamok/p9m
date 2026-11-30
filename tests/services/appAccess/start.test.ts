@@ -4,8 +4,8 @@ import { startResponse, nextAfterSignIn } from '../../../services/appAccess/star
 import { redeemTicket, signNext, _resetSign } from '../../../services/appAccess/sign'
 
 const levels: Record<string, 'public' | 'domain' | 'owner'> = { 'shop-pub.example.com': 'public', 'shop-dom.example.com': 'domain', 'shop-own.example.com': 'owner' }
-const deps = (viewer: { sub: string; role: 'user' | 'admin' } | null) => ({
-  session: () => viewer,
+const deps = (viewer: { sub: string; role: 'user' | 'admin'; exp?: number } | null) => ({
+  session: () => viewer ? { exp: Math.floor(Date.now() / 1000) + 7 * 24 * 3600, ...viewer } : null,
   access: async (h: string) => levels[h.replace(/:\d+$/, '')] ? { sandbox: 'p9m-shop', owner: 'bob@example.com', access: levels[h] } : null,
   env: { HOST_DOMAIN: 'example.com' } as NodeJS.ProcessEnv,
 })
@@ -24,7 +24,7 @@ describe('/auth/app/start', () => {
     const loc = new URL(r.headers.get('location')!)
     expect(`${loc.origin}${loc.pathname}`).toBe('https://shop-own.example.com/__p9m/auth')
     expect(loc.searchParams.get('rd')).toBe('/a?b=1')
-    expect(redeemTicket(loc.searchParams.get('ticket')!, 'shop-own.example.com')).toEqual({ sub: 'bob@example.com', role: 'user' })
+    expect(redeemTicket(loc.searchParams.get('ticket')!, 'shop-own.example.com')).toMatchObject({ sub: 'bob@example.com', role: 'user' })
   })
   it('signed in, not allowed: a page that says who may open it, no ticket', async () => {
     const r = await startResponse(at('https://shop-own.example.com/'), deps({ sub: 'ann@example.com', role: 'user' }))
@@ -76,8 +76,19 @@ describe('/auth/app/start', () => {
     for (const rd of ['http://shop-own.example.com/a', 'https://shop-own.example.com:443/a']) {
       const loc = new URL((await startResponse(at(rd), deps({ sub: 'bob@example.com', role: 'user' }))).headers.get('location')!)
       expect(`${loc.protocol}//${loc.host}${loc.pathname}`).toBe('https://shop-own.example.com/__p9m/auth')
-      expect(redeemTicket(loc.searchParams.get('ticket')!, 'shop-own.example.com')).toEqual({ sub: 'bob@example.com', role: 'user' })
+      expect(redeemTicket(loc.searchParams.get('ticket')!, 'shop-own.example.com')).toMatchObject({ sub: 'bob@example.com', role: 'user' })
     }
   })
+  it('the ticket carries the cookie lifetime: APP_COOKIE_HOURS, capped at the session end', async () => {
+    const ticketOf = async (exp: number) => {
+      const loc = new URL((await startResponse(at('https://shop-own.example.com/'), deps({ sub: 'bob@example.com', role: 'user', exp }))).headers.get('location')!)
+      return redeemTicket(loc.searchParams.get('ticket')!, 'shop-own.example.com')!
+    }
+    const now = Math.floor(Date.now() / 1000)
+    expect((await ticketOf(now + 7 * 24 * 3600)).cookieS).toBe(28800)
+    vi.stubEnv('APP_COOKIE_HOURS', '168')
+    expect((await ticketOf(now + 2 * 24 * 3600)).cookieS).toBeGreaterThan(172790)
+    expect((await ticketOf(now + 2 * 24 * 3600)).cookieS).toBeLessThanOrEqual(172800)
+    expect((await ticketOf(now + 30 * 24 * 3600)).cookieS).toBe(604800)
+  })
 })
-

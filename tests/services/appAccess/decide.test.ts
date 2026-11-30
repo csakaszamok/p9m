@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
 import { decide, withoutAppCookie } from '../../../services/appAccess/decide'
-import { issueTicket, appCookieValue, _resetSign } from '../../../services/appAccess/sign'
+import { issueTicket, appCookieValue, readAppCookie, _resetSign } from '../../../services/appAccess/sign'
+import { recordSignOut, _resetSignOuts } from '../../../services/appAccess/signouts'
 
 const bob = { sub: 'bob@example.com', role: 'user' as const }
 const ann = { sub: 'ann@example.com', role: 'user' as const }
@@ -15,7 +16,9 @@ describe('/auth/app', () => {
   beforeEach(() => {
     vi.stubEnv('APP_ACCESS_KEY_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'acc-')), 'k'))
     vi.stubEnv('HOST_DOMAIN', 'example.com')
+    vi.stubEnv('APP_SIGNOUTS_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'so-')), 'app-signouts.json'))
     _resetSign()
+    _resetSignOuts()
   })
   it('public: 200, the request cookies echoed, X-P9m-User empty', async () => {
     const r = await decide(req('shop-pub.example.com', '/', 'theirs=1; other=2'), deps)
@@ -46,6 +49,14 @@ describe('/auth/app', () => {
     const r = await decide(req('shop-own.example.com', `/__p9m/auth?ticket=${encodeURIComponent(t)}`), deps)
     expect(r.status).toBe(302)
     expect(r.headers['Set-Cookie']).toMatch(/; Max-Age=3600; /)
+  })
+  it('a 2-day ticket sets a 2-day cookie that keeps the ticket issue time', async () => {
+    const issued = Date.now() - 10_000
+    const t = issueTicket('shop-own.example.com', bob, issued, 172800)
+    const r = await decide(req('shop-own.example.com', `/__p9m/auth?ticket=${encodeURIComponent(t)}`), deps)
+    expect(r.headers['Set-Cookie']).toMatch(/; Max-Age=172800; /)
+    const value = r.headers['Set-Cookie'].split(';')[0].slice('__p9m_app='.length)
+    expect(readAppCookie(value, 'shop-own.example.com')).toEqual({ ...bob, issuedAt: issued })
   })
   it('a landing rd that leaves the host is ignored (to /)', async () => {
     const t = issueTicket('shop-own.example.com', bob)
@@ -80,5 +91,43 @@ describe('/auth/app', () => {
   it('withoutAppCookie', () => {
     expect(withoutAppCookie('__p9m_app=x')).toBe('')
     expect(withoutAppCookie('a=1;__p9m_app=x;  b=2')).toBe('a=1; b=2')
+  })
+
+  describe('after a sign-out', () => {
+    const own = 'shop-own.example.com'
+    it('a cookie issued before it: as no cookie (to sign-in)', async () => {
+      const t = Date.now() - 60_000
+      const c = appCookieValue(own, bob, t)
+      recordSignOut('Bob@example.com', t + 1)
+      expect((await decide(req(own, '/', `__p9m_app=${c}`), deps)).status).toBe(302)
+    })
+    it('a cookie issued after it: opens', async () => {
+      recordSignOut('bob@example.com', Date.now() - 60_000)
+      const c = appCookieValue(own, bob)
+      expect((await decide(req(own, '/', `__p9m_app=${c}`), deps)).status).toBe(200)
+    })
+    it("another user's sign-out does not matter", async () => {
+      const c = appCookieValue(own, bob, Date.now() - 60_000)
+      recordSignOut('ann@example.com')
+      expect((await decide(req(own, '/', `__p9m_app=${c}`), deps)).status).toBe(200)
+    })
+    it('a cookie from before 0.21.5 (no issue time) counts as issued 8 h before its end', async () => {
+      const crypto = await import('node:crypto')
+      vi.stubEnv('APP_ACCESS_SECRET', 'legacy')
+      const e = Date.now() + 3600_000
+      const data = Buffer.from(JSON.stringify({ k: 'c', h: own, s: bob.sub, r: bob.role, e })).toString('base64url')
+      const c = `${data}.${crypto.createHmac('sha256', 'legacy').update(data).digest('base64url')}`
+      expect((await decide(req(own, '/', `__p9m_app=${c}`), deps)).status).toBe(200)
+      recordSignOut('bob@example.com', e - 8 * 3600_000 + 1)
+      expect((await decide(req(own, '/', `__p9m_app=${c}`), deps)).status).toBe(302)
+    })
+    it('a ticket issued before it, redeemed after: refused, no cookie', async () => {
+      const ticket = issueTicket(own, bob, Date.now() - 5000)
+      recordSignOut('bob@example.com')
+      const r = await decide(req(own, `/__p9m/auth?ticket=${encodeURIComponent(ticket)}`), deps)
+      expect(r.status).toBe(302)
+      expect(r.headers['Set-Cookie']).toBeUndefined()
+      expect(r.headers.Location).toContain('/auth/app/start?rd=')
+    })
   })
 })

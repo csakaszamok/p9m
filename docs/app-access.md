@@ -22,7 +22,7 @@ An app without the label gets the server's default, `APPS_ACCESS_DEFAULT` (`owne
 
 ## What a visitor sees
 
-The first time someone opens an app that is not public, their browser makes a short hop to Purgatorium: they sign in if they are not signed in yet, and come straight back to the app. That gives them a cookie for that one app's address, for 8 hours. Someone who may not open it sees a page that says so (*This app is open only to its owner*) and which account they are signed in with.
+The first time someone opens an app that is not public, their browser makes a short hop to Purgatorium: they sign in if they are not signed in yet, and come straight back to the app. That gives them a cookie for that one app's address, for 8 hours (`APP_COOKIE_HOURS`, up to 7 days, never past the 7-day end of the Purgatorium sign-in it came from; the sign-in's idle timeout does not end it). Signing out of Purgatorium ends that person's app cookies on every app and device. Someone who may not open it sees a page that says so (*This app is open only to its owner*) and which account they are signed in with.
 
 Purgatorium's own sign-in never reaches an app: the cookie an app's address gets says only that this person may view this app, and Purgatorium takes it off every request before the app sees it, so an app cannot use it to act as its visitor.
 
@@ -46,7 +46,13 @@ rm -f "$jar"
 
 The cookie file opens the app as its owner for an hour: keep it out of the project folder (a temporary file, as above), so it never ends up in a commit.
 
-The app sees the sandbox's owner in `X-P9m-User`. Only the owner may ask, and only for the sandbox's own apps (the admin too: not for someone else's); the token never reaches the app. A public app needs no ticket.
+The app sees the sandbox's owner in `X-P9m-User`. The owner signing out of Purgatorium ends this cookie too: ask for a new ticket. Only the owner may ask, and only for the sandbox's own apps (the admin too: not for someone else's); the token never reaches the app. A public app needs no ticket.
+
+## Installable apps (PWA)
+
+An installed app (Chrome's WebAPK, an iPhone's home screen) opens without the hop to Purgatorium as long as its cookie lasts: set `APP_COOKIE_HOURS=168` for an app used daily (a sign-in hop about once a week remains; it opens in the browser that one time).
+
+The installer fetches the manifest and the icons without the visitor's cookies, so an app behind `domain` or `owner` cannot hand them out itself. Serve the files the installer needs from a `public` app (its own container with `p9m.access: public`), and keep the app itself protected.
 
 ## Streaming
 
@@ -57,7 +63,6 @@ An app's web address passes a response on as the app writes it: Server-Sent Even
 - **The TCP addresses** (databases, SSH, Docker) are not HTTP, so no sign-in stands in front of them. That is why an app that is not `public` has no TCP address (since 0.18.11): only a container that asks for one with `p9m.tcp: "true"`, protected by its own password (the label overrides `p9m.access`, so never put it on a web app); SSH and Docker by their keys. See [Isolation and TCP addresses](networking.md#tls-tcp-addresses).
 - **Other sandboxes do not get a way around it** since 0.12.23: a sandbox is on its own network, so another sandbox reaches its apps only through their addresses, like anyone ([Isolation and TCP addresses](networking.md)).
 - **Webhooks and API clients without a browser** cannot make the sign-in hop. Keep an app that receives webhooks, or that a script or a mobile app calls, `public` for now.
-- **A coding agent's own `curl`** to an app that is not public gets the sign-in redirect. The agent checks whether an app answers from inside (`GET /sandboxes/:name` → `apps[].answers`), which is not affected.
 
 ## Timing and failures
 
@@ -75,4 +80,5 @@ An owner-only app is not published on the [Hub](hub.md), even with `p9m.publish`
 | Variable | Default | |
 |---|---|---|
 | `APPS_ACCESS_DEFAULT` | `owner` | The level of an app without `p9m.access`: `owner`, `domain` or `public`. |
+| `APP_COOKIE_HOURS` | `8` | How long an app's cookie lasts after signing in for it: whole hours, 1 to 168, never past the 7-day end of the Purgatorium sign-in it came from. |
 | `APP_ACCESS_SECRET` | generated | Signs the app cookies and the one-time sign-in tickets. Without it Purgatorium generates one into `data/app-access.key` and keeps it. |

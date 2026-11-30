@@ -94,9 +94,11 @@ services:
       OIDC_ALLOWED_EMAILS: ${OIDC_ALLOWED_EMAILS:-}
       OIDC_ALLOW_ANYONE: ${OIDC_ALLOW_ANYONE:-false}
       OIDC_ADMIN_EMAILS: ${OIDC_ADMIN_EMAILS:-}
-      # App access (docs: app-access.md): who opens an app without p9m.access; the key of its cookies and tickets
+      # App access (docs: app-access.md): who opens an app without p9m.access; the key of its cookies and tickets;
+      # how long an app's cookie lasts (hours, 1-168; 8 when empty)
       APPS_ACCESS_DEFAULT: ${APPS_ACCESS_DEFAULT:-owner}
       APP_ACCESS_SECRET: ${APP_ACCESS_SECRET:-}
+      APP_COOKIE_HOURS: ${APP_COOKIE_HOURS:-}
       # The Hub (docs: hub.md): off unless true; viewers besides the builders by domain or address
       HUB_ENABLED: ${HUB_ENABLED:-false}
       HUB_HOST: ${HUB_HOST:-}

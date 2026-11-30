@@ -2,6 +2,7 @@ import { accessOfHost, type HostAccess } from './hosts'
 import { mayOpen } from './level'
 import { userUrl } from '../userHost'
 import { APP_COOKIE, redeemTicket, readAppCookie, appCookieValue, appCookieHeader } from './sign'
+import { signedOutAt } from './signouts'
 
 /**
  * May this request open this sandbox app (p9m.access)? Traefik's forwardAuth asks for every request to a sandbox
@@ -21,6 +22,8 @@ export function withoutAppCookie(cookie: string): string {
 }
 /** Every __p9m_app sent: a sibling app can set a junk one for the whole domain, which the browser sends first */
 const cookieValues = (cookie: string) => cookie.split(';').map(c => c.trim()).filter(c => c.startsWith(`${APP_COOKIE}=`)).map(c => c.slice(APP_COOKIE.length + 1))
+/** Issued before its user last signed out of Purgatorium: ended */
+const signedOutSince = (v: { sub: string; issuedAt: number }) => { const at = signedOutAt(v.sub); return at !== null && v.issuedAt < at }
 /** A path on this host only: "/…", not "//…" or "/\…" (another host) */
 const localPath = (p: string | null) => p && p.startsWith('/') && !p.startsWith('//') && !p.startsWith('/\\') ? p : '/'
 
@@ -35,12 +38,12 @@ export async function decide(r: { host: string; proto: string; uri: string; cook
   const url = new URL(r.uri || '/', `${proto}://${host}`)
   if (url.pathname === LANDING) {
     const viewer = redeemTicket(url.searchParams.get('ticket') ?? '', host)
-    if (viewer && mayOpen(a.access, viewer, a.owner, d.env)) {
-      return { status: 302, headers: { Location: `${proto}://${host}${localPath(url.searchParams.get('rd'))}`, 'Set-Cookie': appCookieHeader(appCookieValue(host, viewer, Date.now(), viewer.cookieS), proto === 'https', viewer.cookieS), 'Cache-Control': 'no-store' } }
+    if (viewer && !signedOutSince(viewer) && mayOpen(a.access, viewer, a.owner, d.env)) {
+      return { status: 302, headers: { Location: `${proto}://${host}${localPath(url.searchParams.get('rd'))}`, 'Set-Cookie': appCookieHeader(appCookieValue(host, { sub: viewer.sub, role: viewer.role }, Date.now(), viewer.cookieS, viewer.issuedAt), proto === 'https', viewer.cookieS), 'Cache-Control': 'no-store' } }
     }
     return { status: 302, headers: { Location: startUrl(`${proto}://${host}/`, d.env), 'Cache-Control': 'no-store' } }
   }
-  const viewer = cookieValues(r.cookie).map(v => readAppCookie(v, host)).find(v => v && mayOpen(a.access, v, a.owner, d.env)) ?? null
+  const viewer = cookieValues(r.cookie).map(v => readAppCookie(v, host)).find(v => v && !signedOutSince(v) && mayOpen(a.access, v, a.owner, d.env)) ?? null
   if (viewer && mayOpen(a.access, viewer, a.owner, d.env)) {
     return { status: 200, headers: { Cookie: withoutAppCookie(r.cookie), 'X-P9m-User': viewer.sub } }
   }

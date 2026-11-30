@@ -42,7 +42,7 @@ describe('POST /sandboxes/:name/app-ticket', () => {
     const body = r.body as { url: string; expires_in: number }
     expect(body.expires_in).toBe(60)
     expect(body.url).toMatch(/^https:\/\/shop-web\.example\.com\/__p9m\/auth\?ticket=[^&]+&rd=%2F$/)
-    expect(redeemTicket(ticketOf(body.url), 'shop-web.example.com')).toEqual({ sub: 'bob@example.com', role: 'user', cookieS: 3600 })
+    expect(redeemTicket(ticketOf(body.url), 'shop-web.example.com')).toMatchObject({ sub: 'bob@example.com', role: 'user', cookieS: 3600 })
   })
 
   it('a full address keeps its path in rd, and the host comes from it', async () => {

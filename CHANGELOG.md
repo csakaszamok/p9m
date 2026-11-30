@@ -4,6 +4,14 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **`APP_COOKIE_HOURS`:** how long an app's cookie lasts after signing in for it, 1 to 168 hours (8 unless set), never past the 7-day end of the Purgatorium sign-in it came from. With 168, an app used at least weekly, an installed one (PWA) too, opens without the sign-in hop. See [App access](https://csakaszamok.github.io/p9m/latest/app-access/#installable-apps-pwa).
+
+### Changed
+
+- **Signing out of Purgatorium ends that person's app cookies**, on every app and device (an agent's or CI's app-ticket cookie too: it asks for a new ticket). Before, they lasted up to 8 hours after signing out.
+
 ## [0.21.4] - 2026-11-29
 
 Upgrading from 0.21.3: `docker compose pull && docker compose up -d` where `.env` has `P9M_VERSION=0.21`; otherwise first download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml`, which names this version.
