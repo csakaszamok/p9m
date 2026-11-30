@@ -1279,6 +1279,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#installable-apps-pwa" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installable apps (PWA)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#streaming" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1807,6 +1818,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#installable-apps-pwa" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installable apps (PWA)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#streaming" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1912,7 +1934,7 @@
 </code></pre></div>
 <p>An app without the label gets the server's default, <code>APPS_ACCESS_DEFAULT</code> (<code>owner</code> unless set; a company may set <code>domain</code>; <code>public</code> is how it was before 0.12.12). A value that is not one of the three (a typo such as <code>privat</code>) means <code>owner</code>, and the sandbox's <strong>Details</strong> tab says so. The <strong>App ports</strong> tab marks each app that is not public: <em>Owner only</em>, <em>Your domain</em>.</p>
 <h2 id="what-a-visitor-sees">What a visitor sees<a class="headerlink" href="#what-a-visitor-sees" title="Permanent link">&para;</a></h2>
-<p>The first time someone opens an app that is not public, their browser makes a short hop to Purgatorium: they sign in if they are not signed in yet, and come straight back to the app. That gives them a cookie for that one app's address, for 8 hours. Someone who may not open it sees a page that says so (<em>This app is open only to its owner</em>) and which account they are signed in with.</p>
+<p>The first time someone opens an app that is not public, their browser makes a short hop to Purgatorium: they sign in if they are not signed in yet, and come straight back to the app. That gives them a cookie for that one app's address, for 8 hours (<code>APP_COOKIE_HOURS</code>, up to 7 days, never past the 7-day end of the Purgatorium sign-in it came from; the sign-in's idle timeout does not end it). Signing out of Purgatorium ends that person's app cookies on every app and device. Someone who may not open it sees a page that says so (<em>This app is open only to its owner</em>) and which account they are signed in with.</p>
 <p>Purgatorium's own sign-in never reaches an app: the cookie an app's address gets says only that this person may view this app, and Purgatorium takes it off every request before the app sees it, so an app cannot use it to act as its visitor.</p>
 <p>An asleep app is woken only for someone who may open it: an anonymous visitor of an owner-only app gets the sign-in hop, not a waking sandbox.</p>
 <h2 id="the-app-knows-who-is-viewing">The app knows who is viewing<a class="headerlink" href="#the-app-knows-who-is-viewing" title="Permanent link">&para;</a></h2>
@@ -1926,7 +1948,10 @@ curl<span class="w"> </span>-sf<span class="w"> </span>-b<span class="w"> </span
 rm<span class="w"> </span>-f<span class="w"> </span><span class="s2">"</span><span class="nv">$jar</span><span class="s2">"</span>
 </code></pre></div>
 <p>The cookie file opens the app as its owner for an hour: keep it out of the project folder (a temporary file, as above), so it never ends up in a commit.</p>
-<p>The app sees the sandbox's owner in <code>X-P9m-User</code>. Only the owner may ask, and only for the sandbox's own apps (the admin too: not for someone else's); the token never reaches the app. A public app needs no ticket.</p>
+<p>The app sees the sandbox's owner in <code>X-P9m-User</code>. The owner signing out of Purgatorium ends this cookie too: ask for a new ticket. Only the owner may ask, and only for the sandbox's own apps (the admin too: not for someone else's); the token never reaches the app. A public app needs no ticket.</p>
+<h2 id="installable-apps-pwa">Installable apps (PWA)<a class="headerlink" href="#installable-apps-pwa" title="Permanent link">&para;</a></h2>
+<p>An installed app (Chrome's WebAPK, an iPhone's home screen) opens without the hop to Purgatorium as long as its cookie lasts: set <code>APP_COOKIE_HOURS=168</code> for an app used daily (a sign-in hop about once a week remains; it opens in the browser that one time).</p>
+<p>The installer fetches the manifest and the icons without the visitor's cookies, so an app behind <code>domain</code> or <code>owner</code> cannot hand them out itself. Serve the files the installer needs from a <code>public</code> app (its own container with <code>p9m.access: public</code>), and keep the app itself protected.</p>
 <h2 id="streaming">Streaming<a class="headerlink" href="#streaming" title="Permanent link">&para;</a></h2>
 <p>An app's web address passes a response on as the app writes it: Server-Sent Events and streamed answers work behind <code>domain</code> and <code>owner</code> as well. A long-open stream or WebSocket does not by itself keep a sandbox awake: without other web requests it sleeps after its idle timeout and the connection drops, so a client should reconnect.</p>
 <h2 id="not-covered">Not covered<a class="headerlink" href="#not-covered" title="Permanent link">&para;</a></h2>
@@ -1934,7 +1959,6 @@ rm<span class="w"> </span>-f<span class="w"> </span><span class="s2">"</span><sp
 <li><strong>The TCP addresses</strong> (databases, SSH, Docker) are not HTTP, so no sign-in stands in front of them. That is why an app that is not <code>public</code> has no TCP address (since 0.18.11): only a container that asks for one with <code>p9m.tcp: "true"</code>, protected by its own password (the label overrides <code>p9m.access</code>, so never put it on a web app); SSH and Docker by their keys. See <a href="../networking/#tls-tcp-addresses">Isolation and TCP addresses</a>.</li>
 <li><strong>Other sandboxes do not get a way around it</strong> since 0.12.23: a sandbox is on its own network, so another sandbox reaches its apps only through their addresses, like anyone (<a href="../networking/">Isolation and TCP addresses</a>).</li>
 <li><strong>Webhooks and API clients without a browser</strong> cannot make the sign-in hop. Keep an app that receives webhooks, or that a script or a mobile app calls, <code>public</code> for now.</li>
-<li><strong>A coding agent's own <code>curl</code></strong> to an app that is not public gets the sign-in redirect. The agent checks whether an app answers from inside (<code>GET /sandboxes/:name</code> → <code>apps[].answers</code>), which is not affected.</li>
 </ul>
 <h2 id="timing-and-failures">Timing and failures<a class="headerlink" href="#timing-and-failures" title="Permanent link">&para;</a></h2>
 <ul>
@@ -1959,6 +1983,11 @@ rm<span class="w"> </span>-f<span class="w"> </span><span class="s2">"</span><sp
 <td><code>APPS_ACCESS_DEFAULT</code></td>
 <td><code>owner</code></td>
 <td>The level of an app without <code>p9m.access</code>: <code>owner</code>, <code>domain</code> or <code>public</code>.</td>
+</tr>
+<tr>
+<td><code>APP_COOKIE_HOURS</code></td>
+<td><code>8</code></td>
+<td>How long an app's cookie lasts after signing in for it: whole hours, 1 to 168, never past the 7-day end of the Purgatorium sign-in it came from.</td>
 </tr>
 <tr>
 <td><code>APP_ACCESS_SECRET</code></td>

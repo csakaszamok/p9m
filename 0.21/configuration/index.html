@@ -1754,6 +1754,11 @@
 <td>Signs the app access cookies and sign-in tickets</td>
 </tr>
 <tr>
+<td><code>APP_COOKIE_HOURS</code></td>
+<td><code>8</code></td>
+<td>How long a sandbox app's cookie lasts after signing in for it: whole hours, 1 to 168; never past the 7-day end of the Purgatorium sign-in it came from (its idle timeout does not end it). Signing out ends it. <code>168</code> suits an installed app (PWA) used daily (see <a href="../app-access/#installable-apps-pwa">App access</a>)</td>
+</tr>
+<tr>
 <td><code>HUB_ENABLED</code></td>
 <td><code>false</code></td>
 <td>The <a href="../hub/">Hub</a>, the team's published apps at their own address: off unless <code>true</code>.</td>
