@@ -29,6 +29,15 @@ describe('sign-outs (they end the app cookies)', () => {
     expect(signedOutAt('bob@example.com')).toBe(3000)
     expect(fs.readFileSync(`${file}.corrupt`, 'utf8')).toBe('not json')
   })
+  it('a sign-out older than a Purgatorium sign-in can last (7 days) is dropped at the next one: nothing it ends is still valid', () => {
+    const day = 24 * 3600 * 1000
+    recordSignOut('old@example.com', 0)
+    recordSignOut('recent@example.com', 2 * day)
+    recordSignOut('bob@example.com', 7 * day + 1)
+    expect(signedOutAt('old@example.com')).toBeNull()
+    expect(signedOutAt('recent@example.com')).toBe(2 * day)
+    expect(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))).sort()).toEqual(['bob@example.com', 'recent@example.com'])
+  })
   it('a file that is not a map of numbers counts as none', () => {
     fs.writeFileSync(file, JSON.stringify(['x']))
     expect(signedOutAt('bob@example.com')).toBeNull()
