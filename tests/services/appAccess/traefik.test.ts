@@ -21,6 +21,31 @@ describe('the middlewares Traefik reads', () => {
   })
 })
 
+describe('the routers of granted app names', () => {
+  const link = (url: string, subdomain?: string) => ({ url, port: 80, service: 'web', access: 'owner' as const, ...(subdomain ? { subdomain } : {}) })
+  const cfg = (o: Record<string, unknown> = {}) => traefikAccessConfig({
+    sandboxes: () => ['p9m-shop'], access: () => ({ 'shop-aaa': 'owner' as const }),
+    running: () => new Map([['p9m-shop', [link('shop-aaa.example.com', 'aaa')]]]), grants: () => ['aaa'], problem: () => null,
+    env: { HOST_DOMAIN: 'example.com' } as NodeJS.ProcessEnv, ...o,
+  })
+  it('one router per covered label: access, Sablier, the Host rewrite; the sandbox service; priority 2', () => {
+    const c = cfg()
+    expect(c.http.routers['appname-p9m-shop-aaa']).toEqual({ rule: 'Host(`aaa.example.com`)', entryPoints: ['web', 'websecure'], priority: 2,
+      middlewares: ['access-p9m-shop@http', 'sablier-p9m-shop@docker', 'apphost-p9m-shop-aaa@http'], service: 'frps-p9m-shop@docker' })
+    expect(c.http.middlewares['apphost-p9m-shop-aaa']).toEqual({ headers: { customRequestHeaders: { Host: 'shop-aaa.example.com' } } })
+  })
+  it('a pattern: a router for each app it covers, none for a -tcp label', () => {
+    const c = cfg({ grants: () => ['aaa-*'], running: () => new Map([['p9m-shop', [link('shop-aaa-api.example.com', 'aaa-api'), link('shop-aaa-web.example.com', 'aaa-web'), link('shop-aaa-x-tcp.example.com', 'aaa-x-tcp')]]]) })
+    expect(Object.keys(c.http.routers).sort()).toEqual(['appname-p9m-shop-aaa-api', 'appname-p9m-shop-aaa-web'])
+  })
+  it('no router: no subdomain, not a DNS label, not running, or the grant clashes now', () => {
+    expect(cfg({ running: () => new Map([['p9m-shop', [link('shop-inner-web-port80.example.com')]]]) }).http.routers).toEqual({})
+    expect(cfg({ running: () => new Map([['p9m-shop', [link('shop-aaa.example.com', 'a_b')]]]), grants: () => ['a-*'] }).http.routers).toEqual({})
+    expect(cfg({ running: () => new Map() }).http.routers).toEqual({})
+    expect(cfg({ problem: () => 'it overlaps the addresses of sandbox aaa' }).http.routers).toEqual({})
+  })
+})
+
 describe('GET /traefik/access', () => {
   it('answers Traefik on the internal network; through Traefik (X-Forwarded-For): 404', async () => {
     const get = (await import('../../../routes/traefik/access/GET')).default
