@@ -97,7 +97,7 @@
       const a = apps.get(url) || {}
       const i = tcp.findIndex(t => firstLabel(t.address) === `${firstLabel(url)}-tcp`)
       const own = i >= 0 ? tcp.splice(i, 1)[0] : null
-      return { service: a.service || firstLabel(url), project: a.project, url, answers: a.answers ?? null, ...(a.access ? { access: a.access } : {}), tcp: own }
+      return { service: a.service || firstLabel(url), project: a.project, url, answers: a.answers ?? null, ...(a.access ? { access: a.access } : {}), ...(a.allow ? { allow: a.allow } : {}), tcp: own }
     })
     // A service name in more than one compose project (web in each): the project in front tells them apart
     const projectsOf = new Map()
@@ -178,7 +178,10 @@
       ? ` ${hub.url ? `<a class="tag" href="${esc(hub.url)}" target="_blank" rel="noopener">On the Hub</a>` : '<span class="tag">On the Hub</span>'}` : ''
     // Who may open it (p9m.access): no tag for public
     const ACCESS_TAG = { owner: 'Owner only', domain: 'Your domain' }
-    const accessTag = r => ACCESS_TAG[r.access] ? ` <span class="tag" title="p9m.access: ${esc(r.access)}">${ACCESS_TAG[r.access]}</span>` : ''
+    // Invited: how many entries its p9m.allow has, the entries in the title
+    const accessTag = r => r.access === 'invited'
+      ? ` <span class="tag" title="p9m.allow: ${r.allow && r.allow.length ? esc(r.allow.join(', ')) : '(nobody; owner and admin only)'}">Invited: ${(r.allow || []).length}</span>`
+      : ACCESS_TAG[r.access] ? ` <span class="tag" title="p9m.access: ${esc(r.access)}">${ACCESS_TAG[r.access]}</span>` : ''
     const body = rows.map(r => `<tr>
       <td>${esc(r.service)}</td>
       <td>${r.url ? `<a href="${esc(appHref(`${ctx.protocol}//${r.url}`, ctx))}" target="_blank" rel="noopener" title="${esc(r.url)}">open ↗</a>${mark(r.answers)}${accessTag(r)}${onHub(r)}` : '<span class="muted">—</span>'}</td>
@@ -278,7 +281,10 @@
     const lines = [
       ...(hub.unlinked || []).map(n => `${esc(n)}: published, but has no web address (publish a port on all interfaces)`),
       ...(hub.bad_image || []).map(n => `${esc(n)}: p9m.image is ignored: use a path inside the app, e.g. /shot.png`),
-      ...(s.apps || []).filter(a => a.access_invalid).map(a => `${esc(a.service)}: p9m.access is not public, domain or owner; only the owner can open it`),
+      ...(s.apps || []).filter(a => a.access_invalid).map(a => `${esc(a.service)}: p9m.access is not public, domain, invited or owner; only the owner can open it`),
+      ...(s.apps || []).filter(a => a.allow_invalid).map(a => `${esc(a.service)}: p9m.allow is not valid; only the owner and the admin get in`),
+      ...(s.apps || []).filter(a => a.allow_ignored).map(a => `${esc(a.service)}: p9m.allow is ignored: p9m.access is not invited`),
+      ...(s.apps || []).filter(a => a.invited_needs_hub).map(a => `${esc(a.service)}: p9m.access: invited needs the Hub (HUB_ENABLED); only the owner and the admin get in`),
       ...(hub.owner_only || []).map(n => `${esc(n)}: published, but only its owner can open it: set p9m.access: domain`),
     ]
     return lines.length ? `<div class="warnings"><h3>Warnings</h3><ul>${lines.map(l => `<li>⚠ ${l}</li>`).join('')}</ul></div>` : ''

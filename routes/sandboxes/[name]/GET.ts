@@ -1,3 +1,4 @@
+import { allowFields, type AllowFields } from '../../../services/appProbe'
 import { appsDomain } from '../../../services/domains'
 import { requirePrincipal } from '../../../services/principal'
 import { getOwnedSandbox } from '../../../services/access'
@@ -26,7 +27,7 @@ export const openapi = {
   security: [{ bearerAuth: [] }],
   parameters: [{ name: 'include_keys', in: 'query', required: false, description: "true: also the Docker client certificates and private key (ca_cert, client_cert, client_key). Leave it out for an agent: the Claude Code plugin's setup_project_dir writes them to disk without them passing through the model", schema: { type: 'boolean' } }],
   responses: {
-    200: { description: 'Sandbox record (the Docker client keys only with include_keys=true); apps: each link with answers true/false (null when not running) and access (p9m.access: public, domain or owner; access_invalid when its label is not one); apps_stale: true when the sandbox runs but did not answer just now (a busy server), and apps are the ones it last had; starting: true after it started, until its apps have all answered (at most 90 s): one that does not answer yet is on its way; mounts: the host folders mounted into it (the admin also gets host_mount_roots); created_in_ms: how long its create took, until its apps answered (none for one made before 0.18.2)' },
+    200: { description: 'Sandbox record (the Docker client keys only with include_keys=true); apps: each link with answers true/false (null when not running) and access (p9m.access: public, domain, invited or owner; access_invalid when its label is not one; for invited, allow: its p9m.allow, allow_invalid when that label is not valid, invited_needs_hub when the Hub is off; allow_ignored: p9m.allow on an app that is not invited); apps_stale: true when the sandbox runs but did not answer just now (a busy server), and apps are the ones it last had; starting: true after it started, until its apps have all answered (at most 90 s): one that does not answer yet is on its way; mounts: the host folders mounted into it (the admin also gets host_mount_roots); created_in_ms: how long its create took, until its apps answered (none for one made before 0.18.2)' },
     401: { description: 'Unauthorized' },
     404: { description: 'Sandbox not found' }
   }
@@ -77,11 +78,11 @@ export default async (req: Request): Promise<Response> => {
 }
 
 /** Asleep: each app's p9m.access as it was when it last ran */
-function withRememberedAccess<T extends { url: string }>(name: string, apps: T[]): Array<T & { access?: string; access_invalid?: true }> {
+function withRememberedAccess<T extends { url: string }>(name: string, apps: T[]): Array<T & { access?: string; access_invalid?: true } & AllowFields> {
   const seen = new Map((rememberedApps(name) ?? []).map(l => [l.url, l]))
   return apps.map(a => {
     const l = seen.get(a.url)
-    return l ? { ...a, ...(l.project ? { project: l.project } : {}), access: l.access, ...(l.access_invalid ? { access_invalid: true as const } : {}) } : a
+    return l ? { ...a, ...(l.project ? { project: l.project } : {}), access: l.access, ...(l.access_invalid ? { access_invalid: true as const } : {}), ...allowFields(l) } : a
   })
 }
 
