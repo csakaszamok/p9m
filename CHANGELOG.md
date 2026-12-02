@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **Invited people: `p9m.access: invited` with `p9m.allow`** (e.g. `"anna@customer.com,@partner.org"`) lets a builder open an app to their own customers without making them builders: they sign in on the Hub (the same single sign-on), never in Purgatorium, and get no sandbox or token. The administrator's Hub lists (`HUB_ALLOWED_*`) still decide who may sign in at all; signing out of the Hub ends their app cookies. Needs the Hub (`HUB_ENABLED=true`). See [App access](https://csakaszamok.github.io/p9m/latest/app-access/#invited-people).
+
 ## [0.21.6] - 2026-12-01
 
 Upgrading from 0.21.5: `docker compose pull && docker compose up -d` where `.env` has `P9M_VERSION=0.21`; otherwise first download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml`, which names this version.
