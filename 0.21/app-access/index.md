@@ -21,6 +21,8 @@ services:
 
 An app without the label gets the server's default, `APPS_ACCESS_DEFAULT` (`owner` unless set; a company may set `domain`; `public` is how it was before 0.12.12). A value that is not one of these (a typo such as `privat`) means `owner`, and the sandbox's **Details** tab says so. The **App ports** tab marks each app that is not public: *Owner only*, *Your domain*, *Invited: 2*.
 
+An admin-granted name without the sandbox prefix ([Names without the sandbox prefix](https://csakaszamok.github.io/p9m/0.21/networking/#names-without-the-sandbox-prefix)) has its app's level: the same sign-in, on the short address.
+
 ## What a visitor sees
 
 The first time someone opens an app that is not public, their browser makes a short hop to Purgatorium: they sign in if they are not signed in yet, and come straight back to the app. That gives them a cookie for that one app's address, for 8 hours (`APP_COOKIE_HOURS`, up to 7 days, never past the 7-day end of the Purgatorium sign-in it came from; the sign-in's idle timeout does not end it). Signing out of Purgatorium ends that person's app cookies on every app and device. Someone who may not open it sees a page that says so (*This app is open only to its owner*) and which account they are signed in with.

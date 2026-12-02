@@ -1156,6 +1156,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#names-without-the-sandbox-prefix" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Names without the sandbox prefix
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-separate-domain-for-the-apps" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1752,6 +1763,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#names-without-the-sandbox-prefix" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Names without the sandbox prefix
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-separate-domain-for-the-apps" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1837,6 +1859,29 @@
 <span class="w">      </span><span class="nt">p9m.subdomain</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">web</span>
 </code></pre></div>
 <p>A container with <code>p9m.subdomain</code> that publishes several ports has one web address for all of them; each port's TCP address (below) gets <code>-port&lt;N&gt;</code> too.</p>
+<h2 id="names-without-the-sandbox-prefix">Names without the sandbox prefix<a class="headerlink" href="#names-without-the-sandbox-prefix" title="Permanent link">&para;</a></h2>
+<p>Every app address starts with its sandbox's name (<code>shop-web.example.com</code>). For an address to give customers, the <strong>admin</strong> can grant a sandbox extra names without the prefix, on its panel's <strong>Details</strong> tab (<strong>App names</strong>) or with <code>PUT /sandboxes/:name/app-names</code>. Two kinds:</p>
+<ul>
+<li><strong>A name:</strong> <code>shop</code>.</li>
+<li><strong>A pattern:</strong> <code>shop-*</code>, which covers <code>shop-api</code>, <code>shop-admin</code> and the like, all within one label.</li>
+</ul>
+<p>An app answers at a granted name when its <code>p9m.subdomain</code> label is one the sandbox holds:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">labels</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">p9m.subdomain</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">shop</span><span class="w">        </span><span class="c1"># with "shop" granted: https://shop.example.com, and still https://&lt;sandbox&gt;-shop.example.com</span>
+</code></pre></div>
+<ul>
+<li><strong>Both addresses work:</strong> the prefixed one always stays. The app keeps its own <a href="../app-access/">access level</a>, sign-in, sleep and wake on either address, and the browser, its cookie and an installed app stay on the short name.</li>
+<li><strong>Who decides:</strong> the owner sees the names on the <strong>Details</strong> tab and in the API (<code>app_names</code>), but only the admin grants them. A sandbox token cannot either.</li>
+<li><strong>What may not be granted:</strong></li>
+<li>Purgatorium's own names (the UI, the users' address, the Hub, the registry, and <code>p9m</code>, <code>hub</code>, <code>sbx</code>, <code>www</code>, <code>api</code>, <code>admin</code>, <code>login</code>, <code>auth</code>, <code>mail</code>, <code>registry</code>, <code>traefik</code>, <code>portainer</code>);</li>
+<li>names ending in <code>-tcp</code> or <code>-docker</code>;</li>
+<li>anything that overlaps another sandbox's addresses or names.</li>
+</ul>
+<p>This is strict: <code>shop-*</code> cannot be granted while a sandbox <code>shop</code> or <code>shop-…</code> exists, and once granted, no such sandbox can be created (nor suggested). A name that comes to clash later (a host setting changed) stops answering, and the <strong>Details</strong> tab says why.
+- <strong>What the app sees:</strong> <code>Host</code> is the prefixed address and <code>X-Forwarded-Host</code> the short one. An app that builds absolute links from <code>Host</code> links to the long address; relative links stay on the short one.
+- <strong>A granted name no app uses yet:</strong> asleep, it wakes the sandbox (after the access check); awake, it answers 404.
+- <strong>No TCP addresses:</strong> granted names are web addresses only.
+- <strong>The Hub:</strong> <strong>Open</strong> goes to the short name.</p>
 <h2 id="a-separate-domain-for-the-apps">A separate domain for the apps<a class="headerlink" href="#a-separate-domain-for-the-apps" title="Permanent link">&para;</a></h2>
 <p>By default the apps are under <code>HOST_DOMAIN</code>, beside the UI. A server whose sandboxes run apps of people you do not fully trust should put them under a domain of their own, as GitHub Pages (<code>github.io</code>) and Vercel (<code>vercel.app</code>) do: set <code>APPS_DOMAIN=example.app</code> beside <code>HOST_DOMAIN=example.dev</code>.</p>
 <ul>
