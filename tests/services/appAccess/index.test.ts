@@ -8,6 +8,7 @@ vi.mock('../../../services/docker', () => ({ getSandboxState: vi.fn(async () => 
 vi.mock('../../../services/appLinks', () => ({
   rememberedAccess: vi.fn(() => { count.access++; return { 'new-web': 'public' } }),
   freshAccess: vi.fn(async () => { count.fresh++; return { 'new-web': 'public' } }),
+  rememberedAllow: vi.fn(() => null),
 }))
 
 const env = { HOST_DOMAIN: 'example.com' } as NodeJS.ProcessEnv
@@ -27,6 +28,13 @@ describe('the in-memory access index', () => {
     for (let i = 0; i < 200; i++) expect(await accessOfHost('shop-own.example.com')).toEqual({ sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'owner' })
     expect(await accessOfHost('SHOP-WEB.example.com:443')).toMatchObject({ access: 'public' })
     expect(count).toEqual({ dirs: 0, state: 0, access: 0, fresh: 0 })
+  })
+  it('an indexed invited app carries its allow list; others none', async () => {
+    const { rebuildIndex } = await import('../../../services/appAccess/index')
+    const { accessOfHost } = await import('../../../services/appAccess/hosts')
+    rebuildIndex({ sandboxes: [{ name: 'p9m-shop', owner: 'bob@example.com' }], accessOf: () => ({ ...shop, 'shop-inv': 'invited' as const }), allowOf: () => ({ 'shop-inv': ['anna@customer.com'] }), env })
+    expect(await accessOfHost('shop-inv.example.com')).toEqual({ sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'invited', allow: ['anna@customer.com'] })
+    expect(await accessOfHost('shop-own.example.com')).toEqual({ sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'owner' })
   })
   it('an address not in the index (a sandbox just created): looked up, then kept a few seconds', async () => {
     const { rebuildIndex } = await import('../../../services/appAccess/index')

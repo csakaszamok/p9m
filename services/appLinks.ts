@@ -5,11 +5,14 @@ import { sandboxParent } from './sandboxPaths'
 import { rememberLastSeen, lastSeen } from './lastSeen'
 import { frpsApiAuth } from './frpsApi'
 import { accessOfLabel, type Access } from './appAccess/level'
+import { parseAllow } from './appAccess/allow'
 
 /** project: its compose project (tells apart services of the same name); access: who opens it (p9m.access, else
- * the default); access_invalid: its label is not a level (so: owner) */
-export interface AppLink { url: string; port: number; service: string; project?: string; access: Access; access_invalid?: true }
-type AppName = { port: number; service: string; project?: string; access: Access; access_invalid?: true }
+ * the default); access_invalid: its label is not a level (so: owner); allow: p9m.allow of an invited app;
+ * allow_invalid: that label is not valid (so: nobody listed); allow_ignored: p9m.allow on an app that is not invited */
+type Allow = { allow?: string[]; allow_invalid?: true; allow_ignored?: true }
+export interface AppLink extends Allow { url: string; port: number; service: string; project?: string; access: Access; access_invalid?: true }
+type AppName = Allow & { port: number; service: string; project?: string; access: Access; access_invalid?: true }
 export interface AppLinkDeps {
   domains: (name: string) => Promise<string[]>
   containers: (name: string) => Promise<InnerContainer[]>
@@ -19,11 +22,15 @@ export interface AppLinkDeps {
   remember: (name: string, links: AppLink[]) => void
   /** Keeps every app's level (link name → p9m.access) from the labels, whatever frps serves yet */
   rememberAccess: (name: string, access: AccessMap) => void
+  /** Keeps every invited app's p9m.allow (link name → list), with the levels */
+  rememberAllow: (name: string, allow: AllowMap) => void
   /** The links it last answered with (rememberedApps) */
   recall: (name: string) => AppLink[] | null
 }
 /** Each app's level by its link name (the first label of its address), from its container's p9m.access */
 export type AccessMap = Record<string, Access>
+/** Each invited app's p9m.allow by its link name; an app with none (or not invited) is not in it */
+export type AllowMap = Record<string, string[]>
 
 /** Link names (no domain, lowercase) → host port and app name (compose service, else container name),
  * for TCP ports published on all interfaces. A port bound to 127.0.0.1 (or any one address) has no name. */
@@ -34,9 +41,13 @@ export function publicAppNames(instance: string, containers: InnerContainer[]): 
     const service = c.Labels['com.docker.compose.service'] || (c.Names[0] ?? '').replace(/^\//, '')
     const project = c.Labels['com.docker.compose.project']
     const a = accessOfLabel(c.Labels['p9m.access'])
+    const raw = c.Labels['p9m.allow']
+    const pa = parseAllow(raw)
+    const allow: Allow = !raw?.trim() ? {} : a.access !== 'invited' ? { allow_ignored: true }
+      : pa.invalid ? { allow_invalid: true } : pa.allow.length ? { allow: pa.allow } : {}
     for (const port of ports) {
       const name = frpcName(instance, c.Labels, c.Names[0] ?? '', port).toLowerCase()
-      if (!out.has(name)) out.set(name, { port, service, ...(project ? { project } : {}), access: a.access, ...(a.invalid ? { access_invalid: true as const } : {}) })
+      if (!out.has(name)) out.set(name, { port, service, ...(project ? { project } : {}), access: a.access, ...(a.invalid ? { access_invalid: true as const } : {}), ...allow })
     }
   }
   return out
@@ -69,6 +80,14 @@ function rememberApps(name: string, links: AppLink[]): void {
 
 const accessMapOf = (allowed: Map<string, { access: Access }>): AccessMap => Object.fromEntries([...allowed].map(([n, v]) => [n, v.access]))
 
+const allowMapOf = (allowed: Map<string, Allow>): AllowMap => Object.fromEntries([...allowed].filter(([, v]) => v.allow?.length).map(([n, v]) => [n, v.allow!]))
+
+/** Every invited app's p9m.allow as last read from the labels (null: never read, or not a map) */
+export function rememberedAllow(name: string): AllowMap | null {
+  const m = lastSeen(dirOf(name), 'allow')
+  return m && typeof m === 'object' && !Array.isArray(m) ? m as AllowMap : null
+}
+
 /** Every app's level as last read from the labels; for a sandbox not read since 0.9, from its remembered links. */
 export function rememberedAccess(name: string): AccessMap | null {
   const m = lastSeen(dirOf(name), 'access')
@@ -81,8 +100,9 @@ export function rememberedAccess(name: string): AccessMap | null {
 export async function freshAccess(name: string, deps: Partial<AppLinkDeps> = {}): Promise<AccessMap | null> {
   const d = { ...defaults, ...deps }
   try {
-    const map = accessMapOf(publicAppNames(d.instance(name), await d.containers(name)))
-    if (Object.keys(map).length) d.rememberAccess(name, map)
+    const allowed = publicAppNames(d.instance(name), await d.containers(name))
+    const map = accessMapOf(allowed)
+    if (Object.keys(map).length) { d.rememberAccess(name, map); d.rememberAllow(name, allowMapOf(allowed)) }
     return map
   } catch { return null }
 }
@@ -101,6 +121,7 @@ const defaults: AppLinkDeps = {
   now: Date.now,
   remember: rememberApps,
   rememberAccess: (name, access) => rememberLastSeen(dirOf(name), 'access', access),
+  rememberAllow: (name, allow) => rememberLastSeen(dirOf(name), 'allow', allow),
   recall: name => rememberedApps(name),
 }
 const TTL_MS = 10_000
@@ -146,7 +167,7 @@ async function readLinks(name: string, d: AppLinkDeps): Promise<AppLink[]> {
     const [domains, containers] = await Promise.all([d.domains(name), d.containers(name)])
     const allowed = publicAppNames(d.instance(name), containers)
     // Every app's level from the labels, also those frps does not serve yet
-    if (allowed.size) d.rememberAccess(name, accessMapOf(allowed))
+    if (allowed.size) { d.rememberAccess(name, accessMapOf(allowed)); d.rememberAllow(name, allowMapOf(allowed)) }
     for (const url of domains) {
       const hit = allowed.get(url.toLowerCase().split('.')[0])
       if (hit) links.push({ url, ...hit })

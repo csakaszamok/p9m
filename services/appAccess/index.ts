@@ -1,5 +1,5 @@
 import { appsDomain } from '../domains'
-import type { AccessMap } from '../appLinks'
+import type { AccessMap, AllowMap } from '../appLinks'
 import type { HostAccess } from './hosts'
 
 /**
@@ -11,6 +11,8 @@ export interface IndexDeps {
   sandboxes: Array<{ name: string; owner: string }>
   /** Every app's level by its link name, as last read from the labels */
   accessOf: (name: string) => AccessMap | null
+  /** Every invited app's p9m.allow by its link name, as last read from the labels */
+  allowOf?: (name: string) => AllowMap | null
   env: NodeJS.ProcessEnv
 }
 
@@ -20,7 +22,11 @@ let domain = ''
 export function rebuildIndex(d: IndexDeps): void {
   const next = new Map<string, HostAccess>()
   for (const { name, owner } of d.sandboxes) {
-    for (const [label, access] of Object.entries(d.accessOf(name) ?? {})) next.set(label.toLowerCase(), { sandbox: name, owner, access })
+    const lists = d.allowOf?.(name) ?? {}
+    for (const [label, access] of Object.entries(d.accessOf(name) ?? {})) {
+      const allow = lists[label]
+      next.set(label.toLowerCase(), { sandbox: name, owner, access, ...(Array.isArray(allow) && allow.length ? { allow } : {}) })
+    }
   }
   labels = next
   domain = appsDomain(d.env)

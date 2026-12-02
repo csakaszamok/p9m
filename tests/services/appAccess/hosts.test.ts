@@ -31,6 +31,11 @@ describe('accessOfHost', () => {
     expect((await accessOfHost('shop-p9m-wake.example.com', deps()))!.access).toBe('public')
     expect((await accessOfHost('shop-p9m-wake.example.com', deps({ accessMap: () => ({ 'shop-p9m-wake': 'owner' }) })))!.access).toBe('owner')
   })
+  it('an invited app carries its allow list', async () => {
+    expect(await accessOfHost('shop-inv.example.com', deps({ accessMap: () => ({ 'shop-inv': 'invited' }), allowMap: () => ({ 'shop-inv': ['anna@customer.com'] }) })))
+      .toEqual({ sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'invited', allow: ['anna@customer.com'] })
+    expect(await accessOfHost('shop-dom.example.com', deps({ allowMap: () => ({}) }))).toEqual({ sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'domain' })
+  })
   it('not a sandbox host: null', async () => {
     expect(await accessOfHost('p9m.example.com', deps())).toBeNull()
   })

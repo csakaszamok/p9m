@@ -12,6 +12,19 @@ const ct = (name: string, ports: Array<[string, number]>, labels: Record<string,
 })
 
 describe('publicAppNames', () => {
+  it('p9m.allow: on an invited app its list; an invalid one marked; on another level ignored, marked', () => {
+    const v = [...publicAppNames('shop', [
+      ct('web', [['0.0.0.0', 8080]], { 'p9m.access': 'invited', 'p9m.allow': 'Anna@Customer.com' }),
+      ct('api', [['0.0.0.0', 9000]], { 'p9m.access': 'invited', 'p9m.allow': 'nope' }),
+      ct('doc', [['0.0.0.0', 9100]], { 'p9m.access': 'domain', 'p9m.allow': 'a@b.com' }),
+    ]).values()]
+    expect(v[0].allow).toEqual(['anna@customer.com'])
+    expect(v[0].allow_invalid).toBeUndefined()
+    expect(v[1].allow).toBeUndefined()
+    expect(v[1].allow_invalid).toBe(true)
+    expect(v[2].allow).toBeUndefined()
+    expect(v[2].allow_ignored).toBe(true)
+  })
   it('each link carries its app access from p9m.access (invalid: owner, marked)', () => {
     const m = publicAppNames('shop', [
       ct('web', [['0.0.0.0', 8080]], { 'p9m.access': 'domain' }),
@@ -55,6 +68,7 @@ describe('appLinks', () => {
       tick: (ms: number) => { t += ms },
       remember: vi.fn(),
       rememberAccess: vi.fn(),
+      rememberAllow: vi.fn(),
     }
   }
 
@@ -81,6 +95,15 @@ describe('appLinks', () => {
     d.domains = vi.fn(async () => ['shop-inner-web-port8080.lvh.me']) // only web registered so far
     await appLinks('p9m-shop', d)
     expect(remembered).toEqual([{ 'shop-inner-web-port8080': 'public', 'shop-inner-own-port8081': 'owner' }])
+  })
+
+  it('remembers the allow lists of the invited apps, with the levels', async () => {
+    const lists: Array<Record<string, string[]>> = []
+    const d = { ...deps([ct('web', [['0.0.0.0', 8080]], { 'p9m.access': 'invited', 'p9m.allow': 'Anna@Customer.com' }), ct('own', [['0.0.0.0', 8081]], { 'p9m.access': 'invited' })]),
+      rememberAllow: (_n: string, m: Record<string, string[]>) => { lists.push(m) } }
+    d.domains = vi.fn(async () => ['shop-inner-web-port8080.lvh.me'])
+    await appLinks('p9m-shop', d)
+    expect(lists).toEqual([{ 'shop-inner-web-port8080': ['anna@customer.com'] }])
   })
 
   // Right after a create or a wake frps has no proxy yet: the next ask must see the app as soon as it registers
@@ -121,7 +144,7 @@ describe('appLinksForView', () => {
   const d = (containers: InnerContainer[] | Error, domains: string[] | Error = ['shop-inner-web-port8080.lvh.me']) => ({
     domains: async () => { if (domains instanceof Error) throw domains; return domains },
     containers: async () => { if (containers instanceof Error) throw containers; return containers },
-    instance: () => 'shop', now: () => 0, remember: vi.fn(), rememberAccess: vi.fn(), recall: () => before,
+    instance: () => 'shop', now: () => 0, remember: vi.fn(), rememberAccess: vi.fn(), rememberAllow: vi.fn(), recall: () => before,
   })
 
   it('what the sandbox answers, not stale', async () => {
