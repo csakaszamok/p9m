@@ -1,0 +1,115 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { writeFileAtomic } from './atomicWrite'
+import { listSandboxDirs, sandboxDir } from './sandboxPaths'
+import { appsDomain } from './domains'
+import { ownHosts } from './uiHost'
+
+/**
+ * App names the admin grants a sandbox, without its prefix: a name (`aaa`) or a pattern (`aaa-*`). An app whose
+ * p9m.subdomain a grant covers also answers at <label>.<apps domain>. Kept in app-names.json in the sandbox's
+ * directory, written only by the admin (PUT /sandboxes/:name/app-names). Strict: a grant never overlaps another
+ * sandbox's addresses or grants, nor Purgatorium's own names.
+ */
+const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
+const MAX = 20
+const FILE = 'app-names.json'
+const RESERVED = ['p9m', 'hub', 'sbx', 'www', 'api', 'admin', 'login', 'auth', 'mail', 'registry', 'traefik', 'portainer']
+
+export function parseGrant(s: string): { kind: 'name' | 'pattern'; stem: string } | null {
+  if (s.endsWith('-*')) {
+    const stem = s.slice(0, -2)
+    return LABEL.test(stem) && stem.length <= 61 ? { kind: 'pattern', stem } : null
+  }
+  return LABEL.test(s) ? { kind: 'name', stem: s } : null
+}
+
+/** Is this label (one DNS label) one of the grant's? */
+export function grantCovers(grant: string, label: string): boolean {
+  const g = parseGrant(grant)
+  if (!g || !LABEL.test(label)) return false
+  return g.kind === 'name' ? label === g.stem : label.startsWith(`${g.stem}-`) && label.length > g.stem.length + 1
+}
+
+/** Do two grants share any label? */
+function overlap(a: string, b: string): boolean {
+  const x = parseGrant(a), y = parseGrant(b)
+  if (!x || !y) return false
+  if (x.kind === 'name' && y.kind === 'name') return x.stem === y.stem
+  if (x.kind === 'name') return grantCovers(b, x.stem)
+  if (y.kind === 'name') return grantCovers(a, y.stem)
+  return x.stem === y.stem || x.stem.startsWith(`${y.stem}-`) || y.stem.startsWith(`${x.stem}-`)
+}
+
+/** Does a grant reach a sandbox's addresses (<raw>-…), strictly (a pattern's stem against the raw name both ways)? */
+function reachesSandbox(grant: string, raw: string): boolean {
+  const g = parseGrant(grant)
+  if (!g) return false
+  if (g.stem.startsWith(`${raw}-`)) return true
+  return g.kind === 'pattern' && (g.stem === raw || raw.startsWith(`${g.stem}-`))
+}
+
+/** Purgatorium's own labels under the apps domain, and the fixed reserved ones */
+function ownLabels(env: NodeJS.ProcessEnv): string[] {
+  const suffix = `.${appsDomain(env)}`
+  return [...RESERVED, ...ownHosts(env).filter(h => h.endsWith(suffix)).map(h => h.slice(0, -suffix.length)).filter(l => LABEL.test(l))]
+}
+
+export interface GrantContext { rawNames: string[]; others: string[]; env: NodeJS.ProcessEnv }
+
+/** Why this grant may not be given (null: it may) */
+export function grantProblem(grant: string, ctx: GrantContext): string | null {
+  const g = parseGrant(grant)
+  if (!g) return 'not a name (letters, digits, -) or a pattern ending in -*'
+  if (g.kind === 'name' && /-(tcp|docker)$/.test(g.stem)) return 'a name ending in -tcp or -docker is a TCP address'
+  const own = ownLabels(ctx.env).find(l => l === g.stem && g.kind === 'name' || grantCovers(grant, l))
+  if (own) return `it is Purgatorium's own name (${own})`
+  const raw = ctx.rawNames.find(r => reachesSandbox(grant, r))
+  if (raw) return `it overlaps the addresses of sandbox ${raw}`
+  const other = ctx.others.find(o => overlap(grant, o))
+  if (other) return `it overlaps ${other}, granted to another sandbox`
+  return null
+}
+
+export function validateGrants(grants: string[], ctx: GrantContext): { ok: string[] } | { error: string } {
+  const list = [...new Set(grants.map(g => String(g).trim().toLowerCase()).filter(Boolean))]
+  if (list.length > MAX) return { error: `at most ${MAX} app names` }
+  for (const g of list) {
+    const problem = grantProblem(g, ctx)
+    if (problem) return { error: `${g}: ${problem}` }
+  }
+  return { ok: list }
+}
+
+/** The grant that keeps a sandbox of this raw name from being created (its addresses would overlap it) */
+export function nameTakenByGrant(rawName: string, grants: string[]): string | null {
+  return grants.find(g => reachesSandbox(g, rawName)) ?? null
+}
+
+export function readGrantsFrom(dir: string): string[] {
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(dir, FILE), 'utf8')) as { names?: unknown }
+    return Array.isArray(data?.names) ? data.names.filter((n): n is string => typeof n === 'string' && parseGrant(n) !== null) : []
+  } catch { return [] }
+}
+
+export function writeGrantsTo(dir: string, grants: string[]): void {
+  writeFileAtomic(path.join(dir, FILE), JSON.stringify({ names: grants }))
+}
+
+/** A sandbox's grants (none when it has no directory or no valid file) */
+export function readGrants(name: string): string[] {
+  const dir = sandboxDir(name)
+  return dir ? readGrantsFrom(dir) : []
+}
+
+export function writeGrants(name: string, grants: string[]): void {
+  const dir = sandboxDir(name)
+  if (!dir) throw new Error(`Sandbox not found: ${name}`)
+  writeGrantsTo(dir, grants)
+}
+
+/** Every sandbox's grants */
+export function allGrants(): Array<{ sandbox: string; grant: string }> {
+  return listSandboxDirs().flatMap(e => readGrantsFrom(e.dir).map(grant => ({ sandbox: e.name, grant })))
+}

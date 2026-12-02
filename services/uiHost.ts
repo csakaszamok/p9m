@@ -22,6 +22,11 @@ export function userHostSetting(env: NodeJS.ProcessEnv = process.env): string | 
 export function ownHostTaken(rawName: string, env: NodeJS.ProcessEnv = process.env): string | null {
   const d = appsDomain(env)
   const pattern = new RegExp(`^${rawName.replace(/[^a-z0-9]/g, c => `\\${c}`)}-[a-z0-9-]+\\.${d.replace(/\./g, '\\.')}$`)
+  return ownHosts(env).find(h => pattern.test(h)) ?? null
+}
+
+/** Purgatorium's own hosts: the UI, the users' host (when on), the registry, the Hub. */
+export function ownHosts(env: NodeJS.ProcessEnv = process.env): string[] {
   const user = userHostSetting(env)
-  return [uiHost(env), ...(user ? [user] : []), `registry.${domain(env)}`, hubHost(env)].find(h => pattern.test(h)) ?? null
+  return [uiHost(env), ...(user ? [user] : []), `registry.${domain(env)}`, hubHost(env)]
 }
