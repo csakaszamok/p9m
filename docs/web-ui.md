@@ -36,6 +36,10 @@ The account menu has a **Simple | Advanced** switch, remembered for the admin (s
 
 The pages follow the device's light or dark setting until the account chooses one with the sun / moon button in the app bar; the choice is remembered for the account, so it holds on any computer. The sign-in page, before anyone is signed in, always follows the device. The page shown while a sandbox wakes up, the error pages, the terminal and the log view stay dark. `PUT /me/theme` with `{"theme": "light"}`, `"dark"` or `"system"` sets it; `GET /me` returns it as `theme` (`null`: the device decides).
 
+## App names
+
+On a sandbox panel's **Details** tab, the admin grants **App names**: names without the sandbox prefix (`shop`) or patterns (`shop-*`), comma-separated. An app whose `p9m.subdomain` one covers also answers there, and the **App ports** tab adds an *also at* link. A refused name is named in the error, and nothing changes. The owner sees them read-only. See [Names without the sandbox prefix](networking.md#names-without-the-sandbox-prefix).
+
 ## Host folders
 
 The admin can mount folders of the host into a sandbox, e.g. a shared data folder, when `HOST_MOUNT_ROOTS` lists where they may come from (e.g. `HOST_MOUNT_ROOTS=/srv/shared`; see [Configuration](configuration.md)). On a sandbox panel's **Resources** tab, **Host folders** lists them, with **Remove** for each, and a form to add one: the host folder (at or under one of the roots), where it appears in the sandbox (empty: `/mnt/<last part of the host path>`) and **read-only**. The folder is bind-mounted into the sandbox container, so the apps in the sandbox's own Docker can bind it from there too (e.g. `/mnt/shared:/data`).
