@@ -1,8 +1,9 @@
 import { listSandboxDirs } from '../sandboxPaths'
-import { rememberedAccess, rememberedAllow, appLinks, forgetAppLinks, type AppLink, type AccessMap } from '../appLinks'
+import { rememberedAccess, rememberedAllow, rememberedApps, appLinks, forgetAppLinks, type AppLink, type AccessMap } from '../appLinks'
 import { listManagedContainers } from '../docker'
 import { sandboxAccess } from './hosts'
 import { rebuildIndex } from './index'
+import { readGrants, grantCovers } from '../appNames'
 
 /**
  * What Traefik's HTTP provider reads every 2 s: access-<name> for every sandbox, used by its router before Sablier.
@@ -41,11 +42,20 @@ export async function refreshRunningLinks(deps: Partial<RefreshDeps> = {}): Prom
   return live
 }
 
+/** A sandbox's granted short labels in use: each app whose p9m.subdomain a grant covers → its prefixed link name */
+export function shortLabelsOf(name: string, links: AppLink[] | null = rememberedApps(name), grants: string[] = readGrants(name)): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const l of links ?? []) {
+    if (l.subdomain && grants.some(g => grantCovers(g, l.subdomain!))) out[l.subdomain] = l.url.toLowerCase().split('.')[0]
+  }
+  return out
+}
+
 /** One round: the running sandboxes' labels, then the in-memory index forwardAuth answers from. */
 async function refreshAccess(): Promise<void> {
   // Reading the links also remembers every app's level from the labels (appLinks)
   await refreshRunningLinks()
-  rebuildIndex({ sandboxes: listSandboxDirs().map(e => ({ name: e.name, owner: e.owner })), accessOf: rememberedAccess, allowOf: rememberedAllow, env: process.env })
+  rebuildIndex({ sandboxes: listSandboxDirs().map(e => ({ name: e.name, owner: e.owner })), accessOf: rememberedAccess, allowOf: rememberedAllow, shortsOf: shortLabelsOf, env: process.env })
 }
 
 let timer: NodeJS.Timeout | null = null

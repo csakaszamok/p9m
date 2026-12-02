@@ -12,6 +12,11 @@ const ct = (name: string, ports: Array<[string, number]>, labels: Record<string,
 })
 
 describe('publicAppNames', () => {
+  it('p9m.subdomain: the link carries it, lower-cased; none without it', () => {
+    const v = [...publicAppNames('shop', [ct('web', [['0.0.0.0', 8080]], { 'p9m.subdomain': 'AAA' }), ct('doc', [['0.0.0.0', 9100]])]).values()]
+    expect(v[0].subdomain).toBe('aaa')
+    expect(v[1].subdomain).toBeUndefined()
+  })
   it('p9m.allow: on an invited app its list; an invalid one marked; on another level ignored, marked', () => {
     const v = [...publicAppNames('shop', [
       ct('web', [['0.0.0.0', 8080]], { 'p9m.access': 'invited', 'p9m.allow': 'Anna@Customer.com' }),
@@ -46,7 +51,7 @@ describe('publicAppNames', () => {
   })
 
   it('keeps a p9m.subdomain name when the container has at least one public port', () => {
-    expect([...publicAppNames('shop', [ct('portainer', [['127.0.0.1', 9443], ['0.0.0.0', 9000]], { 'p9m.subdomain': 'portainer' })])]).toEqual([['shop-portainer', { port: 9000, service: 'portainer', project: 'inner', access: 'public' }]])
+    expect([...publicAppNames('shop', [ct('portainer', [['127.0.0.1', 9443], ['0.0.0.0', 9000]], { 'p9m.subdomain': 'portainer' })])]).toEqual([['shop-portainer', { port: 9000, service: 'portainer', project: 'inner', access: 'public', subdomain: 'portainer' }]])
     expect([...publicAppNames('shop', [ct('portainer', [['127.0.0.1', 9000]], { 'p9m.subdomain': 'portainer' })])]).toEqual([])
   })
 
@@ -74,7 +79,7 @@ describe('appLinks', () => {
 
   it('keeps what frps serves only for public ports (case-insensitive, by the first label)', async () => {
     const d = deps([ct('web', [['0.0.0.0', 8080]]), ct('hermes', [['127.0.0.1', 9119]]), ct('portainer', [['', 9000]], { 'p9m.subdomain': 'portainer' })])
-    expect(await appLinks('p9m-shop', d)).toEqual([{ url: 'shop-inner-web-port8080.lvh.me', port: 8080, service: 'web', project: 'inner', access: 'public' }, { url: 'Shop-Portainer.LVH.me', port: 9000, service: 'portainer', project: 'inner', access: 'public' }])
+    expect(await appLinks('p9m-shop', d)).toEqual([{ url: 'shop-inner-web-port8080.lvh.me', port: 8080, service: 'web', project: 'inner', access: 'public' }, { url: 'Shop-Portainer.LVH.me', port: 9000, service: 'portainer', project: 'inner', access: 'public', subdomain: 'portainer' }])
   })
 
   it('shows no link when the inner Docker cannot be asked', async () => {

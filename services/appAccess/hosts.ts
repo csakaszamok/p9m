@@ -76,7 +76,10 @@ export async function accessOfHost(host: string, deps: Partial<HostDeps> = {}): 
 async function lookUp(h: string, d: HostDeps): Promise<HostAccess | null> {
   const sandbox = d.sandboxOf(h)
   if (!sandbox) return null
-  const label = h.split('.')[0]
+  // A granted short host (no prefix): its app's prefixed link name
+  const first = h.split('.')[0]
+  const raw = rawNameOf(sandbox) ?? sandbox
+  const label = first.startsWith(`${raw}-`) ? first : `${raw}-${first}`
   let access = d.accessMap(sandbox)?.[label]
   if (access === undefined) access = (await d.fresh(sandbox))?.[label]
   // p9m's own Sablier session probe (wake.ts primeSablierSession): it must reach Sablier, else a sandbox with a

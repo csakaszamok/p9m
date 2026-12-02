@@ -13,6 +13,8 @@ export interface IndexDeps {
   accessOf: (name: string) => AccessMap | null
   /** Every invited app's p9m.allow by its link name, as last read from the labels */
   allowOf?: (name: string) => AllowMap | null
+  /** Its granted short labels in use, each → the prefixed link name of its app */
+  shortsOf?: (name: string) => Record<string, string> | null
   env: NodeJS.ProcessEnv
 }
 
@@ -26,6 +28,11 @@ export function rebuildIndex(d: IndexDeps): void {
     for (const [label, access] of Object.entries(d.accessOf(name) ?? {})) {
       const allow = lists[label]
       next.set(label.toLowerCase(), { sandbox: name, owner, access, ...(Array.isArray(allow) && allow.length ? { allow } : {}) })
+    }
+    for (const [short, label] of Object.entries(d.shortsOf?.(name) ?? {})) {
+      const known = next.get(label.toLowerCase())
+      // Never over another address (validation keeps them apart; a hand edit must not move one)
+      if (known && !next.has(short.toLowerCase())) next.set(short.toLowerCase(), known)
     }
   }
   labels = next

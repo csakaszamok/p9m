@@ -113,3 +113,15 @@ export function writeGrants(name: string, grants: string[]): void {
 export function allGrants(): Array<{ sandbox: string; grant: string }> {
   return listSandboxDirs().flatMap(e => readGrantsFrom(e.dir).map(grant => ({ sandbox: e.name, grant })))
 }
+
+/** The sandbox a short host (<label>.<apps domain>) belongs to by its grants, and the label; null when no grant
+ * covers it, or more than one sandbox's does (a hand-edited file: closed) */
+export function shortHostTarget(host: string, grants: Array<{ sandbox: string; grant: string }> = allGrants(), env: NodeJS.ProcessEnv = process.env): { sandbox: string; label: string } | null {
+  const h = host.replace(/:\d+$/, '').toLowerCase()
+  const suffix = `.${appsDomain(env)}`
+  if (!h.endsWith(suffix)) return null
+  const label = h.slice(0, -suffix.length)
+  if (!LABEL.test(label)) return null
+  const owners = [...new Set(grants.filter(g => grantCovers(g.grant, label)).map(g => g.sandbox))]
+  return owners.length === 1 ? { sandbox: owners[0], label } : null
+}
