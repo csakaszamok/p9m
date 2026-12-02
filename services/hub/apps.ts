@@ -6,7 +6,7 @@ export const publishes = (v: string | undefined) => v !== undefined && (v.toLowe
 
 /** An app a builder published with `p9m.publish: "true"` (or "1") on its container. id: its web address (host);
  * port: its port published in the sandbox (how Purgatorium reaches it without waking anything); image: p9m.image. */
-export interface HubApp { id: string; url: string; title: string; description: string; service: string; port: number; image: string | null; access: 'public' | 'domain' }
+export interface HubApp { id: string; url: string; title: string; description: string; service: string; port: number; image: string | null; access: 'public' | 'domain' | 'invited' }
 
 /** A path inside the app ("/shot.png"), never another site: Purgatorium fetches it, so a URL would let a label steer it. */
 export function appImagePath(label: string | undefined): string | null {

@@ -132,6 +132,7 @@ export async function handleHub(req: Request, deps: Deps = {}): Promise<Response
 }
 
 /** A domain app shows to viewers who can sign in to Purgatorium itself; Hub-only viewers see public apps only. */
-export function visibleTo(app: { access?: 'public' | 'domain' }, viewerSub: string, env: NodeJS.ProcessEnv = process.env): boolean {
+export function visibleTo(app: { access?: 'public' | 'domain' | 'invited' }, viewerSub: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (app.access === 'invited') return false
   return app.access !== 'domain' || subAllowed(viewerSub, viewerSub === 'admin' ? 'admin' : 'user', env)
 }

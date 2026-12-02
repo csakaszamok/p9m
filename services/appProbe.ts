@@ -1,5 +1,6 @@
 import http from 'http'
 import type { AppLink } from './appLinks'
+import type { Access } from './appAccess/level'
 
 /** Whether something answers HTTP on host:port (any status, a 404 too); refused, silent or not HTTP: false. */
 export function probeHttp(host: string, port: number, timeoutMs = 2000): Promise<boolean> {
@@ -18,7 +19,7 @@ export function probeHttp(host: string, port: number, timeoutMs = 2000): Promise
   })
 }
 
-export interface AppStatus { url: string; port: number | null; service: string | null; answers: boolean | null; project?: string; access?: 'public' | 'domain' | 'owner'; access_invalid?: true }
+export interface AppStatus { url: string; port: number | null; service: string | null; answers: boolean | null; project?: string; access?: Access; access_invalid?: true }
 const TTL_MS = 10_000
 const cache = new Map<string, { at: number; key: string; apps: AppStatus[] }>()
 
