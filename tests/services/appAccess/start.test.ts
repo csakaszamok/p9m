@@ -92,3 +92,25 @@ describe('/auth/app/start', () => {
     expect((await ticketOf(now + 30 * 24 * 3600)).cookieS).toBe(604800)
   })
 })
+
+describe('/auth/app/start: invited apps', () => {
+  const ienv = { HOST_DOMAIN: 'example.com', PUBLIC_URL: 'https://p9m.example.com', HUB_ENABLED: 'true' } as NodeJS.ProcessEnv
+  const ideps = (viewer: { sub: string; role: 'user' | 'admin' } | null, env = ienv) => ({ ...deps(viewer), env,
+    access: async (h: string) => h.startsWith('shop-inv.') ? { sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'invited' as const, allow: ['anna@customer.com'] } : null })
+  beforeEach(() => { vi.stubEnv('APP_ACCESS_KEY_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'st-')), 'k')); _resetSign() })
+  it('with the Hub: on to the Hub, whether or not signed in here, no ticket', async () => {
+    for (const v of [null, { sub: 'bob@example.com', role: 'user' as const }]) {
+      const r = await startResponse(at('https://shop-inv.example.com/a?b=1'), ideps(v))
+      expect(r.status).toBe(302)
+      expect(r.headers.get('location')).toBe('https://hub.example.com/auth/app/start?rd=' + encodeURIComponent('https://shop-inv.example.com/a?b=1'))
+    }
+  })
+  it('without the Hub: as owner (the owner gets a ticket, anyone else the owner-only page)', async () => {
+    const off = { ...ienv, HUB_ENABLED: 'false' }
+    const ok = await startResponse(at('https://shop-inv.example.com/'), ideps({ sub: 'bob@example.com', role: 'user' }, off))
+    expect(new URL(ok.headers.get('location')!).pathname).toBe('/__p9m/auth')
+    const no = await startResponse(at('https://shop-inv.example.com/'), ideps({ sub: 'ann@example.com', role: 'user' }, off))
+    expect(no.status).toBe(403)
+    expect(await no.text()).toContain('only to its owner')
+  })
+})
