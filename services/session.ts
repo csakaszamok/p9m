@@ -91,7 +91,7 @@ export function touchedSessionCookie(value: string | undefined, now = Date.now()
  * __Host- (the browser takes such a cookie only from this host, with Path=/ and never a Domain); over http (local
  * dev on lvh.me) a browser does not allow the prefix, so the plain name.
  */
-const HOST_ONLY = new Set(['p9m_session', 'p9m_oidc', 'p9m_next', 'p9m_hub', 'p9m_hub_oidc'])
+const HOST_ONLY = new Set(['p9m_session', 'p9m_oidc', 'p9m_next', 'p9m_hub', 'p9m_hub_oidc', 'p9m_hub_next'])
 export function cookieName(name: string, secure = publicUrl().startsWith('https://')): string {
   return secure && HOST_ONLY.has(name) ? `__Host-${name}` : name
 }

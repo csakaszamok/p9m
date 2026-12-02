@@ -22,7 +22,7 @@ then `docker compose up -d`. HTTPS uses the same wildcard certificate as everyth
 | Who | Settings | May |
 |---|---|---|
 | Builders | `OIDC_ALLOWED_DOMAINS`, `OIDC_ALLOWED_EMAILS` | use Purgatorium, create sandboxes, publish, and use the Hub |
-| Viewers | `HUB_ALLOWED_DOMAINS`, `HUB_ALLOWED_EMAILS` | sign in to the Hub only |
+| Viewers | `HUB_ALLOWED_DOMAINS`, `HUB_ALLOWED_EMAILS` | sign in to the Hub only, and open the `invited` apps whose `p9m.allow` lists them ([Invited people](app-access.md#invited-people)) |
 
 - With `HUB_ALLOWED_*` empty, only builders (and the administrator) use the Hub.
 - A viewer who tries Purgatorium's own sign-in is refused with *"You have access to the Hub only: https://hub.example.com"*, and gets no Purgatorium session or token.
@@ -73,4 +73,4 @@ A webhook on new apps, a Hub per team (with teams), and a Hub open on the intern
 
 ## App access
 
-An app open only to its owner (`p9m.access: owner`, see [App access](app-access.md)) is not published, even with `p9m.publish`: its **Details** tab says so. A `domain` app shows to Hub viewers who can sign in to Purgatorium itself; viewers allowed only on the Hub (`HUB_ALLOWED_DOMAINS`, `HUB_ALLOWED_EMAILS`) see public apps only. Opening a `domain` app makes the usual sign-in hop.
+An app open only to its owner (`p9m.access: owner`, see [App access](app-access.md)) is not published, even with `p9m.publish`: its **Details** tab says so. A `domain` app shows to Hub viewers who can sign in to Purgatorium itself; viewers allowed only on the Hub (`HUB_ALLOWED_DOMAINS`, `HUB_ALLOWED_EMAILS`) see public apps only. An `invited` app shows only to the people who may open it (its owner, the admin, and those its `p9m.allow` lists), and never in the feeds. Opening a `domain` app makes the usual sign-in hop.

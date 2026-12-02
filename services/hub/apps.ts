@@ -1,12 +1,13 @@
 import { frpcName, ALL_INTERFACES, type InnerContainer } from '../tcpNames'
 import { accessOfLabel } from '../appAccess/level'
+import { parseAllow } from '../appAccess/allow'
 
 /** p9m.publish: "true" (any case) or "1" publishes; anything else does not. */
 export const publishes = (v: string | undefined) => v !== undefined && (v.toLowerCase() === 'true' || v === '1')
 
 /** An app a builder published with `p9m.publish: "true"` (or "1") on its container. id: its web address (host);
  * port: its port published in the sandbox (how Purgatorium reaches it without waking anything); image: p9m.image. */
-export interface HubApp { id: string; url: string; title: string; description: string; service: string; port: number; image: string | null; access: 'public' | 'domain' }
+export interface HubApp { id: string; url: string; title: string; description: string; service: string; port: number; image: string | null; access: 'public' | 'domain' | 'invited'; allow?: string[] }
 
 /** A path inside the app ("/shot.png"), never another site: Purgatorium fetches it, so a URL would let a label steer it. */
 export function appImagePath(label: string | undefined): string | null {
@@ -54,6 +55,8 @@ export function hubAppsOf(instance: string, containers: InnerContainer[], domain
       port: ports[0],
       image: appImagePath(ct.Labels['p9m.image']),
       access,
+      // Who may see it on the Hub (p9m.allow); an invalid label lists nobody
+      ...(access === 'invited' ? { allow: parseAllow(ct.Labels['p9m.allow']).allow } : {}),
     })
   }
   return { apps, unlinked, badImage, ownerOnly }

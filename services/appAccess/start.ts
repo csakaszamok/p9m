@@ -4,7 +4,8 @@ import { getCookie, cookieHeader, publicUrl, type Session } from '../session'
 import { accessOfHost, type HostAccess } from './hosts'
 import { mayOpen } from './level'
 import { issueTicket, signNext, readNext, appCookieSeconds } from './sign'
-import { LANDING } from './decide'
+import { LANDING, startUrl } from './decide'
+import { hubEnabled } from '../hub/config'
 
 /**
  * /auth/app/start, on Purgatorium's own host (its session cookie is here): sign the visitor in, then hand the app's
@@ -30,14 +31,16 @@ export async function startResponse(req: Request, deps: Partial<StartDeps> = {})
   if (!a) return notAnApp()
   // Public: nothing to hand over (the app itself would receive a ticket)
   if (a.access === 'public') return new Response(null, { status: 302, headers: { location: target.toString(), 'cache-control': 'no-store' } })
+  // Invited: its people sign in on the Hub, which hands out the ticket
+  if (a.access === 'invited' && hubEnabled(d.env)) return new Response(null, { status: 302, headers: { location: startUrl(target.toString(), d.env, 'invited'), 'cache-control': 'no-store' } })
   const viewer = d.session(req)
   if (!viewer) {
     const back = `${START}${self.searchParams.toString()}`
     // Like the session cookie (Secure when PUBLIC_URL is https), and signed
     return new Response(null, { status: 303, headers: { location: '/login', 'set-cookie': cookieHeader(NEXT_COOKIE, signNext(back), 600), 'cache-control': 'no-store' } })
   }
-  if (!mayOpen(a.access, viewer, a.owner, d.env)) {
-    const who = a.access === 'owner' ? 'only to its owner' : 'only to people who can sign in to this Purgatorium'
+  if (!mayOpen(a.access, viewer, a.owner, d.env, a.allow ?? [])) {
+    const who = a.access === 'owner' || a.access === 'invited' ? 'only to its owner' : 'only to people who can sign in to this Purgatorium'
     return page(403, 'Not open to you', `<p>This app is open ${who}. You are signed in as <b>${esc(viewer.sub)}</b>.</p><form method="post" action="/logout"><button class="link">Sign out</button> to use another account.</form>`)
   }
   // Over Purgatorium's own scheme, never the one in rd (http would show the ticket on the way); the host without a port,

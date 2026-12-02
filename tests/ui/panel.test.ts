@@ -664,8 +664,25 @@ describe('Apps: access', () => {
   })
   it('Details warns about an invalid p9m.access and an owner-only app that is published', () => {
     const d = panelOf(P.renderPanel({ ...withAccess, apps: [{ ...withAccess.apps[0], access_invalid: true }], hub: { published: [], unlinked: [], owner_only: ['adm'] } }, ctx), 'settings')
-    expect(d).toContain('web: p9m.access is not public, domain or owner; only the owner can open it')
+    expect(d).toContain('web: p9m.access is not public, domain, invited or owner; only the owner can open it')
     expect(d).toContain('adm: published, but only its owner can open it: set p9m.access: domain')
+  })
+})
+
+describe('Apps: invited', () => {
+  const inv = (extra: Record<string, unknown>) => ({ ...running, apps: [{ url: 'shop-inner-web-port8080.lvh.me', port: 8080, service: 'web', answers: true, access: 'invited', ...extra }] })
+  it('an invited app: Invited: N, the list in its title', () => {
+    const apps = panelOf(P.renderPanel(inv({ allow: ['anna@customer.com', '@partner.org'] }), ctx), 'apps')
+    expect(apps).toContain('<span class="tag" title="p9m.allow: anna@customer.com, @partner.org">Invited: 2</span>')
+    expect((apps.match(/class="tag"/g) ?? []).length).toBe(1)
+  })
+  it('no list: Invited: 0, owner and admin only', () => {
+    expect(panelOf(P.renderPanel(inv({}), ctx), 'apps')).toContain('<span class="tag" title="p9m.allow: (nobody; owner and admin only)">Invited: 0</span>')
+  })
+  it('Details warns about an invalid or ignored p9m.allow, and invited without the Hub', () => {
+    expect(panelOf(P.renderPanel(inv({ allow_invalid: true }), ctx), 'settings')).toContain('web: p9m.allow is not valid; only the owner and the admin get in')
+    expect(panelOf(P.renderPanel(inv({ access: 'domain', allow_ignored: true }), ctx), 'settings')).toContain('web: p9m.allow is ignored: p9m.access is not invited')
+    expect(panelOf(P.renderPanel(inv({ invited_needs_hub: true }), ctx), 'settings')).toContain('web: p9m.access: invited needs the Hub (HUB_ENABLED); only the owner and the admin get in')
   })
 })
 

@@ -5,6 +5,7 @@ vi.mock('../../../services/wake', () => ({ findSandboxDirByHost: vi.fn((h: strin
 vi.mock('../../../services/sandboxPaths', () => ({ listSandboxDirs: vi.fn(() => { count.dirs++; return [{ name: 'p9m-shop', owner: 'bob@example.com', dir: '/x', legacy: false }] }) }))
 vi.mock('../../../services/docker', () => ({ getSandboxState: vi.fn(async () => { count.state++; return { status: 'running' } }) }))
 vi.mock('../../../services/appLinks', () => ({
+  rememberedAllow: vi.fn(() => null),
   rememberedAccess: vi.fn(() => { count.access++; return { 'shop-own': 'owner' } }),
   freshAccess: vi.fn(async () => { count.fresh++; return { 'shop-own': 'owner' } }),
 }))

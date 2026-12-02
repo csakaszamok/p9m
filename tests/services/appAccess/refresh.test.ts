@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 
 const calls: string[] = []
 vi.mock('../../../services/appLinks', () => ({
+  rememberedAllow: vi.fn(() => null),
   appLinks: vi.fn(async (n: string) => { calls.push(`read ${n}`); return [] }),
   forgetAppLinks: vi.fn((n: string) => { calls.push(`forget ${n}`) }),
   rememberedApps: vi.fn(() => null),

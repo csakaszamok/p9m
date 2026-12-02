@@ -1,8 +1,10 @@
 import { accessOfHost, type HostAccess } from './hosts'
-import { mayOpen } from './level'
+import { mayOpen, type Access } from './level'
+import { hubEnabled, hubUrl } from '../hub/config'
 import { userUrl } from '../userHost'
 import { APP_COOKIE, redeemTicket, readAppCookie, appCookieValue, appCookieHeader } from './sign'
 import { signedOutAt } from './signouts'
+import { sessionRole } from '../allowlist'
 
 /**
  * May this request open this sandbox app (p9m.access)? Traefik's forwardAuth asks for every request to a sandbox
@@ -14,8 +16,9 @@ export interface DecideDeps { access: (host: string) => Promise<HostAccess | nul
 const defaults: DecideDeps = { access: h => accessOfHost(h), env: process.env }
 export const LANDING = '/__p9m/auth'
 
-// Signing in for an app is the users' (USER_HOST when on)
-export const startUrl = (target: string, env: NodeJS.ProcessEnv = process.env) => `${userUrl(env)}/auth/app/start?rd=${encodeURIComponent(target)}`
+// Signing in for an app is the users' (USER_HOST when on); for an invited app, the Hub's (its people sign in there)
+export const startUrl = (target: string, env: NodeJS.ProcessEnv = process.env, access?: Access) =>
+  `${access === 'invited' && hubEnabled(env) ? hubUrl(env) : userUrl(env)}/auth/app/start?rd=${encodeURIComponent(target)}`
 
 export function withoutAppCookie(cookie: string): string {
   return cookie.split(';').map(c => c.trim()).filter(c => c && !c.startsWith(`${APP_COOKIE}=`)).join('; ')
@@ -23,6 +26,8 @@ export function withoutAppCookie(cookie: string): string {
 /** Every __p9m_app sent: a sibling app can set a junk one for the whole domain, which the browser sends first */
 const cookieValues = (cookie: string) => cookie.split(';').map(c => c.trim()).filter(c => c.startsWith(`${APP_COOKIE}=`)).map(c => c.slice(APP_COOKIE.length + 1))
 /** Issued before its user last signed out of Purgatorium: ended */
+/** The role a ticket or cookie carries, as it is now: one taken off OIDC_ADMIN_EMAILS is a user again at once */
+const asNow = <T extends { sub: string; role: 'user' | 'admin' }>(v: T, env: NodeJS.ProcessEnv): T => ({ ...v, role: sessionRole(v.sub, v.role, env) })
 const signedOutSince = (v: { sub: string; issuedAt: number }) => { const at = signedOutAt(v.sub); return at !== null && v.issuedAt < at }
 /** A path on this host only: "/…", not "//…" or "/\…" (another host) */
 const localPath = (p: string | null) => p && p.startsWith('/') && !p.startsWith('//') && !p.startsWith('/\\') ? p : '/'
@@ -37,17 +42,18 @@ export async function decide(r: { host: string; proto: string; uri: string; cook
   if (a.access === 'public') return { status: 200, headers: { Cookie: r.cookie, 'X-P9m-User': '' } }
   const url = new URL(r.uri || '/', `${proto}://${host}`)
   if (url.pathname === LANDING) {
-    const viewer = redeemTicket(url.searchParams.get('ticket') ?? '', host)
-    if (viewer && !signedOutSince(viewer) && mayOpen(a.access, viewer, a.owner, d.env)) {
+    const redeemed = redeemTicket(url.searchParams.get('ticket') ?? '', host)
+    const viewer = redeemed && asNow(redeemed, d.env)
+    if (viewer && !signedOutSince(viewer) && mayOpen(a.access, viewer, a.owner, d.env, a.allow ?? [])) {
       return { status: 302, headers: { Location: `${proto}://${host}${localPath(url.searchParams.get('rd'))}`, 'Set-Cookie': appCookieHeader(appCookieValue(host, { sub: viewer.sub, role: viewer.role }, Date.now(), viewer.cookieS, viewer.issuedAt), proto === 'https', viewer.cookieS), 'Cache-Control': 'no-store' } }
     }
-    return { status: 302, headers: { Location: startUrl(`${proto}://${host}/`, d.env), 'Cache-Control': 'no-store' } }
+    return { status: 302, headers: { Location: startUrl(`${proto}://${host}/`, d.env, a.access), 'Cache-Control': 'no-store' } }
   }
-  const viewer = cookieValues(r.cookie).map(v => readAppCookie(v, host)).find(v => v && !signedOutSince(v) && mayOpen(a.access, v, a.owner, d.env)) ?? null
-  if (viewer && mayOpen(a.access, viewer, a.owner, d.env)) {
+  const viewer = cookieValues(r.cookie).map(v => readAppCookie(v, host)).map(v => v && asNow(v, d.env)).find(v => v && !signedOutSince(v) && mayOpen(a.access, v, a.owner, d.env, a.allow ?? [])) ?? null
+  if (viewer && mayOpen(a.access, viewer, a.owner, d.env, a.allow ?? [])) {
     return { status: 200, headers: { Cookie: withoutAppCookie(r.cookie), 'X-P9m-User': viewer.sub } }
   }
   // No cookie, or one of a user who may not open it: to Purgatorium, which signs in, or shows the refusal page
   // and issues no ticket (so no redirect loop)
-  return { status: 302, headers: { Location: startUrl(`${proto}://${host}${url.pathname}${url.search}`, d.env), 'Cache-Control': 'no-store' } }
+  return { status: 302, headers: { Location: startUrl(`${proto}://${host}${url.pathname}${url.search}`, d.env, a.access), 'Cache-Control': 'no-store' } }
 }

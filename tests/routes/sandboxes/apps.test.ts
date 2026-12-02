@@ -26,7 +26,8 @@ vi.mock('../../../services/appLinks', () => ({
   // What it had when it last ran: its p9m.access
   rememberedApps: vi.fn((n: string) => n === 'p9m-down' ? [{ url: 'down-inner-web-port8080.lvh.me', port: 8080, service: 'web', project: 'inner', access: 'owner' }] : null),
 }))
-vi.mock('../../../services/appProbe', () => ({
+vi.mock('../../../services/appProbe', async () => ({
+  allowFields: (await vi.importActual<typeof import('../../../services/appProbe')>('../../../services/appProbe')).allowFields,
   appStatuses: vi.fn(async (_n: string, links: Array<{ url: string; port: number }>) => links.map(l => ({ ...l, answers: false }))),
 }))
 vi.mock('../../../services/hub/list', () => ({

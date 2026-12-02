@@ -68,6 +68,25 @@ describe('appStatuses: app access', () => {
     expect(out.map(o => [o.access, o.access_invalid ?? false])).toEqual([['owner', true], ['public', false]])
   })
 
+  it('keeps p9m.allow and its marks; an invited app without the Hub is marked', async () => {
+    const { appStatuses, forgetAppStatuses } = await import('../../services/appProbe')
+    const links = [
+      { url: 'a.lvh.me', port: 1, service: 'a', access: 'invited' as const, allow: ['anna@customer.com'] },
+      { url: 'b.lvh.me', port: 2, service: 'b', access: 'invited' as const, allow_invalid: true as const },
+      { url: 'c.lvh.me', port: 3, service: 'c', access: 'domain' as const, allow_ignored: true as const },
+    ]
+    vi.stubEnv('HUB_ENABLED', 'true')
+    forgetAppStatuses()
+    const on = await appStatuses('p9m-allow', links, { probe: async () => true, now: () => 1 })
+    expect(on.map(o => [o.allow, o.allow_invalid, o.allow_ignored, o.invited_needs_hub])).toEqual([
+      [['anna@customer.com'], undefined, undefined, undefined], [undefined, true, undefined, undefined], [undefined, undefined, true, undefined]])
+    vi.stubEnv('HUB_ENABLED', 'false')
+    forgetAppStatuses()
+    const off = await appStatuses('p9m-allow', links, { probe: async () => true, now: () => 1 })
+    expect(off.map(o => o.invited_needs_hub)).toEqual([true, true, undefined])
+    vi.unstubAllEnvs()
+  })
+
   it("keeps each link's compose project", async () => {
     const { appStatuses, forgetAppStatuses } = await import('../../services/appProbe')
     forgetAppStatuses()

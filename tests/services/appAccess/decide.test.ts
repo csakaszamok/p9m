@@ -131,3 +131,59 @@ describe('/auth/app', () => {
     })
   })
 })
+
+describe('/auth/app: invited apps', () => {
+  const anna = { sub: 'anna@customer.com', role: 'user' as const }
+  const ienv = { HOST_DOMAIN: 'example.com', PUBLIC_URL: 'https://p9m.example.com', USER_HOST: 'off', HUB_ENABLED: 'true', OIDC_ALLOWED_EMAILS: 'bob@example.com', HUB_ALLOWED_DOMAINS: 'customer.com' } as NodeJS.ProcessEnv
+  const lists: Record<string, string[]> = { 'shop-a.example.com': ['anna@customer.com'], 'shop-b.example.com': ['dora@customer.com'] }
+  const ideps = (env = ienv) => ({ access: async (h: string) => lists[h] ? { sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'invited' as const, allow: lists[h] } : null, env })
+  beforeEach(() => {
+    vi.stubEnv('APP_ACCESS_KEY_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'acc-')), 'k'))
+    vi.stubEnv('APP_SIGNOUTS_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'so-')), 'app-signouts.json'))
+    _resetSign()
+    _resetSignOuts()
+  })
+  it('no cookie: to the Hub to sign in, with the whole address', async () => {
+    const r = await decide(req('shop-a.example.com', '/x?y=1'), ideps())
+    expect(r.status).toBe(302)
+    expect(r.headers.Location).toBe('https://hub.example.com/auth/app/start?rd=' + encodeURIComponent('https://shop-a.example.com/x?y=1'))
+  })
+  it('a listed person with the app cookie: 200 as themself', async () => {
+    const r = await decide(req('shop-a.example.com', '/', `__p9m_app=${appCookieValue('shop-a.example.com', anna)}`), ideps())
+    expect(r).toEqual({ status: 200, headers: { Cookie: '', 'X-P9m-User': 'anna@customer.com' } })
+  })
+  it("their cookie for app A does not open app B, whose list lacks them", async () => {
+    const r = await decide(req('shop-b.example.com', '/', `__p9m_app=${appCookieValue('shop-a.example.com', anna)}`), ideps())
+    expect(r.status).toBe(302)
+  })
+  it('taken off the Hub lists: out at the next request', async () => {
+    const r = await decide(req('shop-a.example.com', '/', `__p9m_app=${appCookieValue('shop-a.example.com', anna)}`), ideps({ ...ienv, HUB_ALLOWED_DOMAINS: '' }))
+    expect(r.status).toBe(302)
+  })
+  it('a ticket for a listed person sets the cookie', async () => {
+    const r = await decide(req('shop-a.example.com', `/__p9m/auth?ticket=${encodeURIComponent(issueTicket('shop-a.example.com', anna))}&rd=%2Fx`), ideps())
+    expect(r.status).toBe(302)
+    expect(r.headers.Location).toBe('https://shop-a.example.com/x')
+    expect(r.headers['Set-Cookie']).toMatch(/__p9m_app=/)
+  })
+  it('without the Hub: the hop goes to Purgatorium (as owner)', async () => {
+    const r = await decide(req('shop-a.example.com', '/'), ideps({ ...ienv, HUB_ENABLED: 'false' }))
+    expect(r.headers.Location).toBe('https://p9m.example.com/auth/app/start?rd=' + encodeURIComponent('https://shop-a.example.com/'))
+  })
+})
+
+describe('/auth/app: an admin cookie of someone no longer an admin', () => {
+  beforeEach(() => {
+    vi.stubEnv('APP_ACCESS_KEY_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'acc-')), 'k'))
+    vi.stubEnv('APP_SIGNOUTS_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'so-')), 'app-signouts.json'))
+    _resetSign()
+    _resetSignOuts()
+  })
+  it('taken off OIDC_ADMIN_EMAILS: their cookie no longer opens an owner app at the next request', async () => {
+    const boss = { sub: 'boss@example.com', role: 'admin' as const }
+    const env = { HOST_DOMAIN: 'example.com', PUBLIC_URL: 'https://p9m.example.com', USER_HOST: 'off', OIDC_ALLOWED_EMAILS: 'bob@example.com,boss@example.com' } as NodeJS.ProcessEnv
+    const cookie = `__p9m_app=${appCookieValue('shop-own.example.com', boss)}`
+    expect((await decide(req('shop-own.example.com', '/', cookie), { ...deps, env: { ...env, OIDC_ADMIN_EMAILS: 'boss@example.com' } })).status).toBe(200)
+    expect((await decide(req('shop-own.example.com', '/', cookie), { ...deps, env })).status).toBe(302)
+  })
+})

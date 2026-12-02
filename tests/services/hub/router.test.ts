@@ -122,3 +122,43 @@ describe('handleHub: About', () => {
     expect(await (await get('/', as('anna@example.com'))).text()).toContain('href="/about"')
   })
 })
+
+describe('the Hub: signing out', () => {
+  it('ends that person\'s app cookies (a sign-out is recorded)', async () => {
+    process.env.APP_SIGNOUTS_FILE = path.join(dir, 'app-signouts.json')
+    const { signedOutAt, _resetSignOuts } = await import('../../../services/appAccess/signouts')
+    _resetSignOuts()
+    const r = await send('POST', '/logout', as('peter@example.com'))
+    expect(r.status).toBe(303)
+    expect(signedOutAt('peter@example.com')).not.toBeNull()
+  })
+})
+
+describe('the Hub: invited apps', () => {
+  const inv: HubEntry = { ...app, id: 'shop-inv.example.com', url: 'https://shop-inv.example.com', title: 'Invited', access: 'invited', allow: ['peter@example.com'], owner: 'anna@example.com' }
+  const both = { entries: async () => [app, inv] }
+  const getB = (p: string, headers: Record<string, string> = {}) => handleHub(new Request(`https://hub.example.com${p}`, { headers }), both)
+  it('visibleTo: the owner, the admin and listed people; nobody else', async () => {
+    const { visibleTo } = await import('../../../services/hub/router')
+    process.env.OIDC_ADMIN_EMAILS = 'boss@example.com'
+    expect(visibleTo(inv, 'anna@example.com')).toBe(true)
+    expect(visibleTo(inv, 'admin')).toBe(true)
+    expect(visibleTo(inv, 'boss@example.com')).toBe(true)
+    expect(visibleTo(inv, 'Peter@Example.com')).toBe(true)
+    expect(visibleTo(inv, 'zoe@example.com')).toBe(false)
+    delete process.env.OIDC_ADMIN_EMAILS
+  })
+  it('/api/hub: listed for a listed viewer, without the allow list; not for anyone else', async () => {
+    const mine = await (await getB('/api/hub', as('peter@example.com'))).json()
+    const got = mine.apps.find((a: { id: string }) => a.id === 'shop-inv.example.com')
+    expect(got).toBeTruthy()
+    expect(got).not.toHaveProperty('allow')
+    const other = await (await getB('/api/hub', as('zoe@example.com'))).json()
+    expect(other.apps.map((a: { id: string }) => a.id)).toEqual(['shop-web.example.com'])
+  })
+  it('never in the feeds', async () => {
+    const key = createFeedKey()
+    expect(await (await getB(`/feed.xml?key=${key}`)).text()).not.toContain('shop-inv')
+    expect(await (await getB(`/feed.json?key=${key}`)).text()).not.toContain('shop-inv')
+  })
+})

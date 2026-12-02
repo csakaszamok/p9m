@@ -36,3 +36,34 @@ describe('access levels', () => {
     expect(mayOpen('owner', admin, 'bob@example.com', env())).toBe(true)
   })
 })
+
+describe('invited', () => {
+  const ienv = env({ HUB_ENABLED: 'true', OIDC_ALLOWED_EMAILS: 'bob@example.com,carl@example.com', HUB_ALLOWED_DOMAINS: 'customer.com' })
+  it('invited: the owner, the admin, and listed people the Hub allows', () => {
+    const allow = ['anna@customer.com', 'carl@example.com']
+    expect(mayOpen('invited', { sub: 'bob@example.com', role: 'user' }, 'bob@example.com', ienv, allow)).toBe(true)
+    expect(mayOpen('invited', { sub: 'admin', role: 'admin' }, 'bob@example.com', ienv, allow)).toBe(true)
+    expect(mayOpen('invited', { sub: 'anna@customer.com', role: 'user' }, 'bob@example.com', ienv, allow)).toBe(true)
+    expect(mayOpen('invited', { sub: 'carl@example.com', role: 'user' }, 'bob@example.com', ienv, allow)).toBe(true)
+  })
+  it('invited: not listed, or listed but off the Hub lists: no', () => {
+    expect(mayOpen('invited', { sub: 'dora@customer.com', role: 'user' }, 'bob@example.com', ienv, ['anna@customer.com'])).toBe(false)
+    expect(mayOpen('invited', { sub: 'carl@example.com', role: 'user' }, 'bob@example.com', ienv, [])).toBe(false)
+    expect(mayOpen('invited', { sub: 'eve@other.com', role: 'user' }, 'bob@example.com', ienv, ['eve@other.com'])).toBe(false)
+    expect(mayOpen('invited', null, 'bob@example.com', ienv, ['anna@customer.com'])).toBe(false)
+  })
+  it('invited without the Hub: as owner', () => {
+    const off = { ...ienv, HUB_ENABLED: 'false' }
+    expect(mayOpen('invited', { sub: 'anna@customer.com', role: 'user' }, 'bob@example.com', off, ['anna@customer.com'])).toBe(false)
+    expect(mayOpen('invited', { sub: 'bob@example.com', role: 'user' }, 'bob@example.com', off, [])).toBe(true)
+  })
+  it('a Hub viewer still cannot open a domain app', () => {
+    expect(mayOpen('domain', { sub: 'anna@customer.com', role: 'user' }, 'bob@example.com', ienv, ['anna@customer.com'])).toBe(false)
+  })
+  it('accessOfLabel and APPS_ACCESS_DEFAULT accept invited; it ranks below owner', () => {
+    expect(accessOfLabel('Invited', env())).toEqual({ access: 'invited', invalid: false })
+    expect(accessDefault(env({ APPS_ACCESS_DEFAULT: 'invited' }))).toBe('invited')
+    expect(mostRestrictive(['domain', 'invited'], env())).toBe('invited')
+    expect(mostRestrictive(['invited', 'owner'], env())).toBe('owner')
+  })
+})
