@@ -39,7 +39,9 @@ const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
 const NOOP = { headers: { customRequestHeaders: { 'X-P9m-User': '' } } }
 const AUTH = { forwardAuth: { address: 'http://p9m-internal:3001/auth/app', trustForwardHeader: true, authResponseHeaders: ['X-P9m-User', 'Cookie'] } }
 
-export function traefikAccessConfig(deps: Partial<TraefikDeps> = {}) {
+type Section = Record<string, object>
+
+export function traefikAccessConfig(deps: Partial<TraefikDeps> = {}): { http: { middlewares?: Section; routers?: Section } } {
   const d = { ...(deps.problem && deps.running && deps.grants && deps.env ? {} as TraefikDeps : defaults()), ...deps } as TraefikDeps
   const middlewares: Record<string, object> = {}
   const routers: Record<string, object> = {}
@@ -60,7 +62,11 @@ export function traefikAccessConfig(deps: Partial<TraefikDeps> = {}) {
       middlewares[`apphost-${id}`] = { headers: { customRequestHeaders: { Host: l.url.toLowerCase() } } }
     }
   }
-  return { http: { middlewares, routers } }
+  // Traefik refuses the whole configuration when a section is an empty map, so an empty one is left out
+  const http: { middlewares?: Section; routers?: Section } = {}
+  if (Object.keys(middlewares).length) http.middlewares = middlewares
+  if (Object.keys(routers).length) http.routers = routers
+  return { http }
 }
 
 export interface RefreshDeps { running: () => Promise<string[]>; links: (name: string) => Promise<unknown> }
