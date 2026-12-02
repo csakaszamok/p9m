@@ -679,6 +679,11 @@ describe('Apps: invited', () => {
   it('no list: Invited: 0, owner and admin only', () => {
     expect(panelOf(P.renderPanel(inv({}), ctx), 'apps')).toContain('<span class="tag" title="p9m.allow: (nobody; owner and admin only)">Invited: 0</span>')
   })
+  it('the Hub off: Owner only, saying why, never Invited', () => {
+    const apps = panelOf(P.renderPanel(inv({ allow: ['anna@customer.com'], invited_needs_hub: true }), ctx), 'apps')
+    expect(apps).toContain('<span class="tag" title="p9m.access: invited, but the Hub is off (HUB_ENABLED): only the owner and the admin get in">Owner only</span>')
+    expect(apps).not.toContain('Invited:')
+  })
   it('Details warns about an invalid or ignored p9m.allow, and invited without the Hub', () => {
     expect(panelOf(P.renderPanel(inv({ allow_invalid: true }), ctx), 'settings')).toContain('web: p9m.allow is not valid; only the owner and the admin get in')
     expect(panelOf(P.renderPanel(inv({ access: 'domain', allow_ignored: true }), ctx), 'settings')).toContain('web: p9m.allow is ignored: p9m.access is not invited')

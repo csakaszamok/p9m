@@ -17,7 +17,7 @@ const apps: Record<string, HostAccess> = {
   'shop-pub.example.com': { sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'public' },
 }
 const deps = (sub: string | null, e = env) => ({
-  session: () => sub ? { sub, name: null, exp: Math.floor(Date.now() / 1000) + 7 * 24 * 3600 } : null,
+  session: () => sub ? { sub, name: null, exp: Math.floor(Date.now() / 1000) + 7 * 24 * 3600, iat: Date.now() } : null,
   access: async (h: string) => apps[h.replace(/:\d+$/, '')] ?? null,
   env: e,
 })

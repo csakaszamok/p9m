@@ -4,7 +4,8 @@
  * makes the whole label count as empty: closed, not open.
  */
 const DOMAIN = '[a-z0-9-]+(\\.[a-z0-9-]+)+'
-const EMAIL = new RegExp(`^[a-z0-9._%+-]+@${DOMAIN}$`)
+// The local part as people have it, an apostrophe too (o'brien@…); never a star, a space or angle brackets
+const EMAIL = new RegExp(`^[a-z0-9._%+'-]+@${DOMAIN}$`)
 const AT_DOMAIN = new RegExp(`^@${DOMAIN}$`)
 const MAX = 200
 

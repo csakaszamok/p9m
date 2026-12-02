@@ -97,7 +97,7 @@
       const a = apps.get(url) || {}
       const i = tcp.findIndex(t => firstLabel(t.address) === `${firstLabel(url)}-tcp`)
       const own = i >= 0 ? tcp.splice(i, 1)[0] : null
-      return { service: a.service || firstLabel(url), project: a.project, url, answers: a.answers ?? null, ...(a.access ? { access: a.access } : {}), ...(a.allow ? { allow: a.allow } : {}), ...(a.also ? { also: a.also } : {}), tcp: own }
+      return { service: a.service || firstLabel(url), project: a.project, url, answers: a.answers ?? null, ...(a.access ? { access: a.access } : {}), ...(a.allow ? { allow: a.allow } : {}), ...(a.invited_needs_hub ? { invited_needs_hub: true } : {}), ...(a.also ? { also: a.also } : {}), tcp: own }
     })
     // A service name in more than one compose project (web in each): the project in front tells them apart
     const projectsOf = new Map()
@@ -180,8 +180,10 @@
     const ACCESS_TAG = { owner: 'Owner only', domain: 'Your domain' }
     // The names the admin granted (no prefix) it also answers at
     const alsoLinks = r => (r.also || []).map(h => ` <a class="muted" href="${esc(`${ctx.protocol}//${h}`)}" target="_blank" rel="noopener">also at ${esc(h)} ↗</a>`).join('')
-    // Invited: how many entries its p9m.allow has, the entries in the title
-    const accessTag = r => r.access === 'invited'
+    // Invited: how many entries its p9m.allow has, the entries in the title; the Hub off: owner only, as it works
+    const accessTag = r => r.access === 'invited' && r.invited_needs_hub
+      ? ' <span class="tag" title="p9m.access: invited, but the Hub is off (HUB_ENABLED): only the owner and the admin get in">Owner only</span>'
+      : r.access === 'invited'
       ? ` <span class="tag" title="p9m.allow: ${r.allow && r.allow.length ? esc(r.allow.join(', ')) : '(nobody; owner and admin only)'}">Invited: ${(r.allow || []).length}</span>`
       : ACCESS_TAG[r.access] ? ` <span class="tag" title="p9m.access: ${esc(r.access)}">${ACCESS_TAG[r.access]}</span>` : ''
     const body = rows.map(r => `<tr>
