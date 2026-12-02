@@ -1746,7 +1746,7 @@
 <tr>
 <td><code>APPS_ACCESS_DEFAULT</code></td>
 <td><code>owner</code></td>
-<td>Who opens a sandbox app without a <code>p9m.access</code> label: <code>owner</code> (its sandbox's owner and the admin), <code>domain</code> (anyone who can sign in to Purgatorium) or <code>public</code> (anyone; the default before 0.12.12) (see <a href="../app-access/">App access</a>)</td>
+<td>Who opens a sandbox app without a <code>p9m.access</code> label: <code>owner</code> (its sandbox's owner and the admin), <code>domain</code> (anyone who can sign in to Purgatorium), <code>invited</code> (the people each app's <code>p9m.allow</code> lists, signed in on the Hub; with no list, the owner only) or <code>public</code> (anyone; the default before 0.12.12) (see <a href="../app-access/">App access</a>)</td>
 </tr>
 <tr>
 <td><code>APP_ACCESS_SECRET</code></td>

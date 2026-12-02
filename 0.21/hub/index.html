@@ -1885,7 +1885,7 @@
 <tr>
 <td>Viewers</td>
 <td><code>HUB_ALLOWED_DOMAINS</code>, <code>HUB_ALLOWED_EMAILS</code></td>
-<td>sign in to the Hub only</td>
+<td>sign in to the Hub only, and open the <code>invited</code> apps whose <code>p9m.allow</code> lists them (<a href="../app-access/#invited-people">Invited people</a>)</td>
 </tr>
 </tbody>
 </table>
@@ -1929,7 +1929,7 @@
 <h2 id="not-yet">Not yet<a class="headerlink" href="#not-yet" title="Permanent link">&para;</a></h2>
 <p>A webhook on new apps, a Hub per team (with teams), and a Hub open on the internal network without signing in are on the <a href="../roadmap/">roadmap</a>.</p>
 <h2 id="app-access">App access<a class="headerlink" href="#app-access" title="Permanent link">&para;</a></h2>
-<p>An app open only to its owner (<code>p9m.access: owner</code>, see <a href="../app-access/">App access</a>) is not published, even with <code>p9m.publish</code>: its <strong>Details</strong> tab says so. A <code>domain</code> app shows to Hub viewers who can sign in to Purgatorium itself; viewers allowed only on the Hub (<code>HUB_ALLOWED_DOMAINS</code>, <code>HUB_ALLOWED_EMAILS</code>) see public apps only. Opening a <code>domain</code> app makes the usual sign-in hop.</p>
+<p>An app open only to its owner (<code>p9m.access: owner</code>, see <a href="../app-access/">App access</a>) is not published, even with <code>p9m.publish</code>: its <strong>Details</strong> tab says so. A <code>domain</code> app shows to Hub viewers who can sign in to Purgatorium itself; viewers allowed only on the Hub (<code>HUB_ALLOWED_DOMAINS</code>, <code>HUB_ALLOWED_EMAILS</code>) see public apps only. An <code>invited</code> app shows only to the people who may open it (its owner, the admin, and those its <code>p9m.allow</code> lists), and never in the feeds. Opening a <code>domain</code> app makes the usual sign-in hop.</p>
 
 
 

@@ -2,11 +2,12 @@
 
 By default a web app in a sandbox opens only for its sandbox's owner (and the admin): an app is made public on purpose, not by forgetting a label. A builder chooses, app by app, who opens it, with a label on the app's container:
 
-| `p9m.access` | Who opens the app's web address                                                                                                      |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `public`     | Anyone.                                                                                                                              |
-| `domain`     | Anyone who can sign in to this Purgatorium (its sign-in allowlist, `OIDC_ALLOWED_DOMAINS` and `OIDC_ALLOWED_EMAILS`), and the admin. |
-| `owner`      | The sandbox's owner, and the admin.                                                                                                  |
+| `p9m.access` | Who opens the app's web address                                                                                                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `public`     | Anyone.                                                                                                                                                                                     |
+| `domain`     | Anyone who can sign in to this Purgatorium (its sign-in allowlist, `OIDC_ALLOWED_DOMAINS` and `OIDC_ALLOWED_EMAILS`), and the admin.                                                        |
+| `invited`    | The people its `p9m.allow` lists, who sign in on the [Hub](https://csakaszamok.github.io/p9m/0.21/hub/index.md); the sandbox's owner, and the admin. See [Invited people](#invited-people). |
+| `owner`      | The sandbox's owner, and the admin.                                                                                                                                                         |
 
 ```
 services:
@@ -18,7 +19,7 @@ services:
       p9m.access: public    # or domain; owner when there is no label
 ```
 
-An app without the label gets the server's default, `APPS_ACCESS_DEFAULT` (`owner` unless set; a company may set `domain`; `public` is how it was before 0.12.12). A value that is not one of the three (a typo such as `privat`) means `owner`, and the sandbox's **Details** tab says so. The **App ports** tab marks each app that is not public: *Owner only*, *Your domain*.
+An app without the label gets the server's default, `APPS_ACCESS_DEFAULT` (`owner` unless set; a company may set `domain`; `public` is how it was before 0.12.12). A value that is not one of these (a typo such as `privat`) means `owner`, and the sandbox's **Details** tab says so. The **App ports** tab marks each app that is not public: *Owner only*, *Your domain*, *Invited: 2*.
 
 ## What a visitor sees
 
@@ -53,6 +54,29 @@ The app sees the sandbox's owner in `X-P9m-User`. The owner signing out of Purga
 An installed app (Chrome's WebAPK, an iPhone's home screen) opens without the hop to Purgatorium as long as its cookie lasts: set `APP_COOKIE_HOURS=168` for an app used daily (a sign-in hop about once a week remains; it opens in the browser that one time).
 
 The installer fetches the manifest and the icons without the visitor's cookies, so an app behind `domain` or `owner` cannot hand them out itself. Serve the files the installer needs from a `public` app (its own container with `p9m.access: public`), and keep the app itself protected.
+
+## Invited people
+
+To let your own customers use an app, without them becoming builders (no sandboxes, no tokens, no console), make it `invited` and list them:
+
+```
+services:
+  web:
+    build: .
+    ports: ["8080:8080"]
+    labels:
+      p9m.access: invited
+      p9m.allow: "anna@customer.com,@partner.org"
+```
+
+- **Who gets in:** the sandbox's owner, the admin, and the people `p9m.allow` lists, if the administrator lets them sign in to the Hub at all (`HUB_ALLOWED_DOMAINS`, `HUB_ALLOWED_EMAILS`, or a builder's list). So a builder decides who may open their app, and the administrator decides who may sign in. A builder not on the list does not get in: `invited` does not include `domain`.
+- **`p9m.allow`:** a comma list of e-mail addresses and whole domains (`@partner.org` is that domain only, not its subdomains), case-insensitive, at most 200. One entry that is not valid makes the whole list empty (only the owner and the admin get in), and the sandbox's **Details** tab says so. No list: the owner and the admin only. On an app that is not `invited` the label is ignored, with a warning.
+- **Signing in:** they open the app's link; the app sends them to the Hub's sign-in page and, once signed in, straight back. They never need the Hub's list of apps, and Purgatorium's own sign-in refuses them. They sign in with the same single sign-on provider as the builders, so they need an account there: with Google, any Google account; with a company directory they cannot join, `invited` cannot let them in.
+- **The Hub must be on** (`HUB_ENABLED=true`, see [Hub](https://csakaszamok.github.io/p9m/0.21/hub/index.md)). Without it, an `invited` app opens only for its owner and the admin, and the **Details** tab says so.
+- **How long:** the app's cookie lasts `APP_COOKIE_HOURS`, never past the end of their Hub sign-in. **Signing out of the Hub** ends their app cookies. Taken off the Hub's lists, they are out at their next request; taken off `p9m.allow`, within about 12 seconds of the deploy.
+- The app sees them in `X-P9m-User`, as for the other levels, and an `invited` app has no TCP address, like any app that is not public.
+- A new or changed label applies within about 12 seconds, as for the other levels (see [Timing and failures](#timing-and-failures)); `invited` counts as not public there.
+- On the Hub, an `invited` app with `p9m.publish` shows only to the people who may open it, and never in the Hub's feeds.
 
 ## Streaming
 

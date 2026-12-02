@@ -1290,6 +1290,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#invited-people" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Invited people
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#streaming" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1829,6 +1840,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#invited-people" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Invited people
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#streaming" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1919,6 +1941,10 @@
 <td>Anyone who can sign in to this Purgatorium (its sign-in allowlist, <code>OIDC_ALLOWED_DOMAINS</code> and <code>OIDC_ALLOWED_EMAILS</code>), and the admin.</td>
 </tr>
 <tr>
+<td><code>invited</code></td>
+<td>The people its <code>p9m.allow</code> lists, who sign in on the <a href="../hub/">Hub</a>; the sandbox's owner, and the admin. See <a href="#invited-people">Invited people</a>.</td>
+</tr>
+<tr>
 <td><code>owner</code></td>
 <td>The sandbox's owner, and the admin.</td>
 </tr>
@@ -1932,7 +1958,7 @@
 <span class="w">    </span><span class="nt">labels</span><span class="p">:</span>
 <span class="w">      </span><span class="nt">p9m.access</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">public</span><span class="w">    </span><span class="c1"># or domain; owner when there is no label</span>
 </code></pre></div>
-<p>An app without the label gets the server's default, <code>APPS_ACCESS_DEFAULT</code> (<code>owner</code> unless set; a company may set <code>domain</code>; <code>public</code> is how it was before 0.12.12). A value that is not one of the three (a typo such as <code>privat</code>) means <code>owner</code>, and the sandbox's <strong>Details</strong> tab says so. The <strong>App ports</strong> tab marks each app that is not public: <em>Owner only</em>, <em>Your domain</em>.</p>
+<p>An app without the label gets the server's default, <code>APPS_ACCESS_DEFAULT</code> (<code>owner</code> unless set; a company may set <code>domain</code>; <code>public</code> is how it was before 0.12.12). A value that is not one of these (a typo such as <code>privat</code>) means <code>owner</code>, and the sandbox's <strong>Details</strong> tab says so. The <strong>App ports</strong> tab marks each app that is not public: <em>Owner only</em>, <em>Your domain</em>, <em>Invited: 2</em>.</p>
 <h2 id="what-a-visitor-sees">What a visitor sees<a class="headerlink" href="#what-a-visitor-sees" title="Permanent link">&para;</a></h2>
 <p>The first time someone opens an app that is not public, their browser makes a short hop to Purgatorium: they sign in if they are not signed in yet, and come straight back to the app. That gives them a cookie for that one app's address, for 8 hours (<code>APP_COOKIE_HOURS</code>, up to 7 days, never past the 7-day end of the Purgatorium sign-in it came from; the sign-in's idle timeout does not end it). Signing out of Purgatorium ends that person's app cookies on every app and device. Someone who may not open it sees a page that says so (<em>This app is open only to its owner</em>) and which account they are signed in with.</p>
 <p>Purgatorium's own sign-in never reaches an app: the cookie an app's address gets says only that this person may view this app, and Purgatorium takes it off every request before the app sees it, so an app cannot use it to act as its visitor.</p>
@@ -1952,6 +1978,26 @@ rm<span class="w"> </span>-f<span class="w"> </span><span class="s2">"</span><sp
 <h2 id="installable-apps-pwa">Installable apps (PWA)<a class="headerlink" href="#installable-apps-pwa" title="Permanent link">&para;</a></h2>
 <p>An installed app (Chrome's WebAPK, an iPhone's home screen) opens without the hop to Purgatorium as long as its cookie lasts: set <code>APP_COOKIE_HOURS=168</code> for an app used daily (a sign-in hop about once a week remains; it opens in the browser that one time).</p>
 <p>The installer fetches the manifest and the icons without the visitor's cookies, so an app behind <code>domain</code> or <code>owner</code> cannot hand them out itself. Serve the files the installer needs from a <code>public</code> app (its own container with <code>p9m.access: public</code>), and keep the app itself protected.</p>
+<h2 id="invited-people">Invited people<a class="headerlink" href="#invited-people" title="Permanent link">&para;</a></h2>
+<p>To let your own customers use an app, without them becoming builders (no sandboxes, no tokens, no console), make it <code>invited</code> and list them:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">services</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">web</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">build</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">.</span>
+<span class="w">    </span><span class="nt">ports</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">"8080:8080"</span><span class="p p-Indicator">]</span>
+<span class="w">    </span><span class="nt">labels</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">p9m.access</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">invited</span>
+<span class="w">      </span><span class="nt">p9m.allow</span><span class="p">:</span><span class="w"> </span><span class="s">"anna@customer.com,@partner.org"</span>
+</code></pre></div>
+<ul>
+<li><strong>Who gets in:</strong> the sandbox's owner, the admin, and the people <code>p9m.allow</code> lists, if the administrator lets them sign in to the Hub at all (<code>HUB_ALLOWED_DOMAINS</code>, <code>HUB_ALLOWED_EMAILS</code>, or a builder's list). So a builder decides who may open their app, and the administrator decides who may sign in. A builder not on the list does not get in: <code>invited</code> does not include <code>domain</code>.</li>
+<li><strong><code>p9m.allow</code>:</strong> a comma list of e-mail addresses and whole domains (<code>@partner.org</code> is that domain only, not its subdomains), case-insensitive, at most 200. One entry that is not valid makes the whole list empty (only the owner and the admin get in), and the sandbox's <strong>Details</strong> tab says so. No list: the owner and the admin only. On an app that is not <code>invited</code> the label is ignored, with a warning.</li>
+<li><strong>Signing in:</strong> they open the app's link; the app sends them to the Hub's sign-in page and, once signed in, straight back. They never need the Hub's list of apps, and Purgatorium's own sign-in refuses them. They sign in with the same single sign-on provider as the builders, so they need an account there: with Google, any Google account; with a company directory they cannot join, <code>invited</code> cannot let them in.</li>
+<li><strong>The Hub must be on</strong> (<code>HUB_ENABLED=true</code>, see <a href="../hub/">Hub</a>). Without it, an <code>invited</code> app opens only for its owner and the admin, and the <strong>Details</strong> tab says so.</li>
+<li><strong>How long:</strong> the app's cookie lasts <code>APP_COOKIE_HOURS</code>, never past the end of their Hub sign-in. <strong>Signing out of the Hub</strong> ends their app cookies. Taken off the Hub's lists, they are out at their next request; taken off <code>p9m.allow</code>, within about 12 seconds of the deploy.</li>
+<li>The app sees them in <code>X-P9m-User</code>, as for the other levels, and an <code>invited</code> app has no TCP address, like any app that is not public.</li>
+<li>A new or changed label applies within about 12 seconds, as for the other levels (see <a href="#timing-and-failures">Timing and failures</a>); <code>invited</code> counts as not public there.</li>
+<li>On the Hub, an <code>invited</code> app with <code>p9m.publish</code> shows only to the people who may open it, and never in the Hub's feeds.</li>
+</ul>
 <h2 id="streaming">Streaming<a class="headerlink" href="#streaming" title="Permanent link">&para;</a></h2>
 <p>An app's web address passes a response on as the app writes it: Server-Sent Events and streamed answers work behind <code>domain</code> and <code>owner</code> as well. A long-open stream or WebSocket does not by itself keep a sandbox awake: without other web requests it sleeps after its idle timeout and the connection drops, so a client should reconnect.</p>
 <h2 id="not-covered">Not covered<a class="headerlink" href="#not-covered" title="Permanent link">&para;</a></h2>
