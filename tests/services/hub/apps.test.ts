@@ -104,3 +104,12 @@ describe('hubAppsOf: invited', () => {
     expect(apps.map(a => [a.service, a.access, a.allow])).toEqual([['web', 'invited', ['anna@customer.com']], ['bad', 'invited', []]])
   })
 })
+
+describe('hubAppsOf: a granted app name', () => {
+  it('Open goes to the short address; the id stays the long one', () => {
+    const { apps } = hubAppsOf('shop', [c('web', { 'p9m.publish': 'true', 'p9m.subdomain': 'aaa' }, [web(8080)])], 'example.com', 'https', ['aaa'])
+    expect(apps[0]).toMatchObject({ id: 'shop-aaa.example.com', url: 'https://aaa.example.com' })
+    const none = hubAppsOf('shop', [c('web', { 'p9m.publish': 'true', 'p9m.subdomain': 'aaa' }, [web(8080)])], 'example.com', 'https')
+    expect(none.apps[0].url).toBe('https://shop-aaa.example.com')
+  })
+})

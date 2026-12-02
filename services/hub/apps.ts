@@ -1,6 +1,8 @@
 import { frpcName, ALL_INTERFACES, type InnerContainer } from '../tcpNames'
 import { accessOfLabel } from '../appAccess/level'
 import { parseAllow } from '../appAccess/allow'
+import { grantCovers } from '../appNames'
+import { subdomainOf } from '../subdomain'
 
 /** p9m.publish: "true" (any case) or "1" publishes; anything else does not. */
 export const publishes = (v: string | undefined) => v !== undefined && (v.toLowerCase() === 'true' || v === '1')
@@ -15,6 +17,11 @@ export function appImagePath(label: string | undefined): string | null {
   return v && v.startsWith('/') && !v.startsWith('//') && !/[\\\s]/.test(v) ? v : null
 }
 
+const shortOf = (labels: Record<string, string>, grants: string[]): string | null => {
+  const l = subdomainOf(labels)?.toLowerCase()
+  return l && !/-(tcp|docker)$/.test(l) && grants.some(g => grantCovers(g, l)) ? l : null
+}
+
 const MAX_TITLE = 80
 const MAX_DESCRIPTION = 280
 const DNS_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
@@ -24,7 +31,7 @@ const DNS_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
  * (foxglove's frpc names, the lowest port published on all interfaces); a published container with no such port
  * has no web address and is listed in `unlinked` instead.
  */
-export function hubAppsOf(instance: string, containers: InnerContainer[], domain: string, scheme: 'http' | 'https'): { apps: HubApp[]; unlinked: string[]; badImage: string[]; ownerOnly: string[] } {
+export function hubAppsOf(instance: string, containers: InnerContainer[], domain: string, scheme: 'http' | 'https', grants: string[] = []): { apps: HubApp[]; unlinked: string[]; badImage: string[]; ownerOnly: string[] } {
   const apps: HubApp[] = []
   const unlinked: string[] = []
   // Published with a p9m.image that is not a path inside the app (a URL, say): ignored, and said on the Apps tab
@@ -48,7 +55,8 @@ export function hubAppsOf(instance: string, containers: InnerContainer[], domain
     seen.add(id)
     apps.push({
       id,
-      url: `${scheme}://${id}`,
+      // A name the admin granted (no prefix): Open goes there; the id stays the prefixed address
+      url: `${scheme}://${shortOf(ct.Labels, grants) ? `${shortOf(ct.Labels, grants)}.${domain}` : id}`,
       title: (ct.Labels['p9m.title']?.trim() || service).slice(0, MAX_TITLE),
       description: (ct.Labels['p9m.description']?.trim() ?? '').slice(0, MAX_DESCRIPTION),
       service,

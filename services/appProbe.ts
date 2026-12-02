@@ -1,6 +1,7 @@
 import http from 'http'
 import type { AppLink } from './appLinks'
 import { hubEnabled } from './hub/config'
+import { readGrants, alsoHosts } from './appNames'
 import type { Access } from './appAccess/level'
 
 /** Whether something answers HTTP on host:port (any status, a 404 too); refused, silent or not HTTP: false. */
@@ -22,7 +23,7 @@ export function probeHttp(host: string, port: number, timeoutMs = 2000): Promise
 
 /** allow…: p9m.allow of an invited app and its marks; invited_needs_hub: invited while the Hub is off (so: owner) */
 export interface AllowFields { allow?: string[]; allow_invalid?: true; allow_ignored?: true; invited_needs_hub?: true }
-export interface AppStatus extends AllowFields { url: string; port: number | null; service: string | null; answers: boolean | null; project?: string; access?: Access; access_invalid?: true }
+export interface AppStatus extends AllowFields { also?: string[]; url: string; port: number | null; service: string | null; answers: boolean | null; project?: string; access?: Access; access_invalid?: true }
 
 /** A link's p9m.allow fields for the API (the sandbox record is the owner's and the admin's only) */
 export function allowFields(l: Pick<AppLink, 'access' | 'allow' | 'allow_invalid' | 'allow_ignored'>, env: NodeJS.ProcessEnv = process.env): AllowFields {
@@ -43,8 +44,9 @@ export async function appStatuses(
   const key = links.map(l => `${l.url}:${l.port}`).join(',')
   const hit = cache.get(name)
   if (hit && hit.key === key && now() - hit.at < TTL_MS) return hit.apps
+  const grants = readGrants(name)
   const apps = await Promise.all(links.map(async l => ({ url: l.url, port: l.port, service: l.service, answers: await probe(name, l.port), ...(l.project ? { project: l.project } : {}),
-    ...(l.access ? { access: l.access } : {}), ...(l.access_invalid ? { access_invalid: true as const } : {}), ...allowFields(l) })))
+    ...(l.access ? { access: l.access } : {}), ...(l.access_invalid ? { access_invalid: true as const } : {}), ...allowFields(l), ...(alsoHosts(l, grants).length ? { also: alsoHosts(l, grants) } : {}) })))
   cache.set(name, { at: now(), key, apps })
   return apps
 }

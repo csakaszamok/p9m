@@ -4,6 +4,7 @@ import { writeFileAtomic } from './atomicWrite'
 import { listSandboxDirs, sandboxDir } from './sandboxPaths'
 import { appsDomain } from './domains'
 import { ownHosts } from './uiHost'
+import { rawNameOf } from './naming'
 
 /**
  * App names the admin grants a sandbox, without its prefix: a name (`aaa`) or a pattern (`aaa-*`). An app whose
@@ -124,4 +125,17 @@ export function shortHostTarget(host: string, grants: Array<{ sandbox: string; g
   if (!LABEL.test(label)) return null
   const owners = [...new Set(grants.filter(g => grantCovers(g.grant, label)).map(g => g.sandbox))]
   return owners.length === 1 ? { sandbox: owners[0], label } : null
+}
+
+/** The short addresses an app answers at: its p9m.subdomain, when one of the sandbox's grants covers it */
+export function alsoHosts(link: { subdomain?: string }, grants: string[], env: NodeJS.ProcessEnv = process.env): string[] {
+  const l = link.subdomain
+  return l && !/-(tcp|docker)$/.test(l) && grants.some(g => grantCovers(g, l)) ? [`${l}.${appsDomain(env)}`] : []
+}
+
+/** The sandbox's grants that may not be routed now, and why (a later clash: a new sandbox, a host setting, a hand edit) */
+export function inactiveGrants(name: string, env: NodeJS.ProcessEnv = process.env): Array<{ name: string; reason: string }> {
+  const others = allGrants().filter(g => g.sandbox !== name).map(g => g.grant)
+  const rawNames = listSandboxDirs().filter(e => e.name !== name).map(e => rawNameOf(e.name)).filter((r): r is string => !!r)
+  return readGrants(name).flatMap(g => { const reason = grantProblem(g, { rawNames, others, env }); return reason ? [{ name: g, reason }] : [] })
 }
