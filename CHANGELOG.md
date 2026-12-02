@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.21.7] - 2026-12-02
+
+Upgrading from 0.21.6: `docker compose pull && docker compose up -d` where `.env` has `P9M_VERSION=0.21`; otherwise first download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml`, which names this version.
+
 ### Added
 
 - **App names without the sandbox prefix:** the admin grants a sandbox names (`shop`) or patterns (`shop-*`) on its **Details** tab, or with `PUT /sandboxes/:name/app-names`. An app whose `p9m.subdomain` one covers also answers at `shop.<domain>`, with its own access level, sleep and wake; its prefixed address stays. Names that would overlap another sandbox or Purgatorium's own are refused, and a sandbox name a grant holds cannot be created. See [Isolation and TCP addresses](https://csakaszamok.github.io/p9m/latest/networking/#names-without-the-sandbox-prefix).
