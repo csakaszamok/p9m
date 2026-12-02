@@ -133,9 +133,26 @@ export function alsoHosts(link: { subdomain?: string }, grants: string[], env: N
   return l && !/-(tcp|docker)$/.test(l) && grants.some(g => grantCovers(g, l)) ? [`${l}.${appsDomain(env)}`] : []
 }
 
+/** The context a sandbox's grant is checked in: every sandbox's raw name, its own included (a grant inside its own
+ * prefix would be its own router's address), and the other sandboxes' grants */
+export function grantContextFor(sandbox: string, sandboxes: string[], grants: Array<{ sandbox: string; grant: string }>, env: NodeJS.ProcessEnv = process.env): GrantContext {
+  return { rawNames: sandboxes.map(n => rawNameOf(n)).filter((r): r is string => !!r), others: grants.filter(g => g.sandbox !== sandbox).map(g => g.grant), env }
+}
+
 /** The sandbox's grants that may not be routed now, and why (a later clash: a new sandbox, a host setting, a hand edit) */
 export function inactiveGrants(name: string, env: NodeJS.ProcessEnv = process.env): Array<{ name: string; reason: string }> {
-  const others = allGrants().filter(g => g.sandbox !== name).map(g => g.grant)
-  const rawNames = listSandboxDirs().filter(e => e.name !== name).map(e => rawNameOf(e.name)).filter((r): r is string => !!r)
-  return readGrants(name).flatMap(g => { const reason = grantProblem(g, { rawNames, others, env }); return reason ? [{ name: g, reason }] : [] })
+  const c = grantContextFor(name, listSandboxDirs().map(e => e.name), allGrants(), env)
+  return readGrants(name).flatMap(g => { const reason = grantProblem(g, c); return reason ? [{ name: g, reason }] : [] })
+}
+
+/** Every sandbox's grants that may be used now (the others are shown as not active, and resolve nothing) */
+export function allActiveGrants(env: NodeJS.ProcessEnv = process.env): Array<{ sandbox: string; grant: string }> {
+  const names = listSandboxDirs().map(e => e.name)
+  const all = allGrants()
+  return all.filter(g => grantProblem(g.grant, grantContextFor(g.sandbox, names, all, env)) === null)
+}
+
+/** One sandbox's grants that may be used now */
+export function activeGrants(name: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  return allActiveGrants(env).filter(g => g.sandbox === name).map(g => g.grant)
 }

@@ -1,7 +1,7 @@
 import http from 'http'
 import type { AppLink } from './appLinks'
 import { hubEnabled } from './hub/config'
-import { readGrants, alsoHosts } from './appNames'
+import { activeGrants, alsoHosts } from './appNames'
 import type { Access } from './appAccess/level'
 
 /** Whether something answers HTTP on host:port (any status, a 404 too); refused, silent or not HTTP: false. */
@@ -44,7 +44,7 @@ export async function appStatuses(
   const key = links.map(l => `${l.url}:${l.port}`).join(',')
   const hit = cache.get(name)
   if (hit && hit.key === key && now() - hit.at < TTL_MS) return hit.apps
-  const grants = readGrants(name)
+  const grants = activeGrants(name)
   const apps = await Promise.all(links.map(async l => ({ url: l.url, port: l.port, service: l.service, answers: await probe(name, l.port), ...(l.project ? { project: l.project } : {}),
     ...(l.access ? { access: l.access } : {}), ...(l.access_invalid ? { access_invalid: true as const } : {}), ...allowFields(l), ...(alsoHosts(l, grants).length ? { also: alsoHosts(l, grants) } : {}) })))
   cache.set(name, { at: now(), key, apps })

@@ -3,7 +3,7 @@ import { sandboxMeta } from '../helpers/sandboxMeta'
 
 vi.mock('../../services/docker', () => ({ listManagedContainers: vi.fn().mockResolvedValue([]) }))
 let grants: Array<{ sandbox: string; grant: string }> = []
-vi.mock('../../services/appNames', async orig => ({ ...(await orig<typeof import('../../services/appNames')>()), allGrants: () => grants }))
+vi.mock('../../services/appNames', async orig => ({ ...(await orig<typeof import('../../services/appNames')>()), allGrants: () => grants, allActiveGrants: () => grants }))
 vi.mock('../../services/compose', () => ({ composeUp: vi.fn(), composeStart: vi.fn() }))
 let refusal: unknown = null
 vi.mock('../../services/quota', () => ({ reserveWake: vi.fn(async () => (refusal ? { ok: false, refusal } : { ok: true, release: () => {} })) }))

@@ -60,6 +60,10 @@ describe('PUT /sandboxes/<name>/app-names', () => {
     await put(req('p9m-shop', 'admin-secret', { names: ['bbb-*'] }))
     expect((await put(req('p9m-a1', 'admin-secret', { names: ['bbb-x'] }))).status).toBe(400)
   })
+  it("inside the sandbox's own prefix: 400 (its own router would answer there); its bare raw name is fine", async () => {
+    for (const n of ['a1-*', 'a1-x']) expect((await put(req('p9m-a1', 'admin-secret', { names: [n] }))).status, n).toBe(400)
+    expect((await put(req('p9m-a1', 'admin-secret', { names: ['a1'] }))).status).toBe(200)
+  })
   it('not a list of strings: 400; an unknown sandbox: 404', async () => {
     expect((await put(req('p9m-a1', 'admin-secret', { names: 'aaa' }))).status).toBe(400)
     expect((await put(req('p9m-zz', 'admin-secret', { names: ['aaa'] }))).status).toBe(404)

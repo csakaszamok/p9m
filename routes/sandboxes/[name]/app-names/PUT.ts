@@ -1,8 +1,7 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { listSandboxDirs } from '../../../../services/sandboxPaths'
-import { rawNameOf } from '../../../../services/naming'
-import { allGrants, validateGrants, writeGrants } from '../../../../services/appNames'
+import { allGrants, validateGrants, writeGrants, grantContextFor } from '../../../../services/appNames'
 
 export const openapi = {
   mcp: { name: 'set_sandbox_app_names' },
@@ -37,10 +36,8 @@ export default async (req: Request): Promise<Response> => {
     const msg = err instanceof Error ? err.message : 'error'
     return Response.json({ error: msg }, { status: msg.includes('not found') ? 404 : msg.includes('Invalid sandbox name') ? 400 : 500 })
   }
-  const self = rawNameOf(name)
-  const rawNames = listSandboxDirs().map(e => rawNameOf(e.name)).filter((r): r is string => !!r && r !== self)
-  const others = allGrants().filter(g => g.sandbox !== name).map(g => g.grant)
-  const v = validateGrants(names as string[], { rawNames, others, env: process.env })
+  // Every sandbox's addresses, its own included: inside its own prefix, its own router answers, not the grant
+  const v = validateGrants(names as string[], grantContextFor(name, listSandboxDirs().map(e => e.name), allGrants(), process.env))
   if ('error' in v) return Response.json({ error: v.error }, { status: 400 })
   writeGrants(name, v.ok)
   return Response.json({ name, app_names: v.ok })

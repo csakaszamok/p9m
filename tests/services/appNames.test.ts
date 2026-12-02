@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { parseGrant, grantCovers, grantProblem, validateGrants, nameTakenByGrant, readGrantsFrom, writeGrantsTo } from '../../services/appNames'
+import { parseGrant, grantCovers, grantProblem, validateGrants, nameTakenByGrant, readGrantsFrom, writeGrantsTo, grantContextFor } from '../../services/appNames'
 
 const env = { HOST_DOMAIN: 'example.com' } as NodeJS.ProcessEnv
 const ctx = (o: Partial<{ rawNames: string[]; others: string[]; env: NodeJS.ProcessEnv }> = {}) => ({ rawNames: ['shop', 'aaa-api'], others: [], env, ...o })
@@ -66,5 +66,15 @@ describe('app names: stored with the sandbox', () => {
     expect(readGrantsFrom(dir)).toEqual([])
     fs.writeFileSync(path.join(dir, 'app-names.json'), JSON.stringify({ names: ['ok', 'Bad*'] }))
     expect(readGrantsFrom(dir)).toEqual(['ok'])
+  })
+})
+
+describe('app names: the context a grant is checked in', () => {
+  it("includes the sandbox's own raw name (a grant inside its own prefix is a problem); other sandboxes' grants only", () => {
+    const c = grantContextFor('p9m-shop', ['p9m-shop', 'p9m-x'], [{ sandbox: 'p9m-shop', grant: 'zzz' }, { sandbox: 'p9m-x', grant: 'bbb-*' }], env)
+    expect(c.rawNames.sort()).toEqual(['shop', 'x'])
+    expect(c.others).toEqual(['bbb-*'])
+    expect(grantProblem('shop-*', c)).not.toBeNull()
+    expect(grantProblem('shop', c)).toBeNull()
   })
 })

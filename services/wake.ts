@@ -1,4 +1,4 @@
-import { shortHostTarget, allGrants } from './appNames'
+import { shortHostTarget, allActiveGrants } from './appNames'
 import { appsDomain, hostDomain } from './domains'
 import fs from 'fs'
 import http from 'node:http'
@@ -48,7 +48,7 @@ export function findSandboxDirByHost(host: string): string | null {
     .sort((a, b) => b.length - a.length)
   if (matches[0]) return matches[0]
   // An app name the admin granted a sandbox (no prefix): its sandbox, if that one exists
-  const short = shortHostTarget(h, allGrants())
+  const short = shortHostTarget(h, allActiveGrants())
   return short && listSandboxDirs().some(e => e.name === short.sandbox && fs.existsSync(`${e.dir}/docker-compose.yml`)) ? short.sandbox : null
 }
 

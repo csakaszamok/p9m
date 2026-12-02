@@ -17,7 +17,7 @@ import { rememberedHub, refreshHub } from '../../../services/hub/list'
 import { lastRunningOf } from '../../../services/lastRunning'
 import { hubEnabled, hubUrl } from '../../../services/hub/config'
 import { mountsOf, hostMountRoots } from '../../../services/hostMounts'
-import { readGrants, alsoHosts, inactiveGrants } from '../../../services/appNames'
+import { readGrants, alsoHosts, inactiveGrants, activeGrants } from '../../../services/appNames'
 import { markStarted } from '../../../services/docker'
 import { isCreating } from '../../../services/wake'
 
@@ -83,7 +83,7 @@ function withRememberedAccess<T extends { url: string }>(name: string, apps: T[]
   const seen = new Map((rememberedApps(name) ?? []).map(l => [l.url, l]))
   return apps.map(a => {
     const l = seen.get(a.url)
-    return l ? { ...a, ...(l.project ? { project: l.project } : {}), access: l.access, ...(l.access_invalid ? { access_invalid: true as const } : {}), ...allowFields(l), ...(alsoHosts(l, readGrants(name)).length ? { also: alsoHosts(l, readGrants(name)) } : {}) } : a
+    return l ? { ...a, ...(l.project ? { project: l.project } : {}), access: l.access, ...(l.access_invalid ? { access_invalid: true as const } : {}), ...allowFields(l), ...(alsoHosts(l, activeGrants(name)).length ? { also: alsoHosts(l, activeGrants(name)) } : {}) } : a
   })
 }
 

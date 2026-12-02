@@ -3,7 +3,7 @@ import { rememberedAccess, rememberedAllow, rememberedApps, appLinks, forgetAppL
 import { listManagedContainers } from '../docker'
 import { sandboxAccess } from './hosts'
 import { rebuildIndex } from './index'
-import { readGrants, grantCovers, grantProblem, allGrants } from '../appNames'
+import { readGrants, grantCovers, grantProblem, allGrants, grantContextFor, activeGrants } from '../appNames'
 import { appsDomain } from '../domains'
 import { rawNameOf } from '../naming'
 
@@ -26,12 +26,9 @@ export interface TraefikDeps {
 let lastLive = new Map<string, AppLink[]>()
 /** Built once per answer: every sandbox's raw name and grants */
 function problemNow(env: NodeJS.ProcessEnv): (sandbox: string, grant: string) => string | null {
-  const dirs = listSandboxDirs()
+  const names = listSandboxDirs().map(e => e.name)
   const grants = allGrants()
-  return (sandbox, grant) => grantProblem(grant, {
-    rawNames: dirs.filter(e => e.name !== sandbox).map(e => rawNameOf(e.name)).filter((r): r is string => !!r),
-    others: grants.filter(g => g.sandbox !== sandbox).map(g => g.grant), env,
-  })
+  return (sandbox, grant) => grantProblem(grant, grantContextFor(sandbox, names, grants, env))
 }
 const defaults = (): TraefikDeps => ({
   sandboxes: () => listSandboxDirs().map(e => e.name), access: rememberedAccess, running: () => lastLive, grants: readGrants,
@@ -85,10 +82,10 @@ export async function refreshRunningLinks(deps: Partial<RefreshDeps> = {}): Prom
 }
 
 /** A sandbox's granted short labels in use: each app whose p9m.subdomain a grant covers → its prefixed link name */
-export function shortLabelsOf(name: string, links: AppLink[] | null = rememberedApps(name), grants: string[] = readGrants(name)): Record<string, string> {
+export function shortLabelsOf(name: string, links: AppLink[] | null = rememberedApps(name), grants: string[] = activeGrants(name)): Record<string, string> {
   const out: Record<string, string> = {}
   for (const l of links ?? []) {
-    if (l.subdomain && grants.some(g => grantCovers(g, l.subdomain!))) out[l.subdomain] = l.url.toLowerCase().split('.')[0]
+    if (l.subdomain && !/-(tcp|docker)$/.test(l.subdomain) && grants.some(g => grantCovers(g, l.subdomain!))) out[l.subdomain] = l.url.toLowerCase().split('.')[0]
   }
   return out
 }
