@@ -37,14 +37,15 @@ const cache = new Map<string, { at: number; key: string; apps: AppStatus[] }>()
  * it neither wakes the sandbox nor keeps it awake). Remembered 10 s: the panel asks every 5 s. */
 export async function appStatuses(
   name: string, links: AppLink[],
-  deps: { probe?: (host: string, port: number) => Promise<boolean>; now?: () => number } = {},
+  deps: { probe?: (host: string, port: number) => Promise<boolean>; now?: () => number; grants?: () => string[] } = {},
 ): Promise<AppStatus[]> {
   const probe = deps.probe ?? ((h: string, p: number) => probeHttp(h, p))
   const now = deps.now ?? Date.now
-  const key = links.map(l => `${l.url}:${l.port}`).join(',')
+  // The app names in the key too: a grant just saved shows its short address at once
+  const grants = (deps.grants ?? (() => activeGrants(name)))()
+  const key = `${links.map(l => `${l.url}:${l.port}`).join(',')}|${grants.join(',')}`
   const hit = cache.get(name)
   if (hit && hit.key === key && now() - hit.at < TTL_MS) return hit.apps
-  const grants = activeGrants(name)
   const apps = await Promise.all(links.map(async l => ({ url: l.url, port: l.port, service: l.service, answers: await probe(name, l.port), ...(l.project ? { project: l.project } : {}),
     ...(l.access ? { access: l.access } : {}), ...(l.access_invalid ? { access_invalid: true as const } : {}), ...allowFields(l), ...(alsoHosts(l, grants).length ? { also: alsoHosts(l, grants) } : {}) })))
   cache.set(name, { at: now(), key, apps })

@@ -108,6 +108,13 @@ describe('findSandboxDirByHost', () => {
       expect(findSandboxDirByHost('aaa-api.lvh.me')).toBeNull()
     } finally { grants = [] }
   })
+  it('without app names (the TCP and Docker names): only the prefixed addresses', () => {
+    grants = [{ sandbox: 'p9m-ab', grant: 'aaa-*' }]
+    try {
+      expect(findSandboxDirByHost('aaa-api.lvh.me', { appNames: false })).toBeNull()
+      expect(findSandboxDirByHost('ab-web.lvh.me', { appNames: false })).toBe('p9m-ab')
+    } finally { grants = [] }
+  })
   it('two sandboxes covering the same name (a hand-edited file): neither', () => {
     grants = [{ sandbox: 'p9m-ab', grant: 'aaa' }, { sandbox: 'p9m-a', grant: 'aaa' }]
     try { expect(findSandboxDirByHost('aaa.lvh.me')).toBeNull() } finally { grants = [] }

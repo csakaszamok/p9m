@@ -55,6 +55,16 @@ describe('appStatuses', () => {
     t = 10_500; await appStatuses('p9m-shop', links, { probe, now: () => t })
     expect(probe).toHaveBeenCalledTimes(4)
   })
+  it('app names changed: the new short address at once, not after the 10 s', async () => {
+    vi.stubEnv('HOST_DOMAIN', 'lvh.me')
+    let grants: string[] = []
+    const links = [{ url: 'shop-aaa.lvh.me', port: 80, service: 'web', access: 'owner' as const, subdomain: 'aaa' }]
+    const ask = () => appStatuses('p9m-shop', links, { probe: async () => true, now: () => 0, grants: () => grants })
+    expect((await ask())[0].also).toBeUndefined()
+    grants = ['aaa']
+    expect((await ask())[0].also).toEqual(['aaa.lvh.me'])
+    vi.unstubAllEnvs()
+  })
 })
 
 describe('appStatuses: app access', () => {

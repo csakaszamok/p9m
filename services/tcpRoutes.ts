@@ -65,7 +65,7 @@ export async function resolveTcpHost(sni: string, opts: { deadlineMs?: number; r
   const name = sni.toLowerCase()
   const suffix = `-tcp.${domain}`
   if (!name.endsWith(suffix)) return null
-  const sandbox = findSandboxDirByHost(`${name.slice(0, -suffix.length)}.${domain}`)
+  const sandbox = findSandboxDirByHost(`${name.slice(0, -suffix.length)}.${domain}`, { appNames: false })
   if (!sandbox) return null
   // <raw>-shell-tcp: the sandbox container's own sshd (port 22), only on sandboxes created with SSH
   const shell = name === `${rawNameOf(sandbox) ?? sandbox}-shell-tcp.${domain}`
@@ -112,7 +112,7 @@ export async function resolveDockerHost(sni: string, opts: { signal?: AbortSigna
   const name = sni.toLowerCase()
   const suffix = `-docker.${domain}`
   if (!name.endsWith(suffix)) return null
-  const sandbox = findSandboxDirByHost(name)
+  const sandbox = findSandboxDirByHost(name, { appNames: false })
   // Exactly <raw>-docker: not a longer label that only starts with another sandbox's name
   if (!sandbox || `${rawNameOf(sandbox) ?? sandbox}${suffix}` !== name) return null
   if (dockerAccessState(sandbox) !== 'ready') return null

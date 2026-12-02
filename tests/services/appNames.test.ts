@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -66,6 +66,26 @@ describe('app names: stored with the sandbox', () => {
     expect(readGrantsFrom(dir)).toEqual([])
     fs.writeFileSync(path.join(dir, 'app-names.json'), JSON.stringify({ names: ['ok', 'Bad*'] }))
     expect(readGrantsFrom(dir)).toEqual(['ok'])
+  })
+})
+
+describe('app names: read once while the file stays the same', () => {
+  it('not read again unchanged; a save or a hand edit is seen at once', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anc-'))
+    writeGrantsTo(dir, ['aaa'])
+    const read = vi.spyOn(fs, 'readFileSync')
+    try {
+      expect(readGrantsFrom(dir)).toEqual(['aaa'])
+      const n = read.mock.calls.length
+      expect(readGrantsFrom(dir)).toEqual(['aaa'])
+      expect(read.mock.calls.length).toBe(n)
+      writeGrantsTo(dir, ['bbb'])   // same size, maybe the same millisecond: still seen
+      expect(readGrantsFrom(dir)).toEqual(['bbb'])
+      fs.writeFileSync(path.join(dir, 'app-names.json'), JSON.stringify({ names: ['ccc', 'ddd'] }))
+      expect(readGrantsFrom(dir)).toEqual(['ccc', 'ddd'])
+      fs.rmSync(path.join(dir, 'app-names.json'))
+      expect(readGrantsFrom(dir)).toEqual([])
+    } finally { read.mockRestore() }
   })
 })
 

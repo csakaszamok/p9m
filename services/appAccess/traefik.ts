@@ -56,10 +56,11 @@ export function traefikAccessConfig(deps: Partial<TraefikDeps> = {}): { http: { 
     for (const l of links) {
       const label = l.subdomain
       if (!label || !LABEL.test(label) || /-(tcp|docker)$/.test(label) || !grants.some(g => grantCovers(g, label))) continue
-      const id = `${name}-${label}`
-      routers[`appname-${id}`] = { rule: `Host(\`${label}.${domain}\`)`, entryPoints: ['web', 'websecure'], priority: 2,
-        middlewares: [`access-${name}@http`, `sablier-${name}@docker`, `apphost-${id}@http`], service: `frps-${name}@docker` }
-      middlewares[`apphost-${id}`] = { headers: { customRequestHeaders: { Host: l.url.toLowerCase() } } }
+      // _ is in neither a sandbox name nor a DNS label, so two sandboxes' names never make the same key
+      const id = `${name}_${label}`
+      routers[`appname_${id}`] = { rule: `Host(\`${label}.${domain}\`)`, entryPoints: ['web', 'websecure'], priority: 2,
+        middlewares: [`access-${name}@http`, `sablier-${name}@docker`, `apphost_${id}@http`], service: `frps-${name}@docker` }
+      middlewares[`apphost_${id}`] = { headers: { customRequestHeaders: { Host: l.url.toLowerCase() } } }
     }
   }
   // Traefik refuses the whole configuration when a section is an empty map, so an empty one is left out
