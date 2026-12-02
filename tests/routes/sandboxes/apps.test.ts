@@ -30,6 +30,7 @@ vi.mock('../../../services/appProbe', async () => ({
   allowFields: (await vi.importActual<typeof import('../../../services/appProbe')>('../../../services/appProbe')).allowFields,
   appStatuses: vi.fn(async (_n: string, links: Array<{ url: string; port: number }>) => links.map(l => ({ ...l, answers: false }))),
 }))
+vi.mock('../../../services/appNames', async orig => ({ ...(await orig<typeof import('../../../services/appNames')>()), readGrants: vi.fn((n: string) => n === 'p9m-up' ? ['shop', 'shop-*'] : []) }))
 vi.mock('../../../services/hub/list', () => ({
   // A running sandbox is read live (refreshHub), so the marker is right without anyone opening the Hub
   refreshHub: vi.fn(async (n: string) => n === 'p9m-up'
@@ -123,3 +124,10 @@ describe('GET /sandboxes/:name mounts', () => {
   })
 })
 
+
+describe('GET /sandboxes/:name app names', () => {
+  it('the app names granted to it', async () => {
+    expect((await (await get(req('p9m-up'))).json()).app_names).toEqual(['shop', 'shop-*'])
+    expect((await (await get(req('p9m-down'))).json()).app_names).toEqual([])
+  })
+})
