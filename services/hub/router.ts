@@ -18,6 +18,8 @@ import { adminLoginEnabled, adminSignIn, CLIENT_IP_HEADER, oidcSignInFailed } fr
 import { beginLogin, finishLogin, oidcEnabled, providerName, LoginError } from '../oidc'
 import { hubAllowed, subAllowed } from '../allowlist'
 import { getCookie, SESSION_MAX_AGE } from '../session'
+import { hubStartResponse, hubNextAfterSignIn, HUB_NEXT_COOKIE } from './appStart'
+import { recordSignOut } from '../appAccess/signouts'
 
 const ASSETS: Record<string, [string, string]> = {
   '/assets/hub.js': ['hub.js', 'text/javascript; charset=utf-8'],
@@ -56,6 +58,7 @@ export async function handleHub(req: Request, deps: Deps = {}): Promise<Response
       ? new Response(rssFeed(list, hub), { headers: { 'Content-Type': 'application/rss+xml; charset=utf-8', 'Cache-Control': 'max-age=300' } })
       : new Response(jsonFeed(list, hub), { headers: { 'Content-Type': 'application/feed+json; charset=utf-8', 'Cache-Control': 'max-age=300' } })
   }
+  if (req.method === 'GET' && p === '/auth/app/start') return hubStartResponse(req)
   if (req.method === 'GET' && p === '/login') {
     return html(hubLoginPage({ title: hubTitle(), error: url.searchParams.get('error'), sso: oidcEnabled() ? providerName() : null, admin: adminLoginEnabled() }))
   }
@@ -64,10 +67,15 @@ export async function handleHub(req: Request, deps: Deps = {}): Promise<Response
     const form = new URLSearchParams(await req.text())
     const refused = await adminSignIn(req.headers.get(CLIENT_IP_HEADER) ?? 'unknown', form.get('username') ?? '', form.get('password') ?? '')
     if (refused) return redirect(`/login?error=${encodeURIComponent(refused)}`)
-    return new Response(null, { status: 303, headers: { location: '/', 'set-cookie': hubCookieHeader(HUB_COOKIE, createHubSession('admin', null), SESSION_MAX_AGE) } })
+    const headers = new Headers({ location: hubNextAfterSignIn(req) ?? '/', 'set-cookie': hubCookieHeader(HUB_COOKIE, createHubSession('admin', null), SESSION_MAX_AGE) })
+    headers.append('set-cookie', hubCookieHeader(HUB_NEXT_COOKIE, '', 0))
+    return new Response(null, { status: 303, headers })
   }
   if (req.method === 'POST' && p === '/logout') {
     if (!sameOrigin(req)) return new Response('Cross-site request rejected', { status: 403 })
+    // Ends this person's app cookies too (invited apps, and their others)
+    const leaving = hubViewer(req)
+    if (leaving) recordSignOut(leaving.sub)
     return new Response(null, { status: 303, headers: { location: '/login', 'set-cookie': hubCookieHeader(HUB_COOKIE, '', 0) } })
   }
   if (req.method === 'GET' && p === '/auth/oidc') {
@@ -88,7 +96,8 @@ export async function handleHub(req: Request, deps: Deps = {}): Promise<Response
         e => (hubAllowed(e) ? null : 'Your account is not allowed to use the Hub.'))
       rememberName(email, name)
       headers.append('set-cookie', hubCookieHeader(HUB_COOKIE, createHubSession(email, name), SESSION_MAX_AGE))
-      headers.set('location', '/')
+      headers.set('location', hubNextAfterSignIn(req) ?? '/')
+      headers.append('set-cookie', hubCookieHeader(HUB_NEXT_COOKIE, '', 0))
     } catch (err) {
       oidcSignInFailed(address, err)
       headers.set('location', `/login?error=${encodeURIComponent(err instanceof LoginError ? err.message : 'Sign-in failed, please try again')}`)

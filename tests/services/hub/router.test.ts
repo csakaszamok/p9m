@@ -122,3 +122,14 @@ describe('handleHub: About', () => {
     expect(await (await get('/', as('anna@example.com'))).text()).toContain('href="/about"')
   })
 })
+
+describe('the Hub: signing out', () => {
+  it('ends that person\'s app cookies (a sign-out is recorded)', async () => {
+    process.env.APP_SIGNOUTS_FILE = path.join(dir, 'app-signouts.json')
+    const { signedOutAt, _resetSignOuts } = await import('../../../services/appAccess/signouts')
+    _resetSignOuts()
+    const r = await send('POST', '/logout', as('peter@example.com'))
+    expect(r.status).toBe(303)
+    expect(signedOutAt('peter@example.com')).not.toBeNull()
+  })
+})
