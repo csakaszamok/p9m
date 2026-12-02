@@ -18,7 +18,8 @@ import { adminLoginEnabled, adminSignIn, CLIENT_IP_HEADER, oidcSignInFailed } fr
 import { beginLogin, finishLogin, oidcEnabled, providerName, LoginError } from '../oidc'
 import { hubAllowed, subAllowed } from '../allowlist'
 import { getCookie, SESSION_MAX_AGE } from '../session'
-import { hubStartResponse, hubNextAfterSignIn, HUB_NEXT_COOKIE } from './appStart'
+import { hubStartResponse, hubNextAfterSignIn, hubRole, HUB_NEXT_COOKIE } from './appStart'
+import { allowedBy } from '../appAccess/allow'
 import { recordSignOut } from '../appAccess/signouts'
 
 const ASSETS: Record<string, [string, string]> = {
@@ -53,7 +54,8 @@ export async function handleHub(req: Request, deps: Deps = {}): Promise<Response
   if (req.method === 'GET' && (p === '/feed.xml' || p === '/feed.json')) {
     if (!feedKeyValid(url.searchParams.get('key'))) return notFound()
     const hub = { url: hubUrl(), title: hubTitle() }
-    const list = await entries()
+    // Invited apps are for the people they list, and a feed is not per viewer
+    const list = (await entries()).filter(e => e.access !== 'invited')
     return p === '/feed.xml'
       ? new Response(rssFeed(list, hub), { headers: { 'Content-Type': 'application/rss+xml; charset=utf-8', 'Cache-Control': 'max-age=300' } })
       : new Response(jsonFeed(list, hub), { headers: { 'Content-Type': 'application/feed+json; charset=utf-8', 'Cache-Control': 'max-age=300' } })
@@ -114,7 +116,7 @@ export async function handleHub(req: Request, deps: Deps = {}): Promise<Response
     const list = (await entries()).filter(e => visibleTo(e, viewer.sub))
     // The cards' images: fetched in the background, never in the way of the list
     ;(deps.refresh ?? (l => { refreshImages(l).catch(err => console.error('[hub] images:', err)) }))(list)
-    const apps = list.map(({ sandbox: _s, service: _v, port: _p, image: _i, ...e }) => {
+    const apps = list.map(({ sandbox: _s, service: _v, port: _p, image: _i, allow: _a, ...e }) => {
       const img = imageOf(e.id)
       return { ...e, image: img ? `/api/hub/apps/${e.id}/image?v=${img.version}` : null, votes: counts[e.id] ?? 0, voted: mine.has(e.id), mine: e.owner === viewer.sub }
     })
@@ -123,6 +125,8 @@ export async function handleHub(req: Request, deps: Deps = {}): Promise<Response
   const image = req.method === 'GET' ? p.match(IMAGE) : null
   if (image) {
     if (!viewer) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+    // An app this viewer does not see on the Hub (an invited one not for them): no image either
+    if (!(await entries()).some(e => e.id === image[1] && visibleTo(e, viewer.sub))) return notFound()
     const img = imageOf(image[1])
     if (!img) return notFound()
     // The address carries the version (?v=): a new image gets a new address, so it can be kept long
@@ -141,7 +145,8 @@ export async function handleHub(req: Request, deps: Deps = {}): Promise<Response
 }
 
 /** A domain app shows to viewers who can sign in to Purgatorium itself; Hub-only viewers see public apps only. */
-export function visibleTo(app: { access?: 'public' | 'domain' | 'invited' }, viewerSub: string, env: NodeJS.ProcessEnv = process.env): boolean {
-  if (app.access === 'invited') return false
+export function visibleTo(app: { access?: 'public' | 'domain' | 'invited'; owner?: string; allow?: string[] }, viewerSub: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  // Invited: those who may open it (its owner, the admin, the people its p9m.allow lists)
+  if (app.access === 'invited') return hubRole(viewerSub, env) === 'admin' || viewerSub.toLowerCase() === (app.owner ?? '').toLowerCase() || allowedBy(viewerSub, app.allow ?? [])
   return app.access !== 'domain' || subAllowed(viewerSub, viewerSub === 'admin' ? 'admin' : 'user', env)
 }

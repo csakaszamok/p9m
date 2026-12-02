@@ -94,3 +94,13 @@ describe('hubAppsOf: an unusable image label', () => {
     expect(r.badImage).toEqual(['a'])
   })
 })
+
+describe('hubAppsOf: invited', () => {
+  it('an invited app is published with its allow list (empty when invalid)', () => {
+    const { apps } = hubAppsOf('shop', [
+      c('web', { 'p9m.publish': 'true', 'p9m.access': 'invited', 'p9m.allow': 'Anna@Customer.com' }, [web(8080)]),
+      c('bad', { 'p9m.publish': 'true', 'p9m.access': 'invited', 'p9m.allow': 'nope' }, [web(8081)]),
+    ], 'example.com', 'https')
+    expect(apps.map(a => [a.service, a.access, a.allow])).toEqual([['web', 'invited', ['anna@customer.com']], ['bad', 'invited', []]])
+  })
+})
