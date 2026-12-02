@@ -87,15 +87,29 @@ export function nameTakenByGrant(rawName: string, grants: string[]): string | nu
   return grants.find(g => reachesSandbox(g, rawName)) ?? null
 }
 
+/** Each file's grants as last read, by its size and change time: Traefik's provider asks every 2 s for every sandbox */
+const readCache = new Map<string, { stamp: string; grants: string[] }>()
+
 export function readGrantsFrom(dir: string): string[] {
+  const file = path.join(dir, FILE)
+  let stamp: string
+  try { const st = fs.statSync(file); stamp = `${st.size}:${st.mtimeMs}:${st.ino}` } catch { readCache.delete(file); return [] }
+  const hit = readCache.get(file)
+  if (hit && hit.stamp === stamp) return [...hit.grants]
+  let grants: string[]
   try {
-    const data = JSON.parse(fs.readFileSync(path.join(dir, FILE), 'utf8')) as { names?: unknown }
-    return Array.isArray(data?.names) ? data.names.filter((n): n is string => typeof n === 'string' && parseGrant(n) !== null) : []
-  } catch { return [] }
+    const data = JSON.parse(fs.readFileSync(file, 'utf8')) as { names?: unknown }
+    grants = Array.isArray(data?.names) ? data.names.filter((n): n is string => typeof n === 'string' && parseGrant(n) !== null) : []
+  } catch { grants = [] }
+  readCache.set(file, { stamp, grants })
+  return [...grants]
 }
 
 export function writeGrantsTo(dir: string, grants: string[]): void {
-  writeFileAtomic(path.join(dir, FILE), JSON.stringify({ names: grants }))
+  const file = path.join(dir, FILE)
+  writeFileAtomic(file, JSON.stringify({ names: grants }))
+  // Written here: never served from the cache, even with the same size in the same millisecond
+  readCache.delete(file)
 }
 
 /** A sandbox's grants (none when it has no directory or no valid file) */

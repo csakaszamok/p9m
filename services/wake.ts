@@ -29,9 +29,10 @@ export function wakeInProgress(name: string): boolean {
 /**
  * Sandbox dir for a host the sandbox router would match (`<raw>-<x>.<APPS_DOMAIN>`,
  * same rule as the template's HostRegexp), longest raw name first. Other hosts
- * would never reach the sandbox after a wake, so they are not woken.
+ * would never reach the sandbox after a wake, so they are not woken. appNames: false for the TCP and Docker names,
+ * which granted app names (web addresses only) never reach.
  */
-export function findSandboxDirByHost(host: string): string | null {
+export function findSandboxDirByHost(host: string, opts: { appNames?: boolean } = {}): string | null {
   const h = host.replace(/:\d+$/, '').toLowerCase()
   const suffix = `.${appsDomain()}`
   if (!h.endsWith(suffix)) return null
@@ -47,6 +48,7 @@ export function findSandboxDirByHost(host: string): string | null {
     .map(e => e.name)
     .sort((a, b) => b.length - a.length)
   if (matches[0]) return matches[0]
+  if (opts.appNames === false) return null
   // An app name the admin granted a sandbox (no prefix): its sandbox, if that one exists
   const short = shortHostTarget(h, allActiveGrants())
   return short && listSandboxDirs().some(e => e.name === short.sandbox && fs.existsSync(`${e.dir}/docker-compose.yml`)) ? short.sandbox : null

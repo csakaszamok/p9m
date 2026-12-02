@@ -26,7 +26,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   _resetTcpRoutes()
   vi.stubEnv('HOST_DOMAIN', 'lvh.me')
-  vi.mocked(findSandboxDirByHost).mockImplementation(h => (h.startsWith('shop-') ? 'p9m-shop' : null))
+  vi.mocked(findSandboxDirByHost).mockImplementation((h, o) => (h.startsWith('shop-') ? 'p9m-shop' : h.startsWith('aaa-') && o?.appNames !== false ? 'p9m-shop' : null))
 })
 
 describe('resolveTcpHost', () => {
@@ -53,7 +53,7 @@ describe('resolveTcpHost', () => {
     vi.mocked(publicTcpPorts).mockResolvedValue([{ host: 'shop-inner-db-port5432-tcp.lvh.me', port: l.port, privatePort: l.port }])
     expect(await resolveTcpHost('shop-inner-db-port5432-tcp.lvh.me', { host: '127.0.0.1' }))
       .toEqual({ host: '127.0.0.1', port: l.port })
-    expect(findSandboxDirByHost).toHaveBeenCalledWith('shop-inner-db-port5432.lvh.me')
+    expect(findSandboxDirByHost).toHaveBeenCalledWith('shop-inner-db-port5432.lvh.me', { appNames: false })
     expect(sandboxService.startSandbox).not.toHaveBeenCalled()
     l.close()
   })
@@ -75,6 +75,11 @@ describe('resolveTcpHost', () => {
     expect(Date.now() - t0).toBeLessThan(1000)
   })
 
+  it('a granted app name (no prefix) is a web address only: its -tcp name finds nothing and wakes nothing', async () => {
+    vi.mocked(getSandboxState).mockResolvedValue({ ...running, status: 'exited' })
+    expect(await resolveTcpHost('aaa-x-tcp.lvh.me', { host: '127.0.0.1', deadlineMs: 200, retryMs: 50 })).toBeNull()
+    expect(sandboxService.startSandbox).not.toHaveBeenCalled()
+  })
   it('wakes a sleeping sandbox, opens its Sablier session, and waits until the port answers', async () => {
     vi.mocked(getSandboxState).mockResolvedValue({ ...running, status: 'exited' })
     let l: { port: number; close: () => void } | null = null

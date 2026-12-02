@@ -1,4 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { recordSignOut, _resetSignOuts } from '../../../services/appAccess/signouts'
 import { createHubSession, readHubSession, hubCookieHeader, hubViewer, HUB_COOKIE } from '../../../services/hub/session'
 
 beforeEach(() => {
@@ -28,6 +32,23 @@ describe('hub session', () => {
     expect(hubViewer(req(`__Host-p9m_hub=${createHubSession('admin', null)}`))?.sub).toBe('admin')
     expect(hubViewer(req(`__Host-p9m_hub=${createHubSession('eve@other.org', null)}`))).toBeNull()
     expect(hubViewer(req())).toBeNull()
+  })
+})
+
+describe('signing out ends the Hub sign-in on every device', () => {
+  beforeEach(() => { process.env.APP_SIGNOUTS_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hso-')), 's.json'); _resetSignOuts() })
+  const at = (v: string) => req(`__Host-p9m_hub=${v}`)
+  it('a Hub sign-in from before the sign-out is over; one after it, even within the same second, holds', () => {
+    const t = Date.now()
+    const before = createHubSession('peter@example.com', null, t - 60_000)
+    recordSignOut('Peter@example.com', t)
+    expect(hubViewer(at(before))).toBeNull()
+    expect(hubViewer(at(createHubSession('peter@example.com', null, t + 1)))?.sub).toBe('peter@example.com')
+  })
+  it("someone else's sign-out changes nothing", () => {
+    const v = createHubSession('peter@example.com', null, Date.now() - 60_000)
+    recordSignOut('anna@example.com')
+    expect(hubViewer(at(v))?.sub).toBe('peter@example.com')
   })
 })
 

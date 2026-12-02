@@ -36,7 +36,9 @@ export default async (req: Request): Promise<Response> => {
     const msg = err instanceof Error ? err.message : 'error'
     return Response.json({ error: msg }, { status: msg.includes('not found') ? 404 : msg.includes('Invalid sandbox name') ? 400 : 500 })
   }
-  // Every sandbox's addresses, its own included: inside its own prefix, its own router answers, not the grant
+  // Every sandbox's addresses, its own included: inside its own prefix, its own router answers, not the grant.
+  // Checked and written with no await between: two saves at the same moment run one after the other, the second
+  // seeing the first. (A sandbox created meanwhile is caught by the provider's check on every build: closed.)
   const v = validateGrants(names as string[], grantContextFor(name, listSandboxDirs().map(e => e.name), allGrants(), process.env))
   if ('error' in v) return Response.json({ error: v.error }, { status: 400 })
   writeGrants(name, v.ok)

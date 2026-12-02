@@ -6,6 +6,9 @@ describe('p9m.allow: the label', () => {
   it('emails and @domains, trimmed, lower-cased', () => {
     expect(parseAllow(' Anna@Customer.com , @Partner.org')).toEqual({ allow: ['anna@customer.com', '@partner.org'], invalid: false })
   })
+  it("an apostrophe in an address is valid (o'brien@customer.com)", () => {
+    expect(parseAllow("O'Brien@Customer.com,ok@c.com")).toEqual({ allow: ["o'brien@customer.com", 'ok@c.com'], invalid: false })
+  })
   it('one bad entry: the whole label is invalid', () => {
     for (const bad of ['anna', '@', 'partner.org', '@partner', 'a@b', 'a b@c.com', '*@c.com', '@*.c.com', 'a@@c.com', '<a@c.com>'])
       expect(parseAllow(`ok@c.com,${bad}`), bad).toEqual({ allow: [], invalid: true })

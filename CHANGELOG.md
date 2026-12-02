@@ -4,6 +4,15 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Fixed
+
+- **Signing out of the Hub ends the Hub sign-in on every device**, not only the one signed out on (signing out of Purgatorium does the same). Before, only the app cookies ended.
+- **An apostrophe in a `p9m.allow` address** (`o'brien@customer.com`) no longer makes the whole list invalid.
+- **The panel shows an invited app as *Owner only* while the Hub is off**, which is how it works then, instead of *Invited*.
+- **A granted app name is a web address only:** a TLS connection to `<name>-tcp` no longer wakes the sandbox that holds the name.
+- **App names:** a short address shows on the App ports tab as soon as it is granted (it took up to 10 seconds); two sandboxes' names can never make the same Traefik router; the grant files are read only when they change.
+- The `app_ticket` description names `invited` too.
+
 ## [0.21.7] - 2026-12-02
 
 Upgrading from 0.21.6: `docker compose pull && docker compose up -d` where `.env` has `P9M_VERSION=0.21`; otherwise first download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml`, which names this version.

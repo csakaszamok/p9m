@@ -36,13 +36,21 @@ describe('the routers of granted app names', () => {
   })
   it('one router per covered label: access, Sablier, the Host rewrite; the sandbox service; priority 2', () => {
     const c = cfg()
-    expect(c.http.routers!['appname-p9m-shop-aaa']).toEqual({ rule: 'Host(`aaa.example.com`)', entryPoints: ['web', 'websecure'], priority: 2,
-      middlewares: ['access-p9m-shop@http', 'sablier-p9m-shop@docker', 'apphost-p9m-shop-aaa@http'], service: 'frps-p9m-shop@docker' })
-    expect(c.http.middlewares!['apphost-p9m-shop-aaa']).toEqual({ headers: { customRequestHeaders: { Host: 'shop-aaa.example.com' } } })
+    expect(c.http.routers!['appname_p9m-shop_aaa']).toEqual({ rule: 'Host(`aaa.example.com`)', entryPoints: ['web', 'websecure'], priority: 2,
+      middlewares: ['access-p9m-shop@http', 'sablier-p9m-shop@docker', 'apphost_p9m-shop_aaa@http'], service: 'frps-p9m-shop@docker' })
+    expect(c.http.middlewares!['apphost_p9m-shop_aaa']).toEqual({ headers: { customRequestHeaders: { Host: 'shop-aaa.example.com' } } })
+  })
+  it("two sandboxes' names never make the same router (p9m-a with b-c, p9m-a-b with c)", () => {
+    const c = traefikAccessConfig({
+      sandboxes: () => ['p9m-a', 'p9m-a-b'], access: () => ({ x: 'owner' as const }),
+      running: () => new Map([['p9m-a', [link('a-b-c.example.com', 'b-c')]], ['p9m-a-b', [link('a-b-c.example.com', 'c')]]]),
+      grants: (n: string) => n === 'p9m-a' ? ['b-c'] : ['c'], problem: () => null, env: { HOST_DOMAIN: 'example.com' } as NodeJS.ProcessEnv,
+    })
+    expect(Object.keys(c.http.routers!)).toHaveLength(2)
   })
   it('a pattern: a router for each app it covers, none for a -tcp label', () => {
     const c = cfg({ grants: () => ['aaa-*'], running: () => new Map([['p9m-shop', [link('shop-aaa-api.example.com', 'aaa-api'), link('shop-aaa-web.example.com', 'aaa-web'), link('shop-aaa-x-tcp.example.com', 'aaa-x-tcp')]]]) })
-    expect(Object.keys(c.http.routers!).sort()).toEqual(['appname-p9m-shop-aaa-api', 'appname-p9m-shop-aaa-web'])
+    expect(Object.keys(c.http.routers!).sort()).toEqual(['appname_p9m-shop_aaa-api', 'appname_p9m-shop_aaa-web'])
   })
   it('no router: no subdomain, not a DNS label, not running, or the grant clashes now', () => {
     expect(cfg({ running: () => new Map([['p9m-shop', [link('shop-inner-web-port80.example.com')]]]) }).http).not.toHaveProperty('routers')
