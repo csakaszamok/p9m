@@ -8,10 +8,16 @@ describe('the middlewares Traefik reads', () => {
       sandboxes: () => ['p9m-a', 'p9m-b', 'p9m-c'],
       access: (n: string): Record<string, 'public' | 'domain' | 'owner'> | null => n === 'p9m-a' ? { a: 'public' as const } : n === 'p9m-b' ? { b1: 'public' as const, b2: 'owner' as const } : null,
     })
-    expect(cfg.http.middlewares['access-p9m-a']).toEqual({ headers: { customRequestHeaders: { 'X-P9m-User': '' } } })
-    expect(cfg.http.middlewares['access-p9m-b']).toEqual({ forwardAuth: { address: 'http://p9m-internal:3001/auth/app', trustForwardHeader: true, authResponseHeaders: ['X-P9m-User', 'Cookie'] } })
+    expect(cfg.http.middlewares!['access-p9m-a']).toEqual({ headers: { customRequestHeaders: { 'X-P9m-User': '' } } })
+    expect(cfg.http.middlewares!['access-p9m-b']).toEqual({ forwardAuth: { address: 'http://p9m-internal:3001/auth/app', trustForwardHeader: true, authResponseHeaders: ['X-P9m-User', 'Cookie'] } })
     // Never seen running (just created): forwardAuth until its labels are known, never open by not knowing
-    expect(cfg.http.middlewares['access-p9m-c']).toHaveProperty('forwardAuth')
+    expect(cfg.http.middlewares!['access-p9m-c']).toHaveProperty('forwardAuth')
+  })
+  // Traefik refuses a whole configuration that has an empty map ("routers cannot be a standalone element"),
+  // which would drop every sandbox's access middleware with it
+  it('an empty section is left out, never sent as an empty map', () => {
+    expect(traefikAccessConfig({ sandboxes: () => [], access: () => null })).toEqual({ http: {} })
+    expect(traefikAccessConfig({ sandboxes: () => ['p9m-a'], access: () => null }).http).not.toHaveProperty('routers')
   })
   // Review Focus 1: a new owner-only label reaches Traefik's answer after one refresh of the running sandboxes
   it('refreshRunningLinks reads the links of the running sandboxes only', async () => {
@@ -21,12 +27,37 @@ describe('the middlewares Traefik reads', () => {
   })
 })
 
+describe('the routers of granted app names', () => {
+  const link = (url: string, subdomain?: string) => ({ url, port: 80, service: 'web', access: 'owner' as const, ...(subdomain ? { subdomain } : {}) })
+  const cfg = (o: Record<string, unknown> = {}) => traefikAccessConfig({
+    sandboxes: () => ['p9m-shop'], access: () => ({ 'shop-aaa': 'owner' as const }),
+    running: () => new Map([['p9m-shop', [link('shop-aaa.example.com', 'aaa')]]]), grants: () => ['aaa'], problem: () => null,
+    env: { HOST_DOMAIN: 'example.com' } as NodeJS.ProcessEnv, ...o,
+  })
+  it('one router per covered label: access, Sablier, the Host rewrite; the sandbox service; priority 2', () => {
+    const c = cfg()
+    expect(c.http.routers!['appname-p9m-shop-aaa']).toEqual({ rule: 'Host(`aaa.example.com`)', entryPoints: ['web', 'websecure'], priority: 2,
+      middlewares: ['access-p9m-shop@http', 'sablier-p9m-shop@docker', 'apphost-p9m-shop-aaa@http'], service: 'frps-p9m-shop@docker' })
+    expect(c.http.middlewares!['apphost-p9m-shop-aaa']).toEqual({ headers: { customRequestHeaders: { Host: 'shop-aaa.example.com' } } })
+  })
+  it('a pattern: a router for each app it covers, none for a -tcp label', () => {
+    const c = cfg({ grants: () => ['aaa-*'], running: () => new Map([['p9m-shop', [link('shop-aaa-api.example.com', 'aaa-api'), link('shop-aaa-web.example.com', 'aaa-web'), link('shop-aaa-x-tcp.example.com', 'aaa-x-tcp')]]]) })
+    expect(Object.keys(c.http.routers!).sort()).toEqual(['appname-p9m-shop-aaa-api', 'appname-p9m-shop-aaa-web'])
+  })
+  it('no router: no subdomain, not a DNS label, not running, or the grant clashes now', () => {
+    expect(cfg({ running: () => new Map([['p9m-shop', [link('shop-inner-web-port80.example.com')]]]) }).http).not.toHaveProperty('routers')
+    expect(cfg({ running: () => new Map([['p9m-shop', [link('shop-aaa.example.com', 'a_b')]]]), grants: () => ['a-*'] }).http).not.toHaveProperty('routers')
+    expect(cfg({ running: () => new Map() }).http).not.toHaveProperty('routers')
+    expect(cfg({ problem: () => 'it overlaps the addresses of sandbox aaa' }).http).not.toHaveProperty('routers')
+  })
+})
+
 describe('GET /traefik/access', () => {
   it('answers Traefik on the internal network; through Traefik (X-Forwarded-For): 404', async () => {
     const get = (await import('../../../routes/traefik/access/GET')).default
     expect((await get(new Request('http://p9m:3000/traefik/access', { headers: { 'x-forwarded-for': '1.2.3.4' } }))).status).toBe(404)
     const res = await get(new Request('http://p9m:3000/traefik/access'))
     expect(res.status).toBe(200)
-    expect(await res.json()).toHaveProperty('http.middlewares')
+    expect(await res.json()).toHaveProperty('http')
   })
 })

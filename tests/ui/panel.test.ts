@@ -686,6 +686,29 @@ describe('Apps: invited', () => {
   })
 })
 
+describe('App names (granted by the admin)', () => {
+  const withAlso = { ...running, app_names: ['aaa'], apps: [{ url: 'shop-inner-web-port8080.lvh.me', port: 8080, service: 'web', answers: true, also: ['aaa.example.com'] }] }
+  it('an app that answers at a granted name: an extra link to it', () => {
+    const apps = panelOf(P.renderPanel(withAlso, ctx), 'apps')
+    expect(apps).toContain('href="https://aaa.example.com"')
+    expect(apps).toContain('also at aaa.example.com ↗')
+  })
+  it('the admin edits them on Details; the owner sees them read-only, nothing when none', () => {
+    const admin = P.appNamesSection(withAlso, { ...ctx, isAdmin: true })
+    expect(admin).toContain('data-app-names-form')
+    expect(admin).toContain('value="aaa"')
+    const owner = P.appNamesSection(withAlso, { ...ctx, isAdmin: false })
+    expect(owner).not.toContain('data-app-names-form')
+    expect(owner).toContain('aaa')
+    expect(P.appNamesSection({ ...running, app_names: [] }, { ...ctx, isAdmin: false })).toBe('')
+    expect(panelOf(P.renderPanel(withAlso, { ...ctx, isAdmin: true }), 'settings')).toContain('data-app-names-form')
+  })
+  it('a grant that clashes now: a warning', () => {
+    const d = panelOf(P.renderPanel({ ...withAlso, app_names_inactive: [{ name: 'aaa', reason: 'it overlaps the addresses of sandbox aaa' }] }, ctx), 'settings')
+    expect(d).toContain('aaa: not active: it overlaps the addresses of sandbox aaa')
+  })
+})
+
 describe('loadingPanel', () => {
   it("right after a click: the new sandbox's name and status at once, its details loading (no tabs yet)", () => {
     const html = P.loadingPanel({ name: 'p9m-shop', status: 'exited' }, ctx)

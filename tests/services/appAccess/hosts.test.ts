@@ -36,6 +36,11 @@ describe('accessOfHost', () => {
       .toEqual({ sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'invited', allow: ['anna@customer.com'] })
     expect(await accessOfHost('shop-dom.example.com', deps({ allowMap: () => ({}) }))).toEqual({ sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'domain' })
   })
+  it("a granted short host: the level of its sandbox's app, by the prefixed link name", async () => {
+    const d = deps({ sandboxOf: (h: string) => h.startsWith('shop-') || h.startsWith('aaa.') ? 'p9m-shop' : null, accessMap: () => ({ 'shop-aaa': 'invited' }), allowMap: () => ({ 'shop-aaa': ['anna@customer.com'] }) })
+    expect(await accessOfHost('aaa.example.com', d)).toEqual(await accessOfHost('shop-aaa.example.com', d))
+    expect((await accessOfHost('aaa.example.com', d))!.access).toBe('invited')
+  })
   it('not a sandbox host: null', async () => {
     expect(await accessOfHost('p9m.example.com', deps())).toBeNull()
   })

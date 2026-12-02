@@ -6,6 +6,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Added
 
+- **App names without the sandbox prefix:** the admin grants a sandbox names (`shop`) or patterns (`shop-*`) on its **Details** tab, or with `PUT /sandboxes/:name/app-names`. An app whose `p9m.subdomain` one covers also answers at `shop.<domain>`, with its own access level, sleep and wake; its prefixed address stays. Names that would overlap another sandbox or Purgatorium's own are refused, and a sandbox name a grant holds cannot be created. See [Isolation and TCP addresses](https://csakaszamok.github.io/p9m/latest/networking/#names-without-the-sandbox-prefix).
 - **Invited people: `p9m.access: invited` with `p9m.allow`** (e.g. `"anna@customer.com,@partner.org"`) lets a builder open an app to their own customers without making them builders: they sign in on the Hub (the same single sign-on), never in Purgatorium, and get no sandbox or token. The administrator's Hub lists (`HUB_ALLOWED_*`) still decide who may sign in at all; signing out of the Hub ends their app cookies. Needs the Hub (`HUB_ENABLED=true`). See [App access](https://csakaszamok.github.io/p9m/latest/app-access/#invited-people).
 
 ## [0.21.6] - 2026-12-01

@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { sandboxMeta } from '../helpers/sandboxMeta'
 
 vi.mock('../../services/docker', () => ({ listManagedContainers: vi.fn().mockResolvedValue([]) }))
+let grants: Array<{ sandbox: string; grant: string }> = []
+vi.mock('../../services/appNames', async orig => ({ ...(await orig<typeof import('../../services/appNames')>()), allGrants: () => grants, allActiveGrants: () => grants }))
 vi.mock('../../services/compose', () => ({ composeUp: vi.fn(), composeStart: vi.fn() }))
 let refusal: unknown = null
 vi.mock('../../services/quota', () => ({ reserveWake: vi.fn(async () => (refusal ? { ok: false, refusal } : { ok: true, release: () => {} })) }))
@@ -94,6 +96,21 @@ describe('findSandboxDirByHost', () => {
     expect(findSandboxDirByHost('ab-web.other-domain.com')).toBeNull() // foreign domain
     expect(findSandboxDirByHost('ab-web.sub.lvh.me')).toBeNull()      // extra label
     expect(findSandboxDirByHost('ab-.lvh.me')).toBeNull()             // empty suffix after raw-
+  })
+
+  it('a granted app name: its sandbox, even with no app known; not once the grant is gone', () => {
+    grants = [{ sandbox: 'p9m-ab', grant: 'aaa-*' }]
+    try {
+      expect(findSandboxDirByHost('aaa-api.lvh.me')).toBe('p9m-ab')
+      expect(findSandboxDirByHost('AAA-Api.lvh.me:443')).toBe('p9m-ab')
+      expect(findSandboxDirByHost('aaa.lvh.me')).toBeNull()
+      grants = []
+      expect(findSandboxDirByHost('aaa-api.lvh.me')).toBeNull()
+    } finally { grants = [] }
+  })
+  it('two sandboxes covering the same name (a hand-edited file): neither', () => {
+    grants = [{ sandbox: 'p9m-ab', grant: 'aaa' }, { sandbox: 'p9m-a', grant: 'aaa' }]
+    try { expect(findSandboxDirByHost('aaa.lvh.me')).toBeNull() } finally { grants = [] }
   })
 
   it('finds new p9m- sandboxes next to legacy p9m- ones', () => {

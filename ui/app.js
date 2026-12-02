@@ -357,6 +357,25 @@ async function makeFolder(form) {
 }
 
 // ---------- host folders (admin): mounting one or taking it away recreates the sandbox container ----------
+/** The admin saves a sandbox's app names (no prefix); a refusal shows why, nothing changes */
+async function saveAppNames(form) {
+  const name = selected
+  if (!name) return
+  const names = form.querySelector('[name=names]').value.split(',').map(n => n.trim()).filter(Boolean)
+  const controls = [...form.querySelectorAll('button, input')]
+  for (const el of controls) el.disabled = true
+  $('[data-act-error]').hidden = true
+  try {
+    await api(`/sandboxes/${encodeURIComponent(name)}/app-names`, { method: 'PUT', body: JSON.stringify({ names }) })
+    renderedJSON = null
+    if (selected === name) await showPanel(name)
+  } catch (e) {
+    // The field keeps what was typed, to correct it (the error names the entry that may not be granted)
+    for (const el of controls) el.disabled = false
+    const err = $('[data-act-error]'); if (err && selected === name) { err.textContent = e.message; err.hidden = false }
+  }
+}
+
 async function changeMount(form, target) {
   const name = selected
   if (!name) return
@@ -970,6 +989,7 @@ function initSandboxes() {
   $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-files-mkdir]')) { e.preventDefault(); void makeFolder(e.target) } })
   // Resources: a host folder to mount; the target's placeholder shows the default (/mnt/<last part of the host path>)
   $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-mount-form]')) { e.preventDefault(); void changeMount(e.target) } })
+  $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-app-names-form]')) { e.preventDefault(); void saveAppNames(e.target) } })
   $('[data-panel]').addEventListener('input', e => {
     if (!e.target.matches('[data-mount-form] [name=host]')) return
     const last = e.target.value.trim().replace(/\/+$/, '').split('/').pop()

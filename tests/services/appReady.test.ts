@@ -36,3 +36,14 @@ describe('appReady: whether the app behind an address answers yet (the waiting p
     expect(await appReady('shop-typo.lvh.me', deps({ remembered: () => null }))).toEqual({ ready: null })
   })
 })
+
+describe('appReady: a granted short host', () => {
+  it('knows its app by the subdomain', async () => {
+    const { appReady } = await import('../../services/appReady')
+    const link = { url: 'shop-aaa.example.com', port: 8080, service: 'web', access: 'public' as const, subdomain: 'aaa' }
+    const r = await appReady('aaa.example.com', { find: () => 'p9m-shop', running: async () => true, links: async () => [link], remembered: () => null, probe: async () => true })
+    expect(r).toEqual({ ready: true, service: 'web' })
+    const asleep = await appReady('aaa.example.com', { find: () => 'p9m-shop', running: async () => false, links: async () => [], remembered: () => [link], probe: async () => true })
+    expect(asleep).toEqual({ ready: false, service: 'web' })
+  })
+})

@@ -97,7 +97,7 @@
       const a = apps.get(url) || {}
       const i = tcp.findIndex(t => firstLabel(t.address) === `${firstLabel(url)}-tcp`)
       const own = i >= 0 ? tcp.splice(i, 1)[0] : null
-      return { service: a.service || firstLabel(url), project: a.project, url, answers: a.answers ?? null, ...(a.access ? { access: a.access } : {}), ...(a.allow ? { allow: a.allow } : {}), tcp: own }
+      return { service: a.service || firstLabel(url), project: a.project, url, answers: a.answers ?? null, ...(a.access ? { access: a.access } : {}), ...(a.allow ? { allow: a.allow } : {}), ...(a.also ? { also: a.also } : {}), tcp: own }
     })
     // A service name in more than one compose project (web in each): the project in front tells them apart
     const projectsOf = new Map()
@@ -178,13 +178,15 @@
       ? ` ${hub.url ? `<a class="tag" href="${esc(hub.url)}" target="_blank" rel="noopener">On the Hub</a>` : '<span class="tag">On the Hub</span>'}` : ''
     // Who may open it (p9m.access): no tag for public
     const ACCESS_TAG = { owner: 'Owner only', domain: 'Your domain' }
+    // The names the admin granted (no prefix) it also answers at
+    const alsoLinks = r => (r.also || []).map(h => ` <a class="muted" href="${esc(`${ctx.protocol}//${h}`)}" target="_blank" rel="noopener">also at ${esc(h)} ↗</a>`).join('')
     // Invited: how many entries its p9m.allow has, the entries in the title
     const accessTag = r => r.access === 'invited'
       ? ` <span class="tag" title="p9m.allow: ${r.allow && r.allow.length ? esc(r.allow.join(', ')) : '(nobody; owner and admin only)'}">Invited: ${(r.allow || []).length}</span>`
       : ACCESS_TAG[r.access] ? ` <span class="tag" title="p9m.access: ${esc(r.access)}">${ACCESS_TAG[r.access]}</span>` : ''
     const body = rows.map(r => `<tr>
       <td>${esc(r.service)}</td>
-      <td>${r.url ? `<a href="${esc(appHref(`${ctx.protocol}//${r.url}`, ctx))}" target="_blank" rel="noopener" title="${esc(r.url)}">open ↗</a>${mark(r.answers)}${accessTag(r)}${onHub(r)}` : '<span class="muted">—</span>'}</td>
+      <td>${r.url ? `<a href="${esc(appHref(`${ctx.protocol}//${r.url}`, ctx))}" target="_blank" rel="noopener" title="${esc(r.url)}">open ↗</a>${mark(r.answers)}${accessTag(r)}${onHub(r)}${alsoLinks(r)}` : '<span class="muted">—</span>'}</td>
       ${ctx.simple ? '' : `<td>${r.tcp ? `<span class="tcp">${esc(r.tcp.address)}</span> ${copyButton(r.tcp.address)}` : ''}</td>
       <td>${r.tcp ? `<button class="link" data-connect="${esc(r.tcp.address)}" data-port="${esc(r.tcp.port ?? '')}" data-user="${esc(r.tcp.user ?? '')}"${extras.demo_password ? ` data-demo-password="${esc(extras.demo_password)}"` : ''}>Connect…</button>` : ''}</td>`}
     </tr>`)
@@ -267,6 +269,18 @@
     return `<div class="mounts"><h3>Host folders</h3>${list}${form}</div>`
   }
 
+  /** App names without the sandbox prefix (the admin grants them; the owner sees them, read-only, when there are any) */
+  function appNamesSection(s, ctx) {
+    const names = s.app_names || []
+    if (!names.length && !ctx.isAdmin) return ''
+    const list = names.length ? `<p>${names.map(n => `<code>${esc(n)}</code>`).join(', ')}</p>` : '<p class="muted">None.</p>'
+    const form = ctx.isAdmin ? `<form class="app-names-form" data-app-names-form>
+        <input name="names" value="${esc(names.join(', '))}" placeholder="shop, shop-*" aria-label="App names">
+        <button>Save</button></form>
+      <p class="muted">An app whose <code>p9m.subdomain</code> one of these covers also answers at that name, without the sandbox prefix; its prefixed address stays.</p>` : ''
+    return `<div class="app-names"><h3>App names</h3>${ctx.isAdmin ? '' : list}${form}</div>`
+  }
+
   // Measured from outside every 15 minutes while running (once after it stops): a warning, never a stop
   function diskRow(d) {
     const now = d.used === null ? '<span class="muted">not measured yet</span>'
@@ -284,6 +298,7 @@
       ...(s.apps || []).filter(a => a.access_invalid).map(a => `${esc(a.service)}: p9m.access is not public, domain, invited or owner; only the owner can open it`),
       ...(s.apps || []).filter(a => a.allow_invalid).map(a => `${esc(a.service)}: p9m.allow is not valid; only the owner and the admin get in`),
       ...(s.apps || []).filter(a => a.allow_ignored).map(a => `${esc(a.service)}: p9m.allow is ignored: p9m.access is not invited`),
+      ...(s.app_names_inactive || []).map(g => `${esc(g.name)}: not active: ${esc(g.reason)}`),
       ...(s.apps || []).filter(a => a.invited_needs_hub).map(a => `${esc(a.service)}: p9m.access: invited needs the Hub (HUB_ENABLED); only the owner and the admin get in`),
       ...(hub.owner_only || []).map(n => `${esc(n)}: published, but only its owner can open it: set p9m.access: domain`),
     ]
@@ -309,6 +324,7 @@
       ...(ctx.simple ? [] : [kv('Compose', '<button class="link" data-act="compose">Starter stack…</button>')]),
     ]) + warnings(s)
       // Simple has no Resources tab: the host folders shown here, read-only
+      + appNamesSection(s, ctx)
       + (ctx.simple ? mountsSection(s, { ...ctx, isAdmin: false }) : '')
       + `<div class="danger-zone"><h3>Danger zone</h3><div class="actions">${s.status !== 'deep_sleep' ? '<button data-act="deep-sleep">Deep sleep now</button>' : ''}<button class="danger" data-act="delete">Archive…</button></div></div>`
   }
@@ -563,7 +579,7 @@
   /** The sandbox shown in the drawer is gone from the list (archived in another tab or by the admin): not one being created. */
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { vanished, usersTable, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
+  const api = { vanished, usersTable, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

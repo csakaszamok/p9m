@@ -1,3 +1,4 @@
+import { rawNameOf } from '../naming'
 import { appsDomain } from '../domains'
 import type { AccessMap, AllowMap } from '../appLinks'
 import type { HostAccess } from './hosts'
@@ -13,6 +14,8 @@ export interface IndexDeps {
   accessOf: (name: string) => AccessMap | null
   /** Every invited app's p9m.allow by its link name, as last read from the labels */
   allowOf?: (name: string) => AllowMap | null
+  /** Its granted short labels in use, each → the prefixed link name of its app */
+  shortsOf?: (name: string) => Record<string, string> | null
   env: NodeJS.ProcessEnv
 }
 
@@ -21,11 +24,19 @@ let domain = ''
 
 export function rebuildIndex(d: IndexDeps): void {
   const next = new Map<string, HostAccess>()
+  const raws = d.sandboxes.map(s => rawNameOf(s.name)).filter((r): r is string => !!r)
   for (const { name, owner } of d.sandboxes) {
     const lists = d.allowOf?.(name) ?? {}
     for (const [label, access] of Object.entries(d.accessOf(name) ?? {})) {
       const allow = lists[label]
       next.set(label.toLowerCase(), { sandbox: name, owner, access, ...(Array.isArray(allow) && allow.length ? { allow } : {}) })
+    }
+    for (const [short, label] of Object.entries(d.shortsOf?.(name) ?? {})) {
+      // Inside a sandbox's own prefix it is that sandbox's address, never a short one
+      if (raws.some(r => short.toLowerCase().startsWith(`${r}-`))) continue
+      const known = next.get(label.toLowerCase())
+      // Never over another address (validation keeps them apart; a hand edit must not move one)
+      if (known && !next.has(short.toLowerCase())) next.set(short.toLowerCase(), known)
     }
   }
   labels = next

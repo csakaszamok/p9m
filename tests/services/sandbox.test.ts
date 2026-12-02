@@ -36,6 +36,7 @@ vi.mock('../../services/appLinks', async orig => {
   const real = await orig<typeof import('../../services/appLinks')>()
   return { ...real, appLinks: vi.fn(async (n: string, _d?: unknown, seen?: string[]) => (seen ?? await real.frpsDomains(n)).map(url => ({ url, port: 0 }))) }
 })
+vi.mock('../../services/appNames', async orig => ({ ...(await orig<typeof import('../../services/appNames')>()), allGrants: vi.fn(() => []) }))
 vi.mock('../../services/sandboxSsh', () => ({ writeAuthorizedKeys: vi.fn(() => 0), createGeneratedKey: vi.fn(() => '-----BEGIN OPENSSH PRIVATE KEY-----\nx\n') }))
 vi.mock('../../services/sshKeys', () => ({ sshKeysOf: vi.fn(() => []) }))
 vi.mock('../../services/project', () => ({
@@ -85,6 +86,7 @@ const realFs = await vi.importActual<typeof import('fs')>('fs')
 import { listManagedContainers, dockerSubnets } from '../../services/docker'
 import { primeSablierSession, cancelSablierPrime, sablierStopDone } from '../../services/wake'
 import { writeAuthorizedKeys } from '../../services/sandboxSsh'
+import { allGrants } from '../../services/appNames'
 import { composeUp, composeUpInner, composeDown, composeStart, composeStop } from '../../services/compose'
 import { listProjectVolumes, exportVolume, removeVolume, stopProjectContainers, removeProjectContainers } from '../../services/project'
 import fs from 'fs'
@@ -182,6 +184,19 @@ describe('sandbox service', () => {
       sandboxMeta({ name: 'p9m-alice-inner', template: 't', status: 'running', container_id: 'abc', created_at: '' })
     ])
     await expect(sandboxService.createSandbox('alice')).rejects.toThrow('conflicts with an existing sandbox')
+  }, 60000)
+
+  it('rejects a name an app name granted to another sandbox holds', async () => {
+    vi.mocked(listManagedContainers).mockResolvedValueOnce([])
+    vi.mocked(allGrants).mockReturnValueOnce([{ sandbox: 'p9m-other', grant: 'aaa-*' }])
+    await expect(sandboxService.createSandbox('aaa-x')).rejects.toThrow('aaa-*')
+  }, 60000)
+
+  it('never suggests a name a grant holds', async () => {
+    vi.mocked(allGrants).mockReturnValue([{ sandbox: 'p9m-other', grant: 'aaa-*' }])
+    const { nameTakenByGrant } = await import('../../services/appNames')
+    for (let i = 0; i < 20; i++) { const n = await sandboxService.suggestName(); if (n) expect(nameTakenByGrant(n, ['aaa-*'])).toBeNull() }
+    vi.mocked(allGrants).mockReturnValue([])
   }, 60000)
 
   it("rejects a name whose router would answer for Purgatorium's own address (UI_HOST)", async () => {

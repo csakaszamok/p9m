@@ -187,3 +187,24 @@ describe('/auth/app: an admin cookie of someone no longer an admin', () => {
     expect((await decide(req('shop-own.example.com', '/', cookie), { ...deps, env })).status).toBe(302)
   })
 })
+
+describe('/auth/app: a granted short host', () => {
+  const short: Record<string, 'owner'> = { 'aaa.example.com': 'owner', 'shop-aaa.example.com': 'owner' }
+  const sdeps = { access: async (h: string) => short[h] ? { sandbox: 'p9m-shop', owner: 'bob@example.com', access: short[h] } : null, env: { HOST_DOMAIN: 'example.com', PUBLIC_URL: 'https://p9m.example.com', USER_HOST: 'off' } as NodeJS.ProcessEnv }
+  beforeEach(() => {
+    vi.stubEnv('APP_ACCESS_KEY_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'acc-')), 'k'))
+    vi.stubEnv('APP_SIGNOUTS_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'so-')), 'app-signouts.json'))
+    _resetSign()
+    _resetSignOuts()
+  })
+  it('the sign-in hop and the ticket stay on the short host', async () => {
+    const r = await decide(req('aaa.example.com', '/x'), sdeps)
+    expect(r.headers.Location).toBe('https://p9m.example.com/auth/app/start?rd=' + encodeURIComponent('https://aaa.example.com/x'))
+    const t = await decide(req('aaa.example.com', `/__p9m/auth?ticket=${encodeURIComponent(issueTicket('aaa.example.com', bob))}&rd=%2Fx`), sdeps)
+    expect(t.headers.Location).toBe('https://aaa.example.com/x')
+    expect(t.headers['Set-Cookie']).toMatch(/__p9m_app=/)
+  })
+  it("the long host's cookie does not open the short one", async () => {
+    expect((await decide(req('aaa.example.com', '/', `__p9m_app=${appCookieValue('shop-aaa.example.com', bob)}`), sdeps)).status).toBe(302)
+  })
+})

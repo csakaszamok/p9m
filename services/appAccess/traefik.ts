@@ -1,26 +1,72 @@
 import { listSandboxDirs } from '../sandboxPaths'
-import { rememberedAccess, rememberedAllow, appLinks, forgetAppLinks, type AppLink, type AccessMap } from '../appLinks'
+import { rememberedAccess, rememberedAllow, rememberedApps, appLinks, forgetAppLinks, type AppLink, type AccessMap } from '../appLinks'
 import { listManagedContainers } from '../docker'
 import { sandboxAccess } from './hosts'
 import { rebuildIndex } from './index'
+import { readGrants, grantCovers, grantProblem, allGrants, grantContextFor, activeGrants } from '../appNames'
+import { appsDomain } from '../domains'
+import { rawNameOf } from '../naming'
 
 /**
  * What Traefik's HTTP provider reads every 2 s: access-<name> for every sandbox, used by its router before Sablier.
  * All its apps public: a no-op (it only removes a client-sent X-P9m-User), so the apps do not depend on Purgatorium;
  * otherwise a forwardAuth to /auth/app. Every known sandbox has one: a router referencing a missing one is disabled.
  */
-export interface TraefikDeps { sandboxes: () => string[]; access: (name: string) => AccessMap | null }
-const defaults: TraefikDeps = { sandboxes: () => listSandboxDirs().map(e => e.name), access: rememberedAccess }
+export interface TraefikDeps {
+  sandboxes: () => string[]
+  access: (name: string) => AccessMap | null
+  /** The running sandboxes' links, as the last refresh read them */
+  running: () => Map<string, AppLink[]>
+  /** A sandbox's granted app names */
+  grants: (name: string) => string[]
+  /** Why a sandbox's grant may not be routed now (null: it may); checked on every build, not only when granted */
+  problem: (sandbox: string, grant: string) => string | null
+  env: NodeJS.ProcessEnv
+}
+let lastLive = new Map<string, AppLink[]>()
+/** Built once per answer: every sandbox's raw name and grants */
+function problemNow(env: NodeJS.ProcessEnv): (sandbox: string, grant: string) => string | null {
+  const names = listSandboxDirs().map(e => e.name)
+  const grants = allGrants()
+  return (sandbox, grant) => grantProblem(grant, grantContextFor(sandbox, names, grants, env))
+}
+const defaults = (): TraefikDeps => ({
+  sandboxes: () => listSandboxDirs().map(e => e.name), access: rememberedAccess, running: () => lastLive, grants: readGrants,
+  problem: problemNow(process.env), env: process.env,
+})
+const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
 
 const NOOP = { headers: { customRequestHeaders: { 'X-P9m-User': '' } } }
 const AUTH = { forwardAuth: { address: 'http://p9m-internal:3001/auth/app', trustForwardHeader: true, authResponseHeaders: ['X-P9m-User', 'Cookie'] } }
 
-export function traefikAccessConfig(deps: Partial<TraefikDeps> = {}) {
-  const d = { ...defaults, ...deps }
+type Section = Record<string, object>
+
+export function traefikAccessConfig(deps: Partial<TraefikDeps> = {}): { http: { middlewares?: Section; routers?: Section } } {
+  const d = { ...(deps.problem && deps.running && deps.grants && deps.env ? {} as TraefikDeps : defaults()), ...deps } as TraefikDeps
   const middlewares: Record<string, object> = {}
+  const routers: Record<string, object> = {}
   // From the labels of every app (not only those frps serves yet); none known (just created): forwardAuth, never open
   for (const name of d.sandboxes()) middlewares[`access-${name}`] = sandboxAccess(d.access(name)) === 'public' ? NOOP : AUTH
-  return { http: { middlewares } }
+  // App names the admin granted: a router per covered p9m.subdomain of a running sandbox, through the same access and
+  // Sablier, then the Host its frps knows (the app's prefixed address). Asleep: no router, the catch-all wakes it
+  const domain = appsDomain(d.env)
+  for (const [name, links] of d.running()) {
+    const grants = d.grants(name).filter(g => d.problem(name, g) === null)
+    if (!grants.length || !middlewares[`access-${name}`]) continue
+    for (const l of links) {
+      const label = l.subdomain
+      if (!label || !LABEL.test(label) || /-(tcp|docker)$/.test(label) || !grants.some(g => grantCovers(g, label))) continue
+      const id = `${name}-${label}`
+      routers[`appname-${id}`] = { rule: `Host(\`${label}.${domain}\`)`, entryPoints: ['web', 'websecure'], priority: 2,
+        middlewares: [`access-${name}@http`, `sablier-${name}@docker`, `apphost-${id}@http`], service: `frps-${name}@docker` }
+      middlewares[`apphost-${id}`] = { headers: { customRequestHeaders: { Host: l.url.toLowerCase() } } }
+    }
+  }
+  // Traefik refuses the whole configuration when a section is an empty map, so an empty one is left out
+  const http: { middlewares?: Section; routers?: Section } = {}
+  if (Object.keys(middlewares).length) http.middlewares = middlewares
+  if (Object.keys(routers).length) http.routers = routers
+  return { http }
 }
 
 export interface RefreshDeps { running: () => Promise<string[]>; links: (name: string) => Promise<unknown> }
@@ -41,11 +87,20 @@ export async function refreshRunningLinks(deps: Partial<RefreshDeps> = {}): Prom
   return live
 }
 
+/** A sandbox's granted short labels in use: each app whose p9m.subdomain a grant covers → its prefixed link name */
+export function shortLabelsOf(name: string, links: AppLink[] | null = rememberedApps(name), grants: string[] = activeGrants(name)): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const l of links ?? []) {
+    if (l.subdomain && !/-(tcp|docker)$/.test(l.subdomain) && grants.some(g => grantCovers(g, l.subdomain!))) out[l.subdomain] = l.url.toLowerCase().split('.')[0]
+  }
+  return out
+}
+
 /** One round: the running sandboxes' labels, then the in-memory index forwardAuth answers from. */
 async function refreshAccess(): Promise<void> {
   // Reading the links also remembers every app's level from the labels (appLinks)
-  await refreshRunningLinks()
-  rebuildIndex({ sandboxes: listSandboxDirs().map(e => ({ name: e.name, owner: e.owner })), accessOf: rememberedAccess, allowOf: rememberedAllow, env: process.env })
+  lastLive = await refreshRunningLinks()
+  rebuildIndex({ sandboxes: listSandboxDirs().map(e => ({ name: e.name, owner: e.owner })), accessOf: rememberedAccess, allowOf: rememberedAllow, shortsOf: shortLabelsOf, env: process.env })
 }
 
 let timer: NodeJS.Timeout | null = null

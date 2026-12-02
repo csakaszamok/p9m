@@ -33,6 +33,33 @@ services:
 
 A container with `p9m.subdomain` that publishes several ports has one web address for all of them; each port's TCP address (below) gets `-port<N>` too.
 
+## Names without the sandbox prefix
+
+Every app address starts with its sandbox's name (`shop-web.example.com`). For an address to give customers, the **admin** can grant a sandbox extra names without the prefix, on its panel's **Details** tab (**App names**) or with `PUT /sandboxes/:name/app-names`. Two kinds:
+
+- **A name:** `shop`.
+- **A pattern:** `shop-*`, which covers `shop-api`, `shop-admin` and the like, all within one label.
+
+An app answers at a granted name when its `p9m.subdomain` label is one the sandbox holds:
+
+```yaml
+labels:
+  p9m.subdomain: shop        # with "shop" granted: https://shop.example.com, and still https://<sandbox>-shop.example.com
+```
+
+- **Both addresses work:** the prefixed one always stays. The app keeps its own [access level](app-access.md), sign-in, sleep and wake on either address, and the browser, its cookie and an installed app stay on the short name.
+- **Who decides:** the owner sees the names on the **Details** tab and in the API (`app_names`), but only the admin grants them. A sandbox token cannot either.
+- **What may not be granted:**
+  - Purgatorium's own names (the UI, the users' address, the Hub, the registry, and `p9m`, `hub`, `sbx`, `www`, `api`, `admin`, `login`, `auth`, `mail`, `registry`, `traefik`, `portainer`);
+  - names ending in `-tcp` or `-docker`;
+  - anything that overlaps another sandbox's addresses or names.
+  
+  This is strict: `shop-*` cannot be granted while a sandbox `shop` or `shop-…` exists, and once granted, no such sandbox can be created (nor suggested). A name that comes to clash later (a host setting changed) stops answering, and the **Details** tab says why.
+- **What the app sees:** `Host` is the prefixed address and `X-Forwarded-Host` the short one. An app that builds absolute links from `Host` links to the long address; relative links stay on the short one.
+- **A granted name no app uses yet:** asleep, it wakes the sandbox (after the access check); awake, it answers 404.
+- **No TCP addresses:** granted names are web addresses only.
+- **The Hub:** **Open** goes to the short name.
+
 ## A separate domain for the apps
 By default the apps are under `HOST_DOMAIN`, beside the UI. A server whose sandboxes run apps of people you do not fully trust should put them under a domain of their own, as GitHub Pages (`github.io`) and Vercel (`vercel.app`) do: set `APPS_DOMAIN=example.app` beside `HOST_DOMAIN=example.dev`.
 

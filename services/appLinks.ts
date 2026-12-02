@@ -6,11 +6,12 @@ import { rememberLastSeen, lastSeen } from './lastSeen'
 import { frpsApiAuth } from './frpsApi'
 import { accessOfLabel, type Access } from './appAccess/level'
 import { parseAllow } from './appAccess/allow'
+import { subdomainOf } from './subdomain'
 
 /** project: its compose project (tells apart services of the same name); access: who opens it (p9m.access, else
  * the default); access_invalid: its label is not a level (so: owner); allow: p9m.allow of an invited app;
  * allow_invalid: that label is not valid (so: nobody listed); allow_ignored: p9m.allow on an app that is not invited */
-type Allow = { allow?: string[]; allow_invalid?: true; allow_ignored?: true }
+type Allow = { allow?: string[]; allow_invalid?: true; allow_ignored?: true; subdomain?: string }
 export interface AppLink extends Allow { url: string; port: number; service: string; project?: string; access: Access; access_invalid?: true }
 type AppName = Allow & { port: number; service: string; project?: string; access: Access; access_invalid?: true }
 export interface AppLinkDeps {
@@ -41,13 +42,14 @@ export function publicAppNames(instance: string, containers: InnerContainer[]): 
     const service = c.Labels['com.docker.compose.service'] || (c.Names[0] ?? '').replace(/^\//, '')
     const project = c.Labels['com.docker.compose.project']
     const a = accessOfLabel(c.Labels['p9m.access'])
+    const sub = subdomainOf(c.Labels)?.toLowerCase()
     const raw = c.Labels['p9m.allow']
     const pa = parseAllow(raw)
     const allow: Allow = !raw?.trim() ? {} : a.access !== 'invited' ? { allow_ignored: true }
       : pa.invalid ? { allow_invalid: true } : pa.allow.length ? { allow: pa.allow } : {}
     for (const port of ports) {
       const name = frpcName(instance, c.Labels, c.Names[0] ?? '', port).toLowerCase()
-      if (!out.has(name)) out.set(name, { port, service, ...(project ? { project } : {}), access: a.access, ...(a.invalid ? { access_invalid: true as const } : {}), ...allow })
+      if (!out.has(name)) out.set(name, { port, service, ...(project ? { project } : {}), access: a.access, ...(a.invalid ? { access_invalid: true as const } : {}), ...allow, ...(sub && /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(sub) ? { subdomain: sub } : {}) })
     }
   }
   return out

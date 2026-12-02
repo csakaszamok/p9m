@@ -2,6 +2,7 @@
 // is online, and frps answers 404 for an app whose port does not answer yet (Redmine takes a minute): the waiting
 // page asks this before it opens the address, so it does not open onto that 404.
 import type { AppLink } from './appLinks'
+import { rawNameOf } from './naming'
 
 export interface AppReadyDeps {
   find: (host: string) => string | null | Promise<string | null>
@@ -17,10 +18,14 @@ export async function appReady(host: string, deps: AppReadyDeps = defaults()): P
   const name = await deps.find(h)
   if (!name) return { ready: null }
   const now = await deps.running(name) ? await deps.links(name) : []
-  const link = now.find(l => l.url.toLowerCase() === h)
+  // A granted short host (no prefix): its app by p9m.subdomain (find resolved it through the sandbox's grants)
+  const label = h.split('.')[0]
+  const short = !label.startsWith(`${rawNameOf(name) ?? name}-`)
+  const same = (l: AppLink) => l.url.toLowerCase() === h || (short && l.subdomain === label)
+  const link = now.find(same)
   if (link) return { ready: await deps.probe(name, link.port), service: link.service }
   // Not registered (yet): an app the sandbox had when it last ran is still starting
-  const before = ((await deps.remembered(name)) ?? []).find(l => l.url.toLowerCase() === h)
+  const before = ((await deps.remembered(name)) ?? []).find(same)
   return before ? { ready: false, service: before.service } : { ready: null }
 }
 

@@ -36,6 +36,19 @@ describe('the in-memory access index', () => {
     expect(await accessOfHost('shop-inv.example.com')).toEqual({ sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'invited', allow: ['anna@customer.com'] })
     expect(await accessOfHost('shop-own.example.com')).toEqual({ sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'owner' })
   })
+  it('a granted short host is in the index too, pointing at its app', async () => {
+    const { rebuildIndex } = await import('../../../services/appAccess/index')
+    const { accessOfHost } = await import('../../../services/appAccess/hosts')
+    rebuildIndex({ sandboxes: [{ name: 'p9m-shop', owner: 'bob@example.com' }], accessOf: () => shop, shortsOf: () => ({ aaa: 'shop-own' }), env })
+    zero()
+    expect(await accessOfHost('aaa.example.com')).toEqual({ sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'owner' })
+    expect(count).toEqual({ dirs: 0, state: 0, access: 0, fresh: 0 })
+  })
+  it("a short label inside a sandbox's prefix is never indexed (it is that sandbox's own address)", async () => {
+    const { rebuildIndex, indexed } = await import('../../../services/appAccess/index')
+    rebuildIndex({ sandboxes: [{ name: 'p9m-shop', owner: 'bob@example.com' }], accessOf: () => shop, shortsOf: () => ({ 'shop-api': 'shop-web' }), env })
+    expect(indexed('shop-api.example.com')).toBeUndefined()
+  })
   it('an address not in the index (a sandbox just created): looked up, then kept a few seconds', async () => {
     const { rebuildIndex } = await import('../../../services/appAccess/index')
     const { accessOfHost } = await import('../../../services/appAccess/hosts')

@@ -87,6 +87,14 @@ describe('appStatuses: app access', () => {
     vi.unstubAllEnvs()
   })
 
+  it('also: the short addresses its granted names give it', async () => {
+    const { alsoHosts } = await import('../../services/appNames')
+    expect(alsoHosts({ subdomain: 'aaa' }, ['aaa'], { HOST_DOMAIN: 'example.com' } as NodeJS.ProcessEnv)).toEqual(['aaa.example.com'])
+    expect(alsoHosts({ subdomain: 'aaa-api' }, ['aaa-*'], { HOST_DOMAIN: 'example.com' } as NodeJS.ProcessEnv)).toEqual(['aaa-api.example.com'])
+    expect(alsoHosts({ subdomain: 'bbb' }, ['aaa'], { HOST_DOMAIN: 'example.com' } as NodeJS.ProcessEnv)).toEqual([])
+    expect(alsoHosts({}, ['aaa'], { HOST_DOMAIN: 'example.com' } as NodeJS.ProcessEnv)).toEqual([])
+  })
+
   it("keeps each link's compose project", async () => {
     const { appStatuses, forgetAppStatuses } = await import('../../services/appProbe')
     forgetAppStatuses()

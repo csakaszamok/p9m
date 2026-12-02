@@ -1,3 +1,4 @@
+import { allGrants, nameTakenByGrant } from './appNames'
 import { generateSandboxName } from './sandboxNames'
 import { appsDomain } from './domains'
 import { publicUrl } from './session'
@@ -227,7 +228,8 @@ export const sandboxService = {
    *  containers again, and a create without a name draws another one on a clash. */
   async suggestName(): Promise<string | null> {
     const rawNames = existingRawNames([])
-    return generateSandboxName(raw => !rawNames.has(raw) && !conflictingRawName(raw, rawNames) && !ownHostTaken(raw))
+    const grants = allGrants().map(g => g.grant)
+    return generateSandboxName(raw => !rawNames.has(raw) && !conflictingRawName(raw, rawNames) && !ownHostTaken(raw) && !nameTakenByGrant(raw, grants))
   },
 
   /** Creates a sandbox; while it does, a request to its address waits instead of starting it (wake.ts). */
@@ -269,6 +271,9 @@ export const sandboxService = {
     if (conflict) {
       throw new Error(`Sandbox name "${rawName}" conflicts with an existing sandbox: ${conflict}`)
     }
+    // An app name granted to another sandbox (app-names.json) would answer for this one's addresses
+    const held = nameTakenByGrant(rawName, allGrants().map(g => g.grant))
+    if (held) throw new Error(`Sandbox name "${rawName}" is held by an app name granted to another sandbox: ${held}`)
     // Its router would also answer for one of Purgatorium's own addresses (a UI_HOST of console-admin.<domain>)
     const own = ownHostTaken(rawName)
     if (own) throw new Error(`Sandbox name "${rawName}" would take Purgatorium's own address ${own}`)
