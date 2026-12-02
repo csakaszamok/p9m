@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.21.8] - 2026-12-02
+
+Upgrading from 0.21.7: `docker compose pull && docker compose up -d` where `.env` has `P9M_VERSION=0.21`; otherwise first download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml`, which names this version.
+
 ### Fixed
 
 - **Signing out of the Hub ends the Hub sign-in on every device**, not only the one signed out on (signing out of Purgatorium does the same). Before, only the app cookies ended.
