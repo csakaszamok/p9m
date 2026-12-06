@@ -14,8 +14,18 @@ export const newFrpsApiPassword = () => crypto.randomBytes(16).toString('hex')
 
 export const FRPS_PORTS = { bind: 65000, vhost: 65080, api: 65075 }
 
+/** Seconds an app has to start its answer, once it has the request (frps's default is 60). */
+const VHOST_TIMEOUT = 600
+
+/** frps.toml with VHOST_TIMEOUT; null when it has a timeout already (or no vhost). */
+export function withVhostTimeout(toml: string): string | null {
+  if (/^vhostHTTPTimeout\s*=/m.test(toml)) return null
+  const next = toml.replace(/^vhostHTTPPort\s*=\s*\d+/m, line => `${line}\nvhostHTTPTimeout = ${VHOST_TIMEOUT}`)
+  return next === toml ? null : next
+}
+
 export function frpsToml(frpToken: string, apiPassword: string): string {
-  return `bindPort = ${FRPS_PORTS.bind}\nvhostHTTPPort = ${FRPS_PORTS.vhost}\n[auth]\ntoken = "${frpToken}"\n[webServer]\naddr = "0.0.0.0"\nport = ${FRPS_PORTS.api}\nuser = "${USER}"\npassword = "${apiPassword}"\n`
+  return `bindPort = ${FRPS_PORTS.bind}\nvhostHTTPPort = ${FRPS_PORTS.vhost}\nvhostHTTPTimeout = ${VHOST_TIMEOUT}\n[auth]\ntoken = "${frpToken}"\n[webServer]\naddr = "0.0.0.0"\nport = ${FRPS_PORTS.api}\nuser = "${USER}"\npassword = "${apiPassword}"\n`
 }
 
 /** `user:password` of the frps API, or null if it has none. */
