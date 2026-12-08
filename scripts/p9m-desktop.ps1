@@ -112,6 +112,31 @@ function Install-P9m {
   Write-Host "Done: 'Create $Label' is in the Claude desktop app's environment menu."
 }
 
+# For the agent in the sandbox (~/CLAUDE.md, above ~/project): nothing else tells it where it is, and it would send the
+# user to localhost. $Address: the sandbox's SSH address, <sandbox>-shell-tcp.<domain>
+function Get-AgentNotes([string]$Address, [string]$Scheme) {
+  $sandbox, $domain = $Address -split '-shell-tcp\.', 2
+  $notes = @'
+# You are in a p9m (Purgatorium) sandbox
+
+This machine is the sandbox "SANDBOX", with a Docker of its own. The user is not on it: never give them a localhost or 127.0.0.1 address. Those are only for your own tests in here.
+
+What the user opens is the app's web address. Every port a container publishes on all interfaces (`8080:8080`, not `127.0.0.1:8080:8080`) has one, with no port number in it:
+
+- with the label `p9m.subdomain: shop` on the container: SCHEME://SANDBOX-shop.DOMAIN
+- without it: SCHEME://SANDBOX-<compose project>-<container name>-port<published port>.DOMAIN (a container not started by compose: no project part). Lower case, `_` and `/` become `-`. Example: container `http-echo` of the project `inner`, published on 5678: SCHEME://SANDBOX-inner-http-echo-port5678.DOMAIN
+
+When you start an app for the user:
+
+- Run it in a container: a process started outside one has no address.
+- Let it listen on 0.0.0.0, and set `restart: unless-stopped`: the sandbox sleeps when nobody uses it, and only such containers start again when it wakes.
+- Test it on localhost from in here: its web address may not answer you. As a rule only the sandbox's owner can open it, signed in. The label `p9m.access: public` opens it to everyone: only if the user asks for that.
+
+More: https://csakaszamok.github.io/p9m/latest/agent-guide/index.md
+'@
+  $notes.Replace("`r`n", "`n").Replace('SANDBOX', $sandbox).Replace('DOMAIN', $domain).Replace('SCHEME', $Scheme) + "`n"
+}
+
 function New-P9mSandbox {
   if (-not (Test-Path -LiteralPath (Join-Path $Dir 'token'))) { throw 'not installed: run p9m-desktop.ps1 install first' }
   # The app reads UTF-8 (Windows' own messages are in the user's language)
@@ -152,11 +177,14 @@ Host $address
 
 "@ -replace "`r`n", "`n")
     }
+    if ($Local) { $scheme = 'http' } else { $scheme = 'https' }
+    # In base64: the text passes two shells
+    $notes = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((Get-AgentNotes $address $scheme)))
     $log = Join-Path $Dir 'ssh.log'
     $until = (Get-Date).AddSeconds(150)
     do {
       Write-Text $log ''
-      & (Join-Path $OpenSsh 'ssh.exe') -n -E $log -F $config -o BatchMode=yes -o ConnectTimeout=45 "root@$address" 'mkdir -p ~/project' | Out-Null
+      & (Join-Path $OpenSsh 'ssh.exe') -n -E $log -F $config -o BatchMode=yes -o ConnectTimeout=45 "root@$address" "mkdir -p ~/project && echo $notes | base64 -d > ~/CLAUDE.md" | Out-Null
       if ($LASTEXITCODE -eq 0) { break }
       Start-Sleep 2
     } while ((Get-Date) -lt $until)

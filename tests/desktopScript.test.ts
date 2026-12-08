@@ -85,6 +85,20 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
     expect(text).toMatch(/^[\t\r\n -~]+$/)
   })
 
+  it('tells the agent in the sandbox the addresses to give the user', async () => {
+    // Only the function: the rest of the script needs a sandbox
+    const { out, err } = await ps('-Command', `$ast = [Management.Automation.Language.Parser]::ParseFile('${script}', [ref]$null, [ref]$null)
+      $f = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-AgentNotes' }, $true)
+      . ([scriptblock]::Create($f.Extent.Text))
+      [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((Get-AgentNotes 'vg14ez-shell-tcp.apps.example.com' 'https')))`)
+    expect(err).toBe('')
+    const notes = Buffer.from(out.trim(), 'base64').toString('utf8')
+    expect(notes).toContain('https://vg14ez-inner-http-echo-port5678.apps.example.com')
+    expect(notes).toContain('# You are in a p9m (Purgatorium) sandbox')
+    expect(notes).toContain('never give them a localhost')
+    expect(notes).not.toMatch(/SANDBOX|DOMAIN|SCHEME|\r/)
+  }, 120_000)
+
   it('leaves settings it cannot read alone', async () => {
     fs.mkdirSync(file('.claude'))
     fs.writeFileSync(file('.claude', 'settings.json'), '{ broken')

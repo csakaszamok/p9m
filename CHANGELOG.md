@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Fixed
+
+- **An agent in a sandbox made from the Claude desktop app gives the app's real address,** not `localhost`. Run the line from [Claude desktop app](https://csakaszamok.github.io/p9m/latest/claude-desktop/) once more to get it; it holds for sandboxes made afterwards.
+
 ## [0.21.10] - 2026-12-08
 
 Upgrading from 0.21.9: download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml`, also where `.env` has `P9M_VERSION=0.21` (the upload limit and the registry's new default are in it), then `docker compose pull && docker compose up -d`. **Set `REGISTRY_PUBLIC_PULL=false` in `.env` first**: earlier versions wrote `true` there, which keeps the registry open ([Upgrading](https://csakaszamok.github.io/p9m/latest/upgrading/)).

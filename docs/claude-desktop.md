@@ -31,7 +31,7 @@ Then delete its token in Purgatorium too.
 
 ## Use
 
-Open the environment menu and choose **Create local p9m sbx**. It takes a minute or two; then the app asks whether you trust the folder (`~/project`). The sandbox's SSH host key is not asked about: it comes from Purgatorium. **Create another local p9m sbx** makes the next one; sessions in the earlier ones go on.
+Open the environment menu and choose **Create local p9m sbx**. It takes a minute or two; then the app asks whether you trust the folder (`~/project`). The sandbox's SSH host key is not asked about: it comes from Purgatorium. What the agent builds there opens at the sandbox's own web addresses, not on `localhost`; a `CLAUDE.md` in its home folder tells it so. **Create another local p9m sbx** makes the next one; sessions in the earlier ones go on.
 
 The app never deletes a sandbox. Before you delete one in Purgatorium, archive its sessions in the app, or the app keeps trying to connect to it.
 
