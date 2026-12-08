@@ -9,6 +9,12 @@ docker compose pull && docker compose up -d
 
 If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in the [changelog](https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md).
 
+## To 0.21.10: a private registry
+
+Until now anyone who reached `registry.<domain>` could pull, without a login, a sandbox's image that passed the secret scan. Now pulling needs a login, **but `.env` usually still says otherwise**: earlier versions wrote `REGISTRY_PUBLIC_PULL=true` into it. Set it to `false`, download the new `docker-compose.yml`, and run `docker compose up -d`. While it is on, Purgatorium warns at each start.
+
+Machines that pulled without a login then need `docker login registry.<domain>`, with a Purgatorium token as the password. To keep it open, leave `REGISTRY_PUBLIC_PULL=true`.
+
 ## To 0.14.0: the secure defaults
 
 Purgatorium 0.14.0 no longer starts with open defaults. Before `docker compose up -d`, check `.env`:

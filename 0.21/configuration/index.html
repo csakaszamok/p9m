@@ -1923,8 +1923,8 @@
 </tr>
 <tr>
 <td><code>REGISTRY_PUBLIC_PULL</code></td>
-<td><code>true</code></td>
-<td>Images whose versions all passed the secret scan can be pulled without a login; <code>false</code>: tokens only</td>
+<td><code>false</code></td>
+<td><code>true</code>: anyone who reaches the registry can pull images whose versions all passed the secret scan, without a login. The scan looks for secrets, not for source code</td>
 </tr>
 <tr>
 <td><code>REGISTRY_CACHE_TTL</code></td>
