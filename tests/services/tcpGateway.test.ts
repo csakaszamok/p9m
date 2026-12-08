@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import net from 'node:net'
 import tls from 'node:tls'
 import forge from 'node-forge'
@@ -139,6 +139,30 @@ describe('startTcpGateway', () => {
     release()
     await new Promise(r => setTimeout(r, 200))
     expect(target.got()).toBe('')
+  })
+})
+
+describe('keepAlive (SSH)', () => {
+  it('is told when bytes last went through, and stopped when the connection closes', async () => {
+    const target = await echo()
+    let lastTraffic: (() => number) | undefined, name = '', stopped = false
+    const g = await startTcpGateway({ port: 0, host: '127.0.0.1', ...creds, log: () => {},
+      resolve: async () => ({ host: '127.0.0.1', port: target.port }),
+      keepAlive: (sni, last) => { name = sni; lastTraffic = last; return () => { stopped = true } } })
+    closers.push(() => g.close())
+    const sock = tls.connect({ port: (g.address() as net.AddressInfo).port, host: '127.0.0.1', servername: 'shop-shell-tcp.lvh.me', rejectUnauthorized: false })
+    closers.push(() => sock.destroy())
+    await new Promise(r => sock.once('secureConnect', r))
+    expect(await roundTrip(sock, 'ls')).toBe('ls')
+    expect(name).toBe('shop-shell-tcp.lvh.me')
+    const idle = lastTraffic!()
+    await new Promise(r => setTimeout(r, 120))
+    expect(lastTraffic!()).toBe(idle)   // open, nothing sent: no traffic
+    expect(await roundTrip(sock, 'ls')).toBe('ls')
+    expect(lastTraffic!()).toBeGreaterThanOrEqual(idle + 100)
+    expect(stopped).toBe(false)
+    sock.destroy()
+    await vi.waitFor(() => expect(stopped).toBe(true))
   })
 })
 

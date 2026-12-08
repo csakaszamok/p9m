@@ -7,6 +7,8 @@ Every sandbox runs an sshd: root, keys only, at `<name>-shell-tcp.<domain>:443` 
 ssh -o ProxyCommand="openssl s_client -quiet -connect %h:443 -servername %h" root@<name>-shell-tcp.<domain>
 ```
 
+While something goes through the connection, the sandbox stays awake ([Sleep and wake](sleep-wake.md)).
+
 Each new sandbox also has a key of its own: **Download key** in its panel (API `GET /sandboxes/:name/ssh-key`; `POST` makes one for an SSH sandbox that has none yet), so nobody has to make or upload a key first. The **Connect…** recipe then reads `ssh -i ~/Downloads/<name>.key …`.
 
 The name `shell` is reserved: an inner service with `p9m.subdomain: shell` gets no TCP address.
