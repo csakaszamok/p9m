@@ -59,6 +59,7 @@ vi.mock('node:https', async () => {
 
 import { findSandboxDirByHost, wakeByHost, movedAppHost, primeSablierSession, cancelSablierPrime, sablierStopDone } from '../../services/wake'
 import { composeUp, composeStart } from '../../services/compose'
+import { removeOnce } from '../../services/removing'
 import { listManagedContainers } from '../../services/docker'
 
 describe('movedAppHost', () => {
@@ -317,6 +318,20 @@ describe("p9m's own session probe never wakes a sandbox", () => {
 
 // After a start p9m opens the sandbox's Sablier session for up to 2.5 min. A request that reaches its router after the
 // sandbox was stopped makes Sablier start it again: a stop must end that.
+describe('wakeByHost and a delete', () => {
+  it('a sandbox being deleted is not woken: its address is not found', async () => {
+    dirs = ['p9m-a']
+    vi.mocked(listManagedContainers).mockResolvedValue([])
+    vi.mocked(composeUp).mockClear()
+    let finish!: (archive: string) => void
+    const deleted = removeOnce('p9m-a', () => new Promise(r => { finish = r }))
+    expect(await wakeByHost('a-web.lvh.me')).toEqual({ result: 'not_found' })
+    expect(composeUp).not.toHaveBeenCalled()
+    finish('')
+    await deleted
+  })
+})
+
 describe('primeSablierSession and a stop', () => {
   const waiting = () => Array.from({ length: 30 }, () => ({ status: 200, body: '<main data-p9m-waiting>' }))
 

@@ -27,6 +27,8 @@ import { listManagedContainers, resolveHostSandboxesDir, execRun, justStarted, d
 import { sandboxDir, sandboxParent, listSandboxDirs, newSandboxDir, archiveRoot, ownerDirName, ownerOfCompose, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from './sandboxPaths'
 import { composeUp, composeStop, composeStart, composeDown, composeUpInner } from './compose'
 import { concurrency } from './concurrency'
+import { removeOnce, refuseIfRemoving } from './removing'
+import { measurementDone } from './diskUsage'
 import { copySandboxDir } from './sandboxFs'
 import { parseComposeText } from './composeCache'
 import { hashPassword } from './registryAuth'
@@ -497,6 +499,7 @@ export const sandboxService = {
    * the owner's limit (code LIMIT). `sleep`: one of the owner's running sandboxes to put to sleep first (a swap).
    */
   async startSandbox(name: string, opts: { sleep?: string } = {}): Promise<void> {
+    refuseIfRemoving(name)
     const sandbox = await this.getSandbox(name)
     const composePath = `${dirOf(name)}/docker-compose.yml`
     if (sandbox.status === 'running') { await composeStart(composePath); openSleepSession(name); return }
@@ -512,6 +515,7 @@ export const sandboxService = {
     if (!slot.ok) throw Object.assign(new Error(slot.refusal.message), { code: 'LIMIT', refusal: slot.refusal })
     try {
       if (opts.sleep) await this.stopSandbox(opts.sleep)
+      refuseIfRemoving(name) // a delete since
       // Its address reaches p9m until the router is back: a waiting page, not "does not reach the sandbox"
       markWoken(name)
       // Deep sleep removed the containers: recreate them instead of starting
@@ -523,6 +527,7 @@ export const sandboxService = {
   },
 
   async restartSandbox(name: string): Promise<void> {
+    refuseIfRemoving(name)
     const sandbox = await this.getSandbox(name)
     // Restarting a stopped sandbox wakes it: within the owner's limits, like any wake
     if (sandbox.status !== 'running') return this.startSandbox(name)
@@ -542,7 +547,13 @@ export const sandboxService = {
    * too. Returns the archive dir.
    */
   async archiveSandbox(name: string): Promise<string> {
-    return archiving(() => archive(name))
+    return removeOnce(name, () => archiving(async () => {
+      // Its container holds the volumes; no new one starts meanwhile (isRemoving)
+      await measurementDone(name)
+      // As in stopSandbox: a session probe that reaches its router once it is stopped would start it again
+      await cancelSablierPrime(name)
+      try { return await archive(name) } finally { sablierStopDone(name) }
+    }))
   }
 }
 

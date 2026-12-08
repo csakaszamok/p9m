@@ -82,6 +82,8 @@ vi.stubEnv('SANDBOXES_DIR', '/opt/sandboxes')
 vi.stubEnv('ARCHIVE_DIR', '/opt/archive')
 
 import { sandboxService, daemonJson, COREFILE } from '../../services/sandbox'
+import { measureOnce } from '../../services/diskUsage'
+import { isRemoving } from '../../services/removing'
 const realFs = await vi.importActual<typeof import('fs')>('fs')
 import { listManagedContainers, dockerSubnets } from '../../services/docker'
 import { primeSablierSession, cancelSablierPrime, sablierStopDone } from '../../services/wake'
@@ -620,6 +622,44 @@ describe('archiveSandbox', () => {
     const archive = await sandboxService.archiveSandbox(name)
     expect(archive).toMatch(new RegExp(`^/opt/archive/admin/${name}-`))
     expect(steps).toEqual(['stop', `export:${vol}`, 'copy', 'manifest', 'down', 'rmcontainers', `rmvol:${vol}`, 'rmdir'])
+  })
+
+  it('waits for a disk measurement under way, which holds its volumes', async () => {
+    let finish!: (bytes: number) => void
+    const round = measureOnce({ list: async () => [{ name, status: 'running' }], measure: () => new Promise(r => { finish = r }) })
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    const deleted = sandboxService.archiveSandbox(name)
+    expect(isRemoving(name)).toBe(true) // and no other starts
+    await new Promise(r => setTimeout(r, 20))
+    expect(steps).toEqual([])
+    finish(1)
+    await Promise.all([round, deleted])
+    expect(steps).toContain(`rmvol:${vol}`)
+    expect(isRemoving(name)).toBe(false)
+  })
+
+  it('while it is being deleted nothing starts it again, and a second delete is the same one', async () => {
+    let finish!: () => void
+    vi.mocked(exportVolume).mockImplementation(() => new Promise<void>(r => { finish = r }))
+    const first = sandboxService.archiveSandbox(name), second = sandboxService.archiveSandbox(name)
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    vi.mocked(composeStart).mockClear()
+    vi.mocked(composeUp).mockClear()
+    await expect(sandboxService.startSandbox(name)).rejects.toThrow('being deleted')
+    await expect(sandboxService.restartSandbox(name)).rejects.toThrow('being deleted')
+    expect(composeStart).not.toHaveBeenCalled()
+    expect(composeUp).not.toHaveBeenCalled()
+    finish()
+    expect(await second).toBe(await first)
+    expect(steps.filter(s => s === 'rmdir')).toEqual(['rmdir'])
+  })
+
+  it('a failed delete leaves a sandbox that can be started again', async () => {
+    vi.mocked(exportVolume).mockRejectedValueOnce(new Error('disk full'))
+    vi.mocked(sablierStopDone).mockClear()
+    await expect(sandboxService.archiveSandbox(name)).rejects.toThrow('disk full')
+    expect(isRemoving(name)).toBe(false)
+    expect(sablierStopDone).toHaveBeenCalledWith(name)
   })
 
   it('copies the config without the SSH host keys into an archive only its owner can read', async () => {

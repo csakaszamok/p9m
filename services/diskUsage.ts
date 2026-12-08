@@ -6,6 +6,7 @@ import { writeFileAtomic } from './atomicWrite'
 import { composePathOf } from './sleepSettings'
 import { measureBinds } from './dataVolumes'
 import { parseComposeText } from './composeCache'
+import { isRemoving } from './removing'
 
 /**
  * Disk use per sandbox, against a limit that only warns: everything a sandbox keeps (inner images, containers,
@@ -81,6 +82,13 @@ export function diskOf(name: string, composePath = composePathOf(name)): DiskInf
   return { limit, used: m?.used ?? null, measured_at: m?.at ?? null, over: m ? m.used > limit : false }
 }
 
+const measuring = new Map<string, Promise<number>>()
+
+/** When the sandbox is not being measured (any more): the measuring container holds its volumes. */
+export async function measurementDone(name: string): Promise<void> {
+  await measuring.get(name)?.catch(() => {})
+}
+
 /**
  * One round: a running sandbox again once `intervalMs` passed; an asleep one once after it stopped
  * (its size does not change while it sleeps). One at a time; a failure keeps the last measurement.
@@ -88,7 +96,8 @@ export function diskOf(name: string, composePath = composePathOf(name)): DiskInf
 export async function measureOnce(deps: {
   list: () => Promise<Array<{ name: string; status: string }>>
   measure: (name: string) => Promise<number>
-  /** Being created or woken: not now (a create taken back removes its volumes, and a bind by name would make one again) */
+  /** Being created, woken or deleted: not now (a create taken back and a delete remove its volumes, and a bind by name
+   * would make one again) */
   busy?: (name: string) => boolean
   now?: () => Date
   intervalMs?: number
@@ -107,11 +116,15 @@ export async function measureOnce(deps: {
     const due = !last || (running ? now().getTime() - Date.parse(last.at) >= interval : last.running)
     if (!due || deps.busy?.(sb.name)) continue
     try {
-      const used = await deps.measure(sb.name)
+      const p = deps.measure(sb.name)
+      measuring.set(sb.name, p)
+      const used = await p
       s.set(sb.name, { used, at: now().toISOString(), running })
       changed = true
     } catch (err) {
       console.error(`[disk] ${sb.name}: cannot measure:`, err instanceof Error ? err.message : err)
+    } finally {
+      measuring.delete(sb.name)
     }
   }
   if (changed) save()
@@ -160,7 +173,7 @@ export function startDiskSampler(): void {
     if (busy) return
     busy = true
     Promise.all([import('./sandbox'), import('./wake')])
-      .then(([{ sandboxService }, { wakeInProgress }]) => measureOnce({ list: () => sandboxService.listSandboxStates(), measure: measureVolume, busy: wakeInProgress }))
+      .then(([{ sandboxService }, { wakeInProgress }]) => measureOnce({ list: () => sandboxService.listSandboxStates(), measure: measureVolume, busy: name => wakeInProgress(name) || isRemoving(name) }))
       .catch(err => console.error('[disk]', err instanceof Error ? err.message : err))
       .finally(() => { busy = false })
   }
