@@ -7,7 +7,7 @@ import yaml from 'js-yaml'
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-disk-'))
 vi.stubEnv('DISK_USAGE_FILE', `${dir}/disk-usage.json`)
 
-const { diskDefault, diskLimitOf, withDiskLimit, measureOnce, diskOf, _resetDiskUsage } = await import('../../services/diskUsage')
+const { diskDefault, diskLimitOf, withDiskLimit, measureOnce, measurementDone, diskOf, _resetDiskUsage } = await import('../../services/diskUsage')
 
 const G = 1024 ** 3
 const compose = (labels: Record<string, string> = {}) => yaml.dump({ services: { sandbox: { image: 'dind', labels: { 'p9m.name': 'p9m-a', ...labels } } } })
@@ -61,6 +61,20 @@ describe('measureOnce', () => {
     const measure = vi.fn(async (_: string) => G)
     await measureOnce({ list: async () => [{ name: 'p9m-a', status: 'running' }, { name: 'p9m-b', status: 'running' }], measure, busy: n => n === 'p9m-a', now: () => t0 })
     expect(measure.mock.calls.map(c => c[0])).toEqual(['p9m-b'])
+  })
+
+  // A delete waits for it: the measuring container holds the volumes the delete is about to remove
+  it('a measurement under way can be waited for, also one that fails', async () => {
+    let fail!: (e: Error) => void
+    const round = measureOnce({ list: async () => [{ name: 'p9m-a', status: 'running' }], measure: () => new Promise((_, reject) => { fail = reject }), now: () => t0 })
+    await vi.waitFor(() => expect(fail).toBeDefined())
+    let done = false
+    const waited = measurementDone('p9m-a').then(() => { done = true })
+    await measurementDone('p9m-b') // not being measured: at once
+    expect(done).toBe(false)
+    fail(new Error('no volume'))
+    await waited
+    await round
   })
 
   it('reports use against the limit, over when above it, and keeps the results across a restart', async () => {

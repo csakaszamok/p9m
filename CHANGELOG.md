@@ -10,6 +10,7 @@ The upload limit is in `docker-compose.yml`: download the new one.
 
 - **An upload to an app may take up to an hour.** Traefik cut every request that took more than 60 seconds to arrive, however steadily it came.
 - **An app may take up to 10 minutes to start its answer** (60 seconds before). Existing sandboxes get it when Purgatorium starts: a running sandbox's frps is restarted, so its addresses are gone for a few seconds.
+- **Deleting a sandbox no longer fails now and then** (*volume is in use*). The disk measurement that runs every minute could mount the volumes being deleted: the sandbox was left half deleted, with empty volumes in place of those already removed, and deleting it again made a second archive without their data (the first one is complete). A request can no longer wake a sandbox while it is being deleted either, and a failed delete is in the log.
 - **SSH keeps a sandbox awake.** A sandbox fell asleep in the middle of an SSH session (`<name>-shell-tcp.<domain>`), however busy: only web and Docker traffic counted. Now it stays awake while something goes through the connection.
 - **SSH into a sandbox from Windows:** the **Connect…** recipe needed `openssl`, which Windows lacks, and Git's hung with Windows' own `ssh`. There is now a recipe for Windows, with a small PowerShell script (`/assets/p9m-ssh.ps1`) and nothing to install.
 

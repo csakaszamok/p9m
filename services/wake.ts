@@ -8,6 +8,7 @@ import { listManagedContainers } from './docker'
 import { composeUp, composeStart } from './compose'
 import type { WakeRefusal } from './quota'
 import { rawNameOf } from './naming'
+import { isRemoving } from './removing'
 import { listSandboxDirs, sandboxParent } from './sandboxPaths'
 
 /** Sandboxes being woken, and where from: the waiting page reloads and keeps saying it */
@@ -166,7 +167,7 @@ export function markWoken(name: string): void { wokenAt.set(name, Date.now()) }
 
 export async function wakeByHost(host: string): Promise<{ result: 'not_found' | 'started' | 'in_progress' | 'outdated' | 'no_route' | 'limit'; name?: string; from?: 'asleep' | 'deep_sleep'; refusal?: WakeRefusal }> {
   const name = findSandboxDirByHost(host)
-  if (!name) return { result: 'not_found' }
+  if (!name || isRemoving(name)) return { result: 'not_found' }
   // With HTTPS on, a sandbox whose router only listens on `web` can never be
   // reached (every HTTP request is redirected), so waking it would loop forever.
   if (certsPresent() && !fs.readFileSync(`${sandboxParent(name)}/${name}/docker-compose.yml`, 'utf8').includes('websecure')) {
@@ -191,6 +192,7 @@ export async function wakeByHost(host: string): Promise<{ result: 'not_found' | 
   const { reserveWake } = await import('./quota')
   const slot = await reserveWake(owner, name, live ? live.status : 'deep_sleep')
   if (!slot.ok) return { result: 'limit', name, refusal: slot.refusal }
+  if (isRemoving(name)) { slot.release(); return { result: 'not_found' } } // a delete since
   starting.set(name, from)
   markWoken(name)
   ;(live ? composeStart(composePath) : composeUp(composePath))

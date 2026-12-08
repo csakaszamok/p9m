@@ -27,6 +27,7 @@ export default async (req: Request): Promise<Response> => {
     const msg = err instanceof Error ? err.message : 'error'
     if (msg.includes('not found')) return Response.json({ error: msg }, { status: 404 })
     if (msg.includes('Invalid sandbox name')) return Response.json({ error: msg }, { status: 400 })
+    console.error(`[archive] ${name} failed:`, msg)
     return Response.json({ error: msg }, { status: 500 })
   }
 }
