@@ -1,5 +1,22 @@
 # Purgatorium roadmap
 
+## Goals
+
+For a team whose apps become important, or that outgrows one server. Backups first: moving a sandbox to another server is a backup restored there.
+
+- **Regular backups.** Today a sandbox's data is saved only when it is [deleted](archive.md) or [copied](copy-sandbox.md), and restoring an archive is done by hand. Next: every sandbox is backed up on a schedule, to a place off the server, and restored from the UI. To work out:
+  - a consistent copy: a sleeping sandbox is stopped anyway, so it can be backed up without anyone noticing (a request that wakes it meanwhile makes that backup void); one that never sleeps needs a short stop at a set hour, or a snapshot of the filesystem (ZFS, Btrfs, LVM);
+  - where to and how: S3 or another machine, encrypted, and only what changed since the last one (restic or similar), since a sandbox's inner images are most of its size; how many to keep, and a warning when a backup is late or failed;
+  - restoring: the whole sandbox in place or as a new one, by its owner, with the same clean-up of untrusted files as an archive's; and a test that regularly restores one;
+  - Purgatorium's own state too (`data`, `opt/sandboxes`, `.env`, the certificates, the registry's images), so that a lost server can be set up again on another machine;
+  - what must not be in it, as for archives (`claude_secrets`).
+- **Several servers, one Purgatorium.** Today a second server is a second Purgatorium, with its own address, users and quotas. Next: one Purgatorium whose sandboxes run on several Docker servers, each sandbox on one of them, under the same domain and sign-in. Without Kubernetes; a sandbox whose server fails is restored from its backup on another, it does not fail over by itself. To work out:
+  - reaching a sandbox on another server: its frpc already connects out to its frps, so frps can be on the server with Traefik;
+  - what is tied to the local Docker today: the Docker socket, `traefik-net`, the sandbox's files in `opt/sandboxes`, Traefik's Docker provider, Sablier's sleep and wake, the disk measurement, the registry caches; probably a small agent on each server, so that no Docker port is open;
+  - which server a new sandbox goes to (room, or the admin's choice: an *experiments* and a *production* server), and the quotas over all of them;
+  - moving a sandbox between servers with its name and addresses kept;
+  - what still works while the main server is down.
+
 ## Open, not yet scheduled
 
 - **A gVisor runtime, for hosts without KVM.** The `kata` runtime (done: see [Runtimes](runtimes-templates.md) and [Security](security.md#the-kata-runtime-a-vm-per-sandbox)) needs `/dev/kvm`, so a plain VPS (Hetzner Cloud and similar) cannot run it. gVisor intercepts a sandbox's system calls in user space without hardware virtualization: weaker than a VM, stronger than a shared kernel. To work out: running dockerd inside it, the `docker_data` volume, and the same wiring as the other runtimes. Also open for Kata: ARM hosts (the runtime is x86_64 only today), and the isolation shown as a badge next to a sandbox's name (`dind` privileged, `sysbox` container, `kata` microVM).
@@ -21,11 +38,7 @@
   - one rule for staying awake on every path: traffic in the last minute, not an open connection (today: every web request; a `-docker` connection while bytes go through it, never waking a sleeping one, since Docker Desktop reconnects to every context at once; SSH (`-shell-tcp`) while bytes go through it; any other `-tcp` connection not at all, though it wakes one);
   - sandboxes that are meant to talk to each other (one's app using another's database) do it through the TLS TCP addresses; an opt-in shared network is not there.
 - **The Hub, next steps.** The [Hub](hub.md) lists the apps builders publish with a label. Still open: a webhook when an app is published (Slack, n8n, a Lemmy bot, without an RSS reader in between); a Hub per team, with **Teams**; a Hub open on the internal network without signing in, for small installs without single sign-on; `p9m.publish.port` to choose which of an app's ports it opens.
-- **Deploy from git.** Today a sandbox gets its apps through `docker compose` (the API, SSH, the Docker CLI or an agent). Next: connect a repository, and a push builds the image and deploys it into the sandbox, like a self-hosted Vercel; optionally a preview sandbox per branch or pull request, which sleeps like any other and is archived when the branch is merged. To work out:
-  - where the build runs: in the sandbox's own Docker (its CPU and memory limits apply, and the image goes to the Purgatorium registry, which already scans pushes for secrets);
-  - how Purgatorium reaches the repository and hears about pushes: a webhook from GitHub/GitLab/Gitea, or polling, and a deploy key per sandbox;
-  - projects without a `Dockerfile` or a compose file: buildpacks (Nixpacks, Cloud Native Buildpacks), or refuse them with a clear message;
-  - build logs in the panel and the API, and what a failed build does to the running version (it keeps running).
+- **Deploy from git, as an image of its own.** Not part of Purgatorium: a separate image, like Watchtower, that whoever wants it runs in their own sandbox next to their app. It looks for a newer version, backs up, updates the app's compose project, and goes back to the old version if the new one does not come up. It pulls, so it needs no webhook and no way into the sandbox.
 - **Coding agents inside a sandbox.** Today the agent runs on the user's machine and drives a sandbox from outside (a token for that sandbox and its Docker keys in the project's `.p9m` folder). Next: the agent itself runs in a sandbox, like Docker Sandboxes (`sbx`) on a laptop, but on the team's server: it works next to its apps, and what it builds is at a URL for colleagues at once, which neither Coder (a workspace for writing code) nor an SDK sandbox gives. To work out:
   - an agent image: a foxglove variant with Claude Code, Node, `uv` and `gh` (not Docker's `sandbox-templates` image, which has no dockerd TLS listener, frpc or sshd), as a runtime next to `sysbox`; the user signs in over SSH at first;
   - sleep: a sandbox now sleeps after `idle_timeout` without web traffic, so a working agent would be stopped; an agent session must count as activity (a heartbeat, or a watch on its SSH / `tmux` session);
