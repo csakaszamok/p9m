@@ -30,6 +30,8 @@ $Root = Join-Path $env:USERPROFILE '.p9m-desktop'
 $Dir = Join-Path $Root $Id
 $Settings = Join-Path $env:USERPROFILE '.claude\settings.json'
 $SshConfig = Join-Path $env:USERPROFILE '.ssh\config'
+# Windows' own, as the app uses: Git's may come first on the PATH
+$OpenSsh = Join-Path $env:SystemRoot 'System32\OpenSSH'
 $Include = "# p9m: sandboxes made from the Claude desktop app`nInclude ~/.p9m-desktop/$Id/ssh_config`n`n"
 
 # Without a BOM: neither ssh nor JSON readers want one
@@ -78,7 +80,7 @@ function Set-MenuItem($Entry) {
 function Install-P9m {
   # What the app takes as a program's path, in quotes
   if ($Dir -notmatch '^[A-Za-z]:[A-Za-z0-9 ()+,\-./:=@_~\\]+$') { throw "the app cannot run a program from $Dir (a character it does not take)" }
-  foreach ($tool in 'ssh', 'ssh-keygen') { if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool is missing: add Windows' OpenSSH Client (Settings > Optional features)" } }
+  foreach ($tool in 'ssh.exe', 'ssh-keygen.exe') { if (-not (Test-Path (Join-Path $OpenSsh $tool))) { throw "$tool is missing: add Windows' OpenSSH Client (Settings > Optional features)" } }
   $plain = $env:P9M_TOKEN
   if ($plain) { $secret = ConvertTo-SecureString $plain -AsPlainText -Force }
   else { $secret = Read-Host "A token for $Server (Purgatorium: Settings > Access tokens)" -AsSecureString }
@@ -98,7 +100,7 @@ function Install-P9m {
   $key = Join-Path $Dir 'id_ed25519'
   if (-not (Test-Path -LiteralPath $key)) {
     # As one string: how an empty argument is passed differs between PowerShell 5 and 7
-    $made = Start-Process ssh-keygen -ArgumentList "-q -t ed25519 -N `"`" -C p9m-desktop -f `"$key`"" -NoNewWindow -Wait -PassThru
+    $made = Start-Process (Join-Path $OpenSsh 'ssh-keygen.exe') -ArgumentList "-q -t ed25519 -N `"`" -C p9m-desktop -f `"$key`"" -NoNewWindow -Wait -PassThru
     if ($made.ExitCode) { throw 'ssh-keygen failed' }
   }
   $config = Join-Path $Dir 'ssh_config'
@@ -150,13 +152,15 @@ Host $address
 
 "@ -replace "`r`n", "`n")
     }
-    $until = (Get-Date).AddSeconds(90)
+    $log = Join-Path $Dir 'ssh.log'
+    $until = (Get-Date).AddSeconds(150)
     do {
-      ssh -n -q -F $config -o BatchMode=yes -o ConnectTimeout=15 "root@$address" 'mkdir -p ~/project' | Out-Null
+      Write-Text $log ''
+      & (Join-Path $OpenSsh 'ssh.exe') -n -E $log -F $config -o BatchMode=yes -o ConnectTimeout=45 "root@$address" 'mkdir -p ~/project' | Out-Null
       if ($LASTEXITCODE -eq 0) { break }
       Start-Sleep 2
     } while ((Get-Date) -lt $until)
-    if ($LASTEXITCODE) { throw 'SSH does not answer' }
+    if ($LASTEXITCODE) { throw "SSH does not answer: $((Read-Text $log).Trim() -replace '\s+', ' ')" }
   } catch { throw "the sandbox $($made.name) was made, but: $($_.Exception.Message). Delete it in Purgatorium if you do not need it" }
   [Console]::Out.WriteLine("root@$address")
 }
