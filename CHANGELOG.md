@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Fixed
+
+- **SSH keeps a sandbox awake.** A sandbox fell asleep in the middle of an SSH session (`<name>-shell-tcp.<domain>`), however busy: only web and Docker traffic counted. Now it stays awake while something goes through the connection.
+
 ## [0.21.9] - 2026-12-02
 
 Upgrading from 0.21.8: `docker compose pull && docker compose up -d` where `.env` has `P9M_VERSION=0.21`; otherwise first download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml`, which names this version.

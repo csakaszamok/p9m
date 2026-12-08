@@ -54,6 +54,14 @@ const canConnect = (host: string, port: number) => new Promise<boolean>(resolve 
   s.setTimeout(2000, () => { s.destroy(); resolve(false) })
 })
 
+/** The sandbox whose own sshd (port 22) this name is, `<raw>-shell-tcp.<domain>`; null for any other name. */
+export function sshSandboxOf(sni: string): string | null {
+  const domain = appsDomain(), name = sni.toLowerCase(), suffix = `-tcp.${domain}`
+  if (!name.endsWith(suffix)) return null
+  const sandbox = findSandboxDirByHost(`${name.slice(0, -suffix.length)}.${domain}`, { appNames: false })
+  return sandbox && name === `${rawNameOf(sandbox) ?? sandbox}-shell-tcp.${domain}` ? sandbox : null
+}
+
 /**
  * `<http-name>-tcp.<domain>` → the sandbox container and published port. Wakes a sandbox
  * that is not running (once, however many connections ask; and opens its Sablier session,
@@ -67,8 +75,8 @@ export async function resolveTcpHost(sni: string, opts: { deadlineMs?: number; r
   if (!name.endsWith(suffix)) return null
   const sandbox = findSandboxDirByHost(`${name.slice(0, -suffix.length)}.${domain}`, { appNames: false })
   if (!sandbox) return null
-  // <raw>-shell-tcp: the sandbox container's own sshd (port 22), only on sandboxes created with SSH
-  const shell = name === `${rawNameOf(sandbox) ?? sandbox}-shell-tcp.${domain}`
+  // The sandbox container's own sshd, only on sandboxes created with SSH
+  const shell = sshSandboxOf(sni) !== null
   if (shell && !sandboxHasSsh(sandbox)) return null
 
   const state = await getSandboxState(sandbox)
