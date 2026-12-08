@@ -4,8 +4,13 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+The upload limit is in `docker-compose.yml`: download the new one.
+
 ### Fixed
 
+- **An upload to an app may take up to an hour.** Traefik cut every request that took more than 60 seconds to arrive, however steadily it came.
+- **An app may take up to 10 minutes to start its answer** (60 seconds before). Existing sandboxes get it when Purgatorium starts: a running sandbox's frps is restarted, so its addresses are gone for a few seconds.
+- **SSH keeps a sandbox awake.** A sandbox fell asleep in the middle of an SSH session (`<name>-shell-tcp.<domain>`), however busy: only web and Docker traffic counted. Now it stays awake while something goes through the connection.
 - **SSH into a sandbox from Windows:** the **Connect…** recipe needed `openssl`, which Windows lacks, and Git's hung with Windows' own `ssh`. There is now a recipe for Windows, with a small PowerShell script (`/assets/p9m-ssh.ps1`) and nothing to install.
 
 ## [0.21.9] - 2026-12-02

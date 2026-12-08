@@ -212,6 +212,9 @@ services:
       - --entrypoints.web.address=:80
       - --entrypoints.websecure.address=:443
       - --entrypoints.websecure.http.tls=true
+      # How long a whole request may take to arrive, its body too: an upload slower than this is cut (default 60 s)
+      - --entrypoints.web.transport.respondingTimeouts.readTimeout=3600s
+      - --entrypoints.websecure.transport.respondingTimeouts.readTimeout=3600s
 
       - "--providers.file.directory=/etc/traefik/dynamic"
       - "--providers.file.watch=true"

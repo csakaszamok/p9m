@@ -28,6 +28,8 @@ export function startTcpGateway(opts: {
   port: number; host?: string; key: string | Buffer; cert: string | Buffer
   resolve: (sni: string, signal: AbortSignal) => Promise<Target | null>
   firstBytesTimeoutMs?: number; maxPending?: number; log?: (line: string) => void
+  /** While a connection whose TLS ends here is open; as passthrough's. */
+  keepAlive?: (sni: string, lastTraffic: () => number) => () => void
   /** Names whose TLS is not ours to terminate (a sandbox's dockerd): the stream goes through as it came. */
   passthrough?: {
     match: (sni: string) => boolean
@@ -148,6 +150,13 @@ export function startTcpGateway(opts: {
       upstream.on('close', () => secure.destroy())
       upstream.once('connect', () => {
         log(`${sni} → ${target!.host}:${target!.port}`)
+        if (opts.keepAlive) {
+          let lastTraffic = Date.now()
+          const touch = () => { lastTraffic = Date.now() }
+          secure.on('data', touch)
+          upstream.on('data', touch)
+          secure.on('close', opts.keepAlive(sni, () => lastTraffic))
+        }
         secure.pipe(upstream).pipe(secure)
         secure.resume()
       })

@@ -15,9 +15,10 @@ import { migrateReadOnlyMounts } from "./services/mountMigration";
 import { migrateSandboxImage } from "./services/imageMigration";
 import { migrateIsolatedNetwork } from "./services/networkMigration";
 import { migrateLogLimits } from "./services/logMigration";
+import { migrateVhostTimeout } from "./services/uploadTimeoutMigration";
 import { raiseConnectTimeout } from "./services/outboundNet";
 import { startTcpGateway } from "./services/tcpGateway";
-import { resolveTcpHost, resolveDockerHost } from "./services/tcpRoutes";
+import { resolveTcpHost, sshSandboxOf, resolveDockerHost } from "./services/tcpRoutes";
 import { findSandboxDirByHost, primeSablierSession } from "./services/wake";
 import { tcpTlsCredentials } from "./services/tcpCert";
 import { ensureKeyPair } from "./services/registryAuth";
@@ -321,6 +322,15 @@ const tcpPort = Number(process.env.TCP_GATEWAY_PORT ?? 4443);
 const tcpCreds = tcpTlsCredentials();
 startTcpGateway({
   port: tcpPort, key: tcpCreds.key, cert: tcpCreds.cert, resolve: (sni, signal) => resolveTcpHost(sni, { signal }),
+  // SSH (<raw>-shell-tcp.<domain>) does not pass Sablier either: renew its session at once (it may be about to end),
+  // then while bytes go through. Every 20 s: an idle_timeout may be under a minute
+  keepAlive: (sni, lastTraffic) => {
+    const sandbox = sshSandboxOf(sni);
+    if (!sandbox) return () => {};
+    const renew = () => { void primeSablierSession(sandbox, 1); };
+    renew();
+    return startTrafficKeepAlive(lastTraffic, renew, 20_000);
+  },
   // <raw>-docker.<domain>: the sandbox's dockerd, TLS passed through untouched (its own CA and client certificates)
   passthrough: {
     match: sni => sni.endsWith(`-docker.${appsDomain()}`),
@@ -367,7 +377,8 @@ migrateHostPaths().catch(err => console.error("[paths] migration failed:", err))
   .then(() => migrateReadOnlyMounts()).catch(err => console.error("[mounts] migration failed:", err))
   .then(() => migrateIsolatedNetwork()).catch(err => console.error("[network] migration failed:", err))
   .then(() => migrateSandboxImage()).catch(err => console.error("[image] migration failed:", err))
-  .then(() => migrateLogLimits()).catch(err => console.error("[logs] migration failed:", err));
+  .then(() => migrateLogLimits()).catch(err => console.error("[logs] migration failed:", err))
+  .then(() => migrateVhostTimeout()).catch(err => console.error("[timeout] migration failed:", err));
 for (const warning of [...insecureConfigWarnings(process.env), ...hostMountWarnings(process.env)]) console.warn(warning);
 
 

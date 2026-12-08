@@ -8,7 +8,7 @@ vi.mock('../../services/sandbox', () => ({ sandboxService: { startSandbox: vi.fn
 vi.mock('../../services/sandboxSsh', () => ({ sandboxHasSsh: vi.fn(() => true) }))
 vi.mock('../../services/dockerAccess', () => ({ dockerAccessState: vi.fn(() => 'ready') }))
 
-import { resolveTcpHost, resolveDockerHost, _resetTcpRoutes } from '../../services/tcpRoutes'
+import { resolveTcpHost, sshSandboxOf, resolveDockerHost, _resetTcpRoutes } from '../../services/tcpRoutes'
 import { dockerAccessState } from '../../services/dockerAccess'
 import { publicTcpPorts } from '../../services/tcpNames'
 import { findSandboxDirByHost, wakeInProgress } from '../../services/wake'
@@ -27,6 +27,13 @@ beforeEach(() => {
   _resetTcpRoutes()
   vi.stubEnv('HOST_DOMAIN', 'lvh.me')
   vi.mocked(findSandboxDirByHost).mockImplementation((h, o) => (h.startsWith('shop-') ? 'p9m-shop' : h.startsWith('aaa-') && o?.appNames !== false ? 'p9m-shop' : null))
+})
+
+describe('sshSandboxOf', () => {
+  it('only the name of a sandbox\x27s own sshd: its traffic keeps the sandbox awake', () => {
+    expect(sshSandboxOf('Shop-Shell-tcp.lvh.me')).toBe('p9m-shop')
+    for (const other of ['shop-db-tcp.lvh.me', 'shop-shell.lvh.me', 'none-shell-tcp.lvh.me', 'shop-shell-tcp.other.me']) expect(sshSandboxOf(other)).toBeNull()
+  })
 })
 
 describe('resolveTcpHost', () => {
