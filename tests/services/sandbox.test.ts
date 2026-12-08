@@ -665,7 +665,7 @@ describe('archiveSandbox', () => {
   it('copies the config without the SSH host keys into an archive only its owner can read', async () => {
     vi.mocked(fs.mkdirSync).mockClear()
     const archive = await sandboxService.archiveSandbox(name)
-    expect(copySandboxDir).toHaveBeenCalledWith(dir, `${archive}/config`, ['ssh-host-keys'])
+    expect(copySandboxDir).toHaveBeenCalledWith(dir, `${archive}/config`, ['ssh-host-keys', 'hold.json'])
     expect(vi.mocked(fs.mkdirSync)).toHaveBeenCalledWith(archive, expect.objectContaining({ mode: 0o700 }))
   })
 

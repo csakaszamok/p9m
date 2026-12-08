@@ -4,6 +4,7 @@ import { sandboxService } from './sandbox'
 import type { Principal } from './principal'
 import type { SandboxMeta } from './docker'
 import { rawNameOf } from './naming'
+import { holdOf } from './hold'
 
 const DEFAULT_QUOTA = 3
 
@@ -36,12 +37,17 @@ export function serverLimit(env: NodeJS.ProcessEnv = process.env): number | null
   return Number(raw) || null
 }
 
-/** Only a running sandbox takes a place on the server: asleep or in deep sleep it takes none. */
-const isRunning = (s: { status: string }) => s.status === 'running'
+/**
+ * Only a running sandbox takes a place: asleep or in deep sleep it takes none. One stopped for a backup or a restore
+ * keeps its place, so that starting it again cannot be refused.
+ */
+export function takesPlace(s: { name: string; status: string }): boolean {
+  return s.status === 'running' || holdOf(s.name)?.wasRunning === true
+}
 
 /** The places taken on the server (SANDBOX_MAX_TOTAL): every running sandbox, the admin's too. */
 export async function serverUsed(all?: SandboxMeta[]): Promise<number> {
-  return (all ?? await sandboxService.listSandboxStates()).filter(isRunning).length
+  return (all ?? await sandboxService.listSandboxStates()).filter(takesPlace).length
 }
 
 /**
@@ -76,12 +82,12 @@ export function runningLimit(env: NodeJS.ProcessEnv = process.env): number | nul
  * guarantee (a running sandbox holds its place already; asleep or in deep sleep it holds none), and one newcomer's guarantee
  * (someone without a sandbox yet is not known). The admin is never refused, so nothing is kept for them.
  */
-export function reservedFor(owner: string, states: { owner?: string; status: string }[], guarantee: number): number {
+export function reservedFor(owner: string, states: { name: string; owner?: string; status: string }[], guarantee: number): number {
   const held = new Map<string, number>()
   for (const s of states) {
     const o = s.owner ?? 'admin'
     if (o === owner || isAdminOwner(o)) continue
-    held.set(o, (held.get(o) ?? 0) + (isRunning(s) ? 1 : 0))
+    held.set(o, (held.get(o) ?? 0) + (takesPlace(s) ? 1 : 0))
   }
   return [...held.values()].reduce((sum, n) => sum + Math.max(0, guarantee - n), 0) + guarantee
 }
@@ -106,13 +112,13 @@ export async function wakeRefusal(owner: string, from: string, pending: string[]
   const mine = all.filter(s => s.owner === owner)
   // Running, it takes a place on the server (the admin's running ones take theirs too)
   const server = serverLimit()
-  const taken = all.filter(s => isRunning(s) && s.name !== opts.freeing).length + pending.length
+  const taken = all.filter(s => takesPlace(s) && s.name !== opts.freeing).length + pending.length
   if (server !== null && taken >= server) {
     return { reason: 'server', title: 'The server is full', limit: server, running: [],
       message: `The server is full (${server} sandboxes running): ask the administrator.` }
   }
   const max = runningLimit()
-  const running = [...new Set([...mine.filter(s => s.status === 'running').map(s => s.name), ...pending])].filter(n => n !== opts.freeing)
+  const running = [...new Set([...mine.filter(takesPlace).map(s => s.name), ...pending])].filter(n => n !== opts.freeing)
   if (max !== null && running.length + (opts.creates ?? 0) >= max) {
     return { reason: 'running', title: 'Running limit reached', limit: max, running,
       message: `Running limit reached: ${plural(max, 'running sandbox')} allowed, running now: ${running.map(short).join(', ')}. Put one to sleep first.` }
@@ -151,13 +157,13 @@ export async function reserveWake(owner: string, name: string, from: string, fre
 
 /** The caller's running sandboxes and their running limit (none for the admin). */
 export async function runningStatus(p: Principal, all?: SandboxMeta[]): Promise<{ max_running: number | null; running: number }> {
-  const running = (await visibleSandboxStates(p, all)).filter(s => s.owner === p.sub && s.status === 'running').length
+  const running = (await visibleSandboxStates(p, all)).filter(s => s.owner === p.sub && takesPlace(s)).length
   return { max_running: p.role === 'admin' ? null : runningLimit(), running }
 }
 
 export async function quotaStatus(p: Principal, all?: SandboxMeta[]): Promise<{ quota: number | null; sandbox_count: number }> {
   // Only running sandboxes count against the quota
-  const count = (await visibleSandboxStates(p, all)).filter(s => s.status === 'running').length
+  const count = (await visibleSandboxStates(p, all)).filter(takesPlace).length
   return { quota: p.role === 'admin' ? null : quotaLimit(), sandbox_count: count }
 }
 
@@ -199,7 +205,7 @@ export async function reserveSandboxSlot(p: Principal): Promise<SlotReservation>
   // A new sandbox starts running: it needs a running slot too
   // A sandbox still finishing its wake may already run: counted once
   const runningAfter = guarantee === null ? 0
-    : new Set([...(await visibleSandboxStates(p)).filter(s => s.status === 'running').map(s => s.name), ...wakesBefore]).size + (inFlight.get(p.sub) ?? 0)
+    : new Set([...(await visibleSandboxStates(p)).filter(takesPlace).map(s => s.name), ...wakesBefore]).size + (inFlight.get(p.sub) ?? 0)
   if (max !== null && runningAfter > max) {
     release()
     return { ok: false, limit: max, scope: 'running' }
@@ -208,7 +214,7 @@ export async function reserveSandboxSlot(p: Principal): Promise<SlotReservation>
     // Every user's creates in flight count: two people must not take the server's last place together
     const flying = [...inFlight.values()].reduce((a, b) => a + b, 0)
     const all = await sandboxService.listSandboxStates()
-    const used = all.filter(isRunning).length
+    const used = all.filter(takesPlace).length
     if (used + flying > server) {
       release()
       return { ok: false, limit: server, scope: 'server' }

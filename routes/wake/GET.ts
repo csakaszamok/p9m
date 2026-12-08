@@ -1,6 +1,7 @@
 import { wakeByHost, movedAppHost } from '../../services/wake'
 import { waitingPage } from '../../services/ui/waitingPage'
 import type { WakeRefusal } from '../../services/quota'
+import type { Hold } from '../../services/hold'
 import { decide } from '../../services/appAccess/decide'
 import { userUrl } from '../../services/userHost'
 
@@ -13,7 +14,7 @@ export default async (req: Request): Promise<Response> => {
   // An app that is not public: only someone who may open it gets to wake it (the original path is X-Replaced-Path)
   const gate = await decide({ host, proto: req.headers.get('x-forwarded-proto') ?? 'https', uri: path, cookie: req.headers.get('cookie') ?? '' })
   if (gate.status === 302) return new Response(null, { status: 302, headers: gate.headers })
-  const { result, name, from, refusal } = await wakeByHost(host)
+  const { result, name, from, refusal, reason, failed } = await wakeByHost(host)
   if (result === 'not_found' || !name) return new Response('Not found', { status: 404 })
   // Any request wakes a sleeping sandbox: say which one, e.g. a Portainer tab left open
   if (result === 'started') console.log(`[wake] ${name}: a request for ${host} (${req.headers.get('user-agent') ?? 'no user agent'}) wakes it from ${from === 'asleep' ? 'sleep' : 'deep sleep'}`)
@@ -23,7 +24,9 @@ export default async (req: Request): Promise<Response> => {
   Delete it in Purgatorium (its data is archived) and create it again to get an HTTPS address.`)
   if (result === 'no_route') return messageResponse(502, name, 'This address does not reach the sandbox',
     `The sandbox is running, but none of its routes matches this address. If you opened it over https://, try http://.`)
-  return new Response(wakingPage(name, from, `${publicBase()}/wake/ready?host=${encodeURIComponent(host)}`), {
+  if (result === 'held' && failed) return messageResponse(409, name, 'Sandbox is stopped', 'Its restore did not finish. Its owner can try again.')
+  const readyUrl = `${publicBase()}/wake/ready?host=${encodeURIComponent(host)}`
+  return new Response(result === 'held' && reason ? heldPage(name, reason, readyUrl) : wakingPage(name, from, readyUrl), {
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }
   })
 }
@@ -47,6 +50,19 @@ function wakingPage(name: string, from: 'asleep' | 'deep_sleep' | undefined, rea
     readyUrl: escapeHtml(readyUrl),
     body: `<div class="status" data-status><span class="dot starting"></span>${asleep ? 'waking up' : 'rebuilding after a long sleep'}</div>
   <div class="hint">${asleep ? 'This page updates by itself, in a few seconds.' : 'This page updates by itself. This can take up to a minute.'}</div>`,
+  })
+}
+
+/** Held stopped while it is backed up or restored. */
+function heldPage(name: string, reason: Hold['reason'], readyUrl: string): string {
+  const what = reason === 'backup' ? 'being backed up' : 'being restored'
+  return waitingPage({
+    title: `Sandbox is ${what}`,
+    name: escapeHtml(name),
+    refreshSeconds: 5,
+    readyUrl: escapeHtml(readyUrl),
+    body: `<div class="status" data-status><span class="dot starting"></span>${what}</div>
+  <div class="hint">This page opens it as soon as that is done.</div>`,
   })
 }
 

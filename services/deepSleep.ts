@@ -5,6 +5,7 @@ import { removeProjectContainers, nudgeTraefik } from './project'
 import { parseDuration } from './duration'
 import { sandboxParent } from './sandboxPaths'
 import { rememberLastRunning } from './lastRunning'
+import { holdOf } from './hold'
 
 export type SandboxStateLike = SandboxState
 
@@ -59,6 +60,8 @@ export async function deepSleepNow(name: string): Promise<void> {
 }
 
 async function deepSleepSandbox(name: string, now: Date): Promise<void> {
+  // Stopped for a backup or a restore, which starts it again
+  if (holdOf(name)) return
   // Re-check: Sablier may have started it since the scan.
   const state = await getSandboxState(name)
   if (!state || !isDeepSleepDue(state, now)) return

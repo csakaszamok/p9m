@@ -3,6 +3,7 @@ import { composeCreate, composeUp } from './compose'
 import { getSandboxState, resolveHostSandboxesDir } from './docker'
 import path from 'path'
 import { entriesIn, listSandboxDirs } from './sandboxPaths'
+import { skipHeld } from './hold'
 
 // The sandbox files a template bind-mounts from ${sandbox_dir}/ (= <host dir>/<name>/)
 const MOUNTED = '(?:certs|daemon\\.json|frps\\.toml|inner|instance-name)'
@@ -45,6 +46,7 @@ export async function migrateHostPaths(flatDir?: string, hostDir?: string): Prom
     try { original = fs.readFileSync(composePath, 'utf8') } catch { continue }
     const from = mountedUsersDir(original, name)
     if (!from || from === target) continue
+    if (skipHeld('paths', name, dir)) continue
     try {
       fs.writeFileSync(composePath, withUsersDir(original, name, from, target))
       const state = await getSandboxState(name)

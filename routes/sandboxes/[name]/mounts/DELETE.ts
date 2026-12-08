@@ -15,7 +15,7 @@ export const openapi = {
     401: { description: 'Unauthorized' },
     403: { description: 'Not the administrator' },
     404: { description: 'Sandbox not found, or no mount on that target' },
-    409: { description: 'Docker refused the change: nothing changed' },
+    409: { description: 'Docker refused the change, or the sandbox is being backed up or restored: nothing changed' },
   },
 }
 

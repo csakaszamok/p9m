@@ -9,6 +9,7 @@ import { composeUp, composeStart } from './compose'
 import type { WakeRefusal } from './quota'
 import { rawNameOf } from './naming'
 import { isRemoving } from './removing'
+import { holdOf, wakeAfterHold, type Hold } from './hold'
 import { listSandboxDirs, sandboxParent } from './sandboxPaths'
 
 /** Sandboxes being woken, and where from: the waiting page reloads and keeps saying it */
@@ -131,7 +132,8 @@ export async function primeSablierSession(name: string, attempts = 30, delayMs =
   const raw = rawNameOf(name) ?? name
   const host = `${raw}-p9m-wake.${appsDomain()}`
   const generation = primeGeneration.get(name) ?? 0
-  const stopped = () => stopping.has(name) || (primeGeneration.get(name) ?? 0) !== generation
+  // Held stopped (a backup, a restore): a request to a router Traefik has not dropped yet would start it
+  const stopped = () => stopping.has(name) || (primeGeneration.get(name) ?? 0) !== generation || holdOf(name) !== null
   for (let i = 0; i < attempts; i++) {
     if (stopped()) return false
     const inFlight = primeInFlight.get(name) ?? new Set<Promise<unknown>>()
@@ -165,7 +167,17 @@ const ROUTER_GRACE_MS = 180_000
 /** A sandbox p9m just started (any path): for a minute its address may still reach us instead of its router. */
 export function markWoken(name: string): void { wokenAt.set(name, Date.now()) }
 
-export async function wakeByHost(host: string): Promise<{ result: 'not_found' | 'started' | 'in_progress' | 'outdated' | 'no_route' | 'limit'; name?: string; from?: 'asleep' | 'deep_sleep'; refusal?: WakeRefusal }> {
+type WakeResult = { result: 'not_found' | 'started' | 'in_progress' | 'outdated' | 'no_route' | 'limit' | 'held'; name?: string; from?: 'asleep' | 'deep_sleep'; refusal?: WakeRefusal; reason?: Hold['reason']; failed?: true }
+
+/** A visit to a held sandbox: it waits, and the sandbox is woken once it is no longer held. Null when it is not held. */
+function heldVisit(name: string): WakeResult | null {
+  const hold = holdOf(name)
+  if (!hold) return null
+  wakeAfterHold(name)
+  return { result: 'held', name, reason: hold.reason, ...(hold.failed ? { failed: true as const } : {}) }
+}
+
+export async function wakeByHost(host: string): Promise<WakeResult> {
   const name = findSandboxDirByHost(host)
   if (!name || isRemoving(name)) return { result: 'not_found' }
   // With HTTPS on, a sandbox whose router only listens on `web` can never be
@@ -173,12 +185,16 @@ export async function wakeByHost(host: string): Promise<{ result: 'not_found' | 
   if (certsPresent() && !fs.readFileSync(`${sandboxParent(name)}/${name}/docker-compose.yml`, 'utf8').includes('websecure')) {
     return { result: 'outdated', name }
   }
+  // p9m's own Sablier session probe (primeSablierSession)
+  const probe = host.toLowerCase().startsWith(`${rawNameOf(name) ?? name}-p9m-wake.`)
+  const held = probe ? null : heldVisit(name)
+  if (held) return held
   if (starting.has(name)) return { result: 'in_progress', name, from: starting.get(name) }
   // Being created: the create starts it, a request meanwhile must not start it a second time
   if (creating.has(name)) return { result: 'in_progress', name, from: 'asleep' }
   const live = (await listManagedContainers()).find(c => c.name === name)
-  // p9m's own Sablier session probe (primeSablierSession) must never wake a sandbox someone has just put to sleep
-  if (host.toLowerCase().startsWith(`${rawNameOf(name) ?? name}-p9m-wake.`) && live?.status !== 'running') return { result: 'in_progress', name }
+  // The probe must never wake a sandbox someone has just put to sleep
+  if (probe && live?.status !== 'running') return { result: 'in_progress', name }
   if (live?.status === 'running') {
     // Running, so the request should have hit the sandbox router: right after a wake (any path) Traefik may not
     // have it yet; later, no router matches this address at all
@@ -193,6 +209,8 @@ export async function wakeByHost(host: string): Promise<{ result: 'not_found' | 
   const slot = await reserveWake(owner, name, live ? live.status : 'deep_sleep')
   if (!slot.ok) return { result: 'limit', name, refusal: slot.refusal }
   if (isRemoving(name)) { slot.release(); return { result: 'not_found' } } // a delete since
+  const heldSince = heldVisit(name)
+  if (heldSince) { slot.release(); return heldSince }
   starting.set(name, from)
   markWoken(name)
   ;(live ? composeStart(composePath) : composeUp(composePath))

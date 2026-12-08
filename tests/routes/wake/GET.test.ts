@@ -8,6 +8,9 @@ vi.mock('../../../services/wake', () => ({
       : host.startsWith('ds-') ? { result: 'started', name: 'p9m-ds', from: 'deep_sleep' }
       : host.startsWith('ip-') ? { result: 'in_progress', name: 'p9m-ip' }
       : host.startsWith('old-') ? { result: 'outdated', name: 'p9m-old' }
+      : host.startsWith('bk-') ? { result: 'held', name: 'p9m-bk', reason: 'backup' }
+      : host.startsWith('rs-') ? { result: 'held', name: 'p9m-rs', reason: 'restore' }
+      : host.startsWith('rf-') ? { result: 'held', name: 'p9m-rf', reason: 'restore', failed: true }
       : host.startsWith('nr-') ? { result: 'no_route', name: 'p9m-nr' }
       : { result: 'not_found' }),
   movedAppHost: vi.fn((host: string) => host.startsWith('mv-') ? host.replace(/\.p9m\.dev$/, '.p9m.app') : null),
@@ -131,6 +134,28 @@ describe('GET /wake', () => {
     const html = await (await handler(req('as-web.lvh.me'))).text()
     expect(html).toContain('waking up')
     expect(html).toContain('data-p9m-waiting')
+  })
+})
+
+describe('GET /wake: a held sandbox', () => {
+  it.each([['bk', 'Sandbox is being backed up'], ['rs', 'Sandbox is being restored']])('%s: a waiting page that says so, reloading every 5 s', async (host, title) => {
+    const res = await handler(req(`${host}-web.lvh.me`))
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    const html = await res.text()
+    expect(html).toContain(`<title>${title} — p9m-${host}</title>`)
+    expect(html).toContain('<div class="hint">This page opens it as soon as that is done.</div>')
+    expect(html).toContain('data-p9m-waiting data-refresh="5"')
+    expect(html).toContain('<meta http-equiv="refresh" content="5">')
+  })
+  it('its restore failed: says so, no reload', async () => {
+    const res = await handler(req('rf-web.lvh.me'))
+    expect(res.status).toBe(409)
+    const html = await res.text()
+    expect(html).toContain('Its restore did not finish. Its owner can try again.')
+    expect(html).toContain('p9m-rf')
+    expect(html).not.toContain('http-equiv="refresh"')
+    expect(html).not.toContain('data-p9m-waiting')
   })
 })
 

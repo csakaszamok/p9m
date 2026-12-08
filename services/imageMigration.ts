@@ -3,6 +3,7 @@ import yaml from 'js-yaml'
 import { composeCreate, composeUp } from './compose'
 import { getSandboxState } from './docker'
 import { entriesIn, listSandboxDirs } from './sandboxPaths'
+import { skipHeld } from './hold'
 import { runtimeImages } from './networkMigration'
 import { DOCKER_LOGS } from './sandbox'
 import { kataNewEnough, kataVersion, MIN_KATA } from './kataVersion'
@@ -84,6 +85,7 @@ export async function migrateSandboxImage(flatDir?: string, allImages: Record<st
       if (rotated !== null) fs.writeFileSync(daemonPath, rotated)
       continue
     }
+    if (skipHeld('image', name, dir)) continue
     try {
       if (rotated !== null) fs.writeFileSync(daemonPath, rotated)
       fs.writeFileSync(composePath, next)

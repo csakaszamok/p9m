@@ -30,6 +30,7 @@ import { concurrency } from './concurrency'
 import { removeOnce, refuseIfRemoving } from './removing'
 import { measurementDone } from './diskUsage'
 import { copySandboxDir } from './sandboxFs'
+import { assertNotHeld, holdOf, HOLD_FILE } from './hold'
 import { parseComposeText } from './composeCache'
 import { hashPassword } from './registryAuth'
 import { ownHostTaken, uiHost } from './uiHost'
@@ -148,6 +149,16 @@ function readClientCerts(name: string): { ca_cert: string; client_cert: string; 
 function openSleepSession(name: string): void {
   // Up to 2.5 min: the router appears only once socat is healthy (the tunnel is up), which can take a while
   primeSablierSession(name, 150).catch(() => {})
+}
+
+/** Starts a sandbox that does not run (`status`). */
+async function startContainers(name: string, status: string): Promise<void> {
+  const composePath = `${dirOf(name)}/docker-compose.yml`
+  // Its address reaches p9m until the router is back: a waiting page, not "does not reach the sandbox"
+  markWoken(name)
+  // Deep sleep removed the containers: recreate them instead of starting
+  if (status === 'deep_sleep') await composeUp(composePath)
+  else await composeStart(composePath)
 }
 
 /** The sandbox's containers' logs, rotated: an app that logs without end must not fill the sandbox's disk. */
@@ -496,16 +507,18 @@ export const sandboxService = {
 
   /**
    * Wakes a sandbox. Asleep or in deep sleep it takes a running slot (and from deep sleep a slot): refused at
-   * the owner's limit (code LIMIT). `sleep`: one of the owner's running sandboxes to put to sleep first (a swap).
+   * the owner's limit (code LIMIT), and while it is held (HeldError). `sleep`: one of the owner's running sandboxes to
+   * put to sleep first (a swap).
    */
   async startSandbox(name: string, opts: { sleep?: string } = {}): Promise<void> {
     refuseIfRemoving(name)
     const sandbox = await this.getSandbox(name)
     const composePath = `${dirOf(name)}/docker-compose.yml`
+    assertNotHeld(composePath)
     if (sandbox.status === 'running') { await composeStart(composePath); openSleepSession(name); return }
     if (opts.sleep) {
       const other = opts.sleep === name ? null : await this.getSandbox(opts.sleep).catch(() => null)
-      if (!other || other.owner !== sandbox.owner || other.status !== 'running') {
+      if (!other || other.owner !== sandbox.owner || other.status !== 'running' || holdOf(opts.sleep)) {
         throw Object.assign(new Error(`${opts.sleep} is not another running sandbox of the same owner`), { code: 'BAD_SWAP' })
       }
     }
@@ -516,12 +529,16 @@ export const sandboxService = {
     try {
       if (opts.sleep) await this.stopSandbox(opts.sleep)
       refuseIfRemoving(name) // a delete since
-      // Its address reaches p9m until the router is back: a waiting page, not "does not reach the sandbox"
-      markWoken(name)
-      // Deep sleep removed the containers: recreate them instead of starting
-      if (sandbox.status === 'deep_sleep') await composeUp(composePath)
-      else await composeStart(composePath)
+      await startContainers(name, sandbox.status)
     } finally { slot.release() }
+    markWoken(name)
+    openSleepSession(name)
+  },
+
+  /** Starts a sandbox that was held, once it no longer is: past the limits, its place was kept (takesPlace in quota.ts). */
+  async resumeSandbox(name: string): Promise<void> {
+    refuseIfRemoving(name)
+    await startContainers(name, (await this.getSandbox(name)).status)
     markWoken(name)
     openSleepSession(name)
   },
@@ -531,6 +548,7 @@ export const sandboxService = {
     const sandbox = await this.getSandbox(name)
     // Restarting a stopped sandbox wakes it: within the owner's limits, like any wake
     if (sandbox.status !== 'running') return this.startSandbox(name)
+    assertNotHeld(`${dirOf(name)}/docker-compose.yml`) // before it is stopped
     markWoken(name) // while it restarts, its address reaches p9m: a waiting page
     await cancelSablierPrime(name)
     try { await composeStop(`${dirOf(name)}/docker-compose.yml`) } finally { sablierStopDone(name) }
@@ -588,8 +606,8 @@ async function archive(name: string): Promise<string> {
   // A project teleported into the sandbox keeps its secrets in the inner Docker's claude_secrets volume: never archived
   for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volume.endsWith('_docker_data') ? [SECRETS_IN_DOCKER_DATA] : [])
   // Regular files only, nothing the sandbox could have planted (setuid files, devices, links); a new sandbox makes its
-  // own SSH host keys
-  copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys'])
+  // own SSH host keys. Nor a hold: put back by hand, the sandbox could not start
+  copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', HOLD_FILE])
   fs.writeFileSync(`${dest}/manifest.json`, JSON.stringify({
     name,
     owner,

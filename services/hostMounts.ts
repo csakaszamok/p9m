@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 import path from 'path'
 import yaml from 'js-yaml'
 import { composeUpService } from './compose'
+import { assertNotHeld } from './hold'
 import { composePathOf } from './sleepSettings'
 import { volumeTarget } from './dataVolumes'
 
@@ -177,6 +178,7 @@ async function recreateSandbox(name: string, composePath: string, start: boolean
 export async function setMounts(name: string, status: string, mounts: HostMount[], deps: MountDeps = {}): Promise<HostMount[]> {
   const file = (deps.composePath ?? composePathOf)(name)
   const recreate = deps.recreate ?? ((f: string, start: boolean) => recreateSandbox(name, f, start))
+  if (status === 'running') assertNotHeld(file) // before anything is changed
   const before = fs.readFileSync(file, 'utf8')
   fs.writeFileSync(file, withMounts(before, mounts))
   if (status === 'deep_sleep') return mounts

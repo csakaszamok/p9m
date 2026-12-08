@@ -32,7 +32,8 @@ export const openapi = {
     200: { description: 'The sandbox\'s sleep settings after the change' },
     400: { description: 'Invalid value' },
     401: { description: 'Unauthorized' },
-    404: { description: 'Sandbox not found' }
+    404: { description: 'Sandbox not found' },
+    409: { description: 'It cannot be changed now (e.g. memory below what it uses, or it is being backed up or restored)' }
   }
 }
 
@@ -72,6 +73,7 @@ export default async (req: Request): Promise<Response> => {
     return Response.json({ name, ...settings, limits, ...(disk !== null ? { disk: diskOf(name) } : {}) })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'error'
+    if ((err as { code?: string }).code === 'HELD') return Response.json({ error: msg }, { status: 409 })
     if (msg.includes('not found')) return Response.json({ error: msg }, { status: 404 })
     if (msg.includes('Invalid sandbox name')) return Response.json({ error: msg }, { status: 400 })
     if (msg.includes('cannot be changed') || msg.startsWith('now using') || msg.startsWith('cannot check its memory use')) return Response.json({ error: msg }, { status: 409 })

@@ -3,6 +3,7 @@ import yaml from 'js-yaml'
 import { composeCreate, composeUp } from './compose'
 import { getSandboxState } from './docker'
 import { entriesIn, listSandboxDirs } from './sandboxPaths'
+import { skipHeld } from './hold'
 
 /** How a sandbox's logs are rotated: its containers' on the host (COMPOSE_LOGGING) and its own dockerd's (DOCKER_LOGS). */
 export const LOG_ROTATION = { 'max-size': '10m', 'max-file': '3' }
@@ -51,6 +52,7 @@ export async function migrateLogLimits(flatDir?: string): Promise<string[]> {
     let next: string | null
     try { next = withLogLimitsText(original) } catch { continue }
     if (next === null) continue
+    if (skipHeld('logs', name, dir)) continue
     try {
       fs.writeFileSync(composePath, next)
       const state = await getSandboxState(name)

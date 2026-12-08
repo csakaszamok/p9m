@@ -7,6 +7,7 @@ import { composePathOf } from './sleepSettings'
 import { measureBinds } from './dataVolumes'
 import { parseComposeText } from './composeCache'
 import { isRemoving } from './removing'
+import { holdOf } from './hold'
 
 /**
  * Disk use per sandbox, against a limit that only warns: everything a sandbox keeps (inner images, containers,
@@ -114,7 +115,8 @@ export async function measureOnce(deps: {
     const last = s.get(sb.name)
     const running = sb.status === 'running'
     const due = !last || (running ? now().getTime() - Date.parse(last.at) >= interval : last.running)
-    if (!due || deps.busy?.(sb.name)) continue
+    // Held: its volumes are being backed up or restored
+    if (!due || holdOf(sb.name) || deps.busy?.(sb.name)) continue
     try {
       const p = deps.measure(sb.name)
       measuring.set(sb.name, p)

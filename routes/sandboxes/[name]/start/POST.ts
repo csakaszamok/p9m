@@ -13,7 +13,7 @@ export const openapi = {
     200: { description: 'Sandbox started' },
     401: { description: 'Unauthorized' },
     404: { description: 'Sandbox not found' },
-    409: { description: 'At the limit ({ error, reason, running }), or the sandbox to put to sleep is not one of the owner\'s running ones' }
+    409: { description: 'At the limit ({ error, reason, running }), or the sandbox to put to sleep is not one of the owner\'s running ones, or the sandbox is being backed up or restored' }
   }
 }
 
@@ -33,7 +33,7 @@ export default async (req: Request): Promise<Response> => {
     const msg = err instanceof Error ? err.message : 'error'
     const e = err as { code?: string; refusal?: { reason: string; limit: number; running: string[] } }
     if (e.code === 'LIMIT' && e.refusal) return Response.json({ error: msg, reason: e.refusal.reason, limit: e.refusal.limit, running: e.refusal.running }, { status: 409 })
-    if (e.code === 'BAD_SWAP') return Response.json({ error: msg }, { status: 409 })
+    if (e.code === 'BAD_SWAP' || e.code === 'HELD') return Response.json({ error: msg }, { status: 409 })
     if (msg.includes('not found')) return Response.json({ error: msg }, { status: 404 })
     return Response.json({ error: msg }, { status: 500 })
   }
