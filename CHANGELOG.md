@@ -4,6 +4,13 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+The upload limit is in `docker-compose.yml`: download the new one.
+
+### Fixed
+
+- **An upload to an app may take up to an hour.** Traefik cut every request that took more than 60 seconds to arrive, however steadily it came.
+- **An app may take up to 10 minutes to start its answer** (60 seconds before). Existing sandboxes get it when Purgatorium starts: a running sandbox's frps is restarted, so its addresses are gone for a few seconds.
+
 ## [0.21.9] - 2026-12-02
 
 Upgrading from 0.21.8: `docker compose pull && docker compose up -d` where `.env` has `P9M_VERSION=0.21`; otherwise first download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml`, which names this version.
