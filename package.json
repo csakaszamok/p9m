@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
+    "croner": "^11.1.0",
     "dockerode": "^5.0.1",
     "js-yaml": "^4.1.0",
     "node-forge": "^1.4.4",
