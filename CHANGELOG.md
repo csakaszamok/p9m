@@ -6,6 +6,11 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 The upload limit is in `docker-compose.yml`: download the new one.
 
+### Added
+
+- **New sandboxes from the Claude desktop app** (Windows): one line in PowerShell puts *Create local p9m sbx* into its environment menu, which makes a sandbox and starts the session in it; an item per Purgatorium ([Claude desktop app](docs/claude-desktop.md)).
+- `GET /sandboxes/:name` gives the sandbox's public SSH host keys (`ssh.host_keys`).
+
 ### Fixed
 
 - **An upload to an app may take up to an hour.** Traefik cut every request that took more than 60 seconds to arrive, however steadily it came.

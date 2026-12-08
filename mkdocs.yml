@@ -90,6 +90,7 @@ nav:
       - Let your agent deploy: agents.md
       - MCP: mcp.md
       - Claude Code plugin: claude-plugin.md
+      - Claude desktop app: claude-desktop.md
       - Agent guide: agent-guide.md
   - Reference:
       - API: api.md
@@ -137,6 +138,7 @@ plugins:
           - agents.md
           - mcp.md
           - claude-plugin.md
+          - claude-desktop.md
           - agent-guide.md
         Reference:
           - api.md

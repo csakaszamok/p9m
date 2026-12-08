@@ -27,7 +27,7 @@ vi.mock('../../../services/sandbox', () => ({
 }))
 vi.mock('../../../services/resourceSettings', () => ({ limitsOf: vi.fn(() => ({ cpus: 2, memory: 4 * 1024 ** 3 })) }))
 vi.mock('../../../services/usageSampler', () => ({ usageOf: vi.fn(() => ({ cpu: 0.5, memory: 1024, memory_limit: 4096 })) }))
-vi.mock('../../../services/sandboxSsh', () => ({ sshKeyCount: vi.fn(() => 2), hasGeneratedKey: vi.fn(() => true) }))
+vi.mock('../../../services/sandboxSsh', () => ({ sshKeyCount: vi.fn(() => 2), hasGeneratedKey: vi.fn(() => true), sshHostKeys: vi.fn(() => ['ssh-ed25519 AAAA']) }))
 vi.mock('../../../services/deepSleep', () => ({ deepSleepNow: vi.fn(async () => {}) }))
 vi.mock('../../../services/tcpNames', () => ({
   publicTcpPorts: vi.fn(async (name: string) => [{ host: `${name}-db-port5432-tcp.lvh.me`, port: 15432, privatePort: 5432, user: 'app' }])
@@ -113,7 +113,7 @@ describe('sandbox ownership', () => {
 
   it('gives the SSH address of a sandbox created with SSH, and null for one created before', async () => {
     const body = await (await get(r('/sandboxes/p9m-a1'))).json()
-    expect(body.ssh).toEqual({ address: 'a1-shell-tcp.lvh.me:443', user: 'root', keys: 2, generated_key: true })
+    expect(body.ssh).toEqual({ address: 'a1-shell-tcp.lvh.me:443', user: 'root', keys: 2, generated_key: true, host_keys: ['ssh-ed25519 AAAA'] })
     expect((await (await get(r('/sandboxes/p9m-a2'))).json()).ssh).toBeNull()
   })
 
