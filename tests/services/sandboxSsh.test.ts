@@ -7,7 +7,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-sandboxssh-'))
 process.env.SSH_KEYS_FILE = path.join(root, 'ssh-keys.json')
 const users = path.join(root, 'users')
 const { addSshKey } = await import('../../services/sshKeys')
-const { sandboxHasSsh, sandboxOwner, writeAuthorizedKeys, refreshOwnerSandboxes, sshKeyCount, hasGeneratedKey, readGeneratedKey, createGeneratedKey } = await import('../../services/sandboxSsh')
+const { sandboxHasSsh, sandboxOwner, writeAuthorizedKeys, refreshOwnerSandboxes, sshKeyCount, hasGeneratedKey, readGeneratedKey, createGeneratedKey, sshHostKeys } = await import('../../services/sandboxSsh')
 
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILQbLq+klAOn7bvdZ+bf7t83dWYc3AfKM/YVFsjF6tLa test@p9m'
 const LINE = KEY.split(' ').slice(0, 2).join(' ')
@@ -40,6 +40,25 @@ describe('sandbox authorized_keys', () => {
     expect(writeAuthorizedKeys('p9m-a', 'alice', users)).toBe(2)
     expect(fs.readFileSync(path.join(users, 'p9m-a', 'authorized_keys'), 'utf8')).toBe(`${LINE} laptop\n${EXTRA}\n`)
     expect(sshKeyCount('p9m-a', users)).toBe(2)
+  })
+
+  it('gives the public host keys, and nothing else the sandbox may have put there', () => {
+    sandbox('p9m-a', { 'p9m.ssh': 'true' })
+    expect(sshHostKeys('p9m-a', users)).toEqual([])
+    const dir = path.join(users, 'p9m-a', 'ssh-host-keys')
+    fs.mkdirSync(path.join(dir, 'ssh_host_rsa_key.pub'), { recursive: true })
+    fs.writeFileSync(path.join(dir, 'ssh_host_ed25519_key.pub'), `${KEY}\n`)
+    fs.writeFileSync(path.join(dir, 'ssh_host_ecdsa_key.pub'), 'some other file\n')
+    expect(sshHostKeys('p9m-a', users)).toEqual([LINE])
+  })
+
+  it.skipIf(process.platform === 'win32')('follows no link out of the host keys folder', () => {
+    sandbox('p9m-a', { 'p9m.ssh': 'true' })
+    const dir = path.join(users, 'p9m-a', 'ssh-host-keys')
+    fs.mkdirSync(dir)
+    fs.writeFileSync(path.join(users, 'other.pub'), `${KEY}\n`)
+    fs.symlinkSync(path.join(users, 'other.pub'), path.join(dir, 'ssh_host_ed25519_key.pub'))
+    expect(sshHostKeys('p9m-a', users)).toEqual([])
   })
 
   it("rewrites only that owner's SSH sandboxes when the owner's keys change", () => {

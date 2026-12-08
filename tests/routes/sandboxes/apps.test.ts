@@ -17,7 +17,7 @@ vi.mock('../../../services/tcpNames', () => ({
   publicTcpPorts: vi.fn(async () => []),
   rememberedTcpPorts: vi.fn((n: string) => n === 'p9m-down' ? [{ host: 'down-db-tcp.lvh.me', port: 5432, privatePort: 5432, user: 'postgres' }] : null),
 }))
-vi.mock('../../../services/sandboxSsh', () => ({ sshKeyCount: vi.fn(() => 0), hasGeneratedKey: vi.fn(() => false) }))
+vi.mock('../../../services/sandboxSsh', () => ({ sshKeyCount: vi.fn(() => 0), hasGeneratedKey: vi.fn(() => false), sshHostKeys: vi.fn(() => []) }))
 vi.mock('../../../services/resourceSettings', () => ({ limitsOf: vi.fn(() => null) }))
 vi.mock('../../../services/usageSampler', () => ({ usageOf: vi.fn(() => null) }))
 vi.mock('../../../services/diskUsage', () => ({ diskOf: vi.fn(() => null) }))

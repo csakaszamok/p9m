@@ -6,7 +6,7 @@ import { sleepTimes } from '../../../services/sleepTimes'
 import { publicTcpPorts, rememberedTcpPorts } from '../../../services/tcpNames'
 import { sleepSettingsOf } from '../../../services/sleepSettings'
 import { rawNameOf } from '../../../services/naming'
-import { sshKeyCount, hasGeneratedKey } from '../../../services/sandboxSsh'
+import { sshKeyCount, hasGeneratedKey, sshHostKeys } from '../../../services/sandboxSsh'
 import { limitsOf } from '../../../services/resourceSettings'
 import { usageOf } from '../../../services/usageSampler'
 import { diskOf } from '../../../services/diskUsage'
@@ -68,7 +68,7 @@ export default async (req: Request): Promise<Response> => {
     const hub = { enabled: hubEnabled(), url: hubEnabled() ? hubUrl() : null, published: remembered?.apps.map(a => a.id) ?? [], unlinked: remembered?.unlinked ?? [], bad_image: remembered?.bad_image ?? [], owner_only: remembered?.owner_only ?? [] }
     // Not running: when it last ran (asleep: its container's stop time; deep sleep: remembered, or estimated)
     const last = await lastRunningOf(name, sandbox.status)
-    const ssh = sandbox.ssh ? { address: `${rawNameOf(name) ?? name}-shell-tcp.${domain}:443`, user: 'root', keys: sshKeyCount(name), generated_key: hasGeneratedKey(name) } : null
+    const ssh = sandbox.ssh ? { address: `${rawNameOf(name) ?? name}-shell-tcp.${domain}:443`, user: 'root', keys: sshKeyCount(name), generated_key: hasGeneratedKey(name), host_keys: sshHostKeys(name) } : null
     // Being created: its half-made containers would read as asleep or deep sleep
     return Response.json({ ...info, ...(isCreating(name) ? { status: 'creating' } : {}), ...(await sleepTimes(name)), idle_timeout: sleepSettingsOf(name).idle_timeout ?? null, tcp_urls, tcp_addresses, apps, ssh, docker_access: dockerAccessInfo(name, sandbox.status), limits: limitsOf(name), disk: diskOf(name), usage: sandbox.status === 'running' ? usageOf(name) : null, hub, last_running_at: last.at, last_running_estimated: last.estimated, mounts: mountsOf(name), app_names: readGrants(name), app_names_inactive: inactiveGrants(name), ...(p.role === 'admin' ? { host_mount_roots: hostMountRoots() } : {}) })
   } catch (err) {

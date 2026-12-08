@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import yaml from 'js-yaml'
 import { readLabel } from './naming'
-import { sshKeysOf } from './sshKeys'
+import { sshKeysOf, parsePublicKey } from './sshKeys'
 import { generateSshKeyPair } from './sshKeygen'
 import { entriesIn, sandboxParent } from './sandboxPaths'
 
@@ -51,6 +51,24 @@ export function refreshOwnerSandboxes(owner: string, flatDir?: string): void {
 
 export function sshKeyCount(name: string, usersDir = sandboxParent(name)): number {
   try { return fs.readFileSync(path.join(usersDir, name, 'authorized_keys'), 'utf8').split('\n').filter(l => l.trim()).length } catch { return 0 }
+}
+
+/**
+ * The public host keys of the sandbox's sshd (none until it first starts): what known_hosts needs. The sandbox writes
+ * this folder, so no link is followed, not much is read, and only a public key is passed on.
+ */
+export function sshHostKeys(name: string, usersDir = sandboxParent(name)): string[] {
+  return ['ed25519', 'ecdsa', 'rsa'].flatMap(type => {
+    let fd: number | undefined
+    try {
+      const file = path.join(usersDir, name, 'ssh-host-keys', `ssh_host_${type}_key.pub`)
+      if (!fs.lstatSync(file).isFile()) return []
+      fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0))
+      const buf = Buffer.alloc(4096)
+      const key = parsePublicKey(buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0)))
+      return 'error' in key ? [] : [key.line]
+    } catch { return [] } finally { if (fd !== undefined) fs.closeSync(fd) }
+  })
 }
 
 const keyFile = (name: string, usersDir: string) => path.join(usersDir, name, 'ssh-key')
