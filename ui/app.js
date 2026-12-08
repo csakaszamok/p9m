@@ -717,6 +717,14 @@ function openConnectDialog(hostPort, { port, user, demoPassword, keyFile } = {})
   HostName ${host}
   User ${user || '<user>'}${keyPath ? `\n  IdentityFile ${keyPath}` : ''}
   ProxyCommand openssl s_client -quiet -connect %h:443 -servername %h`
+  // Windows: no openssl, and the one in Git hangs with Windows' own ssh (p9m-ssh.ps1 says why)
+  $('[data-connect-ssh-win-get]').textContent = `mkdir -Force "$HOME/.ssh" | Out-Null
+iwr -UseBasicParsing ${location.origin}/assets/p9m-ssh.ps1 -OutFile "$HOME/.ssh/p9m-ssh.ps1"`
+  $('[data-connect-ssh-win]').textContent = `Host ${host.split('.')[0]}
+  HostName ${host}
+  User ${user || '<user>'}${keyPath ? `\n  IdentityFile ${keyPath}` : ''}
+  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& ~/.ssh/p9m-ssh.ps1 %h"`
+  $('[data-connect-ssh-win-cmd]').textContent = `ssh ${host.split('.')[0]}`
   $('[data-connect-openssl]').textContent = `openssl s_client -quiet -connect ${host}:443 -servername ${host}`
   $('[data-connect-dialog]').showModal()
 }

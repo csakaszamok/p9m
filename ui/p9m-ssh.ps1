@@ -1,0 +1,55 @@
+# SSH's ProxyCommand on Windows: carries a connection to a sandbox over TLS on port 443, with nothing to install.
+# From ~/.ssh/config:
+#   ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& ~/.ssh/p9m-ssh.ps1 %h"
+# As with openssl s_client, the TLS certificate is not checked: SSH's own host key says who answers.
+param([Parameter(Mandatory = $true)][string]$HostName, [int]$Port = 443)
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Authentication;
+using System.Threading;
+
+public static class P9mSsh {
+  [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int which);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool PeekNamedPipe(IntPtr pipe, IntPtr buffer, int size, IntPtr read, out int available, IntPtr left);
+
+  public static void Run(string host, int port) {
+    var tcp = new TcpClient(host, port);
+    tcp.NoDelay = true;
+    var tls = new SslStream(tcp.GetStream(), false, (sender, cert, chain, errors) => true);
+    tls.AuthenticateAsClient(host, null, SslProtocols.Tls12, false);
+
+    var down = new Thread(() => {
+      try { Copy(tls, Console.OpenStandardOutput()); } catch { }
+      Environment.Exit(0);
+    });
+    down.IsBackground = true;
+    down.Start();
+
+    // Windows' ssh gives its proxy one pipe for both directions, where a read that waits for input also holds up every
+    // write (openssl s_client hangs on it): read only what is already there.
+    var stdin = Console.OpenStandardInput();
+    var handle = GetStdHandle(-10);
+    var buffer = new byte[65536];
+    int available;
+    while (PeekNamedPipe(handle, IntPtr.Zero, 0, IntPtr.Zero, out available, IntPtr.Zero)) {
+      if (available == 0) { Thread.Sleep(5); continue; }
+      int n = stdin.Read(buffer, 0, Math.Min(available, buffer.Length));
+      if (n == 0) break;
+      tls.Write(buffer, 0, n);
+    }
+  }
+
+  static void Copy(Stream from, Stream to) {
+    var buffer = new byte[65536];
+    int n;
+    while ((n = from.Read(buffer, 0, buffer.Length)) > 0) { to.Write(buffer, 0, n); to.Flush(); }
+  }
+}
+'@
+[P9mSsh]::Run($HostName, $Port)

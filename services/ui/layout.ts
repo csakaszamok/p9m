@@ -337,7 +337,11 @@ export const SANDBOX_VIEW_BODY = `
     <p class="muted small">Add <code>--insecure</code> if the server uses a self-signed certificate.</p></div>
   <div data-connect-kind="ssh" hidden><h3>SSH</h3><pre class="code" data-connect-ssh-cmd></pre>
     <h3>SSH (~/.ssh/config)</h3><pre class="code" data-connect-ssh></pre>
-    <p class="muted small">Needs <code>openssl</code> next to <code>ssh</code> (on Windows: Git Bash).</p></div>
+    <p class="muted small">Needs <code>openssl</code> next to <code>ssh</code>; on Windows use this instead:</p>
+    <h3>SSH on Windows</h3>
+    <p class="muted small">Once, in PowerShell:</p><pre class="code" data-connect-ssh-win-get></pre>
+    <p class="muted small">In <code>~/.ssh/config</code>:</p><pre class="code" data-connect-ssh-win></pre>
+    <p class="muted small">Then:</p><pre class="code" data-connect-ssh-win-cmd></pre></div>
   <h3>Any TLS client</h3><pre class="code" data-connect-openssl></pre>
   <div class="actions"><form method="dialog"><button class="primary">Close</button></form></div>
 </dialog>

@@ -17,6 +17,7 @@ const ASSETS: Record<string, string> = {
   'xterm.js': 'text/javascript; charset=utf-8',
   'addon-fit.js': 'text/javascript; charset=utf-8',
   'xterm.css': 'text/css; charset=utf-8',
+  'p9m-ssh.ps1': 'text/plain; charset=utf-8',
 }
 
 export default async (req: Request): Promise<Response> => {
