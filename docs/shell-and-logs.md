@@ -7,6 +7,21 @@ Every sandbox runs an sshd: root, keys only, at `<name>-shell-tcp.<domain>:443` 
 ssh -o ProxyCommand="openssl s_client -quiet -connect %h:443 -servername %h" root@<name>-shell-tcp.<domain>
 ```
 
+On Windows, `openssl` is usually missing, and Git's hangs with Windows' own `ssh`. Purgatorium serves a small PowerShell script that does its part; get it once, in PowerShell (your Purgatorium's address):
+
+```powershell
+mkdir -Force "$HOME/.ssh" | Out-Null
+iwr -UseBasicParsing https://p9m.example.com/assets/p9m-ssh.ps1 -OutFile "$HOME/.ssh/p9m-ssh.ps1"
+```
+
+and put this in `~/.ssh/config`, for all your sandboxes at once; then `ssh <name>-shell-tcp.<domain>`:
+
+```
+Host *-shell-tcp.<domain>
+  User root
+  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& ~/.ssh/p9m-ssh.ps1 %h"
+```
+
 Each new sandbox also has a key of its own: **Download key** in its panel (API `GET /sandboxes/:name/ssh-key`; `POST` makes one for an SSH sandbox that has none yet), so nobody has to make or upload a key first. The **Connect…** recipe then reads `ssh -i ~/Downloads/<name>.key …`.
 
 The name `shell` is reserved: an inner service with `p9m.subdomain: shell` gets no TCP address.

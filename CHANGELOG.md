@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Fixed
+
+- **SSH into a sandbox from Windows:** the **Connect…** recipe needed `openssl`, which Windows lacks, and Git's hung with Windows' own `ssh`. There is now a recipe for Windows, with a small PowerShell script (`/assets/p9m-ssh.ps1`) and nothing to install.
+
 ## [0.21.9] - 2026-12-02
 
 Upgrading from 0.21.8: `docker compose pull && docker compose up -d` where `.env` has `P9M_VERSION=0.21`; otherwise first download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml`, which names this version.
