@@ -43,6 +43,18 @@ export async function resolveHostSandboxesDir(): Promise<string> {
   return _hostSandboxesDir
 }
 
+/** Restart a container if it runs; a stopped or missing one is left as it is. */
+export async function restartIfRunning(name: string): Promise<void> {
+  const c = docker.getContainer(name)
+  try {
+    if (!(await c.inspect()).State.Running) return
+  } catch (err) {
+    if ((err as { statusCode?: number }).statusCode === 404) return
+    throw err
+  }
+  await c.restart()
+}
+
 export async function getContainerIdByName(name: string): Promise<string> {
   const info = await docker.getContainer(name).inspect()
   return info.Id
