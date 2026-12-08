@@ -1,5 +1,5 @@
 import { issueToken, verifyPassword } from '../../../services/registryAuth'
-import { grantFor, type Who } from '../../../services/registryAccess'
+import { grantFor, publicPullOn, type Who } from '../../../services/registryAccess'
 import { registryHashOf } from '../../../services/registryPasswords'
 import { resolveToken } from '../../../services/tokens'
 import { publicPullAllowed } from '../../../services/registryScans'
@@ -29,7 +29,7 @@ async function whoIs(authHeader: string): Promise<Who | null> {
   return hash && await verifyPassword(password, hash) ? { kind: 'sandbox', raw: user } : null
 }
 
-/** The registry's token endpoint: tokens, registry passwords, or nobody (anonymous pull of scanned images). */
+/** The registry's token endpoint: tokens, registry passwords, or nobody (anonymous pull of scanned images, when on). */
 export default async (req: Request): Promise<Response> => {
   const url = new URL(req.url)
   const service = url.searchParams.get('service') ?? ''
@@ -45,7 +45,7 @@ export default async (req: Request): Promise<Response> => {
     who = found
   }
   const sandboxes = who.kind === 'owner' ? await sandboxService.listSandboxStates() : []
-  const publicPull = (process.env.REGISTRY_PUBLIC_PULL ?? 'true') !== 'false'
+  const publicPull = publicPullOn()
   // Anonymous pull per repo: every version scanned and clean, and nothing in the registry p9m has not scanned
   const repos = [...new Set(scope.split(' ').filter(s => s.startsWith('repository:')).map(s => s.split(':')[1]))]
   const clean = new Map(publicPull ? await Promise.all(repos.map(async r => [r, await publicPullAllowed(r)] as const)) : [])

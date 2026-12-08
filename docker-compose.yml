@@ -62,8 +62,8 @@ services:
       HOST_DOMAIN: ${HOST_DOMAIN:-lvh.me}
       # The sandboxes' apps, TCP and Docker addresses (empty: under HOST_DOMAIN too), e.g. p9m.app beside p9m.dev
       APPS_DOMAIN: ${APPS_DOMAIN:-}
-      # Whether images that passed the secret scan can be pulled without a login
-      REGISTRY_PUBLIC_PULL: ${REGISTRY_PUBLIC_PULL:-true}
+      # true: anyone can pull images that passed the secret scan, without a login
+      REGISTRY_PUBLIC_PULL: ${REGISTRY_PUBLIC_PULL:-false}
       TRAEFIK_DYNAMIC_DIR: /app/traefik-dynamic
       API_TITLE: "Purgatorium API"
       # Host path of ./opt/sandboxes; override only if auto-detect fails (e.g. HOST_SANDBOXES_DIR=C:/m/docker/.../opt/sandboxes).

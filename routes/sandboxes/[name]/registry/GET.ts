@@ -1,6 +1,7 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { reposOf, versionsOf } from '../../../../services/registryScans'
+import { publicPullOn } from '../../../../services/registryAccess'
 import { rawNameOf } from '../../../../services/naming'
 
 export const openapi = {
@@ -19,7 +20,7 @@ export default async (req: Request): Promise<Response> => {
   const raw = rawNameOf(name) ?? name
   return Response.json({
     registry: `registry.${process.env.HOST_DOMAIN ?? 'lvh.me'}`,
-    public_pull: (process.env.REGISTRY_PUBLIC_PULL ?? 'true') !== 'false',
+    public_pull: publicPullOn(),
     repos: reposOf(raw).map(repo => ({ repo, versions: versionsOf(repo) })),
   })
 }

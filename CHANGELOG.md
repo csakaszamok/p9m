@@ -4,7 +4,11 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
-The upload limit is in `docker-compose.yml`: download the new one.
+The upload limit and the registry's new default are in `docker-compose.yml`: download the new one. **Set `REGISTRY_PUBLIC_PULL=false` in `.env`**: earlier versions wrote `true` there, which keeps the registry open ([Upgrading](docs/upgrading.md)).
+
+### Security
+
+- **The registry is private by default.** Anyone who reached `registry.<domain>` could pull, without a login, any sandbox's image that passed the secret scan, source code in it included. Now pulling needs a login (`docker login`, with a token), unless `REGISTRY_PUBLIC_PULL=true`; Purgatorium warns at start while that is set.
 
 ### Fixed
 

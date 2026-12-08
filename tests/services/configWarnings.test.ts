@@ -1,6 +1,13 @@
 import { describe, it, expect } from 'vitest'
 import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings } from '../../services/configWarnings'
 
+describe('the registry', () => {
+  it('warns while anyone can pull', () => {
+    expect(insecureConfigWarnings({ REGISTRY_PUBLIC_PULL: 'true' }).join()).toContain('REGISTRY_PUBLIC_PULL')
+    expect(insecureConfigWarnings({}).join()).not.toContain('REGISTRY_PUBLIC_PULL')
+  })
+})
+
 describe('insecureConfigWarnings', () => {
   it('warns when ADMIN_TOKEN is the default "abc123"', () => {
     const warnings = insecureConfigWarnings({ ADMIN_TOKEN: 'abc123' })

@@ -341,7 +341,7 @@
     return d.repos.map(r => {
       const app = r.repo.split('/').slice(1).join('/')
       const clean = r.versions.length > 0 && r.versions.every(v => v.state === 'clean')
-      const access = !d.public_pull ? 'private (public pull is off)' : clean ? 'public — anyone can pull' : 'private — not pullable without a token'
+      const access = !d.public_pull ? 'private — a login is needed to pull' : clean ? 'public — anyone can pull' : 'private — not pullable without a token'
       const rows = r.versions.map(v => `<tr>
         <td class="tcp">${esc(d.registry)}/${esc(r.repo)}:${esc(v.tags[0] || v.digest.slice(7, 19))}</td>
         <td>${state(v)}${v.findings.length ? `<ul class="findings">${v.findings.map(f => `<li>${esc(f.file)} — ${esc(f.rule)}${f.sample ? ` <code>${esc(f.sample)}</code>` : ''}</li>`).join('')}</ul>` : ''}</td>

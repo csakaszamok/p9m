@@ -1,4 +1,5 @@
 import { readSandboxFile } from './sandboxFs'
+import { publicPullOn } from './registryAccess'
 import { hostDomain } from './domains'
 import { rawNameOf } from './naming'
 import { dockerHostName } from './dockerAccess'
@@ -83,8 +84,7 @@ ${dockerSection}${portainerSection}## Registry
     docker --context p9m-${raw} tag myapp ${registry}/${raw}/myapp:1
     docker --context p9m-${raw} push ${registry}/${raw}/myapp:1
 
-Anyone can pull an image without logging in, from any machine, once every version of it passed the secret scan
-(one flagged version keeps the whole image private until it is deleted):
+To pull it on another machine, log in there the same way first${publicPullOn() ? ' (not needed on this server once every version of it\npassed the secret scan: then anyone can pull it)' : ''}:
 
     docker pull ${registry}/${raw}/myapp:1
 

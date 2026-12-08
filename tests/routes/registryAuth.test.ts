@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.mock('../../services/tokens', () => ({ resolveToken: vi.fn((t: string) => t === 'p9m_scoped' ? { owner: 'alice', sandbox: 'p9m-shop' } : t === 'p9m_alice' ? { owner: 'alice', sandbox: null } : null) }))
@@ -10,7 +10,15 @@ const { default: get } = await import('../../routes/v2/auth/GET')
 const payload = async (res: Response) => JSON.parse(Buffer.from((await res.json()).token.split('.')[1], 'base64url').toString())
 const req = (scope: string, auth?: string) => new Request(`http://localhost/v2/auth?service=registry.lvh.me&scope=${encodeURIComponent(scope)}`, { headers: auth ? { Authorization: `Basic ${Buffer.from(auth).toString('base64')}` } : {} })
 
+beforeEach(() => { vi.stubEnv('REGISTRY_PUBLIC_PULL', 'true') })
+
 describe('GET /v2/auth', () => {
+  it.each([undefined, '', 'false', 'yes'])('anonymous pulls nothing unless REGISTRY_PUBLIC_PULL is true (%s)', async v => {
+    vi.stubEnv('REGISTRY_PUBLIC_PULL', v)
+    expect((await payload(await get(req('repository:shop/todo:pull')))).access).toEqual([])
+    // The owner still does
+    expect((await payload(await get(req('repository:shop/todo:pull', 'alice:p9m_alice')))).access).toEqual([{ type: 'repository', name: 'shop/todo', actions: ['pull'] }])
+  })
   it('a scoped p9m token pushes its sandbox\'s repos, whatever the user name', async () => {
     expect((await payload(await get(req('repository:shop/todo:pull,push', 'whatever:p9m_scoped')))).access).toEqual([{ type: 'repository', name: 'shop/todo', actions: ['pull', 'push'] }])
   })
