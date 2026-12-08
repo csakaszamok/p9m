@@ -97,7 +97,7 @@ services:
 
 - Postgres: `psql "host=shop-inner-db-port5432-tcp.<domain> port=443 sslmode=require …"`
 - Any client that speaks TLS (Redis `--tls`, MQTTS): connect with that name as SNI.
-- SSH through TLS: `ProxyCommand openssl s_client -quiet -connect %h:443 -servername %h`.
+- SSH through TLS: `ProxyCommand openssl s_client -quiet -connect %h:443 -servername %h` (on Windows: [SSH into a sandbox](https://csakaszamok.github.io/p9m/0.21/shell-and-logs/#ssh-into-a-sandbox)).
 
 Traefik passes these names through to Purgatorium's TCP gateway, which terminates TLS (with `certs/tls.crt`, or a self-signed `*.<domain>` kept in `data/`), wakes the sandbox if needed and connects to the sandbox's frps over `traefik-net` (the port's tcp proxy, through the tunnel to the sandbox). There is no extra authentication: the service's own login protects it. Traffic on these addresses does not keep a sandbox awake, except on its own SSH (`<name>-shell-tcp`, [Sleep and wake](https://csakaszamok.github.io/p9m/0.21/sleep-wake/index.md)): without web traffic the sandbox sleeps after its idle timeout even with an open TCP connection, which then drops; the next connection wakes it. Right after a wake the service itself may still be starting (Postgres answers `the database system is starting up`), so let the client retry. The details panel lists the addresses with ready-made commands (**Connect…**), picked by the container's own port (5432 Postgres, 6379 Redis, 22 or 2222 SSH; anything else gets the generic TLS recipe). A `p9m.connect.user` label on the container puts its login into those commands. The API gives the same as `tcp_addresses` (`address`, `port`, `user`) next to `tcp_urls`.
 
