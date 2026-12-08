@@ -113,7 +113,7 @@ Change the code or the image tag and run the same `docker --context p9m-shop com
 
 ### Push to the registry
 
-Every sandbox can push to Purgatorium's registry, so an image can be pulled elsewhere too:
+Every sandbox can push to Purgatorium's registry, so an image can be pulled elsewhere too, with a login:
 
 ```sh
 docker login registry.example.com -u shop             # password: the token
@@ -121,8 +121,8 @@ docker --context p9m-shop tag shop-web registry.example.com/shop/web:3
 docker --context p9m-shop push registry.example.com/shop/web:3
 ```
 
-- Every push is scanned for secrets, and an image with a `.env` file or a key in it stays private (`GET /sandboxes/<name>/registry` shows what was found).
-- Anyone can pull the image from any machine (`docker pull registry.<domain>/shop/web:3`) once **every** version of it passed the scan: one flagged version keeps the whole image private until it is deleted.
+- Every push is scanned for secrets, such as a `.env` file or a key (`GET /sandboxes/<name>/registry` shows what was found).
+- Pulling takes the same `docker login`. Only where the admin set `REGISTRY_PUBLIC_PULL=true` can anyone pull the image without one, once **every** version of it passed the scan.
 
 ## 5. Other ways in
 

@@ -1,6 +1,9 @@
 export type RegistryAccess = Array<{ type: 'repository' | 'registry'; name: string; actions: string[] }>
 export type Who = { kind: 'admin' } | { kind: 'sandbox'; raw: string } | { kind: 'owner'; owner: string } | { kind: 'anonymous' }
 
+/** Images that passed the secret scan may be pulled by anyone: only when the admin turned it on. */
+export const publicPullOn = (env: NodeJS.ProcessEnv = process.env): boolean => env.REGISTRY_PUBLIC_PULL === 'true'
+
 /**
  * What a registry token may do, per requested scope ("repository:shop/todo:pull,push registry:catalog:*").
  * Push only into one's own namespaces; pull of one's own, or of any repo whose versions all passed the

@@ -1,6 +1,7 @@
 import { parseHostMountRoots } from './hostMounts'
 import { adminLoginEnabled } from './loginGuard'
 import { openSignInWarning } from './allowlist'
+import { publicPullOn } from './registryAccess'
 
 /**
  * Local-dev defaults that must not survive into a publicly reachable
@@ -21,6 +22,10 @@ export function insecureConfigWarnings(env: NodeJS.ProcessEnv = process.env): st
   }
   if (adminLoginEnabled(env)) {
     warnings.push('WARNING: ADMIN_LOGIN is on: the admin can sign in with a password. Turn it off (ADMIN_LOGIN=off) once you no longer need it.')
+  }
+  if (publicPullOn(env)) {
+    // Older env.example files had it on, so it may be nobody's choice
+    warnings.push('WARNING: REGISTRY_PUBLIC_PULL is on: anyone who reaches the registry can pull the sandboxes\' images without a login. Set it to false unless that is what you want.')
   }
   return warnings
 }
