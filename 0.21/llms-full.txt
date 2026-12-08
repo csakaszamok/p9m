@@ -1183,6 +1183,45 @@ The files go straight to the sandbox's Docker with the project's keys (`.p9m/doc
 
 The plugin works fully in Claude Code: in the terminal, and in the Claude desktop app's **Code** tab; also in Claude Code inside a sandbox, deploying to another one (on a local `lvh.me` stack see [An agent inside a sandbox](https://csakaszamok.github.io/p9m/0.21/agents/#an-agent-inside-a-sandbox)). Claude chat and Cowork can install it too (**Customize → Plugins**, add the marketplace `p9m-team/p9m`), but they cannot run commands on your computer, so there it does not do much. Without the plugin, any agent can deploy with an export (**Let your agent deploy…** on a sandbox) or a token: see [Let your agent deploy](https://csakaszamok.github.io/p9m/0.21/agents/index.md).
 
+# Claude desktop app
+
+On Windows, the Claude desktop app can make a sandbox and work in it: **Create local p9m sbx** in the environment menu, under the prompt box. The agent then runs in the sandbox, over SSH.
+
+## Set up
+
+Once on your computer. You need Windows' own OpenSSH Client (9.4 or later), and the app from its download page, not from the Microsoft Store.
+
+1. Make a token under **Settings → Access tokens** in the Purgatorium the sandboxes should be in (only its admin can, for now). Not one limited to a sandbox: it has to make new ones.
+1. In PowerShell, one line; it asks for the token. For a Purgatorium on this computer (`http://localhost:8081`):
+
+```
+irm https://raw.githubusercontent.com/csakaszamok/p9m/main/scripts/p9m-desktop.ps1 | iex
+```
+
+For one elsewhere, with its address, as in your browser:
+
+```
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/main/scripts/p9m-desktop.ps1))) -Url https://p9m.example.com
+```
+
+Each address is a menu item of its own, so a laptop can have both: *Create local p9m sbx* and *Create p9m sbx (p9m.example.com)*. `-Name "office sbx"` at the end gives an item another name; the app puts *Create* in front of it. The same address again replaces its item (a new token, a newer script).
+
+What it changes: an `sshHostCommands` entry in `~/.claude/settings.json` (the file as it was is kept as `settings.json.p9m-backup`), an `Include` on top of `~/.ssh/config`, and a folder of its own in `~/.p9m-desktop`, with an SSH key made there and the token, encrypted by Windows for your account. To take an item out, the same line with its `-Url` and `-Action uninstall`:
+
+```
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/main/scripts/p9m-desktop.ps1))) -Action uninstall -Url http://localhost:8081
+```
+
+Then delete its token in Purgatorium too.
+
+## Use
+
+Open the environment menu and choose **Create local p9m sbx**. It takes a minute or two; then the app asks whether you trust the folder (`~/project`). The sandbox's SSH host key is not asked about: it comes from Purgatorium. **Create another local p9m sbx** makes the next one; sessions in the earlier ones go on.
+
+The app never deletes a sandbox. Before you delete one in Purgatorium, archive its sessions in the app, or the app keeps trying to connect to it.
+
+If the item is there but fails, **View details** says why, e.g. that Purgatorium is not running, the token expired, or you have as many sandboxes as you may.
+
 # Purgatorium for agents: deploy and update apps in a sandbox
 
 This guide is for a coding agent (for example Claude Code on the user's machine) that deploys or updates apps in the user's Purgatorium sandbox. Every call below was run against a live Purgatorium.

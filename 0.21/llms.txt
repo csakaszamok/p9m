@@ -38,6 +38,7 @@ Purgatorium (p9m) gives each user of a team their own Docker daemon on demand: a
 - [Let your agent deploy](https://csakaszamok.github.io/p9m/0.21/agents/index.md)
 - [MCP](https://csakaszamok.github.io/p9m/0.21/mcp/index.md)
 - [Claude Code plugin](https://csakaszamok.github.io/p9m/0.21/claude-plugin/index.md)
+- [Claude desktop app](https://csakaszamok.github.io/p9m/0.21/claude-desktop/index.md)
 - [Agent guide](https://csakaszamok.github.io/p9m/0.21/agent-guide/index.md)
 
 ## Reference
