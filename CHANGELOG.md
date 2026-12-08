@@ -4,7 +4,9 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
-The upload limit and the registry's new default are in `docker-compose.yml`: download the new one. **Set `REGISTRY_PUBLIC_PULL=false` in `.env`**: earlier versions wrote `true` there, which keeps the registry open ([Upgrading](docs/upgrading.md)).
+## [0.21.10] - 2026-12-08
+
+Upgrading from 0.21.9: download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml`, also where `.env` has `P9M_VERSION=0.21` (the upload limit and the registry's new default are in it), then `docker compose pull && docker compose up -d`. **Set `REGISTRY_PUBLIC_PULL=false` in `.env` first**: earlier versions wrote `true` there, which keeps the registry open ([Upgrading](https://csakaszamok.github.io/p9m/latest/upgrading/)).
 
 ### Security
 
@@ -12,7 +14,7 @@ The upload limit and the registry's new default are in `docker-compose.yml`: dow
 
 ### Added
 
-- **New sandboxes from the Claude desktop app** (Windows): one line in PowerShell puts *Create local p9m sbx* into its environment menu, which makes a sandbox and starts the session in it; an item per Purgatorium ([Claude desktop app](docs/claude-desktop.md)).
+- **New sandboxes from the Claude desktop app** (Windows): one line in PowerShell puts *Create local p9m sbx* into its environment menu, which makes a sandbox and starts the session in it; an item per Purgatorium ([Claude desktop app](https://csakaszamok.github.io/p9m/latest/claude-desktop/)).
 - `GET /sandboxes/:name` gives the sandbox's public SSH host keys (`ssh.host_keys`).
 
 ### Fixed
