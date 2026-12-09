@@ -1,0 +1,441 @@
+import { getSandboxState } from '../docker'
+import { holdOf } from '../hold'
+import { isRemoving } from '../removing'
+import { sandboxService } from '../sandbox'
+import { listSandboxDirs } from '../sandboxPaths'
+import { backupConfig, type BackupConfig } from './config'
+import { GRACE_MS, within } from './limit'
+import { restic, type Restic } from './restic'
+import { isBusy, stoppedBackup, TooLateError, uploadAhead } from './run'
+import { lastSlot, nextSlot } from './schedule'
+import { backupState, changeBackupState, type BackupState } from './state'
+import { expire, expired, noteUpkeep, tidy, tidyDue, upkeepDue, type Storage, type Turn } from './upkeep'
+
+/**
+ * When sandboxes are backed up. Every minute a round looks at each: what is due waits in one of two queues (uploads,
+ * which disturb nobody, and stops), and is looked at again when its turn comes.
+ */
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+/** The upload ahead begins this long before the chosen time */
+const AHEAD = 2 * HOUR
+/** The stop begins at most this long after it */
+const STOP_WITHIN = HOUR
+/** Missed by more than this, it was not for the queue or the upload: each round would have noticed */
+const ROUNDS_LATE = 10 * MINUTE
+const AT_ONCE = 2
+/** What failed is tried again after this */
+const RETRY = 10 * MINUTE
+const LOOK_LIMIT = MINUTE
+const TIDY_LIMIT = 5 * MINUTE
+const UPKEEP_LIMIT = 12 * HOUR
+/** No upkeep with a slot this near */
+const UPKEEP_CLEAR = 3 * HOUR
+
+// ---- What is due
+
+/** lastRanAt: when its container was last started; null without one */
+export interface BoxView { name: string; state: BackupState; running: boolean; lastRanAt: Date | null; held: boolean }
+
+/** slot: the chosen time it is for; null: none, a first upload */
+export type Due =
+  | { name: string; slot: Date | null; action: 'ahead' | 'stop' | 'nothing_new' }
+  | { name: string; slot: Date; action: 'missed'; reason: string }
+
+const ms = (iso: string | undefined) => iso === undefined ? NaN : Date.parse(iso)
+
+/** When it was last backed up; null: never. Not the backup a restore begins with: it goes after a week. */
+function lastBackup(s: BackupState): number | null {
+  const times = s.backups.filter(b => !b.safetyUntil).map(b => Date.parse(b.at))
+  return times.length ? Math.max(...times) : null
+}
+
+const ranSince = (backup: number, box: Pick<BoxView, 'running' | 'lastRanAt'>) => box.running || (box.lastRanAt !== null && box.lastRanAt.getTime() > backup)
+
+export function dueActions(now: Date, boxes: BoxView[]): Due[] {
+  return boxes.filter(b => b.state.enabled && !b.held).flatMap(b => [...dueForSlot(now, b), ...dueAhead(now, b)])
+}
+
+/** What its last slot still asks for. */
+function dueForSlot(now: Date, box: BoxView): Due[] {
+  const { name, state } = box
+  const slot = lastSlot(state.schedule, now)
+  const backedUp = lastBackup(state)
+  if (!slot || [ms(state.enabledAt), ms(state.handledSlot), backedUp ?? NaN].some(t => slot.getTime() <= t)) return []
+  if (!box.running) return [{ name, slot, action: backedUp === null || state.ranSinceBackup || ranSince(backedUp, box) ? 'stop' : 'nothing_new' }]
+  const late = now.getTime() - slot.getTime()
+  const uploaded = ms(state.aheadAt) >= slot.getTime() - AHEAD
+  if (late <= STOP_WITHIN) return uploaded ? [{ name, slot, action: 'stop' }] : []
+  const reason = late > STOP_WITHIN + ROUNDS_LATE ? 'Purgatorium was not running at the chosen time or in the hour after it, or the sandbox could not be stopped then'
+    : uploaded ? 'The queue was too long: its turn did not come within an hour of the chosen time'
+    : 'The upload before it was not done within an hour of the chosen time'
+  return [{ name, slot, action: 'missed', reason }]
+}
+
+function dueAhead(now: Date, { name, state, running }: BoxView): Due[] {
+  if (!running) return []
+  if (lastBackup(state) === null && !state.aheadAt) return [{ name, slot: null, action: 'ahead' }]
+  const slot = nextSlot(state.schedule, now)
+  if (!slot || slot.getTime() <= ms(state.handledSlot)) return []
+  const from = slot.getTime() - AHEAD
+  return now.getTime() >= from && !(ms(state.aheadAt) >= from) ? [{ name, slot, action: 'ahead' }] : []
+}
+
+// ---- The queues
+
+/** What the scheduler works with; tests replace it. */
+export interface SchedulerDeps {
+  now: () => Date
+  config: () => BackupConfig | null
+  restic: (config: BackupConfig) => Restic
+  sandboxes: () => Promise<Array<{ name: string; status: string }>>
+  /** Its container; null without one, or when Docker fails */
+  container: (name: string) => Promise<{ startedAt?: string } | null>
+  uploadAhead: (name: string) => Promise<unknown>
+  stoppedBackup: (name: string, opts: { stopBefore?: Date }) => Promise<unknown>
+}
+
+interface Job {
+  name: string
+  kind: 'upload' | 'stop' | 'restore'
+  work: () => unknown
+  /** A first upload: nobody waits for it */
+  patient?: boolean
+}
+interface Queue { waiting: Job[]; running: Set<Job> }
+
+/** Something to forget, or the weekly upkeep. key: whose, for the log */
+interface Chore { key: string; run: (abort: AbortController) => Promise<void>; upkeep?: boolean }
+
+type Answer = 'queued' | 'already'
+
+const textOf = (err: unknown) => err instanceof Error ? err.message : String(err)
+const ASLEEP = ['exited', 'created', 'dead', 'deep_sleep']
+const GAVE_WAY = new Error('The upkeep gave way to a backup')
+
+export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
+  const d: SchedulerDeps = {
+    now: () => new Date(),
+    config: backupConfig,
+    restic,
+    sandboxes: () => sandboxService.listSandboxStates(),
+    container: getSandboxState,
+    uploadAhead,
+    stoppedBackup,
+    ...over,
+  }
+  let open = false
+  let timer: NodeJS.Timeout | undefined
+  let storage: Storage | null = null
+
+  // Logged once, until it is over or something else
+  const said = new Map<string, string>()
+  function complain(whose: string, err: unknown): void {
+    if (said.get(whose) === textOf(err)) return
+    said.set(whose, textOf(err))
+    console.error(`[backup] ${whose}: ${textOf(err)}`)
+  }
+
+  const uploads: Queue = { waiting: [], running: new Set() }
+  const stops: Queue = { waiting: [], running: new Set() }
+  /** Asked for with Back up now, and not over */
+  const nows = new Set<string>()
+  /** The uploads that failed: why, and when to try again */
+  const failures = new Map<string, { message: string; until: number }>()
+
+  let chores: Chore[] = []
+  let chore: { abort: AbortController; upkeep?: boolean } | null = null
+  let upkeepWanted = false
+  /** Also when that could not be noted */
+  let upkeepEnded = -Infinity
+  const choreTried = new Map<string, number>()
+  let choresAfter = 0
+  /** When a chore last had its turn, or there was none */
+  let choreTurn = d.now().getTime()
+
+  const waits = (q: Queue, name: string, kind?: Job['kind']) => q.waiting.some(j => j.name === name && (!kind || j.kind === kind))
+  const runs = (q: Queue, name: string) => [...q.running].some(j => j.name === name)
+  /** One at a time per sandbox. A stop would end the sandbox's upload, so it waits for it; a restore does not. */
+  const mayRun = (j: Job) => !runs(stops, j.name) && !(j.kind === 'stop' && runs(uploads, j.name))
+
+  function startNext(q: Queue): boolean {
+    const i = q.running.size < AT_ONCE ? q.waiting.findIndex(mayRun) : -1
+    if (i < 0) return false
+    const [job] = q.waiting.splice(i, 1)
+    q.running.add(job)
+    const whose = `${job.name}, ${job.kind}`
+    void (async () => job.work())().then(() => said.delete(whose), err => {
+      if (job.kind === 'restore') said.delete(whose) // each was asked for
+      complain(whose, err)
+    }).finally(() => {
+      q.running.delete(job)
+      pump()
+    })
+    return true
+  }
+
+  /** Starts what can be started. */
+  function pump(): void {
+    if (!open) return
+    if (chore) {
+      // All wait for the one under way: a forget is short, the upkeep is not
+      if (chore.upkeep && (stops.waiting.length || uploads.waiting.some(j => !j.patient))) chore.abort.abort(GAVE_WAY)
+      return
+    }
+    while (startNext(stops));
+    if (startChore()) return
+    // After a day without a moment for the chores, they come before the next upload
+    if (chores.length && d.now().getTime() - choreTurn > DAY) return
+    while (startNext(uploads));
+  }
+
+  function addUpload(name: string, patient: boolean): void {
+    const waiting = uploads.waiting.find(j => j.name === name)
+    if (waiting) waiting.patient &&= patient
+    else if (!runs(uploads, name)) uploads.waiting.push({ name, kind: 'upload', patient, work: () => upload(name) })
+  }
+
+  function addStop(name: string): void {
+    if (!waits(stops, name, 'stop')) stops.waiting.push({ name, kind: 'stop', work: () => stop(name) })
+  }
+
+  /** Its backup now: queued, or on its way already. */
+  function backUpNow(name: string): Answer {
+    if (nows.has(name) || runs(stops, name) || waits(stops, name, 'restore')) return 'already'
+    nows.add(name)
+    // An upload under way goes on, and its stop follows; a stop that waits is this one
+    if (!runs(uploads, name) && !waits(stops, name)) void queueNow(name)
+    return 'queued'
+  }
+
+  async function queueNow(name: string): Promise<void> {
+    try {
+      const box = await lookAt(name)
+      if (!box) nows.delete(name)
+      else if (box.running) addUpload(name, false)
+      else addStop(name)
+    } catch (err) { nowFailed(name, err) }
+    pump()
+  }
+
+  /** Back up now did not get as far as the stop. */
+  function nowFailed(name: string, err: unknown): void {
+    if (!nows.delete(name)) return
+    console.warn(`[backup] ${name}: not backed up now: ${textOf(err)}`)
+    if (isBusy(name, err)) return
+    try {
+      const state = backupState(name)
+      if (state) changeBackupState(name, state.backupId, s => ({ ...s, last: { at: d.now().toISOString(), result: 'failed', message: textOf(err) } }))
+    } catch (e) { complain(name, e) }
+  }
+
+  /** A restore, before every backup that waits. job must end: it has one of the two places for stops. */
+  function queueRestore(name: string, job: () => Promise<unknown>): Answer {
+    if (nows.has(name) || runs(stops, name) || waits(stops, name, 'restore')) return 'already'
+    stops.waiting.splice(stops.waiting.filter(j => j.kind === 'restore').length, 0, { name, kind: 'restore', work: job })
+    pump()
+    return 'queued'
+  }
+
+  // ---- The jobs
+
+  async function upload(name: string): Promise<void> {
+    try {
+      const box = await lookAt(name)
+      if (!box) { nows.delete(name); return }
+      if (box.running && (box.state.enabled || nows.has(name))) {
+        await d.uploadAhead(name)
+        failures.delete(name)
+      }
+    } catch (err) {
+      nowFailed(name, err)
+      if (!isBusy(name, err)) {
+        failures.set(name, { message: textOf(err), until: d.now().getTime() + RETRY })
+        throw err
+      }
+      return
+    }
+    if (nows.has(name)) addStop(name)
+  }
+
+  async function stop(name: string): Promise<void> {
+    if (nows.has(name)) {
+      // How it went is noted there
+      try { await d.stoppedBackup(name, {}) } catch (err) {
+        if (isBusy(name, err)) console.warn(`[backup] ${name}: not backed up now: ${textOf(err)}`)
+      } finally { nows.delete(name) }
+      return
+    }
+    const box = await lookAt(name)
+    if (!box) return
+    const now = d.now()
+    const due = dueActions(now, [box]).find(x => x.action !== 'ahead')
+    if (due?.action === 'stop') await scheduledStop(box, due.slot!)
+    else if (due) settle(now, box, due)
+  }
+
+  async function scheduledStop({ name, state }: BoxView, slot: Date): Promise<void> {
+    // Before it: a backup that Purgatorium does not survive is not made over and over
+    changeBackupState(name, state.backupId, s => ({ ...s, handledSlot: slot.toISOString() }))
+    try { await d.stoppedBackup(name, { stopBefore: new Date(slot.getTime() + STOP_WITHIN) }) } catch (err) {
+      if (err instanceof TooLateError) noteSlot(d.now(), name, state, slot, 'missed', err.message)
+      else if (isBusy(name, err) && !isRemoving(name)) changeBackupState(name, state.backupId, s => ({ ...s, handledSlot: state.handledSlot }))
+      // Otherwise it is noted there
+    }
+  }
+
+  function settle(now: Date, { name, state }: BoxView, due: Due): void {
+    if (due.action === 'missed') noteSlot(now, name, state, due.slot, 'missed', [due.reason, failures.get(name)?.message].filter(Boolean).join(': '))
+    else if (due.action === 'nothing_new') noteSlot(now, name, state, due.slot!, 'nothing_new')
+  }
+
+  function noteSlot(now: Date, name: string, state: BackupState, slot: Date, result: 'missed' | 'nothing_new', message?: string): void {
+    changeBackupState(name, state.backupId, s => ({ ...s, handledSlot: slot.toISOString(), last: { at: now.toISOString(), result, message } }))
+    if (message) console.warn(`[backup] ${name}: missed: ${message}`)
+  }
+
+  // ---- The round
+
+  /** The sandbox as it is now; null: nothing to back up. Throws when that cannot be told. */
+  async function look({ name, status }: { name: string; status: string }): Promise<BoxView | null> {
+    if (status === 'creating' || isRemoving(name) || !backupState(name)) return null
+    const running = !ASLEEP.includes(status)
+    let lastRanAt: Date | null = null
+    if (!running && status !== 'deep_sleep') {
+      const container = await within(d.container(name), LOOK_LIMIT)
+      if (!container) throw new Error('Docker does not tell when it last ran')
+      lastRanAt = new Date(container.startedAt ?? NaN)
+    }
+    let state = backupState(name)
+    if (!state) return null
+    const held = holdOf(name) !== null
+    const backedUp = lastBackup(state)
+    if (!held && backedUp !== null && !state.ranSinceBackup && ranSince(backedUp, { running, lastRanAt })) {
+      state = changeBackupState(name, state.backupId, s => ({ ...s, ranSinceBackup: true }))
+    }
+    return { name, state, running, lastRanAt, held }
+  }
+
+  async function lookAt(name: string): Promise<BoxView | null> {
+    const sandbox = (await within(d.sandboxes(), LOOK_LIMIT)).find(s => s.name === name)
+    return sandbox ? look(sandbox) : null
+  }
+
+  function act(now: Date, box: BoxView, due: Due): void {
+    if (due.action === 'stop') addStop(box.name)
+    else if (due.action !== 'ahead') { if (!runs(stops, box.name)) settle(now, box, due) }
+    else if (!(now.getTime() < (failures.get(box.name)?.until ?? 0))) addUpload(box.name, due.slot === null)
+  }
+
+  let looking = false
+  async function round(): Promise<void> {
+    if (looking) return
+    looking = true
+    try {
+      const now = d.now()
+      const boxes: BoxView[] = []
+      for (const sandbox of await within(d.sandboxes(), LOOK_LIMIT)) {
+        try {
+          const box = await look(sandbox)
+          if (!box) continue
+          for (const due of dueActions(now, [box])) act(now, box, due)
+          boxes.push(box)
+          said.delete(sandbox.name)
+        } catch (err) { complain(sandbox.name, err) }
+      }
+      findChores(now, boxes)
+      said.delete('looking at the sandboxes')
+    } catch (err) { complain('looking at the sandboxes', err) } finally { looking = false }
+    pump()
+  }
+
+  // ---- Chores: what is to be forgotten, and the weekly upkeep. Only while nothing is uploaded or stopped
+
+  /** Those on disk: what was not done before a restart of Purgatorium is found again. */
+  function findChores(now: Date, boxes: BoxView[]): void {
+    if (!storage) return
+    const s = storage
+    const found: Chore[] = []
+    const add = (key: string, work: (turn: Turn) => Promise<void>) => found.push({
+      key,
+      run: abort => within(work({ signal: abort.signal, mayGoOn: () => !stops.waiting.length }), TIDY_LIMIT, abort, GRACE_MS),
+    })
+    for (const { name } of listSandboxDirs()) {
+      let state: BackupState | null = null
+      try { state = backupState(name) } catch { /* the round says so */ }
+      if (state && tidyDue(state, now) && !isRemoving(name)) add(`${name}, forgetting old backups`, turn => tidy(name, now, s, turn))
+    }
+    try {
+      for (const { backupId, name } of expired(now, s.config)) add(`${name} (deleted, ${backupId}), forgetting its backups`, turn => expire(backupId, now, s, turn))
+      said.delete('deleted sandboxes')
+    } catch (err) { complain('deleted sandboxes', err) }
+    // What was not tried for the longest comes first
+    const tried = (c: Chore) => choreTried.get(c.key) ?? 0
+    chores = found.sort((a, b) => tried(a) - tried(b))
+    if (!chores.length) choreTurn = now.getTime()
+    const near = (b: BoxView) => b.state.enabled && (nextSlot(b.state.schedule, now)?.getTime() ?? Infinity) - now.getTime() <= UPKEEP_CLEAR
+    // Without a backup there may be no repository yet
+    upkeepWanted = upkeepDue(now) && now.getTime() - upkeepEnded >= DAY && boxes.some(b => b.state.backups.length > 0) && !boxes.some(near)
+  }
+
+  /** Starts the next chore, if it is a moment for one. */
+  function startChore(): boolean {
+    const now = d.now().getTime()
+    if (uploads.running.size || stops.running.size || now < choresAfter) return false
+    let next = chores.shift()
+    if (!next && upkeepWanted && !uploads.waiting.length) {
+      upkeepWanted = false
+      next = { key: 'the weekly upkeep', run: upkeep, upkeep: true }
+    }
+    if (!next) return false
+    const { key, run } = next
+    choreTurn = now
+    choreTried.set(key, now)
+    const abort = new AbortController()
+    chore = { abort, upkeep: next.upkeep }
+    void run(abort).then(() => said.delete(key), err => {
+      complain(key, err)
+      choresAfter = d.now().getTime() + RETRY
+    }).finally(() => {
+      chore = null
+      pump()
+    })
+    return true
+  }
+
+  async function upkeep(abort: AbortController): Promise<void> {
+    try { await within(storage!.restic.upkeep(abort.signal), UPKEEP_LIMIT, abort, GRACE_MS) } catch (err) {
+      if (abort.signal.reason === GAVE_WAY) return // another time
+      upkeepEnded = d.now().getTime()
+      noteUpkeep({ at: d.now().toISOString(), result: 'failed', message: textOf(err) })
+      throw err
+    }
+    upkeepEnded = d.now().getTime()
+    noteUpkeep({ at: d.now().toISOString(), result: 'ok' })
+  }
+
+  /** From now on jobs run; without backupConfig() there are no rounds. */
+  function start(): void {
+    open = true
+    const config = d.config()
+    if (config && !timer) {
+      storage = { config, restic: d.restic(config) }
+      timer = setInterval(() => { void round() }, MINUTE)
+      void round()
+    }
+    pump()
+  }
+
+  return { backUpNow, queueRestore, round, start, stop: () => clearInterval(timer) }
+}
+
+const scheduler = backupScheduler()
+
+/** Uploads and stops a sandbox now, whatever its schedule. */
+export const backUpNow = (name: string): Answer => scheduler.backUpNow(name)
+/** A restore: it goes before every backup that waits, and has one of the two places for stops until it ends. */
+export const queueRestore = (name: string, job: () => Promise<unknown>): Answer => scheduler.queueRestore(name, job)
+/** Once recoverBackups is done: until then a backup could be taken for one that an earlier Purgatorium left. */
+export const startBackupScheduler = (): void => scheduler.start()

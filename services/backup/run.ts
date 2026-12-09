@@ -12,8 +12,9 @@ import { writeSandboxFileAtomic } from '../sandboxFs'
 import { listSandboxDirs, ownerOfCompose, sandboxDir } from '../sandboxPaths'
 import { sleepSettingsOf } from '../sleepSettings'
 import { backupConfig, type BackupConfig } from './config'
-import { restic, type Restic, type Snapshot } from './restic'
-import { backupState, MANIFEST_FILE, updateBackupState, type BackupEntry, type BackupState } from './state'
+import { GRACE_MS, orAbort, within } from './limit'
+import { restic, type Restic } from './restic'
+import { addUnwanted, backupState, changeBackupState, MANIFEST_FILE, type BackupEntry, type BackupState } from './state'
 
 /**
  * One backup of one sandbox. Above all the sandbox comes back: nothing is stopped before the storage has answered, no
@@ -35,8 +36,9 @@ export interface RunDeps {
 }
 
 const SAFETY_MS = 7 * 24 * 3_600_000
-// How long what was aborted may take to end before it is left to itself (restic's container gets 20 s to stop)
-const GRACE_MS = 60_000
+const AHEAD_LIMIT_MS = 24 * 3_600_000
+/** Before it is stopped: for the storage to answer, and Docker */
+const PREPARE_LIMIT_MS = 15 * 60_000
 const RESUME_TRIES = 3
 const RESUME_PAUSE_MS = 5000
 const RESUME_LIMIT_MS = 5 * 60_000
@@ -64,26 +66,13 @@ function withDefaults(deps: Partial<RunDeps>): RunDeps {
 const textOf = (err: unknown) => err instanceof Error ? err.message : String(err)
 const pause = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
-/** What p gives. Once aborted, p may still end for graceMs; then it is left to itself, and the abort's reason thrown. */
-function orAbort<T>(p: Promise<T>, signal: AbortSignal, graceMs: number): Promise<T> {
-  return new Promise((resolve, reject) => {
-    let timer: NodeJS.Timeout | undefined
-    const aborted = () => { timer = setTimeout(() => reject(signal.reason), graceMs) }
-    if (signal.aborted) aborted()
-    else signal.addEventListener('abort', aborted, { once: true })
-    p.then(resolve, reject).finally(() => {
-      clearTimeout(timer)
-      signal.removeEventListener('abort', aborted)
-    })
-  })
-}
+/** Something else is done with the sandbox: no failed backup. */
+export class BusyError extends Error {}
+/** Whether that is what err says. */
+export const isBusy = (name: string, err: unknown): boolean => err instanceof BusyError || err instanceof HeldError || isRemoving(name)
 
-/** What p gives within that time; then it is left to itself. */
-async function within<T>(p: Promise<T>, ms: number): Promise<T> {
-  const limit = new AbortController()
-  const timer = setTimeout(() => limit.abort(new Error(`it took longer than ${formatDuration(ms)}`)), ms)
-  try { return await orAbort(p, limit.signal, 0) } finally { clearTimeout(timer) }
-}
+/** It runs, and the time to stop it has passed. */
+export class TooLateError extends Error {}
 
 // ---- One at a time per sandbox
 
@@ -92,19 +81,18 @@ interface Job {
   abort: AbortController
   /** Not to be started again: it is being deleted */
   cancelled: boolean
-  /** When it no longer uses the sandbox. The job may go on after that (forgetting old backups) */
+  /** When it no longer uses the sandbox */
   letGo: Promise<void>
-  free: () => void
 }
 
 const jobs = new Map<string, Job>()
 
 async function asJob<T>(name: string, kind: Job['kind'], work: (job: Job) => Promise<T>): Promise<T> {
   refuseIfRemoving(name)
-  if (jobs.has(name)) throw new Error(`${name} is being backed up already`)
+  if (jobs.has(name)) throw new BusyError(`${name} is being backed up already`)
   let free!: () => void
   const letGo = new Promise<void>(r => { free = r })
-  const job: Job = { kind, abort: new AbortController(), cancelled: false, letGo, free }
+  const job: Job = { kind, abort: new AbortController(), cancelled: false, letGo }
   jobs.set(name, job)
   try { return await work(job) } finally {
     jobs.delete(name)
@@ -114,7 +102,7 @@ async function asJob<T>(name: string, kind: Job['kind'], work: (job: Job) => Pro
 
 async function cancel(job: Job, why: string): Promise<void> {
   job.cancelled = true
-  job.abort.abort(new Error(why))
+  job.abort.abort(new BusyError(why))
   await job.letGo
 }
 
@@ -126,24 +114,9 @@ export async function cancelBackup(name: string): Promise<void> {
 
 // ---- The state
 
-/** Changes backup.json, if it is still this sandbox's: another may have taken its name. */
-function change(name: string, backupId: string, how: (s: BackupState) => BackupState): BackupState {
-  return updateBackupState(name, s => {
-    if (s.backupId !== backupId) throw new Error(`${name} is another sandbox now`)
-    return how(s)
-  })
-}
-
-/** The same, for what must not get in the way if it cannot be written. */
+/** Changes backup.json, for what must not get in the way if it cannot be written. */
 function note(name: string, backupId: string, how: (s: BackupState) => BackupState): void {
-  try { change(name, backupId, how) } catch (err) { console.error(`[backup] ${name}: cannot note how it went:`, textOf(err)) }
-}
-
-const remember = (s: BackupState, unwanted: string[]): BackupState => unwanted.length ? { ...s, unwanted: [...new Set([...s.unwanted ?? [], ...unwanted])] } : s
-function forgotten(s: BackupState, ids: string[]): BackupState {
-  const { unwanted = [], ...rest } = s
-  const left = unwanted.filter(id => !ids.includes(id))
-  return left.length ? { ...rest, unwanted: left } : rest
+  try { changeBackupState(name, backupId, how) } catch (err) { console.error(`[backup] ${name}: cannot note how it went:`, textOf(err)) }
 }
 
 const ended = (result: 'ok' | 'failed', message?: string): BackupState['last'] => ({ at: new Date().toISOString(), result, ...(message ? { message: message.slice(0, 1000) } : {}) })
@@ -206,34 +179,44 @@ export async function uploadAhead(name: string, deps: Partial<RunDeps> = {}): Pr
   await asJob(name, 'ahead', async job => {
     const d = withDefaults(deps), signal = job.abort.signal
     const state = stateToBackUp(name)
-    const box = await prepare(name, state, d, signal)
-    await orAbort(backUp(name, 'ahead', box, state, d, signal), signal, GRACE_MS)
-    change(name, state.backupId, s => ({ ...s, aheadAt: new Date().toISOString() }))
+    const limit = setTimeout(() => job.abort.abort(new Error(`Given up: the upload took longer than ${formatDuration(AHEAD_LIMIT_MS)}`)), AHEAD_LIMIT_MS)
+    try {
+      const box = await prepare(name, state, d, signal)
+      await orAbort(backUp(name, 'ahead', box, state, d, signal), signal, GRACE_MS)
+    } finally { clearTimeout(limit) }
+    changeBackupState(name, state.backupId, s => ({ ...s, aheadAt: new Date().toISOString() }))
   })
 }
 
 /**
  * Stops the sandbox, backs it up and starts it again, if it was running or someone visited it meanwhile. An upload ahead
  * under way gives way. safety: kept for seven days, whatever BACKUP_KEEP says; keepHeld: once it is made, the sandbox
- * stays stopped and held.
+ * stays stopped and held; stopBefore: if it runs, it is not stopped after that (TooLateError). Old backups stay: see
+ * upkeep.ts.
  */
-export async function stoppedBackup(name: string, opts: { safety?: boolean; keepHeld?: boolean }, deps: Partial<RunDeps> = {}): Promise<BackupEntry> {
+export async function stoppedBackup(name: string, opts: { safety?: boolean; keepHeld?: boolean; stopBefore?: Date }, deps: Partial<RunDeps> = {}): Promise<BackupEntry> {
   const other = jobs.get(name)
   if (other?.kind === 'ahead') await cancel(other, `${name} is being backed up: the upload ahead was ended`)
   return asJob(name, 'stopped', async job => {
     const d = withDefaults(deps), signal = job.abort.signal
     const state = stateToBackUp(name), { backupId } = state
     let box: Box, hold: Hold
+    const slow = setTimeout(() => job.abort.abort(new Error(`The storage or Docker did not answer within ${formatDuration(PREPARE_LIMIT_MS)}`)), PREPARE_LIMIT_MS)
     try {
       box = await prepare(name, state, d, signal)
       signal.throwIfAborted()
       refuseIfRemoving(name)
+      if (opts.stopBefore && Date.now() > opts.stopBefore.getTime() && (box.status === 'running' || isRunning(box.container))) {
+        throw new TooLateError('It could not be stopped in time: the storage was slow to answer, or the sandbox was started meanwhile')
+      }
       hold = holdSandbox(name, 'backup', box.status === 'running')
     } catch (err) {
-      console.error(`[backup] ${name}: failed, it was not stopped:`, textOf(err))
-      note(name, backupId, s => ({ ...s, last: ended('failed', textOf(err)) }))
+      if (!isBusy(name, err) && !(err instanceof TooLateError)) {
+        console.error(`[backup] ${name}: failed, it was not stopped:`, textOf(err))
+        note(name, backupId, s => ({ ...s, last: ended('failed', textOf(err)) }))
+      }
       throw err
-    }
+    } finally { clearTimeout(slow) }
 
     // Held from here on: nothing below may keep it so. Only what is bounded is awaited
     const since = Date.now()
@@ -246,14 +229,14 @@ export async function stoppedBackup(name: string, opts: { safety?: boolean; keep
       const now = Date.now()
       const made: BackupEntry = { id, at: new Date(now).toISOString(), stoppedMs: null, ...(opts.safety ? { safetyUntil: new Date(now + SAFETY_MS).toISOString() } : {}) }
       // Before it is started: a Purgatorium that stops then would not know of it
-      change(name, backupId, s => ({ ...s, last: ended('ok'), backups: [made, ...s.backups] }))
+      changeBackupState(name, backupId, s => ({ ...s, last: ended('ok'), backups: [made, ...s.backups], ranSinceBackup: opts.safety ? s.ranSinceBackup : undefined }))
       held.unwanted = held.unwanted.filter(x => x !== id)
       entry = made
     } catch (err) { failure = err } finally { clearTimeout(limit) }
     // Being deleted: not for a restore any more
     const gone = opts.keepHeld && (job.cancelled || isRemoving(name))
     if (entry && opts.keepHeld && !gone) {
-      if (held.unwanted.length) note(name, backupId, s => remember(s, held.unwanted))
+      if (held.unwanted.length) note(name, backupId, s => addUnwanted(s, held.unwanted))
       return entry
     }
 
@@ -263,13 +246,11 @@ export async function stoppedBackup(name: string, opts: { safety?: boolean; keep
     if (entry) {
       const made: BackupEntry = entry = { ...entry, stoppedMs: held.ran && !stuck && !job.cancelled ? Date.now() - since : null }
       console.log(`[backup] ${name}: backed up${made.stoppedMs === null ? '' : `, stopped for ${Math.round(made.stoppedMs / 1000)} s`}`)
-      note(name, backupId, s => ({ ...remember(s, held.unwanted), last: ended('ok', notStarted ?? undefined), backups: s.backups.map(b => b.id === made.id ? made : b) }))
+      note(name, backupId, s => ({ ...addUnwanted(s, held.unwanted), last: ended('ok', notStarted ?? undefined), backups: s.backups.map(b => b.id === made.id ? made : b) }))
     } else {
       console.error(`[backup] ${name}: failed:`, textOf(failure))
-      note(name, backupId, s => ({ ...remember(s, held.unwanted), last: ended('failed', [textOf(failure), notStarted].filter(Boolean).join('. ')) }))
+      note(name, backupId, s => ({ ...addUnwanted(s, held.unwanted), last: ended('failed', [textOf(failure), notStarted].filter(Boolean).join('. ')) }))
     }
-    job.free()
-    await tidy(name, backupId, entry !== null, held.unwanted, d)
     if (!entry) throw failure
     if (gone) throw new Error(`${name} is being deleted`)
     return entry
@@ -316,11 +297,7 @@ async function backUpHeld(name: string, kind: 'backup' | 'safety', box: Box, sta
     let id: string
     try { ({ id } = await orAbort(backup, signal, GRACE_MS)) } catch (err) {
       // Left to itself it may still end well, of a sandbox that runs by then
-      backup.then(async late => {
-        note(name, state.backupId, s => remember(s, [late.id]))
-        await d.restic.forget([late.id])
-        note(name, state.backupId, s => forgotten(s, [late.id]))
-      }).catch(() => {})
+      backup.then(late => note(name, state.backupId, s => addUnwanted(s, [late.id])), () => {})
       throw err
     }
     held.unwanted.push(id)
@@ -378,39 +355,6 @@ async function startAgain(name: string, owner: string, kept: boolean, resume: Ru
     if (err instanceof HeldError) wakeAfterHold(name) // held again meanwhile: started after that
     else if ((err as { code?: unknown }).code !== 'LIMIT') throw err // a visitor is told so
   } finally { release() }
-}
-
-/**
- * Forgets what is no longer kept. Never a backup only because backup.json does not list it: after a lost server or a
- * disk rolled back, the repository knows better. What cannot be done now is done after the next backup.
- */
-async function tidy(name: string, backupId: string, made: boolean, unwanted: string[], d: RunDeps): Promise<void> {
-  try {
-    if (!made && !unwanted.length && !backupState(name)?.unwanted?.length) return
-    const snapshots = (await d.restic.snapshots({ backupId })).filter(s => s.host === backupId)
-    // The list first: it must not show a backup that is gone
-    const state = made ? change(name, backupId, s => reallyKept(remember(s, unwanted), snapshots, d.config.keep)) : backupState(name)
-    const none = [...unwanted, ...(state?.backupId === backupId ? state.unwanted ?? [] : [])]
-    const gone = snapshots.filter(s => none.includes(s.id) || (made && s.tags.includes('p9m:ahead')))
-    // Before keepLast, which would count them
-    if (gone.length) await d.restic.forget(gone.map(s => s.id))
-    if (none.length) change(name, backupId, s => forgotten(s, none))
-    if (made) await d.restic.keepLast(backupId, d.config.keep)
-  } catch (err) {
-    console.warn(`[backup] ${name}: old backups are not forgotten now, but after the next backup: ${textOf(err)}`)
-  }
-}
-
-/**
- * The list without those that go: it keeps what keepLast will keep (the newest `keep` in the repository, whether listed
- * or not), and the safety ones until their day. Those past it are unwanted from then on.
- */
-function reallyKept(s: BackupState, snapshots: Snapshot[], keep: number): BackupState {
-  const tagged = (tag: string) => snapshots.filter(x => x.tags.includes(tag) && !s.unwanted?.includes(x.id))
-  const newest = tagged('p9m:backup').sort((a, b) => Date.parse(b.time) - Date.parse(a.time)).slice(0, keep)
-  const stay = new Set([...newest, ...tagged('p9m:safety')].map(x => x.id))
-  const past = s.backups.filter(b => b.safetyUntil && Date.parse(b.safetyUntil) <= Date.now())
-  return remember({ ...s, backups: s.backups.filter(b => stay.has(b.id) && !past.includes(b)) }, past.map(b => b.id))
 }
 
 // ---- Purgatorium's start

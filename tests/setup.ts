@@ -12,6 +12,7 @@ const defaults: Record<string, string> = {
   REGISTRY_GC_FILE: path.join(dir, 'registry-gc.json'),
   REGISTRY_NOTIFY_SECRET_FILE: path.join(dir, 'registry-notify.secret'),
   BACKUP_REPOSITORIES_FILE: path.join(dir, 'backup-repositories.json'),
+  BACKUP_UPKEEP_FILE: path.join(dir, 'backup-upkeep.json'),
   BACKUPS_DELETED_FILE: path.join(dir, 'backups-deleted.json'),
   DISK_USAGE_FILE: path.join(dir, 'disk-usage.json'),
   USER_STATS_FILE: path.join(dir, 'user-stats.json'),

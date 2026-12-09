@@ -27,16 +27,16 @@ export interface Restic {
   ready(): Promise<void>
   /** volumes: their full names; tags: all of them. added: bytes added to the repository. An abort throws its reason. */
   backup(o: { sandbox: string; backupId: string; volumes: string[]; tags: string[]; signal?: AbortSignal }): Promise<{ id: string; added: number }>
-  snapshots(o?: { backupId?: string }): Promise<Snapshot[]>
+  snapshots(o?: { backupId?: string; signal?: AbortSignal }): Promise<Snapshot[]>
   /** Replaces what is in the volume. Nothing is touched if the backup has no such volume or cannot be reached. */
   restoreVolume(o: { snapshot: string; suffix: string; volume: string; signal?: AbortSignal }): Promise<void>
   /** A file of the sandbox's directory (a relative path); null if it has none, or it is not a plain file of at most 1 MiB. */
   readConfig(snapshot: string, file: string): Promise<string | null>
-  forget(ids: string[]): Promise<void>
+  forget(ids: string[], signal?: AbortSignal): Promise<void>
   /** Forgets a sandbox's older backups (p9m:backup), all but the newest n. */
-  keepLast(backupId: string, n: number): Promise<void>
+  keepLast(backupId: string, n: number, signal?: AbortSignal): Promise<void>
   /** Frees space, and checks the repository and a part of its data. */
-  upkeep(): Promise<void>
+  upkeep(signal?: AbortSignal): Promise<void>
   /** Removes the containers an earlier Purgatorium left. It does not need the storage. */
   cleanUp(): Promise<void>
 }
@@ -310,7 +310,7 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
     },
 
     async snapshots(o = {}) {
-      const stdout = printed(await run(['snapshots', '--json', ...(o.backupId === undefined ? [] : ['--host', hostId(o.backupId)])]))
+      const stdout = printed(await run(['snapshots', '--json', ...(o.backupId === undefined ? [] : ['--host', hostId(o.backupId)])], [], o.signal), o.signal)
       const list: unknown = json(stdout)
       if (!Array.isArray(list)) throw new ResticError('other', "restic's list of backups could not be read")
       return list.map(s => ({ id: s.id, time: s.time, host: s.hostname, tags: s.tags ?? [] }))
@@ -339,18 +339,18 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
       return printed(await run(['dump', snapshot, path]))
     },
 
-    async forget(ids) {
-      if (ids.length) checked(await run(['forget', ...ids.map(snapshotId)]))
+    async forget(ids, signal) {
+      if (ids.length) checked(await run(['forget', ...ids.map(snapshotId)], [], signal), signal)
     },
 
-    async keepLast(backupId, n) {
+    async keepLast(backupId, n, signal) {
       if (!(Number.isInteger(n) && n > 0)) throw new ResticError('other', `Not a number of backups to keep: ${n}`)
-      checked(await run(['forget', '--host', hostId(backupId), '--tag', 'p9m:backup', '--group-by', 'host', '--keep-last', String(n)]))
+      checked(await run(['forget', '--host', hostId(backupId), '--tag', 'p9m:backup', '--group-by', 'host', '--keep-last', String(n)], [], signal), signal)
     },
 
-    async upkeep() {
-      checked(await run(['prune']))
-      checked(await run(['check', '--read-data-subset=5%']))
+    async upkeep(signal) {
+      checked(await run(['prune'], [], signal), signal)
+      checked(await run(['check', '--read-data-subset=5%'], [], signal), signal)
     },
 
     async cleanUp() {

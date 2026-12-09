@@ -543,6 +543,22 @@ describe('an abort', () => {
     expect(f.calls.filter(c => c.args[0] === 'stop').map(c => c.args.at(-1))).toEqual([name, name])
   })
 
+  it.each<[string, (r: ReturnType<typeof restic>, signal: AbortSignal) => Promise<unknown>]>([
+    ['snapshots', (r, signal) => r.snapshots({ backupId: 'id1', signal })],
+    ['forget', (r, signal) => r.forget([ID], signal)],
+    ['forget', (r, signal) => r.keepLast('id1', 7, signal)],
+    ['prune', (r, signal) => r.upkeep(signal)],
+    ['check', (r, signal) => r.upkeep(signal)],
+  ])('of %s: the same', async (name, call) => {
+    const controller = new AbortController()
+    const f = fake(args => {
+      if (args[0] === 'stop') return
+      if (isRestic(args, name)) { controller.abort(reason); return { code: 130 } }
+    })
+    expect(await caught(call(restic(cfg(), f.exec), controller.signal))).toBe(reason)
+    expect(f.calls.filter(c => c.args[0] === 'stop').map(c => c.args.at(-1))).toEqual(values(runOf(f.calls, name).args, '--name'))
+  })
+
   it('as it ends: what was made counts', async () => {
     const controller = new AbortController()
     const f = fake(args => { if (isRestic(args, 'backup')) controller.abort(reason); return backedUp(args) })

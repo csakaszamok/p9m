@@ -1,6 +1,7 @@
 import { appsDomain } from "./services/domains";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { recoverBackups } from "./services/backup/run";
+import { startBackupScheduler } from "./services/backup/scheduler";
 import { startDeepSleepScheduler } from "./services/deepSleep";
 import { startAccessRefresher } from "./services/appAccess/traefik";
 import { internalOnly, internalListenAddress, INTERNAL_NETWORK, INTERNAL_PORT } from "./services/appAccess/internal";
@@ -381,7 +382,8 @@ const migrate = () => migrateHostPaths().catch(err => console.error("[paths] mig
   .then(() => migrateLogLimits()).catch(err => console.error("[logs] migration failed:", err))
   .then(() => migrateVhostTimeout()).catch(err => console.error("[timeout] migration failed:", err));
 // Around them: sandboxes an earlier Purgatorium had stopped for a backup are let go, and started again once migrated
-recoverBackups(migrate).catch(err => console.error("[backup] recovery failed:", err));
+// Only then new backups: until then one could be taken for such a one
+recoverBackups(migrate).catch(err => console.error("[backup] recovery failed:", err)).then(() => startBackupScheduler());
 for (const warning of [...insecureConfigWarnings(process.env), ...hostMountWarnings(process.env)]) console.warn(warning);
 
 

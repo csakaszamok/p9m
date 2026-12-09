@@ -19,9 +19,9 @@ vi.mock('../../../services/hold', async orig => {
   }
 })
 
-import { uploadAhead, stoppedBackup, cancelBackup, recoverHolds, recoverBackups, type RunDeps } from '../../../services/backup/run'
-import { backupState, newBackupState, updateBackupState, writeBackupState, type BackupEntry } from '../../../services/backup/state'
-import { ResticError, type Restic, type Snapshot } from '../../../services/backup/restic'
+import { uploadAhead, stoppedBackup, cancelBackup, recoverHolds, recoverBackups, BusyError, TooLateError, isBusy, type RunDeps } from '../../../services/backup/run'
+import { backupState, newBackupState, updateBackupState, writeBackupState } from '../../../services/backup/state'
+import { ResticError, type Restic } from '../../../services/backup/restic'
 import { changeHold, failHold, HeldError, holdOf, holdSandbox, releaseHold, resumeDone, resumingOf, wakeAfterHold } from '../../../services/hold'
 import { removeOnce } from '../../../services/removing'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
@@ -48,30 +48,20 @@ const COMPOSE = `services:
 let box: { status: string; startedAt: string } | null
 let starts: number
 let made: number
-/** What the repository holds besides the backups made in the test */
-let snapshots: Snapshot[]
 let id: string
 const start = () => { box = { status: 'running', startedAt: `2026-12-09T02:00:${String(++starts).padStart(2, '0')}Z` } }
 const asleep = () => { box = { status: 'exited', startedAt: '2026-12-01T00:00:00Z' } }
 const snap = (n: number | string) => String(n).padStart(64, '0')
-/** hours: how old it is */
-const snapshot = (sid: string, tag: string, host = id, hours = 1): Snapshot => ({ id: sid, time: new Date(Date.now() - hours * 60 * MIN).toISOString(), host, tags: [tag, `name:${NAME}`] })
-const entry = (n: number, over: Partial<BackupEntry> = {}): BackupEntry => ({ id: snap(n), at: new Date(Date.now() - n * 60 * MIN).toISOString(), stoppedMs: 1, ...over })
 
 function fakeRestic() {
-  const gone = new Set<string>()
-  const backup = vi.fn<Restic['backup']>(async () => { log.push('backup'); return { id: snap(`a${++made}`), added: 1 } })
   return {
     ready: vi.fn<Restic['ready']>(async () => { log.push('ready') }),
-    backup,
-    snapshots: vi.fn<Restic['snapshots']>(async () => {
-      const here = backup.mock.settledResults.flatMap((r, i) => r.type === 'fulfilled' ? [{ ...snapshot(r.value.id, '', id, -i / 60), tags: backup.mock.calls[i][0].tags }] : [])
-      return [...snapshots, ...here].filter(x => !gone.has(x.id))
-    }),
+    backup: vi.fn<Restic['backup']>(async () => { log.push('backup'); return { id: snap(`a${++made}`), added: 1 } }),
+    snapshots: vi.fn<Restic['snapshots']>(),
     restoreVolume: vi.fn<Restic['restoreVolume']>(),
     readConfig: vi.fn<Restic['readConfig']>(),
-    forget: vi.fn<Restic['forget']>(async ids => { log.push('forget'); ids.forEach(x => gone.add(x)) }),
-    keepLast: vi.fn<Restic['keepLast']>(async () => { log.push('keepLast') }),
+    forget: vi.fn<Restic['forget']>(),
+    keepLast: vi.fn<Restic['keepLast']>(),
     upkeep: vi.fn<Restic['upkeep']>(),
     cleanUp: vi.fn<Restic['cleanUp']>(async () => { log.push('cleanUp') }),
   }
@@ -106,7 +96,6 @@ beforeEach(() => {
   id = state.backupId
   writeBackupState(NAME, state)
   starts = made = 0
-  snapshots = []
   start()
   d = fakes()
   log.length = 0
@@ -114,20 +103,21 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('a stopped backup', () => {
-  it('of a running sandbox: the storage first, and the sandbox is back before anything is tidied', async () => {
+  it('of a running sandbox: the storage first, and then it is back; old backups are not its business', async () => {
     const e = await stoppedBackup(NAME, {}, d)
-    expect(log).toEqual(['ready', 'hold', 'stop', 'backup', 'release', 'resume', 'keepLast'])
+    expect(log).toEqual(['ready', 'hold', 'stop', 'backup', 'release', 'resume'])
     expect(d.resume).toHaveBeenCalledWith(NAME, true)
     expect(e).toEqual({ id: snap('a1'), at: expect.any(String), stoppedMs: expect.any(Number) })
     expect(holdOf(NAME)).toBeNull()
     expect(backupState(NAME)).toMatchObject({ last: { result: 'ok' }, backups: [e] })
+    for (const f of ['snapshots', 'forget', 'keepLast'] as const) expect(d.restic[f]).not.toHaveBeenCalled()
   })
   it('of one asleep or in deep sleep: it is not started', async () => {
     for (const set of [asleep, () => { box = null }]) {
       set()
       log.length = 0
       expect((await stoppedBackup(NAME, {}, d)).stoppedMs).toBeNull()
-      expect(log).toEqual(['ready', 'hold', 'stop', 'backup', 'release', 'keepLast'])
+      expect(log).toEqual(['ready', 'hold', 'stop', 'backup', 'release'])
     }
     expect(d.resume).not.toHaveBeenCalled()
   })
@@ -169,6 +159,17 @@ describe('a stopped backup', () => {
     expect((await stoppedBackup(NAME, {}, d)).stoppedMs).toBe(70_000)
     expect(backupState(NAME)!.backups[0].stoppedMs).toBe(70_000)
   })
+  it('from then on it was not seen running', async () => {
+    for (const [opts, ran] of [[{ safety: true }, true], [{}, undefined]] as const) {
+      updateBackupState(NAME, s => ({ ...s, ranSinceBackup: true }))
+      await stoppedBackup(NAME, opts, d)
+      expect(backupState(NAME)!.ranSinceBackup).toBe(ran)
+    }
+    updateBackupState(NAME, s => ({ ...s, ranSinceBackup: true }))
+    d.restic.backup.mockRejectedValue(new Error('no'))
+    await caught(stoppedBackup(NAME, {}, d))
+    expect(backupState(NAME)!.ranSinceBackup).toBe(true)
+  })
   it('needs backups turned on once, and a sandbox that is not held', async () => {
     holdSandbox(NAME, 'restore', false)
     await expect(stoppedBackup(NAME, {}, d)).rejects.toMatchObject({ code: 'HELD' })
@@ -181,11 +182,50 @@ describe('a stopped backup', () => {
   })
   it('one at a time per sandbox', async () => {
     const first = stoppedBackup(NAME, {}, d)
-    await expect(stoppedBackup(NAME, {}, d)).rejects.toThrow('already')
-    await expect(uploadAhead(NAME, d)).rejects.toThrow('already')
+    const err = await caught(stoppedBackup(NAME, {}, d))
+    expect(err.message).toContain('already')
+    expect(isBusy(NAME, err)).toBe(true)
+    await expect(uploadAhead(NAME, d)).rejects.toBeInstanceOf(BusyError)
     await first
     await stoppedBackup(NAME, {}, d)
   })
+})
+
+// A slot's hour: a storage that is slow to answer must not make it any later
+describe('to be stopped before a time', () => {
+  const late = { stopBefore: new Date('2026-12-09T03:05:00Z') }
+  const slow = () => d.restic.ready.mockImplementation(async () => { vi.setSystemTime('2026-12-09T03:05:01Z') })
+
+  it('that has passed: it is not stopped, and that is no failure', async () => {
+    slow()
+    await expect(stoppedBackup(NAME, late, d)).rejects.toBeInstanceOf(TooLateError)
+    expect(d.stop).not.toHaveBeenCalled()
+    expect(holdOf(NAME)).toBeNull()
+    expect(backupState(NAME)!.last).toBeUndefined()
+  })
+  it('one asleep is backed up at any time', async () => {
+    slow()
+    asleep()
+    await stoppedBackup(NAME, late, d)
+    expect(d.restic.backup).toHaveBeenCalledTimes(1)
+  })
+  it('in time', () => stoppedBackup(NAME, late, d))
+})
+
+describe('what is no failed backup', () => {
+  it.each<[string, () => unknown]>([
+    ['held', () => holdSandbox(NAME, 'restore', false)],
+    ['deleted', () => removeOnce(NAME, () => new Promise(r => setTimeout(() => r(''), MIN)))],
+  ])('one that is being %s by then', async (_, set) => {
+    d.sandbox.mockImplementationOnce(async name => { set(); return sandboxMeta({ name }) })
+    const err = await caught(stoppedBackup(NAME, {}, d))
+    expect(isBusy(NAME, err)).toBe(true)
+    expect(backupState(NAME)!.last).toBeUndefined()
+    expect(console.error).not.toHaveBeenCalled()
+    expect(d.stop).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(MIN)
+  })
+  it('nor is every error one', () => expect(isBusy(NAME, new Error('no'))).toBe(false))
 })
 
 describe('a safety backup', () => {
@@ -222,6 +262,14 @@ describe('what goes wrong', () => {
     expect(holdOf(NAME)).toBeNull()
     failed('reason X')
   })
+  it.each(['volumes', 'sandbox', 'state'] as const)('a Docker that does not answer (%s): given up, it is not stopped', async what => {
+    d[what].mockImplementation(never)
+    const err = caught(stoppedBackup(NAME, {}, d))
+    await vi.advanceTimersByTimeAsync(15 * MIN + 1)
+    expect((await err).message).toContain('15m')
+    expect(d.stop).not.toHaveBeenCalled()
+    failed(expect.stringContaining('15m'))
+  })
   it('without a volume it is not stopped either', async () => {
     d.volumes.mockResolvedValue([])
     await expect(stoppedBackup(NAME, {}, d)).rejects.toThrow('no volumes')
@@ -236,7 +284,7 @@ describe('what goes wrong', () => {
   ])('%s fails: it comes back', async (_, set) => {
     set()
     await caught(stoppedBackup(NAME, {}, d))
-    expect(log.filter(l => l !== 'forget').slice(-2)).toEqual(['release', 'resume'])
+    expect(log.slice(-2)).toEqual(['release', 'resume'])
     expect(holdOf(NAME)).toBeNull()
     expect(box!.status).toBe('running')
     expect(backupState(NAME)!.backups).toEqual([])
@@ -343,12 +391,12 @@ describe('BACKUP_MAX_STOP', () => {
     set()
     await gaveUp(stoppedBackup(NAME, {}, d))
   })
-  it('a backup that ends after it was given up on is forgotten', async () => {
+  it('a backup that ends after it was given up on is none: it is to be forgotten', async () => {
     let end!: (r: { id: string; added: number }) => void
     d.restic.backup.mockImplementation(() => new Promise(r => { end = r }))
     await gaveUp(stoppedBackup(NAME, {}, d))
     end({ id: snap('1a7e'), added: 1 })
-    await vi.waitFor(() => expect(d.restic.forget).toHaveBeenCalledWith([snap('1a7e')]))
+    await vi.waitFor(() => expect(backupState(NAME)!.unwanted).toEqual([snap('1a7e')]))
     expect(backupState(NAME)!.backups).toEqual([])
   })
   // A stop cannot be aborted: Docker may still stop the sandbox after it was started again
@@ -427,12 +475,12 @@ describe('a sandbox that is started anyway', () => {
     if (++made <= times) start()
     return { id: snap(`a${made}`), added: 1 }
   })
-  it('its backup is forgotten, and made once more', async () => {
+  it('its backup is to be forgotten, and made once more', async () => {
     startedDuring(1)
     const e = await stoppedBackup(NAME, {}, d)
-    expect(log).toEqual(['ready', 'hold', 'stop', 'backup', 'stop', 'backup', 'release', 'resume', 'forget', 'keepLast'])
+    expect(log).toEqual(['ready', 'hold', 'stop', 'backup', 'stop', 'backup', 'release', 'resume'])
     expect(e.id).toBe(snap('a2'))
-    expect(d.restic.forget).toHaveBeenCalledWith([snap('a1')])
+    expect(backupState(NAME)).toMatchObject({ unwanted: [snap('a1')], backups: [e] })
   })
   it('started and stopped again counts too', async () => {
     d.restic.backup.mockImplementationOnce(async () => { start(); box!.status = 'exited'; return { id: snap(1), added: 1 } })
@@ -443,9 +491,14 @@ describe('a sandbox that is started anyway', () => {
     startedDuring(2)
     await expect(stoppedBackup(NAME, {}, d)).rejects.toThrow('started')
     expect(d.restic.backup).toHaveBeenCalledTimes(2)
-    expect(d.restic.forget).toHaveBeenCalledWith([snap('a1'), snap('a2')])
-    expect(backupState(NAME)).toMatchObject({ last: { result: 'failed' }, backups: [] })
-    expect(log.slice(-3)).toEqual(['release', 'resume', 'forget'])
+    expect(backupState(NAME)).toMatchObject({ last: { result: 'failed' }, backups: [], unwanted: [snap('a1'), snap('a2')] })
+    expect(log.slice(-2)).toEqual(['release', 'resume'])
+  })
+  it('also before a restore, and what is to be forgotten from before stays so', async () => {
+    updateBackupState(NAME, s => ({ ...s, unwanted: [snap(1)] }))
+    startedDuring(1)
+    const e = await stoppedBackup(NAME, { safety: true, keepHeld: true }, d)
+    expect(backupState(NAME)).toMatchObject({ unwanted: [snap(1), snap('a1')], backups: [e] })
   })
   it('running again right after the stop: nothing is saved of it', async () => {
     d.stop.mockImplementation(async () => { start() })
@@ -458,161 +511,6 @@ describe('a sandbox that is started anyway', () => {
     startedDuring(1)
     await stoppedBackup(NAME, {}, d)
     expect(d.resume).toHaveBeenCalledWith(NAME, true)
-  })
-})
-
-describe('what is kept', () => {
-  const forgotten = () => d.restic.forget.mock.calls.flat(2).sort()
-  const listed = () => backupState(NAME)!.backups.map(b => b.id)
-  const list = (...backups: BackupEntry[]) => updateBackupState(NAME, s => ({ ...s, backups }))
-  const until = (ms: number) => ({ safetyUntil: new Date(Date.now() + ms).toISOString() })
-  /** The first attempt is void: the backup of the second is kept */
-  const voidOnce = () => d.restic.backup.mockImplementationOnce(async () => { start(); return { id: snap('bad'), added: 1 } })
-
-  it('the uploads ahead go, after the sandbox is back; never those of another id', async () => {
-    snapshots = [snapshot(snap(1), 'p9m:ahead'), snapshot(snap(2), 'other'), snapshot(snap(3), 'p9m:backup', 'another'), snapshot(snap(4), 'p9m:ahead', 'another')]
-    await stoppedBackup(NAME, {}, d)
-    expect(d.restic.snapshots).toHaveBeenCalledWith({ backupId: id })
-    expect(forgotten()).toEqual([snap(1)])
-    expect(d.restic.keepLast).toHaveBeenCalledWith(id, 7)
-    expect(log.slice(-4)).toEqual(['release', 'resume', 'forget', 'keepLast'])
-  })
-  // After a lost server or a disk rolled back, backup.json is older than the repository
-  it('backups that backup.json does not list stay: only keepLast, by age, forgets a backup', async () => {
-    d.config.keep = 3
-    list(entry(5), entry(6))
-    snapshots = [2, 3, 5, 6].map(n => snapshot(snap(n), 'p9m:backup', id, n)).concat(snapshot(snap(4), 'p9m:safety', id, 4))
-    await stoppedBackup(NAME, {}, d)
-    expect(forgotten()).toEqual([])
-    expect(d.restic.keepLast.mock.calls).toEqual([[id, 3]])
-    // That keeps a1, 2 and 3, so the two listed are gone
-    expect(listed()).toEqual([snap('a1')])
-  })
-  it('the list shows what is really kept: the newest BACKUP_KEEP, and the safety ones until their day', async () => {
-    d.config.keep = 2
-    list(entry(1, until(DAY)), entry(2), entry(3), entry(4, until(-DAY)), entry(5, until(DAY)))
-    // In no order; 5 is not there any more
-    snapshots = [snapshot(snap(3), 'p9m:backup', id, 3), snapshot(snap(4), 'p9m:safety', id, 4), snapshot(snap(2), 'p9m:backup', id, 2), snapshot(snap(1), 'p9m:safety', id, 1)]
-    await stoppedBackup(NAME, {}, d)
-    expect(listed()).toEqual([snap('a1'), snap(1), snap(2)])
-    expect(forgotten()).toEqual([snap(4)])
-    expect(d.restic.keepLast).toHaveBeenCalledWith(id, 2)
-  })
-  it('a backup missing from the repository is not shown', async () => {
-    list(entry(1))
-    await stoppedBackup(NAME, {}, d)
-    expect(listed()).toEqual([snap('a1')])
-  })
-  it('the list is written before anything is forgotten', async () => {
-    d.config.keep = 1
-    list(entry(1), entry(2, until(-DAY)))
-    snapshots = [snapshot(snap(1), 'p9m:backup'), snapshot(snap(2), 'p9m:safety')]
-    d.restic.forget.mockImplementation(async () => expect(listed()).toEqual([snap('a1')]))
-    await stoppedBackup(NAME, {}, d)
-    expect(d.restic.keepLast).toHaveBeenCalled()
-  })
-  it('a list of backups that cannot be had changes nothing', async () => {
-    d.config.keep = 1
-    list(entry(1), entry(2, until(-DAY)))
-    voidOnce()
-    d.restic.snapshots.mockRejectedValue(new ResticError('locked', 'in use'))
-    await stoppedBackup(NAME, {}, d)
-    expect(listed()).toEqual([snap('a1'), snap(1), snap(2)])
-    expect(backupState(NAME)!.unwanted).toEqual([snap('bad')])
-    expect(d.restic.forget).not.toHaveBeenCalled()
-    expect(d.restic.keepLast).not.toHaveBeenCalled()
-  })
-  it.each(['snapshots', 'forget', 'keepLast'] as const)('%s fails: next time, the backup is fine', async what => {
-    snapshots = [snapshot(snap(3), 'p9m:ahead')]
-    d.restic[what].mockRejectedValue(new ResticError('locked', 'in use'))
-    const e = await stoppedBackup(NAME, {}, d)
-    expect(backupState(NAME)).toMatchObject({ last: { result: 'ok' }, backups: [e] })
-    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('in use'))
-    if (what !== 'keepLast') expect(d.restic.keepLast).not.toHaveBeenCalled()
-  })
-  it('a new sandbox of that name is left alone', async () => {
-    const other = { ...newBackupState(DAILY), backups: [entry(1), entry(2)] }
-    d.config.keep = 1
-    d.restic.snapshots.mockImplementation(async () => {
-      fs.writeFileSync(path.join(dir, 'backup.json'), JSON.stringify(other))
-      return [snapshot(snap('a1'), 'p9m:backup')]
-    })
-    await stoppedBackup(NAME, {}, d)
-    expect(backupState(NAME)).toEqual(other)
-    expect(forgotten()).toEqual([])
-  })
-
-  describe('one that is no backup', () => {
-    it('is forgotten, and does not count among those kept', async () => {
-      d.config.keep = 2
-      list(entry(1))
-      snapshots = [snapshot(snap(1), 'p9m:backup')]
-      voidOnce()
-      await stoppedBackup(NAME, {}, d)
-      expect(listed()).toEqual([snap('a1'), snap(1)])
-      expect(forgotten()).toEqual([snap('bad')])
-      expect(log.slice(-2)).toEqual(['forget', 'keepLast'])
-      expect(backupState(NAME)!.unwanted).toBeUndefined()
-    })
-    it('and cannot be forgotten now: remembered, and not counted by keepLast meanwhile', async () => {
-      voidOnce()
-      d.restic.forget.mockRejectedValueOnce(new ResticError('locked', 'in use'))
-      await stoppedBackup(NAME, {}, d)
-      expect(backupState(NAME)!.unwanted).toEqual([snap('bad')])
-      expect(d.restic.keepLast).not.toHaveBeenCalled()
-      await stoppedBackup(NAME, {}, d)
-      expect(d.restic.forget).toHaveBeenLastCalledWith([snap('bad')])
-      expect(backupState(NAME)!.unwanted).toBeUndefined()
-    })
-    it('is tried again also after a backup that failed, which forgets nothing else', async () => {
-      list(entry(1), entry(2, until(-DAY)))
-      updateBackupState(NAME, s => ({ ...s, unwanted: [snap('bad')] }))
-      snapshots = [snapshot(snap('bad'), 'p9m:backup'), snapshot(snap(1), 'p9m:backup'), snapshot(snap(2), 'p9m:safety'), snapshot(snap(3), 'p9m:ahead')]
-      d.restic.backup.mockRejectedValue(new Error('reason X'))
-      await caught(stoppedBackup(NAME, {}, d))
-      expect(forgotten()).toEqual([snap('bad')])
-      expect(backupState(NAME)!.unwanted).toBeUndefined()
-      expect(listed()).toEqual([snap(1), snap(2)])
-      expect(d.restic.keepLast).not.toHaveBeenCalled()
-    })
-    it('after a failed backup without any, the storage is not asked', async () => {
-      d.restic.backup.mockRejectedValue(new Error('reason X'))
-      await caught(stoppedBackup(NAME, {}, d))
-      expect(d.restic.snapshots).not.toHaveBeenCalled()
-    })
-    it('and is gone already: no longer remembered', async () => {
-      updateBackupState(NAME, s => ({ ...s, unwanted: [snap('bad')] }))
-      await stoppedBackup(NAME, {}, d)
-      expect(forgotten()).toEqual([])
-      expect(backupState(NAME)!.unwanted).toBeUndefined()
-      expect(d.restic.keepLast).toHaveBeenCalled()
-    })
-    it('from a safety backup is remembered, since that tidies nothing', async () => {
-      voidOnce()
-      await stoppedBackup(NAME, { safety: true, keepHeld: true }, d)
-      expect(d.restic.forget).not.toHaveBeenCalled()
-      expect(backupState(NAME)!.unwanted).toEqual([snap('bad')])
-    })
-    it('a safety one past its day that cannot be forgotten now is remembered too', async () => {
-      list(entry(2, until(-DAY)))
-      snapshots = [snapshot(snap(2), 'p9m:safety')]
-      d.restic.forget.mockRejectedValueOnce(new ResticError('locked', 'in use'))
-      await stoppedBackup(NAME, {}, d)
-      expect(backupState(NAME)).toMatchObject({ unwanted: [snap(2)], backups: [{ id: snap('a1') }] })
-      await stoppedBackup(NAME, {}, d)
-      expect(d.restic.forget).toHaveBeenLastCalledWith([snap(2)])
-    })
-    it('one that ends late and cannot be forgotten then is remembered', async () => {
-      let end!: (r: { id: string; added: number }) => void
-      d.restic.backup.mockImplementation(() => new Promise(r => { end = r }))
-      const job = caught(stoppedBackup(NAME, {}, d))
-      await vi.advanceTimersByTimeAsync(32 * MIN)
-      await job
-      d.restic.forget.mockRejectedValueOnce(new ResticError('locked', 'in use'))
-      end({ id: snap('1a7e'), added: 1 })
-      await vi.waitFor(() => expect(d.restic.forget).toHaveBeenCalledWith([snap('1a7e')]))
-      expect(backupState(NAME)!.unwanted).toEqual([snap('1a7e')])
-    })
   })
 })
 
@@ -634,12 +532,30 @@ describe('uploading ahead', () => {
     holdSandbox(NAME, 'restore', false)
     await expect(uploadAhead(NAME, d)).rejects.toMatchObject({ code: 'HELD' })
   })
+  it('that takes a day is given up', async () => {
+    let signal!: AbortSignal
+    d.restic.backup.mockImplementation(o => { signal = o.signal!; return endless(o) })
+    const err = caught(uploadAhead(NAME, d))
+    await vi.advanceTimersByTimeAsync(DAY - 1000)
+    expect(signal.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect((await err).message).toContain('24h')
+    await stoppedBackup(NAME, {}, fakes())
+  })
+  it('also if it cannot be aborted, or does not get that far', async () => {
+    for (const set of [() => d.restic.backup.mockImplementation(never), () => d.volumes.mockImplementation(never)]) {
+      set()
+      const err = caught(uploadAhead(NAME, d))
+      await vi.advanceTimersByTimeAsync(DAY + 2 * MIN)
+      expect((await err).message).toContain('24h')
+    }
+  })
   it('gives way to a stopped backup', async () => {
     d.restic.backup.mockImplementationOnce(endless)
     const ahead = caught(uploadAhead(NAME, d))
     await reached(d.restic.backup)
     await stoppedBackup(NAME, {}, d)
-    expect((await ahead).message).toContain('backed up')
+    expect(await ahead).toBeInstanceOf(BusyError)
   })
 })
 
@@ -685,17 +601,6 @@ describe('a sandbox that is deleted', () => {
     await reached(d.restic.backup)
     await deleted()
     expect((await job).message).toContain('deleted')
-  })
-  it('does not wait until old backups are forgotten', async () => {
-    let answer!: (s: Snapshot[]) => void
-    d.restic.snapshots.mockImplementation(() => new Promise(r => { answer = r }))
-    const job = stoppedBackup(NAME, {}, d)
-    await reached(d.restic.snapshots)
-    await deleted()
-    // but a new backup does: what it has just made would be forgotten with the unknown ones
-    await expect(stoppedBackup(NAME, {}, d)).rejects.toThrow('already')
-    answer([])
-    await job
   })
   it('no backup begins on it', async () => {
     let end!: () => void

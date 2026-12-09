@@ -17,11 +17,16 @@ export interface BackupState {
   schedule: Schedule
   /** When the last upload ahead ended */
   aheadAt?: string
+  /** The newest slot that was dealt with: backed up (or tried), missed, or nothing new */
   handledSlot?: string
   last?: { at: string; result: 'ok' | 'nothing_new' | 'missed' | 'failed'; message?: string }
   backups: BackupEntry[]
   /** In the repository, but no backups: still to be forgotten there */
   unwanted?: string[]
+  /** The newest of the list when the old ones were last forgotten: with a newer one, that is to be done again */
+  tidied?: string
+  /** It was seen running since its last backup: in deep sleep nothing else says so */
+  ranSinceBackup?: true
 }
 
 /** Both in the sandbox's directory, next to its compose file */
@@ -68,6 +73,21 @@ export function updateBackupState(name: string, change: (s: BackupState) => Back
   const after = change(before)
   write(name, after)
   return after
+}
+
+/** The same, if it is still the sandbox with this id: another may have taken its name. */
+export function changeBackupState(name: string, backupId: string, change: (s: BackupState) => BackupState): BackupState {
+  return updateBackupState(name, s => {
+    if (s.backupId !== backupId) throw new Error(`${name} is another sandbox now`)
+    return change(s)
+  })
+}
+
+export const addUnwanted = (s: BackupState, ids: string[]): BackupState => ids.length ? { ...s, unwanted: [...new Set([...s.unwanted ?? [], ...ids])] } : s
+export function dropUnwanted(s: BackupState, ids: string[]): BackupState {
+  const { unwanted = [], ...rest } = s
+  const left = unwanted.filter(id => !ids.includes(id))
+  return left.length ? { ...rest, unwanted: left } : rest
 }
 
 export function newBackupState(schedule: Schedule, now = new Date()): BackupState {
