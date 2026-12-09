@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -286,4 +286,92 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       expect(cap.err.trim()).toBe(`Purgatorium (${url}): sandbox limit reached (put one to sleep: p9m-desktop.ps1 -Action sleep -Sandbox <name>; list them: -Action list)`)
     }, 180_000)
   })
+})
+
+// The address-range check on route tables, without Docker: the script's *-P9mNet* functions, taken out of it
+describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1: Docker address ranges against Windows routes', () => {
+  type Route = { DestinationPrefix: string; InterfaceAlias: string }
+  type Case = { subnet?: string; pools?: string[]; defaultPools?: boolean; routes: Route[] }
+  let dir: string
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-net-'))
+    fs.writeFileSync(path.join(dir, 'net.ps1'), [
+      'param([string]$Script, [string]$Case)',
+      '$ErrorActionPreference = "Stop"',
+      '$ast = [Management.Automation.Language.Parser]::ParseFile($Script, [ref]$null, [ref]$null)',
+      '$code = ($ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -like "*-P9mNet*" }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"',
+      '. ([scriptblock]::Create($code))',
+      '$c = [IO.File]::ReadAllText($Case) | ConvertFrom-Json',
+      '$a = @{ Routes = $c.routes }',
+      'if ($c.subnet) { $a.Subnet = $c.subnet }',
+      'if ($c.pools) { $a.Pools = $c.pools } elseif ($c.defaultPools) { $a.DefaultPools = $true }',
+      '[Console]::Out.Write(((Get-P9mNetWarning @a) -join "`n"))',
+    ].join('\r\n'))
+  })
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
+  let n = 0
+  const warn = (c: Case) => new Promise<string>((resolve, reject) => {
+    const file = path.join(dir, `case${n++}.json`)
+    fs.writeFileSync(file, JSON.stringify(c))
+    execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(dir, 'net.ps1'), '-Script', script, '-Case', file],
+      (e, out, err) => e || err ? reject(new Error(err || String(e))) : resolve(out))
+  })
+  const on = (alias: string, ...prefixes: string[]) => prefixes.map(p => ({ DestinationPrefix: p, InterfaceAlias: alias }))
+  // What every Windows has besides
+  const base = [
+    ...on('Wi-Fi', '0.0.0.0/0', '192.168.100.0/24', '192.168.100.7/32', '192.168.100.255/32', '224.0.0.0/4', '255.255.255.255/32'),
+    ...on('vEthernet (WSL (Hyper-V firewall))', '172.21.144.0/20', '172.21.144.1/32', '224.0.0.0/4'),
+    ...on('vEthernet (Default Switch)', '172.23.16.0/20', '172.23.16.1/32'),
+    ...on('Loopback Pseudo-Interface 1', '127.0.0.0/8', '127.0.0.1/32', '255.255.255.255/32'),
+  ]
+
+  it('names the clash of a VPN that routes Docker Desktop\'s subnet, and a free range for each (2026-12-09)', async () => {
+    // The OpenVPN routes of the laptop where a sandbox could not reach 192.168.65.76
+    const thirds = [3, 4, 5, 11, 18, 21, 30, ...Array.from({ length: 8 }, (_, i) => 34 + i), 44, 45, 46, 48, 49, 50, 51, 52, 56, 57, 58, 59, 60, 62,
+      ...Array.from({ length: 20 }, (_, i) => 64 + i), 90, 91, 163]
+    const vpn = on('OpenVPN TAP-Windows6', ...thirds.map(t => `192.168.${t}.0/24`), '192.168.102.6/32', '192.168.102.100/32')
+    expect((await warn({ subnet: '192.168.65.0/24', defaultPools: true, routes: [...base, ...vpn] })).split('\n')).toEqual([
+      'Warning: Docker\'s address ranges overlap this computer\'s routes (a VPN\'s, for example):',
+      '  Docker subnet 192.168.65.0/24 overlaps 192.168.65.0/24 of OpenVPN TAP-Windows6',
+      '  Docker\'s default address pool 192.168.0.0/16 overlaps 192.168.3.0/24, 192.168.4.0/24, 192.168.5.0/24 and 51 more of OpenVPN TAP-Windows6; 192.168.100.0/24 of Wi-Fi',
+      'Containers and sandboxes time out on addresses there, though the browser reaches them. Nothing was changed; in Docker Desktop:',
+      '  Settings > Resources > Network > Docker subnet: 10.80.0.0/24, for example',
+      '  Settings > Docker Engine: "default-address-pools": [{"base": "10.64.0.0/12", "size": 28}] (networks that exist keep their addresses)',
+      '  then Apply & restart.',
+    ])
+  }, 60_000)
+
+  it('says nothing when nothing clashes, and leaves out Docker\'s, WSL\'s and Hyper-V\'s own routes and the default route', async () => {
+    const own = [...on('vEthernet (WSL (Hyper-V firewall))', '10.64.0.0/16'), ...on('vEthernet (DockerNAT)', '192.168.65.0/24'), ...on('Loopback Pseudo-Interface 1', '10.70.0.0/16')]
+    expect(await warn({ subnet: '192.168.65.0/24', pools: ['10.64.0.0/12'], routes: [...base, ...own] })).toBe('')
+    // What could not be read is not checked
+    expect(await warn({ routes: [...base, ...on('OpenVPN TAP-Windows6', '192.168.65.0/24')] })).toBe('')
+  }, 60_000)
+
+  it('counts any overlap: a wider route, a narrower one, a single address', async () => {
+    for (const prefix of ['192.168.64.0/23', '192.168.65.128/25', '192.168.65.76/32', '192.0.0.0/8']) {
+      const out = await warn({ subnet: '192.168.65.0/24', pools: ['10.64.0.0/12'], routes: [...base, ...on('Corp VPN', prefix)] })
+      expect(out).toContain(`Docker subnet 192.168.65.0/24 overlaps ${prefix} of Corp VPN`)
+      expect(out).not.toContain('default-address-pools')
+    }
+    expect(await warn({ subnet: '192.168.65.0/24', pools: ['10.64.0.0/12'], routes: [...base, ...on('Corp VPN', '192.168.66.0/24', '10.80.0.0/16')] })).toBe('')
+  }, 60_000)
+
+  it('suggests ranges that clash with no route, and not with each other', async () => {
+    // Routes cover 10.64.0.0 to 10.239.255.255: the pool goes to 10.240.0.0/12, so the subnet goes below 10.64
+    const vpn = on('Corp VPN', '192.168.65.0/24', '10.64.0.0/10', '10.128.0.0/10', '10.192.0.0/11', '10.224.0.0/12', '10.0.0.0/24')
+    const out = await warn({ subnet: '192.168.65.0/24', pools: ['10.64.0.0/12', '10.96.0.0/12'], routes: [...base, ...vpn] })
+    expect(out).toContain('address pool 10.64.0.0/12 overlaps 10.64.0.0/10 of Corp VPN')
+    expect(out).toContain('address pool 10.96.0.0/12 overlaps 10.64.0.0/10 of Corp VPN')
+    expect(out).toContain('"default-address-pools": [{"base": "10.240.0.0/12", "size": 28}]')
+    expect(out).toContain('Docker subnet: 10.0.1.0/24, for example')
+    // The subnet alone clashes: its suggestion stays out of the pools that are kept
+    const kept = await warn({ subnet: '192.168.65.0/24', pools: ['10.80.0.0/16'], routes: [...base, ...on('Corp VPN', '192.168.65.0/24')] })
+    expect(kept).toContain('Docker subnet: 10.81.0.0/24, for example')
+    expect(kept).not.toContain('default-address-pools')
+    // Never a range in 192.168, however full 10.0.0.0/8 and 172.16.0.0/12 are
+    const full = await warn({ subnet: '192.168.65.0/24', pools: ['10.64.0.0/12'], routes: [...base, ...on('Corp VPN', '192.168.65.0/24', '10.0.0.0/8', '172.16.0.0/12')] })
+    expect(full).toContain('Docker subnet: a /24 that no route of this computer covers')
+    expect(full).not.toMatch(/192\.168\.\d+\.\d+\/24, for example/)
+  }, 60_000)
 })

@@ -3,7 +3,8 @@
 # For a Purgatorium elsewhere; each address is a menu item of its own:
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/main/scripts/p9m-desktop.ps1))) -Url https://p9m.example.com
 # Actions:
-#   install    signs in through the browser (a code the page shows), then adds the menu item
+#   install    signs in through the browser (a code the page shows), then adds the menu item; for a local one, warns if a route
+#              (a VPN's) overlaps Docker's address ranges
 #   create     what the menu item runs: makes a sandbox, prints root@<its SSH address> and nothing else
 #   list       the sandboxes this menu item made
 #   sleep, wake, delete   one of them, with -Sandbox <name> (delete asks first; -Yes does not)
@@ -51,6 +52,132 @@ function Write-Text([string]$Path, [string]$Text) {
 }
 function Read-Text([string]$Path) { if (Test-Path -LiteralPath $Path) { [IO.File]::ReadAllText($Path) } else { '' } }
 function Add-Text([string]$Path, [string]$Text) { [IO.File]::AppendAllText($Path, $Text) }
+
+# Docker's address ranges against Windows' routes. A VPN that routes Docker Desktop's own subnet (192.168.65.0/24)
+# or a range of its address pools makes containers time out on addresses the browser reaches. Only warns.
+
+# '10.0.0.0/8' or '10.0.0.0-10.63.255.255' as numbers
+function ConvertTo-P9mNetRange([string]$Text) {
+  $ip = { param($a) $o = $a.Split('.'); if ($o.Count -ne 4 -or ($o | Where-Object { $_ -notmatch '^\d{1,3}$' -or [int]$_ -gt 255 })) { throw "not an IPv4 address: $a" }
+          ([int64]$o[0] -shl 24) + ([int64]$o[1] -shl 16) + ([int64]$o[2] -shl 8) + [int64]$o[3] }
+  if ($Text -match '^([0-9.]+)-([0-9.]+)$') { return [pscustomobject]@{ Text = $Text; First = (& $ip $Matches[1]); Last = (& $ip $Matches[2]) } }
+  if ($Text -notmatch '^([0-9.]+)/(\d{1,2})$' -or [int]$Matches[2] -gt 32) { throw "not an IPv4 range: $Text" }
+  $size = [int64][math]::Pow(2, 32 - [int]$Matches[2])
+  $first = (& $ip $Matches[1]) - ((& $ip $Matches[1]) % $size)
+  [pscustomobject]@{ Text = $Text; First = $first; Last = $first + $size - 1 }
+}
+
+function ConvertTo-P9mNetCidr([int64]$First, [int]$Length) {
+  "$((@(24, 16, 8, 0) | ForEach-Object { ($First -shr $_) -band 255 }) -join '.')/$Length"
+}
+
+# The routes that count: not the default route, loopback, link-local, multicast or broadcast; with -Own also those
+# of Docker's, WSL's and Hyper-V's own interfaces
+function Get-P9mNetRoute($Routes, [switch]$Own) {
+  $seen = @{}
+  foreach ($r in $Routes) {
+    try { $range = ConvertTo-P9mNetRange $r.DestinationPrefix } catch { continue }
+    if ($r.DestinationPrefix -match '/0$' -or $range.First -ge 3758096384 -or ($range.First -shr 24) -eq 127 -or ($range.First -shr 16) -eq 0xA9FE) { continue }
+    if (-not $Own -and $r.InterfaceAlias -match '^Loopback|^vEthernet \((WSL|Default Switch|DockerNAT|nat)[ )]|Docker') { continue }
+    $key = "$($r.DestinationPrefix) $($r.InterfaceAlias)"
+    if ($seen[$key]) { continue }
+    $seen[$key] = 1
+    [pscustomobject]@{ Prefix = $r.DestinationPrefix; Interface = "$($r.InterfaceAlias)"; First = $range.First; Last = $range.Last }
+  }
+}
+
+# The first block of /$Length in $Windows (in order) that overlaps none of $Taken
+function Find-P9mNetFreeRange([int]$Length, [string[]]$Windows, $Taken) {
+  $size = [int64][math]::Pow(2, 32 - $Length)
+  foreach ($window in $Windows) {
+    $w = ConvertTo-P9mNetRange $window
+    $base = [int64]([math]::Ceiling($w.First / $size) * $size)
+    while ($base + $size - 1 -le $w.Last) {
+      $hit = @($Taken | Where-Object { $_.First -le $base + $size - 1 -and $base -le $_.Last } | Sort-Object Last -Descending)
+      if (-not $hit) { return ConvertTo-P9mNetCidr $base $Length }
+      $base = [int64]([math]::Ceiling(($hit[0].Last + 1) / $size) * $size)
+    }
+  }
+}
+
+# The warning's lines, none when nothing clashes. $Subnet: Docker Desktop's subnet; $Pools: the daemon's pool bases
+# (-DefaultPools: Docker's own); $null for one that could not be read. $Routes: as Get-NetRoute gives them
+function Get-P9mNetWarning([string]$Subnet, [string[]]$Pools, [switch]$DefaultPools, $Routes) {
+  if ($DefaultPools) { $Pools = @(17..31 | ForEach-Object { "172.$_.0.0/16" }) + '192.168.0.0/16' }
+  $counted = @(Get-P9mNetRoute $Routes)
+  $lines = @()
+  $clash = @{}
+  foreach ($check in @(@{ Kind = 'subnet'; Ranges = @($Subnet | Where-Object { $_ }) }, @{ Kind = 'pools'; Ranges = @($Pools | Where-Object { $_ }) })) {
+    foreach ($text in $check.Ranges) {
+      $range = ConvertTo-P9mNetRange $text
+      $hit = @($counted | Where-Object { $_.First -le $range.Last -and $range.First -le $_.Last })
+      if (-not $hit) { continue }
+      $clash[$check.Kind] = 1
+      $by = @($hit | Sort-Object First | Group-Object Interface | ForEach-Object {
+        # A route inside another of the same interface (its address, its broadcast) says nothing more
+        $p = @(); $end = -1
+        foreach ($r in ($_.Group | Sort-Object First, @{ Expression = 'Last'; Descending = $true })) { if ($r.Last -gt $end) { $p += $r.Prefix; $end = $r.Last } }
+        $more = ''; if ($p.Count -gt 3) { $more = " and $($p.Count - 3) more" }
+        "$(($p | Select-Object -First 3) -join ', ')$more of $($_.Name)"
+      })
+      if ($check.Kind -eq 'subnet') { $what = "Docker subnet $text" } elseif ($DefaultPools) { $what = "Docker's default address pool $text" } else { $what = "address pool $text" }
+      $lines += "  $what overlaps $($by -join '; ')"
+    }
+  }
+  if (-not $lines) { return }
+
+  # Free ranges: none of the host's routes (Docker's, WSL's and Hyper-V's too), not each other, and never in
+  # 192.168, which VPNs and home networks fill
+  $taken = @(Get-P9mNetRoute $Routes -Own)
+  $fix = @()
+  $pool = $null
+  if ($clash['pools']) {
+    $pool = Find-P9mNetFreeRange 12 @('10.64.0.0-10.255.255.255', '10.0.0.0-10.63.255.255', '172.16.0.0-172.31.255.255') ($taken + @($Subnet | Where-Object { -not $clash['subnet'] -and $_ } | ForEach-Object { ConvertTo-P9mNetRange $_ }))
+    if (-not $pool) { $pool = Find-P9mNetFreeRange 16 @('10.0.0.0/8', '172.16.0.0/12') $taken }
+  }
+  if ($clash['subnet']) {
+    $others = if ($pool) { @(ConvertTo-P9mNetRange $pool) } else { @($Pools | Where-Object { $_ } | ForEach-Object { ConvertTo-P9mNetRange $_ }) }
+    $free = Find-P9mNetFreeRange 24 @('10.80.0.0-10.255.255.255', '10.0.0.0-10.79.255.255', '172.16.0.0/12') ($taken + $others)
+    if ($free) { $free = ": $free, for example" } else { $free = ': a /24 that no route of this computer covers' }
+    $fix += "  Settings > Resources > Network > Docker subnet$free"
+  }
+  if ($clash['pools']) {
+    if ($pool) { $pool = "[{`"base`": `"$pool`", `"size`": 28}]" } else { $pool = 'a range that no route of this computer covers' }
+    $fix += "  Settings > Docker Engine: `"default-address-pools`": $pool (networks that exist keep their addresses)"
+  }
+  @("Warning: Docker's address ranges overlap this computer's routes (a VPN's, for example):") + $lines +
+    "Containers and sandboxes time out on addresses there, though the browser reaches them. Nothing was changed; in Docker Desktop:" +
+    $fix + '  then Apply & restart.'
+}
+
+# Never fails the setup: what it cannot read, it says in a line
+function Test-P9mNetwork {
+  # From Docker Desktop's files, not docker info: that can take minutes, and Docker need not be running
+  $store = @("$env:APPDATA\Docker\settings-store.json", "$env:APPDATA\Docker\settings.json") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+  if (-not $store) { Write-Host "Docker Desktop's settings are not in $env:APPDATA\Docker, so its address ranges were not checked against this computer's routes."; return }
+  try {
+    $warn = @{ Routes = @(Get-NetRoute -AddressFamily IPv4 -ErrorAction Stop) }
+    # Docker Desktop keeps it as VpnkitCIDR, absent while it is the default; an administrator's locked value wins
+    try {
+      $user = (ConvertFrom-Json (Read-Text $store)).VpnkitCIDR
+      $admin = $null
+      $file = "$env:ProgramData\DockerDesktop\admin-settings.json"
+      if (Test-Path -LiteralPath $file) { $admin = (ConvertFrom-Json (Read-Text $file)).vpnkitCIDR }
+      if ($admin.locked -and $admin.value) { $subnet = $admin.value } elseif ($user) { $subnet = $user } elseif ($admin.value) { $subnet = $admin.value } else { $subnet = '192.168.65.0/24' }
+      ConvertTo-P9mNetRange $subnet | Out-Null
+      $warn.Subnet = $subnet
+    } catch { Write-Host "Could not read Docker Desktop's subnet, so it was not checked against this computer's routes: $($_.Exception.Message)" }
+    # Its Settings > Docker Engine; without default-address-pools, Docker's own
+    try {
+      $file = "$env:USERPROFILE\.docker\daemon.json"
+      $pools = @()
+      if ((Read-Text $file).Trim()) { $pools = @((ConvertFrom-Json (Read-Text $file)).'default-address-pools' | Where-Object { $_ } | ForEach-Object { $_.base }) }
+      foreach ($p in $pools) { ConvertTo-P9mNetRange $p | Out-Null }
+      if ($pools) { $warn.Pools = $pools } else { $warn.DefaultPools = $true }
+    } catch { Write-Host "Could not read Docker's address pools from $file, so they were not checked against this computer's routes: $($_.Exception.Message)" }
+    Get-P9mNetWarning @warn | ForEach-Object { Write-Host $_ -ForegroundColor Yellow }
+  } catch { Write-Host "Could not check Docker's address ranges against this computer's routes: $($_.Exception.Message)" }
+}
 
 function Invoke-P9m([string]$Method, [string]$Path, $Body) {
   $call = @{ Method = $Method; Uri = "$Server$Path"; TimeoutSec = 480; UseBasicParsing = $true }
@@ -201,6 +328,8 @@ function Install-P9m {
   if (-not $own.Contains($Include)) { Write-Text $SshConfig ($Include + $own) }
   Set-MenuItem ([pscustomobject]@{ id = $Id; name = $Label; command = "'$(Join-Path $Dir 'create.cmd')'"; startDirectory = '~/project' })
   Write-Host "Done: 'Create $Label' is in the Claude desktop app's environment menu."
+  # Its sandboxes run in this computer's Docker
+  if ($Local) { Test-P9mNetwork }
 }
 
 function New-P9mSandbox {

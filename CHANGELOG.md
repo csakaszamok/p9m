@@ -7,6 +7,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 ### Added
 
 - **The Claude desktop setup signs in through the browser.** The install line prints a link and a code, opens the browser, and takes the confirmation code the page shows: no token to make by hand, and any user can do it. The token it gets is a creator token: it makes sandboxes and reaches, sleeps, wakes and deletes only its own, for 90 days (running the line again renews it and keeps the sandboxes). New actions: `-Action list`, `sleep`, `wake` and `delete` (`-Sandbox <name>`, `-Yes`); `uninstall` revokes the token itself. API: `POST /device/code` with `desktop`, `previous_token` on `POST /device/token`, `DELETE /tokens/self`; the admin's Access tokens page shows *Claude desktop: N sandboxes*. See [Claude desktop app](https://csakaszamok.github.io/p9m/latest/claude-desktop/). Items installed earlier: run their install line again.
+- **The Claude desktop app's setup warns when Docker's address ranges clash with Windows' routes** (a VPN's, for example): for a Purgatorium on the same computer, `p9m-desktop.ps1` compares Docker Desktop's subnet (`192.168.65.0/24` by default) and Docker's address pools with `Get-NetRoute`, and names the range, the route and its interface, what goes wrong (sandboxes time out on addresses the browser reaches), where in Docker Desktop to change it and a free range to use. It changes nothing ([Claude desktop app](https://csakaszamok.github.io/p9m/latest/claude-desktop/#a-vpn-on-the-same-computer)).
 
 ## [0.21.14] - 2026-12-11
 
