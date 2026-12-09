@@ -81,6 +81,12 @@ vi.stubEnv('RUNTIMES_DIR', './runtimes')
 vi.stubEnv('SANDBOXES_DIR', '/opt/sandboxes')
 vi.stubEnv('ARCHIVE_DIR', '/opt/archive')
 
+// Its backups: whether one runs, and what there is (tests/services/backup)
+vi.mock('../../services/backup/run', () => ({ cancelBackup: vi.fn(async () => {}) }))
+vi.mock('../../services/backup/state', () => ({ backupState: vi.fn(() => null), recordDeleted: vi.fn() }))
+
+import { cancelBackup } from '../../services/backup/run'
+import { backupState, recordDeleted } from '../../services/backup/state'
 import { sandboxService, daemonJson, COREFILE } from '../../services/sandbox'
 import { measureOnce } from '../../services/diskUsage'
 import { isRemoving } from '../../services/removing'
@@ -622,6 +628,63 @@ describe('archiveSandbox', () => {
     const archive = await sandboxService.archiveSandbox(name)
     expect(archive).toMatch(new RegExp(`^/opt/archive/admin/${name}-`))
     expect(steps).toEqual(['stop', `export:${vol}`, 'copy', 'manifest', 'down', 'rmcontainers', `rmvol:${vol}`, 'rmdir'])
+  })
+
+  it('cancels its backup first, and waits until that has let it go', async () => {
+    let letGo!: () => void
+    vi.mocked(cancelBackup).mockImplementationOnce(() => new Promise(r => { letGo = r }))
+    const deleted = sandboxService.archiveSandbox(name)
+    expect(isRemoving(name)).toBe(true)
+    await vi.waitFor(() => expect(cancelBackup).toHaveBeenLastCalledWith(name))
+    await new Promise(r => setTimeout(r, 20))
+    expect(steps).toEqual([])
+    letGo()
+    await deleted
+    expect(steps[0]).toBe('stop')
+  })
+
+  describe('its backups', () => {
+    const state = { backupId: 'id1', enabled: true, enabledAt: '', schedule: { cron: '0 3 * * *', timeZone: 'UTC' }, backups: [{ id: 'x', at: '', stoppedMs: null }] }
+    beforeEach(() => {
+      vi.mocked(recordDeleted).mockReset().mockImplementation(() => { steps.push('record') })
+      vi.mocked(listManagedContainers).mockResolvedValue([sandboxMeta({ name, runtime: 'sysbox', owner: 'ann@x.io', status: 'exited' })])
+    })
+    afterEach(() => { vi.mocked(backupState).mockReset().mockReturnValue(null) })
+
+    it('are recorded as a deleted sandbox once it is gone', async () => {
+      vi.mocked(backupState).mockReturnValue(state)
+      await sandboxService.archiveSandbox(name)
+      expect(steps.slice(-2)).toEqual(['rmdir', 'record'])
+      expect(recordDeleted).toHaveBeenCalledWith({ backupId: 'id1', name, owner: 'ann@x.io', runtime: 'sysbox', deletedAt: expect.stringMatching(/^\d{4}-.*Z$/), backups: state.backups })
+    })
+    it('also when there is only an upload ahead: that has to go from the storage too', async () => {
+      vi.mocked(backupState).mockReturnValue({ ...state, backups: [], aheadAt: '2026-12-09T01:00:00Z' })
+      await sandboxService.archiveSandbox(name)
+      expect(recordDeleted).toHaveBeenCalledTimes(1)
+    })
+    it('none: nothing is recorded', async () => {
+      await sandboxService.archiveSandbox(name)
+      vi.mocked(backupState).mockReturnValue({ ...state, backups: [] })
+      await sandboxService.archiveSandbox(name)
+      expect(recordDeleted).not.toHaveBeenCalled()
+    })
+    it('of a delete that failed are not recorded', async () => {
+      vi.mocked(backupState).mockReturnValue(state)
+      vi.mocked(removeVolume).mockRejectedValueOnce(new Error('in use'))
+      await expect(sandboxService.archiveSandbox(name)).rejects.toThrow('in use')
+      expect(recordDeleted).not.toHaveBeenCalled()
+    })
+    it('that cannot be read or recorded do not stop the delete', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      vi.mocked(backupState).mockImplementation(() => { throw new Error('it is damaged') })
+      await sandboxService.archiveSandbox(name)
+      vi.mocked(backupState).mockReturnValue(state)
+      vi.mocked(recordDeleted).mockImplementation(() => { throw new Error('disk full') })
+      await sandboxService.archiveSandbox(name)
+      expect(errors.mock.calls.map(c => c.join(' '))).toEqual([expect.stringContaining('it is damaged'), expect.stringMatching(/id1.*disk full/)])
+      errors.mockRestore()
+      expect(steps.filter(s => s === 'rmdir')).toHaveLength(2)
+    })
   })
 
   it('waits for a disk measurement under way, which holds its volumes', async () => {

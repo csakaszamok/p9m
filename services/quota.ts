@@ -136,6 +136,12 @@ export async function wakeRefusal(owner: string, from: string, pending: string[]
 
 // Sandboxes being woken per owner: a start takes seconds, and two at once must not both pass the running limit
 const waking = new Map<string, Set<string>>()
+function markWaking(owner: string, name: string): () => void {
+  const set = waking.get(owner) ?? new Set<string>()
+  waking.set(owner, set)
+  set.add(name)
+  return () => { set.delete(name); if (!set.size && waking.get(owner) === set) waking.delete(owner) }
+}
 export type WakeReservation = { ok: true; release: () => void } | { ok: false; refusal: WakeRefusal }
 
 /**
@@ -144,15 +150,17 @@ export type WakeReservation = { ok: true; release: () => void } | { ok: false; r
  */
 export async function reserveWake(owner: string, name: string, from: string, freeing?: string): Promise<WakeReservation> {
   if (isAdminOwner(owner)) return { ok: true, release: () => {} }
-  const set = waking.get(owner) ?? new Set<string>()
-  waking.set(owner, set)
-  const pending = [...set].filter(n => n !== name) // taken before the await: concurrent wakes see each other
+  const pending = [...waking.get(owner) ?? []].filter(n => n !== name) // taken before the await: concurrent wakes see each other
   const creates = inFlight.get(owner) ?? 0 // and creates that started before this wake
-  set.add(name)
-  const release = () => { set.delete(name); if (!set.size && waking.get(owner) === set) waking.delete(owner) }
+  const release = markWaking(owner, name)
   const refusal = await wakeRefusal(owner, from, pending, { freeing, creates })
   if (refusal) { release(); return { ok: false, refusal } }
   return { ok: true, release }
+}
+
+/** A running slot without asking, for a sandbox that is started again after a hold; release() once its start finished. */
+export function keepPlace(owner: string, name: string): () => void {
+  return isAdminOwner(owner) ? () => {} : markWaking(owner, name)
 }
 
 /** The caller's running sandboxes and their running limit (none for the admin). */

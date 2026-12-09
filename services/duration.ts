@@ -7,3 +7,9 @@ export function parseDuration(value: unknown, allowed = 'smhd'): number | null {
   if (!m || !allowed.includes(m[2])) return null
   return Number(m[1]) * UNIT_MS[m[2]]
 }
+
+/** 1800000 → "30m": in hours, minutes or seconds, the largest that gives a whole number. */
+export function formatDuration(ms: number): string {
+  const unit = ['h', 'm'].find(u => ms >= UNIT_MS[u] && ms % UNIT_MS[u] === 0) ?? 's'
+  return `${Math.round(ms / UNIT_MS[unit])}${unit}`
+}

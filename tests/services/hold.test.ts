@@ -236,6 +236,17 @@ describe('starting a held sandbox', () => {
     await expect(sandboxService.restartSandbox('p9m-a')).rejects.toMatchObject({ code: 'HELD' })
     expect(docker.commands).toEqual([])
   })
+  it('held between the two halves of a restart: started afterwards', async () => {
+    live = [container('p9m-a', 'running')]
+    let stopped!: () => void
+    docker.gate = new Promise(r => { stopped = r })
+    const restart = sandboxService.restartSandbox('p9m-a')
+    await vi.waitFor(() => expect(docker.commands).toEqual([expect.stringMatching(/ stop$/)]))
+    holdSandbox('p9m-a', 'backup', false)
+    stopped()
+    await expect(restart).rejects.toMatchObject({ code: 'HELD' })
+    expect(holdOf('p9m-a')?.wakeAfter).toBe(true)
+  })
   it('a swap for it puts nothing to sleep; a held one is not one to swap with', async () => {
     live = [container('p9m-a'), container('p9m-b', 'running')]
     holdSandbox('p9m-a', 'backup', false)

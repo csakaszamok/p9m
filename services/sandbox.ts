@@ -30,7 +30,8 @@ import { concurrency } from './concurrency'
 import { removeOnce, refuseIfRemoving } from './removing'
 import { measurementDone } from './diskUsage'
 import { copySandboxDir } from './sandboxFs'
-import { assertNotHeld, holdOf, HOLD_FILE } from './hold'
+import { assertNotHeld, HeldError, holdOf, HOLD_FILE, wakeAfterHold } from './hold'
+import { backupState, recordDeleted, type BackupState } from './backup/state'
 import { parseComposeText } from './composeCache'
 import { hashPassword } from './registryAuth'
 import { ownHostTaken, uiHost } from './uiHost'
@@ -552,7 +553,10 @@ export const sandboxService = {
     markWoken(name) // while it restarts, its address reaches p9m: a waiting page
     await cancelSablierPrime(name)
     try { await composeStop(`${dirOf(name)}/docker-compose.yml`) } finally { sablierStopDone(name) }
-    await composeStart(`${dirOf(name)}/docker-compose.yml`)
+    try { await composeStart(`${dirOf(name)}/docker-compose.yml`) } catch (err) {
+      if (err instanceof HeldError) wakeAfterHold(name) // held since the stop: started afterwards
+      throw err
+    }
     markWoken(name)
     openSleepSession(name)
   },
@@ -565,13 +569,17 @@ export const sandboxService = {
    * too. Returns the archive dir.
    */
   async archiveSandbox(name: string): Promise<string> {
-    return removeOnce(name, () => archiving(async () => {
-      // Its container holds the volumes; no new one starts meanwhile (isRemoving)
-      await measurementDone(name)
-      // As in stopSandbox: a session probe that reaches its router once it is stopped would start it again
-      await cancelSablierPrime(name)
-      try { return await archive(name) } finally { sablierStopDone(name) }
-    }))
+    return removeOnce(name, async () => {
+      // Its backup lets it go first: not only when its turn comes
+      await (await import('./backup/run')).cancelBackup(name)
+      return archiving(async () => {
+        // Its container holds the volumes; no new one starts meanwhile (isRemoving)
+        await measurementDone(name)
+        // As in stopSandbox: a session probe that reaches its router once it is stopped would start it again
+        await cancelSablierPrime(name)
+        try { return await archive(name) } finally { sablierStopDone(name) }
+      })
+    })
   }
 }
 
@@ -619,15 +627,27 @@ async function archive(name: string): Promise<string> {
     secrets_excluded: true
   }, null, 2))
 
+  let backups: BackupState | null = null
+  try { backups = backupState(name) } catch (err) { console.error(`[archive] ${name}: its backups stay in the storage:`, err instanceof Error ? err.message : err) }
+
   // Archive is complete — only now remove the live sandbox.
   if (hasCompose) await composeDown(composePath)
   await removeProjectContainers(name)
   for (const volume of volumes) await removeVolume(volume)
   fs.rmSync(dir, { recursive: true, force: true })
+  if (backups) recordBackups(name, owner, meta?.runtime ?? '', backups)
   forgetSandboxDir(name)
   removeEmptyOwnerDir(dir)
   removeDynamicConfig(name)
   return dest
+}
+
+/** A deleted sandbox's backups are kept for BACKUP_KEEP_DELETED; an upload ahead has to go from the storage too. */
+function recordBackups(name: string, owner: string, runtime: string, { backupId, backups, aheadAt }: BackupState): void {
+  if (!backups.length && !aheadAt) return
+  try { recordDeleted({ backupId, name, owner, runtime, deletedAt: new Date().toISOString(), backups }) } catch (err) {
+    console.error(`[archive] ${name}: its backups (${backupId}) stay in the storage:`, err instanceof Error ? err.message : err)
+  }
 }
 
 /**

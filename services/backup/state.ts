@@ -1,0 +1,98 @@
+import fs from 'fs'
+import crypto from 'node:crypto'
+import { writeFileAtomic } from '../atomicWrite'
+import { readSandboxFile, writeSandboxFileAtomic } from '../sandboxFs'
+import { sandboxDir } from '../sandboxPaths'
+import type { Schedule } from './schedule'
+
+/** A backup that can be restored. stoppedMs: how long the sandbox was down for it; null: it was not running. */
+export interface BackupEntry { id: string; at: string; stoppedMs: number | null; safetyUntil?: string }
+
+/** A sandbox's backups: its settings, how the last one went, and the list, the newest first. */
+export interface BackupState {
+  /** Random, never from the name: a new sandbox with a deleted one's name must not get at its backups */
+  backupId: string
+  enabled: boolean
+  enabledAt: string
+  schedule: Schedule
+  /** When the last upload ahead ended */
+  aheadAt?: string
+  handledSlot?: string
+  last?: { at: string; result: 'ok' | 'nothing_new' | 'missed' | 'failed'; message?: string }
+  backups: BackupEntry[]
+}
+
+/** In the sandbox's directory, next to its compose file */
+const FILE = 'backup.json'
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const areEntries = (v: unknown) => Array.isArray(v) && v.every(b => isObject(b) && typeof b.id === 'string' && typeof b.at === 'string')
+
+function isState(v: unknown): v is BackupState {
+  return isObject(v) && typeof v.backupId === 'string' && v.backupId !== '' && isObject(v.schedule) && areEntries(v.backups)
+}
+
+/** Null when backups were never turned on. A damaged one is an error: taken for none, its list would be lost. */
+export function backupState(name: string): BackupState | null {
+  const dir = sandboxDir(name)
+  if (!dir) return null
+  try {
+    const state: unknown = JSON.parse(readSandboxFile(dir, FILE))
+    if (!isState(state)) throw new Error('it is damaged')
+    return state
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw new Error(`The backups of ${name} cannot be told (${FILE}): ${err instanceof Error ? err.message : err}`)
+  }
+}
+
+function write(name: string, state: BackupState): void {
+  const dir = sandboxDir(name)
+  if (!dir) throw new Error(`Sandbox not found: ${name}`)
+  writeSandboxFileAtomic(dir, FILE, JSON.stringify(state, null, 2), 0o600)
+}
+
+/** The first one, when backups are turned on. */
+export function writeBackupState(name: string, state: BackupState): void {
+  if (backupState(name)) throw new Error(`${name} has its backups set up already`)
+  write(name, state)
+}
+
+export function updateBackupState(name: string, change: (s: BackupState) => BackupState): BackupState {
+  const before = backupState(name)
+  if (!before) throw new Error(`Backups were never turned on for ${name}`)
+  const after = change(before)
+  write(name, after)
+  return after
+}
+
+export function newBackupState(schedule: Schedule, now = new Date()): BackupState {
+  return { backupId: crypto.randomUUID(), enabled: true, enabledAt: now.toISOString(), schedule, backups: [] }
+}
+
+/** A sandbox Purgatorium deleted and whose backups are still kept. */
+export interface DeletedSandbox { backupId: string; name: string; owner: string; runtime: string; deletedAt: string; backups: BackupEntry[] }
+
+const deletedFile = () => process.env.BACKUPS_DELETED_FILE ?? '/app/data/backups-deleted.json'
+
+/** A damaged file is an error: taken for none, the next deletion would overwrite it. */
+export function deletedSandboxes(): DeletedSandbox[] {
+  try {
+    const list: unknown = JSON.parse(fs.readFileSync(deletedFile(), 'utf8'))
+    if (!Array.isArray(list) || !list.every(d => isObject(d) && typeof d.backupId === 'string' && areEntries(d.backups))) throw new Error('it is damaged')
+    return list
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw new Error(`data/backups-deleted.json cannot be read: ${err instanceof Error ? err.message : err}`)
+  }
+}
+
+export function recordDeleted(d: DeletedSandbox): void {
+  writeFileAtomic(deletedFile(), JSON.stringify([...deletedSandboxes().filter(x => x.backupId !== d.backupId), d], null, 2))
+}
+
+/** Its backups are gone. */
+export function forgetDeleted(backupId: string): void {
+  const all = deletedSandboxes(), left = all.filter(d => d.backupId !== backupId)
+  if (left.length < all.length) writeFileAtomic(deletedFile(), JSON.stringify(left, null, 2))
+}

@@ -61,6 +61,12 @@ export function writeSandboxFile(base: string, rel: string, data: string, mode =
   } finally { fs.closeSync(fd) }
 }
 
+/** The same, whole or not at all (a temp file, then a rename, which replaces a symlink rather than following it). */
+export function writeSandboxFileAtomic(base: string, rel: string, data: string, mode?: number): void {
+  writeSandboxFile(base, `${rel}.tmp`, data, mode)
+  fs.renameSync(path.join(base, `${rel}.tmp`), path.join(base, rel))
+}
+
 /**
  * Copies a sandbox's directory for Purgatorium's own keeping (the archive): real folders, made 0700, and regular files
  * only, made 0600 (0644 if the source was readable by others: nothing secret). Root in a sandbox (under Kata, host

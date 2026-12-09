@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { readSandboxFile, writeSandboxFile } from './sandboxFs'
+import { readSandboxFile, writeSandboxFileAtomic } from './sandboxFs'
 import { sandboxDir } from './sandboxPaths'
 
 /**
@@ -60,13 +60,10 @@ export function skipHeld(migration: string, name: string, dir: string): boolean 
   return hold !== null
 }
 
-/** Whole or not at all (a temp file, then a rename, which replaces a symlink rather than following it). */
 function write(name: string, hold: Hold): void {
   const dir = sandboxDir(name)
   if (!dir) throw new Error(`Sandbox not found: ${name}`)
-  const tmp = `${HOLD_FILE}.tmp`
-  writeSandboxFile(dir, tmp, JSON.stringify(hold, null, 2), 0o600)
-  fs.renameSync(path.join(dir, tmp), path.join(dir, HOLD_FILE))
+  writeSandboxFileAtomic(dir, HOLD_FILE, JSON.stringify(hold, null, 2), 0o600)
 }
 
 /** Holds a sandbox; HeldError if it is held already. Stopping it comes after: no new start can begin by then. */
@@ -88,6 +85,12 @@ export function changeHold(name: string, reason: Hold['reason']): void {
 export function wakeAfterHold(name: string): void {
   const hold = holdOf(name)
   if (hold && !hold.wakeAfter) write(name, { ...hold, wakeAfter: true })
+}
+
+/** A held sandbox turned out to have run after all (a start was under way): as if it had been running when it was held. */
+export function ranSinceHeld(name: string): void {
+  const hold = holdOf(name)
+  if (hold && !hold.wasRunning) write(name, { ...hold, wasRunning: true })
 }
 
 /** What a sandbox is held for failed: it stays held. */

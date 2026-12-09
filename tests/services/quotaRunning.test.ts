@@ -4,7 +4,7 @@ let all: Array<{ name: string; owner: string; status: string }> = []
 vi.mock('../../services/sandbox', () => ({ sandboxService: { listSandboxStates: vi.fn(async () => all) } }))
 vi.mock('../../services/access', () => ({ visibleSandboxStates: vi.fn(async (p: { sub: string }) => all.filter(s => s.owner === p.sub)) }))
 
-const { runningLimit, wakeRefusal, reserveWake, runningStatus } = await import('../../services/quota')
+const { runningLimit, wakeRefusal, reserveWake, keepPlace, runningStatus } = await import('../../services/quota')
 const u = (status: string, name: string, owner = 'u@x') => ({ name, owner, status })
 
 beforeEach(() => {
@@ -52,6 +52,20 @@ describe('reserveWake', () => {
     const again = await reserveWake('u@x', 'p9m-b', 'exited')
     expect(again.ok).toBe(true)
     if (again.ok) again.release()
+  })
+})
+
+// Started again after a backup: past the limits, and nobody else gets its place meanwhile
+describe('keepPlace', () => {
+  it('counts as being woken until it is released, even above the limit', async () => {
+    all = [u('running', 'p9m-a'), u('exited', 'p9m-b'), u('exited', 'p9m-c')]
+    vi.stubEnv('SANDBOX_QUOTA', '2')
+    const release = keepPlace('u@x', 'p9m-b')
+    expect(await reserveWake('u@x', 'p9m-c', 'exited')).toMatchObject({ ok: false })
+    release()
+    const now = await reserveWake('u@x', 'p9m-c', 'exited')
+    expect(now.ok).toBe(true)
+    if (now.ok) now.release()
   })
 })
 

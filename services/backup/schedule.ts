@@ -1,4 +1,5 @@
 import { Cron } from 'croner'
+import { formatDuration } from '../duration'
 
 export interface Schedule { cron: string; timeZone: string }
 
@@ -14,10 +15,6 @@ function validZone(timeZone: string): boolean {
   try { new Intl.DateTimeFormat('en', { timeZone }); return true } catch { return false }
 }
 
-function formatInterval(ms: number): string {
-  return ms % HOUR === 0 ? `${ms / HOUR}h` : `${Math.round(ms / 60_000)}m`
-}
-
 /**
  * Why a schedule cannot be used, or null. minIntervalMs: the least time between two slots (the next 30 are
  * compared, each with an hour of tolerance for clock changes); null: no minimum (the admin's own).
@@ -29,7 +26,7 @@ export function scheduleError(s: Schedule, minIntervalMs: number | null): string
   try { slots = parse(s).nextRuns(SLOTS_CHECKED, new Date()) } catch { return 'Not a valid schedule (five fields: minute hour day month weekday)' }
   if (minIntervalMs !== null) {
     for (let i = 1; i < slots.length; i++) {
-      if (slots[i].getTime() - slots[i - 1].getTime() < minIntervalMs - HOUR) return `Backups may be at least ${formatInterval(minIntervalMs)} apart`
+      if (slots[i].getTime() - slots[i - 1].getTime() < minIntervalMs - HOUR) return `Backups may be at least ${formatDuration(minIntervalMs)} apart`
     }
   }
   return null
