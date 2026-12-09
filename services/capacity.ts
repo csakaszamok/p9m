@@ -9,6 +9,10 @@ import { selfContainerId } from './selfContainer'
 export const OVERCOMMIT = 2
 /** Kata runs each sandbox in its own VM: the VMM and guest kernel take this much on top of the sandbox limit. */
 export const KATA_VMM_OVERHEAD = 200 * 1024 ** 2
+/** Qemu runs each sandbox as a VM: QEMU itself and the guest kernel take this much on top of the sandbox limit (the image keeps VM_OVERHEAD_MB 320 of it). */
+export const QEMU_VM_OVERHEAD = 350 * 1024 ** 2
+/** What a sandbox of this runtime takes of host memory on top of its limit. */
+export const vmOverhead = (runtime: string): number => runtime === 'qemu' ? QEMU_VM_OVERHEAD : runtime === 'kata' ? KATA_VMM_OVERHEAD : 0
 const RESERVED_MEMORY = 2 * 1024 ** 3
 
 export type Bottleneck = 'cpu' | 'memory' | 'disk'

@@ -865,8 +865,9 @@ async function submitResources(ev) {
   const btn = ev.submitter
   btn.disabled = true
   try {
-    await api(`/sandboxes/${encodeURIComponent(name)}`, { method: 'PATCH', body: JSON.stringify(change) })
+    const done = await api(`/sandboxes/${encodeURIComponent(name)}`, { method: 'PATCH', body: JSON.stringify(change) })
     $('[data-resource-dialog]').close()
+    if (done?.note) alert(done.note)
     await loadList()
     if (selected === name) { renderedJSON = null; showPanel(name) }
   } catch (e) {

@@ -15,6 +15,7 @@ vi.mock('../../../services/resourceSettings', () => ({
     return { cpus: l.cpus ?? 2, memory: l.memory ?? 4 * G }
   }),
   limitsOf: vi.fn(() => ({ cpus: 2, memory: 4 * G })),
+  runtimeOf: vi.fn(() => null),
 }))
 vi.mock('../../../services/tokens', () => ({
   resolveToken: vi.fn((t: string) => t === 'p9m_u' ? { owner: 'u@example.com', sandbox: null } : t === 'p9m_scoped' ? { owner: 'u@example.com', sandbox: 'p9m-a' } : null),

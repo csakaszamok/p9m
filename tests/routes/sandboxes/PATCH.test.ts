@@ -28,6 +28,16 @@ vi.mock('../../../services/diskUsage', async (orig) => ({
   setDiskLimit: vi.fn(async () => {}),
   diskOf: vi.fn(() => ({ limit: 50 * 1024 ** 3, used: null, measured_at: null, over: false })),
 }))
+let runtime: string | null = null
+vi.mock('../../../services/resourceSettings', () => ({
+  applyLimits: vi.fn(async () => ({ cpus: 2, memory: 4 * 1024 ** 3 })),
+  limitsOf: vi.fn(() => ({ cpus: 2, memory: 4 * 1024 ** 3 })),
+  runtimeOf: vi.fn(() => runtime),
+}))
+vi.mock('../../../services/docker', async (orig) => ({
+  ...await orig<typeof import('../../../services/docker')>(),
+  hostResources: vi.fn(async () => ({ cpus: 16, memory: 64 * 1024 ** 3 })),
+}))
 const { setDiskLimit } = await import('../../../services/diskUsage')
 const { updateSleepSettings } = await import('../../../services/sleepSettings')
 const patch = (await import('../../../routes/sandboxes/[name]/PATCH')).default
@@ -42,7 +52,7 @@ describe('PATCH /sandboxes/<name>', () => {
   it('changes the owner’s sandbox, passing its current status', async () => {
     const res = await patch(r('p9m-a1', { idle_timeout: '45m' }))
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ name: 'p9m-a1', idle_timeout: '45m', deep_sleep_after: '7d', limits: null })
+    expect(await res.json()).toEqual({ name: 'p9m-a1', idle_timeout: '45m', deep_sleep_after: '7d', limits: { cpus: 2, memory: 4 * 1024 ** 3 } })
     expect(updateSleepSettings).toHaveBeenCalledWith('p9m-a1', 'exited', { idle_timeout: '45m' })
   })
 
@@ -90,5 +100,13 @@ describe('PATCH /sandboxes/<name>', () => {
       expect((await patch(r('p9m-b1', { idle_timeout: 'off' }, { authorization: 'Bearer admin-secret', 'content-type': 'application/json' }))).status).toBe(200)
     } finally { vi.unstubAllEnvs(); vi.stubEnv('ADMIN_TOKEN', 'admin-secret') }
   })
-})
 
+  it('a qemu sandbox answer to a limits change says the VM sees it at next start; others carry no note', async () => {
+    runtime = 'qemu'
+    const q = await (await patch(r('p9m-a1', { cpus: 2 }))).json()
+    expect(q.note).toBe('The VM sees the new limits when the sandbox next starts')
+    runtime = 'kata'
+    expect(await (await patch(r('p9m-a1', { cpus: 2 }))).json()).not.toHaveProperty('note')
+    runtime = null
+  })
+})

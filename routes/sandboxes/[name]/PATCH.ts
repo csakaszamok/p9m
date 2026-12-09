@@ -2,7 +2,7 @@ import { requirePrincipal } from '../../../services/principal'
 import { getOwnedSandbox } from '../../../services/access'
 import { validateSleepSettings, updateSleepSettings, sleepSettingsOf, sleepLimitError } from '../../../services/sleepSettings'
 import { checkLimits, resourceDefaults } from '../../../services/resources'
-import { applyLimits, limitsOf } from '../../../services/resourceSettings'
+import { applyLimits, limitsOf, runtimeOf } from '../../../services/resourceSettings'
 import { hostResources } from '../../../services/docker'
 import { setDiskLimit, diskOf } from '../../../services/diskUsage'
 import { parseMemory } from '../../../services/resources'
@@ -70,13 +70,13 @@ export default async (req: Request): Promise<Response> => {
       : limitsOf(name)
     if (disk !== null) await setDiskLimit(name, disk)
     const settings = changes ? await updateSleepSettings(name, sandbox.status, changes) : sleepSettingsOf(name)
-    return Response.json({ name, ...settings, limits, ...(disk !== null ? { disk: diskOf(name) } : {}) })
+    return Response.json({ name, ...settings, limits, ...(disk !== null ? { disk: diskOf(name) } : {}), ...(lim?.ok && runtimeOf(name) === 'qemu' ? { note: 'The VM sees the new limits when the sandbox next starts' } : {}) })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'error'
     if ((err as { code?: string }).code === 'HELD') return Response.json({ error: msg }, { status: 409 })
     if (msg.includes('not found')) return Response.json({ error: msg }, { status: 404 })
     if (msg.includes('Invalid sandbox name')) return Response.json({ error: msg }, { status: 400 })
-    if (msg.includes('cannot be changed') || msg.startsWith('now using') || msg.startsWith('cannot check its memory use')) return Response.json({ error: msg }, { status: 409 })
+    if (msg.includes('cannot be changed') || msg.startsWith('now using') || msg.startsWith('stop the sandbox first') || msg.startsWith('cannot check its memory use')) return Response.json({ error: msg }, { status: 409 })
     return Response.json({ error: msg }, { status: 500 })
   }
 }
