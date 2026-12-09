@@ -1,15 +1,16 @@
 import { getSandboxState } from '../docker'
 import { holdOf } from '../hold'
+import { lastRunning } from '../lastRunning'
 import { isRemoving } from '../removing'
 import { sandboxService } from '../sandbox'
-import { listSandboxDirs } from '../sandboxPaths'
+import { listSandboxDirs, sandboxDir } from '../sandboxPaths'
 import { backupConfig, type BackupConfig } from './config'
 import { GRACE_MS, within } from './limit'
 import { restic, type Restic } from './restic'
 import { isBusy, stoppedBackup, TooLateError, uploadAhead } from './run'
 import { lastSlot, nextSlot } from './schedule'
 import { backupState, changeBackupState, type BackupState } from './state'
-import { expire, expired, noteUpkeep, tidy, tidyDue, upkeepDue, type Storage, type Turn } from './upkeep'
+import { expire, expired, noteFirstBackup, noteUpkeep, tidy, tidyDue, upkeepDue, upkeepOverdue, type Storage, type Turn } from './upkeep'
 
 /**
  * When sandboxes are backed up. Every minute a round looks at each: what is due waits in one of two queues (uploads,
@@ -33,10 +34,11 @@ const TIDY_LIMIT = 5 * MINUTE
 const UPKEEP_LIMIT = 12 * HOUR
 /** No upkeep with a slot this near */
 const UPKEEP_CLEAR = 3 * HOUR
+const OVERDUE_CLEAR = 30 * MINUTE
 
 // ---- What is due
 
-/** lastRanAt: when its container was last started; null without one */
+/** lastRanAt: when it last ran, as far as its container or last-running.json says; null: they do not */
 export interface BoxView { name: string; state: BackupState; running: boolean; lastRanAt: Date | null; held: boolean }
 
 /** slot: the chosen time it is for; null: none, a first upload */
@@ -107,7 +109,7 @@ interface Job {
 interface Queue { waiting: Job[]; running: Set<Job> }
 
 /** Something to forget, or the weekly upkeep. key: whose, for the log */
-interface Chore { key: string; run: (abort: AbortController) => Promise<void>; upkeep?: boolean }
+interface Chore { key: string; run: (abort: AbortController) => Promise<void>; upkeep?: 'due' | 'overdue' }
 
 type Answer = 'queued' | 'already'
 
@@ -146,8 +148,8 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
   const failures = new Map<string, { message: string; until: number }>()
 
   let chores: Chore[] = []
-  let chore: { abort: AbortController; upkeep?: boolean } | null = null
-  let upkeepWanted = false
+  let chore: { abort: AbortController; upkeep?: Chore['upkeep'] } | null = null
+  let upkeepWanted: Chore['upkeep']
   /** Also when that could not be noted */
   let upkeepEnded = -Infinity
   const choreTried = new Map<string, number>()
@@ -181,7 +183,9 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
     if (!open) return
     if (chore) {
       // All wait for the one under way: a forget is short, the upkeep is not
-      if (chore.upkeep && (stops.waiting.length || uploads.waiting.some(j => !j.patient))) chore.abort.abort(GAVE_WAY)
+      const asked = [...stops.waiting, ...uploads.waiting].some(j => j.kind === 'restore' || nows.has(j.name))
+      const due = stops.waiting.length > 0 || uploads.waiting.some(j => !j.patient)
+      if (chore.upkeep === 'overdue' ? asked : chore.upkeep && due) chore.abort.abort(GAVE_WAY)
       return
     }
     while (startNext(stops));
@@ -308,6 +312,10 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
       if (!container) throw new Error('Docker does not tell when it last ran')
       lastRanAt = new Date(container.startedAt ?? NaN)
     }
+    // Also when no round saw it run, e.g. while backups were off on this server
+    const dir = sandboxDir(name)
+    const { at, estimated } = dir && !running ? lastRunning(null, dir) : { at: null, estimated: false }
+    if (at && !estimated && !(lastRanAt && lastRanAt.getTime() > Date.parse(at))) lastRanAt = new Date(at)
     let state = backupState(name)
     if (!state) return null
     const held = holdOf(name) !== null
@@ -375,9 +383,14 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
     const tried = (c: Chore) => choreTried.get(c.key) ?? 0
     chores = found.sort((a, b) => tried(a) - tried(b))
     if (!chores.length) choreTurn = now.getTime()
-    const near = (b: BoxView) => b.state.enabled && (nextSlot(b.state.schedule, now)?.getTime() ?? Infinity) - now.getTime() <= UPKEEP_CLEAR
+    const times = boxes.flatMap(b => b.state.backups.map(x => Date.parse(x.at))).filter(x => !isNaN(x))
+    try { if (times.length) noteFirstBackup(new Date(Math.min(...times)).toISOString()) } catch (err) { complain('the weekly upkeep', err) }
+    const overdue = upkeepOverdue(now)
+    const clear = overdue ? OVERDUE_CLEAR : UPKEEP_CLEAR
+    const near = (b: BoxView) => b.state.enabled && (nextSlot(b.state.schedule, now)?.getTime() ?? Infinity) - now.getTime() <= clear
     // Without a backup there may be no repository yet
-    upkeepWanted = upkeepDue(now) && now.getTime() - upkeepEnded >= DAY && boxes.some(b => b.state.backups.length > 0) && !boxes.some(near)
+    const wanted = upkeepDue(now) && now.getTime() - upkeepEnded >= DAY && times.length > 0 && !boxes.some(near)
+    upkeepWanted = !wanted ? undefined : overdue ? 'overdue' : 'due'
   }
 
   /** Starts the next chore, if it is a moment for one. */
@@ -386,8 +399,8 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
     if (uploads.running.size || stops.running.size || now < choresAfter) return false
     let next = chores.shift()
     if (!next && upkeepWanted && !uploads.waiting.length) {
-      upkeepWanted = false
-      next = { key: 'the weekly upkeep', run: upkeep, upkeep: true }
+      next = { key: 'the weekly upkeep', run: upkeep, upkeep: upkeepWanted }
+      upkeepWanted = undefined
     }
     if (!next) return false
     const { key, run } = next

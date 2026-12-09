@@ -9,7 +9,7 @@ vi.stubEnv('BACKUPS_DELETED_FILE', path.join(root, 'backups-deleted.json'))
 vi.stubEnv('BACKUP_UPKEEP_FILE', path.join(root, 'backup-upkeep.json'))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
-import { expire, expired, lastUpkeep, noteUpkeep, tidy, tidyDue, upkeepDue } from '../../../services/backup/upkeep'
+import { expire, expired, lastUpkeep, noteFirstBackup, noteUpkeep, tidy, tidyDue, upkeepDue, upkeepOverdue } from '../../../services/backup/upkeep'
 import { backupState, deletedSandboxes, newBackupState, recordDeleted, updateBackupState, writeBackupState, type BackupEntry } from '../../../services/backup/state'
 import { ResticError, type Restic, type Snapshot } from '../../../services/backup/restic'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
@@ -323,8 +323,22 @@ describe('the weekly upkeep', () => {
     noteUpkeep({ at: now.toISOString(), result: 'failed', message: 'x' })
     expect([DAY - 1, DAY].map(ms => upkeepDue(later(ms)))).toEqual([false, true])
   })
+  it('is overdue 14 days after the last that went well; before one, after the first backup', () => {
+    const at = (ms: number) => [upkeepOverdue(later(ms + 14 * DAY)), upkeepOverdue(later(ms + 14 * DAY + 1))]
+    expect(at(0)).toEqual([false, false])
+    noteFirstBackup(ago(0))
+    expect(lastUpkeep()).toBeNull()
+    expect(at(0)).toEqual([false, true])
+    noteFirstBackup(ago(-DAY)) // only the first
+    noteUpkeep({ at: later(5 * DAY).toISOString(), result: 'failed' })
+    expect(at(0)).toEqual([false, true])
+    noteUpkeep({ at: later(6 * DAY).toISOString(), result: 'ok' })
+    expect(at(6 * DAY)).toEqual([false, true])
+    noteUpkeep({ at: later(8 * DAY).toISOString(), result: 'failed' })
+    expect(at(6 * DAY)).toEqual([false, true])
+  })
   it('a damaged file is none', () => {
-    for (const text of ['{', '[]', 'null', '{}']) {
+    for (const text of ['{', '[]', 'null', '{}', '{"at":"soon","result":"ok"}']) {
       fs.writeFileSync(path.join(root, 'backup-upkeep.json'), text)
       expect(lastUpkeep()).toBeNull()
     }

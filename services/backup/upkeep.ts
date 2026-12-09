@@ -92,16 +92,42 @@ export interface UpkeepResult { at: string; result: 'ok' | 'failed'; message?: s
 const DAY = 24 * 3_600_000
 const upkeepFile = () => process.env.BACKUP_UPKEEP_FILE ?? '/app/data/backup-upkeep.json'
 
+/** In the file: the last result, and since when none went well (the last that did; before one, the first backup) */
+type UpkeepFile = Partial<UpkeepResult> & { since?: string }
+
+const isTime = (v: unknown): v is string => typeof v === 'string' && !isNaN(Date.parse(v))
+
+function readUpkeep(): UpkeepFile {
+  try { return JSON.parse(fs.readFileSync(upkeepFile(), 'utf8')) as UpkeepFile | null ?? {} } catch { return {} }
+}
+
+/** Since when none went well; null: no backup yet. */
+function upkeepSince({ since, at, result }: UpkeepFile): string | null {
+  return isTime(since) ? since : result === 'ok' && isTime(at) ? at : null
+}
+
+const writeUpkeep = (file: UpkeepFile) => writeFileAtomic(upkeepFile(), JSON.stringify(file, null, 2))
+
 /** How the last one went; null: none yet. */
 export function lastUpkeep(): UpkeepResult | null {
-  try {
-    const last = JSON.parse(fs.readFileSync(upkeepFile(), 'utf8')) as UpkeepResult | null
-    return last?.at && last.result ? last : null
-  } catch { return null }
+  const { at, result, message } = readUpkeep()
+  return isTime(at) && result ? { at, result, ...(message ? { message } : {}) } : null
 }
 
 export function noteUpkeep(result: UpkeepResult): void {
-  writeFileAtomic(upkeepFile(), JSON.stringify(result, null, 2))
+  writeUpkeep({ ...result, since: result.result === 'ok' ? result.at : upkeepSince(readUpkeep()) ?? undefined })
+}
+
+/** When the first backup was made, if that is not noted yet: the lists only have the newest. */
+export function noteFirstBackup(at: string): void {
+  const file = readUpkeep()
+  if (upkeepSince(file) === null) writeUpkeep({ ...file, since: at })
+}
+
+/** None went well for 14 days: it can wait for a quiet time no longer. */
+export function upkeepOverdue(now: Date): boolean {
+  const since = upkeepSince(readUpkeep())
+  return since !== null && now.getTime() - Date.parse(since) > 14 * DAY
 }
 
 /** A week after the last one; a day after one that failed (the storage may only have been away). */

@@ -433,6 +433,28 @@ describe('a round', () => {
       await round('03:00')
       expect(last('p9m-1')!.result).toBe('nothing_new')
     })
+    // Backups were off for the whole server meanwhile: no round saw it run
+    it.each([['deep_sleep'], ['exited']])('last-running.json says that it ran since (%s)', async status => {
+      for (const [name, time] of [['p9m-1', '8 20:00'], ['p9m-2', '8 02:00']]) {
+        make(name, {}, status, iso('7 12:00'))
+        fs.writeFileSync(path.join(dirOf(name), 'last-running.json'), JSON.stringify({ at: iso(time) }))
+      }
+      await round('03:00')
+      expect(stops.began).toEqual(['p9m-1'])
+      expect(last('p9m-2')!.result).toBe('nothing_new')
+    })
+    it('a last-running.json that is missing or damaged says nothing', async () => {
+      const texts = ['{', 'null', '{"at":"soon"}', '{"at":5}']
+      for (const [i, text] of texts.entries()) {
+        make(`p9m-${i}`, {}, 'deep_sleep')
+        fs.writeFileSync(path.join(dirOf(`p9m-${i}`), 'last-running.json'), text)
+      }
+      make('p9m-none', {}, 'deep_sleep')
+      for (const name of boxes.keys()) fs.writeFileSync(path.join(dirOf(name), 'apps.json'), '') // only an estimate
+      await round('03:00')
+      expect([...boxes.keys()].map(n => last(n)?.result)).toEqual(Array(5).fill('nothing_new'))
+      expect(console.error).not.toHaveBeenCalled()
+    })
     it('it is noted once, not in every round', async () => {
       make('p9m-1')
       await round('8 13:00')
@@ -674,7 +696,7 @@ describe('the weekly upkeep', () => {
     expect(r.upkeep).not.toHaveBeenCalled()
     await round(due)
     expect(r.upkeep).toHaveBeenCalledTimes(1)
-    expect(result()).toEqual({ at: iso(due), result: 'ok' })
+    expect(result()).toMatchObject({ at: iso(due), result: 'ok' })
     await round('15 12:02')
     expect(r.upkeep).toHaveBeenCalledTimes(1)
   })
@@ -705,12 +727,92 @@ describe('the weekly upkeep', () => {
     make('p9m-1', idle)
     r.upkeep.mockRejectedValue(new Error('a pack is damaged'))
     await round(due)
-    expect(result()).toEqual({ at: iso(due), result: 'failed', message: 'a pack is damaged' })
+    expect(result()).toMatchObject({ at: iso(due), result: 'failed', message: 'a pack is damaged' })
     expect(logged('a pack is damaged')).toHaveLength(1)
     await round('15 23:00')
     expect(r.upkeep).toHaveBeenCalledTimes(1)
     await round('16 12:02')
     expect(r.upkeep).toHaveBeenCalledTimes(2)
+  })
+  describe('overdue', () => {
+    /** A slot every hour, and nothing new at any */
+    const hourly = { schedule: { cron: '0 * * * *', timeZone: 'UTC' } }
+    const box = () => make('p9m-1', { ...idle, ...hourly }, 'deep_sleep')
+
+    it('after 14 days: half an hour without a slot will do', async () => {
+      box()
+      await round('22 11:59')
+      await round('22 12:30')
+      expect(r.upkeep).not.toHaveBeenCalled()
+      await round('22 13:01')
+      expect(r.upkeep).toHaveBeenCalledTimes(1)
+      expect(result()).toMatchObject({ at: iso('22 13:01'), result: 'ok' })
+    })
+    it('still not during a job', async () => {
+      box()
+      make('p9m-2', { ...idle, backups: [], aheadAt: undefined })
+      await round('22 13:01')
+      expect(ups.running()).toEqual(['p9m-2'])
+      expect(r.upkeep).not.toHaveBeenCalled()
+    })
+    it('one that failed does not count', async () => {
+      box()
+      r.upkeep.mockRejectedValueOnce(new Error('no'))
+      await round('22 13:01')
+      await round('23 13:02')
+      expect(r.upkeep).toHaveBeenCalledTimes(2)
+    })
+    it('without one yet: 14 days after the first backup, also when that is gone', async () => {
+      fs.rmSync(FILE)
+      make('p9m-1', hourly, 'deep_sleep')
+      await round('8 12:01')
+      const newer = entry('20 03:04')
+      updateBackupState('p9m-1', x => ({ ...x, backups: [newer], tidied: newer.id }))
+      s.stop()
+      s = backupScheduler(deps) // Purgatorium was restarted
+      now = at('22 03:01')
+      s.start()
+      await settle()
+      expect(r.upkeep).not.toHaveBeenCalled()
+      await round('22 04:01')
+      expect(r.upkeep).toHaveBeenCalledTimes(1)
+    })
+    it('what comes due waits for it', async () => {
+      let end!: () => void, signal!: AbortSignal
+      r.upkeep.mockImplementation(sig => { signal = sig!; return new Promise(res => { end = res }) })
+      box()
+      await round('22 12:01')
+      make('p9m-2', { ...idle, aheadAt: iso('22 11:30'), schedule: { cron: '0 13 * * *', timeZone: 'UTC' } })
+      make('p9m-3', { ...idle, aheadAt: iso('22 10:30'), schedule: { cron: '0 14 * * *', timeZone: 'UTC' } })
+      await round('22 13:00')
+      expect(signal.aborted).toBe(false)
+      expect([stops.began, ups.began]).toEqual([[], []])
+      end()
+      await settle()
+      expect([stops.began, ups.began]).toEqual([['p9m-2'], ['p9m-3']])
+    })
+    it('or is missed', async () => {
+      r.upkeep.mockImplementation(() => new Promise(() => {}))
+      box()
+      await round('22 12:01')
+      make('p9m-2', { ...idle, aheadAt: iso('22 11:30'), schedule: { cron: '0 13 * * *', timeZone: 'UTC' } })
+      await round('22 13:00')
+      await round('22 14:01')
+      expect(last('p9m-2')!.result).toBe('missed')
+      expect(stops.began).toEqual([])
+    })
+    it.each<[string, () => unknown]>([
+      ['a restore', () => s.queueRestore('x', async () => {})],
+      ['Back up now', () => s.backUpNow('p9m-1')],
+    ])('%s still ends it: someone waits for that', async (_, ask) => {
+      let signal!: AbortSignal
+      r.upkeep.mockImplementation(sig => { signal = sig!; return new Promise(() => {}) })
+      box()
+      await round('22 12:01')
+      ask()
+      await settle()
+      expect(signal.aborted).toBe(true)
+    })
   })
   it('that cannot be noted on a full disk is not repeated every minute', async () => {
     make('p9m-1', idle)
