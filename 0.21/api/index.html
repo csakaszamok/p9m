@@ -1013,6 +1013,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../backups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../copy-sandbox/" class="md-nav__link">
         
   
@@ -1772,12 +1800,12 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/sandboxes</code></td>
-<td>List all sandboxes</td>
+<td>List all sandboxes; while <a href="../backups/">backups</a> are set up on the server each has <code>backup</code>: <code>enabled</code>, <code>last_success</code>, <code>problem</code></td>
 </tr>
 <tr>
 <td><code>GET</code></td>
 <td><code>/sandboxes/summary</code></td>
-<td>How many sandboxes: <code>quota</code>, <code>total</code>, <code>free</code>, <code>running</code>, <code>asleep</code>, <code>deep_sleep</code>, <code>archived</code>; your own (and <code>server_full</code>), or for the admin the whole server, <code>by_owner</code>, <code>server_limit</code> / <code>server_used</code> and <code>resources</code> (not with a token limited to one sandbox)</td>
+<td>How many sandboxes: <code>quota</code>, <code>total</code>, <code>free</code>, <code>running</code>, <code>asleep</code>, <code>deep_sleep</code>, <code>archived</code>; your own (and <code>server_full</code>), or for the admin the whole server, <code>by_owner</code>, <code>server_limit</code> / <code>server_used</code> and <code>resources</code> (not with a token limited to one sandbox); for the admin while backups are set up also <code>backups</code>: the last <code>upkeep</code>, the <code>deleted</code> sandboxes whose backups are kept, and a <code>problem</code></td>
 </tr>
 <tr>
 <td><code>GET</code></td>
@@ -1923,6 +1951,26 @@
 <td><code>DELETE</code></td>
 <td><code>/sandboxes/:name/mounts?target=/mnt/team</code></td>
 <td>Unmount it (admin only; also with <code>HOST_MOUNT_ROOTS</code> unset); the sandbox container is recreated</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/sandboxes/:name/backups</code></td>
+<td>The sandbox's <a href="../backups/#api">backups</a>: on or off, the schedule, the last backup and restore, the backups, and <code>can</code> (what the caller may do now); tokens too. 404 while backups are off on the server</td>
+</tr>
+<tr>
+<td><code>PUT</code></td>
+<td><code>/sandboxes/:name/backups</code></td>
+<td>Turn its backups on or change when (<code>enabled: true</code>, <code>cron</code>, <code>time_zone</code>: the admin's own sandboxes only), or off (<code>enabled: false</code>, anyone's) (admin)</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/sandboxes/:name/backups</code></td>
+<td>Back up now (admin); 202</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/sandboxes/:name/backups/:id/restore</code></td>
+<td>Restore one of its backups (admin): <code>{"in_place": true, "confirm": "&lt;its name&gt;"}</code>, or <code>{"as": "&lt;new name&gt;"}</code> for a new sandbox, left stopped (another's with its owner's permission: 403 <code>consent_required</code> with the <code>url</code> otherwise); 202</td>
 </tr>
 <tr>
 <td><code>DELETE</code></td>

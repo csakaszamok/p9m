@@ -1013,6 +1013,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../backups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../copy-sandbox/" class="md-nav__link">
         
   
@@ -1644,6 +1672,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#goals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Goals
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#open-not-yet-scheduled" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1725,6 +1764,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#goals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Goals
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#open-not-yet-scheduled" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1753,6 +1803,16 @@
 
 
 <h1 id="purgatorium-roadmap">Purgatorium roadmap<a class="headerlink" href="#purgatorium-roadmap" title="Permanent link">&para;</a></h1>
+<h2 id="goals">Goals<a class="headerlink" href="#goals" title="Permanent link">&para;</a></h2>
+<p>For a team that outgrows one server. It builds on <a href="../backups/">backups</a>: moving a sandbox to another server is a backup restored there.</p>
+<ul>
+<li><strong>Several servers, one Purgatorium.</strong> Today a second server is a second Purgatorium, with its own address, users and quotas. Next: one Purgatorium whose sandboxes run on several Docker servers, each sandbox on one of them, under the same domain and sign-in. Without Kubernetes; a sandbox whose server fails is restored from its backup on another, it does not fail over by itself. To work out:</li>
+<li>reaching a sandbox on another server: its frpc already connects out to its frps, so frps can be on the server with Traefik;</li>
+<li>what is tied to the local Docker today: the Docker socket, <code>traefik-net</code>, the sandbox's files in <code>opt/sandboxes</code>, Traefik's Docker provider, Sablier's sleep and wake, the disk measurement, the registry caches; probably a small agent on each server, so that no Docker port is open;</li>
+<li>which server a new sandbox goes to (room, or the admin's choice: an <em>experiments</em> and a <em>production</em> server), and the quotas over all of them;</li>
+<li>moving a sandbox between servers with its name and addresses kept;</li>
+<li>what still works while the main server is down.</li>
+</ul>
 <h2 id="open-not-yet-scheduled">Open, not yet scheduled<a class="headerlink" href="#open-not-yet-scheduled" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>A gVisor runtime, for hosts without KVM.</strong> The <code>kata</code> runtime (done: see <a href="../runtimes-templates/">Runtimes</a> and <a href="../security/#the-kata-runtime-a-vm-per-sandbox">Security</a>) needs <code>/dev/kvm</code>, so a plain VPS (Hetzner Cloud and similar) cannot run it. gVisor intercepts a sandbox's system calls in user space without hardware virtualization: weaker than a VM, stronger than a shared kernel. To work out: running dockerd inside it, the <code>docker_data</code> volume, and the same wiring as the other runtimes. Also open for Kata: ARM hosts (the runtime is x86_64 only today), and the isolation shown as a badge next to a sandbox's name (<code>dind</code> privileged, <code>sysbox</code> container, <code>kata</code> microVM).</li>
@@ -1774,11 +1834,12 @@
 <li>one rule for staying awake on every path: traffic in the last minute, not an open connection (today: every web request; a <code>-docker</code> connection while bytes go through it, never waking a sleeping one, since Docker Desktop reconnects to every context at once; SSH (<code>-shell-tcp</code>) while bytes go through it; any other <code>-tcp</code> connection not at all, though it wakes one);</li>
 <li>sandboxes that are meant to talk to each other (one's app using another's database) do it through the TLS TCP addresses; an opt-in shared network is not there.</li>
 <li><strong>The Hub, next steps.</strong> The <a href="../hub/">Hub</a> lists the apps builders publish with a label. Still open: a webhook when an app is published (Slack, n8n, a Lemmy bot, without an RSS reader in between); a Hub per team, with <strong>Teams</strong>; a Hub open on the internal network without signing in, for small installs without single sign-on; <code>p9m.publish.port</code> to choose which of an app's ports it opens.</li>
-<li><strong>Deploy from git.</strong> Today a sandbox gets its apps through <code>docker compose</code> (the API, SSH, the Docker CLI or an agent). Next: connect a repository, and a push builds the image and deploys it into the sandbox, like a self-hosted Vercel; optionally a preview sandbox per branch or pull request, which sleeps like any other and is archived when the branch is merged. To work out:</li>
-<li>where the build runs: in the sandbox's own Docker (its CPU and memory limits apply, and the image goes to the Purgatorium registry, which already scans pushes for secrets);</li>
-<li>how Purgatorium reaches the repository and hears about pushes: a webhook from GitHub/GitLab/Gitea, or polling, and a deploy key per sandbox;</li>
-<li>projects without a <code>Dockerfile</code> or a compose file: buildpacks (Nixpacks, Cloud Native Buildpacks), or refuse them with a clear message;</li>
-<li>build logs in the panel and the API, and what a failed build does to the running version (it keeps running).</li>
+<li><strong>Backups, next steps.</strong> Left open by the first release of <a href="../backups/">backups</a>:</li>
+<li>backups without a stop: a snapshot of the filesystem (ZFS, Btrfs, LVM), or the apps' own database dumps;</li>
+<li>Purgatorium's own state (<code>data</code>, <code>.env</code>, the certificates, the registry's images), so that a lost server is set up again with its users, tokens and settings too;</li>
+<li>a mark in the repository when a sandbox is deleted, so that restoring every sandbox on a new server leaves the deleted ones out;</li>
+<li>a test that regularly restores a backup and checks that its apps answer.</li>
+<li><strong>Deploy from git, as an image of its own.</strong> Not part of Purgatorium: a separate image, like Watchtower, that whoever wants it runs in their own sandbox next to their app. It looks for a newer version, backs up, updates the app's compose project, and goes back to the old version if the new one does not come up. It pulls, so it needs no webhook and no way into the sandbox.</li>
 <li><strong>Coding agents inside a sandbox.</strong> Today the agent runs on the user's machine and drives a sandbox from outside (a token for that sandbox and its Docker keys in the project's <code>.p9m</code> folder). Next: the agent itself runs in a sandbox, like Docker Sandboxes (<code>sbx</code>) on a laptop, but on the team's server: it works next to its apps, and what it builds is at a URL for colleagues at once, which neither Coder (a workspace for writing code) nor an SDK sandbox gives. To work out:</li>
 <li>an agent image: a foxglove variant with Claude Code, Node, <code>uv</code> and <code>gh</code> (not Docker's <code>sandbox-templates</code> image, which has no dockerd TLS listener, frpc or sshd), as a runtime next to <code>sysbox</code>; the user signs in over SSH at first;</li>
 <li>sleep: a sandbox now sleeps after <code>idle_timeout</code> without web traffic, so a working agent would be stopped; an agent session must count as activity (a heartbeat, or a watch on its SSH / <code>tmux</code> session);</li>

@@ -1,0 +1,2344 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Self-hosted sandboxes for your team and their AI agents">
+      
+      
+      
+        <link rel="canonical" href="https://csakaszamok.github.io/p9m/0.21/backups/">
+      
+      
+        <link rel="prev" href="../archive/">
+      
+      
+        <link rel="next" href="../copy-sandbox/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../media/logo.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Backups - Purgatorium (p9m)</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../media/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="deep-orange">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#backups" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Purgatorium (p9m)" class="md-header__button md-logo" aria-label="Purgatorium (p9m)" data-md-component="logo">
+      
+  <img src="../media/logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Purgatorium (p9m)
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Backups
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="deep-orange"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="deep-orange"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/csakaszamok/p9m" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    csakaszamok/p9m
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../install/" class="md-tabs__link">
+          
+  
+  
+  Getting started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../tutorials/" class="md-tabs__link">
+          
+  
+  
+  Tutorials
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../web-ui/" class="md-tabs__link">
+          
+  
+  
+  Using Purgatorium
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../agents/" class="md-tabs__link">
+          
+  
+  
+  Agents
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../api/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Purgatorium (p9m)" class="md-nav__button md-logo" aria-label="Purgatorium (p9m)" data-md-component="logo">
+      
+  <img src="../media/logo.svg" alt="logo">
+
+    </a>
+    Purgatorium (p9m)
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/csakaszamok/p9m" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    csakaszamok/p9m
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-sandbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    First sandbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../https/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTPS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutorials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/claude-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    With Claude Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/claude-code-cheatsheet/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code on one page
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/other-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    With any agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/hub/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Share on the Hub
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using Purgatorium
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Using Purgatorium
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../web-ui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web UI and sign-in
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runtimes-templates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtimes and templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sleep-wake/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sleep and wake
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../resources/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CPU, memory and disk
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deep-sleep/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deep sleep
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../archive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Delete = archive
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backups
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#for-owners" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        For owners
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="For owners">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#restoring" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Restoring
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#deleted-sandboxes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deleted sandboxes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#for-the-admin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        For the admin
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="For the admin">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#setting-up-the-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setting up the storage
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-is-backed-up-and-what-is-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is backed up, and what is not
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#when-they-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When they run
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-admins-panel-and-overview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The admin's panel and overview
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        API
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#after-losing-the-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        After losing the server
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="After losing the server">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-old-server-must-be-gone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The old server must be gone
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#if-a-restore-stops-half-way" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        If a restore stops half way
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../copy-sandbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Copy a sandbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../export-app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Export an app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../networking/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Isolation and TCP addresses
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../shell-and-logs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SSH, terminal and logs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../files/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hub/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hub
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../app-access/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    App access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Let your agent deploy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../claude-plugin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code plugin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../claude-desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude desktop app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Comparison
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#for-owners" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        For owners
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="For owners">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#restoring" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Restoring
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#deleted-sandboxes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deleted sandboxes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#for-the-admin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        For the admin
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="For the admin">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#setting-up-the-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setting up the storage
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-is-backed-up-and-what-is-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is backed up, and what is not
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#when-they-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When they run
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-admins-panel-and-overview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The admin's panel and overview
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        API
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#after-losing-the-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        After losing the server
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="After losing the server">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-old-server-must-be-gone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The old server must be gone
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#if-a-restore-stops-half-way" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        If a restore stops half way
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="backups">Backups<a class="headerlink" href="#backups" title="Permanent link">&para;</a></h1>
+<p>A sandbox can be backed up on a schedule, to storage off the server, and restored from the browser: in place, or as a new sandbox. <strong>Whoever owns the sandbox decides</strong> whether it is backed up and when. The backups are made with <a href="https://restic.net">restic</a>: encrypted, and storing only what changed since the last one.</p>
+<p>A consistent backup needs the sandbox stopped, so the owner picks a time when that is fine. Most of the data is uploaded in the two hours before, while the sandbox runs; at the chosen time it stops, the rest goes up, and it starts again, usually within a minute or two. A sandbox that is asleep is backed up without being started.</p>
+<p>Backups are off until the admin sets up the storage, and off for each sandbox until its owner turns them on. They are not the <a href="../archive/">archive</a> made when a sandbox is deleted, nor a <a href="../copy-sandbox/">copy</a>: those stay as they are.</p>
+<h2 id="for-owners">For owners<a class="headerlink" href="#for-owners" title="Permanent link">&para;</a></h2>
+<p>The <strong>Backups</strong> page is on the users' address: <code>https://sbx.&lt;domain&gt;/backups</code> (<code>USER_HOST</code>). Sign in there in the browser. Ask Claude Code about backups and it gives the link. Only the owner, signed in on that page, can turn backups on or restore one: no token and no coding agent can. Agents can read the state (see <a href="#api">API</a>).</p>
+<p>The page lists your sandboxes, each with its backups:</p>
+<div class="highlight"><pre><span></span><code>shop    On   Every day at 03:00 Europe/Budapest      [Change…]
+Last    9 Dec 03:04, stopped for 1 min 10 s          [Back up now]
+Backups 9 Dec 03:04                                  [Restore…]
+        8 Dec 03:03                                  [Restore…]
+</code></pre></div>
+<p><strong>Turn on…</strong> offers <em>every day</em> at a time, <em>every week</em> on a day at a time, or <em>cron</em> (five fields: minute, hour, day, month, weekday). The time zone is your browser's when you save, and is shown with the schedule. Turning backups on says what it means:</p>
+<blockquote>
+<p>At this time the sandbox stops, usually for a minute or two. What was only in memory is lost, and a container without a restart policy does not start again by itself. Its data goes, encrypted, to the storage the administrator set up.</p>
+</blockquote>
+<p>Turning them on is also your permission for the data to go to that storage. The first upload starts at once, while the sandbox runs; the first stop is at the chosen time. <strong>Back up now</strong> makes the first backup at once instead.</p>
+<ul>
+<li><strong>Turn off</strong> stops new backups. The backups it has are kept.</li>
+<li><strong>Back up now</strong> makes one at once, whatever the time and the schedule.</li>
+<li>The administrator limits how often (<code>BACKUP_MIN_INTERVAL</code>, a day by default): a schedule that fires more often is refused. <strong>Back up now</strong> is not limited.</li>
+<li>A failed or missed backup shows ⚠ with the reason. <em>Missed</em> means its stop could not begin within an hour of the chosen time (the upload was not done, the queue was too long, or Purgatorium was down); the upload goes on, so the next one is quicker. <em>Nothing new</em>: it was not started since its last backup.</li>
+<li>A visit to one of its addresses while it is backed up gets a waiting page (<em>being backed up</em>), and the app once that is done. A sandbox that was asleep and visited meanwhile is woken afterwards.</li>
+<li>A backup gives up after <code>BACKUP_MAX_STOP</code> (30 minutes by default) and starts the sandbox again; what was uploaded counts for the next one.</li>
+</ul>
+<h3 id="restoring">Restoring<a class="headerlink" href="#restoring" title="Permanent link">&para;</a></h3>
+<p><strong>Restore…</strong> next to a backup offers two ways:</p>
+<ul>
+<li><strong>As a new sandbox</strong> (the default, since it loses nothing): give it a name. It is made with the backup's data, and left stopped. It needs a free running place while it is made, as any new sandbox does. Before you start it, check its apps' settings: they may write to the same outside database, or send the same mail, as the original.</li>
+<li><strong>In place:</strong> the sandbox goes back to that moment. Type its name to confirm. What it holds now is backed up first, and that backup is kept for seven days in addition to the others; it is listed with the date it is kept until. Its name, addresses, certificates, keys, tokens and settings stay as they are now, and so do secrets brought with <code>/p9m:teleport</code>. It is started again if it was running.</li>
+</ul>
+<p>A restore goes before every backup that waits. While it runs, the sandbox cannot be started. <strong>If it fails half way, the sandbox stays stopped</strong>: the page says so, and offers the same or another backup to restore. A visit then gets <em>Sandbox is stopped</em>.</p>
+<p>A backup can be restored only onto the same runtime, and only if this server's sandbox image is the backup's or newer. A sandbox made from a template the server no longer has cannot be restored as new until the administrator puts the template back.</p>
+<p>To get a single file back, restore as a new sandbox and take the file from there.</p>
+<h3 id="deleted-sandboxes">Deleted sandboxes<a class="headerlink" href="#deleted-sandboxes" title="Permanent link">&para;</a></h3>
+<p>When you delete a sandbox that has backups, they are kept for <code>BACKUP_KEEP_DELETED</code> (30 days by default). They are listed below your other sandboxes, under <em>Deleted sandboxes</em>, with the date they are kept until, and can be restored as a new sandbox. A new sandbox with the deleted one's name sees none of its backups.</p>
+<h2 id="for-the-admin">For the admin<a class="headerlink" href="#for-the-admin" title="Permanent link">&para;</a></h2>
+<h3 id="setting-up-the-storage">Setting up the storage<a class="headerlink" href="#setting-up-the-storage" title="Permanent link">&para;</a></h3>
+<p>One storage for the whole server, in <code>.env</code>, then <code>docker compose up -d</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>BACKUP_REPOSITORY</code></td>
+<td>(empty: off)</td>
+<td>Where the backups go, as restic names it: <code>s3:https://&lt;host&gt;/&lt;bucket&gt;</code>, <code>sftp:&lt;user&gt;@&lt;host&gt;:/&lt;folder&gt;</code>, another of restic's storages (<code>b2:</code>, <code>azure:</code>, <code>gs:</code>, <code>rest:</code>, <code>swift:</code>), or the full path of a folder on the host. Empty: backups are off and not shown</td>
+</tr>
+<tr>
+<td><code>BACKUP_PASSWORD</code></td>
+<td>(empty)</td>
+<td>The key the backups are encrypted with. With a repository but no password backups stay off, and Purgatorium warns at start</td>
+</tr>
+<tr>
+<td><code>BACKUP_MIN_INTERVAL</code></td>
+<td><code>24h</code></td>
+<td>How close together two scheduled backups of a user's sandbox may be. The admin's own sandboxes are not limited</td>
+</tr>
+<tr>
+<td><code>BACKUP_KEEP</code></td>
+<td><code>7</code></td>
+<td>Backups kept per sandbox</td>
+</tr>
+<tr>
+<td><code>BACKUP_KEEP_DELETED</code></td>
+<td><code>30d</code></td>
+<td>How long a deleted sandbox's backups are kept</td>
+</tr>
+<tr>
+<td><code>BACKUP_MAX_STOP</code></td>
+<td><code>30m</code></td>
+<td>The longest a backup may keep a sandbox stopped</td>
+</tr>
+</tbody>
+</table>
+<p>The storage's own credentials go in <code>backup/storage.env</code>, next to <code>docker-compose.yml</code>, as <code>KEY=value</code> lines. They are given to restic's container as its environment, and to nothing else. For SFTP, put the private key and a <code>known_hosts</code> file in <code>backup/ssh/</code> (mounted as restic's <code>~/.ssh</code>).</p>
+<p>An S3 example:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># .env</span>
+<span class="nv">BACKUP_REPOSITORY</span><span class="o">=</span>s3:https://s3.eu-central-1.amazonaws.com/acme-p9m-backups
+<span class="nv">BACKUP_PASSWORD</span><span class="o">=</span>&lt;a<span class="w"> </span>long<span class="w"> </span>random<span class="w"> </span>string&gt;
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><span class="c1"># backup/storage.env (chmod 600)</span>
+<span class="nv">AWS_ACCESS_KEY_ID</span><span class="o">=</span>&lt;access<span class="w"> </span>key&gt;
+<span class="nv">AWS_SECRET_ACCESS_KEY</span><span class="o">=</span>&lt;secret<span class="w"> </span>key&gt;
+</code></pre></div>
+<p><strong>Make the bucket first</strong>: restic waits for a bucket that does not exist, and Purgatorium gives up on the storage after five minutes. In an existing bucket Purgatorium makes the repository itself, with the first backup.</p>
+<div class="admonition danger">
+<p class="admonition-title">Keep <code>BACKUP_PASSWORD</code> somewhere other than this server</p>
+<p><strong>Without it the backups are unreadable</strong>, by you as well. If the server is lost, <code>.env</code> is lost with it. Keep a copy in a password manager or a safe, together with the storage's credentials.</p>
+</div>
+<p><strong>Use storage the server cannot erase.</strong> Whoever takes over the server has <code>storage.env</code>, and could delete the backups with it. Turn on S3 versioning with a lifecycle rule that removes old versions after a while, or S3 Object Lock, so that deleted backups can be brought back; give the server's key no right to delete versions. A folder on the server's own disk is lost with the server: use it only for another machine's disk mounted there.</p>
+<p>Purgatorium remembers, in <code>data/backup-repositories.json</code>, every repository it has reached (as a hash: <code>BACKUP_REPOSITORY</code> may hold a password). If one of them is later empty or missing (a disk that is not mounted, an emptied bucket), backups fail instead of starting a fresh repository there. To start a new one on purpose, delete that file: <strong>it forgets every remembered repository</strong>.</p>
+<p><code>check-host.sh</code>, run in the Purgatorium folder, warns while backups are off.</p>
+<h3 id="what-is-backed-up-and-what-is-not">What is backed up, and what is not<a class="headerlink" href="#what-is-backed-up-and-what-is-not" title="Permanent link">&para;</a></h3>
+<p>A backup holds every volume of the sandbox's compose project (its own Docker's images, containers and volumes, and <code>/root</code>, <code>/home</code>, <code>/srv</code>, <code>/opt</code>), and the files of its folder in <code>opt/sandboxes</code> (its compose file, certificates, keys and settings), with a manifest of its owner, runtime, template, limits and sleep times.</p>
+<p>Not in it:</p>
+<ul>
+<li><code>claude_secrets</code>, the secrets a project brought with <code>/p9m:teleport</code>: never backed up, emptied or loaded. Teleport again into a sandbox restored elsewhere.</li>
+<li>The sandbox's SSH host keys: a sandbox made from a backup gets new ones.</li>
+<li>Host folders the admin mounted into it (Mounts): the page says <em>Not backed up: the server's folders mounted into it</em>.</li>
+<li>What was only in memory.</li>
+<li><strong>Purgatorium's own folders</strong>: <code>data/</code>, <code>.env</code>, <code>certs/</code>, <code>backup/</code>, <code>dynamic/</code>, <code>opt/archive/</code> and the registry's images (the <code>registry_data</code> volume). Save them by other means, if you need more than the sandboxes after losing the server: the <a href="#after-losing-the-server">restore below</a> needs only the backups and the settings.</li>
+</ul>
+<h3 id="when-they-run">When they run<a class="headerlink" href="#when-they-run" title="Permanent link">&para;</a></h3>
+<ul>
+<li>The <strong>upload ahead</strong> of a running sandbox starts two hours before its chosen time; for a first backup, as soon as backups are turned on. At most two at once.</li>
+<li>The <strong>stop</strong> begins at the chosen time, at the latest an hour after it; at most two at once. It stops the sandbox, uploads what changed since the upload ahead, and starts it again. A sandbox that is asleep or in deep sleep is not started afterwards, and is backed up whenever its turn comes.</li>
+<li>While stopped for a backup, a sandbox keeps its running place, so starting it again cannot be refused.</li>
+<li>If it is started meanwhile (a visit that came just as it stopped), that backup is void and is made again.</li>
+<li><strong>If Purgatorium stops during a backup</strong>, at its next start it removes restic's leftover container and starts the sandboxes it had stopped. A sandbox being restored stays stopped, as a failed restore.</li>
+<li>Deleting a sandbox ends its backup or restore first.</li>
+</ul>
+<p>After each backup the older ones go: <code>BACKUP_KEEP</code> per sandbox, and a deleted sandbox's after <code>BACKUP_KEEP_DELETED</code>. Deleted means that this Purgatorium recorded its deletion (in <code>data/backups-deleted.json</code>): the backups of a sandbox that merely is not on this server are never removed. Weekly, when no backup is due for three hours, the <strong>upkeep</strong> frees space (<code>restic prune</code>) and checks the repository and 5% of its data (<code>restic check</code>). One that failed is tried again after a day; after 14 days without one that went well it waits only for 30 quiet minutes. How the last one went is in <code>data/backup-upkeep.json</code>.</p>
+<h3 id="the-admins-panel-and-overview">The admin's panel and overview<a class="headerlink" href="#the-admins-panel-and-overview" title="Permanent link">&para;</a></h3>
+<p>On a sandbox panel's <strong>Details</strong> tab, the admin has the same <strong>Backups</strong> section as the owner's page. The admin turns on backups only for the admin's own sandboxes (a user turns on theirs on their page), and can turn anyone's off, back one up now, and restore one in place. A user's sandbox is restored as a new one only with its owner's permission, as for <a href="../copy-sandbox/#the-owners-permission">copying</a>; a user's deleted sandbox only by its owner. The admin's own deleted sandboxes are restored on <code>/backups</code>, which the admin's session reaches too.</p>
+<p>The <strong>Overview</strong> page has a <strong>Backups</strong> section: every sandbox, whether its backups are on, its last success and its problem, the deleted sandboxes whose backups are kept and until when, and how the last upkeep went. A card at the top says how many sandboxes have a problem, and when the upkeep failed. The sandbox list shows ⚠ after the status of one whose backups have a problem.</p>
+<h3 id="api">API<a class="headerlink" href="#api" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET</code></td>
+<td><code>/sandboxes/:name/backups</code></td>
+<td>On or off, the schedule (<code>cron</code>, <code>time_zone</code>, <code>text</code>), the last backup and restore, the backups, and <code>can</code>: what the caller may do now. Anyone who sees the sandbox, tokens too; 404 while backups are off on the server</td>
+</tr>
+<tr>
+<td><code>PUT</code></td>
+<td><code>/sandboxes/:name/backups</code></td>
+<td><code>{"enabled": true, "cron": "0 3 * * *", "time_zone": "Europe/Budapest"}</code> turns them on or changes when, from now on; <code>{"enabled": false}</code> turns them off. Admin: on only for its own sandboxes</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/sandboxes/:name/backups</code></td>
+<td>Back up now (admin); 202</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/sandboxes/:name/backups/:id/restore</code></td>
+<td><code>{"in_place": true, "confirm": "&lt;its name&gt;"}</code>: in place; <code>confirm</code> is checked when given. <code>{"as": "&lt;new name&gt;"}</code>: as a new sandbox. Admin; 202. Another's as new without its owner's permission: 403 <code>consent_required</code> with the <code>url</code> to send them</td>
+</tr>
+</tbody>
+</table>
+<p>The changing ones are the admin's, with <code>ADMIN_TOKEN</code> or signed in: a personal access token only reads, even one the admin made; owners use their page. The sandbox list and record get a short <code>backup</code> field (<code>enabled</code>, <code>last_success</code>, <code>problem</code>), and the admin's <code>GET /sandboxes/summary</code> a <code>backups</code> field (<code>upkeep</code>, <code>deleted</code>, <code>problem</code>). Of the four routes, only <code>GET</code> is an MCP tool, <code>get_sandbox_backups</code>. Deleted sandboxes have no route: they are restored on <code>/backups</code>.</p>
+<h2 id="after-losing-the-server">After losing the server<a class="headerlink" href="#after-losing-the-server" title="Permanent link">&para;</a></h2>
+<p>On a new server, set up Purgatorium with the old one's <code>BACKUP_REPOSITORY</code>, <code>BACKUP_PASSWORD</code>, <code>backup/storage.env</code> (and <code>backup/ssh/</code>) and <code>SANDBOX_PREFIX</code>, and the templates the sandboxes were made from. Then, in the folder of <code>docker-compose.yml</code>:</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>p9m<span class="w"> </span>node<span class="w"> </span>/app/scripts/restore-backups.mjs<span class="w"> </span>list
+</code></pre></div>
+<p>lists the sandboxes the repository has backups of: name, owner, newest backup, backup id, and whether something of it is here already. It never makes a repository.</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>p9m<span class="w"> </span>node<span class="w"> </span>/app/scripts/restore-backups.mjs<span class="w"> </span>restore<span class="w"> </span>p9m-shop<span class="w"> </span>p9m-blog
+docker<span class="w"> </span>compose<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>p9m<span class="w"> </span>node<span class="w"> </span>/app/scripts/restore-backups.mjs<span class="w"> </span>restore<span class="w"> </span>--all
+</code></pre></div>
+<p>restores the newest backup of each one named (by name, name without the prefix, or backup id), or of all of them. Each comes back under its former name and owner, without the owner's permission (it is the same sandbox in its own place), and is left stopped; the owner's sandbox quota is not applied. It refuses a name that exists here. An owner who cannot sign in to this server is refused: add them to <code>OIDC_ALLOWED_*</code> first. A name that several sandboxes had (one deleted, then the name used again) needs the backup id from <code>list</code>. The exit code is 0 when all were restored, 1 when any was not, 2 for a wrong command line.</p>
+<p>What comes back: the data, the backup id and schedule, the app names it was granted (one that clashes here is listed, not active), the SSH keys it was made with, the passwords its template generated, and its template's stack. What is new: its certificates, SSH host keys, generated SSH key (download it again), tokens and registry password. A project tied to it with <code>/p9m:init</code> needs <code>/p9m:init</code> again. The owner's own SSH keys come back only with the old <code>data/ssh-keys.json</code>. Host folders it had mounted are only listed: add them again under Mounts, since this server's folders may differ.</p>
+<p><strong><code>--all</code> also brings back sandboxes deleted on the old server</strong> whose backups were still kept: the repository does not know of a deletion. Delete them again. <code>list</code> shows them like the others, usually with an older newest backup.</p>
+<h3 id="the-old-server-must-be-gone">The old server must be gone<a class="headerlink" href="#the-old-server-must-be-gone" title="Permanent link">&para;</a></h3>
+<p><strong>Two servers must never write for one sandbox.</strong> So, without more, a sandbox restored by the script is marked as another server's (<code>foreign</code> in its <code>backup.json</code>): this server makes and forgets none of its backups, and its backups cannot be turned on, nor can it be restored in place (that begins with a backup; only a restore that failed can be done again), until you confirm that the old server will never run again:</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>p9m<span class="w"> </span>node<span class="w"> </span>/app/scripts/restore-backups.mjs<span class="w"> </span>old-server-is-gone<span class="w"> </span>p9m-shop
+docker<span class="w"> </span>compose<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>p9m<span class="w"> </span>node<span class="w"> </span>/app/scripts/restore-backups.mjs<span class="w"> </span>old-server-is-gone<span class="w"> </span>--all
+</code></pre></div>
+<p>That takes the mark off, and turns its backups on if they were on at its last backup, with the same schedule. If you already know the old server is gone, restore with the flag instead:</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>p9m<span class="w"> </span>node<span class="w"> </span>/app/scripts/restore-backups.mjs<span class="w"> </span>restore<span class="w"> </span>--all<span class="w"> </span>--old-server-is-gone
+</code></pre></div>
+<p>The repository shows how backups were set at the last backup, not later: if the owner turned them off after it, they come back on. Its owner can turn them off on the page.</p>
+<p>A marked sandbox that is deleted here leaves its backups in the storage: this server records no deletion for it, so they are never removed. Confirm with <code>old-server-is-gone</code> before deleting one, or remove its backups by hand.</p>
+<h3 id="if-a-restore-stops-half-way">If a restore stops half way<a class="headerlink" href="#if-a-restore-stops-half-way" title="Permanent link">&para;</a></h3>
+<p>While the script restores a sandbox, its page shows it as failed: do not delete it then. If a restore fails, or the script is stopped (Ctrl-C), the sandbox stays held, as failed, and does not start. Restore it again in place, on its Backups page (or with the API), or delete it and run the script again. If the script was killed outright, so that it could not note the failure, restoring in place is refused: delete the sandbox and run the script again.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../archive/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Delete = archive">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Delete = archive
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../copy-sandbox/" class="md-footer__link md-footer__link--next" aria-label="Next: Copy a sandbox">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Copy a sandbox
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      AGPL-3.0 · Based on Purgatorium (p9m)
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.footer", "search.suggest", "search.highlight", "content.code.copy", "toc.follow"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+    
+  </body>
+</html>

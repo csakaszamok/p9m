@@ -1028,6 +1028,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../backups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../copy-sandbox/" class="md-nav__link">
         
   
@@ -1930,6 +1958,16 @@
 <td><code>REGISTRY_CACHE_TTL</code></td>
 <td><code>720h</code> (30 days)</td>
 <td>How long the sandboxes' Docker Hub cache (<code>registry-cache</code>) and ghcr.io cache (<code>registry-cache-ghcr</code>) keep an image, counted from its <strong>first</strong> download: pulling it again does not extend it, so an image is downloaded again once its time is up, even in the middle of a workshop. In hours (<code>168h</code> = 7 days); <code>0</code> keeps everything for ever (the cache only grows: watch the disk). Not in hours (e.g. <code>7d</code>): the cache does not start, and the sandboxes pull from Docker Hub directly</td>
+</tr>
+<tr>
+<td><code>BACKUP_REPOSITORY</code>, <code>BACKUP_PASSWORD</code></td>
+<td>(empty: off)</td>
+<td>Scheduled backups of the sandboxes, with restic: where they go (<code>s3:https://&lt;host&gt;/&lt;bucket&gt;</code>, <code>sftp:…</code>, or a folder on the host) and the key they are encrypted with; the storage's credentials go in <code>backup/storage.env</code>. <strong>Keep <code>BACKUP_PASSWORD</code> somewhere other than this server</strong>: without it the backups are unreadable. See <a href="../backups/">Backups</a></td>
+</tr>
+<tr>
+<td><code>BACKUP_MIN_INTERVAL</code>, <code>BACKUP_KEEP</code>, <code>BACKUP_KEEP_DELETED</code>, <code>BACKUP_MAX_STOP</code></td>
+<td><code>24h</code>, <code>7</code>, <code>30d</code>, <code>30m</code></td>
+<td>How close together a user's scheduled backups may be, how many are kept per sandbox, how long a deleted sandbox's are kept, and the longest a backup may keep a sandbox stopped (see <a href="../backups/#setting-up-the-storage">Backups</a>)</td>
 </tr>
 </tbody>
 </table>

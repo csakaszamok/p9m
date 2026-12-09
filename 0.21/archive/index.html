@@ -16,7 +16,7 @@
         <link rel="prev" href="../deep-sleep/">
       
       
-        <link rel="next" href="../copy-sandbox/">
+        <link rel="next" href="../backups/">
       
       
         
@@ -1028,6 +1028,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../backups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../copy-sandbox/" class="md-nav__link">
         
   
@@ -1694,6 +1722,7 @@
 <li>only then removes the containers, the volumes and <code>opt/sandboxes/&lt;owner&gt;/&lt;name&gt;/</code> (and the owner's directory once it is empty). If any archive step fails nothing is removed and the call returns 500.</li>
 </ol>
 <p>Afterwards the name is free again and the sandbox URL returns 404. Archives are never pruned automatically; expect a few hundred MB per sandbox, more with large images.</p>
+<p>If the sandbox had <a href="../backups/">backups</a>, they are kept as well, for <code>BACKUP_KEEP_DELETED</code> (30 days by default): its owner restores one as a new sandbox on the Backups page, which is easier than restoring the archive by hand below. A new sandbox with its name sees none of them.</p>
 <p>The volume tarballs are the volumes as they were, so whatever root in the sandbox put there is in them too: setuid files and, from a <code>sysbox</code> or <code>dind</code> sandbox, device nodes. Treat them as untrusted. Restore them only onto a <code>nosuid,nodev</code> filesystem, or, as below, strip setuid and setgid bits and device nodes (other than the 0:0 overlay whiteouts) right after extracting, the sweep export-restore runs.</p>
 <p>Restoring by hand:</p>
 <div class="highlight"><pre><span></span><code><span class="nv">A</span><span class="o">=</span>opt/archive/alice@example.com/p9m-alice-2026-09-26T21-47-01-401Z
@@ -1762,13 +1791,13 @@ docker<span class="w"> </span>compose<span class="w"> </span>-f<span class="w"> 
         
         
           
-          <a href="../copy-sandbox/" class="md-footer__link md-footer__link--next" aria-label="Next: Copy a sandbox">
+          <a href="../backups/" class="md-footer__link md-footer__link--next" aria-label="Next: Backups">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Copy a sandbox
+                Backups
               </div>
             </div>
             <div class="md-footer__button md-icon">

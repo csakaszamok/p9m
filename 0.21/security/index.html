@@ -1013,6 +1013,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../backups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../copy-sandbox/" class="md-nav__link">
         
   
@@ -1761,7 +1789,8 @@
 <li>users see and change only their own sandboxes, through the UI, the API or a personal access token; the admin sees all;</li>
 <li>a sandbox's web apps open only for its owner (and the admin) unless labelled <code>domain</code> or <code>public</code> (<a href="../app-access/">App access</a>);</li>
 <li>with an <code>https://</code> <code>PUBLIC_URL</code>, Purgatorium refuses to start with default secrets; <code>docker compose</code> does not start without an <code>ADMIN_TOKEN</code>, and Purgatorium does not start with OIDC open to anyone (<code>OIDC_ALLOW_ANYONE=true</code> aside);</li>
-<li>the direct plain-HTTP API port <code>8081</code> listens on the host only (<code>P9M_API_BIND</code>): from elsewhere everything goes through Traefik.</li>
+<li>the direct plain-HTTP API port <code>8081</code> listens on the host only (<code>P9M_API_BIND</code>): from elsewhere everything goes through Traefik;</li>
+<li><a href="../backups/">backups</a> are encrypted before they leave the server, and listed by a random id, never by name, so a new sandbox with a deleted one's name sees none of its backups; only the owner, signed in in the browser, and the admin turn them on or off or restore one: no token and no agent in a sandbox can switch them off or destroy them. Keep <code>BACKUP_PASSWORD</code> off the server, and use storage the server cannot erase.</li>
 </ul>
 <p><strong>On every server</strong>: install <a href="https://github.com/nestybox/sysbox">sysbox</a> on the host. Only <code>sysbox</code> is allowed by default (<code>ALLOWED_RUNTIMES</code>), so nobody can create a privileged <code>dind</code> sandbox; without sysbox no sandbox can be created at all. <strong>The <code>dind</code> runtime is for development only</strong> (a laptop, Docker Desktop): never allow it on a server. For code you do not trust, add the <a href="#the-kata-runtime-a-vm-per-sandbox"><code>kata</code> runtime</a>. <code>check-host.sh</code> tells whether sysbox works on the machine, and, run in the <code>p9m</code> folder, lists what else is not secure. Sandboxes that already exist keep their runtime: recreate the <code>dind</code> ones.</p>
 <p>What it does not do:</p>
@@ -1785,7 +1814,7 @@
 <li><strong>Host tools must treat sandbox data as untrusted.</strong> A backup, restore or scan tool that runs as root over a sandbox's volumes should not follow its symlinks, trust its permission bits, or open its device files.</li>
 <li><strong>On a host that also runs <code>sysbox</code> sandboxes,</strong> the <code>nosuid,nodev</code> data root disables setuid programs in their <code>/opt</code>, <code>/home</code>, <code>/root</code> and <code>/srv</code> volumes too (a setuid program such as <code>sudo</code> there stops working). <code>check-host.sh</code> notes this as information.</li>
 </ul>
-<p>On every runtime, <code>kata</code> or not, Purgatorium treats what it copies out of a sandbox as untrusted. An archive (a <code>0700</code> directory) keeps the sandbox's configuration as regular files only: no device nodes, no links, no SSH host keys. Its volumes, though, are tarballs of the volumes as they were, setuid bits and device nodes included: restore them only onto a <code>nosuid,nodev</code> target, or strip setuid bits and device nodes right after extracting, as export-restore does (see <a href="../archive/">Delete = archive</a>). Cloning drops device nodes other than whiteouts. Export-restore strips setuid and setgid bits and device nodes after each extract.</p>
+<p>On every runtime, <code>kata</code> or not, Purgatorium treats what it copies out of a sandbox as untrusted. An archive (a <code>0700</code> directory) keeps the sandbox's configuration as regular files only: no device nodes, no links, no SSH host keys. Its volumes, though, are tarballs of the volumes as they were, setuid bits and device nodes included: restore them only onto a <code>nosuid,nodev</code> target, or strip setuid bits and device nodes right after extracting, as export-restore does (see <a href="../archive/">Delete = archive</a>). Cloning, and restoring a backup, drop device nodes other than whiteouts. Export-restore strips setuid and setgid bits and device nodes after each extract.</p>
 <p>Limits of the runtime itself: x86_64 only, and the host needs KVM (bare metal, or a VM with nested virtualization; not Hetzner Cloud or a similar plain VPS).</p>
 <p>In short, run it for a team, on a server you can rebuild, best behind a VPN or with the sign-in limited to your domain. For untrusted code (public sign-up, code from strangers), use the <code>kata</code> runtime on a KVM host, or a microVM-based service; on a host without KVM a gVisor runtime is on the <a href="../roadmap/">roadmap</a>.</p>
 <p>Found a vulnerability? See <a href="https://github.com/csakaszamok/p9m/blob/main/SECURITY.md">SECURITY.md</a>.</p>

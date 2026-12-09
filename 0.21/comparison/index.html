@@ -1013,6 +1013,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../backups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../copy-sandbox/" class="md-nav__link">
         
   
@@ -2013,7 +2041,7 @@
 <tr>
 <td>Production features</td>
 <td>Global edge, autoscaling, managed databases, backups, zero operations</td>
-<td>None of these: one host, you run it</td>
+<td>Scheduled, encrypted <a href="../backups/">backups</a> of each sandbox, off the server; none of the rest: one host, you run it</td>
 </tr>
 </tbody>
 </table>
@@ -2075,7 +2103,7 @@
 </tr>
 <tr>
 <td>A preview per pull request</td>
-<td>not yet (<a href="../roadmap/">roadmap</a>)</td>
+<td>no</td>
 <td>yes (GitHub, GitLab, Bitbucket, Gitea)</td>
 <td>yes (GitHub)</td>
 <td>no</td>
@@ -2093,7 +2121,7 @@
 <h2 id="where-purgatorium-is-weaker">Where Purgatorium is weaker<a class="headerlink" href="#where-purgatorium-is-weaker" title="Permanent link">&para;</a></h2>
 <ol>
 <li><strong>Isolation against hostile code needs the <code>kata</code> runtime and a KVM host.</strong> The <code>dind</code> runtime runs the sandbox <code>privileged</code>: root inside a sandbox can escape to the host. That is fine for colleagues and their own agents, not for strangers. The <code>sysbox</code> runtime removes <code>privileged</code> and is used in production, but still shares the host's kernel. The <strong><code>kata</code></strong> runtime puts each sandbox in a lightweight VM with its own kernel, but needs a host with KVM (not a plain VPS), is x86_64 only, and leaves a residual risk on the host (<a href="../security/#the-kata-runtime-a-vm-per-sandbox">Security</a>).</li>
-<li><strong>One host for now.</strong> No multi-host scheduling and no warm pool; a new sandbox takes about 10 seconds once its images are pulled (the first one on a new server a minute or two), a wake from deep sleep about 30. <strong>Kubernetes support</strong> is on the roadmap.</li>
+<li><strong>One host for now.</strong> No multi-host scheduling and no warm pool; a new sandbox takes about 10 seconds once its images are pulled (the first one on a new server a minute or two), a wake from deep sleep about 30. <strong>Several servers</strong> under one Purgatorium are a goal on the <a href="../roadmap/">roadmap</a>.</li>
 <li><strong>Sleep stops the containers.</strong> On wake the stack restarts by its restart policies; what was only in memory is gone.</li>
 <li><strong>Missing pieces:</strong> no teams yet (a sandbox has one owner), no hard disk quota (only a warning above a disk limit; CPU and memory limits exist), no egress rules, no SDK (a REST API with an <a href="../api/#openapi-and-clients">OpenAPI document</a> to generate a client from, the Docker CLI and <a href="../agent-guide/">agent-guide.md</a>).</li>
 <li><strong>A young, small project:</strong> no community yet, no external security audit.</li>

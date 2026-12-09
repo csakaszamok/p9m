@@ -1120,6 +1120,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../backups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../copy-sandbox/" class="md-nav__link">
         
   
@@ -1844,7 +1872,7 @@
 <p>Purgatorium has a small web UI (<code>http://p9m.&lt;HOST_DOMAIN&gt;</code>, or <code>UI_HOST</code>) for creating and managing sandboxes without the API directly, alongside the REST API.</p>
 <div class="admonition note">
 <p class="admonition-title">Only the admin</p>
-<p>Users have no web UI: they get and use their sandboxes from Claude Code (<a href="../claude-plugin/"><code>/p9m:init</code></a>). A user who signs in sees only how to install the plugin; the sign-in is for approving <code>/p9m:init</code>, for the browser terminal of their own sandboxes' containers (the link <a href="../claude-plugin/"><code>/p9m:teleport</code></a> gives, see <a href="../shell-and-logs/">Shell and logs</a>), and for apps open only to signed-in people (see <a href="../app-access/">App access</a>). A user's sign-in reaches no API either: users work with tokens. What follows is the admin's UI.</p>
+<p>Users have no web UI: they get and use their sandboxes from Claude Code (<a href="../claude-plugin/"><code>/p9m:init</code></a>). A user who signs in sees only how to install the plugin; the sign-in is for approving <code>/p9m:init</code>, for the browser terminal of their own sandboxes' containers (the link <a href="../claude-plugin/"><code>/p9m:teleport</code></a> gives, see <a href="../shell-and-logs/">Shell and logs</a>), for apps open only to signed-in people (see <a href="../app-access/">App access</a>), and for the <strong>Backups</strong> page of their sandboxes (<code>/backups</code> on the users' address: turning backups on, and restoring one, see <a href="../backups/">Backups</a>). A user's sign-in reaches no API either: users work with tokens. What follows is the admin's UI.</p>
 <p>The users have an address of their own, <code>sbx.&lt;HOST_DOMAIN&gt;</code> by default (<code>USER_HOST</code>, see <a href="../configuration/">Configuration</a>): they sign in and approve <code>/p9m:init</code> there, and <code>UI_HOST</code> is the admin's only.</p>
 </div>
 <p>Two ways to sign in:</p>
@@ -1862,7 +1890,7 @@
 <h2 id="layout">Layout<a class="headerlink" href="#layout" title="Permanent link">&para;</a></h2>
 <p>The signed-in pages look like a cloud console. The <strong>app bar</strong> on top has the menu button (☰), the name and logo, a search field, the server's places, the GitHub card (the repository, its stars and forks, the version; not on a phone), the light / dark switch and the account menu (Simple | Advanced, About, Sign out). The <strong>left menu</strong> lists Overview, Sandboxes, All sandboxes (admin) and, under <em>Settings</em>, Access tokens and SSH keys; ☰ folds it to icons, remembered in that browser, and on a phone it slides in over the page. On a sandbox list the search filters the list as you type; on another page Enter opens <em>My sandboxes</em> filtered by what you typed (<code>/?q=…</code>). Clicking a sandbox opens its details in a drawer beside the list (over it, on a narrower screen), its name in the breadcrumb; ✕, Esc or the breadcrumb's first part closes it. The terminal and log pages keep a bar of their own, without the menu.</p>
 <h2 id="simple-and-advanced">Simple and Advanced<a class="headerlink" href="#simple-and-advanced" title="Permanent link">&para;</a></h2>
-<p>The account menu has a <strong>Simple | Advanced</strong> switch, remembered for the admin (starting in Advanced). Simple is for when you only want apps online: the left menu shows <em>Sandboxes</em> only (and <em>All sandboxes</em> for the admin); the list shows the name, status, <em>Sleeps in</em> and age; a new sandbox asks for a name and a template; a sandbox panel has <strong>Wake</strong> or <strong>Sleep</strong>, an <strong>App ports</strong> tab (the web address of each app and <strong>Let your agent deploy…</strong>: the Claude Code plugin or a zip for other agents, the same window as in Advanced, which adds its <strong>Options</strong>) and a <strong>Details</strong> tab (when it last ran, the sleep times, warnings, archiving). Advanced shows everything: Overview, tokens, SSH keys, the Terminal and Logs, and the Containers, Access, Files, Resources and Registry tabs. Simple only hides: what an account may do is the same in both, and the API and MCP do not change. <code>PUT /me/view</code> with <code>{"view": "simple"}</code> or <code>{"view": "advanced"}</code> sets it; <code>GET /me</code> returns it as <code>view</code>, and whether the account may switch as <code>view_switch</code>.</p>
+<p>The account menu has a <strong>Simple | Advanced</strong> switch, remembered for the admin (starting in Advanced). Simple is for when you only want apps online: the left menu shows <em>Sandboxes</em> only (and <em>All sandboxes</em> for the admin); the list shows the name, status, <em>Sleeps in</em> and age; a new sandbox asks for a name and a template; a sandbox panel has <strong>Wake</strong> or <strong>Sleep</strong>, an <strong>App ports</strong> tab (the web address of each app and <strong>Let your agent deploy…</strong>: the Claude Code plugin or a zip for other agents, the same window as in Advanced, which adds its <strong>Options</strong>) and a <strong>Details</strong> tab (when it last ran, the sleep times, warnings, the sandbox's <a href="../backups/">backups</a> while they are set up on the server, archiving). Advanced shows everything: Overview, tokens, SSH keys, the Terminal and Logs, and the Containers, Access, Files, Resources and Registry tabs. Simple only hides: what an account may do is the same in both, and the API and MCP do not change. <code>PUT /me/view</code> with <code>{"view": "simple"}</code> or <code>{"view": "advanced"}</code> sets it; <code>GET /me</code> returns it as <code>view</code>, and whether the account may switch as <code>view_switch</code>.</p>
 <h2 id="light-and-dark">Light and dark<a class="headerlink" href="#light-and-dark" title="Permanent link">&para;</a></h2>
 <p>The pages follow the device's light or dark setting until the account chooses one with the sun / moon button in the app bar; the choice is remembered for the account, so it holds on any computer. The sign-in page, before anyone is signed in, always follows the device. The page shown while a sandbox wakes up, the error pages, the terminal and the log view stay dark. <code>PUT /me/theme</code> with <code>{"theme": "light"}</code>, <code>"dark"</code> or <code>"system"</code> sets it; <code>GET /me</code> returns it as <code>theme</code> (<code>null</code>: the device decides).</p>
 <h2 id="app-names">App names<a class="headerlink" href="#app-names" title="Permanent link">&para;</a></h2>
