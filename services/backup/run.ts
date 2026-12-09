@@ -35,7 +35,7 @@ export interface RunDeps {
   resume: (name: string, kept: boolean) => Promise<void>
 }
 
-const SAFETY_MS = 7 * 24 * 3_600_000
+export const SAFETY_MS = 7 * 24 * 3_600_000
 const AHEAD_LIMIT_MS = 24 * 3_600_000
 /** Before it is stopped: for the storage to answer, and Docker */
 const PREPARE_LIMIT_MS = 15 * 60_000

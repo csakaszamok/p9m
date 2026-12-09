@@ -74,7 +74,7 @@ function noting(name: string, write: () => void): void {
 // ---- The backup
 
 /** Written by Purgatorium (writeManifest in run.ts), but it comes from the storage: every field is checked. */
-interface Manifest {
+export interface Manifest {
   owner: string
   backupId: string
   runtime: string
@@ -88,7 +88,7 @@ interface Manifest {
 
 const isAbove0 = (v: unknown): v is number => typeof v === 'number' && isFinite(v) && v > 0
 
-function readManifest(text: string | null): Manifest {
+export function readManifest(text: string | null): Manifest {
   let m: Record<string, unknown> | null = null
   try { m = JSON.parse(text ?? 'null') as Record<string, unknown> | null } catch { /* damaged */ }
   const str = (key: string) => {
@@ -135,15 +135,15 @@ export function imageRefusal(manifestImage: string, serverImage: string | null):
   return `This backup needs the sandbox image ${then.join('.')} or newer, and here it is ${now.join('.')}: Purgatorium has to be updated first`
 }
 
-function imageIn(compose: unknown): string | null {
+export function imageIn(compose: unknown): string | null {
   const image = (compose as { services?: { sandbox?: { image?: unknown } } } | null)?.services?.sandbox?.image
   return typeof image === 'string' ? image : null
 }
 
-interface Volume { volume: string; suffix: string }
+export interface Volume { volume: string; suffix: string }
 
 /** The sandbox's volumes that are in the backup; its others are left as they are. lacks: those only the backup has */
-function volumesToLoad(name: string, volumes: string[], backup: Backup): { load: Volume[]; lacks: string[] } {
+export function volumesToLoad(name: string, volumes: string[], backup: Pick<Backup, 'volumes'>): { load: Volume[]; lacks: string[] } {
   const has = (suffix: string) => volumes.includes(`${name}_${suffix}`)
   const lacks = backup.volumes.filter(suffix => !has(suffix))
   if (lacks.length === backup.volumes.length) throw new Error(`This backup has none of the volumes of ${name}${lacks.length ? `, only ${lacks.join(', ')}` : ''}`)
@@ -151,7 +151,7 @@ function volumesToLoad(name: string, volumes: string[], backup: Backup): { load:
 }
 
 /** Into a held sandbox, whose containers are removed: nothing can start it. emptying: from now on its data is not whole. */
-async function load(name: string, snapshot: string, volumes: Volume[], job: Job, d: RestoreDeps, emptying = () => {}): Promise<void> {
+export async function load(name: string, snapshot: string, volumes: Volume[], job: Job, d: Pick<RestoreDeps, 'down' | 'restic'>, emptying = () => {}): Promise<void> {
   const signal = job.abort.signal
   await orAbort(measurementDone(name), signal, 0) // its container has a volume open
   await orAbort(stillUsing(job, d.down(name)), signal, GRACE_MS)
@@ -326,11 +326,7 @@ async function asNew(found: FoundBackup, raw: string, name: string, owner: strin
 
 /** For POST /sandboxes, which checks them like anyone's: the manifest's settings, within what this owner may ask for. */
 function settingsFor(m: Manifest, owner: string, host: Limits): Record<string, unknown> {
-  const runtime = listRuntimes().find(r => r.name === m.runtime)
-  if (!runtime) throw new Error(`This backup is of a sandbox with the runtime ${JSON.stringify(m.runtime)}, which this server does not have`)
-  const refusal = imageRefusal(m.image, imageIn(runtime.docker_compose))
-  if (refusal) throw new Error(refusal)
-  if (!listTemplates().some(t => t.name === m.template)) throw new Error(`This backup is of a sandbox made from the template ${JSON.stringify(m.template)}, which this server no longer has: the administrator has to put it back`)
+  assertMakeable(m)
   const most = [host, ...(isAdminOwner(owner) ? [] : [resourceDefaults().ceiling])]
   const atMost = (key: keyof Limits, value: number) => Math.min(value, ...most.map(l => l[key]))
   return {
@@ -340,4 +336,13 @@ function settingsFor(m: Manifest, owner: string, host: Limits): Record<string, u
     ...(m.idleTimeout ? { idle_timeout: cappedSleepDefault('idle_timeout', m.idleTimeout, owner) } : {}),
     ...(m.deepSleepAfter ? { deep_sleep_after: cappedSleepDefault('deep_sleep_after', m.deepSleepAfter, owner) } : {}),
   }
+}
+
+/** Throws when this server cannot make a sandbox the backup's data can be loaded into: its runtime, image and template. */
+export function assertMakeable(m: Pick<Manifest, 'runtime' | 'image' | 'template'>): void {
+  const runtime = listRuntimes().find(r => r.name === m.runtime)
+  if (!runtime) throw new Error(`This backup is of a sandbox with the runtime ${JSON.stringify(m.runtime)}, which this server does not have`)
+  const refusal = imageRefusal(m.image, imageIn(runtime.docker_compose))
+  if (refusal) throw new Error(refusal)
+  if (!listTemplates().some(t => t.name === m.template)) throw new Error(`This backup is of a sandbox made from the template ${JSON.stringify(m.template)}, which this server no longer has: the administrator has to put it back`)
 }

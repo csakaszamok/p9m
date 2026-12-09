@@ -16,13 +16,15 @@ export interface Hold {
   wakeAfter: boolean
   /** Why what it is held for did not finish; it stays held */
   failed?: string
-  /** Of a restore: the backup of what the sandbox held before it. Without one nothing in it is emptied */
+  /** Of a restore: the backup of what the sandbox held before it. Without one nothing in it is emptied. NOTHING_HELD: it
+   * held nothing to keep (a sandbox brought back on a new server whose restore failed: scripts/restore-backups.mjs) */
   safety?: string
   /** No hold any more: it is over, and the sandbox is still to be started again (releaseHold) */
   resuming?: true
 }
 
 export const HOLD_FILE = 'hold.json'
+export const NOTHING_HELD = 'nothing'
 
 export class HeldError extends Error {
   code = 'HELD' as const
