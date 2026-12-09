@@ -31,8 +31,9 @@ jobs:
 
       - name: Install sysbox
         run: |
-          deb="sysbox-ce_${SYSBOX_VERSION}-0.linux_amd64.deb"
-          wget -q "https://downloads.nestybox.com/sysbox/releases/v${SYSBOX_VERSION}/$deb"
+          # From GitHub: downloads.nestybox.com redirects there now, where the file has no "-0" in its name
+          deb="sysbox-ce_${SYSBOX_VERSION}.linux_amd64.deb"
+          wget -q "https://github.com/nestybox/sysbox/releases/download/v${SYSBOX_VERSION}/$deb"
           # The installer restarts dockerd and refuses to while containers run
           docker rm -f $(docker ps -aq) 2>/dev/null || true
           sudo apt-get update -q
