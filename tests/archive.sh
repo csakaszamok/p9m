@@ -13,6 +13,8 @@
 #   TRAEFIK_URL    - default http://localhost
 
 set -euo pipefail
+# sbx: a command in a sandbox, also in one that is a VM (qemu)
+. "$(dirname "$0")/sandbox-exec.sh"
 
 P9M_API="${P9M_API:-http://localhost:8081}"
 P9M_TOKEN="${P9M_TOKEN:-abc123}"
@@ -45,8 +47,11 @@ pass "Created and serving: $FULL_NAME"
 
 # ── 2. Put a marker into the sandbox's Docker data volume ─────────────────────
 info "[2/4] Writing marker into /var/lib/docker (docker_data volume)..."
-docker exec "$FULL_NAME" sh -c "echo $MARKER > /var/lib/docker/p9m-marker"
-pass "Marker written: $MARKER"
+sbx "$FULL_NAME" sh -c "echo $MARKER > /var/lib/docker/p9m-marker"
+# A VM's (qemu) inner Docker data is an ext4 image file in the volume: the marker is inside it
+VM=; is_vm "$FULL_NAME" && VM=1
+WHERE=; [ -n "$VM" ] && WHERE=" (in the VM's inner Docker disk image)"
+pass "Marker written: $MARKER$WHERE"
 # What root in a sandbox could plant in its directory (under Kata it is host root there): not archived
 SBDIR=$(ls -d opt/sandboxes/*/"$FULL_NAME")
 mkfifo "$SBDIR/ssh-host-keys/p9m-fifo"
@@ -70,7 +75,12 @@ grep -q "\"name\": \"$FULL_NAME\"" "$LOCAL/manifest.json" || fail "manifest does
 [ -d "$LOCAL/config/certs" ] || fail "config/certs missing"
 TAR="$LOCAL/volumes/${FULL_NAME}_docker_data.tar.gz"
 [ -f "$TAR" ] || fail "volume archive missing: $TAR"
-[ "$(tar xzOf "$TAR" ./p9m-marker)" = "$MARKER" ] || fail "marker not found in volume archive"
+if [ -n "$VM" ]; then
+  # The image is as large as the disk limit, nearly all of it holes (zeros): read without them, the marker is in it
+  [ "$(tar xzOf "$TAR" ./p9m-docker.img | tr -d '\000' | grep -ac "$MARKER")" -ge 1 ] || fail "marker not found in the disk image in the volume archive"
+else
+  [ "$(tar xzOf "$TAR" ./p9m-marker)" = "$MARKER" ] || fail "marker not found in volume archive"
+fi
 pass "Archive has manifest, config, certs and the volume with the marker ($(du -h "$TAR" | cut -f1))"
 [ ! -e "$LOCAL/config/ssh-host-keys" ] || fail "config/ssh-host-keys was archived"
 [ "$(stat -c %a "$LOCAL")" = 700 ] || fail "archive dir is mode $(stat -c %a "$LOCAL"), expected 700"

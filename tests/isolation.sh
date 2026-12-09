@@ -15,6 +15,8 @@
 #   TRAEFIK_URL    - default http://localhost (https://localhost with HTTPS on; its certificate is not checked)
 
 set -euo pipefail
+# sbx: a command in a sandbox, also in one that is a VM (qemu)
+. "$(dirname "$0")/sandbox-exec.sh"
 export MSYS_NO_PATHCONV=1
 
 P9M_API="${P9M_API:-http://localhost:8081}"
@@ -61,14 +63,14 @@ info "[2/3] Collecting B's addresses..."
 [ -z "$(docker inspect -f '{{with index .NetworkSettings.Networks "traefik-net"}}{{.IPAddress}}{{end}}' "$FB")" ] || fail "$FB is on traefik-net"
 B_FRPS_IP=$(docker inspect -f '{{(index .NetworkSettings.Networks "traefik-net").IPAddress}}' "$FB-frps")
 B_SOCAT_IP=$(docker inspect -f '{{(index .NetworkSettings.Networks "traefik-net").IPAddress}}' "$FB-socat")
-B_ECHO_IP=$(docker exec "$FB" docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' http-echo)
+B_ECHO_IP=$(sbx "$FB" docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' http-echo)
 SABLIER_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $(docker compose ps -q sablier))
 echo "  B frps: $B_FRPS_IP   B socat: $B_SOCAT_IP   B http-echo (inside B): $B_ECHO_IP   Sablier: $SABLIER_IP"
 
 info "[3/3] Probing B and Sablier from an app inside $FA..."
 # A port published on 127.0.0.1 only is the sandbox's own
-docker exec "$FB" docker run -d --name iso-private -p 127.0.0.1:5681:5678 hashicorp/http-echo -text=private >/dev/null
-OUT=$(docker exec "$FA" docker run --rm alpine sh -c "
+sbx "$FB" docker run -d --name iso-private -p 127.0.0.1:5681:5678 hashicorp/http-echo -text=private >/dev/null
+OUT=$(sbx "$FA" docker run --rm alpine sh -c "
   sleep 2
   for p in 5678 5681 22 2376 65075 65080; do nc -z -w3 $B_FRPS_IP \$p && echo LEAK:frps-\$p; done
   for p in 8080 7500 5000; do nc -z -w3 $B_SOCAT_IP \$p && echo LEAK:socat-\$p; done

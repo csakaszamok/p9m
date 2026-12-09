@@ -4,9 +4,10 @@ A sandbox is a **runtime** (how it runs) plus a **template** (what runs inside),
 
 | Runtime | Isolation | Use |
 |---------|-----------|-----|
-| `sysbox` | `runtime: sysbox-runc`, no privileged mode | every server (the only one allowed by default); requires [sysbox](https://github.com/nestybox/sysbox) on a Linux host |
+| `sysbox` | `runtime: sysbox-runc`, no privileged mode | every server (allowed by default); requires [sysbox](https://github.com/nestybox/sysbox) on a Linux host |
 | `kata` | a lightweight VM per sandbox (Kata Containers 4.3.1 or newer, Cloud Hypervisor), with its own kernel; no privileged mode on the host | untrusted code, on a host with KVM (bare metal or nested virtualization, not a plain VPS). Opt-in: needs `kata` in `ALLOWED_RUNTIMES` (`DEFAULT_RUNTIME=kata` on top of that only makes it the default) and `sudo scripts/install-kata.sh` on the host ([Install](install.md#kata-containers-the-microvm-runtime)) |
-| `dind` | `privileged: true` | **development only** (a laptop, Docker Desktop / WSL, where sysbox cannot run): root in a `dind` sandbox can reach the host. Never on a server; allowed only with `ALLOWED_RUNTIMES=sysbox,dind` (or `all`) |
+| `qemu` | a VM per sandbox (QEMU with KVM) with its own kernel, in an ordinary container that gets only `/dev/kvm`: not privileged, no added capability | **Docker Desktop on Windows** with KVM (WSL 2): allowed by default, and what `auto` picks there. Refused on any other host, Linux included (use `kata` there), unless `ALLOWED_RUNTIMES` names it ([below](#the-qemu-runtime)) |
+| `dind` | `privileged: true` | **development only** (a laptop, Docker Desktop without KVM, where neither sysbox nor qemu can run): root in a `dind` sandbox can reach the host. Never on a server; allowed only with `ALLOWED_RUNTIMES=sysbox,dind` (or `all`) |
 
 | Template | What runs inside |
 |----------|------------------|
@@ -18,7 +19,7 @@ A sandbox is a **runtime** (how it runs) plus a **template** (what runs inside),
 | `tcp-demo` | a demo of [TLS TCP addresses](networking.md#tls-tcp-addresses): Postgres, Redis, SSH and pgweb |
 | `empty` | nothing: no starter stack; deploy your apps afterwards |
 
-All runtimes have the same wiring (FRP tunnel, Traefik route, Sablier sleep/wake, `docker_data` volume, archive on delete). The sysbox image runs plain `dockerd`, so its TLS listener is configured through the runtime's `daemon_json` field, which Purgatorium merges into the generated `daemon.json`; the kata image, like dind's, runs the dind entrypoint, which sets up TLS and the 2376 listener from `/certs` itself. Only `sysbox` and `kata` belong on a server, and `sysbox` is the only runtime allowed unless `ALLOWED_RUNTIMES` says otherwise (see [Security](security.md)).
+All runtimes have the same wiring (FRP tunnel, Traefik route, Sablier sleep/wake, `docker_data` volume, archive on delete). The sysbox image runs plain `dockerd`, so its TLS listener is configured through the runtime's `daemon_json` field, which Purgatorium merges into the generated `daemon.json`; the kata image, like dind's, runs the dind entrypoint, which sets up TLS and the 2376 listener from `/certs` itself. Only `sysbox` and `kata` belong on a server. Unless `ALLOWED_RUNTIMES` says otherwise, `sysbox` and `qemu` are allowed, and `qemu` only on the host it is for, Docker Desktop on Windows (see [Security](security.md)).
 
 **The `kata` runtime** (`runtimes/kata.yaml`) runs the sandbox in a microVM: Kata 4.3.1 or newer (runtime-rs) with Cloud Hypervisor, and the image `ghcr.io/csakaszamok/foxglove:0.13.0-kata`. Things that differ from `sysbox`:
 
@@ -28,6 +29,21 @@ All runtimes have the same wiring (FRP tunnel, Traefik route, Sablier sleep/wake
 - Resources change live: `docker update` grows CPU and memory at once. Lowering memory takes effect in the guest's cgroup straight away, but the host gets the RAM back at the next sleep and wake.
 - A create on a host without Kata gets a 400 that names `scripts/install-kata.sh`; Kata older than 4.3.1 is refused. The inner Docker and the persistence of `docker_data` work as with `sysbox`.
 
+## The `qemu` runtime
+
+**For Docker Desktop on Windows only.** There `sysbox` cannot run and `kata` cannot be installed, and a `dind` sandbox is privileged: root in Docker Desktop's VM, next to every other container's data and the Windows drives Docker Desktop shares. The `qemu` runtime (`runtimes/qemu.yaml`, the image `ghcr.io/csakaszamok/foxglove:0.13.1-qemu`) boots each sandbox as a VM instead, with QEMU and KVM inside an ordinary container that gets `/dev/kvm` and nothing else: not privileged, no added capability, Docker's default seccomp and AppArmor. Nothing is installed on Windows or in WSL. Inside, a `qemu` sandbox is what a `kata` one is: the same image contents, its own Docker, SSH, apps, the web shell, the Files tab, sleep and deep sleep, archive, copy and export.
+
+It needs KVM in Docker Desktop ([Install](install.md#windows-docker-desktop-and-the-qemu-runtime) says how to check). With `DEFAULT_RUNTIME=auto`, new sandboxes get `qemu` there when KVM works and `qemu` is allowed; at start the server log says which runtime `auto` picked and why. On a Linux host, or Docker Desktop for Mac or Linux, a `qemu` sandbox is refused ("on Linux use kata") unless `ALLOWED_RUNTIMES` names `qemu` itself (the default list and `all` do not count), as the end-to-end tests do on GitHub's KVM runners.
+
+What differs from `kata`:
+
+- **CPU and memory reach the VM at its next start.** A change applies to the container at once, but the guest keeps what it booted with until the sandbox next starts (after a sleep, say); the answer to the change says so. **Lowering the memory of a running `qemu` sandbox is refused** ("stop the sandbox first"): the VM keeps the memory it started with, and a smaller container limit would get QEMU killed. Stop it, change it, start it.
+- **Memory:** the guest gets the sandbox's memory limit less 320 MiB, which QEMU and virtiofsd use beside it. The memory Purgatorium shows is the container's: the guest's memory in use, QEMU and virtiofsd. With `qemu` as the default runtime, the suggested `SANDBOX_MAX_TOTAL` counts 350 MiB per sandbox on top of its limit.
+- **The inner Docker's data is one disk image**, `p9m-docker.img` in the sandbox's `docker_data` volume: an ext4 file, sparse, so it takes only what is written. Its size is the sandbox's disk limit (`SANDBOX_DISK`, 20 GB by default, or the one set for the sandbox): made at the first start, grown at a start after the limit was raised, never shrunk. The disk use shown counts only what is written. The teleported secrets (`claude_secrets`) are kept outside it, in a folder beside it, so they stay out of archives and copies as on every runtime.
+- **Execs go over SSH inside the container.** Purgatorium's web shell, Files tab and starter stack reach the guest through `p9m-vm-exec` in the container (the `p9m.exec` label), with a key made at each start that never leaves the container. A `docker exec <sandbox>` on the host lands next to QEMU, not in the guest: use `docker exec <sandbox> p9m-vm-exec -- <command>` (`-t` for a terminal, `-i` for stdin). `docker stats` and `docker update` act on the container too.
+- No DNS sidecar and no network range of its own (unlike `kata`): the guest goes out through QEMU's user-mode networking in the container's network namespace, so it reaches what the container reaches.
+- A copy keeps its runtime: a `qemu` sandbox is copied into a `qemu` sandbox. The inner Docker's data does not move between runtimes: an existing `dind` sandbox stays `dind`.
+- **Backups of `qemu` sandboxes are not available yet** ([Backups](backups.md)).
 
 **Runtimes** are `runtimes/<name>.yaml`: a `description`, the sandbox's own `docker_compose` (the DinD container, frps, socat, and their Traefik and Sablier labels) and an optional `daemon_json`. **Templates** are directories, `templates/<name>/`:
 

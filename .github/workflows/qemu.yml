@@ -1,0 +1,122 @@
+name: QEMU
+
+# The qemu runtime end to end on a Linux host with KVM: the sandbox boots as a VM in an unprivileged container that gets
+# only /dev/kvm. The runtime is for Docker Desktop on Windows; on Linux it is refused unless ALLOWED_RUNTIMES names it,
+# which this stack does. GitHub's ubuntu-24.04 runners expose /dev/kvm. Backups of qemu sandboxes are not available
+# yet: tests/backup.sh checks only that they are refused.
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+      - 'release/**'
+
+env:
+  HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}
+  P9M_TOKEN: abc123
+
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Docker Hub's pull limit for anonymous pulls is shared by GitHub's runners (429 on the base image);
+      # logged in it is far higher. Skipped without the secret (e.g. a pull request from a fork).
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: KVM opened to all (as .github/actions/kata-stack does)
+        run: |
+          # The runner's /dev/kvm is root-only until this rule opens it; QEMU runs as its own user in the container
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+          docker run --rm --device /dev/kvm alpine test -w /dev/kvm
+
+      - name: Start the stack (DEFAULT_RUNTIME=qemu)
+        run: |
+          cat > .env <<EOF
+          ADMIN_TOKEN=$P9M_TOKEN
+          DEFAULT_RUNTIME=qemu
+          # Named here: on a Linux host qemu is refused otherwise
+          ALLOWED_RUNTIMES=qemu
+          # deep-sleep.sh waits for the check, every 15 s here instead of the default
+          DEEP_SLEEP_CHECK_INTERVAL=15s
+          HOST_ADDRESS=localhost
+          SESSION_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          ADMIN_PASSWORD=$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          # The scripts open the hello app without signing in (the default is owner since 0.12.12: a sign-in redirect)
+          APPS_ACCESS_DEFAULT=public
+          ADMIN_LOGIN=on
+          # The image from this checkout (p9m and p9m-init), not the released one: the release compose file has no build.
+          # Its hostname not its ID, as a server had: Purgatorium must find its own container anyway
+          COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml:tests/compose/hostname-not-id.yml
+          EOF
+          docker compose build
+          docker compose up -d --wait
+          curl -sf -H "Authorization: Bearer $P9M_TOKEN" http://localhost:8081/runtimes | jq -e '[.[] | select(.default)][0].name == "qemu"'
+
+      - name: A sandbox runs as a VM in an unprivileged container, with /dev/kvm and no added capability
+        run: |
+          name="sb$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          full=$(curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
+            -d "{\"name\":\"$name\"}" http://localhost:8081/sandboxes | jq -r .name)
+          trap 'curl -sf -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "http://localhost:8081/sandboxes/$full" >/dev/null || true' EXIT
+          docker inspect -f 'runtime={{.HostConfig.Runtime}} privileged={{.HostConfig.Privileged}} devices={{json .HostConfig.Devices}} cap_add={{json .HostConfig.CapAdd}} security_opt={{json .HostConfig.SecurityOpt}}' "$full"
+          [ "$(docker inspect -f '{{index .Config.Labels "p9m.runtime"}}' "$full")" = qemu ]
+          [ "$(docker inspect -f '{{.HostConfig.Privileged}}' "$full")" = false ]
+          docker inspect -f '{{json .HostConfig.Devices}}' "$full" | jq -e 'map(.PathOnHost) == ["/dev/kvm"]'
+          docker inspect -f '{{json .HostConfig.CapAdd}}' "$full" | jq -e '. == null or . == []'
+          for i in $(seq 1 60); do
+            curl -s -m 5 -H "Host: $name-inner-http-echo-port5678.lvh.me" http://localhost/ | grep -q hello && exit 0
+            sleep 3
+          done
+          echo "the app inside the sandbox never answered"; exit 1
+
+      - name: tests/new-sandbox.sh (made as the UI makes it; running in the list and its details, not restarting)
+        run: bash tests/new-sandbox.sh
+
+      - name: tests/browser.sh (the New sandbox dialog in a real browser)
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/browser.sh
+
+      - name: tests/sablier-wake.sh
+        run: bash tests/sablier-wake.sh
+
+      - name: tests/archive.sh
+        # The archive under opt/ is written by root (Purgatorium runs in a container)
+        run: sudo -E bash tests/archive.sh
+
+      - name: tests/app-streaming.sh (Server-Sent Events and chunked streams reach the client as they are written)
+        run: bash tests/app-streaming.sh
+
+      - name: tests/clone-sandbox.sh (a sandbox copied to a new one, its inner Docker's data included)
+        run: bash tests/clone-sandbox.sh
+
+      - name: tests/export-app.sh (a sandbox's app restored on a plain Docker)
+        run: bash tests/export-app.sh
+
+      - name: tests/deep-sleep.sh (idle, asleep, deep sleep, woken by one request)
+        run: bash tests/deep-sleep.sh
+
+      - name: tests/isolation.sh (one sandbox's apps cannot reach another's)
+        run: bash tests/isolation.sh
+
+      # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
+      - name: tests/backup.sh (refused for a qemu sandbox)
+        timeout-minutes: 15
+        run: bash tests/backup.sh
+
+      - name: Logs
+        if: failure()
+        run: |
+          docker compose logs --no-color --tail=200
+          for c in $(docker ps -a --filter label=p9m.managed=true --format '{{.Names}}'); do
+            echo "=== $c"; docker logs --tail=200 "$c" 2>&1
+          done
+          docker ps -a

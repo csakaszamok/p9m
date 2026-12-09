@@ -11,6 +11,9 @@
 # whose backups are set up already. The S3 server (versitygw) runs in a container of its own, on Docker's default bridge,
 # where restic's containers reach it; it and its data are removed at the end.
 #
+# On a stack whose default runtime is qemu (backups of qemu sandboxes are not available yet) it checks only that: a new
+# sandbox's backups cannot be turned on, backed up now or restored in place (403, with the text), and stops there.
+#
 # Env vars (all optional): P9M_API (http://localhost:8081), P9M_TOKEN (abc123), HOST_DOMAIN (lvh.me),
 # TRAEFIK_URL (http://localhost)
 
@@ -157,6 +160,27 @@ printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\n' "$S3_KEY" "$S3_SECRET"
 printf '\nBACKUP_REPOSITORY=%s\nBACKUP_PASSWORD=%s\n' "$RESTIC_REPOSITORY" "$RESTIC_PASSWORD" >> .env
 recreate_p9m
 curl -sf -H "$A" "$P9M_API/sandboxes/summary" | jq -e 'has("backups")' >/dev/null && pass "Backups are on (the summary has backups)" || fail "backups are not on"
+
+# ---- A stack whose sandboxes run under qemu: their backups are refused, nothing else is tried
+
+if [ "$(curl -sf -H "$A" "$P9M_API/runtimes" | jq -r '[.[] | select(.default)][0].name')" = qemu ]; then
+  QEMU_NO='Backups of qemu sandboxes are not available yet'
+  refused() { [ "$1" = 403 ] && [ "$(jq -r .error "$TMP/body")" = "$QEMU_NO" ]; }
+  info "qemu is the default runtime: only the refusal is checked..."
+  SB=$(create "{\"name\":\"$SB_RAW\",\"create_inner_stack\":false}"); [ -n "$SB" ] && [ "$SB" != null ] || fail "create"
+  [ "$(docker inspect -f '{{index .Config.Labels "p9m.runtime"}}' "$SB")" = qemu ] || fail "$SB does not run under qemu"
+  refused "$(call PUT "/sandboxes/$SB/backups" '{"enabled":true,"cron":"0 3 * * *","time_zone":"UTC"}')" && pass "Turning its backups on: 403, $QEMU_NO" || fail "turning backups on: $(body)"
+  [ -z "$(in_dir "$SB" backup.json)" ] || fail "turning them on was refused, but it has a backup.json"
+  # As if it had backups from before (a state with one backup in it), so that Back up now and the restore reach the check
+  STATE="{\"backupId\":\"qemu-$ID\",\"enabled\":true,\"enabledAt\":\"2026-12-01T00:00:00.000Z\",\"schedule\":{\"cron\":\"0 3 * * *\",\"timeZone\":\"UTC\"},\"backups\":[{\"id\":\"0123456789abcdef$ID\",\"at\":\"2026-12-01T03:00:00.000Z\",\"stoppedMs\":1000}]}"
+  echo "$STATE" | p9m sh -c "umask 077; cat > \"\$(ls -d /opt/sandboxes/*/$SB | head -1)/backup.json\""
+  refused "$(call POST "/sandboxes/$SB/backups")" && pass "Back up now: 403, $QEMU_NO" || fail "Back up now: $(body)"
+  refused "$(call POST "/sandboxes/$SB/backups/0123456789abcdef$ID/restore" "{\"in_place\":true,\"confirm\":\"$SB_RAW\"}")" && pass "Restore in place: 403, $QEMU_NO" || fail "restore in place: $(body)"
+  bk "$SB" | jq -e '.can.enable == false and .can.back_up_now == false and .can.restore_in_place == false' >/dev/null && pass "...and its backups say it may do none of them" || fail "can: $(bk "$SB" | jq -c .can)"
+  echo
+  pass "The backups of a qemu sandbox are refused"
+  exit 0
+fi
 
 info "A sandbox with an app, a volume, an image built in layers, teleported secrets and an SSH key..."
 ssh-keygen -q -t ed25519 -N '' -C "backup-test" -f "$TMP/key"
