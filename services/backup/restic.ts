@@ -2,6 +2,7 @@ import fs from 'fs'
 import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
+import { writeFileAtomic } from '../atomicWrite'
 import { ownMountSource, resolveHostSandboxesDir } from '../docker'
 import { HOLD_FILE } from '../hold'
 import { sandboxDir, sandboxesDir } from '../sandboxPaths'
@@ -22,7 +23,7 @@ export class ResticError extends Error {
 }
 
 export interface Restic {
-  /** Reaches the repository; makes it the first time. */
+  /** Reaches the repository; makes it the first time, never again. */
   ready(): Promise<void>
   /** volumes: their full names; tags: all of them. added: bytes added to the repository. An abort throws its reason. */
   backup(o: { sandbox: string; backupId: string; volumes: string[]; tags: string[]; signal?: AbortSignal }): Promise<{ id: string; added: number }>
@@ -112,6 +113,43 @@ const suffixId = (s: string) => valid('volume suffix', s, /^[A-Za-z0-9][A-Za-z0-
 // restic splits a tag at a comma: an owner's could become one of ours
 const tagOf = (tag: string) => valid('tag', tag, /^[^,]+$/)
 
+/**
+ * The repositories that were reached or made: one of these that is gone (a disk not mounted, an emptied bucket) is not
+ * made anew. As SHA-256, since BACKUP_REPOSITORY may hold a password.
+ */
+const rememberedFile = () => process.env.BACKUP_REPOSITORIES_FILE ?? '/app/data/backup-repositories.json'
+const REMEMBERED = 'data/backup-repositories.json' // as the admin sees it
+const hashOf = (repository: string) => crypto.createHash('sha256').update(repository).digest('hex')
+
+/** None without the file; throws when it cannot be read. */
+function remembered(): string[] {
+  let text: string
+  try { text = fs.readFileSync(rememberedFile(), 'utf8') } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw err
+  }
+  const list: unknown = json(text)
+  if (!Array.isArray(list) || !list.every(h => typeof h === 'string')) throw new Error('it is damaged')
+  return list
+}
+
+/** A damaged file is left as it is: what else it remembered would be lost. */
+function remember(repository: string): void {
+  try {
+    const list = remembered(), hash = hashOf(repository)
+    if (!list.includes(hash)) writeFileAtomic(rememberedFile(), JSON.stringify([...list, hash], null, 2))
+  } catch (err) {
+    console.warn(`[backup] cannot note in ${REMEMBERED} that the backup repository is there:`, err instanceof Error ? err.message : err)
+  }
+}
+
+/** Before a repository that is not there is made: ResticError if it was there before, or may have been. */
+function assertNew(repository: string): void {
+  let before = 'was there before'
+  try { if (!remembered().includes(hashOf(repository))) return } catch { before = `may have been there before (${REMEMBERED} cannot be read)` }
+  throw new ResticError('other', `The backup storage ${before} and is empty or missing now (a disk that is not mounted, an emptied bucket?). To start a new one on purpose, delete ${REMEMBERED}`)
+}
+
 /** The containers this Purgatorium is running, which are not left over */
 const live = new Set<string>()
 // Shared by all: two at once could each make the repository
@@ -197,10 +235,13 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
     const signal = AbortSignal.timeout(READY_TIMEOUT)
     // Not --no-lock: a repository that is locked or cannot be written must show before a sandbox is stopped
     const r = await run(['cat', 'config', ...WAIT], [], signal)
-    if (r.code === 10) checked(await run(['init']))
-    else if (r.code !== 0 && signal.aborted) {
+    if (r.code === 10) {
+      assertNew(cfg.repository)
+      checked(await run(['init']))
+    } else if (r.code !== 0 && signal.aborted) {
       throw new ResticError('unreachable', `The backup storage did not answer: ${scrub(lastWords(r.stderr)).slice(-500)}`)
     } else checked(r)
+    remember(cfg.repository)
   }
 
   /** The containers left over, by name; `running`: only those still running. */

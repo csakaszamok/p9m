@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { createHash } from 'node:crypto'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 vi.mock('../../../services/docker', () => ({
@@ -18,6 +19,7 @@ const cfg = (over: Partial<BackupConfig> = {}): BackupConfig => ({
   env: { AWS_ACCESS_KEY_ID: 'the-key-id', AWS_SECRET_ACCESS_KEY: 'the-secret-key' }, ...over,
 })
 const SECRETS = ['the-password', 'the-key-id', 'the-secret-key']
+const REMEMBERED = process.env.BACKUP_REPOSITORIES_FILE!
 const ID = 'a'.repeat(64)
 const ID2 = 'b'.repeat(64)
 const SUMMARY = JSON.stringify({ message_type: 'summary', data_added: 9000, data_added_packed: 1234, snapshot_id: ID })
@@ -55,6 +57,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   fs.rmSync(sandboxesDir(), { recursive: true, force: true })
   forgetSandboxDir()
+  fs.rmSync(REMEMBERED, { recursive: true, force: true })
 })
 
 describe('every call', () => {
@@ -223,6 +226,87 @@ describe('ready', () => {
     const err = await failed
     expect(err.kind).toBe('unreachable')
     expect(err.message).toMatch(/did not answer.*i\/o timeout/s)
+  })
+})
+
+describe('ready: a repository that was there before', () => {
+  const none = () => fake(args => isRestic(args, 'cat') ? { code: 10, stderr: 'Fatal: repository does not exist' } : undefined)
+  const sha = (s: string) => createHash('sha256').update(s).digest('hex')
+  const A = 'rest:https://me:url-password@a.example/', B = 's3:https://b.example/bucket'
+  const refused = async (repository: string) => {
+    const f = none()
+    const err = await caught(restic(cfg({ repository }), f.exec).ready())
+    expect(err).toBeInstanceOf(ResticError)
+    expect(err.kind).toBe('other')
+    expect(err.message).toContain('data/backup-repositories.json')
+    expect(err.message).not.toMatch(/example|url-password/)
+    expect(f.commands().map(c => c[0])).toEqual(['cat'])
+    return err.message
+  }
+
+  it('reached, then gone: no init, and what to do', async () => {
+    await restic(cfg({ repository: A }), fake().exec).ready()
+    expect(await refused(A)).toMatch(/was there before.*empty or missing/)
+  })
+
+  it('made, then gone: no second init', async () => {
+    const f = none()
+    await restic(cfg({ repository: A }), f.exec).ready()
+    expect(f.commands().map(c => c[0])).toEqual(['cat', 'init'])
+    await refused(A)
+  })
+
+  it('is remembered by its hash, next to others', async () => {
+    for (const repository of [A, B, A]) await restic(cfg({ repository }), fake().exec).ready()
+    expect(JSON.parse(fs.readFileSync(REMEMBERED, 'utf8'))).toEqual([sha(A), sha(B)])
+    await refused(A)
+    await refused(B)
+  })
+
+  it('another one is made, and so is the same one once the file is deleted', async () => {
+    await restic(cfg({ repository: A }), fake().exec).ready()
+    const b = none()
+    await restic(cfg({ repository: B }), b.exec).ready()
+    expect(b.commands().at(-1)).toEqual(['init'])
+    fs.rmSync(REMEMBERED)
+    const a = none()
+    await restic(cfg({ repository: A }), a.exec).ready()
+    expect(a.commands().at(-1)).toEqual(['init'])
+  })
+
+  it.each([
+    ['cannot be reached', { code: 1, stderr: 'dial tcp: i/o timeout' }],
+    ['has another password', { code: 12 }],
+  ])('one that %s is not remembered', async (_what, answer) => {
+    await caught(restic(cfg(), fake(() => answer).exec).ready())
+    expect(fs.existsSync(REMEMBERED)).toBe(false)
+  })
+
+  it('one that could not be made is not remembered', async () => {
+    await caught(restic(cfg(), fake(args => ({ code: isRestic(args, 'cat') ? 10 : 1 })).exec).ready())
+    expect(fs.existsSync(REMEMBERED)).toBe(false)
+  })
+
+  it.each(['', 'not JSON', '{}', 'null', '[1]'])('a damaged file (%j): no init; a repository that is there goes on, with a warning, the file kept', async text => {
+    fs.writeFileSync(REMEMBERED, text)
+    await refused(A)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await restic(cfg({ repository: A }), fake().exec).ready()
+    expect(warn.mock.calls.flat().join(' ')).toContain('data/backup-repositories.json')
+    expect(warn.mock.calls.flat().join(' ')).not.toMatch(/example|url-password/)
+    expect(fs.readFileSync(REMEMBERED, 'utf8')).toBe(text)
+  })
+
+  it('a file that cannot be read: no init', async () => {
+    fs.mkdirSync(REMEMBERED)
+    await refused(A)
+  })
+
+  it('a file that cannot be written: goes on, with a warning', async () => {
+    vi.spyOn(fs, 'writeFileSync').mockImplementation(() => { throw new Error('ENOSPC: no space left on device') })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await restic(cfg(), fake().exec).ready()
+    expect(warn.mock.calls.flat().join(' ')).toContain('ENOSPC')
   })
 })
 
