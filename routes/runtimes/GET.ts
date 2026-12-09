@@ -1,4 +1,4 @@
-import { defaultRuntime, runtimeAllowed } from '../../services/defaultRuntime'
+import { defaultRuntime, qemuWrongHost, runtimeAllowed } from '../../services/defaultRuntime'
 import { requirePrincipal } from '../../services/principal'
 import { listRuntimes } from '../../services/runtimeLoader'
 
@@ -27,5 +27,6 @@ export default async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const def = await defaultRuntime()
-  return Response.json(listRuntimes().filter(r => runtimeAllowed(r.name)).map(r => ({ name: r.name, description: r.description, default: r.name === def })))
+  const wrongHost = await qemuWrongHost()
+  return Response.json(listRuntimes().filter(r => runtimeAllowed(r.name) && !(r.name === 'qemu' && wrongHost)).map(r => ({ name: r.name, description: r.description, default: r.name === def })))
 }

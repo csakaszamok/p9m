@@ -307,6 +307,11 @@ export async function dockerRuntimes(): Promise<string[]> {
   return Object.keys((await docker.info()).Runtimes ?? {})
 }
 
+/** What Docker says about its host: the OS ("Docker Desktop") and the kernel (…-microsoft-standard-WSL2 on Windows). */
+export async function dockerHostInfo(): Promise<{ OperatingSystem?: string; KernelVersion?: string }> {
+  return await docker.info()
+}
+
 /** Every subnet the host's Docker networks use: a sandbox's own subnet (Kata) must overlap none of them. */
 export async function dockerSubnets(): Promise<string[]> {
   return (await docker.listNetworks()).flatMap(n => (n.IPAM?.Config ?? []).flatMap(c => c.Subnet ? [c.Subnet] : []))

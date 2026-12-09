@@ -21,7 +21,7 @@ vi.mock('../../../services/tokens', () => ({ resolveToken: vi.fn((t: string) => 
 // A Docker Desktop-like host by default: no sysbox, so DEFAULT_RUNTIME=auto gives dind
 let hostRuntimes = ['runc']
 vi.mock('../../../services/sysboxVersion', async importActual => ({ ...await importActual<typeof import('../../../services/sysboxVersion')>(), sysboxVersion: vi.fn(async () => [0, 7, 1]) }))
-vi.mock('../../../services/docker', () => ({ hostResources: vi.fn(async () => ({ cpus: 20, memory: 32 * 1024 ** 3 })), dockerRuntimes: vi.fn(async () => hostRuntimes) }))
+vi.mock('../../../services/docker', () => ({ hostResources: vi.fn(async () => ({ cpus: 20, memory: 32 * 1024 ** 3 })), dockerRuntimes: vi.fn(async () => hostRuntimes), dockerHostInfo: vi.fn(async () => ({ OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' })) }))
 vi.mock('../../../services/templateLoader', () => {
   const all = [
     { name: 'starter', compose: { services: { portainer: {} } } },

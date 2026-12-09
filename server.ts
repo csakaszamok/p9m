@@ -41,6 +41,7 @@ import { mcpCaller, mcpToolsFor } from "./services/mcp";
 // From the base image (ghcr.io/csakaszamok/rododentron): the API routes as MCP tools
 import { createMcpHandler } from "./mcp-core";
 import { defaultRuntime, runtimeAllowed, runtimeMissing } from "./services/defaultRuntime";
+import { kvmProblem, onDockerDesktopWindows } from "./services/qemuHost";
 import { startRegistryGc } from "./services/registryGc";
 import { resumeScans } from "./services/registryScans";
 import { notifySecret } from "./services/notifySecret";
@@ -359,9 +360,11 @@ repoInfo();
 // OIDC with no OIDC_ALLOWED_DOMAINS / OIDC_ALLOWED_EMAILS (only with OIDC_ALLOW_ANYONE=true): anyone with an account at the provider gets in
 { const open = openSignInWarning(); if (open) console.warn(open); }
 // Say once which runtime new sandboxes get, and why dind when sysbox would be safer
-void defaultRuntime().then(rt => {
+void defaultRuntime().then(async rt => {
   const auto = !process.env.DEFAULT_RUNTIME || process.env.DEFAULT_RUNTIME === "auto";
-  if (auto && rt === "dind") console.warn("[runtime] sysbox is not installed: new sandboxes run privileged (dind), which is for development only. Install sysbox on a Linux host for isolation (or Kata with scripts/install-kata.sh, on a host with KVM).");
+  if (auto && rt === "qemu") console.log("[runtime] new sandboxes run on qemu (auto): Docker Desktop for Windows with KVM");
+  else if (auto && await onDockerDesktopWindows() && runtimeAllowed("qemu") && await kvmProblem()) console.warn(`[runtime] qemu (a VM per sandbox) is not used on this Docker Desktop: KVM is not available to containers (${await kvmProblem()}); new sandboxes run on ${rt}. Needs WSL 2 and nested virtualization.`);
+  else if (auto && rt === "dind") console.warn("[runtime] sysbox is not installed: new sandboxes run privileged (dind), which is for development only. Install sysbox on a Linux host for isolation (or Kata with scripts/install-kata.sh, on a host with KVM).");
   else console.log(`[runtime] new sandboxes run on ${rt}${auto ? " (auto)" : ""}`);
   void runtimeMissing(rt).then(missing => { if (missing) console.warn(`[runtime] new sandboxes cannot be created: ${missing}`) });
   if (!runtimeAllowed(rt)) console.warn(`[runtime] the default runtime ${rt} is not in ALLOWED_RUNTIMES: a create without a runtime is refused; set DEFAULT_RUNTIME to an allowed one`);
