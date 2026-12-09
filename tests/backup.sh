@@ -67,7 +67,8 @@ wait_api() { for _ in $(seq 1 100); do curl -sf -m 5 -H "$A" "$P9M_API/sandboxes
 # The sandbox's directory in the Purgatorium container (/opt/sandboxes/<owner>/<name>)
 dir() { p9m sh -c "ls -d /opt/sandboxes/*/$1 2>/dev/null | head -1"; }
 in_dir() { p9m sh -c "cat \"\$(ls -d /opt/sandboxes/*/$1 2>/dev/null | head -1)/$2\" 2>/dev/null" || true; }
-restic_() { docker run --rm --network bridge -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e RESTIC_PASSWORD -e RESTIC_REPOSITORY "$RESTIC_IMAGE" --no-cache "$@"; }
+# --retry-lock as Purgatorium's own calls: its upkeep (the first one right after the first backup) locks the repository
+restic_() { docker run --rm --network bridge -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e RESTIC_PASSWORD -e RESTIC_REPOSITORY "$RESTIC_IMAGE" --no-cache --retry-lock 5m "$@"; }
 restore_backups() { docker compose exec -T p9m node /app/scripts/restore-backups.mjs "$@"; }
 recreate_p9m() { docker compose up -d --wait p9m >/dev/null 2>&1 || docker compose up -d --wait p9m; wait_api; }
 
@@ -106,8 +107,17 @@ lose() {
   local name=$1 owner_dir
   owner_dir=$(dir "$name" | cut -d/ -f4)
   [ -n "$owner_dir" ] || fail "$name has no folder"
+  # As a server that is lost while it runs: not while it is still starting (a backup has just started it again). A Kata
+  # sandbox killed while its VM boots is left a zombie that holds its volumes until the shim lets go
+  [ "$(status "$name")" != running ] || wait_docker "$name"
   docker compose stop p9m >/dev/null 2>&1
-  docker rm -f $(docker ps -aq --filter "label=com.docker.compose.project=$name") >/dev/null 2>&1 || true
+  local left
+  for _ in $(seq 1 24); do
+    left=$(docker ps -aq --filter "label=com.docker.compose.project=$name")
+    [ -z "$left" ] && break
+    docker rm -f $left >/dev/null 2>&1 || sleep 5
+  done
+  [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$name")" ] || fail "$name's containers could not be removed: $(docker ps -a --filter "label=com.docker.compose.project=$name" --format '{{.Names}} {{.Status}}' | paste -sd ' ')"
   docker volume rm $(docker volume ls -q --filter "label=com.docker.compose.project=$name") >/dev/null
   docker network rm $(docker network ls -q --filter "label=com.docker.compose.project=$name") >/dev/null 2>&1 || true
   docker run --rm -v "$PWD/opt/sandboxes:/s" alpine rm -rf "/s/$owner_dir/$name"
