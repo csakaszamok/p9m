@@ -121,6 +121,27 @@ describe('GET /sandboxes/:name/backups', () => {
     expect(body.can).toEqual({ enable: false, disable: false, back_up_now: false, restore_in_place: false, restore_as_new: true })
     expect(await answer(await change('p9m-mine', { enabled: true, cron: '0 3 * * *', time_zone: 'UTC' }))).toEqual([403, { error: expect.stringMatching(/restore-backups/) }])
   })
+  it('a qemu sandbox: said, nothing that would make a backup, and enable, back up now and restore in place answer 403', async () => {
+    make('p9m-vm', 'admin', null)
+    const compose = path.join(root, 'sandboxes', 'admin', 'p9m-vm', 'docker-compose.yml')
+    fs.writeFileSync(compose, fs.readFileSync(compose, 'utf8').replace('p9m.owner:', 'p9m.runtime: qemu\n      p9m.owner:'))
+    rows.names.push({ name: 'p9m-vm', owner: 'admin' })
+    const body = await (await read('p9m-vm')).json()
+    expect(body.notes).toContain('Backups of qemu sandboxes are not available yet')
+    expect(body.can).toMatchObject({ enable: false, back_up_now: false, restore_in_place: false })
+    const refused = [403, { error: 'Backups of qemu sandboxes are not available yet' }]
+    expect(await answer(await change('p9m-vm', { enabled: true, cron: '0 3 * * *', time_zone: 'UTC' }))).toEqual(refused)
+    // Even one that somehow has a state and a backup
+    writeBackupState('p9m-vm', { ...newBackupState({ cron: '0 3 * * *', timeZone: 'UTC' }, new Date('2026-12-01T00:00:00Z')), backups: [entry(8)] })
+    expect(await answer(await now('p9m-vm'))).toEqual(refused)
+    expect(await answer(await restoreOf('p9m-vm', snap(8), { in_place: true }))).toEqual(refused)
+    expect((await (await read('p9m-vm')).json()).can).toMatchObject({ enable: false, back_up_now: false, restore_in_place: false })
+    expect(scheduler.backUpNow).not.toHaveBeenCalled()
+    expect(scheduler.queueRestore).not.toHaveBeenCalled()
+    // The sandbox list says it too, without a warning
+    const brief = (await (await list(new Request('http://p9m.lvh.me/sandboxes', { headers: ADMIN }))).json()).find((s: { name: string }) => s.name === 'p9m-vm').backup
+    expect(brief).toMatchObject({ problem: null, note: 'Backups of qemu sandboxes are not available yet' })
+  })
   it('a token reads its own sandbox\'s, may do nothing with it, and another\'s looks exactly like a missing one', async () => {
     for (const h of [SHOP_TOKEN, ANN_TOKEN]) {
       const res = await read('p9m-shop', h)
@@ -274,15 +295,15 @@ describe('the sandbox list\'s backup field', () => {
     updateBackupState('p9m-shop', s => ({ ...s, last: { at: '2026-12-09T03:04:00.000Z', result: 'failed', message: 'no space left' } }))
     updateBackupState('p9m-bobs', s => ({ ...s, last: { at: '2026-12-09T04:30:00.000Z', result: 'missed', message: 'the upload ahead was not done' } }))
     expect(await backups()).toEqual({
-      'p9m-shop': { enabled: true, last_success: entry(8).at, problem: 'Failed, 2026-12-09T03:04:00.000Z: no space left' },
-      'p9m-bobs': { enabled: true, last_success: entry(8).at, problem: 'Missed, 2026-12-09T04:30:00.000Z: the upload ahead was not done' },
-      'p9m-mine': { enabled: false, last_success: null, problem: null },
+      'p9m-shop': { enabled: true, last_success: entry(8).at, problem: 'Failed, 2026-12-09T03:04:00.000Z: no space left', note: null },
+      'p9m-bobs': { enabled: true, last_success: entry(8).at, problem: 'Missed, 2026-12-09T04:30:00.000Z: the upload ahead was not done', note: null },
+      'p9m-mine': { enabled: false, last_success: null, problem: null, note: null },
     })
   })
 
   it('a damaged backup.json is a problem, not a 500', async () => {
     fs.writeFileSync(path.join(root, 'sandboxes', ANN, 'p9m-shop', STATE_FILE), '{"backupId":')
-    expect((await backups())['p9m-shop']).toEqual({ enabled: false, last_success: null, problem: expect.stringMatching(/damaged/) })
+    expect((await backups())['p9m-shop']).toEqual({ enabled: false, last_success: null, problem: expect.stringMatching(/damaged/), note: null })
   })
 
   it('a token\'s: without where the storage is', async () => {

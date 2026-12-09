@@ -122,7 +122,7 @@ describe('sandbox ownership', () => {
     expect(await (await get(r('/sandboxes/p9m-a1'))).json()).not.toHaveProperty('backup')
     vi.stubEnv('BACKUP_REPOSITORY', '/srv/backups')
     vi.stubEnv('BACKUP_PASSWORD', 'p')
-    try { expect((await (await get(r('/sandboxes/p9m-a1'))).json()).backup).toEqual({ enabled: false, last_success: null, problem: null }) } finally {
+    try { expect((await (await get(r('/sandboxes/p9m-a1'))).json()).backup).toEqual({ enabled: false, last_success: null, problem: null, note: null }) } finally {
       vi.stubEnv('BACKUP_REPOSITORY', '')
       vi.stubEnv('BACKUP_PASSWORD', '')
     }

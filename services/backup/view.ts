@@ -2,13 +2,13 @@ import type { Principal } from '../principal'
 import { holdOf } from '../hold'
 import { mountsOf } from '../hostMounts'
 import { isRemoving } from '../removing'
-import { mayBackup, RefusedError, sandboxFor, type Actor } from './access'
+import { isQemu, mayBackup, RefusedError, sandboxFor, type Actor } from './access'
 import { hideRepository, type BackupConfig } from './config'
 import { beingMade, restoreFailed, underWay } from './requests'
 import { describe } from './schedule'
 import { backupState, deletedSandboxes, type BackupState, type RestoreResult } from './state'
 import { lastUpkeep, type UpkeepResult } from './upkeep'
-import { DAMAGED, FOREIGN_TEXT, NOT_BACKED_UP, beingMadeText, doing, entryNote, failedText, lastText, restoreText, shortName, type Words } from './words'
+import { DAMAGED, FOREIGN_TEXT, NOT_BACKED_UP, QEMU_NO_BACKUPS, beingMadeText, doing, entryNote, failedText, lastText, restoreText, shortName, type Words } from './words'
 
 /**
  * What the API says about a sandbox's backups, in the words of the owners' page (words.ts): the short field of
@@ -16,8 +16,8 @@ import { DAMAGED, FOREIGN_TEXT, NOT_BACKED_UP, beingMadeText, doing, entryNote, 
  * messages as they are: anyone else's are without where the storage is.
  */
 
-/** The sandbox list's and record's backup field. last_success: the newest backup; problem: why it shows ⚠ */
-export interface BackupBrief { enabled: boolean; last_success: string | null; problem: string | null }
+/** The sandbox list's and record's backup field. last_success: the newest backup; problem: why it shows ⚠; note: why there are none, with no warning (qemu) */
+export interface BackupBrief { enabled: boolean; last_success: string | null; problem: string | null; note: string | null }
 
 const isoTime = (at: string | number) => { const d = new Date(at); return isNaN(d.getTime()) ? String(at) : d.toISOString() }
 
@@ -38,11 +38,12 @@ function problemOf(name: string, state: BackupState | null, said: (s: string) =>
 
 /** One that cannot be read is a problem, never an error: the list goes on. */
 export function backupBrief(name: string, said: (s: string) => string): BackupBrief {
+  const note = isQemu(name) ? QEMU_NO_BACKUPS : null
   try {
     const state = backupState(name)
-    return { enabled: state?.enabled === true, last_success: state?.backups[0]?.at ?? null, problem: problemOf(name, state, said) }
+    return { enabled: state?.enabled === true, last_success: state?.backups[0]?.at ?? null, problem: problemOf(name, state, said), note }
   } catch {
-    return { enabled: false, last_success: null, problem: DAMAGED }
+    return { enabled: false, last_success: null, problem: DAMAGED, note }
   }
 }
 
@@ -70,7 +71,8 @@ export function backupView(actor: Actor & { kind: 'principal' }, name: string, c
   const making = !state && hold?.reason === 'restore'
   const warnings = failed ? [failedText(making, hold, w)] : []
   const foreign = !!state?.foreign
-  const notes = [...!making && mountsOf(name).length ? [NOT_BACKED_UP] : [], ...foreign ? [FOREIGN_TEXT] : []]
+  const qemu = isQemu(name)
+  const notes = [...qemu ? [QEMU_NO_BACKUPS] : [], ...!making && mountsOf(name).length ? [NOT_BACKED_UP] : [], ...foreign ? [FOREIGN_TEXT] : []]
   const restorable = !!state && free
   return {
     ...empty,
@@ -87,11 +89,11 @@ export function backupView(actor: Actor & { kind: 'principal' }, name: string, c
     // Another restore in place makes no backup of what the failed one left
     restore_failed: failed,
     can: making ? NOTHING : {
-      enable: !foreign && may('enable'),
+      enable: !foreign && !qemu && may('enable'),
       disable: state?.enabled === true && may('disable'),
-      back_up_now: !!state && !foreign && free && !hold && may('now'),
+      back_up_now: !!state && !foreign && !qemu && free && !hold && may('now'),
       // Its first backup would be one of another server's sandbox: only one whose restore failed, which makes none
-      restore_in_place: restorable && (!foreign || failed) && may('restore_in_place'),
+      restore_in_place: restorable && !qemu && (!foreign || failed) && may('restore_in_place'),
       // The admin may restore another's as a new sandbox with its owner's permission, as for copying
       restore_as_new: restorable && (may('restore_as_new') || actor.p.role === 'admin'),
     },

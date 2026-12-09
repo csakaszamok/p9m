@@ -136,6 +136,9 @@ export async function measureOnce(deps: {
   if (changed) save()
 }
 
+/** Allocated blocks, not file sizes: the qemu runtime's inner Docker disk is one sparse file as large as the limit, mostly holes */
+export const DU_COMMAND = 'nice -n 19 du -sck /d/* | tail -1'
+
 /** `du` of the sandbox's docker_data volume in a short-lived container of our own image (no pull, no network). */
 export async function measureVolume(name: string): Promise<number> {
   const { default: Dockerode } = await import('dockerode')
@@ -147,7 +150,7 @@ export async function measureVolume(name: string): Promise<number> {
   const self = await docker.getContainer(selfContainerId()).inspect()
   const container = await docker.createContainer({
     Image: self.Image,
-    Entrypoint: ['sh', '-c', 'nice -n 19 du -sck /d/* | tail -1'],
+    Entrypoint: ['sh', '-c', DU_COMMAND],
     Cmd: [],
     NetworkDisabled: true,
     HostConfig: { Binds: measureBinds(volumes), AutoRemove: false },

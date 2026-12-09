@@ -287,6 +287,15 @@ describe('resourcesTable: disk', () => {
 })
 
 
+describe('the backups overview', () => {
+  it('lists a qemu sandbox as not backed up, with the reason and no warning', () => {
+    const html = P.backupsOverview({ upkeep: null, deleted: [], problem: null },
+      [{ name: 'p9m-vm', owner: 'u@x', backup: { enabled: false, last_success: null, problem: null, note: 'Backups of qemu sandboxes are not available yet' } }], {})
+    expect(html).toContain('<td class="muted">Backups of qemu sandboxes are not available yet</td>')
+    expect(html).not.toContain('⚠ Backups')
+  })
+})
+
 describe('overview', () => {
   const G = 1024 ** 3
   const list = [

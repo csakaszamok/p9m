@@ -21,8 +21,11 @@ const RUNTIMES = process.env.P9M_RUNTIMES_DIR ?? '/app/runtimes'
 const TAR_IMAGE = 'debian:13-slim'
 const TAR_FLAGS = ['--xattrs', "--xattrs-include=*", '--numeric-owner']
 const TAR_RUN = ['run', '--rm', '-i', '--network', 'none', '--cap-add', 'SYS_ADMIN']
-// A project teleported into the sandbox keeps its secrets here: never copied, as they are never archived
-const SECRETS_IN_DOCKER_DATA = './volumes/claude_secrets'
+/**
+ * A project teleported into the sandbox keeps its secrets here (in docker_data): never copied, as they are never
+ * archived. A qemu sandbox's Docker lives in an image file, so its guest bind-mounts a plain folder beside it instead
+ */
+export const secretsInDockerData = composeText => /^\s*p9m\.runtime:\s*["']?qemu["']?\s*$/m.test(composeText) ? './claude_secrets' : './volumes/claude_secrets'
 
 const run = promisify(execFile)
 const die = (message, code = 1) => { console.error(`clone-sandbox: ${message}`); process.exit(code) }
@@ -55,11 +58,16 @@ async function isStopped(name) {
   return running !== 'true'
 }
 
+/** docker's arguments for a tar of a volume; --sparse: the qemu runtime's disk image is a file of holes, as large as the limit */
+export function packArgs(volume, exclude) {
+  return [...TAR_RUN, '-v', `${volume}:/data:ro`, TAR_IMAGE, 'tar', ...TAR_FLAGS, '--sparse', '-czf', '-', ...exclude.map(e => `--exclude=${e}`), '-C', '/data', '.']
+}
+
 function packVolume(volume, file, exclude) {
   return new Promise((resolve, reject) => {
     const hash = createHash('sha256')
     const out = fs.createWriteStream(file, { mode: 0o600 })
-    const proc = spawn('docker', [...TAR_RUN, '-v', `${volume}:/data:ro`, TAR_IMAGE, 'tar', ...TAR_FLAGS, '-czf', '-', ...exclude.map(e => `--exclude=${e}`), '-C', '/data', '.'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const proc = spawn('docker', packArgs(volume, exclude), { stdio: ['ignore', 'pipe', 'pipe'] })
     let stderr = ''
     proc.stderr.on('data', d => { stderr += d })
     proc.stdout.on('data', d => hash.update(d))
@@ -97,12 +105,20 @@ function sha256(file) {
   })
 }
 
-function sourceImage(name) {
+function sourceCompose(name) {
   for (const owner of fs.readdirSync(SANDBOXES)) {
     const file = path.join(SANDBOXES, owner, name, 'docker-compose.yml')
-    if (fs.existsSync(file)) return imageIn(fs.readFileSync(file, 'utf8'))
+    if (fs.existsSync(file)) return fs.readFileSync(file, 'utf8')
   }
-  return null
+  return ''
+}
+
+const sourceImage = name => imageIn(sourceCompose(name))
+
+/** Why a copy cannot be loaded here (its image is not this server's: a qemu sandbox's copy is refused where it differs), or null */
+export function imageProblem(copyImage, serverImage) {
+  return copyImage && serverImage && copyImage !== serverImage
+    ? `the copy is of image ${copyImage}, this server makes ${serverImage}: bring both servers to the same Purgatorium version` : null
 }
 
 async function pack(name, opts) {
@@ -129,12 +145,13 @@ async function pack(name, opts) {
   try {
     const before = await startedAt(name)
     const files = []
+    const secrets = secretsInDockerData(sourceCompose(name))
     for (const volume of volumes) {
       if (!volume.startsWith(`${name}_`)) die(`unexpected volume: ${volume}`)
       const suffix = volume.slice(name.length + 1)
       const file = `${suffix}.tar.gz`
       console.log(`Saving ${suffix}...`)
-      const digest = await packVolume(volume, path.join(dir, file), suffix === 'docker_data' ? [SECRETS_IN_DOCKER_DATA] : [])
+      const digest = await packVolume(volume, path.join(dir, file), suffix === 'docker_data' ? [secrets] : [])
       files.push({ suffix, file, sha256: digest, size: fs.statSync(path.join(dir, file)).size })
     }
     // A visit to its address wakes it: what was saved may then be half written
@@ -173,7 +190,8 @@ async function unpack(id, newName, opts) {
   // A Docker's data is not portable between the images of a runtime
   const runtimeFile = path.join(RUNTIMES, `${path.basename(manifest.runtime)}.yaml`)
   const image = fs.existsSync(runtimeFile) ? imageIn(fs.readFileSync(runtimeFile, 'utf8')) : null
-  if (manifest.image && image && manifest.image !== image) die(`the copy is of image ${manifest.image}, this server makes ${image}: bring both servers to the same Purgatorium version`)
+  const problem = imageProblem(manifest.image, image)
+  if (problem) die(problem)
 
   const m = manifest.limits?.memory
   const created = await apiOk('POST', '/sandboxes', {

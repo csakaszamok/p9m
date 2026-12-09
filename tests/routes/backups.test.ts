@@ -161,6 +161,21 @@ describe('who gets the page', () => {
   })
 })
 
+describe('a qemu sandbox', () => {
+  it('is said not to be backed up yet, with no form, and every button of the page is refused', async () => {
+    make('p9m-vm', ANN, null)
+    const file = path.join(dirOf('p9m-vm'), 'docker-compose.yml')
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('p9m.owner:', 'p9m.runtime: qemu\n      p9m.owner:'))
+    const box = part(await text(), 'p9m-vm')
+    expect(box).toContain('Backups of qemu sandboxes are not available yet')
+    expect(box).not.toContain('<form')
+    for (const f of [{ ...ON, sandbox: 'p9m-vm' }, { ...NOW, sandbox: 'p9m-vm' }]) {
+      expect(await told(f)).toContain('Backups of qemu sandboxes are not available yet')
+    }
+    expect(begun()).toEqual([0, 0])
+  })
+})
+
 describe("nobody sees another's", () => {
   it("the owner's are listed, with the deleted ones that have backups", async () => {
     make('p9m-shop'); make('p9m-blog', ANN, null); make('p9m-secret', BOB)

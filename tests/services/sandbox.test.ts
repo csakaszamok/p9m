@@ -87,7 +87,7 @@ vi.mock('../../services/backup/state', () => ({ backupState: vi.fn(() => null), 
 
 import { cancelBackup } from '../../services/backup/run'
 import { backupState, recordDeleted } from '../../services/backup/state'
-import { sandboxService, daemonJson, COREFILE } from '../../services/sandbox'
+import { sandboxService, daemonJson, COREFILE, secretsInDockerData } from '../../services/sandbox'
 import { measureOnce, diskDefault } from '../../services/diskUsage'
 import { isRemoving } from '../../services/removing'
 const realFs = await vi.importActual<typeof import('fs')>('fs')
@@ -653,6 +653,25 @@ describe('archiveSandbox', () => {
     const archive = await sandboxService.archiveSandbox(name)
     expect(archive).toMatch(new RegExp(`^/opt/archive/admin/${name}-`))
     expect(steps).toEqual(['stop', `export:${vol}`, 'copy', 'manifest', 'down', 'rmcontainers', `rmvol:${vol}`, 'rmdir'])
+  })
+
+  it('leaves the secrets volume out of the docker_data archive, where the runtime keeps it', async () => {
+    const realRead = vi.mocked(fs.readFileSync).getMockImplementation()!
+    const composeWith = (runtime: string) => `services:\n  sandbox:\n    labels:\n      p9m.runtime: ${runtime}\n`
+    for (const [runtime, exclude] of [['qemu', './claude_secrets'], ['kata', './volumes/claude_secrets']] as const) {
+      vi.mocked(exportVolume).mockClear()
+      vi.mocked(fs.readFileSync).mockImplementation(((p: unknown, o?: unknown) => String(p) === `${dir}/docker-compose.yml` ? composeWith(runtime) : (realRead as Function)(p, o)) as never)
+      await sandboxService.archiveSandbox(name)
+      expect(vi.mocked(exportVolume).mock.calls[0][2]).toEqual([exclude])
+    }
+    vi.mocked(fs.readFileSync).mockImplementation(realRead)
+  })
+
+  it('secretsInDockerData: qemu keeps them beside its image, the others in the volumes folder', () => {
+    expect(secretsInDockerData('services:\n  sandbox:\n    labels:\n      p9m.runtime: qemu\n')).toBe('./claude_secrets')
+    expect(secretsInDockerData('services:\n  sandbox:\n    labels:\n      p9m.runtime: sysbox\n')).toBe('./volumes/claude_secrets')
+    expect(secretsInDockerData('not a compose file')).toBe('./volumes/claude_secrets')
+    expect(secretsInDockerData('')).toBe('./volumes/claude_secrets')
   })
 
   it('one that is discarded goes without an archive, and nothing starts it meanwhile', async () => {

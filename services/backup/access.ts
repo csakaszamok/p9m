@@ -4,6 +4,8 @@ import { canAccess } from '../access'
 import { isAdminOwner } from '../allowlist'
 import { recordCopy, takeCopyConsent } from '../copyConsent'
 import type { Principal } from '../principal'
+import yaml from 'js-yaml'
+import { composePathOf } from '../sleepSettings'
 import { listSandboxDirs, type SandboxDirEntry } from '../sandboxPaths'
 import { userUrl } from '../userHost'
 import { backupState, deletedSandboxes, type BackupEntry, type DeletedSandbox } from './state'
@@ -13,6 +15,14 @@ import { backupState, deletedSandboxes, type BackupEntry, type DeletedSandbox } 
 export type BackupAction = 'see' | 'enable' | 'disable' | 'now' | 'restore_in_place' | 'restore_as_new'
 /** session: someone signed in on the users' Backups page; principal: a caller of the API (the admin, or a token) */
 export type Actor = { kind: 'session'; sub: string } | { kind: 'principal'; p: Principal }
+
+/** A qemu sandbox: its data is one disk image of the VM, which backups do not handle yet */
+export function isQemu(name: string): boolean {
+  try {
+    const doc = yaml.load(fs.readFileSync(composePathOf(name), 'utf8')) as { services?: { sandbox?: { labels?: Record<string, unknown> } } } | null
+    return doc?.services?.sandbox?.labels?.['p9m.runtime'] === 'qemu'
+  } catch { return false }
+}
 
 const NO_SANDBOX = 'You have no such sandbox'
 

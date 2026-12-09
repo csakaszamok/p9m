@@ -20,6 +20,7 @@ export const TURN_ON_TEXT = 'At this time the sandbox stops, usually for a minut
 export const KEPT_TEXT = 'The backups it has are kept.'
 export const AS_NEW_TEXT = 'It is left stopped. Once it is started, its apps may write to the same outside database, or send the same mail.'
 export const NOT_BACKED_UP = "Not backed up: the server's folders mounted into it"
+export const QEMU_NO_BACKUPS = 'Backups of qemu sandboxes are not available yet'
 export const DAMAGED = 'Its backups cannot be told: what Purgatorium noted about them is damaged'
 export { FOREIGN_TEXT } from './state'
 
