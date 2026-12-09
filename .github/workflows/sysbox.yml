@@ -1,7 +1,7 @@
 name: Sysbox
 
 # The sysbox runtime end to end on a Linux host: installs sysbox on the runner, starts the stack with
-# DEFAULT_RUNTIME=sysbox and runs a new sandbox, the sleep/wake, archive, streaming, copy and export scripts against it. A few minutes, but
+# DEFAULT_RUNTIME=sysbox and runs a new sandbox, the sleep/wake, archive, streaming, copy, export and backup scripts against it. A few minutes, but
 # on every pull request: a new sandbox that never started (0.16-0.18) passed every unit test.
 on:
   workflow_dispatch:
@@ -17,7 +17,7 @@ env:
 jobs:
   e2e:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Docker Hub's pull limit for anonymous pulls is shared by GitHub's runners (429 on the base image);
@@ -101,6 +101,11 @@ jobs:
 
       - name: tests/export-app.sh (a sandbox's app restored on a plain Docker)
         run: bash tests/export-app.sh
+
+      # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
+      - name: tests/backup.sh (backed up, restored in place and as new, Purgatorium killed meanwhile, a lost server restored)
+        timeout-minutes: 45
+        run: bash tests/backup.sh
 
       - name: Logs
         if: failure()
