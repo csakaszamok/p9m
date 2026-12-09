@@ -21,9 +21,10 @@ vi.mock('../../../services/backup/restore', () => restore)
 
 import type { Actor } from '../../../services/backup/access'
 import { askBackup, askRestore, beingMade, turnOff, turnOn } from '../../../services/backup/requests'
-import { backupState, newBackupState, recordDeleted, writeBackupState } from '../../../services/backup/state'
+import { backupState, newBackupState, recordDeleted, updateBackupState, writeBackupState } from '../../../services/backup/state'
 import { copyConsent, grantCopyConsent } from '../../../services/copyConsent'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
+import { holdSandbox } from '../../../services/hold'
 
 // The rest is in tests/routes/backups.test.ts: here what the page never asks for
 const ann: Actor = { kind: 'session', sub: 'ann@x' }
@@ -56,6 +57,35 @@ beforeEach(() => {
   run.jobOf.mockReset().mockReturnValue(null)
 })
 afterEach(() => { vi.restoreAllMocks() })
+
+describe("one brought back from another server's backups", () => {
+  beforeEach(() => {
+    scheduler.backUpNow.mockClear()
+    const { backupId } = backupState('p9m-shop')!
+    updateBackupState('p9m-shop', s => ({ ...s, enabled: false, foreign: { enabled: true } }))
+    expect(backupState('p9m-shop')!.backupId).toBe(backupId)
+  })
+  it('its backups cannot be turned on, nor one made now, until the administrator confirms the old server is gone', () => {
+    // The admin turns on only its own: Back up now
+    for (const f of [() => turnOn(ann, 'p9m-shop', DAILY), () => askBackup(ann, 'p9m-shop'), () => askBackup(admin, 'p9m-shop')]) {
+      let err: unknown
+      try { f() } catch (e) { err = e }
+      expect(err).toMatchObject({ code: 'NOT_ALLOWED', message: expect.stringMatching(/administrator.*restore-backups.*old server/) })
+    }
+    expect(backupState('p9m-shop')).toMatchObject({ enabled: false, foreign: { enabled: true } })
+    expect(scheduler.backUpNow).not.toHaveBeenCalled()
+  })
+  it('nor restored in place, which first backs it up; only one whose restore failed', () => {
+    expect(inPlace(ann)).toBe('NOT_ALLOWED')
+    expect(scheduler.queueRestore).not.toHaveBeenCalled()
+    holdSandbox('p9m-shop', 'restore', false, { remade: true })
+    expect(inPlace(ann)).toBe('done')
+  })
+  it('turning them off, and a restore as a new sandbox, still can be done', () => {
+    expect(codeOf(() => turnOff(ann, 'p9m-shop'))).toBe('done')
+    expect(asNew(ann)).toBe('done')
+  })
+})
 
 it('off on the server: nothing', () => {
   vi.stubEnv('BACKUP_REPOSITORY', '')

@@ -278,6 +278,15 @@ describe('what the page shows', () => {
     const html = await text()
     for (const name of ['p9m-shop', 'p9m-gone']) expect(part(html, name)).toMatch(shown)
   })
+  it("one brought back from another server's backups: said, and neither turned on, backed up now nor restored in place", async () => {
+    make('p9m-shop', ANN, { enabled: false, foreign: { enabled: true } })
+    const html = part(await text(), 'p9m-shop')
+    expect(html).toContain('Its backups stay off until the administrator confirms, with restore-backups, that the old server it was brought back from is gone')
+    expect(html).toContain('>Off<')
+    for (const what of ['now', 'on', 'off']) expect(html).not.toContain(`name="do" value="${what}"`)
+    expect(html).toContain('name="how" value="new"')
+    expect(html).not.toContain('name="how" value="in_place"')
+  })
   it("a sandbox with the server's folders mounted: they are not backed up", async () => {
     make('p9m-shop'); make('p9m-blog', ANN, null)
     const note = "Not backed up: the server's folders mounted into it"

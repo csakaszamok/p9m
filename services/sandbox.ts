@@ -665,8 +665,10 @@ async function removeLive(name: string, dir: string, volumes: string[]): Promise
 }
 
 /** A deleted sandbox's backups are kept for BACKUP_KEEP_DELETED; an upload ahead has to go from the storage too. */
-function recordBackups(name: string, owner: string, runtime: string, { backupId, backups, aheadAt }: BackupState): void {
+function recordBackups(name: string, owner: string, runtime: string, { backupId, backups, aheadAt, foreign }: BackupState): void {
   if (!backups.length && !aheadAt) return
+  // Brought back from another server's backups, which that server may still make: not this one's to forget
+  if (foreign) { console.log(`[archive] ${name}: its backups (${backupId}) stay in the storage: they may still be the old server's`); return }
   try { recordDeleted({ backupId, name, owner, runtime, deletedAt: new Date().toISOString(), backups }) } catch (err) {
     console.error(`[archive] ${name}: its backups (${backupId}) stay in the storage:`, err instanceof Error ? err.message : err)
   }

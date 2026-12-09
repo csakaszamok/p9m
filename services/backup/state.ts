@@ -28,7 +28,15 @@ export interface BackupState {
   /** It was seen running since its last backup: in deep sleep nothing else says so */
   ranSinceBackup?: true
   lastRestore?: RestoreResult
+  /**
+   * Brought back from another server's backups (scripts/restore-backups.mjs) while that server may still make them: this
+   * one makes and forgets none of this id's until the administrator confirms it is gone. enabled: how they were there
+   */
+  foreign?: { enabled: boolean }
 }
+
+/** Why a sandbox with BackupState.foreign gets no backups here; the page and the panel show it too. */
+export const FOREIGN_TEXT = 'Its backups stay off until the administrator confirms, with restore-backups, that the old server it was brought back from is gone'
 
 /**
  * How the last restore of one of the backups went. as: the new sandbox's name; without it, it was in place. A restore in

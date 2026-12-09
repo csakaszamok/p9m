@@ -29,15 +29,15 @@ vi.mock('../../services/backup/state', async orig => {
   }
 })
 
-import { listServerBackups, restoreServerBackups, type ServerRestoreDeps } from '../../services/backup/serverRestore'
+import { confirmOldServerGone, listServerBackups, restoreServerBackups, type ServerRestoreDeps } from '../../services/backup/serverRestore'
 import { backupState, deletedSandboxes, recordDeleted, MANIFEST_FILE, STATE_FILE } from '../../services/backup/state'
-import { expired } from '../../services/backup/upkeep'
+import { expired, tidyDue } from '../../services/backup/upkeep'
 import type { Restic, Snapshot } from '../../services/backup/restic'
 import { holdOf, NOTHING_HELD } from '../../services/hold'
 import { forgetSandboxDir, sandboxDir } from '../../services/sandboxPaths'
 import { loadRuntime } from '../../services/runtimeLoader'
 // @ts-expect-error a plain .mjs script
-import { parse } from '../../scripts/restore-backups.mjs'
+import { parse, printable } from '../../scripts/restore-backups.mjs'
 
 const OWNER = 'a@b.c'
 const MIN = 60_000
@@ -192,6 +192,19 @@ describe('restore', () => {
     expect(state).toMatchObject({ backupId: ID1, enabled: false, schedule: DAILY })
     expect(Date.now() - Date.parse(state.enabledAt)).toBeLessThan(MIN)
     expect(r.notes.join('\n')).toMatch(/off/)
+  })
+
+  it('without --old-server-is-gone it is marked: this server makes and forgets none of its backups', async () => {
+    backedUp(1)
+    backedUp(2, { time: '2026-12-01T03:00:00Z' })
+    await restore(['p9m-shop'])
+    const state = backupState('p9m-shop')!
+    expect(state.foreign).toEqual({ enabled: true })
+    expect(tidyDue('p9m-shop', state, new Date())).toBe(false)
+    snapshots = []
+    backedUp(3, { backupId: ID2, name: 'p9m-blog' })
+    await restore(['p9m-blog'], { oldServerIsGone: true })
+    expect(backupState('p9m-blog')!.foreign).toBeUndefined()
   })
 
   it('with --old-server-is-gone backups are on, if they were on the old server', async () => {
@@ -387,6 +400,21 @@ describe('restore', () => {
     expect(d.create).not.toHaveBeenCalled()
   })
 
+  it('one whose manifest names another owner than its backup does is refused', async () => {
+    backedUp(1, { manifest: { owner: 'x@y.z' } })
+    const [r] = await restore(['p9m-shop'])
+    expect(r.ok).toBe(false)
+    expect(r.message).toMatch(/x@y\.z/)
+    expect(d.create).not.toHaveBeenCalled()
+  })
+
+  it('held as made by restore-backups, from the start', async () => {
+    backedUp(1)
+    d.restic.restoreVolume.mockImplementation(async () => { log.push(`remade ${holdOf('p9m-shop')?.remade}`) })
+    await restore(['p9m-shop'])
+    expect(log).toContain('remade true')
+  })
+
   it('volumes only the backup has: held as failed, nothing loaded', async () => {
     backedUp(1)
     d.restic.volumesIn.mockResolvedValue([...VOLUMES, 'sandbox_extra'])
@@ -405,10 +433,52 @@ describe('restore', () => {
     expect(log.filter(l => l.startsWith('hold'))).toEqual([])
   })
 
+  it('a create refused for want of ports or subnets (503) made nothing', async () => {
+    backedUp(1)
+    d.create.mockResolvedValue({ status: 503, json: { error: 'No free subnet' } })
+    const [r] = await restore(['p9m-shop'])
+    expect(r.message).toBe('Not restored: No free subnet')
+    d.create.mockResolvedValue({ status: 500, json: { error: 'compose up failed' } })
+    const [again] = await restore(['p9m-shop'])
+    expect(again.message).toMatch(/compose up failed.*may have been made/)
+  })
+
   it('limits above the host are cut to it', async () => {
     backedUp(1, { manifest: { limits: { cpus: 64, memory: 512 * GB } } })
     await restore(['p9m-shop'])
     expect(d.create).toHaveBeenCalledWith(expect.objectContaining({ cpus: 16, memory: '65536m' }), expect.anything())
+  })
+})
+
+describe('the old server is gone', () => {
+  beforeEach(async () => {
+    backedUp(1)
+    backedUp(2, { backupId: ID2, name: 'p9m-blog', files: { [STATE_FILE]: JSON.stringify({ backupId: ID2, enabled: false, enabledAt: '2026-11-01T00:00:00.000Z', schedule: DAILY, backups: [] }) } })
+    backedUp(3, { backupId: 'cccc-3', name: 'p9m-wiki' })
+    await restore(['p9m-shop', 'p9m-blog'])
+    await restore(['p9m-wiki'], { oldServerIsGone: true })
+  })
+
+  it('drops the mark, and turns backups on as they were on the old server', () => {
+    const results = confirmOldServerGone({ names: ['shop', 'p9m-blog'] })
+    expect(results.map(r => [r.name, r.ok])).toEqual([['p9m-shop', true], ['p9m-blog', true]])
+    expect(backupState('p9m-shop')).toMatchObject({ enabled: true, backupId: ID1, schedule: DAILY })
+    expect(backupState('p9m-shop')!.foreign).toBeUndefined()
+    expect(Date.now() - Date.parse(backupState('p9m-shop')!.enabledAt)).toBeLessThan(MIN)
+    expect(backupState('p9m-blog')).toMatchObject({ enabled: false })
+    expect(backupState('p9m-blog')!.foreign).toBeUndefined()
+    expect(results[1].message).toMatch(/off/)
+  })
+
+  it('--all: every sandbox that is marked', () => {
+    expect(confirmOldServerGone({ all: true }).map(r => r.name).sort()).toEqual(['p9m-blog', 'p9m-shop'])
+    expect(confirmOldServerGone({ all: true })).toEqual([])
+  })
+
+  it('one that is not marked, or not here, is said so', () => {
+    const [wiki, none] = confirmOldServerGone({ names: ['p9m-wiki', 'p9m-none'] })
+    expect(wiki).toMatchObject({ ok: true, message: expect.stringMatching(/nothing to do/i) })
+    expect(none).toMatchObject({ ok: false, message: expect.stringMatching(/no sandbox/i) })
   })
 })
 
@@ -418,9 +488,15 @@ describe('the script', () => {
     expect(parse(['restore', 'p9m-a', 'p9m-b'])).toEqual({ command: 'restore', names: ['p9m-a', 'p9m-b'], all: false, oldServerIsGone: false })
     expect(parse(['restore', '--all', '--old-server-is-gone'])).toEqual({ command: 'restore', names: [], all: true, oldServerIsGone: true })
     expect(parse(['restore', '--all'])).toEqual({ command: 'restore', names: [], all: true, oldServerIsGone: false })
+    expect(parse(['old-server-is-gone', 'p9m-a'])).toEqual({ command: 'old-server-is-gone', names: ['p9m-a'], all: false, oldServerIsGone: false })
+    expect(parse(['old-server-is-gone', '--all'])).toEqual({ command: 'old-server-is-gone', names: [], all: true, oldServerIsGone: false })
   })
 
   it('refuses what it cannot do', () => {
-    for (const args of [[], ['restore'], ['restore', '--all', 'p9m-a'], ['list', 'x'], ['restore', '--nope', 'a'], ['other']]) expect(parse(args)).toBeNull()
+    for (const args of [[], ['restore'], ['restore', '--all', 'p9m-a'], ['list', 'x'], ['restore', '--nope', 'a'], ['other'], ['old-server-is-gone'], ['old-server-is-gone', 'a', '--old-server-is-gone']]) expect(parse(args)).toBeNull()
+  })
+
+  it('prints no control character, nor a line of its own, from what it was given', () => {
+    expect(printable('p9m-x\nforged line\u001b[2J\u009b')).toBe('p9m-x?forged line?[2J?')
   })
 })

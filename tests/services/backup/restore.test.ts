@@ -29,7 +29,7 @@ import { imageRefusal, restoreAsNew, restoreInPlace, type RestoreDeps } from '..
 import { cancelBackup, jobOf, recoverHolds, stoppedBackup, uploadAhead, BusyError } from '../../../services/backup/run'
 import { backupState, deletedSandboxes, newBackupState, recordDeleted, updateBackupState, writeBackupState } from '../../../services/backup/state'
 import type { Restic, Snapshot } from '../../../services/backup/restic'
-import { changeHold, failHold, holdOf, holdSandbox, releaseHold, resumingOf, wakeAfterHold } from '../../../services/hold'
+import { changeHold, failHold, holdOf, holdSandbox, NOTHING_HELD, releaseHold, resumingOf, wakeAfterHold } from '../../../services/hold'
 import { removeOnce } from '../../../services/removing'
 import { forgetSandboxDir, sandboxDir } from '../../../services/sandboxPaths'
 import { loadRuntime } from '../../../services/runtimeLoader'
@@ -442,6 +442,33 @@ describe('in place', () => {
       expect(last()).toBeUndefined()
       await pass(MIN)
       await gone
+    })
+    it('one brought back by restore-backups that was stopped before it could say so: deleted and restored again there', async () => {
+      holdSandbox(NAME, 'restore', false, { remade: true })
+      expect((await caught(inPlace())).message).toMatch(/delete it.*restore-backups again/)
+      expect(loaded()).toEqual([])
+      expect(holdOf(NAME)).toMatchObject({ reason: 'restore', remade: true })
+    })
+    it("one brought back from another server's backups, which may still make them: nothing saved here, nothing stopped", async () => {
+      updateBackupState(NAME, s => ({ ...s, foreign: { enabled: true } }))
+      for (const set of [start, asleep]) {
+        set()
+        expect((await caught(inPlace())).message).toMatch(/restore-backups/)
+      }
+      expect(tags()).toEqual([])
+      expect(log.filter(l => l === 'stop' || l.startsWith('load'))).toEqual([])
+      expect(holdOf(NAME)).toBeNull()
+    })
+    it('the same, whose restore by restore-backups failed: loaded again, nothing saved', async () => {
+      updateBackupState(NAME, s => ({ ...s, foreign: { enabled: true } }))
+      asleep()
+      holdSandbox(NAME, 'restore', false, { remade: true })
+      changeHold(NAME, 'restore', NOTHING_HELD)
+      failHold(NAME, 'restic: disk full')
+      await inPlace()
+      expect(tags()).toEqual([])
+      expect(loaded()).toEqual(VOLUMES.map(v => `${NAME}_${v}`))
+      expect(holdOf(NAME)).toBeNull()
     })
     // Without its hold nobody can tell whether what it holds was saved
     it('one whose hold cannot be read', async () => {

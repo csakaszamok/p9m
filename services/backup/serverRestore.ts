@@ -17,14 +17,15 @@ import { assertMakeable, load, readManifest, volumesToLoad, type Manifest } from
 import { restic, type Restic, type Snapshot } from './restic'
 import { asJob, SAFETY_MS, textOf, type Job } from './run'
 import { scheduleError, type Schedule } from './schedule'
-import { backupState, MANIFEST_FILE, STATE_FILE, writeBackupState, type BackupEntry, type BackupState } from './state'
+import { backupState, changeBackupState, MANIFEST_FILE, STATE_FILE, writeBackupState, type BackupEntry, type BackupState } from './state'
 
 /**
  * Bringing sandboxes back from their backups on a new server, after the old one was lost (scripts/restore-backups.mjs,
  * run by the admin). Each comes back under its former name and owner, with its backup id, schedule, app names, SSH
- * public keys and the template's extras, left stopped; certificates, keys and tokens are new. Backups stay off unless the
- * admin says the old server is gone: two servers must never write for the same sandbox. What the repository holds is
- * untrusted, and checked as a restore checks it (restore.ts).
+ * public keys and the template's extras, left stopped; certificates, keys and tokens are new. Two servers must never
+ * write for the same sandbox: unless the admin says the old server is gone, its backup.json is marked (foreign), and
+ * this server makes and forgets none of its backups until the admin confirms that (confirmOldServerGone). What the
+ * repository holds is untrusted, and checked as a restore checks it (restore.ts).
  *
  * This runs in a process of its own, beside Purgatorium: the hold on disk, not a job in memory, keeps Purgatorium from
  * starting or backing up a sandbox before its data is loaded.
@@ -225,6 +226,7 @@ async function look(found: Found, oldServerIsGone: boolean, d: ServerRestoreDeps
   if (name !== found.name) throw new Error(`Its manifest names it ${JSON.stringify(name)}, and its backup ${JSON.stringify(found.name)}`)
   const { owner } = manifest
   if (!owner || owner !== owner.trim() || /[\x00-\x1f\x7f-\x9f]/.test(owner)) throw new Error(`Its owner in the manifest, ${JSON.stringify(owner)}, is not one`)
+  if (owner !== found.owner) throw new Error(`Its manifest says its owner is ${JSON.stringify(owner)}, and its backup ${JSON.stringify(found.owner)}`)
   const schedule = scheduleOf(more.schedule)
   const here = hereOf(backupId, name)
   if (here) throw new Error(here)
@@ -250,9 +252,12 @@ async function look(found: Found, oldServerIsGone: boolean, d: ServerRestoreDeps
   if (inner !== null) files.push({ file: 'inner/docker-compose.yml', text: inner, mode: 0o644 })
 
   const wasOn = wasEnabled(await read(STATE_FILE))
-  if (!oldServerIsGone) notes.push("Its backups are off, so that two servers never write for it: once the old server is gone, they are turned on on its Backups page")
+  if (!oldServerIsGone) notes.push(`Its backups are off, and this server makes and forgets none of them, so that two servers never write for it: once the old server is gone, run restore-backups old-server-is-gone ${name}`)
   else if (!wasOn) notes.push('Its backups are off: they were off on the old server')
-  const state: BackupState = { backupId, enabled: oldServerIsGone && wasOn, enabledAt: new Date().toISOString(), schedule, backups: entriesOf(found.snapshots) }
+  const state: BackupState = {
+    backupId, enabled: oldServerIsGone && wasOn, enabledAt: new Date().toISOString(), schedule, backups: entriesOf(found.snapshots),
+    ...(oldServerIsGone ? {} : { foreign: { enabled: wasOn } }),
+  }
 
   const volumes = await d.restic.volumesIn(snapshot, signal)
   const host = await orAbort(d.host(), signal, 0)
@@ -319,7 +324,8 @@ async function make({ name, body }: Plan, d: ServerRestoreDeps, signal: AbortSig
   try { created = await d.create(body, signal) } catch (err) { throw new Error(`${textOf(err)}. ${halfMade}`) }
   if (created.status < 300) return
   const error = typeof created.json.error === 'string' ? created.json.error : `${name} could not be made (${created.status})`
-  throw new Error(created.status >= 500 ? `${error}. ${halfMade}` : error) // below 500 it was refused
+  // Below 500 it was refused; 503: no free ports or subnets, before anything was made
+  throw new Error(created.status >= 500 && created.status !== 503 ? `${error}. ${halfMade}` : error)
 }
 
 /**
@@ -333,7 +339,7 @@ async function fill(plan: Plan, job: Job, d: ServerRestoreDeps, signal: AbortSig
   if (signal.aborted) stop()
   else signal.addEventListener('abort', stop, { once: true })
   try {
-    try { holdSandbox(name, 'restore', false) } catch (err) {
+    try { holdSandbox(name, 'restore', false, { remade: true }) } catch (err) {
       throw new Error(`${textOf(err)}. ${name} was made, empty, and could not be held: delete it, then restore it again`)
     }
     try {
@@ -359,4 +365,25 @@ function fail(name: string, err: unknown): void {
     changeHold(name, 'restore', NOTHING_HELD)
     failHold(name, textOf(err).slice(0, 1000))
   } catch (e) { console.error(`[backup] ${name}: cannot note that its restore failed:`, textOf(e)) }
+}
+
+// ---- The old server is gone
+
+/**
+ * The admin confirms that the old server will never write to the repository again: the mark goes from these sandboxes
+ * (their names or raw names), or from all that have it, and their backups are as they were on the old server.
+ */
+export function confirmOldServerGone(which: { names: string[] } | { all: true }): Outcome[] {
+  const marked = () => listSandboxDirs().filter(({ name }) => { try { return !!backupState(name)?.foreign } catch { return false } }).map(e => e.name)
+  const asked = 'all' in which ? marked() : which.names
+  return asked.map(given => {
+    const name = sandboxDir(given) ? given : sandboxName(given)
+    try {
+      const state = sandboxDir(name) ? backupState(name) : null
+      if (!state) return { asked: given, ok: false, message: `There is no sandbox ${given} here with backups`, notes: [] }
+      if (!state.foreign) return { asked: given, name, ok: true, message: 'Nothing to do: it was not brought back from the old server\'s backups while that one could still make them', notes: [] }
+      const after = changeBackupState(name, state.backupId, ({ foreign, ...s }) => ({ ...s, enabled: foreign?.enabled === true, enabledAt: new Date().toISOString() }))
+      return { asked: given, name, ok: true, message: after.enabled ? 'Its backups are on, as on the old server' : 'Its backups stay off, as on the old server; they can be turned on on its Backups page', notes: [] }
+    } catch (err) { return { asked: given, name, ok: false, message: textOf(err), notes: [] } }
+  })
 }

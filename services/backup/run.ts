@@ -14,7 +14,7 @@ import { sleepSettingsOf } from '../sleepSettings'
 import { backupConfig, type BackupConfig } from './config'
 import { GRACE_MS, orAbort, within } from './limit'
 import { restic, type Restic } from './restic'
-import { addUnwanted, backupState, changeBackupState, MANIFEST_FILE, type BackupEntry, type BackupState } from './state'
+import { addUnwanted, backupState, changeBackupState, FOREIGN_TEXT, MANIFEST_FILE, type BackupEntry, type BackupState } from './state'
 
 /**
  * One backup of one sandbox. Above all the sandbox comes back: nothing is stopped before the storage has answered, no
@@ -158,6 +158,7 @@ const ended = (result: 'ok' | 'failed', message?: string): BackupState['last'] =
 function stateToBackUp(name: string): BackupState {
   const state = backupState(name)
   if (!state) throw new Error(`Backups were never turned on for ${name}`)
+  if (state.foreign) throw new Error(FOREIGN_TEXT)
   const hold = holdOf(name)
   if (hold) throw new HeldError(name, hold)
   return state

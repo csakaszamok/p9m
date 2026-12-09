@@ -203,6 +203,8 @@ async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<st
   // No other job has it: held for a restore, that one failed
   const failed = holdOf(name)
   if (failed && failed.reason !== 'restore') throw new HeldError(name, failed)
+  // restore-backups was stopped before it could say that there was nothing in it to keep
+  if (failed && !failed.safety && failed.remade) throw new Error(`${name} was being brought back from its backups by restore-backups when that was stopped: delete it, then run restore-backups again`)
   if (failed && !failed.safety) throw new Error(`Nothing tells whether what ${name} held was saved before its last restore. Restore this backup as a new sandbox, or ask the administrator`)
 
   const backup = await look(found, d, signal)

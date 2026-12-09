@@ -181,6 +181,15 @@ describe('a stopped backup', () => {
     await expect(stoppedBackup(NAME, {})).rejects.toThrow('Backups are off')
     expect(d.restic.ready).not.toHaveBeenCalled()
   })
+  it("none of one brought back from another server's backups, which may still make them; nothing stopped", async () => {
+    updateBackupState(NAME, s => ({ ...s, foreign: { enabled: true } }))
+    for (const backup of [() => stoppedBackup(NAME, {}, d), () => stoppedBackup(NAME, { safety: true, keepHeld: true }, d), () => uploadAhead(NAME, d)]) {
+      await expect(backup()).rejects.toThrow(/restore-backups/)
+    }
+    expect(log).toEqual([])
+    expect(d.restic.backup).not.toHaveBeenCalled()
+    expect(holdOf(NAME)).toBeNull()
+  })
   it('one at a time per sandbox', async () => {
     const first = stoppedBackup(NAME, {}, d)
     const err = await caught(stoppedBackup(NAME, {}, d))

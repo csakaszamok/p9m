@@ -9,7 +9,7 @@ import { restoreAsNew, restoreInPlace } from './restore'
 import { jobOf } from './run'
 import { scheduleError, type Schedule } from './schedule'
 import { askedOf, backUpNow, queueRestore } from './scheduler'
-import { backupState, changeBackupState, newBackupState, writeBackupState } from './state'
+import { backupState, changeBackupState, FOREIGN_TEXT, newBackupState, writeBackupState } from './state'
 
 /**
  * What someone asks for, on the Backups page or the API: every check is here, so that no route can leave one out.
@@ -56,6 +56,7 @@ export function turnOn(actor: Actor, name: string, { cron, timeZone }: Schedule)
   const state = backupState(name)
   // A new one being made from a backup: if that fails it is removed
   if (!state && holdOf(name)?.reason === 'restore') throw busy('restore')
+  if (state?.foreign) throw new RefusedError('NOT_ALLOWED', FOREIGN_TEXT)
   if (state) changeBackupState(name, state.backupId, s => ({ ...s, enabled: true, enabledAt: now.toISOString(), schedule }))
   else writeBackupState(name, newBackupState(schedule, now))
 }
@@ -75,7 +76,9 @@ export function askBackup(actor: Actor, name: string): void {
   config()
   sandboxFor(actor, name, 'now')
   notRemoving(name)
-  if (!backupState(name)) throw new RefusedError('INVALID', 'Turn its backups on first')
+  const state = backupState(name)
+  if (!state) throw new RefusedError('INVALID', 'Turn its backups on first')
+  if (state.foreign) throw new RefusedError('NOT_ALLOWED', FOREIGN_TEXT)
   notBusy(name)
   if (holdOf(name)) throw new RefusedError('BUSY', 'Its last restore did not finish: restore one of its backups first')
   if (backUpNow(name) === 'already') throw busy('backup')
@@ -121,7 +124,11 @@ export function askRestore(actor: Actor, of: { sandbox: string } | { backupId: s
     if (!RAW_NAME.test(raw)) throw new RefusedError('INVALID', 'A name is 1 to 63 lower-case letters, digits, - and _, and begins with a letter or a digit')
     name = sandboxName(raw)
     if (sandboxDir(name) || isRemoving(name) || jobOf(name) || askedOf(name)) throw new RefusedError('INVALID', `There is a sandbox named ${raw} already`)
-  } else if (source.live && way.typed !== null) {
+  } else if (source.live && backupState(name)?.foreign && !restoreFailed(name)) {
+    // It begins with a backup of what the sandbox holds; after a failed one there is none
+    throw new RefusedError('NOT_ALLOWED', FOREIGN_TEXT)
+  }
+  if (inPlace && source.live && way.typed !== null) {
     const short = rawNameOf(name) ?? name
     if (![name, short].includes(way.typed.trim())) throw new RefusedError('INVALID', `Type its name, ${short}, to restore it in place`)
   }

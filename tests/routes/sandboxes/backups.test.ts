@@ -114,6 +114,13 @@ describe('GET /sandboxes/:name/backups', () => {
     expect((await (await read('p9m-mine')).json())).toMatchObject({ enabled: false, schedule: null, backups: [], can: { enable: true, disable: false, back_up_now: false } })
   })
 
+  it("one brought back from another server's backups: said, and nothing that would make a backup of it", async () => {
+    make('p9m-mine', 'admin', { enabled: false, foreign: { enabled: true } })
+    const body = await (await read('p9m-mine')).json()
+    expect(body.notes).toContain('Its backups stay off until the administrator confirms, with restore-backups, that the old server it was brought back from is gone')
+    expect(body.can).toEqual({ enable: false, disable: false, back_up_now: false, restore_in_place: false, restore_as_new: true })
+    expect(await answer(await change('p9m-mine', { enabled: true, cron: '0 3 * * *', time_zone: 'UTC' }))).toEqual([403, { error: expect.stringMatching(/restore-backups/) }])
+  })
   it('a token reads its own sandbox\'s, may do nothing with it, and another\'s looks exactly like a missing one', async () => {
     for (const h of [SHOP_TOKEN, ANN_TOKEN]) {
       const res = await read('p9m-shop', h)

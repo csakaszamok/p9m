@@ -11,7 +11,7 @@ import { backupState, type BackupEntry, type BackupState, type DeletedSandbox } 
 import { holdOf } from '../hold'
 import { mountsOf } from '../hostMounts'
 import { isRemoving } from '../removing'
-import { AS_NEW_TEXT, beingMadeText, DAMAGED, doing, entryNote, failedText, KEPT_TEXT, lastText, NOT_BACKED_UP, restoreText, shortName, TURN_ON_TEXT, type Words } from '../backup/words'
+import { AS_NEW_TEXT, beingMadeText, DAMAGED, doing, entryNote, failedText, FOREIGN_TEXT, KEPT_TEXT, lastText, NOT_BACKED_UP, restoreText, shortName, TURN_ON_TEXT, type Words } from '../backup/words'
 import { aboutFoot } from './aboutFoot'
 import { activatePage } from './activatePage'
 import { brandTitle, faviconTag, logoImg, titleSuffix } from './brand'
@@ -116,6 +116,8 @@ function stateHead(name: string, state: BackupState | null): string {
   const on = state?.enabled === true
   const when = (s: Schedule) => `<span>${escapeHtml(describe(s))} <span class="muted">${escapeHtml(s.timeZone)}</span></span>`
   const off = on ? form({ sandbox: name, do: 'off' }, `<p class="muted">${KEPT_TEXT}</p><button>Turn off</button>`) : ''
+  // Brought back from another server's backups: they cannot be turned on here yet
+  if (state?.foreign) return `<span class="bk-state">Off</span>`
   return `<span class="bk-state${on ? ' on' : ''}">${on ? 'On' : 'Off'}</span>${on ? when(state.schedule) : ''}
     <details class="bk-more"><summary>${on ? 'Change…' : 'Turn on…'}</summary><div class="bk-form">${whenForm(name, state)}${off}</div></details>`
 }
@@ -131,10 +133,12 @@ function sandboxPart(name: string, owner: string, w: Words): string {
   }
   if (failed) lines.push(warning(failedText(false, hold, w)))
   if (mountsOf(name).length) lines.push(`<p class="muted">${NOT_BACKED_UP}</p>`)
+  if (state?.foreign) lines.push(`<p class="muted">${FOREIGN_TEXT}</p>`)
   if (state) {
     const free = underWay(name) === null
-    const now = free && !hold ? form({ sandbox: name, do: 'now' }, '<button>Back up now</button>') : ''
-    const entries = state.backups.map(b => entryRow(b, free ? restoreForms({ sandbox: name }, b, name, failed) : '', failed ? hold?.safety : undefined))
+    const now = free && !hold && !state.foreign ? form({ sandbox: name, do: 'now' }, '<button>Back up now</button>') : ''
+    const inPlace = state.foreign && !failed ? null : name
+    const entries = state.backups.map(b => entryRow(b, free ? restoreForms({ sandbox: name }, b, inPlace, failed) : '', failed ? hold?.safety : undefined))
     lines.push(makingLines(state.backupId, owner, w), row('Last', lastText(state, w), now))
     if (entries.length) lines.push(row('Backups', `<ul>${entries.join('')}</ul>`))
     if (state.lastRestore) lines.push(row('Restore', restoreText(state.lastRestore, w)))

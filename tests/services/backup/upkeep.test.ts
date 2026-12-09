@@ -69,6 +69,16 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('whether old backups are to be forgotten', () => {
+  it("never, of one brought back from another server's backups that may still be made there", async () => {
+    list(entry(1), entry(2), entry(3, until(-DAY)))
+    updateBackupState(NAME, s => ({ ...s, foreign: { enabled: true }, unwanted: [snap(9)] }))
+    snapshots = [snapshot(1, 'p9m:backup'), snapshot(2, 'p9m:backup'), snapshot(3, 'p9m:safety'), snapshot(9, 'p9m:ahead')]
+    config.keep = 1
+    expect(isDue()).toBe(false)
+    await run()
+    expect(restic.snapshots).not.toHaveBeenCalled()
+    expect(log).toEqual([])
+  })
   it('with a backup newer than the last time', async () => {
     expect(isDue()).toBe(false)
     list(entry(1))

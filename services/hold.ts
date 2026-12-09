@@ -21,6 +21,8 @@ export interface Hold {
   safety?: string
   /** No hold any more: it is over, and the sandbox is still to be started again (releaseHold) */
   resuming?: true
+  /** Of a restore: the sandbox was made anew from its backup by scripts/restore-backups.mjs */
+  remade?: true
 }
 
 export const HOLD_FILE = 'hold.json'
@@ -81,11 +83,11 @@ function write(name: string, hold: Hold): void {
  * Holds a sandbox; HeldError if it is held already. Stopping it comes after: no new start can begin by then. One still
  * to be started again after an earlier hold is started after this one.
  */
-export function holdSandbox(name: string, reason: Hold['reason'], wasRunning: boolean): Hold {
+export function holdSandbox(name: string, reason: Hold['reason'], wasRunning: boolean, more: Pick<Hold, 'remade'> = {}): Hold {
   const held = holdOf(name)
   if (held) throw new HeldError(name, held)
   const earlier = resumingOf(name)
-  const hold = { reason, since: new Date().toISOString(), wasRunning: wasRunning || !!earlier?.wasRunning, wakeAfter: !!earlier?.wakeAfter }
+  const hold = { reason, since: new Date().toISOString(), wasRunning: wasRunning || !!earlier?.wasRunning, wakeAfter: !!earlier?.wakeAfter, ...more }
   write(name, hold)
   return hold
 }

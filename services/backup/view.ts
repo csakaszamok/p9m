@@ -8,7 +8,7 @@ import { beingMade, restoreFailed, underWay } from './requests'
 import { describe } from './schedule'
 import { backupState, deletedSandboxes, type BackupState, type RestoreResult } from './state'
 import { lastUpkeep, type UpkeepResult } from './upkeep'
-import { DAMAGED, NOT_BACKED_UP, beingMadeText, doing, entryNote, failedText, lastText, restoreText, shortName, type Words } from './words'
+import { DAMAGED, FOREIGN_TEXT, NOT_BACKED_UP, beingMadeText, doing, entryNote, failedText, lastText, restoreText, shortName, type Words } from './words'
 
 /**
  * What the API says about a sandbox's backups, in the words of the owners' page (words.ts): the short field of
@@ -69,7 +69,8 @@ export function backupView(actor: Actor & { kind: 'principal' }, name: string, c
   // A new one, made from a backup: nothing can be done with it until that is over
   const making = !state && hold?.reason === 'restore'
   const warnings = failed ? [failedText(making, hold, w)] : []
-  const notes = !making && mountsOf(name).length ? [NOT_BACKED_UP] : []
+  const foreign = !!state?.foreign
+  const notes = [...!making && mountsOf(name).length ? [NOT_BACKED_UP] : [], ...foreign ? [FOREIGN_TEXT] : []]
   const restorable = !!state && free
   return {
     ...empty,
@@ -86,10 +87,11 @@ export function backupView(actor: Actor & { kind: 'principal' }, name: string, c
     // Another restore in place makes no backup of what the failed one left
     restore_failed: failed,
     can: making ? NOTHING : {
-      enable: may('enable'),
+      enable: !foreign && may('enable'),
       disable: state?.enabled === true && may('disable'),
-      back_up_now: !!state && free && !hold && may('now'),
-      restore_in_place: restorable && may('restore_in_place'),
+      back_up_now: !!state && !foreign && free && !hold && may('now'),
+      // Its first backup would be one of another server's sandbox: only one whose restore failed, which makes none
+      restore_in_place: restorable && (!foreign || failed) && may('restore_in_place'),
       // The admin may restore another's as a new sandbox with its owner's permission, as for copying
       restore_as_new: restorable && (may('restore_as_new') || actor.p.role === 'admin'),
     },

@@ -3,8 +3,10 @@
 // settings. In the Purgatorium container, as the admin (docs: backups.md):
 //   docker compose exec p9m node /app/scripts/restore-backups.mjs list
 //   docker compose exec p9m node /app/scripts/restore-backups.mjs restore <sandbox>... | --all [--old-server-is-gone]
-// Each comes back under its former name and owner, left stopped. Their backups stay off unless --old-server-is-gone says
-// that the old server will never write to the repository again. The work is done by services/backup/serverRestore.ts.
+//   docker compose exec p9m node /app/scripts/restore-backups.mjs old-server-is-gone <sandbox>... | --all
+// Each comes back under its former name and owner, left stopped. Unless --old-server-is-gone says that the old server
+// will never write to the repository again, this server makes and forgets none of their backups, until old-server-is-gone
+// says so later. The work is done by services/backup/serverRestore.ts.
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -13,11 +15,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const SELF = fileURLToPath(import.meta.url)
 // Purgatorium's code is TypeScript: run through tsx, as the server is (ecosystem.config.cjs)
 const TSX = path.join(path.dirname(SELF), '..', 'node_modules', '.bin', 'tsx')
-const usage = 'usage: restore-backups list | restore <sandbox>... [--old-server-is-gone] | restore --all [--old-server-is-gone]'
+const usage = 'usage: restore-backups list | restore <sandbox>... [--old-server-is-gone] | restore --all [--old-server-is-gone] | old-server-is-gone <sandbox>... | old-server-is-gone --all'
 
-const die = (message, code = 1) => { console.error(`restore-backups: ${message}`); process.exit(code) }
-// What is printed comes from the repository too: no control characters reach the terminal
-const say = text => console.log(String(text).replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '?'))
+/** What is printed comes from the repository too: no control character, and no line of its own, reaches the terminal. */
+export const printable = text => String(text).replace(/[\x00-\x1f\x7f-\x9f]/g, '?')
+const die = (message, code = 1) => { console.error(`restore-backups: ${printable(message)}`); process.exit(code) }
+const say = text => console.log(printable(text))
 
 /** The command line, or null when it is not one this does. */
 export function parse(argv) {
@@ -27,6 +30,7 @@ export function parse(argv) {
   const all = flags.includes('--all'), oldServerIsGone = flags.includes('--old-server-is-gone')
   if (command === 'list' && !rest.length) return { command, names, all, oldServerIsGone }
   if (command === 'restore' && (all ? !names.length : names.length > 0)) return { command, names, all, oldServerIsGone }
+  if (command === 'old-server-is-gone' && !oldServerIsGone && (all ? !names.length : names.length > 0)) return { command, names, all, oldServerIsGone }
   return null
 }
 
@@ -36,7 +40,14 @@ function table(rows) {
 }
 
 async function main(opts) {
-  const { listServerBackups, restoreServerBackups } = await import('../services/backup/serverRestore.ts')
+  const { confirmOldServerGone, listServerBackups, restoreServerBackups } = await import('../services/backup/serverRestore.ts')
+  if (opts.command === 'old-server-is-gone') {
+    const outcomes = confirmOldServerGone(opts.all ? { all: true } : { names: opts.names })
+    if (!outcomes.length) say('No sandbox here waits for that.')
+    for (const o of outcomes) say(`${o.name ?? o.asked}: ${o.ok ? o.message : `FAILED: ${o.message}`}`)
+    if (outcomes.some(o => !o.ok)) process.exitCode = 1
+    return
+  }
   if (opts.command === 'list') {
     const list = await listServerBackups()
     if (!list.length) { say('The repository has no backups of sandboxes.'); return }
@@ -60,10 +71,11 @@ async function main(opts) {
     for (const note of o.notes) say(`  - ${note}`)
   }
   const done = outcomes.filter(o => o.ok).length
-  say(`\n${done} restored, ${outcomes.length - done} not.`)
+  say('')
+  say(`${done} restored, ${outcomes.length - done} not.`)
   if (done) {
     say("They are stopped: each starts with its Start button, or when someone opens one of its addresses. Their certificates, keys and tokens are new: a project tied to one with /p9m:init needs it again.")
-    if (!opts.oldServerIsGone) say('Their backups are off, so that this server and the old one never both write for them. Once the old server is gone for good, turn them on on each one\'s Backups page (or PUT /sandboxes/<name>/backups).')
+    if (!opts.oldServerIsGone) say('Their backups are off, and this server makes and forgets none of them, so that it and the old one never both write for them. Once the old server is gone for good: restore-backups old-server-is-gone <sandbox>... (or --all).')
   }
   if (done < outcomes.length) process.exitCode = 1
 }

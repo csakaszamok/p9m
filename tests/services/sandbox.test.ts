@@ -664,6 +664,11 @@ describe('archiveSandbox', () => {
       expect(steps.slice(-2)).toEqual(['rmdir', 'record'])
       expect(recordDeleted).toHaveBeenCalledWith({ backupId: 'id1', name, owner: 'ann@x.io', runtime: 'sysbox', deletedAt: expect.stringMatching(/^\d{4}-.*Z$/), backups: state.backups })
     })
+    it("of one brought back from another server's backups are not: that server may still make them", async () => {
+      vi.mocked(backupState).mockReturnValue({ ...state, foreign: { enabled: true } })
+      await sandboxService.archiveSandbox(name)
+      expect(recordDeleted).not.toHaveBeenCalled()
+    })
     it('also when there is only an upload ahead: that has to go from the storage too', async () => {
       vi.mocked(backupState).mockReturnValue({ ...state, backups: [], aheadAt: '2026-12-09T01:00:00Z' })
       await sandboxService.archiveSandbox(name)

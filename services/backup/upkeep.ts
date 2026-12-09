@@ -21,8 +21,9 @@ const isPast = (now: Date) => (b: BackupState['backups'][number]) => b.safetyUnt
 /** Held for a restore, which may have failed: the backup it began with is all there is of what the sandbox held before. */
 const keepsSafety = (name: string) => holdOf(name)?.reason === 'restore'
 
-/** Whether something of this sandbox is to be forgotten. */
+/** Whether something of this sandbox is to be forgotten. Never while another server may still make its backups. */
 export function tidyDue(name: string, s: BackupState, now: Date): boolean {
+  if (s.foreign) return false
   return !!s.unwanted?.length || (s.backups.length > 0 && s.backups[0].id !== s.tidied) || (!keepsSafety(name) && s.backups.some(isPast(now)))
 }
 
