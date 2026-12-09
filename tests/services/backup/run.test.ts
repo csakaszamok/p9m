@@ -59,6 +59,7 @@ function fakeRestic() {
     backup: vi.fn<Restic['backup']>(async () => { log.push('backup'); return { id: snap(`a${++made}`), added: 1 } }),
     snapshots: vi.fn<Restic['snapshots']>(),
     restoreVolume: vi.fn<Restic['restoreVolume']>(),
+    volumesIn: vi.fn<Restic['volumesIn']>(),
     readConfig: vi.fn<Restic['readConfig']>(),
     forget: vi.fn<Restic['forget']>(),
     keepLast: vi.fn<Restic['keepLast']>(),

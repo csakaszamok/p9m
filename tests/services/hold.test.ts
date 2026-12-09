@@ -27,7 +27,7 @@ vi.mock('../../services/docker', async orig => ({
 }))
 vi.mock('../../services/project', async orig => ({
   ...(await orig<typeof import('../../services/project')>()), removeProjectContainers: vi.fn(async () => {}), nudgeTraefik: vi.fn(async () => {}),
-  stopProjectContainers: vi.fn(async () => { throw new Error('docker down') }),
+  stopProjectContainers: vi.fn(async () => { throw new Error('docker down') }), listProjectVolumes: vi.fn(),
 }))
 vi.mock('../../services/sysboxVersion', async orig => ({ ...(await orig<typeof import('../../services/sysboxVersion')>()), sysboxVersion: async () => null }))
 vi.mock('../../services/kataVersion', async orig => ({ ...(await orig<typeof import('../../services/kataVersion')>()), kataVersion: async () => null }))
@@ -47,6 +47,7 @@ vi.mock('node:http', async () => {
 const { holdOf, holdSandbox, changeHold, wakeAfterHold, failHold, releaseHold, resumingOf, resumeDone, assertNotHeld, HeldError } = await import('../../services/hold')
 const { composeUp, composeStart, composeCreate, composeUpService, composeStop, composeDown } = await import('../../services/compose')
 const { sandboxService } = await import('../../services/sandbox')
+const project = await import('../../services/project')
 const { deepSleepNow } = await import('../../services/deepSleep')
 const { wakeByHost, primeSablierSession } = await import('../../services/wake')
 const { getSandboxState } = await import('../../services/docker')
@@ -126,6 +127,10 @@ describe('a hold', () => {
     expect(holdOf('p9m-a')).toMatchObject({ reason: 'backup', failed: 'the storage did not answer' })
     changeHold('p9m-a', 'restore')
     expect(holdOf('p9m-a')).toEqual({ reason: 'restore', since, wasRunning: true, wakeAfter: true })
+    changeHold('p9m-a', 'restore', 'the-backup')
+    failHold('p9m-a', 'no')
+    changeHold('p9m-a', 'restore')
+    expect(holdOf('p9m-a')).toEqual({ reason: 'restore', since, wasRunning: true, wakeAfter: true, safety: 'the-backup' })
   })
   it('of a sandbox not held: nothing to wake or fail, and changing it is an error', () => {
     wakeAfterHold('p9m-a')
@@ -137,6 +142,16 @@ describe('a hold', () => {
     expect(holdOf('p9m-none')).toBeNull()
     expect(releaseHold('p9m-none')).toBeNull()
     expect(() => holdSandbox('p9m-none', 'backup', true)).toThrow('Sandbox not found: p9m-none')
+  })
+  // E.g. a new one whose restore Purgatorium did not survive
+  it.each(['failed', 'under way'])('keeps no sandbox from being deleted (%s)', async what => {
+    holdSandbox('p9m-a', 'restore', false)
+    if (what === 'failed') failHold('p9m-a', 'Purgatorium was stopped meanwhile')
+    vi.mocked(project.stopProjectContainers).mockResolvedValueOnce()
+    vi.mocked(project.listProjectVolumes).mockResolvedValueOnce([])
+    const archive = await sandboxService.archiveSandbox('p9m-a')
+    expect(fs.existsSync(dirOf('p9m-a'))).toBe(false)
+    expect(fs.existsSync(path.join(archive, 'config', 'hold.json'))).toBe(false)
   })
   // Half-restored data must not be started because the file that says so is damaged
   it('that cannot be read still holds', () => {

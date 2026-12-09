@@ -572,7 +572,7 @@ export const sandboxService = {
    */
   async archiveSandbox(name: string): Promise<string> {
     return removeOnce(name, async () => {
-      // Its backup lets it go first: not only when its turn comes
+      // Its backup or restore lets it go first: not only when its turn comes
       await (await import('./backup/run')).cancelBackup(name)
       resumeDone(name)
       return archiving(async () => {
@@ -583,7 +583,20 @@ export const sandboxService = {
         try { return await archive(name) } finally { sablierStopDone(name) }
       })
     })
-  }
+  },
+
+  /** Removes a sandbox without an archive: one made a moment ago for a restore that failed. */
+  async discardSandbox(name: string): Promise<void> {
+    await removeOnce(name, async () => {
+      await measurementDone(name)
+      const dir = sandboxDir(name)
+      if (!dir) throw new Error(`Sandbox not found: ${name}`)
+      await removeLive(name, dir, await listProjectVolumes(name))
+      removeEmptyOwnerDir(dir)
+      removeDynamicConfig(name)
+      return ''
+    })
+  },
 }
 
 // Archiving copies every volume through Purgatorium: many at once (a class deleting its sandboxes) kept everything else
@@ -599,7 +612,6 @@ async function archive(name: string): Promise<string> {
   const dir = sandboxDir(name)
   if (!dir || !fs.existsSync(dir)) return removeLeftover(name)
   const composePath = `${dir}/docker-compose.yml`
-  const hasCompose = fs.existsSync(composePath)
   // In deep sleep there are no containers to read labels from: the compose file has the same ones
   const meta = (await listManagedContainers()).find(c => c.name === name) ?? deepSleepMeta(name)
 
@@ -635,15 +647,21 @@ async function archive(name: string): Promise<string> {
   try { backups = backupState(name) } catch (err) { console.error(`[archive] ${name}: its backups stay in the storage:`, err instanceof Error ? err.message : err) }
 
   // Archive is complete — only now remove the live sandbox.
-  if (hasCompose) await composeDown(composePath)
-  await removeProjectContainers(name)
-  for (const volume of volumes) await removeVolume(volume)
-  fs.rmSync(dir, { recursive: true, force: true })
+  await removeLive(name, dir, volumes)
   if (backups) recordBackups(name, owner, meta?.runtime ?? '', backups)
-  forgetSandboxDir(name)
   removeEmptyOwnerDir(dir)
   removeDynamicConfig(name)
   return dest
+}
+
+/** A sandbox's containers, volumes and directory. */
+async function removeLive(name: string, dir: string, volumes: string[]): Promise<void> {
+  const composePath = `${dir}/docker-compose.yml`
+  if (fs.existsSync(composePath)) await composeDown(composePath)
+  await removeProjectContainers(name)
+  for (const volume of volumes) await removeVolume(volume)
+  fs.rmSync(dir, { recursive: true, force: true })
+  forgetSandboxDir(name)
 }
 
 /** A deleted sandbox's backups are kept for BACKUP_KEEP_DELETED; an upload ahead has to go from the storage too. */

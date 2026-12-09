@@ -27,7 +27,14 @@ export interface BackupState {
   tidied?: string
   /** It was seen running since its last backup: in deep sleep nothing else says so */
   ranSinceBackup?: true
+  lastRestore?: RestoreResult
 }
+
+/**
+ * How the last restore of one of the backups went. as: the new sandbox's name; without it, it was in place. A restore in
+ * place that failed half way is also in the sandbox's hold (hold.ts). message: with ok, what still went wrong.
+ */
+export interface RestoreResult { at: string; backupAt: string; as?: string; result: 'ok' | 'failed'; message?: string }
 
 /** Both in the sandbox's directory, next to its compose file */
 export const STATE_FILE = 'backup.json'
@@ -95,7 +102,7 @@ export function newBackupState(schedule: Schedule, now = new Date()): BackupStat
 }
 
 /** A sandbox Purgatorium deleted and whose backups are still kept. */
-export interface DeletedSandbox { backupId: string; name: string; owner: string; runtime: string; deletedAt: string; backups: BackupEntry[] }
+export interface DeletedSandbox { backupId: string; name: string; owner: string; runtime: string; deletedAt: string; backups: BackupEntry[]; lastRestore?: RestoreResult }
 
 const deletedFile = () => process.env.BACKUPS_DELETED_FILE ?? '/app/data/backups-deleted.json'
 
@@ -113,6 +120,10 @@ export function deletedSandboxes(): DeletedSandbox[] {
 
 export function recordDeleted(d: DeletedSandbox): void {
   writeFileAtomic(deletedFile(), JSON.stringify([...deletedSandboxes().filter(x => x.backupId !== d.backupId), d], null, 2))
+}
+
+export function changeDeleted(backupId: string, change: (d: DeletedSandbox) => DeletedSandbox): void {
+  writeFileAtomic(deletedFile(), JSON.stringify(deletedSandboxes().map(d => d.backupId === backupId ? change(d) : d), null, 2))
 }
 
 /** Its backups are gone. */

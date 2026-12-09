@@ -76,6 +76,7 @@ describe('every call', () => {
     await r.backup(backupOf())
     await r.snapshots()
     await r.restoreVolume({ snapshot: ID, suffix: 'docker_data', volume: 'p9m-new_docker_data' })
+    await r.volumesIn(ID)
     await r.readConfig(ID, 'x.json')
     await r.forget([ID])
     await r.keepLast('id1', 7)
@@ -549,11 +550,15 @@ describe('an abort', () => {
     ['forget', (r, signal) => r.keepLast('id1', 7, signal)],
     ['prune', (r, signal) => r.upkeep(signal)],
     ['check', (r, signal) => r.upkeep(signal)],
+    ['ls', (r, signal) => r.volumesIn(ID, signal)],
+    ['ls', (r, signal) => r.readConfig(ID, 'x.json', signal)],
+    ['dump', (r, signal) => r.readConfig(ID, 'x.json', signal)],
   ])('of %s: the same', async (name, call) => {
     const controller = new AbortController()
     const f = fake(args => {
       if (args[0] === 'stop') return
       if (isRestic(args, name)) { controller.abort(reason); return { code: 130 } }
+      if (isRestic(args, 'ls')) return { stdout: node('/data/_config/x.json', { type: 'file', size: 2 }) }
     })
     expect(await caught(call(restic(cfg(), f.exec), controller.signal))).toBe(reason)
     expect(f.calls.filter(c => c.args[0] === 'stop').map(c => c.args.at(-1))).toEqual(values(runOf(f.calls, name).args, '--name'))
@@ -667,6 +672,23 @@ describe('restoreVolume', () => {
   it.each([{ snapshot: 'latest' }, { snapshot: '--help' }, { suffix: '../x' }, { suffix: '*' }, { suffix: 'x; y' }])('refuses %j', async over => {
     const f = fake(found)
     expect(await caught(restic(cfg(), f.exec).restoreVolume({ ...o, ...over }))).toBeInstanceOf(ResticError)
+    expect(f.calls).toEqual([])
+  })
+})
+
+describe('volumesIn', () => {
+  it('lists the volumes of a backup, not its config', async () => {
+    const f = fake(() => ({ stdout: ['{"message_type":"snapshot"}', node('/data'), node('/data/_config'), node('/data/docker_data'), node('/data/sandbox_srv'), node('/data/sandbox_srv/x'), node('/data/x', { type: 'file' })].join('\n') }))
+    expect(await restic(cfg(), f.exec).volumesIn(ID)).toEqual(['docker_data', 'sandbox_srv'])
+    expect(f.commands()).toEqual([['ls', '--json', ID, '/data']])
+  })
+  it('a storage that is down is not a backup without volumes', async () => {
+    const f = fake(() => ({ code: 1, stderr: 'dial tcp: i/o timeout' }))
+    expect((await caught(restic(cfg(), f.exec).volumesIn(ID))).kind).toBe('unreachable')
+  })
+  it('refuses what is no id', async () => {
+    const f = fake()
+    expect(await caught(restic(cfg(), f.exec).volumesIn('latest'))).toBeInstanceOf(ResticError)
     expect(f.calls).toEqual([])
   })
 })

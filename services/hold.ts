@@ -16,6 +16,8 @@ export interface Hold {
   wakeAfter: boolean
   /** Why what it is held for did not finish; it stays held */
   failed?: string
+  /** Of a restore: the backup of what the sandbox held before it. Without one nothing in it is emptied */
+  safety?: string
   /** No hold any more: it is over, and the sandbox is still to be started again (releaseHold) */
   resuming?: true
 }
@@ -86,12 +88,12 @@ export function holdSandbox(name: string, reason: Hold['reason'], wasRunning: bo
   return hold
 }
 
-/** Goes on with a held sandbox for this reason (a restore after the backup it begins with, or a failed one again). */
-export function changeHold(name: string, reason: Hold['reason']): void {
+/** Goes on with a held sandbox for this reason (a restore after the backup it begins with: safety; or a failed one again). */
+export function changeHold(name: string, reason: Hold['reason'], safety?: string): void {
   const hold = holdOf(name)
   if (!hold) throw new Error(`${name} is not held`)
   const { failed: _, ...rest } = hold
-  write(name, { ...rest, reason })
+  write(name, { ...rest, reason, ...(safety === undefined ? {} : { safety }) })
 }
 
 /** A visit to a held sandbox: it is woken afterwards. */

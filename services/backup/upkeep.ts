@@ -1,5 +1,6 @@
 import fs from 'fs'
 import { writeFileAtomic } from '../atomicWrite'
+import { holdOf } from '../hold'
 import { listSandboxDirs, sandboxesMounted } from '../sandboxPaths'
 import type { BackupConfig } from './config'
 import type { Restic, Snapshot } from './restic'
@@ -17,9 +18,12 @@ export interface Turn { signal: AbortSignal; mayGoOn: () => boolean }
 
 const isPast = (now: Date) => (b: BackupState['backups'][number]) => b.safetyUntil !== undefined && Date.parse(b.safetyUntil) <= now.getTime()
 
+/** Held for a restore, which may have failed: the backup it began with is all there is of what the sandbox held before. */
+const keepsSafety = (name: string) => holdOf(name)?.reason === 'restore'
+
 /** Whether something of this sandbox is to be forgotten. */
-export function tidyDue(s: BackupState, now: Date): boolean {
-  return !!s.unwanted?.length || (s.backups.length > 0 && s.backups[0].id !== s.tidied) || s.backups.some(isPast(now))
+export function tidyDue(name: string, s: BackupState, now: Date): boolean {
+  return !!s.unwanted?.length || (s.backups.length > 0 && s.backups[0].id !== s.tidied) || (!keepsSafety(name) && s.backups.some(isPast(now)))
 }
 
 /**
@@ -28,12 +32,12 @@ export function tidyDue(s: BackupState, now: Date): boolean {
  */
 export async function tidy(name: string, now: Date, { config, restic }: Storage, { signal, mayGoOn }: Turn): Promise<void> {
   const before = backupState(name)
-  if (!before || !tidyDue(before, now)) return
+  if (!before || !tidyDue(name, before, now)) return
   const { backupId } = before
   const snapshots = (await restic.snapshots({ backupId, signal })).filter(s => s.host === backupId)
   signal.throwIfAborted() // an answer that comes late: a newer backup may have been made
   // The list first: it must not show a backup that is gone
-  const { backups, unwanted = [] } = changeBackupState(name, backupId, s => reallyKept(s, snapshots, config.keep, now))
+  const { backups, unwanted = [] } = changeBackupState(name, backupId, s => reallyKept(s, snapshots, config.keep, now, keepsSafety(name)))
   const made = Math.max(...snapshots.filter(s => isBackup(s) && !unwanted.includes(s.id)).map(s => Date.parse(s.time)))
   // A newer upload ahead is for the next backup
   const gone = snapshots.filter(s => unwanted.includes(s.id) || (s.tags.includes('p9m:ahead') && Date.parse(s.time) < made))
@@ -54,11 +58,11 @@ const isBackup = (s: Snapshot) => s.tags.includes('p9m:backup') || s.tags.includ
  * The list without those that go: it keeps what keepLast will keep (the newest `keep` in the repository, whether listed
  * or not), and the safety ones until their day. Those past it are unwanted from then on.
  */
-function reallyKept(s: BackupState, snapshots: Snapshot[], keep: number, now: Date): BackupState {
+function reallyKept(s: BackupState, snapshots: Snapshot[], keep: number, now: Date, keepSafety: boolean): BackupState {
   const tagged = (tag: string) => snapshots.filter(x => x.tags.includes(tag) && !s.unwanted?.includes(x.id))
   const newest = tagged('p9m:backup').sort((a, b) => Date.parse(b.time) - Date.parse(a.time)).slice(0, keep)
   const stay = new Set([...newest, ...tagged('p9m:safety')].map(x => x.id))
-  const past = s.backups.filter(isPast(now))
+  const past = keepSafety ? [] : s.backups.filter(isPast(now))
   return addUnwanted({ ...s, backups: s.backups.filter(b => stay.has(b.id) && !past.includes(b)) }, past.map(b => b.id))
 }
 

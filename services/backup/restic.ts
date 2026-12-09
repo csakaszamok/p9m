@@ -30,8 +30,10 @@ export interface Restic {
   snapshots(o?: { backupId?: string; signal?: AbortSignal }): Promise<Snapshot[]>
   /** Replaces what is in the volume. Nothing is touched if the backup has no such volume or cannot be reached. */
   restoreVolume(o: { snapshot: string; suffix: string; volume: string; signal?: AbortSignal }): Promise<void>
+  /** The volumes a backup has, by their suffix. */
+  volumesIn(snapshot: string, signal?: AbortSignal): Promise<string[]>
   /** A file of the sandbox's directory (a relative path); null if it has none, or it is not a plain file of at most 1 MiB. */
-  readConfig(snapshot: string, file: string): Promise<string | null>
+  readConfig(snapshot: string, file: string, signal?: AbortSignal): Promise<string | null>
   forget(ids: string[], signal?: AbortSignal): Promise<void>
   /** Forgets a sandbox's older backups (p9m:backup), all but the newest n. */
   keepLast(backupId: string, n: number, signal?: AbortSignal): Promise<void>
@@ -250,10 +252,9 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
     if (r.code !== 0) throw new ResticError('other', `A volume is missing: ${lastWords(r.stderr)}`)
   }
 
-  /** The node of a backup at this path, or null. `listed`: the folder to list (a listed folder comes with what is in it). */
-  async function nodeAt(snapshot: string, path: string, listed = path, signal?: AbortSignal): Promise<Record<string, unknown> | null> {
-    const stdout = printed(await run(['ls', '--json', snapshot, listed], [], signal), signal)
-    return jsonLines(stdout).find(n => n.path === path) ?? null
+  /** What a backup has at this path: a folder comes with what is in it. */
+  async function list(snapshot: string, path: string, signal?: AbortSignal): Promise<Record<string, unknown>[]> {
+    return jsonLines(printed(await run(['ls', '--json', snapshot, path], [], signal), signal))
   }
 
   async function reach(): Promise<void> {
@@ -320,7 +321,8 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
       const path = `/data/${suffixId(suffix)}`
       snapshotId(snapshot)
       await volumesExist([volume])
-      if (!await nodeAt(snapshot, path, '/data', signal)) throw new ResticError('other', `This backup has no ${suffix}`)
+      // /data, not the volume's own folder: what is listed there is up to the sandbox
+      if (!(await list(snapshot, '/data', signal)).some(n => n.path === path)) throw new ResticError('other', `This backup has no ${suffix}`)
       const mount = ['-v', `${volume}:${path}`]
       checked(await shell(emptyScript(suffix), mount, signal), signal)
       const loaded = await run(['restore', snapshot, '--target', '/', '--include', path], ['--cap-add', 'SYS_ADMIN', ...mount], signal)
@@ -330,13 +332,18 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
       checked(cleaned)
     },
 
-    async readConfig(snapshot, file) {
+    async volumesIn(snapshot, signal) {
+      const folders = (await list(snapshotId(snapshot), '/data', signal)).filter(n => n.type === 'dir').map(n => /^\/data\/([^/]+)$/.exec(String(n.path))?.[1])
+      return folders.filter((f): f is string => f !== undefined && f !== '_config')
+    },
+
+    async readConfig(snapshot, file, signal) {
       snapshotId(snapshot)
       if (!file || file.startsWith('/') || file.split('/').includes('..')) throw new ResticError('other', `Not a file of the sandbox's directory: ${file}`)
       const path = `/data/_config/${file}`
-      const node = await nodeAt(snapshot, path)
+      const node = (await list(snapshot, path, signal)).find(n => n.path === path)
       if (node?.type !== 'file' || Number(node.size ?? 0) > MAX_FILE) return null
-      return printed(await run(['dump', snapshot, path]))
+      return printed(await run(['dump', snapshot, path], [], signal), signal)
     },
 
     async forget(ids, signal) {

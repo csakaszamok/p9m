@@ -12,6 +12,7 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 import { expire, expired, lastUpkeep, noteFirstBackup, noteUpkeep, tidy, tidyDue, upkeepDue, upkeepOverdue } from '../../../services/backup/upkeep'
 import { backupState, deletedSandboxes, newBackupState, recordDeleted, updateBackupState, writeBackupState, type BackupEntry } from '../../../services/backup/state'
 import { ResticError, type Restic, type Snapshot } from '../../../services/backup/restic'
+import { failHold, holdSandbox, releaseHold } from '../../../services/hold'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
 
 const NAME = 'p9m-shop'
@@ -46,7 +47,7 @@ const run = () => tidy(NAME, now, storage(), turn)
 const list = (...backups: BackupEntry[]) => updateBackupState(NAME, s => ({ ...s, backups }))
 const listed = () => backupState(NAME)!.backups.map(b => b.id)
 const forgotten = () => restic.forget.mock.calls.flatMap(c => c[0]).sort()
-const isDue = () => tidyDue(backupState(NAME)!, now)
+const isDue = () => tidyDue(NAME, backupState(NAME)!, now)
 
 function make(name: string) {
   fs.mkdirSync(dirOf(name), { recursive: true })
@@ -86,7 +87,7 @@ describe('whether old backups are to be forgotten', () => {
     expect(isDue()).toBe(true)
     await run()
     expect(isDue()).toBe(false)
-    expect(tidyDue(backupState(NAME)!, new Date(now.getTime() + DAY))).toBe(true)
+    expect(tidyDue(NAME, backupState(NAME)!, new Date(now.getTime() + DAY))).toBe(true)
   })
   it('if not, the storage is not asked', async () => {
     await run()
@@ -136,6 +137,21 @@ describe('what is kept', () => {
     expect(listed()).toEqual([snap(0), snap(1), snap(2)])
     expect(forgotten()).toEqual([snap(4)])
     expect(restic.keepLast).toHaveBeenCalledWith(id, 2, turn.signal)
+  })
+  // All there is of what the sandbox held before it
+  it('the backup that a failed restore began with stays, however long that takes', async () => {
+    list(entry(1), entry(2, until(-DAY)))
+    snapshots = [snapshot(1, 'p9m:backup'), snapshot(2, 'p9m:safety')]
+    holdSandbox(NAME, 'restore', true)
+    failHold(NAME, 'no')
+    await run()
+    expect(listed()).toEqual([snap(1), snap(2)])
+    expect(forgotten()).toEqual([])
+    expect(isDue()).toBe(false)
+    releaseHold(NAME)
+    expect(isDue()).toBe(true)
+    await run()
+    expect(forgotten()).toEqual([snap(2)])
   })
   it('a backup missing from the repository is not shown', async () => {
     list(entry(1), entry(2))

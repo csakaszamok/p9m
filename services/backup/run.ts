@@ -42,6 +42,8 @@ const PREPARE_LIMIT_MS = 15 * 60_000
 const RESUME_TRIES = 3
 const RESUME_PAUSE_MS = 5000
 const RESUME_LIMIT_MS = 5 * 60_000
+/** For a delete: restic's container stops, and the devices in a large volume are removed */
+const CANCEL_LIMIT_MS = 15 * 60_000
 const CLEANUP_LIMIT_MS = 60_000
 const CLEANUP_RETRY_MS = 60_000
 // setTimeout fires at once for a longer time
@@ -49,7 +51,7 @@ const MAX_TIMER_MS = 2 ** 31 - 1
 
 const resumeSandbox: RunDeps['resume'] = (name, kept) => kept ? sandboxService.resumeSandbox(name) : sandboxService.startSandbox(name)
 
-function withDefaults(deps: Partial<RunDeps>): RunDeps {
+export function withDefaults(deps: Partial<RunDeps>): RunDeps {
   const config = deps.config ?? backupConfig()
   if (!config) throw new Error('Backups are off on this server')
   return {
@@ -63,7 +65,7 @@ function withDefaults(deps: Partial<RunDeps>): RunDeps {
   }
 }
 
-const textOf = (err: unknown) => err instanceof Error ? err.message : String(err)
+export const textOf = (err: unknown) => err instanceof Error ? err.message : String(err)
 const pause = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
 /** Something else is done with the sandbox: no failed backup. */
@@ -76,29 +78,48 @@ export class TooLateError extends Error {}
 
 // ---- One at a time per sandbox
 
-interface Job {
-  kind: 'ahead' | 'stopped'
+export interface Job {
+  kind: 'ahead' | 'stopped' | 'restore'
   abort: AbortController
   /** Not to be started again: it is being deleted */
   cancelled: boolean
+  /** What changes the sandbox and may be left to itself (stillUsing): the job is not over before that */
+  using: Set<Promise<unknown>>
   /** When it no longer uses the sandbox */
   letGo: Promise<void>
 }
 
 const jobs = new Map<string, Job>()
 
-async function asJob<T>(name: string, kind: Job['kind'], work: (job: Job) => Promise<T>): Promise<T> {
+/** Backups and restores alike. */
+export async function asJob<T>(name: string, kind: Job['kind'], work: (job: Job) => Promise<T>): Promise<T> {
   refuseIfRemoving(name)
-  if (jobs.has(name)) throw new BusyError(`${name} is being backed up already`)
+  const other = jobs.get(name)
+  if (other) throw new BusyError(`${name} is being ${other.kind === 'restore' ? 'restored' : 'backed up'} already`)
   let free!: () => void
   const letGo = new Promise<void>(r => { free = r })
-  const job: Job = { kind, abort: new AbortController(), cancelled: false, letGo }
+  const job: Job = { kind, abort: new AbortController(), cancelled: false, using: new Set(), letGo }
   jobs.set(name, job)
-  try { return await work(job) } finally {
+  const over = () => {
     jobs.delete(name)
     free()
   }
+  try { return await work(job) } finally {
+    if (job.using.size) void Promise.allSettled([...job.using]).then(over)
+    else over()
+  }
 }
+
+/** p goes on changing the sandbox until it has ended, also when nobody waits for it any more. */
+export function stillUsing<T>(job: Job, p: Promise<T>): Promise<T> {
+  job.using.add(p)
+  const ended = () => { job.using.delete(p) }
+  p.then(ended, ended)
+  return p
+}
+
+/** What is being done with a sandbox now. Held for a restore and none under way: that failed, also if its hold does not say so. */
+export const jobOf = (name: string): Job['kind'] | null => jobs.get(name)?.kind ?? null
 
 async function cancel(job: Job, why: string): Promise<void> {
   job.cancelled = true
@@ -106,10 +127,19 @@ async function cancel(job: Job, why: string): Promise<void> {
   await job.letGo
 }
 
-/** Before a sandbox is deleted: ends its backup, without starting it again. Waits until that has let go of it. */
+/** Before a sandbox is deleted: ends its backup or restore, without starting it again. Waits until that has let go of it. */
 export async function cancelBackup(name: string): Promise<void> {
   const job = jobs.get(name)
-  if (job) await cancel(job, `${name} is being deleted`)
+  if (!job) return
+  try { await within(cancel(job, `${name} is being deleted`), CANCEL_LIMIT_MS) } catch {
+    throw new Error(`${name} was not deleted: its ${job.kind === 'restore' ? 'restore' : 'backup'} did not end. Try again later`)
+  }
+}
+
+/** An upload ahead gives way to what stops the sandbox. */
+export async function endUpload(name: string, what: string): Promise<void> {
+  const job = jobs.get(name)
+  if (job?.kind === 'ahead') await cancel(job, `${name} is being ${what}: the upload ahead was ended`)
 }
 
 // ---- The state
@@ -195,71 +225,73 @@ export async function uploadAhead(name: string, deps: Partial<RunDeps> = {}): Pr
  * Old backups stay: see upkeep.ts.
  */
 export async function stoppedBackup(name: string, opts: { safety?: boolean; keepHeld?: boolean; slot?: Date; stopBefore?: Date }, deps: Partial<RunDeps> = {}): Promise<BackupEntry> {
-  const other = jobs.get(name)
-  if (other?.kind === 'ahead') await cancel(other, `${name} is being backed up: the upload ahead was ended`)
-  return asJob(name, 'stopped', async job => {
-    const d = withDefaults(deps), signal = job.abort.signal
-    const state = stateToBackUp(name), { backupId } = state
-    const dealtWith = opts.slot && { handledSlot: opts.slot.toISOString() }
-    let box: Box, hold: Hold
-    const slow = setTimeout(() => job.abort.abort(new Error(`The storage or Docker did not answer within ${formatDuration(PREPARE_LIMIT_MS)}`)), PREPARE_LIMIT_MS)
-    try {
-      box = await prepare(name, state, d, signal)
-      signal.throwIfAborted()
-      refuseIfRemoving(name)
-      if (opts.stopBefore && Date.now() > opts.stopBefore.getTime() && (box.status === 'running' || isRunning(box.container))) {
-        throw new TooLateError('It could not be stopped in time: the storage was slow to answer, or the sandbox was started meanwhile')
-      }
-      const held = holdOf(name)
-      if (held) throw new HeldError(name, held)
-      // A backup that Purgatorium does not survive is not made over and over. Not sooner: until here nothing was done
-      if (dealtWith) changeBackupState(name, backupId, s => ({ ...s, ...dealtWith }))
-      hold = holdSandbox(name, 'backup', box.status === 'running')
-    } catch (err) {
-      if (!isBusy(name, err) && !(err instanceof TooLateError)) {
-        console.error(`[backup] ${name}: failed, it was not stopped:`, textOf(err))
-        note(name, backupId, s => ({ ...s, ...dealtWith, last: ended('failed', textOf(err)) }))
-      }
-      throw err
-    } finally { clearTimeout(slow) }
+  await endUpload(name, 'backed up')
+  return asJob(name, 'stopped', async job => backUpStopped(name, opts, job, withDefaults(deps)))
+}
 
-    // Held from here on: nothing below may keep it so. Only what is bounded is awaited
-    const since = Date.now()
-    const limit = setTimeout(() => job.abort.abort(new Error(`Given up: it took longer than ${formatDuration(d.config.maxStopMs)} (BACKUP_MAX_STOP)`)), Math.min(d.config.maxStopMs, MAX_TIMER_MS))
-    const held: Held = { since: hold.since, ran: hold.wasRunning, unwanted: [] }
-    let entry: BackupEntry | null = null
-    let failure: unknown
-    try {
-      const id = await backUpHeld(name, opts.safety ? 'safety' : 'backup', box, state, held, d, signal)
-      const now = Date.now()
-      const made: BackupEntry = { id, at: new Date(now).toISOString(), stoppedMs: null, ...(opts.safety ? { safetyUntil: new Date(now + SAFETY_MS).toISOString() } : {}) }
-      // Before it is started: a Purgatorium that stops then would not know of it
-      changeBackupState(name, backupId, s => ({ ...s, last: ended('ok'), backups: [made, ...s.backups], ranSinceBackup: opts.safety ? s.ranSinceBackup : undefined }))
-      held.unwanted = held.unwanted.filter(x => x !== id)
-      entry = made
-    } catch (err) { failure = err } finally { clearTimeout(limit) }
-    // Being deleted: not for a restore any more
-    const gone = opts.keepHeld && (job.cancelled || isRemoving(name))
-    if (entry && opts.keepHeld && !gone) {
-      if (held.unwanted.length) note(name, backupId, s => addUnwanted(s, held.unwanted))
-      return entry
+/** The same, as a part of this job. */
+export async function backUpStopped(name: string, opts: { safety?: boolean; keepHeld?: boolean; slot?: Date; stopBefore?: Date }, job: Job, d: RunDeps): Promise<BackupEntry> {
+  const signal = job.abort.signal
+  const state = stateToBackUp(name), { backupId } = state
+  const dealtWith = opts.slot && { handledSlot: opts.slot.toISOString() }
+  let box: Box, hold: Hold
+  const slow = setTimeout(() => job.abort.abort(new Error(`The storage or Docker did not answer within ${formatDuration(PREPARE_LIMIT_MS)}`)), PREPARE_LIMIT_MS)
+  try {
+    box = await prepare(name, state, d, signal)
+    signal.throwIfAborted()
+    refuseIfRemoving(name)
+    if (opts.stopBefore && Date.now() > opts.stopBefore.getTime() && (box.status === 'running' || isRunning(box.container))) {
+      throw new TooLateError('It could not be stopped in time: the storage was slow to answer, or the sandbox was started meanwhile')
     }
+    const held = holdOf(name)
+    if (held) throw new HeldError(name, held)
+    // A backup that Purgatorium does not survive is not made over and over. Not sooner: until here nothing was done
+    if (dealtWith) changeBackupState(name, backupId, s => ({ ...s, ...dealtWith }))
+    hold = holdSandbox(name, 'backup', box.status === 'running')
+  } catch (err) {
+    if (!isBusy(name, err) && !(err instanceof TooLateError)) {
+      console.error(`[backup] ${name}: failed, it was not stopped:`, textOf(err))
+      note(name, backupId, s => ({ ...s, ...dealtWith, last: ended('failed', textOf(err)) }))
+    }
+    throw err
+  } finally { clearTimeout(slow) }
 
-    const stuck = await bringBack(name, box.owner, held, job, d)
-    const notStarted = stuck && `The sandbox did not start again: ${stuck}`
-    if (notStarted) console.error(`[backup] ${name}: ${notStarted}`)
-    if (entry) {
-      const made: BackupEntry = entry = { ...entry, stoppedMs: held.ran && !stuck && !job.cancelled ? Date.now() - since : null }
-      console.log(`[backup] ${name}: backed up${made.stoppedMs === null ? '' : `, stopped for ${Math.round(made.stoppedMs / 1000)} s`}`)
-      note(name, backupId, s => ({ ...addUnwanted(s, held.unwanted), last: ended('ok', notStarted ?? undefined), backups: s.backups.map(b => b.id === made.id ? made : b) }))
-    } else {
-      console.error(`[backup] ${name}: failed:`, textOf(failure))
-      note(name, backupId, s => ({ ...addUnwanted(s, held.unwanted), last: ended('failed', [textOf(failure), notStarted].filter(Boolean).join('. ')) }))
-    }
-    if (!entry) throw failure
-    if (gone) throw new Error(`${name} is being deleted`)
+  // Held from here on: nothing below may keep it so. Only what is bounded is awaited
+  const since = Date.now()
+  const limit = setTimeout(() => job.abort.abort(new Error(`Given up: it took longer than ${formatDuration(d.config.maxStopMs)} (BACKUP_MAX_STOP)`)), Math.min(d.config.maxStopMs, MAX_TIMER_MS))
+  const held: Held = { since: hold.since, ran: hold.wasRunning, unwanted: [] }
+  let entry: BackupEntry | null = null
+  let failure: unknown
+  try {
+    const id = await backUpHeld(name, opts.safety ? 'safety' : 'backup', box, state, held, d, signal)
+    const now = Date.now()
+    const made: BackupEntry = { id, at: new Date(now).toISOString(), stoppedMs: null, ...(opts.safety ? { safetyUntil: new Date(now + SAFETY_MS).toISOString() } : {}) }
+    // Before it is started: a Purgatorium that stops then would not know of it
+    changeBackupState(name, backupId, s => ({ ...s, last: ended('ok'), backups: [made, ...s.backups], ranSinceBackup: opts.safety ? s.ranSinceBackup : undefined }))
+    held.unwanted = held.unwanted.filter(x => x !== id)
+    entry = made
+  } catch (err) { failure = err } finally { clearTimeout(limit) }
+  // Being deleted: not for a restore any more
+  const gone = opts.keepHeld && (job.cancelled || isRemoving(name))
+  if (entry && opts.keepHeld && !gone) {
+    if (held.unwanted.length) note(name, backupId, s => addUnwanted(s, held.unwanted))
     return entry
-  })
+  }
+
+  const stuck = await bringBack(name, box.owner, held, job, d)
+  const notStarted = stuck && `The sandbox did not start again: ${stuck}`
+  if (notStarted) console.error(`[backup] ${name}: ${notStarted}`)
+  if (entry) {
+    const made: BackupEntry = entry = { ...entry, stoppedMs: held.ran && !stuck && !job.cancelled ? Date.now() - since : null }
+    console.log(`[backup] ${name}: backed up${made.stoppedMs === null ? '' : `, stopped for ${Math.round(made.stoppedMs / 1000)} s`}`)
+    note(name, backupId, s => ({ ...addUnwanted(s, held.unwanted), last: ended('ok', notStarted ?? undefined), backups: s.backups.map(b => b.id === made.id ? made : b) }))
+  } else {
+    console.error(`[backup] ${name}: failed:`, textOf(failure))
+    note(name, backupId, s => ({ ...addUnwanted(s, held.unwanted), last: ended('failed', [textOf(failure), notStarted].filter(Boolean).join('. ')) }))
+  }
+  if (!entry) throw failure
+  if (gone) throw new Error(`${name} is being deleted`)
+  return entry
 }
 
 interface Held {
@@ -313,7 +345,7 @@ async function backUpHeld(name: string, kind: 'backup' | 'safety', box: Box, sta
 }
 
 /** Lets a sandbox go and starts it again if it ran, or someone visited it. Why it did not start, or null. */
-async function bringBack(name: string, owner: string, { ran, lateStop }: Held, job: Job, d: RunDeps): Promise<string | null> {
+export async function bringBack(name: string, owner: string, { ran, lateStop }: Pick<Held, 'ran' | 'lateStop'>, job: Job, d: Pick<RunDeps, 'resume'>): Promise<string | null> {
   let start = ran
   const stuck = await tries(async () => {
     start ||= holdOf(name)?.wakeAfter ?? false
@@ -344,7 +376,7 @@ async function startReleased(name: string, owner: string, kept: boolean, since: 
 }
 
 /** Why it failed each time, or null. */
-async function tries(what: () => Promise<void>): Promise<string | null> {
+export async function tries(what: () => Promise<void>): Promise<string | null> {
   for (let n = 1; ; n++) {
     try { await what(); return null } catch (err) {
       if (n === RESUME_TRIES) return textOf(err)

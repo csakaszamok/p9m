@@ -378,7 +378,7 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
     for (const { name } of listSandboxDirs()) {
       let state: BackupState | null = null
       try { state = backupState(name) } catch { /* the round says so */ }
-      if (state && tidyDue(state, now) && !isRemoving(name)) add(`${name}, forgetting old backups`, turn => tidy(name, now, s, turn))
+      if (state && tidyDue(name, state, now) && !isRemoving(name)) add(`${name}, forgetting old backups`, turn => tidy(name, now, s, turn))
     }
     let times = boxes.flatMap(b => b.state.backups.map(x => x.at))
     try {

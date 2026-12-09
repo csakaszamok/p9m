@@ -630,6 +630,13 @@ describe('archiveSandbox', () => {
     expect(steps).toEqual(['stop', `export:${vol}`, 'copy', 'manifest', 'down', 'rmcontainers', `rmvol:${vol}`, 'rmdir'])
   })
 
+  it('one that is discarded goes without an archive, and nothing starts it meanwhile', async () => {
+    vi.mocked(removeProjectContainers).mockImplementation(async () => { steps.push('rmcontainers'); expect(isRemoving(name)).toBe(true) })
+    await sandboxService.discardSandbox(name)
+    expect(steps).toEqual(['down', 'rmcontainers', `rmvol:${vol}`, 'rmdir'])
+    expect(isRemoving(name)).toBe(false)
+  })
+
   it('cancels its backup first, and waits until that has let it go', async () => {
     let letGo!: () => void
     vi.mocked(cancelBackup).mockImplementationOnce(() => new Promise(r => { letGo = r }))
