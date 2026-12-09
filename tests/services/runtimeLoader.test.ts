@@ -10,14 +10,16 @@ const servicesOf = (name: string) => loadRuntime(name, DIR).docker_compose.servi
 
 function expectSshMounts(name: string) {
   const sb = (loadRuntime(name, DIR).docker_compose.services as Record<string, { image: string; volumes: string[] }>).sandbox
-  expect(sb.image).toBe(`ghcr.io/csakaszamok/foxglove:0.13.0-${name}`)
-  expect(sb.volumes).toEqual(expect.arrayContaining(['${sandbox_dir}/authorized_keys:/etc/instance/authorized_keys:ro', '${sandbox_dir}/ssh-host-keys:/etc/ssh/host-keys']))
+  // The guest's root is /vm/rootfs in a qemu sandbox container
+  const root = name === 'qemu' ? '/vm/rootfs' : ''
+  expect(sb.image).toMatch(new RegExp(`^ghcr\\.io/csakaszamok/foxglove:\\d+\\.\\d+\\.\\d+-${name}$`))
+  expect(sb.volumes).toEqual(expect.arrayContaining([`\${sandbox_dir}/authorized_keys:${root}/etc/instance/authorized_keys:ro`, `\${sandbox_dir}/ssh-host-keys:${root}/etc/ssh/host-keys`]))
   expect(sb).toMatchObject({ cpus: '${cpus}', mem_limit: '${memory}', memswap_limit: '${memory}' })
 }
 
 // On traefik-net a sandbox reached every other sandbox's ports: it is on its own network, frps there under its name
 describe('the runtimes keep a sandbox off the network the sandboxes share', () => {
-  for (const name of ['dind', 'kata', 'sysbox']) {
+  for (const name of ['dind', 'kata', 'qemu', 'sysbox']) {
     it(name, () => {
       const s = loadRuntime(name, DIR).docker_compose.services as Record<string, { networks?: unknown; environment?: Record<string, string>; command?: string }>
       expect(s.sandbox.networks).toEqual(['default'])
@@ -84,6 +86,24 @@ describe('loadRuntime', () => {
     expectSshMounts('kata')
   })
 
+  it('loads qemu: an unprivileged container with /dev/kvm, no own subnet or DNS forwarder, the guest root under /vm/rootfs', () => {
+    const r = loadRuntime('qemu', DIR)
+    expect(r.description).toMatch(/QEMU/)
+    const s = servicesOf('qemu') as Record<string, Service & { devices?: string[]; cap_add?: unknown; security_opt?: unknown; device_cgroup_rules?: unknown; environment?: Record<string, string>; stop_grace_period?: string; volumes?: string[]; depends_on?: unknown }>
+    expect(Object.keys(s)).toEqual(['sandbox', 'frps', 'socat'])
+    for (const key of ['privileged', 'runtime', 'cap_add', 'security_opt', 'device_cgroup_rules', 'depends_on'] as const) expect(s.sandbox[key], key).toBeUndefined()
+    expect(s.sandbox.devices).toEqual(['/dev/kvm'])
+    expect(s.sandbox.stop_grace_period).toBe('40s')
+    expect(s.sandbox.environment?.DNS_SERVER).toBeUndefined()
+    expect(s.sandbox.environment?.VM_DOCKER_DISK_MB).toBe('${disk_mb}')
+    expect(s.sandbox.labels).toMatchObject({ 'p9m.exec': 'p9m-vm-exec', 'p9m.guest-root': '/vm/rootfs', 'p9m.runtime': '${runtime_name}', 'p9m.ssh': 'true' })
+    for (const v of s.sandbox.volumes ?? []) expect(v.split(':')[1], v).toMatch(/^\/vm\/rootfs\//)
+    expect(JSON.stringify(r.docker_compose)).not.toContain('${subnet}')
+    expect((r.docker_compose as { networks: Record<string, unknown> }).networks).toEqual({ 'traefik-net': { external: true } })
+    expect(r.daemon_json).toBeUndefined()
+    expectSshMounts('qemu')
+  })
+
   it('refuses unknown names and anything that is not a plain name', () => {
     for (const n of ['nope', '../templates/starter/compose', 'dind/../dind', '..\\dind', '', 'Dind']) {
       expect(() => loadRuntime(n, DIR), n).toThrow(`Runtime not found: ${n}`)
@@ -92,9 +112,9 @@ describe('loadRuntime', () => {
 })
 
 describe('listRuntimes', () => {
-  it('lists dind, kata and sysbox, sorted, each with a description', () => {
+  it('lists dind, kata, qemu and sysbox, sorted, each with a description', () => {
     const list = listRuntimes(DIR)
-    expect(list.map(r => r.name)).toEqual(['dind', 'kata', 'sysbox'])
+    expect(list.map(r => r.name)).toEqual(['dind', 'kata', 'qemu', 'sysbox'])
     for (const r of list) expect(r.description).toBeTruthy()
   })
 
@@ -115,7 +135,7 @@ describe('listRuntimes', () => {
 describe('the sandbox router reaches socat by name', () => {
   // Not by the container's address: after a wake Traefik learns that only ~1.5 s after Sablier lets the
   // request through, and meanwhile sent it to the stopped container's empty address (500 Internal Server Error)
-  it.each(['dind', 'kata', 'sysbox'])('%s', name => {
+  it.each(['dind', 'kata', 'qemu', 'sysbox'])('%s', name => {
     const labels = servicesOf(name).socat.labels ?? {}
     expect(labels['traefik.http.services.frps-${name}.loadbalancer.server.url']).toBe('http://${name}-socat:8080')
     expect(labels['traefik.http.services.frps-${name}.loadbalancer.server.port']).toBeUndefined()
@@ -124,17 +144,18 @@ describe('the sandbox router reaches socat by name', () => {
 
 describe('the sandbox router exists only while the sandbox runs', () => {
   // Asleep, its requests fall to p9m's catch-all, which wakes it within the owner's limits
-  it.each(['dind', 'kata', 'sysbox'])('%s', name => {
+  it.each(['dind', 'kata', 'qemu', 'sysbox'])('%s', name => {
     expect(servicesOf(name).socat.labels?.['traefik.docker.allownonrunning']).toBeUndefined()
   })
 })
 
 describe('the sandbox keeps /opt, /root, /home and /srv in named volumes', () => {
   // Without them, a deep sleep (compose down) or a removed container lost what was written there
-  it.each(['dind', 'kata', 'sysbox'])('%s', name => {
+  it.each(['dind', 'kata', 'qemu', 'sysbox'])('%s', name => {
     const r = loadRuntime(name, DIR)
     const sb = (r.docker_compose.services as Record<string, { volumes: string[] }>).sandbox
-    expect(sb.volumes).toEqual(expect.arrayContaining(['sandbox_opt:/opt', 'sandbox_root:/root', 'sandbox_home:/home', 'sandbox_srv:/srv']))
+    const root = name === 'qemu' ? '/vm/rootfs' : ''
+    expect(sb.volumes).toEqual(expect.arrayContaining([`sandbox_opt:${root}/opt`, `sandbox_root:${root}/root`, `sandbox_home:${root}/home`, `sandbox_srv:${root}/srv`]))
     expect(Object.keys((r.docker_compose as { volumes: Record<string, unknown> }).volumes)).toEqual(expect.arrayContaining(['docker_data', 'sandbox_opt', 'sandbox_root', 'sandbox_home', 'sandbox_srv']))
   })
 })

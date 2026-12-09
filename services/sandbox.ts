@@ -28,7 +28,7 @@ import { sandboxDir, sandboxParent, listSandboxDirs, newSandboxDir, archiveRoot,
 import { composeUp, composeStop, composeStart, composeDown, composeUpInner } from './compose'
 import { concurrency } from './concurrency'
 import { removeOnce, refuseIfRemoving } from './removing'
-import { measurementDone } from './diskUsage'
+import { measurementDone, diskDefault } from './diskUsage'
 import { copySandboxDir } from './sandboxFs'
 import { assertNotHeld, HeldError, holdOf, HOLD_FILE, resumeDone, wakeAfterHold } from './hold'
 import { backupState, MANIFEST_FILE, recordDeleted, STATE_FILE, type BackupState } from './backup/state'
@@ -368,6 +368,8 @@ export const sandboxService = {
       owner: JSON.stringify(owner),
       cpus: String((limits ?? resourceDefaults().limits).cpus),
       memory: memoryForCompose((limits ?? resourceDefaults().limits).memory),
+      // The inner Docker's disk in MiB: only the qemu runtime uses it (VM_DOCKER_DISK_MB)
+      disk_mb: String(Math.round(diskDefault().bytes / 1024 ** 2)),
     }
     const registryPassword = crypto.randomBytes(16).toString('hex')
     fs.writeFileSync(`${dir}/registry.hash`, await hashPassword(registryPassword))

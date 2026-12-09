@@ -26,6 +26,7 @@ export interface HostMount {
 }
 
 export const MOUNTS_LABEL = 'p9m.mounts'
+const GUEST_ROOT_LABEL = 'p9m.guest-root'
 
 /** Never a mount target, nor anything under one: the container's own system. */
 export const SYSTEM_DIRS = ['/bin', '/boot', '/dev', '/etc', '/lib', '/lib32', '/lib64', '/libx32', '/proc', '/run', '/sbin', '/sys', '/usr', '/var/run']
@@ -65,6 +66,12 @@ function load(text: string): Doc | null {
   try { return yaml.load(text) as Doc | null } catch { return null }
 }
 
+/** Where the guest's root is in the sandbox container (the p9m.guest-root label of a qemu sandbox: /vm/rootfs); '' for the others, whose container is the sandbox. */
+export function guestRootOf(text: string): string {
+  const raw = load(text)?.services?.sandbox?.labels?.[GUEST_ROOT_LABEL]
+  return typeof raw === 'string' ? raw.replace(/\/+$/, '') : ''
+}
+
 /** The mounts as the p9m.mounts label lists them; [] without the label, or with one that cannot be read. */
 export function readMounts(text: string): HostMount[] {
   const raw = load(text)?.services?.sandbox?.labels?.[MOUNTS_LABEL]
@@ -84,8 +91,11 @@ const isOurs = (v: unknown, targets: Set<string>) =>
  * file, as the runtime made it; the host mounts are not among them. */
 export function ownTargets(text: string): string[] {
   const sb = load(text)?.services?.sandbox
-  const ours = new Set(readMounts(text).map(m => m.target))
-  return (sb?.volumes ?? []).filter(v => !isOurs(v, ours)).map(volumeTarget).filter((t): t is string => !!t)
+  const root = guestRootOf(text)
+  const ours = new Set(readMounts(text).map(m => root + m.target))
+  // As the guest sees them: under a guest root the container paths start with it
+  const inGuest = (t: string) => root && t.startsWith(`${root}/`) ? t.slice(root.length) : t
+  return (sb?.volumes ?? []).filter(v => !isOurs(v, ours)).map(volumeTarget).filter((t): t is string => !!t).map(inGuest)
 }
 
 /** The compose file with exactly these mounts: binds that fail on a missing host folder (no empty one made), and the label. */
@@ -93,10 +103,12 @@ export function withMounts(text: string, mounts: HostMount[]): string {
   const doc = load(text)
   const sb = doc?.services?.sandbox
   if (!doc || !sb) throw new Error('its compose file has no sandbox service')
-  const before = new Set(readMounts(text).map(m => m.target))
+  // A qemu sandbox's container holds the guest's root at /vm/rootfs: the bind goes there, the label keeps the guest's path
+  const root = guestRootOf(text)
+  const before = new Set(readMounts(text).map(m => root + m.target))
   sb.volumes = [
     ...(sb.volumes ?? []).filter(v => !isOurs(v, before)),
-    ...mounts.map(m => ({ type: 'bind', source: m.host, target: m.target, read_only: m.readonly, bind: { create_host_path: false } })),
+    ...mounts.map(m => ({ type: 'bind', source: m.host, target: root + m.target, read_only: m.readonly, bind: { create_host_path: false } })),
   ]
   sb.labels = { ...(sb.labels ?? {}) }
   if (mounts.length) sb.labels[MOUNTS_LABEL] = JSON.stringify(mounts)

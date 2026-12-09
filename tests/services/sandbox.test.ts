@@ -88,7 +88,7 @@ vi.mock('../../services/backup/state', () => ({ backupState: vi.fn(() => null), 
 import { cancelBackup } from '../../services/backup/run'
 import { backupState, recordDeleted } from '../../services/backup/state'
 import { sandboxService, daemonJson, COREFILE } from '../../services/sandbox'
-import { measureOnce } from '../../services/diskUsage'
+import { measureOnce, diskDefault } from '../../services/diskUsage'
 import { isRemoving } from '../../services/removing'
 const realFs = await vi.importActual<typeof import('fs')>('fs')
 import { listManagedContainers, dockerSubnets } from '../../services/docker'
@@ -354,7 +354,7 @@ describe('sandbox service', () => {
   const written = (name: string, file: string) => vi.mocked(fs.writeFileSync).mock.calls
     .find(c => /^\/opt\/sandboxes\/[^/]+\//.test(String(c[0])) && String(c[0]).endsWith(`/${name}/${file}`))?.[1] as string | undefined
   // ${…} that Purgatorium itself fills in; anything else is left for docker compose
-  const OURS = /\$\{(name|raw_name|template_name|runtime_name|compose_source|created_at|host_users_dir|host_domain|frp_token|frps_api_auth|idle_timeout|deep_sleep_after|owner|demo_password|cpus|memory|subnet|ip_range|dns_ip|portainer_[a-z_]+)\}/
+  const OURS = /\$\{(name|raw_name|template_name|runtime_name|compose_source|created_at|host_users_dir|host_domain|frp_token|frps_api_auth|idle_timeout|deep_sleep_after|owner|demo_password|cpus|memory|disk_mb|subnet|ip_range|dns_ip|portainer_[a-z_]+)\}/
 
   it("gives a new sandbox's frps API a password, which socat's health check uses", async () => {
     vi.mocked(fs.writeFileSync).mockClear()
@@ -447,6 +447,31 @@ describe('sandbox service', () => {
       }, 60000)
     }
   }
+
+  it('qemu + starter: an unprivileged container with /dev/kvm, the guest root under /vm/rootfs, the inner Docker disk sized, no DNS service or subnet', async () => {
+    vi.mocked(fs.writeFileSync).mockClear()
+    await sandboxService.createSandbox('qm1', false, undefined, undefined, 'admin', 'starter', 'qemu')
+    const outer = written('p9m-qm1', 'docker-compose.yml')!
+    expect(outer).not.toMatch(OURS)
+    expect(outer).not.toContain('${subnet}')
+    const doc = yaml.load(outer) as { services: Record<string, Record<string, unknown> & { labels: Record<string, string>; environment: Record<string, string>; volumes: string[] }>; networks: Record<string, unknown> }
+    const sb = doc.services.sandbox
+    for (const key of ['privileged', 'runtime', 'cap_add', 'security_opt', 'device_cgroup_rules']) expect(sb[key], key).toBeUndefined()
+    expect(sb.devices).toEqual(['/dev/kvm'])
+    expect(sb.stop_grace_period).toBe('40s')
+    expect(doc.services.dns).toBeUndefined()
+    expect(sb.environment.DNS_SERVER).toBeUndefined()
+    expect(Object.keys(doc.networks)).toEqual(['traefik-net'])
+    expect(sb.labels['p9m.runtime']).toBe('qemu')
+    expect(sb.labels['p9m.exec']).toBe('p9m-vm-exec')
+    expect(sb.labels['p9m.guest-root']).toBe('/vm/rootfs')
+    expect(String(sb.environment.VM_DOCKER_DISK_MB)).toBe(String(diskDefault().bytes / 1024 ** 2))
+    for (const v of sb.volumes) expect(v.split(':')[1], v).toMatch(/^\/vm\/rootfs\//)
+    expect(sb.volumes).toEqual(expect.arrayContaining([
+      'docker_data:/vm/rootfs/var/lib/docker',
+      expect.stringMatching(/\/certs\/server:\/vm\/rootfs\/certs\/server:ro$/),
+    ]))
+  }, 60000)
 
   // The per-name lock lets two different names through together: each must still get its own /28
   it('two concurrent kata creates get different subnets', async () => {

@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 import yaml from 'js-yaml'
 import {
-  MOUNTS_LABEL, SYSTEM_DIRS, hostMountRoots, parseHostMountRoots, cleanPath, underRoot, ownTargets,
+  MOUNTS_LABEL, SYSTEM_DIRS, guestRootOf, hostMountRoots, parseHostMountRoots, cleanPath, underRoot, ownTargets,
   validateMount, readMounts, withMounts, mountsOf, setMounts, addMount, MountError, type HostMount,
 } from '../../services/hostMounts'
 import { withUsersDir, mountedUsersDir } from '../../services/pathMigration'
@@ -178,6 +178,55 @@ describe('setMounts', () => {
   })
   it('mountsOf: none for a sandbox without a readable compose file', () => {
     expect(mountsOf('p9m-none', '/nonexistent/docker-compose.yml')).toEqual([])
+  })
+})
+
+describe('qemu sandboxes: host mounts under the guest root', () => {
+  // The runtime's guest root is /vm/rootfs in the container: the bind goes there, the mount stays /data for everything else
+  const QEMU = yaml.load(fs.readFileSync(path.join(__dirname, '..', '..', 'runtimes', 'qemu.yaml'), 'utf8')) as { docker_compose: unknown }
+  const qemuCompose = () => yaml.dump(QEMU.docker_compose, { lineWidth: -1 }).split('${runtime_name}').join('qemu').split('${sandbox_dir}').join(`${HOST}/p9m-shop`).split('${name}').join('p9m-shop')
+  type Bind = { type: string; source: string; target: string; read_only: boolean }
+  const binds = (text: string) => (yaml.load(text) as { services: { sandbox: { volumes: Array<string | Bind> } } }).services.sandbox.volumes.filter((v): v is Bind => typeof v === 'object')
+  const mount = { host: '/srv/shared/a', target: '/data', readonly: true }
+
+  it('guestRootOf: the label, empty without it', () => {
+    expect(guestRootOf(qemuCompose())).toBe('/vm/rootfs')
+    expect(guestRootOf(compose())).toBe('')
+    expect(guestRootOf('not: [valid')).toBe('')
+  })
+  it('withMounts binds at /vm/rootfs/data; readMounts gives /data back', () => {
+    const out = withMounts(qemuCompose(), [mount])
+    expect(binds(out)).toEqual([{ type: 'bind', source: '/srv/shared/a', target: '/vm/rootfs/data', read_only: true, bind: { create_host_path: false } }])
+    expect(readMounts(out)).toEqual([mount])
+  })
+  it('taking a mount away removes its bind and keeps the runtime volumes', () => {
+    const own = ownTargets(qemuCompose())
+    const out = withMounts(withMounts(qemuCompose(), [mount]), [])
+    expect(binds(out)).toEqual([])
+    expect(ownTargets(out)).toEqual(own)
+    expect(readMounts(out)).toEqual([])
+  })
+  it('ownTargets: guest paths, and not the host mounts', () => {
+    const own = ownTargets(withMounts(qemuCompose(), [mount]))
+    expect(own).toEqual(expect.arrayContaining(['/var/lib/docker', '/root', '/opt', '/certs/server', '/etc/ssh/host-keys']))
+    expect(own).not.toContain('/data')
+    expect(own.some(t => t.startsWith('/vm'))).toBe(false)
+  })
+  it('a new mount is checked against the guest paths', () => {
+    const own = ownTargets(qemuCompose())
+    expect(validateMount({ host: '/srv/shared/a', target: '/root/x' }, { roots: ['/srv/shared'], existing: [], own })).toMatch("overlaps the sandbox's own mount /root")
+    expect(validateMount({ host: '/srv/shared/a', target: '/data' }, { roots: ['/srv/shared'], existing: [], own })).toEqual({ host: '/srv/shared/a', target: '/data', readonly: false })
+  })
+  it('read-write is added whatever the host mount flags are: the Kata nosuid check does not apply', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-qemu-mounts-'))
+    const f = `${dir}/docker-compose.yml`
+    fs.writeFileSync(f, qemuCompose())
+    const mountOptions = vi.fn(async () => ['rw'])
+    const recreate = vi.fn(async () => {})
+    const result = await addMount('p9m-shop', 'running', { host: '/srv/shared/a', target: '/data' }, { env: { HOST_MOUNT_ROOTS: '/srv/shared' }, composePath: () => f, recreate, mountOptions })
+    expect(result).toEqual([{ host: '/srv/shared/a', target: '/data', readonly: false }])
+    expect(mountOptions).not.toHaveBeenCalled()
+    expect(binds(fs.readFileSync(f, 'utf8'))[0].target).toBe('/vm/rootfs/data')
   })
 })
 

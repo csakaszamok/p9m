@@ -6,7 +6,7 @@ import path from 'path'
 import yaml from 'js-yaml'
 
 // socat's health check, run as written in each runtime against a stand-in for the frps API
-const RUNTIMES = ['dind', 'kata', 'sysbox']
+const RUNTIMES = ['dind', 'kata', 'qemu', 'sysbox']
 const hasSh = spawnSync('sh', ['-c', 'true']).status === 0
 
 function check(runtime: string): string {

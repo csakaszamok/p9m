@@ -30,6 +30,26 @@ describe('disk limit', () => {
   })
 })
 
+describe('withDiskLimit: the inner Docker disk of a qemu sandbox', () => {
+  type Sb = { labels: Record<string, string>; environment?: Record<string, string> }
+  const sandbox = (text: string) => (yaml.load(text) as { services: { sandbox: Sb } }).services.sandbox
+  const qemu = () => yaml.dump({ services: { sandbox: { image: 'qemu', labels: { 'p9m.name': 'p9m-a' }, environment: { FRP_TOKEN: 't', VM_DOCKER_DISK_MB: '20480' } } } })
+  it('sets the label and VM_DOCKER_DISK_MB (MiB), keeping the rest of its environment', () => {
+    const sb = sandbox(withDiskLimit(qemu(), 30 * G))
+    expect(sb.labels['p9m.disk_limit']).toBe('30720m')
+    expect(sb.environment).toEqual({ FRP_TOKEN: 't', VM_DOCKER_DISK_MB: '30720' })
+  })
+  it('a runtime without VM_DOCKER_DISK_MB gets no environment key', () => {
+    const sb = sandbox(withDiskLimit(compose(), 30 * G))
+    expect(sb.labels['p9m.disk_limit']).toBe('30720m')
+    expect('environment' in sb).toBe(false)
+  })
+  it('an environment without the variable is left alone', () => {
+    const text = yaml.dump({ services: { sandbox: { labels: {}, environment: { FRP_TOKEN: 't' } } } })
+    expect(sandbox(withDiskLimit(text, 30 * G)).environment).toEqual({ FRP_TOKEN: 't' })
+  })
+})
+
 describe('measureOnce', () => {
   beforeEach(() => _resetDiskUsage())
   const t0 = new Date('2026-10-05T10:00:00Z')

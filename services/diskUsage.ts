@@ -52,7 +52,7 @@ export function diskDefault(env: NodeJS.ProcessEnv = process.env): { bytes: numb
     : { bytes: v, warnings: [] }
 }
 
-type Doc = { services?: Record<string, { labels?: Record<string, string> | string[] }> }
+type Doc = { services?: Record<string, { labels?: Record<string, string> | string[]; environment?: Record<string, string> | string[] }> }
 
 /** The sandbox's own disk limit (a label the admin set), else SANDBOX_DISK. */
 export function diskLimitOf(name: string, composePath = composePathOf(name)): number {
@@ -69,7 +69,11 @@ export function withDiskLimit(composeText: string, bytes: number): string {
   const sb = doc.services?.sandbox
   if (!sb) throw new Error('This sandbox has no sandbox service in its compose file')
   if (Array.isArray(sb.labels)) throw new Error('This sandbox lists its labels as an array: its disk limit cannot be changed')
-  sb.labels = { ...sb.labels, [LABEL]: `${Math.round(bytes / 1024 ** 2)}m` }
+  const mib = Math.round(bytes / 1024 ** 2)
+  sb.labels = { ...sb.labels, [LABEL]: `${mib}m` }
+  // A qemu sandbox's inner Docker disk is the same size (applied at its next start)
+  const env = sb.environment
+  if (env && !Array.isArray(env) && 'VM_DOCKER_DISK_MB' in env) sb.environment = { ...env, VM_DOCKER_DISK_MB: String(mib) }
   return yaml.dump(doc, { lineWidth: -1 })
 }
 
