@@ -124,10 +124,11 @@ async function runInner(name: string, cmd: string[], opts: InnerOpts): Promise<{
     tries++
     let r: { code: number; stderr: string }
     try { r = await opts.exec(name, cmd) } catch (err) {
-      // e.g. 409 "container ... is not running" while it starts
+      // e.g. 409 "container ... is not running" while it starts; a VM sandbox's p9m-vm-exec says "container is not
+      // running" (exit 126) while its guest boots
       r = { code: -1, stderr: err instanceof Error ? err.message : String(err) }
     }
-    const notYet = r.code !== 0 && /Cannot connect to the Docker daemon|Is the docker daemon running|failed to connect to the docker API|container \S+ is (not running|restarting)/i.test(r.stderr)
+    const notYet = r.code !== 0 && /Cannot connect to the Docker daemon|Is the docker daemon running|failed to connect to the docker API|container (\S+ )?is (not running|restarting)/i.test(r.stderr)
     if (!notYet) return { ...r, tries }
     await sleep(500)
   }
