@@ -53,8 +53,10 @@ export function composeCreate(composePath: string): Promise<void> {
   return startUnlessHeld(composePath, () => run(`docker compose -f "${composePath}" up --no-start`))
 }
 
-export async function composeStop(composePath: string): Promise<void> {
+/** heldSince: for the hold of that time, which may be over once the starts under way have ended: then not at all. */
+export async function composeStop(composePath: string, heldSince?: string): Promise<void> {
   await startsBeforeHold(composePath)
+  if (heldSince !== undefined && holdIn(path.dirname(composePath))?.since !== heldSince) throw new Error('Not stopped: it is no longer held')
   return run(`docker compose -f "${composePath}" stop`)
 }
 

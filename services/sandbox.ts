@@ -30,8 +30,8 @@ import { concurrency } from './concurrency'
 import { removeOnce, refuseIfRemoving } from './removing'
 import { measurementDone } from './diskUsage'
 import { copySandboxDir } from './sandboxFs'
-import { assertNotHeld, HeldError, holdOf, HOLD_FILE, wakeAfterHold } from './hold'
-import { backupState, recordDeleted, type BackupState } from './backup/state'
+import { assertNotHeld, HeldError, holdOf, HOLD_FILE, resumeDone, wakeAfterHold } from './hold'
+import { backupState, MANIFEST_FILE, recordDeleted, STATE_FILE, type BackupState } from './backup/state'
 import { parseComposeText } from './composeCache'
 import { hashPassword } from './registryAuth'
 import { ownHostTaken, uiHost } from './uiHost'
@@ -496,12 +496,14 @@ export const sandboxService = {
     return this.getSandbox(name)
   },
 
-  async stopSandbox(name: string): Promise<void> {
+  /** heldSince: the stop of the hold of that time, not one on purpose: it does nothing once that is over. */
+  async stopSandbox(name: string, heldSince?: string): Promise<void> {
+    if (heldSince === undefined) resumeDone(name)
     await this.getSandbox(name)
     // The session probe of its last start must not reach its router once it is stopped: Sablier would start it again
     await cancelSablierPrime(name)
     try {
-      await composeStop(`${dirOf(name)}/docker-compose.yml`)
+      await composeStop(`${dirOf(name)}/docker-compose.yml`, heldSince)
       removeDynamicConfig(name)
     } finally { sablierStopDone(name) }
   },
@@ -572,6 +574,7 @@ export const sandboxService = {
     return removeOnce(name, async () => {
       // Its backup lets it go first: not only when its turn comes
       await (await import('./backup/run')).cancelBackup(name)
+      resumeDone(name)
       return archiving(async () => {
         // Its container holds the volumes; no new one starts meanwhile (isRemoving)
         await measurementDone(name)
@@ -614,8 +617,9 @@ async function archive(name: string): Promise<string> {
   // A project teleported into the sandbox keeps its secrets in the inner Docker's claude_secrets volume: never archived
   for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volume.endsWith('_docker_data') ? [SECRETS_IN_DOCKER_DATA] : [])
   // Regular files only, nothing the sandbox could have planted (setuid files, devices, links); a new sandbox makes its
-  // own SSH host keys. Nor a hold: put back by hand, the sandbox could not start
-  copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', HOLD_FILE])
+  // own SSH host keys. Nor what would not fit a sandbox put back by hand: a hold (it could not start), and its backups,
+  // which go once they were kept long enough after the delete
+  copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', HOLD_FILE, STATE_FILE, MANIFEST_FILE])
   fs.writeFileSync(`${dest}/manifest.json`, JSON.stringify({
     name,
     owner,

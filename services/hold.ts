@@ -16,6 +16,8 @@ export interface Hold {
   wakeAfter: boolean
   /** Why what it is held for did not finish; it stays held */
   failed?: string
+  /** No hold any more: it is over, and the sandbox is still to be started again (releaseHold) */
+  resuming?: true
 }
 
 export const HOLD_FILE = 'hold.json'
@@ -28,8 +30,7 @@ export class HeldError extends Error {
   }
 }
 
-/** The hold in this sandbox directory, or null. */
-export function holdIn(dir: string): Hold | null {
+function read(dir: string): Hold | null {
   try {
     const hold = JSON.parse(readSandboxFile(dir, HOLD_FILE)) as Hold
     if (hold.reason !== 'backup' && hold.reason !== 'restore') throw new Error('not a hold')
@@ -39,6 +40,12 @@ export function holdIn(dir: string): Hold | null {
     // There, but not readable: held all the same, or a sandbox half restored would start
     return { reason: 'restore', since: '', wasRunning: false, wakeAfter: false, failed: `its ${HOLD_FILE} cannot be read` }
   }
+}
+
+/** The hold in this sandbox directory, or null. */
+export function holdIn(dir: string): Hold | null {
+  const hold = read(dir)
+  return hold?.resuming ? null : hold
 }
 
 export function holdOf(name: string): Hold | null {
@@ -66,11 +73,17 @@ function write(name: string, hold: Hold): void {
   writeSandboxFileAtomic(dir, HOLD_FILE, JSON.stringify(hold, null, 2), 0o600)
 }
 
-/** Holds a sandbox; HeldError if it is held already. Stopping it comes after: no new start can begin by then. */
-export function holdSandbox(name: string, reason: Hold['reason'], wasRunning: boolean): void {
+/**
+ * Holds a sandbox; HeldError if it is held already. Stopping it comes after: no new start can begin by then. One still
+ * to be started again after an earlier hold is started after this one.
+ */
+export function holdSandbox(name: string, reason: Hold['reason'], wasRunning: boolean): Hold {
   const held = holdOf(name)
   if (held) throw new HeldError(name, held)
-  write(name, { reason, since: new Date().toISOString(), wasRunning, wakeAfter: false })
+  const earlier = resumingOf(name)
+  const hold = { reason, since: new Date().toISOString(), wasRunning: wasRunning || !!earlier?.wasRunning, wakeAfter: !!earlier?.wakeAfter }
+  write(name, hold)
+  return hold
 }
 
 /** Goes on with a held sandbox for this reason (a restore after the backup it begins with, or a failed one again). */
@@ -99,10 +112,36 @@ export function failHold(name: string, message: string): void {
   if (hold) write(name, { ...hold, failed: message })
 }
 
-/** Ends a hold: what it was, null without one. */
-export function releaseHold(name: string): Hold | null {
+/**
+ * Ends a hold: what it was, null without one. resume: of a sandbox that is now started again; hold.json says so until
+ * resumeDone, for the case that Purgatorium stops before that.
+ */
+export function releaseHold(name: string, resume = false): Hold | null {
   const dir = sandboxDir(name)
   const hold = dir ? holdIn(dir) : null
-  if (hold) fs.rmSync(path.join(dir!, HOLD_FILE))
+  if (!hold) return null
+  if (resume) {
+    try { write(name, { ...hold, resuming: true }); return hold } catch { /* a full disk: at least it can start */ }
+  }
+  fs.rmSync(path.join(dir!, HOLD_FILE))
   return hold
+}
+
+/** The hold that was released and after which the sandbox is still to be started again, or null. */
+export function resumingIn(dir: string): Hold | null {
+  const hold = read(dir)
+  return hold?.resuming ? hold : null
+}
+
+export function resumingOf(name: string): Hold | null {
+  const dir = sandboxDir(name)
+  return dir ? resumingIn(dir) : null
+}
+
+/** It was started again, or is not to be any more: it was stopped on purpose. since: only after that hold. */
+export function resumeDone(name: string, since?: string): void {
+  try {
+    const hold = resumingOf(name)
+    if (hold && (since === undefined || hold.since === since)) fs.rmSync(path.join(sandboxDir(name)!, HOLD_FILE))
+  } catch (err) { console.error(`[hold] ${name}: cannot remove its ${HOLD_FILE}:`, err instanceof Error ? err.message : err) }
 }

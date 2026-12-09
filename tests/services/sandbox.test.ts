@@ -83,7 +83,7 @@ vi.stubEnv('ARCHIVE_DIR', '/opt/archive')
 
 // Its backups: whether one runs, and what there is (tests/services/backup)
 vi.mock('../../services/backup/run', () => ({ cancelBackup: vi.fn(async () => {}) }))
-vi.mock('../../services/backup/state', () => ({ backupState: vi.fn(() => null), recordDeleted: vi.fn() }))
+vi.mock('../../services/backup/state', () => ({ backupState: vi.fn(() => null), recordDeleted: vi.fn(), STATE_FILE: 'backup.json', MANIFEST_FILE: 'backup-manifest.json' }))
 
 import { cancelBackup } from '../../services/backup/run'
 import { backupState, recordDeleted } from '../../services/backup/state'
@@ -728,7 +728,7 @@ describe('archiveSandbox', () => {
   it('copies the config without the SSH host keys into an archive only its owner can read', async () => {
     vi.mocked(fs.mkdirSync).mockClear()
     const archive = await sandboxService.archiveSandbox(name)
-    expect(copySandboxDir).toHaveBeenCalledWith(dir, `${archive}/config`, ['ssh-host-keys', 'hold.json'])
+    expect(copySandboxDir).toHaveBeenCalledWith(dir, `${archive}/config`, ['ssh-host-keys', 'hold.json', 'backup.json', 'backup-manifest.json'])
     expect(vi.mocked(fs.mkdirSync)).toHaveBeenCalledWith(archive, expect.objectContaining({ mode: 0o700 }))
   })
 
@@ -1058,7 +1058,7 @@ describe('startSandbox and the limits', () => {
     const spy = vi.spyOn(sandboxService, 'getSandbox')
     spy.mockImplementation(async (n: string) => ({ name: n, owner: 'u@x', status: n === 'p9m-shop' ? 'running' : 'exited' }) as never)
     await sandboxService.startSandbox('p9m-x', { sleep: 'p9m-shop' })
-    expect(composeStop).toHaveBeenCalledWith('/opt/sandboxes/admin/p9m-shop/docker-compose.yml')
+    expect(composeStop).toHaveBeenCalledWith('/opt/sandboxes/admin/p9m-shop/docker-compose.yml', undefined) // on purpose: no hold's
     expect(composeStart).toHaveBeenCalledWith('/opt/sandboxes/admin/p9m-x/docker-compose.yml')
     expect(vi.mocked(composeStop).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStart).mock.invocationCallOrder[0])
     spy.mockRestore()

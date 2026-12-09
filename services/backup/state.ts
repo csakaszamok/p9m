@@ -24,8 +24,9 @@ export interface BackupState {
   unwanted?: string[]
 }
 
-/** In the sandbox's directory, next to its compose file */
-const FILE = 'backup.json'
+/** Both in the sandbox's directory, next to its compose file */
+export const STATE_FILE = 'backup.json'
+export const MANIFEST_FILE = 'backup-manifest.json'
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const areEntries = (v: unknown) => Array.isArray(v) && v.every(b => isObject(b) && typeof b.id === 'string' && typeof b.at === 'string')
@@ -40,19 +41,19 @@ export function backupState(name: string): BackupState | null {
   const dir = sandboxDir(name)
   if (!dir) return null
   try {
-    const state: unknown = JSON.parse(readSandboxFile(dir, FILE))
+    const state: unknown = JSON.parse(readSandboxFile(dir, STATE_FILE))
     if (!isState(state)) throw new Error('it is damaged')
     return state
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw new Error(`The backups of ${name} cannot be told (${FILE}): ${err instanceof Error ? err.message : err}`)
+    throw new Error(`The backups of ${name} cannot be told (${STATE_FILE}): ${err instanceof Error ? err.message : err}`)
   }
 }
 
 function write(name: string, state: BackupState): void {
   const dir = sandboxDir(name)
   if (!dir) throw new Error(`Sandbox not found: ${name}`)
-  writeSandboxFileAtomic(dir, FILE, JSON.stringify(state, null, 2), 0o600)
+  writeSandboxFileAtomic(dir, STATE_FILE, JSON.stringify(state, null, 2), 0o600)
 }
 
 /** The first one, when backups are turned on. */

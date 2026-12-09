@@ -27,6 +27,7 @@ vi.mock('../../services/docker', async orig => ({
 }))
 vi.mock('../../services/project', async orig => ({
   ...(await orig<typeof import('../../services/project')>()), removeProjectContainers: vi.fn(async () => {}), nudgeTraefik: vi.fn(async () => {}),
+  stopProjectContainers: vi.fn(async () => { throw new Error('docker down') }),
 }))
 vi.mock('../../services/sysboxVersion', async orig => ({ ...(await orig<typeof import('../../services/sysboxVersion')>()), sysboxVersion: async () => null }))
 vi.mock('../../services/kataVersion', async orig => ({ ...(await orig<typeof import('../../services/kataVersion')>()), kataVersion: async () => null }))
@@ -43,9 +44,10 @@ vi.mock('node:http', async () => {
   return { default: { request }, request }
 })
 
-const { holdOf, holdSandbox, changeHold, wakeAfterHold, failHold, releaseHold, assertNotHeld, HeldError } = await import('../../services/hold')
+const { holdOf, holdSandbox, changeHold, wakeAfterHold, failHold, releaseHold, resumingOf, resumeDone, assertNotHeld, HeldError } = await import('../../services/hold')
 const { composeUp, composeStart, composeCreate, composeUpService, composeStop, composeDown } = await import('../../services/compose')
 const { sandboxService } = await import('../../services/sandbox')
+const { deepSleepNow } = await import('../../services/deepSleep')
 const { wakeByHost, primeSablierSession } = await import('../../services/wake')
 const { getSandboxState } = await import('../../services/docker')
 
@@ -154,6 +156,80 @@ describe('a hold', () => {
     holdSandbox('p9m-a', 'restore', false)
     expect(holdOf('p9m-a')?.reason).toBe('restore')
     expect(JSON.parse(fs.readFileSync(other, 'utf8')).reason).toBe('backup')
+  })
+})
+
+describe('a hold released to be started again', () => {
+  const resuming = () => { holdSandbox('p9m-a', 'backup', true); const { since } = holdOf('p9m-a')!; releaseHold('p9m-a', true); return since }
+  it('holds nothing any more, and is remembered until it was started, also over a restart of Purgatorium', async () => {
+    const since = resuming()
+    expect(holdOf('p9m-a')).toBeNull()
+    expect(() => assertNotHeld(composeOf('p9m-a'))).not.toThrow()
+    expect(releaseHold('p9m-a')).toBeNull()
+    vi.resetModules()
+    expect((await import('../../services/hold')).resumingOf('p9m-a')).toMatchObject({ since, wasRunning: true })
+    // Another one is not done with
+    resumeDone('p9m-a', 'another')
+    expect(resumingOf('p9m-a')).not.toBeNull()
+    resumeDone('p9m-a', since)
+    expect(resumingOf('p9m-a')).toBeNull()
+    expect(fs.existsSync(holdFile('p9m-a'))).toBe(false)
+  })
+  it('may be held again, and is still started after that', () => {
+    const since = resuming()
+    holdSandbox('p9m-a', 'restore', false)
+    expect(holdOf('p9m-a')).toMatchObject({ reason: 'restore', wasRunning: true })
+    expect(resumingOf('p9m-a')).toBeNull()
+    resumeDone('p9m-a', since)
+    resumeDone('p9m-a')
+    expect(holdOf('p9m-a')).not.toBeNull()
+  })
+  it('on a full disk it is released all the same', () => {
+    holdSandbox('p9m-a', 'backup', true)
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('ENOSPC') })
+    expect(releaseHold('p9m-a', true)).not.toBeNull()
+    expect([holdOf('p9m-a'), resumingOf('p9m-a')]).toEqual([null, null])
+  })
+  it.each<[string, () => Promise<unknown>]>([
+    ['stopped', () => sandboxService.stopSandbox('p9m-a')],
+    ['put to sleep for another one', () => sandboxService.startSandbox('p9m-b', { sleep: 'p9m-a' })],
+    ['put into deep sleep', () => deepSleepNow('p9m-a')],
+    ['deleted, which did not work', () => sandboxService.archiveSandbox('p9m-a').catch(() => {})],
+  ])('%s on purpose: not started again', async (_, act) => {
+    live = [container('p9m-a', 'running'), container('p9m-b')]
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    resuming()
+    await act()
+    expect(resumingOf('p9m-a')).toBeNull()
+  })
+})
+
+describe('the stop of a hold', () => {
+  it.each<[string, () => unknown]>([['started again', () => {}], ['held again', () => holdSandbox('p9m-a', 'backup', true)]])('does nothing once that hold is over (%s)', async (_, next) => {
+    live = [container('p9m-a', 'running')]
+    let up!: () => void
+    docker.gate = new Promise(r => { up = r })
+    const started = sandboxService.resumeSandbox('p9m-a')
+    await vi.waitFor(() => expect(docker.commands).toHaveLength(1))
+    holdSandbox('p9m-a', 'backup', true)
+    const { since } = holdOf('p9m-a')!
+    const stops = [sandboxService.stopSandbox('p9m-a', since)] // waits for that start
+    await new Promise(r => setTimeout(r, 20))
+    releaseHold('p9m-a', true)
+    next()
+    stops.push(sandboxService.stopSandbox('p9m-a', since))
+    const ends = Promise.allSettled(stops)
+    up()
+    await started
+    for (const end of await ends) expect(end).toMatchObject({ status: 'rejected', reason: { message: expect.stringContaining('no longer held') } })
+    expect(docker.commands).toEqual([expect.stringMatching(/ start$/)])
+    expect(fs.existsSync(holdFile('p9m-a'))).toBe(true) // it was no stop on purpose
+  })
+  it('stops it while it is held', async () => {
+    live = [container('p9m-a', 'running')]
+    holdSandbox('p9m-a', 'backup', true)
+    await sandboxService.stopSandbox('p9m-a', holdOf('p9m-a')!.since)
+    expect(docker.commands).toEqual([expect.stringMatching(/ stop$/)])
   })
 })
 
@@ -355,7 +431,7 @@ describe('what Purgatorium does by itself leaves a held sandbox alone', () => {
     expect(fs.readFileSync(`${dirOf('p9m-a')}/frps.toml`, 'utf8')).toBe(FRPS)
     expect(docker.commands.filter(c => c.includes('p9m-a'))).toEqual([])
     expect(errors).not.toHaveBeenCalled()
-    releaseHold('p9m-a')
+    releaseHold('p9m-a', true)
     expect(await migrate()).toEqual(['p9m-a'])
   })
 })

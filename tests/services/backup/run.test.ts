@@ -14,15 +14,15 @@ vi.mock('../../../services/hold', async orig => {
   const real = await orig<typeof import('../../../services/hold')>()
   return {
     ...real,
-    holdSandbox: vi.fn((...a: Parameters<typeof real.holdSandbox>) => { real.holdSandbox(...a); log.push('hold') }),
-    releaseHold: vi.fn((name: string) => { const hold = real.releaseHold(name); if (hold) log.push('release'); return hold }),
+    holdSandbox: vi.fn((...a: Parameters<typeof real.holdSandbox>) => { const hold = real.holdSandbox(...a); log.push('hold'); return hold }),
+    releaseHold: vi.fn((...a: Parameters<typeof real.releaseHold>) => { const hold = real.releaseHold(...a); if (hold) log.push('release'); return hold }),
   }
 })
 
 import { uploadAhead, stoppedBackup, cancelBackup, recoverHolds, recoverBackups, type RunDeps } from '../../../services/backup/run'
 import { backupState, newBackupState, updateBackupState, writeBackupState, type BackupEntry } from '../../../services/backup/state'
 import { ResticError, type Restic, type Snapshot } from '../../../services/backup/restic'
-import { changeHold, failHold, HeldError, holdOf, holdSandbox, releaseHold, wakeAfterHold } from '../../../services/hold'
+import { changeHold, failHold, HeldError, holdOf, holdSandbox, releaseHold, resumeDone, resumingOf, wakeAfterHold } from '../../../services/hold'
 import { removeOnce } from '../../../services/removing'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
 
@@ -280,6 +280,46 @@ describe('what goes wrong', () => {
   })
 })
 
+describe('until it was started again', () => {
+  it('it is noted in its directory, for a Purgatorium that is stopped meanwhile', async () => {
+    d.resume.mockImplementation(async () => {
+      expect(holdOf(NAME)).toBeNull()
+      expect(resumingOf(NAME)).not.toBeNull()
+    })
+    await stoppedBackup(NAME, {}, d)
+    expect(d.resume).toHaveBeenCalledTimes(1)
+    expect(resumingOf(NAME)).toBeNull()
+  })
+  it('or that was given up', async () => {
+    d.resume.mockImplementation(async () => { expect(resumingOf(NAME)).not.toBeNull(); throw new Error('no such image') })
+    const job = stoppedBackup(NAME, {}, d)
+    await vi.advanceTimersByTimeAsync(MIN)
+    await job
+    expect(d.resume).toHaveBeenCalledTimes(3)
+    expect(resumingOf(NAME)).toBeNull()
+  })
+  it('one stopped on purpose meanwhile stays so', async () => {
+    d.resume.mockImplementation(async () => { resumeDone(NAME); throw new Error('no') })
+    const job = stoppedBackup(NAME, {}, d)
+    await vi.advanceTimersByTimeAsync(MIN)
+    await job
+    expect(d.resume).toHaveBeenCalledTimes(1)
+  })
+  it('on a full disk it comes back all the same', async () => {
+    d.restic.backup.mockImplementation(async () => { vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error('ENOSPC') }); throw new Error('no') })
+    await caught(stoppedBackup(NAME, {}, d))
+    expect(holdOf(NAME)).toBeNull()
+    expect(d.resume).toHaveBeenCalledTimes(1)
+  })
+  it('a backup meanwhile starts it, also if it does not run yet', async () => {
+    holdSandbox(NAME, 'backup', true)
+    releaseHold(NAME, true)
+    asleep()
+    await stoppedBackup(NAME, {}, d)
+    expect(d.resume).toHaveBeenCalledWith(NAME, true)
+  })
+})
+
 describe('BACKUP_MAX_STOP', () => {
   const gaveUp = async (job: Promise<unknown>) => {
     const err = caught(job)
@@ -310,6 +350,59 @@ describe('BACKUP_MAX_STOP', () => {
     end({ id: snap('1a7e'), added: 1 })
     await vi.waitFor(() => expect(d.restic.forget).toHaveBeenCalledWith([snap('1a7e')]))
     expect(backupState(NAME)!.backups).toEqual([])
+  })
+  // A stop cannot be aborted: Docker may still stop the sandbox after it was started again
+  describe('a stop that ends after it was given up on', () => {
+    let end!: () => void
+    beforeEach(() => { d.stop.mockImplementation(() => new Promise(r => { end = () => { box!.status = 'exited'; r() } })) })
+    it('the sandbox is started once more', async () => {
+      await gaveUp(stoppedBackup(NAME, {}, d))
+      expect(resumingOf(NAME)).not.toBeNull()
+      end()
+      await vi.waitFor(() => expect(d.resume).toHaveBeenCalledTimes(2))
+      await vi.waitFor(() => expect(resumingOf(NAME)).toBeNull())
+      expect(box!.status).toBe('running')
+    })
+    it('not if it was stopped on purpose since', async () => {
+      await gaveUp(stoppedBackup(NAME, {}, d))
+      resumeDone(NAME)
+      end()
+      await vi.advanceTimersByTimeAsync(MIN)
+      expect(d.resume).toHaveBeenCalledTimes(1)
+    })
+    it('not if it is being backed up again: that starts it', async () => {
+      await gaveUp(stoppedBackup(NAME, {}, d))
+      const endFirst = end
+      const { since } = resumingOf(NAME)!
+      d.stop.mockImplementation(async () => { if (box) box.status = 'exited' })
+      d.restic.backup.mockImplementationOnce(async () => {
+        endFirst()
+        await vi.advanceTimersByTimeAsync(MIN)
+        expect(d.resume).toHaveBeenCalledTimes(1)
+        return { id: snap(1), added: 1 }
+      })
+      await stoppedBackup(NAME, {}, d)
+      expect(d.resume).toHaveBeenCalledTimes(2)
+      expect(d.stop.mock.calls[0]).toEqual([NAME, since])
+      expect(d.stop.mock.calls[1][1]).not.toBe(since)
+    })
+    it('one that was asleep is left alone', async () => {
+      asleep()
+      const job = caught(stoppedBackup(NAME, {}, d))
+      await vi.advanceTimersByTimeAsync(32 * MIN)
+      await job
+      end()
+      await vi.advanceTimersByTimeAsync(MIN)
+      expect(d.resume).not.toHaveBeenCalled()
+    })
+  })
+  it.each<[string, () => Promise<void>]>([['given up on', never], ['that failed', async () => { throw new Error('no') }]])('a start under way and a stop %s: it counts as running', async (_, stop) => {
+    asleep()
+    d.stop.mockImplementation(() => { start(); return stop() })
+    const job = caught(stoppedBackup(NAME, {}, d))
+    await vi.advanceTimersByTimeAsync(32 * MIN)
+    await job
+    expect(d.resume).toHaveBeenCalledWith(NAME, true)
   })
   it('one that was just done is kept', async () => {
     d.restic.backup.mockImplementation(o => new Promise(r => o.signal!.addEventListener('abort', () => r({ id: snap(1), added: 1 }))))
@@ -571,6 +664,21 @@ describe('a sandbox that is deleted', () => {
     expect((await job).message).toContain('deleted')
     expect(d.stop).not.toHaveBeenCalled()
   })
+  // A restore would go on with a sandbox whose volumes are being archived
+  it.each<[string, () => unknown]>([
+    ['aborted', () => deleted()],
+    ['not told yet', () => removeOnce(NAME, () => new Promise(r => setTimeout(() => r(''), MIN)))],
+  ])('just as the backup before a restore is done (%s): that fails, and it is let go', async (_, remove) => {
+    let gone: unknown
+    d.restic.backup.mockImplementation(async () => { gone = remove(); return { id: snap(1), added: 1 } })
+    const err = await caught(stoppedBackup(NAME, { safety: true, keepHeld: true }, d))
+    expect(err.message).toContain('deleted')
+    expect(holdOf(NAME)).toBeNull()
+    expect(resumingOf(NAME)).toBeNull()
+    expect(d.resume).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(MIN)
+    await gone
+  })
   it('its upload ahead is aborted', async () => {
     d.restic.backup.mockImplementation(endless)
     const job = caught(uploadAhead(NAME, d))
@@ -656,20 +764,67 @@ describe("Purgatorium's start, after it stopped during a backup", () => {
     await recoverBackups(migrate, { ...at(), config: d.config })
     expect(log).toEqual(['cleanUp', 'migrate'])
   })
-  it('a leftover that keeps running never meets a started sandbox: it stays held until that has ended', async () => {
+  it('a leftover that keeps running keeps nothing down; only it is tried again, until it is gone', async () => {
     hold('p9m-ran', 'backup', true)
     log.length = 0
-    d.restic.cleanUp.mockRejectedValueOnce(new ResticError('other', 'could not be stopped'))
+    d.restic.cleanUp.mockRejectedValueOnce(new ResticError('other', 'could not be stopped')).mockRejectedValueOnce(new Error('again'))
     await recoverBackups(migrate, at())
-    expect(log).toEqual(['migrate'])
+    expect(log).toEqual(['release', 'migrate', 'resume p9m-ran'])
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('could not be stopped'))
-    expect(holdOf('p9m-ran')).not.toBeNull()
     // A backup since then is not a leftover
     holdSandbox(NAME, 'backup', true)
     log.length = 0
-    await vi.advanceTimersByTimeAsync(MIN)
-    await vi.waitFor(() => expect(log).toEqual(['cleanUp', 'release', 'migrate', 'resume p9m-ran']))
+    await vi.advanceTimersByTimeAsync(2 * MIN)
+    expect(log).toEqual(['cleanUp'])
+    await vi.advanceTimersByTimeAsync(5 * MIN)
+    expect(log).toEqual(['cleanUp'])
     expect(holdOf(NAME)).not.toBeNull()
+  })
+  it('also without a hold', async () => {
+    d.restic.cleanUp.mockRejectedValueOnce(new Error('no'))
+    await recoverBackups(migrate, { ...at(), config: d.config })
+    await vi.advanceTimersByTimeAsync(MIN)
+    expect(log).toEqual(['migrate', 'cleanUp'])
+  })
+  it('a Docker that does not answer keeps nothing down', async () => {
+    hold('p9m-ran', 'backup', true)
+    log.length = 0
+    d.restic.cleanUp.mockImplementation(never)
+    const done = recoverBackups(migrate, at())
+    await vi.advanceTimersByTimeAsync(MIN + 1)
+    await done
+    expect(log).toEqual(['release', 'migrate', 'resume p9m-ran'])
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('1m'))
+  })
+  it('stopped again before it was started: the next one starts it, also if it was let go before', async () => {
+    hold('p9m-ran', 'backup', true)
+    hold('p9m-visited', 'backup')
+    wakeAfterHold('p9m-visited')
+    migrate.mockImplementationOnce(never)
+    void recoverBackups(migrate, at())
+    await reached(migrate)
+    expect(['p9m-ran', 'p9m-visited'].map(holdOf)).toEqual([null, null])
+    const deps = at()
+    await recoverBackups(migrate, deps)
+    expect(deps.resume.mock.calls.map(c => c[0]).sort()).toEqual(['p9m-ran', 'p9m-visited'])
+    // and not once more
+    const next = at()
+    await recoverBackups(migrate, next)
+    expect(next.resume).not.toHaveBeenCalled()
+  })
+  it('one stopped on purpose during the migrations is not started', async () => {
+    hold('p9m-ran', 'backup', true)
+    const deps = at()
+    migrate.mockImplementationOnce(async () => { resumeDone('p9m-ran') })
+    await recoverBackups(migrate, deps)
+    expect(deps.resume).not.toHaveBeenCalled()
+  })
+  it('one that could not be noted on a full disk is started', async () => {
+    hold('p9m-ran', 'backup', true)
+    vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error('ENOSPC') })
+    const deps = at()
+    await recoverBackups(migrate, deps)
+    expect(deps.resume).toHaveBeenCalledTimes(1)
   })
   it('a start that fails is tried again, and does not keep the others down', async () => {
     hold('p9m-ran', 'backup', true)
@@ -684,11 +839,12 @@ describe("Purgatorium's start, after it stopped during a backup", () => {
   })
   it('one held again by then is started after that', async () => {
     hold('p9m-ran', 'backup', true)
+    hold(NAME, 'backup', true)
     const deps = at()
     migrate.mockImplementationOnce(async () => { holdSandbox('p9m-ran', 'backup', false) })
-    deps.resume.mockImplementation(async name => { throw new HeldError(name, holdOf(name)!) })
+    deps.resume.mockImplementation(async name => { holdSandbox(name, 'backup', false); throw new HeldError(name, holdOf(name)!) })
     await recoverBackups(migrate, deps)
-    expect(deps.resume).toHaveBeenCalledTimes(1)
-    expect(holdOf('p9m-ran')!.wakeAfter).toBe(true)
+    expect(deps.resume.mock.calls).toEqual([[NAME, true]])
+    for (const name of ['p9m-ran', NAME]) expect(holdOf(name)!.wasRunning).toBe(true)
   })
 })

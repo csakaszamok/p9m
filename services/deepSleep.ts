@@ -5,7 +5,7 @@ import { removeProjectContainers, nudgeTraefik } from './project'
 import { parseDuration } from './duration'
 import { sandboxParent } from './sandboxPaths'
 import { rememberLastRunning } from './lastRunning'
-import { holdOf } from './hold'
+import { holdOf, resumeDone } from './hold'
 
 export type SandboxStateLike = SandboxState
 
@@ -52,6 +52,7 @@ async function takeDown(name: string): Promise<void> {
 
 /** Deep sleep on request (the "Deep sleep" button): right away, also for a running sandbox. */
 export async function deepSleepNow(name: string): Promise<void> {
+  resumeDone(name)
   // Its containers go: keep when it last ran (now, if it was running)
   const state = await getSandboxState(name).catch(() => null)
   if (state) rememberLastRunning(`${sandboxParent(name)}/${name}`, state.status === 'running' ? new Date().toISOString() : state.finishedAt)
