@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.21.11] - 2026-12-09
+
+Upgrading from 0.21.10: download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml`, also where `.env` has `P9M_VERSION=0.21` (the backup settings and the `./backup` folder are in it), then `docker compose pull && docker compose up -d`. Backups stay off until `BACKUP_REPOSITORY` is set ([Backups](https://csakaszamok.github.io/p9m/latest/backups/)).
+
 ### Added
 
 - **Scheduled backups of the sandboxes, with restic.** The admin sets up one storage for the server (`BACKUP_REPOSITORY`, `BACKUP_PASSWORD`, the storage's keys in `backup/storage.env`: S3, SFTP, or another of restic's); then each owner turns backups on for their sandboxes and picks when, on the **Backups** page of the users' address (`/backups`). Encrypted, off the server, only what changed: most of the data goes up while the sandbox runs, and at the chosen time it stops for a minute or two. A backup is restored in place or as a new sandbox, a deleted sandbox's too, for `BACKUP_KEEP_DELETED`. The admin has the same on a sandbox's **Details** tab, every sandbox's backups on the Overview, and `GET`, `PUT` and `POST /sandboxes/:name/backups` and `POST /sandboxes/:name/backups/:id/restore`; agents can read the state (`get_sandbox_backups`). After losing the server, `restore-backups.mjs` brings the sandboxes back on a new one from the repository alone. **Keep `BACKUP_PASSWORD` somewhere other than the server**: without it the backups are unreadable ([Backups](https://csakaszamok.github.io/p9m/latest/backups/)).
