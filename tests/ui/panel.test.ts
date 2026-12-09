@@ -881,3 +881,129 @@ describe('vanished: the sandbox shown in the drawer is gone from the list (archi
     expect(P.vanished(null, list, new Map())).toBe(false)
   })
 })
+
+describe('Details: backups (GET /sandboxes/:name/backups)', () => {
+  const at = '2026-12-08T03:04:00.000Z'
+  const view = {
+    enabled: true, last_success: at, problem: null, doing: null, being_made: [], warnings: [], notes: [],
+    schedule: { cron: '0 3 * * *', time_zone: 'Europe/Budapest', text: 'Every day at 03:00' },
+    last: { at, result: 'ok', text: `${at}, stopped for 1 min 10 s` },
+    backups: [{ id: 'a'.repeat(64), at, stopped_ms: 70000, note: null }, { id: 'b'.repeat(64), at: '2026-12-07T03:03:00.000Z', stopped_ms: 60000, note: null }],
+    last_restore: null,
+    can: { enable: true, disable: true, back_up_now: true, restore_in_place: true, restore_as_new: true },
+  }
+  const bctx = { ...ctx, name: 'p9m-shop', zone: 'Europe/Budapest' }
+
+  it('only while backups are on on the server: the section loads its own data', () => {
+    expect(panelOf(P.renderPanel({ ...running, backup: { enabled: false, last_success: null, problem: null } }, ctx), 'settings')).toContain('data-backups')
+    expect(panelOf(P.renderPanel(running, ctx), 'settings')).not.toContain('data-backups')
+  })
+
+  it('the state, the schedule and its zone, the last one, the list; times not as ISO', () => {
+    const html = P.backupsSection(view, bctx)
+    expect(html).toContain('<span class="bk-state on">On</span>')
+    expect(html).toContain('Every day at 03:00 <span class="muted">Europe/Budapest</span>')
+    expect(html).toContain('stopped for 1 min 10 s')
+    expect(html.replace(/<[^>]*>/g, '')).not.toContain(at)
+    expect(html).toContain(`datetime="${at}"`)
+    expect(html.match(/data-backup-restore=/g)).toHaveLength(4) // as new and in place, for each
+  })
+
+  it('the same buttons as the owner\'s page, as far as the admin may: another\'s cannot be turned on or changed', () => {
+    const mine = P.backupsSection(view, bctx)
+    for (const s of ['data-backup-on', 'data-backup-off', 'data-backup-now', 'Change…']) expect(mine).toContain(s)
+    const theirs = P.backupsSection({ ...view, can: { ...view.can, enable: false } }, bctx)
+    expect(theirs).not.toContain('data-backup-on')
+    expect(theirs).toContain('data-backup-off')
+    const off = P.backupsSection({ ...view, enabled: false, schedule: null, last: null, backups: [], can: { ...view.can, enable: false, disable: false, back_up_now: false } }, bctx)
+    expect(off).toContain('<span class="bk-state">Off</span>')
+    expect(off).toContain('Only its owner can turn them on.')
+    expect(off).not.toMatch(/data-backup-(on|off|now)/)
+    const reader = P.backupsSection({ ...view, can: { enable: false, disable: false, back_up_now: false, restore_in_place: false, restore_as_new: false } }, bctx)
+    expect(reader).not.toMatch(/data-backup-(on|off|now|restore)/)
+  })
+
+  it('turning on says what it means, in the page\'s words; the zone is the browser\'s', async () => {
+    const page = await import('../../services/backup/words')
+    const off = P.backupsSection({ ...view, enabled: false, schedule: null, backups: [], last: null }, bctx)
+    expect(off).toContain(page.TURN_ON_TEXT)
+    expect(off).toContain('Turn on…')
+    expect(off).toContain('Time zone: Europe/Budapest')
+    expect(P.backupsSection(view, bctx)).not.toContain(page.TURN_ON_TEXT)
+    const restoring = P.backupsSection(view, bctx)
+    for (const words of [page.AS_NEW_TEXT, page.KEPT_TEXT]) expect(restoring).toContain(words)
+    expect(restoring).toContain('What it holds now is backed up first, and that is kept for seven days.')
+  }, 60_000) // the module brings the backup services with it
+
+  it('in place asks for its name typed, as the page does', () => {
+    const html = P.backupsSection(view, bctx)
+    expect(html).toMatch(/Type <code>shop<\/code> to confirm<input name="confirm" required/)
+    expect(html).toContain('<button class="danger">Restore in place</button>')
+  })
+
+  it('what is being done, warnings, notes, a restore: escaped', () => {
+    const html = P.backupsSection({
+      ...view, doing: 'Being backed up', being_made: ['Being restored as <x>'], warnings: ['Its last restore did not finish: <img src=x onerror=alert(1)>'], notes: ['Not backed up: the server\'s folders mounted into it'],
+      last: { at, result: 'failed', message: '<script>', text: `⚠ Failed, ${at}: <script>` },
+      last_restore: { at, result: 'ok', as: 'p9m-copy', text: `Restored as copy, ${at} ⚠ its apps did not answer` },
+      backups: [{ ...view.backups[0], note: 'what it held before a restore, kept until 2026-12-15T03:04:00.000Z' }],
+    }, bctx)
+    expect(html).toContain('<span class="status starting">Being backed up</span>')
+    expect(html).toContain('<span class="status starting">Being restored as &lt;x&gt;</span>')
+    expect(html).toContain('<p class="bk-warn">⚠ Its last restore did not finish: &lt;img src=x onerror=alert(1)&gt;</p>')
+    expect(html).toContain('<p class="bk-warn">⚠ Failed, ')
+    expect(html).toContain(': &lt;script&gt;</p>')
+    expect(html).not.toMatch(/<script|<img/)
+    expect(html).toContain('what it held before a restore, kept until <time')
+    expect(html).toMatch(/Restored as copy, <time[^>]*>[^<]+<\/time><p class="bk-warn">⚠ its apps did not answer<\/p>/)
+  })
+
+  it('the form\'s schedule as a cron', () => {
+    expect(P.backupCron({ when: 'daily', time: '04:30', day: '1', cron: '' })).toEqual({ cron: '30 4 * * *' })
+    expect(P.backupCron({ when: 'weekly', time: '03:00', day: '0', cron: '' })).toEqual({ cron: '0 3 * * 0' })
+    expect(P.backupCron({ when: 'cron', time: '', day: '', cron: ' 0 */6 * * * ' })).toEqual({ cron: '0 */6 * * *' })
+    expect(P.backupCron({ when: 'daily', time: '25:00', day: '', cron: '' })).toEqual({ error: 'Give a time, like 03:00' })
+  })
+})
+
+describe('the sandbox list: ⚠ for a backup problem', () => {
+  it('a failed or missed backup, or a restore that did not finish', () => {
+    expect(P.backupMark({ backup: { enabled: true, last_success: null, problem: 'Failed, 2026-12-08T03:04:00.000Z: <x>' } })).toMatch(/^ <span class="warn" title="Backup: Failed, [^"]*: &lt;x&gt;">⚠<\/span>/)
+    expect(P.backupMark({ backup: { enabled: true, last_success: null, problem: null } })).toBe('')
+    expect(P.backupMark({})).toBe('')
+  })
+})
+
+describe('overview: backups (admin)', () => {
+  const list = [
+    { name: 'p9m-shop', owner: 'u@x', status: 'running', backup: { enabled: true, last_success: '2026-12-08T03:04:00.000Z', problem: 'Missed, 2026-12-09T03:00:00.000Z: the upload ahead was not done' } },
+    { name: 'p9m-blog', owner: 'admin', status: 'exited', backup: { enabled: false, last_success: null, problem: null } },
+  ]
+  const sum = { archived: 0, server_limit: null, server_used: 0, by_owner: [], resources: null }
+  const backups = { upkeep: { at: '2026-12-07T02:00:00.000Z', result: 'failed', message: 'pack <3f1> is damaged' }, deleted: [{ name: 'p9m-gone', owner: 'b@x', deleted_at: '2026-12-05T10:00:00.000Z', kept_until: '2027-01-04T10:00:00.000Z', backups: 2, last_backup_at: '2026-12-04T03:04:00.000Z' }], problem: null }
+  const section = (html: string) => /<section class="ov-box ov-backups"[^>]*>[\s\S]*?<\/section>/.exec(html)?.[0] ?? ''
+
+  it('every sandbox with its state and last success, those without backups too', () => {
+    const html = section(P.overviewHtml({ ...sum, backups }, list, { isAdmin: true, shortName: (n: string) => n.replace(/^p9m-/, '') }))
+    expect(html).toMatch(/<td>shop<\/td><td>u@x<\/td><td>On<\/td><td><time[^>]*>[^<]+<\/time><\/td><td class="warn">⚠ Missed, /)
+    expect(html).toMatch(/<td>blog<\/td><td>admin API<\/td><td class="muted">Off<\/td><td class="muted">—<\/td><td><\/td>/)
+  })
+
+  it('deleted sandboxes whose backups are kept', () => {
+    const html = section(P.overviewHtml({ ...sum, backups }, list, { isAdmin: true }))
+    expect(html).toContain('Deleted, backups kept')
+    expect(html).toMatch(/<td>p9m-gone<\/td><td>b@x<\/td>/)
+  })
+
+  it('a failed upkeep stands out', () => {
+    const failed = section(P.overviewHtml({ ...sum, backups }, list, { isAdmin: true }))
+    expect(failed).toMatch(/<p class="bk-warn">⚠ The upkeep failed, <time[^>]*>[^<]+<\/time>: pack &lt;3f1&gt; is damaged<\/p>/)
+    const ok = section(P.overviewHtml({ ...sum, backups: { ...backups, upkeep: { at: '2026-12-07T02:00:00.000Z', result: 'ok' } } }, list, { isAdmin: true }))
+    expect(ok).toMatch(/<p class="muted">The last upkeep went well, <time/)
+    expect(section(P.overviewHtml({ ...sum, backups: { ...backups, upkeep: null } }, list, { isAdmin: true }))).toContain('No upkeep yet')
+  })
+
+  it('nothing of it while backups are off on the server', () => {
+    expect(P.overviewHtml(sum, list, { isAdmin: true })).not.toContain('ov-backups')
+  })
+})

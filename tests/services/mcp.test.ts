@@ -32,6 +32,17 @@ describe('the API routes as MCP tools', () => {
     expect(namesFor({ sub: 'u@x', role: 'user', via: 'token' })).toHaveLength(tools().length)
   })
 
+  // Agents read a sandbox's backups; turning them on or off, backing up and restoring are for people only
+  it('no tool changes or restores backups, not even for the admin token; a token reads them', () => {
+    const backupRoutes = routes.map(asRoute).filter(r => r.path.startsWith('/sandboxes/') && r.path.includes('/backups'))
+    expect(backupRoutes.map(r => `${r.method} ${r.path}`).sort()).toEqual([
+      'GET /sandboxes/{name}/backups', 'POST /sandboxes/{name}/backups', 'POST /sandboxes/{name}/backups/{id}/restore', 'PUT /sandboxes/{name}/backups',
+    ])
+    for (const p of [{ sub: 'admin', role: 'admin', via: 'admin-token' }, { sub: 'u@x', role: 'user', via: 'token' }, { sub: 'u@x', role: 'user', via: 'token', sandbox: 'p9m-shop' }] as const) {
+      expect(backupRoutes.filter(mcpToolsFor(p)).map(r => r.method), p.via).toEqual(['GET'])
+    }
+  })
+
   it('every tool has its own valid name', () => {
     const names = tools().map(r => (r.openapi.mcp as { name?: string } | undefined)?.name)
     expect(names.filter(n => !n), 'routes without an mcp.name').toEqual([])

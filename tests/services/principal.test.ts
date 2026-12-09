@@ -186,6 +186,7 @@ describe('scoped-token allowlist against the real routes', () => {
       'sandboxes/[name]/GET.ts',
       'sandboxes/[name]/PATCH.ts',
       'sandboxes/[name]/app-ticket/POST.ts',
+      'sandboxes/[name]/backups/GET.ts',
       'sandboxes/[name]/compose/GET.ts',
       'sandboxes/[name]/containers/GET.ts',
       'sandboxes/[name]/deep-sleep/POST.ts',

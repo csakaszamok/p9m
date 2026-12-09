@@ -117,6 +117,17 @@ describe('sandbox ownership', () => {
     expect((await (await get(r('/sandboxes/p9m-a2'))).json()).ssh).toBeNull()
   })
 
+  // The rest is in backups.test.ts
+  it('the record\'s backup field: only while backups are on on the server', async () => {
+    expect(await (await get(r('/sandboxes/p9m-a1'))).json()).not.toHaveProperty('backup')
+    vi.stubEnv('BACKUP_REPOSITORY', '/srv/backups')
+    vi.stubEnv('BACKUP_PASSWORD', 'p')
+    try { expect((await (await get(r('/sandboxes/p9m-a1'))).json()).backup).toEqual({ enabled: false, last_success: null, problem: null }) } finally {
+      vi.stubEnv('BACKUP_REPOSITORY', '')
+      vi.stubEnv('BACKUP_PASSWORD', '')
+    }
+  })
+
   it('lets the owner act on their own sandbox', async () => {
     expect((await stop(r('/sandboxes/p9m-a1/stop', 'POST'))).status).toBe(200)
     expect(sandboxService.stopSandbox).toHaveBeenCalledWith('p9m-a1')

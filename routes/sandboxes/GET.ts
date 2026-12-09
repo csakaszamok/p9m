@@ -5,6 +5,8 @@ import { sleepSettingsOf } from '../../services/sleepSettings'
 import { limitsOf } from '../../services/resourceSettings'
 import { usageOf } from '../../services/usageSampler'
 import { diskOf } from '../../services/diskUsage'
+import { backupConfig } from '../../services/backup/config'
+import { backupBrief, saidFor } from '../../services/backup/view'
 
 export const openapi = {
   mcp: { name: 'list_sandboxes' },
@@ -12,7 +14,7 @@ export const openapi = {
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   responses: {
-    200: { description: 'Array of sandbox records; apps_stale: true on a running one that did not answer just now (a busy server): its tunnel_urls are the ones it last had' },
+    200: { description: 'Array of sandbox records; apps_stale: true on a running one that did not answer just now (a busy server): its tunnel_urls are the ones it last had; backup (only while backups are on on the server): { enabled, last_success, problem }' },
     401: { description: 'Unauthorized' }
   }
 }
@@ -22,5 +24,7 @@ export default async (req: Request): Promise<Response> => {
   if (p instanceof Response) return p
   const rows = await visibleSandboxes(p)
   const times = await sleepTimesMany(rows.map(s => s.name))
-  return Response.json(rows.map(s => ({ ...s, ...times.get(s.name), idle_timeout: sleepSettingsOf(s.name).idle_timeout ?? null, limits: limitsOf(s.name), disk: diskOf(s.name), usage: s.status === 'running' ? usageOf(s.name) : null })))
+  // Backups off on the server: no field at all
+  const config = backupConfig(), said = config && saidFor(p, config)
+  return Response.json(rows.map(s => ({ ...s, ...times.get(s.name), idle_timeout: sleepSettingsOf(s.name).idle_timeout ?? null, limits: limitsOf(s.name), disk: diskOf(s.name), usage: s.status === 'running' ? usageOf(s.name) : null, ...(said ? { backup: backupBrief(s.name, said) } : {}) })))
 }

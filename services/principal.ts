@@ -46,6 +46,8 @@ const SCOPED_ALLOWED: Array<[string, RegExp]> = [
   ['GET', /^\/sandboxes\/[^/]+\/containers$/],
   // The host folders mounted into it (only the admin changes them)
   ['GET', /^\/sandboxes\/[^/]+\/mounts$/],
+  // Its backups, to read (only the owner's browser session and the admin change them)
+  ['GET', /^\/sandboxes\/[^/]+\/backups$/],
 ]
 
 // The router prefers a static directory under routes/sandboxes/ over [name], so such a
