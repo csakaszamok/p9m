@@ -64,7 +64,7 @@ const VOLUMES = ['docker_data', 'sandbox_srv']
 /** NAME's container; null in deep sleep */
 let box: { status: string; startedAt: string } | null
 let id: string
-let made: number
+let made: { ahead: number; safety: number }
 let manifest: Record<string, unknown>
 /** What the repository holds */
 let snapshots: Snapshot[]
@@ -83,8 +83,9 @@ function fakes() {
   const restic = {
     ready: vi.fn<Restic['ready']>(async () => { log.push('ready') }),
     backup: vi.fn<Restic['backup']>(async o => {
-      log.push('backup')
-      const n = `a${++made}`
+      const ahead = o.tags[0] === 'p9m:ahead'
+      log.push(ahead ? 'upload' : 'backup')
+      const n = `${ahead ? 'b' : 'a'}${++made[ahead ? 'ahead' : 'safety']}`
       snapshots.push(snapshot(n, o.tags[0]))
       return { id: snap(n), added: 1 }
     }),
@@ -129,6 +130,12 @@ const endless = (o: { signal?: AbortSignal }) => new Promise<never>((_, reject) 
 const caught = (p: Promise<unknown>) => p.then(() => { throw new Error('it did not fail') }, e => e as Error)
 const reached = (fn: { mock: { calls: unknown[] } }) => vi.waitFor(() => expect(fn.mock.calls.length).toBeGreaterThan(0))
 const deleted = (name: string) => removeOnce(name, async () => { await cancelBackup(name); log.push('deleted'); return '' })
+/** Replaces the backup of what it holds, not the upload before it */
+function whenSaved(what: Restic['backup']) {
+  const other = d.restic.backup.getMockImplementation()!
+  d.restic.backup.mockImplementation(o => o.tags[0] === 'p9m:safety' ? what(o) : other(o))
+}
+const tags = () => d.restic.backup.mock.calls.map(c => c[0].tags[0])
 const loaded = () => d.restic.restoreVolume.mock.calls.map(c => c[0].volume)
 const last = () => backupState(NAME)!.lastRestore
 /** A time has passed, for what was aborted to end or be left to itself */
@@ -148,7 +155,7 @@ beforeEach(() => {
     format: 1, source: NAME, owner: OWNER, runtime: 'sysbox', template: 'starter', image: IMAGE, limits: { cpus: 2, memory: 4 * GB },
     idle_timeout: '45m', deep_sleep_after: '3d', copied_at: AT, secrets_excluded: true, volumes: VOLUMES, backupId: id, schedule: DAILY,
   }
-  made = 0
+  made = { ahead: 0, safety: 0 }
   start()
   d = fakes()
   log.length = 0
@@ -162,9 +169,9 @@ afterEach(() => {
 describe('in place', () => {
   it('a running sandbox: what it holds is saved first, then it is taken down, loaded and started again', async () => {
     await inPlace()
-    expect(log).toEqual(['ready', 'ready', 'hold backup', 'stop', 'backup', 'hold restore', 'down', ...VOLUMES.map(v => `load ${NAME}_${v}`), 'release', 'resume'])
+    expect(log).toEqual(['ready', 'ready', 'upload', 'ready', 'hold backup', 'stop', 'backup', 'hold restore', 'down', ...VOLUMES.map(v => `load ${NAME}_${v}`), 'release', 'resume'])
     expect(d.restic.restoreVolume.mock.calls[0][0]).toEqual({ snapshot: snap(1), suffix: 'docker_data', volume: `${NAME}_docker_data`, signal: expect.any(AbortSignal) })
-    expect(d.restic.backup.mock.calls[0][0].tags[0]).toBe('p9m:safety')
+    expect(tags()).toEqual(['p9m:ahead', 'p9m:safety'])
     expect(d.resume).toHaveBeenCalledWith(NAME, true)
     expect(holdOf(NAME)).toBeNull()
     expect(resumingOf(NAME)).toBeNull()
@@ -188,6 +195,7 @@ describe('in place', () => {
       expect(holdOf(NAME)).toBeNull()
       expect(backupState(NAME)!.ranSinceBackup).toBe(true)
     }
+    expect(tags()).toEqual(['p9m:safety', 'p9m:safety'])
   })
   it('one asleep that was visited meanwhile is woken, within the limits', async () => {
     asleep()
@@ -200,6 +208,18 @@ describe('in place', () => {
     await inPlace()
     expect(loaded()).toEqual([`${NAME}_sandbox_srv`])
   })
+  it('one that only the backup has is left out, and that is said', async () => {
+    d.restic.volumesIn.mockResolvedValue([...VOLUMES, 'one_more', 'and_another'])
+    await inPlace()
+    expect(loaded()).toEqual(VOLUMES.map(v => `${NAME}_${v}`))
+    expect(last()).toMatchObject({ result: 'ok', message: expect.stringMatching(/one_more, and_another/) })
+    d.resume.mockRejectedValue(new Error('no such image'))
+    start()
+    const done = inPlace()
+    await pass(MIN)
+    await done
+    expect(last()).toMatchObject({ result: 'ok', message: expect.stringMatching(/one_more, and_another.*no such image/) })
+  })
   it('it did not start again: said so', async () => {
     d.resume.mockRejectedValue(new Error('no such image'))
     const done = inPlace()
@@ -208,16 +228,12 @@ describe('in place', () => {
     expect(d.resume).toHaveBeenCalledTimes(3)
     expect(last()).toMatchObject({ result: 'ok', message: expect.stringContaining('no such image') })
   })
-  it('an upload ahead gives way; a backup does not', async () => {
-    d.restic.backup.mockImplementationOnce(endless)
-    const ahead = caught(uploadAhead(NAME, d))
-    await reached(d.restic.backup)
-    await inPlace()
-    expect(await ahead).toBeInstanceOf(BusyError)
-    d.restic.backup.mockClear().mockImplementationOnce(() => new Promise(r => setTimeout(() => r({ id: snap(7), added: 1 }), MIN)))
+  it('a backup under way does not give way', async () => {
+    d.restic.backup.mockImplementationOnce(() => new Promise(r => setTimeout(() => r({ id: snap(7), added: 1 }), MIN)))
     const backup = stoppedBackup(NAME, {}, d)
     await reached(d.restic.backup)
     await expect(inPlace()).rejects.toBeInstanceOf(BusyError)
+    expect(last()).toMatchObject({ result: 'failed', backupAt: AT, message: expect.stringContaining('being backed up') })
     await pass(MIN)
     await backup
   })
@@ -234,6 +250,134 @@ describe('in place', () => {
   it('with backups off on this server: nothing', async () => {
     await expect(restoreInPlace(NAME, id, snap(1))).rejects.toThrow('Backups are off')
     expect(holdOf(NAME)).toBeNull()
+    expect(last()).toMatchObject({ result: 'failed', message: expect.stringContaining('Backups are off') })
+  })
+
+  describe('a running one is uploaded first', () => {
+    const notStopped = () => {
+      expect(d.stop).not.toHaveBeenCalled()
+      expect(loaded()).toEqual([])
+      expect(holdOf(NAME)).toBeNull()
+      expect(last()!.result).toBe('failed')
+    }
+    it('while it runs, after the look at the backup, however long that takes', async () => {
+      let end!: () => void
+      d.restic.backup.mockImplementationOnce(o => {
+        expect(o.tags[0]).toBe('p9m:ahead')
+        expect([holdOf(NAME), jobOf(NAME)]).toEqual([null, 'restore'])
+        expect(d.restic.volumesIn).toHaveBeenCalled()
+        return new Promise(r => { end = () => r({ id: snap('b1'), added: 1 }) })
+      })
+      const done = inPlace()
+      await reached(d.restic.backup)
+      await pass(5 * HOUR)
+      expect(d.stop).not.toHaveBeenCalled()
+      end()
+      await done
+      expect(backupState(NAME)!.aheadAt).toMatch(/^2026-12-09T08:/)
+      expect(last()!.result).toBe('ok')
+    })
+    it('that fails: nothing is stopped', async () => {
+      d.restic.backup.mockRejectedValueOnce(new Error('reason X'))
+      expect((await caught(inPlace())).message).toBe('reason X')
+      notStopped()
+      expect(d.restic.backup).toHaveBeenCalledTimes(1)
+    })
+    it.each<[string, Restic['backup']]>([['', endless], [', also if it cannot be aborted', never]])('that takes 12 hours: the same%s', async (_, what) => {
+      d.restic.backup.mockImplementationOnce(what)
+      const err = caught(inPlace())
+      await reached(d.restic.backup)
+      await pass(12 * HOUR - MIN)
+      expect(last()).toBeUndefined()
+      await pass(3 * MIN)
+      expect((await err).message).toContain('12h')
+      notStopped()
+    })
+    it('that ends as it is given up: the same', async () => {
+      d.restic.backup.mockImplementationOnce(o => new Promise(r => o.signal!.addEventListener('abort', () => r({ id: snap('b1'), added: 1 }))))
+      const err = caught(inPlace())
+      await reached(d.restic.backup)
+      await pass(12 * HOUR)
+      expect((await err).message).toContain('12h')
+      notStopped()
+    })
+
+    describe('with an upload under way', () => {
+      let end!: (err?: Error) => void
+      let ahead: Promise<unknown>
+      let signal: AbortSignal
+      beforeEach(async () => {
+        d.restic.backup.mockImplementationOnce(o => {
+          signal = o.signal!
+          return new Promise((r, reject) => {
+            end = err => err ? reject(err) : r({ id: snap('b9'), added: 1 })
+            signal.addEventListener('abort', () => reject(signal.reason))
+          })
+        })
+        ahead = uploadAhead(NAME, d).then(() => 'done', e => e as Error)
+        await reached(d.restic.backup)
+      })
+      /** The restore waits for it */
+      const waiting = async () => {
+        await reached(d.volumes)
+        await vi.waitFor(() => expect(d.restic.volumesIn).toHaveBeenCalled())
+        await pass(HOUR)
+        expect(d.stop).not.toHaveBeenCalled()
+        expect(d.restic.backup).toHaveBeenCalledTimes(1)
+      }
+      it.each<[string, Error | undefined]>([['ends', undefined], ['fails', new Error('reason Y')]])('it waits until that %s, and uploads the rest', async (_, err) => {
+        const done = inPlace()
+        await waiting()
+        expect(jobOf(NAME)).toBe('restore')
+        for (const other of [inPlace(), stoppedBackup(NAME, {}, d), uploadAhead(NAME, d)]) await expect(other).rejects.toThrow('being restored')
+        expect(signal.aborted).toBe(false)
+        whenSaved(async () => {
+          expect(jobOf(NAME)).toBe('restore')
+          return { id: snap('a1'), added: 1 }
+        })
+        end(err)
+        await done
+        expect(await ahead).toBe(err ?? 'done')
+        expect(tags()).toEqual(['p9m:ahead', 'p9m:ahead', 'p9m:safety'])
+        expect(last()!.result).toBe('ok')
+      })
+      it('at most 12 hours, and that goes on', async () => {
+        const err = caught(inPlace())
+        await waiting()
+        await pass(11 * HOUR)
+        expect((await err).message).toContain('12h')
+        notStopped()
+        expect(signal.aborted).toBe(false)
+        expect(jobOf(NAME)).toBe('ahead')
+        end()
+        expect(await ahead).toBe('done')
+      })
+      it('one that is refused leaves it alone; it still gives way to a backup', async () => {
+        snapshots = []
+        await caught(inPlace())
+        notStopped()
+        expect([signal.aborted, jobOf(NAME)]).toEqual([false, 'ahead'])
+        await stoppedBackup(NAME, {}, d)
+        expect(await ahead).toBeInstanceOf(BusyError)
+      })
+      it('deleted meanwhile: both end', async () => {
+        const job = caught(inPlace())
+        await waiting()
+        const gone = deleted(NAME)
+        await pass(1000)
+        await gone
+        expect((await job).message).toContain('deleted')
+        expect(await ahead).toBeInstanceOf(BusyError)
+        expect(d.stop).not.toHaveBeenCalled()
+        expect(d.restic.backup).toHaveBeenCalledTimes(1)
+      })
+      it('one asleep does not need it: it gives way', async () => {
+        asleep()
+        await inPlace()
+        expect(await ahead).toBeInstanceOf(BusyError)
+        expect(tags()).toEqual(['p9m:ahead', 'p9m:safety'])
+      })
+    })
   })
 
   describe('refused before it is stopped', () => {
@@ -275,10 +419,15 @@ describe('in place', () => {
         recordDeleted({ backupId: 'old', name: NAME, owner: OWNER, runtime: 'sysbox', deletedAt: AT, backups: [entry(9)] })
         return inPlace(9, 'old')
       }],
-    ])('a backup %s', async (_, restore) => {
+    ])('a backup %s', async (what, restore) => {
       expect((await caught(restore())).message).toContain('no such backup')
       expect(d.restic.ready).not.toHaveBeenCalled()
       expect(d.stop).not.toHaveBeenCalled()
+      // Only with the one it is of
+      if (what === 'that is not listed') expect(last()).toEqual({ at: expect.any(String), result: 'failed', message: expect.stringContaining('no such backup') })
+      else expect(last()).toBeUndefined()
+      if (sandboxDir('p9m-other')) expect(backupState('p9m-other')!.lastRestore).toBeUndefined()
+      expect(deletedSandboxes().some(x => x.lastRestore)).toBe(false)
     })
     it('one held for a backup', async () => {
       holdSandbox(NAME, 'backup', true)
@@ -290,6 +439,7 @@ describe('in place', () => {
       const gone = removeOnce(NAME, () => new Promise(r => setTimeout(() => r(''), MIN)))
       await expect(inPlace()).rejects.toThrow('being deleted')
       expect(d.restic.ready).not.toHaveBeenCalled()
+      expect(last()).toBeUndefined()
       await pass(MIN)
       await gone
     })
@@ -312,7 +462,7 @@ describe('in place', () => {
       expect(last()!.result).toBe('failed')
     }
     it.each<[string, () => unknown]>([
-      ['the backup of what it holds', () => d.restic.backup.mockRejectedValue(new Error('reason X'))],
+      ['the backup of what it holds', () => whenSaved(async () => { throw new Error('reason X') })],
       ['the hold (a full disk)', () => vi.mocked(changeHold).mockImplementationOnce(() => { throw new Error('reason X') })],
       ['taking it down', () => d.down.mockImplementation(async () => { box = null; throw new Error('reason X') })],
     ])('%s', async (_, set) => {
@@ -337,9 +487,9 @@ describe('in place', () => {
       expect(d.resume).not.toHaveBeenCalled()
     })
     it('a backup that takes too long, also if it was made at last', async () => {
-      d.restic.backup.mockImplementation(o => new Promise(r => o.signal!.addEventListener('abort', () => r({ id: snap('a1'), added: 1 }))))
+      whenSaved(o => new Promise(r => o.signal!.addEventListener('abort', () => r({ id: snap('a1'), added: 1 }))))
       const err = caught(inPlace())
-      await reached(d.restic.backup)
+      await reached(d.stop)
       await pass(31 * MIN)
       expect((await err).message).toContain('BACKUP_MAX_STOP')
       expect(d.down).not.toHaveBeenCalled()
@@ -388,7 +538,7 @@ describe('in place', () => {
       expect(d.resume).not.toHaveBeenCalled()
       await inPlace()
       expect(holdOf(NAME)).toBeNull()
-      expect(d.restic.backup).toHaveBeenCalledTimes(1)
+      expect(tags()).toEqual(['p9m:ahead', 'p9m:safety'])
     })
     it('and Purgatorium is stopped, it stays down', async () => {
       d.restic.restoreVolume.mockImplementation(endless)
@@ -434,9 +584,15 @@ describe('in place', () => {
         await inPlace(2)
         expect(log).toEqual(['ready', 'hold restore', 'down', ...VOLUMES.map(v => `load ${NAME}_${v}`), 'release', 'resume'])
         expect(d.restic.restoreVolume.mock.calls[0][0].snapshot).toBe(snap(2))
-        expect(d.restic.backup).toHaveBeenCalledTimes(1)
+        expect(tags()).toEqual(['p9m:ahead', 'p9m:safety'])
         expect(d.resume).toHaveBeenCalledWith(NAME, true)
         expect(holdOf(NAME)).toBeNull()
+        expect(last()!.result).toBe('ok')
+      })
+      it('also one that runs, by whatever started it: its data is not uploaded', async () => {
+        start()
+        await inPlace()
+        expect(tags()).toEqual(['p9m:ahead', 'p9m:safety'])
         expect(last()!.result).toBe('ok')
       })
       it('from the backup the first one began with', async () => {
@@ -505,7 +661,8 @@ describe('in place', () => {
     it.each<[string, () => { mock: { calls: unknown[] } }]>([
       ['while the storage is asked', () => d.restic.ready.mockImplementationOnce(never)],
       ['while its manifest is read', () => d.restic.readConfig.mockImplementationOnce(never)],
-      ['while what it holds is saved', () => d.restic.backup.mockImplementationOnce(endless)],
+      ['while it is uploaded', () => d.restic.backup.mockImplementationOnce(endless)],
+      ['while what it holds is saved', () => { whenSaved(endless); return d.stop }],
     ])('%s: nothing is emptied', async (_, hang) => {
       const fn = hang()
       const job = caught(inPlace())
@@ -589,7 +746,25 @@ describe('as a new sandbox', () => {
   describe('whose', () => {
     it("never another user's, whoever asks", async () => {
       await expect(asNew('new', 'eve@x')).rejects.toThrow('no such backup')
+      await expect(asNew('new', 'eve@x', { backupId: id, entryId: snap(3) })).rejects.toThrow('no such backup')
+      await expect(restoreAsNew({ backupId: id, entryId: snap(1) }, 'new', 'eve@x')).rejects.toThrow('Backups are off')
       expect(d.restic.ready).not.toHaveBeenCalled()
+      expect(last()).toBeUndefined()
+    })
+    it("the admin's of another's is not noted with that one", async () => {
+      await asNew('new', 'admin')
+      snapshots = []
+      await caught(asNew('new2', 'admin'))
+      expect(last()).toBeUndefined()
+    })
+    it("an admin's own is, whichever admin's it is; a user who asks for it is not", async () => {
+      make('p9m-boss', 'boss@x')
+      writeBackupState('p9m-boss', { ...newBackupState(DAILY), backupId: 'boss', backups: [entry(5)] })
+      const from = { backupId: 'boss', entryId: snap(5) }
+      await caught(asNew('new', 'eve@x', from))
+      expect(backupState('p9m-boss')!.lastRestore).toBeUndefined()
+      await caught(asNew('new', 'admin', from))
+      expect(backupState('p9m-boss')!.lastRestore).toMatchObject({ as: NEW, result: 'failed' })
     })
     // With the owner's permission (claimRestore)
     it.each(['admin', 'boss@x'])('the admin may have it as theirs (%s)', async owner => {
@@ -599,8 +774,10 @@ describe('as a new sandbox', () => {
     it.each<[string, () => unknown]>([
       ['an id nobody has', () => ({ backupId: 'nobody', entryId: snap(1) })],
       ['one that is not listed', () => ({ backupId: id, entryId: snap(3) })],
-    ])('not %s', async (_, from) => {
+    ])('not %s', async (what, from) => {
       await expect(asNew('new', OWNER, from() as { backupId: string; entryId: string })).rejects.toThrow('no such backup')
+      if (what === 'one that is not listed') expect(last()).toEqual({ at: expect.any(String), as: NEW, result: 'failed', message: expect.stringContaining('no such backup') })
+      else expect(last()).toBeUndefined()
     })
     it.each<[string, () => unknown]>([
       ["another owner's manifest", () => { manifest.owner = 'eve@x' }],
@@ -681,6 +858,33 @@ describe('as a new sandbox', () => {
       expect(last()).toMatchObject({ as: NEW, result: 'failed', message: 'reason X' })
     })
     it.each<[string, () => unknown]>([
+      ['answers that', () => d.create.mockImplementation(async () => { make(NEW); return Response.json({ error: 'reason X' }, { status: 500 }) })],
+      ['throws', () => d.create.mockRejectedValue(new Error('reason X'))],
+    ])('the create fails half way (%s): nothing is removed, and that is said', async (_, set) => {
+      set()
+      expect((await caught(asNew())).message).toMatch(/^reason X\. .*p9m-new may be taken now.*delete it/)
+      expect(d.discard).not.toHaveBeenCalled()
+      expect(last()).toMatchObject({ as: NEW, result: 'failed', message: expect.stringContaining('may be taken') })
+    })
+    it('the create takes 12 hours: the same', async () => {
+      let end!: () => void
+      d.create.mockImplementationOnce(() => new Promise(r => { end = () => r(Response.json({ name: NEW }, { status: 201 })) }))
+      const err = caught(asNew())
+      await reached(d.create)
+      await pass(12 * HOUR + 2 * MIN)
+      expect((await err).message).toMatch(/12h.*may be taken now.*delete it/)
+      end()
+      await vi.waitFor(() => expect(jobOf(NEW)).toBeNull())
+    })
+    it.each([[[...VOLUMES, 'one_more', 'and_another']], [['one_more', 'and_another']]])('the backup has volumes it lacks (%j): nothing is loaded, and it is removed', async volumes => {
+      d.restic.volumesIn.mockResolvedValue(volumes)
+      expect((await caught(asNew())).message).toMatch(/one_more, and_another/)
+      expect(loaded()).toEqual([])
+      expect(d.down).not.toHaveBeenCalled()
+      expect(d.discard.mock.calls).toEqual([[NEW]])
+      expect(last()).toMatchObject({ as: NEW, result: 'failed', message: expect.stringContaining('one_more') })
+    })
+    it.each<[string, () => unknown]>([
       ['the hold', () => vi.mocked(holdSandbox).mockImplementationOnce(() => { throw new Error('reason X') })],
       ['taking it down', () => d.down.mockRejectedValue(new Error('reason X'))],
       ['Docker, asked for its volumes,', () => d.volumes.mockRejectedValue(new Error('reason X'))],
@@ -753,12 +957,30 @@ describe('as a new sandbox', () => {
       end()
       await gone
       expect((await job).message).toContain('deleted')
+      expect((await job).message).not.toContain('delete it')
       expect(loaded()).toEqual([])
       expect(d.discard).not.toHaveBeenCalled()
     })
     it('with backups off on this server: nothing', async () => {
       await expect(restoreAsNew({ backupId: id, entryId: snap(1) }, 'new', OWNER)).rejects.toThrow('Backups are off')
       expect(fs.existsSync(dirOf(NEW))).toBe(false)
+      expect(last()).toMatchObject({ as: NEW, result: 'failed', message: expect.stringContaining('Backups are off') })
+    })
+    it('something is done with that name already', async () => {
+      let end!: () => void
+      d.create.mockImplementationOnce(() => new Promise(r => { end = () => { make(NEW); r(Response.json({ name: NEW }, { status: 201 })) } }))
+      const first = asNew()
+      await reached(d.create)
+      await expect(asNew()).rejects.toBeInstanceOf(BusyError)
+      expect(last()).toMatchObject({ as: NEW, result: 'failed', message: expect.stringContaining('already') })
+      end()
+      await first
+    })
+    it("a deleted sandbox's: with its record", async () => {
+      recordDeleted({ backupId: 'old', name: 'p9m-old', owner: OWNER, runtime: 'sysbox', deletedAt: AT, backups: [entry(9)] })
+      snapshots = []
+      await caught(asNew('new', OWNER, { backupId: 'old', entryId: snap(9) }))
+      expect(deletedSandboxes()[0].lastRestore).toMatchObject({ as: NEW, result: 'failed' })
     })
   })
 })

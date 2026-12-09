@@ -19,8 +19,8 @@ import { cappedSleepDefault, normalizeDeepSleepAfter, normalizeIdleTimeout } fro
 import { listTemplates } from '../templateLoader'
 import { findBackup, sourceOf, type FoundBackup } from './access'
 import { GRACE_MS, orAbort, within } from './limit'
-import { asJob, backUpStopped, bringBack, endUpload, stillUsing, textOf, tries, withDefaults, type Job, type RunDeps } from './run'
-import { changeBackupState, changeDeleted, MANIFEST_FILE, type RestoreResult } from './state'
+import { asJob, backUpStopped, bringBack, cancel, stillUsing, textOf, tries, upload, withDefaults, type Job, type RunDeps } from './run'
+import { backupState, changeBackupState, changeDeleted, MANIFEST_FILE, type RestoreResult } from './state'
 
 /**
  * Restoring a backup, in place or as a new sandbox. Nothing is emptied before what it held is saved, and the backup was
@@ -61,17 +61,14 @@ async function limited<T>(job: Job, work: () => Promise<T>): Promise<T> {
   try { return await work() } finally { clearTimeout(timer) }
 }
 
-/** For the page: in backup.json, or with the deleted sandbox, whichever its backups are with by now. */
-function noteRestore({ backupId, entry }: FoundBackup, how: Pick<RestoreResult, 'result' | 'as'> & { message?: string | null }): void {
-  const lastRestore: RestoreResult = {
-    at: new Date().toISOString(), backupAt: entry.at, ...(how.as ? { as: how.as } : {}), result: how.result,
-    ...(how.message ? { message: how.message.slice(0, 1000) } : {}),
-  }
-  try {
-    const source = sourceOf(backupId)
-    if (source?.live) changeBackupState(source.name, backupId, s => ({ ...s, lastRestore }))
-    else if (source) changeDeleted(backupId, d => ({ ...d, lastRestore }))
-  } catch (err) { console.error(`[backup] ${backupId}: cannot note how its restore went:`, textOf(err)) }
+/** How a restore went, for the page. */
+function resultOf({ message, ...how }: Omit<RestoreResult, 'at'>): RestoreResult {
+  return { at: new Date().toISOString(), ...how, ...(message ? { message: message.slice(0, 1000) } : {}) }
+}
+
+/** Notes that, which must not get in the way if it cannot be written. */
+function noting(name: string, write: () => void): void {
+  try { write() } catch (err) { console.error(`[backup] ${name}: cannot note how its restore went:`, textOf(err)) }
 }
 
 // ---- The backup
@@ -143,15 +140,18 @@ function imageIn(compose: unknown): string | null {
   return typeof image === 'string' ? image : null
 }
 
-/** The sandbox's volumes that are in the backup; the others are left as they are. */
-function volumesToLoad(name: string, volumes: string[], backup: Backup): Array<{ volume: string; suffix: string }> {
-  const load = backup.volumes.map(suffix => ({ volume: `${name}_${suffix}`, suffix })).filter(v => volumes.includes(v.volume))
-  if (!load.length) throw new Error(`This backup has none of the volumes of ${name}`)
-  return load
+interface Volume { volume: string; suffix: string }
+
+/** The sandbox's volumes that are in the backup; its others are left as they are. lacks: those only the backup has */
+function volumesToLoad(name: string, volumes: string[], backup: Backup): { load: Volume[]; lacks: string[] } {
+  const has = (suffix: string) => volumes.includes(`${name}_${suffix}`)
+  const lacks = backup.volumes.filter(suffix => !has(suffix))
+  if (lacks.length === backup.volumes.length) throw new Error(`This backup has none of the volumes of ${name}${lacks.length ? `, only ${lacks.join(', ')}` : ''}`)
+  return { load: backup.volumes.filter(has).map(suffix => ({ volume: `${name}_${suffix}`, suffix })), lacks }
 }
 
 /** Into a held sandbox, whose containers are removed: nothing can start it. emptying: from now on its data is not whole. */
-async function load(name: string, snapshot: string, volumes: Array<{ volume: string; suffix: string }>, job: Job, d: RestoreDeps, emptying = () => {}): Promise<void> {
+async function load(name: string, snapshot: string, volumes: Volume[], job: Job, d: RestoreDeps, emptying = () => {}): Promise<void> {
   const signal = job.abort.signal
   await orAbort(measurementDone(name), signal, 0) // its container has a volume open
   await orAbort(stillUsing(job, d.down(name)), signal, GRACE_MS)
@@ -175,25 +175,30 @@ function fail(name: string, err: unknown): void {
  * its data half loaded: it is loaded again, from this backup.
  */
 export async function restoreInPlace(name: string, backupId: string, entryId: string, deps: Partial<RestoreDeps> = {}): Promise<void> {
-  await endUpload(name, 'restored')
-  await asJob(name, 'restore', job => limited(job, async () => {
-    const d = depsOf(deps)
+  let backupAt: string | undefined
+  const note = (result: RestoreResult['result'], message: string) => noting(name, () => {
+    if (backupState(name)?.backupId !== backupId) return
+    changeBackupState(name, backupId, s => ({ ...s, lastRestore: resultOf({ ...(backupAt ? { backupAt } : {}), result, message }) }))
+  })
+  // Also what is refused at once: it was queued, so nobody hears of it any other way
+  try {
     const found = findBackup(backupId, entryId)
-    if (!found?.live || found.name !== name) throw new Error(NO_SUCH)
-    try {
-      const stuck = await inPlace(found, job, d)
-      const notStarted = stuck && `The sandbox did not start again: ${stuck}`
-      console.log(`[backup] ${name}: restored to ${found.entry.at}${notStarted ? `. ${notStarted}` : ''}`)
-      noteRestore(found, { result: 'ok', message: notStarted })
-    } catch (err) {
-      if (!isRemoving(name)) noteRestore(found, { result: 'failed', message: textOf(err) })
-      throw err
-    }
-  }))
+    backupAt = found?.entry.at
+    const message = await asJob(name, 'restore', job => limited(job, async () => {
+      const d = depsOf(deps)
+      if (!found?.live || found.name !== name) throw new Error(NO_SUCH)
+      return inPlace(found, job, d)
+    }))
+    console.log(`[backup] ${name}: restored to ${backupAt}${message ? `. ${message}` : ''}`)
+    note('ok', message)
+  } catch (err) {
+    if (!isRemoving(name)) note('failed', textOf(err))
+    throw err
+  }
 }
 
-/** Why it did not start again, or null. */
-async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<string | null> {
+/** What still went wrong, or ''. */
+async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<string> {
   const { name, owner, backupId, entry } = found, signal = job.abort.signal
   // No other job has it: held for a restore, that one failed
   const failed = holdOf(name)
@@ -207,6 +212,13 @@ async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<st
   const refusal = imageRefusal(backup.manifest.image, imageIn(parseComposeText(readSandboxFile(sandboxDir(name)!, 'docker-compose.yml'))))
   if (refusal) throw new Error(refusal)
   const volumes = volumesToLoad(name, await orAbort(d.volumes(name), signal, 0), backup)
+
+  // While it still runs most of what it holds is uploaded, so that saving it takes less than BACKUP_MAX_STOP. After an
+  // upload under way only the rest is left
+  const uploads = !failed && sandbox.status === 'running'
+  if (job.upload) await orAbort(uploads ? job.upload.letGo : cancel(job.upload, `${name} is being restored: the upload ahead was ended`), signal, 0)
+  signal.throwIfAborted()
+  if (uploads) await upload(name, job, d)
 
   // What an earlier Purgatorium left may still be loading it
   if (failed) await orAbort(d.restic.cleanUp(), signal, 0)
@@ -222,7 +234,7 @@ async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<st
     changeHold(name, 'restore', safety)
     // Its data will not be that of its newest backup. Now, since afterwards that might not be noted
     changeBackupState(name, backupId, s => ({ ...s, ranSinceBackup: true }))
-    await load(name, entry.id, volumes, job, d, () => { emptied = true })
+    await load(name, entry.id, volumes.load, job, d, () => { emptied = true })
   } catch (err) {
     if (emptied) {
       fail(name, err)
@@ -231,29 +243,44 @@ async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<st
     const stuck = await back()
     throw stuck ? new Error(`${textOf(err)}. The sandbox did not start again: ${stuck}`) : err
   }
-  return back()
+  const stuck = await back()
+  return [
+    ...(volumes.lacks.length ? [`Not restored, since the sandbox does not have these volumes: ${volumes.lacks.join(', ')}`] : []),
+    ...(stuck ? [`The sandbox did not start again: ${stuck}`] : []),
+  ].join('. ')
 }
 
 // ---- As a new sandbox
 
 /**
  * Makes a new sandbox from a backup, left stopped and without backups of its own; its full name. owner: the new one's.
- * That is the owner of the backup, or an admin. When it fails the new one is removed.
+ * That is the owner of the backup, or an admin. When it fails the new one is removed, but not one whose create failed half
+ * way: that may be there then, as after any create. How it went is noted with the sandbox the backup is of.
  */
 export async function restoreAsNew(from: { backupId: string; entryId: string }, newRawName: string, owner: string, deps: Partial<RestoreDeps> = {}): Promise<string> {
-  const d = depsOf(deps)
-  const found = findBackup(from.backupId, from.entryId)
-  if (!found || (found.owner !== owner && !isAdminOwner(owner))) throw new Error(NO_SUCH)
   const raw = newRawName.trim().slice(0, 100), name = sandboxName(raw) // what is too long is refused as a name
+  let backupAt: string | undefined
+  const note = (result: RestoreResult['result'], message?: string) => noting(name, () => {
+    const source = sourceOf(from.backupId)
+    // Nothing with another owner's: every admin's sandbox is the admin's own
+    if (!source || (source.owner !== owner && !(isAdminOwner(owner) && isAdminOwner(source.owner)))) return
+    const lastRestore = resultOf({ ...(backupAt ? { backupAt } : {}), as: name, result, message })
+    if (source.live) changeBackupState(source.name, from.backupId, s => ({ ...s, lastRestore }))
+    else changeDeleted(from.backupId, d => ({ ...d, lastRestore }))
+  })
   try {
+    const found = findBackup(from.backupId, from.entryId)
+    backupAt = found?.entry.at
+    const d = depsOf(deps)
+    if (!found || (found.owner !== owner && !isAdminOwner(owner))) throw new Error(NO_SUCH)
     if (sandboxDir(name)) throw new Error(`Sandbox already exists: ${name}`)
     await asJob(name, 'restore', job => limited(job, () => asNew(found, raw, name, owner, job, d)))
+    console.log(`[backup] ${name}: made from the backup of ${found.name} of ${backupAt}`)
   } catch (err) {
-    noteRestore(found, { as: name, result: 'failed', message: textOf(err) })
+    note('failed', textOf(err))
     throw err
   }
-  console.log(`[backup] ${name}: made from the backup of ${found.name} of ${found.entry.at}`)
-  noteRestore(found, { as: name, result: 'ok' })
+  note('ok')
   return name
 }
 
@@ -263,15 +290,24 @@ async function asNew(found: FoundBackup, raw: string, name: string, owner: strin
   const role = isAdminOwner(owner) ? 'admin' : 'user'
   const body = { name: raw, create_inner_stack: false, ...settingsFor(backup.manifest, owner, await orAbort(d.host(), signal, 0)) }
   signal.throwIfAborted()
-  const created = await orAbort(stillUsing(job, d.create({ sub: owner, role, via: 'session' }, body)), signal, GRACE_MS)
-  if (!created.ok) throw new Error(((await created.json().catch(() => ({}))) as { error?: string }).error ?? `${name} could not be made`)
+  const halfMade = `The name ${name} may be taken now: if that sandbox is there, delete it`
+  let created: Response
+  try { created = await orAbort(stillUsing(job, d.create({ sub: owner, role, via: 'session' }, body)), signal, GRACE_MS) } catch (err) {
+    throw isRemoving(name) ? err : new Error(`${textOf(err)}. ${halfMade}`)
+  }
+  if (!created.ok) {
+    const { error = `${name} could not be made` } = await created.json().catch(() => ({})) as { error?: string }
+    throw new Error(created.status >= 500 ? `${error}. ${halfMade}` : error) // below 500 it was refused
+  }
 
   // From here on it is there, and goes if this fails
   try {
     signal.throwIfAborted()
     refuseIfRemoving(name)
     holdSandbox(name, 'restore', false)
-    await load(name, found.entry.id, volumesToLoad(name, await orAbort(d.volumes(name), signal, 0), backup), job, d)
+    const volumes = volumesToLoad(name, await orAbort(d.volumes(name), signal, 0), backup)
+    if (volumes.lacks.length) throw new Error(`This backup has volumes that a new sandbox does not have: ${volumes.lacks.join(', ')}`)
+    await load(name, found.entry.id, volumes.load, job, d)
     const stuck = await tries(async () => { releaseHold(name) })
     if (stuck) throw new Error(stuck)
   } catch (err) {

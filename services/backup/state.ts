@@ -32,9 +32,10 @@ export interface BackupState {
 
 /**
  * How the last restore of one of the backups went. as: the new sandbox's name; without it, it was in place. A restore in
- * place that failed half way is also in the sandbox's hold (hold.ts). message: with ok, what still went wrong.
+ * place that failed half way is also in the sandbox's hold (hold.ts). message: with ok, what still went wrong. backupAt:
+ * the backup's time; none when it is not listed (any more).
  */
-export interface RestoreResult { at: string; backupAt: string; as?: string; result: 'ok' | 'failed'; message?: string }
+export interface RestoreResult { at: string; backupAt?: string; as?: string; result: 'ok' | 'failed'; message?: string }
 
 /** Both in the sandbox's directory, next to its compose file */
 export const STATE_FILE = 'backup.json'

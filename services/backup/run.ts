@@ -87,21 +87,28 @@ export interface Job {
   using: Set<Promise<unknown>>
   /** When it no longer uses the sandbox */
   letGo: Promise<void>
+  ended?: true
+  /** Of a restore: the upload ahead that was under way, and goes on beside it */
+  upload?: Job
 }
 
 const jobs = new Map<string, Job>()
 
-/** Backups and restores alike. */
+/** Backups and restores alike. Only a restore begins during another: an upload ahead. */
 export async function asJob<T>(name: string, kind: Job['kind'], work: (job: Job) => Promise<T>): Promise<T> {
   refuseIfRemoving(name)
   const other = jobs.get(name)
-  if (other) throw new BusyError(`${name} is being ${other.kind === 'restore' ? 'restored' : 'backed up'} already`)
+  if (other && (kind !== 'restore' || other.kind !== 'ahead')) throw new BusyError(`${name} is being ${other.kind === 'restore' ? 'restored' : 'backed up'} already`)
   let free!: () => void
   const letGo = new Promise<void>(r => { free = r })
-  const job: Job = { kind, abort: new AbortController(), cancelled: false, using: new Set(), letGo }
+  const job: Job = { kind, abort: new AbortController(), cancelled: false, using: new Set(), letGo, upload: other }
   jobs.set(name, job)
   const over = () => {
-    jobs.delete(name)
+    job.ended = true
+    if (jobs.get(name) === job) {
+      if (job.upload && !job.upload.ended) jobs.set(name, job.upload)
+      else jobs.delete(name)
+    }
     free()
   }
   try { return await work(job) } finally {
@@ -121,9 +128,11 @@ export function stillUsing<T>(job: Job, p: Promise<T>): Promise<T> {
 /** What is being done with a sandbox now. Held for a restore and none under way: that failed, also if its hold does not say so. */
 export const jobOf = (name: string): Job['kind'] | null => jobs.get(name)?.kind ?? null
 
-async function cancel(job: Job, why: string): Promise<void> {
+/** Ends a job, and its upload, and waits until it has let go of the sandbox. */
+export async function cancel(job: Job, why: string): Promise<void> {
   job.cancelled = true
   job.abort.abort(new BusyError(why))
+  if (job.upload) await cancel(job.upload, why)
   await job.letGo
 }
 
@@ -134,12 +143,6 @@ export async function cancelBackup(name: string): Promise<void> {
   try { await within(cancel(job, `${name} is being deleted`), CANCEL_LIMIT_MS) } catch {
     throw new Error(`${name} was not deleted: its ${job.kind === 'restore' ? 'restore' : 'backup'} did not end. Try again later`)
   }
-}
-
-/** An upload ahead gives way to what stops the sandbox. */
-export async function endUpload(name: string, what: string): Promise<void> {
-  const job = jobs.get(name)
-  if (job?.kind === 'ahead') await cancel(job, `${name} is being ${what}: the upload ahead was ended`)
 }
 
 // ---- The state
@@ -207,15 +210,19 @@ function backUp(name: string, kind: 'ahead' | 'backup' | 'safety', box: Box, sta
 /** Uploads most of the data while the sandbox runs, so that the backup itself is short. */
 export async function uploadAhead(name: string, deps: Partial<RunDeps> = {}): Promise<void> {
   await asJob(name, 'ahead', async job => {
-    const d = withDefaults(deps), signal = job.abort.signal
-    const state = stateToBackUp(name)
+    const d = withDefaults(deps)
     const limit = setTimeout(() => job.abort.abort(new Error(`Given up: the upload took longer than ${formatDuration(AHEAD_LIMIT_MS)}`)), AHEAD_LIMIT_MS)
-    try {
-      const box = await prepare(name, state, d, signal)
-      await orAbort(backUp(name, 'ahead', box, state, d, signal), signal, GRACE_MS)
-    } finally { clearTimeout(limit) }
-    changeBackupState(name, state.backupId, s => ({ ...s, aheadAt: new Date().toISOString() }))
+    try { await upload(name, job, d) } finally { clearTimeout(limit) }
   })
+}
+
+/** The same, as a part of this job. */
+export async function upload(name: string, job: Job, d: RunDeps): Promise<void> {
+  const signal = job.abort.signal
+  const state = stateToBackUp(name)
+  const box = await prepare(name, state, d, signal)
+  await orAbort(backUp(name, 'ahead', box, state, d, signal), signal, GRACE_MS)
+  changeBackupState(name, state.backupId, s => ({ ...s, aheadAt: new Date().toISOString() }))
 }
 
 /**
@@ -225,7 +232,8 @@ export async function uploadAhead(name: string, deps: Partial<RunDeps> = {}): Pr
  * Old backups stay: see upkeep.ts.
  */
 export async function stoppedBackup(name: string, opts: { safety?: boolean; keepHeld?: boolean; slot?: Date; stopBefore?: Date }, deps: Partial<RunDeps> = {}): Promise<BackupEntry> {
-  await endUpload(name, 'backed up')
+  const other = jobs.get(name)
+  if (other?.kind === 'ahead') await cancel(other, `${name} is being backed up: the upload ahead was ended`)
   return asJob(name, 'stopped', async job => backUpStopped(name, opts, job, withDefaults(deps)))
 }
 
