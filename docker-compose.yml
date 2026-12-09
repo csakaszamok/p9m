@@ -33,7 +33,7 @@ services:
       # Runtimes new sandboxes may use (comma list, or all); default sysbox. kata (a VM per sandbox) once the host is set
       # up for it (ALLOWED_RUNTIMES=sysbox,kata). The privileged dind is for development only (ALLOWED_RUNTIMES=sysbox,dind):
       # root in a dind sandbox can reach the host
-      ALLOWED_RUNTIMES: ${ALLOWED_RUNTIMES:-sysbox,qemu}
+      ALLOWED_RUNTIMES: ${ALLOWED_RUNTIMES:-}
       DEFAULT_TEMPLATE: ${DEFAULT_TEMPLATE:-starter}
       # off: never ask GitHub for the star and fork counts in the topbar
       GITHUB_STATS: ${GITHUB_STATS:-on}

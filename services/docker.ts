@@ -307,7 +307,7 @@ export async function dockerRuntimes(): Promise<string[]> {
   return Object.keys((await docker.info()).Runtimes ?? {})
 }
 
-/** What Docker says about its host: the OS ("Docker Desktop") and the kernel (…-microsoft-standard-WSL2 on Windows). */
+/** What Docker says about its host: the OS ("Docker Desktop") and the kernel (5.15-microsoft-standard-WSL2 on Windows). */
 export async function dockerHostInfo(): Promise<{ OperatingSystem?: string; KernelVersion?: string }> {
   return await docker.info()
 }

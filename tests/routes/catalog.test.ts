@@ -5,8 +5,9 @@ vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.stubEnv('ALLOWED_RUNTIMES', 'all')
 vi.mock('../../services/tokens', () => ({ resolveToken: vi.fn(() => null) }))
 vi.mock('../../services/runtimeLoader', () => ({
-  listRuntimes: () => [{ name: 'dind', description: 'Docker-in-Docker', docker_compose: {} }, { name: 'sysbox', description: 'Sysbox', docker_compose: {}, daemon_json: { tls: true } }]
+  listRuntimes: () => [{ name: 'dind', description: 'Docker-in-Docker', docker_compose: {} }, { name: 'sysbox', description: 'Sysbox', docker_compose: {}, daemon_json: { tls: true } }, { name: 'qemu', description: 'QEMU', docker_compose: {} }]
 }))
+vi.mock('../../services/qemuHost', () => ({ onDockerDesktopWindows: vi.fn(async () => false), kvmProblem: vi.fn(async () => null) }))
 vi.mock('../../services/templateLoader', () => ({
   listTemplates: () => [{ name: 'starter', description: 'Portainer', compose: {}, before_script: 'secret' }, { name: 'tcp-demo', description: 'TCP demo', compose: {} }],
   loadTemplate: (name: string) => {
@@ -52,6 +53,15 @@ describe('GET /runtimes and GET /templates', () => {
     try {
       expect((await (await runtimes(req('/runtimes'))).json()).map((r: { name: string }) => r.name)).toEqual(['sysbox'])
     } finally { vi.stubEnv('ALLOWED_RUNTIMES', 'all'); vi.stubEnv('DEFAULT_RUNTIME', '') }
+  })
+
+  it('qemu is not listed on a host that is not Docker Desktop for Windows, unless ALLOWED_RUNTIMES names it (the default list, empty as compose passes it, does not)', async () => {
+    try {
+      vi.stubEnv('ALLOWED_RUNTIMES', '')
+      expect((await (await runtimes(req('/runtimes'))).json()).map((r: { name: string }) => r.name)).toEqual(['sysbox'])
+      vi.stubEnv('ALLOWED_RUNTIMES', 'sysbox,qemu')
+      expect((await (await runtimes(req('/runtimes'))).json()).map((r: { name: string }) => r.name)).toEqual(['sysbox', 'qemu'])
+    } finally { vi.stubEnv('ALLOWED_RUNTIMES', 'all') }
   })
 
   it('require authentication', async () => {

@@ -10,7 +10,7 @@ let desktop = false
 let kvm: string | null = null
 vi.mock('../../services/qemuHost', () => ({ onDockerDesktopWindows: vi.fn(async () => desktop), kvmProblem: vi.fn(async () => kvm) }))
 vi.stubEnv('RUNTIMES_DIR', './runtimes')
-const { defaultRuntime, runtimeMissing, runtimeAllowed, allowedRuntimes, _resetDefaultRuntime } = await import('../../services/defaultRuntime')
+const { defaultRuntime, runtimeMissing, qemuWrongHost, runtimeAllowed, allowedRuntimes, _resetDefaultRuntime } = await import('../../services/defaultRuntime')
 
 beforeEach(() => { _resetDefaultRuntime(); installed = ['runc']; kata = [4, 3, 1]; desktop = false; kvm = null })
 
@@ -82,6 +82,16 @@ describe('runtimeMissing: qemu', () => {
   })
 })
 
+describe('runtimeMissing: qemu on a Linux host with KVM and the default list', () => {
+  it('empty or unset ALLOWED_RUNTIMES (compose passes empty) is not naming qemu: refused, and qemuWrongHost', async () => {
+    const refused = /^the qemu runtime is for Docker Desktop on Windows; on Linux use kata/
+    expect(await runtimeMissing('qemu', { ALLOWED_RUNTIMES: '' })).toMatch(refused)
+    expect(await runtimeMissing('qemu', {})).toMatch(refused)
+    expect(await qemuWrongHost({ ALLOWED_RUNTIMES: '' })).toBe(true)
+    expect(await qemuWrongHost({ ALLOWED_RUNTIMES: 'qemu' })).toBe(false)
+  })
+})
+
 describe('runtimeMissing: kata and others', () => {
   it('kata without a kata runtime in Docker says how to install it', async () => {
     expect(await runtimeMissing('kata')).toMatch(/Kata is not installed.*scripts\/install-kata\.sh/)
@@ -104,6 +114,7 @@ describe('runtimeMissing: kata and others', () => {
 describe('ALLOWED_RUNTIMES', () => {
   it('empty or unset: sysbox and qemu (dind is for development); all: every runtime', () => {
     expect(allowedRuntimes({})).toEqual(['sysbox', 'qemu'])
+    expect(allowedRuntimes({ ALLOWED_RUNTIMES: '' })).toEqual(['sysbox', 'qemu'])
     expect(allowedRuntimes({ ALLOWED_RUNTIMES: ' , ' })).toEqual(['sysbox', 'qemu'])
     expect(runtimeAllowed('dind', {})).toBe(false)
     expect(runtimeAllowed('sysbox', {})).toBe(true)

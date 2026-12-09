@@ -33,13 +33,13 @@ function ociRuntimeOf(name: string): string | null {
   } catch { return null }
 }
 
-/** Why this runtime cannot run on this host, or null: its OCI runtime is not in Docker, or its version is too old for the sandbox image. */
-/** qemu on a host it is not for: not Docker Desktop for Windows, and ALLOWED_RUNTIMES does not name it (`all` does not count). */
+/** qemu on a host it is not for: not Docker Desktop for Windows, and ALLOWED_RUNTIMES does not name it (`all` does not count, nor does the default list: only a value the operator set). */
 export async function qemuWrongHost(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
   const named = (env.ALLOWED_RUNTIMES ?? '').split(',').some(s => s.trim().toLowerCase() === 'qemu')
   return !named && !(await onDockerDesktopWindows())
 }
 
+/** Why this runtime cannot run on this host, or null: its OCI runtime is not in Docker, or its version is too old for the sandbox image. */
 export async function runtimeMissing(name: string, env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
   if (name === 'qemu') {
     // On Linux, kata is the VM runtime
