@@ -2,7 +2,7 @@
 // Packs one compose project of a sandbox so that it runs on a plain Docker, without Purgatorium. In the Purgatorium
 // container, as the admin (docs: export-app.md):
 //   docker compose exec p9m node /app/scripts/export-app.mjs <sandbox> <project> [--stop] [--no-consent --reason "..."]
-import { spawn, execFile } from 'node:child_process'
+import { spawn, execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -23,7 +23,15 @@ async function api(method, url, body) {
 
 const big = { maxBuffer: 256 * 1024 * 1024 }
 /** A command in the sandbox's own Docker. */
-const inner = async (sb, ...args) => (await run('docker', ['exec', sb, 'docker', ...args], big)).stdout
+const inner = async (sb, ...args) => (await run('docker', [...execIn(sb), 'docker', ...args], big)).stdout
+
+// The QEMU runtime's sandbox runs its OS as a VM: execs into it go through the command its `p9m.exec` label names
+const execPrefix = {}
+/** The `docker exec` words (and the guest's exec command, if the sandbox has one) for a command in the sandbox. */
+function execIn(sb) {
+  execPrefix[sb] ??= execFileSync('docker', ['inspect', '-f', '{{index .Config.Labels "p9m.exec"}}', sb], { encoding: 'utf8' }).trim()
+  return ['exec', sb, ...(execPrefix[sb] ? [execPrefix[sb], '--'] : [])]
+}
 
 /** The output of a command in the sandbox, into a file: its checksum for SHA256SUMS. */
 function saveOutput(file, args, gzip = false) {
@@ -96,7 +104,7 @@ async function main() {
   for (const n of names) images[n] = JSON.parse(await inner(sandbox, 'image', 'inspect', n))[0]
   const isDir = {}
   for (const c of containers) for (const m of c.Mounts ?? []) {
-    if (m.Type === 'bind') isDir[m.Source] = await run('docker', ['exec', sandbox, 'test', '-d', m.Source]).then(() => true, () => false)
+    if (m.Type === 'bind') isDir[m.Source] = await run('docker', [...execIn(sandbox), 'test', '-d', m.Source]).then(() => true, () => false)
   }
   const model = composeFromInspect({ project, containers, images, isDir })
 
@@ -115,20 +123,20 @@ async function main() {
   try {
     console.log('Saving the images...')
     await keepAwake()
-    sums.push([await saveOutput(path.join(dir, 'images.tar.gz'), ['exec', sandbox, 'docker', 'save', ...model.images], true), 'images.tar.gz'])
+    sums.push([await saveOutput(path.join(dir, 'images.tar.gz'), [...execIn(sandbox), 'docker', 'save', ...model.images], true), 'images.tar.gz'])
     for (const volume of model.volumes) {
       console.log(`Saving volume ${volume}...`)
       await keepAwake()
-      sums.push([await saveOutput(path.join(dir, 'volumes', `${volume}.tar.gz`), ['exec', sandbox, 'tar', 'czf', '-', '-C', `/var/lib/docker/volumes/${volume}/_data`, '.']), `volumes/${volume}.tar.gz`])
+      sums.push([await saveOutput(path.join(dir, 'volumes', `${volume}.tar.gz`), [...execIn(sandbox), 'tar', 'czf', '-', '-C', `/var/lib/docker/volumes/${volume}/_data`, '.']), `volumes/${volume}.tar.gz`])
     }
     for (const b of model.binds) {
       console.log(`Saving folder ${b.source}...`)
       await keepAwake()
       if (b.dir) {
-        sums.push([await saveOutput(path.join(dir, 'binds', `${b.n}.tar.gz`), ['exec', sandbox, 'tar', 'czf', '-', '-C', b.source, '.']), `binds/${b.n}.tar.gz`])
+        sums.push([await saveOutput(path.join(dir, 'binds', `${b.n}.tar.gz`), [...execIn(sandbox), 'tar', 'czf', '-', '-C', b.source, '.']), `binds/${b.n}.tar.gz`])
       } else {
         fs.mkdirSync(path.join(dir, 'binds', String(b.n)), { mode: 0o700 })
-        sums.push([await saveOutput(path.join(dir, 'binds', String(b.n), 'file'), ['exec', sandbox, 'cat', b.source]), `binds/${b.n}/file`])
+        sums.push([await saveOutput(path.join(dir, 'binds', String(b.n), 'file'), [...execIn(sandbox), 'cat', b.source]), `binds/${b.n}/file`])
       }
     }
   } finally {
