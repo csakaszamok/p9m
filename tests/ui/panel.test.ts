@@ -958,6 +958,23 @@ describe('Details: backups (GET /sandboxes/:name/backups)', () => {
     expect(html).toMatch(/Restored as copy, <time[^>]*>[^<]+<\/time><p class="bk-warn">⚠ its apps did not answer<\/p>/)
   })
 
+  it('a damaged backup.json: said, and not taken for backups that are off', async () => {
+    const { DAMAGED } = await import('../../services/backup/words')
+    const html = P.backupsSection({ ...view, enabled: false, schedule: null, last: null, last_success: null, backups: [], problem: DAMAGED,
+      can: { enable: false, disable: false, back_up_now: false, restore_in_place: false, restore_as_new: false } }, bctx)
+    expect(html).toContain(`<p class="bk-warn">⚠ ${DAMAGED}</p>`)
+    expect(html).not.toContain('Only its owner')
+  }, 60_000)
+
+  it('a failed backup\'s problem is said once, on its Last line', () => {
+    const html = P.backupsSection({ ...view, problem: `Failed, ${at}: x`, last: { at, result: 'failed', message: 'x', text: `⚠ Failed, ${at}: x` } }, bctx)
+    expect(html.match(/Failed, /g)).toHaveLength(1)
+  })
+
+  it('the new name\'s pattern is the page\'s, valid under the v flag', () => {
+    expect(P.backupsSection(view, bctx)).toContain('pattern="[a-z0-9][a-z0-9_\\-]{0,62}"')
+  })
+
   it('the form\'s schedule as a cron', () => {
     expect(P.backupCron({ when: 'daily', time: '04:30', day: '1', cron: '' })).toEqual({ cron: '30 4 * * *' })
     expect(P.backupCron({ when: 'weekly', time: '03:00', day: '0', cron: '' })).toEqual({ cron: '0 3 * * 0' })
@@ -1001,6 +1018,20 @@ describe('overview: backups (admin)', () => {
     const ok = section(P.overviewHtml({ ...sum, backups: { ...backups, upkeep: { at: '2026-12-07T02:00:00.000Z', result: 'ok' } } }, list, { isAdmin: true }))
     expect(ok).toMatch(/<p class="muted">The last upkeep went well, <time/)
     expect(section(P.overviewHtml({ ...sum, backups: { ...backups, upkeep: null } }, list, { isAdmin: true }))).toContain('No upkeep yet')
+  })
+
+  it('the admin\'s own deleted sandboxes: restored on the Backups page, which the admin reaches too', () => {
+    const mine = { ...backups.deleted[0], name: 'p9m-old', owner: 'admin' }
+    const html = section(P.overviewHtml({ ...sum, backups: { ...backups, deleted: [backups.deleted[0], mine] } }, list, { isAdmin: true }))
+    expect(html).toMatch(/<td>p9m-old<\/td><td>admin API<\/td>[\s\S]*?<a href="\/backups">Restore…<\/a><\/td><\/tr>/)
+    expect(html.match(/<a href="\/backups">Restore…<\/a>/g)).toHaveLength(1) // another's is its owner's to restore
+    expect(html).not.toContain('Details tab')
+  })
+
+  it('the card: a failed upkeep alone shows no 0', () => {
+    const only = P.overviewHtml({ ...sum, backups }, list.map(s => ({ ...s, backup: { ...s.backup, problem: null } })), { isAdmin: true })
+    expect(only).toMatch(/<span>Backups<\/span>[\s\S]*?<div class="ov-num">failed<\/div><div class="ov-sub">the upkeep failed<\/div>/)
+    expect(P.overviewHtml({ ...sum, backups }, list, { isAdmin: true })).toMatch(/<div class="ov-num">1<\/div><div class="ov-sub">1 with a problem · the upkeep failed<\/div>/)
   })
 
   it('nothing of it while backups are off on the server', () => {

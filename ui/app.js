@@ -259,6 +259,7 @@ async function deleteVersion(b) {
 // ---------- the Details tab's Backups (only while backups are on on the server): read and changed through the API ----------
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 const backupsShown = new Map() // sandbox → its Backups as last rendered, shown at once when the panel is rendered again
+let backupsAsked = 0, backupsRendered = 0
 /** note: what was just done, said once it is shown. An open form is left alone, so the 5 s refresh loses nothing typed */
 async function loadBackups(name, note) {
   const box = $('[data-panel] [data-backups]')
@@ -266,9 +267,12 @@ async function loadBackups(name, note) {
   if (!box.querySelector('.bk-box') && backupsShown.has(name)) box.innerHTML = backupsShown.get(name)
   const inUse = () => !note && box.querySelector('details[open]')
   if (inUse()) return
+  // An answer older than the one last shown (a refresh asked for before a change) would undo it, and its note
+  const asked = ++backupsAsked
   try {
     const d = await api(`/sandboxes/${encodeURIComponent(name)}/backups`)
-    if (selected !== name || !box.isConnected || inUse()) return
+    if (selected !== name || !box.isConnected || inUse() || asked < backupsRendered) return
+    backupsRendered = asked
     const html = P9mPanel.backupsSection(d, { isAdmin, shortName, name, zone })
     if (note || html !== backupsShown.get(name) || !box.querySelector('.bk-box')) box.innerHTML = html
     backupsShown.set(name, html)

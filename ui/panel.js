@@ -334,7 +334,7 @@
   }
 
   // ---------- backups (GET /sandboxes/:name/backups): the same states and buttons as the owners' Backups page ----------
-  // Its words come from the server (services/ui/backupsPage.ts), times as ISO: shown here in the browser's time zone.
+  // Its words come from the server (services/backup/words.ts, the owners' page's), times as ISO: shown here in the browser's time zone.
   // The forms' texts are the page's; a test holds them together
   const BACKUP_TEXT = {
     turnOn: 'At this time the sandbox stops, usually for a minute or two. What was only in memory is lost, and a container without a restart policy does not start again by itself. Its data goes, encrypted, to the storage the administrator set up.',
@@ -384,7 +384,7 @@
   function backupRestoreForms(b, d, ctx) {
     const short = esc(ctx.shortName(ctx.name)), id = esc(b.id)
     const asNew = d.can.restore_as_new ? `<h3>As a new sandbox</h3><form data-backup-restore="${id}" data-how="new">
-      <label>Its name<input name="name" required maxlength="63" pattern="[a-z0-9][a-z0-9_\-]{0,62}" placeholder="${short}-restored" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      <label>Its name<input name="name" required maxlength="63" pattern="[a-z0-9][a-z0-9_\\-]{0,62}" placeholder="${short}-restored" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
       <p class="muted">${BACKUP_TEXT.asNew}</p>
       <button class="primary">Restore as a new sandbox</button></form>` : ''
     const inPlace = d.can.restore_in_place ? `<details><summary>In place</summary><form data-backup-restore="${id}" data-how="in_place">
@@ -400,13 +400,15 @@
     const forms = (can.enable ? backupOnForm(d, ctx) : '') + (can.disable ? `<form data-backup-off><p class="muted">${BACKUP_TEXT.kept}</p><button>Turn off</button></form>` : '')
     const more = forms ? `<details class="bk-more"><summary>${can.enable ? (on ? 'Change…' : 'Turn on…') : 'Turn off…'}</summary><div class="bk-form">${forms}</div></details>`
       // Another's: only its owner turns them on (the admin may turn them off)
-      : !on && ctx.isAdmin && !d.doing && !(d.warnings || []).length ? '<span class="muted">Only its owner can turn them on.</span>' : ''
+      : !on && ctx.isAdmin && !d.doing && !(d.warnings || []).length && !d.problem ? '<span class="muted">Only its owner can turn them on.</span>' : ''
     const head = `<div class="bk-head"><span class="bk-state${on ? ' on' : ''}">${on ? 'On' : 'Off'}</span>${on && d.schedule ? `<span>${esc(d.schedule.text)} <span class="muted">${esc(d.schedule.time_zone)}</span></span>` : ''}${more}</div>`
     const doingLine = t => `<p><span class="status starting">${esc(t)}</span></p>`
     const lines = [
       ...(d.doing ? [doingLine(d.doing)] : []),
       ...(d.being_made || []).map(doingLine),
       ...(d.warnings || []).map(w => `<p class="bk-warn">⚠ ${localTimes(w)}</p>`),
+      // Its backup.json is damaged: nothing else is known. A failed or missed backup is on its Last line instead
+      ...(d.problem && !(d.warnings || []).length && !d.schedule ? [`<p class="bk-warn">⚠ ${localTimes(d.problem)}</p>`] : []),
       ...(d.notes || []).map(n => `<p class="muted">${esc(n)}</p>`),
     ]
     if (d.schedule) {
@@ -438,11 +440,12 @@
       const k = s.backup || {}
       return `<tr><td>${name(s.name)}</td><td>${owner(s.owner)}</td>${k.enabled ? '<td>On</td>' : '<td class="muted">Off</td>'}<td${k.last_success ? '' : ' class="muted"'}>${k.last_success ? when(k.last_success) : '—'}</td><td${k.problem ? ' class="warn"' : ''}>${k.problem ? `⚠ ${localTimes(k.problem)}` : ''}</td></tr>`
     }).join('')
-    const deleted = (b.deleted || []).map(d => `<tr><td>${name(d.name)}</td><td>${owner(d.owner)}</td><td>${when(d.deleted_at)}</td><td>${when(d.kept_until)}</td><td>${Number(d.backups)}</td></tr>`).join('')
+    // The admin's own are restored on the Backups page (/backups), which the admin's session reaches too; another's by its owner
+    const deleted = (b.deleted || []).map(d => `<tr><td>${name(d.name)}</td><td>${owner(d.owner)}</td><td>${when(d.deleted_at)}</td><td>${when(d.kept_until)}</td><td>${Number(d.backups)}</td><td>${(d.owner || 'admin') === 'admin' ? '<a href="/backups">Restore…</a>' : ''}</td></tr>`).join('')
     return `<section class="ov-box ov-backups" id="ov-backups"><h2>Backups</h2>${upkeep}${b.problem ? `<p class="bk-warn">⚠ ${esc(b.problem)}</p>` : ''}
       <div class="ov-tablewrap"><table class="ov-table"><thead><tr><th>Sandbox</th><th>Owner</th><th>Backups</th><th>Last success</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
-      ${deleted ? `<h2 class="ov-gap">Deleted, backups kept</h2><div class="ov-tablewrap"><table class="ov-table"><thead><tr><th>Sandbox</th><th>Owner</th><th>Deleted</th><th>Kept until</th><th>Backups</th></tr></thead><tbody>${deleted}</tbody></table></div>` : ''}
-      <p class="ov-note">Owners turn backups on and restore them on their Backups page; the admin on a sandbox's Details tab.</p></section>`
+      ${deleted ? `<h2 class="ov-gap">Deleted, backups kept</h2><div class="ov-tablewrap"><table class="ov-table"><thead><tr><th>Sandbox</th><th>Owner</th><th>Deleted</th><th>Kept until</th><th>Backups</th><th></th></tr></thead><tbody>${deleted}</tbody></table></div>` : ''}
+      <p class="ov-note">Deleted sandboxes are restored on their owners' Backups page; the admin's own on <a href="/backups">yours</a>.</p></section>`
   }
 
   /** The Registry tab: the sandbox's images, their scan results, and whether they can be pulled without a login. */
@@ -633,7 +636,7 @@
       card('deep', 'Deep sleep', dot('deep'), c.deep_sleep, 'containers freed, data kept · not counted', listHref(ctx.isAdmin ? 'status=deep_sleep' : '')),
       card('archived', 'Archived', dot('archived'), c.archived, 'deleted, kept, not counted'),
       ...(over.length ? [card('warn', 'Disk', '⚠', over.length, `${over.length} over its disk limit`, listHref(''))] : []),
-      ...(bk && (bk.problems || bk.upkeep) ? [card('warn', 'Backups', '⚠', bk.problems, [bk.problems ? `${bk.problems} with a problem` : '', bk.upkeep ? 'the upkeep failed' : ''].filter(Boolean).join(' · '), '#ov-backups')] : []),
+      ...(bk && (bk.problems || bk.upkeep) ? [card('warn', 'Backups', '⚠', bk.problems || 'failed', [bk.problems ? `${bk.problems} with a problem` : '', bk.upkeep ? 'the upkeep failed' : ''].filter(Boolean).join(' · '), '#ov-backups')] : []),
     ]
     // The admin's bar is the server's places: running sandboxes against the limit (asleep ones take none); otherwise the split of the list
     const lim = ctx.isAdmin ? sum.server_limit : null
