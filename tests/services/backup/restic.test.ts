@@ -1,8 +1,12 @@
 import fs from 'fs'
 import path from 'path'
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
 import { createHash } from 'node:crypto'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
+const spawn = vi.hoisted(() => vi.fn())
+vi.mock('node:child_process', async original => ({ ...await original<object>(), spawn }))
 vi.mock('../../../services/docker', () => ({
   resolveHostSandboxesDir: async () => '/srv/p9m/opt/sandboxes',
   ownMountSource: async (destination: string) => destination === '/app/backup' ? '/srv/p9m/backup' : null,
@@ -189,7 +193,6 @@ describe('ready', () => {
     [1, 'Fatal: unable to open config file: Head "https://storage.example/": dial tcp: lookup storage.example: no such host', 'unreachable'],
     [1, 'subprocess ssh: ssh: connect to host h port 22: Connection refused\nFatal: unable to open repository at sftp:x', 'unreachable'],
     [125, 'docker: Error response from daemon: invalid mount config for type "bind": bind source path does not exist: /mnt/x', 'unreachable'],
-    [11, 'unable to create lock in backend: repository is already locked by PID 1', 'locked'],
     [1, 'Fatal: something else', 'other'],
     [125, 'docker: no space left on device', 'other'],
     [137, '', 'other'],
@@ -310,6 +313,91 @@ describe('ready: a repository that was there before', () => {
   })
 })
 
+describe('a locked repository', () => {
+  const WAIT = ['--retry-lock', '2m']
+  /** Locked until unlocked (a stale lock), or for ever (a live one) */
+  const locked = (name: string, stale: boolean) => {
+    let held = true
+    return fake(args => {
+      if (isRestic(args, 'unlock') && stale) held = false
+      if (isRestic(args, name) && held) return { code: 11, stderr: 'repository is already locked by PID 1' }
+      if (isRestic(args, 'snapshots')) return { stdout: '[]' }
+      return backedUp(args)
+    })
+  }
+  const CALLS: Array<[string, (f: ReturnType<typeof fake>) => Promise<unknown>]> = [
+    ['cat', f => restic(cfg(), f.exec).ready()],
+    ['backup', f => restic(cfg(), f.exec).backup(backupOf())],
+    ['snapshots', f => restic(cfg(), f.exec).snapshots()],
+    ['forget', f => restic(cfg(), f.exec).forget([ID])],
+    ['forget', f => restic(cfg(), f.exec).keepLast('id1', 7)],
+    ['prune', f => restic(cfg(), f.exec).upkeep()],
+    ['check', f => restic(cfg(), f.exec).upkeep()],
+  ]
+
+  it.each(CALLS)('%s: a lock left by a crash is removed, and it goes on', async (name, call) => {
+    const f = locked(name, true)
+    await call(f)
+    const at = f.commands().findIndex(c => c[0] === 'unlock')
+    expect(f.commands()[at]).toEqual(['unlock']) // without --remove-all: never one in use
+    const [before, after] = [f.commands()[at - 1], f.commands()[at + 1]]
+    expect(before[0]).toBe(name)
+    expect(after).toEqual([name, ...WAIT, ...before.slice(1)])
+  })
+
+  it.each(CALLS)('%s: one in use is waited for once, then it is locked', async (name, call) => {
+    const f = locked(name, false)
+    expect((await caught(call(f))).kind).toBe('locked')
+    expect(f.commands().slice(-3).map(c => c[0])).toEqual([name, 'unlock', name])
+    expect(f.commands().some(c => c[0] === 'init')).toBe(false)
+  })
+
+  it('an abort meanwhile: not tried again', async () => {
+    const controller = new AbortController()
+    const reason = new Error('longer than 30m')
+    const f = fake(args => {
+      if (isRestic(args, 'backup')) return { code: 11 }
+      if (isRestic(args, 'unlock')) controller.abort(reason)
+    })
+    expect(await caught(restic(cfg(), f.exec).backup(backupOf({ signal: controller.signal })))).toBe(reason)
+    expect(f.commands().map(c => c[0])).toEqual(['backup', 'unlock'])
+  })
+})
+
+describe('the docker command', () => {
+  function proc() {
+    const p = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() })
+    spawn.mockReturnValue(p)
+    return p
+  }
+  const close = async (p: ReturnType<typeof proc>, code: number) => {
+    p.stdout.resume(); p.stderr.resume()
+    await new Promise(r => setImmediate(r))
+    p.emit('close', code)
+  }
+  const list = (p: ReturnType<typeof proc>) => { const r = restic(cfg()).snapshots(); return { r, p } }
+
+  it('gives what it prints', async () => {
+    const { r, p } = list(proc())
+    p.stdout.write('[{"id":"x","time":"t",')
+    p.stdout.write('"hostname":"é"}]')
+    await close(p, 0)
+    expect(await r).toEqual([{ id: 'x', time: 't', host: 'é', tags: [] }])
+  })
+
+  it('that prints without end: an error, with a limit on what is kept', async () => {
+    const { r, p } = list(proc())
+    const failed = caught(r)
+    const chunk = 'x'.repeat(1024 * 1024)
+    for (let i = 0; i < 20; i++) p.stdout.write(chunk)
+    await close(p, 0)
+    const err = await failed
+    expect(err).toBeInstanceOf(ResticError)
+    expect(err.message).toContain('too much')
+    expect(err.message.length).toBeLessThan(600)
+  })
+})
+
 describe('errors', () => {
   it('never hold a secret, however it is written', async () => {
     const secret = 'pa"ss/wörd'
@@ -370,6 +458,47 @@ describe('backup', () => {
     expect(err.kind).toBe('other')
     expect(err.message).toContain('input/output error')
     expect(f.commands().at(-1)).toEqual(['forget', ID])
+  })
+
+  describe('some files unreadable (3), and forgetting it takes long', () => {
+    /** Both end with their container: the forget only once it is stopped */
+    const slow = () => {
+      let end!: (a: Answer) => void
+      return fake(args => {
+        if (isRestic(args, 'backup')) return { code: 3, stdout: SUMMARY, stderr: 'some file' }
+        if (isRestic(args, 'forget')) return new Promise<Answer>(r => { end = r })
+        if (args[0] === 'stop') end({ code: 130 })
+      })
+    }
+
+    it('an abort ends it', async () => {
+      const controller = new AbortController()
+      const reason = new Error('longer than 30m')
+      const f = slow()
+      const failed = caught(restic(cfg(), f.exec).backup(backupOf({ signal: controller.signal })))
+      await vi.waitFor(() => expect(runOf(f.calls, 'forget')).toBeDefined())
+      controller.abort(reason)
+      expect(await failed).toBe(reason)
+    })
+
+    it('so does a time limit, with or without a signal', async () => {
+      for (const signal of [undefined, new AbortController().signal]) {
+        const timeout = vi.spyOn(globalThis, 'setTimeout')
+        const f = slow()
+        const failed = caught(restic(cfg(), f.exec).backup(backupOf({ signal })))
+        await vi.waitFor(() => expect(runOf(f.calls, 'forget')).toBeDefined())
+        const [reached] = timeout.mock.calls.find(([, ms]) => ms === 30_000)!
+        timeout.mockRestore()
+        ;(reached as () => void)()
+        expect((await failed).message).toContain('some file')
+      }
+    })
+
+    it('a locked repository is not waited for', async () => {
+      const f = fake(args => isRestic(args, 'backup') ? { code: 3, stdout: SUMMARY } : isRestic(args, 'forget') ? { code: 11 } : undefined)
+      await caught(restic(cfg(), f.exec).backup(backupOf()))
+      expect(f.commands().map(c => c[0])).toEqual(['backup', 'forget'])
+    })
   })
 
   it.each([
@@ -465,13 +594,14 @@ describe('snapshots', () => {
 
 describe('restoreVolume', () => {
   const o = { snapshot: ID, suffix: 'docker_data', volume: 'p9m-new_docker_data' }
-  const found = (args: string[]): Answer => isRestic(args, 'ls') ? { stdout: node(command(args).at(-1)!) } : undefined
+  const found = (args: string[]): Answer => isRestic(args, 'ls') ? { stdout: ['/data', '/data/_config', '/data/docker_data', '/data/sandbox_srv'].map(p => node(p)).join('\n') } : undefined
 
   it('looks for it in the backup, empties the volume, loads it, removes the devices', async () => {
     const f = fake(found)
     await restic(cfg(), f.exec).restoreVolume(o)
     const [ls, empty, load, devices] = f.calls.filter(c => c.args[0] === 'run')
-    expect(isRestic(ls.args, 'ls')).toBe(true)
+    // /data, not the volume's own folder: what is listed there is up to the sandbox
+    expect(command(ls.args)).toEqual(['ls', '--json', ID, '/data'])
     expect(isShell(empty.args)).toBe(true)
     expect(isRestic(load.args, 'restore')).toBe(true)
     expect(command(load.args)).toEqual(expect.arrayContaining([ID, '--target', '/', '--include', '/data/docker_data']))
@@ -491,6 +621,7 @@ describe('restoreVolume', () => {
 
   it.each([
     ['not in the backup', (args: string[]): Answer => isRestic(args, 'ls') ? { stdout: node('/data/other') } : undefined],
+    ['a list that is too long', (args: string[]): Answer => isRestic(args, 'ls') ? { ...found(args), tooLong: true } : undefined],
     ['the storage is down', (args: string[]): Answer => isRestic(args, 'ls') ? { code: 1, stderr: 'dial tcp: no route to host' } : undefined],
     ['no such volume', (args: string[]): Answer => args[0] === 'volume' ? { code: 1 } : found(args)],
   ])('%s: nothing is emptied', async (_what, answer) => {
@@ -605,7 +736,7 @@ describe('upkeep', () => {
 })
 
 describe('cleanUp', () => {
-  it('stops and removes the leftover containers, then the stale locks', async () => {
+  it('stops and removes the leftover containers, without the storage, which may be down', async () => {
     let gone = false
     const f = fake(args => {
       if (args[0] === 'rm') gone = true
@@ -615,13 +746,13 @@ describe('cleanUp', () => {
     expect(f.calls[0].args).toContain('label=p9m.helper=restic')
     expect(f.calls.find(c => c.args[0] === 'stop')!.args.slice(-2)).toEqual(['p9m-restic-1', 'p9m-restic-2'])
     expect(f.calls.find(c => c.args[0] === 'rm')!.args.slice(-2)).toEqual(['p9m-restic-1', 'p9m-restic-2'])
-    expect(f.commands()).toEqual([['unlock']])
+    expect(f.commands()).toEqual([])
   })
 
   it('none left over', async () => {
     const f = fake()
     await restic(cfg(), f.exec).cleanUp()
-    expect(f.calls.map(c => c.args[0])).toEqual(['ps', 'run'])
+    expect(f.calls.map(c => c.args[0])).toEqual(['ps'])
   })
 
   it('one that goes on running is an error: it may be writing into a volume', async () => {
@@ -641,10 +772,5 @@ describe('cleanUp', () => {
     expect(f.calls.some(c => c.args[0] === 'stop')).toBe(false)
     end({ stdout: SUMMARY })
     await backup
-  })
-
-  it('no repository yet: nothing to unlock', async () => {
-    const f = fake(args => isRestic(args, 'unlock') ? { code: 10 } : undefined)
-    await restic(cfg(), f.exec).cleanUp()
   })
 })
