@@ -38,6 +38,7 @@ vi.mock('../../../services/docker', async (orig) => ({
   ...await orig<typeof import('../../../services/docker')>(),
   hostResources: vi.fn(async () => ({ cpus: 16, memory: 64 * 1024 ** 3 })),
 }))
+const { applyLimits } = await import('../../../services/resourceSettings')
 const { setDiskLimit } = await import('../../../services/diskUsage')
 const { updateSleepSettings } = await import('../../../services/sleepSettings')
 const patch = (await import('../../../routes/sandboxes/[name]/PATCH')).default
@@ -108,5 +109,12 @@ describe('PATCH /sandboxes/<name>', () => {
     runtime = 'kata'
     expect(await (await patch(r('p9m-a1', { cpus: 2 }))).json()).not.toHaveProperty('note')
     runtime = null
+  })
+
+  it('409s with the message when a running qemu sandbox would lose memory', async () => {
+    vi.mocked(applyLimits).mockRejectedValueOnce(Object.assign(new Error('stop the sandbox first: its VM keeps the memory it started with'), { code: 'VM_MEMORY' }))
+    const res = await patch(r('p9m-a1', { memory: '1g' }))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toBe('stop the sandbox first: its VM keeps the memory it started with')
   })
 })

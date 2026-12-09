@@ -35,7 +35,7 @@ export async function applyLimits(
   const next: Limits = { ...(current ?? resourceDefaults().limits), ...change }
   // A qemu VM keeps the memory it booted with: a smaller container limit would get QEMU OOM-killed. Refuse before changing anything
   if (status === 'running' && deps.runtime(name) === 'qemu' && next.memory < (current ?? resourceDefaults().limits).memory) {
-    throw new Error('stop the sandbox first: its VM keeps the memory it started with')
+    throw Object.assign(new Error('stop the sandbox first: its VM keeps the memory it started with'), { code: 'VM_MEMORY' })
   }
   // Lowering memory under what it uses would make the kernel kill processes in it: check now, not a cached sample
   if (status === 'running' && (current === null || next.memory < current.memory)) {

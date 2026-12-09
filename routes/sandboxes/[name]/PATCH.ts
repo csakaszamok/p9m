@@ -73,10 +73,10 @@ export default async (req: Request): Promise<Response> => {
     return Response.json({ name, ...settings, limits, ...(disk !== null ? { disk: diskOf(name) } : {}), ...(lim?.ok && runtimeOf(name) === 'qemu' ? { note: 'The VM sees the new limits when the sandbox next starts' } : {}) })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'error'
-    if ((err as { code?: string }).code === 'HELD') return Response.json({ error: msg }, { status: 409 })
+    if ((err as { code?: string }).code === 'HELD' || (err as { code?: string }).code === 'VM_MEMORY') return Response.json({ error: msg }, { status: 409 })
     if (msg.includes('not found')) return Response.json({ error: msg }, { status: 404 })
     if (msg.includes('Invalid sandbox name')) return Response.json({ error: msg }, { status: 400 })
-    if (msg.includes('cannot be changed') || msg.startsWith('now using') || msg.startsWith('stop the sandbox first') || msg.startsWith('cannot check its memory use')) return Response.json({ error: msg }, { status: 409 })
+    if (msg.includes('cannot be changed') || msg.startsWith('now using') || msg.startsWith('cannot check its memory use')) return Response.json({ error: msg }, { status: 409 })
     return Response.json({ error: msg }, { status: 500 })
   }
 }
