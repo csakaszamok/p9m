@@ -416,6 +416,23 @@ else
   warn "no domain given: DNS not checked" "run again with the domain you plan to use: ./check-host.sh dev.example.com"
 fi
 
+if [ -f .env ]; then
+  section "Backups"
+  backup_repo=$(env_get BACKUP_REPOSITORY)
+  if [ -z "$backup_repo" ]; then
+    warn "backups are off: no sandbox is backed up (BACKUP_REPOSITORY is empty)" "BACKUP_REPOSITORY and BACKUP_PASSWORD in .env, the storage's keys in backup/storage.env, then docker compose up -d (see the Backups page of the docs)"
+  elif [ -z "$(env_get BACKUP_PASSWORD)" ]; then
+    warn "backups are off: BACKUP_REPOSITORY is set but BACKUP_PASSWORD is not" "set BACKUP_PASSWORD in .env, and keep a copy somewhere other than this server"
+  else
+    ok "backups are set up (BACKUP_REPOSITORY)"
+    case "$backup_repo" in
+      /*|local:*) warn "the backups go to a folder on this host: they are lost with it" "unless it is another machine's disk mounted here, use storage off the server (s3:, sftp:)" ;;
+      s3:*) [ -f backup/storage.env ] || warn "no backup/storage.env: restic has no credentials for the S3 storage" "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY in backup/storage.env" ;;
+    esac
+    printf '      Keep BACKUP_PASSWORD somewhere other than this server too: without it the backups are unreadable.\n'
+  fi
+fi
+
 section "Security"
 if [ -f .env ]; then
   # The settings of this folder's .env (a server already set up)

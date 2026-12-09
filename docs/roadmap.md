@@ -2,14 +2,8 @@
 
 ## Goals
 
-For a team whose apps become important, or that outgrows one server. Backups first: moving a sandbox to another server is a backup restored there.
+For a team that outgrows one server. It builds on [backups](backups.md): moving a sandbox to another server is a backup restored there.
 
-- **Regular backups.** Today a sandbox's data is saved only when it is [deleted](archive.md) or [copied](copy-sandbox.md), and restoring an archive is done by hand. Next: every sandbox is backed up on a schedule, to a place off the server, and restored from the UI. To work out:
-  - a consistent copy: a sleeping sandbox is stopped anyway, so it can be backed up without anyone noticing (a request that wakes it meanwhile makes that backup void); one that never sleeps needs a short stop at a set hour, or a snapshot of the filesystem (ZFS, Btrfs, LVM);
-  - where to and how: S3 or another machine, encrypted, and only what changed since the last one (restic or similar), since a sandbox's inner images are most of its size; how many to keep, and a warning when a backup is late or failed;
-  - restoring: the whole sandbox in place or as a new one, by its owner, with the same clean-up of untrusted files as an archive's; and a test that regularly restores one;
-  - Purgatorium's own state too (`data`, `opt/sandboxes`, `.env`, the certificates, the registry's images), so that a lost server can be set up again on another machine;
-  - what must not be in it, as for archives (`claude_secrets`).
 - **Several servers, one Purgatorium.** Today a second server is a second Purgatorium, with its own address, users and quotas. Next: one Purgatorium whose sandboxes run on several Docker servers, each sandbox on one of them, under the same domain and sign-in. Without Kubernetes; a sandbox whose server fails is restored from its backup on another, it does not fail over by itself. To work out:
   - reaching a sandbox on another server: its frpc already connects out to its frps, so frps can be on the server with Traefik;
   - what is tied to the local Docker today: the Docker socket, `traefik-net`, the sandbox's files in `opt/sandboxes`, Traefik's Docker provider, Sablier's sleep and wake, the disk measurement, the registry caches; probably a small agent on each server, so that no Docker port is open;
@@ -38,6 +32,11 @@ For a team whose apps become important, or that outgrows one server. Backups fir
   - one rule for staying awake on every path: traffic in the last minute, not an open connection (today: every web request; a `-docker` connection while bytes go through it, never waking a sleeping one, since Docker Desktop reconnects to every context at once; SSH (`-shell-tcp`) while bytes go through it; any other `-tcp` connection not at all, though it wakes one);
   - sandboxes that are meant to talk to each other (one's app using another's database) do it through the TLS TCP addresses; an opt-in shared network is not there.
 - **The Hub, next steps.** The [Hub](hub.md) lists the apps builders publish with a label. Still open: a webhook when an app is published (Slack, n8n, a Lemmy bot, without an RSS reader in between); a Hub per team, with **Teams**; a Hub open on the internal network without signing in, for small installs without single sign-on; `p9m.publish.port` to choose which of an app's ports it opens.
+- **Backups, next steps.** Left open by the first release of [backups](backups.md):
+  - backups without a stop: a snapshot of the filesystem (ZFS, Btrfs, LVM), or the apps' own database dumps;
+  - Purgatorium's own state (`data`, `.env`, the certificates, the registry's images), so that a lost server is set up again with its users, tokens and settings too;
+  - a mark in the repository when a sandbox is deleted, so that restoring every sandbox on a new server leaves the deleted ones out;
+  - a test that regularly restores a backup and checks that its apps answer.
 - **Deploy from git, as an image of its own.** Not part of Purgatorium: a separate image, like Watchtower, that whoever wants it runs in their own sandbox next to their app. It looks for a newer version, backs up, updates the app's compose project, and goes back to the old version if the new one does not come up. It pulls, so it needs no webhook and no way into the sandbox.
 - **Coding agents inside a sandbox.** Today the agent runs on the user's machine and drives a sandbox from outside (a token for that sandbox and its Docker keys in the project's `.p9m` folder). Next: the agent itself runs in a sandbox, like Docker Sandboxes (`sbx`) on a laptop, but on the team's server: it works next to its apps, and what it builds is at a URL for colleagues at once, which neither Coder (a workspace for writing code) nor an SDK sandbox gives. To work out:
   - an agent image: a foxglove variant with Claude Code, Node, `uv` and `gh` (not Docker's `sandbox-templates` image, which has no dockerd TLS listener, frpc or sshd), as a runtime next to `sysbox`; the user signs in over SSH at first;
