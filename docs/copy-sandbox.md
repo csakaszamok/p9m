@@ -48,4 +48,4 @@ docker compose exec p9m node /app/scripts/clone-sandbox.mjs pack p9m-shop --no-c
 
 During the copy, opening the sandbox's address wakes it. The copy notices that and is thrown away: run it again.
 
-To move one app to a machine without Purgatorium instead, see [Export an app](export-app.md).
+To move one app to a machine without Purgatorium instead, see [Export an app](export-app.md). A sandbox with [backups](backups.md) can also be restored as a new sandbox, from any of its backups, by its owner on the Backups page; after losing a server, `restore-backups.mjs` brings the backed-up sandboxes back on a new one.

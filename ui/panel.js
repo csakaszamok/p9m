@@ -328,7 +328,124 @@
       // Simple has no Resources tab: the host folders shown here, read-only
       + appNamesSection(s, ctx)
       + (ctx.simple ? mountsSection(s, { ...ctx, isAdmin: false }) : '')
+      // Only while backups are on on the server: GET /sandboxes/:name/backups fills it (backupsSection)
+      + (s.backup ? '<div class="backups-section" data-backups><h3>Backups</h3><p class="muted">Loading…</p></div>' : '')
       + `<div class="danger-zone"><h3>Danger zone</h3><div class="actions">${s.status !== 'deep_sleep' ? '<button data-act="deep-sleep">Deep sleep now</button>' : ''}<button class="danger" data-act="delete">Archive…</button></div></div>`
+  }
+
+  // ---------- backups (GET /sandboxes/:name/backups): the same states and buttons as the owners' Backups page ----------
+  // Its words come from the server (services/backup/words.ts, the owners' page's), times as ISO: shown here in the browser's time zone.
+  // The forms' texts are the page's; a test holds them together
+  const BACKUP_TEXT = {
+    turnOn: 'At this time the sandbox stops, usually for a minute or two. What was only in memory is lost, and a container without a restart policy does not start again by itself. Its data goes, encrypted, to the storage the administrator set up.',
+    kept: 'The backups it has are kept.',
+    asNew: 'It is left stopped. Once it is started, its apps may write to the same outside database, or send the same mail.',
+  }
+  const ISO_TIME = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g
+  const localTime = iso => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso))
+  /** Escaped text, its times in the browser's time zone */
+  const localTimes = text => esc(text).replace(ISO_TIME, iso => `<time datetime="${iso}">${esc(localTime(iso))}</time>`)
+  const when = iso => iso ? localTimes(iso) : '<span class="muted">—</span>'
+  /** The server's words: a warning in them (⚠) on its own line */
+  function worded(text) {
+    const [first, ...warnings] = String(text ?? '').split(/ ?⚠ /)
+    return localTimes(first) + warnings.map(w => `<p class="bk-warn">⚠ ${localTimes(w)}</p>`).join('')
+  }
+  const bkRow = (key, value, action = '') => `<div class="bk-row"><span class="bk-key">${key}</span><div class="bk-value">${value}</div>${action}</div>`
+  const BK_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+  /** The form's schedule as a cron, as the page's form makes it (routes/backups/POST.ts), or what is wrong */
+  function backupCron(f) {
+    if (f.when === 'cron') return { cron: String(f.cron ?? '').trim().replace(/\s+/g, ' ') }
+    const at = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(f.time || '')
+    if (!at) return { error: 'Give a time, like 03:00' }
+    if (f.when === 'weekly' && !/^[0-6]$/.test(f.day)) return { error: 'Choose a day' }
+    return { cron: `${Number(at[2])} ${Number(at[1])} * * ${f.when === 'weekly' ? f.day : '*'}` }
+  }
+
+  function backupOnForm(d, ctx) {
+    const m = /^(\d{1,2}) (\d{1,2}) \* \* (\*|[0-7])$/.exec(d.schedule ? d.schedule.cron : '0 3 * * *')
+    const at = m && Number(m[1]) <= 59 && Number(m[2]) <= 23 ? { time: `${m[2].padStart(2, '0')}:${m[1].padStart(2, '0')}`, day: m[3] === '*' ? null : Number(m[3]) % 7 } : null
+    const cron = at ? '' : d.schedule.cron
+    const chosen = cron ? 'cron' : at.day !== null ? 'weekly' : 'daily'
+    const choice = (value, label) => `<label class="check"><input type="radio" name="when" value="${value}"${value === chosen ? ' checked' : ''}> ${label}</label>`
+    return `<form data-backup-on>
+      <div class="bk-choices">${choice('daily', 'Every day')}${choice('weekly', 'Every week')}${choice('cron', 'Cron')}</div>
+      <div class="bk-fields">
+        <label class="bk-weekly">Day<select name="day">${[1, 2, 3, 4, 5, 6, 0].map(n => `<option value="${n}"${n === (at && at.day !== null ? at.day : 1) ? ' selected' : ''}>${BK_DAYS[n]}</option>`).join('')}</select></label>
+        <label class="bk-time">Time<input type="time" name="time" value="${at ? at.time : '03:00'}"></label>
+        <label class="bk-cron">Cron <small class="muted">minute hour day month weekday</small><input name="cron" value="${esc(cron)}" maxlength="100" placeholder="0 3 * * *" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <p class="muted">Time zone: ${esc(ctx.zone || 'UTC')}</p>
+      ${d.enabled ? '' : `<p>${BACKUP_TEXT.turnOn}</p>`}
+      <button class="primary">${d.enabled ? 'Save' : 'Turn on'}</button></form>`
+  }
+
+  function backupRestoreForms(b, d, ctx) {
+    const short = esc(ctx.shortName(ctx.name)), id = esc(b.id)
+    const asNew = d.can.restore_as_new ? `<h3>As a new sandbox</h3><form data-backup-restore="${id}" data-how="new">
+      <label>Its name<input name="name" required maxlength="63" pattern="[a-z0-9][a-z0-9_\\-]{0,62}" placeholder="${short}-restored" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      <p class="muted">${BACKUP_TEXT.asNew}</p>
+      <button class="primary">Restore as a new sandbox</button></form>` : ''
+    const inPlace = d.can.restore_in_place ? `<details><summary>In place</summary><form data-backup-restore="${id}" data-how="in_place">
+      <p>The sandbox goes back to ${when(b.at)}. ${d.restore_failed ? 'What the failed restore left in it is not backed up.' : 'What it holds now is backed up first, and that is kept for seven days.'}</p>
+      <label>Type <code>${short}</code> to confirm<input name="confirm" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      <button class="danger">Restore in place</button></form></details>` : ''
+    return asNew || inPlace ? `<details class="bk-more"><summary>Restore…</summary><div class="bk-form">${asNew}${inPlace}</div></details>` : ''
+  }
+
+  /** The Details tab's Backups. d: GET /sandboxes/:name/backups; ctx.name: the sandbox, ctx.zone: the browser's time zone */
+  function backupsSection(d, ctx) {
+    const can = d.can || {}, on = d.enabled === true
+    const forms = (can.enable ? backupOnForm(d, ctx) : '') + (can.disable ? `<form data-backup-off><p class="muted">${BACKUP_TEXT.kept}</p><button>Turn off</button></form>` : '')
+    const more = forms ? `<details class="bk-more"><summary>${can.enable ? (on ? 'Change…' : 'Turn on…') : 'Turn off…'}</summary><div class="bk-form">${forms}</div></details>`
+      // Another's: only its owner turns them on (the admin may turn them off)
+      : !on && ctx.isAdmin && !d.doing && !(d.warnings || []).length && !d.problem ? '<span class="muted">Only its owner can turn them on.</span>' : ''
+    const head = `<div class="bk-head"><span class="bk-state${on ? ' on' : ''}">${on ? 'On' : 'Off'}</span>${on && d.schedule ? `<span>${esc(d.schedule.text)} <span class="muted">${esc(d.schedule.time_zone)}</span></span>` : ''}${more}</div>`
+    const doingLine = t => `<p><span class="status starting">${esc(t)}</span></p>`
+    const lines = [
+      ...(d.doing ? [doingLine(d.doing)] : []),
+      ...(d.being_made || []).map(doingLine),
+      ...(d.warnings || []).map(w => `<p class="bk-warn">⚠ ${localTimes(w)}</p>`),
+      // Its backup.json is damaged: nothing else is known. A failed or missed backup is on its Last line instead
+      ...(d.problem && !(d.warnings || []).length && !d.schedule ? [`<p class="bk-warn">⚠ ${localTimes(d.problem)}</p>`] : []),
+      ...(d.notes || []).map(n => `<p class="muted">${esc(n)}</p>`),
+    ]
+    if (d.schedule) {
+      lines.push(bkRow('Last', d.last ? worded(d.last.text) : 'None yet', can.back_up_now ? '<button data-backup-now>Back up now</button>' : ''))
+      const entries = (d.backups || []).map(b => `<li class="bk-entry"><span>${when(b.at)}${b.note ? ` <span class="muted">${localTimes(b.note)}</span>` : ''}</span>${backupRestoreForms(b, d, ctx)}</li>`)
+      if (entries.length) lines.push(bkRow('Backups', `<ul>${entries.join('')}</ul>`))
+      if (d.last_restore) lines.push(bkRow('Restore', worded(d.last_restore.text)))
+    }
+    return `<h3>Backups</h3><div class="bk-box">${head}${lines.join('')}<p data-backup-note role="status" hidden></p></div>`
+  }
+
+  /** The sandbox list: ⚠ after the status when its backups have a problem */
+  function backupMark(s) {
+    const problem = s.backup && s.backup.problem
+    if (!problem) return ''
+    const text = `Backup: ${String(problem).replace(ISO_TIME, localTime)}`
+    return ` <span class="warn" title="${esc(text)}">⚠</span><span class="sr-only">${esc(text)}</span>`
+  }
+
+  /** The admin's Overview: every sandbox's backups, the deleted ones whose backups are kept, the upkeep. b: the summary's backups */
+  function backupsOverview(b, list, ctx) {
+    const name = n => esc(ctx.shortName ? ctx.shortName(n) : n)
+    const owner = o => esc((o || 'admin') === 'admin' ? 'admin API' : o)
+    const u = b.upkeep
+    const upkeep = !u ? '<p class="muted">No upkeep yet: it runs weekly, after the first backup.</p>'
+      : u.result === 'failed' ? `<p class="bk-warn">⚠ The upkeep failed, ${when(u.at)}${u.message ? `: ${localTimes(u.message)}` : ''}</p>`
+      : `<p class="muted">The last upkeep went well, ${when(u.at)}.</p>`
+    const rows = list.map(s => {
+      const k = s.backup || {}
+      return `<tr><td>${name(s.name)}</td><td>${owner(s.owner)}</td>${k.enabled ? '<td>On</td>' : '<td class="muted">Off</td>'}<td${k.last_success ? '' : ' class="muted"'}>${k.last_success ? when(k.last_success) : '—'}</td><td${k.problem ? ' class="warn"' : ''}>${k.problem ? `⚠ ${localTimes(k.problem)}` : ''}</td></tr>`
+    }).join('')
+    // The admin's own are restored on the Backups page (/backups), which the admin's session reaches too; another's by its owner
+    const deleted = (b.deleted || []).map(d => `<tr><td>${name(d.name)}</td><td>${owner(d.owner)}</td><td>${when(d.deleted_at)}</td><td>${when(d.kept_until)}</td><td>${Number(d.backups)}</td><td>${(d.owner || 'admin') === 'admin' ? '<a href="/backups">Restore…</a>' : ''}</td></tr>`).join('')
+    return `<section class="ov-box ov-backups" id="ov-backups"><h2>Backups</h2>${upkeep}${b.problem ? `<p class="bk-warn">⚠ ${esc(b.problem)}</p>` : ''}
+      <div class="ov-tablewrap"><table class="ov-table"><thead><tr><th>Sandbox</th><th>Owner</th><th>Backups</th><th>Last success</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+      ${deleted ? `<h2 class="ov-gap">Deleted, backups kept</h2><div class="ov-tablewrap"><table class="ov-table"><thead><tr><th>Sandbox</th><th>Owner</th><th>Deleted</th><th>Kept until</th><th>Backups</th><th></th></tr></thead><tbody>${deleted}</tbody></table></div>` : ''}
+      <p class="ov-note">Deleted sandboxes are restored on their owners' Backups page; the admin's own on <a href="/backups">yours</a>.</p></section>`
   }
 
   /** The Registry tab: the sandbox's images, their scan results, and whether they can be pulled without a login. */
@@ -507,6 +624,8 @@
       : max === q ? `${q - c.running} more can run`
       : c.running >= q ? `above the ${q} guaranteed · ${room}` : `${q - c.running} more guaranteed · ${room}`
     const over = list.filter(s => s.disk && s.disk.over)
+    // Backups on the server (the admin): a problem, or a failed upkeep, gets a card at the top
+    const bk = ctx.isAdmin && sum.backups ? { problems: list.filter(s => s.backup && s.backup.problem).length, upkeep: !!sum.backups.upkeep && sum.backups.upkeep.result === 'failed' } : null
     const cards = [
       ...(first ? [first] : []),
       card('running', 'Running', dot('running'),
@@ -517,6 +636,7 @@
       card('deep', 'Deep sleep', dot('deep'), c.deep_sleep, 'containers freed, data kept · not counted', listHref(ctx.isAdmin ? 'status=deep_sleep' : '')),
       card('archived', 'Archived', dot('archived'), c.archived, 'deleted, kept, not counted'),
       ...(over.length ? [card('warn', 'Disk', '⚠', over.length, `${over.length} over its disk limit`, listHref(''))] : []),
+      ...(bk && (bk.problems || bk.upkeep) ? [card('warn', 'Backups', '⚠', bk.problems || 'failed', [bk.problems ? `${bk.problems} with a problem` : '', bk.upkeep ? 'the upkeep failed' : ''].filter(Boolean).join(' · '), '#ov-backups')] : []),
     ]
     // The admin's bar is the server's places: running sandboxes against the limit (asleep ones take none); otherwise the split of the list
     const lim = ctx.isAdmin ? sum.server_limit : null
@@ -544,6 +664,7 @@
         const qb = o.quota === null ? '' : `<span class="ov-qbar${o.running >= o.quota ? ' full' : ''}"><span style="width:${Math.min(100, o.running / o.quota * 100).toFixed(1)}%"></span></span>`
         return `<tr><td><a href="/admin?owner=${encodeURIComponent(o.owner)}">${esc(o.owner === 'admin' ? 'admin API' : o.owner)}</a></td><td>${o.total}</td><td>${qb}${dot('running small')}${o.running} / ${o.quota === null ? '∞' : o.quota}${o.quota !== null && o.max_running !== undefined && o.max_running !== o.quota ? ` (+${o.max_running === null ? '∞' : o.max_running - o.quota})` : ''}</td><td>${dot('asleep small')}${o.asleep}</td><td class="ov-hide">${dot('deep small')}${o.deep_sleep}</td><td class="ov-hide">${o.archived}</td></tr>`
       }).join('')
+      if (sum.backups) out += backupsOverview(sum.backups, list, ctx)
       out += `<section class="ov-box"><h2>Per owner</h2><div class="ov-tablewrap"><table class="ov-table"><thead><tr><th>Owner</th><th>Sandboxes</th><th>Running</th><th>Asleep</th><th class="ov-hide">Deep sleep</th><th class="ov-hide">Archived</th></tr></thead><tbody>${ownerRows}</tbody></table></div><p class="ov-note">An owner opens All sandboxes, filtered to them.</p></section>`
     } else if (list.length) {
       const label = { running: 'running', exited: 'asleep', deep_sleep: 'deep sleep' }
@@ -581,7 +702,7 @@
   /** The sandbox shown in the drawer is gone from the list (archived in another tab or by the admin): not one being created. */
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { vanished, usersTable, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
+  const api = { backupsSection, backupsOverview, backupMark, backupCron, BACKUP_TEXT, vanished, usersTable, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

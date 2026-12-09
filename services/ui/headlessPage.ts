@@ -6,6 +6,7 @@ import { isUserHost, onAdminHost, userUrl } from '../userHost'
 import { escapeHtml, html, pageSession, redirect } from './layout'
 import { brandTitle, faviconTag, logoImg } from './brand'
 import { aboutFoot } from './aboutFoot'
+import { backupConfig } from '../backup/config'
 
 /**
  * The session of a web UI page (the admin's); a user's sign-in gets the page that points to Claude Code. With
@@ -42,7 +43,7 @@ ${faviconTag()}</head>
       ${line(`/p9m:init ${url}`)}
       or for one you already have: ${line(`/p9m:init ${url} &lt;name&gt;`)}</li>
     <li>Approve in the browser page it opens, then paste the code it shows into Claude Code.</li>
-  </ol>
+  </ol>${backupConfig() ? '\n  <p><a href="/backups">Backups of your sandboxes</a></p>' : ''}
   <form method="post" action="/logout"><button>Sign out</button></form>
 </div>
 ${aboutFoot()}

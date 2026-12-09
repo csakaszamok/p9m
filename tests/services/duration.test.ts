@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseDuration } from '../../services/duration'
+import { formatDuration, parseDuration } from '../../services/duration'
 
 describe('parseDuration', () => {
   it('parses each unit into milliseconds', () => {
@@ -19,5 +19,11 @@ describe('parseDuration', () => {
     expect(parseDuration('30s', 'mhd')).toBeNull()
     expect(parseDuration('7d', 'smh')).toBeNull()
     expect(parseDuration('12h', 'mhd')).toBe(43_200_000)
+  })
+})
+
+describe('formatDuration', () => {
+  it('in the largest unit that gives a whole number', () => {
+    expect([1_800_000, 5_400_000, 86_400_000, 90_000, 1000].map(formatDuration)).toEqual(['30m', '90m', '24h', '90s', '1s'])
   })
 })

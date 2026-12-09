@@ -6,6 +6,7 @@ import forge from 'node-forge'
 import { generateCertBundle } from './tls'
 import { rawNameOf } from './naming'
 import { sandboxParent } from './sandboxPaths'
+import { assertNotHeld } from './hold'
 
 
 /** `<raw>-docker.<domain>`: where a Docker CLI reaches this sandbox's dockerd (TLS passed through). */
@@ -49,6 +50,7 @@ function withOwnRegistry(file: string): string {
  * the dockerd settings, then a restart so dockerd loads them. The CA key is never kept. */
 export async function regenerateCerts(name: string, deps: { usersDir?: string; restart?: (name: string) => Promise<void> } = {}): Promise<void> {
   const dir = path.join(deps.usersDir ?? sandboxParent(name), name)
+  if (!deps.restart) assertNotHeld(`${dir}/docker-compose.yml`) // the restart at the end would be refused
   const b = generateCertBundle(process.env.HOST_ADDRESS ?? '127.0.0.1', name, 2048, [dockerHostName(name)])
   // The sandbox could write its /certs before 0.12.22: never through what it may have put there
   const write = (sub: string, files: Record<string, string>) => {

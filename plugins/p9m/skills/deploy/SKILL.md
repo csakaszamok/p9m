@@ -194,3 +194,15 @@ app's service, then deploy again:
 
 It appears within about 90 seconds; `GET /sandboxes/:name` → `hub.published` lists it. Taking it off: remove
 `p9m.publish` and deploy again.
+
+## Backups (when the user asks)
+
+The user turns a sandbox's backups on, sets when they are made, and restores one, on a page of their own: no token may,
+so do not try it with the API. See whether this server makes backups (`GET /backups`):
+
+```sh
+set -a; . ./.p9m/p9m.env; set +a
+curl -s -o /dev/null -w '%{http_code}\n' "$P9M_URL/backups"
+```
+
+`404`: it does not; say so. `303`: give them `<P9M_URL>/backups`, to open in their browser and sign in.

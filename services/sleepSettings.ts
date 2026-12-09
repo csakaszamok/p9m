@@ -2,6 +2,7 @@ import fs from 'fs'
 import { isAdminOwner } from './allowlist'
 import yaml from 'js-yaml'
 import { composeUpService } from './compose'
+import { assertNotHeld } from './hold'
 import { nudgeTraefik } from './project'
 import { parseDuration } from './duration'
 import { sandboxParent } from './sandboxPaths'
@@ -159,8 +160,9 @@ export async function updateSleepSettings(
 ): Promise<SleepSettings> {
   const before = fs.readFileSync(composePath, 'utf8')
   const after = withSleepSettings(before, name, changes)
-  fs.writeFileSync(composePath, after)
   const idleChanged = readSleepSettings(before, name).idle_timeout !== readSleepSettings(after, name).idle_timeout
+  if (idleChanged && status === 'running') assertNotHeld(composePath) // before anything is changed
+  fs.writeFileSync(composePath, after)
   if (idleChanged && status !== 'deep_sleep') {
     await composeUpService(composePath, 'socat', status === 'running')
     await nudgeTraefik()

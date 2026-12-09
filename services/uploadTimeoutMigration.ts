@@ -2,6 +2,7 @@ import fs from 'fs'
 import { restartIfRunning } from './docker'
 import { withVhostTimeout } from './frpsApi'
 import { entriesIn, listSandboxDirs } from './sandboxPaths'
+import { skipHeld } from './hold'
 
 /**
  * Before 0.21.10 frps gave up on an app that took more than 60 seconds to answer (its default). Gives the sandboxes
@@ -17,6 +18,7 @@ export async function migrateVhostTimeout(flatDir?: string): Promise<string[]> {
     try { original = fs.readFileSync(tomlPath, 'utf8') } catch { continue }
     const next = withVhostTimeout(original)
     if (next === null) continue
+    if (skipHeld('timeout', name, dir)) continue
     try {
       fs.writeFileSync(tomlPath, next)
       await restartIfRunning(`${name}-frps`)

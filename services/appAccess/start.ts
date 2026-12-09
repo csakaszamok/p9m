@@ -53,13 +53,14 @@ export async function startResponse(req: Request, deps: Partial<StartDeps> = {})
   return new Response(null, { status: 302, headers: { location: landing.toString(), 'cache-control': 'no-store' } })
 }
 
-// The /p9m:init approval page sends the visitor through sign-in too, and a sandbox's terminal (/p9m:teleport's link)
+// The /p9m:init approval page sends the visitor through sign-in too, the Backups page, and a sandbox's terminal (/p9m:teleport's link)
 const ACTIVATE = '/activate?'
+const BACKUPS = '/backups'
 const TERMINAL = /^\/sandboxes\/[A-Za-z0-9_.-]+\/terminal(\?|$)/
 
-/** Where to go after signing in: only back to /auth/app/start, /activate or a sandbox's terminal, from the signed cookie they set, nowhere else. */
+/** Where to go after signing in: only back to /auth/app/start, /activate, the Backups page or a sandbox's terminal, from the signed cookie they set, nowhere else. */
 export function nextAfterSignIn(req: Request): string | null {
   const v = readNext(getCookie(req, NEXT_COOKIE))
   // No control characters: the value becomes a Location header
-  return v && (v.startsWith(START) || v.startsWith(ACTIVATE) || TERMINAL.test(v)) && !/[\u0000-\u001f\u007f]/.test(v) ? v : null
+  return v && (v.startsWith(START) || v.startsWith(ACTIVATE) || v === BACKUPS || TERMINAL.test(v)) && !/[\u0000-\u001f\u007f]/.test(v) ? v : null
 }

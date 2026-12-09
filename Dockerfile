@@ -4,7 +4,7 @@ RUN apk add --no-cache python3 make g++ docker-cli docker-cli-compose
 WORKDIR /app
 # Node resolves names (and reads files) on this many threads, 4 by default: a few slow lookups held up the rest
 ENV UV_THREADPOOL_SIZE=16
-RUN npm install --no-save dockerode@^5.0.1 node-forge@^1.3.1 js-yaml@^4.3.2 bcryptjs@^3.0.3 openid-client@^6 ws@^8
+RUN npm install --no-save dockerode@^5.0.1 node-forge@^1.3.1 js-yaml@^4.3.2 bcryptjs@^3.0.3 openid-client@^6 ws@^8 croner@^11
 COPY ecosystem.config.cjs ./
 COPY server.ts ./
 COPY routes ./routes
@@ -21,6 +21,8 @@ COPY traefik ./assets/traefik
 COPY scripts/install-assets.sh ./assets/install-assets.sh
 # Run on the server: docker compose exec p9m node /app/scripts/clone-sandbox.mjs
 COPY scripts/clone-sandbox.mjs ./scripts/clone-sandbox.mjs
+# After losing the server: docker compose exec p9m node /app/scripts/restore-backups.mjs list
+COPY scripts/restore-backups.mjs ./scripts/restore-backups.mjs
 COPY scripts/export-app.mjs scripts/export-compose.mjs scripts/export-restore.sh ./scripts/
 COPY ui ./ui
 # Purgatorium's own package.json (its version for the topbar); /app/package.json is the base image's

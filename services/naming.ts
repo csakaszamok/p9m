@@ -11,6 +11,9 @@ export function sandboxName(raw: string): string {
   return `${sandboxPrefix()}-${raw}`
 }
 
+/** A raw name a new sandbox may have. */
+export const RAW_NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/
+
 /** The raw name (what URLs are built from) of a sandbox name, or null if it has no known prefix. */
 export function rawNameOf(name: string): string | null {
   const p = sandboxPrefix()

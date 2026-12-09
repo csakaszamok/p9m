@@ -13,6 +13,7 @@ export async function mountRoute(req: Request, p: Principal, change: (name: stri
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'error'
     if (err instanceof MountError) return Response.json({ error: msg }, { status: err.status })
+    if ((err as { code?: string }).code === 'HELD') return Response.json({ error: msg }, { status: 409 })
     if (msg.includes('not found')) return Response.json({ error: msg }, { status: 404 })
     if (msg.includes('Invalid sandbox name')) return Response.json({ error: msg }, { status: 400 })
     return Response.json({ error: msg }, { status: 500 })

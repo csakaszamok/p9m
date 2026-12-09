@@ -5,6 +5,7 @@ import { removeProjectContainers, nudgeTraefik } from './project'
 import { parseDuration } from './duration'
 import { sandboxParent } from './sandboxPaths'
 import { rememberLastRunning } from './lastRunning'
+import { holdOf, resumeDone } from './hold'
 
 export type SandboxStateLike = SandboxState
 
@@ -51,14 +52,22 @@ async function takeDown(name: string): Promise<void> {
 
 /** Deep sleep on request (the "Deep sleep" button): right away, also for a running sandbox. */
 export async function deepSleepNow(name: string): Promise<void> {
+  resumeDone(name)
+  await takeDownNow(name)
+  console.log(`[deep-sleep] ${name} put into deep sleep on request`)
+}
+
+/** The same, also for a held sandbox: without its containers nothing can start it (a restore). */
+export async function takeDownNow(name: string): Promise<void> {
   // Its containers go: keep when it last ran (now, if it was running)
   const state = await getSandboxState(name).catch(() => null)
   if (state) rememberLastRunning(`${sandboxParent(name)}/${name}`, state.status === 'running' ? new Date().toISOString() : state.finishedAt)
   await takeDown(name)
-  console.log(`[deep-sleep] ${name} put into deep sleep on request`)
 }
 
 async function deepSleepSandbox(name: string, now: Date): Promise<void> {
+  // Stopped for a backup or a restore, which starts it again
+  if (holdOf(name)) return
   // Re-check: Sablier may have started it since the scan.
   const state = await getSandboxState(name)
   if (!state || !isDeepSleepDue(state, now)) return

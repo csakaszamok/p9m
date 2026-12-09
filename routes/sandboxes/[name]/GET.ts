@@ -20,6 +20,8 @@ import { mountsOf, hostMountRoots } from '../../../services/hostMounts'
 import { readGrants, alsoHosts, inactiveGrants, activeGrants } from '../../../services/appNames'
 import { markStarted } from '../../../services/docker'
 import { isCreating } from '../../../services/wake'
+import { backupConfig } from '../../../services/backup/config'
+import { backupBrief, saidFor } from '../../../services/backup/view'
 
 export const openapi = {
   mcp: { name: 'get_sandbox' },
@@ -28,7 +30,7 @@ export const openapi = {
   security: [{ bearerAuth: [] }],
   parameters: [{ name: 'include_keys', in: 'query', required: false, description: "true: also the Docker client certificates and private key (ca_cert, client_cert, client_key). Leave it out for an agent: the Claude Code plugin's setup_project_dir writes them to disk without them passing through the model", schema: { type: 'boolean' } }],
   responses: {
-    200: { description: 'Sandbox record (the Docker client keys only with include_keys=true); apps: each link with answers true/false (null when not running) and access (p9m.access: public, domain, invited or owner; access_invalid when its label is not one; for invited, allow: its p9m.allow, allow_invalid when that label is not valid, invited_needs_hub when the Hub is off; allow_ignored: p9m.allow on an app that is not invited); apps_stale: true when the sandbox runs but did not answer just now (a busy server), and apps are the ones it last had; starting: true after it started, until its apps have all answered (at most 90 s): one that does not answer yet is on its way; mounts: the host folders mounted into it (the admin also gets host_mount_roots); app_names: the names without its prefix the admin granted it (app_names_inactive: those that clash now, with the reason); apps[].also: the short addresses an app answers at; created_in_ms: how long its create took, until its apps answered (none for one made before 0.18.2)' },
+    200: { description: 'Sandbox record (the Docker client keys only with include_keys=true); apps: each link with answers true/false (null when not running) and access (p9m.access: public, domain, invited or owner; access_invalid when its label is not one; for invited, allow: its p9m.allow, allow_invalid when that label is not valid, invited_needs_hub when the Hub is off; allow_ignored: p9m.allow on an app that is not invited); apps_stale: true when the sandbox runs but did not answer just now (a busy server), and apps are the ones it last had; starting: true after it started, until its apps have all answered (at most 90 s): one that does not answer yet is on its way; mounts: the host folders mounted into it (the admin also gets host_mount_roots); app_names: the names without its prefix the admin granted it (app_names_inactive: those that clash now, with the reason); apps[].also: the short addresses an app answers at; created_in_ms: how long its create took, until its apps answered (none for one made before 0.18.2); backup (only while backups are on on the server): { enabled, last_success, problem }, the rest in GET /sandboxes/:name/backups' },
     401: { description: 'Unauthorized' },
     404: { description: 'Sandbox not found' }
   }
@@ -68,9 +70,10 @@ export default async (req: Request): Promise<Response> => {
     const hub = { enabled: hubEnabled(), url: hubEnabled() ? hubUrl() : null, published: remembered?.apps.map(a => a.id) ?? [], unlinked: remembered?.unlinked ?? [], bad_image: remembered?.bad_image ?? [], owner_only: remembered?.owner_only ?? [] }
     // Not running: when it last ran (asleep: its container's stop time; deep sleep: remembered, or estimated)
     const last = await lastRunningOf(name, sandbox.status)
+    const config = backupConfig()
     const ssh = sandbox.ssh ? { address: `${rawNameOf(name) ?? name}-shell-tcp.${domain}:443`, user: 'root', keys: sshKeyCount(name), generated_key: hasGeneratedKey(name), host_keys: sshHostKeys(name) } : null
     // Being created: its half-made containers would read as asleep or deep sleep
-    return Response.json({ ...info, ...(isCreating(name) ? { status: 'creating' } : {}), ...(await sleepTimes(name)), idle_timeout: sleepSettingsOf(name).idle_timeout ?? null, tcp_urls, tcp_addresses, apps, ssh, docker_access: dockerAccessInfo(name, sandbox.status), limits: limitsOf(name), disk: diskOf(name), usage: sandbox.status === 'running' ? usageOf(name) : null, hub, last_running_at: last.at, last_running_estimated: last.estimated, mounts: mountsOf(name), app_names: readGrants(name), app_names_inactive: inactiveGrants(name), ...(p.role === 'admin' ? { host_mount_roots: hostMountRoots() } : {}) })
+    return Response.json({ ...info, ...(isCreating(name) ? { status: 'creating' } : {}), ...(await sleepTimes(name)), idle_timeout: sleepSettingsOf(name).idle_timeout ?? null, tcp_urls, tcp_addresses, apps, ssh, docker_access: dockerAccessInfo(name, sandbox.status), limits: limitsOf(name), disk: diskOf(name), usage: sandbox.status === 'running' ? usageOf(name) : null, hub, last_running_at: last.at, last_running_estimated: last.estimated, mounts: mountsOf(name), app_names: readGrants(name), app_names_inactive: inactiveGrants(name), ...(p.role === 'admin' ? { host_mount_roots: hostMountRoots() } : {}), ...(config ? { backup: backupBrief(name, saidFor(p, config)) } : {}) })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'error'
     if (msg.includes('not found')) return Response.json({ error: msg }, { status: 404 })

@@ -3,6 +3,7 @@ import yaml from 'js-yaml'
 import { composeCreate, composeUp } from './compose'
 import { getSandboxState } from './docker'
 import { entriesIn, listSandboxDirs } from './sandboxPaths'
+import { skipHeld } from './hold'
 import { runtimeImages } from './networkMigration'
 import { DOCKER_LOGS } from './sandbox'
 import { kataNewEnough, kataVersion, MIN_KATA } from './kataVersion'
@@ -11,11 +12,12 @@ import { MIN_SYSBOX, sysboxNewEnough, sysboxVersion, versionText } from './sysbo
 type Compose = { services?: Record<string, { image?: unknown } | undefined> }
 
 /** foxglove's version from an image tag (`…/foxglove:0.11.0-sysbox` → [0, 11, 0]); null for any other image. */
-function foxgloveVersion(image: unknown): number[] | null {
+export function foxgloveVersion(image: unknown): number[] | null {
   const m = typeof image === 'string' ? /\/foxglove:(\d+)\.(\d+)\.(\d+)-\w+$/.exec(image) : null
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
 }
-const older = (a: number[], b: number[]) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
+/** Below 0: a is older than b. */
+export const older = (a: number[], b: number[]) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
 
 /**
  * A sandbox's compose file with the runtime's sandbox image of the same kind (-dind, -sysbox) when its own foxglove is
@@ -84,6 +86,7 @@ export async function migrateSandboxImage(flatDir?: string, allImages: Record<st
       if (rotated !== null) fs.writeFileSync(daemonPath, rotated)
       continue
     }
+    if (skipHeld('image', name, dir)) continue
     try {
       if (rotated !== null) fs.writeFileSync(daemonPath, rotated)
       fs.writeFileSync(composePath, next)

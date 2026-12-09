@@ -1,6 +1,13 @@
 import { describe, it, expect } from 'vitest'
 import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings } from '../../services/configWarnings'
 
+describe('backups', () => {
+  it('warns when a repository has no password', () => {
+    expect(insecureConfigWarnings({ BACKUP_REPOSITORY: 's3:x' }).join()).toContain('BACKUP_PASSWORD')
+    expect(insecureConfigWarnings({ BACKUP_REPOSITORY: 's3:x', BACKUP_PASSWORD: 'p' })).toEqual([])
+  })
+})
+
 describe('the registry', () => {
   it('warns while anyone can pull', () => {
     expect(insecureConfigWarnings({ REGISTRY_PUBLIC_PULL: 'true' }).join()).toContain('REGISTRY_PUBLIC_PULL')

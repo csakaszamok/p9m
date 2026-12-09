@@ -1,5 +1,7 @@
 import { appsDomain } from "./services/domains";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
+import { recoverBackups } from "./services/backup/run";
+import { startBackupScheduler } from "./services/backup/scheduler";
 import { startDeepSleepScheduler } from "./services/deepSleep";
 import { startAccessRefresher } from "./services/appAccess/traefik";
 import { internalOnly, internalListenAddress, INTERNAL_NETWORK, INTERNAL_PORT } from "./services/appAccess/internal";
@@ -372,13 +374,16 @@ for (const w of resourceDefaults().warnings) console.warn(`[resources] ${w}`);
 for (const w of subnetPool().warnings) console.warn(`[subnets] ${w}`);
 // Sandboxes whose install directory was moved or renamed: point their mounts at the current directory; then those
 // made under another apps domain (APPS_DOMAIN set or changed): their apps under the current one
-migrateHostPaths().catch(err => console.error("[paths] migration failed:", err))
+const migrate = () => migrateHostPaths().catch(err => console.error("[paths] migration failed:", err))
   .then(() => migrateAppsDomain()).catch(err => console.error("[apps-domain] migration failed:", err))
   .then(() => migrateReadOnlyMounts()).catch(err => console.error("[mounts] migration failed:", err))
   .then(() => migrateIsolatedNetwork()).catch(err => console.error("[network] migration failed:", err))
   .then(() => migrateSandboxImage()).catch(err => console.error("[image] migration failed:", err))
   .then(() => migrateLogLimits()).catch(err => console.error("[logs] migration failed:", err))
   .then(() => migrateVhostTimeout()).catch(err => console.error("[timeout] migration failed:", err));
+// Around them: sandboxes an earlier Purgatorium had stopped for a backup are let go, and started again once migrated
+// Only then new backups: until then one could be taken for such a one
+recoverBackups(migrate).catch(err => console.error("[backup] recovery failed:", err)).then(() => startBackupScheduler());
 for (const warning of [...insecureConfigWarnings(process.env), ...hostMountWarnings(process.env)]) console.warn(warning);
 
 

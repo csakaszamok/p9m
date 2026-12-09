@@ -1,0 +1,13 @@
+import { pageSession } from '../../services/ui/layout'
+import { backupsPage, signIn } from '../../services/ui/backupsPage'
+import { backupConfig } from '../../services/backup/config'
+import { onAdminHost, userUrl } from '../../services/userHost'
+
+/** The owners' Backups page: they have no other web UI, and no token may do this. */
+export default async (req: Request): Promise<Response> => {
+  const config = backupConfig()
+  if (!config) return new Response('Not found', { status: 404 })
+  const session = pageSession(req)
+  if (session?.role !== 'admin' && onAdminHost(req)) return new Response(null, { status: 303, headers: { location: `${userUrl()}/backups`, 'cache-control': 'no-store' } })
+  return session ? backupsPage(req, session, config) : signIn()
+}

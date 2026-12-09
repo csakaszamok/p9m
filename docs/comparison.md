@@ -39,7 +39,7 @@ Purgatorium gives a team what these give one developer, on hardware the team alr
 | What you deploy | Mostly one service per app (Vercel: request-driven functions, also from a Dockerfile); Fly.io's Docker Compose support is basic | A whole `docker-compose.yml`, as it is, with its own Docker daemon |
 | Idle apps | Railway, Render (free tier) and Fly.io can scale to zero; otherwise they run and are billed | Sleep by default, wake on the next request |
 | Many people on one account | A team plan; everyone sees the team's projects | Everyone sees only their own sandboxes; tokens limited to one sandbox |
-| Production features | Global edge, autoscaling, managed databases, backups, zero operations | None of these: one host, you run it |
+| Production features | Global edge, autoscaling, managed databases, backups, zero operations | Scheduled, encrypted [backups](backups.md) of each sandbox, off the server; none of the rest: one host, you run it |
 
 **Pick a cloud PaaS** for an app in production that has to scale and be up at 3 a.m. without you. **Pick Purgatorium** for the many apps before that point: experiments, demos, internal tools, vibe-coded apps, test environments, and for whatever must not leave the company network.
 
@@ -55,7 +55,7 @@ These also run on your own server, but they are built for **one team running its
 | Idle apps | sleep | keep running | keep running | keep running |
 | Roles and access control | free | free (admin, member) | free (owner, admin, member); custom roles in Enterprise | basic in CE, RBAC paid |
 | For agents | an MCP server, a Claude Code plugin, tokens limited to one sandbox | an MCP server (`/mcp`; read-only at first, deploys in later releases) | an MCP server (`Dokploy/mcp`, also deploys) | none built in |
-| A preview per pull request | not yet ([roadmap](roadmap.md)) | yes (GitHub, GitLab, Bitbucket, Gitea) | yes (GitHub) | no |
+| A preview per pull request | no | yes (GitHub, GitLab, Bitbucket, Gitea) | yes (GitHub) | no |
 
 On a shared Docker daemon, anyone who may deploy an arbitrary compose file can, for example, bind-mount host paths or attach to another project's network: the separation in the dashboard does not reach the daemon.
 
@@ -71,7 +71,7 @@ These come up in the same searches ("sandbox", "dev environment", "AI agent"), b
 ## Where Purgatorium is weaker
 
 1. **Isolation against hostile code needs the `kata` runtime and a KVM host.** The `dind` runtime runs the sandbox `privileged`: root inside a sandbox can escape to the host. That is fine for colleagues and their own agents, not for strangers. The `sysbox` runtime removes `privileged` and is used in production, but still shares the host's kernel. The **`kata`** runtime puts each sandbox in a lightweight VM with its own kernel, but needs a host with KVM (not a plain VPS), is x86_64 only, and leaves a residual risk on the host ([Security](security.md#the-kata-runtime-a-vm-per-sandbox)).
-2. **One host for now.** No multi-host scheduling and no warm pool; a new sandbox takes about 10 seconds once its images are pulled (the first one on a new server a minute or two), a wake from deep sleep about 30. **Kubernetes support** is on the roadmap.
+2. **One host for now.** No multi-host scheduling and no warm pool; a new sandbox takes about 10 seconds once its images are pulled (the first one on a new server a minute or two), a wake from deep sleep about 30. **Several servers** under one Purgatorium are a goal on the [roadmap](roadmap.md).
 3. **Sleep stops the containers.** On wake the stack restarts by its restart policies; what was only in memory is gone.
 4. **Missing pieces:** no teams yet (a sandbox has one owner), no hard disk quota (only a warning above a disk limit; CPU and memory limits exist), no egress rules, no SDK (a REST API with an [OpenAPI document](api.md#openapi-and-clients) to generate a client from, the Docker CLI and [agent-guide.md](agent-guide.md)).
 5. **A young, small project:** no community yet, no external security audit.

@@ -56,6 +56,11 @@ describe('/auth/app/start', () => {
     expect(nextAfterSignIn(next(signNext('//evil.example.com/activate?')))).toBeNull()
     expect(nextAfterSignIn(next(encodeURIComponent('/activate?code=BCDF-GHJK')))).toBeNull()
   })
+  it('after sign-in: also back to the Backups page', () => {
+    const next = (v: string) => new Request('https://p9m.example.com/', { headers: { cookie: `p9m_next=${v}` } })
+    expect(nextAfterSignIn(next(signNext('/backups')))).toBe('/backups')
+    for (const other of ['/backups/x', '/backupsx', '//evil.example.com/backups']) expect(nextAfterSignIn(next(signNext(other)))).toBeNull()
+  })
   it("after sign-in: also back to a sandbox's terminal (/p9m:teleport's link), and nowhere near it", async () => {
     const next = (v: string) => new Request('https://p9m.example.com/', { headers: { cookie: `p9m_next=${v}` } })
     const link = '/sandboxes/p9m-shop/terminal?container=claude&resume=0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b&dir=/home/agent/workspace/shop'

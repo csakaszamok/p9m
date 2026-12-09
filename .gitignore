@@ -42,6 +42,9 @@ dynamic/tls.yml
 dynamic/errors.yml
 .vscode/
 
+# Backup credentials (storage.env, ssh/)
+/backup/
+
 # MkDocs build output (mkdocs build)
 site/
 

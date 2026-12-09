@@ -10,7 +10,8 @@ export const openapi = {
   responses: {
     200: { description: 'Sandbox restarted' },
     401: { description: 'Unauthorized' },
-    404: { description: 'Sandbox not found' }
+    404: { description: 'Sandbox not found' },
+    409: { description: 'The sandbox is being backed up or restored' }
   }
 }
 
@@ -25,6 +26,7 @@ export default async (req: Request): Promise<Response> => {
     return Response.json({ status: 'restarted', name })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'error'
+    if ((err as { code?: string }).code === 'HELD') return Response.json({ error: msg }, { status: 409 })
     if (msg.includes('not found')) return Response.json({ error: msg }, { status: 404 })
     return Response.json({ error: msg }, { status: 500 })
   }

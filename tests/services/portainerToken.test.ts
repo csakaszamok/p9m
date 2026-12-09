@@ -1,5 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
 import { portainerAccess, type PortainerCall } from '../../services/portainerToken'
+import type { Hold } from '../../services/hold'
+
+let hold: Hold | null = null
+vi.mock('../../services/hold', async orig => ({ ...(await orig<typeof import('../../services/hold')>()), holdOf: () => hold }))
 
 const URL_ = 'https://shop-portainer.lvh.me'
 const sandbox = (over: Record<string, unknown> = {}) => ({
@@ -75,5 +79,19 @@ describe('portainerAccess', () => {
     expect(slow).toEqual({ skipped: expect.stringMatching(/did not answer/) })
     const broken = await portainerAccess(sandbox({ status: 'deep_sleep' }), 'x', { call: fakePortainer().call, wake: async () => { throw new Error('compose up failed') }, ...fast })
     expect(broken).toEqual({ skipped: expect.stringMatching(/compose up failed/) })
+  })
+
+  // Each request goes through Sablier, which would start it
+  it('stops asking once the sandbox is held for a backup', async () => {
+    const p = fakePortainer({ waitingFor: 1e9 })
+    const call: PortainerCall = async (...args) => {
+      const answer = await p.call(...args)
+      if (p.calls.length === 3) hold = { reason: 'backup', since: '', wasRunning: true, wakeAfter: false }
+      return answer
+    }
+    try {
+      expect(await portainerAccess(sandbox(), 'x', { call, wake: async () => {}, ...fast })).toEqual({ skipped: expect.stringContaining('being backed up') })
+    } finally { hold = null }
+    expect(p.calls).toHaveLength(3)
   })
 })

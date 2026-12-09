@@ -2,6 +2,7 @@ import { parseHostMountRoots } from './hostMounts'
 import { adminLoginEnabled } from './loginGuard'
 import { openSignInWarning } from './allowlist'
 import { publicPullOn } from './registryAccess'
+import { backupWarnings } from './backup/config'
 
 /**
  * Local-dev defaults that must not survive into a publicly reachable
@@ -27,6 +28,7 @@ export function insecureConfigWarnings(env: NodeJS.ProcessEnv = process.env): st
     // Older env.example files had it on, so it may be nobody's choice
     warnings.push('WARNING: REGISTRY_PUBLIC_PULL is on: anyone who reaches the registry can pull the sandboxes\' images without a login. Set it to false unless that is what you want.')
   }
+  warnings.push(...backupWarnings(env))
   return warnings
 }
 

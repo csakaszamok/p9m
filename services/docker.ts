@@ -22,7 +22,7 @@ export function _resetHostSandboxesDirCache(): void {
 const normalize = (p: string) => p.replace(/\\/g, '/').replace(/\/$/, '')
 
 /** The host path of p9m's own mount on `destination`, or null when it cannot be told. */
-async function ownMountSource(destination: string): Promise<string | null> {
+export async function ownMountSource(destination: string): Promise<string | null> {
   try {
     const info = await docker.getContainer(selfContainerId()).inspect()
     const mount = (info.Mounts as Array<{ Destination: string; Source: string }>).find(m => m.Destination === destination)

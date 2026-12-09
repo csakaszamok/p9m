@@ -1,0 +1,176 @@
+# Backups
+
+A sandbox can be backed up on a schedule, to storage off the server, and restored from the browser: in place, or as a new sandbox. **Whoever owns the sandbox decides** whether it is backed up and when. The backups are made with [restic](https://restic.net): encrypted, and storing only what changed since the last one.
+
+A consistent backup needs the sandbox stopped, so the owner picks a time when that is fine. Most of the data is uploaded in the two hours before, while the sandbox runs; at the chosen time it stops, the rest goes up, and it starts again, usually within a minute or two. A sandbox that is asleep is backed up without being started.
+
+Backups are off until the admin sets up the storage, and off for each sandbox until its owner turns them on. They are not the [archive](archive.md) made when a sandbox is deleted, nor a [copy](copy-sandbox.md): those stay as they are.
+
+## For owners
+
+The **Backups** page is on the users' address: `https://sbx.<domain>/backups` (`USER_HOST`). Sign in there in the browser. Ask Claude Code about backups and it gives the link. Only the owner, signed in on that page, can turn backups on or restore one: no token and no coding agent can. Agents can read the state (see [API](#api)).
+
+The page lists your sandboxes, each with its backups:
+
+```
+shop    On   Every day at 03:00 Europe/Budapest      [Change…]
+Last    9 Dec 03:04, stopped for 1 min 10 s          [Back up now]
+Backups 9 Dec 03:04                                  [Restore…]
+        8 Dec 03:03                                  [Restore…]
+```
+
+**Turn on…** offers *every day* at a time, *every week* on a day at a time, or *cron* (five fields: minute, hour, day, month, weekday). The time zone is your browser's when you save, and is shown with the schedule. Turning backups on says what it means:
+
+> At this time the sandbox stops, usually for a minute or two. What was only in memory is lost, and a container without a restart policy does not start again by itself. Its data goes, encrypted, to the storage the administrator set up.
+
+Turning them on is also your permission for the data to go to that storage. The first upload starts at once, while the sandbox runs; the first stop is at the chosen time. **Back up now** makes the first backup at once instead.
+
+- **Turn off** stops new backups. The backups it has are kept.
+- **Back up now** makes one at once, whatever the time and the schedule.
+- The administrator limits how often (`BACKUP_MIN_INTERVAL`, a day by default): a schedule that fires more often is refused. **Back up now** is not limited.
+- A failed or missed backup shows ⚠ with the reason. *Missed* means its stop could not begin within an hour of the chosen time (the upload was not done, the queue was too long, or Purgatorium was down); the upload goes on, so the next one is quicker. *Nothing new*: it was not started since its last backup.
+- A visit to one of its addresses while it is backed up gets a waiting page (*being backed up*), and the app once that is done. A sandbox that was asleep and visited meanwhile is woken afterwards.
+- A backup gives up after `BACKUP_MAX_STOP` (30 minutes by default) and starts the sandbox again; what was uploaded counts for the next one.
+
+### Restoring
+
+**Restore…** next to a backup offers two ways:
+
+- **As a new sandbox** (the default, since it loses nothing): give it a name. It is made with the backup's data, and left stopped. It needs a free running place while it is made, as any new sandbox does. Before you start it, check its apps' settings: they may write to the same outside database, or send the same mail, as the original.
+- **In place:** the sandbox goes back to that moment. Type its name to confirm. What it holds now is backed up first, and that backup is kept for seven days in addition to the others; it is listed with the date it is kept until. Its name, addresses, certificates, keys, tokens and settings stay as they are now, and so do secrets brought with `/p9m:teleport`. It is started again if it was running.
+
+A restore goes before every backup that waits. While it runs, the sandbox cannot be started. **If it fails half way, the sandbox stays stopped**: the page says so, and offers the same or another backup to restore. A visit then gets *Sandbox is stopped*.
+
+A backup can be restored only onto the same runtime, and only if this server's sandbox image is the backup's or newer. A sandbox made from a template the server no longer has cannot be restored as new until the administrator puts the template back.
+
+To get a single file back, restore as a new sandbox and take the file from there.
+
+### Deleted sandboxes
+
+When you delete a sandbox that has backups, they are kept for `BACKUP_KEEP_DELETED` (30 days by default). They are listed below your other sandboxes, under *Deleted sandboxes*, with the date they are kept until, and can be restored as a new sandbox. A new sandbox with the deleted one's name sees none of its backups.
+
+## For the admin
+
+### Setting up the storage
+
+One storage for the whole server, in `.env`, then `docker compose up -d`:
+
+| Variable | Default | Description |
+|---|---|---|
+| `BACKUP_REPOSITORY` | (empty: off) | Where the backups go, as restic names it: `s3:https://<host>/<bucket>`, `sftp:<user>@<host>:/<folder>`, another of restic's storages (`b2:`, `azure:`, `gs:`, `rest:`, `swift:`), or the full path of a folder on the host. Empty: backups are off and not shown |
+| `BACKUP_PASSWORD` | (empty) | The key the backups are encrypted with. With a repository but no password backups stay off, and Purgatorium warns at start |
+| `BACKUP_MIN_INTERVAL` | `24h` | How close together two scheduled backups of a user's sandbox may be. The admin's own sandboxes are not limited |
+| `BACKUP_KEEP` | `7` | Backups kept per sandbox |
+| `BACKUP_KEEP_DELETED` | `30d` | How long a deleted sandbox's backups are kept |
+| `BACKUP_MAX_STOP` | `30m` | The longest a backup may keep a sandbox stopped |
+
+The storage's own credentials go in `backup/storage.env`, next to `docker-compose.yml`, as `KEY=value` lines. They are given to restic's container as its environment, and to nothing else. For SFTP, put the private key and a `known_hosts` file in `backup/ssh/` (mounted as restic's `~/.ssh`).
+
+An S3 example:
+
+```bash
+# .env
+BACKUP_REPOSITORY=s3:https://s3.eu-central-1.amazonaws.com/acme-p9m-backups
+BACKUP_PASSWORD=<a long random string>
+```
+
+```bash
+# backup/storage.env (chmod 600)
+AWS_ACCESS_KEY_ID=<access key>
+AWS_SECRET_ACCESS_KEY=<secret key>
+```
+
+**Make the bucket first**: restic waits for a bucket that does not exist, and Purgatorium gives up on the storage after five minutes. In an existing bucket Purgatorium makes the repository itself, with the first backup.
+
+!!! danger "Keep `BACKUP_PASSWORD` somewhere other than this server"
+    **Without it the backups are unreadable**, by you as well. If the server is lost, `.env` is lost with it. Keep a copy in a password manager or a safe, together with the storage's credentials.
+
+**Use storage the server cannot erase.** Whoever takes over the server has `storage.env`, and could delete the backups with it. Turn on S3 versioning with a lifecycle rule that removes old versions after a while, or S3 Object Lock, so that deleted backups can be brought back; give the server's key no right to delete versions. A folder on the server's own disk is lost with the server: use it only for another machine's disk mounted there.
+
+Purgatorium remembers, in `data/backup-repositories.json`, every repository it has reached (as a hash: `BACKUP_REPOSITORY` may hold a password). If one of them is later empty or missing (a disk that is not mounted, an emptied bucket), backups fail instead of starting a fresh repository there. To start a new one on purpose, delete that file: **it forgets every remembered repository**.
+
+`check-host.sh`, run in the Purgatorium folder, warns while backups are off.
+
+### What is backed up, and what is not
+
+A backup holds every volume of the sandbox's compose project (its own Docker's images, containers and volumes, and `/root`, `/home`, `/srv`, `/opt`), and the files of its folder in `opt/sandboxes` (its compose file, certificates, keys and settings), with a manifest of its owner, runtime, template, limits and sleep times.
+
+Not in it:
+
+- `claude_secrets`, the secrets a project brought with `/p9m:teleport`: never backed up, emptied or loaded. Teleport again into a sandbox restored elsewhere.
+- The sandbox's SSH host keys: a sandbox made from a backup gets new ones.
+- Host folders the admin mounted into it (Mounts): the page says *Not backed up: the server's folders mounted into it*.
+- What was only in memory.
+- **Purgatorium's own folders**: `data/`, `.env`, `certs/`, `backup/`, `dynamic/`, `opt/archive/` and the registry's images (the `registry_data` volume). Save them by other means, if you need more than the sandboxes after losing the server: the [restore below](#after-losing-the-server) needs only the backups and the settings.
+
+### When they run
+
+- The **upload ahead** of a running sandbox starts two hours before its chosen time; for a first backup, as soon as backups are turned on. At most two at once.
+- The **stop** begins at the chosen time, at the latest an hour after it; at most two at once. It stops the sandbox, uploads what changed since the upload ahead, and starts it again. A sandbox that is asleep or in deep sleep is not started afterwards, and is backed up whenever its turn comes.
+- While stopped for a backup, a sandbox keeps its running place, so starting it again cannot be refused.
+- If it is started meanwhile (a visit that came just as it stopped), that backup is void and is made again.
+- **If Purgatorium stops during a backup**, at its next start it removes restic's leftover container and starts the sandboxes it had stopped. A sandbox being restored stays stopped, as a failed restore.
+- Deleting a sandbox ends its backup or restore first.
+
+After each backup the older ones go: `BACKUP_KEEP` per sandbox, and a deleted sandbox's after `BACKUP_KEEP_DELETED`. Deleted means that this Purgatorium recorded its deletion (in `data/backups-deleted.json`): the backups of a sandbox that merely is not on this server are never removed. Weekly, when no backup is due for three hours, the **upkeep** frees space (`restic prune`) and checks the repository and 5% of its data (`restic check`). One that failed is tried again after a day; after 14 days without one that went well it waits only for 30 quiet minutes. How the last one went is in `data/backup-upkeep.json`.
+
+### The admin's panel and overview
+
+On a sandbox panel's **Details** tab, the admin has the same **Backups** section as the owner's page. The admin turns on backups only for the admin's own sandboxes (a user turns on theirs on their page), and can turn anyone's off, back one up now, and restore one in place. A user's sandbox is restored as a new one only with its owner's permission, as for [copying](copy-sandbox.md#the-owners-permission); a user's deleted sandbox only by its owner. The admin's own deleted sandboxes are restored on `/backups`, which the admin's session reaches too.
+
+The **Overview** page has a **Backups** section: every sandbox, whether its backups are on, its last success and its problem, the deleted sandboxes whose backups are kept and until when, and how the last upkeep went. A card at the top says how many sandboxes have a problem, and when the upkeep failed. The sandbox list shows ⚠ after the status of one whose backups have a problem.
+
+### API
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/sandboxes/:name/backups` | On or off, the schedule (`cron`, `time_zone`, `text`), the last backup and restore, the backups, and `can`: what the caller may do now. Anyone who sees the sandbox, tokens too; 404 while backups are off on the server |
+| `PUT` | `/sandboxes/:name/backups` | `{"enabled": true, "cron": "0 3 * * *", "time_zone": "Europe/Budapest"}` turns them on or changes when, from now on; `{"enabled": false}` turns them off. Admin: on only for its own sandboxes |
+| `POST` | `/sandboxes/:name/backups` | Back up now (admin); 202 |
+| `POST` | `/sandboxes/:name/backups/:id/restore` | `{"in_place": true, "confirm": "<its name>"}`: in place; `confirm` is checked when given. `{"as": "<new name>"}`: as a new sandbox. Admin; 202. Another's as new without its owner's permission: 403 `consent_required` with the `url` to send them |
+
+The changing ones are the admin's, with `ADMIN_TOKEN` or signed in: a personal access token only reads, even one the admin made; owners use their page. The sandbox list and record get a short `backup` field (`enabled`, `last_success`, `problem`), and the admin's `GET /sandboxes/summary` a `backups` field (`upkeep`, `deleted`, `problem`). Of the four routes, only `GET` is an MCP tool, `get_sandbox_backups`. Deleted sandboxes have no route: they are restored on `/backups`.
+
+## After losing the server
+
+On a new server, set up Purgatorium with the old one's `BACKUP_REPOSITORY`, `BACKUP_PASSWORD`, `backup/storage.env` (and `backup/ssh/`) and `SANDBOX_PREFIX`, and the templates the sandboxes were made from. Then, in the folder of `docker-compose.yml`:
+
+```bash
+docker compose exec p9m node /app/scripts/restore-backups.mjs list
+```
+
+lists the sandboxes the repository has backups of: name, owner, newest backup, backup id, and whether something of it is here already. It never makes a repository.
+
+```bash
+docker compose exec p9m node /app/scripts/restore-backups.mjs restore p9m-shop p9m-blog
+docker compose exec p9m node /app/scripts/restore-backups.mjs restore --all
+```
+
+restores the newest backup of each one named (by name, name without the prefix, or backup id), or of all of them. Each comes back under its former name and owner, without the owner's permission (it is the same sandbox in its own place), and is left stopped; the owner's sandbox quota is not applied. It refuses a name that exists here. An owner who cannot sign in to this server is refused: add them to `OIDC_ALLOWED_*` first. A name that several sandboxes had (one deleted, then the name used again) needs the backup id from `list`. The exit code is 0 when all were restored, 1 when any was not, 2 for a wrong command line.
+
+What comes back: the data, the backup id and schedule, the app names it was granted (one that clashes here is listed, not active), the SSH keys it was made with, the passwords its template generated, and its template's stack. What is new: its certificates, SSH host keys, generated SSH key (download it again), tokens and registry password. A project tied to it with `/p9m:init` needs `/p9m:init` again. The owner's own SSH keys come back only with the old `data/ssh-keys.json`. Host folders it had mounted are only listed: add them again under Mounts, since this server's folders may differ.
+
+**`--all` also brings back sandboxes deleted on the old server** whose backups were still kept: the repository does not know of a deletion. Delete them again. `list` shows them like the others, usually with an older newest backup.
+
+### The old server must be gone
+
+**Two servers must never write for one sandbox.** So, without more, a sandbox restored by the script is marked as another server's (`foreign` in its `backup.json`): this server makes and forgets none of its backups, and its backups cannot be turned on, nor can it be restored in place (that begins with a backup; only a restore that failed can be done again), until you confirm that the old server will never run again:
+
+```bash
+docker compose exec p9m node /app/scripts/restore-backups.mjs old-server-is-gone p9m-shop
+docker compose exec p9m node /app/scripts/restore-backups.mjs old-server-is-gone --all
+```
+
+That takes the mark off, and turns its backups on if they were on at its last backup, with the same schedule. If you already know the old server is gone, restore with the flag instead:
+
+```bash
+docker compose exec p9m node /app/scripts/restore-backups.mjs restore --all --old-server-is-gone
+```
+
+The repository shows how backups were set at the last backup, not later: if the owner turned them off after it, they come back on. Its owner can turn them off on the page.
+
+A marked sandbox that is deleted here leaves its backups in the storage: this server records no deletion for it, so they are never removed. Confirm with `old-server-is-gone` before deleting one, or remove its backups by hand.
+
+### If a restore stops half way
+
+While the script restores a sandbox, its page shows it as failed: do not delete it then. If a restore fails, or the script is stopped (Ctrl-C), the sandbox stays held, as failed, and does not start. Restore it again in place, on its Backups page (or with the API), or delete it and run the script again. If the script was killed outright, so that it could not note the failure, restoring in place is refused: delete the sandbox and run the script again.

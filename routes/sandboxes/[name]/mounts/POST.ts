@@ -30,7 +30,7 @@ export const openapi = {
     401: { description: 'Unauthorized' },
     403: { description: 'Not the administrator' },
     404: { description: 'Sandbox not found' },
-    409: { description: 'HOST_MOUNT_ROOTS is not set, or Docker refused the mount (e.g. the host folder does not exist): nothing changed' },
+    409: { description: 'HOST_MOUNT_ROOTS is not set, or Docker refused the mount (e.g. the host folder does not exist), or the sandbox is being backed up or restored: nothing changed' },
   },
 }
 

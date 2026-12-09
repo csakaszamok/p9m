@@ -22,6 +22,8 @@ services:
       - ./opt/archive:/opt/archive
       - ./certs:/app/certs:ro
       - ./dynamic:/app/traefik-dynamic
+      # Backup credentials: storage.env (KEY=value lines for the storage) and ssh/ (keys for sftp:)
+      - ./backup:/app/backup:ro
     environment:
       # NOTE: Do NOT set TOKEN here — the base image's global TOKEN gate would block the UI and sign-in.
       # Per-route auth is handled by ADMIN_TOKEN in services/auth.ts instead.
@@ -65,6 +67,13 @@ services:
       # true: anyone can pull images that passed the secret scan, without a login
       REGISTRY_PUBLIC_PULL: ${REGISTRY_PUBLIC_PULL:-false}
       TRAEFIK_DYNAMIC_DIR: /app/traefik-dynamic
+      # Scheduled backups with restic, off while BACKUP_REPOSITORY is empty
+      BACKUP_REPOSITORY: ${BACKUP_REPOSITORY:-}
+      BACKUP_PASSWORD: ${BACKUP_PASSWORD:-}
+      BACKUP_MIN_INTERVAL: ${BACKUP_MIN_INTERVAL:-24h}
+      BACKUP_KEEP: ${BACKUP_KEEP:-7}
+      BACKUP_KEEP_DELETED: ${BACKUP_KEEP_DELETED:-30d}
+      BACKUP_MAX_STOP: ${BACKUP_MAX_STOP:-30m}
       API_TITLE: "Purgatorium API"
       # Host path of ./opt/sandboxes; override only if auto-detect fails (e.g. HOST_SANDBOXES_DIR=C:/m/docker/.../opt/sandboxes).
       HOST_SANDBOXES_DIR: ${HOST_SANDBOXES_DIR:-}

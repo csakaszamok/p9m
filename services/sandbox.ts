@@ -30,6 +30,8 @@ import { concurrency } from './concurrency'
 import { removeOnce, refuseIfRemoving } from './removing'
 import { measurementDone } from './diskUsage'
 import { copySandboxDir } from './sandboxFs'
+import { assertNotHeld, HeldError, holdOf, HOLD_FILE, resumeDone, wakeAfterHold } from './hold'
+import { backupState, MANIFEST_FILE, recordDeleted, STATE_FILE, type BackupState } from './backup/state'
 import { parseComposeText } from './composeCache'
 import { hashPassword } from './registryAuth'
 import { ownHostTaken, uiHost } from './uiHost'
@@ -148,6 +150,16 @@ function readClientCerts(name: string): { ca_cert: string; client_cert: string; 
 function openSleepSession(name: string): void {
   // Up to 2.5 min: the router appears only once socat is healthy (the tunnel is up), which can take a while
   primeSablierSession(name, 150).catch(() => {})
+}
+
+/** Starts a sandbox that does not run (`status`). */
+async function startContainers(name: string, status: string): Promise<void> {
+  const composePath = `${dirOf(name)}/docker-compose.yml`
+  // Its address reaches p9m until the router is back: a waiting page, not "does not reach the sandbox"
+  markWoken(name)
+  // Deep sleep removed the containers: recreate them instead of starting
+  if (status === 'deep_sleep') await composeUp(composePath)
+  else await composeStart(composePath)
 }
 
 /** The sandbox's containers' logs, rotated: an app that logs without end must not fill the sandbox's disk. */
@@ -484,28 +496,32 @@ export const sandboxService = {
     return this.getSandbox(name)
   },
 
-  async stopSandbox(name: string): Promise<void> {
+  /** heldSince: the stop of the hold of that time, not one on purpose: it does nothing once that is over. */
+  async stopSandbox(name: string, heldSince?: string): Promise<void> {
+    if (heldSince === undefined) resumeDone(name)
     await this.getSandbox(name)
     // The session probe of its last start must not reach its router once it is stopped: Sablier would start it again
     await cancelSablierPrime(name)
     try {
-      await composeStop(`${dirOf(name)}/docker-compose.yml`)
+      await composeStop(`${dirOf(name)}/docker-compose.yml`, heldSince)
       removeDynamicConfig(name)
     } finally { sablierStopDone(name) }
   },
 
   /**
    * Wakes a sandbox. Asleep or in deep sleep it takes a running slot (and from deep sleep a slot): refused at
-   * the owner's limit (code LIMIT). `sleep`: one of the owner's running sandboxes to put to sleep first (a swap).
+   * the owner's limit (code LIMIT), and while it is held (HeldError). `sleep`: one of the owner's running sandboxes to
+   * put to sleep first (a swap).
    */
   async startSandbox(name: string, opts: { sleep?: string } = {}): Promise<void> {
     refuseIfRemoving(name)
     const sandbox = await this.getSandbox(name)
     const composePath = `${dirOf(name)}/docker-compose.yml`
+    assertNotHeld(composePath)
     if (sandbox.status === 'running') { await composeStart(composePath); openSleepSession(name); return }
     if (opts.sleep) {
       const other = opts.sleep === name ? null : await this.getSandbox(opts.sleep).catch(() => null)
-      if (!other || other.owner !== sandbox.owner || other.status !== 'running') {
+      if (!other || other.owner !== sandbox.owner || other.status !== 'running' || holdOf(opts.sleep)) {
         throw Object.assign(new Error(`${opts.sleep} is not another running sandbox of the same owner`), { code: 'BAD_SWAP' })
       }
     }
@@ -516,12 +532,16 @@ export const sandboxService = {
     try {
       if (opts.sleep) await this.stopSandbox(opts.sleep)
       refuseIfRemoving(name) // a delete since
-      // Its address reaches p9m until the router is back: a waiting page, not "does not reach the sandbox"
-      markWoken(name)
-      // Deep sleep removed the containers: recreate them instead of starting
-      if (sandbox.status === 'deep_sleep') await composeUp(composePath)
-      else await composeStart(composePath)
+      await startContainers(name, sandbox.status)
     } finally { slot.release() }
+    markWoken(name)
+    openSleepSession(name)
+  },
+
+  /** Starts a sandbox that was held, once it no longer is: past the limits, its place was kept (takesPlace in quota.ts). */
+  async resumeSandbox(name: string): Promise<void> {
+    refuseIfRemoving(name)
+    await startContainers(name, (await this.getSandbox(name)).status)
     markWoken(name)
     openSleepSession(name)
   },
@@ -531,10 +551,14 @@ export const sandboxService = {
     const sandbox = await this.getSandbox(name)
     // Restarting a stopped sandbox wakes it: within the owner's limits, like any wake
     if (sandbox.status !== 'running') return this.startSandbox(name)
+    assertNotHeld(`${dirOf(name)}/docker-compose.yml`) // before it is stopped
     markWoken(name) // while it restarts, its address reaches p9m: a waiting page
     await cancelSablierPrime(name)
     try { await composeStop(`${dirOf(name)}/docker-compose.yml`) } finally { sablierStopDone(name) }
-    await composeStart(`${dirOf(name)}/docker-compose.yml`)
+    try { await composeStart(`${dirOf(name)}/docker-compose.yml`) } catch (err) {
+      if (err instanceof HeldError) wakeAfterHold(name) // held since the stop: started afterwards
+      throw err
+    }
     markWoken(name)
     openSleepSession(name)
   },
@@ -547,14 +571,32 @@ export const sandboxService = {
    * too. Returns the archive dir.
    */
   async archiveSandbox(name: string): Promise<string> {
-    return removeOnce(name, () => archiving(async () => {
-      // Its container holds the volumes; no new one starts meanwhile (isRemoving)
+    return removeOnce(name, async () => {
+      // Its backup or restore lets it go first: not only when its turn comes
+      await (await import('./backup/run')).cancelBackup(name)
+      resumeDone(name)
+      return archiving(async () => {
+        // Its container holds the volumes; no new one starts meanwhile (isRemoving)
+        await measurementDone(name)
+        // As in stopSandbox: a session probe that reaches its router once it is stopped would start it again
+        await cancelSablierPrime(name)
+        try { return await archive(name) } finally { sablierStopDone(name) }
+      })
+    })
+  },
+
+  /** Removes a sandbox without an archive: one made a moment ago for a restore that failed. */
+  async discardSandbox(name: string): Promise<void> {
+    await removeOnce(name, async () => {
       await measurementDone(name)
-      // As in stopSandbox: a session probe that reaches its router once it is stopped would start it again
-      await cancelSablierPrime(name)
-      try { return await archive(name) } finally { sablierStopDone(name) }
-    }))
-  }
+      const dir = sandboxDir(name)
+      if (!dir) throw new Error(`Sandbox not found: ${name}`)
+      await removeLive(name, dir, await listProjectVolumes(name))
+      removeEmptyOwnerDir(dir)
+      removeDynamicConfig(name)
+      return ''
+    })
+  },
 }
 
 // Archiving copies every volume through Purgatorium: many at once (a class deleting its sandboxes) kept everything else
@@ -570,7 +612,6 @@ async function archive(name: string): Promise<string> {
   const dir = sandboxDir(name)
   if (!dir || !fs.existsSync(dir)) return removeLeftover(name)
   const composePath = `${dir}/docker-compose.yml`
-  const hasCompose = fs.existsSync(composePath)
   // In deep sleep there are no containers to read labels from: the compose file has the same ones
   const meta = (await listManagedContainers()).find(c => c.name === name) ?? deepSleepMeta(name)
 
@@ -588,8 +629,9 @@ async function archive(name: string): Promise<string> {
   // A project teleported into the sandbox keeps its secrets in the inner Docker's claude_secrets volume: never archived
   for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volume.endsWith('_docker_data') ? [SECRETS_IN_DOCKER_DATA] : [])
   // Regular files only, nothing the sandbox could have planted (setuid files, devices, links); a new sandbox makes its
-  // own SSH host keys
-  copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys'])
+  // own SSH host keys. Nor what would not fit a sandbox put back by hand: a hold (it could not start), and its backups,
+  // which go once they were kept long enough after the delete
+  copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', HOLD_FILE, STATE_FILE, MANIFEST_FILE])
   fs.writeFileSync(`${dest}/manifest.json`, JSON.stringify({
     name,
     owner,
@@ -601,15 +643,35 @@ async function archive(name: string): Promise<string> {
     secrets_excluded: true
   }, null, 2))
 
+  let backups: BackupState | null = null
+  try { backups = backupState(name) } catch (err) { console.error(`[archive] ${name}: its backups stay in the storage:`, err instanceof Error ? err.message : err) }
+
   // Archive is complete — only now remove the live sandbox.
-  if (hasCompose) await composeDown(composePath)
+  await removeLive(name, dir, volumes)
+  if (backups) recordBackups(name, owner, meta?.runtime ?? '', backups)
+  removeEmptyOwnerDir(dir)
+  removeDynamicConfig(name)
+  return dest
+}
+
+/** A sandbox's containers, volumes and directory. */
+async function removeLive(name: string, dir: string, volumes: string[]): Promise<void> {
+  const composePath = `${dir}/docker-compose.yml`
+  if (fs.existsSync(composePath)) await composeDown(composePath)
   await removeProjectContainers(name)
   for (const volume of volumes) await removeVolume(volume)
   fs.rmSync(dir, { recursive: true, force: true })
   forgetSandboxDir(name)
-  removeEmptyOwnerDir(dir)
-  removeDynamicConfig(name)
-  return dest
+}
+
+/** A deleted sandbox's backups are kept for BACKUP_KEEP_DELETED; an upload ahead has to go from the storage too. */
+function recordBackups(name: string, owner: string, runtime: string, { backupId, backups, aheadAt, foreign }: BackupState): void {
+  if (!backups.length && !aheadAt) return
+  // Brought back from another server's backups, which that server may still make: not this one's to forget
+  if (foreign) { console.log(`[archive] ${name}: its backups (${backupId}) stay in the storage: they may still be the old server's`); return }
+  try { recordDeleted({ backupId, name, owner, runtime, deletedAt: new Date().toISOString(), backups }) } catch (err) {
+    console.error(`[archive] ${name}: its backups (${backupId}) stay in the storage:`, err instanceof Error ? err.message : err)
+  }
 }
 
 /**

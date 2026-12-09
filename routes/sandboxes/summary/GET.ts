@@ -1,10 +1,12 @@
 import { requirePrincipal } from '../../../services/principal'
 import { summaryFor } from '../../../services/summary'
+import { backupConfig } from '../../../services/backup/config'
+import { backupOverview } from '../../../services/backup/view'
 
 export const openapi = {
   mcp: { name: 'sandbox_summary' },
   summary: 'How many sandboxes: allowed, running, asleep, in deep sleep, archived',
-  description: "A user: their own, against their quota (SANDBOX_QUOTA; free = how many more they may create). The admin: the whole server, and by_owner per owner. Asleep = stopped (also one that failed to start); archived = deleted sandboxes kept in the archive, not counted against the quota.",
+  description: "A user: their own, against their quota (SANDBOX_QUOTA; free = how many more they may create). The admin: the whole server, and by_owner per owner; while backups are on on the server also backups: { upkeep: { at, result, message? } | null, deleted: the deleted sandboxes whose backups are kept, problem }. Asleep = stopped (also one that failed to start); archived = deleted sandboxes kept in the archive, not counted against the quota.",
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   responses: {
@@ -19,5 +21,6 @@ export default async (req: Request): Promise<Response> => {
   if (p instanceof Response) return p
   // A token for one sandbox sees only that one: counting the rest would leak them
   if (p.sandbox) return Response.json({ error: 'not with a token limited to one sandbox' }, { status: 403 })
-  return Response.json(await summaryFor(p))
+  const config = p.role === 'admin' ? backupConfig() : null
+  return Response.json({ ...(await summaryFor(p)), ...(config ? { backups: backupOverview(config) } : {}) })
 }

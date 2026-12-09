@@ -1,0 +1,374 @@
+import fs from 'fs'
+import crypto from 'node:crypto'
+import { spawn } from 'node:child_process'
+import { setTimeout as delay } from 'node:timers/promises'
+import { writeFileAtomic } from '../atomicWrite'
+import { ownMountSource, resolveHostSandboxesDir } from '../docker'
+import { HOLD_FILE } from '../hold'
+import { sandboxDir, sandboxesDir } from '../sandboxPaths'
+import type { BackupConfig } from './config'
+
+/**
+ * Running restic, in a short-lived container of its own: the only file that knows its flags. A backup holds /data: the
+ * sandbox's volumes as /data/<suffix> (docker_data, sandbox_srv, …) and its directory as /data/_config. Its --host is
+ * the sandbox's backup id, so restic compares it with the same sandbox's earlier one.
+ */
+
+export const RESTIC_IMAGE = 'restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a'
+
+export interface Snapshot { id: string; time: string; host: string; tags: string[] }
+
+export class ResticError extends Error {
+  constructor(readonly kind: 'password' | 'unreachable' | 'locked' | 'other', message: string) { super(message) }
+}
+
+export interface Restic {
+  /** Reaches the repository; makes it the first time, never again. */
+  ready(): Promise<void>
+  /** volumes: their full names; tags: all of them. added: bytes added to the repository. An abort throws its reason. */
+  backup(o: { sandbox: string; backupId: string; volumes: string[]; tags: string[]; signal?: AbortSignal }): Promise<{ id: string; added: number }>
+  snapshots(o?: { backupId?: string; signal?: AbortSignal }): Promise<Snapshot[]>
+  /** Replaces what is in the volume. Nothing is touched if the backup has no such volume or cannot be reached. */
+  restoreVolume(o: { snapshot: string; suffix: string; volume: string; signal?: AbortSignal }): Promise<void>
+  /** The volumes a backup has, by their suffix. */
+  volumesIn(snapshot: string, signal?: AbortSignal): Promise<string[]>
+  /** A file of the sandbox's directory (a relative path); null if it has none, or it is not a plain file of at most 1 MiB. */
+  readConfig(snapshot: string, file: string, signal?: AbortSignal): Promise<string | null>
+  forget(ids: string[], signal?: AbortSignal): Promise<void>
+  /** Forgets a sandbox's older backups (p9m:backup), all but the newest n. */
+  keepLast(backupId: string, n: number, signal?: AbortSignal): Promise<void>
+  /** Frees space, and checks the repository and a part of its data. */
+  upkeep(signal?: AbortSignal): Promise<void>
+  /** Removes the containers an earlier Purgatorium left. It does not need the storage. */
+  cleanUp(): Promise<void>
+}
+
+/** tooLong: stdout is only the beginning of what it printed. */
+export interface ExecResult { code: number; stdout: string; stderr: string; tooLong?: boolean }
+/** Runs `docker <args>`, with `env` on top of Purgatorium's environment; any exit code resolves. */
+export type Exec = (args: string[], env?: Record<string, string>) => Promise<ExecResult>
+
+const LABEL = 'p9m.helper=restic'
+const CACHE = 'p9m-restic-cache'
+const REMOTE = /^(s3|sftp|rest|b2|azure|gs|swift):/
+const HOST_FOLDER = /^(?:local:)?(\/.*|[A-Za-z]:[\\/].*)$/
+const SSH_DIR = '/app/backup/ssh'
+// Another command may hold the repository for a moment (forget, prune)
+const WAIT = ['--retry-lock', '2m']
+// restic itself goes on trying for 15 minutes
+const READY_TIMEOUT = 5 * 60_000
+const FORGET_TIMEOUT = 30_000
+const MAX_STDOUT = 16 * 1024 * 1024
+const STOP = ['stop', '-t', '20']
+const MAX_FILE = 1024 * 1024
+/** A project teleported into the sandbox keeps its secrets here: never backed up, emptied or loaded */
+const SECRETS = '/data/docker_data/volumes/claude_secrets'
+
+const UNREACHABLE = /unable to open (config file|repository)|returned error, retrying|dial tcp|no such host|no route to host|connection (refused|reset|timed out)|i\/o timeout|TLS handshake|bind source path does not exist/i
+
+/** As in clone-sandbox.mjs: of the devices, untrusted, only 0:0 stay (the overlay whiteouts a Docker's data needs). */
+const DROP_DEVICES = `find /data \\( -type b -o -type c \\) -exec sh -c 'for f; do [ "$(stat -c %t:%T "$f")" = 0:0 ] || rm -f "$f"; done' _ {} +`
+
+/** Empties the volume at /data/<suffix>. No link in it is followed: find and rm do not. */
+function emptyScript(suffix: string): string {
+  const all = (dir: string, but = '') => `find ${dir} -mindepth 1 -maxdepth 1 ${but}-exec rm -rf {} +`
+  const dir = `/data/${suffix}`
+  if (suffix !== 'docker_data') return all(dir)
+  const volumes = `${dir}/volumes`
+  return `[ -d ${volumes} ] && [ ! -L ${volumes} ] || rm -f ${volumes}; ${all(dir, '! -name volumes ')}; ` +
+    `[ ! -d ${volumes} ] || ${all(volumes, '! -name claude_secrets ')}`
+}
+
+const docker: Exec = (args, env) => new Promise((resolve, reject) => {
+  const proc = spawn('docker', args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
+  let stdout = '', stderr = '', tooLong = false
+  // Some of it is up to a sandbox, e.g. how many files a folder has
+  proc.stdout.setEncoding('utf8').on('data', d => {
+    tooLong ||= stdout.length + d.length > MAX_STDOUT
+    if (!tooLong) stdout += d
+  })
+  // Its end says why it failed; a line for every file of a running sandbox that went away is not kept
+  proc.stderr.setEncoding('utf8').on('data', d => { stderr = (stderr + d).slice(-64 * 1024) })
+  proc.on('error', reject)
+  proc.on('close', code => resolve({ code: code ?? 1, stdout, stderr, tooLong }))
+})
+
+function json(text: string): Record<string, unknown> | null {
+  try {
+    const v: unknown = JSON.parse(text)
+    return typeof v === 'object' && v !== null ? v as Record<string, unknown> : null
+  } catch { return null }
+}
+
+const jsonLines = (text: string) => text.split('\n').map(json).filter(v => v !== null)
+
+/** The last of what restic said, whether as text or as JSON. */
+function lastWords(stderr: string): string {
+  return stderr.split('\n').map(line => {
+    const said = json(line)
+    const message = said?.message ?? (said?.error as { message?: unknown } | undefined)?.message
+    return (typeof message === 'string' ? message : line).trim()
+  }).filter(Boolean).slice(-5).join('\n')
+}
+
+// These reach a command line: never an option, a pattern, `latest`, or the empty --host that means everyone's
+function valid(what: string, value: string, shape: RegExp): string {
+  if (!shape.test(value)) throw new ResticError('other', `Not a ${what}: ${JSON.stringify(value)}`)
+  return value
+}
+const snapshotId = (id: string) => valid('backup', id, /^[0-9a-f]{64}$/)
+const hostId = (id: string) => valid('backup id', id, /^[A-Za-z0-9][A-Za-z0-9-]*$/)
+const suffixId = (s: string) => valid('volume suffix', s, /^[A-Za-z0-9][A-Za-z0-9_.-]*$/)
+// restic splits a tag at a comma: an owner's could become one of ours
+const tagOf = (tag: string) => valid('tag', tag, /^[^,]+$/)
+
+/**
+ * The repositories that were reached or made: one of these that is gone (a disk not mounted, an emptied bucket) is not
+ * made anew. As SHA-256, since BACKUP_REPOSITORY may hold a password.
+ */
+const rememberedFile = () => process.env.BACKUP_REPOSITORIES_FILE ?? '/app/data/backup-repositories.json'
+const REMEMBERED = 'data/backup-repositories.json' // as the admin sees it
+const hashOf = (repository: string) => crypto.createHash('sha256').update(repository).digest('hex')
+
+/** None without the file; throws when it cannot be read. */
+function remembered(): string[] {
+  let text: string
+  try { text = fs.readFileSync(rememberedFile(), 'utf8') } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw err
+  }
+  const list: unknown = json(text)
+  if (!Array.isArray(list) || !list.every(h => typeof h === 'string')) throw new Error('it is damaged')
+  return list
+}
+
+/** A damaged file is left as it is: what else it remembered would be lost. */
+function remember(repository: string): void {
+  try {
+    const list = remembered(), hash = hashOf(repository)
+    if (!list.includes(hash)) writeFileAtomic(rememberedFile(), JSON.stringify([...list, hash], null, 2))
+  } catch (err) {
+    console.warn(`[backup] cannot note in ${REMEMBERED} that the backup repository is there:`, err instanceof Error ? err.message : err)
+  }
+}
+
+/** Before a repository that is not there is made: ResticError if it was there before, or may have been. */
+function assertNew(repository: string): void {
+  let before = 'was there before'
+  try { if (!remembered().includes(hashOf(repository))) return } catch { before = `may have been there before (${REMEMBERED} cannot be read)` }
+  throw new ResticError('other', `The backup storage ${before} and is empty or missing now (a disk that is not mounted, an emptied bucket?). To start a new one on purpose, delete ${REMEMBERED}`)
+}
+
+/** The containers this Purgatorium is running, which are not left over */
+const live = new Set<string>()
+// Shared by all: two at once could each make the repository
+let readying: Promise<void> | undefined
+
+export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
+  const secrets = [cfg.password, ...Object.values(cfg.env)].filter(Boolean)
+    .flatMap(s => [s, encodeURIComponent(s), JSON.stringify(s).slice(1, -1)]).sort((a, b) => b.length - a.length)
+  const scrub = (s: string) => secrets.reduce((t, secret) => t.replaceAll(secret, '***'), s).replace(/(:\/\/[^/\s:@]*:)[^@\s]+@/g, '$1***@')
+
+  function failure({ code, stderr }: ExecResult): ResticError {
+    const said = scrub(lastWords(stderr)).slice(-500) || `it ended with ${code}`
+    if (code === 10) return new ResticError('other', 'There is no backup repository at BACKUP_REPOSITORY')
+    if (code === 11) return new ResticError('locked', `The backup repository is in use: ${said}`)
+    if (code === 12) return new ResticError('password', 'BACKUP_PASSWORD does not open the backup repository: it must be the one the repository was made with')
+    if (UNREACHABLE.test(stderr)) return new ResticError('unreachable', `The backup storage cannot be reached: ${said}`)
+    return new ResticError('other', `restic: ${said}`)
+  }
+
+  function checked(r: ExecResult, signal?: AbortSignal): ExecResult {
+    if (r.code === 0) return r
+    signal?.throwIfAborted()
+    throw failure(r)
+  }
+
+  /** What a successful one printed. */
+  function printed(r: ExecResult, signal?: AbortSignal): string {
+    if (checked(r, signal).tooLong) throw new ResticError('other', 'restic printed too much to read')
+    return r.stdout
+  }
+
+  /** `docker run` of restic's image. An abort stops the container: killing the docker command would not. */
+  async function container(args: string[], env?: Record<string, string>, signal?: AbortSignal): Promise<ExecResult> {
+    signal?.throwIfAborted()
+    const name = `p9m-restic-${crypto.randomBytes(6).toString('hex')}`
+    const stop = async () => {
+      // Again until it has ended: the first may come before it has started
+      while (live.has(name)) {
+        await exec([...STOP, name]).catch(() => {})
+        if (live.has(name)) await delay(500)
+      }
+    }
+    live.add(name)
+    signal?.addEventListener('abort', stop, { once: true })
+    try {
+      // No log: restic's output can be a file of the sandbox (readConfig)
+      return await exec(['run', '--rm', '--name', name, '--label', LABEL, '--log-driver', 'none', ...args], env)
+    } finally {
+      live.delete(name)
+      signal?.removeEventListener('abort', stop)
+    }
+  }
+
+  /** Any exit code resolves. `args`: for docker, e.g. the volumes. */
+  async function runOnce(command: string[], args: string[] = [], signal?: AbortSignal): Promise<ExecResult> {
+    const folder = HOST_FOLDER.exec(cfg.repository)?.[1]
+    if (!folder && !REMOTE.test(cfg.repository)) {
+      throw new ResticError('other', 'BACKUP_REPOSITORY is not s3:…, sftp:…, another of restic\'s storages, or the full path of a folder on the host')
+    }
+    const mounts = ['-v', `${CACHE}:/cache`]
+    // --mount, not -v: a missing folder is an error, instead of an empty one
+    if (folder) mounts.push('--mount', `type=bind,src=${folder},dst=/repo`, '--network', 'none')
+    if (cfg.repository.startsWith('sftp:') && fs.existsSync(SSH_DIR)) {
+      const host = await ownMountSource('/app/backup')
+      if (!host) throw new ResticError('other', 'Purgatorium cannot tell where ./backup is on the host (it could not inspect its own container)')
+      mounts.push('--mount', `type=bind,src=${host}/ssh,dst=/root/.ssh,readonly`)
+    }
+    const env = { ...cfg.env, RESTIC_PASSWORD: cfg.password, RESTIC_REPOSITORY: folder ? '/repo' : cfg.repository, RESTIC_CACHE_DIR: '/cache' }
+    return container([...Object.keys(env).flatMap(name => ['-e', name]), ...mounts, ...args, RESTIC_IMAGE, ...command], env, signal)
+  }
+
+  /**
+   * The same, for a repository that may be locked: first without the locks a crash left (they stay until `unlock`,
+   * which leaves those in use alone), then waiting for the others.
+   */
+  async function run(command: string[], args: string[] = [], signal?: AbortSignal): Promise<ExecResult> {
+    const r = await runOnce(command, args, signal)
+    if (r.code !== 11 || signal?.aborted) return r
+    await runOnce(['unlock'], [], signal)
+    if (signal?.aborted) return r
+    return runOnce([command[0], ...WAIT, ...command.slice(1)], args, signal)
+  }
+
+  /** A shell script over volumes: without the credentials or a network, since their data is untrusted. */
+  const shell = (script: string, mounts: string[], signal?: AbortSignal) =>
+    container(['--network', 'none', ...mounts, '--entrypoint', 'sh', RESTIC_IMAGE, '-ec', script], undefined, signal)
+
+  /** Docker makes a volume it is told to mount and cannot find: an empty one would be backed up, or left over. */
+  async function volumesExist(volumes: string[]): Promise<void> {
+    const r = await exec(['volume', 'inspect', ...volumes])
+    if (r.code !== 0) throw new ResticError('other', `A volume is missing: ${lastWords(r.stderr)}`)
+  }
+
+  /** What a backup has at this path: a folder comes with what is in it. */
+  async function list(snapshot: string, path: string, signal?: AbortSignal): Promise<Record<string, unknown>[]> {
+    return jsonLines(printed(await run(['ls', '--json', snapshot, path], [], signal), signal))
+  }
+
+  async function reach(): Promise<void> {
+    const signal = AbortSignal.timeout(READY_TIMEOUT)
+    // Not --no-lock: a repository that is locked or cannot be written must show before a sandbox is stopped
+    const r = await run(['cat', 'config'], [], signal)
+    if (r.code === 10) {
+      assertNew(cfg.repository)
+      checked(await runOnce(['init']))
+    } else if (r.code !== 0 && r.code !== 11 && signal.aborted) {
+      throw new ResticError('unreachable', `The backup storage did not answer: ${scrub(lastWords(r.stderr)).slice(-500)}`)
+    } else checked(r)
+    remember(cfg.repository)
+  }
+
+  /** The containers left over, by name; `running`: only those still running. */
+  async function leftovers(running = false): Promise<string[]> {
+    const { stdout } = checked(await exec(['ps', ...(running ? [] : ['-a']), '--filter', `label=${LABEL}`, '--format', '{{.Names}}']))
+    return stdout.split('\n').map(l => l.trim()).filter(n => n && !live.has(n))
+  }
+
+  return {
+    ready: () => readying ??= reach().finally(() => { readying = undefined }),
+
+    async backup({ sandbox, backupId, volumes, tags, signal }) {
+      signal?.throwIfAborted()
+      const dir = sandboxDir(sandbox)
+      if (!dir) throw new ResticError('other', `Sandbox not found: ${sandbox}`)
+      if (!volumes.length) throw new ResticError('other', `${sandbox} has no volumes`)
+      const mounts = volumes.flatMap(v => {
+        if (!v.startsWith(`${sandbox}_`)) throw new ResticError('other', `Not a volume of ${sandbox}: ${v}`)
+        return ['-v', `${v}:/data/${suffixId(v.slice(sandbox.length + 1))}:ro`]
+      })
+      const command = ['backup', '--json', '--quiet', '--host', hostId(backupId), ...tags.flatMap(t => ['--tag', tagOf(t)]),
+        '--exclude', SECRETS, '--exclude', '/data/_config/ssh-host-keys', '--exclude', `/data/_config/${HOLD_FILE}`, '/data']
+      await volumesExist(volumes)
+      const config = `${await resolveHostSandboxesDir()}${dir.slice(sandboxesDir().length)}`
+      // SYS_ADMIN: the overlay layers of a sandbox's Docker have trusted.* attributes
+      const r = await run(command, ['--cap-add', 'SYS_ADMIN', ...mounts, '--mount', `type=bind,src=${config},dst=/data/_config,readonly`], signal)
+      const summary = jsonLines(r.stdout).find(l => l.message_type === 'summary')
+      const id = typeof summary?.snapshot_id === 'string' ? summary.snapshot_id : null
+      // 3: some files could not be read. Those of a running sandbox come and go
+      if (id && (r.code === 0 || (r.code === 3 && tags.includes('p9m:ahead')))) return { id, added: Number(summary!.data_added_packed) || 0 }
+      // An incomplete one would count among the backups kept. Not for long: the sandbox is stopped
+      if (id) {
+        // Not AbortSignal.timeout: in AbortSignal.any it can be garbage collected, and then never fires (Node 22)
+        const limit = new AbortController()
+        const timer = setTimeout(() => limit.abort(), FORGET_TIMEOUT)
+        await runOnce(['forget', id], [], signal ? AbortSignal.any([signal, limit.signal]) : limit.signal).catch(() => {})
+        clearTimeout(timer)
+      }
+      checked(r, signal)
+      throw new ResticError('other', 'restic did not say which backup it made')
+    },
+
+    async snapshots(o = {}) {
+      const stdout = printed(await run(['snapshots', '--json', ...(o.backupId === undefined ? [] : ['--host', hostId(o.backupId)])], [], o.signal), o.signal)
+      const list: unknown = json(stdout)
+      if (!Array.isArray(list)) throw new ResticError('other', "restic's list of backups could not be read")
+      return list.map(s => ({ id: s.id, time: s.time, host: s.hostname, tags: s.tags ?? [] }))
+    },
+
+    async restoreVolume({ snapshot, suffix, volume, signal }) {
+      const path = `/data/${suffixId(suffix)}`
+      snapshotId(snapshot)
+      await volumesExist([volume])
+      // /data, not the volume's own folder: what is listed there is up to the sandbox
+      if (!(await list(snapshot, '/data', signal)).some(n => n.path === path)) throw new ResticError('other', `This backup has no ${suffix}`)
+      const mount = ['-v', `${volume}:${path}`]
+      checked(await shell(emptyScript(suffix), mount, signal), signal)
+      const loaded = await run(['restore', snapshot, '--target', '/', '--include', path], ['--cap-add', 'SYS_ADMIN', ...mount], signal)
+      // Also after a failed or aborted one
+      const cleaned = await shell(DROP_DEVICES, mount)
+      checked(loaded, signal)
+      checked(cleaned)
+    },
+
+    async volumesIn(snapshot, signal) {
+      const folders = (await list(snapshotId(snapshot), '/data', signal)).filter(n => n.type === 'dir').map(n => /^\/data\/([^/]+)$/.exec(String(n.path))?.[1])
+      return folders.filter((f): f is string => f !== undefined && f !== '_config')
+    },
+
+    async readConfig(snapshot, file, signal) {
+      snapshotId(snapshot)
+      if (!file || file.startsWith('/') || file.split('/').includes('..')) throw new ResticError('other', `Not a file of the sandbox's directory: ${file}`)
+      const path = `/data/_config/${file}`
+      const node = (await list(snapshot, path, signal)).find(n => n.path === path)
+      if (node?.type !== 'file' || Number(node.size ?? 0) > MAX_FILE) return null
+      return printed(await run(['dump', snapshot, path], [], signal), signal)
+    },
+
+    async forget(ids, signal) {
+      if (ids.length) checked(await run(['forget', ...ids.map(snapshotId)], [], signal), signal)
+    },
+
+    async keepLast(backupId, n, signal) {
+      if (!(Number.isInteger(n) && n > 0)) throw new ResticError('other', `Not a number of backups to keep: ${n}`)
+      checked(await run(['forget', '--host', hostId(backupId), '--tag', 'p9m:backup', '--group-by', 'host', '--keep-last', String(n)], [], signal), signal)
+    },
+
+    async upkeep(signal) {
+      checked(await run(['prune'], [], signal), signal)
+      checked(await run(['check', '--read-data-subset=5%'], [], signal), signal)
+    },
+
+    async cleanUp() {
+      const names = await leftovers()
+      if (names.length) {
+        // Stopped first: restic then removes its own lock. --rm may be quicker than rm
+        await exec([...STOP, ...names])
+        await exec(['rm', '-f', ...names])
+        const running = await leftovers(true)
+        if (running.length) throw new ResticError('other', `Leftover backup containers could not be stopped: ${running.join(', ')}`)
+      }
+    },
+  }
+}

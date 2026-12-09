@@ -50,6 +50,11 @@ export async function runTerminal(ws: WsLike, name: string, overrides: Partial<T
         ws.close()
         return
       }
+      if ((err as { code?: string }).code === 'HELD') {
+        send({ type: 'error', text: (err as Error).message })
+        ws.close()
+        return
+      }
       // anything else: the wait below reports a sandbox that does not come up
     }
     const deadline = Date.now() + d.wakeTimeoutMs

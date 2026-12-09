@@ -2,6 +2,7 @@ import fs from 'fs'
 import { composeCreate, composeUp } from './compose'
 import { getSandboxState } from './docker'
 import { entriesIn, listSandboxDirs } from './sandboxPaths'
+import { skipHeld } from './hold'
 
 // `- <dir>/certs:/certs` and `- <dir>/inner:/inner`, quoted (as in runtimes/*.yaml) or not (after yaml.dump)
 const CERTS = /^(\s*-\s*)(["']?)(\S+\/certs):\/certs\2\s*$/
@@ -35,6 +36,7 @@ export async function migrateReadOnlyMounts(flatDir?: string): Promise<string[]>
     try { original = fs.readFileSync(composePath, 'utf8') } catch { continue }
     const next = withReadOnlyMounts(original)
     if (next === original) continue
+    if (skipHeld('mounts', name, dir)) continue
     try {
       fs.writeFileSync(composePath, next)
       const state = await getSandboxState(name)

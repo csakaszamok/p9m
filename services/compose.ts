@@ -1,5 +1,7 @@
 import { exec } from 'node:child_process'
 import { promisify } from 'node:util'
+import path from 'node:path'
+import { assertNotHeld, holdIn } from './hold'
 
 const execAsync = promisify(exec)
 
@@ -8,8 +10,29 @@ async function run(cmd: string): Promise<void> {
   if (stderr) process.stderr.write(stderr)
 }
 
+/** Starts under way, per compose file */
+const starts = new Map<string, Set<Promise<void>>>()
+
+/** Everything that starts a sandbox's containers goes through here: refused (HeldError) while it is held. */
+async function startUnlessHeld(composePath: string, start: () => Promise<void>): Promise<void> {
+  assertNotHeld(composePath)
+  const underWay = starts.get(composePath) ?? new Set<Promise<void>>()
+  starts.set(composePath, underWay)
+  const p = start()
+  underWay.add(p)
+  try { await p } finally {
+    underWay.delete(p)
+    if (!underWay.size) starts.delete(composePath)
+  }
+}
+
+/** A start that began before its sandbox was held ends first: it would bring containers up after the stop. */
+async function startsBeforeHold(composePath: string): Promise<void> {
+  if (holdIn(path.dirname(composePath))) await Promise.allSettled([...(starts.get(composePath) ?? [])])
+}
+
 export function composeUp(composePath: string, pull: 'always' | 'missing' | 'never' = 'missing'): Promise<void> {
-  return run(`docker compose -f "${composePath}" up -d --pull ${pull}`)
+  return startUnlessHeld(composePath, () => run(`docker compose -f "${composePath}" up -d --pull ${pull}`))
 }
 
 /**
@@ -18,16 +41,22 @@ export function composeUp(composePath: string, pull: 'always' | 'missing' | 'nev
  * puts into the sandbox's group, and a wake then fails ("No such container") until Sablier reconciles a minute later.
  */
 export async function composeUpService(composePath: string, service: string, start: boolean, exec: (cmd: string) => Promise<void> = run): Promise<void> {
-  await exec(`docker compose -f "${composePath}" rm -s -f "${service}"`)
-  await exec(`docker compose -f "${composePath}" up ${start ? '-d' : '--no-start'} --no-deps "${service}"`)
+  const recreate = async () => {
+    await exec(`docker compose -f "${composePath}" rm -s -f "${service}"`)
+    await exec(`docker compose -f "${composePath}" up ${start ? '-d' : '--no-start'} --no-deps "${service}"`)
+  }
+  await (start ? startUnlessHeld(composePath, recreate) : recreate())
 }
 
 /** (Re)creates the services whose config changed without starting them. */
 export function composeCreate(composePath: string): Promise<void> {
-  return run(`docker compose -f "${composePath}" up --no-start`)
+  return startUnlessHeld(composePath, () => run(`docker compose -f "${composePath}" up --no-start`))
 }
 
-export function composeStop(composePath: string): Promise<void> {
+/** heldSince: for the hold of that time, which may be over once the starts under way have ended: then not at all. */
+export async function composeStop(composePath: string, heldSince?: string): Promise<void> {
+  await startsBeforeHold(composePath)
+  if (heldSince !== undefined && holdIn(path.dirname(composePath))?.since !== heldSince) throw new Error('Not stopped: it is no longer held')
   return run(`docker compose -f "${composePath}" stop`)
 }
 
@@ -45,7 +74,11 @@ export const KATA_STALE_SOCKET = /failed to create shim task: ttrpc: closed|fail
  * earlier VM of that container ID left behind (KATA_STALE_SOCKET). Then its containers are created anew, with new IDs.
  * Its data is in volumes and stays.
  */
-export async function composeStart(composePath: string, exec: (cmd: string) => Promise<void> = run): Promise<void> {
+export function composeStart(composePath: string, exec: (cmd: string) => Promise<void> = run): Promise<void> {
+  return startUnlessHeld(composePath, () => startOrRecreate(composePath, exec))
+}
+
+async function startOrRecreate(composePath: string, exec: (cmd: string) => Promise<void>): Promise<void> {
   try {
     await exec(`docker compose -f "${composePath}" start`)
   } catch (err) {
@@ -58,7 +91,8 @@ export async function composeStart(composePath: string, exec: (cmd: string) => P
   }
 }
 
-export function composeDown(composePath: string): Promise<void> {
+export async function composeDown(composePath: string): Promise<void> {
+  await startsBeforeHold(composePath)
   return run(`docker compose -f "${composePath}" down`)
 }
 

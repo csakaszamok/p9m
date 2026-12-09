@@ -100,7 +100,7 @@ function renderRows() {
       <td>${busy.has(s.name)
         ? `<span class="status starting">${esc(ACTIONS[busy.get(s.name)].row)}</span>`
         : `<span class="status ${esc(statusClass(s))}">${esc(s.start_error ? 'failed to start' : statusLabel(s.status))}</span>${pending.has(s.name) ? ` ${P9mPanel.stopwatch(pending.get(s.name))}` : ''}`}${s.apps_stale ? (s.starting ? ` <span class="muted" title="${esc(P9mPanel.STARTING_APPS)}">⏳</span><span class="sr-only">${esc(P9mPanel.STARTING_APPS)}</span>`
-          : ` <span class="warn" title="${esc(P9mPanel.STALE_APPS)}">⚠</span><span class="sr-only">${esc(P9mPanel.STALE_APPS)}</span>`) : ''}</td>
+          : ` <span class="warn" title="${esc(P9mPanel.STALE_APPS)}">⚠</span><span class="sr-only">${esc(P9mPanel.STALE_APPS)}</span>`) : ''}${P9mPanel.backupMark(s)}</td>
       <td>${sleepCell(s)}</td>
       <td class="adv">${deepSleepCell(s)}</td>
       <td class="adv">${usageCell(s)}</td>
@@ -214,6 +214,7 @@ function selectTab(tab, focus = false) {
   if (tab === 'registry' && selected) void loadRegistry(selected)
   if (tab === 'containers' && selected) void loadContainers(selected)
   if (tab === 'files' && selected) void loadFiles(selected)
+  if (tab === 'settings' && selected) void loadBackups(selected)
 }
 
 // Just woken, the sandbox's own Docker does not answer for a few seconds: say so and ask again, while the box is shown
@@ -253,6 +254,65 @@ async function deleteVersion(b) {
   if (!name || !await confirmDialog(`Delete ${app} (${digest.slice(7, 19)}) from the registry?`, 'Delete')) return
   try { await api(`/sandboxes/${encodeURIComponent(name)}/registry/${encodeURIComponent(app)}/${encodeURIComponent(digest)}`, { method: 'DELETE' }); await loadRegistry(name) }
   catch (e) { const err = $('[data-act-error]'); err.textContent = e.message; err.hidden = false }
+}
+
+// ---------- the Details tab's Backups (only while backups are on on the server): read and changed through the API ----------
+const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+const backupsShown = new Map() // sandbox → its Backups as last rendered, shown at once when the panel is rendered again
+let backupsAsked = 0, backupsRendered = 0
+/** note: what was just done, said once it is shown. An open form is left alone, so the 5 s refresh loses nothing typed */
+async function loadBackups(name, note) {
+  const box = $('[data-panel] [data-backups]')
+  if (!box) return
+  if (!box.querySelector('.bk-box') && backupsShown.has(name)) box.innerHTML = backupsShown.get(name)
+  const inUse = () => !note && box.querySelector('details[open]')
+  if (inUse()) return
+  // An answer older than the one last shown (a refresh asked for before a change) would undo it, and its note
+  const asked = ++backupsAsked
+  try {
+    const d = await api(`/sandboxes/${encodeURIComponent(name)}/backups`)
+    if (selected !== name || !box.isConnected || inUse() || asked < backupsRendered) return
+    backupsRendered = asked
+    const html = P9mPanel.backupsSection(d, { isAdmin, shortName, name, zone })
+    if (note || html !== backupsShown.get(name) || !box.querySelector('.bk-box')) box.innerHTML = html
+    backupsShown.set(name, html)
+    if (note) backupNote(note, false)
+  } catch (e) { if (e.message !== 'signed out' && box.isConnected) box.innerHTML = `<h3>Backups</h3><p class="error">${esc(e.message)}</p>` }
+}
+function backupNote(text, refused) {
+  const el = $('[data-panel] [data-backup-note]')
+  if (!el) return
+  el.textContent = text
+  el.className = refused ? 'error' : 'muted'
+  el.hidden = false
+}
+/** A change: the section's controls off while it is asked; a refusal says why (the owner's permission: the page to send them) */
+async function changeBackups(path, method, body, done) {
+  const name = selected
+  const box = $('[data-panel] [data-backups]')
+  if (!name || !box) return
+  const controls = [...box.querySelectorAll('button, input, select')]
+  for (const el of controls) el.disabled = true
+  try {
+    const res = await api(`/sandboxes/${encodeURIComponent(name)}/backups${path}`, { method, body: JSON.stringify(body) })
+    if (selected === name) await loadBackups(name, done(res))
+  } catch (e) {
+    for (const el of controls) el.disabled = false
+    if (e.message !== 'signed out' && selected === name) backupNote(e.body?.url ? `${e.body.message}: ${e.body.url}` : e.message, true)
+  }
+}
+function submitBackups(form) {
+  const short = shortName(selected), field = n => form.querySelector(`[name=${n}]`)?.value ?? ''
+  if (form.matches('[data-backup-off]')) return changeBackups('', 'PUT', { enabled: false }, () => 'Backups are off. Those it has are kept.')
+  if (form.matches('[data-backup-on]')) {
+    const when = form.querySelector('[name=when]:checked')?.value
+    const { cron, error } = P9mPanel.backupCron({ when, time: field('time'), day: field('day'), cron: field('cron') })
+    if (error) return backupNote(error, true)
+    return changeBackups('', 'PUT', { enabled: true, cron, time_zone: zone }, () => 'Backups are on.')
+  }
+  const path = `/${encodeURIComponent(form.dataset.backupRestore)}/restore`
+  if (form.dataset.how === 'new') return changeBackups(path, 'POST', { as: field('name') }, res => `The new sandbox ${shortName(res.name)} will be made from the backup.`)
+  return changeBackups(path, 'POST', { in_place: true, confirm: field('confirm') }, () => `${short} will be restored.`)
 }
 
 // ---------- the Files tab: the sandbox's own files (/root, /home, /srv, /opt) and its apps' volumes ----------
@@ -542,6 +602,7 @@ async function showPanel(name) {
   if (renderedName === name && renderedJSON === sJSON) {
     const cell = panel.querySelector('[data-resources]') // only the use changed: update just its meters
     if (cell) cell.innerHTML = P9mPanel.resourcesTable(s)
+    if (panelTab === 'settings') void loadBackups(name)
     return
   }
   renderedName = name
@@ -550,6 +611,7 @@ async function showPanel(name) {
   if (panelTab === 'registry') void loadRegistry(name)
   if (panelTab === 'containers') void loadContainers(name)
   if (panelTab === 'files') void loadFiles(name)
+  if (panelTab === 'settings') void loadBackups(name)
   if (busy.has(name)) markBusy(panel, busy.get(name))
 }
 
@@ -986,6 +1048,7 @@ function initSandboxes() {
     if ('filesVolumes' in b.dataset) return void loadFiles(selected, 'volumes')
     if (b.dataset.filesDelete) return void deleteFile(b.dataset.filesDelete)
     if (b.dataset.mountRemove) return void changeMount(null, b.dataset.mountRemove)
+    if (b.dataset.backupNow !== undefined) return void changeBackups('', 'POST', {}, () => `${shortName(selected)} will be backed up now.`)
     if (b.dataset.show !== undefined) {
       const s = b.parentElement.querySelector('[data-secret]'); s.hidden = !s.hidden; b.textContent = s.hidden ? 'show' : 'hide'
       const mask = b.parentElement.querySelector('[data-secret-mask]'); if (mask) mask.hidden = !s.hidden
@@ -998,6 +1061,7 @@ function initSandboxes() {
   // Resources: a host folder to mount; the target's placeholder shows the default (/mnt/<last part of the host path>)
   $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-mount-form]')) { e.preventDefault(); void changeMount(e.target) } })
   $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-app-names-form]')) { e.preventDefault(); void saveAppNames(e.target) } })
+  $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-backup-on], [data-backup-off], [data-backup-restore]')) { e.preventDefault(); void submitBackups(e.target) } })
   $('[data-panel]').addEventListener('input', e => {
     if (!e.target.matches('[data-mount-form] [name=host]')) return
     const last = e.target.value.trim().replace(/\/+$/, '').split('/').pop()

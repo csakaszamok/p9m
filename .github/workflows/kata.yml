@@ -17,7 +17,7 @@ env:
 jobs:
   e2e:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 95
     strategy:
       fail-fast: false
       matrix:
@@ -162,6 +162,11 @@ jobs:
 
       - name: tests/isolation.sh (one sandbox's apps cannot reach another's)
         run: bash tests/isolation.sh
+
+      # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
+      - name: tests/backup.sh (backed up, restored in place and as new, Purgatorium killed meanwhile, a lost server restored)
+        timeout-minutes: 45
+        run: bash tests/backup.sh
 
       - name: Logs
         if: failure()

@@ -20,6 +20,17 @@ describe('docker-compose.yml', () => {
     expect(env.SANDBOX_MAX_IDLE_TIMEOUT).toBe('${SANDBOX_MAX_IDLE_TIMEOUT:-}')
     expect(env.SANDBOX_MAX_DEEP_SLEEP_AFTER).toBe('${SANDBOX_MAX_DEEP_SLEEP_AFTER:-}')
   })
+  it('passes the backup settings to Purgatorium, with the credentials folder read-only', () => {
+    const p9m = compose.services.p9m as { environment?: Record<string, string>; volumes?: string[] }
+    const env = p9m.environment ?? {}
+    expect(env.BACKUP_REPOSITORY).toBe('${BACKUP_REPOSITORY:-}')
+    expect(env.BACKUP_PASSWORD).toBe('${BACKUP_PASSWORD:-}')
+    expect(env.BACKUP_MIN_INTERVAL).toBe('${BACKUP_MIN_INTERVAL:-24h}')
+    expect(env.BACKUP_KEEP).toBe('${BACKUP_KEEP:-7}')
+    expect(env.BACKUP_KEEP_DELETED).toBe('${BACKUP_KEEP_DELETED:-30d}')
+    expect(env.BACKUP_MAX_STOP).toBe('${BACKUP_MAX_STOP:-30m}')
+    expect(p9m.volumes).toContain('./backup:/app/backup:ro')
+  })
   it('the UI is at UI_HOST, p9m.<HOST_DOMAIN> by default, for Traefik and the sandboxes alike', () => {
     const p9m = compose.services.p9m as { environment?: Record<string, string>; labels?: Record<string, string> }
     const ui = '${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}'
