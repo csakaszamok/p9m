@@ -433,3 +433,53 @@ a.ov-card:hover { border-color: #ea580c; transform: translateY(-1px) }
 
 /* Signed out soon for doing nothing (ui/idle.js) */
 .idle-bar { position: fixed; z-index: 100; left: 50%; bottom: 16px; transform: translateX(-50%); max-width: calc(100% - 32px); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-radius: 8px; background: var(--surface); color: var(--fg); border: 1px solid var(--warn-line); box-shadow: 0 6px 24px rgba(0, 0, 0, .35) }
+
+/* The users' Backups page (services/ui/backupsPage.ts): a box per sandbox */
+body.backups main { max-width: 860px; margin: 0 auto; padding: 16px 24px 32px }
+body.backups h1 { font-size: 20px; font-weight: 500; margin: 8px 0 }
+body.backups .topbar form { margin: 0 }
+body.backups .about-foot { position: static; padding: 0 16px 16px }
+.bk-sub { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.bk-note { padding: 10px 12px; border: 1px solid var(--ok-line); border-radius: 8px; background: var(--ok-bg); overflow-wrap: anywhere }
+.bk-note.refused { border-color: var(--err-line); background: none; color: var(--err-text) }
+.bk-deleted { font-size: 16px; font-weight: 500; margin: 24px 0 10px }
+.bk-box { margin: 0 0 14px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere }
+.bk-box form { margin: 0 }
+.bk-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px }
+.bk-head h2 { margin: 0; font-size: 16px; font-weight: 600 }
+.bk-state { padding: 1px 9px; border: 1px solid var(--pill); border-radius: 999px; color: var(--muted); font-size: 12px }
+.bk-state.on { border-color: rgba(255,140,40,.45); color: var(--ember-text) }
+.bk-box p { margin: 8px 0 0 }
+.bk-warn { color: var(--warn-text) }
+.bk-row { display: flex; align-items: flex-start; gap: 4px 12px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line-3) }
+.bk-key { flex: 0 0 72px; color: var(--muted) }
+.bk-value { flex: 1; min-width: 0 }
+.bk-value > .bk-warn { margin: 0 }
+.bk-value ul { margin: 0; padding: 0; list-style: none }
+.bk-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px }
+.bk-entry + .bk-entry { margin-top: 8px }
+/* A form behind a button: beside the line it is for; opened, below it */
+.bk-more { margin: 0 0 0 auto }
+.bk-more[open] { flex-basis: 100% }
+.bk-more > summary { width: max-content; padding: 4px 12px; border: 1px solid var(--border); border-radius: 4px; color: var(--accent-text); font-weight: 500; cursor: pointer; list-style: none }
+.bk-more > summary::-webkit-details-marker { display: none }
+.bk-more > summary:hover, .bk-more[open] > summary { background: var(--accent-soft) }
+.bk-form { max-width: 480px; margin-top: 8px; padding: 12px; background: var(--bg); border-radius: 8px }
+.bk-form h3 { margin: 0; font-size: 14px; font-weight: 600 }
+.bk-form button { margin-top: 10px }
+.bk-form form + form, .bk-form form + details { margin-top: 14px; padding-top: 4px; border-top: 1px solid var(--line) }
+.bk-form summary { cursor: pointer }
+.bk-choices { display: flex; flex-wrap: wrap; gap: 0 16px }
+.bk-choices label { margin: 0 }
+.bk-fields { display: flex; flex-wrap: wrap; gap: 0 12px }
+.bk-fields label { flex: 1 1 140px }
+form:has([name="when"][value="daily"]:checked) :is(.bk-weekly, .bk-cron),
+form:has([name="when"][value="weekly"]:checked) .bk-cron,
+form:has([name="when"][value="cron"]:checked) :is(.bk-weekly, .bk-time) { display: none }
+@media (max-width: 560px) {
+  body.backups main { padding: 12px 12px 28px }
+  body.backups .brand { display: none }
+  .bk-sub { margin-left: 0; flex: 1 }
+  .bk-row { flex-wrap: wrap }
+  .bk-key { flex-basis: 100% }
+}

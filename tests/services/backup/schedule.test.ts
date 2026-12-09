@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { scheduleError, lastSlot, nextSlot, describe as describeSchedule } from '../../../services/backup/schedule'
+import { scheduleError, lastSlot, nextSlot, simple, describe as describeSchedule } from '../../../services/backup/schedule'
 
 const at = (cron: string, timeZone = 'Europe/Budapest') => ({ cron, timeZone })
 const DAY = 86_400_000
@@ -21,6 +21,16 @@ function slotsOnLocalDay(s: { cron: string; timeZone: string }, day: string): Da
 describe('scheduleError', () => {
   it('accepts a daily schedule against a 24h minimum, also across a 23-hour day', () => {
     expect(scheduleError(at('0 3 * * *'), DAY)).toBeNull()
+    // The clocks go forward on 28 March, between two of its times
+    const before = new Date('2027-03-26T12:00:00Z')
+    expect(scheduleError(at('0 3 * * *'), DAY, before)).toBeNull()
+    expect(scheduleError(at('0 3 * * *'), DAY + 1, before)).toContain('apart')
+    expect(scheduleError(at('0 3 * * *', 'UTC'), DAY + 3_600_000, before)).toBeNull()
+  })
+
+  it('rejects one that never comes', () => {
+    for (const never of ['0 0 31 2 *', '0 0 31 4,6 *']) expect(scheduleError(at(never), null)).toBe('This schedule never comes: there is no such day')
+    expect(scheduleError(at('0 0 29 2 *'), DAY)).toBeNull()
   })
 
   it('rejects slots closer than the minimum, unless there is none', () => {
@@ -58,5 +68,10 @@ describe('describe', () => {
     expect(describeSchedule(at('0 3 * * *'))).toBe('Every day at 03:00')
     expect(describeSchedule(at('30 14 * * 1'))).toBe('Every Monday at 14:30')
     expect(describeSchedule(at('0 */6 * * *'))).toBe('0 */6 * * *')
+  })
+  it('tells the time and the day of the common ones', () => {
+    expect(simple(at('5 3 * * *'))).toEqual({ time: '03:05', day: null })
+    expect(simple(at('30 14 * * 7'))).toEqual({ time: '14:30', day: 0 })
+    for (const other of ['0 */6 * * *', '60 3 * * *', '0 24 * * *']) expect(simple(at(other))).toBeNull()
   })
 })

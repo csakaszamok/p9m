@@ -1,4 +1,5 @@
 import { defaultRuntime, runtimeMissing, runtimeAllowed } from './defaultRuntime'
+import { RAW_NAME } from './naming'
 import { sandboxService } from './sandbox'
 import { reserveSandboxSlot } from './quota'
 import { normalizeIdleTimeout, normalizeDeepSleepAfter, sleepLimitError } from './sleepSettings'
@@ -31,7 +32,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
   }
 
   const trimmed = given?.trim()
-  if (trimmed !== undefined && !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(trimmed)) {
+  if (trimmed !== undefined && !RAW_NAME.test(trimmed)) {
     return Response.json({ error: 'name must be 1-63 lowercase alphanumeric/underscore/hyphen characters' }, { status: 400 })
   }
 

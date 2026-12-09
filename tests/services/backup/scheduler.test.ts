@@ -610,6 +610,24 @@ describe('Back up now', () => {
     await settle()
     expect(s.backUpNow('p9m-gone')).toBe('queued')
   })
+  it('what was asked for is told until it is over', async () => {
+    make('p9m-1')
+    expect(s.askedOf('p9m-1')).toBeNull()
+    s.backUpNow('p9m-1')
+    expect(s.askedOf('p9m-1')).toBe('backup')
+    await settle()
+    await ups.end('p9m-1')
+    expect(s.askedOf('p9m-1')).toBe('backup')
+    await stops.end('p9m-1')
+    expect(s.askedOf('p9m-1')).toBeNull()
+
+    const ends: Array<() => void> = []
+    for (const n of names(3)) s.queueRestore(n, () => new Promise<void>(r => { ends.push(r) }))
+    expect(names(4).map(s.askedOf)).toEqual(['restore', 'restore', 'restore', null])
+    ends[0]()
+    await settle()
+    expect(names(4).map(s.askedOf)).toEqual([null, 'restore', 'restore', null])
+  })
   it('of one turned off', async () => {
     make('p9m-1', { enabled: false })
     s.backUpNow('p9m-1')

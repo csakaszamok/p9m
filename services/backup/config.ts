@@ -53,6 +53,24 @@ export function backupConfig(env: NodeJS.ProcessEnv = process.env, readFile: (p:
   }
 }
 
+const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** A message as a sandbox's owner may read it: where the storage is (an address, a bucket) is the admin's to know. */
+export function hideRepository(text: string, { repository }: Pick<BackupConfig, 'repository'>): string {
+  // s3:https://host/bucket, sftp:user@host:/folder, or a folder on this host
+  const place = repository.replace(/^\w+:(?!\/\/)/, '').replace(/^\w+:\/\//, '').replace(/^[^/@]*@/, '')
+  const host = /^[^/:]*/.exec(place)![0]
+  const folder = place.slice(host.length).replace(/^:(\d+(?=\/|$))?/, '')
+  const said = [
+    ...[repository, folder].filter(s => s.length > 2).map(literal),
+    '\\w+://[^\\s"\']+',
+    ...(host.length > 2 ? [`(?:[^\\s"'@]+@)?[\\w.-]*(?<!\\w)${literal(host)}(?!\\w)`] : []),
+    '\\b\\d{1,3}(?:\\.\\d{1,3}){3}\\b(?::\\d+)?',
+    '\\[[0-9a-f:]+\\](?::\\d+)?',
+  ]
+  return text.replace(new RegExp(said.join('|'), 'gi'), '…')
+}
+
 /** Warnings about the backup settings. They name the variables, never their values. */
 export function backupWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
   if (!env.BACKUP_REPOSITORY) return []

@@ -250,6 +250,12 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
     return 'queued'
   }
 
+  /** What someone asked for, that waits or is being done. */
+  function askedOf(name: string): 'backup' | 'restore' | null {
+    if (runs(stops, name, 'restore') || waits(stops, name, 'restore')) return 'restore'
+    return nows.has(name) ? 'backup' : null
+  }
+
   // ---- The jobs
 
   async function upload(name: string): Promise<void> {
@@ -449,7 +455,7 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
     pump()
   }
 
-  return { backUpNow, queueRestore, round, start, stop: () => clearInterval(timer) }
+  return { backUpNow, queueRestore, askedOf, round, start, stop: () => clearInterval(timer) }
 }
 
 const scheduler = backupScheduler()
@@ -458,5 +464,6 @@ const scheduler = backupScheduler()
 export const backUpNow = (name: string): Answer => scheduler.backUpNow(name)
 /** A restore: it goes before every backup that waits, and has one of the two places for stops until it ends. */
 export const queueRestore = (name: string, job: () => Promise<unknown>): Answer => scheduler.queueRestore(name, job)
+export const askedOf = (name: string): 'backup' | 'restore' | null => scheduler.askedOf(name)
 /** Once recoverBackups is done: until then a backup could be taken for one that an earlier Purgatorium left. */
 export const startBackupScheduler = (): void => scheduler.start()

@@ -1,16 +1,20 @@
+import fs from 'fs'
+import path from 'path'
 import { canAccess } from '../access'
 import { isAdminOwner } from '../allowlist'
 import { recordCopy, takeCopyConsent } from '../copyConsent'
 import type { Principal } from '../principal'
-import { listSandboxDirs } from '../sandboxPaths'
+import { listSandboxDirs, type SandboxDirEntry } from '../sandboxPaths'
 import { userUrl } from '../userHost'
-import { backupState, deletedSandboxes, type BackupEntry } from './state'
+import { backupState, deletedSandboxes, type BackupEntry, type DeletedSandbox } from './state'
 
 /** Who may do what with a sandbox's backups, and whose a backup is. */
 
 export type BackupAction = 'see' | 'enable' | 'disable' | 'now' | 'restore_in_place' | 'restore_as_new'
 /** session: someone signed in on the users' Backups page; principal: a caller of the API (the admin, or a token) */
 export type Actor = { kind: 'session'; sub: string } | { kind: 'principal'; p: Principal }
+
+const NO_SANDBOX = 'You have no such sandbox'
 
 /** The admin, if that is who it is. */
 const adminOf = (actor: Actor): Principal | null => actor.kind === 'principal' && actor.p.role === 'admin' && actor.p.via !== 'token' ? actor.p : null
@@ -55,9 +59,37 @@ export function findBackup(backupId: string, entryId: string): FoundBackup | nul
   return { ...rest, entry }
 }
 
-/** url: where the owner gives the permission that is missing */
-export class RestoreRefusedError extends Error {
-  constructor(readonly code: 'NOT_FOUND' | 'NOT_ALLOWED' | 'CONSENT_REQUIRED', message: string, readonly url?: string) { super(message) }
+/**
+ * Why someone does not get what they ask for; the message is for them. NOT_FOUND: there is no such sandbox, or it is none
+ * of theirs. url: where the owner gives the permission that is missing
+ */
+export class RefusedError extends Error {
+  constructor(readonly code: 'OFF' | 'NOT_FOUND' | 'NO_BACKUP' | 'NOT_ALLOWED' | 'CONSENT_REQUIRED' | 'INVALID' | 'BUSY', message: string, readonly url?: string) { super(message) }
+}
+
+/** The sandboxes whose backups someone may see. Without its compose file nothing says whose one is. */
+export function sandboxesFor(actor: Actor): SandboxDirEntry[] {
+  return listSandboxDirs().filter(e => mayBackup(actor, e.owner, 'see', e.name) && fs.existsSync(path.join(e.dir, 'docker-compose.yml')))
+}
+
+/** The same of those that were deleted, with backups left. */
+export function deletedFor(actor: Actor): DeletedSandbox[] {
+  return deletedSandboxes().filter(d => typeof d.owner === 'string' && d.owner !== '' && mayBackup(actor, d.owner, 'see') && d.backups.length > 0)
+}
+
+/** One of them; someone else's is reported exactly like a missing one. */
+export function sandboxFor(actor: Actor, name: string, action: BackupAction): SandboxDirEntry {
+  const sandbox = sandboxesFor(actor).find(e => e.name === name)
+  if (!sandbox) throw new RefusedError('NOT_FOUND', NO_SANDBOX)
+  if (!mayBackup(actor, sandbox.owner, action, name)) throw new RefusedError('NOT_ALLOWED', 'Only its owner can do this, signed in in the browser')
+  return sandbox
+}
+
+/** Whose backups have this id, deleted or not; the same. */
+export function sourceFor(actor: Actor, backupId: string): BackupSource {
+  const source = sourceOf(backupId)
+  if (!source || !mayBackup(actor, source.owner, 'see', source.live ? source.name : undefined)) throw new RefusedError('NOT_FOUND', NO_SANDBOX)
+  return source
 }
 
 /**
@@ -67,18 +99,18 @@ export class RestoreRefusedError extends Error {
 export function claimRestore(actor: Actor, { backupId, entryId }: { backupId: string; entryId: string }, how: 'restore_in_place' | 'restore_as_new'): FoundBackup {
   const found = findBackup(backupId, entryId)
   // Someone else's is reported exactly like a missing one
-  if (!found || !mayBackup(actor, found.owner, 'see', found.live ? found.name : undefined)) throw new RestoreRefusedError('NOT_FOUND', 'There is no such backup')
-  if (how === 'restore_in_place' && !found.live) throw new RestoreRefusedError('NOT_ALLOWED', 'Its sandbox was deleted: this backup can be restored as a new sandbox')
+  if (!found || !mayBackup(actor, found.owner, 'see', found.live ? found.name : undefined)) throw new RefusedError('NOT_FOUND', 'There is no such backup')
+  if (how === 'restore_in_place' && !found.live) throw new RefusedError('NOT_ALLOWED', 'Its sandbox was deleted: this backup can be restored as a new sandbox')
   const may = mayBackup(actor, found.owner, how), admin = adminOf(actor)
   if (how === 'restore_in_place' || !admin) {
-    if (!may) throw new RestoreRefusedError('NOT_ALLOWED', 'Only the owner, signed in in the browser, and the admin restore a backup')
+    if (!may) throw new RefusedError('NOT_ALLOWED', 'Only the owner, signed in in the browser, and the admin restore a backup')
     return found
   }
   // A copy of it made by the admin: as in copy-claim
   if (!may) {
-    if (!found.live) throw new RestoreRefusedError('NOT_ALLOWED', `Only its owner (${found.owner}) can restore a deleted sandbox`)
+    if (!found.live) throw new RefusedError('NOT_ALLOWED', `Only its owner (${found.owner}) can restore a deleted sandbox`)
     if (!takeCopyConsent(found.name)) {
-      throw new RestoreRefusedError('CONSENT_REQUIRED', `Its owner (${found.owner}) has to allow this first`, `${userUrl()}/sandboxes/${encodeURIComponent(found.name)}/copy-consent`)
+      throw new RefusedError('CONSENT_REQUIRED', `Its owner (${found.owner}) has to allow this first`, `${userUrl()}/sandboxes/${encodeURIComponent(found.name)}/copy-consent`)
     }
   }
   if (found.live) recordCopy(found.name, { at: new Date().toISOString(), by: admin.sub, via: may ? 'own' : 'consent', what: 'a backup restored as a new sandbox' })
