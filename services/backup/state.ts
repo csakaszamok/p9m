@@ -20,6 +20,8 @@ export interface BackupState {
   handledSlot?: string
   last?: { at: string; result: 'ok' | 'nothing_new' | 'missed' | 'failed'; message?: string }
   backups: BackupEntry[]
+  /** In the repository, but no backups: still to be forgotten there */
+  unwanted?: string[]
 }
 
 /** In the sandbox's directory, next to its compose file */
@@ -29,7 +31,8 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const areEntries = (v: unknown) => Array.isArray(v) && v.every(b => isObject(b) && typeof b.id === 'string' && typeof b.at === 'string')
 
 function isState(v: unknown): v is BackupState {
-  return isObject(v) && typeof v.backupId === 'string' && v.backupId !== '' && isObject(v.schedule) && areEntries(v.backups)
+  return isObject(v) && typeof v.backupId === 'string' && v.backupId !== '' && isObject(v.schedule) && areEntries(v.backups) &&
+    (v.unwanted === undefined || (Array.isArray(v.unwanted) && v.unwanted.every(id => typeof id === 'string')))
 }
 
 /** Null when backups were never turned on. A damaged one is an error: taken for none, its list would be lost. */

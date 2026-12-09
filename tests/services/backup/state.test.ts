@@ -59,6 +59,7 @@ describe('backup.json', () => {
   })
   it.each(['', '{"backupId":', 'null', '[]', '{}', JSON.stringify({ ...newBackupState(DAILY), backups: {} }),
     JSON.stringify({ ...newBackupState(DAILY), backups: [{ at: 'x' }] }), JSON.stringify({ ...newBackupState(DAILY), schedule: null }),
+    JSON.stringify({ ...newBackupState(DAILY), unwanted: 'x' }), JSON.stringify({ ...newBackupState(DAILY), unwanted: [1] }),
   ])('a damaged one is an error, and stays as it is: %j', text => {
     fs.writeFileSync(file, text)
     expect(() => backupState(NAME)).toThrow(/p9m-shop.*backup\.json/)

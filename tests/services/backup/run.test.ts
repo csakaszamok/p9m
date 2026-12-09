@@ -48,22 +48,29 @@ const COMPOSE = `services:
 let box: { status: string; startedAt: string } | null
 let starts: number
 let made: number
+/** What the repository holds besides the backups made in the test */
 let snapshots: Snapshot[]
 let id: string
 const start = () => { box = { status: 'running', startedAt: `2026-12-09T02:00:${String(++starts).padStart(2, '0')}Z` } }
 const asleep = () => { box = { status: 'exited', startedAt: '2026-12-01T00:00:00Z' } }
 const snap = (n: number | string) => String(n).padStart(64, '0')
-const snapshot = (sid: string, tag: string, host = id): Snapshot => ({ id: sid, time: '', host, tags: [tag, `name:${NAME}`] })
+/** hours: how old it is */
+const snapshot = (sid: string, tag: string, host = id, hours = 1): Snapshot => ({ id: sid, time: new Date(Date.now() - hours * 60 * MIN).toISOString(), host, tags: [tag, `name:${NAME}`] })
 const entry = (n: number, over: Partial<BackupEntry> = {}): BackupEntry => ({ id: snap(n), at: new Date(Date.now() - n * 60 * MIN).toISOString(), stoppedMs: 1, ...over })
 
 function fakeRestic() {
+  const gone = new Set<string>()
+  const backup = vi.fn<Restic['backup']>(async () => { log.push('backup'); return { id: snap(`a${++made}`), added: 1 } })
   return {
     ready: vi.fn<Restic['ready']>(async () => { log.push('ready') }),
-    backup: vi.fn<Restic['backup']>(async () => { log.push('backup'); return { id: snap(`a${++made}`), added: 1 } }),
-    snapshots: vi.fn<Restic['snapshots']>(async () => snapshots),
+    backup,
+    snapshots: vi.fn<Restic['snapshots']>(async () => {
+      const here = backup.mock.settledResults.flatMap((r, i) => r.type === 'fulfilled' ? [{ ...snapshot(r.value.id, '', id, -i / 60), tags: backup.mock.calls[i][0].tags }] : [])
+      return [...snapshots, ...here].filter(x => !gone.has(x.id))
+    }),
     restoreVolume: vi.fn<Restic['restoreVolume']>(),
     readConfig: vi.fn<Restic['readConfig']>(),
-    forget: vi.fn<Restic['forget']>(async ids => { if (ids.length) log.push('forget') }),
+    forget: vi.fn<Restic['forget']>(async ids => { log.push('forget'); ids.forEach(x => gone.add(x)) }),
     keepLast: vi.fn<Restic['keepLast']>(async () => { log.push('keepLast') }),
     upkeep: vi.fn<Restic['upkeep']>(),
     cleanUp: vi.fn<Restic['cleanUp']>(async () => { log.push('cleanUp') }),
@@ -229,7 +236,7 @@ describe('what goes wrong', () => {
   ])('%s fails: it comes back', async (_, set) => {
     set()
     await caught(stoppedBackup(NAME, {}, d))
-    expect(log.slice(-2).join()).toMatch(/release,resume|resume,forget/)
+    expect(log.filter(l => l !== 'forget').slice(-2)).toEqual(['release', 'resume'])
     expect(holdOf(NAME)).toBeNull()
     expect(box!.status).toBe('running')
     expect(backupState(NAME)!.backups).toEqual([])
@@ -362,25 +369,65 @@ describe('a sandbox that is started anyway', () => {
 })
 
 describe('what is kept', () => {
-  it('the uploads ahead go, and a backup that backup.json does not know; never those of another id', async () => {
-    updateBackupState(NAME, s => ({ ...s, backups: [entry(1)] }))
-    snapshots = [snapshot(snap('a1'), 'p9m:backup'), snapshot(snap(1), 'p9m:backup'), snapshot(snap(2), 'p9m:backup'), snapshot(snap(3), 'p9m:ahead'),
-      snapshot(snap(4), 'p9m:safety'), snapshot(snap(5), 'other'), snapshot(snap(6), 'p9m:backup', 'another'), snapshot(snap(7), 'p9m:ahead', 'another')]
+  const forgotten = () => d.restic.forget.mock.calls.flat(2).sort()
+  const listed = () => backupState(NAME)!.backups.map(b => b.id)
+  const list = (...backups: BackupEntry[]) => updateBackupState(NAME, s => ({ ...s, backups }))
+  const until = (ms: number) => ({ safetyUntil: new Date(Date.now() + ms).toISOString() })
+  /** The first attempt is void: the backup of the second is kept */
+  const voidOnce = () => d.restic.backup.mockImplementationOnce(async () => { start(); return { id: snap('bad'), added: 1 } })
+
+  it('the uploads ahead go, after the sandbox is back; never those of another id', async () => {
+    snapshots = [snapshot(snap(1), 'p9m:ahead'), snapshot(snap(2), 'other'), snapshot(snap(3), 'p9m:backup', 'another'), snapshot(snap(4), 'p9m:ahead', 'another')]
     await stoppedBackup(NAME, {}, d)
     expect(d.restic.snapshots).toHaveBeenCalledWith({ backupId: id })
-    expect(d.restic.forget.mock.calls.flat(2)).toEqual([snap(2), snap(3), snap(4)])
+    expect(forgotten()).toEqual([snap(1)])
     expect(d.restic.keepLast).toHaveBeenCalledWith(id, 7)
     expect(log.slice(-4)).toEqual(['release', 'resume', 'forget', 'keepLast'])
   })
-  it('the newest BACKUP_KEEP, and the safety ones until their day', async () => {
-    d.config.keep = 2
-    const until = (ms: number) => ({ safetyUntil: new Date(Date.now() + ms).toISOString() })
-    updateBackupState(NAME, s => ({ ...s, backups: [entry(1, until(DAY)), entry(2), entry(3), entry(4, until(-DAY))] }))
-    snapshots = [1, 2, 3, 4].map(n => snapshot(snap(n), n === 1 || n === 4 ? 'p9m:safety' : 'p9m:backup'))
+  // After a lost server or a disk rolled back, backup.json is older than the repository
+  it('backups that backup.json does not list stay: only keepLast, by age, forgets a backup', async () => {
+    d.config.keep = 3
+    list(entry(5), entry(6))
+    snapshots = [2, 3, 5, 6].map(n => snapshot(snap(n), 'p9m:backup', id, n)).concat(snapshot(snap(4), 'p9m:safety', id, 4))
     await stoppedBackup(NAME, {}, d)
-    expect(backupState(NAME)!.backups.map(b => b.id)).toEqual([snap('a1'), snap(1), snap(2)])
-    expect(d.restic.forget.mock.calls.flat(2)).toEqual([snap(3), snap(4)])
+    expect(forgotten()).toEqual([])
+    expect(d.restic.keepLast.mock.calls).toEqual([[id, 3]])
+    // That keeps a1, 2 and 3, so the two listed are gone
+    expect(listed()).toEqual([snap('a1')])
+  })
+  it('the list shows what is really kept: the newest BACKUP_KEEP, and the safety ones until their day', async () => {
+    d.config.keep = 2
+    list(entry(1, until(DAY)), entry(2), entry(3), entry(4, until(-DAY)), entry(5, until(DAY)))
+    // In no order; 5 is not there any more
+    snapshots = [snapshot(snap(3), 'p9m:backup', id, 3), snapshot(snap(4), 'p9m:safety', id, 4), snapshot(snap(2), 'p9m:backup', id, 2), snapshot(snap(1), 'p9m:safety', id, 1)]
+    await stoppedBackup(NAME, {}, d)
+    expect(listed()).toEqual([snap('a1'), snap(1), snap(2)])
+    expect(forgotten()).toEqual([snap(4)])
     expect(d.restic.keepLast).toHaveBeenCalledWith(id, 2)
+  })
+  it('a backup missing from the repository is not shown', async () => {
+    list(entry(1))
+    await stoppedBackup(NAME, {}, d)
+    expect(listed()).toEqual([snap('a1')])
+  })
+  it('the list is written before anything is forgotten', async () => {
+    d.config.keep = 1
+    list(entry(1), entry(2, until(-DAY)))
+    snapshots = [snapshot(snap(1), 'p9m:backup'), snapshot(snap(2), 'p9m:safety')]
+    d.restic.forget.mockImplementation(async () => expect(listed()).toEqual([snap('a1')]))
+    await stoppedBackup(NAME, {}, d)
+    expect(d.restic.keepLast).toHaveBeenCalled()
+  })
+  it('a list of backups that cannot be had changes nothing', async () => {
+    d.config.keep = 1
+    list(entry(1), entry(2, until(-DAY)))
+    voidOnce()
+    d.restic.snapshots.mockRejectedValue(new ResticError('locked', 'in use'))
+    await stoppedBackup(NAME, {}, d)
+    expect(listed()).toEqual([snap('a1'), snap(1), snap(2)])
+    expect(backupState(NAME)!.unwanted).toEqual([snap('bad')])
+    expect(d.restic.forget).not.toHaveBeenCalled()
+    expect(d.restic.keepLast).not.toHaveBeenCalled()
   })
   it.each(['snapshots', 'forget', 'keepLast'] as const)('%s fails: next time, the backup is fine', async what => {
     snapshots = [snapshot(snap(3), 'p9m:ahead')]
@@ -399,7 +446,80 @@ describe('what is kept', () => {
     })
     await stoppedBackup(NAME, {}, d)
     expect(backupState(NAME)).toEqual(other)
-    expect(d.restic.forget.mock.calls.flat(2)).toEqual([])
+    expect(forgotten()).toEqual([])
+  })
+
+  describe('one that is no backup', () => {
+    it('is forgotten, and does not count among those kept', async () => {
+      d.config.keep = 2
+      list(entry(1))
+      snapshots = [snapshot(snap(1), 'p9m:backup')]
+      voidOnce()
+      await stoppedBackup(NAME, {}, d)
+      expect(listed()).toEqual([snap('a1'), snap(1)])
+      expect(forgotten()).toEqual([snap('bad')])
+      expect(log.slice(-2)).toEqual(['forget', 'keepLast'])
+      expect(backupState(NAME)!.unwanted).toBeUndefined()
+    })
+    it('and cannot be forgotten now: remembered, and not counted by keepLast meanwhile', async () => {
+      voidOnce()
+      d.restic.forget.mockRejectedValueOnce(new ResticError('locked', 'in use'))
+      await stoppedBackup(NAME, {}, d)
+      expect(backupState(NAME)!.unwanted).toEqual([snap('bad')])
+      expect(d.restic.keepLast).not.toHaveBeenCalled()
+      await stoppedBackup(NAME, {}, d)
+      expect(d.restic.forget).toHaveBeenLastCalledWith([snap('bad')])
+      expect(backupState(NAME)!.unwanted).toBeUndefined()
+    })
+    it('is tried again also after a backup that failed, which forgets nothing else', async () => {
+      list(entry(1), entry(2, until(-DAY)))
+      updateBackupState(NAME, s => ({ ...s, unwanted: [snap('bad')] }))
+      snapshots = [snapshot(snap('bad'), 'p9m:backup'), snapshot(snap(1), 'p9m:backup'), snapshot(snap(2), 'p9m:safety'), snapshot(snap(3), 'p9m:ahead')]
+      d.restic.backup.mockRejectedValue(new Error('reason X'))
+      await caught(stoppedBackup(NAME, {}, d))
+      expect(forgotten()).toEqual([snap('bad')])
+      expect(backupState(NAME)!.unwanted).toBeUndefined()
+      expect(listed()).toEqual([snap(1), snap(2)])
+      expect(d.restic.keepLast).not.toHaveBeenCalled()
+    })
+    it('after a failed backup without any, the storage is not asked', async () => {
+      d.restic.backup.mockRejectedValue(new Error('reason X'))
+      await caught(stoppedBackup(NAME, {}, d))
+      expect(d.restic.snapshots).not.toHaveBeenCalled()
+    })
+    it('and is gone already: no longer remembered', async () => {
+      updateBackupState(NAME, s => ({ ...s, unwanted: [snap('bad')] }))
+      await stoppedBackup(NAME, {}, d)
+      expect(forgotten()).toEqual([])
+      expect(backupState(NAME)!.unwanted).toBeUndefined()
+      expect(d.restic.keepLast).toHaveBeenCalled()
+    })
+    it('from a safety backup is remembered, since that tidies nothing', async () => {
+      voidOnce()
+      await stoppedBackup(NAME, { safety: true, keepHeld: true }, d)
+      expect(d.restic.forget).not.toHaveBeenCalled()
+      expect(backupState(NAME)!.unwanted).toEqual([snap('bad')])
+    })
+    it('a safety one past its day that cannot be forgotten now is remembered too', async () => {
+      list(entry(2, until(-DAY)))
+      snapshots = [snapshot(snap(2), 'p9m:safety')]
+      d.restic.forget.mockRejectedValueOnce(new ResticError('locked', 'in use'))
+      await stoppedBackup(NAME, {}, d)
+      expect(backupState(NAME)).toMatchObject({ unwanted: [snap(2)], backups: [{ id: snap('a1') }] })
+      await stoppedBackup(NAME, {}, d)
+      expect(d.restic.forget).toHaveBeenLastCalledWith([snap(2)])
+    })
+    it('one that ends late and cannot be forgotten then is remembered', async () => {
+      let end!: (r: { id: string; added: number }) => void
+      d.restic.backup.mockImplementation(() => new Promise(r => { end = r }))
+      const job = caught(stoppedBackup(NAME, {}, d))
+      await vi.advanceTimersByTimeAsync(32 * MIN)
+      await job
+      d.restic.forget.mockRejectedValueOnce(new ResticError('locked', 'in use'))
+      end({ id: snap('1a7e'), added: 1 })
+      await vi.waitFor(() => expect(d.restic.forget).toHaveBeenCalledWith([snap('1a7e')]))
+      expect(backupState(NAME)!.unwanted).toEqual([snap('1a7e')])
+    })
   })
 })
 

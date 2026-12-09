@@ -12,7 +12,7 @@ import { writeSandboxFileAtomic } from '../sandboxFs'
 import { listSandboxDirs, ownerOfCompose, sandboxDir } from '../sandboxPaths'
 import { sleepSettingsOf } from '../sleepSettings'
 import { backupConfig, type BackupConfig } from './config'
-import { restic, type Restic } from './restic'
+import { restic, type Restic, type Snapshot } from './restic'
 import { backupState, updateBackupState, type BackupEntry, type BackupState } from './state'
 
 /**
@@ -131,6 +131,13 @@ function note(name: string, backupId: string, how: (s: BackupState) => BackupSta
   try { change(name, backupId, how) } catch (err) { console.error(`[backup] ${name}: cannot note how it went:`, textOf(err)) }
 }
 
+const remember = (s: BackupState, unwanted: string[]): BackupState => unwanted.length ? { ...s, unwanted: [...new Set([...s.unwanted ?? [], ...unwanted])] } : s
+function forgotten(s: BackupState, ids: string[]): BackupState {
+  const { unwanted = [], ...rest } = s
+  const left = unwanted.filter(id => !ids.includes(id))
+  return left.length ? { ...rest, unwanted: left } : rest
+}
+
 const ended = (result: 'ok' | 'failed', message?: string): BackupState['last'] => ({ at: new Date().toISOString(), result, ...(message ? { message: message.slice(0, 1000) } : {}) })
 
 /** Its backup.json; an error when it cannot be backed up now. */
@@ -235,7 +242,10 @@ export async function stoppedBackup(name: string, opts: { safety?: boolean; keep
       held.unwanted = held.unwanted.filter(x => x !== id)
       entry = made
     } catch (err) { failure = err } finally { clearTimeout(limit) }
-    if (entry && opts.keepHeld) return entry
+    if (entry && opts.keepHeld) {
+      if (held.unwanted.length) note(name, backupId, s => remember(s, held.unwanted))
+      return entry
+    }
 
     const stuck = await bringBack(name, box.owner, held.ran, job, d)
     const notStarted = stuck && `The sandbox did not start again: ${stuck}`
@@ -243,10 +253,10 @@ export async function stoppedBackup(name: string, opts: { safety?: boolean; keep
     if (entry) {
       const made: BackupEntry = entry = { ...entry, stoppedMs: held.ran && !stuck && !job.cancelled ? Date.now() - since : null }
       console.log(`[backup] ${name}: backed up${made.stoppedMs === null ? '' : `, stopped for ${Math.round(made.stoppedMs / 1000)} s`}`)
-      note(name, backupId, s => ({ ...s, last: ended('ok', notStarted ?? undefined), backups: s.backups.map(b => b.id === made.id ? made : b) }))
+      note(name, backupId, s => ({ ...remember(s, held.unwanted), last: ended('ok', notStarted ?? undefined), backups: s.backups.map(b => b.id === made.id ? made : b) }))
     } else {
       console.error(`[backup] ${name}: failed:`, textOf(failure))
-      note(name, backupId, s => ({ ...s, last: ended('failed', [textOf(failure), notStarted].filter(Boolean).join('. ')) }))
+      note(name, backupId, s => ({ ...remember(s, held.unwanted), last: ended('failed', [textOf(failure), notStarted].filter(Boolean).join('. ')) }))
     }
     job.free()
     await tidy(name, backupId, entry !== null, held.unwanted, d)
@@ -258,7 +268,7 @@ export async function stoppedBackup(name: string, opts: { safety?: boolean; keep
 interface Held {
   /** It ran, when it was held or since */
   ran: boolean
-  /** Backups made that are none: to be forgotten */
+  /** Made, but no backups: to be forgotten */
   unwanted: string[]
 }
 
@@ -287,7 +297,11 @@ async function backUpHeld(name: string, kind: 'backup' | 'safety', box: Box, sta
     let id: string
     try { ({ id } = await orAbort(backup, signal, GRACE_MS)) } catch (err) {
       // Left to itself it may still end well, of a sandbox that runs by then
-      backup.then(late => d.restic.forget([late.id])).catch(() => {})
+      backup.then(async late => {
+        note(name, state.backupId, s => remember(s, [late.id]))
+        await d.restic.forget([late.id])
+        note(name, state.backupId, s => forgotten(s, [late.id]))
+      }).catch(() => {})
       throw err
     }
     held.unwanted.push(id)
@@ -331,28 +345,37 @@ async function startAgain(name: string, owner: string, kept: boolean, resume: Ru
   }
 }
 
-/** Forgets the backups no longer kept. What cannot be done now is done after the next backup. */
+/**
+ * Forgets what is no longer kept. Never a backup only because backup.json does not list it: after a lost server or a
+ * disk rolled back, the repository knows better. What cannot be done now is done after the next backup.
+ */
 async function tidy(name: string, backupId: string, made: boolean, unwanted: string[], d: RunDeps): Promise<void> {
   try {
-    if (unwanted.length) await d.restic.forget(unwanted)
-    if (!made) return
-    const snapshots = await d.restic.snapshots({ backupId })
+    if (!made && !unwanted.length && !backupState(name)?.unwanted?.length) return
+    const snapshots = (await d.restic.snapshots({ backupId })).filter(s => s.host === backupId)
     // The list first: it must not show a backup that is gone
-    const { backups } = change(name, backupId, s => ({ ...s, backups: keptOf(s.backups, d.config.keep) }))
-    const known = new Set(backups.map(b => b.id))
-    const old = snapshots.filter(s => s.host === backupId && !known.has(s.id) && ['p9m:ahead', 'p9m:backup', 'p9m:safety'].some(t => s.tags.includes(t)))
+    const state = made ? change(name, backupId, s => reallyKept(remember(s, unwanted), snapshots, d.config.keep)) : backupState(name)
+    const none = [...unwanted, ...(state?.backupId === backupId ? state.unwanted ?? [] : [])]
+    const gone = snapshots.filter(s => none.includes(s.id) || (made && s.tags.includes('p9m:ahead')))
     // Before keepLast, which would count them
-    if (old.length) await d.restic.forget(old.map(s => s.id))
-    await d.restic.keepLast(backupId, d.config.keep)
+    if (gone.length) await d.restic.forget(gone.map(s => s.id))
+    if (none.length) change(name, backupId, s => forgotten(s, none))
+    if (made) await d.restic.keepLast(backupId, d.config.keep)
   } catch (err) {
     console.warn(`[backup] ${name}: old backups are not forgotten now, but after the next backup: ${textOf(err)}`)
   }
 }
 
-/** The newest `keep`, and the safety ones until their day. */
-function keptOf(backups: BackupEntry[], keep: number): BackupEntry[] {
-  const newest = backups.filter(b => !b.safetyUntil).slice(0, keep)
-  return backups.filter(b => b.safetyUntil ? Date.parse(b.safetyUntil) > Date.now() : newest.includes(b))
+/**
+ * The list without those that go: it keeps what keepLast will keep (the newest `keep` in the repository, whether listed
+ * or not), and the safety ones until their day. Those past it are unwanted from then on.
+ */
+function reallyKept(s: BackupState, snapshots: Snapshot[], keep: number): BackupState {
+  const tagged = (tag: string) => snapshots.filter(x => x.tags.includes(tag) && !s.unwanted?.includes(x.id))
+  const newest = tagged('p9m:backup').sort((a, b) => Date.parse(b.time) - Date.parse(a.time)).slice(0, keep)
+  const stay = new Set([...newest, ...tagged('p9m:safety')].map(x => x.id))
+  const past = s.backups.filter(b => b.safetyUntil && Date.parse(b.safetyUntil) <= Date.now())
+  return remember({ ...s, backups: s.backups.filter(b => stay.has(b.id) && !past.includes(b)) }, past.map(b => b.id))
 }
 
 // ---- Purgatorium's start
