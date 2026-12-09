@@ -212,6 +212,40 @@ describe('to be stopped before a time', () => {
   it('in time', () => stoppedBackup(NAME, late, d))
 })
 
+// Purgatorium may be stopped at any time: until the hold its slot is still to be dealt with
+describe('the slot it is for', () => {
+  const slot = new Date('2026-12-09T03:00:00Z')
+  const handled = () => backupState(NAME)!.handledSlot
+
+  it('is dealt with from the hold on', async () => {
+    d.sandbox.mockImplementationOnce(async name => { expect(handled()).toBeUndefined(); return sandboxMeta({ name }) })
+    d.stop.mockImplementationOnce(async () => { expect(handled()).toBe(slot.toISOString()); box!.status = 'exited' })
+    await stoppedBackup(NAME, { slot }, d)
+    expect(d.stop).toHaveBeenCalledTimes(1)
+    expect(handled()).toBe(slot.toISOString())
+  })
+  it('or when it fails before that', async () => {
+    d.restic.ready.mockRejectedValue(new Error('no'))
+    await caught(stoppedBackup(NAME, { slot }, d))
+    expect(backupState(NAME)).toMatchObject({ handledSlot: slot.toISOString(), last: { result: 'failed' } })
+  })
+  it.each<[string, () => unknown]>([
+    ['held', () => holdSandbox(NAME, 'restore', false)],
+    ['late', () => vi.setSystemTime('2026-12-09T04:00:01Z')],
+  ])('not when it is %s', async (_, set) => {
+    d.sandbox.mockImplementationOnce(async name => { set(); return sandboxMeta({ name }) })
+    await caught(stoppedBackup(NAME, { slot, stopBefore: new Date('2026-12-09T04:00:00Z') }, d))
+    expect(handled()).toBeUndefined()
+  })
+  it('if that cannot be written (a full disk), it is not stopped', async () => {
+    const rename = fs.renameSync
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => { if (String(to).endsWith('backup.json')) throw new Error('ENOSPC'); rename(from, to) })
+    expect((await caught(stoppedBackup(NAME, { slot }, d))).message).toBe('ENOSPC')
+    expect(d.stop).not.toHaveBeenCalled()
+    expect(holdOf(NAME)).toBeNull()
+  })
+})
+
 describe('what is no failed backup', () => {
   it.each<[string, () => unknown]>([
     ['held', () => holdSandbox(NAME, 'restore', false)],

@@ -10,12 +10,13 @@ vi.stubEnv('BACKUP_UPKEEP_FILE', path.join(root, 'backup-upkeep.json'))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
 import { backupScheduler, dueActions, startBackupScheduler, type BoxView, type SchedulerDeps } from '../../../services/backup/scheduler'
-import { BusyError, TooLateError } from '../../../services/backup/run'
+import { BusyError, recoverHolds, stoppedBackup, TooLateError, type RunDeps } from '../../../services/backup/run'
 import { backupState, newBackupState, recordDeleted, updateBackupState, writeBackupState, type BackupEntry, type BackupState } from '../../../services/backup/state'
 import type { Restic, Snapshot } from '../../../services/backup/restic'
-import { HeldError, holdSandbox } from '../../../services/hold'
+import { HeldError, holdOf, holdSandbox } from '../../../services/hold'
 import { removeOnce } from '../../../services/removing'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
+import { sandboxMeta } from '../../helpers/sandboxMeta'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -96,6 +97,21 @@ describe('what is due', () => {
       expect(due(now, asleep('8 12:00'), done)).toEqual([])
     }
     expect(due('8 04:30', {}, { handledSlot: iso('03:00') })).toEqual([])
+  })
+  // A clock that was far ahead, and was put right
+  it('times more than a day ahead say nothing', () => {
+    const later = '2036-01-01T03:00:00.000Z'
+    const wrong = [entry('8 03:04', { at: later })]
+    for (const over of [{ handledSlot: later }, { enabledAt: later }, { backups: wrong }]) {
+      expect(due('03:00', {}, { ...READY, ...over })).toMatchObject([{ action: 'stop' }])
+    }
+    expect(due('03:00', asleep('8 12:00'), { backups: [...wrong, entry('8 03:04')] })).toMatchObject([{ action: 'stop' }])
+    expect(due('03:00', asleep('8 02:00'), { backups: [...wrong, entry('8 03:04')] })).toMatchObject([{ action: 'nothing_new' }])
+    expect(due('01:30', {}, { aheadAt: later })).toMatchObject([{ action: 'ahead' }])
+    expect(due('01:30', {}, { handledSlot: later })).toMatchObject([{ action: 'ahead' }])
+    expect(due('00:30', {}, { ...NONE, enabledAt: iso('00:10'), aheadAt: later })).toMatchObject([{ slot: null, action: 'ahead' }])
+    // A day ahead it may be a small jump back
+    expect(due('03:00', {}, { ...READY, handledSlot: iso('10 03:00') })).toEqual([])
   })
   it('nor one that was backed up since (Back up now)', () => {
     expect(due('03:30', {}, { ...READY, backups: [entry('03:20')] })).toEqual([])
@@ -186,7 +202,15 @@ beforeEach(async () => {
     sandboxes: vi.fn(async () => [...boxes].map(([name, b]) => ({ name, status: b.status }))),
     container: vi.fn(async (name: string) => boxes.get(name) ?? null),
     uploadAhead: ups.fn,
-    stoppedBackup: vi.fn((name: string) => stops.fn(name)),
+    // As in run.ts: whoever is held, busy or too late has not had its slot
+    stoppedBackup: vi.fn(async (name: string, { slot }: { slot?: Date }) => {
+      const had = () => { if (slot) updateBackupState(name, x => ({ ...x, handledSlot: slot.toISOString() })) }
+      try { await stops.fn(name) } catch (err) {
+        if (!(err instanceof BusyError || err instanceof HeldError || err instanceof TooLateError)) had()
+        throw err
+      }
+      had()
+    }),
   }
   s = backupScheduler(deps)
   s.start()
@@ -212,19 +236,68 @@ describe('the queues', () => {
     await round('03:00')
     expect(ups.running()).toEqual(['up-1', 'up-2'])
     expect(stops.running()).toEqual(['p9m-1', 'p9m-2'])
-    expect(deps.stoppedBackup).toHaveBeenCalledWith('p9m-1', { stopBefore: at('04:00') })
+    expect(deps.stoppedBackup).toHaveBeenCalledWith('p9m-1', { slot: at('03:00'), stopBefore: at('04:00') })
     await stops.end('p9m-1')
     expect(stops.running()).toEqual(['p9m-2', 'p9m-3'])
     expect(ups.began).toEqual(['up-1', 'up-2'])
   })
-  it('one that began is dealt with: not once more in the next round, nor after a Purgatorium that stopped meanwhile', async () => {
+  it('one under way, or done, is not begun again', async () => {
     make('p9m-1', READY)
     await round()
-    expect(backupState('p9m-1')!.handledSlot).toBe(iso('03:00'))
     await round('03:01')
     await stops.fail('p9m-1')
     await round('03:02')
     expect(stops.began).toEqual(['p9m-1'])
+  })
+  it('one whose end cannot be noted (a full disk) comes again after ten minutes', async () => {
+    make('p9m-1', { ...READY, ranSinceBackup: true })
+    await round()
+    vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error('ENOSPC') })
+    await stops.fail('p9m-1')
+    await round('03:09')
+    expect(stops.began).toHaveLength(1)
+    await round('03:10')
+    expect(stops.began).toHaveLength(2)
+  })
+  it.each<[string, 'ready' | 'backup', boolean]>([
+    ['before it is held: its turn comes again', 'ready', true],
+    ['after: that slot failed', 'backup', false],
+  ])('Purgatorium is stopped %s', async (_, hangs, again) => {
+    make('p9m-1', READY)
+    fs.writeFileSync(path.join(dirOf('p9m-1'), 'docker-compose.yml'), 'services:\n  sandbox:\n    image: x\n')
+    let end!: () => void
+    const hang = vi.fn(() => new Promise<never>((_, reject) => { end = () => reject(new Error('no')) }))
+    let status = 'running'
+    const run: RunDeps = {
+      config: deps.config()!,
+      restic: { ready: hangs === 'ready' ? hang : async () => {}, backup: hang } as unknown as Restic,
+      sandbox: async name => sandboxMeta({ name, owner: 'a@b.c', status }),
+      state: async () => ({ status, startedAt: iso('8 12:00') }),
+      volumes: async name => [`${name}_srv`],
+      stop: async () => { status = 'exited' },
+      resume: async () => { status = 'running' },
+    }
+    s.stop()
+    s = backupScheduler({ ...deps, stoppedBackup: (name, opts) => stoppedBackup(name, opts, run) })
+    s.start()
+    await settle()
+    expect(hang).toHaveBeenCalledTimes(1)
+    s.stop()
+    // What is on disk at that moment; the job that goes on here would be gone
+    const disk = fs.readdirSync(dirOf('p9m-1')).map(f => [path.join(dirOf('p9m-1'), f), fs.readFileSync(path.join(dirOf('p9m-1'), f))] as const)
+    end()
+    await settle()
+    fs.rmSync(dirOf('p9m-1'), { recursive: true })
+    fs.mkdirSync(dirOf('p9m-1'))
+    for (const [file, data] of disk) fs.writeFileSync(file, data)
+    expect(holdOf('p9m-1') === null).toBe(again)
+
+    await recoverHolds()
+    s = backupScheduler(deps)
+    s.start()
+    await settle()
+    expect(stops.began).toEqual(again ? ['p9m-1'] : [])
+    if (!again) expect(last('p9m-1')).toMatchObject({ result: 'failed', message: expect.stringContaining('Purgatorium') })
   })
   it('a restore goes before every waiting stop, the first asked for first', async () => {
     for (const n of names(4)) make(n, READY)
@@ -371,13 +444,6 @@ describe('a round', () => {
     expect(stops.began).toEqual(['p9m-2', 'p9m-3'])
     for (const name of ['p9m-1', 'p9m-4']) expect(logged(`${name}:`)).toHaveLength(1)
   })
-  it('a full disk: nothing is stopped, and it is logged once', async () => {
-    make('p9m-1', { ...READY, ranSinceBackup: true })
-    vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error('ENOSPC') })
-    for (const time of ['03:00', '03:01', '03:02']) await round(time)
-    expect(stops.began).toEqual([])
-    expect(logged('ENOSPC')).toHaveLength(1)
-  })
   it('Docker that fails, or does not answer: the next one', async () => {
     s.stop()
     make('p9m-1', READY)
@@ -422,8 +488,10 @@ describe('a round', () => {
     it('also one whose container had been started since, and one turned off then', async () => {
       make('p9m-1', {}, 'exited', iso('8 12:00'))
       make('p9m-2', { enabled: false })
+      // A backup from when the clock was wrong
+      make('p9m-3', { backups: [entry('8 03:04', { at: '2036-01-01T00:00:00Z' }), entry('8 03:04')] }, 'exited', iso('8 12:00'))
       await round('8 13:00')
-      expect(names(2).map(n => backupState(n)!.ranSinceBackup)).toEqual([true, true])
+      expect(names(3).map(n => backupState(n)!.ranSinceBackup)).toEqual([true, true, true])
     })
     it('one that was not has nothing new', async () => {
       make('p9m-1', {}, 'exited', iso('7 12:00'))
@@ -722,6 +790,31 @@ describe('the weekly upkeep', () => {
     updateBackupState('p9m-1', x => ({ ...x, ...idle }))
     await round('15 12:02')
     expect(r.upkeep).toHaveBeenCalledTimes(1)
+  })
+  it.each([[due], ['22 13:01']])('old backups that cannot be forgotten do not hold it up (%s)', async time => {
+    make('p9m-1', { ...idle, tidied: undefined })
+    r.snapshots.mockRejectedValue(new Error('a snapshot is damaged'))
+    await round(time)
+    expect(r.upkeep).toHaveBeenCalledTimes(1)
+    expect(result()).toMatchObject({ at: iso(time), result: 'ok' })
+    expect(r.snapshots).toHaveBeenCalledTimes(1)
+    now = new Date(now.getTime() + 10 * MIN)
+    await round()
+    expect(r.snapshots).toHaveBeenCalledTimes(2)
+    expect(r.upkeep).toHaveBeenCalledTimes(1)
+  })
+  it.each([[true], [false]])('after the backups of deleted sandboxes, also without any others (one before: %s)', async before => {
+    if (!before) fs.rmSync(FILE)
+    recordDeleted({ backupId: 'gone', name: 'p9m-x', owner: 'a@b.c', runtime: 'sysbox', deletedAt: '2026-11-01T00:00:00Z', backups: [] })
+    repo.push({ id: snap(1), time: iso('1 00:00'), host: 'gone', tags: ['p9m:ahead'] })
+    await round(due)
+    await round('15 12:02')
+    expect(repo).toEqual([])
+    expect(r.upkeep).toHaveBeenCalledTimes(1)
+    expect(r.forget.mock.invocationCallOrder[0]).toBeLessThan(r.upkeep.mock.invocationCallOrder[0])
+    // and from then on
+    await round('23 12:02')
+    expect(r.upkeep).toHaveBeenCalledTimes(2)
   })
   it('one that fails is kept and logged, and tried again a day later', async () => {
     make('p9m-1', idle)

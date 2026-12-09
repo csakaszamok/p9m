@@ -77,10 +77,12 @@ export function expired(now: Date, config: Pick<BackupConfig, 'keepDeletedMs'>):
 
 /** Forgets every backup of a deleted sandbox, if it is past its time. */
 export async function expire(backupId: string, now: Date, { config, restic }: Storage, { signal, mayGoOn }: Turn): Promise<void> {
-  if (!expired(now, config).some(d => d.backupId === backupId)) return
+  const isExpired = () => expired(now, config).some(d => d.backupId === backupId)
+  if (!isExpired()) return
   const snapshots = (await restic.snapshots({ backupId, signal })).filter(s => s.host === backupId)
   signal.throwIfAborted()
-  if (!mayGoOn()) return
+  // Once more: the answer may have taken minutes
+  if (!mayGoOn() || !isExpired()) return
   await restic.forget(snapshots.map(s => s.id), signal)
   forgetDeleted(backupId)
 }
@@ -123,6 +125,9 @@ export function noteFirstBackup(at: string): void {
   const file = readUpkeep()
   if (upkeepSince(file) === null) writeUpkeep({ ...file, since: at })
 }
+
+/** Whether there ever was one, so there is a repository. */
+export const hadBackups = (): boolean => upkeepSince(readUpkeep()) !== null
 
 /** None went well for 14 days: it can wait for a quiet time no longer. */
 export function upkeepOverdue(now: Date): boolean {

@@ -297,6 +297,16 @@ describe('deleted sandboxes', () => {
     expect(due()).toEqual(['old'])
     expect(recorded()).toEqual(['old'])
   })
+  it('also one that a sandbox has by the time the storage answers', async () => {
+    deleted('old', 31)
+    restic.snapshots.mockImplementation(async () => {
+      updateBackupState(NAME, s => ({ ...s, backupId: 'old' }))
+      return [snapshot(1, 'p9m:backup', 'old')]
+    })
+    await expire('old', now, storage(), turn)
+    expect(restic.forget).not.toHaveBeenCalled()
+    expect(recorded()).toEqual([])
+  })
   it('none, while a backup.json cannot be read: it could be that id', async () => {
     deleted('old', 31)
     make('p9m-other')

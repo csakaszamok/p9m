@@ -9,8 +9,8 @@ import { GRACE_MS, within } from './limit'
 import { restic, type Restic } from './restic'
 import { isBusy, stoppedBackup, TooLateError, uploadAhead } from './run'
 import { lastSlot, nextSlot } from './schedule'
-import { backupState, changeBackupState, type BackupState } from './state'
-import { expire, expired, noteFirstBackup, noteUpkeep, tidy, tidyDue, upkeepDue, upkeepOverdue, type Storage, type Turn } from './upkeep'
+import { backupState, changeBackupState, deletedSandboxes, type BackupState } from './state'
+import { expire, expired, hadBackups, noteFirstBackup, noteUpkeep, tidy, tidyDue, upkeepDue, upkeepOverdue, type Storage, type Turn } from './upkeep'
 
 /**
  * When sandboxes are backed up. Every minute a round looks at each: what is due waits in one of two queues (uploads,
@@ -46,11 +46,15 @@ export type Due =
   | { name: string; slot: Date | null; action: 'ahead' | 'stop' | 'nothing_new' }
   | { name: string; slot: Date; action: 'missed'; reason: string }
 
-const ms = (iso: string | undefined) => iso === undefined ? NaN : Date.parse(iso)
+/** In ms; NaN without one, or more than a day ahead: the clock was wrong then. */
+function ms(iso: string | undefined, now: Date): number {
+  const t = iso === undefined ? NaN : Date.parse(iso)
+  return t - now.getTime() > DAY ? NaN : t
+}
 
 /** When it was last backed up; null: never. Not the backup a restore begins with: it goes after a week. */
-function lastBackup(s: BackupState): number | null {
-  const times = s.backups.filter(b => !b.safetyUntil).map(b => Date.parse(b.at))
+function lastBackup(s: BackupState, now: Date): number | null {
+  const times = s.backups.filter(b => !b.safetyUntil).map(b => ms(b.at, now)).filter(t => !isNaN(t))
   return times.length ? Math.max(...times) : null
 }
 
@@ -64,11 +68,11 @@ export function dueActions(now: Date, boxes: BoxView[]): Due[] {
 function dueForSlot(now: Date, box: BoxView): Due[] {
   const { name, state } = box
   const slot = lastSlot(state.schedule, now)
-  const backedUp = lastBackup(state)
-  if (!slot || [ms(state.enabledAt), ms(state.handledSlot), backedUp ?? NaN].some(t => slot.getTime() <= t)) return []
+  const backedUp = lastBackup(state, now)
+  if (!slot || [ms(state.enabledAt, now), ms(state.handledSlot, now), backedUp ?? NaN].some(t => slot.getTime() <= t)) return []
   if (!box.running) return [{ name, slot, action: backedUp === null || state.ranSinceBackup || ranSince(backedUp, box) ? 'stop' : 'nothing_new' }]
   const late = now.getTime() - slot.getTime()
-  const uploaded = ms(state.aheadAt) >= slot.getTime() - AHEAD
+  const uploaded = ms(state.aheadAt, now) >= slot.getTime() - AHEAD
   if (late <= STOP_WITHIN) return uploaded ? [{ name, slot, action: 'stop' }] : []
   const reason = late > STOP_WITHIN + ROUNDS_LATE ? 'Purgatorium was not running at the chosen time or in the hour after it, or the sandbox could not be stopped then'
     : uploaded ? 'The queue was too long: its turn did not come within an hour of the chosen time'
@@ -78,11 +82,12 @@ function dueForSlot(now: Date, box: BoxView): Due[] {
 
 function dueAhead(now: Date, { name, state, running }: BoxView): Due[] {
   if (!running) return []
-  if (lastBackup(state) === null && !state.aheadAt) return [{ name, slot: null, action: 'ahead' }]
+  const ahead = ms(state.aheadAt, now)
+  if (lastBackup(state, now) === null && isNaN(ahead)) return [{ name, slot: null, action: 'ahead' }]
   const slot = nextSlot(state.schedule, now)
-  if (!slot || slot.getTime() <= ms(state.handledSlot)) return []
+  if (!slot || slot.getTime() <= ms(state.handledSlot, now)) return []
   const from = slot.getTime() - AHEAD
-  return now.getTime() >= from && !(ms(state.aheadAt) >= from) ? [{ name, slot, action: 'ahead' }] : []
+  return now.getTime() >= from && !(ahead >= from) ? [{ name, slot, action: 'ahead' }] : []
 }
 
 // ---- The queues
@@ -96,7 +101,7 @@ export interface SchedulerDeps {
   /** Its container; null without one, or when Docker fails */
   container: (name: string) => Promise<{ startedAt?: string } | null>
   uploadAhead: (name: string) => Promise<unknown>
-  stoppedBackup: (name: string, opts: { stopBefore?: Date }) => Promise<unknown>
+  stoppedBackup: (name: string, opts: { slot?: Date; stopBefore?: Date }) => Promise<unknown>
 }
 
 interface Job {
@@ -146,6 +151,8 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
   const nows = new Set<string>()
   /** The uploads that failed: why, and when to try again */
   const failures = new Map<string, { message: string; until: number }>()
+  /** The stops that failed: not again before. Most are dealt with, but for a full disk where that cannot be noted */
+  const stopsAfter = new Map<string, number>()
 
   let chores: Chore[] = []
   let chore: { abort: AbortController; upkeep?: Chore['upkeep'] } | null = null
@@ -158,7 +165,7 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
   let choreTurn = d.now().getTime()
 
   const waits = (q: Queue, name: string, kind?: Job['kind']) => q.waiting.some(j => j.name === name && (!kind || j.kind === kind))
-  const runs = (q: Queue, name: string) => [...q.running].some(j => j.name === name)
+  const runs = (q: Queue, name: string, kind?: Job['kind']) => [...q.running].some(j => j.name === name && (!kind || j.kind === kind))
   /** One at a time per sandbox. A stop would end the sandbox's upload, so it waits for it; a restore does not. */
   const mayRun = (j: Job) => !runs(stops, j.name) && !(j.kind === 'stop' && runs(uploads, j.name))
 
@@ -281,12 +288,10 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
   }
 
   async function scheduledStop({ name, state }: BoxView, slot: Date): Promise<void> {
-    // Before it: a backup that Purgatorium does not survive is not made over and over
-    changeBackupState(name, state.backupId, s => ({ ...s, handledSlot: slot.toISOString() }))
-    try { await d.stoppedBackup(name, { stopBefore: new Date(slot.getTime() + STOP_WITHIN) }) } catch (err) {
+    try { await d.stoppedBackup(name, { slot, stopBefore: new Date(slot.getTime() + STOP_WITHIN) }) } catch (err) {
       if (err instanceof TooLateError) noteSlot(d.now(), name, state, slot, 'missed', err.message)
-      else if (isBusy(name, err) && !isRemoving(name)) changeBackupState(name, state.backupId, s => ({ ...s, handledSlot: state.handledSlot }))
-      // Otherwise it is noted there
+      // Otherwise noted there
+      else if (!isBusy(name, err)) stopsAfter.set(name, d.now().getTime() + RETRY)
     }
   }
 
@@ -319,7 +324,7 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
     let state = backupState(name)
     if (!state) return null
     const held = holdOf(name) !== null
-    const backedUp = lastBackup(state)
+    const backedUp = lastBackup(state, d.now())
     if (!held && backedUp !== null && !state.ranSinceBackup && ranSince(backedUp, { running, lastRanAt })) {
       state = changeBackupState(name, state.backupId, s => ({ ...s, ranSinceBackup: true }))
     }
@@ -332,7 +337,7 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
   }
 
   function act(now: Date, box: BoxView, due: Due): void {
-    if (due.action === 'stop') addStop(box.name)
+    if (due.action === 'stop') { if (!runs(stops, box.name, 'stop') && !(now.getTime() < (stopsAfter.get(box.name) ?? 0))) addStop(box.name) }
     else if (due.action !== 'ahead') { if (!runs(stops, box.name)) settle(now, box, due) }
     else if (!(now.getTime() < (failures.get(box.name)?.until ?? 0))) addUpload(box.name, due.slot === null)
   }
@@ -375,7 +380,9 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
       try { state = backupState(name) } catch { /* the round says so */ }
       if (state && tidyDue(state, now) && !isRemoving(name)) add(`${name}, forgetting old backups`, turn => tidy(name, now, s, turn))
     }
+    let times = boxes.flatMap(b => b.state.backups.map(x => x.at))
     try {
+      times = times.concat(deletedSandboxes().flatMap(x => [x.deletedAt, ...x.backups.map(b => b.at)]))
       for (const { backupId, name } of expired(now, s.config)) add(`${name} (deleted, ${backupId}), forgetting its backups`, turn => expire(backupId, now, s, turn))
       said.delete('deleted sandboxes')
     } catch (err) { complain('deleted sandboxes', err) }
@@ -383,21 +390,22 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
     const tried = (c: Chore) => choreTried.get(c.key) ?? 0
     chores = found.sort((a, b) => tried(a) - tried(b))
     if (!chores.length) choreTurn = now.getTime()
-    const times = boxes.flatMap(b => b.state.backups.map(x => Date.parse(x.at))).filter(x => !isNaN(x))
-    try { if (times.length) noteFirstBackup(new Date(Math.min(...times)).toISOString()) } catch (err) { complain('the weekly upkeep', err) }
+    const first = Math.min(...times.map(x => Date.parse(x)).filter(x => !isNaN(x)))
+    try { if (isFinite(first)) noteFirstBackup(new Date(first).toISOString()) } catch (err) { complain('the weekly upkeep', err) }
     const overdue = upkeepOverdue(now)
     const clear = overdue ? OVERDUE_CLEAR : UPKEEP_CLEAR
     const near = (b: BoxView) => b.state.enabled && (nextSlot(b.state.schedule, now)?.getTime() ?? Infinity) - now.getTime() <= clear
     // Without a backup there may be no repository yet
-    const wanted = upkeepDue(now) && now.getTime() - upkeepEnded >= DAY && times.length > 0 && !boxes.some(near)
+    const wanted = upkeepDue(now) && now.getTime() - upkeepEnded >= DAY && (isFinite(first) || hadBackups()) && !boxes.some(near)
     upkeepWanted = !wanted ? undefined : overdue ? 'overdue' : 'due'
   }
 
   /** Starts the next chore, if it is a moment for one. */
   function startChore(): boolean {
     const now = d.now().getTime()
-    if (uploads.running.size || stops.running.size || now < choresAfter) return false
-    let next = chores.shift()
+    if (uploads.running.size || stops.running.size) return false
+    let next = now < choresAfter ? undefined : chores.shift()
+    // Also after one that failed: it may fail for ever
     if (!next && upkeepWanted && !uploads.waiting.length) {
       next = { key: 'the weekly upkeep', run: upkeep, upkeep: upkeepWanted }
       upkeepWanted = undefined

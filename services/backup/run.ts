@@ -191,15 +191,16 @@ export async function uploadAhead(name: string, deps: Partial<RunDeps> = {}): Pr
 /**
  * Stops the sandbox, backs it up and starts it again, if it was running or someone visited it meanwhile. An upload ahead
  * under way gives way. safety: kept for seven days, whatever BACKUP_KEEP says; keepHeld: once it is made, the sandbox
- * stays stopped and held; stopBefore: if it runs, it is not stopped after that (TooLateError). Old backups stay: see
- * upkeep.ts.
+ * stays stopped and held; slot: the one it is for; stopBefore: if it runs, it is not stopped after that (TooLateError).
+ * Old backups stay: see upkeep.ts.
  */
-export async function stoppedBackup(name: string, opts: { safety?: boolean; keepHeld?: boolean; stopBefore?: Date }, deps: Partial<RunDeps> = {}): Promise<BackupEntry> {
+export async function stoppedBackup(name: string, opts: { safety?: boolean; keepHeld?: boolean; slot?: Date; stopBefore?: Date }, deps: Partial<RunDeps> = {}): Promise<BackupEntry> {
   const other = jobs.get(name)
   if (other?.kind === 'ahead') await cancel(other, `${name} is being backed up: the upload ahead was ended`)
   return asJob(name, 'stopped', async job => {
     const d = withDefaults(deps), signal = job.abort.signal
     const state = stateToBackUp(name), { backupId } = state
+    const dealtWith = opts.slot && { handledSlot: opts.slot.toISOString() }
     let box: Box, hold: Hold
     const slow = setTimeout(() => job.abort.abort(new Error(`The storage or Docker did not answer within ${formatDuration(PREPARE_LIMIT_MS)}`)), PREPARE_LIMIT_MS)
     try {
@@ -209,11 +210,15 @@ export async function stoppedBackup(name: string, opts: { safety?: boolean; keep
       if (opts.stopBefore && Date.now() > opts.stopBefore.getTime() && (box.status === 'running' || isRunning(box.container))) {
         throw new TooLateError('It could not be stopped in time: the storage was slow to answer, or the sandbox was started meanwhile')
       }
+      const held = holdOf(name)
+      if (held) throw new HeldError(name, held)
+      // A backup that Purgatorium does not survive is not made over and over. Not sooner: until here nothing was done
+      if (dealtWith) changeBackupState(name, backupId, s => ({ ...s, ...dealtWith }))
       hold = holdSandbox(name, 'backup', box.status === 'running')
     } catch (err) {
       if (!isBusy(name, err) && !(err instanceof TooLateError)) {
         console.error(`[backup] ${name}: failed, it was not stopped:`, textOf(err))
-        note(name, backupId, s => ({ ...s, last: ended('failed', textOf(err)) }))
+        note(name, backupId, s => ({ ...s, ...dealtWith, last: ended('failed', textOf(err)) }))
       }
       throw err
     } finally { clearTimeout(slow) }
