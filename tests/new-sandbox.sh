@@ -34,7 +34,10 @@ for src in $sources; do
   # Docker Desktop rewrites a distro path to where its own VM sees it, which the distro cannot look at;
   # a source missing there would have shown as restarts above
   case $src in /run/desktop/mnt/host/*) continue ;; esac
-  test -e "$src" || sudo -n test -e "$src" 2>/dev/null || missing="$missing $src"
+  # a folder only root may enter, with no passwordless sudo: Docker refuses a --mount whose source is missing
+  test -e "$src" || sudo -n test -e "$src" 2>/dev/null \
+    || docker run --rm --network none --mount "type=bind,src=$src,dst=/x,readonly" alpine true >/dev/null 2>&1 \
+    || missing="$missing $src"
 done
 if [ -z "$missing" ]; then pass "every bind mount source is on the host"; else fail "bind mounts from nowhere:$missing"; fi
 
