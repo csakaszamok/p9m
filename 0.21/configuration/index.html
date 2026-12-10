@@ -1857,12 +1857,12 @@
 <tr>
 <td><code>DEFAULT_RUNTIME</code></td>
 <td><code>auto</code></td>
-<td>Runtime for new sandboxes when a request names none: <code>auto</code> picks <code>sysbox</code> where the host has sysbox installed (no privileged container) and <code>dind</code> otherwise (never <code>kata</code>: set this to <code>kata</code> to make it the default; it must also be in <code>ALLOWED_RUNTIMES</code>, as any default must, or every create without a runtime is a 400); or name one (see <a href="../runtimes-templates/">Runtimes and templates</a>)</td>
+<td>Runtime for new sandboxes when a request names none: <code>auto</code> picks <code>sysbox</code> where the host has sysbox installed (no privileged container); on Docker Desktop for Windows, <code>qemu</code> when KVM works there and <code>qemu</code> is allowed (<a href="../install/#windows-docker-desktop-and-the-qemu-runtime">Install</a>); otherwise <code>dind</code> if it is allowed, else <code>sysbox</code> (a create then says sysbox is missing). The server log says at start what <code>auto</code> picked and why. It never picks <code>kata</code> (set this to <code>kata</code> to make it the default; it must also be in <code>ALLOWED_RUNTIMES</code>, as any default must, or every create without a runtime is a 400); or name one (see <a href="../runtimes-templates/">Runtimes and templates</a>)</td>
 </tr>
 <tr>
 <td><code>ALLOWED_RUNTIMES</code></td>
-<td><code>sysbox</code></td>
-<td>Runtimes new sandboxes may use, as a comma list, or <code>all</code>. The privileged <code>dind</code> is for development only (Docker Desktop, a laptop): <code>sysbox,dind</code> there; add <code>kata</code> (<code>sysbox,kata</code>) once the host is set up for it (<a href="../install/#kata-containers-the-microvm-runtime">Install</a>); the development compose file (<code>docker-compose.dev.yml</code>) allows <code>all</code>. Others are left out of <code>GET /runtimes</code> and the <strong>New sandbox</strong> form, and a create asking for one is a 400 (so is one without a runtime when the default is not allowed). Existing sandboxes keep running, sleeping and waking</td>
+<td><code>sysbox,qemu</code></td>
+<td>Runtimes new sandboxes may use, as a comma list, or <code>all</code>. <code>qemu</code> is usable only on Docker Desktop for Windows with KVM: on any other host it is refused unless the value you set names <code>qemu</code> itself (empty, the default list, and <code>all</code> do not count). An <code>.env</code> with its own list keeps it: add <code>qemu</code> to it on Windows. The privileged <code>dind</code> is for development only (Docker Desktop without KVM, a laptop): <code>sysbox,dind</code> there; add <code>kata</code> (<code>sysbox,kata</code>) once the host is set up for it (<a href="../install/#kata-containers-the-microvm-runtime">Install</a>); the development compose file (<code>docker-compose.dev.yml</code>) allows <code>all</code>. Others are left out of <code>GET /runtimes</code> and the <strong>New sandbox</strong> form, and a create asking for one is a 400 (so is one without a runtime when the default is not allowed). Existing sandboxes keep running, sleeping and waking</td>
 </tr>
 <tr>
 <td><code>SANDBOX_SUBNET_POOL</code></td>
@@ -1872,7 +1872,7 @@
 <tr>
 <td><code>SANDBOX_CPUS</code>, <code>SANDBOX_MEMORY</code></td>
 <td><code>2</code>, <code>4g</code></td>
-<td>CPU and memory limit of every new sandbox (see <a href="../resources/#cpu-and-memory">CPU and memory</a>)</td>
+<td>CPU and memory limit of every new sandbox (see <a href="../resources/#cpu-and-memory">CPU and memory</a>). A <code>qemu</code> sandbox's VM gets the memory limit less 320 MiB (the image's <code>VM_OVERHEAD_MB</code>), which QEMU and virtiofsd use beside it; the suggested <code>SANDBOX_MAX_TOTAL</code> counts 350 MiB per sandbox on top of its limit when <code>qemu</code> is the default runtime</td>
 </tr>
 <tr>
 <td><code>SANDBOX_MAX_CPUS</code>, <code>SANDBOX_MAX_MEMORY</code></td>
@@ -1887,7 +1887,7 @@
 <tr>
 <td><code>SANDBOX_DISK</code></td>
 <td><code>20g</code></td>
-<td>Disk use above which a sandbox is flagged; a warning only, see <a href="../resources/#disk">Disk</a></td>
+<td>Disk use above which a sandbox is flagged; a warning only, see <a href="../resources/#disk">Disk</a>. It also sizes a new <code>qemu</code> sandbox's inner Docker disk (an image file, sparse), as it is when the sandbox is created: there it is a hard limit for its Docker. A later change of <code>SANDBOX_DISK</code> does not resize existing sandboxes; raising the disk limit of one sandbox does, when its container is next created anew, e.g. at a wake from deep sleep (<a href="../runtimes-templates/#the-qemu-runtime">Runtimes</a>)</td>
 </tr>
 <tr>
 <td><code>HOST_MOUNT_ROOTS</code></td>

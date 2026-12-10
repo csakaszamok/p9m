@@ -1588,6 +1588,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#docker-desktop-on-windows-dind-or-qemu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Docker Desktop on Windows: dind or qemu
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-kata-runtime-a-vm-per-sandbox" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1753,6 +1764,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#docker-desktop-on-windows-dind-or-qemu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Docker Desktop on Windows: dind or qemu
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-kata-runtime-a-vm-per-sandbox" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1792,16 +1814,26 @@
 <li>the direct plain-HTTP API port <code>8081</code> listens on the host only (<code>P9M_API_BIND</code>): from elsewhere everything goes through Traefik;</li>
 <li><a href="../backups/">backups</a> are encrypted before they leave the server, and listed by a random id, never by name, so a new sandbox with a deleted one's name sees none of its backups; only the owner, signed in in the browser, and the admin turn them on or off or restore one: no token and no agent in a sandbox can switch them off or destroy them. Keep <code>BACKUP_PASSWORD</code> off the server, and use storage the server cannot erase.</li>
 </ul>
-<p><strong>On every server</strong>: install <a href="https://github.com/nestybox/sysbox">sysbox</a> on the host. Only <code>sysbox</code> is allowed by default (<code>ALLOWED_RUNTIMES</code>), so nobody can create a privileged <code>dind</code> sandbox; without sysbox no sandbox can be created at all. <strong>The <code>dind</code> runtime is for development only</strong> (a laptop, Docker Desktop): never allow it on a server. For code you do not trust, add the <a href="#the-kata-runtime-a-vm-per-sandbox"><code>kata</code> runtime</a>. <code>check-host.sh</code> tells whether sysbox works on the machine, and, run in the <code>p9m</code> folder, lists what else is not secure. Sandboxes that already exist keep their runtime: recreate the <code>dind</code> ones.</p>
+<p><strong>On every server</strong>: install <a href="https://github.com/nestybox/sysbox">sysbox</a> on the host. Only <code>sysbox</code> and <code>qemu</code> are allowed by default (<code>ALLOWED_RUNTIMES</code>), and <code>qemu</code> only on Docker Desktop for Windows, so nobody can create a privileged <code>dind</code> sandbox; on a Linux server without sysbox no sandbox can be created at all. <strong>The <code>dind</code> runtime is for development only</strong> (a laptop, Docker Desktop): never allow it on a server. For code you do not trust, add the <a href="#the-kata-runtime-a-vm-per-sandbox"><code>kata</code> runtime</a>. <code>check-host.sh</code> tells whether sysbox works on the machine, and, run in the <code>p9m</code> folder, lists what else is not secure. Sandboxes that already exist keep their runtime: recreate the <code>dind</code> ones.</p>
 <p>What it does not do:</p>
 <ul>
-<li><strong>Without sysbox, sandboxes run <code>privileged</code> (the <code>dind</code> runtime).</strong> Code with root inside such a sandbox can escape to the host. That is why only <code>sysbox</code> is allowed by default, which runs Docker in an unprivileged container; Docker Desktop cannot run sysbox, so for development there <code>dind</code> is allowed (<code>docker-compose.dev.yml</code>), and Purgatorium says so at startup. Only let people and agents you would give a shell on the host run code in <code>dind</code> sandboxes.</li>
+<li><strong>Without sysbox, sandboxes run <code>privileged</code> (the <code>dind</code> runtime).</strong> Code with root inside such a sandbox can escape to the host. That is why <code>dind</code> is not allowed by default; <code>sysbox</code> runs Docker in an unprivileged container. Docker Desktop cannot run sysbox: on Windows with KVM its sandboxes run under <a href="#docker-desktop-on-windows-dind-or-qemu"><code>qemu</code></a>, and without KVM, for development, <code>dind</code> can be allowed (<code>docker-compose.dev.yml</code> does), and Purgatorium says so at startup. Only let people and agents you would give a shell on the host run code in <code>dind</code> sandboxes.</li>
 <li><strong><code>sysbox</code> is not a VM:</strong> its sandboxes run unprivileged, in their own user namespace, but share the host's kernel, so a kernel exploit would still reach the host. The <code>kata</code> runtime below is the one with a VM.</li>
-<li>There is no network policy between a sandbox and the internet, and no hard disk quota per sandbox: only a warning above its disk limit (see <a href="../resources/#disk">Disk</a>); CPU and memory limits exist (see <a href="../resources/#cpu-and-memory">CPU and memory</a>).</li>
+<li>There is no network policy between a sandbox and the internet, and no hard disk quota per sandbox: only a warning above its disk limit (see <a href="../resources/#disk">Disk</a>), except on the <code>qemu</code> runtime, whose inner Docker disk is a hard limit for its Docker (<a href="../runtimes-templates/#the-qemu-runtime">Runtimes</a>); CPU and memory limits exist (see <a href="../resources/#cpu-and-memory">CPU and memory</a>).</li>
 <li>The Purgatorium container mounts the host's Docker socket, so whoever controls Purgatorium controls the host. That is why a sandbox's starter stack is always its template's (no compose text of the user's goes through Purgatorium), and is run by <code>docker compose</code> inside the sandbox, not in the Purgatorium container; why the files Purgatorium reads and writes in a sandbox's directory are mounted into the sandbox read-only (<code>/inner</code>, and of <code>/certs</code> only its dockerd's certificate), and read and written without following a symlink; and why Purgatorium's internal port (app access for Traefik) listens only on a network no sandbox is on. Traefik's API is not served.</li>
 <li>A sandbox is on its own network only: Purgatorium and Traefik reach it through its frp tunnel (frpc connects out of it), so no sandbox reaches another one's ports past <a href="../app-access/">app access</a>.</li>
 <li>A <a href="../web-ui/#host-folders">host folder</a> the admin mounts into a sandbox (<code>HOST_MOUNT_ROOTS</code>) is the sandbox owner's, as root, and every app's and agent's in it: read-only only limits writing. Keep the roots narrow.</li>
 </ul>
+<h2 id="docker-desktop-on-windows-dind-or-qemu">Docker Desktop on Windows: <code>dind</code> or <code>qemu</code><a class="headerlink" href="#docker-desktop-on-windows-dind-or-qemu" title="Permanent link">&para;</a></h2>
+<p>On Docker Desktop, sysbox cannot run and Kata cannot be installed. A <code>dind</code> sandbox there is <code>privileged</code>: root in Docker Desktop's VM, with every capability, no seccomp filter and every device. From there it can mount the VM's disks (every other container's and volume's data, Purgatorium's own database and keys) and reach the Windows drives Docker Desktop shares into its VM (<code>/run/desktop/mnt/host/c</code>): one step, without any exploit, from root in the sandbox to your files.</p>
+<p>The <a href="../runtimes-templates/#the-qemu-runtime"><code>qemu</code> runtime</a> runs the sandbox on a kernel of its own, in a VM. To touch anything outside, code in it has to break, in order:</p>
+<ol>
+<li><strong>The VM boundary</strong>: KVM and QEMU's emulated devices (virtio network through user-mode networking, virtio-serial, the balloon, the random number generator, the shared-files front end) and virtiofsd's handling of the shared files. This is the boundary Kata relies on too.</li>
+<li><strong>What it would land in</strong>: through QEMU, the user <code>qemu</code> (not root) in an unprivileged container, under QEMU's own seccomp filter; through virtiofsd, root in the container, chrooted to the guest's root, under virtiofsd's seccomp filter and without the capabilities to create device nodes or set file capabilities. Unlike Kata's virtiofsd, it is root only inside a container with Docker's default capabilities, not on the host.</li>
+<li><strong>The container boundary</strong>: Docker's default capabilities (no <code>SYS_ADMIN</code>, <code>NET_ADMIN</code>, <code>SYS_PTRACE</code>…), its default seccomp profile and AppArmor, <code>/dev/kvm</code> the only device added, no Windows drive mounted. Getting out needs a kernel or container runtime bug, as from any ordinary container.</li>
+</ol>
+<p>What the container can reach: <code>/dev/kvm</code> (the guest gets no nested virtualization); through user-mode networking in its own network namespace, what a <code>dind</code> sandbox reached and nothing more (its own compose network, the internet); its own volumes and bind mounts, the same set a <code>dind</code> sandbox gets. The inner Docker's disk is a file QEMU reads and writes; the guest sees a block device, not the file. Purgatorium reaches into the guest with a key the container makes at each start, which the guest's sshd accepts only from the container side and which never leaves the container.</p>
+<p>In short: <code>qemu</code> moves a sandbox from root in Docker Desktop's VM to behind a VM boundary and then an unprivileged container, roughly Kata's model without installing anything. It is for Windows; on Linux use <code>kata</code>.</p>
 <h2 id="the-kata-runtime-a-vm-per-sandbox">The <code>kata</code> runtime: a VM per sandbox<a class="headerlink" href="#the-kata-runtime-a-vm-per-sandbox" title="Permanent link">&para;</a></h2>
 <p>With <code>kata</code>, each sandbox runs in a hardware virtual machine (Kata Containers with Cloud Hypervisor) with its own guest kernel. Root inside a sandbox is root of the guest only: the sandbox container is not privileged on the host, and a kernel exploit inside it reaches the guest's kernel, not the host's. This is the runtime to use for code from people you do not trust. It is opt-in (<code>kata</code> in <code>ALLOWED_RUNTIMES</code>, see <a href="../install/#kata-containers-the-microvm-runtime">Install</a>), and the <code>sudo scripts/install-kata.sh</code> script sets the host up for it.</p>
 <p>What is left, and what the host must do about it:</p>

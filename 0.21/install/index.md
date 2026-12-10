@@ -70,6 +70,24 @@ Each sandbox's files (compose file, certificates, tunnel config) live in `opt/sa
 >
 > `check-host.sh` tells how many sandboxes `traefik-net` has room for.
 
+## Windows: Docker Desktop and the `qemu` runtime
+
+On Windows, Purgatorium runs on Docker Desktop (to try it, or for yourself: see the README's *Try it on your laptop*). There its sandboxes run under the [`qemu` runtime](https://csakaszamok.github.io/p9m/0.21/runtimes-templates/#the-qemu-runtime): each one a VM, in a container that is not privileged. Nothing needs to be installed besides Docker Desktop, but Docker Desktop must have KVM. Check, in PowerShell, Git Bash or WSL:
+
+```
+docker run --rm --device /dev/kvm alpine ls -l /dev/kvm
+```
+
+A line for `/dev/kvm` means it works: with `DEFAULT_RUNTIME=auto` (the default) and an `ALLOWED_RUNTIMES` that allows `qemu` (empty, the default, does), new sandboxes are `qemu` ones. An error (no such device) means KVM is not available. What it takes:
+
+- Docker Desktop on the WSL 2 engine (*Settings → General → Use the WSL 2 based engine*), which is the default;
+- virtualization turned on in the machine's firmware (BIOS or UEFI: Intel VT-x or AMD-V);
+- nested virtualization in WSL 2, on by default on Windows 11 (`nestedVirtualization=true` under `[wsl2]` in `%UserProfile%\.wslconfig`; Windows 10 does not have it). After changing it, run `wsl --shutdown` and start Docker Desktop again.
+
+Without KVM, Purgatorium says so at start, in its log and on the runtime picker, and no sandbox can be created until you allow the privileged `dind` runtime: `ALLOWED_RUNTIMES=sysbox,dind` in `.env`, then `docker compose up -d`. Root in a `dind` sandbox is root in Docker Desktop's VM, which reaches the Windows drives Docker Desktop shares, so only run your own code in one ([Security](https://csakaszamok.github.io/p9m/0.21/security/#docker-desktop-on-windows-dind-or-qemu)).
+
+An `.env` that sets `ALLOWED_RUNTIMES` itself (`sysbox,dind` on earlier Windows installs) keeps it: add `qemu` to it (`ALLOWED_RUNTIMES=sysbox,qemu,dind`, or drop `dind` once your `dind` sandboxes are gone) and run `docker compose up -d`. Existing `dind` sandboxes stay `dind`, and their inner Docker's data does not move to `qemu`; new ones get `qemu`.
+
 ## Kata Containers, the microVM runtime
 
 For code you do not trust, the `kata` runtime puts each sandbox in its own VM ([Security](https://csakaszamok.github.io/p9m/0.21/security/#the-kata-runtime-a-vm-per-sandbox)). It is optional and off by default. What it needs:

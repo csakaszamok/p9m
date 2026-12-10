@@ -6,6 +6,8 @@ A consistent backup needs the sandbox stopped, so the owner picks a time when th
 
 Backups are off until the admin sets up the storage, and off for each sandbox until its owner turns them on. They are not the [archive](https://csakaszamok.github.io/p9m/0.21/archive/index.md) made when a sandbox is deleted, nor a [copy](https://csakaszamok.github.io/p9m/0.21/copy-sandbox/index.md): those stay as they are.
 
+**Not for `qemu` sandboxes yet** (the [VM runtime for Docker Desktop on Windows](https://csakaszamok.github.io/p9m/0.21/runtimes-templates/#the-qemu-runtime)): turning their backups on, *Back up now* and a restore in place are refused with *Backups of qemu sandboxes are not available yet*, and the Overview lists them as not backed up for that reason. Archive on delete and copying work for them.
+
 ## For owners
 
 The **Backups** page is on the users' address: `https://sbx.<domain>/backups` (`USER_HOST`). Sign in there in the browser. Ask Claude Code about backups and it gives the link. Only the owner, signed in on that page, can turn backups on or restore one: no token and no coding agent can. Agents can read the state (see [API](#api)).

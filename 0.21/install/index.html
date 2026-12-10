@@ -540,6 +540,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#windows-docker-desktop-and-the-qemu-runtime" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Windows: Docker Desktop and the qemu runtime
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#kata-containers-the-microvm-runtime" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1753,6 +1764,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#windows-docker-desktop-and-the-qemu-runtime" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Windows: Docker Desktop and the qemu runtime
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#kata-containers-the-microvm-runtime" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1826,6 +1848,18 @@ docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> 
 </code></pre></div>
 <p><code>check-host.sh</code> tells how many sandboxes <code>traefik-net</code> has room for.</p>
 </blockquote>
+<h2 id="windows-docker-desktop-and-the-qemu-runtime">Windows: Docker Desktop and the <code>qemu</code> runtime<a class="headerlink" href="#windows-docker-desktop-and-the-qemu-runtime" title="Permanent link">&para;</a></h2>
+<p>On Windows, Purgatorium runs on Docker Desktop (to try it, or for yourself: see the README's <em>Try it on your laptop</em>). There its sandboxes run under the <a href="../runtimes-templates/#the-qemu-runtime"><code>qemu</code> runtime</a>: each one a VM, in a container that is not privileged. Nothing needs to be installed besides Docker Desktop, but Docker Desktop must have KVM. Check, in PowerShell, Git Bash or WSL:</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>--device<span class="w"> </span>/dev/kvm<span class="w"> </span>alpine<span class="w"> </span>ls<span class="w"> </span>-l<span class="w"> </span>/dev/kvm
+</code></pre></div>
+<p>A line for <code>/dev/kvm</code> means it works: with <code>DEFAULT_RUNTIME=auto</code> (the default) and an <code>ALLOWED_RUNTIMES</code> that allows <code>qemu</code> (empty, the default, does), new sandboxes are <code>qemu</code> ones. An error (no such device) means KVM is not available. What it takes:</p>
+<ul>
+<li>Docker Desktop on the WSL 2 engine (<em>Settings → General → Use the WSL 2 based engine</em>), which is the default;</li>
+<li>virtualization turned on in the machine's firmware (BIOS or UEFI: Intel VT-x or AMD-V);</li>
+<li>nested virtualization in WSL 2, on by default on Windows 11 (<code>nestedVirtualization=true</code> under <code>[wsl2]</code> in <code>%UserProfile%\.wslconfig</code>; Windows 10 does not have it). After changing it, run <code>wsl --shutdown</code> and start Docker Desktop again.</li>
+</ul>
+<p>Without KVM, Purgatorium says so at start, in its log and on the runtime picker, and no sandbox can be created until you allow the privileged <code>dind</code> runtime: <code>ALLOWED_RUNTIMES=sysbox,dind</code> in <code>.env</code>, then <code>docker compose up -d</code>. Root in a <code>dind</code> sandbox is root in Docker Desktop's VM, which reaches the Windows drives Docker Desktop shares, so only run your own code in one (<a href="../security/#docker-desktop-on-windows-dind-or-qemu">Security</a>).</p>
+<p>An <code>.env</code> that sets <code>ALLOWED_RUNTIMES</code> itself (<code>sysbox,dind</code> on earlier Windows installs) keeps it: add <code>qemu</code> to it (<code>ALLOWED_RUNTIMES=sysbox,qemu,dind</code>, or drop <code>dind</code> once your <code>dind</code> sandboxes are gone) and run <code>docker compose up -d</code>. Existing <code>dind</code> sandboxes stay <code>dind</code>, and their inner Docker's data does not move to <code>qemu</code>; new ones get <code>qemu</code>.</p>
 <h2 id="kata-containers-the-microvm-runtime">Kata Containers, the microVM runtime<a class="headerlink" href="#kata-containers-the-microvm-runtime" title="Permanent link">&para;</a></h2>
 <p>For code you do not trust, the <code>kata</code> runtime puts each sandbox in its own VM (<a href="../security/#the-kata-runtime-a-vm-per-sandbox">Security</a>). It is optional and off by default. What it needs:</p>
 <ul>
