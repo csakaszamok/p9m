@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.21.13] - 2026-12-10
+
+Upgrading from 0.21.12: download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml`, also where `.env` has `P9M_VERSION=0.21` (it mounts the host's `/sys/fs/cgroup` read-only, which the usage fix needs; without it Purgatorium keeps Docker's stats and says so in its log), then `docker compose pull && docker compose up -d`. Claude desktop app items installed earlier: run their install line again.
+
 ### Added
 
 - **Claude desktop sessions name what runs there, and know the user is elsewhere.** A sandbox made from the app's environment menu is connected to as `root@<sandbox>-claude-code.<domain>` (it was `-shell-tcp`; the address itself is unchanged), and gets `/etc/claude-code/CLAUDE.md`: the agent gives the app's public address, never `localhost`, which the user's browser cannot reach. For an item installed earlier, run its install line again ([Claude desktop app](https://csakaszamok.github.io/p9m/latest/claude-desktop/)).
