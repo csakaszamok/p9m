@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 // @ts-expect-error a plain .mjs script
-import { composeFromInspect, envLine } from '../../scripts/export-compose.mjs'
+import { composeFromInspect, envLine, execPrefixFromLabel } from '../../scripts/export-compose.mjs'
 
 const ct = (service: string, over: Record<string, unknown> = {}, hc: Record<string, unknown> = {}) => ({
   Name: `/shop-${service}-1`,
@@ -72,5 +72,14 @@ describe('the compose file of an exported project', () => {
   it('a name made to reach outside the export is refused', () => {
     expect(() => make([ct('../x', { Labels: { 'com.docker.compose.service': '../x' } })])).toThrow(/usable service name/)
     expect(() => make([{ ...ct('web'), Mounts: [{ Type: 'volume', Name: '../../etc', Destination: '/d' }] }])).toThrow(/usable volume name/)
+  })
+})
+
+describe('execPrefixFromLabel (export-app: the p9m.exec label)', () => {
+  it("a missing label (Go's <no value>) or an empty one is no prefix; a set one is kept", () => {
+    expect(execPrefixFromLabel('<no value>\n')).toBe('')
+    expect(execPrefixFromLabel('\n')).toBe('')
+    expect(execPrefixFromLabel('')).toBe('')
+    expect(execPrefixFromLabel('p9m-vm-exec\n')).toBe('p9m-vm-exec')
   })
 })

@@ -73,6 +73,7 @@ jobs:
           [ "$(docker inspect -f '{{.HostConfig.Privileged}}' "$full")" = false ]
           docker inspect -f '{{json .HostConfig.Devices}}' "$full" | jq -e 'map(.PathOnHost) == ["/dev/kvm"]'
           docker inspect -f '{{json .HostConfig.CapAdd}}' "$full" | jq -e '. == null or . == []'
+          docker inspect -f '{{json .HostConfig.SecurityOpt}}' "$full" | jq -e '. == null or . == []'
           for i in $(seq 1 60); do
             curl -s -m 5 -H "Host: $name-inner-http-echo-port5678.lvh.me" http://localhost/ | grep -q hello && exit 0
             sleep 3

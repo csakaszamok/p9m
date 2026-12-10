@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import yaml from 'js-yaml'
-import { composeFromInspect } from './export-compose.mjs'
+import { composeFromInspect, execPrefixFromLabel } from './export-compose.mjs'
 
 const API = process.env.P9M_INTERNAL_API ?? 'http://127.0.0.1:3000'
 const EXPORTS = process.env.P9M_EXPORTS_DIR ?? '/app/data/exports'
@@ -29,7 +29,7 @@ const inner = async (sb, ...args) => (await run('docker', [...execIn(sb), 'docke
 const execPrefix = {}
 /** The `docker exec` words (and the guest's exec command, if the sandbox has one) for a command in the sandbox. */
 function execIn(sb) {
-  execPrefix[sb] ??= execFileSync('docker', ['inspect', '-f', '{{index .Config.Labels "p9m.exec"}}', sb], { encoding: 'utf8' }).trim()
+  execPrefix[sb] ??= execPrefixFromLabel(execFileSync('docker', ['inspect', '-f', '{{index .Config.Labels "p9m.exec"}}', sb], { encoding: 'utf8' }))
   return ['exec', sb, ...(execPrefix[sb] ? [execPrefix[sb], '--'] : [])]
 }
 
