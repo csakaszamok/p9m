@@ -1,6 +1,7 @@
 import { dockerRuntimes } from './docker'
 import { kataNewEnough, kataVersion, MIN_KATA } from './kataVersion'
 import { loadRuntime } from './runtimeLoader'
+import { KVM_UNCHECKED, kvmProblem, onDockerDesktopWindows } from './qemuHost'
 import { MIN_SYSBOX, sysboxNewEnough, sysboxVersion, versionText } from './sysboxVersion'
 
 /** sysbox needs this OCI runtime on the host (Linux only; not in Docker Desktop) */
@@ -14,11 +15,12 @@ export function _resetDefaultRuntime(): void { installed = null }
 /**
  * The runtime for a sandbox when a request names none. DEFAULT_RUNTIME=auto (the default) picks sysbox — no
  * privileged container — where the host has sysbox-runc, or where dind is not allowed (a create then says sysbox is
- * missing); dind otherwise. A named runtime is kept as it is.
+ * missing); dind otherwise. On Docker Desktop for Windows with KVM (and qemu allowed) it is qemu. A named runtime is kept as it is.
  */
 export async function defaultRuntime(env: NodeJS.ProcessEnv = process.env): Promise<string> {
   const raw = env.DEFAULT_RUNTIME || 'auto'
   if (raw !== 'auto') return raw
+  if (runtimeAllowed('qemu', env) && await onDockerDesktopWindows() && !(await kvmProblem())) return 'qemu'
   return (await hostRuntimes()).includes(SYSBOX_RUNC) || !runtimeAllowed('dind', env) ? 'sysbox' : 'dind'
 }
 
@@ -31,8 +33,23 @@ function ociRuntimeOf(name: string): string | null {
   } catch { return null }
 }
 
+/** qemu on a host it is not for: not Docker Desktop for Windows, and ALLOWED_RUNTIMES does not name it (`all` does not count, nor does the default list: only a value the operator set). */
+export async function qemuWrongHost(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+  const named = (env.ALLOWED_RUNTIMES ?? '').split(',').some(s => s.trim().toLowerCase() === 'qemu')
+  return !named && !(await onDockerDesktopWindows())
+}
+
 /** Why this runtime cannot run on this host, or null: its OCI runtime is not in Docker, or its version is too old for the sandbox image. */
-export async function runtimeMissing(name: string): Promise<string | null> {
+export async function runtimeMissing(name: string, env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+  if (name === 'qemu') {
+    // On Linux, kata is the VM runtime
+    if (await qemuWrongHost(env)) return 'the qemu runtime is for Docker Desktop on Windows; on Linux use kata (scripts/install-kata.sh)'
+    const kvm = await kvmProblem()
+    if (kvm === null) return null
+    // The probe could not run (Docker busy starting, a timeout): no verdict on KVM, the next request asks again
+    if (kvm.startsWith(KVM_UNCHECKED)) return `${kvm}: the qemu runtime needs KVM, try again in a moment`
+    return 'KVM is not available in Docker Desktop on this machine: the qemu runtime needs it (WSL 2 and nested virtualization; see Install)'
+  }
   const oci = ociRuntimeOf(name)
   if (!oci) return null
   if (!(await hostRuntimes()).includes(oci)) {
@@ -51,10 +68,10 @@ export async function runtimeMissing(name: string): Promise<string | null> {
   return null
 }
 
-/** Without ALLOWED_RUNTIMES: only sysbox. The privileged dind is for development (a laptop, Docker Desktop) */
-export const DEFAULT_ALLOWED_RUNTIMES = ['sysbox']
+/** Without ALLOWED_RUNTIMES: sysbox, and qemu (which runtimeMissing refuses off Docker Desktop for Windows). The privileged dind is for development */
+export const DEFAULT_ALLOWED_RUNTIMES = ['sysbox', 'qemu']
 
-/** ALLOWED_RUNTIMES: the runtimes new sandboxes may use (comma list, case-insensitive; empty: sysbox), or null = all of them (`all`). */
+/** ALLOWED_RUNTIMES: the runtimes new sandboxes may use (comma list, case-insensitive; empty: sysbox and qemu), or null = all of them (`all`). */
 export function allowedRuntimes(env: NodeJS.ProcessEnv = process.env): string[] | null {
   const list = (env.ALLOWED_RUNTIMES ?? '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
   if (list.includes('all')) return null

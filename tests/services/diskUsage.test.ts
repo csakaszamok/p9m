@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -7,7 +8,7 @@ import yaml from 'js-yaml'
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-disk-'))
 vi.stubEnv('DISK_USAGE_FILE', `${dir}/disk-usage.json`)
 
-const { diskDefault, diskLimitOf, withDiskLimit, measureOnce, measurementDone, diskOf, _resetDiskUsage } = await import('../../services/diskUsage')
+const { DU_COMMAND, diskDefault, diskLimitOf, withDiskLimit, measureOnce, measurementDone, diskOf, _resetDiskUsage } = await import('../../services/diskUsage')
 
 const G = 1024 ** 3
 const compose = (labels: Record<string, string> = {}) => yaml.dump({ services: { sandbox: { image: 'dind', labels: { 'p9m.name': 'p9m-a', ...labels } } } })
@@ -27,6 +28,26 @@ describe('disk limit', () => {
     expect(diskLimitOf('p9m-a', tempCompose(out))).toBe(80 * G)
     expect((yaml.load(out) as { services: { sandbox: { labels: Record<string, string> } } }).services.sandbox.labels['p9m.name']).toBe('p9m-a')
     expect(diskLimitOf('p9m-a', '/nonexistent/docker-compose.yml')).toBe(20 * G)
+  })
+})
+
+describe('withDiskLimit: the inner Docker disk of a qemu sandbox', () => {
+  type Sb = { labels: Record<string, string>; environment?: Record<string, string> }
+  const sandbox = (text: string) => (yaml.load(text) as { services: { sandbox: Sb } }).services.sandbox
+  const qemu = () => yaml.dump({ services: { sandbox: { image: 'qemu', labels: { 'p9m.name': 'p9m-a' }, environment: { FRP_TOKEN: 't', VM_DOCKER_DISK_MB: '20480' } } } })
+  it('sets the label and VM_DOCKER_DISK_MB (MiB), keeping the rest of its environment', () => {
+    const sb = sandbox(withDiskLimit(qemu(), 30 * G))
+    expect(sb.labels['p9m.disk_limit']).toBe('30720m')
+    expect(sb.environment).toEqual({ FRP_TOKEN: 't', VM_DOCKER_DISK_MB: '30720' })
+  })
+  it('a runtime without VM_DOCKER_DISK_MB gets no environment key', () => {
+    const sb = sandbox(withDiskLimit(compose(), 30 * G))
+    expect(sb.labels['p9m.disk_limit']).toBe('30720m')
+    expect('environment' in sb).toBe(false)
+  })
+  it('an environment without the variable is left alone', () => {
+    const text = yaml.dump({ services: { sandbox: { labels: {}, environment: { FRP_TOKEN: 't' } } } })
+    expect(sandbox(withDiskLimit(text, 30 * G)).environment).toEqual({ FRP_TOKEN: 't' })
   })
 })
 
@@ -97,5 +118,19 @@ describe('measureOnce', () => {
     await measureOnce({ list: async () => [{ name: 'p9m-a', status: 'exited' }], measure: async () => G, now: () => t0, intervalMs: 1 })
     await measureOnce({ list: async () => [], measure: async () => G, now: () => later(1), intervalMs: 1 })
     expect(diskOf('p9m-a', '/none').used).toBeNull()
+  })
+})
+
+// du counts allocated blocks: the qemu runtime's inner Docker disk is one sparse file, as large as the limit but mostly holes
+describe.skipIf(process.platform === 'win32')('what the measurement counts', () => {
+  it('a sparse 1 GB file with 10 MB written is about 10 MB', () => {
+    const d = fs.mkdtempSync(path.join(dir, 'sparse-'))
+    const f = path.join(d, 'p9m-docker.img')
+    fs.closeSync(fs.openSync(f, 'w')); fs.truncateSync(f, 1024 ** 3)
+    const fd = fs.openSync(f, 'r+'); fs.writeSync(fd, Buffer.alloc(10 * 1024 ** 2, 1), 0, 10 * 1024 ** 2, 0); fs.closeSync(fd)
+    expect(DU_COMMAND).not.toContain('apparent-size')
+    const kb = Number(execFileSync('sh', ['-c', DU_COMMAND.replace('/d/*', `${d}/*`)], { encoding: 'utf8' }).trim().split(/\s+/)[0])
+    expect(kb * 1024).toBeGreaterThanOrEqual(10 * 1024 ** 2)
+    expect(kb * 1024).toBeLessThan(20 * 1024 ** 2)
   })
 })

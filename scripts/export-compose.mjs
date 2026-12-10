@@ -153,3 +153,9 @@ export function composeFromInspect({ project, containers, images, isDir }) {
   }
   return { compose, envFiles, volumes: [...volumes.keys()], binds, images: [...new Set(Object.values(services).map(s => s.image))], warnings }
 }
+
+/** The sandbox's `p9m.exec` label as `docker inspect -f` prints it: Go's `<no value>` for a missing label, like empty, is no prefix. */
+export const execPrefixFromLabel = value => {
+  const v = String(value ?? '').trim()
+  return v === '<no value>' ? '' : v
+}

@@ -10,8 +10,9 @@ import { DAYS, describe, simple, type Schedule } from '../backup/schedule'
 import { backupState, type BackupEntry, type BackupState, type DeletedSandbox } from '../backup/state'
 import { holdOf } from '../hold'
 import { mountsOf } from '../hostMounts'
+import { isQemu } from '../backup/access'
 import { isRemoving } from '../removing'
-import { AS_NEW_TEXT, beingMadeText, DAMAGED, doing, entryNote, failedText, FOREIGN_TEXT, KEPT_TEXT, lastText, NOT_BACKED_UP, restoreText, shortName, TURN_ON_TEXT, type Words } from '../backup/words'
+import { AS_NEW_TEXT, beingMadeText, DAMAGED, doing, entryNote, failedText, FOREIGN_TEXT, KEPT_TEXT, lastText, NOT_BACKED_UP, QEMU_NO_BACKUPS, restoreText, shortName, TURN_ON_TEXT, type Words } from '../backup/words'
 import { aboutFoot } from './aboutFoot'
 import { activatePage } from './activatePage'
 import { brandTitle, faviconTag, logoImg, titleSuffix } from './brand'
@@ -125,6 +126,8 @@ function stateHead(name: string, state: BackupState | null): string {
 function sandboxPart(name: string, owner: string, w: Words): string {
   if (isRemoving(name)) return section(name, '', '<p class="muted">Being deleted</p>')
   const state = backupState(name), hold = holdOf(name), failed = restoreFailed(name), what = doing(name)
+  // No form: nothing can be turned on, made or restored in place (as new, from a backup of another, is on the deleted ones' part)
+  if (isQemu(name)) return section(name, '<span class="bk-state">Off</span>', `<p class="muted">${QEMU_NO_BACKUPS}</p>`)
   const lines = [what ? doingLine(what) : '']
   // A new one, made from a backup
   if (!state && hold?.reason === 'restore') {

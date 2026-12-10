@@ -24,13 +24,15 @@ describe('composeUpInner', () => {
     const exec: SandboxExec = async () => {
       calls++
       if (calls === 1) throw new Error('(HTTP code 409) container stopped/paused - Container 3f2a is not running')
-      if (calls === 2) return { code: 1, stdout: '', stderr: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?' }
+      // A VM sandbox (qemu) while its guest boots: p9m-vm-exec's words
+      if (calls === 2) return { code: 126, stdout: '', stderr: 'p9m-vm-exec: container is not running (the VM is starting or stopping)\n' }
+      if (calls === 3) return { code: 1, stdout: '', stderr: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?' }
       // compose v5's words for it, while the socket is not there yet
-      if (calls === 3) return { code: 1, stdout: '', stderr: 'failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory' }
+      if (calls === 4) return { code: 1, stdout: '', stderr: 'failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory' }
       return ok
     }
-    expect(await composeUpInner('p9m-x', 'inner', { exec, sleep: async ms => { waits.push(ms) } })).toBe(4)
-    expect(waits).toEqual([500, 500, 500])
+    expect(await composeUpInner('p9m-x', 'inner', { exec, sleep: async ms => { waits.push(ms) } })).toBe(5)
+    expect(waits).toEqual([500, 500, 500, 500])
   })
 
   it('does not try again after another error, and gives its message', async () => {

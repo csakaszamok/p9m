@@ -12,6 +12,8 @@
 #   TRAEFIK_TLS - default localhost:443
 
 set -euo pipefail
+# sbx: a command in a sandbox, also in one that is a VM (qemu)
+. "$(dirname "$0")/sandbox-exec.sh"
 
 P9M_API="${P9M_API:-http://localhost:8081}"
 P9M_TOKEN="${P9M_TOKEN:-abc123}"
@@ -68,9 +70,9 @@ trap cleanup EXIT
 
 info "Starting the streaming app..."
 for _ in $(seq 1 40); do
-  docker exec "$FULL_NAME" docker info >/dev/null 2>&1 && break; sleep 3
+  sbx "$FULL_NAME" docker info >/dev/null 2>&1 && break; sleep 3
 done
-docker exec "$FULL_NAME" docker run -d --name stream -p 8090:8090 -l p9m.access=public python:3-alpine python3 -u -c "$APP" >/dev/null \
+sbx "$FULL_NAME" docker run -d --name stream -p 8090:8090 -l p9m.access=public python:3-alpine python3 -u -c "$APP" >/dev/null \
   || fail "Could not start the app"
 for _ in $(seq 1 40); do
   [ "$(curl_app -o /dev/null -m 3 -w '%{http_code}' "https://$APP_HOST:${TRAEFIK_TLS##*:}/ready" || true)" = 200 ] && break; sleep 3

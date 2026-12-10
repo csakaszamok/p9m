@@ -438,7 +438,7 @@
       : `<p class="muted">The last upkeep went well, ${when(u.at)}.</p>`
     const rows = list.map(s => {
       const k = s.backup || {}
-      return `<tr><td>${name(s.name)}</td><td>${owner(s.owner)}</td>${k.enabled ? '<td>On</td>' : '<td class="muted">Off</td>'}<td${k.last_success ? '' : ' class="muted"'}>${k.last_success ? when(k.last_success) : '—'}</td><td${k.problem ? ' class="warn"' : ''}>${k.problem ? `⚠ ${localTimes(k.problem)}` : ''}</td></tr>`
+      return `<tr><td>${name(s.name)}</td><td>${owner(s.owner)}</td>${k.enabled ? '<td>On</td>' : '<td class="muted">Off</td>'}<td${k.last_success ? '' : ' class="muted"'}>${k.last_success ? when(k.last_success) : '—'}</td><td${k.problem ? ' class="warn"' : k.note ? ' class="muted"' : ''}>${k.problem ? `⚠ ${localTimes(k.problem)}` : k.note ? esc(k.note) : ''}</td></tr>`
     }).join('')
     // The admin's own are restored on the Backups page (/backups), which the admin's session reaches too; another's by its owner
     const deleted = (b.deleted || []).map(d => `<tr><td>${name(d.name)}</td><td>${owner(d.owner)}</td><td>${when(d.deleted_at)}</td><td>${when(d.kept_until)}</td><td>${Number(d.backups)}</td><td>${(d.owner || 'admin') === 'admin' ? '<a href="/backups">Restore…</a>' : ''}</td></tr>`).join('')

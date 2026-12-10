@@ -4,6 +4,8 @@
 # Against a running stack (sysbox.yml starts one; locally: docker compose up -d), as root or with docker access.
 # Usage: P9M_TOKEN=… [P9M_API=http://localhost:8081] [APP_BASE=http://localhost] bash tests/new-sandbox.sh
 set -euo pipefail
+# sbx: a command in a sandbox, also in one that is a VM (qemu)
+. "$(dirname "$0")/sandbox-exec.sh"
 RED='\033[0;31m'; GREEN='\033[0;32m'; RESET='\033[0m'
 pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
 fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
@@ -29,7 +31,13 @@ restarts=$(docker inspect -f '{{.RestartCount}}' "$full")
 sources=$(docker inspect -f '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}} {{end}}{{end}}' "$full")
 missing=
 for src in $sources; do
-  test -e "$src" || sudo -n test -e "$src" 2>/dev/null || missing="$missing $src"
+  # Docker Desktop rewrites a distro path to where its own VM sees it, which the distro cannot look at;
+  # a source missing there would have shown as restarts above
+  case $src in /run/desktop/mnt/host/*) continue ;; esac
+  # a folder only root may enter, with no passwordless sudo: Docker refuses a --mount whose source is missing
+  test -e "$src" || sudo -n test -e "$src" 2>/dev/null \
+    || docker run --rm --network none --mount "type=bind,src=$src,dst=/x,readonly" alpine true >/dev/null 2>&1 \
+    || missing="$missing $src"
 done
 if [ -z "$missing" ]; then pass "every bind mount source is on the host"; else fail "bind mounts from nowhere:$missing"; fi
 
@@ -51,6 +59,12 @@ done
 limit=$(docker inspect -f '{{.HostConfig.PidsLimit}}' "$full")
 [ "$limit" = 4096 ] && pass "its process limit is 4096" || fail "its process limit is [$limit]"
 # (the inner shell dies when it cannot fork: it counts into a file)
-started=$(docker exec "$full" sh -c 'rm -f /tmp/forks; sh -c "i=0; while [ \$i -lt 6000 ]; do sleep 60 & echo >> /tmp/forks; i=\$((i+1)); done" 2>/dev/null; wc -l < /tmp/forks; pkill -x sleep; rm -f /tmp/forks' 2>/dev/null | head -n 1 || true)
-[ -n "$started" ] && [ "$started" -lt 6000 ] && pass "a fork bomb stops at the limit ($started processes)" || fail "6000 processes started in the sandbox [$started]"
+started=$(sbx "$full" sh -c 'rm -f /tmp/forks; sh -c "i=0; while [ \$i -lt 6000 ]; do sleep 60 & echo >> /tmp/forks; i=\$((i+1)); done" 2>/dev/null; wc -l < /tmp/forks; pkill -x sleep; rm -f /tmp/forks' 2>/dev/null | head -n 1 || true)
+if is_vm "$full"; then
+  # A VM (qemu): the container's limit counts QEMU's own processes, not the guest's. The guest has a kernel of its own,
+  # so the bomb uses up only the VM's: what matters is that the sandbox and its app live on (below)
+  [ -n "$started" ] && pass "a fork bomb ran in its VM, not on the host ($started processes)" || fail "the fork bomb in its VM gave no count"
+else
+  [ -n "$started" ] && [ "$started" -lt 6000 ] && pass "a fork bomb stops at the limit ($started processes)" || fail "6000 processes started in the sandbox [$started]"
+fi
 curl -sk -L --noproxy "*" -m 10 -H "Host: $raw-inner-http-echo-port5678.$DOMAIN" "$APP/" | grep -q hello && pass "its app still answers" || fail "its app stopped answering after the fork bomb"

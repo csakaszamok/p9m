@@ -5,8 +5,11 @@ vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.stubEnv('ALLOWED_RUNTIMES', 'all')
 vi.mock('../../services/tokens', () => ({ resolveToken: vi.fn(() => null) }))
 vi.mock('../../services/runtimeLoader', () => ({
-  listRuntimes: () => [{ name: 'dind', description: 'Docker-in-Docker', docker_compose: {} }, { name: 'sysbox', description: 'Sysbox', docker_compose: {}, daemon_json: { tls: true } }]
+  listRuntimes: () => [{ name: 'dind', description: 'Docker-in-Docker', docker_compose: {} }, { name: 'sysbox', description: 'Sysbox', docker_compose: {}, daemon_json: { tls: true } }, { name: 'qemu', description: 'QEMU', docker_compose: {} }]
 }))
+let desktopWindows = false
+let kvm: string | null = null
+vi.mock('../../services/qemuHost', () => ({ KVM_UNCHECKED: 'cannot check KVM right now', onDockerDesktopWindows: vi.fn(async () => desktopWindows), kvmProblem: vi.fn(async () => kvm) }))
 vi.mock('../../services/templateLoader', () => ({
   listTemplates: () => [{ name: 'starter', description: 'Portainer', compose: {}, before_script: 'secret' }, { name: 'tcp-demo', description: 'TCP demo', compose: {} }],
   loadTemplate: (name: string) => {
@@ -28,8 +31,8 @@ const req = (path: string, auth: string | null = 'Bearer admin-secret') =>
 describe('GET /runtimes and GET /templates', () => {
   it('list name, description and which one is the default (nothing else)', async () => {
     expect(await (await runtimes(req('/runtimes'))).json()).toEqual([
-      { name: 'dind', description: 'Docker-in-Docker', default: true },
-      { name: 'sysbox', description: 'Sysbox', default: false },
+      { name: 'dind', description: 'Docker-in-Docker', default: true, missing: null },
+      { name: 'sysbox', description: 'Sysbox', default: false, missing: null },
     ])
     expect(await (await templates(req('/templates'))).json()).toEqual([
       { name: 'starter', description: 'Portainer', default: true },
@@ -52,6 +55,25 @@ describe('GET /runtimes and GET /templates', () => {
     try {
       expect((await (await runtimes(req('/runtimes'))).json()).map((r: { name: string }) => r.name)).toEqual(['sysbox'])
     } finally { vi.stubEnv('ALLOWED_RUNTIMES', 'all'); vi.stubEnv('DEFAULT_RUNTIME', '') }
+  })
+
+  it('qemu is not listed on a host that is not Docker Desktop for Windows, unless ALLOWED_RUNTIMES names it (the default list, empty as compose passes it, does not)', async () => {
+    try {
+      vi.stubEnv('ALLOWED_RUNTIMES', '')
+      expect((await (await runtimes(req('/runtimes'))).json()).map((r: { name: string }) => r.name)).toEqual(['sysbox'])
+      vi.stubEnv('ALLOWED_RUNTIMES', 'sysbox,qemu')
+      expect((await (await runtimes(req('/runtimes'))).json()).map((r: { name: string }) => r.name)).toEqual(['sysbox', 'qemu'])
+    } finally { vi.stubEnv('ALLOWED_RUNTIMES', 'all') }
+  })
+
+  it('each runtime says why it cannot run here (missing), qemu on Docker Desktop for Windows without KVM too', async () => {
+    desktopWindows = true; kvm = 'no /dev/kvm'
+    try {
+      const qemu = (await (await runtimes(req('/runtimes'))).json()).find((r: { name: string }) => r.name === 'qemu')
+      expect(qemu.missing).toMatch(/^KVM is not available in Docker Desktop/)
+      kvm = null
+      expect((await (await runtimes(req('/runtimes'))).json()).find((r: { name: string }) => r.name === 'qemu').missing).toBeNull()
+    } finally { desktopWindows = false; kvm = null }
   })
 
   it('require authentication', async () => {

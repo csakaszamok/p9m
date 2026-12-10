@@ -41,7 +41,7 @@
 | `POST` | `/sandboxes/:name/backups` | Back up now (admin); 202 |
 | `POST` | `/sandboxes/:name/backups/:id/restore` | Restore one of its backups (admin): `{"in_place": true, "confirm": "<its name>"}`, or `{"as": "<new name>"}` for a new sandbox, left stopped (another's with its owner's permission: 403 `consent_required` with the `url` otherwise); 202 |
 | `DELETE` | `/sandboxes/:name` | Archive the sandbox, then remove it (**Archive…** in the UI; see [Delete = archive](archive.md)) |
-| `GET` | `/runtimes` | List the runtimes new sandboxes may use (`name`, `description`, `default`; only those in `ALLOWED_RUNTIMES` when it is set) |
+| `GET` | `/runtimes` | List the runtimes new sandboxes may use (`name`, `description`, `default`, and `missing`: why it cannot run on this host, or null; only those in `ALLOWED_RUNTIMES` when it is set) |
 | `GET` | `/templates` | List the templates (`name`, `description`, `default`) |
 | `GET` | `/ssh-keys` | Your SSH public keys (`id`, `name`, `type`, `fingerprint`, `created_at`) |
 | `POST` | `/ssh-keys` | Add a public key (`key`, optional `name`); it lets you into all your sandboxes with SSH |

@@ -4,6 +4,7 @@ import { PassThrough } from 'node:stream'
 import { composeDeepSleepAfter } from './sleepSettings'
 import { managedLabelFilters, readLabel } from './naming'
 import { selfContainerId } from './selfContainer'
+import { EXEC_LABEL, inGuest } from './guestExec'
 import Dockerode from 'dockerode'
 
 const docker = new Dockerode({ socketPath: '/var/run/docker.sock' })
@@ -243,21 +244,34 @@ async function stateOf(name: string, info: Dockerode.ContainerInspectInfo): Prom
 /** A root shell in the sandbox container (bash if there is one), with a TTY, for the browser terminal. */
 export async function openShell(name: string, cols: number, rows: number) {
   return ttyShell(docker.getContainer(name), cols, rows, pidFile => `echo $$ > ${pidFile}; command -v bash >/dev/null && exec bash -l || exec sh -l`,
-    { Env: ['TERM=xterm-256color', 'HOME=/root'], WorkingDir: '/root' })
+    { Env: ['TERM=xterm-256color', 'HOME=/root'], WorkingDir: '/root' }, await execPrefixOf(name))
+}
+
+// A container's exec command, by name: the label is read from the inspect that also gives the Id, and kept for as long as the Id stays
+const execPrefixes = new Map<string, { id: string; prefix: string | null }>()
+
+/** The command execs into this sandbox go through (its `p9m.exec` label: the QEMU runtime's guest), or null: execs run in the container itself. */
+export async function execPrefixOf(name: string): Promise<string | null> {
+  const info = await docker.getContainer(name).inspect()
+  const hit = execPrefixes.get(name)
+  if (hit && hit.id === info.Id) return hit.prefix
+  const prefix = info.Config?.Labels?.[EXEC_LABEL] || null
+  execPrefixes.set(name, { id: info.Id, prefix })
+  return prefix
 }
 
 export type Shell = Awaited<ReturnType<typeof ttyShell>>
 
 /** A shell with a TTY in any container (the sandbox's, or one in its own Docker), run by `sh -c script(pidFile)`. */
-export async function ttyShell(container: Dockerode.Container, cols: number, rows: number, script: (pidFile: string) => string, opts: { Env: string[]; WorkingDir?: string }) {
+export async function ttyShell(container: Dockerode.Container, cols: number, rows: number, script: (pidFile: string) => string, opts: { Env: string[]; WorkingDir?: string }, prefix: string | null = null) {
   // The shell notes its pid (exec keeps it): Docker does not end an exec's process when its connection
   // goes, so closing the terminal HUPs that process group with a second exec
   const pidFile = `/tmp/.p9m-term-${crypto.randomUUID()}`
-  const exec = await container.exec({
+  const exec = await container.exec(inGuest(prefix, {
     Cmd: ['sh', '-c', script(pidFile)],
     AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: true,
     ...opts,
-  })
+  }))
   const stream = await exec.start({ hijack: true, stdin: true, Tty: true }) as unknown as NodeJS.ReadWriteStream
   await exec.resize({ h: rows, w: cols }).catch(() => {})
   return {
@@ -265,7 +279,7 @@ export async function ttyShell(container: Dockerode.Container, cols: number, row
     resize: (c: number, r: number) => exec.resize({ h: r, w: c }).then(() => {}, () => {}),
     exitCode: async () => (await exec.inspect()).ExitCode ?? null,
     kill: async () => {
-      const k = await container.exec({ Cmd: ['sh', '-c', `p=$(cat ${pidFile} 2>/dev/null) && { kill -HUP -- -$p $p 2>/dev/null; true; }; rm -f ${pidFile}`] })
+      const k = await container.exec(inGuest(prefix, { Cmd: ['sh', '-c', `p=$(cat ${pidFile} 2>/dev/null) && { kill -HUP -- -$p $p 2>/dev/null; true; }; rm -f ${pidFile}`] }))
       await k.start({ Detach: true })
     },
   }
@@ -293,6 +307,11 @@ export async function dockerRuntimes(): Promise<string[]> {
   return Object.keys((await docker.info()).Runtimes ?? {})
 }
 
+/** What Docker says about its host: the OS ("Docker Desktop") and the kernel (5.15-microsoft-standard-WSL2 on Windows). */
+export async function dockerHostInfo(): Promise<{ OperatingSystem?: string; KernelVersion?: string }> {
+  return await docker.info()
+}
+
 /** Every subnet the host's Docker networks use: a sandbox's own subnet (Kata) must overlap none of them. */
 export async function dockerSubnets(): Promise<string[]> {
   return (await docker.listNetworks()).flatMap(n => (n.IPAM?.Config ?? []).flatMap(c => c.Subnet ? [c.Subnet] : []))
@@ -309,7 +328,7 @@ export async function hostResources(): Promise<Limits> {
 
 /** Runs a command in a sandbox container (no TTY) and returns its exit code and output: for the Files tab. */
 export async function execRun(name: string, cmd: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
-  const exec = await docker.getContainer(name).exec({ Cmd: cmd, AttachStdout: true, AttachStderr: true })
+  const exec = await docker.getContainer(name).exec(inGuest(await execPrefixOf(name), { Cmd: cmd, AttachStdout: true, AttachStderr: true }))
   const stream = await exec.start({ hijack: true, stdin: false }) as unknown as NodeJS.ReadableStream
   const out: Buffer[] = [], err: Buffer[] = []
   const sink = (into: Buffer[]) => ({ write: (c: Buffer) => { into.push(Buffer.from(c)); return true } }) as unknown as NodeJS.WritableStream
@@ -326,7 +345,7 @@ export async function execRun(name: string, cmd: string[]): Promise<{ code: numb
 
 /** A path in a sandbox container as a tar stream, laid out like Docker's archive API (one entry named after it). */
 export async function archiveOf(name: string, path: string): Promise<AsyncIterable<Uint8Array>> {
-  const exec = await docker.getContainer(name).exec({ Cmd: ['sh', '-c', 'cd -- "$(dirname -- "$1")" && exec tar -c -- "$(basename -- "$1")"', 'sh', path], AttachStdout: true, AttachStderr: true })
+  const exec = await docker.getContainer(name).exec(inGuest(await execPrefixOf(name), { Cmd: ['sh', '-c', 'cd -- "$(dirname -- "$1")" && exec tar -c -- "$(basename -- "$1")"', 'sh', path], AttachStdout: true, AttachStderr: true }))
   const stream = await exec.start({ hijack: true, stdin: false }) as unknown as NodeJS.ReadableStream
   const out = new PassThrough(), err: Buffer[] = []
   docker.modem.demuxStream(stream, out, { write: (c: Buffer) => { err.push(Buffer.from(c)); return true } } as unknown as NodeJS.WritableStream)
@@ -341,7 +360,7 @@ export async function archiveOf(name: string, path: string): Promise<AsyncIterab
 
 /** Unpacks a tar into a folder of a sandbox container; a folder that is not there is a 404, as with the archive API. */
 export async function putArchiveTo(name: string, dir: string, tar: Buffer): Promise<void> {
-  const exec = await docker.getContainer(name).exec({ Cmd: ['sh', '-c', '[ -d "$1" ] || exit 3; exec tar -x -C "$1"', 'sh', dir], AttachStdin: true, AttachStdout: true, AttachStderr: true })
+  const exec = await docker.getContainer(name).exec(inGuest(await execPrefixOf(name), { Cmd: ['sh', '-c', '[ -d "$1" ] || exit 3; exec tar -x -C "$1"', 'sh', dir], AttachStdin: true, AttachStdout: true, AttachStderr: true }))
   const stream = await exec.start({ hijack: true, stdin: true }) as unknown as NodeJS.ReadWriteStream
   const err: Buffer[] = []
   const sink = (into: Buffer[] | null) => ({ write: (c: Buffer) => { into?.push(Buffer.from(c)); return true } }) as unknown as NodeJS.WritableStream

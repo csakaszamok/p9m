@@ -87,6 +87,25 @@ describe("one brought back from another server's backups", () => {
   })
 })
 
+describe('a qemu sandbox', () => {
+  beforeEach(() => {
+    fs.writeFileSync(path.join(root, 'sandboxes', 'ann@x', 'p9m-shop', 'docker-compose.yml'), 'services:\n  sandbox:\n    labels:\n      p9m.runtime: qemu\n      p9m.owner: "ann@x"\n')
+    scheduler.backUpNow.mockClear()
+  })
+  it('its backups cannot be turned on, made now, nor restored in place; turning off and a restore as a new sandbox can be done', () => {
+    for (const f of [() => turnOn(ann, 'p9m-shop', DAILY), () => askBackup(ann, 'p9m-shop'), () => askBackup(admin, 'p9m-shop')]) {
+      let err: unknown
+      try { f() } catch (e) { err = e }
+      expect(err).toMatchObject({ code: 'NOT_ALLOWED', message: 'Backups of qemu sandboxes are not available yet' })
+    }
+    expect(inPlace(ann)).toBe('NOT_ALLOWED')
+    expect(scheduler.backUpNow).not.toHaveBeenCalled()
+    expect(scheduler.queueRestore).not.toHaveBeenCalled()
+    expect(codeOf(() => turnOff(ann, 'p9m-shop'))).toBe('done')
+    expect(asNew(ann)).toBe('done')
+  })
+})
+
 it('off on the server: nothing', () => {
   vi.stubEnv('BACKUP_REPOSITORY', '')
   expect([...settings(ann), asNew(ann), inPlace(ann)]).toEqual(Array(5).fill('OFF'))

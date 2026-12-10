@@ -52,7 +52,7 @@ export function diskDefault(env: NodeJS.ProcessEnv = process.env): { bytes: numb
     : { bytes: v, warnings: [] }
 }
 
-type Doc = { services?: Record<string, { labels?: Record<string, string> | string[] }> }
+type Doc = { services?: Record<string, { labels?: Record<string, string> | string[]; environment?: Record<string, string> | string[] }> }
 
 /** The sandbox's own disk limit (a label the admin set), else SANDBOX_DISK. */
 export function diskLimitOf(name: string, composePath = composePathOf(name)): number {
@@ -69,7 +69,11 @@ export function withDiskLimit(composeText: string, bytes: number): string {
   const sb = doc.services?.sandbox
   if (!sb) throw new Error('This sandbox has no sandbox service in its compose file')
   if (Array.isArray(sb.labels)) throw new Error('This sandbox lists its labels as an array: its disk limit cannot be changed')
-  sb.labels = { ...sb.labels, [LABEL]: `${Math.round(bytes / 1024 ** 2)}m` }
+  const mib = Math.round(bytes / 1024 ** 2)
+  sb.labels = { ...sb.labels, [LABEL]: `${mib}m` }
+  // A qemu sandbox's inner Docker disk is the same size (applied when its container is next created anew, not on a plain start)
+  const env = sb.environment
+  if (env && !Array.isArray(env) && 'VM_DOCKER_DISK_MB' in env) sb.environment = { ...env, VM_DOCKER_DISK_MB: String(mib) }
   return yaml.dump(doc, { lineWidth: -1 })
 }
 
@@ -132,6 +136,9 @@ export async function measureOnce(deps: {
   if (changed) save()
 }
 
+/** Allocated blocks, not file sizes: the qemu runtime's inner Docker disk is one sparse file as large as the limit, mostly holes */
+export const DU_COMMAND = 'nice -n 19 du -sck /d/* | tail -1'
+
 /** `du` of the sandbox's docker_data volume in a short-lived container of our own image (no pull, no network). */
 export async function measureVolume(name: string): Promise<number> {
   const { default: Dockerode } = await import('dockerode')
@@ -143,7 +150,7 @@ export async function measureVolume(name: string): Promise<number> {
   const self = await docker.getContainer(selfContainerId()).inspect()
   const container = await docker.createContainer({
     Image: self.Image,
-    Entrypoint: ['sh', '-c', 'nice -n 19 du -sck /d/* | tail -1'],
+    Entrypoint: ['sh', '-c', DU_COMMAND],
     Cmd: [],
     NetworkDisabled: true,
     HostConfig: { Binds: measureBinds(volumes), AutoRemove: false },

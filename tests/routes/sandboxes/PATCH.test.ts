@@ -28,6 +28,17 @@ vi.mock('../../../services/diskUsage', async (orig) => ({
   setDiskLimit: vi.fn(async () => {}),
   diskOf: vi.fn(() => ({ limit: 50 * 1024 ** 3, used: null, measured_at: null, over: false })),
 }))
+let runtime: string | null = null
+vi.mock('../../../services/resourceSettings', () => ({
+  applyLimits: vi.fn(async () => ({ cpus: 2, memory: 4 * 1024 ** 3 })),
+  limitsOf: vi.fn(() => ({ cpus: 2, memory: 4 * 1024 ** 3 })),
+  runtimeOf: vi.fn(() => runtime),
+}))
+vi.mock('../../../services/docker', async (orig) => ({
+  ...await orig<typeof import('../../../services/docker')>(),
+  hostResources: vi.fn(async () => ({ cpus: 16, memory: 64 * 1024 ** 3 })),
+}))
+const { applyLimits } = await import('../../../services/resourceSettings')
 const { setDiskLimit } = await import('../../../services/diskUsage')
 const { updateSleepSettings } = await import('../../../services/sleepSettings')
 const patch = (await import('../../../routes/sandboxes/[name]/PATCH')).default
@@ -42,7 +53,7 @@ describe('PATCH /sandboxes/<name>', () => {
   it('changes the owner’s sandbox, passing its current status', async () => {
     const res = await patch(r('p9m-a1', { idle_timeout: '45m' }))
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ name: 'p9m-a1', idle_timeout: '45m', deep_sleep_after: '7d', limits: null })
+    expect(await res.json()).toEqual({ name: 'p9m-a1', idle_timeout: '45m', deep_sleep_after: '7d', limits: { cpus: 2, memory: 4 * 1024 ** 3 } })
     expect(updateSleepSettings).toHaveBeenCalledWith('p9m-a1', 'exited', { idle_timeout: '45m' })
   })
 
@@ -90,5 +101,40 @@ describe('PATCH /sandboxes/<name>', () => {
       expect((await patch(r('p9m-b1', { idle_timeout: 'off' }, { authorization: 'Bearer admin-secret', 'content-type': 'application/json' }))).status).toBe(200)
     } finally { vi.unstubAllEnvs(); vi.stubEnv('ADMIN_TOKEN', 'admin-secret') }
   })
-})
 
+  it('a qemu sandbox answer to a limits change says the VM sees it at next start; others carry no note', async () => {
+    runtime = 'qemu'
+    const q = await (await patch(r('p9m-a1', { cpus: 2 }))).json()
+    expect(q.note).toBe('The VM sees the new limits when the sandbox next starts')
+    runtime = 'kata'
+    expect(await (await patch(r('p9m-a1', { cpus: 2 }))).json()).not.toHaveProperty('note')
+    runtime = null
+  })
+
+  it('a raised disk limit on a qemu sandbox says it applies when the container is next created anew; both kinds carry both facts; kata none', async () => {
+    const adm = { authorization: 'Bearer admin-secret', 'content-type': 'application/json' }
+    const cpuNote = 'The VM sees the new limits when the sandbox next starts'
+    const diskNote = "The VM's disk grows when its container is next created anew (a wake from deep sleep)"
+    runtime = 'qemu'
+    expect((await (await patch(r('p9m-a1', { disk: '50g' }, adm))).json()).note).toBe(diskNote)
+    expect((await (await patch(r('p9m-a1', { disk: '50g', memory: '3g' }, adm))).json()).note).toBe(`${cpuNote}. ${diskNote}`)
+    runtime = 'kata'
+    expect(await (await patch(r('p9m-a1', { disk: '50g' }, adm))).json()).not.toHaveProperty('note')
+    runtime = null
+  })
+
+  it('409s with the message when a running qemu sandbox would lose memory', async () => {
+    vi.mocked(applyLimits).mockRejectedValueOnce(Object.assign(new Error('stop the sandbox first: its VM keeps the memory it started with'), { code: 'VM_MEMORY' }))
+    const res = await patch(r('p9m-a1', { memory: '1g' }))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toBe('stop the sandbox first: its VM keeps the memory it started with')
+  })
+
+  it('400s with the message when a qemu sandbox would get less memory than its VM needs', async () => {
+    const msg = 'a qemu sandbox needs at least 832 MB of memory: 512 MB for its VM and 320 MB for QEMU'
+    vi.mocked(applyLimits).mockRejectedValueOnce(Object.assign(new Error(msg), { code: 'QEMU_MEMORY' }))
+    const res = await patch(r('p9m-a1', { memory: '512m' }))
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe(msg)
+  })
+})

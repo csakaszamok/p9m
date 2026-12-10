@@ -9,6 +9,8 @@
 # TRAEFIK_URL (http://localhost)
 
 set -euo pipefail
+# sbx: a command in a sandbox, also in one that is a VM (qemu)
+. "$(dirname "$0")/sandbox-exec.sh"
 P9M_API="${P9M_API:-http://localhost:8081}"
 P9M_TOKEN="${P9M_TOKEN:-abc123}"
 HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
@@ -28,7 +30,7 @@ create() { curl -sf -X POST -H "Content-Type: application/json" -H "$A" -d "$1" 
 status() { curl -sf -H "$A" "$P9M_API/sandboxes/$1" | grep -o '"status":"[^"]*"' | head -1 | cut -d'"' -f4; }
 del() { [ -n "${1:-}" ] && curl -sf -X DELETE -H "$A" "$P9M_API/sandboxes/$1" >/dev/null 2>&1 || true; }
 fetch() { curl -s -m 10 -H "Host: $1" "$TRAEFIK_URL/" 2>/dev/null || true; }
-wait_docker() { for _ in $(seq 1 40); do docker exec "$1" docker info >/dev/null 2>&1 && return; sleep 3; done; fail "$1: its Docker did not start"; }
+wait_docker() { for _ in $(seq 1 40); do sbx "$1" docker info >/dev/null 2>&1 && return; sleep 3; done; fail "$1: its Docker did not start"; }
 wait_app() { for _ in $(seq 1 40); do [ "$(fetch "$1")" = "$2" ] && return 0; sleep 3; done; return 1; }
 
 SRC=""; DST=""; OTHER=""; COPY=""
@@ -42,13 +44,13 @@ trap cleanup EXIT
 info "A sandbox with an app, a volume and an image whose later layer replaces a folder..."
 SRC=$(create "{\"name\":\"$SRC_RAW\",\"create_inner_stack\":false}"); [ -n "$SRC" ] || fail "create"
 wait_docker "$SRC"
-docker exec "$SRC" docker volume create appdata >/dev/null
-docker exec "$SRC" docker run --rm -v appdata:/d alpine sh -c "echo $MARKER > /d/index.html" >/dev/null 2>&1
-printf 'FROM alpine\nRUN mkdir /o && touch /o/old\nRUN rm -rf /o && mkdir /o && touch /o/new\n' | docker exec -i "$SRC" docker build -q -t layered - >/dev/null 2>&1 || fail "build"
-docker exec "$SRC" docker run -d --restart unless-stopped --name web -l p9m.access=public -p 8080:8080 -v appdata:/www python:3-alpine python3 -m http.server 8080 -d /www >/dev/null 2>&1
-docker exec "$SRC" docker volume create claude_secrets >/dev/null
-docker exec "$SRC" docker run --rm -v claude_secrets:/d alpine sh -c 'echo secret > /d/key' >/dev/null 2>&1
-docker exec "$SRC" sh -c "echo $MARKER > /root/marker"
+sbx "$SRC" docker volume create appdata >/dev/null
+sbx "$SRC" docker run --rm -v appdata:/d alpine sh -c "echo $MARKER > /d/index.html" >/dev/null 2>&1
+printf 'FROM alpine\nRUN mkdir /o && touch /o/old\nRUN rm -rf /o && mkdir /o && touch /o/new\n' | sbx -i "$SRC" docker build -q -t layered - >/dev/null 2>&1 || fail "build"
+sbx "$SRC" docker run -d --restart unless-stopped --name web -l p9m.access=public -p 8080:8080 -v appdata:/www python:3-alpine python3 -m http.server 8080 -d /www >/dev/null 2>&1
+sbx "$SRC" docker volume create claude_secrets >/dev/null
+sbx "$SRC" docker run --rm -v claude_secrets:/d alpine sh -c 'echo secret > /d/key' >/dev/null 2>&1
+sbx "$SRC" sh -c "echo $MARKER > /root/marker"
 docker run --rm --cap-add SYS_ADMIN -v "${SRC}_sandbox_srv:/d" alpine sh -c 'apk add -q attr >/dev/null 2>&1; mkdir /d/opaque; setfattr -n trusted.overlay.opaque -v y /d/opaque' || fail "setfattr"
 # A real device node, an overlay whiteout (0:0) and a setuid file: only the device must not come back
 docker run --rm -v "${SRC}_sandbox_srv:/d" alpine sh -c 'mknod /d/blk b 8 0 && mknod /d/wh c 0 0 && cp /bin/busybox /d/suid && chmod 4755 /d/suid' || fail "mknod"
@@ -87,13 +89,13 @@ set +e; OUT=$(clone unpack "$COPY" "$DST_RAW" 2>&1); CODE=$?; set -e
 curl -sf -X POST -H "$A" "$P9M_API/sandboxes/$DST/start" >/dev/null || fail "start"
 wait_docker "$DST"
 wait_app "$DST_RAW-web-port8080.$HOST_DOMAIN" "$MARKER" && pass "The app answers at the copy's own address, with its data" || fail "the copy's app never answered: $(fetch "$DST_RAW-web-port8080.$HOST_DOMAIN" | head -c 200)"
-[ "$(docker exec "$DST" cat /root/marker)" = "$MARKER" ] && pass "The sandbox's files came too" || fail "/root/marker"
-LS=$(docker exec "$DST" docker run --rm layered ls /o); [ "$LS" = new ] && pass "An image built in layers still runs" || fail "/o holds: $LS"
+[ "$(sbx "$DST" cat /root/marker)" = "$MARKER" ] && pass "The sandbox's files came too" || fail "/root/marker"
+LS=$(sbx "$DST" docker run --rm layered ls /o); [ "$LS" = new ] && pass "An image built in layers still runs" || fail "/o holds: $LS"
 # What an overlay layer's "opaque directory" mark is: a plain tar loses it, and an image's deleted files can come back
 XATTR=$(docker run --rm --cap-add SYS_ADMIN -v "${DST}_sandbox_srv:/d" alpine sh -c 'apk add -q attr >/dev/null 2>&1; getfattr --only-values -n trusted.overlay.opaque /d/opaque 2>/dev/null')
 [ "$XATTR" = y ] && pass "trusted.* attributes came too" || fail "trusted.overlay.opaque: '$XATTR'"
-docker exec "$DST" sh -c 'test ! -e /var/lib/docker/volumes/claude_secrets/_data/key' && pass "The teleported secrets did not come" || fail "claude_secrets was copied"
-docker exec "$DST" cat /etc/instance/name | grep -qx "$DST_RAW" && pass "The copy has its own identity" || fail "instance name: $(docker exec "$DST" cat /etc/instance/name)"
+sbx "$DST" sh -c 'test ! -e /var/lib/docker/volumes/claude_secrets/_data/key' && pass "The teleported secrets did not come" || fail "claude_secrets was copied"
+sbx "$DST" cat /etc/instance/name | grep -qx "$DST_RAW" && pass "The copy has its own identity" || fail "instance name: $(sbx "$DST" cat /etc/instance/name)"
 
 echo ""
 echo "=== All checks passed ==="

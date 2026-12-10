@@ -4,6 +4,7 @@ import { lastRunning } from '../lastRunning'
 import { isRemoving } from '../removing'
 import { sandboxService } from '../sandbox'
 import { listSandboxDirs, sandboxDir } from '../sandboxPaths'
+import { isQemu } from './access'
 import { backupConfig, type BackupConfig } from './config'
 import { GRACE_MS, within } from './limit'
 import { restic, type Restic } from './restic'
@@ -315,7 +316,8 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
 
   /** The sandbox as it is now; null: nothing to back up. Throws when that cannot be told. */
   async function look({ name, status }: { name: string; status: string }): Promise<BoxView | null> {
-    if (status === 'creating' || isRemoving(name) || !backupState(name)) return null
+    // A qemu sandbox is not backed up yet, whatever its backup.json says
+    if (status === 'creating' || isRemoving(name) || isQemu(name) || !backupState(name)) return null
     const running = !ASLEEP.includes(status)
     let lastRanAt: Date | null = null
     if (!running && status !== 'deep_sleep') {

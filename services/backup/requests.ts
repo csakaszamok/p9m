@@ -3,13 +3,14 @@ import { holdOf } from '../hold'
 import { RAW_NAME, rawNameOf, sandboxName } from '../naming'
 import { isRemoving } from '../removing'
 import { sandboxDir } from '../sandboxPaths'
-import { claimRestore, RefusedError, sandboxFor, sourceFor, sourceOf, type Actor, type BackupAction, type BackupSource } from './access'
+import { claimRestore, isQemu, RefusedError, sandboxFor, sourceFor, sourceOf, type Actor, type BackupAction, type BackupSource } from './access'
 import { backupConfig, type BackupConfig } from './config'
 import { restoreAsNew, restoreInPlace } from './restore'
 import { jobOf } from './run'
 import { scheduleError, type Schedule } from './schedule'
 import { askedOf, backUpNow, queueRestore } from './scheduler'
 import { backupState, changeBackupState, FOREIGN_TEXT, newBackupState, writeBackupState } from './state'
+import { QEMU_NO_BACKUPS } from './words'
 
 /**
  * What someone asks for, on the Backups page or the API: every check is here, so that no route can leave one out.
@@ -20,6 +21,11 @@ function config(): BackupConfig {
   const c = backupConfig()
   if (!c) throw new RefusedError('OFF', 'Backups are off on this server')
   return c
+}
+
+/** Backups of a qemu sandbox are refused for now */
+function notQemu(name: string): void {
+  if (isQemu(name)) throw new RefusedError('NOT_ALLOWED', QEMU_NO_BACKUPS)
 }
 
 function notRemoving(name: string): void {
@@ -49,6 +55,7 @@ function notBusy(name: string): void {
 export function turnOn(actor: Actor, name: string, { cron, timeZone }: Schedule): void {
   const { minIntervalMs } = config()
   const { owner } = sandboxFor(actor, name, 'enable')
+  notQemu(name)
   notRemoving(name)
   const now = new Date(), schedule = { cron: cron.trim().replace(/\s+/g, ' '), timeZone }
   const error = scheduleError(schedule, isAdminOwner(owner) ? null : minIntervalMs, now)
@@ -75,6 +82,7 @@ export function turnOff(actor: Actor, name: string): void {
 export function askBackup(actor: Actor, name: string): void {
   config()
   sandboxFor(actor, name, 'now')
+  notQemu(name)
   notRemoving(name)
   const state = backupState(name)
   if (!state) throw new RefusedError('INVALID', 'Turn its backups on first')
@@ -118,6 +126,7 @@ export function askRestore(actor: Actor, of: { sandbox: string } | { backupId: s
     notBusy(source.name)
   }
   const inPlace = way.how === 'restore_in_place'
+  if (inPlace && source.live) notQemu(source.name)
   let name = source.name, raw = ''
   if (way.how === 'restore_as_new') {
     raw = way.name.trim()

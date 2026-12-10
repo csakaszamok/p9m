@@ -5,6 +5,8 @@
 # Usage: bash tests/export-app.sh   (from the root of the checkout the stack runs from)
 # Env vars (all optional): P9M_API (http://localhost:8081), P9M_TOKEN (abc123)
 set -euo pipefail
+# sbx: a command in a sandbox, also in one that is a VM (qemu)
+. "$(dirname "$0")/sandbox-exec.sh"
 P9M_API="${P9M_API:-http://localhost:8081}"
 P9M_TOKEN="${P9M_TOKEN:-abc123}"
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
@@ -27,8 +29,8 @@ trap cleanup EXIT
 info "A sandbox with a compose project..."
 SB=$(curl -sf -X POST -H "Content-Type: application/json" -H "$A" -d "{\"name\":\"$RAW\",\"create_inner_stack\":false}" "$P9M_API/sandboxes" | grep -o '"name":"[^"]*"' | head -1 | cut -d'"' -f4)
 [ -n "$SB" ] || fail "create"
-for _ in $(seq 1 40); do docker exec "$SB" docker info >/dev/null 2>&1 && break; sleep 3; done
-docker exec -i "$SB" sh -c 'mkdir -p /root/app/site && cat > /root/app/compose.yaml' <<'YAML'
+for _ in $(seq 1 40); do sbx "$SB" docker info >/dev/null 2>&1 && break; sleep 3; done
+sbx -i "$SB" sh -c 'mkdir -p /root/app/site && cat > /root/app/compose.yaml' <<'YAML'
 services:
   web:
     image: python:3-alpine
@@ -53,9 +55,9 @@ services:
 volumes:
   data:
 YAML
-docker exec "$SB" sh -c "echo bound-$MARKER > /root/app/site/note"
-docker exec "$SB" sh -c 'cd /root/app && docker compose -p shop up -d --quiet-pull' >/dev/null 2>&1 || fail "compose up: $(docker exec "$SB" sh -c 'cd /root/app && docker compose -p shop up -d 2>&1' | tail -3)"
-docker exec "$SB" docker run --rm -v shop_data:/d alpine sh -c "echo $MARKER > /d/index.html" >/dev/null 2>&1
+sbx "$SB" sh -c "echo bound-$MARKER > /root/app/site/note"
+sbx "$SB" sh -c 'cd /root/app && docker compose -p shop up -d --quiet-pull' >/dev/null 2>&1 || fail "compose up: $(sbx "$SB" sh -c 'cd /root/app && docker compose -p shop up -d 2>&1' | tail -3)"
+sbx "$SB" docker run --rm -v shop_data:/d alpine sh -c "echo $MARKER > /d/index.html" >/dev/null 2>&1
 pass "Project up"
 
 info "Exporting..."
@@ -64,7 +66,7 @@ set +e; OUT=$(exportapp "$SB" nosuch 2>&1); CODE=$?; set -e
 OUT=$(exportapp "$SB" shop --stop 2>&1) || fail "export: $OUT"
 EXPORT=$(echo "$OUT" | sed -n 's/^Exported: //p'); [ -n "$EXPORT" ] || fail "no name in: $OUT"
 pass "Exported: $EXPORT"
-[ -n "$(docker exec "$SB" docker ps -q --filter name=shop-web)" ] && pass "The app runs again after --stop" || fail "the app did not start again"
+[ -n "$(sbx "$SB" docker ps -q --filter name=shop-web)" ] && pass "The app runs again after --stop" || fail "the app did not start again"
 C=$(docker compose exec -T p9m cat "/app/data/exports/$EXPORT/compose.yaml")
 echo "$C" | grep -q 'p9m\.' && fail "p9m labels in compose.yaml" || pass "No p9m labels"
 echo "$C" | grep -q 'mine: kept' && pass "The app's own labels are kept" || fail "own label lost"

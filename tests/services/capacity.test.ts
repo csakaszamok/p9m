@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { capacity, KATA_VMM_OVERHEAD } from '../../services/capacity'
+import { capacity, KATA_VMM_OVERHEAD, QEMU_VM_OVERHEAD, vmOverhead } from '../../services/capacity'
 
 const G = 1024 ** 3
 const per = { cpus: 2, memory: 4 * G, disk: 20 * G }
@@ -22,4 +22,13 @@ describe('capacity: the suggested SANDBOX_MAX_TOTAL', () => {
   it('at least one, however small the host', () => {
     expect(capacity({ cpus: 1, memory: 2 * G, disk: 5 * G }, per)).toMatchObject({ ideal: 1, suggested: 1 })
   })
+})
+
+it('QEMU_VM_OVERHEAD is 350 MB, a little above the VM_OVERHEAD_MB the image keeps', () => { expect(QEMU_VM_OVERHEAD).toBe(350 * 1024 ** 2) })
+
+it('vmOverhead: what a sandbox of that runtime costs on top of its limit', () => {
+  expect(vmOverhead('qemu')).toBe(QEMU_VM_OVERHEAD)
+  expect(vmOverhead('kata')).toBe(KATA_VMM_OVERHEAD)
+  expect(vmOverhead('sysbox')).toBe(0)
+  expect(vmOverhead('dind')).toBe(0)
 })

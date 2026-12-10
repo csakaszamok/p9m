@@ -4,6 +4,16 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+Upgrading on Docker Desktop for Windows: download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml` (its `ALLOWED_RUNTIMES` default now allows `qemu`), then `docker compose pull && docker compose up -d`. **An `.env` that sets `ALLOWED_RUNTIMES` itself keeps it**: add `qemu` to it (`sysbox,dind` on earlier Windows installs becomes `sysbox,qemu,dind`). Existing `dind` sandboxes stay `dind`; new ones get `qemu` where Docker Desktop has KVM. A sandbox's inner Docker data does not move between runtimes. Backups of `qemu` sandboxes are not available yet. On Linux nothing changes ([Install](https://csakaszamok.github.io/p9m/latest/install/#windows-docker-desktop-and-the-qemu-runtime)).
+
+### Added
+
+- **The `qemu` runtime: a VM per sandbox on Docker Desktop for Windows.** Until now a sandbox there ran under `dind`, privileged: root in Docker Desktop's VM, one step from every other container's data, Purgatorium's keys and the Windows drives Docker Desktop shares. A `qemu` sandbox boots as a VM, with its own kernel, in an ordinary container that gets only `/dev/kvm`: not privileged, no added capability. Nothing is installed besides Docker Desktop, which needs KVM (WSL 2 with nested virtualization; `docker run --rm --device /dev/kvm alpine ls -l /dev/kvm` tells). Inside it is what a `kata` sandbox is: its own Docker, SSH, apps, the web shell and Files tab, sleep and deep sleep, archive, copy and export. `DEFAULT_RUNTIME=auto` picks it on Docker Desktop for Windows when KVM works, and the server log says at start which runtime it picked and why; without KVM it stays as before. On Linux it is refused (use `kata` there) unless `ALLOWED_RUNTIMES` names it. What differs ([Runtimes](https://csakaszamok.github.io/p9m/latest/runtimes-templates/#the-qemu-runtime)): CPU and memory changes reach the VM at its next start, and lowering the memory of a running one is refused until it is stopped; the VM gets the memory limit less 320 MiB, and the suggested `SANDBOX_MAX_TOTAL` counts 350 MiB per sandbox for it; its inner Docker's data is one sparse disk image as large as its disk limit (a raised limit takes effect when its container is next created anew, at a wake from deep sleep for one); turning its backups on, *Back up now* and a restore in place are refused for now (*Backups of qemu sandboxes are not available yet*), and the Overview and the scheduler leave it out.
+
+### Changed
+
+- `ALLOWED_RUNTIMES` is `sysbox,qemu` when empty (it was `sysbox`); `qemu` is usable only on Docker Desktop for Windows with KVM, so on Linux nothing changes.
+
 ## [0.21.11] - 2026-12-09
 
 Upgrading from 0.21.10: download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml`, also where `.env` has `P9M_VERSION=0.21` (the backup settings and the `./backup` folder are in it), then `docker compose pull && docker compose up -d`. Backups stay off until `BACKUP_REPOSITORY` is set ([Backups](https://csakaszamok.github.io/p9m/latest/backups/)).

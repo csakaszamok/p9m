@@ -8,9 +8,16 @@ vi.mock('node:fs', () => ({
 
 vi.mock('../../services/sleepSettings', () => ({ composeDeepSleepAfter: vi.fn() }))
 
-vi.mock('dockerode', () => {
+vi.mock('dockerode', async () => {
+  const { EventEmitter } = await import('node:events')
   const mockContainer = {
     id: 'abc123',
+    exec: vi.fn(async () => {
+      const stream = new EventEmitter() as import('node:events').EventEmitter & { end: () => void }
+      stream.end = () => {}
+      setImmediate(() => stream.emit('end'))
+      return { start: vi.fn(async () => stream), resize: vi.fn(async () => {}), inspect: vi.fn(async () => ({ ExitCode: 0 })) }
+    }),
     inspect: vi.fn().mockResolvedValue({
       Id: 'abc123',
       State: { Status: 'running', FinishedAt: '0001-01-01T00:00:00Z' },
@@ -23,6 +30,7 @@ vi.mock('dockerode', () => {
     // A function, not an arrow: `new Dockerode()` constructs it. One client, kept for the tests to steer
     default: vi.fn().mockImplementation(function () { return (globalThis as { __docker?: unknown }).__docker ??= {
       getContainer: vi.fn().mockReturnValue(mockContainer),
+      modem: { demuxStream: vi.fn() },
       listNetworks: vi.fn(async () => (globalThis as { __networks?: string[] }).__networks!.map(Id => ({ Id }))),
       listContainers: vi.fn().mockResolvedValue([
         {
@@ -47,6 +55,11 @@ import {
   listManagedContainers,
   getSandboxState,
   dockerSubnets,
+  execRun,
+  archiveOf,
+  putArchiveTo,
+  openShell,
+  execPrefixOf,
 } from '../../services/docker'
 import { composeDeepSleepAfter } from '../../services/sleepSettings'
 import Dockerode from 'dockerode'
@@ -237,5 +250,75 @@ describe('resolveHostSandboxesDir', () => {
   it('else /opt/sandboxes (cannot tell)', async () => {
     inspect().mockResolvedValueOnce({ Mounts: [] })
     expect(await resolveHostSandboxesDir()).toBe('/opt/sandboxes')
+  })
+})
+
+describe('execs into a sandbox with a p9m.exec label', () => {
+  const container = () => new (vi.mocked(Dockerode))().getContainer('x') as unknown as { inspect: ReturnType<typeof vi.fn>; exec: ReturnType<typeof vi.fn> }
+  const info = (labels: Record<string, string>, Id = 'abc123') => ({ Id, State: { Status: 'running' }, Config: { Labels: labels } })
+  const sent = () => container().exec.mock.calls.map(c => (c[0] as { Cmd: string[] }).Cmd)
+  // Each test names its own sandbox: the label is cached by name
+  let n = 0
+  const sandbox = () => `p9m-qemu-${++n}`
+
+  beforeEach(() => { container().exec.mockClear() })
+
+  const cases: [string, (name: string) => Promise<unknown>][] = [
+    ['execRun', name => execRun(name, ['ls', '-la'])],
+    ['archiveOf', async name => { for await (const _ of await archiveOf(name, '/root/a')) void _ }],
+    ['putArchiveTo', name => putArchiveTo(name, '/root', Buffer.alloc(0))],
+    ['openShell', name => openShell(name, 80, 24)],
+  ]
+  for (const [what, run] of cases) {
+    it(`${what} goes through the prefix`, async () => {
+      container().inspect.mockResolvedValue(info({ 'p9m.exec': 'p9m-vm-exec' }))
+      await run(sandbox()).catch(() => {})
+      expect(sent().length).toBeGreaterThan(0)
+      for (const cmd of sent()) expect(cmd[0]).toBe('p9m-vm-exec')
+    })
+    it(`${what} runs in the container without the label`, async () => {
+      container().inspect.mockResolvedValue(info({}))
+      await run(sandbox()).catch(() => {})
+      expect(sent().length).toBeGreaterThan(0)
+      for (const cmd of sent()) expect(cmd[0]).not.toBe('p9m-vm-exec')
+    })
+  }
+
+  it('the shell ends its process group in the guest, too', async () => {
+    container().inspect.mockResolvedValue(info({ 'p9m.exec': 'p9m-vm-exec' }))
+    const shell = await openShell(sandbox(), 80, 24)
+    container().exec.mockClear()
+    container().exec.mockResolvedValueOnce({ start: vi.fn(async () => {}) })
+    await shell.kill()
+    expect(sent()).toHaveLength(1)
+    expect(sent()[0].slice(0, 2)).toEqual(['p9m-vm-exec', '--'])
+    expect(sent()[0].join(' ')).toContain('kill -HUP')
+  })
+
+  it('passes the shell its env and directory as arguments of the prefix', async () => {
+    container().inspect.mockResolvedValue(info({ 'p9m.exec': 'p9m-vm-exec' }))
+    await openShell(sandbox(), 80, 24)
+    const spec = container().exec.mock.calls[0][0] as { Cmd: string[]; Env?: string[]; WorkingDir?: string }
+    expect(spec.Cmd.slice(0, 9)).toEqual(['p9m-vm-exec', '-t', '-i', '-w', '/root', '-e', 'TERM=xterm-256color', '-e', 'HOME=/root'])
+    expect(spec.Env).toBeUndefined()
+    expect(spec.WorkingDir).toBeUndefined()
+  })
+
+  it('reads the label once for a container Id, and again for a new one', async () => {
+    const name = sandbox()
+    container().inspect.mockResolvedValueOnce(info({ 'p9m.exec': 'p9m-vm-exec' }, 'id-1'))
+    expect(await execPrefixOf(name)).toBe('p9m-vm-exec')
+    container().inspect.mockResolvedValueOnce(info({}, 'id-1'))
+    expect(await execPrefixOf(name)).toBe('p9m-vm-exec')
+    container().inspect.mockResolvedValueOnce(info({}, 'id-2'))
+    expect(await execPrefixOf(name)).toBeNull()
+  })
+
+  it('does not cache a failed inspect', async () => {
+    const name = sandbox()
+    container().inspect.mockRejectedValueOnce(new Error('no such container'))
+    await expect(execPrefixOf(name)).rejects.toThrow('no such container')
+    container().inspect.mockResolvedValueOnce(info({ 'p9m.exec': 'p9m-vm-exec' }, 'id-3'))
+    expect(await execPrefixOf(name)).toBe('p9m-vm-exec')
   })
 })

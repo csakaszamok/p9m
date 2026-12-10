@@ -21,7 +21,7 @@ vi.mock('../../../services/tokens', () => ({ resolveToken: vi.fn((t: string) => 
 // A Docker Desktop-like host by default: no sysbox, so DEFAULT_RUNTIME=auto gives dind
 let hostRuntimes = ['runc']
 vi.mock('../../../services/sysboxVersion', async importActual => ({ ...await importActual<typeof import('../../../services/sysboxVersion')>(), sysboxVersion: vi.fn(async () => [0, 7, 1]) }))
-vi.mock('../../../services/docker', () => ({ hostResources: vi.fn(async () => ({ cpus: 20, memory: 32 * 1024 ** 3 })), dockerRuntimes: vi.fn(async () => hostRuntimes) }))
+vi.mock('../../../services/docker', () => ({ hostResources: vi.fn(async () => ({ cpus: 20, memory: 32 * 1024 ** 3 })), dockerRuntimes: vi.fn(async () => hostRuntimes), dockerHostInfo: vi.fn(async () => ({ OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' })) }))
 vi.mock('../../../services/templateLoader', () => {
   const all = [
     { name: 'starter', compose: { services: { portainer: {} } } },
@@ -30,8 +30,11 @@ vi.mock('../../../services/templateLoader', () => {
   ]
   return { listTemplates: () => all, loadTemplate: (n: string) => all.find(t => t.name === n) }
 })
+// Docker Desktop for Windows with KVM only where a test says so (qemu otherwise is refused as the wrong host)
+let desktopWindows = false
+vi.mock('../../../services/qemuHost', () => ({ KVM_UNCHECKED: 'cannot check KVM right now', onDockerDesktopWindows: vi.fn(async () => desktopWindows), kvmProblem: vi.fn(async () => null) }))
 vi.mock('../../../services/runtimeLoader', () => ({
-  listRuntimes: () => [{ name: 'dind' }, { name: 'sysbox' }],
+  listRuntimes: () => [{ name: 'dind' }, { name: 'sysbox' }, { name: 'qemu' }],
   loadRuntime: (n: string) => {
     const runtime = n === 'sysbox' ? 'sysbox-runc' : n === 'kata' ? 'kata' : undefined
     return { name: n, docker_compose: { services: { sandbox: runtime ? { runtime } : {} } } }
@@ -283,6 +286,27 @@ describe('POST /sandboxes', () => {
     const over = await handler(jsonReq({ name: 'r2', cpus: 6 }, 'Bearer p9m_user'))
     expect(over.status).toBe(403)
     expect((await over.json()).error).toBe('at most 4 CPUs for a sandbox: ask the administrator for more')
+  })
+
+  it('a qemu sandbox below 832 MB: 400 saying why, nothing created; the default SANDBOX_MEMORY too', async () => {
+    desktopWindows = true
+    try {
+      const msg = 'a qemu sandbox needs at least 832 MB of memory: 512 MB for its VM and 320 MB for QEMU'
+      vi.mocked(sandboxService.createSandbox).mockClear()
+      const small = await handler(jsonReq({ name: 'q1', runtime: 'qemu', memory: '512m' }))
+      expect(small.status).toBe(400)
+      expect((await small.json()).error).toBe(msg)
+      vi.stubEnv('SANDBOX_MEMORY', '768m')
+      const byDefault = await handler(jsonReq({ name: 'q2', runtime: 'qemu' }))
+      expect(byDefault.status).toBe(400)
+      expect((await byDefault.json()).error).toBe(msg)
+      // Other runtimes keep the 64m floor
+      expect((await handler(jsonReq({ name: 'q3', runtime: 'dind' }))).status).toBe(201)
+      vi.stubEnv('SANDBOX_MEMORY', '')
+      expect(sandboxService.createSandbox).toHaveBeenCalledTimes(1)
+      expect((await handler(jsonReq({ name: 'q4', runtime: 'qemu', memory: '832m' }))).status).toBe(201)
+      expect(vi.mocked(sandboxService.createSandbox).mock.lastCall![8]).toEqual({ cpus: 2, memory: 832 * 1024 ** 2 })
+    } finally { desktopWindows = false; vi.stubEnv('SANDBOX_MEMORY', '') }
   })
 
   it('requires authentication', async () => {
