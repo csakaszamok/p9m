@@ -1435,7 +1435,7 @@ Then delete its token in Purgatorium too.
 
 ## Use
 
-Open the environment menu and choose **Create local p9m sbx**. It takes a minute or two; then the app asks whether you trust the folder (`~/project`). The sandbox's SSH host key is not asked about: it comes from Purgatorium. **Create another local p9m sbx** makes the next one; sessions in the earlier ones go on.
+Open the environment menu and choose **Create local p9m sbx**. It takes a minute or two; then the app asks whether you trust the folder (`~/project`). The sandbox's SSH host key is not asked about: it comes from Purgatorium. The app connects to `root@<sandbox>-claude-code.<domain>`: a name only in the item's own SSH config, which carries it to the sandbox's SSH address (`<sandbox>-shell-tcp.<domain>`). The sandbox gets `/etc/claude-code/CLAUDE.md`, which Claude Code reads in every session: the user's browser cannot reach the sandbox's `localhost`, so it gives the app's public address and says how a port gets one. **Create another local p9m sbx** makes the next one; sessions in the earlier ones go on.
 
 The app never deletes a sandbox. Before you delete one in Purgatorium, archive its sessions in the app, or the app keeps trying to connect to it.
 
