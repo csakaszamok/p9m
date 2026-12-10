@@ -4,7 +4,9 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
-Upgrading on Docker Desktop for Windows: download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml` (its `ALLOWED_RUNTIMES` default now allows `qemu`), then `docker compose pull && docker compose up -d`. **An `.env` that sets `ALLOWED_RUNTIMES` itself keeps it**: add `qemu` to it (`sysbox,dind` on earlier Windows installs becomes `sysbox,qemu,dind`). Existing `dind` sandboxes stay `dind`; new ones get `qemu` where Docker Desktop has KVM. A sandbox's inner Docker data does not move between runtimes. Backups of `qemu` sandboxes are not available yet. On Linux nothing changes ([Install](https://csakaszamok.github.io/p9m/latest/install/#windows-docker-desktop-and-the-qemu-runtime)).
+## [0.21.12] - 2026-12-10
+
+Upgrading from 0.21.11 on Docker Desktop for Windows: download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml` (its `ALLOWED_RUNTIMES` default now allows `qemu`), then `docker compose pull && docker compose up -d`. **An `.env` that sets `ALLOWED_RUNTIMES` itself keeps it**: add `qemu` to it (`sysbox,dind` on earlier Windows installs becomes `sysbox,qemu,dind`). Existing `dind` sandboxes stay `dind`; new ones get `qemu` where Docker Desktop has KVM. A sandbox's inner Docker data does not move between runtimes. Backups of `qemu` sandboxes are not available yet. On Linux nothing changes ([Install](https://csakaszamok.github.io/p9m/latest/install/#windows-docker-desktop-and-the-qemu-runtime)).
 
 ### Added
 
