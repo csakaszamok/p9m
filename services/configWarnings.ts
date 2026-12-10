@@ -3,6 +3,7 @@ import { adminLoginEnabled } from './loginGuard'
 import { openSignInWarning } from './allowlist'
 import { publicPullOn } from './registryAccess'
 import { backupWarnings } from './backup/config'
+import { runtimeAllowed } from './defaultRuntime'
 
 /**
  * Local-dev defaults that must not survive into a publicly reachable
@@ -27,6 +28,10 @@ export function insecureConfigWarnings(env: NodeJS.ProcessEnv = process.env): st
   if (publicPullOn(env)) {
     // Older env.example files had it on, so it may be nobody's choice
     warnings.push('WARNING: REGISTRY_PUBLIC_PULL is on: anyone who reaches the registry can pull the sandboxes\' images without a login. Set it to false unless that is what you want.')
+  }
+  if (runtimeAllowed('dind', env)) {
+    // Earlier Windows installs wrote sysbox,dind into .env, so it may be nobody's choice
+    warnings.push("WARNING: ALLOWED_RUNTIMES allows dind: dind sandboxes run privileged, root on this host (or in Docker Desktop's VM), one step from every other container's data and Purgatorium's keys. Remove dind from ALLOWED_RUNTIMES unless that is what you want; on Docker Desktop for Windows use qemu.")
   }
   warnings.push(...backupWarnings(env))
   return warnings

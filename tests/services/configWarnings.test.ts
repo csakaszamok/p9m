@@ -15,6 +15,15 @@ describe('the registry', () => {
   })
 })
 
+describe('the privileged dind runtime', () => {
+  it.each(['sysbox,dind', 'DIND', 'all', ' sysbox , dind '])('warns while ALLOWED_RUNTIMES allows it (%s)', v => {
+    expect(insecureConfigWarnings({ ALLOWED_RUNTIMES: v }).join()).toContain('dind sandboxes run privileged')
+  })
+  it.each([undefined, '', 'sysbox', 'sysbox,qemu', 'kata'])('says nothing otherwise (%s)', v => {
+    expect(insecureConfigWarnings({ ALLOWED_RUNTIMES: v }).join()).not.toContain('dind')
+  })
+})
+
 describe('insecureConfigWarnings', () => {
   it('warns when ADMIN_TOKEN is the default "abc123"', () => {
     const warnings = insecureConfigWarnings({ ADMIN_TOKEN: 'abc123' })
