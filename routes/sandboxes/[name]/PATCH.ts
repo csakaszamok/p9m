@@ -22,7 +22,7 @@ export const openapi = {
           properties: {
             idle_timeout: { type: 'string', pattern: '^([1-9][0-9]*(s|m|h|d)|0|off)$', example: '45m' },
             deep_sleep_after: { type: 'string', pattern: '^([1-9][0-9]*(m|h|d)|0|off)$', example: '14d' },
-            disk: { type: 'string', example: '50g', description: 'Admin only: the disk use above which the sandbox is flagged (a warning, nothing is stopped). Default SANDBOX_DISK.' }
+            disk: { type: 'string', example: '50g', description: 'Admin only: the disk use above which the sandbox is flagged (a warning, nothing is stopped). Default SANDBOX_DISK. For a qemu sandbox it is also a hard limit: the size of the VM\'s inner Docker disk, applied when its container is next created anew (a wake from deep sleep, an image migration or a host-mount change), not on a plain wake or restart.' }
           }
         }
       }
@@ -70,7 +70,13 @@ export default async (req: Request): Promise<Response> => {
       : limitsOf(name)
     if (disk !== null) await setDiskLimit(name, disk)
     const settings = changes ? await updateSleepSettings(name, sandbox.status, changes) : sleepSettingsOf(name)
-    return Response.json({ name, ...settings, limits, ...(disk !== null ? { disk: diskOf(name) } : {}), ...(lim?.ok && runtimeOf(name) === 'qemu' ? { note: 'The VM sees the new limits when the sandbox next starts' } : {}) })
+    // For a qemu sandbox the VM sees new CPU/memory at its next start, but a raised disk only when its container is created anew
+    const notes: string[] = []
+    if (runtimeOf(name) === 'qemu') {
+      if (lim?.ok) notes.push('The VM sees the new limits when the sandbox next starts')
+      if (disk !== null) notes.push("The VM's disk grows when its container is next created anew (a wake from deep sleep)")
+    }
+    return Response.json({ name, ...settings, limits, ...(disk !== null ? { disk: diskOf(name) } : {}), ...(notes.length ? { note: notes.join('. ') } : {}) })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'error'
     if ((err as { code?: string }).code === 'HELD' || (err as { code?: string }).code === 'VM_MEMORY') return Response.json({ error: msg }, { status: 409 })

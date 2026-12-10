@@ -71,7 +71,7 @@ export function withDiskLimit(composeText: string, bytes: number): string {
   if (Array.isArray(sb.labels)) throw new Error('This sandbox lists its labels as an array: its disk limit cannot be changed')
   const mib = Math.round(bytes / 1024 ** 2)
   sb.labels = { ...sb.labels, [LABEL]: `${mib}m` }
-  // A qemu sandbox's inner Docker disk is the same size (applied at its next start)
+  // A qemu sandbox's inner Docker disk is the same size (applied when its container is next created anew, not on a plain start)
   const env = sb.environment
   if (env && !Array.isArray(env) && 'VM_DOCKER_DISK_MB' in env) sb.environment = { ...env, VM_DOCKER_DISK_MB: String(mib) }
   return yaml.dump(doc, { lineWidth: -1 })

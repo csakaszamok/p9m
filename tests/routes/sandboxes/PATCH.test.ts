@@ -111,6 +111,18 @@ describe('PATCH /sandboxes/<name>', () => {
     runtime = null
   })
 
+  it('a raised disk limit on a qemu sandbox says it applies when the container is next created anew; both kinds carry both facts; kata none', async () => {
+    const adm = { authorization: 'Bearer admin-secret', 'content-type': 'application/json' }
+    const cpuNote = 'The VM sees the new limits when the sandbox next starts'
+    const diskNote = "The VM's disk grows when its container is next created anew (a wake from deep sleep)"
+    runtime = 'qemu'
+    expect((await (await patch(r('p9m-a1', { disk: '50g' }, adm))).json()).note).toBe(diskNote)
+    expect((await (await patch(r('p9m-a1', { disk: '50g', memory: '3g' }, adm))).json()).note).toBe(`${cpuNote}. ${diskNote}`)
+    runtime = 'kata'
+    expect(await (await patch(r('p9m-a1', { disk: '50g' }, adm))).json()).not.toHaveProperty('note')
+    runtime = null
+  })
+
   it('409s with the message when a running qemu sandbox would lose memory', async () => {
     vi.mocked(applyLimits).mockRejectedValueOnce(Object.assign(new Error('stop the sandbox first: its VM keeps the memory it started with'), { code: 'VM_MEMORY' }))
     const res = await patch(r('p9m-a1', { memory: '1g' }))
