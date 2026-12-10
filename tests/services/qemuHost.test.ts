@@ -1,30 +1,69 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const execFile = vi.fn()
-vi.mock('node:child_process', () => ({ execFile }))
 let info: { OperatingSystem?: string; KernelVersion?: string } = {}
 vi.mock('../../services/docker', () => ({ dockerHostInfo: vi.fn(async () => info) }))
-const { kvmProblem, onDockerDesktopWindows, _resetQemuHost } = await import('../../services/qemuHost')
+vi.mock('../../services/selfContainer', () => ({ selfContainerId: () => 'self' }))
+// Docker as the probe sees it: what start does and the exit code
+const docker = { start: vi.fn(async () => {}), status: 0, createOpts: undefined as unknown, removed: 0 }
+vi.mock('dockerode', () => ({
+  default: class {
+    getContainer() { return { inspect: async () => ({ Image: 'sha256:own' }) } }
+    async createContainer(o: unknown) {
+      docker.createOpts = o
+      return { start: docker.start, wait: async () => ({ StatusCode: docker.status }), remove: async () => { docker.removed++ } }
+    }
+  },
+}))
+const { kvmProblem, probeKvm, onDockerDesktopWindows, _resetQemuHost, KVM_UNCHECKED } = await import('../../services/qemuHost')
 
-// promisify(execFile) calls the mock with a trailing callback
-const ok = () => execFile.mockImplementation((...a: unknown[]) => (a.at(-1) as (e: unknown, r: unknown) => void)(null, { stdout: '', stderr: '' }))
-const fail = (stderr: string) => execFile.mockImplementation((...a: unknown[]) => (a.at(-1) as (e: unknown) => void)(Object.assign(new Error('exit 1'), { stderr })))
+beforeEach(() => { _resetQemuHost(); docker.start.mockReset(); docker.start.mockResolvedValue(undefined); docker.status = 0; docker.removed = 0 })
 
-beforeEach(() => { _resetQemuHost(); execFile.mockReset() })
+describe('probeKvm', () => {
+  it("runs `test -w /dev/kvm` in Purgatorium's own image, given the device and no network; removes the container", async () => {
+    expect(await probeKvm()).toEqual({ problem: null, definite: true })
+    expect(docker.createOpts).toMatchObject({
+      Image: 'sha256:own', Entrypoint: ['test', '-w', '/dev/kvm'], NetworkDisabled: true,
+      HostConfig: { NetworkMode: 'none', Devices: [expect.objectContaining({ PathOnHost: '/dev/kvm' })] },
+    })
+    expect(docker.removed).toBe(1)
+  })
+  it('the container ran and /dev/kvm is not writable: definite', async () => {
+    docker.status = 1
+    expect(await probeKvm()).toEqual({ problem: expect.stringMatching(/not writable/), definite: true })
+  })
+  it('Docker refused the device: definite', async () => {
+    docker.start.mockRejectedValue(new Error('error gathering device information while adding custom device "/dev/kvm": no such file or directory'))
+    expect(await probeKvm()).toEqual({ problem: expect.stringMatching(/no such file/), definite: true })
+  })
+  it('another error or a timeout: not definite', async () => {
+    docker.start.mockRejectedValue(new Error('connect ENOENT /var/run/docker.sock'))
+    expect(await probeKvm()).toEqual({ problem: expect.stringContaining(KVM_UNCHECKED), definite: false })
+    docker.start.mockImplementation(() => new Promise(() => {}))
+    expect(await probeKvm(20)).toEqual({ problem: expect.stringMatching(/longer than/), definite: false })
+    expect(docker.removed).toBe(2)
+  })
+})
 
 describe('kvmProblem', () => {
-  it('probes once for two calls; null when /dev/kvm is writable in a container', async () => {
-    ok()
-    expect(await kvmProblem()).toBeNull()
-    expect(await kvmProblem()).toBeNull()
-    expect(execFile).toHaveBeenCalledTimes(1)
-    expect(execFile.mock.calls[0].slice(0, 2)).toEqual(['docker', expect.arrayContaining(['--device', '/dev/kvm', 'test', '-w', '/dev/kvm'])])
+  it('a success is cached: one probe for two calls', async () => {
+    const probe = vi.fn(async () => ({ problem: null, definite: true }))
+    expect(await kvmProblem(probe)).toBeNull()
+    expect(await kvmProblem(probe)).toBeNull()
+    expect(probe).toHaveBeenCalledTimes(1)
   })
-  it('a failing probe: its stderr is the reason, cached too', async () => {
-    fail('error gathering device information: /dev/kvm: no such file\n')
-    expect(await kvmProblem()).toMatch(/no such file/)
-    expect(await kvmProblem()).toMatch(/no such file/)
-    expect(execFile).toHaveBeenCalledTimes(1)
+  it('a device failure is cached', async () => {
+    const probe = vi.fn(async () => ({ problem: '/dev/kvm: no such file', definite: true }))
+    expect(await kvmProblem(probe)).toMatch(/no such file/)
+    expect(await kvmProblem(probe)).toMatch(/no such file/)
+    expect(probe).toHaveBeenCalledTimes(1)
+  })
+  it('a transient failure is not cached: the next call probes again', async () => {
+    const probe = vi.fn()
+      .mockResolvedValueOnce({ problem: `${KVM_UNCHECKED}: timeout`, definite: false })
+      .mockResolvedValueOnce({ problem: null, definite: true })
+    expect(await kvmProblem(probe)).toContain(KVM_UNCHECKED)
+    expect(await kvmProblem(probe)).toBeNull()
+    expect(probe).toHaveBeenCalledTimes(2)
   })
 })
 

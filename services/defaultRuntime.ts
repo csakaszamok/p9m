@@ -1,7 +1,7 @@
 import { dockerRuntimes } from './docker'
 import { kataNewEnough, kataVersion, MIN_KATA } from './kataVersion'
 import { loadRuntime } from './runtimeLoader'
-import { kvmProblem, onDockerDesktopWindows } from './qemuHost'
+import { KVM_UNCHECKED, kvmProblem, onDockerDesktopWindows } from './qemuHost'
 import { MIN_SYSBOX, sysboxNewEnough, sysboxVersion, versionText } from './sysboxVersion'
 
 /** sysbox needs this OCI runtime on the host (Linux only; not in Docker Desktop) */
@@ -44,7 +44,11 @@ export async function runtimeMissing(name: string, env: NodeJS.ProcessEnv = proc
   if (name === 'qemu') {
     // On Linux, kata is the VM runtime
     if (await qemuWrongHost(env)) return 'the qemu runtime is for Docker Desktop on Windows; on Linux use kata (scripts/install-kata.sh)'
-    return (await kvmProblem()) === null ? null : 'KVM is not available in Docker Desktop on this machine: the qemu runtime needs it (WSL 2 and nested virtualization; see Install)'
+    const kvm = await kvmProblem()
+    if (kvm === null) return null
+    // The probe could not run (Docker busy starting, a timeout): no verdict on KVM, the next request asks again
+    if (kvm.startsWith(KVM_UNCHECKED)) return `${kvm}: the qemu runtime needs KVM, try again in a moment`
+    return 'KVM is not available in Docker Desktop on this machine: the qemu runtime needs it (WSL 2 and nested virtualization; see Install)'
   }
   const oci = ociRuntimeOf(name)
   if (!oci) return null

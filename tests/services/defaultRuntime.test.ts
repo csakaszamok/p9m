@@ -8,7 +8,7 @@ let kata: number[] | null = [4, 3, 1]
 vi.mock('../../services/kataVersion', async importActual => ({ ...await importActual<typeof import('../../services/kataVersion')>(), kataVersion: vi.fn(async () => kata) }))
 let desktop = false
 let kvm: string | null = null
-vi.mock('../../services/qemuHost', () => ({ onDockerDesktopWindows: vi.fn(async () => desktop), kvmProblem: vi.fn(async () => kvm) }))
+vi.mock('../../services/qemuHost', () => ({ KVM_UNCHECKED: 'cannot check KVM right now', onDockerDesktopWindows: vi.fn(async () => desktop), kvmProblem: vi.fn(async () => kvm) }))
 vi.stubEnv('RUNTIMES_DIR', './runtimes')
 const { defaultRuntime, runtimeMissing, qemuWrongHost, runtimeAllowed, allowedRuntimes, _resetDefaultRuntime } = await import('../../services/defaultRuntime')
 
@@ -71,6 +71,10 @@ describe('runtimeMissing: qemu', () => {
     expect(await runtimeMissing('qemu', {})).toBeNull()
     kvm = 'no /dev/kvm'
     expect(await runtimeMissing('qemu', {})).toBe('KVM is not available in Docker Desktop on this machine: the qemu runtime needs it (WSL 2 and nested virtualization; see Install)')
+  })
+  it('a probe that could not run is not called a missing KVM', async () => {
+    desktop = true; kvm = 'cannot check KVM right now: the probe took longer than 60 s'
+    expect(await runtimeMissing('qemu', {})).toBe('cannot check KVM right now: the probe took longer than 60 s: the qemu runtime needs KVM, try again in a moment')
   })
   it('any other host: refused, unless ALLOWED_RUNTIMES names qemu (all does not count)', async () => {
     const refused = 'the qemu runtime is for Docker Desktop on Windows; on Linux use kata (scripts/install-kata.sh)'
