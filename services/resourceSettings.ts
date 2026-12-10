@@ -2,6 +2,7 @@ import fs from 'fs'
 import { readLimits, withLimits, resourceDefaults, formatBytes, type Limits } from './resources'
 import { updateResources, containerStats } from './docker'
 import { usageFromStats } from './usageSampler'
+import { memoryTooSmall } from './capacity'
 import { composePathOf } from './sleepSettings'
 import yaml from 'js-yaml'
 
@@ -33,6 +34,9 @@ export async function applyLimits(
   const text = fs.readFileSync(file, 'utf8')
   const current = readLimits(text)
   const next: Limits = { ...(current ?? resourceDefaults().limits), ...change }
+  // Running or stopped: a qemu container with less never boots its VM (400)
+  const tooSmall = memoryTooSmall(deps.runtime(name), next.memory)
+  if (tooSmall) throw Object.assign(new Error(tooSmall), { code: 'QEMU_MEMORY' })
   // A qemu VM keeps the memory it booted with: a smaller container limit would get QEMU OOM-killed. Refuse before changing anything
   if (status === 'running' && deps.runtime(name) === 'qemu' && next.memory < (current ?? resourceDefaults().limits).memory) {
     throw Object.assign(new Error('stop the sandbox first: its VM keeps the memory it started with'), { code: 'VM_MEMORY' })

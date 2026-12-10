@@ -77,6 +77,20 @@ describe('applyLimits, qemu', () => {
     const x = d('qemu')
     expect((await applyLimits('p9m-x', 'exited', { memory: 2 * G }, x)).memory).toBe(2 * G)
   })
+  // start-vm.sh exits below 832 MB (512 for the VM, 320 for QEMU): the container would restart forever
+  it.each(['running', 'exited', 'deep_sleep'])('refuses memory below 832 MB for a qemu sandbox (%s), changing nothing', async status => {
+    const before = fs.readFileSync(file, 'utf8')
+    const x = d('qemu')
+    await expect(applyLimits('p9m-x', status, { memory: 831 * 1024 ** 2 }, x)).rejects.toMatchObject({
+      code: 'QEMU_MEMORY', message: 'a qemu sandbox needs at least 832 MB of memory: 512 MB for its VM and 320 MB for QEMU',
+    })
+    expect(fs.readFileSync(file, 'utf8')).toBe(before)
+    expect(x.update).not.toHaveBeenCalled()
+    expect((await applyLimits('p9m-x', 'exited', { memory: 832 * 1024 ** 2 }, x)).memory).toBe(832 * 1024 ** 2)
+  })
+  it.each(['kata', 'sysbox', 'dind'])('%s may go below 832 MB', async rt => {
+    expect((await applyLimits('p9m-x', 'exited', { memory: 512 * 1024 ** 2 }, d(rt))).memory).toBe(512 * 1024 ** 2)
+  })
   it.each(['kata', 'sysbox', 'dind'])('%s lowers memory as before', async rt => {
     const x = d(rt)
     expect((await applyLimits('p9m-x', 'running', { memory: 2 * G }, x)).memory).toBe(2 * G)

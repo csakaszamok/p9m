@@ -129,4 +129,12 @@ describe('PATCH /sandboxes/<name>', () => {
     expect(res.status).toBe(409)
     expect((await res.json()).error).toBe('stop the sandbox first: its VM keeps the memory it started with')
   })
+
+  it('400s with the message when a qemu sandbox would get less memory than its VM needs', async () => {
+    const msg = 'a qemu sandbox needs at least 832 MB of memory: 512 MB for its VM and 320 MB for QEMU'
+    vi.mocked(applyLimits).mockRejectedValueOnce(Object.assign(new Error(msg), { code: 'QEMU_MEMORY' }))
+    const res = await patch(r('p9m-a1', { memory: '512m' }))
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe(msg)
+  })
 })

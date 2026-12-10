@@ -9,6 +9,7 @@ import { listRuntimes } from './runtimeLoader'
 import { parsePublicKey } from './sshKeys'
 import { checkLimits, resourceDefaults, clampToHost } from './resources'
 import { hostResources } from './docker'
+import { memoryTooSmall } from './capacity'
 import { recordSandboxCreated } from './userStats'
 import { isAdminOwner, signInAllowed } from './allowlist'
 
@@ -103,6 +104,9 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
   if (!lim.ok) return Response.json({ error: lim.error }, { status: lim.status })
   const base = clampToHost(def.limits, host)
   const limits = { cpus: lim.cpus ?? base.cpus, memory: lim.memory ?? base.memory }
+  // The default (SANDBOX_MEMORY) too: a qemu container with less never boots its VM
+  const tooSmall = memoryTooSmall(runtimeName, limits.memory)
+  if (tooSmall) return Response.json({ error: tooSmall }, { status: 400 })
 
   const slot = await reserveSandboxSlot(p)
   if (!slot.ok) {

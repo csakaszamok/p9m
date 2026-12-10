@@ -11,6 +11,11 @@ export const OVERCOMMIT = 2
 export const KATA_VMM_OVERHEAD = 200 * 1024 ** 2
 /** Qemu runs each sandbox as a VM: QEMU itself and the guest kernel take this much on top of the sandbox limit (the image keeps VM_OVERHEAD_MB 320 of it). */
 export const QEMU_VM_OVERHEAD = 350 * 1024 ** 2
+/** The least memory a qemu sandbox's container may have: the image's start-vm.sh gives its VM at least 512 MB and keeps VM_OVERHEAD_MB 320 for QEMU, and exits (a restart loop) below 832 MB. */
+export const QEMU_MIN_MEMORY = (512 + 320) * 1024 ** 2
+/** Why this memory limit is too small for a sandbox of this runtime, or null. */
+export const memoryTooSmall = (runtime: string | null, memory: number): string | null =>
+  runtime === 'qemu' && memory < QEMU_MIN_MEMORY ? 'a qemu sandbox needs at least 832 MB of memory: 512 MB for its VM and 320 MB for QEMU' : null
 /** What a sandbox of this runtime takes of host memory on top of its limit. */
 export const vmOverhead = (runtime: string): number => runtime === 'qemu' ? QEMU_VM_OVERHEAD : runtime === 'kata' ? KATA_VMM_OVERHEAD : 0
 const RESERVED_MEMORY = 2 * 1024 ** 3

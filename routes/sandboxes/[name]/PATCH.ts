@@ -79,6 +79,7 @@ export default async (req: Request): Promise<Response> => {
     return Response.json({ name, ...settings, limits, ...(disk !== null ? { disk: diskOf(name) } : {}), ...(notes.length ? { note: notes.join('. ') } : {}) })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'error'
+    if ((err as { code?: string }).code === 'QEMU_MEMORY') return Response.json({ error: msg }, { status: 400 })
     if ((err as { code?: string }).code === 'HELD' || (err as { code?: string }).code === 'VM_MEMORY') return Response.json({ error: msg }, { status: 409 })
     if (msg.includes('not found')) return Response.json({ error: msg }, { status: 404 })
     if (msg.includes('Invalid sandbox name')) return Response.json({ error: msg }, { status: 400 })
