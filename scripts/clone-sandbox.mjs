@@ -23,9 +23,9 @@ const TAR_FLAGS = ['--xattrs', "--xattrs-include=*", '--numeric-owner']
 const TAR_RUN = ['run', '--rm', '-i', '--network', 'none', '--cap-add', 'SYS_ADMIN']
 /**
  * A project teleported into the sandbox keeps its secrets here (in docker_data): never copied, as they are never
- * archived. A qemu sandbox's Docker lives in an image file, so its guest bind-mounts a plain folder beside it instead
+ * archived. In the inner Docker's volumes folder, or beside a qemu sandbox's Docker image file: both, whatever the runtime
  */
-export const secretsInDockerData = composeText => /^\s*p9m\.runtime:\s*["']?qemu["']?\s*$/m.test(composeText) ? './claude_secrets' : './volumes/claude_secrets'
+export const SECRETS_IN_DOCKER_DATA = ['./claude_secrets', './volumes/claude_secrets']
 
 const run = promisify(execFile)
 const die = (message, code = 1) => { console.error(`clone-sandbox: ${message}`); process.exit(code) }
@@ -145,13 +145,12 @@ async function pack(name, opts) {
   try {
     const before = await startedAt(name)
     const files = []
-    const secrets = secretsInDockerData(sourceCompose(name))
     for (const volume of volumes) {
       if (!volume.startsWith(`${name}_`)) die(`unexpected volume: ${volume}`)
       const suffix = volume.slice(name.length + 1)
       const file = `${suffix}.tar.gz`
       console.log(`Saving ${suffix}...`)
-      const digest = await packVolume(volume, path.join(dir, file), suffix === 'docker_data' ? [secrets] : [])
+      const digest = await packVolume(volume, path.join(dir, file), suffix === 'docker_data' ? SECRETS_IN_DOCKER_DATA : [])
       files.push({ suffix, file, sha256: digest, size: fs.statSync(path.join(dir, file)).size })
     }
     // A visit to its address wakes it: what was saved may then be half written

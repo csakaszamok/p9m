@@ -606,14 +606,11 @@ export const sandboxService = {
 const archiving = concurrency(4)
 
 /**
- * /p9m:teleport's secrets volume, as a path in docker_data: in the inner Docker's volumes folder, but a qemu sandbox's
- * Docker lives in an image file, so its guest bind-mounts a plain folder beside the image over that volume
+ * /p9m:teleport's secrets, as paths in docker_data: in the inner Docker's volumes folder, or beside a qemu sandbox's
+ * Docker image file (its guest bind-mounts that folder over the volume). Both are always left out, whatever the runtime
+ * says, so a compose file that cannot be read never lets them through
  */
-export function secretsInDockerData(composeText: string): string {
-  let runtime: unknown
-  try { runtime = (yaml.load(composeText) as { services?: { sandbox?: { labels?: Record<string, unknown> } } } | null)?.services?.sandbox?.labels?.['p9m.runtime'] } catch { /* none */ }
-  return runtime === 'qemu' ? './claude_secrets' : './volumes/claude_secrets'
-}
+export const SECRETS_IN_DOCKER_DATA = ['./claude_secrets', './volumes/claude_secrets']
 
 async function archive(name: string): Promise<string> {
   if (!SANDBOX_NAME.test(name)) throw new Error(`Invalid sandbox name: ${name}`)
@@ -636,10 +633,7 @@ async function archive(name: string): Promise<string> {
   fs.mkdirSync(dest, { mode: 0o700 })
   fs.mkdirSync(`${dest}/volumes`)
   // A project teleported into the sandbox keeps its secrets in the inner Docker's claude_secrets volume: never archived
-  let composeText = ''
-  try { composeText = fs.readFileSync(composePath, 'utf8') } catch { /* the default folder */ }
-  const secrets = secretsInDockerData(composeText)
-  for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volume.endsWith('_docker_data') ? [secrets] : [])
+  for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volume.endsWith('_docker_data') ? SECRETS_IN_DOCKER_DATA : [])
   // Regular files only, nothing the sandbox could have planted (setuid files, devices, links); a new sandbox makes its
   // own SSH host keys. Nor what would not fit a sandbox put back by hand: a hold (it could not start), and its backups,
   // which go once they were kept long enough after the delete

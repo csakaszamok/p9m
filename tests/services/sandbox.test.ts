@@ -87,7 +87,7 @@ vi.mock('../../services/backup/state', () => ({ backupState: vi.fn(() => null), 
 
 import { cancelBackup } from '../../services/backup/run'
 import { backupState, recordDeleted } from '../../services/backup/state'
-import { sandboxService, daemonJson, COREFILE, secretsInDockerData } from '../../services/sandbox'
+import { sandboxService, daemonJson, COREFILE } from '../../services/sandbox'
 import { measureOnce, diskDefault } from '../../services/diskUsage'
 import { isRemoving } from '../../services/removing'
 const realFs = await vi.importActual<typeof import('fs')>('fs')
@@ -655,23 +655,20 @@ describe('archiveSandbox', () => {
     expect(steps).toEqual(['stop', `export:${vol}`, 'copy', 'manifest', 'down', 'rmcontainers', `rmvol:${vol}`, 'rmdir'])
   })
 
-  it('leaves the secrets volume out of the docker_data archive, where the runtime keeps it', async () => {
+  it('leaves both secrets folders out of the docker_data archive, whatever the runtime, an unreadable compose file too', async () => {
     const realRead = vi.mocked(fs.readFileSync).getMockImplementation()!
     const composeWith = (runtime: string) => `services:\n  sandbox:\n    labels:\n      p9m.runtime: ${runtime}\n`
-    for (const [runtime, exclude] of [['qemu', './claude_secrets'], ['kata', './volumes/claude_secrets']] as const) {
+    for (const runtime of ['qemu', 'kata', 'sysbox', 'dind', null]) {
       vi.mocked(exportVolume).mockClear()
-      vi.mocked(fs.readFileSync).mockImplementation(((p: unknown, o?: unknown) => String(p) === `${dir}/docker-compose.yml` ? composeWith(runtime) : (realRead as Function)(p, o)) as never)
+      vi.mocked(fs.readFileSync).mockImplementation(((p: unknown, o?: unknown) => {
+        if (String(p) !== `${dir}/docker-compose.yml`) return (realRead as Function)(p, o)
+        if (runtime === null) throw new Error('EACCES')
+        return composeWith(runtime)
+      }) as never)
       await sandboxService.archiveSandbox(name)
-      expect(vi.mocked(exportVolume).mock.calls[0][2]).toEqual([exclude])
+      expect(vi.mocked(exportVolume).mock.calls[0][2]).toEqual(['./claude_secrets', './volumes/claude_secrets'])
     }
     vi.mocked(fs.readFileSync).mockImplementation(realRead)
-  })
-
-  it('secretsInDockerData: qemu keeps them beside its image, the others in the volumes folder', () => {
-    expect(secretsInDockerData('services:\n  sandbox:\n    labels:\n      p9m.runtime: qemu\n')).toBe('./claude_secrets')
-    expect(secretsInDockerData('services:\n  sandbox:\n    labels:\n      p9m.runtime: sysbox\n')).toBe('./volumes/claude_secrets')
-    expect(secretsInDockerData('not a compose file')).toBe('./volumes/claude_secrets')
-    expect(secretsInDockerData('')).toBe('./volumes/claude_secrets')
   })
 
   it('one that is discarded goes without an archive, and nothing starts it meanwhile', async () => {
@@ -802,7 +799,7 @@ describe('archiveSandbox', () => {
     vi.mocked(listProjectVolumes).mockImplementation(async n => n === name ? [vol, `${name}_frps`] : [])
     vi.mocked(exportVolume).mockClear()
     await sandboxService.archiveSandbox(name)
-    expect(vi.mocked(exportVolume).mock.calls.map(c => [c[0], c[2]])).toEqual([[vol, ['./volumes/claude_secrets']], [`${name}_frps`, []]])
+    expect(vi.mocked(exportVolume).mock.calls.map(c => [c[0], c[2]])).toEqual([[vol, ['./claude_secrets', './volumes/claude_secrets']], [`${name}_frps`, []]])
     const manifest = JSON.parse(vi.mocked(fs.writeFileSync).mock.calls.find(c => String(c[0]).endsWith('manifest.json'))![1] as string)
     expect(manifest.secrets_excluded).toBe(true)
   })
