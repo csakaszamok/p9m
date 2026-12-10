@@ -86,7 +86,9 @@ jobs:
           full=$(curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
             -d "{\"name\":\"$name\",\"create_inner_stack\":false}" http://localhost:8081/sandboxes | jq -r .name)
           trap 'curl -sf -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "http://localhost:8081/sandboxes/$full" >/dev/null || true' EXIT
-          for i in $(seq 1 60); do docker exec "$full" true 2>/dev/null && break; sleep 2; done
+          # Until the inner dockerd's entrypoint has mounted its tmpfs on /tmp: a sandbox with no stack is handed back before
+          # its inner Docker is up, and the positive control below needs that tmpfs
+          for i in $(seq 1 60); do docker exec "$full" grep -q " /tmp " /proc/mounts 2>/dev/null && break; sleep 2; done
           # Not /tmp: the dind entrypoint mounts a tmpfs there, in the guest's memory, where a device node never reaches
           # the host. The shared paths are the rootfs and the volumes (here /opt), both through virtiofsd
           docker exec "$full" grep -E ' (/|/tmp|/opt) ' /proc/mounts
