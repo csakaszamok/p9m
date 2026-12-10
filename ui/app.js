@@ -907,12 +907,15 @@ async function submitSleep(ev) {
   } finally { btn.disabled = false }
 }
 
-// Fills a select from GET /runtimes or /templates once, with the server's default selected
+// Fills a select from GET /runtimes or /templates once, with the server's default selected. A runtime that cannot run
+// here (missing) says why in its option and is not preselected: the first one that can run is, if the default cannot
 async function fillCatalog(sel, path) {
   if (sel.options.length) return
   try {
     const items = await api(path)
-    sel.innerHTML = items.map(t => `<option value="${esc(t.name)}"${t.default ? ' selected' : ''}>${esc(t.name)} — ${esc(t.description)}</option>`).join('')
+    const ok = t => !t.missing
+    const chosen = items.find(t => t.default && ok(t)) ?? items.find(ok)
+    sel.innerHTML = items.map(t => `<option value="${esc(t.name)}"${t === chosen ? ' selected' : ''}>${esc(t.name)} — ${esc(t.description)}${t.missing ? ` (cannot run here: ${esc(t.missing)})` : ''}</option>`).join('')
   } catch { sel.innerHTML = '<option value="">default</option>' }
 }
 

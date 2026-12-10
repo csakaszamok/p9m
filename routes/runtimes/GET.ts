@@ -1,20 +1,20 @@
-import { defaultRuntime, qemuWrongHost, runtimeAllowed } from '../../services/defaultRuntime'
+import { defaultRuntime, qemuWrongHost, runtimeAllowed, runtimeMissing } from '../../services/defaultRuntime'
 import { requirePrincipal } from '../../services/principal'
 import { listRuntimes } from '../../services/runtimeLoader'
 
 export const openapi = {
   mcp: { name: 'list_runtimes' },
-  summary: 'List the runtimes new sandboxes may use (how a sandbox runs: dind, sysbox, kata; ALLOWED_RUNTIMES)',
+  summary: 'List the runtimes new sandboxes may use (how a sandbox runs: dind, sysbox, kata, qemu; ALLOWED_RUNTIMES), and why one cannot run on this host',
   tags: ['templates'],
   security: [{ bearerAuth: [] }],
   responses: {
     200: {
-      description: 'The runtimes; default is the one used when a create request names none',
+      description: 'The runtimes; default is the one used when a create request names none; missing says why a runtime cannot run on this host (a create with it is refused), null when it can',
       content: {
         'application/json': {
           schema: {
             type: 'array',
-            items: { type: 'object', properties: { name: { type: 'string' }, description: { type: 'string' }, default: { type: 'boolean' } } }
+            items: { type: 'object', properties: { name: { type: 'string' }, description: { type: 'string' }, default: { type: 'boolean' }, missing: { type: 'string', nullable: true } } }
           }
         }
       }
@@ -28,5 +28,7 @@ export default async (req: Request): Promise<Response> => {
   if (p instanceof Response) return p
   const def = await defaultRuntime()
   const wrongHost = await qemuWrongHost()
-  return Response.json(listRuntimes().filter(r => runtimeAllowed(r.name) && !(r.name === 'qemu' && wrongHost)).map(r => ({ name: r.name, description: r.description, default: r.name === def })))
+  // qemu on a host it is not for stays hidden; the rest say why they cannot run here (e.g. sysbox not installed, no KVM)
+  const shown = listRuntimes().filter(r => runtimeAllowed(r.name) && !(r.name === 'qemu' && wrongHost))
+  return Response.json(await Promise.all(shown.map(async r => ({ name: r.name, description: r.description, default: r.name === def, missing: await runtimeMissing(r.name) }))))
 }
