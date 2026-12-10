@@ -133,6 +133,10 @@ function New-P9mSandbox {
     # These go into ssh's files: nothing but a host name and keys
     if ($address -notmatch '^[a-z0-9][a-z0-9.-]*$') { throw 'its SSH address is not a host name' }
     foreach ($k in $ssh.host_keys) { if ($k -notmatch '^[a-z0-9@.-]+ [A-Za-z0-9+/]+=*$') { throw 'its SSH host key is not a key' } }
+    if ($address -notmatch '^(.+)-shell-tcp\.(.+)$') { throw 'its SSH address is not <name>-shell-tcp.<domain>' }
+    $raw = $Matches[1]; $domain = $Matches[2]
+    # The name the app shows and connects to: only in ssh's config, which sends it on to the real address
+    $alias = "$raw-claude-code.$domain"
 
     $here = $Dir -replace '\\', '/'
     $known = Join-Path $Dir 'known_hosts'
@@ -140,9 +144,10 @@ function New-P9mSandbox {
     # A name used before: the old sandbox's keys go
     $kept = @((Read-Text $known) -split "`n" | Where-Object { $_ -and -not $_.StartsWith("$address ") })
     Write-Text $known ((($kept + @($ssh.host_keys | ForEach-Object { "$address $_" })) -join "`n") + "`n")
-    if (-not (Read-Text $config).Contains("Host $address`n")) {
+    if (-not (Read-Text $config).Contains("Host $alias $address`n")) {
       Add-Text $config (@"
-Host $address
+Host $alias $address
+  HostName $address
   User root
   IdentityFile "$here/id_ed25519"
   IdentitiesOnly yes
@@ -152,17 +157,32 @@ Host $address
 
 "@ -replace "`r`n", "`n")
     }
+    # What the agent in the sandbox should know: the user's browser cannot reach the sandbox's localhost.
+    # Claude Code reads this file in every session, and nothing of the user's is there to overwrite.
+    $scheme = if ($Server -match '^https:') { 'https' } else { 'http' }
+    $memory = @"
+# Purgatorium sandbox $raw
+
+You run inside a Purgatorium (p9m) sandbox, a machine of its own with its own Docker; the user is on another computer.
+
+- Never give the user a localhost or 127.0.0.1 address, nor a container's IP: their browser cannot reach them. Give the app's public address.
+- An app gets a public address when its container publishes a port on all interfaces (``8080:8080``, not ``127.0.0.1:8080:8080``) and listens on 0.0.0.0 inside the container.
+- The address, with a ``p9m.subdomain: <subdomain>`` label on the container: ``$scheme`://$raw-<subdomain>.$domain``
+- Without the label: ``$scheme`://$raw-<project>-<container>-port<host port>.$domain`` (the container name is ``<project>-<service>-1`` unless ``container_name`` is set).
+- An answer that is a "Sandbox is waking up" page means the app is not ready yet: retry after a few seconds.
+"@ -replace "`r`n", "`n"
+    $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($memory))
     $log = Join-Path $Dir 'ssh.log'
     $until = (Get-Date).AddSeconds(150)
     do {
       Write-Text $log ''
-      & (Join-Path $OpenSsh 'ssh.exe') -n -E $log -F $config -o BatchMode=yes -o ConnectTimeout=45 "root@$address" 'mkdir -p ~/project' | Out-Null
+      & (Join-Path $OpenSsh 'ssh.exe') -n -E $log -F $config -o BatchMode=yes -o ConnectTimeout=45 "root@$alias" "mkdir -p ~/project /etc/claude-code && echo $b64 | base64 -d > /etc/claude-code/CLAUDE.md" | Out-Null
       if ($LASTEXITCODE -eq 0) { break }
       Start-Sleep 2
     } while ((Get-Date) -lt $until)
     if ($LASTEXITCODE) { throw "SSH does not answer: $((Read-Text $log).Trim() -replace '\s+', ' ')" }
   } catch { throw "the sandbox $($made.name) was made, but: $($_.Exception.Message). Delete it in Purgatorium if you do not need it" }
-  [Console]::Out.WriteLine("root@$address")
+  [Console]::Out.WriteLine("root@$alias")
 }
 
 function Uninstall-P9m {

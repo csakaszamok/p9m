@@ -6,6 +6,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Added
 
+- **Claude desktop sessions name what runs there, and know the user is elsewhere.** A sandbox made from the app's environment menu is connected to as `root@<sandbox>-claude-code.<domain>` (it was `-shell-tcp`; the address itself is unchanged), and gets `/etc/claude-code/CLAUDE.md`: the agent gives the app's public address, never `localhost`, which the user's browser cannot reach. For an item installed earlier, run its install line again ([Claude desktop app](https://csakaszamok.github.io/p9m/latest/claude-desktop/)).
 - Purgatorium warns at start while `ALLOWED_RUNTIMES` allows `dind` (or is `all`): `dind` sandboxes run privileged. Earlier Windows installs wrote `sysbox,dind` into `.env`; on Docker Desktop for Windows with KVM, `sysbox,qemu` (or no `ALLOWED_RUNTIMES` at all) is the safer choice.
 
 ## [0.21.12] - 2026-12-10
