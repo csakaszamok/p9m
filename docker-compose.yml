@@ -18,6 +18,9 @@ services:
     volumes:
       - ./data:/app/data
       - /var/run/docker.sock:/var/run/docker.sock
+      # The host's cgroups, read-only: each sandbox's CPU and memory, its inner containers included (Docker's stats
+      # of a sysbox sandbox leave them out)
+      - /sys/fs/cgroup:/host/sys/fs/cgroup:ro
       - ./opt/sandboxes:/opt/sandboxes
       - ./opt/archive:/opt/archive
       - ./certs:/app/certs:ro
