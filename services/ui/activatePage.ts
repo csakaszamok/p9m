@@ -3,6 +3,7 @@ import { escapeHtml, html } from './layout'
 import { brandTitle, faviconTag, logoImg } from './brand'
 import { rawNameOf, sandboxName } from '../naming'
 import { normalizeUserCode } from '../deviceAuth'
+import { defaultTemplateName } from '../defaultTemplate'
 
 /** The full name of what the agent sent: the short name the user sees, or already the full one */
 export const fullSandboxName = (s: string) => rawNameOf(s) !== null ? s : sandboxName(s)
@@ -38,7 +39,7 @@ export const expiredPage = () => activatePage('<p class="error">This code has ex
 export const messagePage = (text: string, status = 200, cls = 'muted') => activatePage(`<p class="${cls}">${escapeHtml(text)}</p>`, status)
 
 /** The template a new sandbox gets: the one Claude Code asked for, or the server's default */
-export const newSandboxTemplate = (template: string | null) => template ?? (process.env.DEFAULT_TEMPLATE || 'starter')
+export const newSandboxTemplate = (template: string | null) => template ?? defaultTemplateName()
 
 /** A code that is not pending any more */
 export function statusPage(status: 'working' | 'approved' | 'denied' | 'pending', code = 200): Response {

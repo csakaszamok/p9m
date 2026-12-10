@@ -11,7 +11,7 @@ let desktopWindows = false
 let kvm: string | null = null
 vi.mock('../../services/qemuHost', () => ({ KVM_UNCHECKED: 'cannot check KVM right now', onDockerDesktopWindows: vi.fn(async () => desktopWindows), kvmProblem: vi.fn(async () => kvm) }))
 vi.mock('../../services/templateLoader', () => ({
-  listTemplates: () => [{ name: 'starter', description: 'Portainer', compose: {}, before_script: 'secret' }, { name: 'tcp-demo', description: 'TCP demo', compose: {} }],
+  listTemplates: () => [{ name: 'starter', description: 'Portainer', compose: {}, before_script: 'secret' }, { name: 'tcp-demo', description: 'TCP demo', compose: {} }, { name: 'empty', description: 'Empty', compose: {} }],
   loadTemplate: (name: string) => {
     if (name !== 'starter') throw new Error(`Template not found: ${name}`)
     return { name: 'starter', description: 'Portainer', compose: {} }
@@ -35,8 +35,9 @@ describe('GET /runtimes and GET /templates', () => {
       { name: 'sysbox', description: 'Sysbox', default: false, missing: null },
     ])
     expect(await (await templates(req('/templates'))).json()).toEqual([
-      { name: 'starter', description: 'Portainer', default: true },
+      { name: 'starter', description: 'Portainer', default: false },
       { name: 'tcp-demo', description: 'TCP demo', default: false },
+      { name: 'empty', description: 'Empty', default: true },
     ])
   })
 
@@ -85,7 +86,7 @@ describe('GET /runtimes and GET /templates', () => {
 describe('GET /templates/:name', () => {
   it('gives the compose text as written', async () => {
     expect(await (await templateOne(req('/templates/starter'))).json())
-      .toEqual({ name: 'starter', description: 'Portainer', default: true, compose: '# starter\nservices: {}\n' })
+      .toEqual({ name: 'starter', description: 'Portainer', default: false, compose: '# starter\nservices: {}\n' })
   })
   it('404s an unknown template and 401s without a login', async () => {
     const res = await templateOne(req('/templates/nope'))

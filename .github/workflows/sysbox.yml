@@ -67,7 +67,7 @@ jobs:
         run: |
           name="sb$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           full=$(curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
-            -d "{\"name\":\"$name\"}" http://localhost:8081/sandboxes | jq -r .name)
+            -d "{\"name\":\"$name\",\"template\":\"starter\"}" http://localhost:8081/sandboxes | jq -r .name)
           trap 'curl -sf -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "http://localhost:8081/sandboxes/$full" >/dev/null || true' EXIT
           docker inspect -f 'runtime={{.HostConfig.Runtime}} privileged={{.HostConfig.Privileged}}' "$full"
           [ "$(docker inspect -f '{{.HostConfig.Runtime}}' "$full")" = sysbox-runc ]

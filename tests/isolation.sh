@@ -49,7 +49,7 @@ curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $
   "$P9M_API/sandboxes" >/dev/null || fail "create $FA failed"
 # The starter's app (http-echo on 5678; a create takes no compose text any more). The checks open it without signing
 # in: run the stack with APPS_ACCESS_DEFAULT=public (an app's default level is owner since 0.12.12)
-curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" -d "{\"name\":\"$B\"}" \
+curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" -d "{\"name\":\"$B\",\"template\":\"starter\"}" \
   "$P9M_API/sandboxes" >/dev/null || fail "create $FB failed"
 ECHO_HOST="$B-inner-http-echo-port5678.$HOST_DOMAIN"
 for i in $(seq 1 40); do

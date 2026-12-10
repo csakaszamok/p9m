@@ -55,7 +55,7 @@ echo ""
 info "[1/4] Creating sandbox..."
 RESPONSE=$(curl -sf -X POST \
   -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
-  -d "{\"name\":\"$NAME\",\"idle_timeout\":\"$IDLE_TIMEOUT\"}" \
+  -d "{\"name\":\"$NAME\",\"template\":\"starter\",\"idle_timeout\":\"$IDLE_TIMEOUT\"}" \
   "$P9M_API/sandboxes") || fail "POST /sandboxes failed"
 FULL_NAME=$(echo "$RESPONSE" | grep -o '"name":"[^"]*"' | head -1 | cut -d'"' -f4)
 [ -n "$FULL_NAME" ] || fail "Could not parse sandbox name from response"

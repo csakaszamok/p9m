@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- **New sandboxes are made faster: without a starter stack by default, and without waiting for a router they do not need.** `DEFAULT_TEMPLATE` is `empty` when unset (it was `starter`, the hello app): a create no longer waits for the sandbox's inner Docker to start and pull and run the app, which took most of the time on a busy host (31-36 s with it, against the inner Docker starting 13-15 s after the sandbox); a create with no app to answer no longer waits for its router either, which came only after frpc's readiness marker had been online for 15 s. The `starter` template stays, for a request or a `DEFAULT_TEMPLATE` that names it. **An `.env` from an earlier `env.example` has `DEFAULT_TEMPLATE=starter`**: remove the line, or set it to `empty`, to get the quicker default.
+
 ## [0.21.13] - 2026-12-10
 
 Upgrading from 0.21.12: download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml`, also where `.env` has `P9M_VERSION=0.21` (it mounts the host's `/sys/fs/cgroup` read-only, which the usage fix needs; without it Purgatorium keeps Docker's stats and says so in its log), then `docker compose pull && docker compose up -d`. Claude desktop app items installed earlier: run their install line again.

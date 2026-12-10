@@ -12,6 +12,7 @@ import { hostResources } from './docker'
 import { memoryTooSmall } from './capacity'
 import { recordSandboxCreated } from './userStats'
 import { isAdminOwner, signInAllowed } from './allowlist'
+import { defaultTemplateName } from './defaultTemplate'
 
 /** POST /sandboxes for this principal and body; /activate creates a new sandbox for Claude Code through it too */
 export async function createSandboxRequest(p: Principal, body: Record<string, unknown>): Promise<Response> {
@@ -68,7 +69,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
   }
   // The defaults are checked too: a stale DEFAULT_TEMPLATE (e.g. the removed dind-standard) is a 400, not a 500
   const runtimeName = runtime ?? await defaultRuntime()
-  const templateName = template ?? (process.env.DEFAULT_TEMPLATE || 'starter')
+  const templateName = template ?? defaultTemplateName()
   if (!listRuntimes().some(r => r.name === runtimeName)) {
     return Response.json({ error: 'Unknown runtime' }, { status: 400 })
   }
