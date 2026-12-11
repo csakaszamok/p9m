@@ -5,8 +5,10 @@ import { archiveDir, ownerOfCompose } from './sandboxPaths'
 import type { Capacity } from './capacity'
 
 export interface Counts { max_running?: number | null; quota: number | null; total: number; free: number | null; running: number; asleep: number; deep_sleep: number; archived: number }
-/** The host's CPU (cores) and memory (bytes): what running sandboxes use now, and what their limits reserve; disk as measured. */
-export interface Resources { cpu: { used: number; reserved: number; host: number }; memory: { used: number; reserved: number; host: number }; disk: { used: number; over: number }; capacity?: Capacity | null }
+/** The host's CPU (cores) and memory (bytes): what running sandboxes use now, what their limits reserve, and what the
+ *  whole server uses now (`server`: the sandboxes and everything else on the host; absent where it cannot be read); disk
+ *  as measured. */
+export interface Resources { cpu: { used: number; reserved: number; host: number; server?: number }; memory: { used: number; reserved: number; host: number; server?: number }; disk: { used: number; over: number }; capacity?: Capacity | null }
 export type Summary = Counts & {
   by_owner?: Array<Counts & { owner: string }>
   /** The admin: SANDBOX_MAX_TOTAL and the users' sandboxes counted against it */
@@ -37,7 +39,7 @@ const defaultDeps: Deps = {
   server: () => serverLimit(),
   resources: async live => {
     try {
-      const [{ usageOf }, { limitsOf }, { diskOf, diskDefault }, { hostResources }, { capacity, dockerDiskFree, vmOverhead }, { resourceDefaults }, { defaultRuntime }] = await Promise.all([import('./usageSampler'), import('./resourceSettings'), import('./diskUsage'), import('./docker'), import('./capacity'), import('./resources'), import('./defaultRuntime')])
+      const [{ usageOf }, { limitsOf }, { diskOf, diskDefault }, { hostResources }, { capacity, dockerDiskFree, vmOverhead }, { resourceDefaults }, { defaultRuntime }, { hostLoad }] = await Promise.all([import('./usageSampler'), import('./resourceSettings'), import('./diskUsage'), import('./docker'), import('./capacity'), import('./resources'), import('./defaultRuntime'), import('./hostLoad')])
       const host = await hostResources()
       const running = live.filter(s => s.status === 'running' && s.name)
       const r: Resources = { cpu: { used: 0, reserved: 0, host: host.cpus }, memory: { used: 0, reserved: 0, host: host.memory }, disk: { used: 0, over: 0 } }
@@ -48,12 +50,21 @@ const defaultDeps: Deps = {
       }
       for (const s of live) if (s.name) { const d = diskOf(s.name); r.disk.used += d.used ?? 0; if (d.over) r.disk.over++ }
       r.cpu.used = Math.round(r.cpu.used * 100) / 100
+      const load = hostLoad()
+      if (load) withServer(r, load)
       // The disk for sandboxes: what is free, and what theirs already take
       const free = await dockerDiskFree()
       r.capacity = capacity({ ...host, disk: free === null ? null : free + r.disk.used }, { ...resourceDefaults().limits, disk: diskDefault().bytes }, vmOverhead(await defaultRuntime()))
       return r
     } catch { return null }
   },
+}
+
+/** The whole server's use: never below what the sandboxes alone use (the two are read a moment apart), never above the host. */
+export function withServer(r: Resources, load: { cpu: number; memory: number }): Resources {
+  r.cpu.server = Math.max(r.cpu.used, Math.min(r.cpu.host, load.cpu))
+  r.memory.server = Math.max(r.memory.used, Math.min(r.memory.host, load.memory))
+  return r
 }
 
 /** Running (also one being created: it takes a place already), deep sleep, and everything else asleep (stopped, also

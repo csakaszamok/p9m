@@ -651,14 +651,23 @@
 
     if (ctx.isAdmin) {
       const r = sum.resources
-      const row = (label, use, res, max, unit, suffix = '') => `<div class="ov-meterrow"><span>${label}</span><div class="ov-meter"><span class="res" style="width:${Math.min(100, res / max * 100).toFixed(1)}%"></span><span class="use" style="width:${Math.max(1, Math.min(100, use / max * 100)).toFixed(1)}%"></span></div><span class="ov-val">${unit(use)} of ${unit(max)}${suffix} <span class="muted">· ${unit(res)}${suffix} reserved</span></span></div>`
+      const w = (v, max) => Math.min(100, v / max * 100).toFixed(1)
+      // The whole server (sandboxes and everything else on the host) as a lighter layer under the sandboxes' own, where
+      // the server could read it
+      const row = (label, use, res, max, server, unit, suffix = '') => {
+        const srv = typeof server === 'number'
+        const val = srv
+          ? `${unit(use)} sandboxes · ${unit(server)} whole server · of ${unit(max)}${suffix}`
+          : `${unit(use)} of ${unit(max)}${suffix}`
+        return `<div class="ov-meterrow"><span>${label}</span><div class="ov-meter"><span class="res" style="width:${w(res, max)}%"></span>${srv ? `<span class="srv" style="width:${Math.max(1, w(server, max))}%"></span>` : ''}<span class="use" style="width:${Math.max(1, w(use, max))}%"></span></div><span class="ov-val">${val} <span class="muted">· ${unit(res)}${suffix} reserved</span></span></div>`
+      }
       const res = r
-        ? row('CPU', r.cpu.used, r.cpu.reserved, r.cpu.host, v => `${Number(v.toFixed(2))}`, ' cores') + row('Memory', r.memory.used, r.memory.reserved, r.memory.host, fmtBytes)
+        ? row('CPU', r.cpu.used, r.cpu.reserved, r.cpu.host, r.cpu.server, v => `${Number(v.toFixed(2))}`, ' cores') + row('Memory', r.memory.used, r.memory.reserved, r.memory.host, r.memory.server, fmtBytes)
         : '<p class="muted">not available</p>'
       const top = list.filter(s => s.disk && s.disk.used !== null).sort((a, b) => b.disk.used - a.disk.used).slice(0, 4)
       const disk = r ? `<div class="ov-big">${fmtBytes(r.disk.used)}</div><div class="muted">used by ${list.length} sandbox${list.length === 1 ? '' : 'es'}${r.disk.over ? ` · <span class="warn">⚠ ${r.disk.over} over its limit</span>` : ''}</div>` : ''
       const topList = `<ul class="ov-top3">${top.map(s => `<li class="${s.disk.over ? 'over' : ''}"><span>${s.disk.over ? '⚠ ' : ''}${name(s.name)}</span><span class="bar"><span style="width:${Math.min(100, s.disk.used / s.disk.limit * 100).toFixed(1)}%"></span></span><span class="v">${fmtBytes(s.disk.used)}</span></li>`).join('')}</ul>`
-      out += `<div class="ov-grid2"><section class="ov-box"><h2>Host resources</h2>${res}<p class="ov-note">Solid: what running sandboxes use now. Striped: what their limits reserve. Asleep sandboxes use nothing.</p>${suggestion(r && r.capacity, sum.server_limit)}</section>
+      out += `<div class="ov-grid2"><section class="ov-box"><h2>Host resources</h2>${res}<p class="ov-note">Solid: what running sandboxes use now${r && typeof r.cpu.server === 'number' ? '; lighter: the rest of the server (Purgatorium, Traefik, Docker, the system)' : ''}. Striped: what their limits reserve. Asleep sandboxes use nothing.</p>${suggestion(r && r.capacity, sum.server_limit)}</section>
         <section class="ov-box"><h2>Disk</h2>${disk}${topList}</section></div>`
       const owners = (sum.by_owner || []).map(o => ({ ...o, ...countsOf(list.filter(s => (s.owner || 'admin') === o.owner), o.quota, o.archived) }))
       const ownerRows = owners.map(o => {

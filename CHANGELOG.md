@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **The Overview shows the whole server's load next to the sandboxes'.** Under *Host resources*, the CPU and memory bars have a lighter part after the sandboxes' own: the rest of the server (Purgatorium, Traefik, the host's Docker, the system), read from the host's `/proc/stat` and `/proc/meminfo`. On one host the sandboxes used 2.09 cores while `htop` showed about 4 busy: both numbers are now on the bar (*2.09 sandboxes · 4.1 whole server · of 8 cores*). `GET /sandboxes/summary` gives them as `resources.cpu.server` and `resources.memory.server`. See [Resources](https://csakaszamok.github.io/p9m/latest/resources/).
+
 ## [0.21.14] - 2026-12-11
 
 Upgrading from 0.21.13: download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml`, also where `.env` has `P9M_VERSION=0.21` (it passes `SLEEP_PRUNE` on, and its default template is `empty`; with the old file a `.env` without `DEFAULT_TEMPLATE` keeps `starter`), then `docker compose pull && docker compose up -d`. **Every sandbox is recreated once** at Purgatorium's start, because the image migration moves it to foxglove 0.13.2 and gives its container the longer stop time (a running sandbox's apps are down for the few seconds that takes; its data stays). A stop can then take up to 90 seconds longer while the inner Docker cleans itself: 2 minutes for the sandbox container to stop (3 minutes under `qemu`; it was 40 seconds there). `SLEEP_PRUNE=off` in `.env` keeps the old behaviour (no cleaning), though the longer stop time stays. Changing `SLEEP_PRUNE` later reaches the sandboxes at Purgatorium's next start: asleep ones are recreated without being started, ones in deep sleep take it with their compose file, and a running one at its next wake (the stop before that wake still cleans, or not, as before).
