@@ -19,8 +19,8 @@
 | `POST` | `/sandboxes/:name/export` | A zip for coding agents: a new token for the sandbox, its Docker client keys, a README (owner/admin; not with a token limited to one sandbox); `docker: false` without the keys, `format: "env"` the p9m.env text |
 | `POST` | `/sandboxes/:name/project-link` | A single-use link (5 minutes) to the project's `.p9m` folder with the Docker client keys, checked first; answers `url`, `command` (`curl … \| tar -x`) and `context_commands`, never the keys |
 | `GET` | `/project-dir/:token` | The `.p9m` folder as a tar, once (no token: the link is the authorization); `410` when used or expired |
-| `POST` | `/device/code` | Start a device approval for `/p9m:init` (no token): `sandbox` for one of the user's, or none for a new one, from `template` (or the default; not with `sandbox`; an unknown one is `400`). Answers `device_code` (the agent's secret), `user_code`, `verification_uri_complete` and `expires_in` (600) |
-| `POST` | `/device/token` | Hand in the confirmation code the approval page showed (no token; `device_code` and `code` in the body): `approved` with the same answer as `project-link` and `name`, the sandbox as the user knows it (`shop` for `p9m-shop`), once; `400` `{"status": "wrong", "tries_left"}` (5 wrong ones end it), `403` `denied`, `409` `pending`, `410` `expired` (also used or ended). The approval resets the 10 minutes |
+| `POST` | `/device/code` | Start a device approval for `/p9m:init` (no token): `sandbox` for one of the user's, or none for a new one, from `template` (or the default; not with `sandbox`; an unknown one is `400`; `"desktop": true` alone, for the [Claude desktop app](claude-desktop.md): a creator token, see below). Answers `device_code` (the agent's secret), `user_code`, `verification_uri_complete` and `expires_in` (600) |
+| `POST` | `/device/token` | Hand in the confirmation code the approval page showed (no token; `device_code` and `code` in the body): `approved` with the same answer as `project-link` and `name`, the sandbox as the user knows it (`shop` for `p9m-shop`), once; `400` `{"status": "wrong", "tries_left"}` (5 wrong ones end it), `403` `denied`, `409` `pending`, `410` `expired` (also used or ended). The approval resets the 10 minutes. For a desktop request the answer is `{status: "approved", token, expires_at, name}`, once; an optional `previous_token` (the desktop's old token, the same user's) is revoked and its sandboxes go to the new one |
 | `GET` | `/activate` | The page where a signed-in user approves or denies a code (`?code=`): access to the named sandbox, or a new one; `POST` sends the decision, creates the new sandbox (as `POST /sandboxes`) and shows the confirmation code |
 | `POST` | `/sandboxes/:name/docker-keys` | New Docker access certificates (**Enable** / **Rotate Docker keys…**); restarts the sandbox |
 | `GET` | `/sandboxes/:name/registry` | The sandbox's images in the registry, with secret-scan results |
@@ -59,10 +59,21 @@
 | `GET` | `/tokens` | List your personal access tokens (`hint`: the token's start and end, e.g. `p9m_aB3x…9fQz`; null for tokens made before hints) |
 | `POST` | `/tokens` | Mint a personal access token (`name`, optional `expires_in` like `30d`/`90d`/`never`) |
 | `DELETE` | `/tokens/:id` | Revoke a personal access token |
+| `DELETE` | `/tokens/self` | Revoke the access token that makes the call (the desktop app signing out); 400 for a session or the admin token |
 | `GET` | `/users` | Accounts (admin): first and last seen, last sign-in, sign-ins, sandboxes now and created, last API use |
 | `DELETE` | `/users/:account` | Forget an account's stats row (admin); the account and its sandboxes stay |
 
 All endpoints require `Authorization: Bearer <ADMIN_TOKEN | personal token>` or a signed-in browser session. Users only see their own sandboxes.
+
+## Desktop tokens
+
+The Claude desktop app's installer gets a creator token through the device flow (`POST /device/code` with `desktop`, the user approves in the browser, `POST /device/token`). It lasts 90 days and is named `Claude desktop <date>`; the admin's Access tokens page shows it with how many sandboxes it made. It may call only:
+
+- `POST /sandboxes` and `GET /sandboxes`: create one, list its own;
+- `GET /sandboxes/:name` and `DELETE /sandboxes/:name`, `POST /sandboxes/:name/start`, `/stop` and `/deep-sleep`: for the sandboxes it made;
+- `GET /me`, and `DELETE /tokens/self`.
+
+Anything else is `403`. Its owner's other sandboxes are out of its reach.
 
 ## OpenAPI and clients
 

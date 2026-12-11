@@ -14,9 +14,14 @@ interface TokenRecord {
   sandbox?: string | null
   /** The token's start and end, to tell tokens apart in the list; missing on tokens made before hints */
   hint?: string | null
+  /** 'creator' = can only create sandboxes and reach the ones in `sandboxes`; missing = ordinary token */
+  kind?: 'creator'
+  /** Full names of the sandboxes a creator token made (or inherited) */
+  sandboxes?: string[]
 }
-export type TokenInfo = Omit<TokenRecord, 'hash' | 'sandbox' | 'hint'> & { sandbox: string | null; hint: string | null }
-export interface ResolvedToken { owner: string; sandbox: string | null }
+export type TokenInfo = Omit<TokenRecord, 'hash' | 'sandbox' | 'hint' | 'kind' | 'sandboxes'> & { sandbox: string | null; hint: string | null; kind: 'creator' | null; sandboxes: string[] | null }
+/** `creator` = the sandbox list for a creator token, else null */
+export interface ResolvedToken { id: string; owner: string; sandbox: string | null; creator: string[] | null }
 export type TokenExpiry = '30d' | '90d' | 'never'
 
 const EXPIRY_DAYS: Record<TokenExpiry, number | null> = { '30d': 30, '90d': 90, never: null }
@@ -38,7 +43,7 @@ function save(list: TokenRecord[]): void {
 }
 
 const sha256 = (t: string) => crypto.createHash('sha256').update(t).digest('hex')
-const toInfo = ({ hash: _hash, sandbox, hint, ...rest }: TokenRecord): TokenInfo => ({ ...rest, sandbox: sandbox ?? null, hint: hint ?? null })
+const toInfo = ({ hash: _hash, sandbox, hint, kind, sandboxes, ...rest }: TokenRecord): TokenInfo => ({ ...rest, sandbox: sandbox ?? null, hint: hint ?? null, kind: kind ?? null, sandboxes: sandboxes ? [...sandboxes] : null })
 
 export function createToken(owner: string, name: string, expiresIn: TokenExpiry, now = new Date(), sandbox: string | null = null): { token: string; info: TokenInfo } {
   const list = load()
@@ -57,6 +62,49 @@ export function createToken(owner: string, name: string, expiresIn: TokenExpiry,
   }
   save([...list, record])
   return { token, info: toInfo(record) }
+}
+
+export function createCreatorToken(owner: string, now = new Date(), inherit: string[] = []): { token: string; info: TokenInfo } {
+  const list = load()
+  const token = `p9m_${crypto.randomBytes(32).toString('base64url')}`
+  const record: TokenRecord = {
+    id: crypto.randomBytes(8).toString('hex'),
+    owner,
+    name: `Claude desktop ${now.toISOString().slice(0, 10)}`,
+    hash: sha256(token),
+    created_at: now.toISOString(),
+    expires_at: new Date(now.getTime() + 90 * 86_400_000).toISOString(),
+    last_used_at: null,
+    sandbox: null,
+    hint: `${token.slice(0, 8)}…${token.slice(-4)}`,
+    kind: 'creator',
+    sandboxes: [...inherit]
+  }
+  save([...list, record])
+  return { token, info: toInfo(record) }
+}
+
+export function addCreatedSandbox(tokenId: string, sandbox: string): void {
+  const list = load()
+  const record = list.find(t => t.id === tokenId)
+  if (!record) return
+  const names = record.sandboxes ?? []
+  if (names.includes(sandbox)) return
+  record.sandboxes = [...names, sandbox]
+  save(list)
+}
+
+/** Drops a deleted sandbox from every creator token's list. */
+export function forgetSandbox(sandbox: string): void {
+  const list = load()
+  let changed = false
+  for (const t of list) {
+    if (t.sandboxes?.includes(sandbox)) {
+      t.sandboxes = t.sandboxes.filter(n => n !== sandbox)
+      changed = true
+    }
+  }
+  if (changed) save(list)
 }
 
 export function listTokens(owner?: string): TokenInfo[] {
@@ -84,5 +132,5 @@ export function resolveToken(token: string, now = new Date()): ResolvedToken | n
     record.last_used_at = now.toISOString()
     save(list)
   }
-  return { owner: record.owner, sandbox: record.sandbox ?? null }
+  return { id: record.id, owner: record.owner, sandbox: record.sandbox ?? null, creator: record.kind === 'creator' ? [...(record.sandboxes ?? [])] : null }
 }

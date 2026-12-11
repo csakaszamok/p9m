@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
-vi.mock('../../services/tokens', () => ({ resolveToken: vi.fn((t: string) => t === 'p9m_scoped' ? { owner: 'alice', sandbox: 'p9m-shop' } : t === 'p9m_alice' ? { owner: 'alice', sandbox: null } : null) }))
+vi.mock('../../services/tokens', () => ({ resolveToken: vi.fn((t: string) => t === 'p9m_scoped' ? { owner: 'alice', sandbox: 'p9m-shop' } : t === 'p9m_alice' ? { owner: 'alice', sandbox: null, creator: null } : t === 'p9m_creator' ? { owner: 'alice', sandbox: null, creator: ['p9m-mine'] } : null) }))
 vi.mock('../../services/registryScans', () => ({ publicPullAllowed: vi.fn(async (r: string) => r !== 'shop/unscanned') }))
 vi.mock('../../services/sandbox', () => ({ sandboxService: { listSandboxStates: vi.fn(async () => [{ name: 'p9m-shop', owner: 'alice' }]) } }))
 vi.mock('../../services/registryAuth', async orig => ({ ...(await orig<object>()), verifyPassword: vi.fn(async (pw: string) => pw === 'regpw') }))
@@ -32,6 +32,8 @@ describe('GET /v2/auth', () => {
     expect((await payload(await get(req('repository:shop/todo:pull,push')))).access).toEqual([{ type: 'repository', name: 'shop/todo', actions: ['pull'] }])
     expect((await get(req('repository:shop/todo:pull', 'shop:wrong'))).status).toBe(401)
     expect((await get(req('repository:shop/todo:pull', 'x:p9m_unknown'))).status).toBe(401)
+    // a creator token is no registry credential (it would pass as the owner)
+    expect((await get(req('repository:shop/todo:pull', 'x:p9m_creator'))).status).toBe(401)
   })
 })
 

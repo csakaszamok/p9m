@@ -3,11 +3,17 @@
 # For a Purgatorium elsewhere; each address is a menu item of its own:
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/main/scripts/p9m-desktop.ps1))) -Url https://p9m.example.com
 # Actions:
-#   install    asks for a Purgatorium token, then adds the menu item
+#   install    signs in through the browser (a code the page shows), then adds the menu item
 #   create     what the menu item runs: makes a sandbox, prints root@<its SSH address> and nothing else
-#   uninstall  takes the menu item of that address out again; its sandboxes stay
+#   list       the sandboxes this menu item made
+#   sleep, wake, delete   one of them, with -Sandbox <name> (delete asks first; -Yes does not)
+#   uninstall  revokes the sign-in and takes the menu item of that address out again; its sandboxes stay
 param(
-  [ValidateSet('install', 'create', 'uninstall')][string]$Action = 'install',
+  [ValidateSet('install', 'create', 'list', 'sleep', 'wake', 'delete', 'uninstall')][string]$Action = 'install',
+  # A sandbox of this menu item, by the name list shows (or its full name)
+  [ValidatePattern('^[a-z0-9][a-z0-9_-]{0,62}$')][string]$Sandbox,
+  # delete: do not ask
+  [switch]$Yes,
   [string]$Url = 'http://localhost:8081',
   # In the menu; the app puts "Create" in front of it
   [string]$Name,
@@ -16,6 +22,10 @@ param(
 )
 # A scope of its own: run through iex, nothing of this (the token) stays in the user's session
 & {
+# Not the caller's own $Token
+$Token = $null
+# Under iex the caller's $Error would keep a failed request, with what it sent; this run's records go at the end
+$errorsBefore = $Error.Count
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -43,22 +53,88 @@ function Read-Text([string]$Path) { if (Test-Path -LiteralPath $Path) { [IO.File
 function Add-Text([string]$Path, [string]$Text) { [IO.File]::AppendAllText($Path, $Text) }
 
 function Invoke-P9m([string]$Method, [string]$Path, $Body) {
-  $call = @{ Method = $Method; Uri = "$Server$Path"; Headers = @{ Authorization = "Bearer $Token" }; TimeoutSec = 480; UseBasicParsing = $true }
+  $call = @{ Method = $Method; Uri = "$Server$Path"; TimeoutSec = 480; UseBasicParsing = $true }
+  if ($Token) { $call.Headers = @{ Authorization = "Bearer $Token" } }
   if ($Body) { $call.Body = ConvertTo-Json $Body -Depth 5; $call.ContentType = 'application/json' }
   try { Invoke-RestMethod @call } catch {
-    $message = $_.Exception.Message
+    $failure = $_
+    $message = $failure.Exception.Message
+    $status = 0; $json = $null
+    try { $status = [int]$failure.Exception.Response.StatusCode } catch { }
     # Purgatorium's own reason, when it gave one
     try {
-      $body = $_.ErrorDetails.Message
+      $body = $failure.ErrorDetails.Message
       if (-not $body) {
-        $stream = $_.Exception.Response.GetResponseStream()
+        $stream = $failure.Exception.Response.GetResponseStream()
         if ($stream.CanSeek) { $stream.Position = 0 }
         $body = (New-Object IO.StreamReader $stream).ReadToEnd()
       }
-      $told = (ConvertFrom-Json $body).error
-      if ($told) { $message = $told }
+      $json = ConvertFrom-Json $body
+      if ($json.error) { $message = $json.error }
     } catch { }
-    throw "Purgatorium ($Server): $message"
+    # The status and the body ride along for the callers that act on them
+    $thrown = New-Object Exception "Purgatorium ($Server): $message"
+    $thrown.Data['status'] = $status
+    $thrown.Data['json'] = $json
+    $thrown.Data['reason'] = $message
+    throw $thrown
+  }
+}
+
+# A line from the user: Read-Host does not read a pipe reliably
+function Read-Line([string]$Prompt) {
+  if ([Console]::IsInputRedirected) { Write-Host "${Prompt}: " -NoNewline; return [Console]::In.ReadLine() }
+  Read-Host $Prompt
+}
+
+function Read-Token { (New-Object Net.NetworkCredential '', (ConvertTo-SecureString (Read-Text (Join-Path $Dir 'token')).Trim())).Password }
+
+# The sign-in through the browser: a code the page shows, typed here
+function Get-DeviceToken($Previous) {
+  $started = Invoke-P9m POST '/device/code' @{ desktop = $true }
+  Write-Host "Open $($started.verification_uri_complete) and approve the code $($started.user_code)."
+  if ($env:P9M_NO_BROWSER -ne '1') { try { Start-Process $started.verification_uri_complete } catch { } }
+  while ($true) {
+    $typed = Read-Line 'The code the page shows'
+    if ($null -eq $typed) { throw 'no code was given' }
+    $typed = $typed.Trim()
+    if ($typed -notmatch '^[A-Za-z]{4}[- ]?[A-Za-z]{4}$') { Write-Host 'The code is two groups of four letters.'; continue }
+    $ask = @{ device_code = $started.device_code; code = $typed }
+    if ($Previous) { $ask.previous_token = $Previous }
+    try { $answer = Invoke-P9m POST '/device/token' $ask }
+    catch {
+      $told = $_.Exception.Data['json']
+      $state = if ($told) { $told.status } else { $null }
+      if ($state -eq 'wrong') { Write-Host "Not that code ($($told.tries_left) tries left)."; continue }
+      if ($state -eq 'pending') { Write-Host 'Approve it in the browser first.'; continue }
+      if ($state -eq 'denied' -or $state -eq 'expired') { throw "the sign-in was $state" }
+      throw
+    }
+    if ($answer.status -eq 'approved') { return $answer.token }
+    throw 'Purgatorium did not approve the sign-in'
+  }
+}
+
+# <raw>-shell-tcp.<domain>[:443] into its raw name and domain
+function Split-SshAddress([string]$Address) {
+  if ("$Address" -match '^(.+)-shell-tcp\.(.+?)(:443)?$') { @{ Raw = $Matches[1]; Domain = $Matches[2] } }
+}
+
+# This menu item's sandboxes: name (full), raw name, status
+function Get-P9mSandboxes {
+  # Windows PowerShell hands a JSON array over as one object: flatten it
+  $got = @(Invoke-P9m GET '/sandboxes')
+  foreach ($one in @($got | ForEach-Object { $_ })) {
+    if (-not $one) { continue }
+    $raw = $one.name; $alias = ''
+    # The list only says whether it has SSH; the address is in its own record. One that cannot be read stays under its full name
+    if ($one.ssh) {
+      try {
+        $parts = Split-SshAddress (Invoke-P9m GET "/sandboxes/$($one.name)").ssh.address
+        if ($parts) { $raw = $parts.Raw; $alias = "$($parts.Raw)-claude-code.$($parts.Domain)" }
+      } catch { }
+    }
+    [pscustomobject]@{ Name = $one.name; Raw = $raw; Status = $one.status; Alias = $alias }
   }
 }
 
@@ -78,24 +154,39 @@ function Set-MenuItem($Entry) {
 }
 
 function Install-P9m {
+  $Token = $null
   # What the app takes as a program's path, in quotes
   if ($Dir -notmatch '^[A-Za-z]:[A-Za-z0-9 ()+,\-./:=@_~\\]+$') { throw "the app cannot run a program from $Dir (a character it does not take)" }
   foreach ($tool in 'ssh.exe', 'ssh-keygen.exe') { if (-not (Test-Path (Join-Path $OpenSsh $tool))) { throw "$tool is missing: add Windows' OpenSSH Client (Settings > Optional features)" } }
   $plain = $env:P9M_TOKEN
-  if ($plain) { $secret = ConvertTo-SecureString $plain -AsPlainText -Force }
-  else { $secret = Read-Host "A token for $Server (Purgatorium: Settings > Access tokens)" -AsSecureString }
-  $Token = (New-Object Net.NetworkCredential '', $secret).Password
-  Invoke-P9m GET '/me' | Out-Null
+  if ($plain) {
+    $secret = ConvertTo-SecureString $plain -AsPlainText -Force
+    $Token = $plain
+    Invoke-P9m GET '/me' | Out-Null
+    # Not a sign-in of ours: uninstall leaves that token alone
+    Remove-Item -LiteralPath (Join-Path $Dir 'signed-in') -Force -ErrorAction SilentlyContinue
+    $signedIn = $false
+  } else {
+    # The token this item had: Purgatorium replaces it
+    $previous = $null
+    try { if (Test-Path -LiteralPath (Join-Path $Dir 'token')) { $previous = Read-Token } } catch { $previous = $null }
+    $fresh = Get-DeviceToken $previous
+    $secret = ConvertTo-SecureString $fresh -AsPlainText -Force
+    $fresh = $null
+    $signedIn = $true
+  }
 
-  New-Item -ItemType Directory -Force $Dir | Out-Null
+  # At once: the sign-in cannot be repeated if a download below fails
+  # Encrypted by Windows for this user on this computer
+  Write-Text (Join-Path $Dir 'token') (ConvertFrom-SecureString $secret)
+  # Uninstall signs this one out again; a P9M_TOKEN token is not ours to revoke
+  if ($signedIn) { Write-Text (Join-Path $Dir 'signed-in') '' }
   foreach ($file in 'scripts/p9m-desktop.ps1', 'ui/p9m-ssh.ps1') {
     $to = Join-Path $Dir (Split-Path $file -Leaf)
     # $PSScriptRoot: run from a checkout
     if ($PSScriptRoot) { Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot) $file) $to -Force }
     else { Invoke-WebRequest -UseBasicParsing "$Source/$file" -OutFile $to }
   }
-  # Encrypted by Windows for this user on this computer
-  Write-Text (Join-Path $Dir 'token') (ConvertFrom-SecureString $secret)
   Write-Text (Join-Path $Dir 'create.cmd') "@powershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0p9m-desktop.ps1`" create -Url $Server`r`n"
   $key = Join-Path $Dir 'id_ed25519'
   if (-not (Test-Path -LiteralPath $key)) {
@@ -116,9 +207,14 @@ function New-P9mSandbox {
   if (-not (Test-Path -LiteralPath (Join-Path $Dir 'token'))) { throw 'not installed: run p9m-desktop.ps1 install first' }
   # The app reads UTF-8 (Windows' own messages are in the user's language)
   try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
-  $Token = (New-Object Net.NetworkCredential '', (ConvertTo-SecureString (Read-Text (Join-Path $Dir 'token')).Trim())).Password
+  $Token = Read-Token
   $public = (Read-Text (Join-Path $Dir 'id_ed25519.pub')).Trim()
-  $made = Invoke-P9m POST '/sandboxes' @{ ssh_keys = @($public) }
+  try { $made = Invoke-P9m POST '/sandboxes' @{ ssh_keys = @($public) } } catch {
+    $status = $_.Exception.Data['status']
+    if ($status -eq 401) { throw 'the sign-in for this menu item expired or was revoked: run the install line again' }
+    if ($status -eq 409) { throw "$($_.Exception.Message) (put one to sleep: p9m-desktop.ps1 -Action sleep -Sandbox <name>; list them: -Action list)" }
+    throw
+  }
   try {
     # sshd makes its host keys when it first starts
     $until = (Get-Date).AddSeconds(90)
@@ -133,8 +229,9 @@ function New-P9mSandbox {
     # These go into ssh's files: nothing but a host name and keys
     if ($address -notmatch '^[a-z0-9][a-z0-9.-]*$') { throw 'its SSH address is not a host name' }
     foreach ($k in $ssh.host_keys) { if ($k -notmatch '^[a-z0-9@.-]+ [A-Za-z0-9+/]+=*$') { throw 'its SSH host key is not a key' } }
-    if ($address -notmatch '^(.+)-shell-tcp\.(.+)$') { throw 'its SSH address is not <name>-shell-tcp.<domain>' }
-    $raw = $Matches[1]; $domain = $Matches[2]
+    $parts = Split-SshAddress $address
+    if (-not $parts) { throw 'its SSH address is not <name>-shell-tcp.<domain>' }
+    $raw = $parts.Raw; $domain = $parts.Domain
     # The name the app shows and connects to: only in ssh's config, which sends it on to the real address
     $alias = "$raw-claude-code.$domain"
 
@@ -181,29 +278,70 @@ You run inside a Purgatorium (p9m) sandbox, a machine of its own with its own Do
       Start-Sleep 2
     } while ((Get-Date) -lt $until)
     if ($LASTEXITCODE) { throw "SSH does not answer: $((Read-Text $log).Trim() -replace '\s+', ' ')" }
-  } catch { throw "the sandbox $($made.name) was made, but: $($_.Exception.Message). Delete it in Purgatorium if you do not need it" }
+  } catch { throw "the sandbox $($made.name) was made, but: $($_.Exception.Message). Delete it: p9m-desktop.ps1 -Action delete -Sandbox $($made.name)" }
   [Console]::Out.WriteLine("root@$alias")
 }
 
+function Show-P9mSandboxes {
+  if (-not (Test-Path -LiteralPath (Join-Path $Dir 'token'))) { throw 'not installed: run p9m-desktop.ps1 install first' }
+  $Token = Read-Token
+  foreach ($one in @(Get-P9mSandboxes)) { [Console]::Out.WriteLine("$($one.Raw)  $($one.Status)  $($one.Alias)") }
+}
+
+function Set-P9mSandbox {
+  if (-not $Sandbox) { throw "say which one: -Sandbox <name> (the names: -Action list)" }
+  if (-not (Test-Path -LiteralPath (Join-Path $Dir 'token'))) { throw 'not installed: run p9m-desktop.ps1 install first' }
+  $Token = Read-Token
+  # A full name is matched in the plain list: it works when the sandboxes' own records do not answer
+  $plain = @(@(Invoke-P9m GET '/sandboxes') | ForEach-Object { $_ } | Where-Object { $_ -and $_.name -eq $Sandbox })
+  if ($plain.Count -eq 1) { $found = @([pscustomobject]@{ Name = $Sandbox; Raw = $Sandbox }) }
+  else { $found = @(Get-P9mSandboxes | Where-Object { $_.Raw -eq $Sandbox -or $_.Name -eq $Sandbox }) }
+  if ($found.Count -ne 1) { throw "no sandbox $Sandbox of this menu item (the names: p9m-desktop.ps1 -Action list)" }
+  $one = $found[0]
+  $path = "/sandboxes/$($one.Name)"
+  switch ($Action) {
+    sleep { Invoke-P9m POST "$path/stop" | Out-Null; Write-Host "$($one.Raw) is going to sleep." }
+    wake { Invoke-P9m POST "$path/start" | Out-Null; Write-Host "$($one.Raw) is awake." }
+    delete {
+      if (-not $Yes) {
+        $answer = Read-Line "Delete $($one.Raw)? Archive the app's sessions in it first. [y/N]"
+        if ($answer -notmatch '^\s*y(es)?\s*$') { Write-Host 'Not deleted.'; return }
+      }
+      Invoke-P9m DELETE $path | Out-Null
+      Write-Host "$($one.Raw) is deleted."
+    }
+  }
+}
+
 function Uninstall-P9m {
+  $revoked = $false
+  $mine = (Test-Path -LiteralPath (Join-Path $Dir 'token')) -and (Test-Path -LiteralPath (Join-Path $Dir 'signed-in'))
+  if ($mine) {
+    try { $Token = Read-Token; Invoke-P9m DELETE '/tokens/self' | Out-Null; $revoked = $true }
+    catch { $why = $_.Exception.Data['reason']; if (-not $why) { $why = $_.Exception.Message }; Write-Host "could not revoke the token: $why" }
+  }
   Set-MenuItem $null
   $own = Read-Text $SshConfig
   if ($own.Contains($Include)) { Write-Text $SshConfig ($own.Replace($Include, '')) }
   if (Test-Path -LiteralPath $Dir) { Remove-Item -LiteralPath $Dir -Recurse -Force }
   if ((Test-Path -LiteralPath $Root) -and -not (Get-ChildItem -LiteralPath $Root -Force)) { Remove-Item -LiteralPath $Root }
-  Write-Host "Removed the menu item for $Server. Its sandboxes are still in Purgatorium, and so is the token: delete it there."
+  Write-Host "Removed the menu item for $Server. Its sandboxes are still in Purgatorium$(if (-not $revoked) { if ($mine) { ', and so is the token: ask your Purgatorium''s admin to delete it, or it expires by itself after 90 days' } else { ', and so is the token: delete it there' } })."
 }
 
 # The app shows the last line of stderr
 try {
+try {
   if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) { throw 'this is for Windows only' }
   if ($Server -notmatch '^https?://[a-z0-9][a-z0-9.-]*(:[0-9]+)?$' -or $Id.Length -gt 64) { throw 'give your Purgatorium''s address: -Url https://p9m.example.com' }
   if ($Server -match '^http:' -and -not $Local) { throw 'http:// only for localhost: the token would go unencrypted' }
-  switch ($Action) { install { Install-P9m } create { New-P9mSandbox } uninstall { Uninstall-P9m } }
+  switch ($Action) { install { Install-P9m } create { New-P9mSandbox } list { Show-P9mSandboxes } sleep { Set-P9mSandbox } wake { Set-P9mSandbox } delete { Set-P9mSandbox } uninstall { Uninstall-P9m } }
 } catch {
   # Through iex, exit would close the user's window
   if (-not $PSScriptRoot) { Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red; return }
   [Console]::Error.WriteLine($_.Exception.Message)
   exit 1
+}
+} finally {
+  while ($Error.Count -gt $errorsBefore) { $Error.RemoveAt(0) }
 }
 }

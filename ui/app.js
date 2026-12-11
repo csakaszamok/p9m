@@ -1208,15 +1208,13 @@ async function loadTokens() {
   // Without the sandbox list (e.g. Docker is down) tokens are still listed and revocable; only "(deleted)" is left out
   try { [list, existing] = await Promise.all([api('/tokens'), api('/sandboxes').catch(() => null)]) } catch (e) { $('[data-token-rows]').innerHTML = `<tr><td class="error">${esc(e.message)}</td></tr>`; return }
   const names = existing && new Set(existing.map(s => s.name))
-  const access = t => !t.sandbox ? 'all sandboxes'
-    : `${esc(shortName(t.sandbox))}${!names || names.has(t.sandbox) ? '' : ' <span class="muted">(deleted)</span>'}`
   const d = iso => iso ? new Date(iso).toLocaleDateString() : '—'
   $('[data-token-rows]').innerHTML = list.length ? list.map(t => `
     <tr>
       <td>${esc(t.name)}</td>
       <td>${t.hint ? `<code>${esc(t.hint)}</code>` : '<span class="muted">—</span>'}</td>
       ${isAdmin ? `<td>${esc(t.owner)}</td>` : ''}
-      <td>${access(t)}</td>
+      <td>${P9mPanel.tokenAccess(t, names, shortName)}</td>
       <td>${d(t.created_at)}</td><td>${t.expires_at ? d(t.expires_at) : 'never'}</td><td>${d(t.last_used_at)}</td>
       <td><button class="danger" data-revoke="${esc(t.id)}">Revoke</button></td>
     </tr>`).join('') : `<tr><td class="muted" colspan="${cols.length}">No tokens yet.</td></tr>`

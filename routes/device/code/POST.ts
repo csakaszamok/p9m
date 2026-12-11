@@ -17,6 +17,7 @@ export const openapi = {
           properties: {
             sandbox: { type: 'string', description: 'One of your sandboxes to tie to. Omit for a new one' },
             template: { type: 'string', description: 'A new sandbox from this template (GET /templates); not with sandbox. Omit for the default' },
+            desktop: { type: 'boolean', description: 'true: the Claude desktop app asks for a creator token (creates sandboxes, reaches only its own); not with sandbox or template' },
           },
         },
       },
@@ -24,7 +25,7 @@ export const openapi = {
   },
   responses: {
     200: { description: '{ device_code, user_code, verification_uri, verification_uri_complete, expires_in }: the approval page shows a confirmation code that POST /device/token takes' },
-    400: { description: 'The body is not JSON, sandbox is not a name, the template is unknown, or both are given' },
+    400: { description: 'The body is not JSON, sandbox is not a name, the template is unknown, or both are given, or desktop is not true or comes with sandbox or template' },
     503: { description: 'Too many pending codes' },
   },
 }
@@ -37,13 +38,15 @@ export default async (req: Request): Promise<Response> => {
   let body: unknown = {}
   if (text.trim()) { try { body = JSON.parse(text) } catch { return Response.json({ error: 'the body is not JSON' }, { status: 400, headers }) } }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return Response.json({ error: 'the body must be a JSON object' }, { status: 400, headers })
-  const { sandbox, template } = body as { sandbox?: unknown; template?: unknown }
+  const { sandbox, template, desktop } = body as { sandbox?: unknown; template?: unknown; desktop?: unknown }
+  if (desktop !== undefined && desktop !== true) return Response.json({ error: 'desktop must be true' }, { status: 400, headers })
+  if (desktop && (sandbox !== undefined || template !== undefined)) return Response.json({ error: 'desktop is a request of its own: leave out sandbox and template' }, { status: 400, headers })
   if (sandbox !== undefined && (typeof sandbox !== 'string' || !NAME.test(sandbox))) return Response.json({ error: 'sandbox must be a name: lower case letters, digits, - and _, up to 63' }, { status: 400, headers })
   if (template !== undefined && sandbox !== undefined) return Response.json({ error: 'template is for a new sandbox: leave out sandbox, or template' }, { status: 400, headers })
   // Told now, before the user signs in for nothing
   if (template !== undefined && (typeof template !== 'string' || !listTemplates().some(t => t.name === template))) return Response.json({ error: 'unknown template: GET /templates lists them' }, { status: 400, headers })
   let started
-  try { started = startDevice({ sandbox: sandbox ?? null, template: (template as string | undefined) ?? null, ip: clientIp(req) }) } catch { return Response.json({ error: 'too many pending codes, try again in a few minutes' }, { status: 503, headers }) }
+  try { started = startDevice({ sandbox: sandbox ?? null, template: (template as string | undefined) ?? null, desktop: desktop === true, ip: clientIp(req) }) } catch { return Response.json({ error: 'too many pending codes, try again in a few minutes' }, { status: 503, headers }) }
   const verification_uri = `${userUrl()}/activate`
   return Response.json({
     device_code: started.device_code,

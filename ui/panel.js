@@ -690,6 +690,19 @@
   }
 
   /**
+   * The Access cell of a token row. A creator token (Claude desktop) says how many sandboxes it made, names on hover;
+   * names = the existing sandbox names (a Set), or null when the list is unknown (no "(deleted)" then).
+   */
+  function tokenAccess(t, names, shortName) {
+    if (t.kind === 'creator') {
+      const list = t.sandboxes || []
+      return `<span title="${esc(list.map(shortName).join(', '))}">Claude desktop: ${list.length} ${list.length === 1 ? 'sandbox' : 'sandboxes'}</span>`
+    }
+    if (!t.sandbox) return 'all sandboxes'
+    return `${esc(shortName(t.sandbox))}${!names || names.has(t.sandbox) ? '' : ' <span class="muted">(deleted)</span>'}`
+  }
+
+  /**
    * The line a user pastes into Claude Code to link a project folder to a sandbox (it opens a browser page to approve).
    * Only plain URL and name characters go in: nothing that reads as more than one word.
    */
@@ -703,7 +716,7 @@
   /** The sandbox shown in the drawer is gone from the list (archived in another tab or by the admin): not one being created. */
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { backupsSection, backupsOverview, backupMark, backupCron, BACKUP_TEXT, vanished, usersTable, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
+  const api = { backupsSection, backupsOverview, backupMark, backupCron, BACKUP_TEXT, vanished, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

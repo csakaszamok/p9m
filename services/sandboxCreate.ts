@@ -13,6 +13,8 @@ import { memoryTooSmall } from './capacity'
 import { recordSandboxCreated } from './userStats'
 import { isAdminOwner, signInAllowed } from './allowlist'
 import { defaultTemplateName } from './defaultTemplate'
+import { addCreatedSandbox } from './tokens'
+import { fullSandboxName } from './ui/activatePage'
 
 /** POST /sandboxes for this principal and body; /activate creates a new sandbox for Claude Code through it too */
 export async function createSandboxRequest(p: Principal, body: Record<string, unknown>): Promise<Response> {
@@ -26,6 +28,9 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
     if (!isAdminOwner(requestedOwner) && !signInAllowed(requestedOwner)) return Response.json({ error: `${requestedOwner} cannot sign in to this server` }, { status: 400 })
   }
   const owner = typeof requestedOwner === 'string' ? requestedOwner.trim() : p.sub
+
+  // The desktop app's token makes sandboxes with generated names only
+  if (p.creator && name !== undefined && name !== null) return Response.json({ error: 'this token makes sandboxes with generated names: leave out name' }, { status: 400 })
 
   // No name (omitted or null): one is generated right before the create
   const given = name === undefined || name === null ? undefined : name
@@ -125,6 +130,10 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
       try {
         const result = await sandboxService.createSandbox(chosen, innerStack, idle, deep, owner, templateName, runtimeName, sshKeys, limits)
         recordSandboxCreated(owner)
+        // A creator token keeps what it made: that list is all it reaches
+        if (p.creator && p.tokenId) {
+          try { addCreatedSandbox(p.tokenId, fullSandboxName(result.name)) } catch (e) { console.error('[POST /sandboxes] token list not updated:', e instanceof Error ? e.message : e) }
+        }
         return Response.json(result, { status: 201 })
       } catch (err) {
         const msg = err instanceof Error ? err.message : ''

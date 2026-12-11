@@ -17,7 +17,7 @@ export function mcpInclude(r: McpRoute): boolean {
  * header, not the session cookie, so a browser session could list the tools but not call one. */
 export function mcpCaller(req: Request): Principal | Response {
   const p = getPrincipal(req)
-  if (p && p.via !== 'session') return p
+  if (p && p.via !== 'session' && !p.creator) return p
   return Response.json({ error: 'Unauthorized: send an access token (Authorization: Bearer p9m_…)' }, { status: 401, headers: { 'WWW-Authenticate': 'Bearer' } })
 }
 

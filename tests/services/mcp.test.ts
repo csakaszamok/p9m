@@ -3,6 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import { mcpCaller, mcpInclude, mcpToolsFor } from '../../services/mcp'
 
+vi.mock('../../services/tokens', () => ({ resolveToken: (t: string) => t === 'p9m_creator' ? { id: 't1', owner: 'alice@example.com', sandbox: null, creator: ['p9m-mine'] } : null }))
 vi.mock('../../services/session', async real => ({ ...(await real<object>()), readSession: (v?: string) => v === 'good' ? { sub: 'u@x', role: 'user' } : null }))
 
 const routesDir = path.join(__dirname, '..', '..', 'routes')
@@ -64,6 +65,9 @@ describe('mcpCaller', () => {
   it('lets a token in', () => {
     vi.stubEnv('ADMIN_TOKEN', 'admin-secret-token-123')
     try { expect(mcpCaller(req({ authorization: 'Bearer admin-secret-token-123' }))).toMatchObject({ sub: 'admin', via: 'admin-token' }) } finally { vi.unstubAllEnvs() }
+  })
+  it('401 for a creator token (it is no MCP credential)', () => {
+    expect((mcpCaller(req({ authorization: 'Bearer p9m_creator' })) as Response).status).toBe(401)
   })
   it('401 without one, or with a browser session only (the tools would not get its cookie)', () => {
     expect((mcpCaller(req({})) as Response).status).toBe(401)
