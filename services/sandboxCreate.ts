@@ -13,6 +13,8 @@ import { memoryTooSmall } from './capacity'
 import { recordSandboxCreated } from './userStats'
 import { isAdminOwner, signInAllowed } from './allowlist'
 import { defaultTemplateName } from './defaultTemplate'
+import { addCreatedSandbox } from './tokens'
+import { fullSandboxName } from './ui/activatePage'
 
 /** POST /sandboxes for this principal and body; /activate creates a new sandbox for Claude Code through it too */
 export async function createSandboxRequest(p: Principal, body: Record<string, unknown>): Promise<Response> {
@@ -125,6 +127,8 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
       try {
         const result = await sandboxService.createSandbox(chosen, innerStack, idle, deep, owner, templateName, runtimeName, sshKeys, limits)
         recordSandboxCreated(owner)
+        // A creator token keeps what it made: that list is all it reaches
+        if (p.creator && p.tokenId) addCreatedSandbox(p.tokenId, fullSandboxName(result.name))
         return Response.json(result, { status: 201 })
       } catch (err) {
         const msg = err instanceof Error ? err.message : ''

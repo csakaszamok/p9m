@@ -81,12 +81,14 @@ vi.stubEnv('RUNTIMES_DIR', './runtimes')
 vi.stubEnv('SANDBOXES_DIR', '/opt/sandboxes')
 vi.stubEnv('ARCHIVE_DIR', '/opt/archive')
 
+vi.mock('../../services/tokens', () => ({ forgetSandbox: vi.fn() }))
 // Its backups: whether one runs, and what there is (tests/services/backup)
 vi.mock('../../services/backup/run', () => ({ cancelBackup: vi.fn(async () => {}) }))
 vi.mock('../../services/backup/state', () => ({ backupState: vi.fn(() => null), recordDeleted: vi.fn(), STATE_FILE: 'backup.json', MANIFEST_FILE: 'backup-manifest.json' }))
 
 import { cancelBackup } from '../../services/backup/run'
 import { backupState, recordDeleted } from '../../services/backup/state'
+import { forgetSandbox } from '../../services/tokens'
 import { sandboxService, daemonJson, COREFILE } from '../../services/sandbox'
 import { measureOnce, diskDefault } from '../../services/diskUsage'
 import { isRemoving } from '../../services/removing'
@@ -669,6 +671,15 @@ describe('archiveSandbox', () => {
   afterEach(() => {
     vi.mocked(fs.existsSync).mockImplementation(realExists)
     vi.mocked(fs.writeFileSync).mockReset()
+  })
+
+  it('forgets the sandbox for creator tokens once archived, not when the archive fails', async () => {
+    vi.mocked(forgetSandbox).mockClear()
+    vi.mocked(exportVolume).mockRejectedValueOnce(new Error('disk full'))
+    await expect(sandboxService.archiveSandbox(name)).rejects.toThrow('disk full')
+    expect(forgetSandbox).not.toHaveBeenCalled()
+    await sandboxService.archiveSandbox(name)
+    expect(forgetSandbox).toHaveBeenCalledExactlyOnceWith(name)
   })
 
   it('archives volumes and config before removing anything', async () => {

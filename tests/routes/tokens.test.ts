@@ -20,7 +20,10 @@ vi.mock('../../services/sandbox', () => ({
 }))
 
 const { createSession } = await import('../../services/session')
-const { createToken } = await import('../../services/tokens')
+const { createToken, createCreatorToken, addCreatedSandbox, forgetSandbox, resolveToken } = await import('../../services/tokens')
+const { getPrincipal } = await import('../../services/principal')
+const { canAccess } = await import('../../services/access')
+const deleteSelf = (await import('../../routes/tokens/self/DELETE')).default
 const me = (await import('../../routes/me/GET')).default
 const listT = (await import('../../routes/tokens/GET')).default
 const createT = (await import('../../routes/tokens/POST')).default
@@ -100,5 +103,32 @@ describe('token API', () => {
     expect((await deleteT(r(`/tokens/${a.id}`, 'DELETE', as('bob@example.com')))).status).toBe(404)
     expect((await deleteT(r(`/tokens/${a.id}`, 'DELETE', as('admin', 'admin')))).status).toBe(200)
     expect((await me(r('/me', 'GET', { authorization: `Bearer ${a.token}` }))).status).toBe(401)
+  })
+
+  it('a token revokes itself; a sign-in or the admin token has none to revoke', async () => {
+    const { token } = await (await createT(r('/tokens', 'POST', as('alice@example.com'), { name: 'mine' }))).json()
+    const res = await deleteSelf(r('/tokens/self', 'DELETE', { authorization: `Bearer ${token}`, host: 'p9m.lvh.me' }))
+    expect(res.status).toBe(200)
+    expect(resolveToken(token)).toBeNull()
+    for (const headers of [as('admin', 'admin'), { authorization: 'Bearer admin-secret', host: 'p9m.lvh.me' }]) {
+      const bad = await deleteSelf(r('/tokens/self', 'DELETE', headers))
+      expect(bad.status).toBe(400)
+      expect(await bad.json()).toEqual({ error: 'only an access token can revoke itself' })
+    }
+  })
+
+  it('a creator token revokes itself too', async () => {
+    const { token } = createCreatorToken('alice@example.com')
+    expect((await deleteSelf(r('/tokens/self', 'DELETE', { authorization: `Bearer ${token}`, host: 'p9m.lvh.me' }))).status).toBe(200)
+    expect(resolveToken(token)).toBeNull()
+  })
+
+  it('a forgotten sandbox is not reached again by a new one of the same name', () => {
+    const { token, info } = createCreatorToken('alice@example.com')
+    const p = () => getPrincipal(new Request('http://p9m.lvh.me/me', { headers: { authorization: `Bearer ${token}` } }))!
+    addCreatedSandbox(info.id, 'p9m-x')
+    expect(canAccess(p(), 'alice@example.com', 'p9m-x')).toBe(true)
+    forgetSandbox('p9m-x')
+    expect(canAccess(p(), 'alice@example.com', 'p9m-x')).toBe(false)
   })
 })
