@@ -1926,8 +1926,8 @@
 </tr>
 <tr>
 <td><code>DEFAULT_TEMPLATE</code></td>
-<td><code>starter</code></td>
-<td>Template for new sandboxes when a request names none. An old value such as <code>dind-standard</code> makes every create without a template fail with <code>Unknown template</code></td>
+<td><code>empty</code></td>
+<td>Template for new sandboxes when a request names none. <code>empty</code> has no starter stack, so a create does not wait for the sandbox's inner Docker; <code>starter</code> adds a hello app. An old value such as <code>dind-standard</code> makes every create without a template fail with <code>Unknown template</code></td>
 </tr>
 <tr>
 <td><code>DEEP_SLEEP_CHECK_INTERVAL</code></td>
