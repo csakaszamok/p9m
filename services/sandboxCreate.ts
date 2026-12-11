@@ -29,6 +29,9 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
   }
   const owner = typeof requestedOwner === 'string' ? requestedOwner.trim() : p.sub
 
+  // The desktop app's token makes sandboxes with generated names only
+  if (p.creator && name !== undefined && name !== null) return Response.json({ error: 'this token makes sandboxes with generated names: leave out name' }, { status: 400 })
+
   // No name (omitted or null): one is generated right before the create
   const given = name === undefined || name === null ? undefined : name
   if (given !== undefined && (typeof given !== 'string' || !given.trim())) {

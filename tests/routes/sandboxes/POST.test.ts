@@ -127,21 +127,29 @@ describe('POST /sandboxes', () => {
 
   it('records what a creator token made, by its full name; an ordinary token or a failed create records nothing', async () => {
     vi.mocked(addCreatedSandbox).mockClear()
-    expect((await handler(jsonReq({ name: 'mine', template: 'empty' }, 'Bearer p9m_creator'))).status).toBe(201)
-    expect(addCreatedSandbox).toHaveBeenCalledExactlyOnceWith('t1', 'p9m-mine')
+    expect((await handler(jsonReq({ template: 'empty' }, 'Bearer p9m_creator'))).status).toBe(201)
+    expect(addCreatedSandbox).toHaveBeenCalledExactlyOnceWith('t1', 'p9m-k3x9q2')
     vi.mocked(addCreatedSandbox).mockClear()
     expect((await handler(jsonReq({ name: 'plain', template: 'empty' }, 'Bearer p9m_user'))).status).toBe(201)
-    expect((await handler(jsonReq({ name: 'dupe', template: 'empty' }, 'Bearer p9m_creator'))).status).toBe(409)
+    vi.mocked(sandboxService.createSandbox).mockRejectedValueOnce(new Error("would take Purgatorium's own address"))
+    expect((await handler(jsonReq({ template: 'empty' }, 'Bearer p9m_creator'))).status).toBe(409)
     expect(addCreatedSandbox).not.toHaveBeenCalled()
+  })
+
+  it('a creator token cannot choose the name: generated names only', async () => {
+    const res = await handler(jsonReq({ name: 'mine', template: 'empty' }, 'Bearer p9m_creator'))
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe('this token makes sandboxes with generated names: leave out name')
+    expect((await handler(jsonReq({ template: 'empty' }, 'Bearer p9m_creator'))).status).toBe(201)
   })
 
   it('still answers 201 when the creator token list cannot be updated', async () => {
     vi.mocked(addCreatedSandbox).mockImplementationOnce(() => { throw new Error('Token store unreadable') })
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const res = await handler(jsonReq({ name: 'kept', template: 'empty' }, 'Bearer p9m_creator'))
+    const res = await handler(jsonReq({ template: 'empty' }, 'Bearer p9m_creator'))
     spy.mockRestore()
     expect(res.status).toBe(201)
-    expect((await res.json()).name).toBe('kept')
+    expect((await res.json()).name).toBe('k3x9q2')
   })
 
   it('passes a valid idle_timeout through to the service', async () => {
