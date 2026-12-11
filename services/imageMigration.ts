@@ -136,8 +136,15 @@ export async function migrateSandboxImage(flatDir?: string, allImages: Record<st
       fs.writeFileSync(composePath, next)
       const state = await getSandboxState(name)
       if (state) {
-        if (state.status === 'running' || state.error) await composeUp(composePath)
-        else await composeCreate(composePath)
+        if (state.status === 'running' || state.error) {
+          await composeUp(composePath)
+          // The sandbox container is new: Sablier has no session for it, and the old session of its frps and socat
+          // runs out and stops them while it keeps running, out of reach (no router) and never asleep. A session
+          // opened now covers the whole group, as after any other start.
+          const { markWoken, primeSablierSession } = await import('./wake')
+          markWoken(name)
+          primeSablierSession(name, 150).catch(() => {})
+        } else await composeCreate(composePath)
       }
       migrated.push(name)
       console.log(`[image] ${name}: on ${String((yaml.load(next) as Compose).services?.sandbox?.image)}`)

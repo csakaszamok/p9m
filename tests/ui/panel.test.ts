@@ -327,11 +327,21 @@ describe('overview', () => {
     expect(html).toContain('href="/admin?status=running"')
     expect(html).toContain('Host resources')
     expect(html).toContain('0.5 of 20 cores')
+    expect(html).not.toContain('class="srv"') // no whole-server number: only the sandboxes' layer
     expect(html).toContain('2 cores reserved')
     expect(html).toContain('31 GB')
     expect(html).toContain('href="/admin?owner=u%40x"')
     expect(html).toContain('1 / 3</td>') // u@x: running / quota
     expect(html).toContain('∞')
+  })
+  // htop showed about 4 cores busy where the sandboxes used 2.09: the rest of the server as a lighter layer
+  it('the admin: the whole server next to the sandboxes, where the server could read it', () => {
+    const resources = { cpu: { used: 2.09, reserved: 10, host: 8, server: 4.1 }, memory: { used: 2 * G, reserved: 24 * G, host: 32 * G, server: 4 * G }, disk: { used: 0, over: 0 } }
+    const html = P.overviewHtml({ archived: 0, server_limit: 50, server_used: 3, by_owner: [], resources }, [], { isAdmin: true })
+    expect(html).toContain('2.09 sandboxes · 4.1 whole server · of 8 cores')
+    expect(html).toContain('class="srv" style="width:51.2%"')
+    expect(html).toContain('lighter: the rest of the server')
+    expect(html).toContain('10 cores reserved')
   })
   it("the admin sees the suggested server limit, and a warning when SANDBOX_MAX_TOTAL is far above it", () => {
     const G = 1024 ** 3

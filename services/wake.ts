@@ -128,6 +128,9 @@ export async function cancelSablierPrime(name: string): Promise<void> {
 /** The stop that called cancelSablierPrime is over (its containers stopped, or it failed): probes may run again. */
 export function sablierStopDone(name: string): void { stopping.delete(name) }
 
+/** Whether p9m is stopping the sandbox right now (between cancelSablierPrime and sablierStopDone). */
+export function sablierStopping(name: string): boolean { return stopping.has(name) }
+
 /** Opens (or renews) the sandbox's Sablier session; false if it could not within `attempts`, or it was stopped. */
 export async function primeSablierSession(name: string, attempts = 30, delayMs = 1000): Promise<boolean> {
   const raw = rawNameOf(name) ?? name
