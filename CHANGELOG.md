@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.21.15] - 2026-12-11
+
+Upgrading from 0.21.14: where `.env` has `P9M_VERSION=0.21` (or `latest`), `docker compose pull && docker compose up -d`; otherwise download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml` first (only its default version changed). Claude desktop app users: run the install line from [Claude desktop app](https://csakaszamok.github.io/p9m/latest/claude-desktop/) again, for the browser sign-in.
+
 ### Added
 
 - **The Claude desktop setup signs in through the browser.** The install line prints a link and a code, opens the browser, and takes the confirmation code the page shows: no token to make by hand, and any user can do it. The token it gets is a creator token: it makes sandboxes and reaches, sleeps, wakes and deletes only its own, for 90 days (running the line again renews it and keeps the sandboxes). New actions: `-Action list`, `sleep`, `wake` and `delete` (`-Sandbox <name>`, `-Yes`); `uninstall` revokes the token itself. API: `POST /device/code` with `desktop`, `previous_token` on `POST /device/token`, `DELETE /tokens/self`; the admin's Access tokens page shows *Claude desktop: N sandboxes*. See [Claude desktop app](https://csakaszamok.github.io/p9m/latest/claude-desktop/). Items installed earlier: run their install line again.
