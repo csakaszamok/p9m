@@ -317,6 +317,16 @@ export async function containerLogLines(name: string, tail: number): Promise<str
   return lines
 }
 
+/** Whether a container runs and when it last stopped; null when there is no such container. */
+export async function containerRunState(name: string): Promise<{ running: boolean; finishedAt: string } | null> {
+  try {
+    const { State } = await docker.getContainer(name).inspect()
+    return { running: State.Running, finishedAt: State.FinishedAt }
+  } catch {
+    return null
+  }
+}
+
 /** One stats sample (Docker waits for a second reading, so precpu_stats is filled in). */
 export async function containerStats(name: string): Promise<DockerStats> {
   return await docker.getContainer(name).stats({ stream: false }) as unknown as DockerStats
