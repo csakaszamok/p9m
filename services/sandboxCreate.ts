@@ -128,7 +128,9 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
         const result = await sandboxService.createSandbox(chosen, innerStack, idle, deep, owner, templateName, runtimeName, sshKeys, limits)
         recordSandboxCreated(owner)
         // A creator token keeps what it made: that list is all it reaches
-        if (p.creator && p.tokenId) addCreatedSandbox(p.tokenId, fullSandboxName(result.name))
+        if (p.creator && p.tokenId) {
+          try { addCreatedSandbox(p.tokenId, fullSandboxName(result.name)) } catch (e) { console.error('[POST /sandboxes] token list not updated:', e instanceof Error ? e.message : e) }
+        }
         return Response.json(result, { status: 201 })
       } catch (err) {
         const msg = err instanceof Error ? err.message : ''

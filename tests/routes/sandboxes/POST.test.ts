@@ -135,6 +135,15 @@ describe('POST /sandboxes', () => {
     expect(addCreatedSandbox).not.toHaveBeenCalled()
   })
 
+  it('still answers 201 when the creator token list cannot be updated', async () => {
+    vi.mocked(addCreatedSandbox).mockImplementationOnce(() => { throw new Error('Token store unreadable') })
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const res = await handler(jsonReq({ name: 'kept', template: 'empty' }, 'Bearer p9m_creator'))
+    spy.mockRestore()
+    expect(res.status).toBe(201)
+    expect((await res.json()).name).toBe('kept')
+  })
+
   it('passes a valid idle_timeout through to the service', async () => {
     const res = await handler(jsonReq({ name: 'idle', idle_timeout: '15m' }))
     expect(res.status).toBe(201)

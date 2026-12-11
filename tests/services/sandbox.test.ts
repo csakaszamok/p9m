@@ -682,6 +682,14 @@ describe('archiveSandbox', () => {
     expect(forgetSandbox).toHaveBeenCalledExactlyOnceWith(name)
   })
 
+  it('still returns the archive when the creator token list cannot be updated', async () => {
+    vi.mocked(forgetSandbox).mockImplementationOnce(() => { throw new Error('Token store unreadable') })
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const archive = await sandboxService.archiveSandbox(name)
+    spy.mockRestore()
+    expect(archive).toMatch(new RegExp(`^/opt/archive/admin/${name}-`))
+  })
+
   it('archives volumes and config before removing anything', async () => {
     const archive = await sandboxService.archiveSandbox(name)
     expect(archive).toMatch(new RegExp(`^/opt/archive/admin/${name}-`))
