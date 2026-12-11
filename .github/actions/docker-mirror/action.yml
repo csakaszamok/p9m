@@ -1,0 +1,18 @@
+name: Docker Hub mirror
+description: >-
+  dockerd pulls Docker Hub images through mirror.gcr.io first (Google's public cache of them) and falls back to
+  Docker Hub. The e2e jobs run in parallel and each pulls the same images: one Docker Hub account's pull limit ran out.
+
+runs:
+  using: composite
+  steps:
+    - name: Docker Hub mirror (mirror.gcr.io)
+      shell: bash
+      run: |
+        # The rest of daemon.json kept; the sysbox installer and install-kata.sh keep this key in turn
+        f=/etc/docker/daemon.json
+        sudo test -s "$f" || echo '{}' | sudo tee "$f" >/dev/null
+        sudo jq '."registry-mirrors" = ["https://mirror.gcr.io"]' "$f" | sudo tee "$f.new" >/dev/null
+        sudo mv "$f.new" "$f"
+        sudo systemctl restart docker
+        docker info --format '{{json .RegistryConfig.Mirrors}}' | grep -q mirror.gcr.io
