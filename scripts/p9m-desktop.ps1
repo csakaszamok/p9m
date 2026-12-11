@@ -24,6 +24,8 @@ param(
 & {
 # Not the caller's own $Token
 $Token = $null
+# Under iex the caller's $Error would keep a failed request, with what it sent; this run's records go at the end
+$errorsBefore = $Error.Count
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -125,10 +127,12 @@ function Get-P9mSandboxes {
   foreach ($one in @($got | ForEach-Object { $_ })) {
     if (-not $one) { continue }
     $raw = $one.name; $alias = ''
-    # The list only says whether it has SSH; the address is in its own record
+    # The list only says whether it has SSH; the address is in its own record. One that cannot be read stays under its full name
     if ($one.ssh) {
-      $parts = Split-SshAddress (Invoke-P9m GET "/sandboxes/$($one.name)").ssh.address
-      if ($parts) { $raw = $parts.Raw; $alias = "$($parts.Raw)-claude-code.$($parts.Domain)" }
+      try {
+        $parts = Split-SshAddress (Invoke-P9m GET "/sandboxes/$($one.name)").ssh.address
+        if ($parts) { $raw = $parts.Raw; $alias = "$($parts.Raw)-claude-code.$($parts.Domain)" }
+      } catch { }
     }
     [pscustomobject]@{ Name = $one.name; Raw = $raw; Status = $one.status; Alias = $alias }
   }
@@ -159,6 +163,9 @@ function Install-P9m {
     $secret = ConvertTo-SecureString $plain -AsPlainText -Force
     $Token = $plain
     Invoke-P9m GET '/me' | Out-Null
+    # Not a sign-in of ours: uninstall leaves that token alone
+    Remove-Item -LiteralPath (Join-Path $Dir 'signed-in') -Force -ErrorAction SilentlyContinue
+    $signedIn = $false
   } else {
     # The token this item had: Purgatorium replaces it
     $previous = $null
@@ -166,11 +173,14 @@ function Install-P9m {
     $fresh = Get-DeviceToken $previous
     $secret = ConvertTo-SecureString $fresh -AsPlainText -Force
     $fresh = $null
+    $signedIn = $true
   }
 
   # At once: the sign-in cannot be repeated if a download below fails
   # Encrypted by Windows for this user on this computer
   Write-Text (Join-Path $Dir 'token') (ConvertFrom-SecureString $secret)
+  # Uninstall signs this one out again; a P9M_TOKEN token is not ours to revoke
+  if ($signedIn) { Write-Text (Join-Path $Dir 'signed-in') '' }
   foreach ($file in 'scripts/p9m-desktop.ps1', 'ui/p9m-ssh.ps1') {
     $to = Join-Path $Dir (Split-Path $file -Leaf)
     # $PSScriptRoot: run from a checkout
@@ -282,7 +292,10 @@ function Set-P9mSandbox {
   if (-not $Sandbox) { throw "say which one: -Sandbox <name> (the names: -Action list)" }
   if (-not (Test-Path -LiteralPath (Join-Path $Dir 'token'))) { throw 'not installed: run p9m-desktop.ps1 install first' }
   $Token = Read-Token
-  $found = @(Get-P9mSandboxes | Where-Object { $_.Raw -eq $Sandbox -or $_.Name -eq $Sandbox })
+  # A full name is matched in the plain list: it works when the sandboxes' own records do not answer
+  $plain = @(@(Invoke-P9m GET '/sandboxes') | ForEach-Object { $_ } | Where-Object { $_ -and $_.name -eq $Sandbox })
+  if ($plain.Count -eq 1) { $found = @([pscustomobject]@{ Name = $Sandbox; Raw = $Sandbox }) }
+  else { $found = @(Get-P9mSandboxes | Where-Object { $_.Raw -eq $Sandbox -or $_.Name -eq $Sandbox }) }
   if ($found.Count -ne 1) { throw "no sandbox $Sandbox of this menu item (the names: p9m-desktop.ps1 -Action list)" }
   $one = $found[0]
   $path = "/sandboxes/$($one.Name)"
@@ -302,7 +315,8 @@ function Set-P9mSandbox {
 
 function Uninstall-P9m {
   $revoked = $false
-  if (Test-Path -LiteralPath (Join-Path $Dir 'token')) {
+  $mine = (Test-Path -LiteralPath (Join-Path $Dir 'token')) -and (Test-Path -LiteralPath (Join-Path $Dir 'signed-in'))
+  if ($mine) {
     try { $Token = Read-Token; Invoke-P9m DELETE '/tokens/self' | Out-Null; $revoked = $true }
     catch { $why = $_.Exception.Data['reason']; if (-not $why) { $why = $_.Exception.Message }; Write-Host "could not revoke the token: $why" }
   }
@@ -311,10 +325,11 @@ function Uninstall-P9m {
   if ($own.Contains($Include)) { Write-Text $SshConfig ($own.Replace($Include, '')) }
   if (Test-Path -LiteralPath $Dir) { Remove-Item -LiteralPath $Dir -Recurse -Force }
   if ((Test-Path -LiteralPath $Root) -and -not (Get-ChildItem -LiteralPath $Root -Force)) { Remove-Item -LiteralPath $Root }
-  Write-Host "Removed the menu item for $Server. Its sandboxes are still in Purgatorium$(if (-not $revoked) { ', and so is the token: delete it there' })."
+  Write-Host "Removed the menu item for $Server. Its sandboxes are still in Purgatorium$(if (-not $revoked) { if ($mine) { ', and so is the token: ask your Purgatorium''s admin to delete it, or it expires by itself after 90 days' } else { ', and so is the token: delete it there' } })."
 }
 
 # The app shows the last line of stderr
+try {
 try {
   if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) { throw 'this is for Windows only' }
   if ($Server -notmatch '^https?://[a-z0-9][a-z0-9.-]*(:[0-9]+)?$' -or $Id.Length -gt 64) { throw 'give your Purgatorium''s address: -Url https://p9m.example.com' }
@@ -325,5 +340,8 @@ try {
   if (-not $PSScriptRoot) { Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red; return }
   [Console]::Error.WriteLine($_.Exception.Message)
   exit 1
+}
+} finally {
+  while ($Error.Count -gt $errorsBefore) { $Error.RemoveAt(0) }
 }
 }

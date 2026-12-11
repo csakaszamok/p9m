@@ -30,7 +30,7 @@ What it changes: an `sshHostCommands` entry in `~/.claude/settings.json` (the fi
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/main/scripts/p9m-desktop.ps1))) -Action uninstall -Url http://localhost:8081
 ```
 
-Uninstalling revokes the item's token in Purgatorium itself. If that fails (Purgatorium is not running), it says so; delete the token under **Settings → Access tokens** then. The sandboxes stay.
+Uninstalling revokes the item's token in Purgatorium itself, when the item signed in through the browser (a token given as `P9M_TOKEN` stays; delete it in Purgatorium). If revoking fails (Purgatorium is not running), it says so; ask your Purgatorium's admin to delete the token, or it expires by itself after 90 days. The sandboxes stay.
 
 ## Use
 

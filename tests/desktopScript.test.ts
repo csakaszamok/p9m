@@ -214,7 +214,8 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
     }, 120_000)
 
     it('uninstall revokes its token, and goes on when it cannot', async () => {
-      expect((await run('install', '-Url', url)).code).toBe(0)
+      device([approved])
+      expect((await signIn('abcd-efgh\n', 'install', '-Url', url)).code).toBe(0)
       extra = (req, _b, res) => { if (req.method === 'DELETE' && req.url === '/tokens/self') { send(res, 200, { revoked: 1 }); return true } return false }
       const ok = await run('uninstall', '-Url', url)
       expect(ok.code).toBe(0)
@@ -222,14 +223,57 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       expect(seen.some(s => s.method === 'DELETE' && s.url === '/tokens/self')).toBe(true)
       expect(fs.existsSync(file('.p9m-desktop'))).toBe(false)
 
-      expect((await run('install', '-Url', url)).code).toBe(0)
+      device([approved])
+      expect((await signIn('abcd-efgh\n', 'install', '-Url', url)).code).toBe(0)
       extra = (req, _b, res) => { if (req.url === '/tokens/self') { send(res, 401, { error: 'bad token' }); return true } return false }
       const bad = await run('uninstall', '-Url', url)
       expect(bad.code).toBe(0)
       expect(bad.out).toContain('could not revoke the token: ')
       expect(bad.out).toContain('bad token')
+      expect(bad.out).toContain('ask your Purgatorium')
       expect(fs.existsSync(file('.p9m-desktop'))).toBe(false)
     }, 180_000)
+
+    it('uninstall leaves a P9M_TOKEN token alone: only a browser sign-in is revoked', async () => {
+      expect((await run('install', '-Url', url)).code).toBe(0)
+      expect(fs.existsSync(file('.p9m-desktop', id(), 'signed-in'))).toBe(false)
+      const r = await run('uninstall', '-Url', url)
+      expect(r.code).toBe(0)
+      expect(seen.some(s => s.url === '/tokens/self')).toBe(false)
+      expect(r.out).toContain('delete it there')
+      expect(fs.existsSync(file('.p9m-desktop'))).toBe(false)
+      // A browser sign-in, then a P9M_TOKEN install over it: the marker goes, so nothing is revoked
+      device([approved])
+      expect((await signIn('abcd-efgh\n', 'install', '-Url', url)).code).toBe(0)
+      expect(fs.existsSync(file('.p9m-desktop', id(), 'signed-in'))).toBe(true)
+      expect((await run('install', '-Url', url)).code).toBe(0)
+      expect(fs.existsSync(file('.p9m-desktop', id(), 'signed-in'))).toBe(false)
+    }, 180_000)
+
+    it('one sandbox whose record fails does not block the others', async () => {
+      expect((await run('install', '-Url', url)).code).toBe(0)
+      extra = (req, _body, res) => {
+        if (req.headers.authorization !== 'Bearer p9m_good') return false
+        if (req.method === 'GET' && req.url === '/sandboxes') { send(res, 200, sandboxes); return true }
+        if (req.method === 'GET' && req.url === '/sandboxes/p9m-shop') { send(res, 500, { error: 'boom' }); return true }
+        if (req.method === 'DELETE' && req.url === '/sandboxes/p9m-shop') { send(res, 200, {}); return true }
+        return false
+      }
+      const listed = await run('list', '-Url', url)
+      expect(listed.code).toBe(0)
+      expect(listed.out.split(/\r?\n/).map(l => l.trimEnd())).toEqual(['p9m-shop  running', 'p9m-blog  stopped', ''])
+      const gone = await run('delete', '-Url', url, '-Sandbox', 'p9m-shop', '-Yes')
+      expect(gone.code).toBe(0)
+      expect(seen.some(s => s.method === 'DELETE' && s.url === '/sandboxes/p9m-shop')).toBe(true)
+    }, 180_000)
+
+    it('leaves nothing of a failed attempt in the caller\'s $Error', async () => {
+      device([{ code: 400, status: 'wrong', tries_left: 4 }, approved])
+      const r = await psWith({ env: { P9M_TOKEN: undefined, P9M_NO_BROWSER: '1' }, input: 'abcd-efgh\nabcd-efgh\n' }, '-Command',
+        `$before = $Error.Count; & ([scriptblock]::Create((irm ${url}/scripts/p9m-desktop.ps1))) -Source ${url} -Url ${url}; "errors: $($Error.Count - $before)"`)
+      expect(r.out).toContain('Done:')
+      expect(r.out).toContain('errors: 0')
+    }, 120_000)
 
     it('create: 401 says to run install again; 409 points at sleep and list', async () => {
       expect((await run('install', '-Url', url)).code).toBe(0)
