@@ -1453,6 +1453,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Set up">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-vpn-on-the-same-computer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A VPN on the same computer
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1783,6 +1800,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Set up">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-vpn-on-the-same-computer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A VPN on the same computer
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1841,6 +1875,22 @@
 <div class="highlight"><pre><span></span><code><span class="p">&amp;</span> <span class="p">(</span><span class="no">[scriptblock]</span><span class="p">::</span><span class="n">Create</span><span class="p">((</span><span class="nb">irm </span><span class="n">https</span><span class="p">://</span><span class="n">raw</span><span class="p">.</span><span class="n">githubusercontent</span><span class="p">.</span><span class="n">com</span><span class="p">/</span><span class="n">csakaszamok</span><span class="p">/</span><span class="n">p9m</span><span class="p">/</span><span class="n">main</span><span class="p">/</span><span class="n">scripts</span><span class="p">/</span><span class="n">p9m-desktop</span><span class="p">.</span><span class="n">ps1</span><span class="p">)))</span> <span class="n">-Action</span> <span class="n">uninstall</span> <span class="n">-Url</span> <span class="n">http</span><span class="p">://</span><span class="n">localhost</span><span class="p">:</span><span class="n">8081</span>
 </code></pre></div>
 <p>Uninstalling revokes the item's token in Purgatorium itself, when the item signed in through the browser (a token given as <code>P9M_TOKEN</code> stays; delete it in Purgatorium). If revoking fails (Purgatorium is not running), it says so; ask your Purgatorium's admin to delete the token, or it expires by itself after 90 days. The sandboxes stay.</p>
+<h3 id="a-vpn-on-the-same-computer">A VPN on the same computer<a class="headerlink" href="#a-vpn-on-the-same-computer" title="Permanent link">&para;</a></h3>
+<p>For a Purgatorium on this computer, the script also compares Docker's address ranges with Windows' routes (<code>Get-NetRoute</code>), leaving out the default route and the routes of Docker's, WSL's and Hyper-V's own interfaces. It only warns and changes nothing. Two ranges count:</p>
+<ul>
+<li><strong>Docker Desktop's subnet</strong>, <code>192.168.65.0/24</code> unless changed under <strong>Settings → Resources → Network → Docker subnet</strong>. All traffic from containers toward Windows and beyond goes through it. Docker Desktop keeps a changed value as <code>VpnkitCIDR</code> in <code>%APPDATA%\Docker\settings-store.json</code> (an administrator's locked <code>vpnkitCIDR</code> in <code>%ProgramData%\DockerDesktop\admin-settings.json</code> wins).</li>
+<li><strong>Docker's address pools</strong>, which every sandbox's network is taken from: <code>default-address-pools</code> under <strong>Settings → Docker Engine</strong> (<code>~/.docker/daemon.json</code>). Without it Docker uses its own, which take <code>192.168.0.0/16</code> once <code>172.17</code>–<code>172.31</code> are used up.</li>
+</ul>
+<p>A VPN that routes part of these ranges (OpenVPN often routes many <code>192.168.x.0/24</code>) makes sandboxes time out on those addresses, while the browser on the same computer opens them. The warning names each range, the route it overlaps and that route's interface, and suggests ranges that overlap none of the computer's routes nor each other, never in <code>192.168</code> (which VPNs and home networks fill), for example:</p>
+<div class="highlight"><pre><span></span><code>Warning: Docker's address ranges overlap this computer's routes (a VPN's, for example):
+  Docker subnet 192.168.65.0/24 overlaps 192.168.65.0/24 of OpenVPN TAP-Windows6
+  Docker's default address pool 192.168.0.0/16 overlaps 192.168.3.0/24, 192.168.4.0/24, 192.168.5.0/24 and 51 more of OpenVPN TAP-Windows6; 192.168.100.0/24 of Wi-Fi
+Containers and sandboxes time out on addresses there, though the browser reaches them. Nothing was changed; in Docker Desktop:
+  Settings &gt; Resources &gt; Network &gt; Docker subnet: 10.80.0.0/24, for example
+  Settings &gt; Docker Engine: "default-address-pools": [{"base": "10.64.0.0/12", "size": 28}] (networks that exist keep their addresses)
+  then Apply &amp; restart.
+</code></pre></div>
+<p>Change them in Docker Desktop and <strong>Apply &amp; restart</strong>; networks that exist keep their addresses. The script sees only the routes there are while it runs: run it with the VPN connected. What it cannot read (a settings file that is not valid JSON) it says in a line, and the setup goes on.</p>
 <h2 id="use">Use<a class="headerlink" href="#use" title="Permanent link">&para;</a></h2>
 <p>Open the environment menu and choose <strong>Create local p9m sbx</strong>. It takes a minute or two; then the app asks whether you trust the folder (<code>~/project</code>). The sandbox's SSH host key is not asked about: it comes from Purgatorium. The app connects to <code>root@&lt;sandbox&gt;-claude-code.&lt;domain&gt;</code>: a name only in the item's own SSH config, which carries it to the sandbox's SSH address (<code>&lt;sandbox&gt;-shell-tcp.&lt;domain&gt;</code>). The sandbox gets <code>/etc/claude-code/CLAUDE.md</code>, which Claude Code reads in every session: the user's browser cannot reach the sandbox's <code>localhost</code>, so it gives the app's public address and says how a port gets one. <strong>Create another local p9m sbx</strong> makes the next one; sessions in the earlier ones go on.</p>
 <p>The app never deletes a sandbox. Before you delete one, archive its sessions in the app, or the app keeps trying to connect to it.</p>

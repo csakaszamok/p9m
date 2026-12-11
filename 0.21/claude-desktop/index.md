@@ -32,6 +32,27 @@ What it changes: an `sshHostCommands` entry in `~/.claude/settings.json` (the fi
 
 Uninstalling revokes the item's token in Purgatorium itself, when the item signed in through the browser (a token given as `P9M_TOKEN` stays; delete it in Purgatorium). If revoking fails (Purgatorium is not running), it says so; ask your Purgatorium's admin to delete the token, or it expires by itself after 90 days. The sandboxes stay.
 
+### A VPN on the same computer
+
+For a Purgatorium on this computer, the script also compares Docker's address ranges with Windows' routes (`Get-NetRoute`), leaving out the default route and the routes of Docker's, WSL's and Hyper-V's own interfaces. It only warns and changes nothing. Two ranges count:
+
+- **Docker Desktop's subnet**, `192.168.65.0/24` unless changed under **Settings → Resources → Network → Docker subnet**. All traffic from containers toward Windows and beyond goes through it. Docker Desktop keeps a changed value as `VpnkitCIDR` in `%APPDATA%\Docker\settings-store.json` (an administrator's locked `vpnkitCIDR` in `%ProgramData%\DockerDesktop\admin-settings.json` wins).
+- **Docker's address pools**, which every sandbox's network is taken from: `default-address-pools` under **Settings → Docker Engine** (`~/.docker/daemon.json`). Without it Docker uses its own, which take `192.168.0.0/16` once `172.17`–`172.31` are used up.
+
+A VPN that routes part of these ranges (OpenVPN often routes many `192.168.x.0/24`) makes sandboxes time out on those addresses, while the browser on the same computer opens them. The warning names each range, the route it overlaps and that route's interface, and suggests ranges that overlap none of the computer's routes nor each other, never in `192.168` (which VPNs and home networks fill), for example:
+
+```
+Warning: Docker's address ranges overlap this computer's routes (a VPN's, for example):
+  Docker subnet 192.168.65.0/24 overlaps 192.168.65.0/24 of OpenVPN TAP-Windows6
+  Docker's default address pool 192.168.0.0/16 overlaps 192.168.3.0/24, 192.168.4.0/24, 192.168.5.0/24 and 51 more of OpenVPN TAP-Windows6; 192.168.100.0/24 of Wi-Fi
+Containers and sandboxes time out on addresses there, though the browser reaches them. Nothing was changed; in Docker Desktop:
+  Settings > Resources > Network > Docker subnet: 10.80.0.0/24, for example
+  Settings > Docker Engine: "default-address-pools": [{"base": "10.64.0.0/12", "size": 28}] (networks that exist keep their addresses)
+  then Apply & restart.
+```
+
+Change them in Docker Desktop and **Apply & restart**; networks that exist keep their addresses. The script sees only the routes there are while it runs: run it with the VPN connected. What it cannot read (a settings file that is not valid JSON) it says in a line, and the setup goes on.
+
 ## Use
 
 Open the environment menu and choose **Create local p9m sbx**. It takes a minute or two; then the app asks whether you trust the folder (`~/project`). The sandbox's SSH host key is not asked about: it comes from Purgatorium. The app connects to `root@<sandbox>-claude-code.<domain>`: a name only in the item's own SSH config, which carries it to the sandbox's SSH address (`<sandbox>-shell-tcp.<domain>`). The sandbox gets `/etc/claude-code/CLAUDE.md`, which Claude Code reads in every session: the user's browser cannot reach the sandbox's `localhost`, so it gives the app's public address and says how a port gets one. **Create another local p9m sbx** makes the next one; sessions in the earlier ones go on.
