@@ -6,6 +6,7 @@ import https from 'node:https'
 import { certsPresent } from './tlsConfig'
 import { listManagedContainers } from './docker'
 import { composeUp, composeStart } from './compose'
+import { keepLastPrune } from './sleepPrune'
 import type { WakeRefusal } from './quota'
 import { rawNameOf } from './naming'
 import { isRemoving } from './removing'
@@ -213,7 +214,8 @@ export async function wakeByHost(host: string): Promise<WakeResult> {
   if (heldSince) { slot.release(); return heldSince }
   starting.set(name, from)
   markWoken(name)
-  ;(live ? composeStart(composePath) : composeUp(composePath))
+  // Asleep: the log still ends with the stop's prune line; keep it before the container runs again
+  ;(live ? keepLastPrune(name).then(() => composeStart(composePath)) : composeUp(composePath))
     .then(async () => {
       // Its containers run now and count as running: the reservation is not needed while the session opens
       slot.release()

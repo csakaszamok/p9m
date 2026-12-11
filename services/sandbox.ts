@@ -25,6 +25,7 @@ import { sandboxName, rawNameOf, readLabel } from './naming'
 import { sessionDurationOf, cappedSleepDefault } from './sleepSettings'
 import { listManagedContainers, resolveHostSandboxesDir, execRun, justStarted, dockerSubnets, type SandboxMeta } from './docker'
 import { sandboxDir, sandboxParent, listSandboxDirs, newSandboxDir, archiveRoot, ownerDirName, ownerOfCompose, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from './sandboxPaths'
+import { keepLastPrune } from './sleepPrune'
 import { composeUp, composeStop, composeStart, composeDown, composeUpInner } from './compose'
 import { concurrency } from './concurrency'
 import { removeOnce, refuseIfRemoving } from './removing'
@@ -160,7 +161,7 @@ async function startContainers(name: string, status: string): Promise<void> {
   markWoken(name)
   // Deep sleep removed the containers: recreate them instead of starting
   if (status === 'deep_sleep') await composeUp(composePath)
-  else await composeStart(composePath)
+  else { await keepLastPrune(name); await composeStart(composePath) }
 }
 
 /** The sandbox's containers' logs, rotated: an app that logs without end must not fill the sandbox's disk. */
@@ -564,6 +565,7 @@ export const sandboxService = {
     markWoken(name) // while it restarts, its address reaches p9m: a waiting page
     await cancelSablierPrime(name)
     try { await composeStop(`${dirOf(name)}/docker-compose.yml`) } finally { sablierStopDone(name) }
+    await keepLastPrune(name)
     try { await composeStart(`${dirOf(name)}/docker-compose.yml`) } catch (err) {
       if (err instanceof HeldError) wakeAfterHold(name) // held since the stop: started afterwards
       throw err

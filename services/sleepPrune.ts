@@ -25,8 +25,17 @@ export function parsePruneLine(logLine: string): LastPrune | null {
 
 const dirOf = (name: string) => `${sandboxParent(name)}/${name}`
 
+const DOCKER_TIMEOUT_MS = 3000
+
+/** Gives up on a stuck engine after `ms`. */
+function within<T>(p: Promise<T>, ms: number): Promise<T> {
+  let t: NodeJS.Timeout
+  const timeout = new Promise<never>((_, reject) => { t = setTimeout(() => reject(new Error('timed out')), ms) })
+  return Promise.race([p, timeout]).finally(() => clearTimeout(t))
+}
+
 async function fromContainer(name: string): Promise<LastPrune | null> {
-  const lines = await (await import('./docker')).containerLogLines(name, 500)
+  const lines = await within((async () => (await import('./docker')).containerLogLines(name, 500))(), DOCKER_TIMEOUT_MS)
   for (let i = lines.length - 1; i >= 0; i--) {
     const p = parsePruneLine(lines[i])
     if (p) return p
@@ -41,9 +50,14 @@ function fromFile(name: string): LastPrune | null {
   } catch { return null }
 }
 
-/** The last prune line of the sandbox's container log, else the one kept at deep sleep, else null. */
+/**
+ * The last prune line: the container log's, or the one kept in last-prune.json (when the sandbox was woken or put
+ * into deep sleep), whichever is later. A log that has since grown past its tail has lost the line; the file has it.
+ */
 export async function lastPruneOf(name: string): Promise<LastPrune | null> {
-  return (await fromContainer(name).catch(() => null)) ?? fromFile(name)
+  const [log, file] = [await fromContainer(name).catch(() => null), fromFile(name)]
+  if (!log || !file) return log ?? file
+  return Date.parse(file.at) > Date.parse(log.at) ? file : log
 }
 
 /** Writes last-prune.json from the container's log (only when it has a prune line). Never throws. */

@@ -37,6 +37,13 @@ describe('lastPruneOf', () => {
     vi.mocked(containerLogLines).mockResolvedValue([A, '2026-12-10T10:30:00Z dockerd noise', B, '2026-12-10T11:00:01Z more noise'])
     expect((await lastPruneOf('p9m-a'))?.line).toBe('[p9m-prune] off')
   })
+  it('the file when the log has lost the line from its tail; the log when it is newer', async () => {
+    fs.writeFileSync(file, JSON.stringify({ at: '2026-12-09T00:00:00Z', line: '[p9m-prune] off' }))
+    vi.mocked(containerLogLines).mockResolvedValue(['2026-12-10T10:30:00Z noise'])
+    expect((await lastPruneOf('p9m-a'))?.at).toBe('2026-12-09T00:00:00Z')
+    vi.mocked(containerLogLines).mockResolvedValue([A])
+    expect((await lastPruneOf('p9m-a'))?.at).toBe('2026-12-10T10:00:00.123Z')
+  })
   it('without a container: the kept file', async () => {
     vi.mocked(containerLogLines).mockRejectedValue(new Error('no such container'))
     fs.writeFileSync(file, JSON.stringify({ at: '2026-12-09T00:00:00Z', line: '[p9m-prune] off' }))
@@ -53,6 +60,15 @@ describe('keepLastPrune', () => {
     vi.mocked(containerLogLines).mockResolvedValue([A])
     await keepLastPrune('p9m-a')
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(parsePruneLine(A))
+  })
+  it('gives up on a stuck engine after 3 s', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.mocked(containerLogLines).mockReturnValue(new Promise(() => {}))
+      const done = keepLastPrune('p9m-a')
+      await vi.advanceTimersByTimeAsync(3100)
+      await expect(done).resolves.toBeUndefined()
+    } finally { vi.useRealTimers() }
   })
   it('leaves an older file alone when the log has no prune line, and never throws', async () => {
     fs.writeFileSync(file, '{"at":"x","line":"old"}')

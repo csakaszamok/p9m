@@ -418,7 +418,7 @@ describe('what Purgatorium does by itself leaves a held sandbox alone', () => {
     holdSandbox('p9m-a', 'backup', false)
     vi.spyOn(console, 'log').mockImplementation(() => {})
     await runDeepSleepOnce()
-    expect(docker.commands).toEqual([expect.stringMatching(/p9m-b.docker-compose\.yml" down$/)])
+    expect(docker.commands).toEqual([expect.stringMatching(/p9m-b.docker-compose\.yml" stop$/), expect.stringMatching(/p9m-b.docker-compose\.yml" down$/)])
   })
   it('the disk measurement', async () => {
     const { measureOnce } = await import('../../services/diskUsage')

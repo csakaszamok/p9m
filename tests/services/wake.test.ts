@@ -4,6 +4,7 @@ import { sandboxMeta } from '../helpers/sandboxMeta'
 vi.mock('../../services/docker', () => ({ listManagedContainers: vi.fn().mockResolvedValue([]) }))
 let grants: Array<{ sandbox: string; grant: string }> = []
 vi.mock('../../services/appNames', async orig => ({ ...(await orig<typeof import('../../services/appNames')>()), allGrants: () => grants, allActiveGrants: () => grants }))
+vi.mock('../../services/sleepPrune', () => ({ keepLastPrune: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../../services/compose', () => ({ composeUp: vi.fn(), composeStart: vi.fn() }))
 let refusal: unknown = null
 vi.mock('../../services/quota', () => ({ reserveWake: vi.fn(async () => (refusal ? { ok: false, refusal } : { ok: true, release: () => {} })) }))
@@ -59,6 +60,7 @@ vi.mock('node:https', async () => {
 
 import { findSandboxDirByHost, wakeByHost, movedAppHost, primeSablierSession, cancelSablierPrime, sablierStopDone } from '../../services/wake'
 import { composeUp, composeStart } from '../../services/compose'
+import { keepLastPrune } from '../../services/sleepPrune'
 import { removeOnce } from '../../services/removing'
 import { listManagedContainers } from '../../services/docker'
 
@@ -163,6 +165,16 @@ describe('wakeByHost', () => {
     expect(await wakeByHost('w1-web.lvh.me')).toEqual({ result: 'in_progress', name: 'p9m-w1', from: 'deep_sleep' })
     expect(composeUp).toHaveBeenCalledTimes(1)
     expect(composeUp).toHaveBeenCalledWith('/opt/sandboxes/admin/p9m-w1/docker-compose.yml')
+  })
+
+  it('an asleep sandbox: keeps the last prune line before starting its container', async () => {
+    dirs = ['p9m-w9']
+    vi.mocked(composeStart).mockResolvedValue(undefined)
+    vi.mocked(listManagedContainers).mockResolvedValue([sandboxMeta({ name: 'p9m-w9', template: 't', status: 'exited', container_id: 'x', created_at: '' })])
+    await wakeByHost('w9-web.lvh.me')
+    await vi.waitFor(() => expect(composeStart).toHaveBeenCalled())
+    expect(keepLastPrune).toHaveBeenCalledWith('p9m-w9')
+    expect(vi.mocked(keepLastPrune).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStart).mock.invocationCallOrder[0])
   })
 
   it('lets the next request retry after compose up failed', async () => {
