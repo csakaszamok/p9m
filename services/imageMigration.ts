@@ -7,6 +7,7 @@ import { skipHeld } from './hold'
 import { runtimeImages } from './networkMigration'
 import { DOCKER_LOGS } from './sandbox'
 import { kataNewEnough, kataVersion, MIN_KATA } from './kataVersion'
+import { keepLastPrune, sleepPruneOf } from './sleepPrune'
 import { MIN_SYSBOX, sysboxNewEnough, sysboxVersion, versionText } from './sysboxVersion'
 
 type Compose = { services?: Record<string, { image?: unknown; stop_grace_period?: unknown; environment?: unknown } | undefined> }
@@ -119,7 +120,7 @@ export async function migrateSandboxImage(flatDir?: string, allImages: Record<st
     try {
       next = withCurrentImage(original, images)
       // in the same write: the recreate that follows applies the image, the grace period and the setting together
-      if (next !== null) next = withSleepPrune(next, process.env.SLEEP_PRUNE === 'off' ? 'off' : 'on')
+      if (next !== null) next = withSleepPrune(next, sleepPruneSetting())
     } catch { continue }
     let daemon: string | null = null
     try { daemon = fs.readFileSync(daemonPath, 'utf8') } catch { /* none */ }
@@ -147,4 +148,49 @@ export async function migrateSandboxImage(flatDir?: string, allImages: Record<st
     }
   }
   return migrated
+}
+
+/** Purgatorium's SLEEP_PRUNE as written into compose files. */
+export const sleepPruneSetting = (): 'on' | 'off' => process.env.SLEEP_PRUNE === 'off' ? 'off' : 'on'
+
+/** Container states in which a recreate leaves the sandbox as it was: stopped. Anything else may be running. */
+const STOPPED = new Set(['exited', 'created', 'dead'])
+
+/**
+ * Sandboxes whose compose file has another SLEEP_PRUNE than Purgatorium's (it was changed in .env since): the file
+ * gets the current one (and the grace period, withSleepPrune). An asleep sandbox's container is recreated from it,
+ * still stopped (never started: its last prune line is kept first, the old container's log goes with it); a
+ * deep-sleeping one has no containers and only gets the file; a running one only gets the file, and its container is
+ * made anew at its next wake (recreateIfSleepPruneChanged), so the stop before that cleans with the old setting.
+ * A file without SLEEP_PRUNE (a sandbox the image migration has not moved yet) and a held sandbox are left alone.
+ * Runs after migrateSandboxImage. Returns the names whose file changed.
+ */
+export async function reconcileSleepPrune(flatDir?: string, setting: 'on' | 'off' = sleepPruneSetting()): Promise<string[]> {
+  const entries = flatDir === undefined ? listSandboxDirs() : entriesIn(flatDir)
+  const changed: string[] = []
+  for (const { name, dir } of entries) {
+    const composePath = `${dir}/docker-compose.yml`
+    let original: string, next: string
+    try {
+      original = fs.readFileSync(composePath, 'utf8')
+      const have = sleepPruneOf(original)
+      if (have === undefined || have === setting) continue
+      next = withSleepPrune(original, setting)
+    } catch { continue }
+    if (next === original || skipHeld('sleep-prune', name, dir)) continue
+    try {
+      fs.writeFileSync(composePath, next)
+      const state = await getSandboxState(name)
+      if (state && STOPPED.has(state.status)) {
+        await keepLastPrune(name)
+        await composeCreate(composePath)
+      }
+      changed.push(name)
+      console.log(`[sleep-prune] ${name}: SLEEP_PRUNE=${setting}${state ? (STOPPED.has(state.status) ? ' (container recreated, still asleep)' : ' (from its next wake)') : ''}`)
+    } catch (err) {
+      fs.writeFileSync(composePath, original) // retried on the next start
+      console.error(`[sleep-prune] ${name} failed:`, err instanceof Error ? err.message : err)
+    }
+  }
+  return changed
 }

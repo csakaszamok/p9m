@@ -9,13 +9,15 @@ vi.mock('../../services/compose', () => ({
   composeCreate: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('../../services/docker', () => ({ getSandboxState: vi.fn() }))
+vi.mock('../../services/sleepPrune', async importActual => ({ ...await importActual<typeof import('../../services/sleepPrune')>(), keepLastPrune: vi.fn().mockResolvedValue(undefined) }))
 let sysbox: number[] | null = [0, 7, 1]
 vi.mock('../../services/sysboxVersion', async importActual => ({ ...await importActual<typeof import('../../services/sysboxVersion')>(), sysboxVersion: vi.fn(async () => sysbox) }))
 
 let kata: number[] | null = [4, 3, 1]
 vi.mock('../../services/kataVersion', async importActual => ({ ...await importActual<typeof import('../../services/kataVersion')>(), kataVersion: vi.fn(async () => kata) }))
 
-import { withCurrentImage, withSleepPrune, durationSeconds, withLogRotation, migrateSandboxImage } from '../../services/imageMigration'
+import { withCurrentImage, withSleepPrune, durationSeconds, withLogRotation, migrateSandboxImage, reconcileSleepPrune } from '../../services/imageMigration'
+import { keepLastPrune } from '../../services/sleepPrune'
 import { composeUp, composeCreate } from '../../services/compose'
 import { getSandboxState } from '../../services/docker'
 import { DOCKER_LOGS } from '../../services/sandbox'
@@ -254,5 +256,97 @@ describe('migrateSandboxImage', () => {
     expect(await migrateSandboxImage(dir, images)).toEqual([])
     expect(composeUp).not.toHaveBeenCalled()
     expect(JSON.parse(fs.readFileSync(`${dir}/p9m-new/daemon.json`, 'utf8'))['log-driver']).toBe('json-file')
+  })
+})
+
+describe('reconcileSleepPrune', () => {
+  beforeEach(() => { vi.mocked(composeUp).mockClear(); vi.mocked(composeCreate).mockClear(); vi.mocked(keepLastPrune).mockClear(); vi.mocked(getSandboxState).mockReset() })
+  const current = 'ghcr.io/csakaszamok/foxglove:0.12.0-sysbox'
+  const sandboxes = (files: Record<string, string>) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-sp-'))
+    for (const [n, text] of Object.entries(files)) { fs.mkdirSync(`${dir}/${n}`); fs.writeFileSync(`${dir}/${n}/docker-compose.yml`, text) }
+    return dir
+  }
+  const on = composeWith(current, { stop_grace_period: '2m', environment: { FRP_TOKEN: 't', SLEEP_PRUNE: 'on' } })
+  const settingOf = (dir: string, n: string) => sandboxOf(fs.readFileSync(`${dir}/${n}/docker-compose.yml`, 'utf8')).environment!.SLEEP_PRUNE
+
+  it('an asleep sandbox: the file gets the setting and the container is recreated, not started', async () => {
+    const dir = sandboxes({ 'p9m-zzz': on })
+    vi.mocked(getSandboxState).mockResolvedValue(state('exited'))
+    expect(await reconcileSleepPrune(dir, 'off')).toEqual(['p9m-zzz'])
+    expect(settingOf(dir, 'p9m-zzz')).toBe('off')
+    expect(composeCreate).toHaveBeenCalledTimes(1)
+    expect(composeUp).not.toHaveBeenCalled()
+    // its last prune line is kept before the old container (and its log) goes
+    expect(keepLastPrune).toHaveBeenCalledWith('p9m-zzz')
+    expect(vi.mocked(keepLastPrune).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeCreate).mock.invocationCallOrder[0])
+  })
+
+  it('an asleep sandbox whose last start failed is not started either', async () => {
+    const dir = sandboxes({ 'p9m-err': on })
+    vi.mocked(getSandboxState).mockResolvedValue(state('exited', 'boom'))
+    expect(await reconcileSleepPrune(dir, 'off')).toEqual(['p9m-err'])
+    expect(composeCreate).toHaveBeenCalledTimes(1)
+    expect(composeUp).not.toHaveBeenCalled()
+  })
+
+  it('a deep-sleeping sandbox (no containers) only gets the file', async () => {
+    const dir = sandboxes({ 'p9m-deep': on })
+    vi.mocked(getSandboxState).mockResolvedValue(null)
+    expect(await reconcileSleepPrune(dir, 'off')).toEqual(['p9m-deep'])
+    expect(settingOf(dir, 'p9m-deep')).toBe('off')
+    expect(composeCreate).not.toHaveBeenCalled()
+    expect(composeUp).not.toHaveBeenCalled()
+  })
+
+  it.each(['running', 'restarting', 'paused'])('a %s sandbox only gets the file (its container is made anew at its next wake)', async status => {
+    const dir = sandboxes({ 'p9m-run': on })
+    vi.mocked(getSandboxState).mockResolvedValue(state(status))
+    expect(await reconcileSleepPrune(dir, 'off')).toEqual(['p9m-run'])
+    expect(settingOf(dir, 'p9m-run')).toBe('off')
+    expect(composeCreate).not.toHaveBeenCalled()
+    expect(composeUp).not.toHaveBeenCalled()
+  })
+
+  it('a held sandbox is skipped: file and container as they were', async () => {
+    const dir = sandboxes({ 'p9m-held': on })
+    fs.writeFileSync(`${dir}/p9m-held/hold.json`, JSON.stringify({ reason: 'backup', since: '2026-12-10T00:00:00Z', wasRunning: false, wakeAfter: false }))
+    vi.mocked(getSandboxState).mockResolvedValue(state('exited'))
+    expect(await reconcileSleepPrune(dir, 'off')).toEqual([])
+    expect(fs.readFileSync(`${dir}/p9m-held/docker-compose.yml`, 'utf8')).toBe(on)
+    expect(composeCreate).not.toHaveBeenCalled()
+  })
+
+  it('leaves one already on the setting, and one without SLEEP_PRUNE (not migrated yet), untouched', async () => {
+    const none = composeWith('ghcr.io/csakaszamok/foxglove:0.11.0-sysbox')
+    const dir = sandboxes({ 'p9m-same': on })
+    const none_ = sandboxes({ 'p9m-none': none })
+    vi.mocked(getSandboxState).mockResolvedValue(state('exited'))
+    expect(await reconcileSleepPrune(dir, 'on')).toEqual([])
+    expect(await reconcileSleepPrune(none_, 'on')).toEqual([])
+    expect(await reconcileSleepPrune(none_, 'off')).toEqual([])
+    expect(fs.readFileSync(`${dir}/p9m-same/docker-compose.yml`, 'utf8')).toBe(on)
+    expect(fs.readFileSync(`${none_}/p9m-none/docker-compose.yml`, 'utf8')).toBe(none)
+    expect(composeCreate).not.toHaveBeenCalled()
+  })
+
+  it('puts the file back when the recreate fails, to try again on the next start', async () => {
+    const dir = sandboxes({ 'p9m-a': on })
+    vi.mocked(getSandboxState).mockResolvedValue(state('exited'))
+    vi.mocked(composeCreate).mockRejectedValueOnce(new Error('boom'))
+    vi.spyOn(console, 'error').mockImplementationOnce(() => {})
+    expect(await reconcileSleepPrune(dir, 'off')).toEqual([])
+    expect(fs.readFileSync(`${dir}/p9m-a/docker-compose.yml`, 'utf8')).toBe(on)
+  })
+
+  it('takes the setting from Purgatorium\'s SLEEP_PRUNE', async () => {
+    const saved = process.env.SLEEP_PRUNE
+    process.env.SLEEP_PRUNE = 'off'
+    try {
+      const dir = sandboxes({ 'p9m-o': on })
+      vi.mocked(getSandboxState).mockResolvedValue(null)
+      expect(await reconcileSleepPrune(dir)).toEqual(['p9m-o'])
+      expect(settingOf(dir, 'p9m-o')).toBe('off')
+    } finally { if (saved === undefined) delete process.env.SLEEP_PRUNE; else process.env.SLEEP_PRUNE = saved }
   })
 })

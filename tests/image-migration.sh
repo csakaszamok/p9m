@@ -52,9 +52,9 @@ FULL=$(curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: B
 NEW_IMAGE=$(image)
 wait_for "the app answers on $NEW_IMAGE" app_answers
 
-# As a sandbox made by an older Purgatorium: the same files, the older image
+# As a sandbox made by an older Purgatorium: the same files, the older image, no stop grace period, no SLEEP_PRUNE
 docker compose exec -T p9m sh -c "f=\$(ls -d /opt/sandboxes/*/$FULL)/docker-compose.yml
-  sed -i -E 's|(/foxglove:)[0-9.]+-|\1$OLD_TAG-|' \"\$f\" && docker compose -f \"\$f\" up -d --pull missing"
+  sed -i -E 's|(/foxglove:)[0-9.]+-|\1$OLD_TAG-|; /^ *stop_grace_period:/d; /^ *SLEEP_PRUNE:/d' \"\$f\" && docker compose -f \"\$f\" up -d --pull missing"
 wait_for "the sandbox runs the older image" on_old_image
 wait_for "the app answers on the older image" app_answers
 
@@ -63,6 +63,13 @@ wait_for "Purgatorium is back" api_up
 wait_for "the sandbox moved to a newer image" moved
 [ "$(image)" = "$NEW_IMAGE" ] || fail "moved to $(image), not $NEW_IMAGE"
 wait_for "the app answers after the move" app_answers
+# The move also gave the container the stop time and the setting the inner Docker's cleaning needs
+WANT_GRACE=120; [[ "$NEW_IMAGE" == *-qemu ]] && WANT_GRACE=180
+GRACE=$(docker inspect -f '{{.Config.StopTimeout}}' "$FULL")
+[ "$GRACE" = "$WANT_GRACE" ] || fail "the sandbox container's StopTimeout is $GRACE after the move, expected $WANT_GRACE"
+PRUNE_ENV=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$FULL" | grep -xE 'SLEEP_PRUNE=(on|off)' || true)
+[ -n "$PRUNE_ENV" ] || fail "no SLEEP_PRUNE in the sandbox container's environment after the move"
+pass "stop timeout ${GRACE}s and $PRUNE_ENV after the move"
 docker exec "$FULL" docker ps --format '{{.Names}} {{.Status}}'
 docker exec "$FULL" runc --version | head -1
 pass "moved from $OLD_TAG to $NEW_IMAGE"

@@ -1,5 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import yaml from 'js-yaml'
+import { composeCreate } from './compose'
 import { writeFileAtomic } from './atomicWrite'
 import { sandboxParent } from './sandboxPaths'
 import { splitTimestamp } from './logLines'
@@ -67,5 +69,39 @@ export async function keepLastPrune(name: string): Promise<void> {
     if (p) writeFileAtomic(path.join(dirOf(name), FILE), JSON.stringify(p))
   } catch (err) {
     console.warn(`[deep-sleep] ${name}: could not keep the last prune line:`, err instanceof Error ? err.message : String(err))
+  }
+}
+
+/** SLEEP_PRUNE in a compose file's sandbox service (map- or list-style environment); undefined when it has none. */
+export function sleepPruneOf(text: string): string | undefined {
+  const doc = yaml.load(text) as { services?: Record<string, { environment?: unknown } | undefined> } | null
+  const env = doc?.services?.sandbox?.environment
+  if (Array.isArray(env)) {
+    const e = env.find(x => typeof x === 'string' && x.startsWith('SLEEP_PRUNE='))
+    return typeof e === 'string' ? e.slice('SLEEP_PRUNE='.length) : undefined
+  }
+  const v = env && typeof env === 'object' ? (env as Record<string, unknown>).SLEEP_PRUNE : undefined
+  return v === undefined || v === null ? undefined : String(v)
+}
+
+/**
+ * Before a stopped sandbox starts again: when its container was made with another SLEEP_PRUNE than its compose file
+ * now has (Purgatorium's setting changed while it ran, see reconcileSleepPrune), the container is recreated from the
+ * file, still stopped, and the start that follows starts the new one. Its data is in volumes and stays. Call after
+ * keepLastPrune: the old container's log goes with it. A running container is never touched. Never throws: on a
+ * failure the sandbox starts with the setting it had.
+ */
+export async function recreateIfSleepPruneChanged(name: string, composePath: string): Promise<void> {
+  try {
+    const want = sleepPruneOf(fs.readFileSync(composePath, 'utf8'))
+    if (want === undefined) return
+    const c = await within((async () => (await import('./docker')).containerEnv(name))(), DOCKER_TIMEOUT_MS)
+    if (!c || c.running) return
+    const have = c.env.find(e => e.startsWith('SLEEP_PRUNE='))?.slice('SLEEP_PRUNE='.length)
+    if (have === want) return
+    console.log(`[sleep-prune] ${name}: SLEEP_PRUNE ${have ?? '(none)'} -> ${want}, recreating its container before the start`)
+    await composeCreate(composePath)
+  } catch (err) {
+    console.warn(`[sleep-prune] ${name}: could not apply SLEEP_PRUNE before the start:`, err instanceof Error ? err.message : String(err))
   }
 }

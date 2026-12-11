@@ -11,7 +11,7 @@ If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in t
 
 ## To the sleep cleaning
 
-The release that adds [cleaning a sandbox's inner Docker when it falls asleep](sleep-wake.md#cleaning-when-a-sandbox-falls-asleep) moves every sandbox to foxglove 0.13.2 when Purgatorium starts, which **recreates each sandbox once** (its data stays; a running one's apps are down for a few seconds). A stop can then take up to 90 seconds longer while the inner Docker cleans itself. `SLEEP_PRUNE=off` in `.env` keeps the old behaviour (no cleaning), though the longer time to stop stays.
+The release that adds [cleaning a sandbox's inner Docker when it falls asleep](sleep-wake.md#cleaning-when-a-sandbox-falls-asleep) moves every sandbox to foxglove 0.13.2 when Purgatorium starts, which **recreates each sandbox once** (its data stays; a running one's apps are down for a few seconds). A stop can then take up to 90 seconds longer while the inner Docker cleans itself. `SLEEP_PRUNE=off` in `.env` keeps the old behaviour (no cleaning), though the longer time to stop stays. Set it before that start and every sandbox is recreated with it. Changed later, it reaches the sandboxes at Purgatorium's next start: asleep ones are recreated without being started, ones in deep sleep take it with their compose file, and a running one takes it at its next wake, so the stop before that wake still cleans (or not) as before. A server restore from backups (`restore-backups`) makes each sandbox anew, with the current image, stop time and setting.
 
 ## To 0.21.10: a private registry
 

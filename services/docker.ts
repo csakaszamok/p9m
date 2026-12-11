@@ -57,6 +57,14 @@ export async function restartIfRunning(name: string): Promise<void> {
   await c.restart()
 }
 
+/** A container's environment (KEY=value) and whether it runs; null when there is no such container. */
+export async function containerEnv(name: string): Promise<{ running: boolean; env: string[] } | null> {
+  try {
+    const info = await docker.getContainer(name).inspect()
+    return { running: Boolean(info.State?.Running), env: info.Config?.Env ?? [] }
+  } catch { return null }
+}
+
 export async function getContainerIdByName(name: string): Promise<string> {
   const info = await docker.getContainer(name).inspect()
   return info.Id

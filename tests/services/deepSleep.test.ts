@@ -9,7 +9,7 @@ vi.mock('../../services/project', () => ({
   removeProjectContainers: vi.fn().mockResolvedValue(undefined),
   nudgeTraefik: vi.fn().mockResolvedValue(undefined)
 }))
-vi.mock('../../services/sleepPrune', () => ({ keepLastPrune: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('../../services/sleepPrune', () => ({ keepLastPrune: vi.fn().mockResolvedValue(undefined), recreateIfSleepPruneChanged: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../../services/lastRunning', () => ({ rememberLastRunning: vi.fn() }))
 vi.mock('../../services/sandboxPaths', async orig => (await import('../helpers/flatSandboxPaths')).flatSandboxPaths(orig))
 

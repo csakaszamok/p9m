@@ -4,7 +4,7 @@ import { sandboxMeta } from '../helpers/sandboxMeta'
 vi.mock('../../services/docker', () => ({ listManagedContainers: vi.fn().mockResolvedValue([]) }))
 let grants: Array<{ sandbox: string; grant: string }> = []
 vi.mock('../../services/appNames', async orig => ({ ...(await orig<typeof import('../../services/appNames')>()), allGrants: () => grants, allActiveGrants: () => grants }))
-vi.mock('../../services/sleepPrune', () => ({ keepLastPrune: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('../../services/sleepPrune', () => ({ keepLastPrune: vi.fn().mockResolvedValue(undefined), recreateIfSleepPruneChanged: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../../services/compose', () => ({ composeUp: vi.fn(), composeStart: vi.fn() }))
 let refusal: unknown = null
 vi.mock('../../services/quota', () => ({ reserveWake: vi.fn(async () => (refusal ? { ok: false, refusal } : { ok: true, release: () => {} })) }))
@@ -60,7 +60,7 @@ vi.mock('node:https', async () => {
 
 import { findSandboxDirByHost, wakeByHost, movedAppHost, primeSablierSession, cancelSablierPrime, sablierStopDone } from '../../services/wake'
 import { composeUp, composeStart } from '../../services/compose'
-import { keepLastPrune } from '../../services/sleepPrune'
+import { keepLastPrune, recreateIfSleepPruneChanged } from '../../services/sleepPrune'
 import { removeOnce } from '../../services/removing'
 import { listManagedContainers } from '../../services/docker'
 
@@ -175,6 +175,11 @@ describe('wakeByHost', () => {
     await vi.waitFor(() => expect(composeStart).toHaveBeenCalled())
     expect(keepLastPrune).toHaveBeenCalledWith('p9m-w9')
     expect(vi.mocked(keepLastPrune).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStart).mock.invocationCallOrder[0])
+    // then, still before the start, its container made anew when SLEEP_PRUNE changed while it ran
+    expect(recreateIfSleepPruneChanged).toHaveBeenCalledWith('p9m-w9', expect.stringMatching(/p9m-w9[\/]docker-compose\.yml$/))
+    const recreated = vi.mocked(recreateIfSleepPruneChanged).mock.invocationCallOrder.at(-1)!
+    expect(vi.mocked(keepLastPrune).mock.invocationCallOrder.at(-1)!).toBeLessThan(recreated)
+    expect(recreated).toBeLessThan(vi.mocked(composeStart).mock.invocationCallOrder.at(-1)!)
   })
 
   it('lets the next request retry after compose up failed', async () => {
@@ -271,7 +276,7 @@ describe('wakeByHost: every wake through p9m', () => {
     vi.mocked(listManagedContainers).mockResolvedValue([sandboxMeta({ name: 'p9m-zz', owner: 'u@x', template: 't', status: 'exited', container_id: 'x', created_at: '' })] as never)
     vi.mocked(composeStart).mockReturnValue(new Promise(() => {}))
     expect(await wakeByHost('zz-web.lvh.me')).toEqual({ result: 'started', name: 'p9m-zz', from: 'asleep' })
-    expect(composeStart).toHaveBeenCalledWith('/opt/sandboxes/admin/p9m-zz/docker-compose.yml')
+    await vi.waitFor(() => expect(composeStart).toHaveBeenCalledWith('/opt/sandboxes/admin/p9m-zz/docker-compose.yml'))
     expect(composeUp).not.toHaveBeenCalled()
   })
 

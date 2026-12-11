@@ -17,7 +17,7 @@ env:
 jobs:
   e2e:
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Docker Hub's pull limit for anonymous pulls is shared by GitHub's runners (429 on the base image);
@@ -95,7 +95,7 @@ jobs:
         run: bash tests/image-migration.sh
 
       - name: tests/sleep-prune.sh (a sandbox cleans its inner Docker when it falls asleep, and keeps its data)
-        timeout-minutes: 20
+        timeout-minutes: 30
         run: bash tests/sleep-prune.sh
 
       - name: tests/app-streaming.sh (Server-Sent Events and chunked streams reach the client as they are written)

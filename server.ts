@@ -14,7 +14,7 @@ import { syncTlsConfig } from "./services/tlsConfig";
 import { migrateHostPaths } from "./services/pathMigration";
 import { migrateAppsDomain } from "./services/appsDomainMigration";
 import { migrateReadOnlyMounts } from "./services/mountMigration";
-import { migrateSandboxImage } from "./services/imageMigration";
+import { migrateSandboxImage, reconcileSleepPrune } from "./services/imageMigration";
 import { migrateIsolatedNetwork } from "./services/networkMigration";
 import { migrateLogLimits } from "./services/logMigration";
 import { migrateVhostTimeout } from "./services/uploadTimeoutMigration";
@@ -389,6 +389,8 @@ const migrate = () => migrateHostPaths().catch(err => console.error("[paths] mig
   .then(() => migrateReadOnlyMounts()).catch(err => console.error("[mounts] migration failed:", err))
   .then(() => migrateIsolatedNetwork()).catch(err => console.error("[network] migration failed:", err))
   .then(() => migrateSandboxImage()).catch(err => console.error("[image] migration failed:", err))
+  // SLEEP_PRUNE changed in .env since: the sandboxes the image migration did not just move get it
+  .then(() => reconcileSleepPrune()).catch(err => console.error("[sleep-prune] reconcile failed:", err))
   .then(() => migrateLogLimits()).catch(err => console.error("[logs] migration failed:", err))
   .then(() => migrateVhostTimeout()).catch(err => console.error("[timeout] migration failed:", err));
 // Around them: sandboxes an earlier Purgatorium had stopped for a backup are let go, and started again once migrated
