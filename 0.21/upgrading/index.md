@@ -9,6 +9,10 @@ docker compose pull && docker compose up -d
 
 If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in the [changelog](https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md).
 
+## To the sleep cleaning
+
+The release that adds [cleaning a sandbox's inner Docker when it falls asleep](https://csakaszamok.github.io/p9m/0.21/sleep-wake/#cleaning-when-a-sandbox-falls-asleep) moves every sandbox to foxglove 0.13.2 when Purgatorium starts, which **recreates each sandbox once** (its data stays; a running one's apps are down for a few seconds). A stop can then take up to 90 seconds longer while the inner Docker cleans itself. `SLEEP_PRUNE=off` in `.env` keeps the old behaviour (no cleaning), though the longer time to stop stays. Set it before that start and every sandbox is recreated with it. Changed later, it reaches the sandboxes at Purgatorium's next start: asleep ones are recreated without being started, ones in deep sleep take it with their compose file, and a running one takes it at its next wake, so the stop before that wake still cleans (or not) as before. A server restore from backups (`restore-backups`) makes each sandbox anew, with the current image, stop time and setting.
+
 ## To 0.21.10: a private registry
 
 Until now anyone who reached `registry.<domain>` could pull, without a login, a sandbox's image that passed the secret scan. Now pulling needs a login, **but `.env` usually still says otherwise**: earlier versions wrote `REGISTRY_PUBLIC_PULL=true` into it. Set it to `false`, download the new `docker-compose.yml`, and run `docker compose up -d`. While it is on, Purgatorium warns at each start.

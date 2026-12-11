@@ -1935,6 +1935,11 @@
 <td>How often Purgatorium looks for sandboxes to take into deep sleep</td>
 </tr>
 <tr>
+<td><code>SLEEP_PRUNE</code></td>
+<td><code>on</code></td>
+<td>When a sandbox falls asleep (or is put into deep sleep), its inner Docker removes the dangling images and the whole build cache while it stops. Tagged images, containers and volumes stay. It adds up to 90 seconds to a stop on a big sandbox (the sandbox container gets 2 minutes to stop, 3 for <code>qemu</code>, where it used to get 40 seconds). <code>off</code> skips the cleaning; the longer stop time stays. A change reaches the existing sandboxes when Purgatorium next starts (<code>docker compose up -d</code> after editing <code>.env</code>): the compose file of each one gets the new value; an asleep sandbox's container is recreated, still asleep (it is not started), and one in deep sleep takes it with the file. A sandbox running then keeps the old value until it next sleeps and wakes: the stop before that wake still cleans (or not) as before, and the wake recreates its container with the new value (its data stays). New sandboxes take the value they are made with. See <a href="../sleep-wake/#cleaning-when-a-sandbox-falls-asleep">Sleep and wake</a></td>
+</tr>
+<tr>
 <td><code>HOST_SANDBOXES_DIR</code></td>
 <td>auto-detected</td>
 <td>Host path of <code>opt/sandboxes</code> (every sandbox's compose file mounts from it). Set it only if auto-detection fails</td>
