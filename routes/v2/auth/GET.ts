@@ -22,7 +22,7 @@ async function whoIs(authHeader: string): Promise<Who | null> {
   if (admin && isAdminToken(password, admin)) return { kind: 'admin' }
   if (password.startsWith('p9m_')) {
     const t = resolveToken(password)
-    if (!t) return null
+    if (!t || t.creator) return null // a creator token is no registry credential
     return t.sandbox ? { kind: 'sandbox', raw: rawNameOf(t.sandbox) ?? t.sandbox } : { kind: 'owner', owner: t.owner }
   }
   const hash = registryHashOf(user)

@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 type S = { name: string; owner: string; status: string }
 let server: S[] = []
 vi.mock('../../services/sandbox', () => ({ sandboxService: { listSandboxStates: vi.fn(async () => server) } }))
-vi.mock('../../services/access', () => ({ visibleSandboxStates: vi.fn(async (p: { sub: string }) => server.filter(s => s.owner === p.sub)) }))
+vi.mock('../../services/access', () => ({ ownerView: (p: unknown) => p, visibleSandboxStates: vi.fn(async (p: { sub: string }) => server.filter(s => s.owner === p.sub)) }))
 
 const { quotaMax, reservedFor, reserveSandboxSlot, wakeRefusal, runningLimit } = await import('../../services/quota')
 const user = (sub: string) => ({ sub, role: 'user' as const, via: 'session' as const })
