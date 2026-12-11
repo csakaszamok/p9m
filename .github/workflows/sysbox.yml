@@ -2,12 +2,26 @@ name: Sysbox
 
 # The sysbox runtime end to end on a Linux host: installs sysbox on the runner, starts the stack with
 # DEFAULT_RUNTIME=sysbox and runs a new sandbox, the sleep/wake, archive, streaming, copy, export and backup scripts against it. A few minutes, but
-# on every pull request: a new sandbox that never started (0.16-0.18) passed every unit test.
+# before every release: a new sandbox that never started (0.16-0.18) passed every unit test.
 on:
   workflow_dispatch:
+  # A pull request runs it only with the e2e label: the fast checks (CI) run on every one, and this full run on
+  # release/** after the merge, once for everything merged since (a newer push cancels the run before it). main only
+  # gets commits release/** already ran.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
-    branches: [main, 'release/**']
+    branches: ['release/**']
+    paths-ignore:
+      - 'docs/**'
+      - 'mkdocs.yml'
+      - '**/*.md'
+      - '.github/workflows/docs.yml'
+      - '.github/dependabot.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 env:
   HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}
@@ -16,6 +30,7 @@ env:
 
 jobs:
   e2e:
+    if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'e2e') && (github.event.action != 'labeled' || github.event.label.name == 'e2e'))
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
