@@ -371,6 +371,8 @@ export const sandboxService = {
       memory: memoryForCompose((limits ?? resourceDefaults().limits).memory),
       // The inner Docker's disk in MiB: only the qemu runtime uses it (VM_DOCKER_DISK_MB)
       disk_mb: String(Math.round(diskDefault().bytes / 1024 ** 2)),
+      // SLEEP_PRUNE=off: the inner Docker keeps its dangling images and build cache when the sandbox stops
+      sleep_prune: process.env.SLEEP_PRUNE === 'off' ? 'off' : 'on',
     }
     const registryPassword = crypto.randomBytes(16).toString('hex')
     fs.writeFileSync(`${dir}/registry.hash`, await hashPassword(registryPassword))

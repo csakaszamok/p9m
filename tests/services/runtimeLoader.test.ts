@@ -17,6 +17,19 @@ function expectSshMounts(name: string) {
   expect(sb).toMatchObject({ cpus: '${cpus}', mem_limit: '${memory}', memswap_limit: '${memory}' })
 }
 
+// The inner Docker cleans itself when the sandbox stops (prune-on-stop): time to do it, and the setting
+describe('the runtimes give the inner Docker time to clean itself when the sandbox stops', () => {
+  const grace = { dind: '2m', kata: '2m', qemu: '3m', sysbox: '2m' }
+  for (const [name, want] of Object.entries(grace)) {
+    it(name, () => {
+      const sb = loadRuntime(name, DIR).docker_compose.services as Record<string, { stop_grace_period?: string; environment?: Record<string, string>; image?: string }>
+      expect(sb.sandbox.stop_grace_period).toBe(want)
+      expect(sb.sandbox.environment?.SLEEP_PRUNE).toBe('${sleep_prune}')
+      expect(sb.sandbox.image).toMatch(/foxglove:0\.13\.2-/)
+    })
+  }
+})
+
 // On traefik-net a sandbox reached every other sandbox's ports: it is on its own network, frps there under its name
 describe('the runtimes keep a sandbox off the network the sandboxes share', () => {
   for (const name of ['dind', 'kata', 'qemu', 'sysbox']) {
@@ -93,7 +106,7 @@ describe('loadRuntime', () => {
     expect(Object.keys(s)).toEqual(['sandbox', 'frps', 'socat'])
     for (const key of ['privileged', 'runtime', 'cap_add', 'security_opt', 'device_cgroup_rules', 'depends_on'] as const) expect(s.sandbox[key], key).toBeUndefined()
     expect(s.sandbox.devices).toEqual(['/dev/kvm'])
-    expect(s.sandbox.stop_grace_period).toBe('40s')
+    expect(s.sandbox.stop_grace_period).toBe('3m')
     expect(s.sandbox.environment?.DNS_SERVER).toBeUndefined()
     expect(s.sandbox.environment?.VM_DOCKER_DISK_MB).toBe('${disk_mb}')
     expect(s.sandbox.labels).toMatchObject({ 'p9m.exec': 'p9m-vm-exec', 'p9m.guest-root': '/vm/rootfs', 'p9m.runtime': '${runtime_name}', 'p9m.ssh': 'true' })

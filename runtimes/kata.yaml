@@ -7,7 +7,7 @@ description: "Kata Containers: each sandbox in its own VM (Cloud Hypervisor; nee
 docker_compose:
   services:
     sandbox:
-      image: ghcr.io/csakaszamok/foxglove:0.13.0-kata
+      image: ghcr.io/csakaszamok/foxglove:0.13.2-kata
       container_name: ${name}
       runtime: kata
       # Not privileged: under Docker that passes every host device into the VM. These give guest root what dockerd
@@ -15,11 +15,16 @@ docker_compose:
       cap_add: [ALL]
       security_opt: [seccomp=unconfined, apparmor=unconfined, systempaths=unconfined]
       device_cgroup_rules: ['a *:* rwm']
+      # Time for the inner Docker to clean itself (dangling images, build cache: prune-on-stop) and stop its containers
+      # before the container is killed
+      stop_grace_period: 2m
       environment:
         FRP_SERVER_ADDR: "${name}-frps"
         FRP_SERVER_PORT: "65000"
         FRP_TOKEN: "${frp_token}"
         BASE_DOMAIN: "${host_domain}"
+        # on: the inner Docker removes dangling images and build cache when the sandbox stops; off: it does not
+        SLEEP_PRUNE: "${sleep_prune}"
         # Docker's embedded DNS (127.0.0.11) is unreachable from the guest: the image points resolv.conf at the dns
         # service, which forwards to it, so the sandbox and its inner containers resolve names as under sysbox
         DNS_SERVER: "${dns_ip}"

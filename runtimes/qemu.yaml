@@ -9,18 +9,21 @@ description: "QEMU: each sandbox in its own VM, in an unprivileged container (Wi
 docker_compose:
   services:
     sandbox:
-      image: ghcr.io/csakaszamok/foxglove:0.13.1-qemu
+      image: ghcr.io/csakaszamok/foxglove:0.13.2-qemu
       container_name: ${name}
       # Not privileged, and no capabilities, security options or device rules added: the VM, not the container, is
       # what the guest's root runs in. KVM is the only device it gets
       devices: ["/dev/kvm"]
-      # Time for the guest's dockerd to stop its containers before the power-off
-      stop_grace_period: 40s
+      # Time for the guest's dockerd to clean itself (dangling images, build cache: prune-on-stop) and stop its
+      # containers before the power-off
+      stop_grace_period: 3m
       environment:
         FRP_SERVER_ADDR: "${name}-frps"
         FRP_SERVER_PORT: "65000"
         FRP_TOKEN: "${frp_token}"
         BASE_DOMAIN: "${host_domain}"
+        # on: the inner Docker removes dangling images and build cache when the sandbox stops; off: it does not
+        SLEEP_PRUNE: "${sleep_prune}"
         # Size of the file holding the inner Docker's data (MiB): made on first start, grown at a boot when raised
         VM_DOCKER_DISK_MB: "${disk_mb}"
       volumes:
