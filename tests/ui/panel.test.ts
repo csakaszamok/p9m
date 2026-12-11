@@ -567,6 +567,19 @@ describe('Apps: an unusable p9m.image', () => {
   })
 })
 
+describe('Details: what the last cleaning freed', () => {
+  it('shows the prune line without its tag and the time ago; no row without it', () => {
+    const s = { ...running, last_prune: { at: '2026-10-04T13:00:00Z', line: '[p9m-prune] freed 9.8GB (images 8.1GB, build cache 1.7GB)' } }
+    const d = panelOf(P.renderPanel(s, ctx), 'settings')
+    expect(d).toContain('Last cleaned when it stopped:')
+    expect(d).toContain('freed 9.8GB (images 8.1GB, build cache 1.7GB)')
+    expect(d).not.toContain('[p9m-prune]')
+    expect(d).toContain('(2 h ago)')
+    expect(panelOf(P.renderPanel({ ...running, last_prune: null }, ctx), 'settings')).not.toContain('Last cleaned')
+    expect(panelOf(P.renderPanel(running, ctx), 'settings')).not.toContain('Last cleaned')
+  })
+})
+
 describe('Details: when it last ran', () => {
   const asleep = { ...running, status: 'exited', stops_at: null, deep_sleep_at: '2026-10-11T15:00:00Z', last_running_at: '2026-09-13T15:00:00Z', last_running_estimated: false }
   it('asleep: "Last ran 3 weeks ago" on the Details tab, the exact time on hover; not in the header', () => {

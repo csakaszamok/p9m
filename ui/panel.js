@@ -320,6 +320,7 @@
       kv('Last ran', s.status === 'running' ? 'now (running)'
         : s.last_running_at ? `<span title="${esc(new Date(s.last_running_at).toLocaleString())}">${s.last_running_estimated ? '~' : ''}${esc(ago(s.last_running_at, ctx.now))}</span>`
         : '<span class="muted">unknown</span>'),
+      ...(s.last_prune ? [kv('Last cleaned when it stopped:', `${esc(s.last_prune.line.replace(/^\[p9m-prune\] ?/, ''))} <span class="muted" title="${esc(new Date(s.last_prune.at).toLocaleString())}">(${esc(ago(s.last_prune.at, ctx.now))})</span>`)] : []),
       ...((s.status === 'exited' || s.status === 'created') && s.deep_sleep_after !== 'off' && s.deep_sleep_at
         ? [kv('Deep sleep', `in ${countdown(s.deep_sleep_at, ctx.now)}`)] : []),
       kv('Sleep', sleep),

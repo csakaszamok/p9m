@@ -6,6 +6,7 @@ import { parseDuration } from './duration'
 import { sandboxParent } from './sandboxPaths'
 import { rememberLastRunning } from './lastRunning'
 import { holdOf, resumeDone } from './hold'
+import { keepLastPrune } from './sleepPrune'
 
 export type SandboxStateLike = SandboxState
 
@@ -45,6 +46,8 @@ export function asleepSince(state: Pick<SandboxState, 'status' | 'finishedAt' | 
 /** Containers and network down, volumes and files kept; the next request (or Wake) rebuilds it. */
 async function takeDown(name: string): Promise<void> {
   const composePath = `${sandboxParent(name)}/${name}/docker-compose.yml`
+  // The log of its container goes with it: keep the last prune line first
+  await keepLastPrune(name)
   if (fs.existsSync(composePath)) await composeDown(composePath)
   await removeProjectContainers(name)
   await nudgeTraefik()
