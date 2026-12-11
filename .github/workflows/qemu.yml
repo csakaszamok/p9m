@@ -19,7 +19,7 @@ env:
 jobs:
   e2e:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Docker Hub's pull limit for anonymous pulls is shared by GitHub's runners (429 on the base image);
@@ -104,6 +104,10 @@ jobs:
 
       - name: tests/deep-sleep.sh (idle, asleep, deep sleep, woken by one request)
         run: bash tests/deep-sleep.sh
+
+      - name: tests/sleep-prune.sh (a sandbox cleans its inner Docker when it falls asleep, and keeps its data)
+        timeout-minutes: 30
+        run: bash tests/sleep-prune.sh
 
       - name: tests/isolation.sh (one sandbox's apps cannot reach another's)
         run: bash tests/isolation.sh

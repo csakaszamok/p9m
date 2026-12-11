@@ -1,11 +1,12 @@
 import fs from 'fs'
 import { listManagedContainers, getSandboxState, type SandboxState } from './docker'
-import { composeDown } from './compose'
+import { composeDown, composeStop } from './compose'
 import { removeProjectContainers, nudgeTraefik } from './project'
 import { parseDuration } from './duration'
 import { sandboxParent } from './sandboxPaths'
 import { rememberLastRunning } from './lastRunning'
 import { holdOf, resumeDone } from './hold'
+import { keepLastPrune } from './sleepPrune'
 
 export type SandboxStateLike = SandboxState
 
@@ -45,7 +46,12 @@ export function asleepSince(state: Pick<SandboxState, 'status' | 'finishedAt' | 
 /** Containers and network down, volumes and files kept; the next request (or Wake) rebuilds it. */
 async function takeDown(name: string): Promise<void> {
   const composePath = `${sandboxParent(name)}/${name}/docker-compose.yml`
-  if (fs.existsSync(composePath)) await composeDown(composePath)
+  const there = fs.existsSync(composePath)
+  // Stopped first, with the service's own grace period: its prune line is written during the stop. Then the
+  // line is kept, as the log goes with the container.
+  if (there) await composeStop(composePath).catch(err => console.warn(`[deep-sleep] ${name}: stop before down failed:`, errMsg(err)))
+  await keepLastPrune(name)
+  if (there) await composeDown(composePath)
   await removeProjectContainers(name)
   await nudgeTraefik()
 }

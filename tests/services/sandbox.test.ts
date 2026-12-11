@@ -354,7 +354,7 @@ describe('sandbox service', () => {
   const written = (name: string, file: string) => vi.mocked(fs.writeFileSync).mock.calls
     .find(c => /^\/opt\/sandboxes\/[^/]+\//.test(String(c[0])) && String(c[0]).endsWith(`/${name}/${file}`))?.[1] as string | undefined
   // ${…} that Purgatorium itself fills in; anything else is left for docker compose
-  const OURS = /\$\{(name|raw_name|template_name|runtime_name|compose_source|created_at|host_users_dir|host_domain|frp_token|frps_api_auth|idle_timeout|deep_sleep_after|owner|demo_password|cpus|memory|disk_mb|subnet|ip_range|dns_ip|portainer_[a-z_]+)\}/
+  const OURS = /\$\{(name|raw_name|template_name|runtime_name|compose_source|created_at|host_users_dir|host_domain|frp_token|frps_api_auth|idle_timeout|deep_sleep_after|owner|demo_password|cpus|memory|disk_mb|sleep_prune|subnet|ip_range|dns_ip|portainer_[a-z_]+)\}/
 
   it("gives a new sandbox's frps API a password, which socat's health check uses", async () => {
     vi.mocked(fs.writeFileSync).mockClear()
@@ -466,7 +466,7 @@ describe('sandbox service', () => {
     const sb = doc.services.sandbox
     for (const key of ['privileged', 'runtime', 'cap_add', 'security_opt', 'device_cgroup_rules']) expect(sb[key], key).toBeUndefined()
     expect(sb.devices).toEqual(['/dev/kvm'])
-    expect(sb.stop_grace_period).toBe('40s')
+    expect(sb.stop_grace_period).toBe('3m')
     expect(doc.services.dns).toBeUndefined()
     expect(sb.environment.DNS_SERVER).toBeUndefined()
     expect(Object.keys(doc.networks)).toEqual(['traefik-net'])
@@ -523,6 +523,20 @@ describe('sandbox service', () => {
     expect(COREFILE).toBe('.:53 {\n  forward . 127.0.0.11\n  cache 5\n  errors\n}\n')
     await sandboxService.createSandbox('cf2', false, undefined, undefined, 'admin', 'starter', 'dind')
     expect(written('p9m-cf2', 'Corefile')).toBeUndefined()
+  }, 60000)
+
+  it.each([['off', 'off'], [undefined, 'on'], ['on', 'on'], ['whatever', 'on']])('SLEEP_PRUNE=%s: the sandbox gets SLEEP_PRUNE "%s"', async (setting, want) => {
+    const saved = process.env.SLEEP_PRUNE
+    if (setting === undefined) delete process.env.SLEEP_PRUNE; else process.env.SLEEP_PRUNE = setting
+    vi.mocked(fs.writeFileSync).mockClear()
+    try {
+      await sandboxService.createSandbox('sp1', false, undefined, undefined, 'admin', 'starter', 'dind')
+      const outer = written('p9m-sp1', 'docker-compose.yml')!
+      const sb = (yaml.load(outer) as { services: { sandbox: { environment: Record<string, string> } } }).services.sandbox
+      expect(sb.environment.SLEEP_PRUNE).toBe(want)
+    } finally {
+      if (saved === undefined) delete process.env.SLEEP_PRUNE; else process.env.SLEEP_PRUNE = saved
+    }
   }, 60000)
 
   it('subnet pool exhausted: a kata create is refused before anything is written', async () => {

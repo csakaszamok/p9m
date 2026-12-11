@@ -4,6 +4,12 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+Upgrading: pull the new version as usual. **Every sandbox is recreated once** at Purgatorium's start, because the image migration moves it to foxglove 0.13.2 and gives its container the longer stop time (a running sandbox's apps are down for the few seconds that takes; its data stays). A stop can then take up to 90 seconds longer while the inner Docker cleans itself: 2 minutes for the sandbox container to stop (3 minutes under `qemu`; it was 40 seconds there). `SLEEP_PRUNE=off` in `.env` keeps the old behaviour (no cleaning), though the longer stop time stays. Changing `SLEEP_PRUNE` later reaches the sandboxes at Purgatorium's next start: asleep ones are recreated without being started, ones in deep sleep take it with their compose file, and a running one at its next wake (the stop before that wake still cleans, or not, as before).
+
+### Added
+
+- **A sandbox cleans its inner Docker when it falls asleep.** Its inner Docker removes the dangling images (never tagged ones, never one a container uses; `docker image prune -f`) and the whole build cache (`docker builder prune -af`) while the sandbox stops, whether Sablier stopped it or it was put into deep sleep: on one host, 11 GB of 49 GB of inner Docker data was build cache and most of the rest unused dangling images. Containers, volumes and tagged images are not touched. The panel's **Details** tab shows what the last cleaning freed (*Last cleaned when it stopped*; `last_prune` in `GET /sandboxes/:name`), also after deep sleep. `SLEEP_PRUNE=off` switches it off. See [Sleep and wake](https://csakaszamok.github.io/p9m/latest/sleep-wake/#cleaning-when-a-sandbox-falls-asleep).
+
 ### Changed
 
 - **New sandboxes are made faster: without a starter stack by default, and without waiting for a router they do not need.** `DEFAULT_TEMPLATE` is `empty` when unset (it was `starter`, the hello app): a create no longer waits for the sandbox's inner Docker to start and pull and run the app, which took most of the time on a busy host (31-36 s with it, against the inner Docker starting 13-15 s after the sandbox); a create with no app to answer no longer waits for its router either, which came only after frpc's readiness marker had been online for 15 s. The `starter` template stays, for a request or a `DEFAULT_TEMPLATE` that names it. **An `.env` from an earlier `env.example` has `DEFAULT_TEMPLATE=starter`**: remove the line, or set it to `empty`, to get the quicker default.

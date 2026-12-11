@@ -4,11 +4,12 @@ vi.mock('../../services/docker', () => ({
   listManagedContainers: vi.fn(),
   getSandboxState: vi.fn()
 }))
-vi.mock('../../services/compose', () => ({ composeDown: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('../../services/compose', () => ({ composeDown: vi.fn().mockResolvedValue(undefined), composeStop: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../../services/project', () => ({
   removeProjectContainers: vi.fn().mockResolvedValue(undefined),
   nudgeTraefik: vi.fn().mockResolvedValue(undefined)
 }))
+vi.mock('../../services/sleepPrune', () => ({ keepLastPrune: vi.fn().mockResolvedValue(undefined), recreateIfSleepPruneChanged: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../../services/lastRunning', () => ({ rememberLastRunning: vi.fn() }))
 vi.mock('../../services/sandboxPaths', async orig => (await import('../helpers/flatSandboxPaths')).flatSandboxPaths(orig))
 
@@ -20,10 +21,11 @@ vi.mock('fs', async (orig) => {
 
 import { isDeepSleepDue, runDeepSleepOnce, deepSleepIntervalMs, deepSleepNow, type SandboxStateLike } from '../../services/deepSleep'
 import { listManagedContainers, getSandboxState } from '../../services/docker'
-import { composeDown } from '../../services/compose'
+import { composeDown, composeStop } from '../../services/compose'
 import { nudgeTraefik, removeProjectContainers } from '../../services/project'
 import { sandboxMeta } from '../helpers/sandboxMeta'
 import { rememberLastRunning } from '../../services/lastRunning'
+import { keepLastPrune } from '../../services/sleepPrune'
 
 const NOW = new Date('2026-10-10T12:00:00Z')
 const state = (over: Partial<SandboxStateLike> = {}): SandboxStateLike => ({
@@ -121,6 +123,19 @@ describe('deepSleepNow', () => {
     expect(composeDown).toHaveBeenCalledWith('/opt/sandboxes/admin/p9m-shop/docker-compose.yml')
     expect(removeProjectContainers).toHaveBeenCalledWith('p9m-shop')
     expect(nudgeTraefik).toHaveBeenCalled()
+  })
+  it('keeps the last prune line before the containers go', async () => {
+    vi.mocked(getSandboxState).mockResolvedValue(state({ status: 'running' }))
+    await deepSleepNow('p9m-shop')
+    expect(keepLastPrune).toHaveBeenCalledWith('p9m-shop')
+    expect(vi.mocked(composeStop).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(keepLastPrune).mock.invocationCallOrder[0])
+    expect(vi.mocked(keepLastPrune).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeDown).mock.invocationCallOrder[0])
+  })
+  it('goes down even when the stop failed', async () => {
+    vi.mocked(getSandboxState).mockResolvedValue(state({ status: 'running' }))
+    vi.mocked(composeStop).mockRejectedValueOnce(new Error('stuck'))
+    await deepSleepNow('p9m-shop')
+    expect(composeDown).toHaveBeenCalled()
   })
   it('goes down even when its state cannot be read', async () => {
     vi.mocked(getSandboxState).mockRejectedValue(new Error('docker down'))

@@ -25,6 +25,7 @@ import { sandboxName, rawNameOf, readLabel } from './naming'
 import { sessionDurationOf, cappedSleepDefault } from './sleepSettings'
 import { listManagedContainers, resolveHostSandboxesDir, execRun, justStarted, dockerSubnets, type SandboxMeta } from './docker'
 import { sandboxDir, sandboxParent, listSandboxDirs, newSandboxDir, archiveRoot, ownerDirName, ownerOfCompose, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from './sandboxPaths'
+import { keepLastPrune, recreateIfSleepPruneChanged } from './sleepPrune'
 import { composeUp, composeStop, composeStart, composeDown, composeUpInner } from './compose'
 import { concurrency } from './concurrency'
 import { removeOnce, refuseIfRemoving } from './removing'
@@ -160,7 +161,8 @@ async function startContainers(name: string, status: string): Promise<void> {
   markWoken(name)
   // Deep sleep removed the containers: recreate them instead of starting
   if (status === 'deep_sleep') await composeUp(composePath)
-  else await composeStart(composePath)
+  // A SLEEP_PRUNE changed while it ran: its container is made anew from the file first (data in volumes)
+  else { await keepLastPrune(name); await recreateIfSleepPruneChanged(name, composePath); await composeStart(composePath) }
 }
 
 /** The sandbox's containers' logs, rotated: an app that logs without end must not fill the sandbox's disk. */
@@ -371,6 +373,8 @@ export const sandboxService = {
       memory: memoryForCompose((limits ?? resourceDefaults().limits).memory),
       // The inner Docker's disk in MiB: only the qemu runtime uses it (VM_DOCKER_DISK_MB)
       disk_mb: String(Math.round(diskDefault().bytes / 1024 ** 2)),
+      // SLEEP_PRUNE=off: the inner Docker keeps its dangling images and build cache when the sandbox stops
+      sleep_prune: process.env.SLEEP_PRUNE === 'off' ? 'off' : 'on',
     }
     const registryPassword = crypto.randomBytes(16).toString('hex')
     fs.writeFileSync(`${dir}/registry.hash`, await hashPassword(registryPassword))
@@ -562,6 +566,8 @@ export const sandboxService = {
     markWoken(name) // while it restarts, its address reaches p9m: a waiting page
     await cancelSablierPrime(name)
     try { await composeStop(`${dirOf(name)}/docker-compose.yml`) } finally { sablierStopDone(name) }
+    await keepLastPrune(name)
+    await recreateIfSleepPruneChanged(name, `${dirOf(name)}/docker-compose.yml`)
     try { await composeStart(`${dirOf(name)}/docker-compose.yml`) } catch (err) {
       if (err instanceof HeldError) wakeAfterHold(name) // held since the stop: started afterwards
       throw err

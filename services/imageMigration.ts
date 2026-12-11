@@ -7,9 +7,10 @@ import { skipHeld } from './hold'
 import { runtimeImages } from './networkMigration'
 import { DOCKER_LOGS } from './sandbox'
 import { kataNewEnough, kataVersion, MIN_KATA } from './kataVersion'
+import { keepLastPrune, sleepPruneOf } from './sleepPrune'
 import { MIN_SYSBOX, sysboxNewEnough, sysboxVersion, versionText } from './sysboxVersion'
 
-type Compose = { services?: Record<string, { image?: unknown } | undefined> }
+type Compose = { services?: Record<string, { image?: unknown; stop_grace_period?: unknown; environment?: unknown } | undefined> }
 
 /** foxglove's version from an image tag (`…/foxglove:0.11.0-sysbox` → [0, 11, 0]); null for any other image. */
 export function foxgloveVersion(image: unknown): number[] | null {
@@ -33,6 +34,45 @@ export function withCurrentImage(text: string, images: Record<string, string>): 
   if (!sandbox || !have || !want || !wantVersion || older(have, wantVersion) >= 0) return null
   sandbox.image = want
   return yaml.dump(doc, { lineWidth: -1 })
+}
+
+/** The stop grace period each runtime's compose gives the sandbox container (runtimes/*.yaml): time for the inner Docker to clean itself. */
+export const STOP_GRACE: Record<string, string> = { sysbox: '2m', kata: '2m', dind: '2m', qemu: '3m' }
+
+/** Seconds in a compose duration (`40s`, `2m`, `1m30s`, `1h`); null when it is none (a number, `1.5m`, empty, ...). */
+export function durationSeconds(value: unknown): number | null {
+  const m = typeof value === 'string' ? /^(?:(\d+)h)?(?:(\d+)m(?!s))?(?:(\d+)s)?$/.exec(value.trim()) : null
+  if (!m || !(m[1] || m[2] || m[3])) return null
+  return Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0)
+}
+
+/**
+ * A sandbox's compose file with what its inner Docker needs to clean itself when the sandbox stops: the sandbox
+ * service's stop_grace_period at its runtime's value (kept when longer; an unreadable one is replaced) and
+ * SLEEP_PRUNE set to `setting`. The runtime is the image tag's suffix (-sysbox, -kata, -dind, -qemu); an image of
+ * another kind keeps its grace period. The text unchanged when both are already right (or there is no sandbox service).
+ */
+export function withSleepPrune(text: string, setting: 'on' | 'off'): string {
+  const doc = yaml.load(text) as Compose | null
+  const sandbox = doc?.services?.sandbox
+  if (!sandbox) return text
+  let changed = false
+  const kind = typeof sandbox.image === 'string' ? /-(\w+)$/.exec(sandbox.image)?.[1] : undefined
+  const grace = kind ? STOP_GRACE[kind] : undefined
+  if (grace) {
+    const have = durationSeconds(sandbox.stop_grace_period)
+    if (have === null || have < durationSeconds(grace)!) { sandbox.stop_grace_period = grace; changed = true }
+  }
+  const env = sandbox.environment
+  if (Array.isArray(env)) {
+    const i = env.findIndex(e => typeof e === 'string' && e.startsWith('SLEEP_PRUNE='))
+    if (i < 0) { env.push(`SLEEP_PRUNE=${setting}`); changed = true }
+    else if (env[i] !== `SLEEP_PRUNE=${setting}`) { env[i] = `SLEEP_PRUNE=${setting}`; changed = true }
+  } else {
+    const map = (env && typeof env === 'object' ? env : {}) as Record<string, unknown>
+    if (map.SLEEP_PRUNE !== setting) { map.SLEEP_PRUNE = setting; sandbox.environment = map; changed = true }
+  }
+  return changed ? yaml.dump(doc, { lineWidth: -1 }) : text
 }
 
 /** daemon.json with log rotation for the sandbox's containers, when it has no log settings of its own; null otherwise. */
@@ -77,7 +117,11 @@ export async function migrateSandboxImage(flatDir?: string, allImages: Record<st
     let original: string
     try { original = fs.readFileSync(composePath, 'utf8') } catch { continue }
     let next: string | null
-    try { next = withCurrentImage(original, images) } catch { continue }
+    try {
+      next = withCurrentImage(original, images)
+      // in the same write: the recreate that follows applies the image, the grace period and the setting together
+      if (next !== null) next = withSleepPrune(next, sleepPruneSetting())
+    } catch { continue }
     let daemon: string | null = null
     try { daemon = fs.readFileSync(daemonPath, 'utf8') } catch { /* none */ }
     const rotated = daemon === null ? null : withLogRotation(daemon)
@@ -104,4 +148,49 @@ export async function migrateSandboxImage(flatDir?: string, allImages: Record<st
     }
   }
   return migrated
+}
+
+/** Purgatorium's SLEEP_PRUNE as written into compose files. */
+export const sleepPruneSetting = (): 'on' | 'off' => process.env.SLEEP_PRUNE === 'off' ? 'off' : 'on'
+
+/** Container states in which a recreate leaves the sandbox as it was: stopped. Anything else may be running. */
+const STOPPED = new Set(['exited', 'created', 'dead'])
+
+/**
+ * Sandboxes whose compose file has another SLEEP_PRUNE than Purgatorium's (it was changed in .env since): the file
+ * gets the current one (and the grace period, withSleepPrune). An asleep sandbox's container is recreated from it,
+ * still stopped (never started: its last prune line is kept first, the old container's log goes with it); a
+ * deep-sleeping one has no containers and only gets the file; a running one only gets the file, and its container is
+ * made anew at its next wake (recreateIfSleepPruneChanged), so the stop before that cleans with the old setting.
+ * A file without SLEEP_PRUNE (a sandbox the image migration has not moved yet) and a held sandbox are left alone.
+ * Runs after migrateSandboxImage. Returns the names whose file changed.
+ */
+export async function reconcileSleepPrune(flatDir?: string, setting: 'on' | 'off' = sleepPruneSetting()): Promise<string[]> {
+  const entries = flatDir === undefined ? listSandboxDirs() : entriesIn(flatDir)
+  const changed: string[] = []
+  for (const { name, dir } of entries) {
+    const composePath = `${dir}/docker-compose.yml`
+    let original: string, next: string
+    try {
+      original = fs.readFileSync(composePath, 'utf8')
+      const have = sleepPruneOf(original)
+      if (have === undefined || have === setting) continue
+      next = withSleepPrune(original, setting)
+    } catch { continue }
+    if (next === original || skipHeld('sleep-prune', name, dir)) continue
+    try {
+      fs.writeFileSync(composePath, next)
+      const state = await getSandboxState(name)
+      if (state && STOPPED.has(state.status)) {
+        await keepLastPrune(name)
+        await composeCreate(composePath)
+      }
+      changed.push(name)
+      console.log(`[sleep-prune] ${name}: SLEEP_PRUNE=${setting}${state ? (STOPPED.has(state.status) ? ' (container recreated, still asleep)' : ' (from its next wake)') : ''}`)
+    } catch (err) {
+      fs.writeFileSync(composePath, original) // retried on the next start
+      console.error(`[sleep-prune] ${name} failed:`, err instanceof Error ? err.message : err)
+    }
+  }
+  return changed
 }

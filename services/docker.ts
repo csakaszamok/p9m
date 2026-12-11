@@ -6,6 +6,7 @@ import { managedLabelFilters, readLabel } from './naming'
 import { selfContainerId } from './selfContainer'
 import { EXEC_LABEL, inGuest } from './guestExec'
 import Dockerode from 'dockerode'
+import { lineSplitter } from './logLines'
 
 const docker = new Dockerode({ socketPath: '/var/run/docker.sock' })
 
@@ -54,6 +55,14 @@ export async function restartIfRunning(name: string): Promise<void> {
     throw err
   }
   await c.restart()
+}
+
+/** A container's environment (KEY=value) and whether it runs; null when there is no such container. */
+export async function containerEnv(name: string): Promise<{ running: boolean; env: string[] } | null> {
+  try {
+    const info = await docker.getContainer(name).inspect()
+    return { running: Boolean(info.State?.Running), env: info.Config?.Env ?? [] }
+  } catch { return null }
 }
 
 export async function getContainerIdByName(name: string): Promise<string> {
@@ -294,6 +303,18 @@ export type DockerStats = {
 /** Change a sandbox container's limits in place: no restart. */
 export async function updateResources(name: string, limits: Limits): Promise<void> {
   await docker.getContainer(name).update({ NanoCpus: Math.round(limits.cpus * 1e9), Memory: limits.memory, MemorySwap: limits.memory })
+}
+
+/** The last `tail` lines of a sandbox container's own log, each starting with its timestamp (docker logs -t). */
+export async function containerLogLines(name: string, tail: number): Promise<string[]> {
+  const c = docker.getContainer(name)
+  const tty = Boolean((await c.inspect()).Config?.Tty)
+  const buf = await c.logs({ stdout: true, stderr: true, timestamps: true, tail }) as unknown as Buffer
+  const lines: string[] = []
+  const split = lineSplitter(tty, (_stream, raw) => { lines.push(raw) })
+  split.push(buf)
+  split.end()
+  return lines
 }
 
 /** One stats sample (Docker waits for a second reading, so precpu_stats is filled in). */
