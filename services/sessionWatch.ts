@@ -1,4 +1,4 @@
-import { listManagedContainers, getSandboxState } from './docker'
+import { listManagedContainers, getSandboxState, containerRunState } from './docker'
 import { readSessionExpiries } from './sleepTimes'
 import { deepSleepIntervalMs } from './deepSleep'
 
@@ -7,13 +7,31 @@ import { deepSleepIntervalMs } from './deepSleep'
  * A sandbox started any other way (Docker restarting it, `docker compose start`, or p9m restarted while it was
  * opening the session) would run without one: never sleeping, "no traffic yet" until someone opens an app.
  * Each scan finds those and opens their session.
+ *
+ * A sandbox can also run while its frps and socat are stopped: Sablier stopped them when their session ran out, but
+ * not the sandbox container, made anew since (an image migration at p9m's start) and so outside that session. Without
+ * socat it has no router: its apps are out of reach, and no session can be opened for it. Each scan starts those again.
  */
 export interface SessionWatchDeps {
   running: () => Promise<{ name: string; startedAt: string }[]>
   /** Session expiry per group, or null when Sablier's /metrics cannot be read */
   expiries: () => Promise<Map<string, number> | null>
   prime: (name: string) => Promise<boolean>
+  /** The sandbox's frps and socat containers that have been stopped for a while (not a stop under way) */
+  stoppedCompanions: (name: string) => Promise<string[]>
+  /** Starts the sandbox's stopped containers and opens its session */
+  heal: (name: string) => Promise<void>
   log: (msg: string) => void
+}
+
+/** Longer than any runtime's stop grace period (qemu 3 min): a stop under way stops the companions first. */
+export const COMPANION_GRACE_MS = 5 * 60_000
+
+/** Of the given container states, the names stopped for at least COMPANION_GRACE_MS; a missing container is not counted. */
+export function longStopped(states: { name: string; state: { running: boolean; finishedAt: string } | null }[], now: number): string[] {
+  return states
+    .filter(({ state }) => state && !state.running && now - Date.parse(state.finishedAt) >= COMPANION_GRACE_MS)
+    .map(({ name }) => name)
 }
 
 async function runningSandboxes(): Promise<{ name: string; startedAt: string }[]> {
@@ -26,10 +44,30 @@ async function runningSandboxes(): Promise<{ name: string; startedAt: string }[]
   return out
 }
 
+async function stoppedCompanions(name: string): Promise<string[]> {
+  const [{ holdOf }, { sablierStopping }] = await Promise.all([import('./hold'), import('./wake')])
+  // Held (a backup, a restore) or being stopped by p9m: stopped on purpose
+  if (holdOf(name) !== null || sablierStopping(name)) return []
+  const names = [`${name}-frps`, `${name}-socat`]
+  return longStopped(await Promise.all(names.map(async n => ({ name: n, state: await containerRunState(n) }))), Date.now())
+}
+
+async function heal(name: string): Promise<void> {
+  const [{ composeStart }, { sandboxDir }, { markWoken, primeSablierSession }] = await Promise.all([import('./compose'), import('./sandboxPaths'), import('./wake')])
+  const dir = sandboxDir(name)
+  if (!dir) return
+  markWoken(name)
+  await composeStart(`${dir}/docker-compose.yml`)
+  // Up to 2.5 min: the router appears once socat is healthy
+  primeSablierSession(name, 150).catch(() => {})
+}
+
 const defaults: SessionWatchDeps = {
   running: runningSandboxes,
   expiries: readSessionExpiries,
   prime: async name => (await import('./wake')).primeSablierSession(name, 3),
+  stoppedCompanions,
+  heal,
   log: msg => console.log(`[sleep] ${msg}`),
 }
 
@@ -42,11 +80,20 @@ export function createSessionWatch(over: Partial<SessionWatchDeps> = {}) {
   return {
     async runOnce(): Promise<void> {
       try {
+        const running = await d.running()
+        const healed = new Set<string>()
+        for (const { name } of running) {
+          const down = await d.stoppedCompanions(name)
+          if (!down.length) continue
+          d.log(`${name} runs, but ${down.join(' and ')} stopped: starting them, so its apps are reachable and it sleeps after its idle timeout`)
+          healed.add(name)
+          try { await d.heal(name) } catch (err) { d.log(`${name}: could not start them: ${err instanceof Error ? err.message : err}`) }
+        }
         const expiries = await d.expiries()
         if (!expiries) return
         const seen = new Map<string, string>()
-        for (const { name, startedAt } of await d.running()) {
-          if (expiries.has(name)) continue
+        for (const { name, startedAt } of running) {
+          if (healed.has(name) || expiries.has(name)) continue
           if (missing.get(name) !== startedAt) { seen.set(name, startedAt); continue }
           d.log(`${name} was running without a Sablier session (started outside p9m?): opening one, so it sleeps after its idle timeout`)
           await d.prime(name)

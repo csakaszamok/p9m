@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createSessionWatch, type SessionWatchDeps } from '../../services/sessionWatch'
+import { createSessionWatch, longStopped, COMPANION_GRACE_MS, type SessionWatchDeps } from '../../services/sessionWatch'
 
 const STARTED = '2026-10-09T08:09:29Z'
 
@@ -8,6 +8,8 @@ function watch(over: Partial<SessionWatchDeps> = {}) {
     running: vi.fn(async () => [{ name: 'p9m-a', startedAt: STARTED }]),
     expiries: vi.fn(async () => new Map<string, number>()),
     prime: vi.fn(async () => true),
+    stoppedCompanions: vi.fn(async () => []),
+    heal: vi.fn(async () => {}),
     log: vi.fn(),
     ...over,
   }
@@ -79,5 +81,54 @@ describe('session watch: a running sandbox without a Sablier session gets one', 
   it('a failing scan does not throw', async () => {
     const { w } = watch({ running: vi.fn(async () => { throw new Error('docker down') }) })
     await expect(w.runOnce()).resolves.toBeUndefined()
+  })
+})
+
+// Seen on a host: p9m's start moved a running sandbox to a new image (its container made anew); the session of its frps
+// and socat ran out three minutes later and Sablier stopped them, not the new sandbox container. It kept running for
+// hours without a router: apps out of reach, never asleep, and every session probe failed.
+describe('session watch: a running sandbox whose frps and socat stopped gets them back', () => {
+  it('starts them and opens its session, without also probing for a session that cannot open', async () => {
+    const { deps, w } = watch({ stoppedCompanions: vi.fn(async () => ['p9m-a-frps', 'p9m-a-socat']) })
+    await w.runOnce()
+    expect(deps.heal).toHaveBeenCalledWith('p9m-a')
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('p9m-a-frps and p9m-a-socat stopped'))
+    await w.runOnce()
+    expect(deps.prime).not.toHaveBeenCalled()
+  })
+
+  it('does so even while Sablier\'s sessions cannot be read', async () => {
+    const { deps, w } = watch({ expiries: vi.fn(async () => null), stoppedCompanions: vi.fn(async () => ['p9m-a-socat']) })
+    await w.runOnce()
+    expect(deps.heal).toHaveBeenCalledWith('p9m-a')
+  })
+
+  it('leaves a sandbox alone whose frps and socat run', async () => {
+    const { deps, w } = watch({ expiries: vi.fn(async () => new Map([['p9m-a', 2_000_000_000]])) })
+    await w.runOnce()
+    expect(deps.heal).not.toHaveBeenCalled()
+  })
+
+  it('a failed start is logged, and the next sandbox is still looked at', async () => {
+    const running = vi.fn(async () => [{ name: 'p9m-a', startedAt: STARTED }, { name: 'p9m-b', startedAt: STARTED }])
+    const heal = vi.fn(async (n: string) => { if (n === 'p9m-a') throw new Error('boom') })
+    const { deps, w } = watch({ running, heal, stoppedCompanions: vi.fn(async () => ['x']) })
+    await w.runOnce()
+    expect(heal).toHaveBeenCalledWith('p9m-b')
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('could not start them: boom'))
+  })
+})
+
+describe('longStopped', () => {
+  const now = Date.parse('2026-12-11T12:00:00Z')
+  const ago = (ms: number) => new Date(now - ms).toISOString()
+  // A stop under way (p9m's, Sablier's) stops socat and frps first, then waits up to 3 min for the sandbox container
+  it('counts only containers stopped for longer than any stop takes, and none that run or are missing', () => {
+    expect(longStopped([
+      { name: 'old', state: { running: false, finishedAt: ago(COMPANION_GRACE_MS) } },
+      { name: 'recent', state: { running: false, finishedAt: ago(COMPANION_GRACE_MS - 1000) } },
+      { name: 'up', state: { running: true, finishedAt: ago(3_600_000) } },
+      { name: 'gone', state: null },
+    ], now)).toEqual(['old'])
   })
 })

@@ -9,6 +9,7 @@ vi.mock('../../services/compose', () => ({
   composeCreate: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('../../services/docker', () => ({ getSandboxState: vi.fn() }))
+vi.mock('../../services/wake', () => ({ markWoken: vi.fn(), primeSablierSession: vi.fn().mockResolvedValue(true) }))
 vi.mock('../../services/sleepPrune', async importActual => ({ ...await importActual<typeof import('../../services/sleepPrune')>(), keepLastPrune: vi.fn().mockResolvedValue(undefined) }))
 let sysbox: number[] | null = [0, 7, 1]
 vi.mock('../../services/sysboxVersion', async importActual => ({ ...await importActual<typeof import('../../services/sysboxVersion')>(), sysboxVersion: vi.fn(async () => sysbox) }))
@@ -19,6 +20,7 @@ vi.mock('../../services/kataVersion', async importActual => ({ ...await importAc
 import { withCurrentImage, withSleepPrune, durationSeconds, withLogRotation, migrateSandboxImage, reconcileSleepPrune } from '../../services/imageMigration'
 import { keepLastPrune } from '../../services/sleepPrune'
 import { composeUp, composeCreate } from '../../services/compose'
+import { primeSablierSession } from '../../services/wake'
 import { getSandboxState } from '../../services/docker'
 import { DOCKER_LOGS } from '../../services/sandbox'
 import { withIsolatedNetwork } from '../../services/networkMigration'
@@ -151,7 +153,7 @@ describe('withLogRotation', () => {
 })
 
 describe('migrateSandboxImage', () => {
-  beforeEach(() => { vi.mocked(composeUp).mockClear(); vi.mocked(composeCreate).mockClear(); sysbox = [0, 7, 1]; kata = [4, 3, 1] })
+  beforeEach(() => { vi.mocked(composeUp).mockClear(); vi.mocked(composeCreate).mockClear(); vi.mocked(primeSablierSession).mockClear(); sysbox = [0, 7, 1]; kata = [4, 3, 1] })
   const usersDir = (names: string[], image = 'ghcr.io/csakaszamok/foxglove:0.11.0-sysbox') => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-img-'))
     for (const n of names) {
@@ -199,6 +201,9 @@ describe('migrateSandboxImage', () => {
     expect((await migrateSandboxImage(dir, images)).sort()).toEqual(['p9m-deep', 'p9m-run', 'p9m-zzz'])
     expect(vi.mocked(composeUp).mock.calls.map(c => path.basename(path.dirname(c[0])))).toEqual(['p9m-run'])
     expect(vi.mocked(composeCreate).mock.calls.map(c => path.basename(path.dirname(c[0])))).toEqual(['p9m-zzz'])
+    // The running one's container is new: a Sablier session for its whole group, or Sablier stops its frps and socat
+    // when their old session runs out and leaves it running without a router
+    expect(vi.mocked(primeSablierSession).mock.calls.map(c => c[0])).toEqual(['p9m-run'])
     for (const n of ['p9m-run', 'p9m-zzz', 'p9m-deep']) {
       expect(imageOf(fs.readFileSync(`${dir}/${n}/docker-compose.yml`, 'utf8'))).toBe(images.sysbox)
       expect(JSON.parse(fs.readFileSync(`${dir}/${n}/daemon.json`, 'utf8'))['log-opts']).toEqual(DOCKER_LOGS['log-opts'])
