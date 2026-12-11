@@ -185,9 +185,29 @@ describe('/activate', () => {
     expect(html).toContain('<button type="button" data-copy-from="[data-confirm]">Copy</button>')
     const confirm = confirmOf(html)
     expect(confirm).toMatch(/^[A-Z]{4}-[A-Z]{4}$/)
-    expect(redeemDevice(device_code, confirm)).toEqual({ status: 'approved', sandbox: 'p9m-shop', owner: 'alice@example.com' })
+    expect(redeemDevice(device_code, confirm)).toEqual({ status: 'approved', sandbox: 'p9m-shop', owner: 'alice@example.com', desktop: false })
     expect(regenerateCerts).not.toHaveBeenCalled()
     expect(createSandboxRequest).not.toHaveBeenCalled()
+  })
+
+  it('a desktop code: its own sentence and warning, no /p9m:init; the other-address warning names the desktop setup', async () => {
+    const { user_code } = startDevice({ desktop: true, ip: '198.51.100.7' })
+    const html = await (await page(user_code, cookie('alice@example.com'), '203.0.113.5')).text()
+    expect(html).toContain('The Claude desktop app on your computer asks to create sandboxes for you. It gets a token that reaches only the sandboxes it creates (90 days).')
+    expect(html).toContain('Approve only if you just ran the Claude desktop setup yourself and it shows this same code. Never approve a code someone sent you.')
+    expect(html).toContain('Deny it unless you ran the Claude desktop setup on another machine yourself.')
+    expect(html).not.toContain('/p9m:init')
+    expect(html).toMatch(/>Approve</)
+    expect(html).not.toContain('Create and approve')
+  })
+
+  it('POST approve a desktop code: the confirmation code, no sandbox created, no Docker access', async () => {
+    const { device_code, user_code } = startDevice({ desktop: true })
+    const res = await send({ code: user_code, decision: 'approve' })
+    expect(res.status).toBe(200)
+    expect(redeemDevice(device_code, confirmOf(await res.text()))).toEqual({ status: 'approved', sandbox: null, owner: 'alice@example.com', desktop: true })
+    expect(createSandboxRequest).not.toHaveBeenCalled()
+    expect(regenerateCerts).not.toHaveBeenCalled()
   })
 
   it('POST approve a new sandbox: created as POST /sandboxes would, for me, with the template asked for', async () => {
@@ -195,7 +215,7 @@ describe('/activate', () => {
     const html = await (await send({ code: user_code, decision: 'approve' })).text()
     expect(createSandboxRequest).toHaveBeenCalledTimes(1)
     expect(vi.mocked(createSandboxRequest).mock.calls[0]).toEqual([{ sub: 'alice@example.com', role: 'user', via: 'session' }, { template: 'tcp-demo' }])
-    expect(redeemDevice(device_code, confirmOf(html))).toEqual({ status: 'approved', sandbox: 'p9m-k3x9q2', owner: 'alice@example.com' })
+    expect(redeemDevice(device_code, confirmOf(html))).toEqual({ status: 'approved', sandbox: 'p9m-k3x9q2', owner: 'alice@example.com', desktop: false })
   })
 
   it('POST approve a new sandbox without a template: the default', async () => {
@@ -230,7 +250,7 @@ describe('/activate', () => {
   it("the admin approving a user's sandbox: the grant is the owner's", async () => {
     const { device_code, user_code } = startDevice({ sandbox: 'shop' })
     const html = await (await send({ code: user_code, decision: 'approve' }, cookie('admin', 'admin'))).text()
-    expect(redeemDevice(device_code, confirmOf(html))).toEqual({ status: 'approved', sandbox: 'p9m-shop', owner: 'alice@example.com' })
+    expect(redeemDevice(device_code, confirmOf(html))).toEqual({ status: 'approved', sandbox: 'p9m-shop', owner: 'alice@example.com', desktop: false })
   })
 
   it('POST deny: denied', async () => {

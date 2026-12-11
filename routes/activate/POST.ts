@@ -24,9 +24,12 @@ export default async (req: Request): Promise<Response> => {
   // A second click while the first one still works finds it taken
   if (!claimDevice(code)) return statusPage('working', 409)
   const p: Principal = { sub: session.sub, role: session.role, via: 'session' }
-  let grant: { sandbox: string; owner: string }
+  let grant: { sandbox: string | null; owner: string }
   try {
-    if (device.sandbox) {
+    if (device.desktop) {
+      // Only a creator token: nothing is created and no sandbox is touched here
+      grant = { sandbox: null, owner: session.sub }
+    } else if (device.sandbox) {
       // Checked again here, not only on the page: this is what hands out a token
       let sandbox
       try { sandbox = await getOwnedSandbox(p, fullSandboxName(device.sandbox)) } catch {
