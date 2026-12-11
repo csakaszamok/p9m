@@ -1,6 +1,7 @@
 import { totalmem } from 'node:os'
 import { listManagedContainers, containerStats, type DockerStats } from './docker'
 import { readCgroup, hostCgroupsReadable, hostCgroupRoot, type CgroupReading } from './cgroupUsage'
+import { sampleHost } from './hostLoad'
 
 export interface Usage { cpu: number; memory: number; memory_limit: number }
 const cache = new Map<string, Usage>()
@@ -76,6 +77,7 @@ export function startUsageSampler(intervalMs = 5000): void {
   timer = setInterval(() => {
     if (busy) return
     busy = true
+    sampleHost()
     sampleOnce().finally(() => { busy = false })
   }, intervalMs)
 }
