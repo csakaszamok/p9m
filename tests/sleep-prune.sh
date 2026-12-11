@@ -110,10 +110,12 @@ keepalive
 inner "set -e
   until docker info >/dev/null 2>&1; do sleep 1; done; docker pull -q busybox:1.36 >/dev/null
   mkdir -p /tmp/b1 /tmp/b2 /tmp/b3
-  # Built here, tagged keepme, and run: its first build becomes dangling below while this container still uses it
+  # Built here without a tag (dangling from the start, as `docker build` without -t leaves it) and run: a dangling
+  # image a container uses. A tag moved to a new build does not always leave a dangling image (the containerd image
+  # store keeps it apart), so every dangling image here is made untagged
   printf 'FROM busybox:1.36\nRUN echo v1 > /v && head -c 200000 /dev/urandom > /blob1\nCMD [\"sleep\",\"1000000\"]\n' > /tmp/b1/Dockerfile
-  docker build -q -t keepme:latest /tmp/b1 >/dev/null
-  docker run -d --name worker --restart unless-stopped -v pdata:/data keepme:latest >/dev/null
+  docker build -q /tmp/b1 > /tmp/inuse.id
+  docker run -d --name worker --restart unless-stopped -v pdata:/data \$(cat /tmp/inuse.id) >/dev/null
   docker exec worker sh -c 'head -c 300000 /dev/urandom > /data/vfile; head -c 300000 /dev/urandom > /layerfile'
   # A stopped container
   docker create --name stopped busybox:1.36 true >/dev/null" >/dev/null
@@ -122,19 +124,16 @@ IN_USE_DANGLING=$(inner "docker inspect -f '{{.Image}}' worker" | tr -d '\r')
 [ -n "$IN_USE_DANGLING" ] || fail "no image ID for the worker"
 keepalive
 inner "set -e
+  # Tagged, built and never run (two of them)
   printf 'FROM busybox:1.36\nRUN echo v2 > /v && head -c 200000 /dev/urandom > /blob2\nCMD [\"sleep\",\"1000000\"]\n' > /tmp/b1/Dockerfile
   docker build -q -t keepme:latest /tmp/b1 >/dev/null
-  # An image no container uses that goes dangling: built, then its tag moved to a changed build
-  printf 'FROM busybox:1.36\nRUN echo u1 > /u && head -c 200000 /dev/urandom > /blob3\n' > /tmp/b2/Dockerfile
-  docker build -q -t unused:1 /tmp/b2 >/dev/null" >/dev/null
-UNUSED_DANGLING=$(inner "docker image inspect -f '{{.Id}}' unused:1" | tr -d '\r')
-keepalive
-inner "set -e
-  printf 'FROM busybox:1.36\nRUN echo u2 > /u && head -c 200000 /dev/urandom > /blob4\n' > /tmp/b2/Dockerfile
-  docker build -q -t unused:1 /tmp/b2 >/dev/null
-  # Tagged, built and never run
   printf 'FROM busybox:1.36\nRUN echo t > /t && head -c 200000 /dev/urandom > /blob5\n' > /tmp/b3/Dockerfile
-  docker build -q -t tagged-unrun:1 /tmp/b3 >/dev/null" >/dev/null
+  docker build -q -t tagged-unrun:1 /tmp/b3 >/dev/null
+  # A dangling image no container uses: built without a tag
+  printf 'FROM busybox:1.36\nRUN echo u1 > /u && head -c 200000 /dev/urandom > /blob3\n' > /tmp/b2/Dockerfile
+  docker build -q /tmp/b2 > /tmp/unused.id" >/dev/null
+UNUSED_DANGLING=$(inner "cat /tmp/unused.id" | tr -d '\r')
+[ -n "$UNUSED_DANGLING" ] || fail "no image ID for the unused dangling image"
 keepalive
 # A stopped container made from the dangling image the worker runs, with a file of its own in its writable layer
 inner "set -e
