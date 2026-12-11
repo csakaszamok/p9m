@@ -1,5 +1,6 @@
 import { requirePrincipal } from '../../../services/principal'
 import { loadTemplate, loadTemplateText } from '../../../services/templateLoader'
+import { defaultTemplateName } from '../../../services/defaultTemplate'
 
 export const openapi = {
   mcp: { name: 'get_template' },
@@ -19,7 +20,7 @@ export default async (req: Request): Promise<Response> => {
   const name = decodeURIComponent(new URL(req.url).pathname.split('/')[2] ?? '')
   try {
     const t = loadTemplate(name)
-    return Response.json({ name: t.name, description: t.description, default: t.name === (process.env.DEFAULT_TEMPLATE || 'starter'), compose: loadTemplateText(name) })
+    return Response.json({ name: t.name, description: t.description, default: t.name === defaultTemplateName(), compose: loadTemplateText(name) })
   } catch {
     return Response.json({ error: 'Template not found' }, { status: 404 })
   }

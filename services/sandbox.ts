@@ -39,6 +39,7 @@ import { userHost } from './userHost'
 import { listProjectVolumes, exportVolume, removeVolume, stopProjectContainers, removeProjectContainers } from './project'
 import { allocateSubnet, subnetsInCompose, subnetPool, type SubnetBlock } from './subnetPool'
 import { LOG_ROTATION, withLogLimits } from './logMigration'
+import { defaultTemplateName } from './defaultTemplate'
 
 /** CoreDNS's config for a runtime with a dns service (Kata): everything to Docker's embedded DNS, briefly cached. */
 export const COREFILE = '.:53 {\n  forward . 127.0.0.11\n  cache 5\n  errors\n}\n'
@@ -262,7 +263,7 @@ export const sandboxService = {
 
   async createSandboxUnmarked(rawName: string, createInnerStack = true, idleTimeout?: string, deepSleepAfter?: string, owner = 'admin', templateName?: string, runtimeName?: string, sshKeys?: string[], limits?: Limits): Promise<CreateSandboxResult> {
     // || : an empty variable (DEFAULT_TEMPLATE= in .env) means unset, as in POST /sandboxes
-    const resolvedTemplateName = templateName ?? (process.env.DEFAULT_TEMPLATE || 'starter')
+    const resolvedTemplateName = templateName ?? defaultTemplateName()
     const resolvedRuntimeName = runtimeName ?? await (await import('./defaultRuntime')).defaultRuntime()
     const hostAddress = process.env.HOST_ADDRESS ?? '127.0.0.1'
     const hostDomain = process.env.HOST_DOMAIN ?? 'lvh.me'
@@ -418,9 +419,10 @@ export const sandboxService = {
     }
 
     let tunnelUrls: string[] = []
+    // The apps the inner compose publishes: none without a starter stack
+    const expected = !createInnerStack || innerText === undefined ? [] : appHostsFromCompose(innerText, { instance: rawName, project: template.inner_project_name ?? 'inner', domain: appDomain })
     if (hasFrps && createInnerStack) {
       // Done as soon as frps serves every app the inner compose publishes (not on fixed 3 s polls)
-      const expected = innerText === undefined ? [] : appHostsFromCompose(innerText, { instance: rawName, project: template.inner_project_name ?? 'inner', domain: appDomain })
       tunnelUrls = await waitForTunnels(() => frpsDomains(name), expected)
       // What frpc registered, minus ports bound to 127.0.0.1 (private to the sandbox)
       if (tunnelUrls.length) { const seen = tunnelUrls; tunnelUrls = (await appLinks(name, {}, seen)).map(l => l.url) }
@@ -430,7 +432,10 @@ export const sandboxService = {
     fs.writeFileSync(`${dir}/extras.json`, JSON.stringify(extras))
     // Answer once its router is there (the request that opens the Sablier session goes through it): its app links
     // work then, instead of landing on the waiting page. Not there within ~10 s: the session is opened in the background.
-    if (!await primeSablierSession(name, 40, 250).catch(() => false)) openSleepSession(name)
+    // With no app there is no link to wait for, and its router comes only after frpc's readiness marker has been
+    // online for 15 s (socat's health check): the session is opened in the background
+    if (!expected.length) openSleepSession(name)
+    else if (!await primeSablierSession(name, 40, 250).catch(() => false)) openSleepSession(name)
     timer.lap('router')
     console.log(`[create] ${name} ready in ${timer.summary()}`)
     // For its Details (Created in)

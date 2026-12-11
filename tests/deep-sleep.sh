@@ -51,7 +51,7 @@ echo ""
 echo "=== Deep sleep integration test ==="
 info "[1/6] Creating $FULL (idle_timeout 1m, deep_sleep_after 2m)..."
 curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
-  -d "{\"name\":\"$NAME\",\"idle_timeout\":\"1m\",\"deep_sleep_after\":\"2m\"}" \
+  -d "{\"name\":\"$NAME\",\"template\":\"starter\",\"idle_timeout\":\"1m\",\"deep_sleep_after\":\"2m\"}" \
   "$P9M_API/sandboxes" >/dev/null || fail "POST /sandboxes failed"
 for i in $(seq 1 40); do [ "$(body | head -c 5)" = "hello" ] && break; sleep 3; done
 [ "$(body | head -c 5)" = "hello" ] || fail "app never answered"

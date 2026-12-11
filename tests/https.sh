@@ -48,7 +48,7 @@ pass "__Host-p9m_session is Secure"
 
 info "[5/5] A new sandbox's app answers over HTTPS"
 curl -sk -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -H 'Host: p9m.lvh.me' \
-  -d "{\"name\":\"$NAME\"}" https://localhost/sandboxes >/dev/null
+  -d "{\"name\":\"$NAME\",\"template\":\"starter\"}" https://localhost/sandboxes >/dev/null
 for i in $(seq 1 60); do [ "$(curl -sk -m 5 -H "Host: $H" https://localhost/ | head -c 5)" = hello ] && break; sleep 3; done
 [ "$(curl -sk -m 5 -H "Host: $H" https://localhost/ | head -c 5)" = hello ] || fail "sandbox app not reachable over https"
 pass "https://$H → hello"

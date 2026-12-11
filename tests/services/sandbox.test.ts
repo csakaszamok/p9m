@@ -116,7 +116,7 @@ describe('sandbox service', () => {
   })
 
   it('creates a sandbox and returns certs + extras', async () => {
-    const result = await sandboxService.createSandbox('u1')
+    const result = await sandboxService.createSandbox('u1', true, undefined, undefined, 'admin', 'starter')
     expect(result.name).toBe('p9m-u1')
     expect(result.docker_host).toBe('')
     expect(result.ca_cert).toMatch(/BEGIN CERTIFICATE/)
@@ -130,7 +130,7 @@ describe('sandbox service', () => {
   // How long it took, for its Details (Created in): the time the log's "[create] … ready in" line gives
   it('keeps how long the create took in the sandbox directory', async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('u1t')
+    await sandboxService.createSandbox('u1t', true, undefined, undefined, 'admin', 'starter')
     const call = vi.mocked(fs.writeFileSync).mock.calls.find(c => String(c[0]).endsWith('/p9m-u1t/created-in'))
     expect(call).toBeTruthy()
     expect(String(call![1])).toMatch(/^\d+\n$/)
@@ -153,7 +153,7 @@ describe('sandbox service', () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {
       let done = false
-      const pending = sandboxService.createSandbox('u3').finally(() => { done = true })
+      const pending = sandboxService.createSandbox('u3', true, undefined, undefined, 'admin', 'starter').finally(() => { done = true })
       while (!done) await vi.advanceTimersByTimeAsync(3000)
       const result = await pending
       expect(result.tunnel_urls).toEqual(['p9m-u3-inner-http-echo-port5678.my.local'])
@@ -400,7 +400,7 @@ describe('sandbox service', () => {
   it('waits for the router (opening the Sablier session) before it answers, on short tries', async () => {
     vi.mocked(primeSablierSession).mockClear()
     vi.mocked(primeSablierSession).mockResolvedValueOnce(true as never)
-    await sandboxService.createSandbox('ps1', false)
+    await sandboxService.createSandbox('ps1', true, undefined, undefined, 'admin', 'starter')
     expect(primeSablierSession).toHaveBeenCalledTimes(1)
     expect(primeSablierSession).toHaveBeenCalledWith('p9m-ps1', 40, 250)
   }, 60000)
@@ -408,9 +408,17 @@ describe('sandbox service', () => {
   it('a router not there within those tries: the session keeps being opened in the background', async () => {
     vi.mocked(primeSablierSession).mockClear()
     vi.mocked(primeSablierSession).mockResolvedValueOnce(false as never)
-    await sandboxService.createSandbox('ps2', false)
+    await sandboxService.createSandbox('ps2', true, undefined, undefined, 'admin', 'starter')
     expect(primeSablierSession).toHaveBeenCalledWith('p9m-ps2', 40, 250)
     await vi.waitFor(() => expect(primeSablierSession).toHaveBeenCalledWith('p9m-ps2', 150))
+  }, 60000)
+
+  // No app, no link to wait for; its router would come only after frpc's readiness marker's 15 s
+  it.each([['ps3', true, 'empty'], ['ps4', false, 'starter']])('no app to answer (%s): answers without waiting for the router', async (raw, stack, template) => {
+    vi.mocked(primeSablierSession).mockClear()
+    await sandboxService.createSandbox(raw, stack, undefined, undefined, 'admin', template)
+    expect(primeSablierSession).not.toHaveBeenCalledWith(`p9m-${raw}`, 40, 250)
+    expect(primeSablierSession).toHaveBeenCalledWith(`p9m-${raw}`, 150)
   }, 60000)
 
   it('skips the inner stack and the before_script when createInnerStack is false', async () => {

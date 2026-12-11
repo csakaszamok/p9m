@@ -47,7 +47,7 @@ on_old_image() { [[ "$(image)" == *":$OLD_TAG-"* ]]; }
 moved() { local i; i=$(image); [[ "$i" == *"/foxglove:"* && "$i" != *":$OLD_TAG-"* ]]; }
 
 FULL=$(curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
-  -d "{\"name\":\"$NAME\"}" "$P9M_API/sandboxes" | jq -r .name)
+  -d "{\"name\":\"$NAME\",\"template\":\"starter\"}" "$P9M_API/sandboxes" | jq -r .name)
 [ -n "$FULL" ] && [ "$FULL" != null ] || fail "POST /sandboxes"
 NEW_IMAGE=$(image)
 wait_for "the app answers on $NEW_IMAGE" app_answers

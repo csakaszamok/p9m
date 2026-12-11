@@ -103,7 +103,7 @@ describe('/activate', () => {
   it('no sandbox in the request: a new one from the default template, nothing to pick', async () => {
     const { user_code } = startDevice()
     const html = await (await page(user_code, cookie('alice@example.com'))).text()
-    expect(html).toContain('a new sandbox from the <b>starter</b> template')
+    expect(html).toContain('a new sandbox from the <b>empty</b> template')
     expect(html).toContain('>Create and approve<')
     // While it is created, the buttons give way to this (ui/activate.js)
     expect(html).toContain('<form method="post" action="/activate" data-activate>')
