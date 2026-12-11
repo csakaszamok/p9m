@@ -8,11 +8,13 @@ vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.mock('../../services/tokens', () => ({
   resolveToken: vi.fn((t: string) =>
     t === 'ldr_good' ? { owner: 'alice@example.com', sandbox: null }
+    : t === 'p9m_creator' ? { id: 't1', owner: 'alice@example.com', sandbox: null, creator: ['p9m-mine'] }
     : t === 'p9m_scoped' ? { owner: 'alice@example.com', sandbox: 'p9m-shop' }
     : null)
 }))
 
-import { getPrincipal, requirePrincipal, checkAdminLogin, scopedTokenAllows } from '../../services/principal'
+import { getPrincipal, requirePrincipal, checkAdminLogin, scopedTokenAllows, creatorTokenAllows } from '../../services/principal'
+import { canAccess } from '../../services/access'
 import { createSession } from '../../services/session'
 
 const req = (headers: Record<string, string> = {}, method = 'GET') =>
@@ -232,5 +234,40 @@ describe('getPrincipal with OIDC_ADMIN_EMAILS', () => {
   it('taken off the list: the admin session is a user one at once, which reaches no API', () => {
     vi.stubEnv('OIDC_ADMIN_EMAILS', '')
     expect(getPrincipal(req({ cookie: `p9m_session=${createSession('alice@example.com', 'admin')}` }))).toBeNull()
+  })
+})
+
+describe('creator tokens', () => {
+  const creator = { sub: 'alice@example.com', role: 'user' as const, via: 'token' as const, tokenId: 't1', creator: ['p9m-mine'] }
+
+  it('resolves with its id and its sandbox list', () => {
+    expect(getPrincipal(req({ authorization: 'Bearer p9m_creator' }))).toEqual(creator)
+  })
+
+  it('may call only the closed list of routes', () => {
+    const allowed: Array<[string, string]> = [
+      ['POST', '/sandboxes'], ['GET', '/sandboxes'], ['GET', '/sandboxes/p9m-mine'], ['DELETE', '/sandboxes/p9m-mine'],
+      ['POST', '/sandboxes/p9m-mine/start'], ['POST', '/sandboxes/p9m-mine/stop'], ['POST', '/sandboxes/p9m-mine/deep-sleep'],
+      ['GET', '/me'], ['DELETE', '/tokens/self'],
+    ]
+    const denied: Array<[string, string]> = [
+      ['PATCH', '/sandboxes/x'], ['POST', '/sandboxes/x/restart'], ['POST', '/sandboxes/x/docker-keys'], ['GET', '/tokens'],
+      ['DELETE', '/tokens/abc'], ['GET', '/sandboxes/summary'], ['POST', '/sandboxes/x/project-link'], ['GET', '/templates'],
+    ]
+    for (const [m, p] of allowed) expect(creatorTokenAllows(m, p, new Set(['summary'])), `${m} ${p}`).toBe(true)
+    for (const [m, p] of denied) expect(creatorTokenAllows(m, p, new Set(['summary'])), `${m} ${p}`).toBe(false)
+  })
+
+  it('requirePrincipal refuses other routes with a 403', async () => {
+    const res = requirePrincipal(new Request('http://p9m.lvh.me/sandboxes/p9m-mine', { method: 'PATCH', headers: { host: 'p9m.lvh.me', authorization: 'Bearer p9m_creator' } })) as Response
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ error: 'This token only creates and manages its own sandboxes' })
+    expect(requirePrincipal(new Request('http://p9m.lvh.me/sandboxes/p9m-mine', { headers: { host: 'p9m.lvh.me', authorization: 'Bearer p9m_creator' } }))).toEqual(creator)
+  })
+
+  it('canAccess: only the listed sandboxes of its owner', () => {
+    expect(canAccess(creator, 'alice@example.com', 'p9m-other')).toBe(false)
+    expect(canAccess(creator, 'alice@example.com', 'p9m-mine')).toBe(true)
+    expect(canAccess(creator, 'bob@example.com', 'p9m-mine')).toBe(false)
   })
 })

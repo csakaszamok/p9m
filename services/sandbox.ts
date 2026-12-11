@@ -41,6 +41,7 @@ import { listProjectVolumes, exportVolume, removeVolume, stopProjectContainers, 
 import { allocateSubnet, subnetsInCompose, subnetPool, type SubnetBlock } from './subnetPool'
 import { LOG_ROTATION, withLogLimits } from './logMigration'
 import { defaultTemplateName } from './defaultTemplate'
+import { forgetSandbox } from './tokens'
 
 /** CoreDNS's config for a runtime with a dns service (Kata): everything to Docker's embedded DNS, briefly cached. */
 export const COREFILE = '.:53 {\n  forward . 127.0.0.11\n  cache 5\n  errors\n}\n'
@@ -593,7 +594,11 @@ export const sandboxService = {
         await measurementDone(name)
         // As in stopSandbox: a session probe that reaches its router once it is stopped would start it again
         await cancelSablierPrime(name)
-        try { return await archive(name) } finally { sablierStopDone(name) }
+        let dir: string
+        try { dir = await archive(name) } finally { sablierStopDone(name) }
+        // A creator token's list lets go of it: a new sandbox of the same name is not theirs
+        forgetQuietly(name)
+        return dir
       })
     })
   },
@@ -607,9 +612,15 @@ export const sandboxService = {
       await removeLive(name, dir, await listProjectVolumes(name))
       removeEmptyOwnerDir(dir)
       removeDynamicConfig(name)
+      forgetQuietly(name)
       return ''
     })
   },
+}
+
+/** The sandbox is already gone: an unreadable token file must not turn that into an error */
+function forgetQuietly(name: string): void {
+  try { forgetSandbox(name) } catch (err) { console.error('[sandbox] token list not updated:', err instanceof Error ? err.message : err) }
 }
 
 // Archiving copies every volume through Purgatorium: many at once (a class deleting its sandboxes) kept everything else

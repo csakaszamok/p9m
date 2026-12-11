@@ -1,8 +1,11 @@
 import { describe, it, expect, vi } from 'vitest'
 
 const owned: Record<string, number> = { 'alice@x.com': 2, 'bob@x.com': 3 }
-vi.mock('../../services/access', () => ({
-  visibleSandboxStates: vi.fn(async (p: { sub: string }) => Array.from({ length: owned[p.sub] ?? 0 }, (_, i) => ({ name: `s${i}`, owner: p.sub, status: 'running' })))
+vi.mock('../../services/access', async real => ({
+  ownerView: (await real<typeof import('../../services/access')>()).ownerView,
+  // as the real one: a creator principal sees only its own list
+  visibleSandboxStates: vi.fn(async (p: { sub: string; creator?: string[] }) => Array.from({ length: owned[p.sub] ?? 0 }, (_, i) => ({ name: `s${i}`, owner: p.sub, status: 'running' }))
+    .filter(s => !p.creator || p.creator.includes(s.name)))
 }))
 
 // The whole server: alice 2, bob 3, and the admin's 10 running, and 4 asleep (they take no place)
@@ -61,6 +64,18 @@ describe('reserveSandboxSlot', () => {
     const bob = await reserveSandboxSlot(user('bob@x.com'))
     expect(bob.ok).toBe(true)
     if (bob.ok) bob.release() // a reservation is taken now (the running limit), so give it back
+  })
+})
+
+describe('creator tokens', () => {
+  it("count the owner's other sandboxes against the cap", async () => {
+    vi.stubEnv('SANDBOX_QUOTA', '3')
+    const { reserveSandboxSlot } = await import('../../services/quota')
+    // bob has 3 running, only s0 made by this token
+    const creator = { ...user('bob@x.com'), via: 'token' as const, tokenId: 't1', creator: ['s0'] }
+    const r = await reserveSandboxSlot(creator)
+    expect(r.ok).toBe(false)
+    expect(await quotaExceeded(creator)).toBe(3)
   })
 })
 

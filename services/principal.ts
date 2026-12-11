@@ -12,6 +12,10 @@ export interface Principal {
   via: 'admin-token' | 'token' | 'session'
   /** Set only for a token limited to one sandbox (its full name) */
   sandbox?: string
+  /** Set for every access token: which one (a token may revoke itself) */
+  tokenId?: string
+  /** Set only for a creator token: the full names of the sandboxes it made (and the only ones it reaches) */
+  creator?: string[]
 }
 
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
@@ -63,6 +67,25 @@ function staticSandboxRoutes(): Set<string> {
   return _staticSandboxRoutes
 }
 
+// What a creator token (the desktop app's) may call: create sandboxes, reach and sleep/wake/delete the ones it
+// made (canAccess holds it to its list), and revoke itself. Closed like the scoped list.
+const CREATOR_ALLOWED: Array<[string, RegExp]> = [
+  ['POST', /^\/sandboxes$/],
+  ['GET', /^\/sandboxes$/],
+  ['GET', /^\/sandboxes\/[^/]+$/],
+  ['DELETE', /^\/sandboxes\/[^/]+$/],
+  ['POST', /^\/sandboxes\/[^/]+\/(start|stop|deep-sleep)$/],
+  ['GET', /^\/me$/],
+  ['DELETE', /^\/tokens\/self$/],
+]
+
+export function creatorTokenAllows(method: string, urlPath: string, staticRoutes = staticSandboxRoutes()): boolean {
+  const p = urlPath.length > 1 ? urlPath.replace(/\/+$/, '') : urlPath
+  const segment = p.split('/')[2]
+  if (p.startsWith('/sandboxes/') && segment !== undefined && staticRoutes.has(segment)) return false
+  return CREATOR_ALLOWED.some(([m, re]) => m === method && re.test(p))
+}
+
 export function scopedTokenAllows(method: string, urlPath: string, staticRoutes = staticSandboxRoutes()): boolean {
   const p = urlPath.length > 1 ? urlPath.replace(/\/+$/, '') : urlPath
   const segment = p.split('/')[2]
@@ -79,9 +102,9 @@ export function getPrincipal(req: Request): Principal | null {
     const resolved = resolveToken(token)
     // Taken off OIDC_ALLOWED_DOMAINS / OIDC_ALLOWED_EMAILS: their tokens stop working at once
     if (!resolved || !subAllowed(resolved.owner, 'user')) return null
-    return resolved.sandbox
-      ? { sub: resolved.owner, role: 'user', via: 'token', sandbox: resolved.sandbox }
-      : { sub: resolved.owner, role: 'user', via: 'token' }
+    const base = { sub: resolved.owner, role: 'user' as const, via: 'token' as const, tokenId: resolved.id }
+    if (resolved.sandbox) return { ...base, sandbox: resolved.sandbox }
+    return resolved.creator ? { ...base, creator: resolved.creator } : base
   }
   const session = readSession(getCookie(req, SESSION_COOKIE))
   if (!session) return null
@@ -114,6 +137,9 @@ export function requirePrincipal(req: Request): Principal | Response {
   if (!principal) return Response.json({ error: 'Unauthorized' }, { status: 401 })
   if (principal.sandbox && !scopedTokenAllows(req.method, new URL(req.url).pathname)) {
     return Response.json({ error: `This token is limited to sandbox ${principal.sandbox}` }, { status: 403 })
+  }
+  if (principal.creator && !creatorTokenAllows(req.method, new URL(req.url).pathname)) {
+    return Response.json({ error: 'This token only creates and manages its own sandboxes' }, { status: 403 })
   }
   if (principal.via === 'session' && UNSAFE_METHODS.has(req.method) && !sameOrigin(req)) {
     return Response.json({ error: 'Cross-site request rejected' }, { status: 403 })

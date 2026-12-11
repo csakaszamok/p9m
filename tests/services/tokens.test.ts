@@ -6,7 +6,7 @@ import path from 'path'
 const FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ldr-tokens-')), 'access-tokens.json')
 process.env.ACCESS_TOKENS_FILE = FILE
 
-import { createToken, listTokens, revokeToken, resolveToken } from '../../services/tokens'
+import { createToken, createCreatorToken, addCreatedSandbox, forgetSandbox, listTokens, revokeToken, resolveToken } from '../../services/tokens'
 
 describe('token store', () => {
   beforeEach(() => { fs.rmSync(FILE, { force: true }) })
@@ -17,7 +17,7 @@ describe('token store', () => {
     expect(token).toMatch(/^p9m_[A-Za-z0-9_-]{43}$/)
     expect(info).toMatchObject({ owner: 'alice@example.com', name: 'laptop agent', expires_at: '2026-12-26T10:00:00.000Z', last_used_at: null, sandbox: null })
     expect(fs.readFileSync(FILE, 'utf8')).not.toContain(token)
-    expect(resolveToken(token, now)).toEqual({ owner: 'alice@example.com', sandbox: null })
+    expect(resolveToken(token, now)).toEqual({ id: info.id, owner: 'alice@example.com', sandbox: null, creator: null })
     expect(resolveToken('p9m_nope', now)).toBeNull()
     expect(resolveToken('not-a-token', now)).toBeNull()
   })
@@ -34,7 +34,7 @@ describe('token store', () => {
     const a = createToken('alice@example.com', 'short', '30d', now)
     const b = createToken('alice@example.com', 'forever', 'never', now)
     expect(resolveToken(a.token, new Date('2026-10-27T10:00:00Z'))).toBeNull()
-    expect(resolveToken(b.token, new Date('2036-01-01T00:00:00Z'))).toEqual({ owner: 'alice@example.com', sandbox: null })
+    expect(resolveToken(b.token, new Date('2036-01-01T00:00:00Z'))).toEqual({ id: b.info.id, owner: 'alice@example.com', sandbox: null, creator: null })
     expect(revokeToken(b.info.id, 'bob@example.com')).toBe(false) // not bob's
     expect(revokeToken(b.info.id, 'alice@example.com')).toBe(true)
     expect(resolveToken(b.token, now)).toBeNull()
@@ -58,7 +58,7 @@ describe('token store', () => {
     const now = new Date('2026-09-28T10:00:00Z')
     const { token, info } = createToken('alice@example.com', 'shop agent', '90d', now, 'p9m-shop')
     expect(info.sandbox).toBe('p9m-shop')
-    expect(resolveToken(token, now)).toEqual({ owner: 'alice@example.com', sandbox: 'p9m-shop' })
+    expect(resolveToken(token, now)).toMatchObject({ owner: 'alice@example.com', sandbox: 'p9m-shop', creator: null })
     expect(listTokens('alice@example.com')[0].sandbox).toBe('p9m-shop')
   })
 
@@ -66,7 +66,7 @@ describe('token store', () => {
     const crypto = await import('crypto')
     const t = 'p9m_recordFromBeforeScopedTokens'
     fs.writeFileSync(FILE, JSON.stringify([{ id: 'y', owner: 'bob@example.com', name: 'old', hash: crypto.createHash('sha256').update(t).digest('hex'), created_at: '2026-09-01T00:00:00Z', expires_at: null, last_used_at: null }]))
-    expect(resolveToken(t)).toEqual({ owner: 'bob@example.com', sandbox: null })
+    expect(resolveToken(t)).toMatchObject({ owner: 'bob@example.com', sandbox: null, creator: null })
     expect(listTokens()[0].sandbox).toBeNull()
   })
 
@@ -87,5 +87,34 @@ describe('token store', () => {
   it('a token made before hints has none', () => {
     fs.writeFileSync(FILE, JSON.stringify([{ id: 'old', owner: 'a@b.c', name: 'old', hash: 'x', created_at: '2026-01-01T00:00:00.000Z', expires_at: null, last_used_at: null }]))
     expect(listTokens()[0].hint).toBeNull()
+  })
+
+  it('a creator token resolves with its id and an empty list', () => {
+    const now = new Date('2026-09-27T10:00:00Z')
+    const { token, info } = createCreatorToken('alice@example.com', now)
+    expect(resolveToken(token, now)).toEqual({ id: info.id, owner: 'alice@example.com', sandbox: null, creator: [] })
+    expect(info.name).toMatch(/^Claude desktop \d{4}-\d{2}-\d{2}$/)
+    expect(info.expires_at).toBe('2026-12-26T10:00:00.000Z')
+    expect(info).toMatchObject({ kind: 'creator', sandboxes: [] })
+    expect(info).not.toHaveProperty('hash')
+  })
+
+  it('inherits a list, adds once, forgets everywhere', () => {
+    const now = new Date('2026-09-27T10:00:00Z')
+    const a = createCreatorToken('alice@example.com', now, ['p9m-a'])
+    addCreatedSandbox(a.info.id, 'p9m-b')
+    addCreatedSandbox(a.info.id, 'p9m-b')
+    expect(resolveToken(a.token, now)?.creator).toEqual(['p9m-a', 'p9m-b'])
+    const b = createCreatorToken('alice@example.com', now, ['p9m-b'])
+    forgetSandbox('p9m-b')
+    expect(resolveToken(a.token, now)?.creator).toEqual(['p9m-a'])
+    expect(resolveToken(b.token, now)?.creator).toEqual([])
+  })
+
+  it('other tokens resolve with creator null and their id', () => {
+    const now = new Date('2026-09-27T10:00:00Z')
+    const { token, info } = createToken('alice@example.com', 'x', '30d', now)
+    expect(resolveToken(token, now)).toEqual({ id: info.id, owner: 'alice@example.com', sandbox: null, creator: null })
+    expect(info).toMatchObject({ kind: null, sandboxes: null })
   })
 })

@@ -1070,3 +1070,32 @@ describe('overview: backups (admin)', () => {
     expect(P.overviewHtml(sum, list, { isAdmin: true })).not.toContain('ov-backups')
   })
 })
+
+describe('tokenAccess: the Access column of the tokens list', () => {
+  const names = new Set(['p9m-a', 'p9m-b'])
+  const short = (n: string) => n.replace(/^p9m-/, '')
+
+  it('a creator token says how many sandboxes it has, with their names on hover', () => {
+    const html = P.tokenAccess({ kind: 'creator', sandbox: null, sandboxes: ['p9m-a', 'p9m-b'] }, names, short)
+    expect(html).toContain('Claude desktop: 2 sandboxes')
+    expect(html).toContain('title="a, b"')
+    expect(html).not.toContain('all sandboxes')
+  })
+
+  it('a creator token with one sandbox, and with none yet, reads in the singular or plural', () => {
+    expect(P.tokenAccess({ kind: 'creator', sandbox: null, sandboxes: ['p9m-a'] }, names, short)).toContain('Claude desktop: 1 sandbox<')
+    expect(P.tokenAccess({ kind: 'creator', sandbox: null, sandboxes: [] }, names, short)).toContain('Claude desktop: 0 sandboxes')
+  })
+
+  it('an ordinary token keeps its sandbox, or all sandboxes; a deleted one is marked', () => {
+    expect(P.tokenAccess({ kind: null, sandbox: null, sandboxes: null }, names, short)).toBe('all sandboxes')
+    expect(P.tokenAccess({ kind: null, sandbox: 'p9m-a', sandboxes: null }, names, short)).toBe('a')
+    expect(P.tokenAccess({ kind: null, sandbox: 'p9m-gone', sandboxes: null }, names, short)).toContain('(deleted)')
+  })
+
+  it('escapes sandbox names', () => {
+    const html = P.tokenAccess({ kind: 'creator', sandbox: null, sandboxes: ['p9m-<i>x</i>'] }, null, short)
+    expect(html).not.toContain('<i>')
+    expect(html).toContain('&lt;i&gt;x&lt;/i&gt;')
+  })
+})

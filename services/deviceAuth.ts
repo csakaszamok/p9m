@@ -21,9 +21,9 @@ export const DEVICE_MAX_TRIES = 5
 const USER_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ'
 
 type Status = 'pending' | 'working' | 'approved' | 'denied'
-/** sandbox: one of the user's to tie to; null: a new one, from template (null: the default) */
-export interface DeviceRequest { sandbox: string | null; template: string | null; ip: string | null }
-interface Entry extends DeviceRequest { userCode: string; status: Status; expires: number; tries: number; confirm?: string; grant?: { sandbox: string; owner: string } }
+/** sandbox: one of the user's to tie to; null: a new one, from template (null: the default). desktop: the Claude desktop app asks for a creator token (no sandbox, no template) */
+export interface DeviceRequest { sandbox: string | null; template: string | null; desktop: boolean; ip: string | null }
+interface Entry extends DeviceRequest { userCode: string; status: Status; expires: number; tries: number; confirm?: string; grant?: { sandbox: string | null; owner: string } }
 
 const devices = new Map<string, Entry>()
 const userCodes = new Map<string, string>()
@@ -77,7 +77,7 @@ export function startDevice(req: Partial<DeviceRequest> = {}, now = Date.now()):
   let code = newCode()
   while (userCodes.has(code)) code = newCode()
   const device_code = crypto.randomBytes(32).toString('base64url')
-  devices.set(device_code, { sandbox: req.sandbox ?? null, template: req.template ?? null, ip, userCode: code, status: 'pending', expires: now + DEVICE_TTL_MS, tries: 0 })
+  devices.set(device_code, { sandbox: req.sandbox ?? null, template: req.template ?? null, desktop: req.desktop ?? false, ip, userCode: code, status: 'pending', expires: now + DEVICE_TTL_MS, tries: 0 })
   userCodes.set(code, device_code)
   byAddress.set(ip, (byAddress.get(ip) ?? new Set()).add(device_code))
   return { device_code, user_code: pretty(code) }
@@ -86,7 +86,7 @@ export function startDevice(req: Partial<DeviceRequest> = {}, now = Date.now()):
 /** What the approval page shows for a user code; null when unknown or expired */
 export function deviceByUserCode(userCode: string, now = Date.now()): DeviceRequest & { status: Status } | null {
   const f = byUserCode(userCode, now)
-  return f ? { sandbox: f[1].sandbox, template: f[1].template, ip: f[1].ip, status: f[1].status } : null
+  return f ? { sandbox: f[1].sandbox, template: f[1].template, desktop: f[1].desktop, ip: f[1].ip, status: f[1].status } : null
 }
 
 /** Takes a pending code for an approval that takes a while (a create, new Docker keys): a second click finds it busy */
@@ -104,7 +104,7 @@ export function releaseDevice(userCode: string, now = Date.now()): void {
 }
 
 /** Approves a claimed code: the confirmation code to show the user (XXXX-XXXX); null when unknown, expired or not claimed */
-export function approveDevice(userCode: string, grant: { sandbox: string; owner: string }, now = Date.now()): string | null {
+export function approveDevice(userCode: string, grant: { sandbox: string | null; owner: string }, now = Date.now()): string | null {
   const f = byUserCode(userCode, now)
   if (!f || f[1].status !== 'working') return null
   const e = f[1]
@@ -133,7 +133,7 @@ function sameCode(a: string, b: string): boolean {
 export type Redeemed =
   | { status: 'pending' } | { status: 'denied' } | { status: 'expired' }
   | { status: 'wrong'; tries_left: number }
-  | { status: 'approved'; sandbox: string; owner: string }
+  | { status: 'approved'; sandbox: string | null; owner: string; desktop: boolean }
 
 /** The agent hands in the confirmation code the user pasted; approved and denied are told once, then the entry is gone */
 export function redeemDevice(deviceCode: string, confirm: string, now = Date.now()): Redeemed {
@@ -148,7 +148,7 @@ export function redeemDevice(deviceCode: string, confirm: string, now = Date.now
     return { status: 'wrong', tries_left: DEVICE_MAX_TRIES - e.tries }
   }
   drop(deviceCode, e)
-  return { status: 'approved', sandbox: e.grant.sandbox, owner: e.grant.owner }
+  return { status: 'approved', sandbox: e.grant.sandbox, owner: e.grant.owner, desktop: e.desktop }
 }
 
 /** For tests */

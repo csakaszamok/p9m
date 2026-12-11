@@ -1,20 +1,26 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
+const TOKENS = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-dev-')), 'access-tokens.json')
+process.env.ACCESS_TOKENS_FILE = TOKENS
 vi.stubEnv('PUBLIC_URL', 'https://p9m.example.com')
 vi.mock('../../services/dockerAccess', () => ({ dockerHostName: vi.fn((n: string) => `${n.replace(/^p9m-/, '')}-docker.lvh.me`) }))
 vi.mock('../../services/templateLoader', () => ({ listTemplates: vi.fn(() => [{ name: 'starter' }, { name: 'empty' }]) }))
 const { approveDevice, claimDevice, denyDevice, deviceByUserCode, startDevice, _resetDevices, DEVICE_MAX_PENDING } = await import('../../services/deviceAuth')
 const { default: code } = await import('../../routes/device/code/POST')
 const { default: token } = await import('../../routes/device/token/POST')
+const { createToken, createCreatorToken, addCreatedSandbox, resolveToken } = await import('../../services/tokens')
 
 const post = (h: (r: Request) => Promise<Response>, body?: string, headers: Record<string, string> = {}) => h(new Request('http://localhost/x', { method: 'POST', body, headers }))
 const ask = (b?: unknown, headers?: Record<string, string>) => post(code, b === undefined ? undefined : JSON.stringify(b), headers)
 const redeem = (d: unknown, c: unknown) => post(token, JSON.stringify({ device_code: d, code: c }))
 const approve = (userCode: string) => { claimDevice(userCode); return approveDevice(userCode, { sandbox: 'p9m-shop', owner: 'alice@example.com' })! }
 
-beforeEach(() => _resetDevices())
+const desktopApprove = (userCode: string) => { claimDevice(userCode); return approveDevice(userCode, { sandbox: null, owner: 'alice@example.com' })! }
+
+beforeEach(() => { _resetDevices(); fs.rmSync(TOKENS, { force: true }) })
 
 describe('POST /device/code', () => {
   it('codes, the activate address, the time; no-store', async () => {
@@ -53,6 +59,18 @@ describe('POST /device/code', () => {
     expect((await ask({ sandbox: 'shop', template: 'starter' })).status).toBe(400)
     expect((await post(code, 'nope')).status).toBe(400)
     expect((await ask([1])).status).toBe(400)
+  })
+
+  it('desktop: true is a request of its own', async () => {
+    const d = await (await ask({ desktop: true })).json()
+    expect(deviceByUserCode(d.user_code)).toMatchObject({ desktop: true, sandbox: null, template: null })
+    for (const b of [{ desktop: true, template: 'empty' }, { desktop: true, sandbox: 'shop' }]) {
+      const res = await ask(b)
+      expect(res.status).toBe(400)
+      expect((await res.json()).error).toBe('desktop is a request of its own: leave out sandbox and template')
+    }
+    expect((await ask({ desktop: 'yes' })).status).toBe(400)
+    expect((await ask({ desktop: false })).status).toBe(400)
   })
 
   it('at the cap: 503', async () => {
@@ -96,6 +114,56 @@ describe('POST /device/token', () => {
     const again = await redeem(d.device_code, confirm)
     expect(again.status).toBe(410)
     expect(await again.json()).toEqual({ status: 'expired' })
+  })
+
+  it('a desktop grant: a creator token with an empty list, no-store', async () => {
+    const d = await (await ask({ desktop: true })).json()
+    const confirm = desktopApprove(d.user_code)
+    const res = await redeem(d.device_code, confirm)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    const b = await res.json()
+    expect(b).toMatchObject({ status: 'approved', token: expect.stringMatching(/^p9m_/), name: expect.stringMatching(/^Claude desktop /) })
+    expect(Date.parse(b.expires_at)).toBeGreaterThan(Date.now())
+    expect(b).not.toHaveProperty('url')
+    expect(resolveToken(b.token)).toMatchObject({ owner: 'alice@example.com', creator: [] })
+  })
+
+  it('previous_token: a creator token of the same owner hands its list on and is revoked; others are left alone', async () => {
+    const run = async (previous: unknown) => {
+      const d = await (await ask({ desktop: true })).json()
+      const confirm = desktopApprove(d.user_code)
+      const res = await post(token, JSON.stringify({ device_code: d.device_code, code: confirm, previous_token: previous }))
+      return { res, b: await res.clone().json() }
+    }
+    const mine = createCreatorToken('alice@example.com')
+    addCreatedSandbox(resolveToken(mine.token)!.id, 'p9m-a')
+    const a = await run(mine.token)
+    expect(resolveToken(a.b.token)!.creator).toEqual(['p9m-a'])
+    expect(resolveToken(mine.token)).toBeNull()
+
+    const other = createCreatorToken('bob@example.com')
+    addCreatedSandbox(resolveToken(other.token)!.id, 'p9m-b')
+    const o = await run(other.token)
+    expect(resolveToken(o.b.token)!.creator).toEqual([])
+    expect(resolveToken(other.token)).not.toBeNull()
+
+    const plain = createToken('alice@example.com', 'laptop', '30d')
+    const p = await run(plain.token)
+    expect(resolveToken(p.b.token)!.creator).toEqual([])
+    expect(resolveToken(plain.token)).not.toBeNull()
+
+    const junk = await run('p9m_unknown')
+    expect(junk.res.status).toBe(200)
+    expect(resolveToken(junk.b.token)!.creator).toEqual([])
+  })
+
+  it('previous_token that is not a string: 400, never echoed', async () => {
+    const res = await post(token, JSON.stringify({ device_code: 'x', code: 'BCDF-GHJK', previous_token: { secret: 'p9m_leak' } }))
+    expect(res.status).toBe(400)
+    const text = await res.text()
+    expect(JSON.parse(text).error).toBe('previous_token must be a string')
+    expect(text).not.toContain('p9m_leak')
   })
 
   it('denied: 403; unknown code: 410', async () => {
