@@ -1560,6 +1560,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#desktop-tokens" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Desktop tokens
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#openapi-and-clients" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1753,6 +1764,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#desktop-tokens" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Desktop tokens
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#openapi-and-clients" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1870,12 +1892,12 @@
 <tr>
 <td><code>POST</code></td>
 <td><code>/device/code</code></td>
-<td>Start a device approval for <code>/p9m:init</code> (no token): <code>sandbox</code> for one of the user's, or none for a new one, from <code>template</code> (or the default; not with <code>sandbox</code>; an unknown one is <code>400</code>). Answers <code>device_code</code> (the agent's secret), <code>user_code</code>, <code>verification_uri_complete</code> and <code>expires_in</code> (600)</td>
+<td>Start a device approval for <code>/p9m:init</code> (no token): <code>sandbox</code> for one of the user's, or none for a new one, from <code>template</code> (or the default; not with <code>sandbox</code>; an unknown one is <code>400</code>; <code>"desktop": true</code> alone, for the <a href="../claude-desktop/">Claude desktop app</a>: a creator token, see below). Answers <code>device_code</code> (the agent's secret), <code>user_code</code>, <code>verification_uri_complete</code> and <code>expires_in</code> (600)</td>
 </tr>
 <tr>
 <td><code>POST</code></td>
 <td><code>/device/token</code></td>
-<td>Hand in the confirmation code the approval page showed (no token; <code>device_code</code> and <code>code</code> in the body): <code>approved</code> with the same answer as <code>project-link</code> and <code>name</code>, the sandbox as the user knows it (<code>shop</code> for <code>p9m-shop</code>), once; <code>400</code> <code>{"status": "wrong", "tries_left"}</code> (5 wrong ones end it), <code>403</code> <code>denied</code>, <code>409</code> <code>pending</code>, <code>410</code> <code>expired</code> (also used or ended). The approval resets the 10 minutes</td>
+<td>Hand in the confirmation code the approval page showed (no token; <code>device_code</code> and <code>code</code> in the body): <code>approved</code> with the same answer as <code>project-link</code> and <code>name</code>, the sandbox as the user knows it (<code>shop</code> for <code>p9m-shop</code>), once; <code>400</code> <code>{"status": "wrong", "tries_left"}</code> (5 wrong ones end it), <code>403</code> <code>denied</code>, <code>409</code> <code>pending</code>, <code>410</code> <code>expired</code> (also used or ended). The approval resets the 10 minutes. For a desktop request the answer is <code>{status: "approved", token, expires_at, name}</code>, once; an optional <code>previous_token</code> (the desktop's old token, the same user's) is revoked and its sandboxes go to the new one</td>
 </tr>
 <tr>
 <td><code>GET</code></td>
@@ -2068,6 +2090,11 @@
 <td>Revoke a personal access token</td>
 </tr>
 <tr>
+<td><code>DELETE</code></td>
+<td><code>/tokens/self</code></td>
+<td>Revoke the access token that makes the call (the desktop app signing out); 400 for a session or the admin token</td>
+</tr>
+<tr>
 <td><code>GET</code></td>
 <td><code>/users</code></td>
 <td>Accounts (admin): first and last seen, last sign-in, sign-ins, sandboxes now and created, last API use</td>
@@ -2080,6 +2107,14 @@
 </tbody>
 </table>
 <p>All endpoints require <code>Authorization: Bearer &lt;ADMIN_TOKEN | personal token&gt;</code> or a signed-in browser session. Users only see their own sandboxes.</p>
+<h2 id="desktop-tokens">Desktop tokens<a class="headerlink" href="#desktop-tokens" title="Permanent link">&para;</a></h2>
+<p>The Claude desktop app's installer gets a creator token through the device flow (<code>POST /device/code</code> with <code>desktop</code>, the user approves in the browser, <code>POST /device/token</code>). It lasts 90 days and is named <code>Claude desktop &lt;date&gt;</code>; the admin's Access tokens page shows it with how many sandboxes it made. It may call only:</p>
+<ul>
+<li><code>POST /sandboxes</code> and <code>GET /sandboxes</code>: create one, list its own;</li>
+<li><code>GET /sandboxes/:name</code> and <code>DELETE /sandboxes/:name</code>, <code>POST /sandboxes/:name/start</code>, <code>/stop</code> and <code>/deep-sleep</code>: for the sandboxes it made;</li>
+<li><code>GET /me</code>, and <code>DELETE /tokens/self</code>.</li>
+</ul>
+<p>Anything else is <code>403</code>. Its owner's other sandboxes are out of its reach.</p>
 <h2 id="openapi-and-clients">OpenAPI and clients<a class="headerlink" href="#openapi-and-clients" title="Permanent link">&para;</a></h2>
 <p>The whole API is described as OpenAPI 3.0 at <code>/swagger.json</code> (no token needed to read it), and you can try it in Swagger UI at <code>/swagger</code>. There is no official SDK yet; generate a client in your language from that document instead, for example typed TypeScript:</p>
 <div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-s<span class="w"> </span>https://p9m.example.com/swagger.json<span class="w"> </span>-o<span class="w"> </span>p9m.json

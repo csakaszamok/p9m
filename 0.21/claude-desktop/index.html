@@ -1466,6 +1466,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#your-sandboxes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Your sandboxes
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1785,6 +1796,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#your-sandboxes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Your sandboxes
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1806,24 +1828,33 @@
 <p>On Windows, the Claude desktop app can make a sandbox and work in it: <strong>Create local p9m sbx</strong> in the environment menu, under the prompt box. The agent then runs in the sandbox, over SSH.</p>
 <h2 id="set-up">Set up<a class="headerlink" href="#set-up" title="Permanent link">&para;</a></h2>
 <p>Once on your computer. You need Windows' own OpenSSH Client (9.4 or later), and the app from its download page, not from the Microsoft Store.</p>
-<ol>
-<li>Make a token under <strong>Settings → Access tokens</strong> in the Purgatorium the sandboxes should be in (only its admin can, for now). Not one limited to a sandbox: it has to make new ones.</li>
-<li>In PowerShell, one line; it asks for the token. For a Purgatorium on this computer (<code>http://localhost:8081</code>):</li>
-</ol>
+<p>In PowerShell, one line. For a Purgatorium on this computer (<code>http://localhost:8081</code>):</p>
 <div class="highlight"><pre><span></span><code><span class="nb">irm </span><span class="n">https</span><span class="p">://</span><span class="n">raw</span><span class="p">.</span><span class="n">githubusercontent</span><span class="p">.</span><span class="n">com</span><span class="p">/</span><span class="n">csakaszamok</span><span class="p">/</span><span class="n">p9m</span><span class="p">/</span><span class="n">main</span><span class="p">/</span><span class="n">scripts</span><span class="p">/</span><span class="n">p9m-desktop</span><span class="p">.</span><span class="n">ps1</span> <span class="p">|</span> <span class="nb">iex</span>
 </code></pre></div>
 <p>For one elsewhere, with its address, as in your browser:</p>
 <div class="highlight"><pre><span></span><code><span class="p">&amp;</span> <span class="p">(</span><span class="no">[scriptblock]</span><span class="p">::</span><span class="n">Create</span><span class="p">((</span><span class="nb">irm </span><span class="n">https</span><span class="p">://</span><span class="n">raw</span><span class="p">.</span><span class="n">githubusercontent</span><span class="p">.</span><span class="n">com</span><span class="p">/</span><span class="n">csakaszamok</span><span class="p">/</span><span class="n">p9m</span><span class="p">/</span><span class="n">main</span><span class="p">/</span><span class="n">scripts</span><span class="p">/</span><span class="n">p9m-desktop</span><span class="p">.</span><span class="n">ps1</span><span class="p">)))</span> <span class="n">-Url</span> <span class="n">https</span><span class="p">://</span><span class="n">p9m</span><span class="p">.</span><span class="n">example</span><span class="p">.</span><span class="n">com</span>
 </code></pre></div>
-<p>Each address is a menu item of its own, so a laptop can have both: <em>Create local p9m sbx</em> and <em>Create p9m sbx (p9m.example.com)</em>. <code>-Name "office sbx"</code> at the end gives an item another name; the app puts <em>Create</em> in front of it. The same address again replaces its item (a new token, a newer script).</p>
-<p>What it changes: an <code>sshHostCommands</code> entry in <code>~/.claude/settings.json</code> (the file as it was is kept as <code>settings.json.p9m-backup</code>), an <code>Include</code> on top of <code>~/.ssh/config</code>, and a folder of its own in <code>~/.p9m-desktop</code>, with an SSH key made there and the token, encrypted by Windows for your account. To take an item out, the same line with its <code>-Url</code> and <code>-Action uninstall</code>:</p>
+<p>The line prints a link and a code, and opens the link in your browser. Sign in to Purgatorium there if you have not, and approve the code. The page then shows a confirmation code: type it into PowerShell. No token to make first.</p>
+<p>The token the line gets stays on your computer, encrypted by Windows for your account. It can only make sandboxes, and reach, sleep, wake and delete the ones it made. It lasts 90 days; then run the line again (it keeps the sandboxes it made).</p>
+<p>Each address is a menu item of its own, so a laptop can have both: <em>Create local p9m sbx</em> and <em>Create p9m sbx (p9m.example.com)</em>. <code>-Name "office sbx"</code> at the end gives an item another name; the app puts <em>Create</em> in front of it. The same address again replaces its item (a new sign-in, a newer script).</p>
+<p>What it changes: an <code>sshHostCommands</code> entry in <code>~/.claude/settings.json</code> (the file as it was is kept as <code>settings.json.p9m-backup</code>), an <code>Include</code> on top of <code>~/.ssh/config</code>, and a folder of its own in <code>~/.p9m-desktop</code>, with an SSH key made there and the token. To take an item out, the same line with its <code>-Url</code> and <code>-Action uninstall</code>:</p>
 <div class="highlight"><pre><span></span><code><span class="p">&amp;</span> <span class="p">(</span><span class="no">[scriptblock]</span><span class="p">::</span><span class="n">Create</span><span class="p">((</span><span class="nb">irm </span><span class="n">https</span><span class="p">://</span><span class="n">raw</span><span class="p">.</span><span class="n">githubusercontent</span><span class="p">.</span><span class="n">com</span><span class="p">/</span><span class="n">csakaszamok</span><span class="p">/</span><span class="n">p9m</span><span class="p">/</span><span class="n">main</span><span class="p">/</span><span class="n">scripts</span><span class="p">/</span><span class="n">p9m-desktop</span><span class="p">.</span><span class="n">ps1</span><span class="p">)))</span> <span class="n">-Action</span> <span class="n">uninstall</span> <span class="n">-Url</span> <span class="n">http</span><span class="p">://</span><span class="n">localhost</span><span class="p">:</span><span class="n">8081</span>
 </code></pre></div>
-<p>Then delete its token in Purgatorium too.</p>
+<p>Uninstalling revokes the item's token in Purgatorium itself, when the item signed in through the browser (a token given as <code>P9M_TOKEN</code> stays; delete it in Purgatorium). If revoking fails (Purgatorium is not running), it says so; ask your Purgatorium's admin to delete the token, or it expires by itself after 90 days. The sandboxes stay.</p>
 <h2 id="use">Use<a class="headerlink" href="#use" title="Permanent link">&para;</a></h2>
 <p>Open the environment menu and choose <strong>Create local p9m sbx</strong>. It takes a minute or two; then the app asks whether you trust the folder (<code>~/project</code>). The sandbox's SSH host key is not asked about: it comes from Purgatorium. The app connects to <code>root@&lt;sandbox&gt;-claude-code.&lt;domain&gt;</code>: a name only in the item's own SSH config, which carries it to the sandbox's SSH address (<code>&lt;sandbox&gt;-shell-tcp.&lt;domain&gt;</code>). The sandbox gets <code>/etc/claude-code/CLAUDE.md</code>, which Claude Code reads in every session: the user's browser cannot reach the sandbox's <code>localhost</code>, so it gives the app's public address and says how a port gets one. <strong>Create another local p9m sbx</strong> makes the next one; sessions in the earlier ones go on.</p>
-<p>The app never deletes a sandbox. Before you delete one in Purgatorium, archive its sessions in the app, or the app keeps trying to connect to it.</p>
-<p>If the item is there but fails, <strong>View details</strong> says why, e.g. that Purgatorium is not running, the token expired, or you have as many sandboxes as you may.</p>
+<p>The app never deletes a sandbox. Before you delete one, archive its sessions in the app, or the app keeps trying to connect to it.</p>
+<h2 id="your-sandboxes">Your sandboxes<a class="headerlink" href="#your-sandboxes" title="Permanent link">&para;</a></h2>
+<p>The same script lists and manages the sandboxes the item made, and no others. Use the item's own <code>-Url</code> (leave it out for <code>http://localhost:8081</code>). The line for a Purgatorium elsewhere, shortened here to <code>$p9m</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">$p9m</span> <span class="p">=</span> <span class="no">[scriptblock]</span><span class="p">::</span><span class="n">Create</span><span class="p">((</span><span class="nb">irm </span><span class="n">https</span><span class="p">://</span><span class="n">raw</span><span class="p">.</span><span class="n">githubusercontent</span><span class="p">.</span><span class="n">com</span><span class="p">/</span><span class="n">csakaszamok</span><span class="p">/</span><span class="n">p9m</span><span class="p">/</span><span class="n">main</span><span class="p">/</span><span class="n">scripts</span><span class="p">/</span><span class="n">p9m-desktop</span><span class="p">.</span><span class="n">ps1</span><span class="p">))</span>
+<span class="p">&amp;</span> <span class="nv">$p9m</span> <span class="n">-Action</span> <span class="n">list</span> <span class="n">-Url</span> <span class="n">https</span><span class="p">://</span><span class="n">p9m</span><span class="p">.</span><span class="n">example</span><span class="p">.</span><span class="n">com</span>
+<span class="p">&amp;</span> <span class="nv">$p9m</span> <span class="n">-Action</span> <span class="nb">sleep </span><span class="n">-Sandbox</span> <span class="n">shop</span> <span class="n">-Url</span> <span class="n">https</span><span class="p">://</span><span class="n">p9m</span><span class="p">.</span><span class="n">example</span><span class="p">.</span><span class="n">com</span>
+<span class="p">&amp;</span> <span class="nv">$p9m</span> <span class="n">-Action</span> <span class="n">wake</span> <span class="n">-Sandbox</span> <span class="n">shop</span> <span class="n">-Url</span> <span class="n">https</span><span class="p">://</span><span class="n">p9m</span><span class="p">.</span><span class="n">example</span><span class="p">.</span><span class="n">com</span>
+<span class="p">&amp;</span> <span class="nv">$p9m</span> <span class="n">-Action</span> <span class="n">delete</span> <span class="n">-Sandbox</span> <span class="n">shop</span> <span class="n">-Url</span> <span class="n">https</span><span class="p">://</span><span class="n">p9m</span><span class="p">.</span><span class="n">example</span><span class="p">.</span><span class="n">com</span>
+</code></pre></div>
+<p><code>list</code> prints each sandbox's name, its state and the name the app connects to. <code>-Sandbox</code> takes the name <code>list</code> shows. <code>delete</code> asks first (<code>-Yes</code> does not), and archives the sandbox as Purgatorium does (<a href="../archive/">Delete = archive</a>).</p>
+<p>You may have only so many sandboxes running at once (your limit in Purgatorium). At the limit, a new one is refused, and so is waking one; put another to sleep with <code>sleep</code>, and its place is free. A sleeping sandbox keeps its files.</p>
+<p>If the item is there but fails, <strong>View details</strong> says why, e.g. that Purgatorium is not running, the sign-in expired (run the install line again), or you have as many sandboxes as you may.</p>
 
 
 

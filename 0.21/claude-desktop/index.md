@@ -6,8 +6,7 @@ On Windows, the Claude desktop app can make a sandbox and work in it: **Create l
 
 Once on your computer. You need Windows' own OpenSSH Client (9.4 or later), and the app from its download page, not from the Microsoft Store.
 
-1. Make a token under **Settings → Access tokens** in the Purgatorium the sandboxes should be in (only its admin can, for now). Not one limited to a sandbox: it has to make new ones.
-1. In PowerShell, one line; it asks for the token. For a Purgatorium on this computer (`http://localhost:8081`):
+In PowerShell, one line. For a Purgatorium on this computer (`http://localhost:8081`):
 
 ```
 irm https://raw.githubusercontent.com/csakaszamok/p9m/main/scripts/p9m-desktop.ps1 | iex
@@ -19,20 +18,40 @@ For one elsewhere, with its address, as in your browser:
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/main/scripts/p9m-desktop.ps1))) -Url https://p9m.example.com
 ```
 
-Each address is a menu item of its own, so a laptop can have both: *Create local p9m sbx* and *Create p9m sbx (p9m.example.com)*. `-Name "office sbx"` at the end gives an item another name; the app puts *Create* in front of it. The same address again replaces its item (a new token, a newer script).
+The line prints a link and a code, and opens the link in your browser. Sign in to Purgatorium there if you have not, and approve the code. The page then shows a confirmation code: type it into PowerShell. No token to make first.
 
-What it changes: an `sshHostCommands` entry in `~/.claude/settings.json` (the file as it was is kept as `settings.json.p9m-backup`), an `Include` on top of `~/.ssh/config`, and a folder of its own in `~/.p9m-desktop`, with an SSH key made there and the token, encrypted by Windows for your account. To take an item out, the same line with its `-Url` and `-Action uninstall`:
+The token the line gets stays on your computer, encrypted by Windows for your account. It can only make sandboxes, and reach, sleep, wake and delete the ones it made. It lasts 90 days; then run the line again (it keeps the sandboxes it made).
+
+Each address is a menu item of its own, so a laptop can have both: *Create local p9m sbx* and *Create p9m sbx (p9m.example.com)*. `-Name "office sbx"` at the end gives an item another name; the app puts *Create* in front of it. The same address again replaces its item (a new sign-in, a newer script).
+
+What it changes: an `sshHostCommands` entry in `~/.claude/settings.json` (the file as it was is kept as `settings.json.p9m-backup`), an `Include` on top of `~/.ssh/config`, and a folder of its own in `~/.p9m-desktop`, with an SSH key made there and the token. To take an item out, the same line with its `-Url` and `-Action uninstall`:
 
 ```
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/main/scripts/p9m-desktop.ps1))) -Action uninstall -Url http://localhost:8081
 ```
 
-Then delete its token in Purgatorium too.
+Uninstalling revokes the item's token in Purgatorium itself, when the item signed in through the browser (a token given as `P9M_TOKEN` stays; delete it in Purgatorium). If revoking fails (Purgatorium is not running), it says so; ask your Purgatorium's admin to delete the token, or it expires by itself after 90 days. The sandboxes stay.
 
 ## Use
 
 Open the environment menu and choose **Create local p9m sbx**. It takes a minute or two; then the app asks whether you trust the folder (`~/project`). The sandbox's SSH host key is not asked about: it comes from Purgatorium. The app connects to `root@<sandbox>-claude-code.<domain>`: a name only in the item's own SSH config, which carries it to the sandbox's SSH address (`<sandbox>-shell-tcp.<domain>`). The sandbox gets `/etc/claude-code/CLAUDE.md`, which Claude Code reads in every session: the user's browser cannot reach the sandbox's `localhost`, so it gives the app's public address and says how a port gets one. **Create another local p9m sbx** makes the next one; sessions in the earlier ones go on.
 
-The app never deletes a sandbox. Before you delete one in Purgatorium, archive its sessions in the app, or the app keeps trying to connect to it.
+The app never deletes a sandbox. Before you delete one, archive its sessions in the app, or the app keeps trying to connect to it.
 
-If the item is there but fails, **View details** says why, e.g. that Purgatorium is not running, the token expired, or you have as many sandboxes as you may.
+## Your sandboxes
+
+The same script lists and manages the sandboxes the item made, and no others. Use the item's own `-Url` (leave it out for `http://localhost:8081`). The line for a Purgatorium elsewhere, shortened here to `$p9m`:
+
+```
+$p9m = [scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/main/scripts/p9m-desktop.ps1))
+& $p9m -Action list -Url https://p9m.example.com
+& $p9m -Action sleep -Sandbox shop -Url https://p9m.example.com
+& $p9m -Action wake -Sandbox shop -Url https://p9m.example.com
+& $p9m -Action delete -Sandbox shop -Url https://p9m.example.com
+```
+
+`list` prints each sandbox's name, its state and the name the app connects to. `-Sandbox` takes the name `list` shows. `delete` asks first (`-Yes` does not), and archives the sandbox as Purgatorium does ([Delete = archive](https://csakaszamok.github.io/p9m/0.21/archive/index.md)).
+
+You may have only so many sandboxes running at once (your limit in Purgatorium). At the limit, a new one is refused, and so is waking one; put another to sleep with `sleep`, and its place is free. A sleeping sandbox keeps its files.
+
+If the item is there but fails, **View details** says why, e.g. that Purgatorium is not running, the sign-in expired (run the install line again), or you have as many sandboxes as you may.
