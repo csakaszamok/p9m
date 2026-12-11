@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { loadRuntime, listRuntimes } from '../../services/runtimeLoader'
+import { STOP_GRACE } from '../../services/imageMigration'
 
 const DIR = path.join(process.cwd(), 'runtimes')
 type Service = { privileged?: boolean; runtime?: string; labels?: Record<string, string> }
@@ -26,8 +27,13 @@ describe('the runtimes give the inner Docker time to clean itself when the sandb
       expect(sb.sandbox.stop_grace_period).toBe(want)
       expect(sb.sandbox.environment?.SLEEP_PRUNE).toBe('${sleep_prune}')
       expect(sb.sandbox.image).toMatch(/foxglove:0\.13\.2-/)
+      // The image migration gives an existing sandbox the same time: its table must not drift from the runtime files
+      expect(STOP_GRACE[name]).toBe(want)
     })
   }
+  it('the image migration has a grace period for exactly the runtimes there are', () => {
+    expect(Object.keys(STOP_GRACE).sort()).toEqual(listRuntimes(DIR).map(r => r.name).sort())
+  })
 })
 
 // On traefik-net a sandbox reached every other sandbox's ports: it is on its own network, frps there under its name
