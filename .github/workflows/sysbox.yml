@@ -95,7 +95,7 @@ jobs:
         run: bash tests/image-migration.sh
 
       - name: tests/sleep-prune.sh (a sandbox cleans its inner Docker when it falls asleep, and keeps its data)
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: bash tests/sleep-prune.sh
 
       - name: tests/app-streaming.sh (Server-Sent Events and chunked streams reach the client as they are written)

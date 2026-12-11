@@ -28,7 +28,7 @@ To make room, the sandbox container gets 2 minutes to stop (3 minutes under `qem
 [p9m-prune] freed 1.2GB (images 300MB, build cache 900MB)
 ```
 
-It can also say `off`, `skipped: <reason>` or `failed: <reason>`; a failed cleaning never stops the sandbox from stopping. `SLEEP_PRUNE=off` in `.env` ([Configuration](configuration.md)) switches the cleaning off for the sandboxes of that server. A sandbox made before this existed moves to the new image, and is recreated once, when Purgatorium starts (see [Upgrading](upgrading.md)).
+It can also say `off`, `skipped: <reason>` or `failed: <reason>`; a failed cleaning never stops the sandbox from stopping. `SLEEP_PRUNE=off` in `.env` ([Configuration](configuration.md)) switches the cleaning off for the sandboxes of that server. Under `qemu` the freed space returns to the host: the inner Docker's disk image is sparse, and the guest trims it (`fstrim`) as it stops. A sandbox made before this existed moves to the new image, and is recreated once, when Purgatorium starts (see [Upgrading](upgrading.md#to-the-sleep-cleaning)).
 
 The sandbox list (`GET /sandboxes` adds `stops_at`, `deep_sleep_at` and `deep_sleep_after` to each row) and the details panel show **Sleeps in** (time until Sablier stops a running sandbox; every request resets it — read from Sablier's `/metrics`, which Purgatorium reaches on `sablier-net`) and **Deep sleep in** (time until an asleep sandbox is taken down).
 

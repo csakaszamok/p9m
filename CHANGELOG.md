@@ -4,7 +4,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
-Upgrading: pull the new version as usual. **Every sandbox is recreated once** at Purgatorium's start, because the image migration moves it to foxglove 0.13.2 and gives its container the longer stop time (a running sandbox's apps are down for the few seconds that takes; its data stays). A stop can then take up to 90 seconds longer while the inner Docker cleans itself: 2 minutes for the sandbox container to stop (3 minutes under `qemu`; it was 40 seconds there). `SLEEP_PRUNE=off` in `.env` keeps the old behaviour (no cleaning), though not the shorter stop time.
+Upgrading: pull the new version as usual. **Every sandbox is recreated once** at Purgatorium's start, because the image migration moves it to foxglove 0.13.2 and gives its container the longer stop time (a running sandbox's apps are down for the few seconds that takes; its data stays). A stop can then take up to 90 seconds longer while the inner Docker cleans itself: 2 minutes for the sandbox container to stop (3 minutes under `qemu`; it was 40 seconds there). `SLEEP_PRUNE=off` in `.env` keeps the old behaviour (no cleaning), though the longer stop time stays.
 
 ### Added
 

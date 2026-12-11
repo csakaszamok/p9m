@@ -55,9 +55,9 @@ trap cleanup EXIT
 
 echo ""
 echo "=== Sleep prune integration test ==="
-info "[1/8] Creating $FULL (idle_timeout 1m)..."
+info "[1/8] Creating $FULL (idle_timeout 2m)..."
 curl -sf -X POST -H "Content-Type: application/json" "${AUTH[@]}" \
-  -d "{\"name\":\"$NAME\",\"template\":\"starter\",\"idle_timeout\":\"1m\"}" \
+  -d "{\"name\":\"$NAME\",\"template\":\"starter\",\"idle_timeout\":\"2m\"}" \
   "$P9M_API/sandboxes" >/dev/null || fail "POST /sandboxes failed"
 for i in $(seq 1 40); do [ "$(body | head -c 5)" = "hello" ] && break; sleep 3; done
 [ "$(body | head -c 5)" = "hello" ] || fail "app never answered"
@@ -66,8 +66,11 @@ GRACE=$(docker inspect -f '{{.Config.StopTimeout}}' "$FULL")
 [ "$GRACE" = "$WANT_GRACE" ] || fail "the sandbox container's StopTimeout is $GRACE, expected $WANT_GRACE"
 pass "Created and serving; its stop timeout is ${GRACE}s"
 
+# Every request to the app restarts the 2m idle timer: one before each slow step, so Sablier does not stop it mid-test
 info "[2/8] Filling its inner Docker..."
-inner "until docker info >/dev/null 2>&1; do sleep 1; done; docker pull -q busybox:1.36 >/dev/null
+body >/dev/null
+inner "set -e
+  until docker info >/dev/null 2>&1; do sleep 1; done; docker pull -q busybox:1.36 >/dev/null
   mkdir -p /tmp/b1 /tmp/b2 /tmp/b3
   # Built here, tagged keepme, and run: its first build becomes dangling below while this container still uses it
   printf 'FROM busybox:1.36\nRUN echo v1 > /v && head -c 200000 /dev/urandom > /blob1\nCMD [\"sleep\",\"1000000\"]\n' > /tmp/b1/Dockerfile
@@ -76,15 +79,20 @@ inner "until docker info >/dev/null 2>&1; do sleep 1; done; docker pull -q busyb
   docker exec worker sh -c 'head -c 300000 /dev/urandom > /data/vfile; head -c 300000 /dev/urandom > /layerfile'
   # A stopped container
   docker create --name stopped busybox:1.36 true >/dev/null" >/dev/null
+body >/dev/null
 IN_USE_DANGLING=$(inner "docker inspect -f '{{.Image}}' worker" | tr -d '\r')
 [ -n "$IN_USE_DANGLING" ] || fail "no image ID for the worker"
-inner "printf 'FROM busybox:1.36\nRUN echo v2 > /v && head -c 200000 /dev/urandom > /blob2\nCMD [\"sleep\",\"1000000\"]\n' > /tmp/b1/Dockerfile
+body >/dev/null
+inner "set -e
+  printf 'FROM busybox:1.36\nRUN echo v2 > /v && head -c 200000 /dev/urandom > /blob2\nCMD [\"sleep\",\"1000000\"]\n' > /tmp/b1/Dockerfile
   docker build -q -t keepme:latest /tmp/b1 >/dev/null
   # An image no container uses that goes dangling: built, then its tag moved to a changed build
   printf 'FROM busybox:1.36\nRUN echo u1 > /u && head -c 200000 /dev/urandom > /blob3\n' > /tmp/b2/Dockerfile
   docker build -q -t unused:1 /tmp/b2 >/dev/null" >/dev/null
 UNUSED_DANGLING=$(inner "docker image inspect -f '{{.Id}}' unused:1" | tr -d '\r')
-inner "printf 'FROM busybox:1.36\nRUN echo u2 > /u && head -c 200000 /dev/urandom > /blob4\n' > /tmp/b2/Dockerfile
+body >/dev/null
+inner "set -e
+  printf 'FROM busybox:1.36\nRUN echo u2 > /u && head -c 200000 /dev/urandom > /blob4\n' > /tmp/b2/Dockerfile
   docker build -q -t unused:1 /tmp/b2 >/dev/null
   # Tagged, built and never run
   printf 'FROM busybox:1.36\nRUN echo t > /t && head -c 200000 /dev/urandom > /blob5\n' > /tmp/b3/Dockerfile
@@ -95,6 +103,8 @@ echo "$DANGLING_NOW" | grep -qF "$IN_USE_DANGLING" || fail "the worker's image i
 echo "$DANGLING_NOW" | grep -qF "$UNUSED_DANGLING" || fail "the unused image is not dangling ($DANGLING_NOW)"
 [ "$(cache_records)" -gt 0 ] || fail "no build cache to clean"
 SUMS_BEFORE=$(sums); IDS_BEFORE=$(ids)
+# The last request: the idle time of step 3 counts from here
+body >/dev/null
 [ "$(echo "$SUMS_BEFORE" | wc -l)" -eq 2 ] || fail "checksums: $SUMS_BEFORE"
 pass "Filled: $(echo "$IDS_BEFORE" | wc -l) containers, 2 dangling images (one in use), a tagged image, $(cache_records) build cache records"
 
@@ -123,6 +133,7 @@ done
 pass "App back and the worker running after $(( $(date +%s) - T ))s"
 
 info "[6/8] What stayed and what went..."
+body >/dev/null
 IDS_AFTER=$(ids)
 MISSING=$(comm -23 <(echo "$IDS_BEFORE") <(echo "$IDS_AFTER"))
 [ -z "$MISSING" ] || fail "containers gone after the wake: $MISSING"

@@ -163,7 +163,7 @@ jobs:
         run: bash tests/deep-sleep.sh
 
       - name: tests/sleep-prune.sh (a sandbox cleans its inner Docker when it falls asleep, and keeps its data)
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: bash tests/sleep-prune.sh
 
       - name: tests/isolation.sh (one sandbox's apps cannot reach another's)
