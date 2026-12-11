@@ -128,7 +128,10 @@ async function runInner(name: string, cmd: string[], opts: InnerOpts): Promise<{
       // running" (exit 126) while its guest boots
       r = { code: -1, stderr: err instanceof Error ? err.message : String(err) }
     }
-    const notYet = r.code !== 0 && /Cannot connect to the Docker daemon|Is the docker daemon running|failed to connect to the docker API|container (\S+ )?is (not running|restarting)/i.test(r.stderr)
+    // Exit 255 with nothing said: a VM sandbox's ssh to its guest dropped before the guest's sshd answered (p9m-vm-exec
+    // passes ssh's 255 on and prints ssh's log only when there is one)
+    const notYet = r.code !== 0 && (/Cannot connect to the Docker daemon|Is the docker daemon running|failed to connect to the docker API|container (\S+ )?is (not running|restarting)/i.test(r.stderr)
+      || (r.code === 255 && !r.stderr.trim()))
     if (!notYet) return { ...r, tries }
     await sleep(500)
   }

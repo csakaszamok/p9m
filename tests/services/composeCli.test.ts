@@ -35,6 +35,19 @@ describe('composeUpInner', () => {
     expect(waits).toEqual([500, 500, 500, 500])
   })
 
+  // A VM sandbox right after its start: ssh to the guest can drop before the guest's sshd answers, and p9m-vm-exec then
+  // exits 255 with nothing on stderr (seen in CI: "docker compose up exited with 255" and the create failed)
+  it('tries again on exit 255 with nothing said (ssh to a booting guest dropped), not on 255 with a message', async () => {
+    let calls = 0
+    const exec: SandboxExec = async () => (++calls < 3 ? { code: 255, stdout: '', stderr: calls === 1 ? '' : '\n' } : ok)
+    expect(await composeUpInner('p9m-x', 'inner', { exec, sleep: async () => {} })).toBe(3)
+    let calls2 = 0
+    await expect(composeUpInner('p9m-x', 'inner', {
+      exec: async () => { calls2++; return { code: 255, stdout: '', stderr: 'Permission denied (publickey).\n' } }, sleep: async () => {},
+    })).rejects.toThrow('Permission denied (publickey).')
+    expect(calls2).toBe(1)
+  })
+
   it('does not try again after another error, and gives its message', async () => {
     let calls = 0
     await expect(composeUpInner('p9m-x', 'inner', {
