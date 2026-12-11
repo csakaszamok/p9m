@@ -22,6 +22,8 @@ param(
 )
 # A scope of its own: run through iex, nothing of this (the token) stays in the user's session
 & {
+# Not the caller's own $Token
+$Token = $null
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -111,15 +113,24 @@ function Get-DeviceToken($Previous) {
   }
 }
 
+# <raw>-shell-tcp.<domain>[:443] into its raw name and domain
+function Split-SshAddress([string]$Address) {
+  if ("$Address" -match '^(.+)-shell-tcp\.(.+?)(:443)?$') { @{ Raw = $Matches[1]; Domain = $Matches[2] } }
+}
+
 # This menu item's sandboxes: name (full), raw name, status
 function Get-P9mSandboxes {
   # Windows PowerShell hands a JSON array over as one object: flatten it
   $got = @(Invoke-P9m GET '/sandboxes')
   foreach ($one in @($got | ForEach-Object { $_ })) {
     if (-not $one) { continue }
-    $raw = $one.name
-    if ($one.ssh -and "$($one.ssh.address)" -match '^(.+)-shell-tcp\.(.+?)(:443)?$') { $raw = $Matches[1]; $domain = $Matches[2] } else { $domain = $null }
-    [pscustomobject]@{ Name = $one.name; Raw = $raw; Status = $one.status; Alias = $(if ($domain) { "$raw-claude-code.$domain" } else { '' }) }
+    $raw = $one.name; $alias = ''
+    # The list only says whether it has SSH; the address is in its own record
+    if ($one.ssh) {
+      $parts = Split-SshAddress (Invoke-P9m GET "/sandboxes/$($one.name)").ssh.address
+      if ($parts) { $raw = $parts.Raw; $alias = "$($parts.Raw)-claude-code.$($parts.Domain)" }
+    }
+    [pscustomobject]@{ Name = $one.name; Raw = $raw; Status = $one.status; Alias = $alias }
   }
 }
 
@@ -139,6 +150,7 @@ function Set-MenuItem($Entry) {
 }
 
 function Install-P9m {
+  $Token = $null
   # What the app takes as a program's path, in quotes
   if ($Dir -notmatch '^[A-Za-z]:[A-Za-z0-9 ()+,\-./:=@_~\\]+$') { throw "the app cannot run a program from $Dir (a character it does not take)" }
   foreach ($tool in 'ssh.exe', 'ssh-keygen.exe') { if (-not (Test-Path (Join-Path $OpenSsh $tool))) { throw "$tool is missing: add Windows' OpenSSH Client (Settings > Optional features)" } }
@@ -154,18 +166,17 @@ function Install-P9m {
     $fresh = Get-DeviceToken $previous
     $secret = ConvertTo-SecureString $fresh -AsPlainText -Force
     $fresh = $null
-    $Token = (New-Object Net.NetworkCredential '', $secret).Password
   }
 
-  New-Item -ItemType Directory -Force $Dir | Out-Null
+  # At once: the sign-in cannot be repeated if a download below fails
+  # Encrypted by Windows for this user on this computer
+  Write-Text (Join-Path $Dir 'token') (ConvertFrom-SecureString $secret)
   foreach ($file in 'scripts/p9m-desktop.ps1', 'ui/p9m-ssh.ps1') {
     $to = Join-Path $Dir (Split-Path $file -Leaf)
     # $PSScriptRoot: run from a checkout
     if ($PSScriptRoot) { Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot) $file) $to -Force }
     else { Invoke-WebRequest -UseBasicParsing "$Source/$file" -OutFile $to }
   }
-  # Encrypted by Windows for this user on this computer
-  Write-Text (Join-Path $Dir 'token') (ConvertFrom-SecureString $secret)
   Write-Text (Join-Path $Dir 'create.cmd') "@powershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0p9m-desktop.ps1`" create -Url $Server`r`n"
   $key = Join-Path $Dir 'id_ed25519'
   if (-not (Test-Path -LiteralPath $key)) {
@@ -208,8 +219,9 @@ function New-P9mSandbox {
     # These go into ssh's files: nothing but a host name and keys
     if ($address -notmatch '^[a-z0-9][a-z0-9.-]*$') { throw 'its SSH address is not a host name' }
     foreach ($k in $ssh.host_keys) { if ($k -notmatch '^[a-z0-9@.-]+ [A-Za-z0-9+/]+=*$') { throw 'its SSH host key is not a key' } }
-    if ($address -notmatch '^(.+)-shell-tcp\.(.+)$') { throw 'its SSH address is not <name>-shell-tcp.<domain>' }
-    $raw = $Matches[1]; $domain = $Matches[2]
+    $parts = Split-SshAddress $address
+    if (-not $parts) { throw 'its SSH address is not <name>-shell-tcp.<domain>' }
+    $raw = $parts.Raw; $domain = $parts.Domain
     # The name the app shows and connects to: only in ssh's config, which sends it on to the real address
     $alias = "$raw-claude-code.$domain"
 
@@ -256,7 +268,7 @@ You run inside a Purgatorium (p9m) sandbox, a machine of its own with its own Do
       Start-Sleep 2
     } while ((Get-Date) -lt $until)
     if ($LASTEXITCODE) { throw "SSH does not answer: $((Read-Text $log).Trim() -replace '\s+', ' ')" }
-  } catch { throw "the sandbox $($made.name) was made, but: $($_.Exception.Message). delete it: p9m-desktop.ps1 -Action delete -Sandbox <name>" }
+  } catch { throw "the sandbox $($made.name) was made, but: $($_.Exception.Message). Delete it: p9m-desktop.ps1 -Action delete -Sandbox $($made.name)" }
   [Console]::Out.WriteLine("root@$alias")
 }
 
@@ -292,7 +304,7 @@ function Uninstall-P9m {
   $revoked = $false
   if (Test-Path -LiteralPath (Join-Path $Dir 'token')) {
     try { $Token = Read-Token; Invoke-P9m DELETE '/tokens/self' | Out-Null; $revoked = $true }
-    catch { Write-Host "could not revoke the token: $($_.Exception.Message)" }
+    catch { $why = $_.Exception.Data['reason']; if (-not $why) { $why = $_.Exception.Message }; Write-Host "could not revoke the token: $why" }
   }
   Set-MenuItem $null
   $own = Read-Text $SshConfig

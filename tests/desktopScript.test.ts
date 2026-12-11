@@ -17,7 +17,7 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
   const settings = () => JSON.parse(fs.readFileSync(file('.claude', 'settings.json'), 'utf8'))
   // What the fake Purgatorium does beyond the basics: true when it answered
   let extra: (req: http.IncomingMessage, body: string, res: http.ServerResponse) => boolean
-  const seen: { method?: string; url?: string; body: string }[] = []
+  const seen: { method?: string; url?: string; body: string; auth?: string }[] = []
   const send = (res: http.ServerResponse, code: number, body: unknown) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
   const psWith = (opts: { env?: Record<string, string | undefined>; input?: string }, ...args: string[]) => new Promise<{ code: number; out: string; err: string }>(resolve => {
     const child = execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', ...args],
@@ -37,7 +37,7 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
     server = http.createServer(async (req, res) => {
       let body = ''
       for await (const chunk of req) body += chunk
-      seen.push({ method: req.method, url: req.url, body })
+      seen.push({ method: req.method, url: req.url, body, auth: req.headers.authorization })
       if (extra(req, body, res)) return
       const asset = /^\/(scripts|ui)\/p9m-[a-z]+\.ps1$/.exec(req.url ?? '')
       if (asset) { res.end(fs.readFileSync(path.join(root, asset[0]))); return }
@@ -162,13 +162,14 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
     }, 120_000)
 
     const sandboxes = [
-      { name: 'p9m-shop', status: 'running', ssh: { address: 'shop-shell-tcp.p9m.example.com:443' } },
-      { name: 'p9m-blog', status: 'stopped' }
+      { name: 'p9m-shop', status: 'running', ssh: true },
+      { name: 'p9m-blog', status: 'stopped', ssh: false }
     ]
     const fleet = () => {
       extra = (req, _body, res) => {
         if (req.headers.authorization !== 'Bearer p9m_good') return false
         if (req.method === 'GET' && req.url === '/sandboxes') { send(res, 200, sandboxes); return true }
+        if (req.method === 'GET' && req.url === '/sandboxes/p9m-shop') { send(res, 200, { ...sandboxes[0], ssh: { address: 'shop-shell-tcp.p9m.example.com:443' } }); return true }
         if (req.method === 'POST' && /^\/sandboxes\/p9m-shop\/(start|stop)$/.test(req.url!)) { send(res, 200, {}); return true }
         if (req.method === 'DELETE' && req.url === '/sandboxes/p9m-shop') { send(res, 200, {}); return true }
         return false
@@ -179,8 +180,7 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       expect((await run('install', '-Url', url)).code).toBe(0)
       fleet()
       const listed = await run('list', '-Url', url)
-      expect(listed.out).toContain('shop  running  shop-claude-code.p9m.example.com')
-      expect(listed.out).toContain('blog  stopped')
+      expect(listed.out.split(/\r?\n/).map(l => l.trimEnd())).toEqual(['shop  running  shop-claude-code.p9m.example.com', 'p9m-blog  stopped', ''])
       expect((await run('sleep', '-Url', url, '-Sandbox', 'shop')).code).toBe(0)
       expect((await run('wake', '-Url', url, '-Sandbox', 'p9m-shop')).code).toBe(0)
       expect(seen.some(s => s.method === 'POST' && s.url === '/sandboxes/p9m-shop/stop')).toBe(true)
@@ -194,6 +194,24 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       expect(yes.code).toBe(0)
       expect(seen.some(s => s.method === 'DELETE' && s.url === '/sandboxes/p9m-shop')).toBe(true)
     }, 180_000)
+
+    it('does not send a $Token of the caller as the sign-in', async () => {
+      device([approved])
+      const r = await psWith({ env: { P9M_TOKEN: undefined, P9M_NO_BROWSER: '1' }, input: 'abcd-efgh\n' }, '-Command',
+        `$global:Token = 'p9m_callers'; & ([scriptblock]::Create((irm ${url}/scripts/p9m-desktop.ps1))) -Source ${url} -Url ${url}`)
+      expect(r.out).toContain('Done:')
+      const calls = seen.filter(s => s.url?.startsWith('/device/'))
+      expect(calls).toHaveLength(2)
+      expect(calls.every(s => s.auth === undefined)).toBe(true)
+    }, 120_000)
+
+    it('keeps the token when a download fails after the sign-in', async () => {
+      device([approved])
+      const r = await psWith({ env: { P9M_TOKEN: undefined, P9M_NO_BROWSER: '1' }, input: 'abcd-efgh\n' }, '-Command',
+        `& ([scriptblock]::Create((irm ${url}/scripts/p9m-desktop.ps1))) -Source ${url}/nowhere -Url ${url}`)
+      expect(r.out).toContain('Failed')
+      expect(fs.readFileSync(file('.p9m-desktop', id(), 'token'), 'utf8').trim()).not.toBe('')
+    }, 120_000)
 
     it('uninstall revokes its token, and goes on when it cannot', async () => {
       expect((await run('install', '-Url', url)).code).toBe(0)
