@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.21.16] - 2026-12-12
+
+Upgrading from 0.21.15: where `.env` has `P9M_VERSION=0.21` (or `latest`), `docker compose pull && docker compose up -d`; otherwise download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml` first (only its default version changed).
+
 ### Security
 
 - **A URL path that matched no route could reach a module outside `routes/`.** The API used an unmatched path as the route directory itself, so a path with `..` in it could load a `GET.ts` or `handler.ts` elsewhere in the container. An unmatched path now gets 404, and no route module is loaded from outside `routes/`. Found by CodeQL.
