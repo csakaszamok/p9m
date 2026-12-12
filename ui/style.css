@@ -180,10 +180,13 @@ body:not([data-mode="simple"]) .simple-only { display: none !important }
 .update-notice.later { border-color: var(--border-strong); color: var(--dim) }
 main { flex: 1; min-width: 0; padding: 16px 24px 32px }
 .split { display: flex; gap: 0; align-items: flex-start }
-.list { flex: 1; min-width: 0 }
+/* clip, not hidden: hidden would make it a scroll container, and the table's sticky header would stop sticking */
+.list { flex: 1; min-width: 0; overflow-x: clip }
 .split.has-drawer .list { padding-right: 16px }
+/* The drawer beside the list: the list drops the columns the drawer shows (class side), so it fits its half */
+@media (min-width: 1200px) { .split.has-drawer table.grid .side { display: none } }
 /* The selected sandbox's details: a drawer beside the table, its own scroll; the close button or Esc closes it */
-.drawer { position: sticky; top: 64px; flex: 0 0 44%; min-width: 420px; max-height: calc(100vh - 80px); overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px }
+.drawer { position: sticky; top: 64px; z-index: 2; flex: 0 0 44%; min-width: 420px; max-height: calc(100vh - 80px); overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px }
 .drawer-close { float: right; width: 32px; height: 32px; padding: 0; margin: -6px -8px 0 8px; border: 0; border-radius: 50%; color: var(--dim); font-size: 15px }
 .drawer-close:hover { background: var(--hover); color: var(--strong) }
 .list-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px }

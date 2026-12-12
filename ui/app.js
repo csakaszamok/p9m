@@ -82,7 +82,10 @@ function renderRows() {
     : ['Name', 'Status', 'Sleeps in', 'Deep sleep in', 'CPU · Mem', 'Disk', 'Template', 'Created']
   // Simple view hides these (class adv, see style.css)
   const ADV_COLS = ['Deep sleep in', 'CPU · Mem', 'Template']
-  $('[data-head]').innerHTML = `<tr>${cols.map(c => `<th${ADV_COLS.includes(c) ? ' class="adv"' : ''}>${c}</th>`).join('')}</tr>`
+  // With the details drawer beside it, the list keeps fewer columns (class side, see style.css): the drawer shows them
+  const SIDE_COLS = ['Deep sleep in', 'CPU · Mem', 'Template', 'Created']
+  const cls = c => [ADV_COLS.includes(c) && 'adv', SIDE_COLS.includes(c) && 'side'].filter(Boolean).join(' ')
+  $('[data-head]').innerHTML = `<tr>${cols.map(c => `<th${cls(c) ? ` class="${cls(c)}"` : ''}>${c}</th>`).join('')}</tr>`
   const rows = [...filtered()]
   const filtering = !!($('[data-filter-text]')?.value.trim() || $('[data-filter-status]')?.value)
   for (const name of pending.keys()) if (!rows.some(s => s.name === name)) rows.unshift({ name, status: 'creating', runtime: '', template: '', created_at: '' })
@@ -95,11 +98,11 @@ function renderRows() {
         : `<span class="status ${esc(statusClass(s))}">${esc(s.start_error ? 'failed to start' : statusLabel(s.status))}</span>${pending.has(s.name) ? ` ${P9mPanel.stopwatch(pending.get(s.name))}` : ''}`}${s.apps_stale ? (s.starting ? ` <span class="muted" title="${esc(P9mPanel.STARTING_APPS)}">⏳</span><span class="sr-only">${esc(P9mPanel.STARTING_APPS)}</span>`
           : ` <span class="warn" title="${esc(P9mPanel.STALE_APPS)}">⚠</span><span class="sr-only">${esc(P9mPanel.STALE_APPS)}</span>`) : ''}${P9mPanel.backupMark(s)}</td>
       <td>${sleepCell(s)}</td>
-      <td class="adv">${deepSleepCell(s)}</td>
-      <td class="adv">${usageCell(s)}</td>
+      <td class="adv side">${deepSleepCell(s)}</td>
+      <td class="adv side">${usageCell(s)}</td>
       <td>${diskCell(s)}</td>
-      <td class="adv">${esc([s.runtime, s.template].filter(Boolean).join(' · '))}${s.compose === 'edited' ? ' <span class="muted">(edited)</span>' : ''}</td>
-      <td>${esc(age(s.created_at))}</td>
+      <td class="adv side">${esc([s.runtime, s.template].filter(Boolean).join(' · '))}${s.compose === 'edited' ? ' <span class="muted">(edited)</span>' : ''}</td>
+      <td class="side">${esc(age(s.created_at))}</td>
     </tr>`).join('') : `<tr><td class="muted" colspan="${cols.length}">${filtering ? 'No sandbox matches the filter.' : 'No sandboxes yet — create one.'}</td></tr>`
 }
 
