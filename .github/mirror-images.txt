@@ -12,6 +12,6 @@ docker:29-dind                                                                  
 busybox:1.36                                                                                     busybox:1.36
 python:3-alpine                                                                                  python:3-alpine
 node:22.23.4-alpine                                                                              node:22.23.4-alpine
-debian:trixie-slim                                                                              debian:trixie-slim
+debian:trixie-slim                                                                              debian-slim:trixie
 node:22-trixie-slim                                                                             node:22-trixie-slim
 docker:29-cli                                                                                   docker:29-cli
