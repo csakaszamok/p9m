@@ -1099,3 +1099,19 @@ describe('tokenAccess: the Access column of the tokens list', () => {
     expect(html).toContain('&lt;i&gt;x&lt;/i&gt;')
   })
 })
+
+describe('deepSleepCell (the list)', () => {
+  const now = Date.parse('2026-12-12T12:00:00Z')
+  const at = '2026-12-18T12:00:00Z'
+  it('counts down for a sandbox asleep as exited', () => {
+    expect(P.deepSleepCell({ status: 'exited', deep_sleep_after: '7d', deep_sleep_at: at }, now)).toContain('6 d')
+  })
+  // An image migration makes an asleep sandbox anew without starting it: Docker says "created"
+  it('counts down for a sandbox asleep as created, as the details panel does', () => {
+    expect(P.deepSleepCell({ status: 'created', deep_sleep_after: '7d', deep_sleep_at: at }, now)).toContain('6 d')
+  })
+  it('says never when deep sleep is off, and when it comes for a running one', () => {
+    expect(P.deepSleepCell({ status: 'created', deep_sleep_after: 'off' }, now)).toContain('never')
+    expect(P.deepSleepCell({ status: 'running', deep_sleep_after: '7d' }, now)).toContain('7d after sleep')
+  })
+})

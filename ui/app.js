@@ -6,7 +6,7 @@ const me = document.body.dataset.sub
 const simpleView = () => document.body.dataset.mode === 'simple'
 const $ = sel => document.querySelector(sel)
 // Shared with the details panel (ui/panel.js, loaded first)
-const { esc, remaining, countdown, statusLabel, statusClass, fmtBytes, meter } = window.P9mPanel
+const { esc, remaining, countdown, deepSleepCell, statusLabel, statusClass, fmtBytes, meter } = window.P9mPanel
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -50,13 +50,6 @@ function sleepCell(s) {
   if (s.status !== 'running') return '<span class="muted">—</span>'
   // going_to_sleep: its session has run out, Sablier stops it within a few minutes
   return s.stops_at ? countdown(s.stops_at) : s.going_to_sleep ? '<span class="muted">going to sleep…</span>' : '<span class="muted">not counting yet</span>'
-}
-
-function deepSleepCell(s) {
-  if (s.deep_sleep_after === 'off') return '<span class="muted">never</span>'
-  if (s.status === 'exited' && s.deep_sleep_at) return countdown(s.deep_sleep_at)
-  if (s.status === 'running' && s.deep_sleep_after) return `<span class="muted">${esc(s.deep_sleep_after)} after sleep</span>`
-  return '<span class="muted">—</span>'
 }
 
 // Update countdown text in place every second (no panel re-render).

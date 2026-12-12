@@ -29,6 +29,14 @@
     return words.every(w => hay.includes(w))
   }
   const countdown = (iso, now) => `<span data-until="${esc(iso)}">${esc(remaining(iso, now))}</span>`
+  // The list's Deep sleep in cell. Asleep is exited, or created: an image migration makes an asleep sandbox anew
+  // without starting it (the details panel counts down for both)
+  function deepSleepCell(s, now) {
+    if (s.deep_sleep_after === 'off') return '<span class="muted">never</span>'
+    if ((s.status === 'exited' || s.status === 'created') && s.deep_sleep_at) return countdown(s.deep_sleep_at, now)
+    if (s.status === 'running' && s.deep_sleep_after) return `<span class="muted">${esc(s.deep_sleep_after)} after sleep</span>`
+    return '<span class="muted">—</span>'
+  }
   // Since a time (ms), as m:ss: a create's stopwatch, ticked by ui/app.js (data-since)
   function elapsed(since, now) {
     const sec = Math.max(0, Math.floor(((now ?? Date.now()) - since) / 1000))
@@ -725,7 +733,7 @@
   /** The sandbox shown in the drawer is gone from the list (archived in another tab or by the admin): not one being created. */
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { backupsSection, backupsOverview, backupMark, backupCron, BACKUP_TEXT, vanished, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
+  const api = { backupsSection, backupsOverview, backupMark, backupCron, BACKUP_TEXT, vanished, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)
