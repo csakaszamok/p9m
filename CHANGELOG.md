@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.21.18] - 2026-12-12
+
+Upgrading from 0.21.17: download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml` (the stack's images now come from ghcr.io, see below), then `docker compose pull && docker compose up -d`. No sandbox is recreated: running ones keep the frps and socat images they have, new ones take the ghcr.io copies. For the Claude desktop app, run its install line once again so that it takes a sandbox's new SSH host keys by itself (see below).
+
 ### Added
 
 - **Backups show how much space they take.** Each backup in the lists (the owner's Backups page, the admin's Details tab) shows its data and what it added to the storage (*4.8 GB, 35 MB new*), from restic's own list of backups, so backups made before the upgrade get them too, once that list is read after the next backup (one made by a restic older than 0.17 shows none). Next to the schedule, *about 1.2 GB in storage* adds up what a sandbox's backups added: an estimate, since data shared with other backups counts once, for the one that uploaded it first. The admin's Overview shows what the whole storage takes (*Storage: 3.4 GB (measured 12 Dec 15:10)*), measured after each weekly upkeep and once when none is known yet; a measurement that fails keeps the last one and fails nothing else. API: `size` and `added` for each backup and `stored` on `GET /sandboxes/:name/backups`, `backups.storage` on `GET /sandboxes/summary`. See [Backups](https://csakaszamok.github.io/p9m/latest/backups/).
