@@ -195,6 +195,54 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       expect(seen.some(s => s.method === 'DELETE' && s.url === '/sandboxes/p9m-shop')).toBe(true)
     }, 180_000)
 
+    it('hostkeys puts the keys Purgatorium has for an SSH address into known_hosts, and prints nothing', async () => {
+      expect((await run('install', '-Url', url)).code).toBe(0)
+      const dir = file('.p9m-desktop', id())
+      expect(fs.readFileSync(path.join(dir, 'server'), 'utf8')).toBe(url)
+      const address = 'shop-shell-tcp.p9m.example.com'
+      const fresh = ['ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINEW', 'ecdsa-sha2-nistp256 AAAAE2VjZHNhNEW=']
+      let keys: unknown = fresh
+      extra = (req, _body, res) => {
+        if (req.headers.authorization !== 'Bearer p9m_good') return false
+        if (req.url === '/sandboxes/p9m-shop') { send(res, 200, { name: 'p9m-shop', ssh: { address: `${address}:443`, host_keys: keys } }); return true }
+        if (req.url === '/sandboxes/other') { send(res, 200, { name: 'other', ssh: { address: 'shop-shell-tcp.elsewhere.example.com:443', host_keys: fresh } }); return true }
+        if (req.url?.startsWith('/sandboxes/')) { send(res, 404, { error: 'Sandbox not found' }); return true }
+        return false
+      }
+      const known = path.join(dir, 'known_hosts')
+      fs.writeFileSync(known, `blog-shell-tcp.p9m.example.com ssh-ed25519 AAAABLOG\n${address} ssh-ed25519 AAAAOLD\n`)
+      const r = await run('hostkeys', '-Url', url, '-SshHost', address)
+      expect(r).toMatchObject({ code: 0, out: '', err: '' })
+      expect(fs.readFileSync(known, 'utf8')).toBe(`blog-shell-tcp.p9m.example.com ssh-ed25519 AAAABLOG\n${address} ${fresh[0]}\n${address} ${fresh[1]}\n`)
+
+      // Not a key, or the address of no sandbox of this item: known_hosts stays as it is
+      const before = fs.readFileSync(known, 'utf8')
+      keys = ['ssh-ed25519 AAAA\nevil.example.com ssh-ed25519 AAAAX']
+      expect((await run('hostkeys', '-Url', url, '-SshHost', address)).code).toBe(1)
+      expect((await run('hostkeys', '-Url', url, '-SshHost', 'nothere-shell-tcp.p9m.example.com')).code).toBe(0)
+      expect((await run('hostkeys', '-Url', url, '-SshHost', 'notasandbox.example.com')).code).toBe(1)
+      expect(fs.readFileSync(known, 'utf8')).toBe(before)
+    }, 180_000)
+
+    it('the SSH proxy in a menu item\'s folder asks for the host keys first, quietly, and still connects when that fails', async () => {
+      expect((await run('install', '-Url', url)).code).toBe(0)
+      const dir = file('.p9m-desktop', id())
+      const address = 'shop-shell-tcp.p9m.example.com'
+      extra = (req, _body, res) => {
+        if (req.url === '/sandboxes/p9m-shop') { send(res, 200, { ssh: { address: `${address}:443`, host_keys: ['ssh-ed25519 AAAANEW'] } }); return true }
+        return false
+      }
+      // Port 1 answers nothing: the connection fails, after the keys came
+      const r = await ps('-InputFormat', 'None', '-File', path.join(dir, 'p9m-ssh.ps1'), address, '-Port', '1')
+      expect(r.out).toBe('')
+      expect(fs.readFileSync(path.join(dir, 'known_hosts'), 'utf8')).toBe(`${address} ssh-ed25519 AAAANEW\n`)
+      // Purgatorium does not answer: the proxy goes on (and fails here only for port 1)
+      fs.writeFileSync(path.join(dir, 'server'), 'http://127.0.0.1:1')
+      const down = await ps('-InputFormat', 'None', '-File', path.join(dir, 'p9m-ssh.ps1'), address, '-Port', '1')
+      expect(down.out).toBe('')
+      expect(down.code).not.toBe(0)
+    }, 180_000)
+
     it('does not send a $Token of the caller as the sign-in', async () => {
       device([approved])
       const r = await psWith({ env: { P9M_TOKEN: undefined, P9M_NO_BROWSER: '1' }, input: 'abcd-efgh\n' }, '-Command',

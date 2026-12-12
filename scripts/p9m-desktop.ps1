@@ -8,13 +8,17 @@
 #   create     what the menu item runs: makes a sandbox, prints root@<its SSH address> and nothing else
 #   list       the sandboxes this menu item made
 #   sleep, wake, delete   one of them, with -Sandbox <name> (delete asks first; -Yes does not)
+#   hostkeys   what the SSH proxy (p9m-ssh.ps1) runs first, with -SshHost <its SSH address>: the host keys Purgatorium has
+#              for it go into known_hosts, so a sandbox put back from an archive connects without a changed-key error
 #   uninstall  revokes the sign-in and takes the menu item of that address out again; its sandboxes stay
 param(
-  [ValidateSet('install', 'create', 'list', 'sleep', 'wake', 'delete', 'uninstall')][string]$Action = 'install',
+  [ValidateSet('install', 'create', 'list', 'sleep', 'wake', 'delete', 'hostkeys', 'uninstall')][string]$Action = 'install',
   # A sandbox of this menu item, by the name list shows (or its full name)
   [ValidatePattern('^[a-z0-9][a-z0-9_-]{0,62}$')][string]$Sandbox,
   # delete: do not ask
   [switch]$Yes,
+  # hostkeys: the sandbox's SSH address, <name>-shell-tcp.<domain>
+  [ValidatePattern('^[a-z0-9][a-z0-9.-]{0,252}$')][string]$SshHost,
   [string]$Url = 'http://localhost:8081',
   # In the menu; the app puts "Create" in front of it
   [string]$Name,
@@ -179,8 +183,10 @@ function Test-P9mNetwork {
   } catch { Write-Host "Could not check Docker's address ranges against this computer's routes: $($_.Exception.Message)" }
 }
 
+# hostkeys waits less: ssh waits for it
+$TimeoutSec = 480
 function Invoke-P9m([string]$Method, [string]$Path, $Body) {
-  $call = @{ Method = $Method; Uri = "$Server$Path"; TimeoutSec = 480; UseBasicParsing = $true }
+  $call = @{ Method = $Method; Uri = "$Server$Path"; TimeoutSec = $TimeoutSec; UseBasicParsing = $true }
   if ($Token) { $call.Headers = @{ Authorization = "Bearer $Token" } }
   if ($Body) { $call.Body = ConvertTo-Json $Body -Depth 5; $call.ContentType = 'application/json' }
   try { Invoke-RestMethod @call } catch {
@@ -247,6 +253,39 @@ function Split-SshAddress([string]$Address) {
   if ("$Address" -match '^(.+)-shell-tcp\.(.+?)(:443)?$') { @{ Raw = $Matches[1]; Domain = $Matches[2] } }
 }
 
+# A sandbox's SSH host keys as Purgatorium says them, for its address, into known_hosts in place of what was there
+# for it; checked first, since they go into ssh's file. Not written when they are the same
+function Set-P9mKnownHosts([string]$Address, $Keys) {
+  # These go into ssh's files: nothing but a host name and keys
+  if ($Address -notmatch '^[a-z0-9][a-z0-9.-]*$') { throw 'its SSH address is not a host name' }
+  $Keys = @($Keys | Where-Object { $_ })
+  if (-not $Keys) { throw 'Purgatorium does not say its SSH host key' }
+  foreach ($k in $Keys) { if ($k -notmatch '^[a-z0-9@.-]+ [A-Za-z0-9+/]+=*$') { throw 'its SSH host key is not a key' } }
+  $known = Join-Path $Dir 'known_hosts'
+  $was = Read-Text $known
+  # A name used before: the old sandbox's keys go
+  $kept = @($was -split "`n" | Where-Object { $_ -and -not $_.StartsWith("$Address ") })
+  $now = (($kept + @($Keys | ForEach-Object { "$Address $_" })) -join "`n") + "`n"
+  if ($now -ne $was) { Write-Text $known $now }
+}
+
+# What the SSH proxy runs before it connects: the keys Purgatorium has now for this SSH address. A sandbox put back by
+# hand from an archive before 0.21.18, or made again, has new ones; ssh would refuse it. The keys come from Purgatorium
+# over its own connection, with this item's sign-in: what the menu item's first connection trusted too
+function Update-P9mHostKeys {
+  if (-not $SshHost) { throw 'say which: -SshHost <its SSH address>' }
+  $parts = Split-SshAddress $SshHost
+  if (-not $parts) { throw 'not a sandbox SSH address (<name>-shell-tcp.<domain>)' }
+  if (-not (Test-Path -LiteralPath (Join-Path $Dir 'token'))) { throw 'not installed: run p9m-desktop.ps1 install first' }
+  $Token = Read-Token
+  $script:TimeoutSec = 15
+  # Its full name is p9m-<raw name> but for the oldest ones: only the one whose SSH address this is
+  foreach ($name in @("p9m-$($parts.Raw)", $parts.Raw)) {
+    try { $ssh = (Invoke-P9m GET "/sandboxes/$name").ssh } catch { if ($_.Exception.Data['status'] -eq 404) { continue }; throw }
+    if ($ssh -and ("$($ssh.address)" -replace ':443$', '') -eq $SshHost) { Set-P9mKnownHosts $SshHost $ssh.host_keys; return }
+  }
+}
+
 # This menu item's sandboxes: name (full), raw name, status
 function Get-P9mSandboxes {
   # Windows PowerShell hands a JSON array over as one object: flatten it
@@ -306,6 +345,8 @@ function Install-P9m {
   # At once: the sign-in cannot be repeated if a download below fails
   # Encrypted by Windows for this user on this computer
   Write-Text (Join-Path $Dir 'token') (ConvertFrom-SecureString $secret)
+  # Whose sandboxes the SSH proxy asks about (hostkeys)
+  Write-Text (Join-Path $Dir 'server') $Server
   # Uninstall signs this one out again; a P9M_TOKEN token is not ours to revoke
   if ($signedIn) { Write-Text (Join-Path $Dir 'signed-in') '' }
   foreach ($file in 'scripts/p9m-desktop.ps1', 'ui/p9m-ssh.ps1') {
@@ -355,9 +396,7 @@ function New-P9mSandbox {
     } while ((Get-Date) -lt $until)
     if (-not $ssh.host_keys) { throw 'Purgatorium does not say its SSH host key (an older version?)' }
     $address = $ssh.address -replace ':443$', ''
-    # These go into ssh's files: nothing but a host name and keys
-    if ($address -notmatch '^[a-z0-9][a-z0-9.-]*$') { throw 'its SSH address is not a host name' }
-    foreach ($k in $ssh.host_keys) { if ($k -notmatch '^[a-z0-9@.-]+ [A-Za-z0-9+/]+=*$') { throw 'its SSH host key is not a key' } }
+    Set-P9mKnownHosts $address $ssh.host_keys
     $parts = Split-SshAddress $address
     if (-not $parts) { throw 'its SSH address is not <name>-shell-tcp.<domain>' }
     $raw = $parts.Raw; $domain = $parts.Domain
@@ -365,11 +404,7 @@ function New-P9mSandbox {
     $alias = "$raw-claude-code.$domain"
 
     $here = $Dir -replace '\\', '/'
-    $known = Join-Path $Dir 'known_hosts'
     $config = Join-Path $Dir 'ssh_config'
-    # A name used before: the old sandbox's keys go
-    $kept = @((Read-Text $known) -split "`n" | Where-Object { $_ -and -not $_.StartsWith("$address ") })
-    Write-Text $known ((($kept + @($ssh.host_keys | ForEach-Object { "$address $_" })) -join "`n") + "`n")
     if (-not (Read-Text $config).Contains("Host $alias $address`n")) {
       Add-Text $config (@"
 Host $alias $address
@@ -463,7 +498,7 @@ try {
   if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) { throw 'this is for Windows only' }
   if ($Server -notmatch '^https?://[a-z0-9][a-z0-9.-]*(:[0-9]+)?$' -or $Id.Length -gt 64) { throw 'give your Purgatorium''s address: -Url https://p9m.example.com' }
   if ($Server -match '^http:' -and -not $Local) { throw 'http:// only for localhost: the token would go unencrypted' }
-  switch ($Action) { install { Install-P9m } create { New-P9mSandbox } list { Show-P9mSandboxes } sleep { Set-P9mSandbox } wake { Set-P9mSandbox } delete { Set-P9mSandbox } uninstall { Uninstall-P9m } }
+  switch ($Action) { install { Install-P9m } create { New-P9mSandbox } list { Show-P9mSandboxes } sleep { Set-P9mSandbox } wake { Set-P9mSandbox } delete { Set-P9mSandbox } hostkeys { Update-P9mHostKeys } uninstall { Uninstall-P9m } }
 } catch {
   # Through iex, exit would close the user's window
   if (-not $PSScriptRoot) { Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red; return }
