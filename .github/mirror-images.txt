@@ -15,4 +15,4 @@ node:22.23.4-alpine                                                             
 debian:trixie-slim                                                                              debian-slim:trixie
 node:22-trixie-slim                                                                             node:22-trixie-slim
 docker:29-cli                                                                                   docker:29-cli
-versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158versitygw:v1.12.0
+versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158  versitygw:v1.12.0
