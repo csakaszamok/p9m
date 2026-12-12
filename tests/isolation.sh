@@ -70,7 +70,7 @@ echo "  B frps: $B_FRPS_IP   B socat: $B_SOCAT_IP   B http-echo (inside B): $B_E
 info "[3/3] Probing B and Sablier from an app inside $FA..."
 # A port published on 127.0.0.1 only is the sandbox's own
 sbx "$FB" docker run -d --name iso-private -p 127.0.0.1:5681:5678 hashicorp/http-echo -text=private >/dev/null
-OUT=$(sbx "$FA" docker run --rm alpine sh -c "
+OUT=$(sbx "$FA" docker run --rm ghcr.io/csakaszamok/alpine:3.22 sh -c "
   sleep 2
   for p in 5678 5681 22 2376 65075 65080; do nc -z -w3 $B_FRPS_IP \$p && echo LEAK:frps-\$p; done
   for p in 8080 7500 5000; do nc -z -w3 $B_SOCAT_IP \$p && echo LEAK:socat-\$p; done

@@ -23,7 +23,7 @@ P9M_TOKEN="${P9M_TOKEN:-abc123}"
 HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
 TRAEFIK_URL="${TRAEFIK_URL:-http://localhost}"
 # An S3 server in one small container (Apache-2.0): its posix backend keeps the objects as files
-S3_IMAGE='versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158'
+S3_IMAGE='ghcr.io/csakaszamok/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158'
 RESTIC_IMAGE=$(sed -n "s/^export const RESTIC_IMAGE = '\([^']*\)'.*/\1/p" services/backup/restic.ts)
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
@@ -123,7 +123,7 @@ lose() {
   [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$name")" ] || fail "$name's containers could not be removed: $(docker ps -a --filter "label=com.docker.compose.project=$name" --format '{{.Names}} {{.Status}}' | paste -sd ' ')"
   docker volume rm $(docker volume ls -q --filter "label=com.docker.compose.project=$name") >/dev/null
   docker network rm $(docker network ls -q --filter "label=com.docker.compose.project=$name") >/dev/null 2>&1 || true
-  docker run --rm -v "$PWD/opt/sandboxes:/s" alpine rm -rf "/s/$owner_dir/$name"
+  docker run --rm -v "$PWD/opt/sandboxes:/s" ghcr.io/csakaszamok/alpine:3.22 rm -rf "/s/$owner_dir/$name"
   docker compose start p9m >/dev/null 2>&1
   wait_api
   [ -z "$(dir "$name")" ] && [ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$name")" ] || fail "$name is not gone"
@@ -138,7 +138,7 @@ cleanup() {
   done
   p9m sh -c "rm -rf /opt/archive/*/*$ID-*" >/dev/null 2>&1
   cp "$ENV_SAVE" .env
-  docker run --rm -v "$PWD/backup:/b" alpine rm -f /b/storage.env >/dev/null 2>&1
+  docker run --rm -v "$PWD/backup:/b" ghcr.io/csakaszamok/alpine:3.22 rm -f /b/storage.env >/dev/null 2>&1
   docker compose up -d --wait p9m >/dev/null 2>&1
   docker rm -fv "$S3" >/dev/null 2>&1
   rm -rf "$TMP"
@@ -156,7 +156,7 @@ S3_IP=$(docker inspect -f '{{with index .NetworkSettings.Networks "bridge"}}{{.I
 [ -n "$S3_IP" ] || fail "the S3 server has no address on the default bridge"
 RESTIC_REPOSITORY="s3:http://$S3_IP:9000/$BUCKET"
 wait_for 60 "the S3 server did not answer" sh -c "docker logs '$S3' 2>&1 | grep -q ':9000'"
-printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\n' "$S3_KEY" "$S3_SECRET" | docker run --rm -i -v "$PWD/backup:/b" alpine sh -c 'umask 077; cat > /b/storage.env'
+printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\n' "$S3_KEY" "$S3_SECRET" | docker run --rm -i -v "$PWD/backup:/b" ghcr.io/csakaszamok/alpine:3.22 sh -c 'umask 077; cat > /b/storage.env'
 printf '\nBACKUP_REPOSITORY=%s\nBACKUP_PASSWORD=%s\n' "$RESTIC_REPOSITORY" "$RESTIC_PASSWORD" >> .env
 recreate_p9m
 curl -sf -H "$A" "$P9M_API/sandboxes/summary" | jq -e 'has("backups")' >/dev/null && pass "Backups are on (the summary has backups)" || fail "backups are not on"
@@ -187,11 +187,11 @@ ssh-keygen -q -t ed25519 -N '' -C "backup-test" -f "$TMP/key"
 SB=$(create "{\"name\":\"$SB_RAW\",\"create_inner_stack\":false,\"ssh_keys\":[$(jq -Rs 'rtrimstr("\n")' "$TMP/key.pub")]}"); [ -n "$SB" ] && [ "$SB" != null ] || fail "create"
 wait_docker "$SB"
 docker exec "$SB" docker volume create appdata >/dev/null
-docker exec "$SB" docker run --rm -v appdata:/d alpine sh -c "echo $MARKER > /d/index.html" >/dev/null 2>&1
+docker exec "$SB" docker run --rm -v appdata:/d ghcr.io/csakaszamok/alpine:3.22 sh -c "echo $MARKER > /d/index.html" >/dev/null 2>&1
 printf 'FROM alpine\nRUN mkdir /o && touch /o/old\nRUN rm -rf /o && mkdir /o && touch /o/new\n' | docker exec -i "$SB" docker build -q -t layered - >/dev/null 2>&1 || fail "build"
 docker exec "$SB" docker run -d --restart unless-stopped --name web -l p9m.access=public -p 8080:8080 -v appdata:/www ghcr.io/csakaszamok/python:3-alpine python3 -m http.server 8080 -d /www >/dev/null 2>&1
 docker exec "$SB" docker volume create claude_secrets >/dev/null
-docker exec "$SB" docker run --rm -v claude_secrets:/d alpine sh -c 'echo secret > /d/key' >/dev/null 2>&1
+docker exec "$SB" docker run --rm -v claude_secrets:/d ghcr.io/csakaszamok/alpine:3.22 sh -c 'echo secret > /d/key' >/dev/null 2>&1
 docker exec "$SB" sh -c "echo $MARKER > /root/marker"
 [ "$(call PUT "/sandboxes/$SB/app-names" "{\"names\":[\"$GRANT\"]}")" = 200 ] || fail "app name: $(body)"
 wait_app "$(app "$SB_RAW")" "$MARKER" || fail "the app never answered"
@@ -217,9 +217,9 @@ grep -q '"path":"/data/_config/backup-manifest.json"' "$TMP/ls" && pass "...and 
 # ---- 2. Restored in place, and as a new sandbox
 
 info "2. Changing the data, then restoring in place..."
-docker exec "$SB" docker run --rm -v appdata:/d alpine sh -c "echo $LATER > /d/index.html" >/dev/null 2>&1
+docker exec "$SB" docker run --rm -v appdata:/d ghcr.io/csakaszamok/alpine:3.22 sh -c "echo $LATER > /d/index.html" >/dev/null 2>&1
 docker exec "$SB" sh -c "echo $LATER > /root/marker"
-docker exec "$SB" docker run --rm -v claude_secrets:/d alpine sh -c 'echo secret-now > /d/key' >/dev/null 2>&1
+docker exec "$SB" docker run --rm -v claude_secrets:/d ghcr.io/csakaszamok/alpine:3.22 sh -c 'echo secret-now > /d/key' >/dev/null 2>&1
 wait_app "$(app "$SB_RAW")" "$LATER" || fail "the change did not show"
 [ "$(call POST "/sandboxes/$SB/backups/$FIRST/restore" '{"in_place":true,"confirm":"wrong"}')" = 400 ] && pass "A wrong name typed is refused" || fail "confirm: $(body)"
 RESULT=$(restore "$SB" "{\"in_place\":true,\"confirm\":\"$SB_RAW\"}" "$FIRST"); [ "$RESULT" = ok ] || fail "restore in place: $(bk "$SB" | jq -c .last_restore)"
@@ -228,7 +228,7 @@ pass "Restored in place: $(bk "$SB" | jq -r .last_restore.text)"
 wait_docker "$SB"
 wait_app "$(app "$SB_RAW")" "$MARKER" && pass "The app's old data is back" || fail "the app says: $(fetch "$(app "$SB_RAW")" | head -c 200)"
 [ "$(docker exec "$SB" cat /root/marker)" = "$MARKER" ] && pass "...and the sandbox's own files" || fail "/root/marker"
-[ "$(docker exec "$SB" docker run --rm -v claude_secrets:/d alpine cat /d/key 2>/dev/null)" = secret-now ] && pass "The teleported secrets are as they were just before (neither emptied nor loaded)" || fail "claude_secrets after the restore"
+[ "$(docker exec "$SB" docker run --rm -v claude_secrets:/d ghcr.io/csakaszamok/alpine:3.22 cat /d/key 2>/dev/null)" = secret-now ] && pass "The teleported secrets are as they were just before (neither emptied nor loaded)" || fail "claude_secrets after the restore"
 [ "$(docker exec "$SB" docker run --rm layered ls /o)" = new ] && pass "A file deleted in an image layer stays deleted" || fail "layered /o"
 bk "$SB" | jq -e '[.backups[] | select(.safety_until != null)] | length >= 1' >/dev/null && pass "What it held before is kept as a backup, for seven days" || fail "no safety backup listed"
 pulls "$SB" "Restored in place"
@@ -331,7 +331,7 @@ bk "$NEW" | jq -e '.enabled == false and (.backups | length) == 0 and .schedule 
 # ---- 6. A lost server: restore-backups.mjs
 
 info "6. The sandbox's volumes and folder gone: restore-backups..."
-docker exec "$SB" docker run --rm -v appdata:/d alpine sh -c "echo $FINAL > /d/index.html" >/dev/null 2>&1
+docker exec "$SB" docker run --rm -v appdata:/d ghcr.io/csakaszamok/alpine:3.22 sh -c "echo $FINAL > /d/index.html" >/dev/null 2>&1
 docker exec "$SB" sh -c "echo $FINAL > /root/marker"
 RESULT=$(back_up "$SB"); [ "$RESULT" = ok ] || fail "the last backup: $(bk "$SB" | jq -c .last)"
 SB_STATE=$(in_dir "$SB" backup.json)
