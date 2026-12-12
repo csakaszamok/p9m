@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- **Nothing Purgatorium pulls for itself comes from Docker Hub any more**, whose pull limit (100 pulls per 6 hours per address) a shared or NAT'd address runs out of. Traefik, Sablier and frps come from their projects' own ghcr.io images (the same digests as on Docker Hub); the registry, restic, socat and the Alpine its helper containers run are copies under `ghcr.io/csakaszamok`, with the original's digest, renewed weekly. `check-host.sh`, `install-kata.sh` and an exported app's `restore.sh` pull that Alpine too. Existing sandboxes keep their frps and socat images until they are made anew; the apps in a sandbox pull as before. See [Installation](https://csakaszamok.github.io/p9m/latest/install/).
+
 ## [0.21.17] - 2026-12-12
 
 Upgrading from 0.21.16: where `.env` has `P9M_VERSION=0.21` (or `latest`), `docker compose pull && docker compose up -d`; otherwise download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml` first (only its default version changed). **Every sandbox is recreated once** at Purgatorium's start, because the image migration moves it to foxglove 0.13.3 (a running sandbox's apps are down for a few seconds; its data stays; an asleep one is recreated without being started). A stopped sandbox that never sleeps is started once (see below): put it to sleep again to keep it asleep.

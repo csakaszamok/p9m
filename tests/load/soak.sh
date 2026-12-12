@@ -36,7 +36,7 @@ fi
 # Where the images came from: the sandboxes pull Docker Hub images through Purgatorium's registry-cache, so a second
 # run should download nothing. Its size before and after, and the server's own images (foxglove, frps, socat: these
 # the server pulls itself, once). Only where docker is at hand (the server); otherwise reported as unknown.
-APP_IMAGE=traefik/whoami # the app soak.mjs deploys
+APP_IMAGE=ghcr.io/traefik/whoami # the app soak.mjs deploys
 project=$(docker ps --filter label=com.docker.compose.service=p9m --format '{{.Label "com.docker.compose.project"}}' 2>/dev/null | head -1 || true)
 cache=""
 [ -n "$project" ] && cache=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=registry-cache 2>/dev/null | head -1 || true)
@@ -51,7 +51,7 @@ if [ -n "$cache" ]; then
   fi
 fi
 # The test's own Node image first, so it is not counted as one the server pulled for Purgatorium
-docker image inspect node:22.23.4-alpine >/dev/null 2>&1 || docker pull -q node:22.23.4-alpine >/dev/null
+docker image inspect ghcr.io/csakaszamok/node:22.23.4-alpine >/dev/null 2>&1 || docker pull -q ghcr.io/csakaszamok/node:22.23.4-alpine >/dev/null
 images_before=$(host_images)
 
 # -t only with a terminal (Ctrl+C reaches the test, which then archives its sandboxes); not from cron or a pipe
@@ -61,7 +61,7 @@ status=0
 docker run --rm -i $tty --network host --init -v "$dir:/load:ro" \
   -e SESSION_SECRET -e P9M_URL -e USERS -e SANDBOXES -e MINUTES \
   -e RATE -e SLEEP_EVERY -e CPUS -e MEMORY -e USER_DOMAIN -e MAX_ERRORS -e KEEP -e INSECURE -e TEMPLATE \
-  node:22.23.4-alpine node /load/soak.mjs || status=$?
+  ghcr.io/csakaszamok/node:22.23.4-alpine node /load/soak.mjs || status=$?
 
 echo
 if [ -n "$cache" ]; then

@@ -19,7 +19,7 @@ web() { curl -sk -b "$JAR" -c "$JAR" "$@"; }
 cleanup() { api -X DELETE "$P9M_API/sandboxes/p9m-$NAME" >/dev/null 2>&1 || true; rm -f "$JAR"; }
 trap cleanup EXIT
 
-svc() { printf '  %s:\n    image: traefik/whoami:latest\n    ports: ["%s:80"]\n    labels:\n      p9m.subdomain: %s\n      p9m.access: %s\n    restart: unless-stopped\n' "$1" "$2" "$1" "$3"; }
+svc() { printf '  %s:\n    image: ghcr.io/traefik/whoami:latest\n    ports: ["%s:80"]\n    labels:\n      p9m.subdomain: %s\n      p9m.access: %s\n    restart: unless-stopped\n' "$1" "$2" "$1" "$3"; }
 compose="services:
 $(svc pub 8081 public)
 $(svc dom 8082 domain)

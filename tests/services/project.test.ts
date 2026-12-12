@@ -53,7 +53,7 @@ describe('project helpers', () => {
 
   it('nudges Traefik with a throwaway container (start/die events)', async () => {
     await nudgeTraefik()
-    expect(calls).toEqual([['docker', 'run', '--rm', '--network', 'none', 'alpine', 'true']])
+    expect(calls).toEqual([['docker', 'run', '--rm', '--network', 'none', 'ghcr.io/csakaszamok/alpine:3.22', 'true']])
   })
 
   it('lists project volumes by label', async () => {

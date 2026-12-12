@@ -100,8 +100,8 @@ hold() { in_dir "$1" hold.json; }
 seen_held() { fetch "$(app "$1")" | grep -q "being backed up"; }
 # The inner Docker pulls an image it does not have (with symlinks in its layers) and runs it
 pulls() {
-  docker exec "$1" docker rmi -f alpine:3.20 >/dev/null 2>&1 || true
-  docker exec "$1" sh -c 'docker pull -q alpine:3.20 && docker run --rm alpine:3.20 true' >/dev/null 2>&1 && pass "$2: its Docker pulls and runs a fresh image" || fail "$2: its Docker cannot pull and run alpine:3.20"
+  docker exec "$1" docker rmi -f ghcr.io/csakaszamok/alpine:3.22 >/dev/null 2>&1 || true
+  docker exec "$1" sh -c 'docker pull -q ghcr.io/csakaszamok/alpine:3.22 && docker run --rm ghcr.io/csakaszamok/alpine:3.22 true' >/dev/null 2>&1 && pass "$2: its Docker pulls and runs a fresh image" || fail "$2: its Docker cannot pull and run ghcr.io/csakaszamok/alpine:3.22"
 }
 # Purgatorium's container is killed, then started again
 kill_p9m() { docker kill "$(docker compose ps -q p9m)" >/dev/null; recreate_p9m; }
@@ -189,7 +189,7 @@ wait_docker "$SB"
 docker exec "$SB" docker volume create appdata >/dev/null
 docker exec "$SB" docker run --rm -v appdata:/d alpine sh -c "echo $MARKER > /d/index.html" >/dev/null 2>&1
 printf 'FROM alpine\nRUN mkdir /o && touch /o/old\nRUN rm -rf /o && mkdir /o && touch /o/new\n' | docker exec -i "$SB" docker build -q -t layered - >/dev/null 2>&1 || fail "build"
-docker exec "$SB" docker run -d --restart unless-stopped --name web -l p9m.access=public -p 8080:8080 -v appdata:/www python:3-alpine python3 -m http.server 8080 -d /www >/dev/null 2>&1
+docker exec "$SB" docker run -d --restart unless-stopped --name web -l p9m.access=public -p 8080:8080 -v appdata:/www ghcr.io/csakaszamok/python:3-alpine python3 -m http.server 8080 -d /www >/dev/null 2>&1
 docker exec "$SB" docker volume create claude_secrets >/dev/null
 docker exec "$SB" docker run --rm -v claude_secrets:/d alpine sh -c 'echo secret > /d/key' >/dev/null 2>&1
 docker exec "$SB" sh -c "echo $MARKER > /root/marker"

@@ -33,7 +33,7 @@ for _ in $(seq 1 40); do sbx "$SB" docker info >/dev/null 2>&1 && break; sleep 3
 sbx -i "$SB" sh -c 'mkdir -p /root/app/site && cat > /root/app/compose.yaml' <<'YAML'
 services:
   web:
-    image: python:3-alpine
+    image: ghcr.io/csakaszamok/python:3-alpine
     command: ["python3", "-m", "http.server", "8080", "-d", "/www"]
     working_dir: /www
     ports: ["8080:8080", "127.0.0.1:8081:8081"]
@@ -73,7 +73,7 @@ echo "$C" | grep -q 'mine: kept' && pass "The app's own labels are kept" || fail
 echo "$C" | grep -q 'NASTY\|a\$b' && fail "a setting in compose.yaml" || pass "Settings are not in compose.yaml"
 
 info "Restoring on a plain Docker..."
-docker run -d --privileged --name "$TARGET" -e DOCKER_TLS_CERTDIR= docker:29-dind >/dev/null
+docker run -d --privileged --name "$TARGET" -e DOCKER_TLS_CERTDIR= ghcr.io/csakaszamok/docker:29-dind >/dev/null
 for _ in $(seq 1 30); do docker exec "$TARGET" docker info >/dev/null 2>&1 && break; sleep 2; done
 docker save alpine | docker exec -i "$TARGET" docker load -q >/dev/null
 docker compose exec -T p9m tar cf - -C /app/data/exports "$EXPORT" | docker exec -i "$TARGET" tar xf - -C /root

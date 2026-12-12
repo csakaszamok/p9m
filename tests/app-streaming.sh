@@ -72,7 +72,7 @@ info "Starting the streaming app..."
 for _ in $(seq 1 40); do
   sbx "$FULL_NAME" docker info >/dev/null 2>&1 && break; sleep 3
 done
-sbx "$FULL_NAME" docker run -d --name stream -p 8090:8090 -l p9m.access=public python:3-alpine python3 -u -c "$APP" >/dev/null \
+sbx "$FULL_NAME" docker run -d --name stream -p 8090:8090 -l p9m.access=public ghcr.io/csakaszamok/python:3-alpine python3 -u -c "$APP" >/dev/null \
   || fail "Could not start the app"
 for _ in $(seq 1 40); do
   [ "$(curl_app -o /dev/null -m 3 -w '%{http_code}' "https://$APP_HOST:${TRAEFIK_TLS##*:}/ready" || true)" = 200 ] && break; sleep 3

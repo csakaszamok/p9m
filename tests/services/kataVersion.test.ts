@@ -38,7 +38,7 @@ describe('kataVersion', () => {
     host({ runc: { path: 'runc' }, kata: { runtimeType: SHIM } }, '4.3.1')
     expect(await kataVersion()).toEqual([4, 3, 1])
     expect(execFile.mock.calls[1][0]).toBe('docker')
-    expect(execFile.mock.calls[1][1]).toEqual(['run', '--rm', '--network', 'none', '--mount', `type=bind,src=${SHIM},dst=/kata-shim,readonly`, '--entrypoint', '/kata-shim', 'alpine', '--version'])
+    expect(execFile.mock.calls[1][1]).toEqual(['run', '--rm', '--network', 'none', '--mount', `type=bind,src=${SHIM},dst=/kata-shim,readonly`, '--entrypoint', '/kata-shim', 'ghcr.io/csakaszamok/alpine:3.22', '--version'])
   })
   it('falls back to path', async () => {
     host({ kata: { path: '/usr/local/bin/containerd-shim-kata-v2' } }, '4.3.1')
