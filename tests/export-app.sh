@@ -57,7 +57,7 @@ volumes:
 YAML
 sbx "$SB" sh -c "echo bound-$MARKER > /root/app/site/note"
 sbx "$SB" sh -c 'cd /root/app && docker compose -p shop up -d --quiet-pull' >/dev/null 2>&1 || fail "compose up: $(sbx "$SB" sh -c 'cd /root/app && docker compose -p shop up -d 2>&1' | tail -3)"
-sbx "$SB" docker run --rm -v shop_data:/d alpine sh -c "echo $MARKER > /d/index.html" >/dev/null 2>&1
+sbx "$SB" docker run --rm -v shop_data:/d ghcr.io/csakaszamok/alpine:3.22 sh -c "echo $MARKER > /d/index.html" >/dev/null 2>&1
 pass "Project up"
 
 info "Exporting..."
@@ -75,7 +75,7 @@ echo "$C" | grep -q 'NASTY\|a\$b' && fail "a setting in compose.yaml" || pass "S
 info "Restoring on a plain Docker..."
 docker run -d --privileged --name "$TARGET" -e DOCKER_TLS_CERTDIR= ghcr.io/csakaszamok/docker:29-dind >/dev/null
 for _ in $(seq 1 30); do docker exec "$TARGET" docker info >/dev/null 2>&1 && break; sleep 2; done
-docker save alpine | docker exec -i "$TARGET" docker load -q >/dev/null
+docker pull -q ghcr.io/csakaszamok/alpine:3.22 >/dev/null && docker save ghcr.io/csakaszamok/alpine:3.22 | docker exec -i "$TARGET" docker load -q >/dev/null
 docker compose exec -T p9m tar cf - -C /app/data/exports "$EXPORT" | docker exec -i "$TARGET" tar xf - -C /root
 OUT=$(docker exec "$TARGET" sh "/root/$EXPORT/restore.sh" 2>&1) || fail "restore: $OUT"
 pass "restore.sh ran"

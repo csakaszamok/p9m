@@ -36,7 +36,7 @@ for src in $sources; do
   case $src in /run/desktop/mnt/host/*) continue ;; esac
   # a folder only root may enter, with no passwordless sudo: Docker refuses a --mount whose source is missing
   test -e "$src" || sudo -n test -e "$src" 2>/dev/null \
-    || docker run --rm --network none --mount "type=bind,src=$src,dst=/x,readonly" alpine true >/dev/null 2>&1 \
+    || docker run --rm --network none --mount "type=bind,src=$src,dst=/x,readonly" ghcr.io/csakaszamok/alpine:3.22 true >/dev/null 2>&1 \
     || missing="$missing $src"
 done
 if [ -z "$missing" ]; then pass "every bind mount source is on the host"; else fail "bind mounts from nowhere:$missing"; fi
