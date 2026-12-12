@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Security
+
+- **A URL path that matched no route could reach a module outside `routes/`.** The API used an unmatched path as the route directory itself, so a path with `..` in it could load a `GET.ts` or `handler.ts` elsewhere in the container. An unmatched path now gets 404, and no route module is loaded from outside `routes/`. Found by CodeQL.
+
 ## [0.21.15] - 2026-12-11
 
 Upgrading from 0.21.14: where `.env` has `P9M_VERSION=0.21` (or `latest`), `docker compose pull && docker compose up -d`; otherwise download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml` first (only its default version changed). Claude desktop app users: run the install line from [Claude desktop app](https://csakaszamok.github.io/p9m/latest/claude-desktop/) again, for the browser sign-in.
