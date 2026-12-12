@@ -41,15 +41,25 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
           # Every platform of the source, its digest unchanged (a pin by digest stays valid on the copy)
           set -u
           failed=0
           # The commands read no stdin: the list is on fd 3
           copy() { docker buildx imagetools create --tag "ghcr.io/csakaszamok/$2" "docker.io/$1" </dev/null; }
+          copied() { docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "ghcr.io/csakaszamok/$1" </dev/null 2>/dev/null; }
           while read -r src dst <&3; do
             case "$src" in ''|'#'*) continue ;; esac
             echo "::group::$src -> ghcr.io/csakaszamok/$dst"
+            # Docker Hub's pull limit: a push copies only what is not there yet, and one pinned by digest is never
+            # copied twice; the weekly run brings the floating tags up to date
+            pin=; case "$src" in *@sha256:*) pin="\"${src#*@}\"" ;; esac
+            have=$(copied "$dst" || true)
+            if [ -n "$have" ] && { [ "$EVENT" = push ] || [ "$have" = "$pin" ]; }; then
+              echo "already there: $have"; echo "::endgroup::"; continue
+            fi
             # A package's first push to ghcr.io is now and then refused ("denied"): once more after a pause
             if copy "$src" "$dst" || { sleep 20; copy "$src" "$dst"; }; then
               want=$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "docker.io/$src" </dev/null)
