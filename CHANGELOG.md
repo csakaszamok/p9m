@@ -4,6 +4,11 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Fixed
+
+- **A sandbox put back from an archive keeps its SSH host keys.** Deleting a sandbox now archives its host key files (`ssh_host_{ed25519,ecdsa,rsa}_key` and `.pub`, regular files only, nothing else of the folder the sandbox writes) to `config/ssh-host-keys/`, so the [restore by hand](docs/archive.md) brings them back and its SSH clients see the same machine. Until now it came back with new keys, and the Claude desktop app refused it ("host key changed").
+- **The Claude desktop app takes a sandbox's new SSH host keys by itself.** Before each connection its SSH proxy asks Purgatorium for the keys of that SSH address (with the menu item's sign-in, over HTTPS) and puts them into the item's `known_hosts`; when Purgatorium does not answer, ssh checks the keys it has. Run the install line once again for an item installed before 0.21.18.
+
 ## [0.21.17] - 2026-12-12
 
 Upgrading from 0.21.16: where `.env` has `P9M_VERSION=0.21` (or `latest`), `docker compose pull && docker compose up -d`; otherwise download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml` first (only its default version changed). **Every sandbox is recreated once** at Purgatorium's start, because the image migration moves it to foxglove 0.13.3 (a running sandbox's apps are down for a few seconds; its data stays; an asleep one is recreated without being started). A stopped sandbox that never sleeps is started once (see below): put it to sleep again to keep it asleep.

@@ -84,6 +84,21 @@ export function copySandboxDir(src: string, dest: string, skip: string[]): void 
   }
 }
 
+/**
+ * Only the named files of src, each only if it is a regular file there (not a link, FIFO, device or folder), into a new
+ * 0700 dest. Nothing when src is not a folder of its own (a link to one too).
+ */
+export function copySandboxFiles(src: string, dest: string, names: string[]): void {
+  try { if (!fs.lstatSync(src).isDirectory()) return } catch { return }
+  fs.mkdirSync(dest, { mode: 0o700 })
+  for (const name of names) {
+    const from = path.join(src, name)
+    let st: fs.Stats
+    try { st = fs.lstatSync(from) } catch { continue }
+    if (st.isFile()) copyRegularFile(from, path.join(dest, name))
+  }
+}
+
 function copyRegularFile(from: string, to: string): void {
   let fd: number
   try {

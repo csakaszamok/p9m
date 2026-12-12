@@ -52,4 +52,12 @@ public static class P9mSsh {
   }
 }
 '@
+# Run from a Claude desktop menu item's folder (p9m-desktop.ps1 put it there): the sandbox's SSH host keys come from
+# Purgatorium into that item's known_hosts first, so one put back from an archive is not refused for a changed key.
+# Nothing of it reaches stdout, which is ssh's connection; when it fails, ssh checks the keys it has
+$desktop = Join-Path $PSScriptRoot 'p9m-desktop.ps1'
+$server = Join-Path $PSScriptRoot 'server'
+if ($PSScriptRoot -and (Test-Path -LiteralPath $desktop) -and (Test-Path -LiteralPath $server)) {
+  try { & $desktop -Action hostkeys -Url ([IO.File]::ReadAllText($server).Trim()) -SshHost $HostName *> $null } catch { }
+}
 [P9mSsh]::Run($HostName, $Port)
