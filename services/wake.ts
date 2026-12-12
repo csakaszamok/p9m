@@ -12,6 +12,7 @@ import { rawNameOf } from './naming'
 import { isRemoving } from './removing'
 import { holdOf, wakeAfterHold, type Hold } from './hold'
 import { listSandboxDirs, sandboxParent } from './sandboxPaths'
+import { clearSleptByHand } from './sleptByHand'
 
 /** Sandboxes being woken, and where from: the waiting page reloads and keeps saying it */
 const starting = new Map<string, 'asleep' | 'deep_sleep'>()
@@ -168,8 +169,9 @@ const wokenAt = new Map<string, number>()
 // From the start of a wake until its router is there: compose up from deep sleep, then socat healthy (up to 2 min)
 const ROUTER_GRACE_MS = 180_000
 
-/** A sandbox p9m just started (any path): for a minute its address may still reach us instead of its router. */
-export function markWoken(name: string): void { wokenAt.set(name, Date.now()) }
+/** A sandbox p9m just started (any path): for a minute its address may still reach us instead of its router. It is no
+ * longer asleep by hand. */
+export function markWoken(name: string): void { wokenAt.set(name, Date.now()); clearSleptByHand(name) }
 
 type WakeResult = { result: 'not_found' | 'started' | 'in_progress' | 'outdated' | 'no_route' | 'limit' | 'held'; name?: string; from?: 'asleep' | 'deep_sleep'; refusal?: WakeRefusal; reason?: Hold['reason']; failed?: true }
 

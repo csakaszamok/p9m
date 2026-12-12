@@ -1099,3 +1099,38 @@ describe('tokenAccess: the Access column of the tokens list', () => {
     expect(html).toContain('&lt;i&gt;x&lt;/i&gt;')
   })
 })
+
+describe('deepSleepCell (the list)', () => {
+  const now = Date.parse('2026-12-12T12:00:00Z')
+  const at = '2026-12-18T12:00:00Z'
+  it('counts down for a sandbox asleep as exited', () => {
+    expect(P.deepSleepCell({ status: 'exited', deep_sleep_after: '7d', deep_sleep_at: at }, now)).toContain('6 d')
+  })
+  // An image migration makes an asleep sandbox anew without starting it: Docker says "created"
+  it('counts down for a sandbox asleep as created, as the details panel does', () => {
+    expect(P.deepSleepCell({ status: 'created', deep_sleep_after: '7d', deep_sleep_at: at }, now)).toContain('6 d')
+  })
+  it('says never when deep sleep is off, and when it comes for a running one', () => {
+    expect(P.deepSleepCell({ status: 'created', deep_sleep_after: 'off' }, now)).toContain('never')
+    expect(P.deepSleepCell({ status: 'running', deep_sleep_after: '7d' }, now)).toContain('7d after sleep')
+  })
+})
+
+describe('diskCell (the list)', () => {
+  const now = Date.parse('2026-12-12T12:00:00Z')
+  const GB = 1024 ** 3
+  it('shows the last measurement, with the limit and its age on hover', () => {
+    const cell = P.diskCell({ status: 'exited', disk: { used: 1.5 * GB, limit: 20 * GB, measured_at: '2026-12-12T11:45:00Z', over: false } }, now)
+    expect(cell).toContain('1.5 GB')
+    expect(cell).toMatch(/title="[^"]*20 GB[^"]*15 min/)
+    expect(cell).not.toContain('⚠')
+  })
+  it('warns over the limit', () => {
+    expect(P.diskCell({ status: 'running', disk: { used: 25 * GB, limit: 20 * GB, measured_at: '2026-12-12T11:59:00Z', over: true } }, now)).toContain('⚠')
+  })
+  // Measured in the background (du of its volumes): a new sandbox has no figure for a minute or so
+  it('says it is not measured yet, and a dash while it is being created', () => {
+    expect(P.diskCell({ status: 'running', disk: { used: null, limit: 20 * GB, measured_at: null, over: false } }, now)).toContain('measuring')
+    expect(P.diskCell({ status: 'creating' }, now)).toContain('—')
+  })
+})

@@ -42,6 +42,7 @@ import { allocateSubnet, subnetsInCompose, subnetPool, type SubnetBlock } from '
 import { LOG_ROTATION, withLogLimits } from './logMigration'
 import { defaultTemplateName } from './defaultTemplate'
 import { forgetSandbox } from './tokens'
+import { markSleptByHand } from './sleptByHand'
 
 /** CoreDNS's config for a runtime with a dns service (Kata): everything to Docker's embedded DNS, briefly cached. */
 export const COREFILE = '.:53 {\n  forward . 127.0.0.11\n  cache 5\n  errors\n}\n'
@@ -516,6 +517,8 @@ export const sandboxService = {
     await cancelSablierPrime(name)
     try {
       await composeStop(`${dirOf(name)}/docker-compose.yml`, heldSince)
+      // On purpose: a sandbox that never sleeps stays asleep (the session watch starts one stopped any other way)
+      if (heldSince === undefined) markSleptByHand(name)
       removeDynamicConfig(name)
     } finally { sablierStopDone(name) }
   },

@@ -29,6 +29,14 @@
     return words.every(w => hay.includes(w))
   }
   const countdown = (iso, now) => `<span data-until="${esc(iso)}">${esc(remaining(iso, now))}</span>`
+  // The list's Deep sleep in cell. Asleep is exited, or created: an image migration makes an asleep sandbox anew
+  // without starting it (the details panel counts down for both)
+  function deepSleepCell(s, now) {
+    if (s.deep_sleep_after === 'off') return '<span class="muted">never</span>'
+    if ((s.status === 'exited' || s.status === 'created') && s.deep_sleep_at) return countdown(s.deep_sleep_at, now)
+    if (s.status === 'running' && s.deep_sleep_after) return `<span class="muted">${esc(s.deep_sleep_after)} after sleep</span>`
+    return '<span class="muted">—</span>'
+  }
   // Since a time (ms), as m:ss: a create's stopwatch, ticked by ui/app.js (data-since)
   function elapsed(since, now) {
     const sec = Math.max(0, Math.floor(((now ?? Date.now()) - since) / 1000))
@@ -85,6 +93,17 @@
     if (min < 60) return `${min} min ago`
     if (min < 1440) return `${Math.floor(min / 60)} h ago`
     return `${Math.floor(min / 1440)} d ago`
+  }
+
+  // The list's Disk cell: the last background measurement (du of its volumes, every 15 min while it runs), never
+  // waited for. Its limit only warns.
+  function diskCell(s, now = Date.now()) {
+    const d = s.disk
+    if (!d) return '<span class="muted">—</span>'
+    if (d.used === null) return '<span class="muted" title="measured in the background, within a few minutes">measuring…</span>'
+    const at = d.measured_at ? parseCreated(d.measured_at) : null
+    const title = `${fmtBytes(d.used)} of ${fmtBytes(d.limit)}${at ? `, measured ${relativeAge(at, now)}` : ''}${d.over ? ': over its disk limit' : ''}`
+    return `<span${d.over ? ' class="warn"' : ''} title="${esc(title)}">${d.over ? '⚠ ' : ''}${fmtBytes(d.used)}</span>`
   }
 
   const firstLabel = host => String(host).toLowerCase().split('.')[0].split(':')[0]
@@ -725,7 +744,7 @@
   /** The sandbox shown in the drawer is gone from the list (archived in another tab or by the admin): not one being created. */
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { backupsSection, backupsOverview, backupMark, backupCron, BACKUP_TEXT, vanished, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
+  const api = { backupsSection, backupsOverview, backupMark, backupCron, BACKUP_TEXT, vanished, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

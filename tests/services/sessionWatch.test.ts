@@ -10,6 +10,8 @@ function watch(over: Partial<SessionWatchDeps> = {}) {
     prime: vi.fn(async () => true),
     stoppedCompanions: vi.fn(async () => []),
     heal: vi.fn(async () => {}),
+    stoppedNeverSleep: vi.fn(async () => []),
+    start: vi.fn(async () => {}),
     log: vi.fn(),
     ...over,
   }
@@ -130,5 +132,39 @@ describe('longStopped', () => {
       { name: 'up', state: { running: true, finishedAt: ago(3_600_000) } },
       { name: 'gone', state: null },
     ], now)).toEqual(['old'])
+  })
+})
+
+describe('session watch: a sandbox that never sleeps is started again', () => {
+  const site = { name: 'p9m-site', since: '2026-12-11T10:35:54Z' }
+  // Stopped by something else than a Sleep (Docker, a host restart, a migration): its address would answer 502
+  it('starts it once it was seen stopped on two scans in a row', async () => {
+    const { deps, w } = watch({ running: vi.fn(async () => []), stoppedNeverSleep: vi.fn(async () => [site]) })
+    await w.runOnce()
+    expect(deps.start).not.toHaveBeenCalled()
+    await w.runOnce()
+    expect(deps.start).toHaveBeenCalledWith('p9m-site')
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('p9m-site'))
+  })
+
+  // A restart stops it for a moment, then starts it: seen once, or stopped anew since, it is left alone
+  it('leaves one alone seen stopped only once, or stopped again since', async () => {
+    const stoppedNeverSleep = vi.fn()
+      .mockResolvedValueOnce([site])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([site])
+      .mockResolvedValueOnce([{ ...site, since: '2026-12-12T09:00:00Z' }])
+    const { deps, w } = watch({ running: vi.fn(async () => []), stoppedNeverSleep })
+    for (let i = 0; i < 4; i++) await w.runOnce()
+    expect(deps.start).not.toHaveBeenCalled()
+  })
+
+  // At its owner's limit, say: the scan goes on, and the same refusal is logged once, not every minute
+  it('logs a start that fails once per reason and keeps scanning', async () => {
+    const start = vi.fn(async () => { throw new Error('at the limit') })
+    const { deps, w } = watch({ running: vi.fn(async () => []), stoppedNeverSleep: vi.fn(async () => [site]), start })
+    for (let i = 0; i < 4; i++) await w.runOnce()
+    expect(start).toHaveBeenCalledTimes(3)
+    expect((deps.log as ReturnType<typeof vi.fn>).mock.calls.filter(([m]) => String(m).includes('at the limit'))).toHaveLength(1)
   })
 })

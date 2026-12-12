@@ -4,6 +4,15 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **The sandbox list has a Disk column**: each sandbox's last disk measurement, with its limit and how long ago it was measured on hover, and ⚠ above the limit (moved from *CPU · Mem*). Measured in the background as before, so the list never waits for it; a new sandbox says *measuring…* until its first one. See [Resources](https://csakaszamok.github.io/p9m/latest/resources/#disk).
+
+### Fixed
+
+- **A sandbox that never sleeps (`idle_timeout: off`) could stay stopped.** Stopped by something else than a Sleep (Docker, a host restart, an upgrade that made its container anew without starting it), nothing started it again, and an address routed to it past Sablier, a domain of its own in `dynamic/`, answered 502 (on one server, the homepage on the apex domain). Purgatorium now starts such a sandbox within about two minutes, within its owner's limits, and logs it. One put to sleep on purpose (**Sleep**, the API, a swap) stays asleep until woken. On upgrading, a stopped sandbox that never sleeps is started once: put it to sleep again to keep it asleep. See [Sleep and wake](https://csakaszamok.github.io/p9m/latest/sleep-wake/).
+- **The list showed — for *Deep sleep in* of a sandbox made anew while asleep** (Docker says *created*, after an upgrade's image migration): it counts down now, as the details panel and the deep sleep itself already did.
+
 ## [0.21.16] - 2026-12-12
 
 Upgrading from 0.21.15: where `.env` has `P9M_VERSION=0.21` (or `latest`), `docker compose pull && docker compose up -d`; otherwise download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml` first (only its default version changed).
