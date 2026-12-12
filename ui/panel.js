@@ -95,6 +95,17 @@
     return `${Math.floor(min / 1440)} d ago`
   }
 
+  // The list's Disk cell: the last background measurement (du of its volumes, every 15 min while it runs), never
+  // waited for. Its limit only warns.
+  function diskCell(s, now = Date.now()) {
+    const d = s.disk
+    if (!d) return '<span class="muted">—</span>'
+    if (d.used === null) return '<span class="muted" title="measured in the background, within a few minutes">measuring…</span>'
+    const at = d.measured_at ? parseCreated(d.measured_at) : null
+    const title = `${fmtBytes(d.used)} of ${fmtBytes(d.limit)}${at ? `, measured ${relativeAge(at, now)}` : ''}${d.over ? ': over its disk limit' : ''}`
+    return `<span${d.over ? ' class="warn"' : ''} title="${esc(title)}">${d.over ? '⚠ ' : ''}${fmtBytes(d.used)}</span>`
+  }
+
   const firstLabel = host => String(host).toLowerCase().split('.')[0].split(':')[0]
 
   /** One row per app link, with the TLS TCP address of the same port; TCP addresses without a link get their own row. */
@@ -733,7 +744,7 @@
   /** The sandbox shown in the drawer is gone from the list (archived in another tab or by the admin): not one being created. */
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { backupsSection, backupsOverview, backupMark, backupCron, BACKUP_TEXT, vanished, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
+  const api = { backupsSection, backupsOverview, backupMark, backupCron, BACKUP_TEXT, vanished, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

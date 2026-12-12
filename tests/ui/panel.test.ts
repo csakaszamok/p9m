@@ -1115,3 +1115,22 @@ describe('deepSleepCell (the list)', () => {
     expect(P.deepSleepCell({ status: 'running', deep_sleep_after: '7d' }, now)).toContain('7d after sleep')
   })
 })
+
+describe('diskCell (the list)', () => {
+  const now = Date.parse('2026-12-12T12:00:00Z')
+  const GB = 1024 ** 3
+  it('shows the last measurement, with the limit and its age on hover', () => {
+    const cell = P.diskCell({ status: 'exited', disk: { used: 1.5 * GB, limit: 20 * GB, measured_at: '2026-12-12T11:45:00Z', over: false } }, now)
+    expect(cell).toContain('1.5 GB')
+    expect(cell).toMatch(/title="[^"]*20 GB[^"]*15 min/)
+    expect(cell).not.toContain('⚠')
+  })
+  it('warns over the limit', () => {
+    expect(P.diskCell({ status: 'running', disk: { used: 25 * GB, limit: 20 * GB, measured_at: '2026-12-12T11:59:00Z', over: true } }, now)).toContain('⚠')
+  })
+  // Measured in the background (du of its volumes): a new sandbox has no figure for a minute or so
+  it('says it is not measured yet, and a dash while it is being created', () => {
+    expect(P.diskCell({ status: 'running', disk: { used: null, limit: 20 * GB, measured_at: null, over: false } }, now)).toContain('measuring')
+    expect(P.diskCell({ status: 'creating' }, now)).toContain('—')
+  })
+})

@@ -6,7 +6,7 @@ const me = document.body.dataset.sub
 const simpleView = () => document.body.dataset.mode === 'simple'
 const $ = sel => document.querySelector(sel)
 // Shared with the details panel (ui/panel.js, loaded first)
-const { esc, remaining, countdown, deepSleepCell, statusLabel, statusClass, fmtBytes, meter } = window.P9mPanel
+const { esc, remaining, countdown, deepSleepCell, diskCell, statusLabel, statusClass, fmtBytes, meter } = window.P9mPanel
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -78,8 +78,8 @@ function filtered() {
 
 function renderRows() {
   const cols = view === 'all'
-    ? ['Name', 'Owner', 'Status', 'Sleeps in', 'Deep sleep in', 'CPU · Mem', 'Template', 'Created']
-    : ['Name', 'Status', 'Sleeps in', 'Deep sleep in', 'CPU · Mem', 'Template', 'Created']
+    ? ['Name', 'Owner', 'Status', 'Sleeps in', 'Deep sleep in', 'CPU · Mem', 'Disk', 'Template', 'Created']
+    : ['Name', 'Status', 'Sleeps in', 'Deep sleep in', 'CPU · Mem', 'Disk', 'Template', 'Created']
   // Simple view hides these (class adv, see style.css)
   const ADV_COLS = ['Deep sleep in', 'CPU · Mem', 'Template']
   $('[data-head]').innerHTML = `<tr>${cols.map(c => `<th${ADV_COLS.includes(c) ? ' class="adv"' : ''}>${c}</th>`).join('')}</tr>`
@@ -97,6 +97,7 @@ function renderRows() {
       <td>${sleepCell(s)}</td>
       <td class="adv">${deepSleepCell(s)}</td>
       <td class="adv">${usageCell(s)}</td>
+      <td>${diskCell(s)}</td>
       <td class="adv">${esc([s.runtime, s.template].filter(Boolean).join(' · '))}${s.compose === 'edited' ? ' <span class="muted">(edited)</span>' : ''}</td>
       <td>${esc(age(s.created_at))}</td>
     </tr>`).join('') : `<tr><td class="muted" colspan="${cols.length}">${filtering ? 'No sandbox matches the filter.' : 'No sandboxes yet — create one.'}</td></tr>`
@@ -809,9 +810,9 @@ let meInfo = null // GET /me: defaults, ceiling (and the host for the admin) for
 const GB = 1024 ** 3
 const memInput = b => b % GB === 0 ? `${b / GB}g` : `${Math.round(b / 1024 ** 2)}m`
 function usageCell(s) {
-  const disk = s.disk?.over ? ` <span class="warn" title="over its disk limit: ${fmtBytes(s.disk.used)} of ${fmtBytes(s.disk.limit)}">⚠ disk</span>` : ''
-  if (s.status !== 'running' || !s.usage || !s.limits) return disk ? disk.trim() : '<span class="muted">—</span>'
-  return `${Math.round(s.usage.cpu / s.limits.cpus * 100)}% · ${fmtBytes(s.usage.memory)}${disk}`
+  // Its disk has a column of its own (diskCell)
+  if (s.status !== 'running' || !s.usage || !s.limits) return '<span class="muted">—</span>'
+  return `${Math.round(s.usage.cpu / s.limits.cpus * 100)}% · ${fmtBytes(s.usage.memory)}`
 }
 function ceilingText() {
   const r = meInfo?.resources
