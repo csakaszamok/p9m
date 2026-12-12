@@ -383,7 +383,7 @@ describe('the docker command', () => {
     p.stdout.write('[{"id":"x","time":"t",')
     p.stdout.write('"hostname":"é"}]')
     await close(p, 0)
-    expect(await r).toEqual([{ id: 'x', time: 't', host: 'é', tags: [] }])
+    expect(await r).toEqual([{ id: 'x', time: 't', host: 'é', tags: [], size: null, added: null }])
   })
 
   it('that prints without end: an error, with a limit on what is kept', async () => {
@@ -550,6 +550,7 @@ describe('an abort', () => {
     ['forget', (r, signal) => r.keepLast('id1', 7, signal)],
     ['prune', (r, signal) => r.upkeep(signal)],
     ['check', (r, signal) => r.upkeep(signal)],
+    ['stats', (r, signal) => r.size(signal)],
     ['ls', (r, signal) => r.volumesIn(ID, signal)],
     ['ls', (r, signal) => r.readConfig(ID, 'x.json', signal)],
     ['dump', (r, signal) => r.readConfig(ID, 'x.json', signal)],
@@ -595,11 +596,17 @@ describe('snapshots', () => {
   it("lists them, all or one sandbox's", async () => {
     const f = fake(() => ({ stdout: JSON.stringify([raw, { ...raw, id: ID2, tags: undefined }]) }))
     expect(await restic(cfg(), f.exec).snapshots()).toEqual([
-      { id: ID, time: '2026-12-08T03:00:00Z', host: 'id1', tags: ['p9m:backup'] },
-      { id: ID2, time: '2026-12-08T03:00:00Z', host: 'id1', tags: [] },
+      { id: ID, time: '2026-12-08T03:00:00Z', host: 'id1', tags: ['p9m:backup'], size: null, added: null },
+      { id: ID2, time: '2026-12-08T03:00:00Z', host: 'id1', tags: [], size: null, added: null },
     ])
     await restic(cfg(), f.exec).snapshots({ backupId: 'id1' })
     expect(f.commands().map(c => values(c, '--host'))).toEqual([[], ['id1']])
+  })
+
+  it('with their sizes, from the summary of restic 0.17 on: the data, and what it added to the storage', async () => {
+    const summary = { total_bytes_processed: 4_800_000_000, data_added_packed: 35_000_000, data_added: 90_000_000 }
+    const f = fake(() => ({ stdout: JSON.stringify([{ ...raw, summary }, { ...raw, id: ID2, summary: { total_bytes_processed: 'x', data_added_packed: -1 } }]) }))
+    expect((await restic(cfg(), f.exec).snapshots()).map(s => [s.size, s.added])).toEqual([[4_800_000_000, 35_000_000], [null, null]])
   })
 
   it("refuses an empty id: restic would list everyone's", async () => {
@@ -770,6 +777,24 @@ describe('upkeep', () => {
   it('a failed check is an error', async () => {
     const f = fake(args => isRestic(args, 'check') ? { code: 1, stderr: 'Fatal: repository contains errors' } : undefined)
     expect((await caught(restic(cfg(), f.exec).upkeep())).message).toContain('repository contains errors')
+  })
+})
+
+describe('size', () => {
+  it("is what the repository takes, as restic counts it: its packed data", async () => {
+    const f = fake(args => isRestic(args, 'stats') ? { stdout: JSON.stringify({ total_size: 3_400_000_000, total_uncompressed_size: 9e9, snapshots_count: 4 }) } : undefined)
+    expect(await restic(cfg(), f.exec).size()).toBe(3_400_000_000)
+    expect(f.commands()).toEqual([['stats', '--mode', 'raw-data', '--json']])
+  })
+
+  it.each(['', 'not JSON', '{}', '{"total_size":-1}', '{"total_size":"3"}'])('an answer without it: %j', async stdout => {
+    const f = fake(() => ({ stdout }))
+    expect(await caught(restic(cfg(), f.exec).size())).toBeInstanceOf(ResticError)
+  })
+
+  it('a failure is an error', async () => {
+    const f = fake(() => ({ code: 1, stderr: 'Fatal: no luck' }))
+    expect((await caught(restic(cfg(), f.exec).size())).message).toBe('restic: Fatal: no luck')
   })
 })
 

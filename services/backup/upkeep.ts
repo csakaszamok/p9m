@@ -4,7 +4,7 @@ import { holdOf } from '../hold'
 import { listSandboxDirs, sandboxesMounted } from '../sandboxPaths'
 import type { BackupConfig } from './config'
 import type { Restic, Snapshot } from './restic'
-import { addUnwanted, backupState, changeBackupState, deletedSandboxes, dropUnwanted, forgetDeleted, type BackupState, type DeletedSandbox } from './state'
+import { addUnwanted, backupState, changeBackupState, deletedSandboxes, dropUnwanted, forgetDeleted, withSizes, type BackupState, type DeletedSandbox } from './state'
 
 /**
  * What goes from the storage, and the weekly check of it. The scheduler runs it while nothing is backed up: forgetting
@@ -38,7 +38,10 @@ export async function tidy(name: string, now: Date, { config, restic }: Storage,
   const snapshots = (await restic.snapshots({ backupId, signal })).filter(s => s.host === backupId)
   signal.throwIfAborted() // an answer that comes late: a newer backup may have been made
   // The list first: it must not show a backup that is gone
-  const { backups, unwanted = [] } = changeBackupState(name, backupId, s => reallyKept(s, snapshots, config.keep, now, keepsSafety(name)))
+  const { backups, unwanted = [] } = changeBackupState(name, backupId, s => {
+    const kept = reallyKept(s, snapshots, config.keep, now, keepsSafety(name))
+    return { ...kept, backups: withSizes(kept.backups, snapshots) }
+  })
   const made = Math.max(...snapshots.filter(s => isBackup(s) && !unwanted.includes(s.id)).map(s => Date.parse(s.time)))
   // A newer upload ahead is for the next backup
   const gone = snapshots.filter(s => unwanted.includes(s.id) || (s.tags.includes('p9m:ahead') && Date.parse(s.time) < made))
@@ -99,8 +102,14 @@ export interface UpkeepResult { at: string; result: 'ok' | 'failed'; message?: s
 const DAY = 24 * 3_600_000
 const upkeepFile = () => process.env.BACKUP_UPKEEP_FILE ?? '/app/data/backup-upkeep.json'
 
-/** In the file: the last result, and since when none went well (the last that did; before one, the first backup) */
-type UpkeepFile = Partial<UpkeepResult> & { since?: string }
+/** What the whole repository takes in the storage, and when that was measured */
+export interface StorageSize { size: number; at: string }
+
+/**
+ * In the file: the last result, since when none went well (the last that did; before one, the first backup), and the
+ * storage's size
+ */
+type UpkeepFile = Partial<UpkeepResult> & { since?: string; storage?: StorageSize }
 
 const isTime = (v: unknown): v is string => typeof v === 'string' && !isNaN(Date.parse(v))
 
@@ -122,7 +131,20 @@ export function lastUpkeep(): UpkeepResult | null {
 }
 
 export function noteUpkeep(result: UpkeepResult): void {
-  writeUpkeep({ ...result, since: result.result === 'ok' ? result.at : upkeepSince(readUpkeep()) ?? undefined })
+  const file = readUpkeep()
+  writeUpkeep({ ...result, since: result.result === 'ok' ? result.at : upkeepSince(file) ?? undefined, storage: file.storage })
+}
+
+/** The last measured size of the storage; null: none yet. */
+export function storageSize(): StorageSize | null {
+  const { storage } = readUpkeep()
+  return typeof storage?.size === 'number' && storage.size >= 0 && isTime(storage.at) ? { size: storage.size, at: storage.at } : null
+}
+
+/** Measures the storage and notes it (restic stats reads the whole index); one that fails keeps the last. */
+export async function measureStorage(restic: Pick<Restic, 'size'>, signal: AbortSignal, now: () => Date): Promise<void> {
+  const size = await restic.size(signal)
+  writeUpkeep({ ...readUpkeep(), storage: { size, at: now().toISOString() } })
 }
 
 /** When the first backup was made, if that is not noted yet: the lists only have the newest. */

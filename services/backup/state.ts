@@ -3,10 +3,15 @@ import crypto from 'node:crypto'
 import { writeFileAtomic } from '../atomicWrite'
 import { readSandboxFile, writeSandboxFileAtomic } from '../sandboxFs'
 import { sandboxDir } from '../sandboxPaths'
+import type { Snapshot } from './restic'
 import type { Schedule } from './schedule'
 
-/** A backup that can be restored. stoppedMs: how long the sandbox was down for it; null: it was not running. */
-export interface BackupEntry { id: string; at: string; stoppedMs: number | null; safetyUntil?: string }
+/**
+ * A backup that can be restored. stoppedMs: how long the sandbox was down for it; null: it was not running. size: its
+ * data, as a restore brings it back; added: what it and the uploads ahead before it added to the storage (withSizes).
+ * Neither until restic's list was read after it, nor when restic did not say.
+ */
+export interface BackupEntry { id: string; at: string; stoppedMs: number | null; safetyUntil?: string; size?: number; added?: number }
 
 /** A sandbox's backups: its settings, how the last one went, and the list, the newest first. */
 export interface BackupState {
@@ -104,6 +109,32 @@ export function dropUnwanted(s: BackupState, ids: string[]): BackupState {
   const { unwanted = [], ...rest } = s
   const left = unwanted.filter(id => !ids.includes(id))
   return left.length ? { ...rest, unwanted: left } : rest
+}
+
+const isMade = (s: Snapshot) => s.tags.includes('p9m:backup') || s.tags.includes('p9m:safety')
+
+/**
+ * The backups with their sizes, from restic's list of one sandbox's (its own and its uploads ahead): those that have them
+ * keep theirs. An upload ahead adds most of what is new, and the backup after it little, so what it added counts for
+ * that backup; once it is forgotten restic's list no longer has it.
+ */
+export function withSizes(backups: BackupEntry[], snapshots: Snapshot[]): BackupEntry[] {
+  const time = (s: Snapshot) => Date.parse(s.time)
+  const made = snapshots.filter(isMade).sort((a, b) => time(a) - time(b))
+  const ahead = snapshots.filter(s => s.tags.includes('p9m:ahead'))
+  return backups.map(b => {
+    const i = made.findIndex(s => s.id === b.id), s = made[i]
+    if (b.size !== undefined || s?.size == null || s.added == null) return b
+    const from = i > 0 ? time(made[i - 1]) : -Infinity, to = time(s)
+    const before = ahead.filter(a => time(a) > from && time(a) < to).reduce((n, a) => n + (a.added ?? 0), 0)
+    return { ...b, size: s.size, added: s.added + before }
+  })
+}
+
+/** About what a sandbox's backups take in the storage: what each added. Null when none says. */
+export function storedOf(backups: BackupEntry[]): number | null {
+  const added = backups.map(b => b.added).filter(n => n !== undefined)
+  return added.length ? added.reduce((n, a) => n + a, 0) : null
 }
 
 export function newBackupState(schedule: Schedule, now = new Date()): BackupState {

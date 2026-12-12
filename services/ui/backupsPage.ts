@@ -7,12 +7,12 @@ import { NEXT_COOKIE } from '../appAccess/start'
 import { hideRepository, type BackupConfig } from '../backup/config'
 import { beingMade, restoreFailed, underWay } from '../backup/requests'
 import { DAYS, describe, simple, type Schedule } from '../backup/schedule'
-import { backupState, type BackupEntry, type BackupState, type DeletedSandbox } from '../backup/state'
+import { backupState, storedOf, type BackupEntry, type BackupState, type DeletedSandbox } from '../backup/state'
 import { holdOf } from '../hold'
 import { mountsOf } from '../hostMounts'
 import { isQemu } from '../backup/access'
 import { isRemoving } from '../removing'
-import { AS_NEW_TEXT, beingMadeText, DAMAGED, doing, entryNote, failedText, FOREIGN_TEXT, KEPT_TEXT, lastText, NOT_BACKED_UP, QEMU_NO_BACKUPS, restoreText, shortName, TURN_ON_TEXT, type Words } from '../backup/words'
+import { AS_NEW_TEXT, beingMadeText, DAMAGED, doing, entryNote, failedText, FOREIGN_TEXT, KEPT_TEXT, lastText, NOT_BACKED_UP, QEMU_NO_BACKUPS, restoreText, shortName, sizeText, storedText, TURN_ON_TEXT, type Words } from '../backup/words'
 import { aboutFoot } from './aboutFoot'
 import { activatePage } from './activatePage'
 import { brandTitle, faviconTag, logoImg, titleSuffix } from './brand'
@@ -98,8 +98,14 @@ function restoreForms(of: Record<string, string>, entry: BackupEntry, inPlace: s
 }
 
 function entryRow(entry: BackupEntry, restore: string, held?: string): string {
-  const what = entryNote(entry, held, { time })
-  return `<li class="bk-entry"><span>${time(entry.at)}${what ? ` <span class="muted">${what}</span>` : ''}</span>${restore}</li>`
+  const what = entryNote(entry, held, { time }), size = sizeText(entry)
+  return `<li class="bk-entry"><span>${time(entry.at)}${size ? ` <span class="muted bk-size">${size}</span>` : ''}${what ? ` <span class="muted">${what}</span>` : ''}</span>${restore}</li>`
+}
+
+/** About what the backups take in the storage; '' when restic did not say */
+function storedLine(backups: BackupEntry[]): string {
+  const stored = storedOf(backups)
+  return stored === null ? '' : `<span class="muted">${storedText(stored)}</span>`
 }
 
 
@@ -118,8 +124,8 @@ function stateHead(name: string, state: BackupState | null): string {
   const when = (s: Schedule) => `<span>${escapeHtml(describe(s))} <span class="muted">${escapeHtml(s.timeZone)}</span></span>`
   const off = on ? form({ sandbox: name, do: 'off' }, `<p class="muted">${KEPT_TEXT}</p><button>Turn off</button>`) : ''
   // Brought back from another server's backups: they cannot be turned on here yet
-  if (state?.foreign) return `<span class="bk-state">Off</span>`
-  return `<span class="bk-state${on ? ' on' : ''}">${on ? 'On' : 'Off'}</span>${on ? when(state.schedule) : ''}
+  if (state?.foreign) return `<span class="bk-state">Off</span>${storedLine(state.backups)}`
+  return `<span class="bk-state${on ? ' on' : ''}">${on ? 'On' : 'Off'}</span>${on ? when(state.schedule) : ''}${state ? storedLine(state.backups) : ''}
     <details class="bk-more"><summary>${on ? 'Change…' : 'Turn on…'}</summary><div class="bk-form">${whenForm(name, state)}${off}</div></details>`
 }
 
@@ -152,7 +158,7 @@ function sandboxPart(name: string, owner: string, w: Words): string {
 function deletedPart(d: DeletedSandbox, { keepDeletedMs }: BackupConfig, w: Words): string {
   const until = Date.parse(d.deletedAt) + keepDeletedMs
   const entries = d.backups.map(b => entryRow(b, restoreForms({ deleted: d.backupId }, b, null)))
-  return section(d.name, `<span class="muted">Deleted ${time(d.deletedAt)}${isNaN(until) ? '' : `, its backups are kept until ${time(until)}`}</span>`, [
+  return section(d.name, `<span class="muted">Deleted ${time(d.deletedAt)}${isNaN(until) ? '' : `, its backups are kept until ${time(until)}`}</span>${storedLine(d.backups)}`, [
     makingLines(d.backupId, d.owner, w),
     row('Backups', `<ul>${entries.join('')}</ul>`),
     d.lastRestore ? row('Restore', restoreText(d.lastRestore, w)) : '',

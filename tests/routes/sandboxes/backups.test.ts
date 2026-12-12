@@ -43,7 +43,7 @@ const { createSession, SESSION_COOKIE } = await import('../../../services/sessio
 const { backupState, newBackupState, recordDeleted, updateBackupState, writeBackupState, STATE_FILE } = await import('../../../services/backup/state')
 const { changeHold, failHold, holdSandbox } = await import('../../../services/hold')
 const { grantCopyConsent } = await import('../../../services/copyConsent')
-const { noteUpkeep } = await import('../../../services/backup/upkeep')
+const { measureStorage, noteUpkeep } = await import('../../../services/backup/upkeep')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 const { default: get } = await import('../../../routes/sandboxes/[name]/backups/GET')
 const { default: put } = await import('../../../routes/sandboxes/[name]/backups/PUT')
@@ -112,6 +112,14 @@ describe('GET /sandboxes/:name/backups', () => {
       can: { enable: false, disable: true, back_up_now: true, restore_in_place: true, restore_as_new: true },
     })
     expect((await (await read('p9m-mine')).json())).toMatchObject({ enabled: false, schedule: null, backups: [], can: { enable: true, disable: false, back_up_now: false } })
+  })
+  it("the sizes: each backup's data and what it added to the storage, and about what the sandbox's take there", async () => {
+    expect(await (await read('p9m-shop')).json()).toMatchObject({ stored: null, backups: [{ size: null, added: null }, { size: null, added: null }] })
+    updateBackupState('p9m-shop', s => ({ ...s, backups: [{ ...entry(8), size: 4_800_000_000, added: 35_000_000 }, entry(7), { ...entry(6), size: 4_700_000_000, added: 1_100_000_000 }] }))
+    expect(await (await read('p9m-shop', SHOP_TOKEN)).json()).toMatchObject({
+      stored: 1_135_000_000,
+      backups: [{ id: snap(8), size: 4_800_000_000, added: 35_000_000 }, { id: snap(7), size: null, added: null }, { id: snap(6), size: 4_700_000_000, added: 1_100_000_000 }],
+    })
   })
 
   it("one brought back from another server's backups: said, and nothing that would make a backup of it", async () => {
@@ -339,9 +347,16 @@ describe('the admin\'s overview: GET /sandboxes/summary', () => {
     expect((await sum(ADMIN)).backups).toEqual({
       upkeep: { at: '2026-12-07T02:00:00.000Z', result: 'failed', message: 'check: pack 3f1 is damaged' },
       deleted: [{ name: 'p9m-gone', owner: BOB, deleted_at: '2026-12-05T10:00:00.000Z', kept_until: '2027-01-04T10:00:00.000Z', backups: 2, last_backup_at: entry(4).at }],
+      storage: null,
       problem: null,
     })
     expect(await sum(ANN_TOKEN)).not.toHaveProperty('backups')
+  })
+
+  it("the storage's size as last measured, and when", async () => {
+    await measureStorage({ size: async () => 3_400_000_000 }, new AbortController().signal, () => new Date('2026-12-12T15:10:00Z'))
+    noteUpkeep({ at: '2026-12-12T15:00:00.000Z', result: 'ok' })
+    expect((await sum(ADMIN)).backups.storage).toEqual({ size: 3_400_000_000, measured_at: '2026-12-12T15:10:00.000Z' })
   })
 
   it('a damaged list of deleted sandboxes is a problem, not a 500', async () => {

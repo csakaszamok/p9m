@@ -172,6 +172,7 @@ function fakeRestic() {
     forget: vi.fn<Restic['forget']>(async ids => { repo = repo.filter(x => !ids.includes(x.id)) }),
     keepLast: vi.fn<Restic['keepLast']>(async () => {}),
     upkeep: vi.fn<Restic['upkeep']>(async () => {}),
+    size: vi.fn<Restic['size']>(async () => 0),
   }
 }
 let r: ReturnType<typeof fakeRestic>
@@ -187,7 +188,7 @@ beforeEach(async () => {
   for (const f of ['log', 'warn', 'error'] as const) vi.spyOn(console, f).mockImplementation(() => {})
   fs.rmSync(root, { recursive: true, force: true })
   fs.mkdirSync(path.join(root, 'sandboxes'), { recursive: true })
-  fs.writeFileSync(path.join(root, 'backup-upkeep.json'), JSON.stringify({ at: iso('8 12:00'), result: 'ok' }))
+  fs.writeFileSync(path.join(root, 'backup-upkeep.json'), JSON.stringify({ at: iso('8 12:00'), result: 'ok', storage: { size: 1, at: iso('8 12:30') } }))
   forgetSandboxDir()
   now = at('03:00')
   boxes = new Map()
@@ -971,6 +972,67 @@ describe('the weekly upkeep', () => {
       await vi.advanceTimersByTimeAsync(12 * HOUR)
       expect(result()).toMatchObject({ result: 'failed', message: expect.stringContaining('12h') })
     })
+  })
+})
+
+describe("the storage's size", () => {
+  const FILE = path.join(root, 'backup-upkeep.json')
+  const noted = () => JSON.parse(fs.readFileSync(FILE, 'utf8')).storage
+  const made = entry('15 03:04')
+  const idle = { aheadAt: iso('15 01:20'), handledSlot: iso('15 03:00'), backups: [made], tidied: made.id }
+  const warned = (text: string) => vi.mocked(console.warn).mock.calls.filter(c => c.join(' ').includes(text))
+  const measured = (size: number, time: string) => fs.writeFileSync(FILE, JSON.stringify({ at: iso('8 12:00'), result: 'ok', storage: { size, at: iso(time) } }))
+
+  it('is measured after each upkeep that went well', async () => {
+    measured(1, '8 12:30')
+    make('p9m-1', idle)
+    r.size.mockResolvedValue(3_400_000_000)
+    await round('15 12:01')
+    expect(r.size.mock.invocationCallOrder[0]).toBeGreaterThan(r.upkeep.mock.invocationCallOrder[0])
+    expect(noted()).toEqual({ size: 3_400_000_000, at: iso('15 12:01') })
+    await round('15 12:02')
+    expect(r.size).toHaveBeenCalledTimes(1)
+  })
+  it('not after one that failed', async () => {
+    measured(1, '8 12:30')
+    make('p9m-1', idle)
+    r.upkeep.mockRejectedValue(new Error('a pack is damaged'))
+    await round('15 12:01')
+    expect(r.size).not.toHaveBeenCalled()
+    expect(noted()).toEqual({ size: 1, at: iso('8 12:30') })
+  })
+  it('one that cannot be measured keeps the last size, is logged, and fails no upkeep', async () => {
+    measured(1, '8 12:30')
+    make('p9m-1', idle)
+    r.size.mockRejectedValue(new Error('the index is damaged'))
+    await round('15 12:01')
+    expect(JSON.parse(fs.readFileSync(FILE, 'utf8'))).toMatchObject({ at: iso('15 12:01'), result: 'ok', storage: { size: 1, at: iso('8 12:30') } })
+    expect(warned('the index is damaged')).toHaveLength(1)
+    expect(logged('the index is damaged')).toHaveLength(0)
+  })
+  it('without one yet: measured soon, without waiting for the upkeep; again a day after one that failed', async () => {
+    fs.writeFileSync(FILE, JSON.stringify({ at: iso('8 12:00'), result: 'ok' }))
+    const early = entry('8 03:04')
+    make('p9m-1', { backups: [early], tidied: early.id, enabled: false })
+    r.size.mockRejectedValueOnce(new Error('no luck'))
+    await round('9 12:01')
+    expect(r.size).toHaveBeenCalledTimes(1)
+    expect(r.upkeep).not.toHaveBeenCalled()
+    expect(warned('no luck')).toHaveLength(1)
+    await round('9 18:00')
+    expect(r.size).toHaveBeenCalledTimes(1)
+    r.size.mockResolvedValue(5)
+    await round('10 12:02')
+    expect(r.size).toHaveBeenCalledTimes(2)
+    expect(noted()).toEqual({ size: 5, at: iso('10 12:02') })
+    await round('11 12:03')
+    expect(r.size).toHaveBeenCalledTimes(2)
+  })
+  it('not on an empty server: it has no repository yet', async () => {
+    fs.rmSync(FILE)
+    make('p9m-1', { backups: [], enabled: false })
+    await round('15 12:01')
+    expect(r.size).not.toHaveBeenCalled()
   })
 })
 

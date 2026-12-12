@@ -9,7 +9,7 @@ vi.stubEnv('BACKUPS_DELETED_FILE', path.join(root, 'backups-deleted.json'))
 vi.stubEnv('BACKUP_UPKEEP_FILE', path.join(root, 'backup-upkeep.json'))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
-import { expire, expired, lastUpkeep, noteFirstBackup, noteUpkeep, tidy, tidyDue, upkeepDue, upkeepOverdue } from '../../../services/backup/upkeep'
+import { expire, expired, lastUpkeep, measureStorage, noteFirstBackup, noteUpkeep, storageSize, tidy, tidyDue, upkeepDue, upkeepOverdue } from '../../../services/backup/upkeep'
 import { backupState, deletedSandboxes, newBackupState, recordDeleted, updateBackupState, writeBackupState, type BackupEntry } from '../../../services/backup/state'
 import { ResticError, type Restic, type Snapshot } from '../../../services/backup/restic'
 import { failHold, holdSandbox, releaseHold } from '../../../services/hold'
@@ -162,6 +162,23 @@ describe('what is kept', () => {
     expect(isDue()).toBe(true)
     await run()
     expect(forgotten()).toEqual([snap(2)])
+  })
+  it("the list gets each backup's size as restic gives it, and what it added with the uploads ahead before it", async () => {
+    const sized = (s: Snapshot, size: number | null, added: number | null) => ({ ...s, size, added })
+    list(entry(1), entry(3), entry(5, { size: 7, added: 1 }), entry(7))
+    snapshots = [
+      sized(snapshot(1, 'p9m:backup'), 4000, 30), sized(snapshot(2, 'p9m:ahead'), 3900, 500),
+      sized(snapshot(3, 'p9m:backup'), 3800, 20), sized(snapshot(4, 'p9m:ahead'), 3700, 100), sized(snapshot(4.5, 'p9m:ahead', id, 4.5), 3700, 50),
+      sized(snapshot(5, 'p9m:backup'), 3600, 10), sized(snapshot(6, 'p9m:safety'), 3000, 5), snapshot(7, 'p9m:backup'),
+      sized(snapshot(8, 'p9m:ahead', 'another'), 1, 999),
+    ]
+    await run()
+    expect(backupState(NAME)!.backups.map(b => [b.size, b.added])).toEqual([
+      [4000, 530], // with the upload ahead between 3 and it
+      [3800, 170],
+      [7, 1], // it had them already
+      [undefined, undefined], // made by a restic before 0.17
+    ])
   })
   it('a backup missing from the repository is not shown', async () => {
     list(entry(1), entry(2))
@@ -373,10 +390,27 @@ describe('the weekly upkeep', () => {
     noteUpkeep({ at: later(8 * DAY).toISOString(), result: 'failed' })
     expect(at(6 * DAY)).toEqual([false, true])
   })
+  it('the size of the storage is noted with when it was measured, and kept by what else is noted', async () => {
+    expect(storageSize()).toBeNull()
+    await measureStorage({ size: async () => 3_400_000_000 }, turn.signal, () => now)
+    expect(storageSize()).toEqual({ size: 3_400_000_000, at: now.toISOString() })
+    noteUpkeep({ at: now.toISOString(), result: 'failed', message: 'x' })
+    noteFirstBackup(ago(DAY))
+    expect(storageSize()).toEqual({ size: 3_400_000_000, at: now.toISOString() })
+    expect(lastUpkeep()).toEqual({ at: now.toISOString(), result: 'failed', message: 'x' })
+  })
+  it('a measurement that fails keeps the last one', async () => {
+    await measureStorage({ size: async () => 5 }, turn.signal, () => now)
+    await expect(measureStorage({ size: async () => { throw new ResticError('unreachable', 'gone') } }, turn.signal, () => now)).rejects.toThrow('gone')
+    expect(storageSize()).toEqual({ size: 5, at: now.toISOString() })
+  })
   it('a damaged file is none', () => {
     for (const text of ['{', '[]', 'null', '{}', '{"at":"soon","result":"ok"}']) {
       fs.writeFileSync(path.join(root, 'backup-upkeep.json'), text)
       expect(lastUpkeep()).toBeNull()
+      expect(storageSize()).toBeNull()
     }
+    fs.writeFileSync(path.join(root, 'backup-upkeep.json'), '{"storage":{"size":"3","at":"2026-12-09T12:00:00Z"}}')
+    expect(storageSize()).toBeNull()
   })
 })

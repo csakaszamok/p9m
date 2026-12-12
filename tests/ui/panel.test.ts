@@ -294,6 +294,12 @@ describe('the backups overview', () => {
     expect(html).toContain('<td class="muted">Backups of qemu sandboxes are not available yet</td>')
     expect(html).not.toContain('⚠ Backups')
   })
+  it("the storage's size as last measured, and when; nothing before it is", () => {
+    const at = '2026-12-12T15:10:00.000Z'
+    const html = P.backupsOverview({ upkeep: null, storage: { size: 3.4 * 1024 ** 3, measured_at: at }, deleted: [], problem: null }, [], {})
+    expect(html).toContain(`Storage: 3.4 GB <span class="muted">(measured <time datetime="${at}">`)
+    expect(P.backupsOverview({ upkeep: null, storage: null, deleted: [], problem: null }, [], {})).not.toContain('Storage:')
+  })
 })
 
 describe('overview', () => {
@@ -941,6 +947,15 @@ describe('Details: backups (GET /sandboxes/:name/backups)', () => {
     expect(html.match(/data-backup-restore=/g)).toHaveLength(4) // as new and in place, for each
   })
 
+  it("each backup's size and what it added; about what they take in the storage, by the schedule", () => {
+    const G = 1024 ** 3, M = 1024 ** 2
+    const html = P.backupsSection({ ...view, stored: 1.2 * G, backups: [{ ...view.backups[0], size: 4.8 * G, added: 35 * M }, { ...view.backups[1], size: null, added: null }] }, bctx)
+    expect(html).toContain('<span class="muted bk-size">4.8 GB, 35 MB new</span>')
+    expect(html.match(/bk-size/g)).toHaveLength(1) // one made by an older restic shows none
+    expect(html).toMatch(/Europe\/Budapest<\/span><\/span><span class="muted">about 1\.2 GB in storage<\/span>/)
+    expect(P.backupsSection(view, bctx)).not.toContain('in storage')
+  })
+
   it('the same buttons as the owner\'s page, as far as the admin may: another\'s cannot be turned on or changed', () => {
     const mine = P.backupsSection(view, bctx)
     for (const s of ['data-backup-on', 'data-backup-off', 'data-backup-now', 'Change…']) expect(mine).toContain(s)
@@ -957,6 +972,8 @@ describe('Details: backups (GET /sandboxes/:name/backups)', () => {
 
   it('turning on says what it means, in the page\'s words; the zone is the browser\'s', async () => {
     const page = await import('../../services/backup/words')
+    // and sizes, as the page says them
+    for (const b of [0, 400 * 1024, 35 * 1024 ** 2, 1024 ** 3, 4.83 * 1024 ** 3, 2000 * 1024 ** 3]) expect(P.fmtBytes(b)).toBe(page.bytesText(b))
     const off = P.backupsSection({ ...view, enabled: false, schedule: null, backups: [], last: null }, bctx)
     expect(off).toContain(page.TURN_ON_TEXT)
     expect(off).toContain('Turn on…')

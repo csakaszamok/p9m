@@ -9,7 +9,7 @@ export const openapi = {
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   responses: {
-    200: { description: '{ enabled, schedule: { cron, time_zone, text } | null, last_success, problem, doing, being_made, warnings, notes, last: { at, result, message?, text } | null, backups: [{ id, at, stopped_ms, safety_until?, note }], last_restore: { at, result, as?, backup_at?, message?, text } | null, restore_failed: its last restore did not finish, can: { enable, disable, back_up_now, restore_in_place, restore_as_new } }' },
+    200: { description: '{ enabled, schedule: { cron, time_zone, text } | null, last_success, problem, doing, being_made, warnings, notes, last: { at, result, message?, text } | null, backups: [{ id, at, stopped_ms, safety_until?, size: its data in bytes, as a restore brings it back, added: what it added to the storage, packed (both null when restic did not say), note }], stored: about what its backups take in the storage, the sum of their added (data shared with other backups counts once, where it was first uploaded; null when unknown), last_restore: { at, result, as?, backup_at?, message?, text } | null, restore_failed: its last restore did not finish, can: { enable, disable, back_up_now, restore_in_place, restore_as_new } }' },
     401: { description: 'Unauthorized' },
     404: { description: 'Sandbox not found, or backups are off on the server' },
   },

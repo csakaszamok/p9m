@@ -26,6 +26,18 @@ export { FOREIGN_TEXT } from './state'
 
 export const shortName = (name: string) => rawNameOf(name) ?? name
 
+const GB = 1024 ** 3
+/** As the admin's panel says it (ui/panel.js, fmtBytes) */
+export const bytesText = (b: number) => b >= GB ? `${(b / GB).toFixed(1).replace(/\.0$/, '')} GB` : `${Math.round(b / 1024 ** 2)} MB`
+
+/** A backup's data, and what it added to the storage. '' when restic did not say */
+export function sizeText({ size, added }: Pick<BackupEntry, 'size' | 'added'>): string {
+  return size === undefined ? '' : `${bytesText(size)}${added === undefined ? '' : `, ${bytesText(added)} new`}`
+}
+
+/** About what a sandbox's backups take in the storage (state.ts, storedOf): data they share with others counts where it was first uploaded */
+export const storedText = (stored: number) => `about ${bytesText(stored)} in storage`
+
 function lasted(ms: number): string {
   const s = Math.max(1, Math.round(ms / 1000)), min = Math.floor(s / 60)
   if (min >= 60) return `${Math.floor(min / 60)} h ${min % 60} min`

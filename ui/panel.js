@@ -371,6 +371,8 @@
     const [first, ...warnings] = String(text ?? '').split(/ ?⚠ /)
     return localTimes(first) + warnings.map(w => `<p class="bk-warn">⚠ ${localTimes(w)}</p>`).join('')
   }
+  /** A backup's data, and what it added to the storage; none from a restic before 0.17 */
+  const bkSize = b => b.size == null ? '' : ` <span class="muted bk-size">${fmtBytes(b.size)}${b.added == null ? '' : `, ${fmtBytes(b.added)} new`}</span>`
   const bkRow = (key, value, action = '') => `<div class="bk-row"><span class="bk-key">${key}</span><div class="bk-value">${value}</div>${action}</div>`
   const BK_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
@@ -421,7 +423,9 @@
     const more = forms ? `<details class="bk-more"><summary>${can.enable ? (on ? 'Change…' : 'Turn on…') : 'Turn off…'}</summary><div class="bk-form">${forms}</div></details>`
       // Another's: only its owner turns them on (the admin may turn them off)
       : !on && ctx.isAdmin && !d.doing && !(d.warnings || []).length && !d.problem ? '<span class="muted">Only its owner can turn them on.</span>' : ''
-    const head = `<div class="bk-head"><span class="bk-state${on ? ' on' : ''}">${on ? 'On' : 'Off'}</span>${on && d.schedule ? `<span>${esc(d.schedule.text)} <span class="muted">${esc(d.schedule.time_zone)}</span></span>` : ''}${more}</div>`
+    // An estimate: data its backups share with others counts where it was uploaded first
+    const stored = d.stored == null ? '' : `<span class="muted">about ${fmtBytes(d.stored)} in storage</span>`
+    const head = `<div class="bk-head"><span class="bk-state${on ? ' on' : ''}">${on ? 'On' : 'Off'}</span>${on && d.schedule ? `<span>${esc(d.schedule.text)} <span class="muted">${esc(d.schedule.time_zone)}</span></span>` : ''}${stored}${more}</div>`
     const doingLine = t => `<p><span class="status starting">${esc(t)}</span></p>`
     const lines = [
       ...(d.doing ? [doingLine(d.doing)] : []),
@@ -433,7 +437,7 @@
     ]
     if (d.schedule) {
       lines.push(bkRow('Last', d.last ? worded(d.last.text) : 'None yet', can.back_up_now ? '<button data-backup-now>Back up now</button>' : ''))
-      const entries = (d.backups || []).map(b => `<li class="bk-entry"><span>${when(b.at)}${b.note ? ` <span class="muted">${localTimes(b.note)}</span>` : ''}</span>${backupRestoreForms(b, d, ctx)}</li>`)
+      const entries = (d.backups || []).map(b => `<li class="bk-entry"><span>${when(b.at)}${bkSize(b)}${b.note ? ` <span class="muted">${localTimes(b.note)}</span>` : ''}</span>${backupRestoreForms(b, d, ctx)}</li>`)
       if (entries.length) lines.push(bkRow('Backups', `<ul>${entries.join('')}</ul>`))
       if (d.last_restore) lines.push(bkRow('Restore', worded(d.last_restore.text)))
     }
@@ -456,13 +460,15 @@
     const upkeep = !u ? '<p class="muted">No upkeep yet: it runs weekly, after the first backup.</p>'
       : u.result === 'failed' ? `<p class="bk-warn">⚠ The upkeep failed, ${when(u.at)}${u.message ? `: ${localTimes(u.message)}` : ''}</p>`
       : `<p class="muted">The last upkeep went well, ${when(u.at)}.</p>`
+    // Measured after each upkeep: the overview never runs restic
+    const storage = b.storage ? `<p>Storage: ${fmtBytes(b.storage.size)} <span class="muted">(measured ${when(b.storage.measured_at)})</span></p>` : ''
     const rows = list.map(s => {
       const k = s.backup || {}
       return `<tr><td>${name(s.name)}</td><td>${owner(s.owner)}</td>${k.enabled ? '<td>On</td>' : '<td class="muted">Off</td>'}<td${k.last_success ? '' : ' class="muted"'}>${k.last_success ? when(k.last_success) : '—'}</td><td${k.problem ? ' class="warn"' : k.note ? ' class="muted"' : ''}>${k.problem ? `⚠ ${localTimes(k.problem)}` : k.note ? esc(k.note) : ''}</td></tr>`
     }).join('')
     // The admin's own are restored on the Backups page (/backups), which the admin's session reaches too; another's by its owner
     const deleted = (b.deleted || []).map(d => `<tr><td>${name(d.name)}</td><td>${owner(d.owner)}</td><td>${when(d.deleted_at)}</td><td>${when(d.kept_until)}</td><td>${Number(d.backups)}</td><td>${(d.owner || 'admin') === 'admin' ? '<a href="/backups">Restore…</a>' : ''}</td></tr>`).join('')
-    return `<section class="ov-box ov-backups" id="ov-backups"><h2>Backups</h2>${upkeep}${b.problem ? `<p class="bk-warn">⚠ ${esc(b.problem)}</p>` : ''}
+    return `<section class="ov-box ov-backups" id="ov-backups"><h2>Backups</h2>${storage}${upkeep}${b.problem ? `<p class="bk-warn">⚠ ${esc(b.problem)}</p>` : ''}
       <div class="ov-tablewrap"><table class="ov-table"><thead><tr><th>Sandbox</th><th>Owner</th><th>Backups</th><th>Last success</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
       ${deleted ? `<h2 class="ov-gap">Deleted, backups kept</h2><div class="ov-tablewrap"><table class="ov-table"><thead><tr><th>Sandbox</th><th>Owner</th><th>Deleted</th><th>Kept until</th><th>Backups</th><th></th></tr></thead><tbody>${deleted}</tbody></table></div>` : ''}
       <p class="ov-note">Deleted sandboxes are restored on their owners' Backups page; the admin's own on <a href="/backups">yours</a>.</p></section>`
