@@ -6,11 +6,23 @@ name: QEMU
 # yet: tests/backup.sh checks only that they are refused.
 on:
   workflow_dispatch:
+  # A pull request runs it only with the e2e label: the fast checks (CI) run on every one, and this full run on
+  # release/** after the merge, once for everything merged since (a newer push cancels the run before it). main only
+  # gets commits release/** already ran.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
-    branches:
-      - main
-      - 'release/**'
+    branches: ['release/**']
+    paths-ignore:
+      - 'docs/**'
+      - 'mkdocs.yml'
+      - '**/*.md'
+      - '.github/workflows/docs.yml'
+      - '.github/dependabot.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 env:
   HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}
@@ -18,10 +30,18 @@ env:
 
 jobs:
   e2e:
+    if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'e2e') && (github.event.action != 'labeled' || github.event.label.name == 'e2e'))
     runs-on: ubuntu-24.04
     timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        # Three jobs, each on its own runner with its own stack: the scripts do not depend on each other, and one after
+        # another they took 22-64 minutes. backup.sh stays last in its job (it turns backups on and changes .env)
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/docker-mirror
       # Docker Hub's pull limit for anonymous pulls is shared by GitHub's runners (429 on the base image);
       # logged in it is far higher. Skipped without the secret (e.g. a pull request from a fork).
       - name: Log in to Docker Hub
@@ -63,6 +83,7 @@ jobs:
           curl -sf -H "Authorization: Bearer $P9M_TOKEN" http://localhost:8081/runtimes | jq -e '[.[] | select(.default)][0].name == "qemu"'
 
       - name: A sandbox runs as a VM in an unprivileged container, with /dev/kvm and no added capability
+        if: matrix.shard == 3
         run: |
           name="sb$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           full=$(curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
@@ -81,39 +102,50 @@ jobs:
           echo "the app inside the sandbox never answered"; exit 1
 
       - name: tests/new-sandbox.sh (made as the UI makes it; running in the list and its details, not restarting)
+        if: matrix.shard == 2
         run: bash tests/new-sandbox.sh
 
       - name: tests/browser.sh (the New sandbox dialog in a real browser)
+        if: matrix.shard == 1
         run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/browser.sh
 
       - name: tests/sablier-wake.sh
+        if: matrix.shard == 3
         run: bash tests/sablier-wake.sh
 
       - name: tests/archive.sh
+        if: matrix.shard == 3
         # The archive under opt/ is written by root (Purgatorium runs in a container)
         run: sudo -E bash tests/archive.sh
 
       - name: tests/app-streaming.sh (Server-Sent Events and chunked streams reach the client as they are written)
+        if: matrix.shard == 1
         run: bash tests/app-streaming.sh
 
       - name: tests/clone-sandbox.sh (a sandbox copied to a new one, its inner Docker's data included)
+        if: matrix.shard == 1
         run: bash tests/clone-sandbox.sh
 
       - name: tests/export-app.sh (a sandbox's app restored on a plain Docker)
+        if: matrix.shard == 3
         run: bash tests/export-app.sh
 
       - name: tests/deep-sleep.sh (idle, asleep, deep sleep, woken by one request)
+        if: matrix.shard == 2
         run: bash tests/deep-sleep.sh
 
       - name: tests/sleep-prune.sh (a sandbox cleans its inner Docker when it falls asleep, and keeps its data)
+        if: matrix.shard == 3
         timeout-minutes: 30
         run: bash tests/sleep-prune.sh
 
       - name: tests/isolation.sh (one sandbox's apps cannot reach another's)
+        if: matrix.shard == 2
         run: bash tests/isolation.sh
 
       # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
       - name: tests/backup.sh (refused for a qemu sandbox)
+        if: matrix.shard == 2
         timeout-minutes: 15
         run: bash tests/backup.sh
 
