@@ -28,6 +28,10 @@ env:
   SYSBOX_VERSION: 0.7.1
   P9M_TOKEN: abc123
 
+# Read-only GITHUB_TOKEN: these jobs only check out and test
+permissions:
+  contents: read
+
 jobs:
   e2e:
     if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'e2e') && (github.event.action != 'labeled' || github.event.label.name == 'e2e'))

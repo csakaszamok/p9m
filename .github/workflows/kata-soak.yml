@@ -28,6 +28,10 @@ on:
 env:
   P9M_TOKEN: abc123
 
+# Read-only GITHUB_TOKEN: these jobs only check out and test
+permissions:
+  contents: read
+
 jobs:
   run:
     name: ${{ matrix.test }} (${{ matrix.hypervisor }})
