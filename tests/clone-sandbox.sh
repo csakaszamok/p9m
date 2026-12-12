@@ -45,15 +45,15 @@ info "A sandbox with an app, a volume and an image whose later layer replaces a 
 SRC=$(create "{\"name\":\"$SRC_RAW\",\"create_inner_stack\":false}"); [ -n "$SRC" ] || fail "create"
 wait_docker "$SRC"
 sbx "$SRC" docker volume create appdata >/dev/null
-sbx "$SRC" docker run --rm -v appdata:/d alpine sh -c "echo $MARKER > /d/index.html" >/dev/null 2>&1
+sbx "$SRC" docker run --rm -v appdata:/d ghcr.io/csakaszamok/alpine:3.22 sh -c "echo $MARKER > /d/index.html" >/dev/null 2>&1
 printf 'FROM alpine\nRUN mkdir /o && touch /o/old\nRUN rm -rf /o && mkdir /o && touch /o/new\n' | sbx -i "$SRC" docker build -q -t layered - >/dev/null 2>&1 || fail "build"
 sbx "$SRC" docker run -d --restart unless-stopped --name web -l p9m.access=public -p 8080:8080 -v appdata:/www ghcr.io/csakaszamok/python:3-alpine python3 -m http.server 8080 -d /www >/dev/null 2>&1
 sbx "$SRC" docker volume create claude_secrets >/dev/null
-sbx "$SRC" docker run --rm -v claude_secrets:/d alpine sh -c 'echo secret > /d/key' >/dev/null 2>&1
+sbx "$SRC" docker run --rm -v claude_secrets:/d ghcr.io/csakaszamok/alpine:3.22 sh -c 'echo secret > /d/key' >/dev/null 2>&1
 sbx "$SRC" sh -c "echo $MARKER > /root/marker"
-docker run --rm --cap-add SYS_ADMIN -v "${SRC}_sandbox_srv:/d" alpine sh -c 'apk add -q attr >/dev/null 2>&1; mkdir /d/opaque; setfattr -n trusted.overlay.opaque -v y /d/opaque' || fail "setfattr"
+docker run --rm --cap-add SYS_ADMIN -v "${SRC}_sandbox_srv:/d" ghcr.io/csakaszamok/alpine:3.22 sh -c 'apk add -q attr >/dev/null 2>&1; mkdir /d/opaque; setfattr -n trusted.overlay.opaque -v y /d/opaque' || fail "setfattr"
 # A real device node, an overlay whiteout (0:0) and a setuid file: only the device must not come back
-docker run --rm -v "${SRC}_sandbox_srv:/d" alpine sh -c 'mknod /d/blk b 8 0 && mknod /d/wh c 0 0 && cp /bin/busybox /d/suid && chmod 4755 /d/suid' || fail "mknod"
+docker run --rm -v "${SRC}_sandbox_srv:/d" ghcr.io/csakaszamok/alpine:3.22 sh -c 'mknod /d/blk b 8 0 && mknod /d/wh c 0 0 && cp /bin/busybox /d/suid && chmod 4755 /d/suid' || fail "mknod"
 wait_app "$SRC_RAW-web-port8080.$HOST_DOMAIN" "$MARKER" || fail "the source's app never answered"
 pass "Source ready"
 
@@ -81,7 +81,7 @@ info "Unpacking under another name..."
 OUT=$(clone unpack "$COPY" "$DST_RAW" 2>&1) || fail "unpack: $OUT"
 DST=$(echo "$OUT" | sed -n 's/^Made \([^.]*\)\. .*/\1/p'); [ -n "$DST" ] || fail "no name in: $OUT"
 [ "$(status "$DST")" != running ] && pass "The copy is left stopped" || fail "the copy runs"
-NODES=$(docker run --rm -v "${DST}_sandbox_srv:/d" alpine sh -c 'test -e /d/blk && echo blk; test -c /d/wh && echo wh; stat -c %a /d/suid' | tr '\n' ' ')
+NODES=$(docker run --rm -v "${DST}_sandbox_srv:/d" ghcr.io/csakaszamok/alpine:3.22 sh -c 'test -e /d/blk && echo blk; test -c /d/wh && echo wh; stat -c %a /d/suid' | tr '\n' ' ')
 [ "$NODES" = "wh 4755 " ] && pass "The block device was dropped; the whiteout and the setuid file's mode came" || fail "srv after unpack: $NODES"
 set +e; OUT=$(clone unpack "$COPY" "$DST_RAW" 2>&1); CODE=$?; set -e
 [ "$CODE" != 0 ] && pass "A name that exists is not overwritten" || fail "unpacked over an existing sandbox"
@@ -92,7 +92,7 @@ wait_app "$DST_RAW-web-port8080.$HOST_DOMAIN" "$MARKER" && pass "The app answers
 [ "$(sbx "$DST" cat /root/marker)" = "$MARKER" ] && pass "The sandbox's files came too" || fail "/root/marker"
 LS=$(sbx "$DST" docker run --rm layered ls /o); [ "$LS" = new ] && pass "An image built in layers still runs" || fail "/o holds: $LS"
 # What an overlay layer's "opaque directory" mark is: a plain tar loses it, and an image's deleted files can come back
-XATTR=$(docker run --rm --cap-add SYS_ADMIN -v "${DST}_sandbox_srv:/d" alpine sh -c 'apk add -q attr >/dev/null 2>&1; getfattr --only-values -n trusted.overlay.opaque /d/opaque 2>/dev/null')
+XATTR=$(docker run --rm --cap-add SYS_ADMIN -v "${DST}_sandbox_srv:/d" ghcr.io/csakaszamok/alpine:3.22 sh -c 'apk add -q attr >/dev/null 2>&1; getfattr --only-values -n trusted.overlay.opaque /d/opaque 2>/dev/null')
 [ "$XATTR" = y ] && pass "trusted.* attributes came too" || fail "trusted.overlay.opaque: '$XATTR'"
 sbx "$DST" sh -c 'test ! -e /var/lib/docker/volumes/claude_secrets/_data/key' && pass "The teleported secrets did not come" || fail "claude_secrets was copied"
 sbx "$DST" cat /etc/instance/name | grep -qx "$DST_RAW" && pass "The copy has its own identity" || fail "instance name: $(sbx "$DST" cat /etc/instance/name)"
