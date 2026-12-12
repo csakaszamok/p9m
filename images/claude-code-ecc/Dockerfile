@@ -3,7 +3,7 @@
 # observer (continuous learning) on Python, so both are added.
 # ECC is pinned to a release tag and its commit: a new one is taken on purpose, after trying it.
 ARG BASE=ghcr.io/csakaszamok/p9m-claude-code-minimal:latest
-FROM node:22-trixie-slim AS node
+FROM ghcr.io/csakaszamok/node:22-trixie-slim AS node
 
 FROM ${BASE}
 ARG ECC_REF=v2.2.3

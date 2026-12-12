@@ -377,9 +377,9 @@ main() {
     || { echo "install-kata: Docker does not list the kata runtime" >&2; exit 1; }
 
   # 11. A first Kata container
-  _ki_step="the test run (docker run --rm --runtime kata alpine true)"
+  _ki_step="the test run (docker run --rm --runtime kata ghcr.io/csakaszamok/alpine:3.22 true)"
   echo "== test run"
-  timeout 300 docker run --rm --runtime kata alpine true
+  timeout 300 docker run --rm --runtime kata ghcr.io/csakaszamok/alpine:3.22 true
   echo "Kata $KATA_VERSION ($hypervisor) is installed: Docker runtime \"kata\". Check the host with ./check-host.sh"
 }
 

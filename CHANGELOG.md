@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- **Nothing Purgatorium pulls for itself comes from Docker Hub any more**, whose pull limit (100 pulls per 6 hours per address) a shared or NAT'd address runs out of. Traefik, Sablier and frps come from their projects' own ghcr.io images (the same digests as on Docker Hub); the registry, restic, socat and the Alpine its helper containers run are copies under `ghcr.io/csakaszamok`, with the original's digest, renewed weekly. `check-host.sh`, `install-kata.sh` and an exported app's `restore.sh` pull that Alpine too, and the Claude Code images build on copies of their Debian, Node.js and Docker CLI bases. Existing sandboxes keep their frps and socat images until they are made anew; the apps in a sandbox pull as before. See [Installation](https://csakaszamok.github.io/p9m/latest/install/).
+
 ### Fixed
 
 - **A sandbox put back from an archive keeps its SSH host keys.** Deleting a sandbox now archives its host key files (`ssh_host_{ed25519,ecdsa,rsa}_key` and `.pub`, regular files only, nothing else of the folder the sandbox writes) to `config/ssh-host-keys/`, so the [restore by hand](docs/archive.md) brings them back and its SSH clients see the same machine. Until now it came back with new keys, and the Claude desktop app refused it ("host key changed").
