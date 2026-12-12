@@ -1,9 +1,9 @@
 # Claude Code with the Docker CLI, for a sandbox's own Docker: the claude-code-minimal template.
 # A slim cousin of Docker Sandboxes' docker/sandbox-templates:claude-code (same user, home and sudo), without
 # the toolchains: the agent builds and runs apps in containers, so it needs little more than claude, docker and git.
-FROM docker:29-cli AS docker
+FROM ghcr.io/csakaszamok/docker:29-cli AS docker
 
-FROM debian:trixie-slim
+FROM ghcr.io/csakaszamok/debian:trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git sudo less procps openssh-client jq \
  && rm -rf /var/lib/apt/lists/* \
