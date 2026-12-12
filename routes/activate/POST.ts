@@ -26,7 +26,15 @@ export default async (req: Request): Promise<Response> => {
   const p: Principal = { sub: session.sub, role: session.role, via: 'session' }
   let grant: { sandbox: string | null; owner: string }
   try {
-    if (device.desktop) {
+    if (device.desktop && device.sandbox) {
+      // A sandbox of the user's (the admin's: any) for the desktop's token; its key goes in when the token is handed out
+      let sandbox
+      try { sandbox = await getOwnedSandbox(p, fullSandboxName(device.sandbox)) } catch {
+        releaseDevice(code)
+        return messagePage('You cannot give the Claude desktop app access to this sandbox.', 403, 'error')
+      }
+      grant = { sandbox: sandbox.name, owner: session.sub }
+    } else if (device.desktop) {
       // Only a creator token: nothing is created and no sandbox is touched here
       grant = { sandbox: null, owner: session.sub }
     } else if (device.sandbox) {

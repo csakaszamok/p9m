@@ -17,7 +17,7 @@ export const openapi = {
           properties: {
             sandbox: { type: 'string', description: 'One of your sandboxes to tie to. Omit for a new one' },
             template: { type: 'string', description: 'A new sandbox from this template (GET /templates); not with sandbox. Omit for the default' },
-            desktop: { type: 'boolean', description: 'true: the Claude desktop app asks for a creator token (creates sandboxes, reaches only its own); not with sandbox or template' },
+            desktop: { type: 'boolean', description: 'true: the Claude desktop app asks for a creator token (creates sandboxes, reaches only its own); not with template. With sandbox: it asks to open that one of your sandboxes too (POST /device/token with its previous_token and ssh_key)' },
           },
         },
       },
@@ -25,7 +25,7 @@ export const openapi = {
   },
   responses: {
     200: { description: '{ device_code, user_code, verification_uri, verification_uri_complete, expires_in }: the approval page shows a confirmation code that POST /device/token takes' },
-    400: { description: 'The body is not JSON, sandbox is not a name, the template is unknown, or both are given, or desktop is not true or comes with sandbox or template' },
+    400: { description: 'The body is not JSON, sandbox is not a name, the template is unknown, or both are given, or desktop is not true or comes with a template' },
     503: { description: 'Too many pending codes' },
   },
 }
@@ -40,7 +40,7 @@ export default async (req: Request): Promise<Response> => {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return Response.json({ error: 'the body must be a JSON object' }, { status: 400, headers })
   const { sandbox, template, desktop } = body as { sandbox?: unknown; template?: unknown; desktop?: unknown }
   if (desktop !== undefined && desktop !== true) return Response.json({ error: 'desktop must be true' }, { status: 400, headers })
-  if (desktop && (sandbox !== undefined || template !== undefined)) return Response.json({ error: 'desktop is a request of its own: leave out sandbox and template' }, { status: 400, headers })
+  if (desktop && template !== undefined) return Response.json({ error: 'desktop creates its sandboxes itself: leave out template' }, { status: 400, headers })
   if (sandbox !== undefined && (typeof sandbox !== 'string' || !NAME.test(sandbox))) return Response.json({ error: 'sandbox must be a name: lower case letters, digits, - and _, up to 63' }, { status: 400, headers })
   if (template !== undefined && sandbox !== undefined) return Response.json({ error: 'template is for a new sandbox: leave out sandbox, or template' }, { status: 400, headers })
   // Told now, before the user signs in for nothing

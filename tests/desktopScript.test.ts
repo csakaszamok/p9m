@@ -180,7 +180,7 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       expect((await run('install', '-Url', url)).code).toBe(0)
       fleet()
       const listed = await run('list', '-Url', url)
-      expect(listed.out.split(/\r?\n/).map(l => l.trimEnd())).toEqual(['shop  running  shop-claude-code.p9m.example.com', 'p9m-blog  stopped', ''])
+      expect(listed.out.split(/\r?\n/).map(l => l.trimEnd())).toEqual(['shop  running  shop-claude-code.p9m.example.com.invalid', 'p9m-blog  stopped', ''])
       expect((await run('sleep', '-Url', url, '-Sandbox', 'shop')).code).toBe(0)
       expect((await run('wake', '-Url', url, '-Sandbox', 'p9m-shop')).code).toBe(0)
       expect(seen.some(s => s.method === 'POST' && s.url === '/sandboxes/p9m-shop/stop')).toBe(true)
@@ -242,6 +242,51 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       expect(down.out).toBe('')
       expect(down.code).not.toBe(0)
     }, 180_000)
+
+    it('attach: the browser approves a sandbox of mine, the item\'s token and key go with it, and it gets a menu item', async () => {
+      expect((await run('install', '-Url', url)).code).toBe(0)
+      const dir = file('.p9m-desktop', id())
+      const pub = fs.readFileSync(path.join(dir, 'id_ed25519.pub'), 'utf8').trim()
+      const address = 'shop-shell-tcp.p9m.example.com'
+      let state = 'exited'
+      extra = (req, body, res) => {
+        if (req.url === '/device/code') { seen.push({ body, url: 'code' }); send(res, 200, { device_code: 'dc', user_code: 'ABCD-EFGH', verification_uri: 'x', verification_uri_complete: `${url}/activate?code=ABCD-EFGH`, expires_in: 600 }); return true }
+        if (req.url === '/device/token') { send(res, 200, { status: 'approved', token: 'p9m_good', sandbox: 'p9m-shop', name: 'n' }); return true }
+        if (req.headers.authorization !== 'Bearer p9m_good') return false
+        if (req.method === 'GET' && req.url === '/sandboxes/p9m-shop') { send(res, 200, { name: 'p9m-shop', status: state, ssh: { address: `${address}:443`, host_keys: ['ssh-ed25519 AAAANEW'] } }); return true }
+        if (req.method === 'POST' && req.url === '/sandboxes/p9m-shop/start') { state = 'running'; send(res, 200, {}); return true }
+        if (req.method === 'GET' && /^\/sandboxes\//.test(req.url!)) { send(res, 404, { error: 'Sandbox not found' }); return true }
+        return false
+      }
+      const r = await psWith({ env: { P9M_NO_BROWSER: '1', P9M_SSH_WAIT: '1' }, input: 'abcd-efgh\n' }, '-File', script, 'attach', '-Url', url, '-Sandbox', 'shop')
+      expect(r.code).toBe(0)
+      expect(r.out).toContain(`Done: 'p9m: shop (127.0.0.1:${port()})' is in the Claude desktop app's environment menu.`)
+      // It asked for this sandbox, with the item's own token and key; and woke it
+      expect(JSON.parse(seen.find(s => s.url === 'code')!.body)).toEqual({ desktop: true, sandbox: 'shop' })
+      const asked = JSON.parse(seen.find(s => s.url === '/device/token')!.body)
+      expect(asked).toMatchObject({ device_code: 'dc', code: 'abcd-efgh', previous_token: 'p9m_good', ssh_key: pub })
+      expect(seen.some(s => s.method === 'POST' && s.url === '/sandboxes/p9m-shop/start')).toBe(true)
+      // Its menu item, its host keys, and a name no DNS answers in the item's ssh config
+      const item = settings().sshHostCommands.find((c: { id: string }) => c.id === `${id()}--shop`)
+      expect(item).toEqual({ id: `${id()}--shop`, name: `p9m: shop (127.0.0.1:${port()})`, command: `'${path.join(dir, 'open-shop.cmd')}'`, startDirectory: '~/project' })
+      expect(fs.readFileSync(path.join(dir, 'known_hosts'), 'utf8')).toBe(`${address} ssh-ed25519 AAAANEW\n`)
+      expect(fs.readFileSync(path.join(dir, 'ssh_config'), 'utf8')).toContain(`Host shop-claude-code.p9m.example.com.invalid ${address}\n  HostName ${address}\n`)
+      expect(fs.readFileSync(path.join(dir, 'open-shop.cmd'), 'utf8')).toContain(`open -Sandbox shop -Url ${url}`)
+
+      // The menu item: root@<its name> and nothing else, waking it when asleep
+      state = 'exited'
+      const opened = await run('open', '-Url', url, '-Sandbox', 'shop')
+      expect(opened).toMatchObject({ code: 0, err: '' })
+      expect(opened.out.split(/\r?\n/)).toEqual(['root@shop-claude-code.p9m.example.com.invalid', ''])
+      expect(state).toBe('running')
+      const gone = await run('open', '-Url', url, '-Sandbox', 'nothere')
+      expect(gone.code).toBe(1)
+      expect(gone.err.trim()).toMatch(/cannot reach nothere/)
+
+      // Uninstall takes its item too
+      expect((await run('uninstall', '-Url', url)).code).toBe(0)
+      expect(settings().sshHostCommands ?? []).toEqual([])
+    }, 240_000)
 
     it('does not send a $Token of the caller as the sign-in', async () => {
       device([approved])

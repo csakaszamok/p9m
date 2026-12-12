@@ -4,6 +4,14 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- Claude desktop: a sandbox you already have opens in the app too. `p9m-desktop.ps1 -Action attach -Sandbox <name>` asks you to approve it in the browser; then the item's token reaches it, the item's SSH key is in it, and it has its own **p9m: <name>** menu item, which wakes it and starts a session there. `POST /device/code` takes `desktop` with `sandbox`, and `POST /device/token` then needs the desktop's own `previous_token` and takes its `ssh_key`.
+
+### Changed
+
+- Claude desktop: a new or opened sandbox's SSH name ends in `.invalid` (`<sandbox>-claude-code.<domain>.invalid`). No DNS answers it, so a connection that skips the item's SSH config fails instead of reaching the Purgatorium server through the `*.<domain>` wildcard. Sandboxes made before keep their name.
+
 ## [0.21.18] - 2026-12-12
 
 Upgrading from 0.21.17: download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml` (the stack's images now come from ghcr.io, see below), then `docker compose pull && docker compose up -d`. No sandbox is recreated: running ones keep the frps and socat images they have, new ones take the ghcr.io copies. For the Claude desktop app, run its install line once again so that it takes a sandbox's new SSH host keys by itself (see below).

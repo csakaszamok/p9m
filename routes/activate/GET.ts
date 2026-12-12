@@ -32,7 +32,13 @@ export default async (req: Request): Promise<Response> => {
   let busy = 'Approving…'
   let note = ''
   const who = device.desktop ? 'the Claude desktop setup' : '/p9m:init'
-  if (device.desktop) {
+  if (device.desktop && device.sandbox) {
+    let fixed: { name: string }
+    try { fixed = await getOwnedSandbox({ sub: session.sub, role: session.role, via: 'session' }, fullSandboxName(device.sandbox)) } catch {
+      return messagePage(`You have no sandbox named ${rawNameOf(fullSandboxName(device.sandbox)) ?? device.sandbox}.`, 403, 'error')
+    }
+    what = `The Claude desktop app on your computer asks to open <b>${escapeHtml(rawNameOf(fixed.name) ?? fixed.name)}</b>: its token will reach this sandbox too, and its SSH key gets into it.`
+  } else if (device.desktop) {
     what = 'The Claude desktop app on your computer asks to create sandboxes for you. It gets a token that reaches only the sandboxes it creates (90 days).'
   } else if (device.sandbox) {
     // The admin may tie a user's sandbox; never saying whether someone else's exists

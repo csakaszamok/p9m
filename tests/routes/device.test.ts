@@ -7,11 +7,14 @@ const TOKENS = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-dev-')), 'ac
 process.env.ACCESS_TOKENS_FILE = TOKENS
 vi.stubEnv('PUBLIC_URL', 'https://p9m.example.com')
 vi.mock('../../services/dockerAccess', () => ({ dockerHostName: vi.fn((n: string) => `${n.replace(/^p9m-/, '')}-docker.lvh.me`) }))
+// The sandbox side of opening one: its owner, and the key that goes into it
+vi.mock('../../services/sandboxSsh', () => ({ sandboxOwner: vi.fn(() => 'alice@example.com'), addSandboxKey: vi.fn(() => ({ added: true })) }))
 vi.mock('../../services/templateLoader', () => ({ listTemplates: vi.fn(() => [{ name: 'starter' }, { name: 'empty' }]) }))
 const { approveDevice, claimDevice, denyDevice, deviceByUserCode, startDevice, _resetDevices, DEVICE_MAX_PENDING } = await import('../../services/deviceAuth')
 const { default: code } = await import('../../routes/device/code/POST')
 const { default: token } = await import('../../routes/device/token/POST')
 const { createToken, createCreatorToken, addCreatedSandbox, resolveToken } = await import('../../services/tokens')
+const { addSandboxKey } = await import('../../services/sandboxSsh')
 
 const post = (h: (r: Request) => Promise<Response>, body?: string, headers: Record<string, string> = {}) => h(new Request('http://localhost/x', { method: 'POST', body, headers }))
 const ask = (b?: unknown, headers?: Record<string, string>) => post(code, b === undefined ? undefined : JSON.stringify(b), headers)
@@ -61,13 +64,15 @@ describe('POST /device/code', () => {
     expect((await ask([1])).status).toBe(400)
   })
 
-  it('desktop: true is a request of its own', async () => {
+  it('desktop: true is a request of its own, or names a sandbox to open; never a template', async () => {
     const d = await (await ask({ desktop: true })).json()
     expect(deviceByUserCode(d.user_code)).toMatchObject({ desktop: true, sandbox: null, template: null })
-    for (const b of [{ desktop: true, template: 'empty' }, { desktop: true, sandbox: 'shop' }]) {
+    const o = await (await ask({ desktop: true, sandbox: 'shop' })).json()
+    expect(deviceByUserCode(o.user_code)).toMatchObject({ desktop: true, sandbox: 'shop', template: null })
+    for (const b of [{ desktop: true, template: 'empty' }, { desktop: true, sandbox: 'shop', template: 'empty' }]) {
       const res = await ask(b)
       expect(res.status).toBe(400)
-      expect((await res.json()).error).toBe('desktop is a request of its own: leave out sandbox and template')
+      expect((await res.json()).error).toBe('desktop creates its sandboxes itself: leave out template')
     }
     expect((await ask({ desktop: 'yes' })).status).toBe(400)
     expect((await ask({ desktop: false })).status).toBe(400)
@@ -156,6 +161,51 @@ describe('POST /device/token', () => {
     const junk = await run('p9m_unknown')
     expect(junk.res.status).toBe(200)
     expect(resolveToken(junk.b.token)!.creator).toEqual([])
+  })
+
+  describe('a desktop request to open a sandbox', () => {
+    const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl p9m-desktop'
+    const open = async (extra: Record<string, unknown>) => {
+      const d = await (await ask({ desktop: true, sandbox: 'shop' })).json()
+      claimDevice(d.user_code)
+      const confirm = approveDevice(d.user_code, { sandbox: 'p9m-shop', owner: 'alice@example.com' })!
+      return post(token, JSON.stringify({ device_code: d.device_code, code: confirm, ...extra }))
+    }
+
+    it("the desktop's own token goes on with the sandbox added, and its key gets in", async () => {
+      vi.mocked(addSandboxKey).mockClear()
+      const mine = createCreatorToken('alice@example.com')
+      addCreatedSandbox(resolveToken(mine.token)!.id, 'p9m-a')
+      const res = await open({ previous_token: mine.token, ssh_key: KEY })
+      expect(res.status).toBe(200)
+      const b = await res.json()
+      expect(b).toMatchObject({ status: 'approved', sandbox: 'p9m-shop', token: expect.stringMatching(/^p9m_/) })
+      expect(resolveToken(b.token)).toMatchObject({ owner: 'alice@example.com', creator: ['p9m-a', 'p9m-shop'] })
+      expect(resolveToken(mine.token)).toBeNull()
+      expect(addSandboxKey).toHaveBeenCalledWith('p9m-shop', 'alice@example.com', KEY)
+    })
+
+    it('without the desktop\'s own token, or with another owner\'s, nothing is handed out', async () => {
+      expect((await open({})).status).toBe(400)
+      const plain = createToken('alice@example.com', 'laptop', '30d')
+      expect((await open({ previous_token: plain.token })).status).toBe(400)
+      const bobs = createCreatorToken('bob@example.com')
+      const r = await open({ previous_token: bobs.token })
+      expect(r.status).toBe(400)
+      expect((await r.json()).error).toMatch(/own token is needed/)
+      expect(resolveToken(bobs.token)!.creator).toEqual([])
+      expect(resolveToken(plain.token)!.creator).toBeNull()
+    })
+
+    it('a key that is not a public key: 400, the old token kept', async () => {
+      vi.mocked(addSandboxKey).mockReturnValueOnce({ error: 'not an SSH public key' })
+      const mine = createCreatorToken('alice@example.com')
+      const r = await open({ previous_token: mine.token, ssh_key: 'nope' })
+      expect(r.status).toBe(400)
+      expect((await r.json()).error).toBe('ssh_key: not an SSH public key')
+      expect(resolveToken(mine.token)).not.toBeNull()
+      expect((await post(token, JSON.stringify({ device_code: 'x', code: 'BCDF-GHJK', ssh_key: 7 }))).status).toBe(400)
+    })
   })
 
   it('previous_token that is not a string: 400, never echoed', async () => {
