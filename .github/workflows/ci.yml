@@ -8,6 +8,10 @@ on:
 env:
   HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}
 
+# Read-only GITHUB_TOKEN: these jobs only check out and test
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest

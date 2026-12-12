@@ -25,7 +25,7 @@ import { findSandboxDirByHost, primeSablierSession } from "./services/wake";
 import { tcpTlsCredentials } from "./services/tcpCert";
 import { ensureKeyPair } from "./services/registryAuth";
 import { stat, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { writeWebResponse, readBody } from "./services/http";
 import { bodyLimit } from "./services/bodyLimit";
@@ -70,7 +70,10 @@ const cache = new Map<string, { mtime: number; mod: HandlerModule }>();
 const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 
 async function loadHandler(routePath: string, method: string): Promise<HandlerModule | null> {
-  const base = join(process.cwd(), "routes", routePath);
+  // Never a module outside routes/ (a path with .. in it)
+  const root = resolve(process.cwd(), "routes");
+  const base = resolve(root, routePath);
+  if (base !== root && !base.startsWith(root + sep)) return null;
 
   // Try method-based file first (GET.ts, POST.ts, etc.)
   const methodFile = join(base, `${method.toUpperCase()}.ts`);
@@ -282,6 +285,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
   // Replace [name] dynamic segments: /sandboxes/foo -> /sandboxes/[name]
   // Walk the filesystem to find the matching route
   const routePath = await resolveRoutePath(path);
+  if (routePath === null) { res.writeHead(404).end("Not Found"); return; }
 
   try {
     const handler = await loadHandler(routePath, method);
@@ -306,7 +310,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
     }
   } catch (err) {
     if (tooLarge(err, res)) return;
-    console.error(`Handler hiba [${path}]:`, err);
+    // The path as an argument, not in the format string: a % in the URL is not a format directive
+    console.error("Handler hiba [%s]:", path, err);
     if (!res.headersSent) res.writeHead(500).end(String(err));
   }
 }
@@ -402,11 +407,12 @@ for (const warning of [...insecureConfigWarnings(process.env), ...hostMountWarni
 // --- Dynamic route resolution ---
 // Matches /sandboxes/foo/start to routes/sandboxes/[name]/start
 
-async function resolveRoutePath(urlPath: string): Promise<string> {
+/** The route directory for a URL path, or null when no route matches (the URL path itself is never used as one). */
+async function resolveRoutePath(urlPath: string): Promise<string | null> {
   const segments = urlPath.replace(/^\//, "").split("/");
   const routesDir = join(process.cwd(), "routes");
   const resolved = await matchSegments(routesDir, segments);
-  return resolved ?? urlPath.replace(/^\//, "");
+  return resolved;
 }
 
 async function matchSegments(dir: string, segments: string[]): Promise<string | null> {

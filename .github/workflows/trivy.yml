@@ -30,6 +30,8 @@ jobs:
           scanners: vuln,misconfig,secret
           severity: HIGH,CRITICAL
           ignore-unfixed: true
+          # Without it the SARIF file has every severity, and the Security tab fills with LOW and MEDIUM
+          limit-severities-for-sarif: true
           format: sarif
           output: trivy-repo.sarif
       # A fork's PR gets a read-only token: no upload there, the log has the findings
@@ -51,6 +53,8 @@ jobs:
           image-ref: ghcr.io/${{ github.repository }}:latest
           severity: HIGH,CRITICAL
           ignore-unfixed: true
+          # Without it the SARIF file has every severity, and the Security tab fills with LOW and MEDIUM
+          limit-severities-for-sarif: true
           format: sarif
           output: trivy-image.sarif
       - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
