@@ -1,0 +1,68 @@
+# Copies the Docker Hub images in .github/mirror-images.txt to ghcr.io/csakaszamok, so neither a server nor CI pulls
+# from Docker Hub (its pull limit ran out for CI). Weekly, a floating tag (alpine:3.22) takes its upstream fixes.
+name: Mirror images
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1"
+  push:
+    paths:
+      - .github/mirror-images.txt
+      - .github/workflows/mirror-images.yml
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: mirror-images
+  cancel-in-progress: false
+
+env:
+  HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}
+
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Log in to ghcr.io
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Copy
+        run: |
+          # Every platform of the source, its digest unchanged (a pin by digest stays valid on the copy)
+          set -u
+          failed=0
+          while read -r src dst; do
+            case "$src" in ''|'#'*) continue ;; esac
+            echo "::group::$src -> ghcr.io/csakaszamok/$dst"
+            if docker buildx imagetools create --tag "ghcr.io/csakaszamok/$dst" "docker.io/$src"; then
+              want=$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "docker.io/$src")
+              got=$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "ghcr.io/csakaszamok/$dst")
+              [ "$want" = "$got" ] || { echo "::error::$dst: digest $got, the source has $want"; failed=1; }
+            else
+              echo "::error::could not copy $src"; failed=1
+            fi
+            echo "::endgroup::"
+          done < .github/mirror-images.txt
+          exit $failed
+      - name: Pullable without signing in
+        run: |
+          # A new package on ghcr.io may start private: a server could not pull it
+          docker logout ghcr.io
+          while read -r src dst; do
+            case "$src" in ''|'#'*) continue ;; esac
+            docker buildx imagetools inspect "ghcr.io/csakaszamok/$dst" >/dev/null || { echo "::error::ghcr.io/csakaszamok/$dst is not public: Package settings, Change visibility"; exit 1; }
+          done < .github/mirror-images.txt
