@@ -52,7 +52,7 @@ jobs:
       - name: The durability writer and check under busybox
         if: matrix.test == 'durability'
         run: |
-          docker run --rm -v "$PWD/tests/kata:/k:ro" alpine sh -euc '
+          docker run --rm -v "$PWD/tests/kata:/k:ro" ghcr.io/csakaszamok/alpine:3.22 sh -euc '
             d=/tmp/d
             sh /k/writer.sh $d & w=$!; sleep 5; kill $w; wait $w || true
             out=$(sh /k/verify.sh $d); echo "$out"; echo "$out" | grep -q "^OK [1-9]"
