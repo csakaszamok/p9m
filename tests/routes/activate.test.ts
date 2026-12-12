@@ -210,6 +210,31 @@ describe('/activate', () => {
     expect(regenerateCerts).not.toHaveBeenCalled()
   })
 
+  it('a desktop code for a sandbox of mine: it names it; for someone else\'s or none: refused, never saying which', async () => {
+    const mine = startDevice({ desktop: true, sandbox: 'off' })
+    const html = await (await page(mine.user_code, cookie('alice@example.com'))).text()
+    expect(html).toContain('The Claude desktop app on your computer asks to open <b>off</b>: its token will reach this sandbox too, and its SSH key gets into it.')
+    for (const name of ['secret', 'nothere']) {
+      const other = startDevice({ desktop: true, sandbox: name })
+      const res = await page(other.user_code, cookie('alice@example.com'))
+      expect(res.status).toBe(403)
+      expect(await res.text()).toContain(`You have no sandbox named ${name}.`)
+    }
+  })
+
+  it('POST approve a desktop code for a sandbox: granted for me, Docker access left alone; someone else\'s refused', async () => {
+    const { device_code, user_code } = startDevice({ desktop: true, sandbox: 'off' })
+    const res = await send({ code: user_code, decision: 'approve' })
+    expect(res.status).toBe(200)
+    expect(redeemDevice(device_code, confirmOf(await res.text()))).toEqual({ status: 'approved', sandbox: 'p9m-off', owner: 'alice@example.com', desktop: true })
+    expect(regenerateCerts).not.toHaveBeenCalled()
+    expect(createSandboxRequest).not.toHaveBeenCalled()
+    const other = startDevice({ desktop: true, sandbox: 'secret' })
+    const refused = await send({ code: other.user_code, decision: 'approve' })
+    expect(refused.status).toBe(403)
+    expect(statusOf(other.user_code)).toBe('pending')
+  })
+
   it('POST approve a new sandbox: created as POST /sandboxes would, for me, with the template asked for', async () => {
     const { device_code, user_code } = startDevice({ template: 'tcp-demo' })
     const html = await (await send({ code: user_code, decision: 'approve' })).text()

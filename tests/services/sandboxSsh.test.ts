@@ -7,7 +7,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-sandboxssh-'))
 process.env.SSH_KEYS_FILE = path.join(root, 'ssh-keys.json')
 const users = path.join(root, 'users')
 const { addSshKey } = await import('../../services/sshKeys')
-const { sandboxHasSsh, sandboxOwner, writeAuthorizedKeys, refreshOwnerSandboxes, sshKeyCount, hasGeneratedKey, readGeneratedKey, createGeneratedKey, sshHostKeys } = await import('../../services/sandboxSsh')
+const { addSandboxKey, sandboxHasSsh, sandboxOwner, writeAuthorizedKeys, refreshOwnerSandboxes, sshKeyCount, hasGeneratedKey, readGeneratedKey, createGeneratedKey, sshHostKeys } = await import('../../services/sandboxSsh')
 
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILQbLq+klAOn7bvdZ+bf7t83dWYc3AfKM/YVFsjF6tLa test@p9m'
 const LINE = KEY.split(' ').slice(0, 2).join(' ')
@@ -40,6 +40,21 @@ describe('sandbox authorized_keys', () => {
     expect(writeAuthorizedKeys('p9m-a', 'alice', users)).toBe(2)
     expect(fs.readFileSync(path.join(users, 'p9m-a', 'authorized_keys'), 'utf8')).toBe(`${LINE} laptop\n${EXTRA}\n`)
     expect(sshKeyCount('p9m-a', users)).toBe(2)
+  })
+
+  it('one more key for one sandbox: into ssh-extra-keys once, then authorized_keys; a bad key or no SSH changes nothing', () => {
+    addSshKey('alice', KEY, 'laptop')
+    sandbox('p9m-d', { 'p9m.ssh': 'true', 'p9m.owner': 'alice' }, EXTRA)
+    const DESK = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
+    expect(addSandboxKey('p9m-d', 'alice', `${DESK} p9m-desktop`, users)).toEqual({ added: true })
+    expect(addSandboxKey('p9m-d', 'alice', `${DESK} other-comment`, users)).toEqual({ added: false })
+    expect(fs.readFileSync(path.join(users, 'p9m-d', 'ssh-extra-keys'), 'utf8')).toBe(`${EXTRA}\n${DESK} p9m-desktop\n`)
+    expect(fs.readFileSync(path.join(users, 'p9m-d', 'authorized_keys'), 'utf8')).toBe(`${LINE} laptop\n${EXTRA}\n${DESK} p9m-desktop\n`)
+    expect(addSandboxKey('p9m-d', 'alice', '-----BEGIN OPENSSH PRIVATE KEY-----', users)).toHaveProperty('error')
+    expect(addSandboxKey('p9m-d', 'alice', 'ssh-ed25519 AAAA\nssh-rsa AAAA', users)).toHaveProperty('error')
+    sandbox('p9m-old', { 'p9m.owner': 'alice' })
+    expect(addSandboxKey('p9m-old', 'alice', DESK, users)).toEqual({ error: 'the sandbox has no SSH (made before SSH came)' })
+    expect(fs.existsSync(path.join(users, 'p9m-old', 'ssh-extra-keys'))).toBe(false)
   })
 
   it('gives the public host keys, and nothing else the sandbox may have put there', () => {

@@ -55,13 +55,23 @@ Change them in Docker Desktop and **Apply & restart**; networks that exist keep 
 
 ## Use
 
-Open the environment menu and choose **Create local p9m sbx**. It takes a minute or two; then the app asks whether you trust the folder (`~/project`). The sandbox's SSH host key is not asked about: it comes from Purgatorium, and the SSH proxy asks Purgatorium again before each connection (`p9m-desktop.ps1 -Action hostkeys`, with the item's sign-in, over Purgatorium's own HTTPS), so a sandbox put back from an archive or made again with new keys connects without a changed-key error. An item installed before 0.21.18 does this once its install line is run again. The app connects to `root@<sandbox>-claude-code.<domain>`: a name only in the item's own SSH config, which carries it to the sandbox's SSH address (`<sandbox>-shell-tcp.<domain>`). The sandbox gets `/etc/claude-code/CLAUDE.md`, which Claude Code reads in every session: the user's browser cannot reach the sandbox's `localhost`, so it gives the app's public address and says how a port gets one. **Create another local p9m sbx** makes the next one; sessions in the earlier ones go on.
+Open the environment menu and choose **Create local p9m sbx**. It takes a minute or two; then the app asks whether you trust the folder (`~/project`). The sandbox's SSH host key is not asked about: it comes from Purgatorium, and the SSH proxy asks Purgatorium again before each connection (`p9m-desktop.ps1 -Action hostkeys`, with the item's sign-in, over Purgatorium's own HTTPS), so a sandbox put back from an archive or made again with new keys connects without a changed-key error. An item installed before 0.21.18 does this once its install line is run again. The app connects to `root@<sandbox>-claude-code.<domain>.invalid`: a name only in the item's own SSH config, which carries it to the sandbox's SSH address (`<sandbox>-shell-tcp.<domain>`). No DNS answers a `.invalid` name, so a connection that does not go through that config fails instead of reaching what `*.<domain>` points at, the Purgatorium server itself. Sandboxes made before 0.21.19 keep their `<sandbox>-claude-code.<domain>` name, and their sessions go on. Do not add a sandbox in the app by hand (**Add SSH connection**): open it as below. The sandbox gets `/etc/claude-code/CLAUDE.md`, which Claude Code reads in every session: the user's browser cannot reach the sandbox's `localhost`, so it gives the app's public address and says how a port gets one. **Create another local p9m sbx** makes the next one; sessions in the earlier ones go on.
+
+### A sandbox you already have
+
+A sandbox the item did not make, e.g. one from the console or `/p9m:init`, gets a menu item of its own once you open it, in PowerShell, with the item's `-Url` and the sandbox's name as the console shows it:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/main/scripts/p9m-desktop.ps1))) -Action attach -Sandbox shop -Url https://p9m.example.com
+```
+
+The browser asks you to approve it (a code, as at install). Approving gives the item's token this sandbox too and puts the item's SSH key into it (beside your account's keys; deleting the key from the sandbox's `ssh-extra-keys` takes it out). Then **p9m: shop** is in the environment menu: choosing it wakes the sandbox if it sleeps and starts a session there, and every session after that, in any folder of the sandbox. `list`, `sleep`, `wake` and `delete` know it from then on; `delete` and `uninstall` take its menu item out too. You can open only your own sandboxes (an admin: any).
 
 The app never deletes a sandbox. Before you delete one, archive its sessions in the app, or the app keeps trying to connect to it.
 
 ## Your sandboxes
 
-The same script lists and manages the sandboxes the item made, and no others. Use the item's own `-Url` (leave it out for `http://localhost:8081`). The line for a Purgatorium elsewhere, shortened here to `$p9m`:
+The same script lists and manages the sandboxes the item made or opened, and no others. Use the item's own `-Url` (leave it out for `http://localhost:8081`). The line for a Purgatorium elsewhere, shortened here to `$p9m`:
 
 ```powershell
 $p9m = [scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/main/scripts/p9m-desktop.ps1))
