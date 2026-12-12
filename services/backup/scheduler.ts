@@ -11,7 +11,7 @@ import { restic, type Restic } from './restic'
 import { isBusy, stoppedBackup, TooLateError, uploadAhead } from './run'
 import { lastSlot, nextSlot } from './schedule'
 import { backupState, changeBackupState, deletedSandboxes, type BackupState } from './state'
-import { expire, expired, hadBackups, noteFirstBackup, noteUpkeep, tidy, tidyDue, upkeepDue, upkeepOverdue, type Storage, type Turn } from './upkeep'
+import { expire, expired, hadBackups, measureStorage, noteFirstBackup, noteUpkeep, storageSize, tidy, tidyDue, upkeepDue, upkeepOverdue, type Storage, type Turn } from './upkeep'
 
 /**
  * When sandboxes are backed up. Every minute a round looks at each: what is due waits in one of two queues (uploads,
@@ -33,6 +33,8 @@ const RETRY = 10 * MINUTE
 const LOOK_LIMIT = MINUTE
 const TIDY_LIMIT = 5 * MINUTE
 const UPKEEP_LIMIT = 12 * HOUR
+/** restic stats reads the whole index */
+const MEASURE_LIMIT = 30 * MINUTE
 /** No upkeep with a slot this near */
 const UPKEEP_CLEAR = 3 * HOUR
 const OVERDUE_CLEAR = 30 * MINUTE
@@ -114,7 +116,7 @@ interface Job {
 }
 interface Queue { waiting: Job[]; running: Set<Job> }
 
-/** Something to forget, or the weekly upkeep. key: whose, for the log */
+/** Something to forget, the weekly upkeep, or measuring the storage. key: whose, for the log; upkeep: it gives way to backups */
 interface Chore { key: string; run: (abort: AbortController) => Promise<void>; upkeep?: 'due' | 'overdue' }
 
 type Answer = 'queued' | 'already'
@@ -160,6 +162,9 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
   let upkeepWanted: Chore['upkeep']
   /** Also when that could not be noted */
   let upkeepEnded = -Infinity
+  /** No size of the storage is known: it is measured once, without waiting for the upkeep */
+  let measureWanted = false
+  let measureTried = -Infinity
   const choreTried = new Map<string, number>()
   let choresAfter = 0
   /** When a chore last had its turn, or there was none */
@@ -406,6 +411,7 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
     // Without a backup there may be no repository yet
     const wanted = upkeepDue(now) && now.getTime() - upkeepEnded >= DAY && (isFinite(first) || hadBackups()) && !boxes.some(near)
     upkeepWanted = !wanted ? undefined : overdue ? 'overdue' : 'due'
+    measureWanted = (isFinite(first) || hadBackups()) && storageSize() === null
   }
 
   /** Starts the next chore, if it is a moment for one. */
@@ -417,6 +423,10 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
     if (!next && upkeepWanted && !uploads.waiting.length) {
       next = { key: 'the weekly upkeep', run: upkeep, upkeep: upkeepWanted }
       upkeepWanted = undefined
+    }
+    if (!next && measureWanted && now - measureTried >= DAY && !uploads.waiting.length) {
+      next = { key: 'measuring the storage', run: measure, upkeep: 'due' }
+      measureWanted = false
     }
     if (!next) return false
     const { key, run } = next
@@ -443,6 +453,16 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
     }
     upkeepEnded = d.now().getTime()
     noteUpkeep({ at: d.now().toISOString(), result: 'ok' })
+    await measure(abort)
+  }
+
+  /** The storage's size, for the overview. One that fails keeps the last, and fails nothing else. */
+  async function measure(abort: AbortController): Promise<void> {
+    measureTried = d.now().getTime()
+    try { await within(measureStorage(storage!.restic, abort.signal, d.now), MEASURE_LIMIT, abort, GRACE_MS) } catch (err) {
+      if (abort.signal.reason === GAVE_WAY) { measureTried = -Infinity; return } // another time
+      console.warn(`[backup] the size of the backup storage could not be measured: ${textOf(err)}`)
+    }
   }
 
   /** From now on jobs run; without backupConfig() there are no rounds. */

@@ -95,6 +95,8 @@ function fakes() {
     forget: vi.fn<Restic['forget']>(),
     keepLast: vi.fn<Restic['keepLast']>(),
     upkeep: vi.fn<Restic['upkeep']>(),
+
+    size: vi.fn<Restic['size']>(async () => 0),
     cleanUp: vi.fn<Restic['cleanUp']>(async () => {}),
   }
   return {
@@ -228,6 +230,14 @@ describe('restore', () => {
       { id: snap(1), at: '2026-12-06T03:04:00.000Z', stoppedMs: null },
     ])
     expect(log).toContain('load p9m-shop_docker_data from 2') // the newest
+  })
+
+  it('with their sizes, where restic gives them', async () => {
+    backedUp(1, { time: '2026-12-06T03:04:00Z' })
+    Object.assign(snapshots.at(-1)!, { size: 4000, added: 300 })
+    backedUp(2, { time: '2026-12-08T03:04:00Z' })
+    await restore(['p9m-shop'])
+    expect(backupState('p9m-shop')!.backups.map(b => [b.size, b.added])).toEqual([[undefined, undefined], [4000, 300]])
   })
 
   it('holds it, and writes its backup.json, before anything is loaded; leaves it stopped', async () => {

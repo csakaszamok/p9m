@@ -16,7 +16,11 @@ import type { BackupConfig } from './config'
 
 export const RESTIC_IMAGE = 'ghcr.io/csakaszamok/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a'
 
-export interface Snapshot { id: string; time: string; host: string; tags: string[] }
+/**
+ * size: the data it holds, what a restore brings back; added: what it added to the repository, packed (restic deduplicates:
+ * the rest was there already). Null when restic did not say: a backup made before restic 0.17 has no summary.
+ */
+export interface Snapshot { id: string; time: string; host: string; tags: string[]; size?: number | null; added?: number | null }
 
 export class ResticError extends Error {
   constructor(readonly kind: 'password' | 'unreachable' | 'locked' | 'other', message: string) { super(message) }
@@ -39,6 +43,8 @@ export interface Restic {
   keepLast(backupId: string, n: number, signal?: AbortSignal): Promise<void>
   /** Frees space, and checks the repository and a part of its data. */
   upkeep(signal?: AbortSignal): Promise<void>
+  /** What the repository takes in the storage, in bytes: all of its data, packed. It reads the whole index. */
+  size(signal?: AbortSignal): Promise<number>
   /** Removes the containers an earlier Purgatorium left. It does not need the storage. */
   cleanUp(): Promise<void>
 }
@@ -101,6 +107,9 @@ function json(text: string): Record<string, unknown> | null {
 }
 
 const jsonLines = (text: string) => text.split('\n').map(json).filter(v => v !== null)
+
+/** A count of bytes restic gave, or null */
+const bytes = (v: unknown): number | null => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null
 
 /** The last of what restic said, whether as text or as JSON. */
 function lastWords(stderr: string): string {
@@ -314,7 +323,7 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
       const stdout = printed(await run(['snapshots', '--json', ...(o.backupId === undefined ? [] : ['--host', hostId(o.backupId)])], [], o.signal), o.signal)
       const list: unknown = json(stdout)
       if (!Array.isArray(list)) throw new ResticError('other', "restic's list of backups could not be read")
-      return list.map(s => ({ id: s.id, time: s.time, host: s.hostname, tags: s.tags ?? [] }))
+      return list.map(s => ({ id: s.id, time: s.time, host: s.hostname, tags: s.tags ?? [], size: bytes(s.summary?.total_bytes_processed), added: bytes(s.summary?.data_added_packed) }))
     },
 
     async restoreVolume({ snapshot, suffix, volume, signal }) {
@@ -358,6 +367,12 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
     async upkeep(signal) {
       checked(await run(['prune'], [], signal), signal)
       checked(await run(['check', '--read-data-subset=5%'], [], signal), signal)
+    },
+
+    async size(signal) {
+      const size = bytes(json(printed(await run(['stats', '--mode', 'raw-data', '--json'], [], signal), signal))?.total_size)
+      if (size === null) throw new ResticError('other', "restic's size of the backup storage could not be read")
+      return size
     },
 
     async cleanUp() {

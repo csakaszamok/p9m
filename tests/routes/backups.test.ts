@@ -242,6 +242,20 @@ describe('what the page shows', () => {
     expect(html).not.toContain(MEANS)
     expect(html).not.toContain('⚠')
   })
+  it("each backup's size and what it added, and about what they take in the storage; none where restic did not say", async () => {
+    const G = 1024 ** 3, M = 1024 ** 2
+    make('p9m-shop', ANN, { backups: [entry(8, { size: 4.8 * G, added: 35 * M }), entry(7), entry(6, { size: 4.7 * G, added: 1.2 * G })] })
+    const html = part(await text(), 'p9m-shop')
+    expect(html).toContain('8 Dec 2026, 03:04 UTC</time> <span class="muted bk-size">4.8 GB, 35 MB new</span>')
+    expect(html.match(/bk-size/g)).toHaveLength(2)
+    expect(html).toContain('<span class="muted">about 1.2 GB in storage</span>')
+    make('p9m-blog')
+    expect(part(await text(), 'p9m-blog')).not.toMatch(/bk-size|in storage/)
+    deleted({ backups: [entry(4, { size: 2 * G, added: 600 * M })] })
+    const gone = part(await text(), 'p9m-gone')
+    expect(gone).toContain('2 GB, 600 MB new')
+    expect(gone).toContain('about 600 MB in storage')
+  })
   it('turned off: what there is stays, and it can be backed up now', async () => {
     make('p9m-shop', ANN, { enabled: false })
     const html = part(await text(), 'p9m-shop')

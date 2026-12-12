@@ -17,7 +17,7 @@ import { assertMakeable, load, readManifest, volumesToLoad, type Manifest } from
 import { restic, type Restic, type Snapshot } from './restic'
 import { asJob, SAFETY_MS, textOf, type Job } from './run'
 import { scheduleError, type Schedule } from './schedule'
-import { backupState, changeBackupState, MANIFEST_FILE, STATE_FILE, writeBackupState, type BackupEntry, type BackupState } from './state'
+import { backupState, changeBackupState, MANIFEST_FILE, STATE_FILE, withSizes, writeBackupState, type BackupEntry, type BackupState } from './state'
 
 /**
  * Bringing sandboxes back from their backups on a new server, after the old one was lost (scripts/restore-backups.mjs,
@@ -284,7 +284,7 @@ function scheduleOf(v: unknown): Schedule {
 
 /** Every backup of it, the newest first, as backup.json lists them: the one inside a backup does not list that backup. */
 function entriesOf(snapshots: Snapshot[]): BackupEntry[] {
-  return snapshots.map(s => ({ id: s.id, at: s.time, stoppedMs: null, ...(isSafety(s) ? { safetyUntil: new Date(Date.parse(s.time) + SAFETY_MS).toISOString() } : {}) }))
+  return withSizes(snapshots.map(s => ({ id: s.id, at: s.time, stoppedMs: null, ...(isSafety(s) ? { safetyUntil: new Date(Date.parse(s.time) + SAFETY_MS).toISOString() } : {}) })), snapshots)
 }
 
 function json(text: string | null): unknown {

@@ -19,6 +19,7 @@ Upgrading from 0.21.16: where `.env` has `P9M_VERSION=0.21` (or `latest`), `dock
 ### Added
 
 - **The sandbox list has a Disk column**: each sandbox's last disk measurement, with its limit and how long ago it was measured on hover, and ⚠ above the limit (moved from *CPU · Mem*). Measured in the background as before, so the list never waits for it; a new sandbox says *measuring…* until its first one. See [Resources](https://csakaszamok.github.io/p9m/latest/resources/#disk).
+- **Backups show how much space they take.** Each backup in the lists (the owner's Backups page, the admin's Details tab) shows its data and what it added to the storage (*4.8 GB, 35 MB new*), from restic's own list of backups, so backups made before the upgrade get them too, once that list is read after the next backup (one made by a restic older than 0.17 shows none). Next to the schedule, *about 1.2 GB in storage* adds up what a sandbox's backups added: an estimate, since data shared with other backups counts once, for the one that uploaded it first. The admin's Overview shows what the whole storage takes (*Storage: 3.4 GB (measured 12 Dec 15:10)*), measured after each weekly upkeep and once when none is known yet; a measurement that fails keeps the last one and fails nothing else. API: `size` and `added` for each backup and `stored` on `GET /sandboxes/:name/backups`, `backups.storage` on `GET /sandboxes/summary`. See [Backups](https://csakaszamok.github.io/p9m/latest/backups/).
 
 ### Fixed
 

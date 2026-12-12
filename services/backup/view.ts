@@ -6,8 +6,8 @@ import { isQemu, mayBackup, RefusedError, sandboxFor, type Actor } from './acces
 import { hideRepository, type BackupConfig } from './config'
 import { beingMade, restoreFailed, underWay } from './requests'
 import { describe } from './schedule'
-import { backupState, deletedSandboxes, type BackupState, type RestoreResult } from './state'
-import { lastUpkeep, type UpkeepResult } from './upkeep'
+import { backupState, deletedSandboxes, storedOf, type BackupState, type RestoreResult } from './state'
+import { lastUpkeep, storageSize, type UpkeepResult } from './upkeep'
 import { DAMAGED, FOREIGN_TEXT, NOT_BACKED_UP, QEMU_NO_BACKUPS, beingMadeText, doing, entryNote, failedText, lastText, restoreText, shortName, type Words } from './words'
 
 /**
@@ -62,7 +62,7 @@ export function backupView(actor: Actor & { kind: 'principal' }, name: string, c
   const { owner } = sandboxFor(actor, name, 'see')
   const said = saidFor(actor.p, config), w = plainWords(said)
   const may = (a: Parameters<typeof mayBackup>[2]) => mayBackup(actor, owner, a, name)
-  const empty = { enabled: false, schedule: null, last_success: null, problem: null, doing: null, being_made: [], warnings: [], notes: [], last: null, backups: [], last_restore: null, restore_failed: false, can: NOTHING }
+  const empty = { enabled: false, schedule: null, last_success: null, problem: null, doing: null, being_made: [], warnings: [], notes: [], last: null, backups: [], stored: null, last_restore: null, restore_failed: false, can: NOTHING }
   if (isRemoving(name)) return { ...empty, doing: 'Being deleted' }
   let state: BackupState | null
   try { state = backupState(name) } catch { return { ...empty, problem: DAMAGED } }
@@ -84,7 +84,10 @@ export function backupView(actor: Actor & { kind: 'principal' }, name: string, c
     being_made: state ? beingMade(state.backupId, actor.p.sub).map(n => beingMadeText(n, w)) : [],
     warnings, notes,
     last: state?.last ? { at: state.last.at, result: state.last.result, ...(state.last.message ? { message: said(state.last.message) } : {}), text: lastText(state, w).trim() } : null,
-    backups: state?.backups.map(b => ({ id: b.id, at: b.at, stopped_ms: b.stoppedMs, ...(b.safetyUntil ? { safety_until: b.safetyUntil } : {}), note: entryNote(b, failed ? hold?.safety : undefined, w) || null })) ?? [],
+    // size: its data; added: what it added to the storage. Null: restic's list has not said (yet)
+    backups: state?.backups.map(b => ({ id: b.id, at: b.at, stopped_ms: b.stoppedMs, ...(b.safetyUntil ? { safety_until: b.safetyUntil } : {}), size: b.size ?? null, added: b.added ?? null, note: entryNote(b, failed ? hold?.safety : undefined, w) || null })) ?? [],
+    // About what its backups take in the storage: data they share with others counts where it was first uploaded
+    stored: state ? storedOf(state.backups) : null,
     last_restore: state?.lastRestore ? restoreOf(state.lastRestore, w) : null,
     // Another restore in place makes no backup of what the failed one left
     restore_failed: failed,
@@ -103,17 +106,22 @@ export function backupView(actor: Actor & { kind: 'principal' }, name: string, c
 /** A deleted sandbox whose backups are kept, for the admin's overview */
 export interface DeletedBrief { name: string; owner: string; deleted_at: string; kept_until: string | null; backups: number; last_backup_at: string | null }
 
-/** The admin's overview: how the last upkeep went, and the deleted sandboxes whose backups are kept. */
-export function backupOverview(config: Pick<BackupConfig, 'keepDeletedMs'>): { upkeep: UpkeepResult | null; deleted: DeletedBrief[]; problem: string | null } {
-  let upkeep: UpkeepResult | null = null, deleted: DeletedBrief[] = [], problem: string | null = null
+/** The whole storage's size as last measured (after an upkeep); never measured here */
+export interface StorageBrief { size: number; measured_at: string }
+
+/** The admin's overview: how the last upkeep went, the storage's size, and the deleted sandboxes whose backups are kept. */
+export function backupOverview(config: Pick<BackupConfig, 'keepDeletedMs'>): { upkeep: UpkeepResult | null; storage: StorageBrief | null; deleted: DeletedBrief[]; problem: string | null } {
+  let upkeep: UpkeepResult | null = null, storage: StorageBrief | null = null, deleted: DeletedBrief[] = [], problem: string | null = null
   try { upkeep = lastUpkeep() } catch (err) { problem = err instanceof Error ? err.message : String(err) }
+  const measured = storageSize()
+  if (measured) storage = { size: measured.size, measured_at: measured.at }
   try {
     deleted = deletedSandboxes().filter(d => d.backups.length > 0).map(d => {
       const until = Date.parse(d.deletedAt) + config.keepDeletedMs
       return { name: d.name, owner: d.owner, deleted_at: d.deletedAt, kept_until: isNaN(until) ? null : new Date(until).toISOString(), backups: d.backups.length, last_backup_at: d.backups[0]?.at ?? null }
     })
   } catch (err) { problem = err instanceof Error ? err.message : String(err) }
-  return { upkeep, deleted, problem }
+  return { upkeep, storage, deleted, problem }
 }
 
 const STATUS: Record<RefusedError['code'], number> = { OFF: 404, NOT_FOUND: 404, NO_BACKUP: 404, NOT_ALLOWED: 403, CONSENT_REQUIRED: 403, INVALID: 400, BUSY: 409 }

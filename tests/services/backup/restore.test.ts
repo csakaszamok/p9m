@@ -96,6 +96,7 @@ function fakes() {
     forget: vi.fn<Restic['forget']>(),
     keepLast: vi.fn<Restic['keepLast']>(),
     upkeep: vi.fn<Restic['upkeep']>(),
+    size: vi.fn<Restic['size']>(async () => 0),
     cleanUp: vi.fn<Restic['cleanUp']>(async () => {}),
   }
   return {
