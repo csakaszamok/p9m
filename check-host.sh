@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks whether this machine is ready for Purgatorium, before the first `docker compose up`.
-# Changes nothing on the host; the sysbox check runs one `docker run --rm alpine` (pulls alpine), the Kata check another.
+# Changes nothing on the host; the sysbox check runs one `docker run --rm ghcr.io/csakaszamok/alpine:3.22` (pulls it), the Kata check another.
 #
 #   curl -fsSL https://github.com/csakaszamok/p9m/releases/latest/download/check-host.sh | bash -s -- [domain]
 #   ./check-host.sh [domain]     # domain: the HOST_DOMAIN you plan to use, e.g. dev.example.com (UI: p9m.dev.example.com)
@@ -137,7 +137,7 @@ if $docker_ok; then
       fail "sysbox is registered with Docker, but not running:$inactive" "systemctl start sysbox (and check: systemctl status sysbox)"
     elif [ -n "$sysbox_version" ] && [ "$(printf '%s\n0.7.0\n' "$sysbox_version" | sort -V | head -1)" != 0.7.0 ]; then
       fail "sysbox $sysbox_version is too old: new sandboxes cannot be created" "upgrade sysbox to 0.7.0 or newer: https://github.com/nestybox/sysbox/releases"
-    elif out=$(timeout 120 docker run --rm --runtime=sysbox-runc alpine true 2>&1); then
+    elif out=$(timeout 120 docker run --rm --runtime=sysbox-runc ghcr.io/csakaszamok/alpine:3.22 true 2>&1); then
       ok "sysbox works (new sandboxes use it: no privileged containers)"
       if $dind_allowed; then insecure "ALLOWED_RUNTIMES=$allowed also allows the privileged dind runtime" "dind is for development only: empty ALLOWED_RUNTIMES (sysbox only)"; fi
     else
@@ -217,7 +217,7 @@ if $docker_ok; then
     done
 
     if $kata_ok; then
-      if out=$(timeout 120 docker run --rm --runtime kata alpine true 2>&1); then ok "a Kata test container started"
+      if out=$(timeout 120 docker run --rm --runtime kata ghcr.io/csakaszamok/alpine:3.22 true 2>&1); then ok "a Kata test container started"
       else fail "Kata is installed, but a test container did not start" "$(echo "$out" | tail -1)"; fi
       if [ -d /run/kata-containers ]; then
         mode=$(stat -c %a /run/kata-containers)
