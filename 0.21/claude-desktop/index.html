@@ -1481,6 +1481,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Use">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-sandbox-you-already-have" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A sandbox you already have
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1828,6 +1845,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Use">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-sandbox-you-already-have" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A sandbox you already have
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1892,10 +1926,15 @@ Containers and sandboxes time out on addresses there, though the browser reaches
 </code></pre></div>
 <p>Change them in Docker Desktop and <strong>Apply &amp; restart</strong>; networks that exist keep their addresses. The script sees only the routes there are while it runs: run it with the VPN connected. What it cannot read (a settings file that is not valid JSON) it says in a line, and the setup goes on.</p>
 <h2 id="use">Use<a class="headerlink" href="#use" title="Permanent link">&para;</a></h2>
-<p>Open the environment menu and choose <strong>Create local p9m sbx</strong>. It takes a minute or two; then the app asks whether you trust the folder (<code>~/project</code>). The sandbox's SSH host key is not asked about: it comes from Purgatorium, and the SSH proxy asks Purgatorium again before each connection (<code>p9m-desktop.ps1 -Action hostkeys</code>, with the item's sign-in, over Purgatorium's own HTTPS), so a sandbox put back from an archive or made again with new keys connects without a changed-key error. An item installed before 0.21.18 does this once its install line is run again. The app connects to <code>root@&lt;sandbox&gt;-claude-code.&lt;domain&gt;</code>: a name only in the item's own SSH config, which carries it to the sandbox's SSH address (<code>&lt;sandbox&gt;-shell-tcp.&lt;domain&gt;</code>). The sandbox gets <code>/etc/claude-code/CLAUDE.md</code>, which Claude Code reads in every session: the user's browser cannot reach the sandbox's <code>localhost</code>, so it gives the app's public address and says how a port gets one. <strong>Create another local p9m sbx</strong> makes the next one; sessions in the earlier ones go on.</p>
+<p>Open the environment menu and choose <strong>Create local p9m sbx</strong>. It takes a minute or two; then the app asks whether you trust the folder (<code>~/project</code>). The sandbox's SSH host key is not asked about: it comes from Purgatorium, and the SSH proxy asks Purgatorium again before each connection (<code>p9m-desktop.ps1 -Action hostkeys</code>, with the item's sign-in, over Purgatorium's own HTTPS), so a sandbox put back from an archive or made again with new keys connects without a changed-key error. An item installed before 0.21.18 does this once its install line is run again. The app connects to <code>root@&lt;sandbox&gt;-claude-code.&lt;domain&gt;.invalid</code>: a name only in the item's own SSH config, which carries it to the sandbox's SSH address (<code>&lt;sandbox&gt;-shell-tcp.&lt;domain&gt;</code>). No DNS answers a <code>.invalid</code> name, so a connection that does not go through that config fails instead of reaching what <code>*.&lt;domain&gt;</code> points at, the Purgatorium server itself. Sandboxes made before 0.21.19 keep their <code>&lt;sandbox&gt;-claude-code.&lt;domain&gt;</code> name, and their sessions go on. Do not add a sandbox in the app by hand (<strong>Add SSH connection</strong>): open it as below. The sandbox gets <code>/etc/claude-code/CLAUDE.md</code>, which Claude Code reads in every session: the user's browser cannot reach the sandbox's <code>localhost</code>, so it gives the app's public address and says how a port gets one. <strong>Create another local p9m sbx</strong> makes the next one; sessions in the earlier ones go on.</p>
+<h3 id="a-sandbox-you-already-have">A sandbox you already have<a class="headerlink" href="#a-sandbox-you-already-have" title="Permanent link">&para;</a></h3>
+<p>A sandbox the item did not make, e.g. one from the console or <code>/p9m:init</code>, gets a menu item of its own once you open it, in PowerShell, with the item's <code>-Url</code> and the sandbox's name as the console shows it:</p>
+<div class="highlight"><pre><span></span><code><span class="p">&amp;</span> <span class="p">(</span><span class="no">[scriptblock]</span><span class="p">::</span><span class="n">Create</span><span class="p">((</span><span class="nb">irm </span><span class="n">https</span><span class="p">://</span><span class="n">raw</span><span class="p">.</span><span class="n">githubusercontent</span><span class="p">.</span><span class="n">com</span><span class="p">/</span><span class="n">csakaszamok</span><span class="p">/</span><span class="n">p9m</span><span class="p">/</span><span class="n">main</span><span class="p">/</span><span class="n">scripts</span><span class="p">/</span><span class="n">p9m-desktop</span><span class="p">.</span><span class="n">ps1</span><span class="p">)))</span> <span class="n">-Action</span> <span class="n">attach</span> <span class="n">-Sandbox</span> <span class="n">shop</span> <span class="n">-Url</span> <span class="n">https</span><span class="p">://</span><span class="n">p9m</span><span class="p">.</span><span class="n">example</span><span class="p">.</span><span class="n">com</span>
+</code></pre></div>
+<p>The browser asks you to approve it (a code, as at install). Approving gives the item's token this sandbox too and puts the item's SSH key into it (beside your account's keys; deleting the key from the sandbox's <code>ssh-extra-keys</code> takes it out). Then <strong>p9m: shop</strong> is in the environment menu: choosing it wakes the sandbox if it sleeps and starts a session there, and every session after that, in any folder of the sandbox. <code>list</code>, <code>sleep</code>, <code>wake</code> and <code>delete</code> know it from then on; <code>delete</code> and <code>uninstall</code> take its menu item out too. You can open only your own sandboxes (an admin: any).</p>
 <p>The app never deletes a sandbox. Before you delete one, archive its sessions in the app, or the app keeps trying to connect to it.</p>
 <h2 id="your-sandboxes">Your sandboxes<a class="headerlink" href="#your-sandboxes" title="Permanent link">&para;</a></h2>
-<p>The same script lists and manages the sandboxes the item made, and no others. Use the item's own <code>-Url</code> (leave it out for <code>http://localhost:8081</code>). The line for a Purgatorium elsewhere, shortened here to <code>$p9m</code>:</p>
+<p>The same script lists and manages the sandboxes the item made or opened, and no others. Use the item's own <code>-Url</code> (leave it out for <code>http://localhost:8081</code>). The line for a Purgatorium elsewhere, shortened here to <code>$p9m</code>:</p>
 <div class="highlight"><pre><span></span><code><span class="nv">$p9m</span> <span class="p">=</span> <span class="no">[scriptblock]</span><span class="p">::</span><span class="n">Create</span><span class="p">((</span><span class="nb">irm </span><span class="n">https</span><span class="p">://</span><span class="n">raw</span><span class="p">.</span><span class="n">githubusercontent</span><span class="p">.</span><span class="n">com</span><span class="p">/</span><span class="n">csakaszamok</span><span class="p">/</span><span class="n">p9m</span><span class="p">/</span><span class="n">main</span><span class="p">/</span><span class="n">scripts</span><span class="p">/</span><span class="n">p9m-desktop</span><span class="p">.</span><span class="n">ps1</span><span class="p">))</span>
 <span class="p">&amp;</span> <span class="nv">$p9m</span> <span class="n">-Action</span> <span class="n">list</span> <span class="n">-Url</span> <span class="n">https</span><span class="p">://</span><span class="n">p9m</span><span class="p">.</span><span class="n">example</span><span class="p">.</span><span class="n">com</span>
 <span class="p">&amp;</span> <span class="nv">$p9m</span> <span class="n">-Action</span> <span class="nb">sleep </span><span class="n">-Sandbox</span> <span class="n">shop</span> <span class="n">-Url</span> <span class="n">https</span><span class="p">://</span><span class="n">p9m</span><span class="p">.</span><span class="n">example</span><span class="p">.</span><span class="n">com</span>
