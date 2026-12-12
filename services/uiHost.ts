@@ -21,7 +21,7 @@ export function userHostSetting(env: NodeJS.ProcessEnv = process.env): string | 
  */
 export function ownHostTaken(rawName: string, env: NodeJS.ProcessEnv = process.env): string | null {
   const d = appsDomain(env)
-  const pattern = new RegExp(`^${rawName.replace(/[^a-z0-9]/g, c => `\\${c}`)}-[a-z0-9-]+\\.${d.replace(/\./g, '\\.')}$`)
+  const pattern = new RegExp(`^${rawName.replace(/[^a-z0-9]/g, c => `\\${c}`)}-[a-z0-9-]+\\.${d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`)
   return ownHosts(env).find(h => pattern.test(h)) ?? null
 }
 

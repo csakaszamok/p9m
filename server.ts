@@ -75,12 +75,14 @@ async function loadHandler(routePath: string, method: string): Promise<HandlerMo
   const base = resolve(root, routePath);
   if (base !== root && !base.startsWith(root + sep)) return null;
 
-  // Try method-based file first (GET.ts, POST.ts, etc.)
-  const methodFile = join(base, `${method.toUpperCase()}.ts`);
-  let stats;
-  try { stats = await stat(methodFile); } catch { stats = null; }
+  // Try method-based file first (GET.ts, POST.ts, etc.): only a known method names a file; any other method
+  // goes to handler.ts
+  const known = HTTP_METHODS.find(m => m === method.toUpperCase());
+  const methodFile = known ? join(base, `${known}.ts`) : null;
+  let stats = null;
+  if (methodFile) { try { stats = await stat(methodFile); } catch { stats = null; } }
 
-  if (stats) {
+  if (stats && methodFile) {
     const mtime = stats.mtimeMs;
     const cached = cache.get(methodFile);
     if (cached?.mtime === mtime) return cached.mod;
@@ -423,11 +425,13 @@ async function matchSegments(dir: string, segments: string[]): Promise<string | 
   try { entries = await readdir(dir, { withFileTypes: true }); } catch { return null; }
 
   // Prefer exact match over dynamic
+  // The path is built from the directory's own entry names, never from the URL's text
   const exactMatch = entries.find(e => e.isDirectory() && e.name === head);
   if (exactMatch) {
+    const name = exactMatch.name;
     const subResult = rest.length === 0
-      ? head
-      : await matchSegments(join(dir, head), rest).then(r => r !== null ? `${head}/${r}` : null);
+      ? name
+      : await matchSegments(join(dir, name), rest).then(r => r !== null ? `${name}/${r}` : null);
     if (subResult !== null) return subResult;
   }
 
