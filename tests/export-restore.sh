@@ -49,7 +49,7 @@ DOCKER_LOG="$tmp/a.log" PATH="$tmp/bin:$PATH" sh "$tmp/a/restore.sh" >/dev/null 
 [ "$(stat -c %a "$tmp/a/binds/web_data/plain")" = 755 ] && pass "bind: setgid stripped" || fail "bind: plain is $(stat -c %a "$tmp/a/binds/web_data/plain")"
 
 # The volume's script: extract, then the same strip and device sweep, inside the container
-script=$(awk '/^--- call/{if(c==3)exit; c=0} /^alpine$/{c=1; next} c==1&&/^sh$/{c=2; next} c==2&&/^-c$/{c=3; next} c==3&&/^_$/{exit} c==3{print}' "$tmp/a.log")
+script=$(awk '/^--- call/{if(c==3)exit; c=0} /^ghcr\.io\/csakaszamok\/alpine:3\.22$/{c=1; next} c==1&&/^sh$/{c=2; next} c==2&&/^-c$/{c=3; next} c==3&&/^_$/{exit} c==3{print}' "$tmp/a.log")
 echo "$script" | grep -q 'tar xzf - -C /data' || fail "no extract in the volume's script: $script"
 echo "$script" | grep -q 'ug-s' && pass "volume: the script strips setuid/setgid" || fail "no ug-s strip in the volume's script: $script"
 echo "$script" | grep -q '0:0' && pass "volume: the script drops device nodes other than 0:0" || fail "no device sweep in the volume's script: $script"
