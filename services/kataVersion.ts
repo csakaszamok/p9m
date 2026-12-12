@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { Version } from './sysboxVersion'
+import { HELPER_IMAGE } from './helperImage'
 
 const run = promisify(execFile)
 
@@ -38,7 +39,7 @@ export async function kataVersion(): Promise<Version | null> {
     const path = runtimes.kata.runtimeType || runtimes.kata.path || DEFAULT_SHIM
     const binary = path.startsWith('/') ? path : `/usr/bin/${path}`
     // --mount, not -v: a shim that is not there fails the run instead of leaving an empty folder in its place on the host
-    const { stdout } = await run('docker', ['run', '--rm', '--network', 'none', '--mount', `type=bind,src=${binary},dst=/kata-shim,readonly`, '--entrypoint', '/kata-shim', 'alpine', '--version'], { timeout: 120_000 })
+    const { stdout } = await run('docker', ['run', '--rm', '--network', 'none', '--mount', `type=bind,src=${binary},dst=/kata-shim,readonly`, '--entrypoint', '/kata-shim', HELPER_IMAGE, '--version'], { timeout: 120_000 })
     const version = parseKataVersion(stdout)
     if (version && kataNewEnough(version)) known = version
     return version

@@ -62,7 +62,7 @@ for f in volumes/*.tar.gz; do
   [ -e "$f" ] || continue
   v=$(basename "$f" .tar.gz)
   echo "Loading volume $v..."
-  docker run --rm -i --network none -v "$v":/data alpine sh -c "find /data -mindepth 1 -delete; set -e; tar xzf - -C /data
+  docker run --rm -i --network none -v "$v":/data ghcr.io/csakaszamok/alpine:3.22 sh -c "find /data -mindepth 1 -delete; set -e; tar xzf - -C /data
 $untrust" _ /data < "$f"
 done
 

@@ -181,7 +181,7 @@ services:
     restart: "no"
 
   registry:
-    image: registry:2.8.3
+    image: ghcr.io/csakaszamok/registry:2.8.3
     environment:
       REGISTRY_AUTH: token
       # Where docker clients get registry tokens: p9m via PUBLIC_URL when set (https in a public deployment)
@@ -214,7 +214,7 @@ services:
         restart: true
 
   traefik:
-    image: traefik:v3.6.25
+    image: ghcr.io/traefik/traefik:v3.6.25
     command:
       # From this image (sablier-plugin/, via p9m-init): v1.3.0, changed so that streamed responses are not held back
       - --experimental.localPlugins.sablier.moduleName=github.com/sablierapp/sablier-traefik-plugin
@@ -263,7 +263,7 @@ services:
         restart: true
 
   sablier:
-    image: sablierapp/sablier:1.18.0
+    image: ghcr.io/sablierapp/sablier:1.18.0
     command:
       - start
       - --provider.name=docker
@@ -288,7 +288,7 @@ services:
     logging: *logging
 
   registry-cache:
-    image: registry:3.1.2
+    image: ghcr.io/csakaszamok/registry:3.1.2
     restart: unless-stopped
     logging: *logging
     environment:
@@ -305,7 +305,7 @@ services:
   # The same for ghcr.io (Purgatorium's own images: the claude container /p9m:teleport starts, the claude-code
   # templates): dockerd uses a mirror only for Docker Hub, so these are pulled as registry-cache:5001/<path>
   registry-cache-ghcr:
-    image: registry:3.1.2
+    image: ghcr.io/csakaszamok/registry:3.1.2
     restart: unless-stopped
     logging: *logging
     environment:

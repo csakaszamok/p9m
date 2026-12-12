@@ -100,7 +100,7 @@ export async function deployApps(d, apps) {
   if (pull.status !== 200 || /"error"/.test(pull.text)) throw new Error(`pull: ${pull.status} ${pull.text.slice(-200)}`)
   for (const { name, port, access } of apps) {
     const create = await docker(d, 'POST', `/containers/create?name=${name}`, {
-      Image: 'traefik/whoami:latest', Labels: { 'p9m.subdomain': name, 'p9m.access': access }, ExposedPorts: { '80/tcp': {} },
+      Image: 'ghcr.io/traefik/whoami:latest', Labels: { 'p9m.subdomain': name, 'p9m.access': access }, ExposedPorts: { '80/tcp': {} },
       HostConfig: { PortBindings: { '80/tcp': [{ HostPort: String(port) }] }, RestartPolicy: { Name: 'unless-stopped' } },
     })
     if (create.status !== 201) throw new Error(`create ${name}: ${create.status} ${create.text.slice(0, 200)}`)
