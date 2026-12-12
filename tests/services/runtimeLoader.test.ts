@@ -26,7 +26,7 @@ describe('the runtimes give the inner Docker time to clean itself when the sandb
       const sb = loadRuntime(name, DIR).docker_compose.services as Record<string, { stop_grace_period?: string; environment?: Record<string, string>; image?: string }>
       expect(sb.sandbox.stop_grace_period).toBe(want)
       expect(sb.sandbox.environment?.SLEEP_PRUNE).toBe('${sleep_prune}')
-      expect(sb.sandbox.image).toMatch(/foxglove:0\.13\.2-/)
+      expect(sb.sandbox.image).toMatch(/foxglove:0\.13\.3-/)
       // The image migration gives an existing sandbox the same time: its table must not drift from the runtime files
       expect(STOP_GRACE[name]).toBe(want)
     })
