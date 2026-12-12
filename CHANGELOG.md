@@ -7,6 +7,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 ### Security
 
 - **A URL path that matched no route could reach a module outside `routes/`.** The API used an unmatched path as the route directory itself, so a path with `..` in it could load a `GET.ts` or `handler.ts` elsewhere in the container. An unmatched path now gets 404, and no route module is loaded from outside `routes/`. Found by CodeQL.
+- **A leaner image with current security fixes.** It is built on rododentron 0.5.0 (Alpine's fixes, no MCP Inspector and its TypeScript, pm2 7), runs `apk upgrade`, and no longer carries npm, Python or the C compiler: Purgatorium runs none of them, and they held most of the image's known vulnerabilities.
 
 ## [0.21.15] - 2026-12-11
 

@@ -1,10 +1,17 @@
 # 0.3.x: mcp-core.ts (the API routes as MCP tools at /mcp)
-FROM ghcr.io/csakaszamok/rododentron:0.4.0
-RUN apk add --no-cache python3 make g++ docker-cli docker-cli-compose
+# 0.5.0: Alpine's security fixes, no MCP Inspector, pm2 7
+FROM ghcr.io/csakaszamok/rododentron:0.5.0
+RUN apk upgrade --no-cache && apk add --no-cache docker-cli docker-cli-compose
 WORKDIR /app
 # Node resolves names (and reads files) on this many threads, 4 by default: a few slow lookups held up the rest
 ENV UV_THREADPOOL_SIZE=16
-RUN npm install --no-save dockerode@^5.0.1 node-forge@^1.3.1 js-yaml@^4.3.2 bcryptjs@^3.0.3 openid-client@^6 ws@^8 croner@^11
+# The build tools only while npm install may compile, and npm itself after it: Purgatorium runs neither, and npm's
+# own dependencies (tar, cross-spawn...) were a good part of the image's security findings
+RUN apk add --no-cache --virtual .build-deps python3 make g++ \
+ && npm install --no-save --omit=dev --no-audit --no-fund dockerode@^5.0.1 node-forge@^1.4.4 js-yaml@^4.3.2 bcryptjs@^3.0.3 openid-client@^6 ws@^8 croner@^11 \
+ && apk del .build-deps \
+ && npm cache clean --force \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /usr/local/lib/node_modules/corepack /usr/local/bin/corepack
 COPY ecosystem.config.cjs ./
 COPY server.ts ./
 COPY routes ./routes
