@@ -4,13 +4,14 @@ import tls from 'node:tls'
 import forge from 'node-forge'
 import { classifyFirstBytes, startTcpGateway } from '../../services/tcpGateway'
 
-function selfSigned(cn: string) {
+/** A self-signed certificate; the clients trust it by name (ca), so the certificate is checked, not skipped. */
+function selfSigned(cn: string, names: string[] = [cn]) {
   const keys = forge.pki.rsa.generateKeyPair(2048)
   const cert = forge.pki.createCertificate()
   cert.publicKey = keys.publicKey; cert.serialNumber = '01'
   cert.validity.notBefore = new Date(); cert.validity.notAfter = new Date(Date.now() + 86400e3)
   cert.setSubject([{ name: 'commonName', value: cn }]); cert.setIssuer([{ name: 'commonName', value: cn }])
-  cert.setExtensions([{ name: 'subjectAltName', altNames: [{ type: 2, value: cn }] }])
+  cert.setExtensions([{ name: 'subjectAltName', altNames: names.map(value => ({ type: 2, value })) }])
   cert.sign(keys.privateKey, forge.md.sha256.create())
   return { key: forge.pki.privateKeyToPem(keys.privateKey), cert: forge.pki.certificateToPem(cert) }
 }
@@ -47,7 +48,7 @@ describe('startTcpGateway', () => {
     const target = await echo()
     const seen: string[] = []
     const port = await gateway(async sni => { seen.push(sni); return { host: '127.0.0.1', port: target.port } })
-    const sock = tls.connect({ port, host: '127.0.0.1', servername: 'shop-db-port5432-tcp.lvh.me', rejectUnauthorized: false })
+    const sock = tls.connect({ port, host: '127.0.0.1', servername: 'shop-db-port5432-tcp.lvh.me', ca: creds.cert })
     closers.push(() => sock.destroy())
     await new Promise(r => sock.once('secureConnect', r))
     expect(await roundTrip(sock, 'ping')).toBe('ping')
@@ -63,14 +64,14 @@ describe('startTcpGateway', () => {
     raw.write(SSL_REQUEST)
     const answer = await new Promise<string>(r => raw.once('data', d => r(d.toString())))
     expect(answer).toBe('S')
-    const sock = tls.connect({ socket: raw, servername: 'shop-db-tcp.lvh.me', rejectUnauthorized: false })
+    const sock = tls.connect({ socket: raw, servername: 'shop-db-tcp.lvh.me', ca: creds.cert })
     await new Promise(r => sock.once('secureConnect', r))
     expect(await roundTrip(sock, 'startup')).toBe('startup')
   })
 
   it('closes connections it does not know, or that send no first bytes in time', async () => {
     const port = await gateway(async () => null, 300)
-    const sock = tls.connect({ port, host: '127.0.0.1', servername: 'nobody-tcp.lvh.me', rejectUnauthorized: false })
+    const sock = tls.connect({ port, host: '127.0.0.1', servername: 'nobody-tcp.lvh.me', ca: creds.cert })
     sock.on('error', () => {})
     await new Promise(r => sock.once('close', r))
     const plain = net.connect(port, '127.0.0.1'); plain.on('error', () => {}); plain.write('GET / HTTP/1.1\r\n\r\n')
@@ -105,7 +106,7 @@ describe('startTcpGateway', () => {
       resolve: () => new Promise(r => pending.push(() => r(null))) })
     closers.push(() => { pending.forEach(p => p()); g.close() })
     const port = (g.address() as net.AddressInfo).port
-    const open = () => { const s = tls.connect({ port, host: '127.0.0.1', servername: 'x-tcp.lvh.me', rejectUnauthorized: false }); s.on('error', () => {}); closers.push(() => s.destroy()); return s }
+    const open = () => { const s = tls.connect({ port, host: '127.0.0.1', servername: 'x-tcp.lvh.me', ca: creds.cert }); s.on('error', () => {}); closers.push(() => s.destroy()); return s }
     const a = open(), b = open()
     await Promise.all([a, b].map(s => new Promise(r => s.once('secureConnect', r))))
     await new Promise(r => setTimeout(r, 100))
@@ -117,7 +118,7 @@ describe('startTcpGateway', () => {
   it('tells resolve when the client has gone, so it can stop waiting', async () => {
     let signal: AbortSignal | undefined
     const port = await gateway((_sni, s) => { signal = s; return new Promise(() => {}) })
-    const sock = tls.connect({ port, host: '127.0.0.1', servername: 'slow-tcp.lvh.me', rejectUnauthorized: false })
+    const sock = tls.connect({ port, host: '127.0.0.1', servername: 'slow-tcp.lvh.me', ca: creds.cert })
     sock.on('error', () => {})
     await new Promise(r => sock.once('secureConnect', r))
     await new Promise(r => setTimeout(r, 50))
@@ -131,7 +132,7 @@ describe('startTcpGateway', () => {
     let release: () => void = () => {}
     const target = await echo()
     const port = await gateway(() => new Promise(r => { release = () => r({ host: '127.0.0.1', port: target.port }) }))
-    const sock = tls.connect({ port, host: '127.0.0.1', servername: 'slow-tcp.lvh.me', rejectUnauthorized: false })
+    const sock = tls.connect({ port, host: '127.0.0.1', servername: 'slow-tcp.lvh.me', ca: creds.cert })
     sock.on('error', () => {})
     await new Promise(r => sock.once('secureConnect', r))
     sock.destroy()
@@ -150,7 +151,7 @@ describe('keepAlive (SSH)', () => {
       resolve: async () => ({ host: '127.0.0.1', port: target.port }),
       keepAlive: (sni, last) => { name = sni; lastTraffic = last; return () => { stopped = true } } })
     closers.push(() => g.close())
-    const sock = tls.connect({ port: (g.address() as net.AddressInfo).port, host: '127.0.0.1', servername: 'shop-shell-tcp.lvh.me', rejectUnauthorized: false })
+    const sock = tls.connect({ port: (g.address() as net.AddressInfo).port, host: '127.0.0.1', servername: 'shop-shell-tcp.lvh.me', ca: creds.cert })
     closers.push(() => sock.destroy())
     await new Promise(r => sock.once('secureConnect', r))
     expect(await roundTrip(sock, 'ls')).toBe('ls')
@@ -167,7 +168,8 @@ describe('keepAlive (SSH)', () => {
 })
 
 describe('passthrough (-docker names)', () => {
-  const upstreamCreds = selfSigned('dockerd.internal')
+  // The sandbox's dockerd; valid for the -docker name the client asks for, as a real one is for its context
+  const upstreamCreds = selfSigned('dockerd.internal', ['shop-docker.lvh.me'])
   async function tlsUpstream(): Promise<number> {
     const s = tls.createServer({ key: upstreamCreds.key, cert: upstreamCreds.cert }, sock => sock.end('dockerd says hi'))
     await new Promise<void>(r => s.listen(0, '127.0.0.1', r)); closers.push(() => s.close())
@@ -184,7 +186,7 @@ describe('passthrough (-docker names)', () => {
     const up = await tlsUpstream()
     const port = await gw(async () => ({ host: '127.0.0.1', port: up }))
     const got = await new Promise<{ cn: string; body: string }>((resolve, reject) => {
-      const c = tls.connect({ port, host: '127.0.0.1', servername: 'shop-docker.lvh.me', rejectUnauthorized: false }, () => {
+      const c = tls.connect({ port, host: '127.0.0.1', servername: 'shop-docker.lvh.me', ca: upstreamCreds.cert }, () => {
         const cn = String(c.getPeerCertificate().subject.CN)
         let body = ''; c.on('data', d => (body += d)); c.on('end', () => resolve({ cn, body }))
       })
@@ -198,7 +200,7 @@ describe('passthrough (-docker names)', () => {
     const closes = (fn: (s: net.Socket) => void) => new Promise<boolean>(resolve => {
       const s = net.connect(port, '127.0.0.1', () => fn(s)); s.on('close', () => resolve(true)); s.on('error', () => {})
     })
-    expect(await closes(s => { const c = tls.connect({ socket: s, servername: 'nope-docker.lvh.me', rejectUnauthorized: false }); c.on('error', () => {}) })).toBe(true)
+    expect(await closes(s => { const c = tls.connect({ socket: s, servername: 'nope-docker.lvh.me', ca: creds.cert }); c.on('error', () => {}) })).toBe(true)
     expect(await closes(s => s.write(Buffer.from([0x16, 0x03])))).toBe(true)
   })
 
@@ -212,7 +214,7 @@ describe('passthrough (-docker names)', () => {
         keepAlive: (_sni, last) => { lastTraffic = last; return () => {} } } })
     closers.push(() => g.close())
     const c = await new Promise<tls.TLSSocket>((resolve, reject) => {
-      const t = tls.connect({ port: (g.address() as net.AddressInfo).port, host: '127.0.0.1', servername: 'shop-docker.lvh.me', rejectUnauthorized: false }, () => resolve(t))
+      const t = tls.connect({ port: (g.address() as net.AddressInfo).port, host: '127.0.0.1', servername: 'shop-docker.lvh.me', ca: upstreamCreds.cert }, () => resolve(t))
       t.on('error', reject)
     })
     await new Promise(r => setTimeout(r, 50))
@@ -233,7 +235,7 @@ describe('passthrough (-docker names)', () => {
     const port = (g.address() as net.AddressInfo).port
     for (let i = 0; i < 3; i++) {
       await new Promise<void>(resolve => {
-        const c = tls.connect({ port, host: '127.0.0.1', servername: 'shop-docker.lvh.me', rejectUnauthorized: false })
+        const c = tls.connect({ port, host: '127.0.0.1', servername: 'shop-docker.lvh.me', ca: creds.cert })
         c.on('error', () => {}); c.on('close', () => resolve())
       })
     }
@@ -247,7 +249,7 @@ describe('passthrough (-docker names)', () => {
         passthrough: { match: sni => sni.endsWith('-docker.lvh.me'), resolve: async () => null } })
       closers.push(() => g.close()); return (g.address() as net.AddressInfo).port
     })()
-    const sock = await new Promise<tls.TLSSocket>(r => { const c = tls.connect({ port, host: '127.0.0.1', servername: 'shop-db-tcp.lvh.me', rejectUnauthorized: false }, () => r(c)) })
+    const sock = await new Promise<tls.TLSSocket>(r => { const c = tls.connect({ port, host: '127.0.0.1', servername: 'shop-db-tcp.lvh.me', ca: creds.cert }, () => r(c)) })
     expect(await roundTrip(sock, 'ping')).toBe('ping')
     sock.destroy()
   })
