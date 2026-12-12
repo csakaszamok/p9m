@@ -82,9 +82,13 @@ else
   [ "$(tar xzOf "$TAR" ./p9m-marker)" = "$MARKER" ] || fail "marker not found in volume archive"
 fi
 pass "Archive has manifest, config, certs and the volume with the marker ($(du -h "$TAR" | cut -f1))"
-[ ! -e "$LOCAL/config/ssh-host-keys" ] || fail "config/ssh-host-keys was archived"
+# The host keys go (a sandbox put back by hand is the same machine to its SSH clients), but nothing planted beside them
+KEYS="$LOCAL/config/ssh-host-keys"
+[ -s "$KEYS/ssh_host_ed25519_key" ] && [ -s "$KEYS/ssh_host_ed25519_key.pub" ] || fail "the SSH host keys were not archived"
+[ "$(stat -c %a "$KEYS/ssh_host_ed25519_key")" = 600 ] || fail "archived private host key is mode $(stat -c %a "$KEYS/ssh_host_ed25519_key")"
+[ ! -e "$KEYS/p9m-fifo" ] && [ ! -e "$KEYS/p9m-suid" ] || fail "a file planted in ssh-host-keys was archived"
 [ "$(stat -c %a "$LOCAL")" = 700 ] || fail "archive dir is mode $(stat -c %a "$LOCAL"), expected 700"
-pass "No ssh-host-keys in the archive, which only its owner can read"
+pass "The SSH host keys, and nothing planted beside them, in the archive, which only its owner can read"
 
 docker volume inspect "${FULL_NAME}_docker_data" >/dev/null 2>&1 && fail "volume still exists"
 ls -d opt/sandboxes/*/"$FULL_NAME" >/dev/null 2>&1 && fail "opt/sandboxes/*/$FULL_NAME still exists"

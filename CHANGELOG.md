@@ -15,6 +15,8 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 ### Fixed
 
 - **With a sandbox's details open, the list ran under the details drawer** (since 0.21.17's Disk column made it wider): its header's *Created* covered the drawer's *Apps* tab. Beside the drawer the list now keeps Name, Owner, Status, Sleeps in and Disk; the drawer shows the rest.
+- **A sandbox put back from an archive keeps its SSH host keys.** Deleting a sandbox now archives its host key files (`ssh_host_{ed25519,ecdsa,rsa}_key` and `.pub`, regular files only, nothing else of the folder the sandbox writes) to `config/ssh-host-keys/`, so the [restore by hand](docs/archive.md) brings them back and its SSH clients see the same machine. Until now it came back with new keys, and the Claude desktop app refused it ("host key changed").
+- **The Claude desktop app takes a sandbox's new SSH host keys by itself.** Before each connection its SSH proxy asks Purgatorium for the keys of that SSH address (with the menu item's sign-in, over HTTPS) and puts them into the item's `known_hosts`; when Purgatorium does not answer, ssh checks the keys it has. Run the install line once again for an item installed before 0.21.18.
 
 ## [0.21.17] - 2026-12-12
 

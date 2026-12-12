@@ -30,7 +30,7 @@ import { composeUp, composeStop, composeStart, composeDown, composeUpInner } fro
 import { concurrency } from './concurrency'
 import { removeOnce, refuseIfRemoving } from './removing'
 import { measurementDone, diskDefault } from './diskUsage'
-import { copySandboxDir } from './sandboxFs'
+import { copySandboxDir, copySandboxFiles } from './sandboxFs'
 import { assertNotHeld, HeldError, holdOf, HOLD_FILE, resumeDone, wakeAfterHold } from './hold'
 import { backupState, MANIFEST_FILE, recordDeleted, STATE_FILE, type BackupState } from './backup/state'
 import { parseComposeText } from './composeCache'
@@ -43,6 +43,9 @@ import { LOG_ROTATION, withLogLimits } from './logMigration'
 import { defaultTemplateName } from './defaultTemplate'
 import { forgetSandbox } from './tokens'
 import { markSleptByHand } from './sleptByHand'
+
+// The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
+const HOST_KEY_FILES = ['ed25519', 'ecdsa', 'rsa'].flatMap(t => [`ssh_host_${t}_key`, `ssh_host_${t}_key.pub`])
 
 /** CoreDNS's config for a runtime with a dns service (Kata): everything to Docker's embedded DNS, briefly cached. */
 export const COREFILE = '.:53 {\n  forward . 127.0.0.11\n  cache 5\n  errors\n}\n'
@@ -659,10 +662,13 @@ async function archive(name: string): Promise<string> {
   fs.mkdirSync(`${dest}/volumes`)
   // A project teleported into the sandbox keeps its secrets in the inner Docker's claude_secrets volume: never archived
   for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volume.endsWith('_docker_data') ? SECRETS_IN_DOCKER_DATA : [])
-  // Regular files only, nothing the sandbox could have planted (setuid files, devices, links); a new sandbox makes its
-  // own SSH host keys. Nor what would not fit a sandbox put back by hand: a hold (it could not start), and its backups,
-  // which go once they were kept long enough after the delete
+  // Regular files only, nothing the sandbox could have planted (setuid files, devices, links). Nor what would not fit a
+  // sandbox put back by hand: a hold (it could not start), and its backups, which go once they were kept long enough
+  // after the delete
   copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', HOLD_FILE, STATE_FILE, MANIFEST_FILE])
+  // Its SSH host keys, so one put back by hand is the same machine to the SSH clients that knew it (their known_hosts):
+  // the sandbox writes that folder, so only the key files by name, and only regular ones
+  copySandboxFiles(`${dir}/ssh-host-keys`, `${dest}/config/ssh-host-keys`, HOST_KEY_FILES)
   fs.writeFileSync(`${dest}/manifest.json`, JSON.stringify({
     name,
     owner,

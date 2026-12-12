@@ -48,7 +48,7 @@ vi.mock('../../services/project', () => ({
 }))
 
 // The archive's config copy: steps are recorded in place of copying
-vi.mock('../../services/sandboxFs', async orig => ({ ...(await orig<typeof import('../../services/sandboxFs')>()), copySandboxDir: vi.fn() }))
+vi.mock('../../services/sandboxFs', async orig => ({ ...(await orig<typeof import('../../services/sandboxFs')>()), copySandboxDir: vi.fn(), copySandboxFiles: vi.fn() }))
 // Sandbox directories on the mocked fs: /opt/sandboxes/admin; new sandboxes are written to /opt/sandboxes/<owner>/<name>
 vi.mock('../../services/sandboxPaths', async orig => (await import('../helpers/flatSandboxPaths')).flatSandboxPaths(orig))
 
@@ -103,7 +103,7 @@ import { listProjectVolumes, exportVolume, removeVolume, stopProjectContainers, 
 import fs from 'fs'
 import yaml from 'js-yaml'
 import { ownerDirName, sandboxDir } from '../../services/sandboxPaths'
-import { copySandboxDir } from '../../services/sandboxFs'
+import { copySandboxDir, copySandboxFiles } from '../../services/sandboxFs'
 
 describe('sandbox service', () => {
   beforeEach(() => {
@@ -820,10 +820,13 @@ describe('archiveSandbox', () => {
     expect(sablierStopDone).toHaveBeenCalledWith(name)
   })
 
-  it('copies the config without the SSH host keys into an archive only its owner can read', async () => {
+  it('copies the config, and of its SSH host keys only the key files, into an archive only its owner can read', async () => {
     vi.mocked(fs.mkdirSync).mockClear()
     const archive = await sandboxService.archiveSandbox(name)
     expect(copySandboxDir).toHaveBeenCalledWith(dir, `${archive}/config`, ['ssh-host-keys', 'hold.json', 'backup.json', 'backup-manifest.json'])
+    // A sandbox put back by hand keeps its host keys: its SSH clients' known_hosts still fit
+    expect(copySandboxFiles).toHaveBeenCalledWith(`${dir}/ssh-host-keys`, `${archive}/config/ssh-host-keys`, [
+      'ssh_host_ed25519_key', 'ssh_host_ed25519_key.pub', 'ssh_host_ecdsa_key', 'ssh_host_ecdsa_key.pub', 'ssh_host_rsa_key', 'ssh_host_rsa_key.pub'])
     expect(vi.mocked(fs.mkdirSync)).toHaveBeenCalledWith(archive, expect.objectContaining({ mode: 0o700 }))
   })
 

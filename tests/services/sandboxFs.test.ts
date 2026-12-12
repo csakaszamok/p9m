@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { execFileSync } from 'child_process'
-import { copySandboxDir, readSandboxFile, readSandboxFileIfAny, writeSandboxFile } from '../../services/sandboxFs'
+import { copySandboxDir, copySandboxFiles, readSandboxFile, readSandboxFileIfAny, writeSandboxFile } from '../../services/sandboxFs'
 
 // Root in a sandbox could write its /inner and /certs (before 0.12.22): a symlink there must never lead Purgatorium,
 // which reads and writes them as root, to one of its own files
@@ -66,6 +66,37 @@ describe('copySandboxDir', () => {
     expect(mode('certs')).toBe(0o700)
     expect(fs.readFileSync(`${dest}/certs/ca.pem`, 'utf8')).toBe('ca')
     expect(fs.readdirSync(dest).sort()).toEqual(['certs', 'docker-compose.yml', 'suid'])
+  })
+})
+
+describe('copySandboxFiles', () => {
+  // The sandbox writes its ssh-host-keys folder: only the named key files go, and only regular ones
+  it.runIf(symlinks)('copies only the named regular files, a private one private', () => {
+    const src = tmp(), dest = path.join(tmp(), 'keys')
+    fs.writeFileSync(`${src}/ssh_host_ed25519_key`, 'private')
+    fs.chmodSync(`${src}/ssh_host_ed25519_key`, 0o600)
+    fs.writeFileSync(`${src}/ssh_host_ed25519_key.pub`, 'public')
+    fs.chmodSync(`${src}/ssh_host_ed25519_key.pub`, 0o4755)
+    fs.symlinkSync('/etc/shadow', `${src}/ssh_host_rsa_key`)
+    execFileSync('mkfifo', [`${src}/ssh_host_ecdsa_key`])
+    fs.writeFileSync(`${src}/planted`, 'x')
+    copySandboxFiles(src, dest, ['ssh_host_ed25519_key', 'ssh_host_ed25519_key.pub', 'ssh_host_rsa_key', 'ssh_host_ecdsa_key', 'ssh_host_ecdsa_key.pub'])
+    const mode = (p: string) => fs.statSync(path.join(dest, p)).mode & 0o7777
+    expect(fs.readdirSync(dest).sort()).toEqual(['ssh_host_ed25519_key', 'ssh_host_ed25519_key.pub'])
+    expect(mode('.')).toBe(0o700)
+    expect(mode('ssh_host_ed25519_key')).toBe(0o600)
+    expect(mode('ssh_host_ed25519_key.pub')).toBe(0o644)
+    expect(fs.readFileSync(`${dest}/ssh_host_ed25519_key`, 'utf8')).toBe('private')
+  })
+
+  it.runIf(symlinks)('copies nothing when the folder is a link, or not there', () => {
+    const real = tmp(), parent = tmp()
+    fs.writeFileSync(`${real}/ssh_host_ed25519_key`, 'k')
+    fs.symlinkSync(real, `${parent}/keys`)
+    copySandboxFiles(`${parent}/keys`, `${parent}/out`, ['ssh_host_ed25519_key'])
+    copySandboxFiles(`${parent}/missing`, `${parent}/out2`, ['ssh_host_ed25519_key'])
+    expect(fs.existsSync(`${parent}/out`)).toBe(false)
+    expect(fs.existsSync(`${parent}/out2`)).toBe(false)
   })
 })
 
