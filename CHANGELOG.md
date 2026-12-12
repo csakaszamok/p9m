@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.21.19] - 2026-12-12
+
+Upgrading from 0.21.18: `docker compose pull && docker compose up -d` (the `docker-compose.yml` changes only its version; no sandbox is recreated). For the Claude desktop app, run its install line once again: that brings the `attach` action, and new sandboxes get the `.invalid` SSH name (see below).
+
 ### Added
 
 - Claude desktop: a sandbox you already have opens in the app too. `p9m-desktop.ps1 -Action attach -Sandbox <name>` asks you to approve it in the browser; then the item's token reaches it, the item's SSH key is in it, and it has its own **p9m: <name>** menu item, which wakes it and starts a session there. `POST /device/code` takes `desktop` with `sandbox`, and `POST /device/token` then needs the desktop's own `previous_token` and takes its `ssh_key`.
