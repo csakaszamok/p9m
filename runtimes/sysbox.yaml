@@ -15,7 +15,7 @@ daemon_json:
 docker_compose:
   services:
     sandbox:
-      image: ghcr.io/csakaszamok/foxglove:0.13.2-sysbox
+      image: ghcr.io/csakaszamok/foxglove:0.13.3-sysbox
       container_name: ${name}
       runtime: sysbox-runc
       # Time for the inner Docker to clean itself (dangling images, build cache: prune-on-stop) and stop its containers

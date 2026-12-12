@@ -7,7 +7,7 @@ description: "Kata Containers: each sandbox in its own VM (Cloud Hypervisor; nee
 docker_compose:
   services:
     sandbox:
-      image: ghcr.io/csakaszamok/foxglove:0.13.2-kata
+      image: ghcr.io/csakaszamok/foxglove:0.13.3-kata
       container_name: ${name}
       runtime: kata
       # Not privileged: under Docker that passes every host device into the VM. These give guest root what dockerd

@@ -4,6 +4,14 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.21.17] - 2026-12-12
+
+Upgrading from 0.21.16: where `.env` has `P9M_VERSION=0.21` (or `latest`), `docker compose pull && docker compose up -d`; otherwise download the new `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml` first (only its default version changed). **Every sandbox is recreated once** at Purgatorium's start, because the image migration moves it to foxglove 0.13.3 (a running sandbox's apps are down for a few seconds; its data stays; an asleep one is recreated without being started). A stopped sandbox that never sleeps is started once (see below): put it to sleep again to keep it asleep.
+
+### Changed
+
+- **Sandboxes have `curl`, `git`, `jq`, `less`, `ripgrep` and the CA certificates** (foxglove 0.13.3, every runtime; `sysbox` also gets the `ssh` client): a shell or Claude Code in a sandbox had only busybox `wget` and no `git`.
+
 ### Added
 
 - **The sandbox list has a Disk column**: each sandbox's last disk measurement, with its limit and how long ago it was measured on hover, and ⚠ above the limit (moved from *CPU · Mem*). Measured in the background as before, so the list never waits for it; a new sandbox says *measuring…* until its first one. See [Resources](https://csakaszamok.github.io/p9m/latest/resources/#disk).

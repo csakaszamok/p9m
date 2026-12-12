@@ -9,7 +9,7 @@ description: "QEMU: each sandbox in its own VM, in an unprivileged container (Wi
 docker_compose:
   services:
     sandbox:
-      image: ghcr.io/csakaszamok/foxglove:0.13.2-qemu
+      image: ghcr.io/csakaszamok/foxglove:0.13.3-qemu
       container_name: ${name}
       # Not privileged, and no capabilities, security options or device rules added: the VM, not the container, is
       # what the guest's root runs in. KVM is the only device it gets
