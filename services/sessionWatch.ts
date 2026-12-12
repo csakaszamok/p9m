@@ -11,6 +11,10 @@ import { deepSleepIntervalMs } from './deepSleep'
  * A sandbox can also run while its frps and socat are stopped: Sablier stopped them when their session ran out, but
  * not the sandbox container, made anew since (an image migration at p9m's start) and so outside that session. Without
  * socat it has no router: its apps are out of reach, and no session can be opened for it. Each scan starts those again.
+ *
+ * A sandbox that never sleeps (idle_timeout off) can still be stopped by something else than a Sleep: Docker, a host
+ * restart, a migration that made it anew without starting it. Nothing would wake it: an address routed to it past
+ * Sablier (a domain of its own) answers 502. Each scan starts those again, unless put to sleep on purpose.
  */
 export interface SessionWatchDeps {
   running: () => Promise<{ name: string; startedAt: string }[]>
@@ -21,6 +25,10 @@ export interface SessionWatchDeps {
   stoppedCompanions: (name: string) => Promise<string[]>
   /** Starts the sandbox's stopped containers and opens its session */
   heal: (name: string) => Promise<void>
+  /** Stopped sandboxes that never sleep, not put to sleep on purpose, not held or busy; since: when they stopped */
+  stoppedNeverSleep: () => Promise<{ name: string; since: string }[]>
+  /** Wakes the sandbox as Start does (within its owner's limits) */
+  start: (name: string) => Promise<void>
   log: (msg: string) => void
 }
 
@@ -62,12 +70,28 @@ async function heal(name: string): Promise<void> {
   primeSablierSession(name, 150).catch(() => {})
 }
 
+async function stoppedNeverSleep(): Promise<{ name: string; since: string }[]> {
+  const [{ sleepSettingsOf }, { sleptByHand }, { holdOf }, { sablierStopping, wakeInProgress, isCreating }, { isRemoving }] = await Promise.all([
+    import('./sleepSettings'), import('./sleptByHand'), import('./hold'), import('./wake'), import('./removing')])
+  const out: { name: string; since: string }[] = []
+  for (const { name, status } of await listManagedContainers()) {
+    if (status !== 'exited' && status !== 'created') continue
+    if (sleepSettingsOf(name).idle_timeout !== 'off' || sleptByHand(name)) continue
+    if (holdOf(name) !== null || sablierStopping(name) || wakeInProgress(name) || isCreating(name) || isRemoving(name)) continue
+    const state = await getSandboxState(name)
+    if (state && state.status !== 'running') out.push({ name, since: `${state.status} ${state.finishedAt} ${state.createdAt ?? ''}` })
+  }
+  return out
+}
+
 const defaults: SessionWatchDeps = {
   running: runningSandboxes,
   expiries: readSessionExpiries,
   prime: async name => (await import('./wake')).primeSablierSession(name, 3),
   stoppedCompanions,
   heal,
+  stoppedNeverSleep,
+  start: async name => (await import('./sandbox')).sandboxService.startSandbox(name),
   log: msg => console.log(`[sleep] ${msg}`),
 }
 
@@ -77,9 +101,32 @@ export function createSessionWatch(over: Partial<SessionWatchDeps> = {}) {
   // the same run counts: right after a session runs out, Sablier is stopping the sandbox, and a new session would
   // wake it again.
   let missing = new Map<string, string>()
+  // A sandbox that never sleeps → its stop, when the last scan saw it stopped; the last failed start's message
+  let stopped = new Map<string, string>()
+  const failed = new Map<string, string>()
+  async function startNeverSleep(): Promise<void> {
+    const seen = new Map<string, string>()
+    for (const { name, since } of await d.stoppedNeverSleep()) {
+      // The second sighting of the same stop: a restart stops it for a moment, then starts it
+      if (stopped.get(name) !== since) { seen.set(name, since); continue }
+      seen.set(name, since)
+      try {
+        if (!failed.has(name)) d.log(`${name} never sleeps, but was stopped (not by a Sleep): starting it`)
+        await d.start(name)
+        failed.delete(name)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        if (failed.get(name) !== msg) d.log(`${name}: could not start it: ${msg}`)
+        failed.set(name, msg)
+      }
+    }
+    for (const name of failed.keys()) if (!seen.has(name)) failed.delete(name)
+    stopped = seen
+  }
   return {
     async runOnce(): Promise<void> {
       try {
+        await startNeverSleep().catch(err => console.error('[sleep] never-sleep scan failed:', err instanceof Error ? err.message : err))
         const running = await d.running()
         const healed = new Set<string>()
         for (const { name } of running) {
