@@ -4,6 +4,8 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.21.21] - 2026-12-13
+
 Upgrading from 0.21.20: `docker compose pull && docker compose up -d` (the new `docker-compose.yml` only adds the optional `P9M_CLAUDE_CODE_IMAGE`; no sandbox is recreated). For the Claude desktop app, rerun the install line once: the item becomes the one **p9m session** item below, and the items of earlier installs go.
 
 ### Added
