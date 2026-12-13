@@ -7,6 +7,7 @@ import { sandboxParent } from './sandboxPaths'
 import { generateSshKeyPair } from './sshKeygen'
 import { parsePublicKey } from './sshKeys'
 import { p9mVersion } from './repoInfo'
+import { readSandboxFileIfAny, writeSandboxFile, writeSandboxFileAtomic } from './sandboxFs'
 import { composeUpInner, type SandboxExec } from './compose'
 
 /**
@@ -61,50 +62,50 @@ You run inside a Purgatorium (p9m) sandbox, a machine of its own with its own Do
 `
 }
 
-/** Writes the project's files: compose.yml and CLAUDE.md every time, the host key and an empty authorized_keys only when missing. */
+const REL = 'inner/claude-code'
+const base = (name: string, usersDir: string) => path.join(usersDir, name)
+
+const isPlainFile = (file: string): boolean => { try { return fs.lstatSync(file).isFile() } catch { return false } }
+
+/**
+ * Writes the project's files: compose.yml and CLAUDE.md every time, the host key and an empty authorized_keys only when
+ * missing. The sandbox can write its /inner: no path below it is followed when it is a symlink (sandboxFs).
+ */
 export function prepareClaudeCode(name: string, usersDir = sandboxParent(name)): void {
+  const root = base(name, usersDir)
+  writeSandboxFile(root, `${REL}/compose.yml`, composeText(), 0o644)
+  writeSandboxFile(root, `${REL}/CLAUDE.md`, memoryText(name), 0o644)
   const dir = folder(name, usersDir)
-  fs.mkdirSync(dir, { recursive: true })
-  // sshd reads authorized_keys as nobody
+  // sshd reads authorized_keys as nobody; writeSandboxFile has just shown that the folder is a real one
   fs.chmodSync(dir, 0o755)
-  fs.writeFileSync(path.join(dir, 'compose.yml'), composeText())
-  fs.writeFileSync(path.join(dir, 'CLAUDE.md'), memoryText(name))
   const key = path.join(dir, 'ssh_host_ed25519_key')
-  if (!fs.existsSync(key) || !fs.existsSync(`${key}.pub`)) {
+  if (!isPlainFile(key) || !isPlainFile(`${key}.pub`)) {
     const { publicKey, privateKey } = generateSshKeyPair('p9m-claude-code')
-    fs.writeFileSync(key, privateKey, { mode: 0o600 })
-    fs.chmodSync(key, 0o600)
-    fs.writeFileSync(`${key}.pub`, `${publicKey}\n`, { mode: 0o644 })
-    fs.chmodSync(`${key}.pub`, 0o644)
+    writeSandboxFile(root, `${REL}/ssh_host_ed25519_key`, privateKey, 0o600)
+    writeSandboxFile(root, `${REL}/ssh_host_ed25519_key.pub`, `${publicKey}\n`, 0o644)
   }
-  const keys = path.join(dir, 'authorized_keys')
-  if (!fs.existsSync(keys)) {
-    fs.writeFileSync(keys, '', { mode: 0o644 })
-    fs.chmodSync(keys, 0o644)
-  }
+  if (!isPlainFile(path.join(dir, 'authorized_keys'))) writeSandboxFile(root, `${REL}/authorized_keys`, '', 0o644)
 }
 
 /** Adds one public key to the container's authorized_keys (new keys count at once); added: false if it is there. */
 export function addClaudeCodeKey(name: string, key: string, usersDir = sandboxParent(name)): { error: string } | { added: boolean } {
   const parsed = parsePublicKey(key)
   if ('error' in parsed) return parsed
-  const file = path.join(folder(name, usersDir), 'authorized_keys')
-  let text = ''
-  try { text = fs.readFileSync(file, 'utf8') } catch { /* none yet */ }
+  const root = base(name, usersDir)
+  const text = readSandboxFileIfAny(root, `${REL}/authorized_keys`) ?? ''
   const known = text.split('\n').some(l => {
     const [type, base64] = l.trim().split(/\s+/)
     return type === parsed.type && base64 === parsed.base64
   })
   if (known) return { added: false }
-  fs.writeFileSync(file, `${text}${text && !text.endsWith('\n') ? '\n' : ''}${parsed.line}${parsed.comment ? ` ${parsed.comment}` : ''}\n`, { mode: 0o644 })
-  fs.chmodSync(file, 0o644)
+  writeSandboxFileAtomic(root, `${REL}/authorized_keys`, `${text}${text && !text.endsWith('\n') ? '\n' : ''}${parsed.line}${parsed.comment ? ` ${parsed.comment}` : ''}\n`, 0o644)
   return { added: true }
 }
 
 /** Where to connect and which host keys to trust; null until prepareClaudeCode has run. */
 export function claudeCodeInfo(name: string, usersDir = sandboxParent(name)): { address: string; user: 'agent'; host_keys: string[] } | null {
-  let pub: string
-  try { pub = fs.readFileSync(path.join(folder(name, usersDir), 'ssh_host_ed25519_key.pub'), 'utf8') } catch { return null }
+  const pub = readSandboxFileIfAny(base(name, usersDir), `${REL}/ssh_host_ed25519_key.pub`)
+  if (pub === null) return null
   const parsed = parsePublicKey(pub)
   if ('error' in parsed) return null
   const raw = rawNameOf(name) ?? name

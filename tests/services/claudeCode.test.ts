@@ -100,4 +100,33 @@ describe('claude-code container files', () => {
     expect(cmd.slice(cmd.indexOf('docker'))).toEqual(['docker', 'compose', '-f', '/inner/claude-code/compose.yml', '--project-name', 'p9m-claude', 'up', '-d', '--pull', 'missing'])
     expect(fs.existsSync(path.join(root, 'sb', 'admin', 'p9m-shop', 'inner', 'claude-code', 'compose.yml'))).toBe(true)
   })
+
+  // Root in the sandbox can write its /inner: a planted symlink must never lead Purgatorium to another file
+  it.runIf(process.platform !== 'win32')('does not follow a symlink at authorized_keys', () => {
+    prepareClaudeCode('p9m-shop', users)
+    const outside = path.join(root, 'outside')
+    fs.writeFileSync(outside, 'secret\n')
+    fs.rmSync(path.join(dir, 'authorized_keys'))
+    fs.symlinkSync(outside, path.join(dir, 'authorized_keys'))
+    expect(addClaudeCodeKey('p9m-shop', KEY, users)).toEqual({ added: true })
+    expect(fs.readFileSync(outside, 'utf8')).toBe('secret\n')
+    expect(fs.lstatSync(path.join(dir, 'authorized_keys')).isSymbolicLink()).toBe(false)
+    prepareClaudeCode('p9m-shop', users)
+    fs.rmSync(path.join(dir, 'compose.yml'))
+    fs.symlinkSync(outside, path.join(dir, 'compose.yml'))
+    prepareClaudeCode('p9m-shop', users)
+    expect(fs.readFileSync(outside, 'utf8')).toBe('secret\n')
+  })
+
+  it.runIf(process.platform !== 'win32')('refuses a symlink at inner/claude-code itself', () => {
+    const outside = path.join(root, 'outdir')
+    fs.mkdirSync(outside, { recursive: true })
+    fs.writeFileSync(path.join(outside, 'authorized_keys'), 'secret\n')
+    fs.mkdirSync(path.join(users, 'p9m-shop', 'inner'), { recursive: true })
+    fs.symlinkSync(outside, dir)
+    expect(() => prepareClaudeCode('p9m-shop', users)).toThrow()
+    expect(() => addClaudeCodeKey('p9m-shop', KEY, users)).toThrow()
+    expect(fs.readdirSync(outside)).toEqual(['authorized_keys'])
+    expect(fs.readFileSync(path.join(outside, 'authorized_keys'), 'utf8')).toBe('secret\n')
+  })
 })
