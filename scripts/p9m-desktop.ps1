@@ -1,26 +1,27 @@
-# Puts "Create local p9m sbx" into the Claude desktop app's environment menu (Windows). One line, in PowerShell:
+# Puts "Create p9m session (local)" into the Claude desktop app's environment menu (Windows). One line, in PowerShell:
 #   irm https://raw.githubusercontent.com/csakaszamok/p9m/main/scripts/p9m-desktop.ps1 | iex
 # For a Purgatorium elsewhere; each address is a menu item of its own:
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/main/scripts/p9m-desktop.ps1))) -Url https://p9m.example.com
 # Actions:
-#   install    signs in through the browser (a code the page shows), then adds the menu item; for a local one, warns if a route
-#              (a VPN's) overlaps Docker's address ranges
-#   create     what the menu item runs: makes a sandbox, prints root@<its SSH address> and nothing else
-#   list       the sandboxes this menu item made (and opened)
-#   attach     opens one of your sandboxes that this item did not make, with -Sandbox <name>: you approve it in the browser,
-#              its key gets into the sandbox, and the sandbox gets a menu item of its own ("p9m: <name>")
-#   open       what that menu item runs: wakes the sandbox, prints root@<its SSH name>
+#   install    signs in through the browser (a code the page shows), then adds the menu item (the one item of that address:
+#              items an older install made for it go); for a local one, warns if a route (a VPN's) overlaps Docker's
+#              address ranges
+#   session    what the menu item runs: opens a page in the browser where you pick New sandbox or one of yours; the chosen
+#              sandbox's claude-code container gets this item's key; prints agent@<its SSH name> and nothing else.
+#              create: the same (the action of items installed before)
+#   list       the sandboxes this menu item made or opened
 #   sleep, wake, delete   one of them, with -Sandbox <name> (delete asks first; -Yes does not)
-#   hostkeys   what the SSH proxy (p9m-ssh.ps1) runs first, with -SshHost <its SSH address>: the host keys Purgatorium has
+#   hostkeys   what the SSH proxy (p9m-ssh.ps1) runs first, with -SshHost <its SSH address>: for a claude-code container,
+#              Purgatorium wakes the sandbox and starts the container when it is not running; the host keys Purgatorium has
 #              for it go into known_hosts, so a sandbox put back from an archive connects without a changed-key error
 #   uninstall  revokes the sign-in and takes the menu item of that address out again; its sandboxes stay
 param(
-  [ValidateSet('install', 'create', 'list', 'attach', 'open', 'sleep', 'wake', 'delete', 'hostkeys', 'uninstall')][string]$Action = 'install',
+  [ValidateSet('install', 'session', 'create', 'list', 'sleep', 'wake', 'delete', 'hostkeys', 'uninstall')][string]$Action = 'install',
   # A sandbox of this menu item, by the name list shows (or its full name)
   [ValidatePattern('^[a-z0-9][a-z0-9_-]{0,62}$')][string]$Sandbox,
   # delete: do not ask
   [switch]$Yes,
-  # hostkeys: the sandbox's SSH address, <name>-shell-tcp.<domain>
+  # hostkeys: the SSH address, <name>-claude-tcp.<domain> (a claude-code container) or <name>-shell-tcp.<domain> (the sandbox)
   [ValidatePattern('^[a-z0-9][a-z0-9.-]{0,252}$')][string]$SshHost,
   [string]$Url = 'http://localhost:8081',
   # In the menu; the app puts "Create" in front of it
@@ -43,7 +44,9 @@ $Server = "$Url".Trim().TrimEnd('/').ToLower()
 $Address = $Server -replace '^https?://', ''
 $Local = $Address -match '^(localhost|127\.0\.0\.1)(:|$)'
 if ($Address -eq 'localhost:8081' -or $Address -eq '127.0.0.1:8081') { $Id = 'p9m-local' } else { $Id = 'p9m-' + ($Address -replace ':', '_') }
-if ($Name) { $Label = $Name } elseif ($Id -eq 'p9m-local') { $Label = 'local p9m sbx' } else { $Label = "p9m sbx ($Address)" }
+if ($Name) { $Label = $Name } elseif ($Id -eq 'p9m-local') { $Label = 'p9m session (local)' } else { $Label = "p9m session ($Address)" }
+# The name an install up to 0.21.20 gave it: an item of that name goes at install
+if ($Id -eq 'p9m-local') { $OldLabel = 'local p9m sbx' } else { $OldLabel = "p9m sbx ($Address)" }
 $Root = Join-Path $env:USERPROFILE '.p9m-desktop'
 $Dir = Join-Path $Root $Id
 $Settings = Join-Path $env:USERPROFILE '.claude\settings.json'
@@ -186,7 +189,7 @@ function Test-P9mNetwork {
   } catch { Write-Host "Could not check Docker's address ranges against this computer's routes: $($_.Exception.Message)" }
 }
 
-# hostkeys waits less: ssh waits for it
+# A function that waits less sets its own $TimeoutSec: Invoke-P9m, called from it, sees that one
 $TimeoutSec = 480
 function Invoke-P9m([string]$Method, [string]$Path, $Body) {
   $call = @{ Method = $Method; Uri = "$Server$Path"; TimeoutSec = $TimeoutSec; UseBasicParsing = $true }
@@ -225,14 +228,19 @@ function Read-Line([string]$Prompt) {
 
 function Read-Token { (New-Object Net.NetworkCredential '', (ConvertTo-SecureString (Read-Text (Join-Path $Dir 'token')).Trim())).Password }
 
-# The sign-in through the browser: a code the page shows, typed here. With $Open: a sandbox to open as well (the item's
-# token, $Previous, goes on with it; $Key gets into it). Purgatorium's answer: token, and sandbox when one was opened
-function Get-DeviceToken($Previous, [string]$Open, [string]$Key) {
-  $ask = @{ desktop = $true }
-  if ($Open) { $ask.sandbox = $Open }
-  $started = Invoke-P9m POST '/device/code' $ask
+# The user's browser at $Address, an address Purgatorium gave; false when it was not opened (P9M_NO_BROWSER: the tests')
+function Open-P9mBrowser([string]$Address) {
+  if ($Address -notmatch '^https?://[^\s"]+$') { throw 'Purgatorium did not give a page to open' }
+  if ($env:P9M_NO_BROWSER -eq '1') { return $false }
+  try { Start-Process $Address; $true } catch { $false }
+}
+
+# The sign-in through the browser: a code the page shows, typed here. The item's token, $Previous, is replaced by the
+# new one. Purgatorium's answer: token
+function Get-DeviceToken($Previous) {
+  $started = Invoke-P9m POST '/device/code' @{ desktop = $true }
   Write-Host "Open $($started.verification_uri_complete) and approve the code $($started.user_code)."
-  if ($env:P9M_NO_BROWSER -ne '1') { try { Start-Process $started.verification_uri_complete } catch { } }
+  Open-P9mBrowser $started.verification_uri_complete | Out-Null
   while ($true) {
     $typed = Read-Line 'The code the page shows'
     if ($null -eq $typed) { throw 'no code was given' }
@@ -240,7 +248,6 @@ function Get-DeviceToken($Previous, [string]$Open, [string]$Key) {
     if ($typed -notmatch '^[A-Za-z]{4}[- ]?[A-Za-z]{4}$') { Write-Host 'The code is two groups of four letters.'; continue }
     $ask = @{ device_code = $started.device_code; code = $typed }
     if ($Previous) { $ask.previous_token = $Previous }
-    if ($Key) { $ask.ssh_key = $Key }
     try { $answer = Invoke-P9m POST '/device/token' $ask }
     catch {
       $told = $_.Exception.Data['json']
@@ -260,9 +267,17 @@ function Split-SshAddress([string]$Address) {
   if ("$Address" -match '^(.+)-shell-tcp\.(.+?)(:443)?$') { @{ Raw = $Matches[1]; Domain = $Matches[2] } }
 }
 
-# The name the app connects to: only in this item's ssh config, which sends it on to the sandbox's SSH address. No DNS
+# A claude-code container's: <raw>-claude-tcp.<domain>[:443] into its raw name and domain
+function Split-ClaudeAddress([string]$Address) {
+  if ("$Address" -match '^(.+)-claude-tcp\.(.+?)(:443)?$') { @{ Raw = $Matches[1]; Domain = $Matches[2] } }
+}
+
+# The name the app connects to: only in this item's ssh config, which sends it on to the container's SSH address. No DNS
 # answers it (.invalid): an app that does not go through that config fails instead of reaching what *.<domain> points
-# at, the server itself. Items from before 0.21.19 used <raw>-claude-code.<domain>; those stay in the config
+# at, the server itself
+function Get-P9mClaudeAlias($Parts) { "$($Parts.Raw)-claude.$($Parts.Domain).invalid" }
+# Sessions up to 0.21.20 ran on the sandbox's own SSH, as root, under <raw>-claude-code.<domain>.invalid (before
+# 0.21.19 <raw>-claude-code.<domain>); their entries stay in the config, so those sessions still connect
 function Get-P9mAlias($Parts) { "$($Parts.Raw)-claude-code.$($Parts.Domain).invalid" }
 
 # A sandbox's SSH host keys as Purgatorium says them, for its address, into known_hosts in place of what was there
@@ -283,17 +298,24 @@ function Set-P9mKnownHosts([string]$Address, $Keys) {
 
 # What the SSH proxy runs before it connects: the keys Purgatorium has now for this SSH address. A sandbox put back by
 # hand from an archive before 0.21.18, or made again, has new ones; ssh would refuse it. The keys come from Purgatorium
-# over its own connection, with this item's sign-in: what the menu item's first connection trusted too
+# over its own connection, with this item's sign-in: what the menu item's first connection trusted too. For a
+# claude-code container Purgatorium first makes sure it runs: a sleeping sandbox is woken, a removed container (docker
+# rm -f, a sandbox made again) comes back
 function Update-P9mHostKeys {
   if (-not $SshHost) { throw 'say which: -SshHost <its SSH address>' }
-  $parts = Split-SshAddress $SshHost
-  if (-not $parts) { throw 'not a sandbox SSH address (<name>-shell-tcp.<domain>)' }
+  $claude = Split-ClaudeAddress $SshHost
+  if ($claude) { $parts = $claude } else { $parts = Split-SshAddress $SshHost }
+  if (-not $parts) { throw 'not a sandbox SSH address (<name>-claude-tcp.<domain> or <name>-shell-tcp.<domain>)' }
   if (-not (Test-Path -LiteralPath (Join-Path $Dir 'token'))) { throw 'not installed: run p9m-desktop.ps1 install first' }
   $Token = Read-Token
-  $script:TimeoutSec = 15
+  # ssh waits for it: a wake and the container's start take a while, the keys alone do not
+  if ($claude) { $TimeoutSec = 120 } else { $TimeoutSec = 15 }
   # Its full name is p9m-<raw name> but for the oldest ones: only the one whose SSH address this is
   foreach ($name in @("p9m-$($parts.Raw)", $parts.Raw)) {
-    try { $ssh = (Invoke-P9m GET "/sandboxes/$name").ssh } catch { if ($_.Exception.Data['status'] -eq 404) { continue }; throw }
+    try {
+      if ($claude) { $ssh = (Invoke-P9m POST "/sandboxes/$name/claude-code").claude_code }
+      else { $ssh = (Invoke-P9m GET "/sandboxes/$name").ssh }
+    } catch { if ($_.Exception.Data['status'] -eq 404) { continue }; throw }
     if ($ssh -and ("$($ssh.address)" -replace ':443$', '') -eq $SshHost) { Set-P9mKnownHosts $SshHost $ssh.host_keys; return }
   }
 }
@@ -305,25 +327,27 @@ function Get-P9mSandboxes {
   foreach ($one in @($got | ForEach-Object { $_ })) {
     if (-not $one) { continue }
     $raw = $one.name; $alias = ''
-    # The list only says whether it has SSH; the address is in its own record. One that cannot be read stays under its full name
-    if ($one.ssh) {
-      try {
-        $parts = Split-SshAddress (Invoke-P9m GET "/sandboxes/$($one.name)").ssh.address
-        if ($parts) { $raw = $parts.Raw; $alias = Get-P9mAlias $parts }
-      } catch { }
-    }
+    # The addresses are in its own record, not in the list: the claude-code container's name, else (a sandbox of an
+    # item up to 0.21.20) its own SSH's. One that cannot be read stays under its full name
+    try {
+      $record = Invoke-P9m GET "/sandboxes/$($one.name)"
+      $claude = Split-ClaudeAddress $record.claude_code.address
+      $parts = Split-SshAddress $record.ssh.address
+      if ($claude) { $raw = $claude.Raw; $alias = Get-P9mClaudeAlias $claude }
+      elseif ($parts) { $raw = $parts.Raw; $alias = Get-P9mAlias $parts }
+    } catch { }
     [pscustomobject]@{ Name = $one.name; Raw = $raw; Status = $one.status; Alias = $alias }
   }
 }
 
-# The settings with our menu item ($ItemId: one of an opened sandbox) replaced by $Entry, or taken out when there is none;
-# -Every: this address's items, its sandboxes' too
-function Set-MenuItem($Entry, [string]$ItemId = $Id, [switch]$Every) {
+# The settings with our menu item replaced by $Entry, or taken out when there is none; -Every: the items of this address's
+# sandboxes too (<Id>--<name>, made by attach up to 0.21.20); $Names: items of these names as well
+function Set-MenuItem($Entry, [string]$ItemId = $Id, [switch]$Every, [string[]]$Names) {
   $text = Read-Text $Settings
   if ($text.Trim()) {
     try { $all = ConvertFrom-Json $text } catch { throw "$Settings is not valid JSON: repair it first (nothing was changed there)" }
   } else { $all = New-Object PSObject }
-  $items = @($all.sshHostCommands | Where-Object { $_ -and $_.id -ne $ItemId -and -not ($Every -and "$($_.id)".StartsWith("$Id--")) })
+  $items = @($all.sshHostCommands | Where-Object { $_ -and $_.id -ne $ItemId -and -not ($Every -and "$($_.id)".StartsWith("$Id--")) -and -not ($Names -and $Names -contains "$($_.name)") })
   if ($Entry) { $items += $Entry }
   elseif (-not $all.sshHostCommands) { return }
   $all.PSObject.Properties.Remove('sshHostCommands')
@@ -368,7 +392,7 @@ function Install-P9m {
     if ($PSScriptRoot) { Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot) $file) $to -Force }
     else { Invoke-WebRequest -UseBasicParsing "$Source/$file" -OutFile $to }
   }
-  Write-Text (Join-Path $Dir 'create.cmd') "@powershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0p9m-desktop.ps1`" create -Url $Server`r`n"
+  Write-Text (Join-Path $Dir 'session.cmd') "@powershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0p9m-desktop.ps1`" session -Url $Server`r`n"
   $key = Join-Path $Dir 'id_ed25519'
   if (-not (Test-Path -LiteralPath $key)) {
     # As one string: how an empty argument is passed differs between PowerShell 5 and 7
@@ -377,137 +401,105 @@ function Install-P9m {
   }
   $config = Join-Path $Dir 'ssh_config'
   if (-not (Test-Path -LiteralPath $config)) { Write-Text $config '' }
-  # On top: below a Host line it would hold for that host only
-  $own = Read-Text $SshConfig
-  if (-not $own.Contains($Include)) { Write-Text $SshConfig ($Include + $own) }
-  Set-MenuItem ([pscustomobject]@{ id = $Id; name = $Label; command = "'$(Join-Path $Dir 'create.cmd')'"; startDirectory = '~/project' })
+  Set-P9mInclude
+  # The one item of this address: the old one, and those an older install made for its sandboxes, go
+  Set-MenuItem ([pscustomobject]@{ id = $Id; name = $Label; command = "'$(Join-Path $Dir 'session.cmd')'"; startDirectory = '~/project' }) -Every -Names $OldLabel
+  # What those ran (once the settings no longer point at them)
+  Get-ChildItem -LiteralPath $Dir -Filter '*.cmd' | Where-Object { $_.Name -eq 'create.cmd' -or $_.Name -like 'open-*.cmd' } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
   Write-Host "Done: 'Create $Label' is in the Claude desktop app's environment menu."
   # Its sandboxes run in this computer's Docker
   if ($Local) { Test-P9mNetwork }
 }
 
-# A sandbox of this item ready for the app: its host keys in known_hosts, its name in the ssh config, and (not -Quick)
-# its CLAUDE.md, written over SSH, which also shows that SSH answers. Returns the name the app connects to
-function Connect-P9mSandbox([string]$Name, [switch]$Quick) {
-  # sshd makes its host keys when it first starts
-  $until = (Get-Date).AddSeconds(90)
-  do {
-    $ssh = (Invoke-P9m GET "/sandboxes/$Name").ssh
-    if (-not $ssh) { throw 'it has no SSH' }
-    if ($ssh.host_keys) { break }
-    Start-Sleep 2
-  } while ((Get-Date) -lt $until)
-  if (-not $ssh.host_keys) { throw 'Purgatorium does not say its SSH host key (an older version?)' }
-  $address = $ssh.address -replace ':443$', ''
-  Set-P9mKnownHosts $address $ssh.host_keys
-  $parts = Split-SshAddress $address
-  if (-not $parts) { throw 'its SSH address is not <name>-shell-tcp.<domain>' }
-  $raw = $parts.Raw; $domain = $parts.Domain
-  $alias = Get-P9mAlias $parts
-
-  $here = $Dir -replace '\\', '/'
-  $config = Join-Path $Dir 'ssh_config'
-  if (-not (Read-Text $config).Contains("Host $alias $address`n")) {
-    Add-Text $config (@"
-Host $alias $address
-  HostName $address
-  User root
-  IdentityFile "$here/id_ed25519"
-  IdentitiesOnly yes
-  UserKnownHostsFile "$here/known_hosts"
-  StrictHostKeyChecking yes
-  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& '$here/p9m-ssh.ps1' %h"
-
-"@ -replace "`r`n", "`n")
-  }
-  if ($Quick) { return $alias }
-  # What the agent in the sandbox should know: the user's browser cannot reach the sandbox's localhost.
-  # Claude Code reads this file in every session, and nothing of the user's is there to overwrite.
-  $scheme = if ($Server -match '^https:') { 'https' } else { 'http' }
-  $memory = @"
-# Purgatorium sandbox $raw
-
-You run inside a Purgatorium (p9m) sandbox, a machine of its own with its own Docker; the user is on another computer.
-
-- Never give the user a localhost or 127.0.0.1 address, nor a container's IP: their browser cannot reach them. Give the app's public address.
-- An app gets a public address when its container publishes a port on all interfaces (``8080:8080``, not ``127.0.0.1:8080:8080``) and listens on 0.0.0.0 inside the container.
-- The address, with a ``p9m.subdomain: <subdomain>`` label on the container: ``$scheme`://$raw-<subdomain>.$domain``
-- Without the label: ``$scheme`://$raw-<project>-<container>-port<host port>.$domain`` (the container name is ``<project>-<service>-1`` unless ``container_name`` is set).
-- An answer that is a "Sandbox is waking up" page means the app is not ready yet: retry after a few seconds.
-"@ -replace "`r`n", "`n"
-  $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($memory))
-  $log = Join-Path $Dir 'ssh.log'
-  # P9M_SSH_WAIT: the tests' shorter wait
-  $until = (Get-Date).AddSeconds($(if ($env:P9M_SSH_WAIT) { [int]$env:P9M_SSH_WAIT } else { 150 }))
-  do {
-    Write-Text $log ''
-    & (Join-Path $OpenSsh 'ssh.exe') -n -E $log -F $config -o BatchMode=yes -o ConnectTimeout=45 "root@$alias" "mkdir -p ~/project /etc/claude-code && echo $b64 | base64 -d > /etc/claude-code/CLAUDE.md" | Out-Null
-    if ($LASTEXITCODE -eq 0) { break }
-    Start-Sleep 2
-  } while ((Get-Date) -lt $until)
-  if ($LASTEXITCODE) { throw "SSH does not answer: $((Read-Text $log).Trim() -replace '\s+', ' ')" }
-  $alias
+# The Include of this item's ssh config, on top of ~/.ssh/config: below a Host line it would hold for that host only
+function Set-P9mInclude {
+  $own = Read-Text $SshConfig
+  if (-not $own.Contains($Include)) { Write-Text $SshConfig ($Include + $own) }
 }
 
-function New-P9mSandbox {
+# This item's ssh config entry for $Alias, written again when it is not as it should be (a folder moved, an edit); the
+# other entries stay as they are
+function Set-P9mSshEntry([string]$Alias, [string]$Address, [string]$User) {
+  $here = $Dir -replace '\\', '/'
+  $entry = (@(
+    "Host $Alias",
+    "  HostName $Address",
+    "  User $User",
+    "  IdentityFile `"$here/id_ed25519`"",
+    '  IdentitiesOnly yes',
+    "  UserKnownHostsFile `"$here/known_hosts`"",
+    '  StrictHostKeyChecking yes',
+    "  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command `"& '$here/p9m-ssh.ps1' %h`"",
+    '', '') -join "`n")
+  $config = Join-Path $Dir 'ssh_config'
+  $was = Read-Text $config
+  # An entry runs from its Host line to the next one
+  $kept = (@([regex]::Split($was, '(?m)^(?=Host )') | Where-Object { $_ -and -not $_.StartsWith("Host $Alias`n") }) -join '')
+  if ($kept -and -not $kept.EndsWith("`n")) { $kept += "`n" }
+  if ($kept + $entry -ne $was) { Write-Text $config ($kept + $entry) }
+}
+
+# What the menu item runs. A session request with this item's key: the browser opens Purgatorium's page, where the user
+# picks New sandbox or one of theirs; the chosen sandbox's claude-code container gets the key. Then its host keys and
+# its entry in the item's ssh config, and agent@<its name> on stdout, nothing else: what the app saves and connects to.
+# The app gives this no stdin, stops it after 10 minutes and shows the last line of stderr when it fails
+function Start-P9mSession {
   if (-not (Test-Path -LiteralPath (Join-Path $Dir 'token'))) { throw 'not installed: run p9m-desktop.ps1 install first' }
   # The app reads UTF-8 (Windows' own messages are in the user's language)
   try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
   $Token = Read-Token
   $public = (Read-Text (Join-Path $Dir 'id_ed25519.pub')).Trim()
-  try { $made = Invoke-P9m POST '/sandboxes' @{ ssh_keys = @($public) } } catch {
+  if (-not $public) { throw 'this menu item has no SSH key: run the install line again' }
+  $TimeoutSec = 30
+  try { $asked = Invoke-P9m POST '/desktop/sessions' @{ ssh_key = $public } } catch {
     $status = $_.Exception.Data['status']
     if ($status -eq 401) { throw 'the sign-in for this menu item expired or was revoked: run the install line again' }
-    if ($status -eq 409) { throw "$($_.Exception.Message) (put one to sleep: p9m-desktop.ps1 -Action sleep -Sandbox <name>; list them: -Action list)" }
+    if ($status -eq 404) { throw "$($_.Exception.Message) (this Purgatorium has no session requests yet: upgrade it)" }
     throw
   }
-  try { $alias = Connect-P9mSandbox $made.name }
-  catch { throw "the sandbox $($made.name) was made, but: $($_.Exception.Message). Delete it: p9m-desktop.ps1 -Action delete -Sandbox $($made.name)" }
-  [Console]::Out.WriteLine("root@$alias")
-}
+  if ("$($asked.id)" -notmatch '^[A-Za-z0-9_-]{1,64}$') { throw 'Purgatorium did not start a session request' }
+  # Without a browser (or when it cannot be opened), where to choose; on stderr, as stdout is the app's
+  if (-not (Open-P9mBrowser "$($asked.url)")) { [Console]::Error.WriteLine("Open $($asked.url) to choose a sandbox.") }
 
-# A sandbox of yours this item did not make: the browser approves it, then it is one of the item's, with a menu item
-function Add-P9mSandbox {
-  if (-not $Sandbox) { throw 'say which one: -Sandbox <name> (as the console shows it)' }
-  if (-not (Test-Path -LiteralPath (Join-Path $Dir 'token'))) { throw 'not installed: run p9m-desktop.ps1 install first' }
-  $public = (Read-Text (Join-Path $Dir 'id_ed25519.pub')).Trim()
-  $answer = Get-DeviceToken (Read-Token) $Sandbox $public
-  if (-not $answer.sandbox) { throw 'Purgatorium did not open the sandbox (an older version?)' }
-  # The old token is revoked: the new one, at once
-  $secret = ConvertTo-SecureString $answer.token -AsPlainText -Force
-  Write-Text (Join-Path $Dir 'token') (ConvertFrom-SecureString $secret)
-  $Token = $answer.token
-  $full = $answer.sandbox
-  $state = (Invoke-P9m GET "/sandboxes/$full").status
-  if ($state -ne 'running') { Write-Host "Waking $Sandbox..."; Invoke-P9m POST "/sandboxes/$full/start" | Out-Null }
-  $alias = Connect-P9mSandbox $full -Quick
-  $raw = $alias -replace '-claude-code\..*$', ''
-  Write-Text (Join-Path $Dir "open-$raw.cmd") "@powershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0p9m-desktop.ps1`" open -Sandbox $raw -Url $Server`r`n"
-  $label = if ($Id -eq 'p9m-local') { "p9m: $raw" } else { "p9m: $raw ($Address)" }
-  Set-MenuItem ([pscustomobject]@{ id = "$Id--$raw"; name = $label; command = "'$(Join-Path $Dir "open-$raw.cmd")'"; startDirectory = '~/project' }) "$Id--$raw"
-  Write-Host "Done: '$label' is in the Claude desktop app's environment menu."
-  # Its CLAUDE.md, which also shows that SSH answers; the menu item stays either way
-  try { Connect-P9mSandbox $full | Out-Null } catch { Write-Host "It does not answer over SSH yet ($($_.Exception.Message)); choosing the menu item tries again." }
-}
-
-# What an opened sandbox's menu item runs: the sandbox awake and ready, then root@<its name>, and nothing else on stdout
-function Open-P9mSandbox {
-  if (-not $Sandbox) { throw 'say which one: -Sandbox <name>' }
-  if (-not (Test-Path -LiteralPath (Join-Path $Dir 'token'))) { throw 'not installed: run p9m-desktop.ps1 install first' }
-  try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
-  $Token = Read-Token
-  $full = $null
-  foreach ($name in @("p9m-$Sandbox", $Sandbox)) {
-    try { $one = Invoke-P9m GET "/sandboxes/$name"; $full = $name; break } catch {
-      $status = $_.Exception.Data['status']
-      if ($status -eq 401) { throw 'the sign-in for this menu item expired or was revoked: run the install line again, then attach again' }
-      if ($status -ne 404 -and $status -ne 403) { throw }
+  # Purgatorium keeps the request 10 minutes, the app waits 10 minutes for this: 9 at most (P9M_SESSION_WAIT: the tests')
+  $wait = 540
+  if ($env:P9M_SESSION_WAIT) { $wait = [int]$env:P9M_SESSION_WAIT }
+  $until = (Get-Date).AddSeconds($wait)
+  $TimeoutSec = 15
+  while ($true) {
+    $answer = $null
+    try { $answer = Invoke-P9m GET "/desktop/sessions/$($asked.id)" } catch {
+      $status = [int]$_.Exception.Data['status']
+      if ($status -eq 401) { throw 'the sign-in for this menu item expired or was revoked: run the install line again' }
+      # 404: pushed out by newer requests of this item
+      if ($status -eq 404 -or $status -eq 410) { throw 'the session request expired before a sandbox was chosen: choose Create again' }
+      # Not reached, or a server error (Purgatorium restarting): asked again
+      if ($status -ge 400 -and $status -lt 500) { throw }
     }
+    if ($answer.status -eq 'ready') { break }
+    if ($answer.status -eq 'failed') {
+      $why = ("$($answer.error)" -replace '\s+', ' ').Trim()
+      if (-not $why) { $why = 'Purgatorium could not prepare the sandbox' }
+      throw $why
+    }
+    if ((Get-Date).AddSeconds(2) -gt $until) { throw 'no sandbox was chosen in time: choose Create again, then pick one on the page it opens' }
+    Start-Sleep 2
   }
-  if (-not $full) { throw "this item cannot reach $Sandbox (deleted, or opened by another sign-in): p9m-desktop.ps1 -Action attach -Sandbox $Sandbox" }
-  if ($one.status -ne 'running') { Invoke-P9m POST "/sandboxes/$full/start" | Out-Null }
-  $alias = Connect-P9mSandbox $full -Quick
-  [Console]::Out.WriteLine("root@$alias")
+
+  # Checked before anything goes into ssh's files
+  $info = $answer.claude_code
+  $address = "$($info.address)" -replace ':443$', ''
+  $parts = Split-ClaudeAddress $address
+  if (-not $parts -or $address -notmatch '^[a-z0-9][a-z0-9.-]*$') { throw 'Purgatorium did not give a claude-code SSH address (<name>-claude-tcp.<domain>)' }
+  $user = "$($info.user)"
+  if (-not $user) { $user = 'agent' }
+  if ($user -notmatch '^[a-z_][a-z0-9_-]{0,31}$') { throw 'Purgatorium did not give an SSH user name' }
+  Set-P9mKnownHosts $address $info.host_keys
+  $alias = Get-P9mClaudeAlias $parts
+  Set-P9mSshEntry $alias $address $user
+  # Repaired here too, should something have taken it out
+  Set-P9mInclude
+  [Console]::Out.WriteLine("$user@$alias")
 }
 
 function Show-P9mSandboxes {
@@ -536,9 +528,6 @@ function Set-P9mSandbox {
         if ($answer -notmatch '^\s*y(es)?\s*$') { Write-Host 'Not deleted.'; return }
       }
       Invoke-P9m DELETE $path | Out-Null
-      # An opened one's menu item goes with it
-      Set-MenuItem $null "$Id--$($one.Raw)"
-      Remove-Item -LiteralPath (Join-Path $Dir "open-$($one.Raw).cmd") -Force -ErrorAction SilentlyContinue
       Write-Host "$($one.Raw) is deleted."
     }
   }
@@ -565,7 +554,7 @@ try {
   if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) { throw 'this is for Windows only' }
   if ($Server -notmatch '^https?://[a-z0-9][a-z0-9.-]*(:[0-9]+)?$' -or $Id.Length -gt 64) { throw 'give your Purgatorium''s address: -Url https://p9m.example.com' }
   if ($Server -match '^http:' -and -not $Local) { throw 'http:// only for localhost: the token would go unencrypted' }
-  switch ($Action) { install { Install-P9m } create { New-P9mSandbox } list { Show-P9mSandboxes } attach { Add-P9mSandbox } open { Open-P9mSandbox } sleep { Set-P9mSandbox } wake { Set-P9mSandbox } delete { Set-P9mSandbox } hostkeys { Update-P9mHostKeys } uninstall { Uninstall-P9m } }
+  switch ($Action) { install { Install-P9m } session { Start-P9mSession } create { Start-P9mSession } list { Show-P9mSandboxes } sleep { Set-P9mSandbox } wake { Set-P9mSandbox } delete { Set-P9mSandbox } hostkeys { Update-P9mHostKeys } uninstall { Uninstall-P9m } }
 } catch {
   # Through iex, exit would close the user's window
   if (-not $PSScriptRoot) { Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red; return }
