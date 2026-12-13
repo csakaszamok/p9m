@@ -4,24 +4,15 @@ name: Sysbox
 # DEFAULT_RUNTIME=sysbox and runs a new sandbox, the sleep/wake, archive, streaming, copy, export and backup scripts against it. A few minutes, but
 # before every release: a new sandbox that never started (0.16-0.18) passed every unit test.
 on:
+  # Nightly e2e starts it once a night on the newest release/* branch (and it can be run by hand there); a pull request
+  # runs it only with the e2e label, for a fix that cannot wait. The fast checks (CI) run on every push and pull request.
   workflow_dispatch:
-  # A pull request runs it only with the e2e label: the fast checks (CI) run on every one, and this full run on
-  # release/** after the merge, once for everything merged since (a newer push cancels the run before it). main only
-  # gets commits release/** already ran.
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-  push:
-    branches: ['release/**']
-    paths-ignore:
-      - 'docs/**'
-      - 'mkdocs.yml'
-      - '**/*.md'
-      - '.github/workflows/docs.yml'
-      - '.github/dependabot.yml'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
 
 env:
   HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}

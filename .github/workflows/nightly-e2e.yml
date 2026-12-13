@@ -1,0 +1,42 @@
+name: Nightly e2e
+
+# The slow end-to-end runs (Sysbox, Kata, QEMU) once a night, on the newest release/* branch, for everything merged
+# that day; not on each push. A workflow that already passed on the branch's head, or on a commit after which only
+# documentation changed, is not run again. A fix that cannot wait gets the e2e label on its pull request, or a run
+# by hand (Actions > the workflow > Run workflow, on the release branch).
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+# Starting a workflow_dispatch run needs actions: write; nothing is checked out
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Start the e2e workflows that the release branch's head has not passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          branch=$(gh api "repos/$REPO/branches?per_page=100" --paginate --jq '.[].name' | grep -E '^release/[0-9]+\.[0-9]+$' | sort -t/ -k2 -V | tail -1)
+          head=$(gh api "repos/$REPO/commits/$branch" --jq .sha)
+          echo "$branch is at $head"
+          # The paths that do not start an e2e run (as the pull_request trigger's paths-ignore had them for pushes)
+          docs_only() { grep -Evq '^(docs/|mkdocs\.yml$|\.github/workflows/docs\.yml$|\.github/dependabot\.yml$)|\.md$' && return 1 || return 0; }
+          for wf in sysbox.yml kata.yml qemu.yml; do
+            last=$(gh api "repos/$REPO/actions/workflows/$wf/runs?branch=$branch&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')
+            if [ "$last" = "$head" ]; then echo "$wf: already passed on $head"; continue; fi
+            if [ -n "$last" ]; then
+              files=$(gh api "repos/$REPO/compare/$last...$head" --jq '.files[].filename')
+              if [ -n "$files" ] && printf '%s\n' "$files" | docs_only; then echo "$wf: only documentation changed since $last"; continue; fi
+            fi
+            gh workflow run "$wf" --repo "$REPO" --ref "$branch"
+            echo "$wf: started on $branch ($head)"
+          done
