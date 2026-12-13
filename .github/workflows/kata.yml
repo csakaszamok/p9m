@@ -7,12 +7,19 @@ on:
   # Nightly e2e starts it once a night on the newest release/* branch (and it can be run by hand there); a pull request
   # runs it only with the e2e label, for a fix that cannot wait. The fast checks (CI) run on every push and pull request.
   workflow_dispatch:
+    inputs:
+      only:
+        description: 'One script in tests/ to run alone, e.g. backup.sh (empty: all of them, in four jobs)'
+        type: string
+        default: ''
   pull_request:
     types: [opened, synchronize, reopened, labeled]
 
+# A new push to a pull request cancels the run still going for its older commit. A run that adding some other label
+# started (its job is skipped) has a group of its own, so it cancels nothing
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'e2e') && github.run_id || 'e2e' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   P9M_TOKEN: abc123
@@ -31,11 +38,21 @@ jobs:
       matrix:
         # clh is the supported hypervisor; qemu is the fallback install-kata.sh offers
         hypervisor: [clh, qemu]
-        # Three jobs, each on its own runner with its own stack: the scripts do not depend on each other, and one after
-        # another they took 22-64 minutes. backup.sh stays last in its job (it turns backups on and changes .env)
-        shard: [1, 2, 3]
+        # Four jobs, each on its own runner with its own stack, the scripts spread by how long each took there (no job
+        # holds two of the long ones); one job when inputs.only names a script. backup.sh stays last in its job (it
+        # turns backups on and changes .env)
+        shard: ${{ inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A script named by hand must be one this workflow runs (and a plain file name): else no job would run anything
+      - name: Check the only input
+        if: inputs.only != ''
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          if ! [[ "$ONLY" =~ ^[a-z0-9-]+\.sh$ ]] || ! grep -qF "bash tests/$ONLY" .github/workflows/kata.yml; then
+            echo "::error::no step runs tests/$ONLY in this workflow"; exit 1
+          fi
       - uses: ./.github/actions/docker-mirror
       # Docker Hub login (when the secret is there), KVM, scripts/install-kata.sh, and the stack from this checkout
       - name: Kata and the stack (${{ matrix.hypervisor }})
@@ -48,7 +65,7 @@ jobs:
 
       # Without the version -kata sandboxes would silently stay on their old image, and new ones could not be made
       - name: Purgatorium reads the host's Kata version
-        if: matrix.shard == 1
+        if: inputs.only == '' && matrix.shard == 1
         run: |
           docker info --format '{{json .Runtimes}}'
           # Docker's runtime list leaves out a runtimeType: the shim is where install-kata.sh links it
@@ -59,7 +76,7 @@ jobs:
           docker compose exec -T p9m node_modules/.bin/tsx -e "import('./services/kataVersion').then(async m => { const v = await m.kataVersion(); console.log('kata', v); process.exit(v && m.kataNewEnough(v) ? 0 : 1) })"
 
       - name: check-host.sh's Kata section passes
-        if: matrix.shard == 1
+        if: inputs.only == '' && matrix.shard == 1
         run: |
           out=$(bash check-host.sh localhost 2>&1 || true)
           echo "$out"
@@ -69,7 +86,7 @@ jobs:
           ! echo "$kata" | grep -q '✘'
 
       - name: A sandbox runs on kata, not privileged, its DNS forwarder at its address
-        if: matrix.shard == 1
+        if: inputs.only == '' && matrix.shard == 1
         run: |
           name="sb$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           full=$(curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
@@ -92,7 +109,7 @@ jobs:
 
       # virtiofsd writes what guest root writes as host root: device nodes and setuid files must be inert on the host
       - name: The host is hardened (nosuid,nodev data root, no device nodes from a sandbox)
-        if: matrix.shard == 1
+        if: inputs.only == '' && matrix.shard == 1
         run: |
           opts=$(findmnt -no OPTIONS --target /var/lib/docker)
           echo "/var/lib/docker: $opts"
@@ -142,24 +159,24 @@ jobs:
           docker compose exec -T p9m node_modules/.bin/tsx -e "import('./services/hostMounts').then(async m => { const o = await m.hostMountOptions('/var/lib/docker'); console.log('hostMountOptions', o); process.exit(o.includes('nosuid') && o.includes('nodev') ? 0 : 1) })"
 
       - name: tests/new-sandbox.sh (made as the UI makes it; running in the list and its details, not restarting)
-        if: matrix.shard == 2
+        if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'new-sandbox.sh'
         run: bash tests/new-sandbox.sh
 
       - name: tests/browser.sh (the New sandbox dialog in a real browser)
-        if: matrix.shard == 1
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'browser.sh'
         run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/browser.sh
 
       - name: tests/sablier-wake.sh
-        if: matrix.shard == 3
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'sablier-wake.sh'
         run: bash tests/sablier-wake.sh
 
       - name: tests/archive.sh
-        if: matrix.shard == 3
+        if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'archive.sh'
         # The archive under opt/ is written by root (Purgatorium runs in a container)
         run: sudo -E bash tests/archive.sh
 
       - name: tests/image-migration.sh (a running sandbox moves to the runtime's image)
-        if: matrix.shard == 3
+        if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'image-migration.sh'
         env:
           # The older -kata tag the sandbox is put back on. 0.13.0-kata is the first -kata image, so there is none
           # yet: set it to 0.13.0 once runtimes/kata.yaml moves to a newer foxglove
@@ -172,39 +189,39 @@ jobs:
           OLD_TAG=$KATA_OLD_TAG bash tests/image-migration.sh
 
       - name: tests/app-streaming.sh (Server-Sent Events and chunked streams reach the client as they are written)
-        if: matrix.shard == 3
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'app-streaming.sh'
         run: bash tests/app-streaming.sh
 
       - name: tests/clone-sandbox.sh (a sandbox copied to a new one, its inner Docker's data included)
-        if: matrix.shard == 3
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'clone-sandbox.sh'
         run: bash tests/clone-sandbox.sh
 
       - name: tests/export-app.sh (a sandbox's app restored on a plain Docker)
-        if: matrix.shard == 3
+        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'export-app.sh'
         run: bash tests/export-app.sh
 
       - name: tests/deep-sleep.sh (idle, asleep, deep sleep, woken by one request)
-        if: matrix.shard == 2
+        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'deep-sleep.sh'
         run: bash tests/deep-sleep.sh
 
       - name: tests/sleep-prune.sh (a sandbox cleans its inner Docker when it falls asleep, and keeps its data)
-        if: matrix.shard == 2
+        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'sleep-prune.sh'
         timeout-minutes: 30
         run: bash tests/sleep-prune.sh
 
       - name: tests/isolation.sh (one sandbox's apps cannot reach another's)
-        if: matrix.shard == 3
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'isolation.sh'
         run: bash tests/isolation.sh
 
       # It sets P9M_CLAUDE_CODE_IMAGE in .env (the image it builds), and puts .env back at the end
       - name: tests/claude-code-container.sh (Claude desktop sessions over SSH in the claude-code container)
-        if: matrix.shard == 1
+        if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'claude-code-container.sh'
         timeout-minutes: 30
         run: bash tests/claude-code-container.sh
 
       # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
       - name: tests/backup.sh (backed up, restored in place and as new, Purgatorium killed meanwhile, a lost server restored)
-        if: matrix.shard == 1
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'backup.sh'
         timeout-minutes: 45
         run: bash tests/backup.sh
 
