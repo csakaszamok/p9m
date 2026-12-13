@@ -50,6 +50,13 @@ describe('tcpPortsOf', () => {
     expect(tcpPortsOf('sb', [one], 'lvh.me', PUBLIC)).toEqual([{ host: 'sb-shop-tcp.lvh.me', port: 5432, privatePort: 5432 }])
   })
 
+  it('marks the ports of a p9m.hidden container hidden: still routed, not shown', () => {
+    const claude = c('p9m-claude-code', { 'p9m.subdomain': 'claude', 'p9m.tcp': 'true', 'p9m.access': 'owner', 'p9m.hidden': 'true' }, [{ IP: '0.0.0.0', PrivatePort: 22, PublicPort: 22122, Type: 'tcp' }])
+    expect(tcpPortsOf('sb', [claude], 'lvh.me', PUBLIC)).toEqual([{ host: 'sb-claude-tcp.lvh.me', port: 22122, privatePort: 22, hidden: true }])
+    const shown = c('db', { 'p9m.tcp': 'true', 'p9m.hidden': 'false' }, [{ IP: '0.0.0.0', PrivatePort: 5432, PublicPort: 5432, Type: 'tcp' }])
+    expect(tcpPortsOf('sb', [shown], 'lvh.me', PUBLIC)[0]).not.toHaveProperty('hidden')
+  })
+
   it("never gives an inner container the sandbox's own SSH name (<sandbox>-shell-tcp)", () => {
     const shell = c('shell', { 'p9m.subdomain': 'shell' }, [{ IP: '0.0.0.0', PrivatePort: 22, PublicPort: 2200, Type: 'tcp' }])
     expect(tcpPortsOf('sb', [shell], 'lvh.me', PUBLIC)).toEqual([])

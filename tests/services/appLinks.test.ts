@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import fs from 'fs'
-import { publicAppNames, appLinks, appLinksForView, forgetAppLinks, rememberedApps } from '../../services/appLinks'
+import { publicAppNames, appLinks, freshAccess, appLinksForView, forgetAppLinks, rememberedApps } from '../../services/appLinks'
 import { forgetSandboxDir } from '../../services/sandboxPaths'
 import type { InnerContainer } from '../../services/tcpNames'
 // These apps carry no p9m.access label: as public ones (the default is owner; see appAccess/level.test.ts)
@@ -12,6 +12,28 @@ const ct = (name: string, ports: Array<[string, number]>, labels: Record<string,
 })
 
 describe('publicAppNames', () => {
+  it('p9m.hidden: "true": marked hidden (any other value: not)', () => {
+    const m = publicAppNames('shop', [
+      ct('p9m-claude-code', [['0.0.0.0', 22122]], { 'p9m.subdomain': 'claude', 'p9m.tcp': 'true', 'p9m.access': 'owner', 'p9m.hidden': 'true' }),
+      ct('web', [['0.0.0.0', 8080]], { 'p9m.hidden': 'false' }),
+    ])
+    expect([...m.values()].map(v => [v.service, v.hidden])).toEqual([['p9m-claude-code', true], ['web', undefined]])
+  })
+  it('a hidden container gives no app link, but its owner level stays in the access map (traefik: forwardAuth, not no-op)', async () => {
+    const containers = async () => [
+      ct('p9m-claude-code', [['0.0.0.0', 22122]], { 'p9m.subdomain': 'claude', 'p9m.tcp': 'true', 'p9m.access': 'owner', 'p9m.hidden': 'true' }),
+      ct('web', [['0.0.0.0', 8080]], { 'p9m.access': 'public' }),
+    ]
+    const deps = { containers, instance: () => 'shop', domains: async () => ['shop-claude.example.com', 'shop-inner-web-port8080.example.com'], remember: vi.fn(), rememberAccess: vi.fn(), rememberAllow: vi.fn() }
+    forgetAppLinks()
+    const links = await appLinks('p9m-hid', deps)
+    expect(links.map(l => l.service)).toEqual(['web'])
+    const access = (await freshAccess('p9m-hid', deps))!
+    expect(Object.values(access).sort()).toEqual(['owner', 'public'])
+    const { traefikAccessConfig } = await import('../../services/appAccess/traefik')
+    expect(traefikAccessConfig({ sandboxes: () => ['p9m-hid'], access: () => access }).http.middlewares!['access-p9m-hid']).toHaveProperty('forwardAuth')
+  })
+
   it('p9m.subdomain: the link carries it, lower-cased; none without it', () => {
     const v = [...publicAppNames('shop', [ct('web', [['0.0.0.0', 8080]], { 'p9m.subdomain': 'AAA' }), ct('doc', [['0.0.0.0', 9100]])]).values()]
     expect(v[0].subdomain).toBe('aaa')

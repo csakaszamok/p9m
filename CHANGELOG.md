@@ -4,6 +4,22 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+Upgrading from 0.21.20: `docker compose pull && docker compose up -d` (the new `docker-compose.yml` only adds the optional `P9M_CLAUDE_CODE_IMAGE`; no sandbox is recreated). For the Claude desktop app, rerun the install line once: the item becomes the one **p9m session** item below, and the items of earlier installs go.
+
+### Added
+
+- **Claude desktop sessions run in a claude-code container in the sandbox.** The one menu item, **Create p9m session (local)** (or **Create p9m session (`<address>`)**), opens Purgatorium's **Open a Claude session** page in the browser, where you pick **New sandbox** or one of your own sandboxes; a sleeping one is woken. The session then runs over SSH as `agent` in that sandbox's `p9m-claude-code` container (`ghcr.io/csakaszamok/p9m-claude-code-ssh`: Docker's agent image with an SSH server), with Claude Code, the sandbox's own Docker, `~/project` as the sandbox's `/root/project`, and a `CLAUDE.md` that tells the agent you are on another computer. Its SSH address is `<sandbox>-claude-tcp.<domain>`. Before each connection the SSH proxy asks Purgatorium to wake the sandbox and to bring the container back if it was removed. A second computer's item adds its own key to the same sandbox; revoking an item's token (uninstall, **Revoke** in the console, `DELETE /tokens/:id`) takes its key out of every container at once, and an expired token's key goes at the next connection. Files in `~/project` that root made become `agent`'s when the container starts, so a session can edit them. See [Claude desktop app](https://csakaszamok.github.io/p9m/latest/claude-desktop/).
+- API: `POST /desktop/sessions` and `GET /desktop/sessions/:id` (the item's session request, with its creator token), the `/desktop/choose` page, `POST /sandboxes/:name/claude-code`, and `claude_code` in `GET /sandboxes/:name`. The container is not listed among the sandbox's apps, nor its SSH address among the sandbox's TCP addresses. `ssh_key` (here and in `POST /device/token`) is refused above 8192 bytes.
+- `P9M_CLAUDE_CODE_IMAGE`: the container's image, e.g. a copy in your own registry ([docs](https://csakaszamok.github.io/p9m/latest/configuration/)).
+
+### Changed
+
+- The Claude desktop app's menu item is **Create p9m session (local)** / **Create p9m session (`<address>`)** instead of *Create local p9m sbx* / *Create p9m sbx (`<address>`)*, and it runs `p9m-desktop.ps1 -Action session` (`create` stays as its other name). Sessions started before go on as they were, as root in the sandbox itself. The install line from `main` stops, after the sign-in and with nothing in the app changed, against a Purgatorium older than this release, and names the install line of that server's own release.
+
+### Removed
+
+- `p9m-desktop.ps1 -Action attach` and `-Action open`, and the **p9m: `<name>`** menu items they made: any of your sandboxes is picked on the page instead. Running the install line again takes those items out.
+
 ## [0.21.20] - 2026-12-13
 
 Upgrading from 0.21.19: nothing to do on a server; `docker compose pull && docker compose up -d` takes the new version number only. This release changes how the project's own tests run.

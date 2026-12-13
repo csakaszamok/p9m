@@ -69,6 +69,22 @@ describe('copySandboxDir', () => {
   })
 })
 
+describe('copySandboxDir: skip', () => {
+  // A path below the top level too: the claude-code container's authorized_keys stays out of an archive
+  it('leaves out a top-level entry and a file below one, by path, and nothing of the same name elsewhere', () => {
+    const src = tmp(), dest = path.join(tmp(), 'config')
+    fs.mkdirSync(`${src}/inner/claude-code`, { recursive: true })
+    fs.writeFileSync(`${src}/inner/claude-code/authorized_keys`, 'ssh-ed25519 AAAA\n')
+    fs.writeFileSync(`${src}/inner/claude-code/compose.yml`, 'services: {}\n')
+    fs.writeFileSync(`${src}/authorized_keys`, 'the sandbox\'s own\n')
+    fs.writeFileSync(`${src}/hold.json`, '{}')
+    copySandboxDir(src, dest, ['hold.json', 'inner/claude-code/authorized_keys'])
+    expect(fs.readdirSync(`${dest}/inner/claude-code`)).toEqual(['compose.yml'])
+    expect(fs.readFileSync(`${dest}/authorized_keys`, 'utf8')).toBe('the sandbox\'s own\n')
+    expect(fs.existsSync(`${dest}/hold.json`)).toBe(false)
+  })
+})
+
 describe('copySandboxFiles', () => {
   // The sandbox writes its ssh-host-keys folder: only the named key files go, and only regular ones
   it.runIf(symlinks)('copies only the named regular files, a private one private', () => {

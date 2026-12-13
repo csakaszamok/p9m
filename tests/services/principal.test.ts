@@ -249,10 +249,14 @@ describe('creator tokens', () => {
       ['POST', '/sandboxes'], ['GET', '/sandboxes'], ['GET', '/sandboxes/p9m-mine'], ['DELETE', '/sandboxes/p9m-mine'],
       ['POST', '/sandboxes/p9m-mine/start'], ['POST', '/sandboxes/p9m-mine/stop'], ['POST', '/sandboxes/p9m-mine/deep-sleep'],
       ['GET', '/me'], ['DELETE', '/tokens/self'],
+      // Claude desktop sessions: a request, its poll, and the container of a sandbox on its list
+      ['POST', '/desktop/sessions'], ['GET', '/desktop/sessions/abc'], ['POST', '/sandboxes/p9m-mine/claude-code'],
     ]
     const denied: Array<[string, string]> = [
       ['PATCH', '/sandboxes/x'], ['POST', '/sandboxes/x/restart'], ['POST', '/sandboxes/x/docker-keys'], ['GET', '/tokens'],
       ['DELETE', '/tokens/abc'], ['GET', '/sandboxes/summary'], ['POST', '/sandboxes/x/project-link'], ['GET', '/templates'],
+      ['GET', '/desktop/sessions'], ['DELETE', '/desktop/sessions/abc'], ['GET', '/desktop/choose'], ['POST', '/desktop/choose'],
+      ['GET', '/sandboxes/x/claude-code'], ['POST', '/sandboxes/summary/claude-code'],
     ]
     for (const [m, p] of allowed) expect(creatorTokenAllows(m, p, new Set(['summary'])), `${m} ${p}`).toBe(true)
     for (const [m, p] of denied) expect(creatorTokenAllows(m, p, new Set(['summary'])), `${m} ${p}`).toBe(false)

@@ -7,7 +7,7 @@
 | `POST` | `/sandboxes` | Create a sandbox (`name`, or none for a generated one like `k3x9q2`; optional `runtime` like `dind`, `template` like `starter` (its starter stack as it is: a `compose` text is refused), `idle_timeout` like `30m`, `deep_sleep_after` like `7d` or `off`, `ssh_keys` (extra SSH public keys for this sandbox only), `cpus` like `2`, `memory` like `4g`, `create_inner_stack: false` for no template stack) |
 | `GET` | `/sandboxes` | List all sandboxes; while [backups](backups.md) are set up on the server each has `backup`: `enabled`, `last_success`, `problem` |
 | `GET` | `/sandboxes/summary` | How many sandboxes: `quota`, `total`, `free`, `running`, `asleep`, `deep_sleep`, `archived`; your own (and `server_full`), or for the admin the whole server, `by_owner`, `server_limit` / `server_used` and `resources` (CPU in cores and memory in bytes: `used` by running sandboxes, `reserved` by their limits, `host`, and `server`, the whole host's use now, missing where it cannot be read; not with a token limited to one sandbox); for the admin while backups are set up also `backups`: the last `upkeep`, the `deleted` sandboxes whose backups are kept, and a `problem` |
-| `GET` | `/sandboxes/:name` | Get sandbox details; the Docker client certificates and key (`ca_cert`, `client_cert`, `client_key`) only with `?include_keys=true` |
+| `GET` | `/sandboxes/:name` | Get sandbox details; the Docker client certificates and key (`ca_cert`, `client_cert`, `client_key`) only with `?include_keys=true`; `claude_code`: the SSH `address` (`<raw>-claude-tcp.<domain>:443`), `user` (`agent`) and `host_keys` of its [claude-code container](claude-desktop.md#the-claude-code-container), or null before the Claude desktop app opened it |
 | `GET` | `/sandboxes/:name/compose` | The starter stack deployed into the sandbox (compose YAML), secrets masked (**Starter stack…** in the UI) |
 | `PATCH` | `/sandboxes/:name` | Change `idle_timeout` and/or `deep_sleep_after` (see [Sleep and wake](sleep-wake.md)), `cpus` and/or `memory` (see [CPU and memory](resources.md#cpu-and-memory)) |
 | `GET` | `/sandbox-name` | A free name for a new sandbox (`{"name": "k3x9q2"}`): what **New sandbox** fills in |
@@ -22,6 +22,8 @@
 | `POST` | `/device/code` | Start a device approval for `/p9m:init` (no token): `sandbox` for one of the user's, or none for a new one, from `template` (or the default; not with `sandbox`; an unknown one is `400`; `"desktop": true` alone, for the [Claude desktop app](claude-desktop.md): a creator token, see below). Answers `device_code` (the agent's secret), `user_code`, `verification_uri_complete` and `expires_in` (600) |
 | `POST` | `/device/token` | Hand in the confirmation code the approval page showed (no token; `device_code` and `code` in the body): `approved` with the same answer as `project-link` and `name`, the sandbox as the user knows it (`shop` for `p9m-shop`), once; `400` `{"status": "wrong", "tries_left"}` (5 wrong ones end it), `403` `denied`, `409` `pending`, `410` `expired` (also used or ended). The approval resets the 10 minutes. For a desktop request the answer is `{status: "approved", token, expires_at, name}`, once; an optional `previous_token` (the desktop's old token, the same user's) is revoked and its sandboxes go to the new one |
 | `GET` | `/activate` | The page where a signed-in user approves or denies a code (`?code=`): access to the named sandbox, or a new one; `POST` sends the decision, creates the new sandbox (as `POST /sandboxes`) and shows the confirmation code |
+| `GET` | `/desktop/choose` | The page where a signed-in user picks the sandbox of a [Claude desktop](claude-desktop.md) session request (`?id=`): **New sandbox** or one of their own; only the owner of the token that asked sees it (anyone else: `404`). `POST` sends the pick (see [Desktop tokens](#desktop-tokens)) |
+| `POST` | `/sandboxes/:name/claude-code` | Wake the sandbox if it sleeps and start its claude-code container if it is not running (the Claude desktop app's SSH proxy, before each connection): `{ claude_code }`; `409` at the owner's limit, `500` with the last lines when the container does not start |
 | `POST` | `/sandboxes/:name/docker-keys` | New Docker access certificates (**Enable** / **Rotate Docker keys…**); restarts the sandbox |
 | `GET` | `/sandboxes/:name/registry` | The sandbox's images in the registry, with secret-scan results |
 | `DELETE` | `/sandboxes/:name/registry/:app/:digest` | Delete one version of an image |
@@ -58,8 +60,8 @@
 | `PUT` | `/me/theme` | The web UI's theme for this account: `{"theme": "light"}`, `"dark"`, or `"system"` to follow the device again (`GET /me` returns it as `theme`, `null` when the device decides); any account may set it |
 | `GET` | `/tokens` | List your personal access tokens (`hint`: the token's start and end, e.g. `p9m_aB3x…9fQz`; null for tokens made before hints) |
 | `POST` | `/tokens` | Mint a personal access token (`name`, optional `expires_in` like `30d`/`90d`/`never`) |
-| `DELETE` | `/tokens/:id` | Revoke a personal access token |
-| `DELETE` | `/tokens/self` | Revoke the access token that makes the call (the desktop app signing out); 400 for a session or the admin token |
+| `DELETE` | `/tokens/:id` | Revoke a personal access token (a Claude desktop item's: its SSH key leaves its sandboxes' claude-code containers at once) |
+| `DELETE` | `/tokens/self` | Revoke the access token that makes the call (the desktop app signing out, its SSH key out of the claude-code containers); 400 for a session or the admin token |
 | `GET` | `/users` | Accounts (admin): first and last seen, last sign-in, sign-ins, sandboxes now and created, last API use |
 | `DELETE` | `/users/:account` | Forget an account's stats row (admin); the account and its sandboxes stay |
 
@@ -71,7 +73,10 @@ The Claude desktop app's installer gets a creator token through the device flow 
 
 - `POST /sandboxes` and `GET /sandboxes`: create one, list its own;
 - `GET /sandboxes/:name` and `DELETE /sandboxes/:name`, `POST /sandboxes/:name/start`, `/stop` and `/deep-sleep`: for the sandboxes it made;
-- `GET /me`, and `DELETE /tokens/self`.
+- `GET /me`, and `DELETE /tokens/self`;
+- `POST /desktop/sessions` (`{"ssh_key": "<the menu item's public key>"}`): a session request, `201 { id, url, expires_in }` (`400` for a missing key, one that is not a public key, or one over 8192 bytes); the owner opens `url` (`/desktop/choose`) signed in and picks **New sandbox** or one of their own; the token's list gains it, the key gets into its claude-code container, which is started in the background (woken first if it sleeps);
+- `GET /desktop/sessions/:id`: the request, with the token that started it only (any other: `404`): `{ status: pending | preparing | ready | failed }`, `ready` with `sandbox`, `name` and `claude_code`, `failed` with `error`; `410` once expired (10 minutes);
+- `POST /sandboxes/:name/claude-code`: for a sandbox it reaches, wake it if needed and bring the claude-code container back: `{ claude_code }`.
 
 Anything else is `403`. Its owner's other sandboxes are out of its reach.
 

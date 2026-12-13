@@ -1,8 +1,9 @@
 # SSH's ProxyCommand on Windows: carries a connection to a sandbox over TLS on port 443, with nothing to install.
 # From ~/.ssh/config:
 #   ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& ~/.ssh/p9m-ssh.ps1 %h"
-# As with openssl s_client, the TLS certificate is not checked: SSH's own host key says who answers.
-param([Parameter(Mandatory = $true)][string]$HostName, [int]$Port = 443)
+# As with openssl s_client, the TLS certificate is not checked: SSH's own host key says who answers. -Sandbox: the
+# sandbox's full name, which a Claude desktop menu item's entries pass on to its hostkeys action.
+param([Parameter(Mandatory = $true)][string]$HostName, [int]$Port = 443, [string]$Sandbox)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
@@ -52,12 +53,17 @@ public static class P9mSsh {
   }
 }
 '@
-# Run from a Claude desktop menu item's folder (p9m-desktop.ps1 put it there): the sandbox's SSH host keys come from
-# Purgatorium into that item's known_hosts first, so one put back from an archive is not refused for a changed key.
-# Nothing of it reaches stdout, which is ssh's connection; when it fails, ssh checks the keys it has
+# Run from a Claude desktop menu item's folder (p9m-desktop.ps1 put it there): the SSH host keys come from Purgatorium
+# into that item's known_hosts first, so a sandbox put back from an archive is not refused for a changed key. For a
+# claude-code container (<raw>-claude-tcp.<domain>) Purgatorium first wakes the sandbox and brings the container back
+# when it is not running. Nothing of it reaches stdout, which is ssh's connection; when it fails (Purgatorium refuses
+# the wake, does not answer), its reason goes to stderr, which ssh shows, the connection is tried all the same and ssh
+# checks the keys it has
 $desktop = Join-Path $PSScriptRoot 'p9m-desktop.ps1'
 $server = Join-Path $PSScriptRoot 'server'
 if ($PSScriptRoot -and (Test-Path -LiteralPath $desktop) -and (Test-Path -LiteralPath $server)) {
-  try { & $desktop -Action hostkeys -Url ([IO.File]::ReadAllText($server).Trim()) -SshHost $HostName *> $null } catch { }
+  $named = @{}
+  if ($Sandbox) { $named.Sandbox = $Sandbox }
+  try { & $desktop -Action hostkeys -Url ([IO.File]::ReadAllText($server).Trim()) -SshHost $HostName @named *> $null } catch { }
 }
 [P9mSsh]::Run($HostName, $Port)

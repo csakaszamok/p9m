@@ -1,0 +1,42 @@
+import { requirePrincipal } from '../../../../services/principal'
+import { getOwnedSandbox } from '../../../../services/access'
+import { claudeCodeInfo } from '../../../../services/claudeCode'
+import { claudeCodeUp, errorTail } from '../../../../services/claudeCodeUp'
+
+export const openapi = {
+  // The Claude desktop app's SSH proxy, before each connection
+  mcp: false,
+  summary: "Make sure the sandbox's claude-code container runs (woken first if asleep): where to connect over SSH",
+  tags: ['sandboxes'],
+  security: [{ bearerAuth: [] }],
+  responses: {
+    200: { description: '{ claude_code: { address, user, host_keys } }' },
+    401: { description: 'Unauthorized' },
+    404: { description: 'Sandbox not found (or not one this token reaches)' },
+    409: { description: 'Waking it is refused: at the owner\'s limit ({ error, reason, running }), or it is being backed up or restored' },
+    500: { description: 'The container did not start: error has the last lines' },
+  },
+}
+
+const headers = { 'Cache-Control': 'no-store' }
+
+export default async (req: Request): Promise<Response> => {
+  const p = requirePrincipal(req)
+  if (p instanceof Response) return p
+  const name = new URL(req.url).pathname.split('/')[2]
+  try { await getOwnedSandbox(p, name) } catch { return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404, headers }) }
+  try {
+    await claudeCodeUp(name)
+  } catch (err) {
+    const e = err as { code?: string; refusal?: { reason: string; limit: number; running: string[] } }
+    const msg = err instanceof Error ? err.message : String(err)
+    if (e.code === 'LIMIT' && e.refusal) return Response.json({ error: msg, reason: e.refusal.reason, limit: e.refusal.limit, running: e.refusal.running }, { status: 409, headers })
+    if (e.code === 'HELD') return Response.json({ error: msg }, { status: 409, headers })
+    const tail = errorTail(err)
+    console.error(`[claude-code] ${name} did not start: ${tail}`)
+    return Response.json({ error: tail }, { status: 500, headers })
+  }
+  const info = claudeCodeInfo(name)
+  if (!info) return Response.json({ error: 'the claude-code container has no host key' }, { status: 500, headers })
+  return Response.json({ claude_code: info }, { headers })
+}

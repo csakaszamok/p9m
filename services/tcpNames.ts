@@ -12,8 +12,9 @@ export interface InnerContainer {
   Ports: Array<{ IP?: string; PrivatePort: number; PublicPort?: number; Type: string }>
 }
 /** `port`: published in the sandbox (what the gateway connects to); `privatePort`: the container's own port,
- * i.e. which service it is; `user`: the `p9m.connect.user` label, the login the Connect… recipes use. */
-export interface TcpPort { host: string; port: number; privatePort: number; user?: string }
+ * i.e. which service it is; `user`: the `p9m.connect.user` label, the login the Connect… recipes use; `hidden`: a
+ * `p9m.hidden: "true"` container's (the claude-code container), routed like any other but not shown in the console. */
+export interface TcpPort { host: string; port: number; privatePort: number; user?: string; hidden?: true }
 
 const dash = (s: string) => s.toLowerCase().replace(/\//g, '-').replace(/_/g, '-')
 
@@ -51,6 +52,7 @@ export function tcpPortsOf(instance: string, containers: InnerContainer[], domai
     const ports = [...new Set(published.map(p => p.PublicPort!))].sort((a, b) => a - b)
     const user = ct.Labels['p9m.connect.user']
     const subdomain = subdomainOf(ct.Labels)
+    const hidden = ct.Labels['p9m.hidden'] === 'true'
     for (const port of ports) {
       const base = subdomain && ports.length > 1
         ? `${instance}-${subdomain}-port${port}`
@@ -60,7 +62,7 @@ export function tcpPortsOf(instance: string, containers: InnerContainer[], domai
       if (seen.has(host)) continue
       seen.add(host)
       const privatePort = published.find(p => p.PublicPort === port)!.PrivatePort
-      out.push({ host, port, privatePort, ...(user ? { user } : {}) })
+      out.push({ host, port, privatePort, ...(user ? { user } : {}), ...(hidden ? { hidden: true as const } : {}) })
     }
   }
   return out

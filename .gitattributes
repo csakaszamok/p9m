@@ -1,2 +1,3 @@
 *.sh text eol=lf
 .env.example text eol=lf
+images/claude-code-ssh/p9m-keys text eol=lf

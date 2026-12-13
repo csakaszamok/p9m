@@ -20,6 +20,9 @@ describe('docker-compose.yml', () => {
     expect(env.SANDBOX_MAX_IDLE_TIMEOUT).toBe('${SANDBOX_MAX_IDLE_TIMEOUT:-}')
     expect(env.SANDBOX_MAX_DEEP_SLEEP_AFTER).toBe('${SANDBOX_MAX_DEEP_SLEEP_AFTER:-}')
   })
+  it('passes the claude-code image setting to Purgatorium (empty: the release image)', () => {
+    expect(compose.services.p9m.environment?.P9M_CLAUDE_CODE_IMAGE).toBe('${P9M_CLAUDE_CODE_IMAGE:-}')
+  })
   it('passes the backup settings to Purgatorium, with the credentials folder read-only', () => {
     const p9m = compose.services.p9m as { environment?: Record<string, string>; volumes?: string[] }
     const env = p9m.environment ?? {}

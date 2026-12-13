@@ -1,7 +1,7 @@
 name: Sysbox
 
 # The sysbox runtime end to end on a Linux host: installs sysbox on the runner, starts the stack with
-# DEFAULT_RUNTIME=sysbox and runs a new sandbox, the sleep/wake, archive, streaming, copy, export and backup scripts against it. A few minutes, but
+# DEFAULT_RUNTIME=sysbox and runs a new sandbox, the sleep/wake, archive, streaming, copy, export, Claude desktop session and backup scripts against it. A few minutes, but
 # before every release: a new sandbox that never started (0.16-0.18) passed every unit test.
 on:
   # Nightly e2e starts it once a night on the newest release/* branch (and it can be run by hand there); a pull request
@@ -134,6 +134,12 @@ jobs:
       - name: tests/export-app.sh (a sandbox's app restored on a plain Docker)
         if: matrix.shard == 2
         run: bash tests/export-app.sh
+
+      # It sets P9M_CLAUDE_CODE_IMAGE in .env (the image it builds), and puts .env back at the end
+      - name: tests/claude-code-container.sh (Claude desktop sessions over SSH in the claude-code container)
+        if: matrix.shard == 1
+        timeout-minutes: 30
+        run: bash tests/claude-code-container.sh
 
       # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
       - name: tests/backup.sh (backed up, restored in place and as new, Purgatorium killed meanwhile, a lost server restored)

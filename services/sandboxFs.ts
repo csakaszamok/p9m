@@ -71,7 +71,7 @@ export function writeSandboxFileAtomic(base: string, rel: string, data: string, 
  * Copies a sandbox's directory for Purgatorium's own keeping (the archive): real folders, made 0700, and regular files
  * only, made 0600 (0644 if the source was readable by others: nothing secret). Root in a sandbox (under Kata, host
  * root) may have planted setuid files, device nodes, FIFOs or symlinks there; none is copied or re-armed. `skip` names
- * top-level entries to leave out.
+ * entries to leave out, by their path below `src` (`hold.json`, `inner/claude-code/authorized_keys`).
  */
 export function copySandboxDir(src: string, dest: string, skip: string[]): void {
   fs.mkdirSync(dest, { mode: 0o700 })
@@ -79,7 +79,7 @@ export function copySandboxDir(src: string, dest: string, skip: string[]): void 
     if (skip.includes(name)) continue
     const from = path.join(src, name), to = path.join(dest, name)
     const st = fs.lstatSync(from)
-    if (st.isDirectory()) copySandboxDir(from, to, [])
+    if (st.isDirectory()) copySandboxDir(from, to, skip.filter(s => s.startsWith(`${name}/`)).map(s => s.slice(name.length + 1)))
     else if (st.isFile()) copyRegularFile(from, to)
   }
 }

@@ -3,6 +3,8 @@ import { issueProjectLink, projectLinkAnswer } from '../../../services/projectLi
 import { createCreatorToken, resolveToken, revokeToken } from '../../../services/tokens'
 import { rawNameOf } from '../../../services/naming'
 import { addSandboxKey, sandboxOwner } from '../../../services/sandboxSsh'
+import { moveClaudeCodeKeys } from '../../../services/claudeCode'
+import { MAX_SSH_KEY } from '../../../services/sshKeys'
 
 export const openapi = {
   // No auth: the device code and the confirmation code (both in the body, never a URL) are the secret
@@ -11,7 +13,7 @@ export const openapi = {
   tags: ['device'],
   responses: {
     200: { description: '{ status: approved, sandbox, name, url, expires_in, command, context_commands }, once; name: the sandbox as the user knows it (in its addresses, in /p9m:init). For a desktop request: { status: approved, token, expires_at, name }, once: a creator token. previous_token (optional): the desktop\'s old creator token, which the new one replaces, keeping its sandboxes. A desktop request for a sandbox (to open it): previous_token is required, the new token reaches that sandbox too, ssh_key (optional, the desktop\'s public key) gets into it, and the answer adds sandbox (its full name)' },
-    400: { description: 'device_code or code missing, previous_token or ssh_key not a string, ssh_key not a public key, a desktop request for a sandbox without the desktop\'s own previous_token, or { status: wrong, tries_left }: not the code (5 wrong ones end the request)' },
+    400: { description: 'device_code or code missing, previous_token or ssh_key not a string, ssh_key not a public key or over 8192 bytes, a desktop request for a sandbox without the desktop\'s own previous_token, or { status: wrong, tries_left }: not the code (5 wrong ones end the request)' },
     403: { description: '{ status: denied }' },
     409: { description: '{ status: pending }: not approved yet' },
     410: { description: '{ status: expired }: unknown, expired, used, or too many wrong codes' },
@@ -28,6 +30,7 @@ export default async (req: Request): Promise<Response> => {
   if (typeof code !== 'string' || !code.trim()) return Response.json({ error: 'code is required: the confirmation code the approval page showed' }, { status: 400, headers })
   if (previous_token !== undefined && typeof previous_token !== 'string') return Response.json({ error: 'previous_token must be a string' }, { status: 400, headers })
   if (ssh_key !== undefined && typeof ssh_key !== 'string') return Response.json({ error: 'ssh_key must be a string' }, { status: 400, headers })
+  if (typeof ssh_key === 'string' && Buffer.byteLength(ssh_key) > MAX_SSH_KEY) return Response.json({ error: `ssh_key: longer than ${MAX_SSH_KEY} bytes` }, { status: 400, headers })
   const r = redeemDevice(device_code, code)
   if (r.status === 'expired') return Response.json(r, { status: 410, headers })
   if (r.status === 'denied') return Response.json(r, { status: 403, headers })
@@ -43,6 +46,8 @@ export default async (req: Request): Promise<Response> => {
       if ('error' in added) return Response.json({ error: `ssh_key: ${added.error}` }, { status: 400, headers })
     }
     const { token, info } = createCreatorToken(r.owner, new Date(), [...new Set([...previous.creator, r.sandbox])])
+    // The item's key in claude-code containers goes over to the new token before the old one is revoked
+    moveClaudeCodeKeys(previous.id, info.id, previous.creator)
     revokeToken(previous.id)
     return Response.json({ status: 'approved', token, expires_at: info.expires_at, name: info.name, sandbox: r.sandbox }, { headers })
   }
@@ -51,7 +56,10 @@ export default async (req: Request): Promise<Response> => {
     const previous = previous_token ? resolveToken(previous_token) : null
     const mine = previous?.creator && previous.owner === r.owner ? previous : null
     const { token, info } = createCreatorToken(r.owner, new Date(), mine?.creator ?? [])
-    if (mine) revokeToken(mine.id)
+    if (mine) {
+      moveClaudeCodeKeys(mine.id, info.id, mine.creator ?? [])
+      revokeToken(mine.id)
+    }
     return Response.json({ status: 'approved', token, expires_at: info.expires_at, name: info.name }, { headers })
   }
   if (!r.sandbox) return Response.json({ status: 'expired' }, { status: 410, headers })

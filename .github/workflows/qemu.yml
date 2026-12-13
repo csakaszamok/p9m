@@ -121,6 +121,12 @@ jobs:
         if: matrix.shard == 1
         run: bash tests/clone-sandbox.sh
 
+      # It sets P9M_CLAUDE_CODE_IMAGE in .env (the image it builds), and puts .env back at the end
+      - name: tests/claude-code-container.sh (Claude desktop sessions over SSH in the claude-code container)
+        if: matrix.shard == 1
+        timeout-minutes: 30
+        run: bash tests/claude-code-container.sh
+
       - name: tests/export-app.sh (a sandbox's app restored on a plain Docker)
         if: matrix.shard == 3
         run: bash tests/export-app.sh

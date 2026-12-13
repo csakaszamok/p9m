@@ -823,7 +823,9 @@ describe('archiveSandbox', () => {
   it('copies the config, and of its SSH host keys only the key files, into an archive only its owner can read', async () => {
     vi.mocked(fs.mkdirSync).mockClear()
     const archive = await sandboxService.archiveSandbox(name)
-    expect(copySandboxDir).toHaveBeenCalledWith(dir, `${archive}/config`, ['ssh-host-keys', 'hold.json', 'backup.json', 'backup-manifest.json'])
+    // Not the claude-code container's authorized_keys: one put back by hand would let in keys of tokens that no longer
+    // reach it, until the next connection made the file again
+    expect(copySandboxDir).toHaveBeenCalledWith(dir, `${archive}/config`, ['ssh-host-keys', 'hold.json', 'backup.json', 'backup-manifest.json', 'inner/claude-code/authorized_keys'])
     // A sandbox put back by hand keeps its host keys: its SSH clients' known_hosts still fit
     expect(copySandboxFiles).toHaveBeenCalledWith(`${dir}/ssh-host-keys`, `${archive}/config/ssh-host-keys`, [
       'ssh_host_ed25519_key', 'ssh_host_ed25519_key.pub', 'ssh_host_ecdsa_key', 'ssh_host_ecdsa_key.pub', 'ssh_host_rsa_key', 'ssh_host_rsa_key.pub'])

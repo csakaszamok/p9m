@@ -13,7 +13,7 @@ import { subdomainOf } from './subdomain'
  * allow_invalid: that label is not valid (so: nobody listed); allow_ignored: p9m.allow on an app that is not invited */
 type Allow = { allow?: string[]; allow_invalid?: true; allow_ignored?: true; subdomain?: string }
 export interface AppLink extends Allow { url: string; port: number; service: string; project?: string; access: Access; access_invalid?: true }
-type AppName = Allow & { port: number; service: string; project?: string; access: Access; access_invalid?: true }
+type AppName = Allow & { hidden?: true; port: number; service: string; project?: string; access: Access; access_invalid?: true }
 export interface AppLinkDeps {
   domains: (name: string) => Promise<string[]>
   containers: (name: string) => Promise<InnerContainer[]>
@@ -33,7 +33,8 @@ export type AccessMap = Record<string, Access>
 /** Each invited app's p9m.allow by its link name; an app with none (or not invited) is not in it */
 export type AllowMap = Record<string, string[]>
 
-/** Link names (no domain, lowercase) → host port and app name (compose service, else container name),
+/** (p9m.hidden: "true" entries are marked hidden: they count for access, not as links.)
+ * Link names (no domain, lowercase) → host port and app name (compose service, else container name),
  * for TCP ports published on all interfaces. A port bound to 127.0.0.1 (or any one address) has no name. */
 export function publicAppNames(instance: string, containers: InnerContainer[]): Map<string, AppName> {
   const out = new Map<string, AppName>()
@@ -49,7 +50,7 @@ export function publicAppNames(instance: string, containers: InnerContainer[]): 
       : pa.invalid ? { allow_invalid: true } : pa.allow.length ? { allow: pa.allow } : {}
     for (const port of ports) {
       const name = frpcName(instance, c.Labels, c.Names[0] ?? '', port).toLowerCase()
-      if (!out.has(name)) out.set(name, { port, service, ...(project ? { project } : {}), access: a.access, ...(a.invalid ? { access_invalid: true as const } : {}), ...allow, ...(sub && /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(sub) ? { subdomain: sub } : {}) })
+      if (!out.has(name)) out.set(name, { port, service, ...(c.Labels['p9m.hidden'] === 'true' ? { hidden: true as const } : {}), ...(project ? { project } : {}), access: a.access, ...(a.invalid ? { access_invalid: true as const } : {}), ...allow, ...(sub && /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(sub) ? { subdomain: sub } : {}) })
     }
   }
   return out
@@ -172,7 +173,9 @@ async function readLinks(name: string, d: AppLinkDeps): Promise<AppLink[]> {
     if (allowed.size) { d.rememberAccess(name, accessMapOf(allowed)); d.rememberAllow(name, allowMapOf(allowed)) }
     for (const url of domains) {
       const hit = allowed.get(url.toLowerCase().split('.')[0])
-      if (hit) links.push({ url, ...hit })
+      // p9m.hidden (the claude-code container) is no app in the console, but stays in the access map: it is still
+      // reachable by its HTTP name, which must keep asking for its level
+      if (hit && !hit.hidden) links.push({ url, ...hit })
     }
     // Not an empty answer: frps has none until frpc registers, right after a wake
     if (links.length) d.remember(name, links)

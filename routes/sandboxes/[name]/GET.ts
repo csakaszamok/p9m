@@ -7,6 +7,7 @@ import { publicTcpPorts, rememberedTcpPorts } from '../../../services/tcpNames'
 import { sleepSettingsOf } from '../../../services/sleepSettings'
 import { rawNameOf } from '../../../services/naming'
 import { sshKeyCount, hasGeneratedKey, sshHostKeys } from '../../../services/sandboxSsh'
+import { claudeCodeInfo } from '../../../services/claudeCode'
 import { limitsOf } from '../../../services/resourceSettings'
 import { usageOf } from '../../../services/usageSampler'
 import { diskOf } from '../../../services/diskUsage'
@@ -31,7 +32,7 @@ export const openapi = {
   security: [{ bearerAuth: [] }],
   parameters: [{ name: 'include_keys', in: 'query', required: false, description: "true: also the Docker client certificates and private key (ca_cert, client_cert, client_key). Leave it out for an agent: the Claude Code plugin's setup_project_dir writes them to disk without them passing through the model", schema: { type: 'boolean' } }],
   responses: {
-    200: { description: 'Sandbox record (the Docker client keys only with include_keys=true); apps: each link with answers true/false (null when not running) and access (p9m.access: public, domain, invited or owner; access_invalid when its label is not one; for invited, allow: its p9m.allow, allow_invalid when that label is not valid, invited_needs_hub when the Hub is off; allow_ignored: p9m.allow on an app that is not invited); apps_stale: true when the sandbox runs but did not answer just now (a busy server), and apps are the ones it last had; starting: true after it started, until its apps have all answered (at most 90 s): one that does not answer yet is on its way; mounts: the host folders mounted into it (the admin also gets host_mount_roots); app_names: the names without its prefix the admin granted it (app_names_inactive: those that clash now, with the reason); apps[].also: the short addresses an app answers at; last_prune: { at, line } of the last \"[p9m-prune]\" line its container logged when it stopped (what the cleaning of its inner Docker freed), or null; created_in_ms: how long its create took, until its apps answered (none for one made before 0.18.2); backup (only while backups are on on the server): { enabled, last_success, problem, note }, the rest in GET /sandboxes/:name/backups' },
+    200: { description: 'Sandbox record (the Docker client keys only with include_keys=true); apps: each link with answers true/false (null when not running) and access (p9m.access: public, domain, invited or owner; access_invalid when its label is not one; for invited, allow: its p9m.allow, allow_invalid when that label is not valid, invited_needs_hub when the Hub is off; allow_ignored: p9m.allow on an app that is not invited); apps_stale: true when the sandbox runs but did not answer just now (a busy server), and apps are the ones it last had; starting: true after it started, until its apps have all answered (at most 90 s): one that does not answer yet is on its way; mounts: the host folders mounted into it (the admin also gets host_mount_roots); app_names: the names without its prefix the admin granted it (app_names_inactive: those that clash now, with the reason); apps[].also: the short addresses an app answers at; claude_code: { address, user, host_keys } of its claude-code container (the SSH session of the Claude desktop app; address <raw>-claude-tcp.<domain>:443, user agent, host_keys the public host key lines to trust), or null until the files of that container are prepared; last_prune: { at, line } of the last \"[p9m-prune]\" line its container logged when it stopped (what the cleaning of its inner Docker freed), or null; created_in_ms: how long its create took, until its apps answered (none for one made before 0.18.2); backup (only while backups are on on the server): { enabled, last_success, problem, note }, the rest in GET /sandboxes/:name/backups' },
     401: { description: 'Unauthorized' },
     404: { description: 'Sandbox not found' }
   }
@@ -57,8 +58,9 @@ export default async (req: Request): Promise<Response> => {
       delete info.starting
       await markStarted(name)
     }
-    // Asleep: the ports it had when it last ran (a connection wakes it)
-    const tcp = sandbox.status === 'running' ? await publicTcpPorts(name).catch(() => []) : rememberedTcpPorts(name) ?? []
+    // Asleep: the ports it had when it last ran (a connection wakes it). Not a hidden container's (the claude-code
+    // container's SSH, which is in claude_code): routed, but no row of the console
+    const tcp = (sandbox.status === 'running' ? await publicTcpPorts(name).catch(() => []) : rememberedTcpPorts(name) ?? []).filter(p => !p.hidden)
     const tcp_urls = tcp.map(p => `${p.host}:443`)
     // port: the container's own port, so a client can tell Postgres from SSH (the name may not say)
     const tcp_addresses = tcp.map(p => ({ address: `${p.host}:443`, port: p.privatePort, ...(p.user ? { user: p.user } : {}) }))
@@ -75,7 +77,7 @@ export default async (req: Request): Promise<Response> => {
     const config = backupConfig()
     const ssh = sandbox.ssh ? { address: `${rawNameOf(name) ?? name}-shell-tcp.${domain}:443`, user: 'root', keys: sshKeyCount(name), generated_key: hasGeneratedKey(name), host_keys: sshHostKeys(name) } : null
     // Being created: its half-made containers would read as asleep or deep sleep
-    return Response.json({ ...info, ...(isCreating(name) ? { status: 'creating' } : {}), ...(await sleepTimes(name)), idle_timeout: sleepSettingsOf(name).idle_timeout ?? null, tcp_urls, tcp_addresses, apps, ssh, docker_access: dockerAccessInfo(name, sandbox.status), limits: limitsOf(name), disk: diskOf(name), usage: sandbox.status === 'running' ? usageOf(name) : null, hub, last_running_at: last.at, last_running_estimated: last.estimated, last_prune, mounts: mountsOf(name), app_names: readGrants(name), app_names_inactive: inactiveGrants(name), ...(p.role === 'admin' ? { host_mount_roots: hostMountRoots() } : {}), ...(config ? { backup: backupBrief(name, saidFor(p, config)) } : {}) })
+    return Response.json({ ...info, ...(isCreating(name) ? { status: 'creating' } : {}), ...(await sleepTimes(name)), idle_timeout: sleepSettingsOf(name).idle_timeout ?? null, tcp_urls, tcp_addresses, apps, ssh, claude_code: claudeCodeInfo(name), docker_access: dockerAccessInfo(name, sandbox.status), limits: limitsOf(name), disk: diskOf(name), usage: sandbox.status === 'running' ? usageOf(name) : null, hub, last_running_at: last.at, last_running_estimated: last.estimated, last_prune, mounts: mountsOf(name), app_names: readGrants(name), app_names_inactive: inactiveGrants(name), ...(p.role === 'admin' ? { host_mount_roots: hostMountRoots() } : {}), ...(config ? { backup: backupBrief(name, saidFor(p, config)) } : {}) })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'error'
     if (msg.includes('not found')) return Response.json({ error: msg }, { status: 404 })

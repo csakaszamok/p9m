@@ -42,6 +42,7 @@ function save(list: TokenRecord[]): void {
   writeFileAtomic(file(), JSON.stringify(list, null, 2))
 }
 
+const expired = (t: TokenRecord, now: Date) => !!t.expires_at && Date.parse(t.expires_at) <= now.getTime()
 const sha256 = (t: string) => crypto.createHash('sha256').update(t).digest('hex')
 const toInfo = ({ hash: _hash, sandbox, hint, kind, sandboxes, ...rest }: TokenRecord): TokenInfo => ({ ...rest, sandbox: sandbox ?? null, hint: hint ?? null, kind: kind ?? null, sandboxes: sandboxes ? [...sandboxes] : null })
 
@@ -107,6 +108,22 @@ export function forgetSandbox(sandbox: string): void {
   if (changed) save(list)
 }
 
+/**
+ * The ids of the creator tokens that reach this sandbox now: unexpired, with it on their list. Whose keys its
+ * claude-code container takes. An unreadable store throws, so that no key list is ever made from nothing.
+ */
+export function creatorTokensOf(sandbox: string, now = new Date()): Set<string> {
+  return new Set(load()
+    .filter(t => t.kind === 'creator' && t.sandboxes?.includes(sandbox) && !expired(t, now))
+    .map(t => t.id))
+}
+
+/** The token is there and unexpired (revoked ones are gone from the store) */
+export function tokenIsLive(id: string, now = new Date()): boolean {
+  const t = load().find(r => r.id === id)
+  return !!t && !expired(t, now)
+}
+
 export function listTokens(owner?: string): TokenInfo[] {
   return load().filter(t => owner === undefined || t.owner === owner).map(toInfo)
 }
@@ -126,7 +143,7 @@ export function resolveToken(token: string, now = new Date()): ResolvedToken | n
   const hash = sha256(token)
   const record = list.find(t => t.hash === hash)
   if (!record) return null
-  if (record.expires_at && Date.parse(record.expires_at) <= now.getTime()) return null
+  if (expired(record, now)) return null
   const last = record.last_used_at ? Date.parse(record.last_used_at) : 0
   if (now.getTime() - last >= LAST_USED_RESOLUTION_MS) {
     record.last_used_at = now.toISOString()

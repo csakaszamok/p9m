@@ -7,6 +7,9 @@ const MAX_KEYS = 20
 const CONTROL = /[\x00-\x1f\x7f]/
 const CONTROL_ALL = /[\x00-\x1f\x7f]/g
 
+/** The most bytes a public key handed in may have (an RSA-16384 key is ~2.8 KB); a longer one is refused unread */
+export const MAX_SSH_KEY = 8192
+
 export interface ParsedKey { type: string; base64: string; comment: string; fingerprint: string; line: string }
 interface KeyRecord { id: string; owner: string; name: string; key: string; type: string; fingerprint: string; created_at: string }
 export type SshKeyInfo = Pick<KeyRecord, 'id' | 'name' | 'type' | 'fingerprint' | 'created_at'>
