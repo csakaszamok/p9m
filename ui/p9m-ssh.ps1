@@ -55,7 +55,7 @@ public static class P9mSsh {
 '@
 # Run from a Claude desktop menu item's folder (p9m-desktop.ps1 put it there): the SSH host keys come from Purgatorium
 # into that item's known_hosts first, so a sandbox put back from an archive is not refused for a changed key. For a
-# claude-code container (<raw>-claude-tcp.<domain>) Purgatorium first wakes the sandbox and brings the container back
+# claude-code container (<raw>-claude-code-tcp.<domain>) Purgatorium first wakes the sandbox and brings the container back
 # when it is not running. Nothing of it reaches stdout, which is ssh's connection; when it fails (Purgatorium refuses
 # the wake, does not answer), its reason goes to stderr, which ssh shows, the connection is tried all the same and ssh
 # checks the keys it has

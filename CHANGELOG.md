@@ -4,6 +4,16 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+Upgrading from 0.21.22: `docker compose pull && docker compose up -d`, then rerun the Claude desktop app's install line once on each computer. Sessions saved in the app before that fail until it is rerun.
+
+### Changed
+
+- **The claude-code container's SSH address is `<sandbox>-claude-code-tcp.<domain>`** (was `<sandbox>-claude-tcp.<domain>`), and the Claude desktop app saves a session under it: `agent@<sandbox>-claude-code-tcp.<domain>`, a real name with no alias in between. A running container takes the new address at its next connection (it is recreated; its home stays). The install moves the sessions saved by 0.21.21 to it. The install line stops, changing nothing, against a Purgatorium that does not have this address yet (0.21.21-0.21.22): upgrade the server first. `POST /desktop/sessions` without a key says `claude_code_subdomain`. `claude_code.address` in `GET /sandboxes/:name` changes with it.
+
+### Fixed
+
+- **A saved Claude desktop session could reach the Purgatorium server's own SSH** and ask for its sign-in (for example a *Verification code*). This happened when the session's entry in the item's SSH config was missing (uninstalled, or saved by an install before 0.21.19 as `root@<sandbox>-claude-code.<domain>`). The name was then looked up in DNS, where `*.<domain>` is the server. Now the item's SSH config ends with entries that carry any container address there over TLS, and close off the names older installs saved: such a session fails with a line saying to start a new one, and connects nowhere. After uninstall, `~/.ssh/p9m-desktop-removed` does the same, and says p9m was removed. Sessions of 0.21.10-0.21.12 (`<sandbox>-shell-tcp.<domain>`) are not covered: archive them in the app. See [Claude desktop app](https://csakaszamok.github.io/p9m/latest/claude-desktop/#ssh).
+
 ## [0.21.22] - 2026-12-13
 
 Upgrading from 0.21.21: nothing to do on a server; `docker compose pull && docker compose up -d` takes the new version number only. The Claude desktop app's install line through `iex` works again (see below).
