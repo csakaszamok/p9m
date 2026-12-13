@@ -38,6 +38,9 @@ services:
       # root in a dind sandbox can reach the host
       ALLOWED_RUNTIMES: ${ALLOWED_RUNTIMES:-}
       DEFAULT_TEMPLATE: ${DEFAULT_TEMPLATE:-empty}
+      # The image of a sandbox's claude-code container (the Claude desktop app's sessions); empty: this release's
+      # ghcr.io/csakaszamok/p9m-claude-code-ssh. Pulled by the sandbox's own Docker when it does not have it
+      P9M_CLAUDE_CODE_IMAGE: ${P9M_CLAUDE_CODE_IMAGE:-}
       # off: never ask GitHub for the star and fork counts in the topbar
       GITHUB_STATS: ${GITHUB_STATS:-on}
       # off: no GitHub card in the topbar at all

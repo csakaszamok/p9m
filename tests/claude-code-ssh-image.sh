@@ -43,6 +43,12 @@ v=$(agent "$work/client" docker version --format '{{.Server.Version}}') || fail 
 [ -n "$v" ] || fail "docker version printed nothing"
 ok "docker version: $v"
 
+# A command over SSH, not a login shell (as the Claude desktop app starts its own): the image's PATH, not sshd's
+agent "$work/client" 'command -v claude && command -v docker && docker ps' >/dev/null \
+  || fail "claude or docker is not on a session's PATH: $(agent "$work/client" 'echo "$PATH"')"
+case ":$(agent "$work/client" 'echo "$PATH"'):" in *:/home/agent/.local/bin:*) ;; *) fail "no ~/.local/bin on the PATH" ;; esac
+ok "claude and docker on a session's PATH"
+
 agent "$work/client" sudo -n true || fail "sudo -n true"
 ok "sudo -n"
 

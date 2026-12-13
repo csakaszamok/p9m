@@ -196,6 +196,12 @@ jobs:
         if: matrix.shard == 3
         run: bash tests/isolation.sh
 
+      # It sets P9M_CLAUDE_CODE_IMAGE in .env (the image it builds), and puts .env back at the end
+      - name: tests/claude-code-container.sh (Claude desktop sessions over SSH in the claude-code container)
+        if: matrix.shard == 1
+        timeout-minutes: 30
+        run: bash tests/claude-code-container.sh
+
       # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
       - name: tests/backup.sh (backed up, restored in place and as new, Purgatorium killed meanwhile, a lost server restored)
         if: matrix.shard == 1

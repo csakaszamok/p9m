@@ -1,6 +1,6 @@
 # Claude desktop app
 
-On Windows, the Claude desktop app can make a sandbox and work in it: **Create local p9m sbx** in the environment menu, under the prompt box. The agent then runs in the sandbox, over SSH.
+On Windows, the Claude desktop app can open its sessions in a Purgatorium sandbox: **Create p9m session (local)** in the environment menu, under the prompt box. Your browser asks which sandbox, a new one or one of yours, and the session runs over SSH in that sandbox's claude-code container, which has Claude Code and the sandbox's own Docker.
 
 ## Set up
 
@@ -20,9 +20,9 @@ For one elsewhere, with its address, as in your browser:
 
 The line prints a link and a code, and opens the link in your browser. Sign in to Purgatorium there if you have not, and approve the code. The page then shows a confirmation code: type it into PowerShell. No token to make first.
 
-The token the line gets stays on your computer, encrypted by Windows for your account. It can only make sandboxes, and reach, sleep, wake and delete the ones it made. It lasts 90 days; then run the line again (it keeps the sandboxes it made).
+The token the line gets stays on your computer, encrypted by Windows for your account. It can only make sandboxes, and reach, sleep, wake and delete the ones it made or you opened with it. It lasts 90 days; then run the line again (it keeps the sandboxes it made).
 
-Each address is a menu item of its own, so a laptop can have both: *Create local p9m sbx* and *Create p9m sbx (p9m.example.com)*. `-Name "office sbx"` at the end gives an item another name; the app puts *Create* in front of it. The same address again replaces its item (a new sign-in, a newer script).
+Each address is a menu item of its own, so a laptop can have both: *Create p9m session (local)* and *Create p9m session (p9m.example.com)*. `-Name "office"` at the end gives an item another name; the app puts *Create* in front of it. The same address again replaces its item (a new sign-in, a newer script), and takes out the items an older install made for that address (*Create local p9m sbx*, *p9m: <name>*).
 
 What it changes: an `sshHostCommands` entry in `~/.claude/settings.json` (the file as it was is kept as `settings.json.p9m-backup`), an `Include` on top of `~/.ssh/config`, and a folder of its own in `~/.p9m-desktop`, with an SSH key made there and the token. To take an item out, the same line with its `-Url` and `-Action uninstall`:
 
@@ -55,17 +55,34 @@ Change them in Docker Desktop and **Apply & restart**; networks that exist keep 
 
 ## Use
 
-Open the environment menu and choose **Create local p9m sbx**. It takes a minute or two; then the app asks whether you trust the folder (`~/project`). The sandbox's SSH host key is not asked about: it comes from Purgatorium, and the SSH proxy asks Purgatorium again before each connection (`p9m-desktop.ps1 -Action hostkeys`, with the item's sign-in, over Purgatorium's own HTTPS), so a sandbox put back from an archive or made again with new keys connects without a changed-key error. An item installed before 0.21.18 does this once its install line is run again. The app connects to `root@<sandbox>-claude-code.<domain>.invalid`: a name only in the item's own SSH config, which carries it to the sandbox's SSH address (`<sandbox>-shell-tcp.<domain>`). No DNS answers a `.invalid` name, so a connection that does not go through that config fails instead of reaching what `*.<domain>` points at, the Purgatorium server itself. Sandboxes made before 0.21.19 keep their `<sandbox>-claude-code.<domain>` name, and their sessions go on. Do not add a sandbox in the app by hand (**Add SSH connection**): open it as below. The sandbox gets `/etc/claude-code/CLAUDE.md`, which Claude Code reads in every session: the user's browser cannot reach the sandbox's `localhost`, so it gives the app's public address and says how a port gets one. **Create another local p9m sbx** makes the next one; sessions in the earlier ones go on.
+Open the environment menu and choose **Create p9m session (local)**. Your browser opens Purgatorium's **Open a Claude session** page (sign in first if you have not): pick **New sandbox**, or one of your own sandboxes, running or asleep. The page lists only your own sandboxes, also for an admin, and only for the account the item signed in with: to anyone else the link shows nothing. It works for 10 minutes; the item waits 9 for your pick.
 
-### A sandbox you already have
+Then the item's SSH key goes into that sandbox's claude-code container, the item's token reaches the sandbox, and the container is started; a sleeping sandbox is woken first. The first time in a sandbox, its Docker pulls the container's image, which takes a minute or two. Then the app asks whether you trust the folder (`~/project`), and the session runs. **Create another p9m session (local)** opens the page again, for another session in the same sandbox or in another one; the sessions that run go on.
 
-A sandbox the item did not make, e.g. one from the console or `/p9m:init`, gets a menu item of its own once you open it, in PowerShell, with the item's `-Url` and the sandbox's name as the console shows it:
+If it fails, **View details** says why in its last line: for example Purgatorium's own message when you have as many sandboxes running as you may, that the sign-in expired (run the install line again), or that no sandbox was picked in time (choose the item again).
 
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/main/scripts/p9m-desktop.ps1))) -Action attach -Sandbox shop -Url https://p9m.example.com
-```
+### The claude-code container
 
-The browser asks you to approve it (a code, as at install). Approving gives the item's token this sandbox too and puts the item's SSH key into it (beside your account's keys; deleting the key from the sandbox's `ssh-extra-keys` takes it out). Then **p9m: shop** is in the environment menu: choosing it wakes the sandbox if it sleeps and starts a session there, and every session after that, in any folder of the sandbox. `list`, `sleep`, `wake` and `delete` know it from then on; `delete` and `uninstall` take its menu item out too. You can open only your own sandboxes (an admin: any).
+Each sandbox the app opens gets one: `p9m-claude-code`, a container on the sandbox's own Docker, from Purgatorium's image `ghcr.io/csakaszamok/p9m-claude-code-ssh`. That is Docker's `docker/sandbox-templates:claude-code` (Claude Code, the Docker command line, git, gh, Node.js, Python, Go and Java) with an SSH server added. In it:
+
+- You are `agent`, with `sudo` and no password.
+- `docker` is the sandbox's own Docker: what the agent runs is a container of the sandbox, and a port it publishes on all interfaces (`-p 8080:8080`) gets the sandbox's public address, as any app's port does ([App access](app-access.md)).
+- `~/project` is the sandbox's `/root/project`, which the console's [files](files.md) and the sandbox's other containers see too.
+- `/etc/claude-code/CLAUDE.md`, which Claude Code reads in every session, tells the agent that you are on another computer: never a `localhost` address but the app's public address, and how a port gets one.
+
+What is kept: `~/project` is the sandbox's own folder, and the rest of the home folder is a volume of the container (`p9m-claude_home`), kept when the container is made again. Anything else the agent changes in the container itself (a package installed with `apt`) is gone once the container is made again. Sleep keeps it all: the container stops and starts with the sandbox.
+
+The container is not among the sandbox's apps in the console. Removing it (`docker rm -f p9m-claude-code` in the sandbox) does no harm: the next connection brings it back.
+
+### SSH
+
+The app connects to `agent@<sandbox>-claude.<domain>.invalid`: a name only in the item's own SSH config, which carries it to the container's SSH address, `<sandbox>-claude-tcp.<domain>` on port 443, through Purgatorium's TLS gateway. No DNS answers a `.invalid` name, so a connection that does not go through that config fails instead of reaching what `*.<domain>` points at, the Purgatorium server itself.
+
+Before each connection the SSH proxy asks Purgatorium (with the item's sign-in, over Purgatorium's own HTTPS) to wake the sandbox if it sleeps and to start the container if it is not running, and takes the container's SSH host key into the item's `known_hosts`. So there is no host key to confirm, and no changed-key error for a sandbox put back from an archive. A sleeping sandbox connects this way within two minutes.
+
+The container takes keys only: those of the items that opened the sandbox. A second computer's item adds its own, and neither replaces the other. Root cannot log in. Do not add a sandbox in the app by hand (**Add SSH connection**): open it from the menu item.
+
+Sessions started before this version (as `root@<sandbox>-claude-code.<domain>.invalid`, in the sandbox itself) go on as they were.
 
 The app never deletes a sandbox. Before you delete one, archive its sessions in the app, or the app keeps trying to connect to it.
 
@@ -84,5 +101,3 @@ $p9m = [scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/
 `list` prints each sandbox's name, its state and the name the app connects to. `-Sandbox` takes the name `list` shows. `delete` asks first (`-Yes` does not), and archives the sandbox as Purgatorium does ([Delete = archive](archive.md)).
 
 You may have only so many sandboxes running at once (your limit in Purgatorium). At the limit, a new one is refused, and so is waking one; put another to sleep with `sleep`, and its place is free. A sleeping sandbox keeps its files.
-
-If the item is there but fails, **View details** says why, e.g. that Purgatorium is not running, the sign-in expired (run the install line again), or you have as many sandboxes as you may.
