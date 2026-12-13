@@ -337,7 +337,14 @@ info "5b. The second token revoked (DELETE /tokens/self, as uninstall does), the
 [ "$(as "$T2" DELETE /tokens/self)" = 200 ] || fail "DELETE /tokens/self with the second token: $(body)"
 code=$(as "$T1" POST "/sandboxes/$SB/claude-code")
 [ "$code" = 200 ] || fail "the proxy's call after the revoke: $code $(body)"
-! sbx "$SB" grep -q p9m-e2e-key2 /inner/claude-code/authorized_keys || fail "the revoked token's key is still in authorized_keys"
+# A qemu VM sees /inner through virtiofsd --cache=auto: a name it looked up stays cached up to about 1 s, so the
+# file the revoke replaced can still be read there for that long. Up to 10 s, then the login itself must fail.
+gone=
+for _ in $(seq 1 10); do
+  if ! sbx "$SB" grep -q p9m-e2e-key2 /inner/claude-code/authorized_keys; then gone=1; break; fi
+  sleep 1
+done
+[ -n "$gone" ] || fail "the revoked token's key is still in authorized_keys after 10 s"
 if on "$RAW" "$TMP/key2" true 2>/dev/null; then fail "the revoked token's key still logs in"; fi
 connect "$RAW" "$TMP/key1"
 pass "The revoked token's key no longer gets in; the first one's still does"
