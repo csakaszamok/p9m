@@ -476,7 +476,7 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       const r = await signIn('abcd-efgh\n', 'install', '-Url', url)
       expect(r.code).toBe(1)
       const said = r.err.trim().split(/\r?\n/).pop()!
-      expect(said).toBe(`this Purgatorium (0.21.20) is older than this install line, which needs Claude desktop sessions on the server: nothing in the Claude desktop app was changed. Upgrade it, or use the install line of its own release: & ([scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/v0.21.20/scripts/p9m-desktop.ps1))) -Url ${url}`)
+      expect(said).toBe(`this Purgatorium (0.21.20) is older than this install line, which needs Claude desktop sessions on the server: nothing in the Claude desktop app was changed, but the sign-in token was saved for the item you have (-Action uninstall revokes it and takes the item out; otherwise it expires by itself after 90 days). Upgrade it, or use the install line of its own release: & ([scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/v0.21.20/scripts/p9m-desktop.ps1))) -Url ${url}`)
       expect(r.out + r.err).not.toContain(SECRET)
       // The probe went with the new token
       const probe = seen.find(s => s.method === 'POST' && s.url === '/desktop/sessions')!

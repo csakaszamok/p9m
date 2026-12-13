@@ -436,7 +436,7 @@ function Test-P9mSessions($Secret) {
     $line = "https://raw.githubusercontent.com/csakaszamok/p9m/$tag/scripts/p9m-desktop.ps1"
     if ($Id -eq 'p9m-local') { $line = "irm $line | iex" } else { $line = "& ([scriptblock]::Create((irm $line))) -Url $Server" }
     if ($version) { $which = "this Purgatorium ($version)"; $where = '' } else { $which = 'this Purgatorium'; $where = ' (<its version>: on its About page)' }
-    throw "$which is older than this install line, which needs Claude desktop sessions on the server: nothing in the Claude desktop app was changed. Upgrade it, or use the install line of its own release$($where): $line"
+    throw "$which is older than this install line, which needs Claude desktop sessions on the server: nothing in the Claude desktop app was changed, but the sign-in token was saved for the item you have (-Action uninstall revokes it and takes the item out; otherwise it expires by itself after 90 days). Upgrade it, or use the install line of its own release$($where): $line"
   }
 }
 

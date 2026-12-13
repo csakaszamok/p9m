@@ -32,7 +32,7 @@ What it changes: an `sshHostCommands` entry in `~/.claude/settings.json` (the fi
 
 Uninstalling revokes the item's token in Purgatorium itself, when the item signed in through the browser (a token given as `P9M_TOKEN` stays; delete it in Purgatorium). If revoking fails (Purgatorium is not running), it says so; ask your Purgatorium's admin to delete the token, or it expires by itself after 90 days. The sandboxes stay; the item's key goes out of their claude-code containers with the token.
 
-The install line from `main` needs a Purgatorium of the same release or newer. Against an older one it stops after the sign-in, changes nothing in the app (the item you have keeps working), and prints the install line of that server's own release, with its version in the address (`…/csakaszamok/p9m/v<version>/scripts/p9m-desktop.ps1`); the version is also on the server's About page.
+The install line from `main` needs a Purgatorium of the same release or newer. Against an older one it stops after the sign-in, changes nothing in the app (the item you have keeps working, with the new sign-in, which `-Action uninstall` revokes or which expires after 90 days), and prints the install line of that server's own release, with its version in the address (`…/csakaszamok/p9m/v<version>/scripts/p9m-desktop.ps1`); the version is also on the server's About page.
 
 ### A VPN on the same computer
 
@@ -74,7 +74,7 @@ Each sandbox the app opens gets one: `p9m-claude-code`, a container on the sandb
 
 What is kept: `~/project` is the sandbox's own folder, and the rest of the home folder is a volume of the container (`p9m-claude_home`), kept when the container is made again: your Claude login and settings, the app's remote server, shell history, tool caches. Claude Code itself, `~/.local/bin/claude`, is in that volume too and updates itself. Anything else the agent changes in the container itself (a package installed with `apt`) is gone once the container is made again. Sleep keeps it all: the container stops and starts with the sandbox.
 
-Files in `~/project` that are not `agent`'s yet (made as root in the sandbox, before the container or since) become `agent`'s each time the container starts, so the agent can edit them without `sudo`. Nothing is moved or deleted, and a symbolic link is changed itself, never what it points at.
+Files in `~/project` that are root's (made as root in the sandbox, before the container or since) become `agent`'s each time the container starts, so the agent can edit them without `sudo`. Files of another user keep their owner (a database's data folder, for example, stays the database's). Nothing is moved or deleted, a symbolic link is changed itself, never what it points at, and a file that cannot be changed does not stop the container.
 
 The container's image follows Purgatorium's minor release (`ghcr.io/csakaszamok/p9m-claude-code-ssh:<major>.<minor>`). After Purgatorium is upgraded to a new minor release, the next connection to a sandbox makes its container again from the new image; a session running in it then ends (reconnect it). The home volume and `~/project` stay.
 

@@ -67,7 +67,12 @@ wait_api() { for _ in $(seq 1 100); do curl -sf -m 5 -H "$A" "$API/sandboxes/sum
 server_image() { p9m sh -c 'printf %s "${P9M_CLAUDE_CODE_IMAGE:-}"' 2>/dev/null || true; }
 recreate_p9m() { docker compose up -d --wait p9m >/dev/null 2>&1 || docker compose up -d --wait p9m; wait_api; }
 status() { curl -sf -m 30 -H "$A" "$API/sandboxes/$1" | jq -r .status; }
-wait_docker() { for _ in $(seq 1 100); do sbx "$1" docker info >/dev/null 2>&1 && return; sleep 3; done; fail "$1: its Docker did not start"; }
+# wait_docker SANDBOX [SECONDS]: until its Docker answers (300 s at most unless said)
+wait_docker() {
+  local end=$((SECONDS + ${2:-300}))
+  while [ "$SECONDS" -lt "$end" ]; do sbx "$1" docker info >/dev/null 2>&1 && return; sleep 3; done
+  fail "$1: its Docker did not answer within ${2:-300} s"
+}
 
 # as TOKEN METHOD PATH [BODY]: the status; the answer in $TMP/body
 as() { curl -s -m 600 -o "$TMP/body" -w '%{http_code}' -X "$2" -H "Authorization: Bearer $1" -H 'Content-Type: application/json' ${4:+-d "$4"} "$API$3" || echo 000; }
@@ -163,10 +168,17 @@ connect() {
   fail "no SSH session as agent in $1: $(tail -3 "$TMP/ssh.err")"
 }
 
-# load_image SANDBOX: the image into the sandbox's own Docker (docker load takes it gzipped)
+# load_image SANDBOX: the image into the sandbox's own Docker (docker load takes it gzipped). A sandbox just made can
+# drop the connection while it still starts (a VM's guest, under qemu): its Docker waited for (180 s at most), and one
+# more try after a failure, with what its container says (running, OOM-killed, restarts) in the log
 load_image() {
-  wait_docker "$1"
-  docker save "$IMAGE" | gzip -1 | sbx -i "$1" docker load >/dev/null || fail "loading $IMAGE into $1"
+  local try
+  for try in 1 2; do
+    wait_docker "$1" 180
+    if docker save "$IMAGE" | gzip -1 | sbx -i "$1" docker load >/dev/null; then return 0; fi
+    info "Loading $IMAGE into $1 failed (try $try); its container: $(docker inspect -f 'running={{.State.Running}} oom_killed={{.State.OOMKilled}} restarts={{.RestartCount}} started={{.State.StartedAt}}' "$1" 2>&1)"
+  done
+  fail "loading $IMAGE into $1"
 }
 # unload SANDBOX: the container, its home and the image out of the sandbox (its archive stays small)
 unload() { sbx "$1" sh -c "docker rm -f p9m-claude-code; docker volume rm -f p9m-claude_home; docker rmi -f '$IMAGE'" >/dev/null 2>&1 || true; }
