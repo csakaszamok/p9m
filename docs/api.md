@@ -60,8 +60,8 @@
 | `PUT` | `/me/theme` | The web UI's theme for this account: `{"theme": "light"}`, `"dark"`, or `"system"` to follow the device again (`GET /me` returns it as `theme`, `null` when the device decides); any account may set it |
 | `GET` | `/tokens` | List your personal access tokens (`hint`: the token's start and end, e.g. `p9m_aB3x…9fQz`; null for tokens made before hints) |
 | `POST` | `/tokens` | Mint a personal access token (`name`, optional `expires_in` like `30d`/`90d`/`never`) |
-| `DELETE` | `/tokens/:id` | Revoke a personal access token |
-| `DELETE` | `/tokens/self` | Revoke the access token that makes the call (the desktop app signing out); 400 for a session or the admin token |
+| `DELETE` | `/tokens/:id` | Revoke a personal access token (a Claude desktop item's: its SSH key leaves its sandboxes' claude-code containers at once) |
+| `DELETE` | `/tokens/self` | Revoke the access token that makes the call (the desktop app signing out, its SSH key out of the claude-code containers); 400 for a session or the admin token |
 | `GET` | `/users` | Accounts (admin): first and last seen, last sign-in, sign-ins, sandboxes now and created, last API use |
 | `DELETE` | `/users/:account` | Forget an account's stats row (admin); the account and its sandboxes stay |
 
@@ -74,7 +74,7 @@ The Claude desktop app's installer gets a creator token through the device flow 
 - `POST /sandboxes` and `GET /sandboxes`: create one, list its own;
 - `GET /sandboxes/:name` and `DELETE /sandboxes/:name`, `POST /sandboxes/:name/start`, `/stop` and `/deep-sleep`: for the sandboxes it made;
 - `GET /me`, and `DELETE /tokens/self`;
-- `POST /desktop/sessions` (`{"ssh_key": "<the menu item's public key>"}`): a session request, `201 { id, url, expires_in }`; the owner opens `url` (`/desktop/choose`) signed in and picks **New sandbox** or one of their own; the token's list gains it, the key gets into its claude-code container, which is started in the background (woken first if it sleeps);
+- `POST /desktop/sessions` (`{"ssh_key": "<the menu item's public key>"}`): a session request, `201 { id, url, expires_in }` (`400` for a missing key, one that is not a public key, or one over 8192 bytes); the owner opens `url` (`/desktop/choose`) signed in and picks **New sandbox** or one of their own; the token's list gains it, the key gets into its claude-code container, which is started in the background (woken first if it sleeps);
 - `GET /desktop/sessions/:id`: the request, with the token that started it only (any other: `404`): `{ status: pending | preparing | ready | failed }`, `ready` with `sandbox`, `name` and `claude_code`, `failed` with `error`; `410` once expired (10 minutes);
 - `POST /sandboxes/:name/claude-code`: for a sandbox it reaches, wake it if needed and bring the claude-code container back: `{ claude_code }`.
 

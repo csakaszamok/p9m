@@ -7,12 +7,14 @@
 #   - the owner picks a sandbox of theirs; the poll gets ready with the container's address and host key; SSH as agent
 #     with that host key pinned: claude and docker on the PATH of a plain command (not a login shell), the container's
 #     docker is the sandbox's, ~/project is the sandbox's /root/project, CLAUDE.md in place; the container is no app in
-#     the sandbox's record;
+#     the sandbox's record, and its SSH address is not among its TCP addresses;
 #   - `docker rm -f p9m-claude-code` in the sandbox: POST /sandboxes/:name/claude-code (the proxy's call before each
 #     connection) brings it back, with the same host key and the same home;
 #   - a second computer (another creator token, another key) picks the same sandbox while it sleeps: it is woken, and
 #     both keys get in;
 #   - put to sleep, the proxy's call and one connection take at most 120 s;
+#   - the second computer signs out (DELETE /tokens/self): after the proxy's call its key no longer gets in, the
+#     first one's still does;
 #   - New sandbox on the chooser: created as the owner and put on the token's list, with the key in its container.
 #
 # The image is built from images/claude-code-ssh on this machine and loaded into each sandbox's own Docker, and
@@ -274,9 +276,12 @@ for _ in 1 2 3; do
   curl -sf -m 30 -H "$A" "$API/sandboxes/$SB" > "$TMP/record" || fail "GET /sandboxes/$SB"
   jq -e --arg h "$RAW-claude." '[.apps[]? | tostring | select(contains($h) or contains("p9m-claude"))] | length == 0' "$TMP/record" >/dev/null \
     || fail "the container is an app in the record: $(jq -c .apps "$TMP/record")"
+  # Its SSH address is in claude_code, not a row of App ports
+  jq -e --arg h "$RAW-claude-tcp." '[(.tcp_addresses[]?.address), (.tcp_urls[]?) | select(contains($h))] | length == 0' "$TMP/record" >/dev/null \
+    || fail "the container's SSH address is among the TCP addresses: $(jq -c '{tcp_addresses, tcp_urls}' "$TMP/record")"
   sleep 5
 done
-pass "The container is not among the sandbox's apps"
+pass "The container is not among the sandbox's apps, nor its SSH address among the TCP addresses"
 
 # ---- 3. Removed by hand, brought back by the proxy's call
 
@@ -313,6 +318,17 @@ connect "$RAW" "$TMP/key1"
 took=$((SECONDS - t0))
 [ "$took" -le "$WAKE_BOUND" ] && pass "Woken and connected in ${took} s (at most $WAKE_BOUND)" || fail "waking and connecting took ${took} s, over $WAKE_BOUND"
 [ "$(hostkey "$TMP/body")" = "$HK" ] || fail "the host key changed after the wake"
+
+# ---- 5b. The second computer signs out: its key goes
+
+info "5b. The second token revoked (DELETE /tokens/self, as uninstall does), then the proxy's call..."
+[ "$(as "$T2" DELETE /tokens/self)" = 200 ] || fail "DELETE /tokens/self with the second token: $(body)"
+code=$(as "$T1" POST "/sandboxes/$SB/claude-code")
+[ "$code" = 200 ] || fail "the proxy's call after the revoke: $code $(body)"
+! sbx "$SB" grep -q p9m-e2e-key2 /inner/claude-code/authorized_keys || fail "the revoked token's key is still in authorized_keys"
+if on "$RAW" "$TMP/key2" true 2>/dev/null; then fail "the revoked token's key still logs in"; fi
+connect "$RAW" "$TMP/key1"
+pass "The revoked token's key no longer gets in; the first one's still does"
 # Its image out again: one copy of it in a sandbox at a time on the runner's disk
 unload "$SB"
 
