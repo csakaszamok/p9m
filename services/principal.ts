@@ -77,6 +77,10 @@ const CREATOR_ALLOWED: Array<[string, RegExp]> = [
   ['POST', /^\/sandboxes\/[^/]+\/(start|stop|deep-sleep)$/],
   ['GET', /^\/me$/],
   ['DELETE', /^\/tokens\/self$/],
+  // A Claude desktop session: its request, the request's poll, and the claude-code container of a sandbox on its list
+  ['POST', /^\/desktop\/sessions$/],
+  ['GET', /^\/desktop\/sessions\/[^/]+$/],
+  ['POST', /^\/sandboxes\/[^/]+\/claude-code$/],
 ]
 
 export function creatorTokenAllows(method: string, urlPath: string, staticRoutes = staticSandboxRoutes()): boolean {

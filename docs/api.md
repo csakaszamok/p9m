@@ -71,7 +71,10 @@ The Claude desktop app's installer gets a creator token through the device flow 
 
 - `POST /sandboxes` and `GET /sandboxes`: create one, list its own;
 - `GET /sandboxes/:name` and `DELETE /sandboxes/:name`, `POST /sandboxes/:name/start`, `/stop` and `/deep-sleep`: for the sandboxes it made;
-- `GET /me`, and `DELETE /tokens/self`.
+- `GET /me`, and `DELETE /tokens/self`;
+- `POST /desktop/sessions` (`{"ssh_key": "<the menu item's public key>"}`): a session request, `201 { id, url, expires_in }`; the owner opens `url` (`/desktop/choose`) signed in and picks **New sandbox** or one of their own; the token's list gains it, the key gets into its claude-code container, which is started in the background (woken first if it sleeps);
+- `GET /desktop/sessions/:id`: the request, with the token that started it only (any other: `404`): `{ status: pending | preparing | ready | failed }`, `ready` with `sandbox`, `name` and `claude_code`, `failed` with `error`; `410` once expired (10 minutes);
+- `POST /sandboxes/:name/claude-code`: for a sandbox it reaches, wake it if needed and bring the claude-code container back: `{ claude_code }`.
 
 Anything else is `403`. Its owner's other sandboxes are out of its reach.
 

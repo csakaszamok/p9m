@@ -242,6 +242,9 @@ body.login .logo { display: block; margin-bottom: 12px; filter: drop-shadow(0 0 
 body.login h1 { margin: 0 }
 body.login form button { margin-top: 14px }
 body.login .actions { display: flex; flex-wrap: wrap; gap: 8px }
+/* /desktop/choose: New sandbox and one button per sandbox, one under the other */
+body.login .actions.choose { flex-direction: column; align-items: stretch; margin-top: 14px }
+body.login .actions.choose button { margin-top: 0; text-align: left }
 body.login .approve-warn { margin: 14px 0 0; padding: 10px 12px; border: 1px solid rgba(249,115,22,.55); border-left-width: 4px; border-radius: 8px; background: rgba(249,115,22,.1); color: var(--accent-text); font-weight: 600; font-size: .92em }
 body.login .capacity { margin: 14px 0 }
 body.login .agents { margin-top: 16px; font-size: .9em }

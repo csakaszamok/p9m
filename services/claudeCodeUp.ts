@@ -1,0 +1,28 @@
+// Bringing up a sandbox's claude-code container for the Claude desktop app: woken first if it sleeps. Shared by the
+// session chooser (in the background, after the click) and POST /sandboxes/:name/claude-code (each new connection).
+import { sandboxService } from './sandbox'
+import { execRun } from './docker'
+import { ensureClaudeCode } from './claudeCode'
+
+/** One bring-up per sandbox, however many ask for it at once */
+const bringingUp = new Map<string, Promise<void>>()
+
+/** Wakes the sandbox unless it runs (wake: false for one just created), then starts its container if it is not up */
+export function claudeCodeUp(name: string, opts: { wake?: boolean } = {}): Promise<void> {
+  let p = bringingUp.get(name)
+  if (!p) {
+    p = (async () => {
+      if (opts.wake !== false && (await sandboxService.getSandbox(name)).status !== 'running') await sandboxService.startSandbox(name)
+      await ensureClaudeCode(name, { exec: execRun })
+    })().finally(() => bringingUp.delete(name))
+    bringingUp.set(name, p)
+  }
+  return p
+}
+
+/** The last lines of an error (a failed compose up ends with the reason), for the client's last stderr line */
+export function errorTail(err: unknown, lines = 5, max = 2000): string {
+  const text = err instanceof Error ? err.message : String(err)
+  const tail = text.split('\n').map(l => l.trimEnd()).filter(Boolean).slice(-lines).join('\n')
+  return (tail.length > max ? tail.slice(-max) : tail) || 'unknown error'
+}
