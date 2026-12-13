@@ -113,6 +113,26 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
     expect(fs.readFileSync(path.join(dir, 'ssh_config'), 'utf8')).toContain('Host shop-claude-code.p9m.example.com.invalid shop-shell-tcp.p9m.example.com\n')
   }, 120_000)
 
+  // irm … | iex binds the parameters as variables: a validation attribute on an empty one throws before anything runs
+  it('binds its parameters under iex, the install line from the docs', async () => {
+    const text = fs.readFileSync(script, 'utf8')
+    const params = text.slice(0, text.indexOf('\n)') + 2)
+    expect(params).toMatch(/^param\(/m)
+    fs.writeFileSync(path.join(home, 'params.ps1'), params + "\n'bound'\n")
+    const r = await ps('-Command', `Invoke-Expression (Get-Content -Raw '${path.join(home, 'params.ps1')}')`)
+    expect(r.err).toBe('')
+    expect(r.out.trim()).toBe('bound')
+  })
+
+  it('refuses a -Sandbox or -SshHost that is not a name', async () => {
+    const a = await run('-Action', 'wake', '-Sandbox', 'Bad Name', '-Url', url)
+    expect(a.code).not.toBe(0)
+    expect(a.err).toMatch(/-Sandbox/)
+    const b = await run('-Action', 'hostkeys', '-SshHost', 'x;y', '-Sandbox', 'p9m-shop', '-Url', url)
+    expect(b.code).not.toBe(0)
+    expect(b.err).toMatch(/-SshHost/)
+  })
+
   it('has no attach or open any more', async () => {
     expect((await run('install', '-Url', url)).code).toBe(0)
     seen.length = 0

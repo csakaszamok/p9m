@@ -20,11 +20,11 @@
 param(
   [ValidateSet('install', 'session', 'create', 'list', 'sleep', 'wake', 'delete', 'hostkeys', 'uninstall')][string]$Action = 'install',
   # A sandbox of this menu item, by the name list shows (or its full name); hostkeys: its full name
-  [ValidatePattern('^[a-z0-9][a-z0-9_-]{0,62}$')][string]$Sandbox,
+  [string]$Sandbox,
   # delete: do not ask
   [switch]$Yes,
   # hostkeys: the SSH address, <name>-claude-tcp.<domain> (a claude-code container) or <name>-shell-tcp.<domain> (the sandbox)
-  [ValidatePattern('^[a-z0-9][a-z0-9.-]{0,252}$')][string]$SshHost,
+  [string]$SshHost,
   [string]$Url = 'http://localhost:8081',
   # In the menu; the app puts "Create" in front of it
   [string]$Name,
@@ -39,6 +39,10 @@ $Token = $null
 $errorsBefore = $Error.Count
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# Checked here, not as attributes on the parameters: irm ... | iex makes them variables, and an attribute on an empty one
+# throws before anything runs
+if ($Sandbox -and $Sandbox -notmatch '^[a-z0-9][a-z0-9_-]{0,62}$') { throw "-Sandbox: not a sandbox name: $Sandbox" }
+if ($SshHost -and $SshHost -notmatch '^[a-z0-9][a-z0-9.-]{0,252}$') { throw "-SshHost: not an SSH address: $SshHost" }
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $Server = "$Url".Trim().TrimEnd('/').ToLower()

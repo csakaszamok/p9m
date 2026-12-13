@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Fixed
+
+- The Claude desktop app's install line `irm https://raw.githubusercontent.com/csakaszamok/p9m/main/scripts/p9m-desktop.ps1 | iex` stopped at once with *The attribute cannot be added because variable Sandbox with value would no longer be valid* (since 0.21.17). The `& ([scriptblock]::Create((irm …))) -Url …` form was not affected.
+
 ## [0.21.21] - 2026-12-13
 
 Upgrading from 0.21.20: `docker compose pull && docker compose up -d` (the new `docker-compose.yml` only adds the optional `P9M_CLAUDE_CODE_IMAGE`; no sandbox is recreated). For the Claude desktop app, rerun the install line once: the item becomes the one **p9m session** item below, and the items of earlier installs go.
