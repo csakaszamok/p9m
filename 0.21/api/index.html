@@ -1832,7 +1832,7 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/sandboxes/:name</code></td>
-<td>Get sandbox details; the Docker client certificates and key (<code>ca_cert</code>, <code>client_cert</code>, <code>client_key</code>) only with <code>?include_keys=true</code>; <code>claude_code</code>: the SSH <code>address</code> (<code>&lt;raw&gt;-claude-tcp.&lt;domain&gt;:443</code>), <code>user</code> (<code>agent</code>) and <code>host_keys</code> of its <a href="../claude-desktop/#the-claude-code-container">claude-code container</a>, or null before the Claude desktop app opened it</td>
+<td>Get sandbox details; the Docker client certificates and key (<code>ca_cert</code>, <code>client_cert</code>, <code>client_key</code>) only with <code>?include_keys=true</code>; <code>claude_code</code>: the SSH <code>address</code> (<code>&lt;raw&gt;-claude-code-tcp.&lt;domain&gt;:443</code>), <code>user</code> (<code>agent</code>) and <code>host_keys</code> of its <a href="../claude-desktop/#the-claude-code-container">claude-code container</a>, or null before the Claude desktop app opened it</td>
 </tr>
 <tr>
 <td><code>GET</code></td>
@@ -2123,7 +2123,7 @@
 <li><code>POST /sandboxes</code> and <code>GET /sandboxes</code>: create one, list its own;</li>
 <li><code>GET /sandboxes/:name</code> and <code>DELETE /sandboxes/:name</code>, <code>POST /sandboxes/:name/start</code>, <code>/stop</code> and <code>/deep-sleep</code>: for the sandboxes it made;</li>
 <li><code>GET /me</code>, and <code>DELETE /tokens/self</code>;</li>
-<li><code>POST /desktop/sessions</code> (<code>{"ssh_key": "&lt;the menu item's public key&gt;"}</code>): a session request, <code>201 { id, url, expires_in }</code> (<code>400</code> for a missing key, one that is not a public key, or one over 8192 bytes); the owner opens <code>url</code> (<code>/desktop/choose</code>) signed in and picks <strong>New sandbox</strong> or one of their own; the token's list gains it, the key gets into its claude-code container, which is started in the background (woken first if it sleeps);</li>
+<li><code>POST /desktop/sessions</code> (<code>{"ssh_key": "&lt;the menu item's public key&gt;"}</code>): a session request, <code>201 { id, url, expires_in }</code> (<code>400</code> for a missing key, one that is not a public key, or one over 8192 bytes; for a missing key with <code>claude_code_subdomain</code>, <code>claude-code</code>, which the install line checks); the owner opens <code>url</code> (<code>/desktop/choose</code>) signed in and picks <strong>New sandbox</strong> or one of their own; the token's list gains it, the key gets into its claude-code container, which is started in the background (woken first if it sleeps);</li>
 <li><code>GET /desktop/sessions/:id</code>: the request, with the token that started it only (any other: <code>404</code>): <code>{ status: pending | preparing | ready | failed }</code>, <code>ready</code> with <code>sandbox</code>, <code>name</code> and <code>claude_code</code>, <code>failed</code> with <code>error</code>; <code>410</code> once expired (10 minutes);</li>
 <li><code>POST /sandboxes/:name/claude-code</code>: for a sandbox it reaches, wake it if needed and bring the claude-code container back: <code>{ claude_code }</code>.</li>
 </ul>
