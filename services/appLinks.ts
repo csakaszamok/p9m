@@ -38,6 +38,8 @@ export type AllowMap = Record<string, string[]>
 export function publicAppNames(instance: string, containers: InnerContainer[]): Map<string, AppName> {
   const out = new Map<string, AppName>()
   for (const c of containers) {
+    // p9m.hidden: not an app in the console (the claude-code container: only its SSH address, from tcpPortsOf)
+    if (c.Labels['p9m.hidden'] === 'true') continue
     const ports = [...new Set(c.Ports.filter(p => p.Type === 'tcp' && p.PublicPort && ALL_INTERFACES.has(p.IP ?? '')).map(p => p.PublicPort!))].sort((a, b) => a - b)
     const service = c.Labels['com.docker.compose.service'] || (c.Names[0] ?? '').replace(/^\//, '')
     const project = c.Labels['com.docker.compose.project']

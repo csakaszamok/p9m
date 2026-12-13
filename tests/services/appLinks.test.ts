@@ -12,6 +12,14 @@ const ct = (name: string, ports: Array<[string, number]>, labels: Record<string,
 })
 
 describe('publicAppNames', () => {
+  it('p9m.hidden: "true": no app link (the claude-code container), any other value: still one', () => {
+    const m = publicAppNames('shop', [
+      ct('p9m-claude-code', [['0.0.0.0', 22122]], { 'p9m.subdomain': 'claude', 'p9m.tcp': 'true', 'p9m.hidden': 'true' }),
+      ct('web', [['0.0.0.0', 8080]], { 'p9m.hidden': 'false' }),
+    ])
+    expect([...m.values()].map(v => v.service)).toEqual(['web'])
+  })
+
   it('p9m.subdomain: the link carries it, lower-cased; none without it', () => {
     const v = [...publicAppNames('shop', [ct('web', [['0.0.0.0', 8080]], { 'p9m.subdomain': 'AAA' }), ct('doc', [['0.0.0.0', 9100]])]).values()]
     expect(v[0].subdomain).toBe('aaa')
