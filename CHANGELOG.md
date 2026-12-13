@@ -4,6 +4,8 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.21.23] - 2026-12-13
+
 Upgrading from 0.21.22: `docker compose pull && docker compose up -d`, then rerun the Claude desktop app's install line once on each computer. Sessions saved in the app before that fail until it is rerun.
 
 ### Changed
