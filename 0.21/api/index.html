@@ -1832,7 +1832,7 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/sandboxes/:name</code></td>
-<td>Get sandbox details; the Docker client certificates and key (<code>ca_cert</code>, <code>client_cert</code>, <code>client_key</code>) only with <code>?include_keys=true</code></td>
+<td>Get sandbox details; the Docker client certificates and key (<code>ca_cert</code>, <code>client_cert</code>, <code>client_key</code>) only with <code>?include_keys=true</code>; <code>claude_code</code>: the SSH <code>address</code> (<code>&lt;raw&gt;-claude-tcp.&lt;domain&gt;:443</code>), <code>user</code> (<code>agent</code>) and <code>host_keys</code> of its <a href="../claude-desktop/#the-claude-code-container">claude-code container</a>, or null before the Claude desktop app opened it</td>
 </tr>
 <tr>
 <td><code>GET</code></td>
@@ -1903,6 +1903,16 @@
 <td><code>GET</code></td>
 <td><code>/activate</code></td>
 <td>The page where a signed-in user approves or denies a code (<code>?code=</code>): access to the named sandbox, or a new one; <code>POST</code> sends the decision, creates the new sandbox (as <code>POST /sandboxes</code>) and shows the confirmation code</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/desktop/choose</code></td>
+<td>The page where a signed-in user picks the sandbox of a <a href="../claude-desktop/">Claude desktop</a> session request (<code>?id=</code>): <strong>New sandbox</strong> or one of their own; only the owner of the token that asked sees it (anyone else: <code>404</code>). <code>POST</code> sends the pick (see <a href="#desktop-tokens">Desktop tokens</a>)</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/sandboxes/:name/claude-code</code></td>
+<td>Wake the sandbox if it sleeps and start its claude-code container if it is not running (the Claude desktop app's SSH proxy, before each connection): <code>{ claude_code }</code>; <code>409</code> at the owner's limit, <code>500</code> with the last lines when the container does not start</td>
 </tr>
 <tr>
 <td><code>POST</code></td>
@@ -2087,12 +2097,12 @@
 <tr>
 <td><code>DELETE</code></td>
 <td><code>/tokens/:id</code></td>
-<td>Revoke a personal access token</td>
+<td>Revoke a personal access token (a Claude desktop item's: its SSH key leaves its sandboxes' claude-code containers at once)</td>
 </tr>
 <tr>
 <td><code>DELETE</code></td>
 <td><code>/tokens/self</code></td>
-<td>Revoke the access token that makes the call (the desktop app signing out); 400 for a session or the admin token</td>
+<td>Revoke the access token that makes the call (the desktop app signing out, its SSH key out of the claude-code containers); 400 for a session or the admin token</td>
 </tr>
 <tr>
 <td><code>GET</code></td>
@@ -2112,7 +2122,10 @@
 <ul>
 <li><code>POST /sandboxes</code> and <code>GET /sandboxes</code>: create one, list its own;</li>
 <li><code>GET /sandboxes/:name</code> and <code>DELETE /sandboxes/:name</code>, <code>POST /sandboxes/:name/start</code>, <code>/stop</code> and <code>/deep-sleep</code>: for the sandboxes it made;</li>
-<li><code>GET /me</code>, and <code>DELETE /tokens/self</code>.</li>
+<li><code>GET /me</code>, and <code>DELETE /tokens/self</code>;</li>
+<li><code>POST /desktop/sessions</code> (<code>{"ssh_key": "&lt;the menu item's public key&gt;"}</code>): a session request, <code>201 { id, url, expires_in }</code> (<code>400</code> for a missing key, one that is not a public key, or one over 8192 bytes); the owner opens <code>url</code> (<code>/desktop/choose</code>) signed in and picks <strong>New sandbox</strong> or one of their own; the token's list gains it, the key gets into its claude-code container, which is started in the background (woken first if it sleeps);</li>
+<li><code>GET /desktop/sessions/:id</code>: the request, with the token that started it only (any other: <code>404</code>): <code>{ status: pending | preparing | ready | failed }</code>, <code>ready</code> with <code>sandbox</code>, <code>name</code> and <code>claude_code</code>, <code>failed</code> with <code>error</code>; <code>410</code> once expired (10 minutes);</li>
+<li><code>POST /sandboxes/:name/claude-code</code>: for a sandbox it reaches, wake it if needed and bring the claude-code container back: <code>{ claude_code }</code>.</li>
 </ul>
 <p>Anything else is <code>403</code>. Its owner's other sandboxes are out of its reach.</p>
 <h2 id="openapi-and-clients">OpenAPI and clients<a class="headerlink" href="#openapi-and-clients" title="Permanent link">&para;</a></h2>

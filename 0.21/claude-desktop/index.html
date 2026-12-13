@@ -1485,10 +1485,21 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#a-sandbox-you-already-have" class="md-nav__link">
+  <a href="#the-claude-code-container" class="md-nav__link">
     <span class="md-ellipsis">
       
-        A sandbox you already have
+        The claude-code container
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ssh" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SSH
       
     </span>
   </a>
@@ -1849,10 +1860,21 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#a-sandbox-you-already-have" class="md-nav__link">
+  <a href="#the-claude-code-container" class="md-nav__link">
     <span class="md-ellipsis">
       
-        A sandbox you already have
+        The claude-code container
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ssh" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SSH
       
     </span>
   </a>
@@ -1893,7 +1915,7 @@
 
 
 <h1 id="claude-desktop-app">Claude desktop app<a class="headerlink" href="#claude-desktop-app" title="Permanent link">&para;</a></h1>
-<p>On Windows, the Claude desktop app can make a sandbox and work in it: <strong>Create local p9m sbx</strong> in the environment menu, under the prompt box. The agent then runs in the sandbox, over SSH.</p>
+<p>On Windows, the Claude desktop app can open its sessions in a Purgatorium sandbox: <strong>Create p9m session (local)</strong> in the environment menu, under the prompt box. Your browser asks which sandbox, a new one or one of yours, and the session runs over SSH in that sandbox's claude-code container, which has Claude Code and the sandbox's own Docker.</p>
 <h2 id="set-up">Set up<a class="headerlink" href="#set-up" title="Permanent link">&para;</a></h2>
 <p>Once on your computer. You need Windows' own OpenSSH Client (9.4 or later), and the app from its download page, not from the Microsoft Store.</p>
 <p>In PowerShell, one line. For a Purgatorium on this computer (<code>http://localhost:8081</code>):</p>
@@ -1903,12 +1925,13 @@
 <div class="highlight"><pre><span></span><code><span class="p">&amp;</span> <span class="p">(</span><span class="no">[scriptblock]</span><span class="p">::</span><span class="n">Create</span><span class="p">((</span><span class="nb">irm </span><span class="n">https</span><span class="p">://</span><span class="n">raw</span><span class="p">.</span><span class="n">githubusercontent</span><span class="p">.</span><span class="n">com</span><span class="p">/</span><span class="n">csakaszamok</span><span class="p">/</span><span class="n">p9m</span><span class="p">/</span><span class="n">main</span><span class="p">/</span><span class="n">scripts</span><span class="p">/</span><span class="n">p9m-desktop</span><span class="p">.</span><span class="n">ps1</span><span class="p">)))</span> <span class="n">-Url</span> <span class="n">https</span><span class="p">://</span><span class="n">p9m</span><span class="p">.</span><span class="n">example</span><span class="p">.</span><span class="n">com</span>
 </code></pre></div>
 <p>The line prints a link and a code, and opens the link in your browser. Sign in to Purgatorium there if you have not, and approve the code. The page then shows a confirmation code: type it into PowerShell. No token to make first.</p>
-<p>The token the line gets stays on your computer, encrypted by Windows for your account. It can only make sandboxes, and reach, sleep, wake and delete the ones it made. It lasts 90 days; then run the line again (it keeps the sandboxes it made).</p>
-<p>Each address is a menu item of its own, so a laptop can have both: <em>Create local p9m sbx</em> and <em>Create p9m sbx (p9m.example.com)</em>. <code>-Name "office sbx"</code> at the end gives an item another name; the app puts <em>Create</em> in front of it. The same address again replaces its item (a new sign-in, a newer script).</p>
+<p>The token the line gets stays on your computer, encrypted by Windows for your account. It can only make sandboxes, and reach, sleep, wake and delete the ones it made or you opened with it. It lasts 90 days; then run the line again (it keeps the sandboxes it made).</p>
+<p>Each address is a menu item of its own, so a laptop can have both: <em>Create p9m session (local)</em> and <em>Create p9m session (p9m.example.com)</em>. <code>-Name "office"</code> at the end gives an item another name; the app puts <em>Create</em> in front of it. The same address again replaces its item (a new sign-in, a newer script), and takes out the items an older install made for that address (<em>Create local p9m sbx</em>, <code>p9m: &lt;name&gt;</code>).</p>
 <p>What it changes: an <code>sshHostCommands</code> entry in <code>~/.claude/settings.json</code> (the file as it was is kept as <code>settings.json.p9m-backup</code>), an <code>Include</code> on top of <code>~/.ssh/config</code>, and a folder of its own in <code>~/.p9m-desktop</code>, with an SSH key made there and the token. To take an item out, the same line with its <code>-Url</code> and <code>-Action uninstall</code>:</p>
 <div class="highlight"><pre><span></span><code><span class="p">&amp;</span> <span class="p">(</span><span class="no">[scriptblock]</span><span class="p">::</span><span class="n">Create</span><span class="p">((</span><span class="nb">irm </span><span class="n">https</span><span class="p">://</span><span class="n">raw</span><span class="p">.</span><span class="n">githubusercontent</span><span class="p">.</span><span class="n">com</span><span class="p">/</span><span class="n">csakaszamok</span><span class="p">/</span><span class="n">p9m</span><span class="p">/</span><span class="n">main</span><span class="p">/</span><span class="n">scripts</span><span class="p">/</span><span class="n">p9m-desktop</span><span class="p">.</span><span class="n">ps1</span><span class="p">)))</span> <span class="n">-Action</span> <span class="n">uninstall</span> <span class="n">-Url</span> <span class="n">http</span><span class="p">://</span><span class="n">localhost</span><span class="p">:</span><span class="n">8081</span>
 </code></pre></div>
-<p>Uninstalling revokes the item's token in Purgatorium itself, when the item signed in through the browser (a token given as <code>P9M_TOKEN</code> stays; delete it in Purgatorium). If revoking fails (Purgatorium is not running), it says so; ask your Purgatorium's admin to delete the token, or it expires by itself after 90 days. The sandboxes stay.</p>
+<p>Uninstalling revokes the item's token in Purgatorium itself, when the item signed in through the browser (a token given as <code>P9M_TOKEN</code> stays; delete it in Purgatorium). If revoking fails (Purgatorium is not running), it says so; ask your Purgatorium's admin to delete the token, or it expires by itself after 90 days. The sandboxes stay; the item's key goes out of their claude-code containers with the token.</p>
+<p>The install line from <code>main</code> needs a Purgatorium of the same release or newer. Against an older one it stops after the sign-in, changes nothing in the app (the item you have keeps working, with the new sign-in, which <code>-Action uninstall</code> revokes or which expires after 90 days), and prints the install line of that server's own release, with its version in the address (<code>…/csakaszamok/p9m/v&lt;version&gt;/scripts/p9m-desktop.ps1</code>); the version is also on the server's About page.</p>
 <h3 id="a-vpn-on-the-same-computer">A VPN on the same computer<a class="headerlink" href="#a-vpn-on-the-same-computer" title="Permanent link">&para;</a></h3>
 <p>For a Purgatorium on this computer, the script also compares Docker's address ranges with Windows' routes (<code>Get-NetRoute</code>), leaving out the default route and the routes of Docker's, WSL's and Hyper-V's own interfaces. It only warns and changes nothing. Two ranges count:</p>
 <ul>
@@ -1926,12 +1949,26 @@ Containers and sandboxes time out on addresses there, though the browser reaches
 </code></pre></div>
 <p>Change them in Docker Desktop and <strong>Apply &amp; restart</strong>; networks that exist keep their addresses. The script sees only the routes there are while it runs: run it with the VPN connected. What it cannot read (a settings file that is not valid JSON) it says in a line, and the setup goes on.</p>
 <h2 id="use">Use<a class="headerlink" href="#use" title="Permanent link">&para;</a></h2>
-<p>Open the environment menu and choose <strong>Create local p9m sbx</strong>. It takes a minute or two; then the app asks whether you trust the folder (<code>~/project</code>). The sandbox's SSH host key is not asked about: it comes from Purgatorium, and the SSH proxy asks Purgatorium again before each connection (<code>p9m-desktop.ps1 -Action hostkeys</code>, with the item's sign-in, over Purgatorium's own HTTPS), so a sandbox put back from an archive or made again with new keys connects without a changed-key error. An item installed before 0.21.18 does this once its install line is run again. The app connects to <code>root@&lt;sandbox&gt;-claude-code.&lt;domain&gt;.invalid</code>: a name only in the item's own SSH config, which carries it to the sandbox's SSH address (<code>&lt;sandbox&gt;-shell-tcp.&lt;domain&gt;</code>). No DNS answers a <code>.invalid</code> name, so a connection that does not go through that config fails instead of reaching what <code>*.&lt;domain&gt;</code> points at, the Purgatorium server itself. Sandboxes made before 0.21.19 keep their <code>&lt;sandbox&gt;-claude-code.&lt;domain&gt;</code> name, and their sessions go on. Do not add a sandbox in the app by hand (<strong>Add SSH connection</strong>): open it as below. The sandbox gets <code>/etc/claude-code/CLAUDE.md</code>, which Claude Code reads in every session: the user's browser cannot reach the sandbox's <code>localhost</code>, so it gives the app's public address and says how a port gets one. <strong>Create another local p9m sbx</strong> makes the next one; sessions in the earlier ones go on.</p>
-<h3 id="a-sandbox-you-already-have">A sandbox you already have<a class="headerlink" href="#a-sandbox-you-already-have" title="Permanent link">&para;</a></h3>
-<p>A sandbox the item did not make, e.g. one from the console or <code>/p9m:init</code>, gets a menu item of its own once you open it, in PowerShell, with the item's <code>-Url</code> and the sandbox's name as the console shows it:</p>
-<div class="highlight"><pre><span></span><code><span class="p">&amp;</span> <span class="p">(</span><span class="no">[scriptblock]</span><span class="p">::</span><span class="n">Create</span><span class="p">((</span><span class="nb">irm </span><span class="n">https</span><span class="p">://</span><span class="n">raw</span><span class="p">.</span><span class="n">githubusercontent</span><span class="p">.</span><span class="n">com</span><span class="p">/</span><span class="n">csakaszamok</span><span class="p">/</span><span class="n">p9m</span><span class="p">/</span><span class="n">main</span><span class="p">/</span><span class="n">scripts</span><span class="p">/</span><span class="n">p9m-desktop</span><span class="p">.</span><span class="n">ps1</span><span class="p">)))</span> <span class="n">-Action</span> <span class="n">attach</span> <span class="n">-Sandbox</span> <span class="n">shop</span> <span class="n">-Url</span> <span class="n">https</span><span class="p">://</span><span class="n">p9m</span><span class="p">.</span><span class="n">example</span><span class="p">.</span><span class="n">com</span>
-</code></pre></div>
-<p>The browser asks you to approve it (a code, as at install). Approving gives the item's token this sandbox too and puts the item's SSH key into it (beside your account's keys; deleting the key from the sandbox's <code>ssh-extra-keys</code> takes it out). Then <strong>p9m: shop</strong> is in the environment menu: choosing it wakes the sandbox if it sleeps and starts a session there, and every session after that, in any folder of the sandbox. <code>list</code>, <code>sleep</code>, <code>wake</code> and <code>delete</code> know it from then on; <code>delete</code> and <code>uninstall</code> take its menu item out too. You can open only your own sandboxes (an admin: any).</p>
+<p>Open the environment menu and choose <strong>Create p9m session (local)</strong>. Your browser opens Purgatorium's <strong>Open a Claude session</strong> page (sign in first if you have not): pick <strong>New sandbox</strong>, or one of your own sandboxes, running or asleep. The page lists only your own sandboxes, also for an admin, and only for the account the item signed in with: to anyone else the link shows nothing. It works for 10 minutes; the item waits 9 for your pick.</p>
+<p>Then the item's SSH key goes into that sandbox's claude-code container, the item's token reaches the sandbox, and the container is started; a sleeping sandbox is woken first. The first time in a sandbox, its Docker pulls the container's image, which takes a minute or two. Then the app asks whether you trust the folder (<code>~/project</code>), and the session runs. <strong>Create another p9m session (local)</strong> opens the page again, for another session in the same sandbox or in another one; the sessions that run go on.</p>
+<p>If it fails, <strong>View details</strong> says why in its last line: for example Purgatorium's own message when you have as many sandboxes running as you may, that the sign-in expired (run the install line again), or that no sandbox was picked in time (choose the item again).</p>
+<h3 id="the-claude-code-container">The claude-code container<a class="headerlink" href="#the-claude-code-container" title="Permanent link">&para;</a></h3>
+<p>Each sandbox the app opens gets one: <code>p9m-claude-code</code>, a container on the sandbox's own Docker, from Purgatorium's image <code>ghcr.io/csakaszamok/p9m-claude-code-ssh</code>. That is Docker's <code>docker/sandbox-templates:claude-code</code> (Claude Code, the Docker command line, git, gh, Node.js, Python, Go and Java) with an SSH server added. In it:</p>
+<ul>
+<li>You are <code>agent</code>, with <code>sudo</code> and no password.</li>
+<li><code>docker</code> is the sandbox's own Docker: what the agent runs is a container of the sandbox, and a port it publishes on all interfaces (<code>-p 8080:8080</code>) gets the sandbox's public address, as any app's port does (<a href="../app-access/">App access</a>).</li>
+<li><code>~/project</code> is the sandbox's <code>/root/project</code>, which the console's <a href="../files/">files</a> and the sandbox's other containers see too.</li>
+<li><code>/etc/claude-code/CLAUDE.md</code>, which Claude Code reads in every session, tells the agent that you are on another computer: never a <code>localhost</code> address but the app's public address, and how a port gets one.</li>
+</ul>
+<p>What is kept: <code>~/project</code> is the sandbox's own folder, and the rest of the home folder is a volume of the container (<code>p9m-claude_home</code>), kept when the container is made again: your Claude login and settings, the app's remote server, shell history, tool caches. Claude Code itself, <code>~/.local/bin/claude</code>, is in that volume too and updates itself. Anything else the agent changes in the container itself (a package installed with <code>apt</code>) is gone once the container is made again. Sleep keeps it all: the container stops and starts with the sandbox.</p>
+<p>Files in <code>~/project</code> that are root's (made as root in the sandbox, before the container or since) become <code>agent</code>'s each time the container starts, so the agent can edit them without <code>sudo</code>. Files of another user keep their owner (a database's data folder, for example, stays the database's). Nothing is moved or deleted, a symbolic link is changed itself, never what it points at, and a file that cannot be changed does not stop the container.</p>
+<p>The container's image follows Purgatorium's minor release (<code>ghcr.io/csakaszamok/p9m-claude-code-ssh:&lt;major&gt;.&lt;minor&gt;</code>). After Purgatorium is upgraded to a new minor release, the next connection to a sandbox makes its container again from the new image; a session running in it then ends (reconnect it). The home volume and <code>~/project</code> stay.</p>
+<p>The container is not among the sandbox's apps in the console. Removing it (<code>docker rm -f p9m-claude-code</code> in the sandbox) does no harm: the next connection brings it back.</p>
+<h3 id="ssh">SSH<a class="headerlink" href="#ssh" title="Permanent link">&para;</a></h3>
+<p>The app connects to <code>agent@&lt;sandbox&gt;-claude.&lt;domain&gt;.invalid</code>: a name only in the item's own SSH config, which carries it to the container's SSH address, <code>&lt;sandbox&gt;-claude-tcp.&lt;domain&gt;</code> on port 443, through Purgatorium's TLS gateway. No DNS answers a <code>.invalid</code> name, so a connection that does not go through that config fails instead of reaching what <code>*.&lt;domain&gt;</code> points at, the Purgatorium server itself.</p>
+<p>Before each connection the SSH proxy asks Purgatorium (with the item's sign-in, over Purgatorium's own HTTPS) to wake the sandbox if it sleeps and to start the container if it is not running, and takes the container's SSH host key into the item's <code>known_hosts</code>. So there is no host key to confirm, and no changed-key error for a sandbox put back from an archive. A sleeping sandbox connects this way within two minutes.</p>
+<p>The container takes keys only: those of the items that opened the sandbox and whose token still works. A second computer's item adds its own, and neither replaces the other. When an item's token is revoked (uninstall, <strong>Revoke</strong> under Access tokens in the console), its key leaves every container at once; when it expires, at the next connection. An item that signs in again keeps its key in its sandboxes. Root cannot log in. Do not add a sandbox in the app by hand (<strong>Add SSH connection</strong>): open it from the menu item.</p>
+<p>Sessions started before this version (as <code>root@&lt;sandbox&gt;-claude-code.&lt;domain&gt;.invalid</code>, in the sandbox itself) go on as they were.</p>
 <p>The app never deletes a sandbox. Before you delete one, archive its sessions in the app, or the app keeps trying to connect to it.</p>
 <h2 id="your-sandboxes">Your sandboxes<a class="headerlink" href="#your-sandboxes" title="Permanent link">&para;</a></h2>
 <p>The same script lists and manages the sandboxes the item made or opened, and no others. Use the item's own <code>-Url</code> (leave it out for <code>http://localhost:8081</code>). The line for a Purgatorium elsewhere, shortened here to <code>$p9m</code>:</p>
@@ -1943,7 +1980,6 @@ Containers and sandboxes time out on addresses there, though the browser reaches
 </code></pre></div>
 <p><code>list</code> prints each sandbox's name, its state and the name the app connects to. <code>-Sandbox</code> takes the name <code>list</code> shows. <code>delete</code> asks first (<code>-Yes</code> does not), and archives the sandbox as Purgatorium does (<a href="../archive/">Delete = archive</a>).</p>
 <p>You may have only so many sandboxes running at once (your limit in Purgatorium). At the limit, a new one is refused, and so is waking one; put another to sleep with <code>sleep</code>, and its place is free. A sleeping sandbox keeps its files.</p>
-<p>If the item is there but fails, <strong>View details</strong> says why, e.g. that Purgatorium is not running, the sign-in expired (run the install line again), or you have as many sandboxes as you may.</p>
 
 
 
