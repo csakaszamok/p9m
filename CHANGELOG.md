@@ -4,6 +4,14 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.21.20] - 2026-12-13
+
+Upgrading from 0.21.19: nothing to do on a server; `docker compose pull && docker compose up -d` takes the new version number only. This release changes how the project's own tests run.
+
+### Changed
+
+- The slow end-to-end tests (Sysbox, Kata, QEMU) run once a night on the newest release branch (**Nightly e2e**, 03:00 UTC) instead of on every push to it; a pull request still runs them with the `e2e` label. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## [0.21.19] - 2026-12-12
 
 Upgrading from 0.21.18: `docker compose pull && docker compose up -d` (the `docker-compose.yml` changes only its version; no sandbox is recreated). For the Claude desktop app, run its install line once again: that brings the `attach` action, and new sandboxes get the `.invalid` SSH name (see below).
