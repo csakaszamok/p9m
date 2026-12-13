@@ -90,7 +90,15 @@ jobs:
           COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml:tests/compose/hostname-not-id.yml
           EOF
           docker compose build
-          docker compose up -d --wait
+          # Once more when it fails, after what holds the ports: a runner's own trouble (host port 443 in use) has
+          # failed it now and then. A second failure fails the step
+          if ! docker compose up -d --wait; then
+            sudo ss -ltnp '( sport = :80 or sport = :443 )' || true
+            docker compose ps -a || true
+            docker compose down || true
+            sleep 10
+            docker compose up -d --wait
+          fi
 
       # Without the version -sysbox sandboxes would silently stay on their old image
       - name: Purgatorium reads the host's sysbox version

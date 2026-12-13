@@ -39,7 +39,15 @@ runs:
         sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
         ls -l /dev/kvm
         # --yes: the runner's containers (none that matter) may be stopped while Docker restarts
-        sudo bash scripts/install-kata.sh --hypervisor ${{ inputs.hypervisor }} --yes
+        # Docker has failed to start after the install on a runner now and then: once more, after its logs (the
+        # script is safe to run again). A second failure fails the step
+        if ! sudo bash scripts/install-kata.sh --hypervisor ${{ inputs.hypervisor }} --yes; then
+          systemctl status docker containerd --no-pager || true
+          sudo journalctl -u docker -u containerd --no-pager | tail -50 || true
+          sudo systemctl reset-failed docker containerd || true
+          sleep 10
+          sudo bash scripts/install-kata.sh --hypervisor ${{ inputs.hypervisor }} --yes
+        fi
         docker info --format '{{json .Runtimes}}' | jq -e 'has("kata")'
 
     - name: Start the stack (DEFAULT_RUNTIME=kata)
@@ -64,4 +72,12 @@ runs:
         COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml:tests/compose/hostname-not-id.yml
         EOF
         docker compose build
-        docker compose up -d --wait
+        # Once more when it fails, after what holds the ports: a runner's own trouble (host port 443 in use) has
+        # failed it now and then. A second failure fails the step
+        if ! docker compose up -d --wait; then
+          sudo ss -ltnp '( sport = :80 or sport = :443 )' || true
+          docker compose ps -a || true
+          docker compose down || true
+          sleep 10
+          docker compose up -d --wait
+        fi
