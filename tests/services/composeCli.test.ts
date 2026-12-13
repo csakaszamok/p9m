@@ -16,6 +16,12 @@ describe('composeUpInner', () => {
     expect(cmd.slice(cmd.indexOf('docker'))).toEqual(['docker', 'compose', '-f', '/inner/docker-compose.yml', '--project-name', 'inner', 'up', '-d', '--pull', 'missing'])
   })
 
+  it('runs another compose file when given one', async () => {
+    const calls: string[][] = []
+    await composeUpInner('p9m-x', 'p9m-claude', { exec: async (_n, cmd) => { calls.push(cmd); return ok } }, '/inner/claude-code/compose.yml')
+    expect(calls[0].slice(calls[0].indexOf('docker'))).toEqual(['docker', 'compose', '-f', '/inner/claude-code/compose.yml', '--project-name', 'p9m-claude', 'up', '-d', '--pull', 'missing'])
+  })
+
   // The sandbox's dockerd starts about 1.5 s after its container: the first try right after compose up nearly always
   // meets "Cannot connect", and a 3 s pause after it was most of the inner stack's time
   it('tries again every half second while the sandbox or its dockerd is starting, and says how many tries it took', async () => {

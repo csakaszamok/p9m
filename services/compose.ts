@@ -105,9 +105,9 @@ export type SandboxExec = (name: string, cmd: string[]) => Promise<{ code: numbe
  * sandbox, never in the Purgatorium container, which holds the host's Docker socket. Nothing of the sandbox's
  * environment either: an unknown ${VAR} is empty, as it was.
  */
-function innerComposeCmd(project: string, args: string[], seconds?: number): string[] {
+function innerComposeCmd(project: string, args: string[], seconds?: number, file = '/inner/docker-compose.yml'): string[] {
   return [...(seconds ? ['timeout', String(seconds)] : []), 'env', '-i', 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'HOME=/root',
-    'docker', 'compose', '-f', '/inner/docker-compose.yml', '--project-name', project, ...args]
+    'docker', 'compose', '-f', file, '--project-name', project, ...args]
 }
 
 type InnerOpts = { exec: SandboxExec; sleep?: (ms: number) => Promise<void> }
@@ -138,9 +138,9 @@ async function runInner(name: string, cmd: string[], opts: InnerOpts): Promise<{
   throw new Error("Timed out waiting for the sandbox's Docker to accept docker compose")
 }
 
-/** compose up of the sandbox's /inner stack, in the sandbox; returns how many tries it took. */
-export async function composeUpInner(name: string, project: string, opts: InnerOpts): Promise<number> {
-  const { code, stderr, tries } = await runInner(name, innerComposeCmd(project, ['up', '-d', '--pull', 'missing']), opts)
+/** compose up of the sandbox's /inner stack (or another file of its /inner), in the sandbox; returns how many tries it took. */
+export async function composeUpInner(name: string, project: string, opts: InnerOpts, file = '/inner/docker-compose.yml'): Promise<number> {
+  const { code, stderr, tries } = await runInner(name, innerComposeCmd(project, ['up', '-d', '--pull', 'missing'], undefined, file), opts)
   if (code !== 0) {
     // Its last lines say what went wrong; the pull and build progress before them would only bury it
     const lines = stderr.split('\n').map(l => l.trim()).filter(l => l && !/Pulling|Waiting|Downloading|Extracting|Verifying|Download complete|Pull complete|Already exists/.test(l))
