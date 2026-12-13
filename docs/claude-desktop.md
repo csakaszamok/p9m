@@ -30,7 +30,7 @@ What it changes: an `sshHostCommands` entry in `~/.claude/settings.json` (the fi
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/main/scripts/p9m-desktop.ps1))) -Action uninstall -Url http://localhost:8081
 ```
 
-Uninstalling revokes the item's token in Purgatorium itself, when the item signed in through the browser (a token given as `P9M_TOKEN` stays; delete it in Purgatorium). If revoking fails (Purgatorium is not running), it says so; ask your Purgatorium's admin to delete the token, or it expires by itself after 90 days. The sandboxes stay; the item's key goes out of their claude-code containers with the token.
+Uninstalling revokes the item's token in Purgatorium itself, when the item signed in through the browser (a token given as `P9M_TOKEN` stays; delete it in Purgatorium). If revoking fails (Purgatorium is not running), it says so; ask your Purgatorium's admin to delete the token, or it expires by itself after 90 days. The sandboxes stay; the item's key goes out of their claude-code containers with the token. The sessions the app saved stay too: an `Include` of `~/.ssh/p9m-desktop-removed` on top of `~/.ssh/config` makes them fail with *p9m was removed from this computer: delete this saved session in the Claude app* instead of reaching anything else. Installing the item again takes it out.
 
 The install line from `main` needs a Purgatorium of the same release or newer. Against an older one it stops after the sign-in, changes nothing in the app (the item you have keeps working, with the new sign-in, which `-Action uninstall` revokes or which expires after 90 days), and prints the install line of that server's own release, with its version in the address (`…/csakaszamok/p9m/v<version>/scripts/p9m-desktop.ps1`); the version is also on the server's About page.
 
@@ -82,13 +82,13 @@ The container is not among the sandbox's apps in the console. Removing it (`dock
 
 ### SSH
 
-The app connects to `agent@<sandbox>-claude.<domain>.invalid`: a name only in the item's own SSH config, which carries it to the container's SSH address, `<sandbox>-claude-tcp.<domain>` on port 443, through Purgatorium's TLS gateway. No DNS answers a `.invalid` name, so a connection that does not go through that config fails instead of reaching what `*.<domain>` points at, the Purgatorium server itself.
+The app connects to `agent@<sandbox>-claude-code-tcp.<domain>`, the container's own SSH address, on port 443 through Purgatorium's TLS gateway. The item's SSH config, included on top of `~/.ssh/config`, carries every such name there, also for a session whose sandbox's entry is missing: no p9m session name ever reaches port 22 of what `*.<domain>` points at, the Purgatorium server itself, whose SSH would ask for its own sign-in.
 
 Before each connection the SSH proxy asks Purgatorium (with the item's sign-in, over Purgatorium's own HTTPS) to wake the sandbox if it sleeps and to start the container if it is not running, and takes the container's SSH host key into the item's `known_hosts`. So there is no host key to confirm, and no changed-key error for a sandbox put back from an archive. A sleeping sandbox connects this way within two minutes.
 
 The container takes keys only: those of the items that opened the sandbox and whose token still works. A second computer's item adds its own, and neither replaces the other. When an item's token is revoked (uninstall, **Revoke** under Access tokens in the console), its key leaves every container at once; when it expires, at the next connection. An item that signs in again keeps its key in its sandboxes. Root cannot log in. Do not add a sandbox in the app by hand (**Add SSH connection**): open it from the menu item.
 
-Sessions started before this version (as `root@<sandbox>-claude-code.<domain>.invalid`, in the sandbox itself) go on as they were.
+Sessions started by an older install go on as long as the item's SSH config has their entry: `agent@<sandbox>-claude.<domain>.invalid` (0.21.21, moved to the new address by the install), and `root@<sandbox>-claude-code.<domain>.invalid` or, before 0.21.19, `root@<sandbox>-claude-code.<domain>` (in the sandbox itself). One without its entry fails with *p9m: this saved session is from an older p9m install, or its sandbox is gone*: archive it in the app and start a new one from the menu item. Sessions of 0.21.10-0.21.12 (`root@<sandbox>-shell-tcp.<domain>`) are left alone, since you may have SSH entries of your own for those names; archive them in the app.
 
 The app never deletes a sandbox. Before you delete one, archive its sessions in the app, or the app keeps trying to connect to it.
 
