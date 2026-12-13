@@ -45,6 +45,8 @@ runs:
           systemctl status docker containerd --no-pager || true
           sudo journalctl -u docker -u containerd --no-pager | tail -50 || true
           sudo systemctl reset-failed docker containerd || true
+          # A second run finds everything in place and leaves Docker as it is: started here
+          sudo systemctl start containerd docker || true
           sleep 10
           sudo bash scripts/install-kata.sh --hypervisor ${{ inputs.hypervisor }} --yes
         fi

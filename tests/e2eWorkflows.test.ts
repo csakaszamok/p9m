@@ -53,10 +53,12 @@ describe.each(['sysbox.yml', 'kata.yml', 'qemu.yml'])('%s', file => {
     }
     expect(new Set(seen.values())).toEqual(new Set([1, 2, 3, 4]))
     expect(seen.get('claude-code-container.sh')).not.toBe(seen.get('backup.sh'))
-    // backup.sh last in its shard: it changes .env for the stack
-    const shard = seen.get('backup.sh')!
-    const inShard = [...seen].filter(([, n]) => n === shard).map(([s]) => s)
-    expect(inShard.at(-1)).toBe('backup.sh')
+    // The scripts that change .env for the stack (and put it back) run last in their shard
+    for (const last of ['backup.sh', 'claude-code-container.sh']) {
+      const shard = seen.get(last)!
+      const inShard = [...seen].filter(([, n]) => n === shard).map(([s]) => s)
+      expect(inShard.at(-1), `${last} in shard ${shard}: ${inShard.join(', ')}`).toBe(last)
+    }
   })
 
   it('runs its other shard steps only in a full run', () => {
