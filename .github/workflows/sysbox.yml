@@ -87,10 +87,11 @@ jobs:
           ADMIN_LOGIN=on
           # The image from this checkout (p9m and p9m-init), not the released one: the release compose file has no build.
           # Its hostname not its ID, as a server had: Purgatorium must find its own container anyway
-          COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml:tests/compose/hostname-not-id.yml
+          # Traefik's 443 on 127.0.0.1 only: a proxy on 127.0.0.2:443 on some runners keeps 0.0.0.0:443 from being bound
+          COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml:tests/compose/hostname-not-id.yml:tests/compose/loopback-443.yml
           EOF
           docker compose build
-          # Once more when it fails, after what holds the ports: a runner's own trouble (host port 443 in use) has
+          # Once more when it fails, after what holds the ports (a runner's own trouble, a port in use), which has
           # failed it now and then. A second failure fails the step
           if ! docker compose up -d --wait; then
             sudo ss -ltnp '( sport = :80 or sport = :443 )' || true

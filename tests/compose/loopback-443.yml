@@ -1,0 +1,7 @@
+# Test override (the e2e workflows): Traefik takes 443 on 127.0.0.1 only. Some GitHub runners have a proxy listening on
+# 127.0.0.2:443, and 0.0.0.0:443 then cannot be bound; the scripts reach Traefik through localhost (lvh.me) anyway.
+services:
+  traefik:
+    ports: !override
+      - "80:80"
+      - "127.0.0.1:443:443"
