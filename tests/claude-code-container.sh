@@ -139,13 +139,13 @@ wait_session() {
   fail "the session request is still $st after ${3:-480} s"
 }
 
-# ssh_config RAW HOSTKEY: the entry p9m-desktop.ps1 writes (the .invalid name, the -claude-tcp address, agent, the
+# ssh_config RAW HOSTKEY: the entry p9m-desktop.ps1 writes (the -claude-code-tcp address itself, no alias, agent, the
 # host key pinned), with openssl as the TLS proxy
 ssh_config() {
-  local host="$1-claude-tcp.$DOMAIN"
+  local host="$1-claude-code-tcp.$DOMAIN"
   printf '%s %s\n' "$host" "$2" > "$TMP/$1.known"
   cat > "$TMP/$1.config" <<EOF
-Host $1-claude.$DOMAIN.invalid
+Host $host
   HostName $host
   User agent
   UserKnownHostsFile $TMP/$1.known
@@ -156,7 +156,7 @@ EOF
 # on RAW KEYFILE CMD: a command over SSH, as the app runs one (not a login shell)
 on() {
   local raw=$1 key=$2; shift 2
-  timeout 180 ssh -F "$TMP/$raw.config" -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=90 -o LogLevel=ERROR "$raw-claude.$DOMAIN.invalid" "$@"
+  timeout 180 ssh -F "$TMP/$raw.config" -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=90 -o LogLevel=ERROR "$raw-claude-code-tcp.$DOMAIN" "$@"
 }
 # connect RAW KEYFILE: the first connection after a bring-up (the gateway learns the port within seconds)
 connect() {
@@ -262,7 +262,7 @@ code=$(page "$ADMIN" /desktop/choose -X POST --data-urlencode "id=$S1" --data-ur
 
 st=$(wait_session "$T1" "$S1")
 [ "$st" = ready ] || fail "the session request: $(cat "$TMP/session")"
-jq -e --arg sb "$SB" --arg raw "$RAW" --arg addr "$RAW-claude-tcp.$DOMAIN:443" \
+jq -e --arg sb "$SB" --arg raw "$RAW" --arg addr "$RAW-claude-code-tcp.$DOMAIN:443" \
   '.sandbox == $sb and .name == $raw and .claude_code.address == $addr and .claude_code.user == "agent" and (.claude_code.host_keys | length) >= 1' "$TMP/session" >/dev/null \
   || fail "the ready answer: $(cat "$TMP/session")"
 HK=$(hostkey "$TMP/session")
@@ -273,7 +273,7 @@ pass "Ready: $(jq -c '{sandbox, name, address: .claude_code.address, user: .clau
 info "2. Over SSH through the TCP gateway, the host key pinned..."
 ssh_config "$RAW" "$HK"
 connect "$RAW" "$TMP/key1"
-pass "agent@$RAW-claude.$DOMAIN.invalid (via $RAW-claude-tcp.$DOMAIN:443), host key checked"
+pass "agent@$RAW-claude-code-tcp.$DOMAIN (port 443), host key checked"
 out=$(on "$RAW" "$TMP/key1" 'command -v claude && command -v docker && docker ps --format "{{.Names}}"') || fail "claude or docker over a plain SSH command: $out (PATH: $(on "$RAW" "$TMP/key1" 'echo "$PATH"'))"
 grep -qx p9m-claude-code <<<"$out" && pass "claude and docker on the PATH of a plain SSH command; its docker sees the sandbox's containers" || fail "docker ps in the container: $out"
 on "$RAW" "$TMP/key1" 'docker run --rm ghcr.io/csakaszamok/alpine:3.22 true' >/dev/null 2>&1 && pass "docker run in the sandbox's Docker" || fail "docker run from the container"
@@ -282,14 +282,14 @@ sbx "$SB" test -f "/root/project/from-claude-$ID" && pass "~/project/from-claude
 grep -q 'another computer' <<<"$(on "$RAW" "$TMP/key1" 'cat /etc/claude-code/CLAUDE.md')" && pass "/etc/claude-code/CLAUDE.md in place" || fail "no CLAUDE.md"
 
 curl -sf -m 30 -H "$A" "$API/sandboxes/$SB" > "$TMP/record" || fail "GET /sandboxes/$SB"
-[ "$(hostkey "$TMP/record")" = "$HK" ] && jq -e --arg addr "$RAW-claude-tcp.$DOMAIN:443" '.claude_code.address == $addr' "$TMP/record" >/dev/null \
+[ "$(hostkey "$TMP/record")" = "$HK" ] && jq -e --arg addr "$RAW-claude-code-tcp.$DOMAIN:443" '.claude_code.address == $addr' "$TMP/record" >/dev/null \
   && pass "Its record has claude_code, with the same host key" || fail "claude_code in the record: $(jq -c .claude_code "$TMP/record")"
 for _ in 1 2 3; do
   curl -sf -m 30 -H "$A" "$API/sandboxes/$SB" > "$TMP/record" || fail "GET /sandboxes/$SB"
-  jq -e --arg h "$RAW-claude." '[.apps[]? | tostring | select(contains($h) or contains("p9m-claude"))] | length == 0' "$TMP/record" >/dev/null \
+  jq -e --arg h "$RAW-claude-code." '[.apps[]? | tostring | select(contains($h) or contains("p9m-claude"))] | length == 0' "$TMP/record" >/dev/null \
     || fail "the container is an app in the record: $(jq -c .apps "$TMP/record")"
   # Its SSH address is in claude_code, not a row of App ports
-  jq -e --arg h "$RAW-claude-tcp." '[(.tcp_addresses[]?.address), (.tcp_urls[]?) | select(contains($h))] | length == 0' "$TMP/record" >/dev/null \
+  jq -e --arg h "$RAW-claude-code-tcp." '[(.tcp_addresses[]?.address), (.tcp_urls[]?) | select(contains($h))] | length == 0' "$TMP/record" >/dev/null \
     || fail "the container's SSH address is among the TCP addresses: $(jq -c '{tcp_addresses, tcp_urls}' "$TMP/record")"
   sleep 5
 done
@@ -376,7 +376,7 @@ if [ "$st" = failed ]; then
 else
   pass "Ready"
 fi
-jq -e --arg addr "$NEW_RAW-claude-tcp.$DOMAIN:443" '.claude_code.address == $addr' "$TMP/session" >/dev/null || fail "the new sandbox's claude_code: $(cat "$TMP/session")"
+jq -e --arg addr "$NEW_RAW-claude-code-tcp.$DOMAIN:443" '.claude_code.address == $addr' "$TMP/session" >/dev/null || fail "the new sandbox's claude_code: $(cat "$TMP/session")"
 ssh_config "$NEW_RAW" "$(hostkey "$TMP/session")"
 connect "$NEW_RAW" "$TMP/key1"
 on "$NEW_RAW" "$TMP/key1" 'command -v claude >/dev/null && docker ps >/dev/null' && pass "The key gets into the new sandbox's container, claude and docker there" || fail "claude or docker in the new sandbox's container"

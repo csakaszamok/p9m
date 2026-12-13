@@ -32,7 +32,7 @@ vi.mock('../../services/sandboxCreate', () => ({
 vi.mock('../../services/claudeCode', () => ({
   addClaudeCodeKey: vi.fn(() => ({ added: true })),
   ensureClaudeCode: vi.fn(async () => {}),
-  claudeCodeInfo: vi.fn((n: string) => ({ address: `${n.replace(/^p9m-/, '')}-claude-tcp.lvh.me:443`, user: 'agent', host_keys: ['ssh-ed25519 HOSTKEY'] })),
+  claudeCodeInfo: vi.fn((n: string) => ({ address: `${n.replace(/^p9m-/, '')}-claude-code-tcp.lvh.me:443`, user: 'agent', host_keys: ['ssh-ed25519 HOSTKEY'] })),
 }))
 
 const { createSession } = await import('../../services/session')
@@ -290,7 +290,7 @@ describe('POST /desktop/choose', () => {
     finish()
     await vi.waitFor(async () => expect((await (await poll(s.token, s.id)).json()).status).toBe('ready'))
     const ready = await (await poll(s.token, s.id)).json()
-    expect(ready).toEqual({ status: 'ready', sandbox: 'p9m-shop', name: 'shop', claude_code: { address: 'shop-claude-tcp.lvh.me:443', user: 'agent', host_keys: ['ssh-ed25519 HOSTKEY'] } })
+    expect(ready).toEqual({ status: 'ready', sandbox: 'p9m-shop', name: 'shop', claude_code: { address: 'shop-claude-code-tcp.lvh.me:443', user: 'agent', host_keys: ['ssh-ed25519 HOSTKEY'] } })
     expect(JSON.stringify(ready)).not.toContain('p9m_')
     // Approved once: a second click finds it taken
     expect((await choose({ id: s.id, sandbox: 'p9m-shop' })).status).toBe(409)
@@ -366,7 +366,7 @@ describe('POST /sandboxes/:name/claude-code', () => {
     const { token } = createCreatorToken('alice@example.com', new Date(), ['p9m-off'])
     const res = await ensure(token, 'p9m-off')
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ claude_code: { address: 'off-claude-tcp.lvh.me:443', user: 'agent', host_keys: ['ssh-ed25519 HOSTKEY'] } })
+    expect(await res.json()).toEqual({ claude_code: { address: 'off-claude-code-tcp.lvh.me:443', user: 'agent', host_keys: ['ssh-ed25519 HOSTKEY'] } })
     expect(sandboxService.startSandbox).toHaveBeenCalledWith('p9m-off')
     expect(ensureClaudeCode).toHaveBeenCalledWith('p9m-off', expect.objectContaining({ exec: expect.any(Function) }))
   })

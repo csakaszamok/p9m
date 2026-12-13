@@ -57,7 +57,7 @@ describe('claude-code container files', () => {
     expect(s.container_name).toBe('p9m-claude-code')
     expect(s.init).toBe(true)
     expect(s.ports).toEqual(['22122:22'])
-    expect(s.labels).toEqual({ 'p9m.subdomain': 'claude', 'p9m.tcp': 'true', 'p9m.access': 'owner', 'p9m.hidden': 'true' })
+    expect(s.labels).toEqual({ 'p9m.subdomain': 'claude-code', 'p9m.tcp': 'true', 'p9m.access': 'owner', 'p9m.hidden': 'true' })
     expect(s.volumes).toEqual(['/var/run/docker.sock:/var/run/docker.sock', '/root/project:/home/agent/project', 'home:/home/agent', '/inner/claude-code:/p9m:ro'])
   })
 
@@ -194,7 +194,7 @@ describe('claude-code container files', () => {
     expect(claudeCodeInfo('p9m-shop', users)).toBeNull()
     prepareClaudeCode('p9m-shop', users)
     const info = claudeCodeInfo('p9m-shop', users)!
-    expect(info.address).toBe('shop-claude-tcp.p9m.example.com:443')
+    expect(info.address).toBe('shop-claude-code-tcp.p9m.example.com:443')
     expect(info.user).toBe('agent')
     expect(info.host_keys).toHaveLength(1)
     expect(info.host_keys[0]).toMatch(/^ssh-ed25519 \S+$/)
