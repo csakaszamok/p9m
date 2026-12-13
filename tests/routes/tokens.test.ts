@@ -8,6 +8,9 @@ vi.mock('../../services/quota', () => ({ quotaStatus: vi.fn(async () => ({ quota
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 const FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ldr-routes-')), 'access-tokens.json')
 vi.stubEnv('ACCESS_TOKENS_FILE', FILE)
+// The sandboxes' folders, for the claude-code keys a revoke takes out
+const SANDBOXES = path.join(path.dirname(FILE), 'sb')
+vi.stubEnv('SANDBOXES_DIR', SANDBOXES)
 vi.mock('../../services/sandbox', () => ({
   sandboxService: {
     getSandbox: vi.fn(async (name: string) => {
@@ -28,6 +31,7 @@ const me = (await import('../../routes/me/GET')).default
 const listT = (await import('../../routes/tokens/GET')).default
 const createT = (await import('../../routes/tokens/POST')).default
 const deleteT = (await import('../../routes/tokens/[id]/DELETE')).default
+const { addClaudeCodeKey } = await import('../../services/claudeCode')
 
 // The admin with its sign-in; a user with a token named cli (a user's sign-in reaches no API)
 const cli = new Map<string, string>()
@@ -121,6 +125,29 @@ describe('token API', () => {
     const { token } = createCreatorToken('alice@example.com')
     expect((await deleteSelf(r('/tokens/self', 'DELETE', { authorization: `Bearer ${token}`, host: 'p9m.lvh.me' }))).status).toBe(200)
     expect(resolveToken(token)).toBeNull()
+  })
+
+  it('revoking a desktop token, itself or by id: its key goes from its sandboxes\' claude-code containers at once', async () => {
+    const u32 = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b }
+    const key = (fill: number) => `ssh-ed25519 ${Buffer.concat([u32(11), Buffer.from('ssh-ed25519'), u32(32), Buffer.alloc(32, fill)]).toString('base64')}`
+    const users = path.join(SANDBOXES, 'alice@example.com')
+    fs.rmSync(SANDBOXES, { recursive: true, force: true })
+    fs.mkdirSync(path.join(users, 'p9m-shop'), { recursive: true })
+    const keys = () => fs.readFileSync(path.join(users, 'p9m-shop', 'inner', 'claude-code', 'authorized_keys'), 'utf8').split('\n').filter(Boolean)
+    const one = createCreatorToken('alice@example.com', new Date(), ['p9m-shop'])
+    const two = createCreatorToken('alice@example.com', new Date(), ['p9m-shop'])
+    const three = createCreatorToken('alice@example.com', new Date(), ['p9m-shop'])
+    addClaudeCodeKey('p9m-shop', one.info.id, key(1), users)
+    addClaudeCodeKey('p9m-shop', two.info.id, key(2), users)
+    addClaudeCodeKey('p9m-shop', three.info.id, key(3), users)
+    expect(keys()).toEqual([key(1), key(2), key(3)])
+    expect((await deleteSelf(r('/tokens/self', 'DELETE', { authorization: `Bearer ${two.token}`, host: 'p9m.lvh.me' }))).status).toBe(200)
+    expect(keys()).toEqual([key(1), key(3)])
+    expect((await deleteT(r(`/tokens/${three.info.id}`, 'DELETE', as('alice@example.com')))).status).toBe(200)
+    expect(keys()).toEqual([key(1)])
+    // Another user's revoke of it: refused, its key stays
+    expect((await deleteT(r(`/tokens/${one.info.id}`, 'DELETE', as('bob@example.com')))).status).toBe(404)
+    expect(keys()).toEqual([key(1)])
   })
 
   it('a forgotten sandbox is not reached again by a new one of the same name', () => {

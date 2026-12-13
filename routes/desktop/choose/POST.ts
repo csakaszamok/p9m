@@ -5,7 +5,7 @@ import { sameOrigin, type Principal } from '../../../services/principal'
 import { approveSession, claimSession, markFailed, markReady, releaseSession, sessionById } from '../../../services/desktopSessions'
 import { getOwnedSandbox } from '../../../services/access'
 import { createSandboxRequest } from '../../../services/sandboxCreate'
-import { addCreatedSandbox } from '../../../services/tokens'
+import { addCreatedSandbox, tokenIsLive } from '../../../services/tokens'
 import { addClaudeCodeKey } from '../../../services/claudeCode'
 import { claudeCodeUp, errorTail } from '../../../services/claudeCodeUp'
 import { rawNameOf } from '../../../services/naming'
@@ -23,6 +23,8 @@ export default async (req: Request): Promise<Response> => {
   // Only the owner of the token that asked; the admin's click counts for no one else's request
   if (s.owner !== session.sub) return chooseNotYours()
   if (s.status !== 'pending') return chooseDone(s.status, s.error)
+  // The menu item's token revoked or expired since it asked: its poll can never get the answer
+  if (!tokenIsLive(s.tokenId)) return chooseExpired()
   const wantNew = form.get('new') === '1'
   const picked = String(form.get('sandbox') ?? '')
   if (!wantNew && !picked) return chooseMessage('Pick a sandbox, or New sandbox.', 400, 'error')
@@ -59,9 +61,11 @@ export default async (req: Request): Promise<Response> => {
     throw err
   }
 
+  // Approved first: a request that expired meanwhile puts nothing on the token's list, no key in the container
+  if (!approveSession(id, name)) return chooseExpired()
   try {
     addCreatedSandbox(s.tokenId, name)
-    const added = addClaudeCodeKey(name, s.key)
+    const added = addClaudeCodeKey(name, s.tokenId, s.key)
     if ('error' in added) throw new Error(added.error)
   } catch (err) {
     const msg = `The session could not be started: ${errorTail(err, 1)}`
@@ -69,7 +73,6 @@ export default async (req: Request): Promise<Response> => {
     markFailed(id, msg)
     return chooseMessage(msg, 500, 'error')
   }
-  if (!approveSession(id, name)) return chooseExpired()
 
   // The slow part (waking, the first image pull) in the background: the script's poll learns how it ends
   const raw = rawNameOf(name) ?? name

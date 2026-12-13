@@ -36,7 +36,7 @@ vi.mock('../../services/claudeCode', () => ({
 }))
 
 const { createSession } = await import('../../services/session')
-const { createToken, createCreatorToken, resolveToken } = await import('../../services/tokens')
+const { createToken, createCreatorToken, resolveToken, revokeToken } = await import('../../services/tokens')
 const { sessionById, _resetSessions } = await import('../../services/desktopSessions')
 const { nextAfterSignIn } = await import('../../services/appAccess/start')
 const { sandboxService } = await import('../../services/sandbox')
@@ -112,6 +112,17 @@ describe('POST /desktop/sessions', () => {
     }
     const res = await startRoute(new Request('https://p9m.example.com/desktop/sessions', { method: 'POST', body: 'nope', headers: bearer(token) }))
     expect(res.status).toBe(400)
+  })
+
+  it('an ssh_key over 8192 bytes: 400 before it is parsed; one just under the cap is parsed as usual', async () => {
+    const { token } = createCreatorToken('alice@example.com')
+    const long = await start(token, { ssh_key: `${KEY} ${'x'.repeat(8192)}` })
+    expect(long.status).toBe(400)
+    expect((await long.json()).error).toBe('ssh_key: longer than 8192 bytes')
+    // Multi-byte characters count as bytes
+    expect((await start(token, { ssh_key: `${KEY} ${'é'.repeat(4096)}` })).status).toBe(400)
+    const ok = await start(token, { ssh_key: `${KEY} ${'x'.repeat(8192 - KEY.length - 1)}` })
+    expect(ok.status).toBe(201)
   })
 })
 
@@ -221,6 +232,38 @@ describe('POST /desktop/choose', () => {
     expect(addClaudeCodeKey).not.toHaveBeenCalled()
   })
 
+  it('the menu item\'s token revoked or expired since it asked: 410 before anything is claimed or made', async () => {
+    const s = await started()
+    revokeToken(s.tokenId)
+    for (const fields of [{ id: s.id, sandbox: 'p9m-shop' }, { id: s.id, new: '1' }] as Array<Record<string, string>>) {
+      expect((await choose(fields)).status).toBe(410)
+    }
+    expect(createSandboxRequest).not.toHaveBeenCalled()
+    expect(addClaudeCodeKey).not.toHaveBeenCalled()
+    expect(sessionById(s.id)?.status).toBe('pending')
+    // A token that expired after its request started: the same
+    const t2 = await started()
+    const list = JSON.parse(fs.readFileSync(TOKENS, 'utf8')) as Array<{ id: string; expires_at: string }>
+    list.find(t => t.id === t2.tokenId)!.expires_at = new Date(Date.now() - 1000).toISOString()
+    fs.writeFileSync(TOKENS, JSON.stringify(list))
+    expect((await choose({ id: t2.id, sandbox: 'p9m-shop' })).status).toBe(410)
+    expect(addClaudeCodeKey).not.toHaveBeenCalled()
+  })
+
+  it('approved before the key goes in and the token gains the sandbox', async () => {
+    const s = await started()
+    let statusWhenKeyed: string | undefined
+    let listWhenKeyed: string[] | null = null
+    vi.mocked(addClaudeCodeKey).mockImplementationOnce(() => {
+      statusWhenKeyed = sessionById(s.id)?.status
+      listWhenKeyed = resolveToken(s.token)!.creator
+      return { added: true }
+    })
+    expect((await choose({ id: s.id, sandbox: 'p9m-shop' })).status).toBe(200)
+    expect(statusWhenKeyed).toBe('preparing')
+    expect(listWhenKeyed).toEqual(['p9m-shop'])
+  })
+
   it('an unknown id: 410; neither a sandbox nor new: 400', async () => {
     expect((await choose({ id: 'x'.repeat(32), sandbox: 'p9m-shop' })).status).toBe(410)
     const s = await started()
@@ -239,7 +282,7 @@ describe('POST /desktop/choose', () => {
     expect(html).toContain('you can close this tab')
     expect(html).not.toContain(s.id)
     expect(resolveToken(s.token)!.creator).toEqual(['p9m-shop'])
-    expect(addClaudeCodeKey).toHaveBeenCalledWith('p9m-shop', KEY)
+    expect(addClaudeCodeKey).toHaveBeenCalledWith('p9m-shop', s.tokenId, KEY)
     expect(await (await poll(s.token, s.id)).json()).toEqual({ status: 'preparing' })
     // Running already: not woken
     expect(sandboxService.startSandbox).not.toHaveBeenCalled()
@@ -290,7 +333,7 @@ describe('POST /desktop/choose', () => {
     expect(await res.text()).toContain('Starting the session in k3x9q2')
     expect(vi.mocked(createSandboxRequest).mock.calls[0][0]).toMatchObject({ sub: 'alice@example.com', via: 'session' })
     expect(resolveToken(s.token)!.creator).toEqual(['p9m-k3x9q2'])
-    expect(addClaudeCodeKey).toHaveBeenCalledWith('p9m-k3x9q2', KEY)
+    expect(addClaudeCodeKey).toHaveBeenCalledWith('p9m-k3x9q2', s.tokenId, KEY)
     await vi.waitFor(async () => expect((await (await poll(s.token, s.id)).json()).status).toBe('ready'))
     expect(sandboxService.startSandbox).not.toHaveBeenCalled()
   })

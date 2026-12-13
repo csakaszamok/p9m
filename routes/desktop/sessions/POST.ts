@@ -1,5 +1,5 @@
 import { requirePrincipal } from '../../../services/principal'
-import { parsePublicKey } from '../../../services/sshKeys'
+import { MAX_SSH_KEY, parsePublicKey } from '../../../services/sshKeys'
 import { startSession, SESSION_TTL_MS } from '../../../services/desktopSessions'
 import { userUrl } from '../../../services/userHost'
 
@@ -15,7 +15,7 @@ export const openapi = {
   },
   responses: {
     201: { description: '{ id, url, expires_in }: open url in the browser (the token\'s owner picks there), poll GET /desktop/sessions/{id} with the same token' },
-    400: { description: 'The body is not JSON, or ssh_key is missing or not a public key' },
+    400: { description: 'The body is not JSON, or ssh_key is missing, over 8192 bytes or not a public key' },
     401: { description: 'Unauthorized' },
     403: { description: 'Not a creator token (the Claude desktop app\'s)' },
     503: { description: 'Too many pending requests' },
@@ -32,6 +32,7 @@ export default async (req: Request): Promise<Response> => {
   try { body = await req.json() } catch { return Response.json({ error: 'the body is not JSON' }, { status: 400, headers }) }
   const { ssh_key } = (body && typeof body === 'object' ? body : {}) as { ssh_key?: unknown }
   if (typeof ssh_key !== 'string') return Response.json({ error: 'ssh_key is required: the public key of the menu item' }, { status: 400, headers })
+  if (Buffer.byteLength(ssh_key) > MAX_SSH_KEY) return Response.json({ error: `ssh_key: longer than ${MAX_SSH_KEY} bytes` }, { status: 400, headers })
   const parsed = parsePublicKey(ssh_key)
   if ('error' in parsed) return Response.json({ error: `ssh_key: ${parsed.error}` }, { status: 400, headers })
   let id: string

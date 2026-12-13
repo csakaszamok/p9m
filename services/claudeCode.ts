@@ -7,7 +7,8 @@ import { sandboxParent } from './sandboxPaths'
 import { generateSshKeyPair } from './sshKeygen'
 import { parsePublicKey } from './sshKeys'
 import { p9mVersion } from './repoInfo'
-import { readSandboxFileIfAny, writeSandboxFile, writeSandboxFileAtomic } from './sandboxFs'
+import { readSandboxFile, readSandboxFileIfAny, writeSandboxFile, writeSandboxFileAtomic } from './sandboxFs'
+import { creatorTokensOf, listTokens, revokeToken } from './tokens'
 import { composeUpInner, type SandboxExec } from './compose'
 
 /**
@@ -64,12 +65,18 @@ You run inside a Purgatorium (p9m) sandbox, a machine of its own with its own Do
 
 const REL = 'inner/claude-code'
 const base = (name: string, usersDir: string) => path.join(usersDir, name)
+/**
+ * Which key each Claude desktop menu item put in: { <token id>: <public key> }. In the sandbox's own folder, outside
+ * its /inner (the sandbox cannot change it), so the container's authorized_keys is always made from it again.
+ */
+const KEYS_RECORD = 'claude-code-keys.json'
 
 const isPlainFile = (file: string): boolean => { try { return fs.lstatSync(file).isFile() } catch { return false } }
 
 /**
- * Writes the project's files: compose.yml and CLAUDE.md every time, the host key and an empty authorized_keys only when
- * missing. The sandbox can write its /inner: no path below it is followed when it is a symlink (sandboxFs).
+ * Writes the project's files: compose.yml and CLAUDE.md every time, the host key only when missing, authorized_keys
+ * from the live tokens' keys (an expired token's key goes here). The sandbox's root could once write its /inner (and
+ * may have left a symlink there): no path below it is followed when it is a symlink (sandboxFs).
  */
 export function prepareClaudeCode(name: string, usersDir = sandboxParent(name)): void {
   const root = base(name, usersDir)
@@ -84,22 +91,108 @@ export function prepareClaudeCode(name: string, usersDir = sandboxParent(name)):
     writeSandboxFile(root, `${REL}/ssh_host_ed25519_key`, privateKey, 0o600)
     writeSandboxFile(root, `${REL}/ssh_host_ed25519_key.pub`, `${publicKey}\n`, 0o644)
   }
-  if (!isPlainFile(path.join(dir, 'authorized_keys'))) writeSandboxFile(root, `${REL}/authorized_keys`, '', 0o644)
+  writeClaudeCodeKeys(name, usersDir)
 }
 
-/** Adds one public key to the container's authorized_keys (new keys count at once); added: false if it is there. */
-export function addClaudeCodeKey(name: string, key: string, usersDir = sandboxParent(name)): { error: string } | { added: boolean } {
+/** The record; {} when there is none yet. Anything else that cannot be read throws: it is never taken for empty. */
+function readKeys(root: string): Record<string, string> {
+  let text: string
+  try { text = readSandboxFile(root, KEYS_RECORD) } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    throw new Error(`the claude-code key record cannot be read (${(err as NodeJS.ErrnoException).code ?? 'not a plain file'}): no key was changed`)
+  }
+  let parsed: unknown
+  try { parsed = JSON.parse(text) } catch { parsed = null }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.values(parsed).some(v => typeof v !== 'string')) {
+    throw new Error('the claude-code key record is not valid: no key was changed')
+  }
+  return parsed as Record<string, string>
+}
+
+/**
+ * authorized_keys again, whole or not at all: the keys of the tokens that still reach the sandbox (creatorTokensOf),
+ * each once. Those of revoked or expired tokens go from the record too. Returns how many keys it has.
+ */
+export function writeClaudeCodeKeys(name: string, usersDir = sandboxParent(name), now = new Date()): number {
+  const root = base(name, usersDir)
+  const record = readKeys(root)
+  const live = creatorTokensOf(name, now)
+  const kept: Record<string, string> = {}
+  const lines = new Map<string, string>()
+  for (const [tokenId, key] of Object.entries(record)) {
+    if (!live.has(tokenId)) continue
+    kept[tokenId] = key
+    const parsed = parsePublicKey(key)
+    if ('error' in parsed) continue
+    const id = `${parsed.type} ${parsed.base64}`
+    if (!lines.has(id)) lines.set(id, `${parsed.line}${parsed.comment ? ` ${parsed.comment}` : ''}`)
+  }
+  if (Object.keys(kept).length !== Object.keys(record).length) writeSandboxFileAtomic(root, KEYS_RECORD, JSON.stringify(kept, null, 2), 0o600)
+  writeSandboxFileAtomic(root, `${REL}/authorized_keys`, [...lines.values()].map(l => `${l}\n`).join(''), 0o644)
+  return lines.size
+}
+
+/**
+ * A menu item's key (one per token) into the record, then authorized_keys again: it counts at once while the token
+ * reaches the sandbox. added: false if that token had that key already.
+ */
+export function addClaudeCodeKey(name: string, tokenId: string, key: string, usersDir = sandboxParent(name)): { error: string } | { added: boolean } {
   const parsed = parsePublicKey(key)
   if ('error' in parsed) return parsed
   const root = base(name, usersDir)
-  const text = readSandboxFileIfAny(root, `${REL}/authorized_keys`) ?? ''
-  const known = text.split('\n').some(l => {
-    const [type, base64] = l.trim().split(/\s+/)
-    return type === parsed.type && base64 === parsed.base64
+  const record = readKeys(root)
+  const had = record[tokenId] ? parsePublicKey(record[tokenId]) : null
+  const added = !had || 'error' in had || had.type !== parsed.type || had.base64 !== parsed.base64
+  if (added) {
+    record[tokenId] = `${parsed.line}${parsed.comment ? ` ${parsed.comment}` : ''}`
+    writeSandboxFileAtomic(root, KEYS_RECORD, JSON.stringify(record, null, 2), 0o600)
+  }
+  writeClaudeCodeKeys(name, usersDir)
+  return { added }
+}
+
+/**
+ * The keys of a token that replaced another (the menu item signed in again, the same key) go over to the new one, in
+ * these sandboxes; before the old token is revoked, so they never stop working.
+ */
+export function moveClaudeCodeKeys(fromTokenId: string, toTokenId: string, sandboxes: string[]): void {
+  forEachPrepared(sandboxes, (name, usersDir) => {
+    const root = base(name, usersDir)
+    const record = readKeys(root)
+    if (record[fromTokenId] === undefined) return
+    if (record[toTokenId] === undefined) record[toTokenId] = record[fromTokenId]
+    delete record[fromTokenId]
+    writeSandboxFileAtomic(root, KEYS_RECORD, JSON.stringify(record, null, 2), 0o600)
+    writeClaudeCodeKeys(name, usersDir)
   })
-  if (known) return { added: false }
-  writeSandboxFileAtomic(root, `${REL}/authorized_keys`, `${text}${text && !text.endsWith('\n') ? '\n' : ''}${parsed.line}${parsed.comment ? ` ${parsed.comment}` : ''}\n`, 0o644)
-  return { added: true }
+}
+
+/** authorized_keys again in these sandboxes (a token of theirs was revoked): its key goes at once */
+export function refreshClaudeCodeKeys(sandboxes: string[]): void {
+  forEachPrepared(sandboxes, (name, usersDir) => { writeClaudeCodeKeys(name, usersDir) })
+}
+
+/** revokeToken, then the token's key out of the claude-code containers of the sandboxes on its list, at once */
+export function revokeTokenAndKeys(id: string, owner?: string): boolean {
+  const sandboxes = listTokens().find(t => t.id === id)?.sandboxes ?? []
+  if (!revokeToken(id, owner)) return false
+  refreshClaudeCodeKeys(sandboxes)
+  return true
+}
+
+/** Each sandbox that has a claude-code folder (one never prepared has nothing to change); one failing stops no other */
+function forEachPrepared(sandboxes: string[], fn: (name: string, usersDir: string) => void): void {
+  for (const name of new Set(sandboxes)) {
+    try {
+      const usersDir = sandboxParent(name)
+      let st: fs.Stats | undefined
+      try { st = fs.lstatSync(folder(name, usersDir)) } catch { /* never prepared */ }
+      if (!st?.isDirectory()) continue
+      fn(name, usersDir)
+    } catch (err) {
+      console.error(`[claude-code] ${name}: its keys were not updated: ${err instanceof Error ? err.message : err}`)
+    }
+  }
 }
 
 /** Where to connect and which host keys to trust; null until prepareClaudeCode has run. */
