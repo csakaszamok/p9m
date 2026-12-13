@@ -1,0 +1,3 @@
+#!/bin/sh
+# sshd's AuthorizedKeysCommand: the keys Purgatorium keeps in the read-only /p9m mount, read at every login
+cat /p9m/authorized_keys 2>/dev/null || true

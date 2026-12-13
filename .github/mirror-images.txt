@@ -16,3 +16,4 @@ debian:trixie-slim                                                              
 node:22-trixie-slim                                                                             node:22-trixie-slim
 docker:29-cli                                                                                   docker:29-cli
 versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158  versitygw:v1.12.0
+docker/sandbox-templates:claude-code@sha256:30ec2b1bb76e3993aff912c553a5c249ad95b595249a32fde7158eafb71bda25  sandbox-templates:claude-code
