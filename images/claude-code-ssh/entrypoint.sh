@@ -16,5 +16,9 @@ g=$(stat -c %g /var/run/docker.sock)
 
 mkdir -p /home/agent/project
 chown agent:agent /home/agent /home/agent/project
+# The sandbox's project files are root's (made in the sandbox before this container, or by root since): agent gets
+# what is not yet its own, so a session can edit them. -h: a symlink itself, never what it points at; -xdev: not into
+# another file system mounted below; nothing is moved or deleted
+find /home/agent/project -xdev ! -user agent -exec chown -h agent:agent {} +
 
 exec /usr/sbin/sshd -D -e
