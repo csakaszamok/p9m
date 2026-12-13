@@ -58,8 +58,9 @@ export default async (req: Request): Promise<Response> => {
       delete info.starting
       await markStarted(name)
     }
-    // Asleep: the ports it had when it last ran (a connection wakes it)
-    const tcp = sandbox.status === 'running' ? await publicTcpPorts(name).catch(() => []) : rememberedTcpPorts(name) ?? []
+    // Asleep: the ports it had when it last ran (a connection wakes it). Not a hidden container's (the claude-code
+    // container's SSH, which is in claude_code): routed, but no row of the console
+    const tcp = (sandbox.status === 'running' ? await publicTcpPorts(name).catch(() => []) : rememberedTcpPorts(name) ?? []).filter(p => !p.hidden)
     const tcp_urls = tcp.map(p => `${p.host}:443`)
     // port: the container's own port, so a client can tell Postgres from SSH (the name may not say)
     const tcp_addresses = tcp.map(p => ({ address: `${p.host}:443`, port: p.privatePort, ...(p.user ? { user: p.user } : {}) }))

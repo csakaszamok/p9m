@@ -14,8 +14,9 @@ vi.mock('../../../services/sandbox', () => ({
 vi.mock('../../../services/sleepTimes', () => ({ sleepTimes: vi.fn(async () => ({})) }))
 vi.mock('../../../services/sleepSettings', () => ({ sleepSettingsOf: vi.fn(() => ({})) }))
 vi.mock('../../../services/tcpNames', () => ({
-  publicTcpPorts: vi.fn(async () => []),
-  rememberedTcpPorts: vi.fn((n: string) => n === 'p9m-down' ? [{ host: 'down-db-tcp.lvh.me', port: 5432, privatePort: 5432, user: 'postgres' }] : null),
+  // The claude-code container (p9m.hidden): routed, but no row in the console
+  publicTcpPorts: vi.fn(async () => [{ host: 'up-db-tcp.lvh.me', port: 5432, privatePort: 5432 }, { host: 'up-claude-tcp.lvh.me', port: 22122, privatePort: 22, hidden: true }]),
+  rememberedTcpPorts: vi.fn((n: string) => n === 'p9m-down' ? [{ host: 'down-db-tcp.lvh.me', port: 5432, privatePort: 5432, user: 'postgres' }, { host: 'down-claude-tcp.lvh.me', port: 22122, privatePort: 22, hidden: true }] : null),
 }))
 vi.mock('../../../services/sandboxSsh', () => ({ sshKeyCount: vi.fn(() => 0), hasGeneratedKey: vi.fn(() => false), sshHostKeys: vi.fn(() => []) }))
 vi.mock('../../../services/resourceSettings', () => ({ limitsOf: vi.fn(() => null) }))
@@ -75,6 +76,14 @@ describe('GET /sandboxes/:name apps', () => {
     const body = await (await get(req('p9m-down'))).json()
     expect(body.tcp_addresses).toEqual([{ address: 'down-db-tcp.lvh.me:443', port: 5432, user: 'postgres' }])
     expect(body.tcp_urls).toEqual(['down-db-tcp.lvh.me:443'])
+  })
+
+  it('a hidden container\'s TCP address (the claude-code container) is not listed, running or not', async () => {
+    const up = await (await get(req('p9m-up'))).json()
+    expect(up.tcp_addresses).toEqual([{ address: 'up-db-tcp.lvh.me:443', port: 5432 }])
+    expect(up.tcp_urls).toEqual(['up-db-tcp.lvh.me:443'])
+    const down = await (await get(req('p9m-down'))).json()
+    expect(JSON.stringify(down)).not.toContain('down-claude-tcp')
   })
 })
 
