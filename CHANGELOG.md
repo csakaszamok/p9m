@@ -4,6 +4,14 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.21.22] - 2026-12-13
+
+Upgrading from 0.21.21: nothing to do on a server; `docker compose pull && docker compose up -d` takes the new version number only. The Claude desktop app's install line through `iex` works again (see below).
+
+### Changed
+
+- The project's end-to-end tests run in four jobs per runtime instead of three, spread by how long each script takes (the slowest job about 21 minutes instead of 26); a new push to a pull request cancels its older run; a single script can be run by hand (**only**); a failed runner setup is tried once more. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ### Fixed
 
 - The Claude desktop app's install line `irm https://raw.githubusercontent.com/csakaszamok/p9m/main/scripts/p9m-desktop.ps1 | iex` stopped at once with *The attribute cannot be added because variable Sandbox with value would no longer be valid* (since 0.21.17). The `& ([scriptblock]::Create((irm …))) -Url …` form was not affected.
