@@ -5,19 +5,21 @@
 # Actions:
 #   install    signs in through the browser (a code the page shows), then adds the menu item (the one item of that address:
 #              items an older install made for it go); for a local one, warns if a route (a VPN's) overlaps Docker's
-#              address ranges
+#              address ranges. A Purgatorium older than this script (no session requests) keeps the item it has: the
+#              install stops after the sign-in and names the install line of the server's own release
 #   session    what the menu item runs: opens a page in the browser where you pick New sandbox or one of yours; the chosen
 #              sandbox's claude-code container gets this item's key; prints agent@<its SSH name> and nothing else.
 #              create: the same (the action of items installed before)
 #   list       the sandboxes this menu item made or opened
 #   sleep, wake, delete   one of them, with -Sandbox <name> (delete asks first; -Yes does not)
-#   hostkeys   what the SSH proxy (p9m-ssh.ps1) runs first, with -SshHost <its SSH address>: for a claude-code container,
+#   hostkeys   what the SSH proxy (p9m-ssh.ps1) runs first, with -SshHost <its SSH address> and -Sandbox <its full name>
+#              (the entries session writes pass it; for an older entry the name is guessed): for a claude-code container,
 #              Purgatorium wakes the sandbox and starts the container when it is not running; the host keys Purgatorium has
 #              for it go into known_hosts, so a sandbox put back from an archive connects without a changed-key error
 #   uninstall  revokes the sign-in and takes the menu item of that address out again; its sandboxes stay
 param(
   [ValidateSet('install', 'session', 'create', 'list', 'sleep', 'wake', 'delete', 'hostkeys', 'uninstall')][string]$Action = 'install',
-  # A sandbox of this menu item, by the name list shows (or its full name)
+  # A sandbox of this menu item, by the name list shows (or its full name); hostkeys: its full name
   [ValidatePattern('^[a-z0-9][a-z0-9_-]{0,62}$')][string]$Sandbox,
   # delete: do not ask
   [switch]$Yes,
@@ -310,8 +312,11 @@ function Update-P9mHostKeys {
   $Token = Read-Token
   # ssh waits for it: a wake and the container's start take a while, the keys alone do not
   if ($claude) { $TimeoutSec = 120 } else { $TimeoutSec = 15 }
-  # Its full name is p9m-<raw name> but for the oldest ones: only the one whose SSH address this is
-  foreach ($name in @("p9m-$($parts.Raw)", $parts.Raw)) {
+  # Its full name, from the ssh config entry; for an entry written before that, guessed: p9m-<raw name> (a server's
+  # default SANDBOX_PREFIX), but the oldest ones have none. Only the one whose SSH address this is
+  $names = @("p9m-$($parts.Raw)", $parts.Raw)
+  if ($Sandbox) { $names = @($Sandbox) + @($names | Where-Object { $_ -ne $Sandbox }) }
+  foreach ($name in $names) {
     try {
       if ($claude) { $ssh = (Invoke-P9m POST "/sandboxes/$name/claude-code").claude_code }
       else { $ssh = (Invoke-P9m GET "/sandboxes/$name").ssh }
@@ -386,6 +391,9 @@ function Install-P9m {
   Write-Text (Join-Path $Dir 'server') $Server
   # Uninstall signs this one out again; a P9M_TOKEN token is not ours to revoke
   if ($signedIn) { Write-Text (Join-Path $Dir 'signed-in') '' }
+  # An older Purgatorium has no session requests: the item made here could not work there, so the one it has stays
+  # as it is (its scripts and .cmd files, the settings; the token above is what it goes on with)
+  Test-P9mSessions $secret
   foreach ($file in 'scripts/p9m-desktop.ps1', 'ui/p9m-ssh.ps1') {
     $to = Join-Path $Dir (Split-Path $file -Leaf)
     # $PSScriptRoot: run from a checkout
@@ -411,6 +419,27 @@ function Install-P9m {
   if ($Local) { Test-P9mNetwork }
 }
 
+# POST /desktop/sessions with nothing in it: a Purgatorium that has session requests refuses the missing key (400),
+# an older one has no such address (404). Only a 404 stops the install, with the install line of the server's own
+# release (its version from its About page, when that says it)
+function Test-P9mSessions($Secret) {
+  $Token = (New-Object Net.NetworkCredential '', $Secret).Password
+  $TimeoutSec = 30
+  try { Invoke-P9m POST '/desktop/sessions' @{} | Out-Null } catch {
+    if ($_.Exception.Data['status'] -ne 404) { return }
+    $version = $null
+    try {
+      $about = Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 "$Server/about"
+      if ($about.Content -match 'version (\d+\.\d+\.\d+)') { $version = $Matches[1] }
+    } catch { }
+    if ($version) { $tag = "v$version" } else { $tag = 'v<its version>' }
+    $line = "https://raw.githubusercontent.com/csakaszamok/p9m/$tag/scripts/p9m-desktop.ps1"
+    if ($Id -eq 'p9m-local') { $line = "irm $line | iex" } else { $line = "& ([scriptblock]::Create((irm $line))) -Url $Server" }
+    if ($version) { $which = "this Purgatorium ($version)"; $where = '' } else { $which = 'this Purgatorium'; $where = ' (<its version>: on its About page)' }
+    throw "$which is older than this install line, which needs Claude desktop sessions on the server: nothing in the Claude desktop app was changed. Upgrade it, or use the install line of its own release$($where): $line"
+  }
+}
+
 # The Include of this item's ssh config, on top of ~/.ssh/config: below a Host line it would hold for that host only
 function Set-P9mInclude {
   $own = Read-Text $SshConfig
@@ -418,9 +447,12 @@ function Set-P9mInclude {
 }
 
 # This item's ssh config entry for $Alias, written again when it is not as it should be (a folder moved, an edit); the
-# other entries stay as they are
-function Set-P9mSshEntry([string]$Alias, [string]$Address, [string]$User) {
+# other entries stay as they are. $FullName: the sandbox's full name, which the proxy passes on (whatever the server's
+# SANDBOX_PREFIX); left out when it is not a sandbox name
+function Set-P9mSshEntry([string]$Alias, [string]$Address, [string]$User, [string]$FullName) {
   $here = $Dir -replace '\\', '/'
+  $named = ''
+  if ($FullName -match '^[a-z0-9][a-z0-9_-]{0,62}$') { $named = " -Sandbox $FullName" }
   $entry = (@(
     "Host $Alias",
     "  HostName $Address",
@@ -429,7 +461,7 @@ function Set-P9mSshEntry([string]$Alias, [string]$Address, [string]$User) {
     '  IdentitiesOnly yes',
     "  UserKnownHostsFile `"$here/known_hosts`"",
     '  StrictHostKeyChecking yes',
-    "  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command `"& '$here/p9m-ssh.ps1' %h`"",
+    "  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command `"& '$here/p9m-ssh.ps1' %h$named`"",
     '', '') -join "`n")
   $config = Join-Path $Dir 'ssh_config'
   $was = Read-Text $config
@@ -496,7 +528,7 @@ function Start-P9mSession {
   if ($user -notmatch '^[a-z_][a-z0-9_-]{0,31}$') { throw 'Purgatorium did not give an SSH user name' }
   Set-P9mKnownHosts $address $info.host_keys
   $alias = Get-P9mClaudeAlias $parts
-  Set-P9mSshEntry $alias $address $user
+  Set-P9mSshEntry $alias $address $user "$($answer.sandbox)"
   # Repaired here too, should something have taken it out
   Set-P9mInclude
   [Console]::Out.WriteLine("$user@$alias")

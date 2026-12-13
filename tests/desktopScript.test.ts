@@ -43,6 +43,8 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       if (asset) { res.end(fs.readFileSync(path.join(root, asset[0]))); return }
       const ok = req.headers.authorization === 'Bearer p9m_good'
       if (req.url === '/me' && ok) { res.setHeader('content-type', 'application/json'); res.end('{}'); return }
+      // The install's probe of session requests (no key): a Purgatorium that has them refuses the missing key
+      if (req.method === 'POST' && req.url === '/desktop/sessions' && !body.includes('ssh_key')) { send(res, 400, { error: 'ssh_key is required: the public key of the menu item' }); return }
       res.writeHead(409, { 'content-type': 'application/json' }); res.end('{"error":"sandbox limit reached"}')
     })
     await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
@@ -73,7 +75,9 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       expect(made).toMatchObject({ code: 1, out: '' })
       expect(made.err.trim().split(/\r?\n/).pop()).toBe(`Purgatorium (${url}): sandbox limit reached`)
     }
-    expect(seen.filter(s => s.method === 'POST' && s.url === '/desktop/sessions')).toHaveLength(2)
+    // Two session requests, and before them each install's probe (no key)
+    expect(seen.filter(s => s.method === 'POST' && s.url === '/desktop/sessions' && s.body.includes('ssh_key'))).toHaveLength(2)
+    expect(seen.filter(s => s.method === 'POST' && s.url === '/desktop/sessions' && !s.body.includes('ssh_key')).map(s => JSON.parse(s.body))).toEqual([{}, {}])
 
     expect((await run('uninstall', '-Url', url)).code).toBe(0)
     expect(settings()).toEqual(before)
@@ -312,7 +316,7 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       expect(r.out.split(/\r?\n/)).toEqual(['agent@shop-claude.p9m.example.com.invalid', ''])
       // Without a browser, where to choose is said (on stderr: stdout is the host the app saves)
       expect(r.err).toContain(`${url}/desktop/choose?id=r1`)
-      const posted = seen.filter(s => s.method === 'POST' && s.url === '/desktop/sessions')
+      const posted = seen.filter(s => s.method === 'POST' && s.url === '/desktop/sessions' && s.body.includes('ssh_key'))
       expect(posted.map(s => JSON.parse(s.body))).toEqual([{ ssh_key: pub }])
       expect(posted[0].auth).toBe('Bearer p9m_good')
       expect(seen.filter(s => s.url === '/desktop/sessions/r1').length).toBe(3)
@@ -326,7 +330,8 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
         '  IdentitiesOnly yes',
         `  UserKnownHostsFile "${here}/known_hosts"`,
         '  StrictHostKeyChecking yes',
-        `  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& '${here}/p9m-ssh.ps1' %h"`,
+        // The sandbox's full name rides along: the proxy needs no guess at the server's SANDBOX_PREFIX
+        `  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& '${here}/p9m-ssh.ps1' %h -Sandbox p9m-shop"`,
         '', ''].join('\n')
       expect(fs.readFileSync(path.join(dir, 'ssh_config'), 'utf8')).toBe(old + entry)
 
@@ -420,6 +425,78 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       expect(fs.readFileSync(path.join(dir, 'known_hosts'), 'utf8')).toBe(`${claudeAddress} ssh-ed25519 AAAANEW\nblog-claude-tcp.p9m.example.com ssh-ed25519 AAAABLOG\n`)
       expect(seen.some(s => s.method === 'POST' && s.url === '/sandboxes/p9m-blog/claude-code')).toBe(true)
     }, 240_000)
+
+    it('the full sandbox name in the entry: hostkeys asks for it first, so a SANDBOX_PREFIX other than p9m- works', async () => {
+      expect((await run('install', '-Url', url)).code).toBe(0)
+      const dir = file('.p9m-desktop', id())
+      extra = (req, _body, res) => {
+        if (req.headers.authorization !== 'Bearer p9m_good') return false
+        if (req.method === 'POST' && req.url === '/sandboxes/team-shop/claude-code') { send(res, 200, { claude_code: { address: `${claudeAddress}:443`, user: 'agent', host_keys: ['ssh-ed25519 AAAATEAM'] } }); return true }
+        if (req.url?.startsWith('/sandboxes/')) { send(res, 404, { error: 'Sandbox not found' }); return true }
+        return false
+      }
+      expect(await run('hostkeys', '-Url', url, '-SshHost', claudeAddress, '-Sandbox', 'team-shop')).toMatchObject({ code: 0, out: '', err: '' })
+      expect(fs.readFileSync(path.join(dir, 'known_hosts'), 'utf8')).toBe(`${claudeAddress} ssh-ed25519 AAAATEAM\n`)
+      expect(seen.filter(s => s.url?.endsWith('/claude-code')).map(s => s.url)).toEqual(['/sandboxes/team-shop/claude-code'])
+      // The proxy passes it on from its ProxyCommand line
+      seen.length = 0
+      fs.writeFileSync(path.join(dir, 'known_hosts'), '')
+      const r = await ps('-InputFormat', 'None', '-File', path.join(dir, 'p9m-ssh.ps1'), claudeAddress, '-Port', '1', '-Sandbox', 'team-shop')
+      expect(r.out).toBe('')
+      expect(seen.filter(s => s.url?.endsWith('/claude-code')).map(s => s.url)).toEqual(['/sandboxes/team-shop/claude-code'])
+      expect(fs.readFileSync(path.join(dir, 'known_hosts'), 'utf8')).toBe(`${claudeAddress} ssh-ed25519 AAAATEAM\n`)
+      // An entry from before (no -Sandbox): the guess, p9m-<raw>, then the raw name
+      seen.length = 0
+      await run('hostkeys', '-Url', url, '-SshHost', claudeAddress)
+      expect(seen.filter(s => s.url?.endsWith('/claude-code')).map(s => s.url)).toEqual(['/sandboxes/p9m-shop/claude-code', '/sandboxes/shop/claude-code'])
+    }, 180_000)
+
+    it('install against an older Purgatorium (no session requests): stops after the sign-in, the item it has untouched', async () => {
+      const dir = file('.p9m-desktop', id())
+      const oldItem = { id: id(), name: `p9m sbx (127.0.0.1:${port()})`, command: `'${path.join(dir, 'create.cmd')}'`, startDirectory: '~/project' }
+      const attached = { id: `${id()}--shop`, name: `p9m: shop (127.0.0.1:${port()})`, command: `'${path.join(dir, 'open-shop.cmd')}'` }
+      fs.mkdirSync(file('.claude')); fs.mkdirSync(dir, { recursive: true })
+      const before = JSON.stringify({ sshHostCommands: [oldItem, attached] })
+      fs.writeFileSync(file('.claude', 'settings.json'), before)
+      const files: Record<string, string> = { 'create.cmd': '@rem old create\r\n', 'open-shop.cmd': '@rem old open\r\n', 'p9m-desktop.ps1': '# the old script\r\n', 'p9m-ssh.ps1': '# the old proxy\r\n' }
+      for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, f), text)
+      let about = true
+      device([approved])
+      const old = (req: http.IncomingMessage, body: string, res: http.ServerResponse) => {
+        // Unknown to it: Purgatorium's own plain 404
+        if (req.method === 'POST' && req.url === '/desktop/sessions') { res.writeHead(404); res.end('Not Found'); return true }
+        if (req.url === '/about') {
+          if (!about) { res.writeHead(404); res.end('Not Found'); return true }
+          res.writeHead(200, { 'content-type': 'text/html' }); res.end('<p><strong>Based on Purgatorium (p9m)</strong>, <a href="x">x</a>, version 0.21.20.</p>'); return true
+        }
+        return false
+      }
+      const signedIn = extra
+      extra = (req, body, res) => old(req, body, res) || signedIn(req, body, res)
+      const r = await signIn('abcd-efgh\n', 'install', '-Url', url)
+      expect(r.code).toBe(1)
+      const said = r.err.trim().split(/\r?\n/).pop()!
+      expect(said).toBe(`this Purgatorium (0.21.20) is older than this install line, which needs Claude desktop sessions on the server: nothing in the Claude desktop app was changed. Upgrade it, or use the install line of its own release: & ([scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/v0.21.20/scripts/p9m-desktop.ps1))) -Url ${url}`)
+      expect(r.out + r.err).not.toContain(SECRET)
+      // The probe went with the new token
+      const probe = seen.find(s => s.method === 'POST' && s.url === '/desktop/sessions')!
+      expect(JSON.parse(probe.body)).toEqual({})
+      expect(probe.auth).toBe(`Bearer ${SECRET}`)
+      // Nothing of the item changed; its token is the new one (the old server revoked the one it had)
+      expect(fs.readFileSync(file('.claude', 'settings.json'), 'utf8')).toBe(before)
+      for (const [f, text] of Object.entries(files)) expect(fs.readFileSync(path.join(dir, f), 'utf8')).toBe(text)
+      expect(fs.existsSync(path.join(dir, 'session.cmd'))).toBe(false)
+      expect(fs.existsSync(path.join(dir, 'id_ed25519'))).toBe(false)
+      expect(fs.readFileSync(path.join(dir, 'token'), 'utf8').trim()).not.toBe('')
+      // Its version not said: the line has a place for it
+      about = false
+      device([approved])
+      extra = (req, body, res) => old(req, body, res) || signedIn(req, body, res)
+      const vague = await signIn('abcd-efgh\n', 'install', '-Url', url)
+      expect(vague.code).toBe(1)
+      expect(vague.err.trim().split(/\r?\n/).pop()).toContain('use the install line of its own release (<its version>: on its About page): & ([scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/v<its version>/scripts/p9m-desktop.ps1)))')
+      expect(fs.readFileSync(file('.claude', 'settings.json'), 'utf8')).toBe(before)
+    }, 180_000)
 
     it('does not send a $Token of the caller as the sign-in', async () => {
       device([approved])
