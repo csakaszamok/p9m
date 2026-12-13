@@ -41,4 +41,12 @@ describe('style.css', () => {
     expect(narrow).toMatch(/\.rail \{[^}]*visibility: hidden/)
     expect(narrow).toMatch(/body\.rail-open \.rail \{[^}]*visibility: visible/)
   })
+  // /desktop/choose with many sandboxes: the page could not scroll, and the list ran off the screen (2026-12-13)
+  it("a sign-in page scrolls when it is taller than the window, its card never cut off at the top", () => {
+    const login = /body\.login \{([^}]*)\}/.exec(css)?.[1] ?? ""
+    expect(login).not.toMatch(/overflow:\s*hidden/)
+    expect(login).toMatch(/overflow-x:\s*hidden/)
+    expect(login).not.toMatch(/align-items:\s*center/)
+    expect(css).toMatch(/body\.login \.card \{[^}]*margin:\s*auto/)
+  })
 })
