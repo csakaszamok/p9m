@@ -1,3 +1,4 @@
+import { CLAUDE_CODE_SUBDOMAIN } from './claudeCodeName'
 import fs from 'fs'
 import path from 'path'
 import yaml from 'js-yaml'
@@ -39,7 +40,7 @@ function composeText(): string {
         init: true,
         restart: 'unless-stopped',
         ports: ['22122:22'],
-        labels: { 'p9m.subdomain': 'claude-code', 'p9m.tcp': 'true', 'p9m.access': 'owner', 'p9m.hidden': 'true' },
+        labels: { 'p9m.subdomain': CLAUDE_CODE_SUBDOMAIN, 'p9m.tcp': 'true', 'p9m.access': 'owner', 'p9m.hidden': 'true' },
         volumes: ['/var/run/docker.sock:/var/run/docker.sock', '/root/project:/home/agent/project', 'home:/home/agent', '/inner/claude-code:/p9m:ro'],
       },
     },
@@ -202,7 +203,7 @@ export function claudeCodeInfo(name: string, usersDir = sandboxParent(name)): { 
   const parsed = parsePublicKey(pub)
   if ('error' in parsed) return null
   const raw = rawNameOf(name) ?? name
-  return { address: `${raw}-claude-code-tcp.${appsDomain()}:443`, user: SSH_USER, host_keys: [parsed.line] }
+  return { address: `${raw}-${CLAUDE_CODE_SUBDOMAIN}-tcp.${appsDomain()}:443`, user: SSH_USER, host_keys: [parsed.line] }
 }
 
 /** The files, then the container up on the sandbox's Docker (brings it back after `docker rm -f`). */

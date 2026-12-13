@@ -2,6 +2,7 @@ import { requirePrincipal } from '../../../services/principal'
 import { MAX_SSH_KEY, parsePublicKey } from '../../../services/sshKeys'
 import { startSession, SESSION_TTL_MS } from '../../../services/desktopSessions'
 import { userUrl } from '../../../services/userHost'
+import { CLAUDE_CODE_SUBDOMAIN } from '../../../services/claudeCodeName'
 
 export const openapi = {
   // The Claude desktop app's menu item (p9m-desktop.ps1 session), with its creator token
@@ -31,7 +32,7 @@ export default async (req: Request): Promise<Response> => {
   let body: unknown
   try { body = await req.json() } catch { return Response.json({ error: 'the body is not JSON' }, { status: 400, headers }) }
   const { ssh_key } = (body && typeof body === 'object' ? body : {}) as { ssh_key?: unknown }
-  if (typeof ssh_key !== 'string') return Response.json({ error: 'ssh_key is required: the public key of the menu item' }, { status: 400, headers })
+  if (typeof ssh_key !== 'string') return Response.json({ error: 'ssh_key is required: the public key of the menu item', claude_code_subdomain: CLAUDE_CODE_SUBDOMAIN }, { status: 400, headers })
   if (Buffer.byteLength(ssh_key) > MAX_SSH_KEY) return Response.json({ error: `ssh_key: longer than ${MAX_SSH_KEY} bytes` }, { status: 400, headers })
   const parsed = parsePublicKey(ssh_key)
   if ('error' in parsed) return Response.json({ error: `ssh_key: ${parsed.error}` }, { status: 400, headers })

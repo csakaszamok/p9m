@@ -112,6 +112,8 @@ describe('POST /desktop/sessions', () => {
     }
     const res = await startRoute(new Request('https://p9m.example.com/desktop/sessions', { method: 'POST', body: 'nope', headers: bearer(token) }))
     expect(res.status).toBe(400)
+    // The install's probe (no key) learns the session names this server gives: <sandbox>-claude-code-tcp.<domain>
+    expect(await (await start(token, {})).json()).toEqual({ error: 'ssh_key is required: the public key of the menu item', claude_code_subdomain: 'claude-code' })
   })
 
   it('an ssh_key over 8192 bytes: 400 before it is parsed; one just under the cap is parsed as usual', async () => {

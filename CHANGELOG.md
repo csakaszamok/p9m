@@ -8,7 +8,7 @@ Upgrading from 0.21.22: `docker compose pull && docker compose up -d`, then reru
 
 ### Changed
 
-- **The claude-code container's SSH address is `<sandbox>-claude-code-tcp.<domain>`** (was `<sandbox>-claude-tcp.<domain>`), and the Claude desktop app saves a session under it: `agent@<sandbox>-claude-code-tcp.<domain>`, a real name with no alias in between. A running container takes the new address at its next connection (it is recreated; its home stays). The install moves the sessions saved by 0.21.21 to it. `claude_code.address` in `GET /sandboxes/:name` changes with it.
+- **The claude-code container's SSH address is `<sandbox>-claude-code-tcp.<domain>`** (was `<sandbox>-claude-tcp.<domain>`), and the Claude desktop app saves a session under it: `agent@<sandbox>-claude-code-tcp.<domain>`, a real name with no alias in between. A running container takes the new address at its next connection (it is recreated; its home stays). The install moves the sessions saved by 0.21.21 to it. The install line stops, changing nothing, against a Purgatorium that does not have this address yet (0.21.21-0.21.22): upgrade the server first. `POST /desktop/sessions` without a key says `claude_code_subdomain`. `claude_code.address` in `GET /sandboxes/:name` changes with it.
 
 ### Fixed
 

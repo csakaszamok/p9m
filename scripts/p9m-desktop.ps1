@@ -444,13 +444,19 @@ function Install-P9m {
 }
 
 # POST /desktop/sessions with nothing in it: a Purgatorium that has session requests refuses the missing key (400),
-# an older one has no such address (404). Only a 404 stops the install, with the install line of the server's own
-# release (its version from its About page, when that says it)
+# an older one has no such address (404). Its refusal names the subdomain of the claude-code container's address, from
+# 0.21.23 (claude-code: <sandbox>-claude-code-tcp.<domain>); 0.21.21-0.21.22 say none, and their containers are at
+# another address. A 404, or a 400 that says none, stops the install before anything of the item changes, with the
+# install line of the server's own release (its version from its About page, when that says it)
 function Test-P9mSessions($Secret) {
   $Token = (New-Object Net.NetworkCredential '', $Secret).Password
   $TimeoutSec = 30
   try { Invoke-P9m POST '/desktop/sessions' @{} | Out-Null } catch {
-    if ($_.Exception.Data['status'] -ne 404) { return }
+    $status = $_.Exception.Data['status']
+    $told = $_.Exception.Data['json']
+    if ($status -eq 404) { $needs = 'Claude desktop sessions on the server' }
+    elseif ($status -eq 400 -and -not ($told -and $told.claude_code_subdomain -eq 'claude-code')) { $needs = 'the claude-code container''s address <sandbox>-claude-code-tcp.<domain> on the server' }
+    else { return }
     $version = $null
     try {
       $about = Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 "$Server/about"
@@ -460,7 +466,7 @@ function Test-P9mSessions($Secret) {
     $line = "https://raw.githubusercontent.com/csakaszamok/p9m/$tag/scripts/p9m-desktop.ps1"
     if ($Id -eq 'p9m-local') { $line = "irm $line | iex" } else { $line = "& ([scriptblock]::Create((irm $line))) -Url $Server" }
     if ($version) { $which = "this Purgatorium ($version)"; $where = '' } else { $which = 'this Purgatorium'; $where = ' (<its version>: on its About page)' }
-    throw "$which is older than this install line, which needs Claude desktop sessions on the server: nothing in the Claude desktop app was changed, but the sign-in token was saved for the item you have (-Action uninstall revokes it and takes the item out; otherwise it expires by itself after 90 days). Upgrade it, or use the install line of its own release$($where): $line"
+    throw "$which is older than this install line, which needs $($needs): nothing in the Claude desktop app was changed, but the sign-in token was saved for the item you have (-Action uninstall revokes it and takes the item out; otherwise it expires by itself after 90 days). Upgrade it, or use the install line of its own release$($where): $line"
   }
 }
 
@@ -482,7 +488,11 @@ function Set-P9mRemoved($Block) {
   $own = Read-Text $SshConfig
   if ($text) {
     Write-Text $Removed $text
-    if (-not $own.Contains($RemovedInclude)) { Write-Text $SshConfig ($RemovedInclude + $own) }
+    # Below the Includes of the items still here (on top, one after another): their own entries come first
+    if (-not $own.Contains($RemovedInclude)) {
+      $items = [regex]::Match($own, "^(# p9m: sandboxes made from the Claude desktop app`r?`nInclude ~/\.p9m-desktop/[^`r`n]+/ssh_config`r?`n`r?`n)*").Length
+      Write-Text $SshConfig ($own.Substring(0, $items) + $RemovedInclude + $own.Substring($items))
+    }
   } else {
     Remove-Item -LiteralPath $Removed -Force -ErrorAction SilentlyContinue
     if ($own.Contains($RemovedInclude)) { Write-Text $SshConfig ($own.Replace($RemovedInclude, '')) }
@@ -510,13 +520,18 @@ function Get-P9mDomains([string]$Text) {
 # A ProxyCommand that connects nowhere: $Line is the last line of stderr, which the app shows (ssh says nothing more
 # with LogLevel QUIET)
 function Get-P9mRefusal([string]$Line) { "powershell -NoProfile -NonInteractive -InputFormat None -Command `"[Console]::Error.WriteLine('$Line'); exit 1`"" }
+# The old names that still have an entry of their own: left out of what is closed off, so ssh says its own errors for
+# them (the closing entry would make it quiet)
+function Get-P9mKeptNames([string]$Entries) {
+  @([regex]::Matches($Entries, '(?m)^Host[ \t]+(.+?)[ \t]*\r?$') | ForEach-Object { $_.Groups[1].Value -split '[ \t]+' } | Where-Object { $_ -match '^[a-z0-9][a-z0-9.-]*-(?:claude-code|claude)\.[a-z0-9.-]+$' } | Sort-Object -Unique)
+}
 function Get-P9mClosedNames([string[]]$Domains) { ($Domains | ForEach-Object { "*-claude-code.$_ *-claude-code.$_.invalid *-claude.$_.invalid" }) -join ' ' }
 
 # After every entry (ssh takes each option from the first entry that has it, so an entry of its own comes first):
 # any claude-code container of these domains, over TLS like the entries, for a session whose own entry is gone; then
 # the names older installs saved, which connect nowhere. Never to what *.<domain> points at, the server itself, whose
 # SSH would ask for its own sign-in
-function Get-P9mSshTail([string[]]$Domains) {
+function Get-P9mSshTail([string[]]$Domains, [string]$Entries) {
   if (-not $Domains) { return '' }
   $here = $Dir -replace '\\', '/'
   (@(
@@ -529,7 +544,7 @@ function Get-P9mSshTail([string[]]$Domains) {
     '  StrictHostKeyChecking yes',
     "  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command `"& '$here/p9m-ssh.ps1' %h`"",
     '',
-    "Host $(Get-P9mClosedNames $Domains)",
+    "Host $(@(@(Get-P9mKeptNames $Entries | ForEach-Object { "!$_" }) + (Get-P9mClosedNames $Domains)) -join ' ')",
     '  LogLevel QUIET',
     "  ProxyCommand $(Get-P9mRefusal $OldLine)",
     '', '') -join "`n")
@@ -547,7 +562,7 @@ function Write-P9mSshConfig([string]$Alias, [string]$Entry) {
   if ($entries -and -not $entries.EndsWith("`n")) { $entries += "`n" }
   $entries += $Entry
   $entries = [regex]::Replace($entries, '(?m)^([ \t]+HostName[ \t]+[a-z0-9][a-z0-9-]*)-claude-tcp\.([a-z0-9][a-z0-9.-]*[ \t]*)$', '$1-claude-code-tcp.$2')
-  $text = $entries + (Get-P9mSshTail (Get-P9mDomains ($was + $Entry)))
+  $text = $entries + (Get-P9mSshTail (Get-P9mDomains ($was + $Entry)) $entries)
   if ($text -ne $was) { Write-Text $config $text }
 }
 
