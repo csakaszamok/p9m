@@ -23,7 +23,7 @@ param(
   [string]$Sandbox,
   # delete: do not ask
   [switch]$Yes,
-  # hostkeys: the SSH address, <name>-claude-tcp.<domain> (a claude-code container) or <name>-shell-tcp.<domain> (the sandbox)
+  # hostkeys: the SSH address, <name>-claude-code-tcp.<domain> (a claude-code container) or <name>-shell-tcp.<domain> (the sandbox)
   [string]$SshHost,
   [string]$Url = 'http://localhost:8081',
   # In the menu; the app puts "Create" in front of it
@@ -273,18 +273,24 @@ function Split-SshAddress([string]$Address) {
   if ("$Address" -match '^(.+)-shell-tcp\.(.+?)(:443)?$') { @{ Raw = $Matches[1]; Domain = $Matches[2] } }
 }
 
-# A claude-code container's: <raw>-claude-tcp.<domain>[:443] into its raw name and domain
+# A claude-code container's: <raw>-claude-code-tcp.<domain>[:443] into its raw name and domain
 function Split-ClaudeAddress([string]$Address) {
-  if ("$Address" -match '^(.+)-claude-tcp\.(.+?)(:443)?$') { @{ Raw = $Matches[1]; Domain = $Matches[2] } }
+  if ("$Address" -match '^(.+)-claude-code-tcp\.(.+?)(:443)?$') { @{ Raw = $Matches[1]; Domain = $Matches[2] } }
 }
 
-# The name the app connects to: only in this item's ssh config, which sends it on to the container's SSH address. No DNS
-# answers it (.invalid): an app that does not go through that config fails instead of reaching what *.<domain> points
-# at, the server itself
-function Get-P9mClaudeAlias($Parts) { "$($Parts.Raw)-claude.$($Parts.Domain).invalid" }
-# Sessions up to 0.21.20 ran on the sandbox's own SSH, as root, under <raw>-claude-code.<domain>.invalid (before
-# 0.21.19 <raw>-claude-code.<domain>); their entries stay in the config, so those sessions still connect
+# The name the app connects to is the container's SSH address itself. Sessions up to 0.21.20 ran on the sandbox's own
+# SSH, as root, under <raw>-claude-code.<domain>.invalid (before 0.21.19 <raw>-claude-code.<domain>); 0.21.21's on the
+# container, under <raw>-claude.<domain>.invalid. Their entries stay in the config, so those sessions still connect;
+# without one such a name connects nowhere (Get-P9mSshTail)
 function Get-P9mAlias($Parts) { "$($Parts.Raw)-claude-code.$($Parts.Domain).invalid" }
+
+# The end of this item's ssh config, written again with each change of it
+$TailMark = '# p9m: generated, keep last'
+$OldLine = 'p9m: this saved session is from an older p9m install, or its sandbox is gone: start a new one from the p9m item in the environment menu of the Claude app'
+$RemovedLine = 'p9m was removed from this computer: delete this saved session in the Claude app'
+# After uninstall, in place of the item's Include: what the sessions it made end with
+$Removed = Join-Path $env:USERPROFILE '.ssh\p9m-desktop-removed'
+$RemovedInclude = "# p9m: sessions saved in the Claude desktop app, once p9m was removed`nInclude ~/.ssh/p9m-desktop-removed`n`n"
 
 # A sandbox's SSH host keys as Purgatorium says them, for its address, into known_hosts in place of what was there
 # for it; checked first, since they go into ssh's file. Not written when they are the same
@@ -311,7 +317,7 @@ function Update-P9mHostKeys {
   if (-not $SshHost) { throw 'say which: -SshHost <its SSH address>' }
   $claude = Split-ClaudeAddress $SshHost
   if ($claude) { $parts = $claude } else { $parts = Split-SshAddress $SshHost }
-  if (-not $parts) { throw 'not a sandbox SSH address (<name>-claude-tcp.<domain> or <name>-shell-tcp.<domain>)' }
+  if (-not $parts) { throw 'not a sandbox SSH address (<name>-claude-code-tcp.<domain> or <name>-shell-tcp.<domain>)' }
   if (-not (Test-Path -LiteralPath (Join-Path $Dir 'token'))) { throw 'not installed: run p9m-desktop.ps1 install first' }
   $Token = Read-Token
   # ssh waits for it: a wake and the container's start take a while, the keys alone do not
@@ -326,6 +332,18 @@ function Update-P9mHostKeys {
       else { $ssh = (Invoke-P9m GET "/sandboxes/$name").ssh }
     } catch { if ($_.Exception.Data['status'] -eq 404) { continue }; throw }
     if ($ssh -and ("$($ssh.address)" -replace ':443$', '') -eq $SshHost) { Set-P9mKnownHosts $SshHost $ssh.host_keys; return }
+  }
+  # Neither (the item's catch-all entry, whose session lost its own, on a server with another SANDBOX_PREFIX): the one
+  # of the token's sandboxes whose record has this address
+  if (-not $claude -or $Sandbox) { return }
+  foreach ($one in @(@(Invoke-P9m GET '/sandboxes') | ForEach-Object { $_ })) {
+    $name = "$($one.name)"
+    if (-not $name -or $names -contains $name) { continue }
+    try { $record = Invoke-P9m GET "/sandboxes/$name" } catch { continue }
+    if (("$($record.claude_code.address)" -replace ':443$', '') -ne $SshHost) { continue }
+    $ssh = (Invoke-P9m POST "/sandboxes/$name/claude-code").claude_code
+    if ($ssh -and ("$($ssh.address)" -replace ':443$', '') -eq $SshHost) { Set-P9mKnownHosts $SshHost $ssh.host_keys }
+    return
   }
 }
 
@@ -342,7 +360,7 @@ function Get-P9mSandboxes {
       $record = Invoke-P9m GET "/sandboxes/$($one.name)"
       $claude = Split-ClaudeAddress $record.claude_code.address
       $parts = Split-SshAddress $record.ssh.address
-      if ($claude) { $raw = $claude.Raw; $alias = Get-P9mClaudeAlias $claude }
+      if ($claude) { $raw = $claude.Raw; $alias = "$($claude.Raw)-claude-code-tcp.$($claude.Domain)" }
       elseif ($parts) { $raw = $parts.Raw; $alias = Get-P9mAlias $parts }
     } catch { }
     [pscustomobject]@{ Name = $one.name; Raw = $raw; Status = $one.status; Alias = $alias }
@@ -413,6 +431,8 @@ function Install-P9m {
   }
   $config = Join-Path $Dir 'ssh_config'
   if (-not (Test-Path -LiteralPath $config)) { Write-Text $config '' }
+  # 0.21.21's entries on their container's new address, and the names no entry has any more closed off
+  Write-P9mSshConfig $null ''
   Set-P9mInclude
   # The one item of this address: the old one, and those an older install made for its sandboxes, go
   Set-MenuItem ([pscustomobject]@{ id = $Id; name = $Label; command = "'$(Join-Path $Dir 'session.cmd')'"; startDirectory = '~/project' }) -Every -Names $OldLabel
@@ -448,6 +468,87 @@ function Test-P9mSessions($Secret) {
 function Set-P9mInclude {
   $own = Read-Text $SshConfig
   if (-not $own.Contains($Include)) { Write-Text $SshConfig ($Include + $own) }
+  Set-P9mRemoved $null
+}
+
+# This item's part of what ~/.ssh/config Includes once items are removed: its domains' sessions end with a line that
+# says so. $null: taken out (installed again); the file and its Include go with the last part
+function Set-P9mRemoved($Block) {
+  $was = Read-Text $Removed
+  $parts = @([regex]::Split($was, '(?m)^(?=# )') | Where-Object { $_ -and -not $_.StartsWith("# $Id`n") })
+  if ($Block) { $parts += $Block }
+  $text = $parts -join ''
+  if ($text -eq $was) { return }
+  $own = Read-Text $SshConfig
+  if ($text) {
+    Write-Text $Removed $text
+    if (-not $own.Contains($RemovedInclude)) { Write-Text $SshConfig ($RemovedInclude + $own) }
+  } else {
+    Remove-Item -LiteralPath $Removed -Force -ErrorAction SilentlyContinue
+    if ($own.Contains($RemovedInclude)) { Write-Text $SshConfig ($own.Replace($RemovedInclude, '')) }
+  }
+}
+
+# The domains of this item's sandboxes: those of the names in its ssh config (any p9m name, of any version), then the
+# server's own name and the one above it (console.example.com: example.com), where its sandboxes usually are
+function Get-P9mDomains([string]$Text) {
+  $found = New-Object System.Collections.Generic.List[string]
+  foreach ($line in [regex]::Matches($Text, '(?m)^[ \t]*(?:Host|HostName)[ \t]+(.+?)[ \t]*$')) {
+    foreach ($name in ($line.Groups[1].Value -split '[ \t]+')) {
+      if ($name -match '^[^ ]*?-(?:shell-tcp|claude-code-tcp|claude-tcp|claude-code|claude)\.([a-z0-9][a-z0-9.-]*?)(?:\.invalid)?$') { $found.Add($Matches[1]) }
+    }
+  }
+  $serverName = ([uri]$Server).Host
+  if ($serverName -notmatch '^[0-9.]+$' -and $serverName -notmatch ':') {
+    $found.Add($serverName)
+    $up = $serverName -replace '^[^.]+\.', ''
+    if ($up -ne $serverName -and $up.Contains('.')) { $found.Add($up) }
+  }
+  @($found | Where-Object { $_ -match '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' } | Sort-Object -Unique)
+}
+
+# A ProxyCommand that connects nowhere: $Line is the last line of stderr, which the app shows (ssh says nothing more
+# with LogLevel QUIET)
+function Get-P9mRefusal([string]$Line) { "powershell -NoProfile -NonInteractive -InputFormat None -Command `"[Console]::Error.WriteLine('$Line'); exit 1`"" }
+function Get-P9mClosedNames([string[]]$Domains) { ($Domains | ForEach-Object { "*-claude-code.$_ *-claude-code.$_.invalid *-claude.$_.invalid" }) -join ' ' }
+
+# After every entry (ssh takes each option from the first entry that has it, so an entry of its own comes first):
+# any claude-code container of these domains, over TLS like the entries, for a session whose own entry is gone; then
+# the names older installs saved, which connect nowhere. Never to what *.<domain> points at, the server itself, whose
+# SSH would ask for its own sign-in
+function Get-P9mSshTail([string[]]$Domains) {
+  if (-not $Domains) { return '' }
+  $here = $Dir -replace '\\', '/'
+  (@(
+    $TailMark,
+    "Host $(($Domains | ForEach-Object { "*-claude-code-tcp.$_" }) -join ' ')",
+    '  User agent',
+    "  IdentityFile `"$here/id_ed25519`"",
+    '  IdentitiesOnly yes',
+    "  UserKnownHostsFile `"$here/known_hosts`"",
+    '  StrictHostKeyChecking yes',
+    "  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command `"& '$here/p9m-ssh.ps1' %h`"",
+    '',
+    "Host $(Get-P9mClosedNames $Domains)",
+    '  LogLevel QUIET',
+    "  ProxyCommand $(Get-P9mRefusal $OldLine)",
+    '', '') -join "`n")
+}
+
+# This item's ssh config with $Entry in place of $Alias's entry (none: only what follows), 0.21.21's entries on their
+# container's new address, and the tail after them; the other entries stay as they are
+function Write-P9mSshConfig([string]$Alias, [string]$Entry) {
+  $config = Join-Path $Dir 'ssh_config'
+  $was = Read-Text $config
+  $at = $was.IndexOf($TailMark)
+  if ($at -ge 0) { $entries = $was.Substring(0, $at) } else { $entries = $was }
+  # An entry runs from its Host line to the next one
+  if ($Alias) { $entries = (@([regex]::Split($entries, '(?m)^(?=Host )') | Where-Object { $_ -and -not $_.StartsWith("Host $Alias`n") }) -join '') }
+  if ($entries -and -not $entries.EndsWith("`n")) { $entries += "`n" }
+  $entries += $Entry
+  $entries = [regex]::Replace($entries, '(?m)^([ \t]+HostName[ \t]+[a-z0-9][a-z0-9-]*)-claude-tcp\.([a-z0-9][a-z0-9.-]*[ \t]*)$', '$1-claude-code-tcp.$2')
+  $text = $entries + (Get-P9mSshTail (Get-P9mDomains ($was + $Entry)))
+  if ($text -ne $was) { Write-Text $config $text }
 }
 
 # This item's ssh config entry for $Alias, written again when it is not as it should be (a folder moved, an edit); the
@@ -467,12 +568,7 @@ function Set-P9mSshEntry([string]$Alias, [string]$Address, [string]$User, [strin
     '  StrictHostKeyChecking yes',
     "  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command `"& '$here/p9m-ssh.ps1' %h$named`"",
     '', '') -join "`n")
-  $config = Join-Path $Dir 'ssh_config'
-  $was = Read-Text $config
-  # An entry runs from its Host line to the next one
-  $kept = (@([regex]::Split($was, '(?m)^(?=Host )') | Where-Object { $_ -and -not $_.StartsWith("Host $Alias`n") }) -join '')
-  if ($kept -and -not $kept.EndsWith("`n")) { $kept += "`n" }
-  if ($kept + $entry -ne $was) { Write-Text $config ($kept + $entry) }
+  Write-P9mSshConfig $Alias $entry
 }
 
 # What the menu item runs. A session request with this item's key: the browser opens Purgatorium's page, where the user
@@ -526,16 +622,16 @@ function Start-P9mSession {
   $info = $answer.claude_code
   $address = "$($info.address)" -replace ':443$', ''
   $parts = Split-ClaudeAddress $address
-  if (-not $parts -or $address -notmatch '^[a-z0-9][a-z0-9.-]*$') { throw 'Purgatorium did not give a claude-code SSH address (<name>-claude-tcp.<domain>)' }
+  if (-not $parts -or $address -notmatch '^[a-z0-9][a-z0-9.-]*$') { throw 'Purgatorium did not give a claude-code SSH address (<name>-claude-code-tcp.<domain>): upgrade it' }
   $user = "$($info.user)"
   if (-not $user) { $user = 'agent' }
   if ($user -notmatch '^[a-z_][a-z0-9_-]{0,31}$') { throw 'Purgatorium did not give an SSH user name' }
   Set-P9mKnownHosts $address $info.host_keys
-  $alias = Get-P9mClaudeAlias $parts
-  Set-P9mSshEntry $alias $address $user "$($answer.sandbox)"
+  # Its entry under the address itself: no other name
+  Set-P9mSshEntry $address $address $user "$($answer.sandbox)"
   # Repaired here too, should something have taken it out
   Set-P9mInclude
-  [Console]::Out.WriteLine("$user@$alias")
+  [Console]::Out.WriteLine("$user@$address")
 }
 
 function Show-P9mSandboxes {
@@ -577,8 +673,19 @@ function Uninstall-P9m {
     catch { $why = $_.Exception.Data['reason']; if (-not $why) { $why = $_.Exception.Message }; Write-Host "could not revoke the token: $why" }
   }
   Set-MenuItem $null -Every
+  # The app keeps the sessions it saved: with the item's config gone their names would be looked up in DNS, where
+  # *.<domain> is the server itself. They end with a line that says what to do instead
+  $domains = @(Get-P9mDomains (Read-Text (Join-Path $Dir 'ssh_config')))
   $own = Read-Text $SshConfig
   if ($own.Contains($Include)) { Write-Text $SshConfig ($own.Replace($Include, '')) }
+  if ($domains) {
+    Set-P9mRemoved (@(
+      "# $Id",
+      "Host $(($domains | ForEach-Object { "*-claude-code-tcp.$_" }) -join ' ') $(Get-P9mClosedNames $domains)",
+      '  LogLevel QUIET',
+      "  ProxyCommand $(Get-P9mRefusal $RemovedLine)",
+      '', '') -join "`n")
+  }
   if (Test-Path -LiteralPath $Dir) { Remove-Item -LiteralPath $Dir -Recurse -Force }
   if ((Test-Path -LiteralPath $Root) -and -not (Get-ChildItem -LiteralPath $Root -Force)) { Remove-Item -LiteralPath $Root }
   Write-Host "Removed the menu item for $Server. Its sandboxes are still in Purgatorium$(if (-not $revoked) { if ($mine) { ', and so is the token: ask your Purgatorium''s admin to delete it, or it expires by itself after 90 days' } else { ', and so is the token: delete it there' } })."

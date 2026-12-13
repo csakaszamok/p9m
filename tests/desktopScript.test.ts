@@ -9,6 +9,40 @@ import type { AddressInfo } from 'node:net'
 const root = path.join(__dirname, '..')
 const script = path.join(root, 'scripts', 'p9m-desktop.ps1')
 
+// What a saved session of an older install, or of a sandbox that is gone, ends with; and one after uninstall
+const OLD_LINE = 'p9m: this saved session is from an older p9m install, or its sandbox is gone: start a new one from the p9m item in the environment menu of the Claude app'
+const REMOVED_LINE = 'p9m was removed from this computer: delete this saved session in the Claude app'
+const refusal = (line: string) => `powershell -NoProfile -NonInteractive -InputFormat None -Command "[Console]::Error.WriteLine('${line}'); exit 1"`
+const closed = (domains: string[]) => domains.map(d => `*-claude-code.${d} *-claude-code.${d}.invalid *-claude.${d}.invalid`).join(' ')
+// The end of a menu item's ssh config: any container of its domains over TLS (a session whose own entry is gone), then
+// the names older installs saved, which connect nowhere
+const tail = (here: string, domains: string[]) => [
+  '# p9m: generated, keep last',
+  `Host ${domains.map(d => `*-claude-code-tcp.${d}`).join(' ')}`,
+  '  User agent',
+  `  IdentityFile "${here}/id_ed25519"`,
+  '  IdentitiesOnly yes',
+  `  UserKnownHostsFile "${here}/known_hosts"`,
+  '  StrictHostKeyChecking yes',
+  `  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& '${here}/p9m-ssh.ps1' %h"`,
+  '',
+  `Host ${closed(domains)}`,
+  '  LogLevel QUIET',
+  `  ProxyCommand ${refusal(OLD_LINE)}`,
+  '', ''].join('\n')
+// Windows' own ssh, as the app runs it: what it makes of a name with this config (-G), and a real attempt
+const sshExe = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'OpenSSH', 'ssh.exe')
+const sshG = (config: string, host: string) => new Promise<Record<string, string>>((resolve, reject) => {
+  execFile(sshExe, ['-G', '-F', config, host], (e, out, err) => {
+    if (e) { reject(new Error(`${e.message} ${err}`)); return }
+    resolve(Object.fromEntries(out.split(/\r?\n/).filter(Boolean).map(l => [l.slice(0, l.indexOf(' ')), l.slice(l.indexOf(' ') + 1)])))
+  })
+})
+const sshTry = (config: string, host: string) => new Promise<{ code: number; err: string; ms: number }>(resolve => {
+  const t0 = Date.now()
+  execFile(sshExe, ['-F', config, '-o', 'BatchMode=yes', host, 'true'], { timeout: 60_000 }, (e, _out, err) => resolve({ code: e ? Number(e.code) : 0, err, ms: Date.now() - t0 }))
+})
+
 // Windows only: the script is for Windows PowerShell. Real ssh-keygen; Purgatorium is played by a small server
 describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
   let home: string, server: http.Server, url: string
@@ -236,7 +270,7 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       extra = (req, _body, res) => {
         if (req.headers.authorization !== 'Bearer p9m_good') return false
         if (req.method === 'GET' && req.url === '/sandboxes') { send(res, 200, sandboxes); return true }
-        if (req.method === 'GET' && req.url === '/sandboxes/p9m-shop') { send(res, 200, { ...sandboxes[0], ssh: { address: 'shop-shell-tcp.p9m.example.com:443' }, claude_code: { address: 'shop-claude-tcp.p9m.example.com:443', user: 'agent', host_keys: [] } }); return true }
+        if (req.method === 'GET' && req.url === '/sandboxes/p9m-shop') { send(res, 200, { ...sandboxes[0], ssh: { address: 'shop-shell-tcp.p9m.example.com:443' }, claude_code: { address: 'shop-claude-code-tcp.p9m.example.com:443', user: 'agent', host_keys: [] } }); return true }
         if (req.method === 'POST' && /^\/sandboxes\/p9m-shop\/(start|stop)$/.test(req.url!)) { send(res, 200, {}); return true }
         if (req.method === 'DELETE' && req.url === '/sandboxes/p9m-shop') { send(res, 200, {}); return true }
         return false
@@ -247,7 +281,7 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       expect((await run('install', '-Url', url)).code).toBe(0)
       fleet()
       const listed = await run('list', '-Url', url)
-      expect(listed.out.split(/\r?\n/).map(l => l.trimEnd())).toEqual(['shop  running  shop-claude.p9m.example.com.invalid', 'p9m-blog  stopped', ''])
+      expect(listed.out.split(/\r?\n/).map(l => l.trimEnd())).toEqual(['shop  running  shop-claude-code-tcp.p9m.example.com', 'p9m-blog  stopped', ''])
       expect((await run('sleep', '-Url', url, '-Sandbox', 'shop')).code).toBe(0)
       expect((await run('wake', '-Url', url, '-Sandbox', 'p9m-shop')).code).toBe(0)
       expect(seen.some(s => s.method === 'POST' && s.url === '/sandboxes/p9m-shop/stop')).toBe(true)
@@ -311,7 +345,7 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
     }, 180_000)
 
     // A session request as Task 4's routes answer it: pending, preparing, then ready with the container's SSH
-    const claudeAddress = 'shop-claude-tcp.p9m.example.com'
+    const claudeAddress = 'shop-claude-code-tcp.p9m.example.com'
     const ready = { status: 'ready', sandbox: 'p9m-shop', name: 'shop', claude_code: { address: `${claudeAddress}:443`, user: 'agent', host_keys: ['ssh-ed25519 AAAANEW'] } }
     const requests = (answers: { code: number; body: unknown }[]) => {
       extra = (req, _body, res) => {
@@ -333,7 +367,7 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       requests([{ code: 200, body: { status: 'pending' } }, { code: 200, body: { status: 'preparing' } }, { code: 200, body: ready }])
       const r = await session()
       expect(r.code).toBe(0)
-      expect(r.out.split(/\r?\n/)).toEqual(['agent@shop-claude.p9m.example.com.invalid', ''])
+      expect(r.out.split(/\r?\n/)).toEqual([`agent@${claudeAddress}`, ''])
       // Without a browser, where to choose is said (on stderr: stdout is the host the app saves)
       expect(r.err).toContain(`${url}/desktop/choose?id=r1`)
       const posted = seen.filter(s => s.method === 'POST' && s.url === '/desktop/sessions' && s.body.includes('ssh_key'))
@@ -343,7 +377,7 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       expect(fs.readFileSync(path.join(dir, 'known_hosts'), 'utf8')).toBe(`${claudeAddress} ssh-ed25519 AAAANEW\n`)
       const here = dir.replace(/\\/g, '/')
       const entry = [
-        'Host shop-claude.p9m.example.com.invalid',
+        `Host ${claudeAddress}`,
         `  HostName ${claudeAddress}`,
         '  User agent',
         `  IdentityFile "${here}/id_ed25519"`,
@@ -353,18 +387,87 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
         // The sandbox's full name rides along: the proxy needs no guess at the server's SANDBOX_PREFIX
         `  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& '${here}/p9m-ssh.ps1' %h -Sandbox p9m-shop"`,
         '', ''].join('\n')
-      expect(fs.readFileSync(path.join(dir, 'ssh_config'), 'utf8')).toBe(old + entry)
+      expect(fs.readFileSync(path.join(dir, 'ssh_config'), 'utf8')).toBe(old + entry + tail(here, ['p9m.example.com']))
 
       // Again, with the ~/.ssh/config Include gone: one entry still, the Include back on top
       fs.writeFileSync(file('.ssh', 'config'), 'Host mine\n  User me\n')
       requests([{ code: 200, body: ready }])
       const again = await session()
-      expect(again.out.split(/\r?\n/)).toEqual(['agent@shop-claude.p9m.example.com.invalid', ''])
-      expect(fs.readFileSync(path.join(dir, 'ssh_config'), 'utf8')).toBe(old + entry)
+      expect(again.out.split(/\r?\n/)).toEqual([`agent@${claudeAddress}`, ''])
+      expect(fs.readFileSync(path.join(dir, 'ssh_config'), 'utf8')).toBe(old + entry + tail(here, ['p9m.example.com']))
       const config = fs.readFileSync(file('.ssh', 'config'), 'utf8')
       expect(config.indexOf(`Include ~/.p9m-desktop/${id()}/ssh_config`)).toBeGreaterThan(-1)
       expect(config.indexOf('Include')).toBeLessThan(config.indexOf('Host mine'))
     }, 180_000)
+
+    it('ssh sends every saved session name where it belongs: none to the server itself, whatever an older install saved', async () => {
+      expect((await run('install', '-Url', url)).code).toBe(0)
+      const dir = file('.p9m-desktop', id())
+      const here = dir.replace(/\\/g, '/')
+      const config = path.join(dir, 'ssh_config')
+      // An entry of 0.21.19-0.21.20 (the sandbox's own SSH) and one of 0.21.21 (the container under its old address)
+      const old = 'Host shop-claude-code.p9m.example.com.invalid shop-shell-tcp.p9m.example.com\n  HostName shop-shell-tcp.p9m.example.com\n  User root\n\n'
+      const blog = (name: string) => [
+        'Host blog-claude.p9m.example.com.invalid', `  HostName ${name}`, '  User agent', `  IdentityFile "${here}/id_ed25519"`, '  IdentitiesOnly yes',
+        `  UserKnownHostsFile "${here}/known_hosts"`, '  StrictHostKeyChecking yes',
+        `  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& '${here}/p9m-ssh.ps1' %h -Sandbox p9m-blog"`, '', ''].join('\n')
+      fs.writeFileSync(config, old + blog('blog-claude-tcp.p9m.example.com'))
+      // The install puts the 0.21.21 entry on the container's new address, and the end of the file in place
+      expect((await run('install', '-Url', url)).code).toBe(0)
+      expect(fs.readFileSync(config, 'utf8')).toBe(old + blog('blog-claude-code-tcp.p9m.example.com') + tail(here, ['p9m.example.com']))
+      requests([{ code: 200, body: ready }])
+      expect((await session()).code).toBe(0)
+
+      const proxy = (ps1: string, rest: string) => `powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& '${ps1}' %h${rest}"`
+      const own = await sshG(config, claudeAddress)
+      expect(own).toMatchObject({ hostname: claudeAddress, user: 'agent', proxycommand: proxy(`${here}/p9m-ssh.ps1`, ' -Sandbox p9m-shop') })
+      // A session whose own entry is gone: still the container, over TLS
+      const other = await sshG(config, 'other-claude-code-tcp.p9m.example.com')
+      expect(other).toMatchObject({ hostname: 'other-claude-code-tcp.p9m.example.com', user: 'agent', proxycommand: proxy(`${here}/p9m-ssh.ps1`, ''), stricthostkeychecking: 'true' })
+      expect(other.userknownhostsfile).toContain(`${here}/known_hosts`)
+      // Old names that still have their entry go on as they were
+      expect(await sshG(config, 'blog-claude.p9m.example.com.invalid')).toMatchObject({ hostname: 'blog-claude-code-tcp.p9m.example.com', proxycommand: proxy(`${here}/p9m-ssh.ps1`, ' -Sandbox p9m-blog') })
+      expect(await sshG(config, 'shop-claude-code.p9m.example.com.invalid')).toMatchObject({ hostname: 'shop-shell-tcp.p9m.example.com', user: 'root' })
+      // Those without one connect nowhere, the server's port 22 least of all: 0.21.13-0.21.18's real names, the .invalid ones after
+      for (const name of ['fykplh-claude-code.p9m.example.com', 'gone-claude-code.p9m.example.com.invalid', 'gone-claude.p9m.example.com.invalid']) {
+        expect(await sshG(config, name)).toMatchObject({ proxycommand: refusal(OLD_LINE), loglevel: 'QUIET' })
+      }
+      const tried = await sshTry(config, 'fykplh-claude-code.p9m.example.com')
+      expect(tried.code).toBe(255)
+      expect(tried.err.trim().split(/\r?\n/).pop()).toBe(OLD_LINE)
+      // Names the item has nothing to do with
+      for (const name of ['mine-shell-tcp.p9m.example.com', 'shop.p9m.example.com', 'shop-claude-code.example.org']) {
+        expect((await sshG(config, name)).proxycommand ?? '').not.toContain('p9m')
+      }
+    }, 240_000)
+
+    it('uninstall leaves the saved sessions nowhere to go, and a new install takes that back', async () => {
+      fs.mkdirSync(file('.ssh'))
+      fs.writeFileSync(file('.ssh', 'config'), 'Host mine\n  User me\n')
+      expect((await run('install', '-Url', url)).code).toBe(0)
+      requests([{ code: 200, body: ready }])
+      expect((await session()).code).toBe(0)
+      expect((await run('uninstall', '-Url', url)).code).toBe(0)
+      expect(fs.existsSync(file('.p9m-desktop'))).toBe(false)
+      const removed = file('.ssh', 'p9m-desktop-removed')
+      expect(fs.readFileSync(file('.ssh', 'config'), 'utf8')).toBe('# p9m: sessions saved in the Claude desktop app, once p9m was removed\nInclude ~/.ssh/p9m-desktop-removed\n\nHost mine\n  User me\n')
+      expect(fs.readFileSync(removed, 'utf8')).toBe([
+        `# ${id()}`,
+        `Host *-claude-code-tcp.p9m.example.com ${closed(['p9m.example.com'])}`,
+        '  LogLevel QUIET',
+        `  ProxyCommand ${refusal(REMOVED_LINE)}`,
+        '', ''].join('\n'))
+      for (const name of [claudeAddress, 'fykplh-claude-code.p9m.example.com']) expect(await sshG(removed, name)).toMatchObject({ proxycommand: refusal(REMOVED_LINE) })
+      expect((await sshG(removed, 'mine')).proxycommand ?? '').not.toContain('p9m')
+      const tried = await sshTry(removed, claudeAddress)
+      expect(tried.code).toBe(255)
+      expect(tried.err.trim().split(/\r?\n/).pop()).toBe(REMOVED_LINE)
+
+      // Installed again: its own Include on top, the removed one gone with the file
+      expect((await run('install', '-Url', url)).code).toBe(0)
+      expect(fs.existsSync(removed)).toBe(false)
+      expect(fs.readFileSync(file('.ssh', 'config'), 'utf8')).toBe(`# p9m: sandboxes made from the Claude desktop app\nInclude ~/.p9m-desktop/${id()}/ssh_config\n\nHost mine\n  User me\n`)
+    }, 240_000)
 
     it('session: a failed request\'s reason is the last line of stderr; a request never chosen gives up in time; an expired one says so', async () => {
       expect((await run('install', '-Url', url)).code).toBe(0)
@@ -390,7 +493,7 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
 
       // A blip of the server while polling is waited out
       requests([{ code: 502, body: { error: 'bad gateway' } }, { code: 200, body: ready }])
-      expect((await session()).out.split(/\r?\n/)).toEqual(['agent@shop-claude.p9m.example.com.invalid', ''])
+      expect((await session()).out.split(/\r?\n/)).toEqual([`agent@${claudeAddress}`, ''])
     }, 240_000)
 
     it('session: refuses an answer that is not a claude-code address or key, and writes nothing of it', async () => {
@@ -414,7 +517,7 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
         if (req.headers.authorization !== 'Bearer p9m_good') return false
         if (req.method === 'POST' && req.url === '/sandboxes/p9m-shop/claude-code') { send(res, answer.code, answer.body); return true }
         // A sandbox whose name has no p9m- prefix
-        if (req.method === 'POST' && req.url === '/sandboxes/blog/claude-code') { send(res, 200, { claude_code: { address: 'blog-claude-tcp.p9m.example.com:443', user: 'agent', host_keys: ['ssh-ed25519 AAAABLOG'] } }); return true }
+        if (req.method === 'POST' && req.url === '/sandboxes/blog/claude-code') { send(res, 200, { claude_code: { address: 'blog-claude-code-tcp.p9m.example.com:443', user: 'agent', host_keys: ['ssh-ed25519 AAAABLOG'] } }); return true }
         if (req.url?.startsWith('/sandboxes/')) { send(res, 404, { error: 'Sandbox not found' }); return true }
         return false
       }
@@ -441,8 +544,8 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       const said = await run('hostkeys', '-Url', url, '-SshHost', claudeAddress)
       expect(said).toMatchObject({ code: 1, out: '' })
       expect(said.err.trim()).toBe(`Purgatorium (${url}): You have 3 sandboxes running`)
-      expect(await run('hostkeys', '-Url', url, '-SshHost', 'blog-claude-tcp.p9m.example.com')).toMatchObject({ code: 0, out: '', err: '' })
-      expect(fs.readFileSync(path.join(dir, 'known_hosts'), 'utf8')).toBe(`${claudeAddress} ssh-ed25519 AAAANEW\nblog-claude-tcp.p9m.example.com ssh-ed25519 AAAABLOG\n`)
+      expect(await run('hostkeys', '-Url', url, '-SshHost', 'blog-claude-code-tcp.p9m.example.com')).toMatchObject({ code: 0, out: '', err: '' })
+      expect(fs.readFileSync(path.join(dir, 'known_hosts'), 'utf8')).toBe(`${claudeAddress} ssh-ed25519 AAAANEW\nblog-claude-code-tcp.p9m.example.com ssh-ed25519 AAAABLOG\n`)
       expect(seen.some(s => s.method === 'POST' && s.url === '/sandboxes/p9m-blog/claude-code')).toBe(true)
     }, 240_000)
 
@@ -452,6 +555,10 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       extra = (req, _body, res) => {
         if (req.headers.authorization !== 'Bearer p9m_good') return false
         if (req.method === 'POST' && req.url === '/sandboxes/team-shop/claude-code') { send(res, 200, { claude_code: { address: `${claudeAddress}:443`, user: 'agent', host_keys: ['ssh-ed25519 AAAATEAM'] } }); return true }
+        // The list, and the records read when neither guess is the sandbox: only team-shop's has this address
+        if (req.method === 'GET' && req.url === '/sandboxes') { send(res, 200, [{ name: 'p9m-other' }, { name: 'team-shop' }]); return true }
+        if (req.method === 'GET' && req.url === '/sandboxes/p9m-other') { send(res, 200, { name: 'p9m-other', claude_code: { address: 'other-claude-code-tcp.p9m.example.com:443' } }); return true }
+        if (req.method === 'GET' && req.url === '/sandboxes/team-shop') { send(res, 200, { name: 'team-shop', claude_code: { address: `${claudeAddress}:443` } }); return true }
         if (req.url?.startsWith('/sandboxes/')) { send(res, 404, { error: 'Sandbox not found' }); return true }
         return false
       }
@@ -465,10 +572,13 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       expect(r.out).toBe('')
       expect(seen.filter(s => s.url?.endsWith('/claude-code')).map(s => s.url)).toEqual(['/sandboxes/team-shop/claude-code'])
       expect(fs.readFileSync(path.join(dir, 'known_hosts'), 'utf8')).toBe(`${claudeAddress} ssh-ed25519 AAAATEAM\n`)
-      // An entry from before (no -Sandbox): the guess, p9m-<raw>, then the raw name
+      // No -Sandbox (the item's catch-all entry, for a session whose own entry is gone): the guesses, p9m-<raw> and the
+      // raw name, then the sandbox of the list whose record has this address
       seen.length = 0
-      await run('hostkeys', '-Url', url, '-SshHost', claudeAddress)
-      expect(seen.filter(s => s.url?.endsWith('/claude-code')).map(s => s.url)).toEqual(['/sandboxes/p9m-shop/claude-code', '/sandboxes/shop/claude-code'])
+      fs.writeFileSync(path.join(dir, 'known_hosts'), '')
+      expect(await run('hostkeys', '-Url', url, '-SshHost', claudeAddress)).toMatchObject({ code: 0, out: '', err: '' })
+      expect(seen.filter(s => s.url?.endsWith('/claude-code')).map(s => s.url)).toEqual(['/sandboxes/p9m-shop/claude-code', '/sandboxes/shop/claude-code', '/sandboxes/team-shop/claude-code'])
+      expect(fs.readFileSync(path.join(dir, 'known_hosts'), 'utf8')).toBe(`${claudeAddress} ssh-ed25519 AAAATEAM\n`)
     }, 180_000)
 
     it('install against an older Purgatorium (no session requests): stops after the sign-in, the item it has untouched', async () => {
