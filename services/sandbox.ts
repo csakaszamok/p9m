@@ -664,8 +664,9 @@ async function archive(name: string): Promise<string> {
   for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volume.endsWith('_docker_data') ? SECRETS_IN_DOCKER_DATA : [])
   // Regular files only, nothing the sandbox could have planted (setuid files, devices, links). Nor what would not fit a
   // sandbox put back by hand: a hold (it could not start), and its backups, which go once they were kept long enough
-  // after the delete
-  copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', HOLD_FILE, STATE_FILE, MANIFEST_FILE])
+  // after the delete; nor the claude-code container's authorized_keys: deleting took the sandbox off every token's list,
+  // and the container would let those keys in until a connection made the file again from claude-code-keys.json
+  copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', HOLD_FILE, STATE_FILE, MANIFEST_FILE, 'inner/claude-code/authorized_keys'])
   // Its SSH host keys, so one put back by hand is the same machine to the SSH clients that knew it (their known_hosts):
   // the sandbox writes that folder, so only the key files by name, and only regular ones
   copySandboxFiles(`${dir}/ssh-host-keys`, `${dest}/config/ssh-host-keys`, HOST_KEY_FILES)
