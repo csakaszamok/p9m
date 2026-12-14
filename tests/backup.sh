@@ -412,7 +412,8 @@ if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-v
   info "7. A VM sandbox (sysbox-vm)..."
   VM_RAW="bv$ID"
   VM=$(create "{\"name\":\"$VM_RAW\",\"runtime\":\"sysbox-vm\",\"template\":\"empty\"}"); [ -n "$VM" ] && [ "$VM" != null ] || fail "create a VM sandbox"
-  vm_up() { docker exec "$VM" systemctl is-system-running 2>/dev/null | grep -qE '^(running|degraded)$'; }
+  # is-system-running exits 1 for degraded: read its answer first (with pipefail the pipe would fail on that exit code)
+  vm_up() { local state; state=$(docker exec "$VM" systemctl is-system-running 2>/dev/null) || true; [[ $state =~ ^(running|degraded)$ ]]; }
   # A marker in each part of the disk; a file in the apt cache, which is left out
   mark() { docker exec "$VM" sh -c "mkdir -p /usr/local/share/p9m /var/lib/p9m && for f in /etc/p9m-test /usr/local/share/p9m/test /var/lib/p9m/test /root/p9m-test; do echo $1 > \$f; done"; }
   marked() { [ "$(docker exec "$VM" sh -c 'cat /etc/p9m-test /usr/local/share/p9m/test /var/lib/p9m/test /root/p9m-test' 2>/dev/null | sort -u)" = "$1" ]; }

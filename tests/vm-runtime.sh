@@ -44,7 +44,8 @@ api "$API/sandboxes" | jq -e --arg n "$full" '.[] | select(.name == $n and .dock
   && pass "The list says docker: false, app_source: declared" || fail "the list: $(api "$API/sandboxes" | jq -c --arg n "$full" '.[] | select(.name == $n)')"
 
 # 2. systemd, no Docker, root over SSH
-booted() { sbx "$full" systemctl is-system-running 2>/dev/null | grep -qE '^(running|degraded)$'; }
+# is-system-running exits 1 for degraded: read its answer first (with pipefail the pipe would fail on that exit code)
+booted() { local state; state=$(sbx "$full" systemctl is-system-running 2>/dev/null) || true; [[ $state =~ ^(running|degraded)$ ]]; }
 # What the machine is doing when systemd has not finished starting (the sandbox is deleted on exit, its log with it)
 vm_state() {
   echo "--- systemd state: $(sbx "$full" systemctl is-system-running 2>&1)"
