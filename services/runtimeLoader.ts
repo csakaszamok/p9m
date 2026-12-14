@@ -5,10 +5,37 @@ import yaml from 'js-yaml'
 /** A runtime's or template's name: its file or directory name (also keeps paths inside the catalog). */
 export const CATALOG_NAME = /^[a-z0-9][a-z0-9_-]*$/
 
+/** What a runtime's sandboxes provide: an inner Docker daemon or not, and where their app addresses come from. */
+export interface RuntimeCapabilities {
+  /** An inner dockerd: TLS :2376, Docker access, templates, docker_data, labels */
+  docker: boolean
+  /** labels: the inner Docker's containers; declared: the user's port list */
+  apps: 'labels' | 'declared'
+}
+
+/** A runtime without a capabilities block: what every runtime was before the block existed. */
+export const DOCKER_CAPABILITIES: RuntimeCapabilities = Object.freeze({ docker: true, apps: 'labels' as const })
+
+/** A runtime file's `capabilities` block; throws on one that cannot be. */
+export function parseCapabilities(raw: unknown, runtimeName: string): RuntimeCapabilities {
+  if (raw === undefined || raw === null) return { ...DOCKER_CAPABILITIES }
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`Runtime ${runtimeName}: capabilities must be a map`)
+  const block = raw as { docker?: unknown; apps?: unknown }
+  if (block.docker !== undefined && typeof block.docker !== 'boolean') throw new Error(`Runtime ${runtimeName}: docker must be true or false`)
+  const docker = block.docker ?? true
+  if (block.apps !== undefined && block.apps !== 'labels' && block.apps !== 'declared') throw new Error(`Runtime ${runtimeName}: apps must be labels or declared`)
+  const apps = (block.apps as RuntimeCapabilities['apps'] | undefined) ?? (docker ? 'labels' : undefined)
+  // Without a Docker there are no labels to read
+  if (!docker && apps !== 'declared') throw new Error(`Runtime ${runtimeName}: docker: false needs apps: declared`)
+  return { docker, apps: apps as RuntimeCapabilities['apps'] }
+}
+
 /** How a sandbox runs: runtimes/<name>.yaml. */
 export interface SandboxRuntime {
   name: string
   description: string
+  /** What its sandboxes provide (Docker and labels when the file has no block) */
+  capabilities: RuntimeCapabilities
   /** The sandbox's own compose file: the DinD container, frps, socat, Traefik and Sablier labels. */
   docker_compose: Record<string, unknown>
   /** Extra dockerd settings merged into the generated daemon.json (e.g. TLS for images that run plain `dockerd`). */
@@ -20,10 +47,11 @@ const defaultDir = () => process.env.RUNTIMES_DIR ?? '/app/runtimes'
 export function loadRuntime(name: string, dir = defaultDir()): SandboxRuntime {
   const file = path.join(dir, `${name}.yaml`)
   if (!CATALOG_NAME.test(name) || !fs.existsSync(file)) throw new Error(`Runtime not found: ${name}`)
-  const r = (yaml.load(fs.readFileSync(file, 'utf8')) ?? {}) as Partial<SandboxRuntime>
+  const r = (yaml.load(fs.readFileSync(file, 'utf8')) ?? {}) as Partial<Omit<SandboxRuntime, 'capabilities'>> & { capabilities?: unknown }
   return {
     name,
     description: r.description ?? name,
+    capabilities: parseCapabilities(r.capabilities, name),
     docker_compose: r.docker_compose ?? {},
     ...(r.daemon_json ? { daemon_json: r.daemon_json } : {}),
   }
