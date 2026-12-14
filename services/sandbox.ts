@@ -325,7 +325,10 @@ export const sandboxService = {
 
     // <raw>-docker.<domain>: where a Docker CLI reaches this dockerd through the gateway (TLS passed through)
     timer.lap('checks')
-    const certs = generateCertBundle(hostAddress, name, 2048, [`${rawName}-docker.${appDomain}`])
+    // A runtime that runs no Docker: no Docker certificates, daemon.json, inner folder or inner stack
+    const runsDocker = runtime.capabilities?.docker !== false
+    if (!runsDocker) createInnerStack = false
+    const certs = runsDocker ? generateCertBundle(hostAddress, name, 2048, [`${rawName}-docker.${appDomain}`]) : null
     timer.lap('certificates')
     const createdAt = new Date().toISOString()
 
@@ -333,20 +336,24 @@ export const sandboxService = {
     // parent, so a setuid file it plants there stays out of reach of unprivileged host users
     fs.mkdirSync(path.dirname(dir), { recursive: true })
     fs.mkdirSync(dir, { mode: 0o700 })
-    const serverCertsDir = `${dir}/certs/server`
-    const clientCertsDir = `${dir}/certs/client`
-    fs.mkdirSync(serverCertsDir, { recursive: true })
-    fs.mkdirSync(clientCertsDir, { recursive: true })
-    fs.writeFileSync(path.join(serverCertsDir, 'ca.pem'), certs.caCert)
-    fs.writeFileSync(path.join(serverCertsDir, 'cert.pem'), certs.serverCert)
-    fs.writeFileSync(path.join(serverCertsDir, 'key.pem'), certs.serverKey)
-    fs.writeFileSync(path.join(clientCertsDir, 'cert.pem'), certs.clientCert)
-    fs.writeFileSync(path.join(clientCertsDir, 'key.pem'), certs.clientKey)
-    fs.writeFileSync(path.join(clientCertsDir, 'ca.pem'), certs.caCert)
+    if (certs) {
+      const serverCertsDir = `${dir}/certs/server`
+      const clientCertsDir = `${dir}/certs/client`
+      fs.mkdirSync(serverCertsDir, { recursive: true })
+      fs.mkdirSync(clientCertsDir, { recursive: true })
+      fs.writeFileSync(path.join(serverCertsDir, 'ca.pem'), certs.caCert)
+      fs.writeFileSync(path.join(serverCertsDir, 'cert.pem'), certs.serverCert)
+      fs.writeFileSync(path.join(serverCertsDir, 'key.pem'), certs.serverKey)
+      fs.writeFileSync(path.join(clientCertsDir, 'cert.pem'), certs.clientCert)
+      fs.writeFileSync(path.join(clientCertsDir, 'key.pem'), certs.clientKey)
+      fs.writeFileSync(path.join(clientCertsDir, 'ca.pem'), certs.caCert)
+    }
 
     fs.writeFileSync(`${dir}/instance-name`, rawName)
-    fs.mkdirSync(`${dir}/inner`, { recursive: true })
-    fs.writeFileSync(`${dir}/daemon.json`, daemonJson(hostDomain, runtime.daemon_json))
+    if (runsDocker) {
+      fs.mkdirSync(`${dir}/inner`, { recursive: true })
+      fs.writeFileSync(`${dir}/daemon.json`, daemonJson(hostDomain, runtime.daemon_json))
+    }
 
     const frpToken = crypto.randomBytes(16).toString('hex')
     const frpsApiPassword = newFrpsApiPassword()
@@ -456,9 +463,9 @@ export const sandboxService = {
     return {
       name,
       docker_host: '',
-      ca_cert: certs.caCert,
-      client_cert: certs.clientCert,
-      client_key: certs.clientKey,
+      ca_cert: certs?.caCert ?? '',
+      client_cert: certs?.clientCert ?? '',
+      client_key: certs?.clientKey ?? '',
       tunnel_urls: tunnelUrls,
       registry_url: registryUrl,
       registry_username: rawName,
