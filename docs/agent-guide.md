@@ -231,4 +231,5 @@ The stack Purgatorium deployed when it created the sandbox (Portainer + `http-ec
 
 - **Sleep:** the sandbox sleeps after its idle timeout without HTTP traffic, 30 minutes by default. The user can change this or turn it off in the UI (**Sleep settings…**) or with `PATCH /sandboxes/<name>` `{"idle_timeout": "2h"}`, where `0` or `off` means never. Docker traffic keeps a running sandbox awake (a build, `docker logs -f`, a pull), but a connection that is only open does not; plain HTTP traffic to its apps (or to Portainer) counts too.
 - **Archive** (`DELETE /sandboxes/<name>`, **Archive…** in the UI) archives the sandbox: its configuration and data are kept in the archive, and it is removed from the list.
+- **A VM sandbox** (runtime `sysbox-vm`, VM (no Docker)) has no Docker: the docker steps above do not apply. Work in it over SSH, and give an app an address with the MCP tool `set_ports` (or `PUT /sandboxes/<name>/ports`): `{"ports": [{"port": 8080, "name": "web", "type": "http"}]}` makes it `<sandbox>-web.<domain>`.
 - **The Purgatorium API reference** is at `<Purgatorium URL>/swagger`.

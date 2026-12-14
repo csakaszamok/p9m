@@ -14,6 +14,9 @@ import type { InnerContainer } from './tcpNames'
  */
 export interface DeclaredPort { port: number; name: string; type: 'http' | 'tcp'; access?: Access; allow?: string[] }
 
+/** The ports API on a sandbox whose apps come from labels (a Docker sandbox): 409. */
+export const LABELS_SANDBOX = "this sandbox's apps come from its containers' labels"
+
 /** A DNS label, as `p9m.subdomain`. */
 const NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
 /** The sandbox's own addresses: its SSH, its Docker, the wake page and the Claude Code container. */

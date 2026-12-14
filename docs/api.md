@@ -24,6 +24,8 @@
 | `GET` | `/activate` | The page where a signed-in user approves or denies a code (`?code=`): access to the named sandbox, or a new one; `POST` sends the decision, creates the new sandbox (as `POST /sandboxes`) and shows the confirmation code |
 | `GET` | `/desktop/choose` | The page where a signed-in user picks the sandbox of a [Claude desktop](claude-desktop.md) session request (`?id=`): **New sandbox** or one of their own; only the owner of the token that asked sees it (anyone else: `404`). `POST` sends the pick (see [Desktop tokens](#desktop-tokens)) |
 | `POST` | `/sandboxes/:name/claude-code` | Wake the sandbox if it sleeps and start its claude-code container if it is not running (the Claude desktop app's SSH proxy, before each connection): `{ claude_code }`; `409` at the owner's limit, `500` with the last lines when the container does not start |
+| `GET` | `/sandboxes/:name/ports` | A VM sandbox's declared ports (runtime `sysbox-vm`, [Declared ports](networking.md#declared-ports-vm-sandboxes)): `{ name, ports }`; `409` for a sandbox whose apps come from its containers' labels |
+| `PUT` | `/sandboxes/:name/ports` | Replace a VM sandbox's declared ports: `{"ports": [{"port": 8080, "name": "web", "type": "http", "access": "public"}]}`; answers `{ name, ports, applied }`, where `applied` is false while it sleeps (saving does not wake it: the list applies at its next start); `400` naming a bad entry, `409` as above |
 | `POST` | `/sandboxes/:name/docker-keys` | New Docker access certificates (**Enable** / **Rotate Docker keys…**); restarts the sandbox |
 | `GET` | `/sandboxes/:name/registry` | The sandbox's images in the registry, with secret-scan results |
 | `DELETE` | `/sandboxes/:name/registry/:app/:digest` | Delete one version of an image |
