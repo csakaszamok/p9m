@@ -45,7 +45,17 @@ api "$API/sandboxes" | jq -e --arg n "$full" '.[] | select(.name == $n and .dock
 
 # 2. systemd, no Docker, root over SSH
 booted() { sbx "$full" systemctl is-system-running 2>/dev/null | grep -qE '^(running|degraded)$'; }
-wait_for 180 "systemd finished starting" booted
+# What the machine is doing when systemd has not finished starting (the sandbox is deleted on exit, its log with it)
+vm_state() {
+  echo "--- systemd state: $(sbx "$full" systemctl is-system-running 2>&1)"
+  echo "--- jobs:"; sbx "$full" systemctl list-jobs --no-pager 2>&1 | head -30
+  echo "--- failed units:"; sbx "$full" systemctl --failed --no-pager 2>&1 | head -20
+  echo "--- the machine's log:"; docker logs --tail=60 "$full" 2>&1
+  echo "--- its journal:"; sbx "$full" journalctl -b --no-pager -p warning 2>&1 | tail -40
+}
+booted_or_tell() { booted && return 0; [ "$SECONDS" -lt "${boot_end:-0}" ] && return 1; vm_state; return 1; }
+boot_end=$((SECONDS + 177))
+wait_for 180 "systemd finished starting" booted_or_tell
 [ "$(sbx "$full" cat /proc/1/comm)" = systemd ] && pass "PID 1 is systemd" || fail "PID 1 is $(sbx "$full" cat /proc/1/comm)"
 sbx "$full" sh -c 'command -v dockerd' >/dev/null 2>&1 && fail "dockerd is in the VM" || pass "No dockerd in the VM"
 chmod 600 "$TMP/key"
@@ -113,7 +123,8 @@ docker compose restart p9m >/dev/null
 wait_for 120 "Purgatorium is back" api_up
 moved() { [ "$(image)" = "$NEW_IMAGE" ]; }
 wait_for 240 "the migration moved it back to $NEW_IMAGE" moved
-wait_for 180 "systemd finished starting after the move" booted
+boot_end=$((SECONDS + 177))
+wait_for 180 "systemd finished starting after the move" booted_or_tell
 sbx "$full" sh -c 'command -v python3' >/dev/null && [ "$(sbx "$full" systemctl is-active web.service)" = active ] \
   && pass "Moved from 0.13.9 to $NEW_IMAGE: python3 and web.service are still there" || fail "after the move: python3 or web.service is gone"
 wait_for 60 "the page answers after the move" answers
