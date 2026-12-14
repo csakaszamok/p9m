@@ -4,7 +4,9 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
-Upgrading: `docker compose pull && docker compose up -d`. An `.env` with its own `ALLOWED_RUNTIMES` list must add `sysbox-vm` to offer VM sandboxes; without one they are allowed wherever sysbox runs. Nothing to do in the Claude desktop app.
+## [0.21.25] - 2026-12-14
+
+Upgrading from 0.21.24: `docker compose pull && docker compose up -d`. An `.env` with its own `ALLOWED_RUNTIMES` list must add `sysbox-vm` to offer VM sandboxes; without one they are allowed wherever sysbox runs. Nothing to do in the Claude desktop app.
 
 ### Added
 
