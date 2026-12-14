@@ -3,6 +3,7 @@ import type { Limits } from './resources'
 import { PassThrough } from 'node:stream'
 import { composeDeepSleepAfter } from './sleepSettings'
 import { managedLabelFilters, readLabel } from './naming'
+import { capabilitiesOfStamp } from './capabilities'
 import { selfContainerId } from './selfContainer'
 import { EXEC_LABEL, inGuest } from './guestExec'
 import Dockerode from 'dockerode'
@@ -90,6 +91,9 @@ export interface SandboxMeta {
   created_at: string
   /** Set when the container is not running because its last start failed (Docker's State.Error) */
   start_error?: string
+  /** From the p9m.docker / p9m.apps stamp: whether it runs an inner Docker, and where its apps come from */
+  docker?: boolean
+  apps?: 'labels' | 'declared'
 }
 
 /** Why a stopped container's last start failed, or undefined. */
@@ -137,7 +141,8 @@ export async function listManagedContainers(): Promise<SandboxMeta[]> {
       owner: readLabel(c.Labels, 'owner') ?? 'admin',
       status: c.State,
       container_id: c.Id,
-      created_at: readLabel(c.Labels, 'created_at') ?? ''
+      created_at: readLabel(c.Labels, 'created_at') ?? '',
+      ...capabilitiesOfStamp(readLabel(c.Labels, 'docker'), readLabel(c.Labels, 'apps')),
     }
     // An asleep sandbox and one that cannot start look the same in the list: tell them apart
     if (c.State !== 'running') {

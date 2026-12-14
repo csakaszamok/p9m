@@ -116,12 +116,13 @@ describe('runtimeMissing: kata and others', () => {
 })
 
 describe('ALLOWED_RUNTIMES', () => {
-  it('empty or unset: sysbox and qemu (dind is for development); all: every runtime', () => {
-    expect(allowedRuntimes({})).toEqual(['sysbox', 'qemu'])
-    expect(allowedRuntimes({ ALLOWED_RUNTIMES: '' })).toEqual(['sysbox', 'qemu'])
-    expect(allowedRuntimes({ ALLOWED_RUNTIMES: ' , ' })).toEqual(['sysbox', 'qemu'])
+  it('empty or unset: sysbox, qemu and sysbox-vm (dind is for development); all: every runtime', () => {
+    expect(allowedRuntimes({})).toEqual(['sysbox', 'qemu', 'sysbox-vm'])
+    expect(allowedRuntimes({ ALLOWED_RUNTIMES: '' })).toEqual(['sysbox', 'qemu', 'sysbox-vm'])
+    expect(allowedRuntimes({ ALLOWED_RUNTIMES: ' , ' })).toEqual(['sysbox', 'qemu', 'sysbox-vm'])
     expect(runtimeAllowed('dind', {})).toBe(false)
     expect(runtimeAllowed('sysbox', {})).toBe(true)
+    expect(runtimeAllowed('sysbox-vm', {})).toBe(true)
     expect(allowedRuntimes({ ALLOWED_RUNTIMES: 'All' })).toBeNull()
     expect(runtimeAllowed('dind', { ALLOWED_RUNTIMES: 'all' })).toBe(true)
   })

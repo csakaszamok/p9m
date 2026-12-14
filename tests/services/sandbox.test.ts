@@ -61,6 +61,7 @@ vi.mock('fs', async (orig) => {
     ),
     mkdirSync: vi.fn(),
     writeFileSync: vi.fn(),
+    renameSync: vi.fn(),
     cpSync: vi.fn(),
     rmSync: vi.fn(),
     readFileSync: vi.fn().mockImplementation((p: unknown, opts?: unknown) =>
@@ -387,6 +388,19 @@ describe('sandbox service', () => {
       const labels = (yaml.load(written('p9m-nd1', 'docker-compose.yml')!) as { services: { sandbox: { labels: Record<string, string> } } }).services.sandbox.labels
       expect(labels['p9m.docker']).toBe('false')
     } finally { vi.stubEnv('RUNTIMES_DIR', './runtimes') }
+  }, 60000)
+
+  // VM (no Docker): starts with no declared ports, and frpc's include file for them
+  it('a VM sandbox gets an empty ports list and its frpc include file', async () => {
+    vi.mocked(fs.writeFileSync).mockClear()
+    await sandboxService.createSandbox('vm1', false, undefined, undefined, 'admin', 'empty', 'sysbox-vm')
+    const writes = vi.mocked(fs.writeFileSync).mock.calls.filter(c => String(c[0]).replace(/\\/g, '/').includes('/p9m-vm1/'))
+    const ports = writes.find(c => /\/ports\.json(\.\d+\.tmp)?$/.test(String(c[0]).replace(/\\/g, '/')))
+    expect(ports?.[1]).toBe('[]\n')
+    expect(writes.some(c => /\/ports\/p9m\.toml(\.\d+\.tmp)?$/.test(String(c[0]).replace(/\\/g, '/')))).toBe(true)
+    expect(writes.some(c => String(c[0]).includes('/certs/'))).toBe(false)
+    const labels = (yaml.load(written('p9m-vm1', 'docker-compose.yml')!) as { services: { sandbox: { labels: Record<string, string> } } }).services.sandbox.labels
+    expect(labels['p9m.docker']).toBe('false')
   }, 60000)
 
   it('a Docker sandbox still gets them', async () => {

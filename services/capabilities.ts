@@ -27,7 +27,11 @@ export function capabilitiesOf(name: string, deps: { composePath?: string } = {}
     const doc = parseComposeText(fs.readFileSync(file, 'utf8')) as { services?: { sandbox?: { labels?: unknown } } } | null
     sandbox = doc?.services?.sandbox
   } catch { return { ...DOCKER_CAPABILITIES } }
-  const docker = labelOf(sandbox, 'p9m.docker'), apps = labelOf(sandbox, 'p9m.apps')
+  return capabilitiesOfStamp(labelOf(sandbox, 'p9m.docker'), labelOf(sandbox, 'p9m.apps'))
+}
+
+/** The p9m.docker and p9m.apps stamp's values as capabilities; anything but a whole, valid stamp is Docker and labels. */
+export function capabilitiesOfStamp(docker: unknown, apps: unknown): RuntimeCapabilities {
   if (docker === 'true' && (apps === 'labels' || apps === 'declared')) return { docker: true, apps }
   if (docker === 'false' && apps === 'declared') return { docker: false, apps }
   return { ...DOCKER_CAPABILITIES }

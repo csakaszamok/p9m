@@ -5,7 +5,7 @@ vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.stubEnv('ALLOWED_RUNTIMES', 'all')
 vi.mock('../../services/tokens', () => ({ resolveToken: vi.fn(() => null) }))
 vi.mock('../../services/runtimeLoader', () => ({
-  listRuntimes: () => [{ name: 'dind', description: 'Docker-in-Docker', docker_compose: {} }, { name: 'sysbox', description: 'Sysbox', docker_compose: {}, daemon_json: { tls: true } }, { name: 'qemu', description: 'QEMU', docker_compose: {} }]
+  listRuntimes: () => [{ name: 'dind', description: 'Docker-in-Docker', docker_compose: {} }, { name: 'sysbox', description: 'Sysbox', docker_compose: {}, daemon_json: { tls: true } }, { name: 'qemu', description: 'QEMU', docker_compose: {} }, { name: 'vm', description: 'VM (no Docker)', docker_compose: {}, capabilities: { docker: false, apps: 'declared' } }]
 }))
 let desktopWindows = false
 let kvm: string | null = null
@@ -31,8 +31,9 @@ const req = (path: string, auth: string | null = 'Bearer admin-secret') =>
 describe('GET /runtimes and GET /templates', () => {
   it('list name, description and which one is the default (nothing else)', async () => {
     expect(await (await runtimes(req('/runtimes'))).json()).toEqual([
-      { name: 'dind', description: 'Docker-in-Docker', default: true, missing: null },
-      { name: 'sysbox', description: 'Sysbox', default: false, missing: null },
+      { name: 'dind', description: 'Docker-in-Docker', default: true, missing: null, docker: true },
+      { name: 'sysbox', description: 'Sysbox', default: false, missing: null, docker: true },
+      { name: 'vm', description: 'VM (no Docker)', default: false, missing: null, docker: false },
     ])
     expect(await (await templates(req('/templates'))).json()).toEqual([
       { name: 'starter', description: 'Portainer', default: false },

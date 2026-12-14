@@ -14,7 +14,8 @@ import bcrypt from 'bcryptjs'
 import { generateCertBundle } from './tls'
 import { loadTemplate } from './templateLoader'
 import { loadRuntime } from './runtimeLoader'
-import { stampCapabilities } from './capabilities'
+import { capabilitiesOfStamp, stampCapabilities } from './capabilities'
+import { writePorts } from './declaredPorts'
 import { appEntriesOffline, appHostsFromCompose } from './appUrls'
 import { waitForTunnels } from './tunnelWait'
 import { appLinks, appLinksForView, frpsDomains, rememberedApps } from './appLinks'
@@ -194,7 +195,7 @@ function deepSleepMeta(name: string): SandboxMeta | null {
     const compose = parseComposeText(fs.readFileSync(composePath, 'utf8')) as { services?: { sandbox?: { labels?: Record<string, string> } } } | null
     labels = compose?.services?.sandbox?.labels ?? {}
   } catch { /* unreadable compose: report without template info */ }
-  return { name, template: readLabel(labels, 'template') ?? '', runtime: readLabel(labels, 'runtime') ?? '', compose: readLabel(labels, 'compose') === 'edited' ? 'edited' : 'template', ssh: readLabel(labels, 'ssh') === 'true', owner: readLabel(labels, 'owner') ?? 'admin', status: 'deep_sleep', container_id: '', created_at: readLabel(labels, 'created_at') ?? '' }
+  return { name, template: readLabel(labels, 'template') ?? '', runtime: readLabel(labels, 'runtime') ?? '', compose: readLabel(labels, 'compose') === 'edited' ? 'edited' : 'template', ssh: readLabel(labels, 'ssh') === 'true', owner: readLabel(labels, 'owner') ?? 'admin', status: 'deep_sleep', container_id: '', created_at: readLabel(labels, 'created_at') ?? '', ...capabilitiesOfStamp(readLabel(labels, 'docker'), readLabel(labels, 'apps')) }
 }
 
 function deepSleepingSandboxes(live: SandboxMeta[]): SandboxMeta[] {
@@ -350,6 +351,8 @@ export const sandboxService = {
     }
 
     fs.writeFileSync(`${dir}/instance-name`, rawName)
+    // Apps from declared ports: none yet, and frpc's include file for them (the machine mounts ports/)
+    if (runtime.capabilities?.apps === 'declared') writePorts(name, [], { dir, instance: rawName, domain: appDomain })
     if (runsDocker) {
       fs.mkdirSync(`${dir}/inner`, { recursive: true })
       fs.writeFileSync(`${dir}/daemon.json`, daemonJson(hostDomain, runtime.daemon_json))
