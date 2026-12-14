@@ -21,8 +21,8 @@ function expectSshMounts(name: string) {
 // The inner Docker cleans itself when the sandbox stops (prune-on-stop): time to do it, and the setting
 describe('the runtimes give the inner Docker time to clean itself when the sandbox stops', () => {
   const grace = { dind: '2m', kata: '2m', qemu: '3m', sysbox: '2m', 'sysbox-vm': '2m' }
-  // sysbox-vm is the only runtime on foxglove 0.14.0: moving the others would migrate every sandbox's image
-  const foxglove: Record<string, string> = { dind: '0.13.3', kata: '0.13.3', qemu: '0.13.3', sysbox: '0.13.3', 'sysbox-vm': '0.14.0' }
+  // sysbox-vm is the only runtime on foxglove 0.14.x: moving the others would migrate every sandbox's image
+  const foxglove: Record<string, string> = { dind: '0.13.3', kata: '0.13.3', qemu: '0.13.3', sysbox: '0.13.3', 'sysbox-vm': '0.14.1' }
   for (const [name, want] of Object.entries(grace)) {
     it(name, () => {
       const sb = loadRuntime(name, DIR).docker_compose.services as Record<string, { stop_grace_period?: string; environment?: Record<string, string>; image?: string }>
