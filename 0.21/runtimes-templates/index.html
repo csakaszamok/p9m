@@ -1873,7 +1873,19 @@
 <li>A copy keeps its runtime: a <code>qemu</code> sandbox is copied into a <code>qemu</code> sandbox. The inner Docker's data does not move between runtimes: an existing <code>dind</code> sandbox stays <code>dind</code>.</li>
 <li><strong>Backups of <code>qemu</code> sandboxes are not available yet</strong> (<a href="../backups/">Backups</a>).</li>
 </ul>
-<p><strong>Runtimes</strong> are <code>runtimes/&lt;name&gt;.yaml</code>: a <code>description</code>, the sandbox's own <code>docker_compose</code> (the DinD container, frps, socat, and their Traefik and Sablier labels) and an optional <code>daemon_json</code>. <strong>Templates</strong> are directories, <code>templates/&lt;name&gt;/</code>:</p>
+<p><strong>Runtimes</strong> are <code>runtimes/&lt;name&gt;.yaml</code>: a <code>description</code>, the sandbox's own <code>docker_compose</code> (the DinD container, frps, socat, and their Traefik and Sablier labels) and an optional <code>daemon_json</code>.</p>
+<p><strong>Capabilities.</strong> A runtime file may say what the runtime provides, in an optional <code>capabilities</code> block:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">capabilities</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">docker</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">      </span><span class="c1"># an inner dockerd: TLS :2376, Docker access, templates, docker_data, labels</span>
+<span class="w">  </span><span class="nt">apps</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">labels</span><span class="w">      </span><span class="c1"># where app addresses come from: labels (the inner Docker) | declared (the user's port list)</span>
+</code></pre></div>
+<ul>
+<li>Without the block, a runtime is <code>docker: true, apps: labels</code>: every runtime so far, and a custom one in <code>RUNTIMES_DIR</code> written before the block existed.</li>
+<li><code>docker: false</code> needs <code>apps: declared</code>. A runtime file that breaks this, or has a value other than those above, is refused like any invalid runtime file: it is not listed.</li>
+<li>A sandbox keeps the capabilities it was created with (<code>p9m.docker</code> and <code>p9m.apps</code> on its sandbox container). Editing or removing the runtime file later does not change an existing sandbox; a sandbox made before capabilities existed is a Docker sandbox.</li>
+<li>On a runtime with <code>docker: false</code>, a sandbox can only be made from a template without services (<code>empty</code>), and the routes that need its Docker (Docker keys, export, project link, containers, volumes, the log stream, Claude Code) answer 409 <code>this sandbox runs no Docker</code>. No runtime shipped with Purgatorium has <code>docker: false</code> yet.</li>
+</ul>
+<p><strong>Templates</strong> are directories, <code>templates/&lt;name&gt;/</code>:</p>
 <ul>
 <li><code>compose.yaml</code> (required): the stack deployed into the sandbox's own Docker on creation, a plain compose file.</li>
 <li><code>template.yaml</code> (optional, every field optional): <code>description</code> (default: the directory name), <code>before_script</code> (JavaScript run on create; what it returns becomes <code>${variables}</code> for both compose files and the sandbox's <code>extras</code>, e.g. a generated password), <code>idle_timeout</code> (Go duration, default <code>30m</code>: how long a sandbox may go without HTTP traffic before it sleeps; a create request can override it), <code>deep_sleep_after</code> (default <code>7d</code>), <code>inner_project_name</code> (default <code>inner</code>).</li>
