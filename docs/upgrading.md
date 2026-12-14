@@ -9,6 +9,14 @@ docker compose pull && docker compose up -d
 
 If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in the [changelog](https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md).
 
+## To the Docker filter: Traefik and Sablier without the Docker socket
+
+Until now Traefik and Sablier mounted the host's Docker socket, which is root on the host; Traefik is the container that faces the internet. The release that adds `docker-filter` takes it from both: they reach Docker through that new container, which lets each make only the few calls it needs and passes on no secrets (see [Security](security.md)).
+
+**The new `docker-compose.yml` is needed**, also where `.env` sets `P9M_VERSION`: download it as above, then `docker compose pull && docker compose up -d`. Nothing changes in `.env`, and no sandbox is recreated; Traefik and Sablier are recreated once (apps are unreachable for a few seconds).
+
+With the old file everything works as before, without the protection: Purgatorium warns in its log at each start, and `check-host.sh` lists it.
+
 ## To the sleep cleaning
 
 The release that adds [cleaning a sandbox's inner Docker when it falls asleep](sleep-wake.md#cleaning-when-a-sandbox-falls-asleep) moves every sandbox to foxglove 0.13.2 when Purgatorium starts, which **recreates each sandbox once** (its data stays; a running one's apps are down for a few seconds). A stop can then take up to 90 seconds longer while the inner Docker cleans itself. `SLEEP_PRUNE=off` in `.env` keeps the old behaviour (no cleaning), though the longer time to stop stays. Set it before that start and every sandbox is recreated with it. Changed later, it reaches the sandboxes at Purgatorium's next start: asleep ones are recreated without being started, ones in deep sleep take it with their compose file, and a running one takes it at its next wake, so the stop before that wake still cleans (or not) as before. A server restore from backups (`restore-backups`) makes each sandbox anew, with the current image, stop time and setting.

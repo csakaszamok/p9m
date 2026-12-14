@@ -10,6 +10,7 @@ import { startSessionWatch } from "./services/sessionWatch";
 import { startTrafficKeepAlive } from "./services/trafficKeepAlive";
 import { openSignInWarning } from "./services/allowlist";
 import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings } from "./services/configWarnings";
+import { directSocketWarning, projectContainers } from "./services/socketMounts";
 import { syncTlsConfig } from "./services/tlsConfig";
 import { migrateHostPaths } from "./services/pathMigration";
 import { migrateAppsDomain } from "./services/appsDomainMigration";
@@ -366,6 +367,8 @@ startDiskSampler();
 repoInfo();
 // OIDC with no OIDC_ALLOWED_DOMAINS / OIDC_ALLOWED_EMAILS (only with OIDC_ALLOW_ANYONE=true): anyone with an account at the provider gets in
 { const open = openSignInWarning(); if (open) console.warn(open); }
+// A docker-compose.yml from before docker-filter: Traefik (on the internet) and Sablier still hold the Docker socket
+void projectContainers().then(containers => { const direct = directSocketWarning(containers); if (direct) console.warn(direct); });
 // Say once which runtime new sandboxes get, and why dind when sysbox would be safer
 void defaultRuntime().then(async rt => {
   const auto = !process.env.DEFAULT_RUNTIME || process.env.DEFAULT_RUNTIME === "auto";
