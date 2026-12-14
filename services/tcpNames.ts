@@ -5,7 +5,8 @@ import { sandboxParent } from './sandboxPaths'
 import { rememberLastSeen, lastSeen } from './lastSeen'
 import { subdomainOf } from './subdomain'
 import { accessOfLabel } from './appAccess/level'
-import { capabilitiesOf } from './capabilities'
+import { appContainersOf } from './appContainers'
+import { readPorts } from './declaredPorts'
 
 export interface InnerContainer {
   Names: string[]
@@ -69,14 +70,16 @@ export function tcpPortsOf(instance: string, containers: InnerContainer[], domai
   return out
 }
 
-/** The sandbox's -tcp addresses, from its inner Docker (throws if that is not reachable, e.g. asleep). */
+/** The sandbox's -tcp addresses, from its inner Docker (throws if that is not reachable, e.g. asleep), or its declared ports. */
 export async function publicTcpPorts(name: string, usersDir = sandboxParent(name)): Promise<TcpPort[]> {
   const dir = `${usersDir}/${name}`
-  // Ports from container labels need the sandbox's Docker; declared ones come later (none yet)
-  if (capabilitiesOf(name, { composePath: `${dir}/docker-compose.yml` }).apps !== 'labels') return []
+  const containers = await appContainersOf(name, {
+    ports: () => readPorts(name, dir),
+    inner: async () => await innerDocker(name, usersDir).listContainers() as unknown as InnerContainer[],
+    composePath: `${dir}/docker-compose.yml`,
+  })
+  if (!containers.length) return []
   const instance = fs.readFileSync(`${dir}/instance-name`, 'utf8').trim()
-  const inner = innerDocker(name, usersDir)
-  const containers = await inner.listContainers() as unknown as InnerContainer[]
   const ports = tcpPortsOf(instance, containers, appsDomain())
   // Not an empty answer: right after a wake the inner containers are not up yet
   if (ports.length) rememberLastSeen(dir, 'tcp', ports)
