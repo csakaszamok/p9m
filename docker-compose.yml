@@ -233,11 +233,12 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
-      test: ["CMD", "node_modules/.bin/tsx", "services/dockerFilter/main.ts", "--check"]
+      # Plain node, no call to Docker: both sockets take a connection
+      test: ["CMD", "node", "services/dockerFilter/check.cjs", "/run/docker-filter/traefik/docker.sock", "/run/docker-filter/sablier/docker.sock"]
       interval: 10s
-      timeout: 5s
+      timeout: 10s
       retries: 6
-      start_period: 5s
+      start_period: 30s
     restart: unless-stopped
     logging: *logging
 
@@ -316,8 +317,10 @@ services:
       p9m-init:
         condition: service_completed_successfully
         restart: true
+      # Sablier does not reopen its event stream by itself: restarted when the filter is recreated
       docker-filter:
         condition: service_healthy
+        restart: true
     # Only Traefik talks to Sablier; keep it off traefik-net so sandboxes cannot reach its API.
     networks:
       - sablier-net

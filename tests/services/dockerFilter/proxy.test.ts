@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { startFilter, ping } from '../../../services/dockerFilter/proxy'
+import { execFile } from 'node:child_process'
+import { startFilter } from '../../../services/dockerFilter/proxy'
 
 const WIN = process.platform === 'win32'
 /** A socket path of this test: a named pipe on Windows (Node has no Unix sockets there), a file elsewhere. */
@@ -258,13 +259,17 @@ describe('docker filter: the event stream', () => {
 })
 
 describe('docker filter: its sockets', () => {
-  it('ping: true when every socket answers /_ping with 200', async () => {
-    const docker = await fakeDocker((_req, res) => { res.writeHead(200); res.end('OK') })
+  it('check.cjs (the health check, plain node): 0 when every socket takes a connection, without a call to Docker', async () => {
+    const docker = await fakeDocker(json({}))
     const f = await filter(docker.path)
-    expect(await ping([f.traefik, f.sablier])).toBe(true)
-    expect(await ping([f.traefik, sock('nobody')])).toBe(false)
-    await docker.close()
-    expect(await ping([f.traefik, f.sablier])).toBe(false)
+    const check = (...paths: string[]) => new Promise<number>(resolve => {
+      execFile(process.execPath, [path.join(__dirname, '..', '..', '..', 'services', 'dockerFilter', 'check.cjs'), ...paths], err => resolve(err ? Number(err.code) : 0))
+    })
+    expect(await check(f.traefik, f.sablier)).toBe(0)
+    expect(await check(f.traefik, sock('nobody'))).toBe(1)
+    expect(await check()).toBe(1)
+    expect(docker.seen).toEqual([])
+    expect(f.lines).toEqual([])
   })
 
   it.skipIf(WIN)('replaces a file left at its socket path, and gives the socket its mode', async () => {
@@ -282,7 +287,7 @@ describe('docker filter: its code', () => {
   it('imports only Node\'s standard library and its own files (it runs beside the Docker socket)', () => {
     const dir = path.join(__dirname, '..', '..', '..', 'services', 'dockerFilter')
     const files = fs.readdirSync(dir)
-    expect(files.sort()).toEqual(['main.ts', 'proxy.ts', 'rules.ts'])
+    expect(files.sort()).toEqual(['check.cjs', 'main.ts', 'proxy.ts', 'rules.ts'])
     for (const file of files) {
       const imports = [...fs.readFileSync(path.join(dir, file), 'utf8').matchAll(/from '([^']+)'|import\('([^']+)'\)|require\('([^']+)'\)/g)].map(m => m[1] ?? m[2] ?? m[3])
       for (const from of imports) expect(from, `${file} imports ${from}`).toMatch(/^(node:[a-z/_]+|\.\/(rules|proxy))$/)

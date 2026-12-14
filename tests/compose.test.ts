@@ -92,7 +92,9 @@ describe('docker-compose.yml', () => {
       expect(f.security_opt).toContain('no-new-privileges:true')
       expect(f.image).toBe(services.p9m.image)
       expect(f.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/dockerFilter/main.ts'])
-      expect(f.healthcheck?.test).toEqual(['CMD', 'node_modules/.bin/tsx', 'services/dockerFilter/main.ts', '--check'])
+      // Plain node, no tsx: it runs every few seconds on every server, and Traefik's start waits for it
+      expect(f.healthcheck?.test).toEqual(['CMD', 'node', 'services/dockerFilter/check.cjs',
+        '/run/docker-filter/traefik/docker.sock', '/run/docker-filter/sablier/docker.sock'])
       expect(f.restart).toBe('unless-stopped')
       expect(f.tmpfs).toEqual(['/tmp'])
     })
@@ -111,6 +113,8 @@ describe('docker-compose.yml', () => {
       expect(services.sablier.environment?.DOCKER_HOST).toBe('unix:///run/docker-filter/docker.sock')
       expect(services.traefik.depends_on?.['docker-filter']?.condition).toBe('service_healthy')
       expect(services.sablier.depends_on?.['docker-filter']?.condition).toBe('service_healthy')
+      // Sablier does not reopen its event stream by itself: recreated with the filter, it would no longer hear a stop
+      expect((services.sablier.depends_on?.['docker-filter'] as { restart?: boolean }).restart).toBe(true)
     })
   })
 })

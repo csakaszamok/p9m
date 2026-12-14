@@ -158,17 +158,3 @@ export async function startFilter(o: FilterOptions): Promise<{ close(): Promise<
   }
   return { close }
 }
-
-/** True when every socket answers GET /_ping with 200 (the container's health check). */
-export async function ping(paths: string[], timeoutMs = 3000): Promise<boolean> {
-  const one = (socketPath: string) => new Promise<boolean>(resolve => {
-    const req = http.request({ socketPath, method: 'GET', path: '/_ping', agent: false, timeout: timeoutMs }, res => {
-      res.resume()
-      resolve(res.statusCode === 200)
-    })
-    req.on('timeout', () => { req.destroy(); resolve(false) })
-    req.on('error', () => resolve(false))
-    req.end()
-  })
-  return (await Promise.all(paths.map(one))).every(Boolean)
-}

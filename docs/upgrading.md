@@ -13,7 +13,7 @@ If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in t
 
 Until now Traefik and Sablier mounted the host's Docker socket, which is root on the host; Traefik is the container that faces the internet. The release that adds `docker-filter` takes it from both: they reach Docker through that new container, which lets each make only the few calls it needs and passes on no secrets (see [Security](security.md)).
 
-**The new `docker-compose.yml` is needed**, also where `.env` sets `P9M_VERSION`: download it as above, then `docker compose pull && docker compose up -d`. Nothing changes in `.env`, and no sandbox is recreated; Traefik and Sablier are recreated once (apps are unreachable for a few seconds).
+**The new `docker-compose.yml` is needed**: download it as above, then `docker compose pull && docker compose up -d`. If `.env` sets `P9M_VERSION`, it must name that release or a later one (or `0.21`, `latest`) before you use the new file: an older image has no filter in it, `docker-filter` would not start, and Traefik and Sablier wait for it. Nothing changes in `.env`, and no sandbox is recreated; Traefik and Sablier are recreated once (apps are unreachable for a few seconds).
 
 With the old file everything works as before, without the protection: Purgatorium warns in its log at each start, and `check-host.sh` lists it.
 

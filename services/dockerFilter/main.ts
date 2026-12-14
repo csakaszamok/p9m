@@ -1,10 +1,10 @@
 /**
  * The docker-filter container's entry point (docker-compose.yml): Traefik and Sablier reach Docker through it, each
  * over its own Unix socket, in a volume only that client mounts.
- *   tsx services/dockerFilter/main.ts           serve
- *   tsx services/dockerFilter/main.ts --check   the health check: 0 when both sockets answer /_ping
+ *   tsx services/dockerFilter/main.ts
+ * Its health check is check.cjs.
  */
-import { startFilter, ping, type Listener } from './proxy'
+import { startFilter, type Listener } from './proxy'
 
 const UPSTREAM = '/var/run/docker.sock'
 const LISTENERS: Listener[] = [
@@ -13,9 +13,6 @@ const LISTENERS: Listener[] = [
 ]
 
 async function main(): Promise<void> {
-  if (process.argv.includes('--check')) {
-    process.exit(await ping(LISTENERS.map(l => l.path)) ? 0 : 1)
-  }
   const log = (line: string) => console.log(`[docker-filter] ${line}`)
   const filter = await startFilter({ upstream: UPSTREAM, listeners: LISTENERS, log })
   log(`listening for ${LISTENERS.map(l => l.client).join(' and ')}`)
