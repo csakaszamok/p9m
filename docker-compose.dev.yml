@@ -17,6 +17,10 @@ services:
       - ./runtimes:/app/runtimes
       - ./error-pages:/app/error-pages:ro
       - ./package.json:/app/p9m/package.json:ro
+  docker-filter:
+    build: .
+    volumes:
+      - ./services:/app/services:ro
   p9m-init:
     build: .
     volumes:

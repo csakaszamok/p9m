@@ -216,12 +216,39 @@ services:
         condition: service_completed_successfully
         restart: true
 
+  # The only container beside Purgatorium that holds the Docker socket, and it has no network: Traefik and Sablier
+  # reach Docker through it, each over its own Unix socket, and get only the calls and the fields they need
+  # (services/dockerFilter/rules.ts; docs/security.md). A break-in into either no longer gives the host.
+  docker-filter:
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.21.26}
+    entrypoint: ["node_modules/.bin/tsx", "services/dockerFilter/main.ts"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - docker_filter_traefik:/run/docker-filter/traefik
+      - docker_filter_sablier:/run/docker-filter/sablier
+    network_mode: none
+    read_only: true
+    # tsx keeps its compile cache there
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "node_modules/.bin/tsx", "services/dockerFilter/main.ts", "--check"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+    restart: unless-stopped
+    logging: *logging
+
   traefik:
     image: ghcr.io/traefik/traefik:v3.6.25
     command:
       # From this image (sablier-plugin/, via p9m-init): v1.3.0, changed so that streamed responses are not held back
       - --experimental.localPlugins.sablier.moduleName=github.com/sablierapp/sablier-traefik-plugin
       - --providers.docker=true
+      # Through docker-filter: Traefik reads the containers, their labels and events, and nothing else
+      - --providers.docker.endpoint=unix:///run/docker-filter/docker.sock
       # A new sandbox's router within half a second of its socat turning healthy (the default waits 2 s)
       - --providers.providersThrottleDuration=500ms
       - --providers.docker.exposedByDefault=false
@@ -244,7 +271,7 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - docker_filter_traefik:/run/docker-filter:ro
       - ./dynamic:/etc/traefik/dynamic:ro
       - ./certs:/certs:ro
       - sablier_plugin:/plugins-local/src/github.com/sablierapp/sablier-traefik-plugin:ro
@@ -264,6 +291,8 @@ services:
       p9m-init:
         condition: service_completed_successfully
         restart: true
+      docker-filter:
+        condition: service_healthy
 
   sablier:
     image: ghcr.io/sablierapp/sablier:1.18.0
@@ -275,8 +304,11 @@ services:
       - --storage.file=/data/state.json
       # Read-only /metrics: p9m shows each sandbox's session expiry (time until sleep).
       - --server.metrics.enabled
+    environment:
+      # Through docker-filter: Sablier reads the containers and their events, starts and stops them, and nothing else
+      DOCKER_HOST: unix:///run/docker-filter/docker.sock
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      - docker_filter_sablier:/run/docker-filter:ro
       - sablier_themes:/etc/sablier/themes:ro
       - sablier_data:/data
     # Themes are read at start: a new release's p9m-init run restarts it
@@ -284,6 +316,8 @@ services:
       p9m-init:
         condition: service_completed_successfully
         restart: true
+      docker-filter:
+        condition: service_healthy
     # Only Traefik talks to Sablier; keep it off traefik-net so sandboxes cannot reach its API.
     networks:
       - sablier-net
@@ -328,6 +362,8 @@ volumes:
   sablier_themes:
   sablier_plugin:
   registry_conf:
+  docker_filter_traefik:
+  docker_filter_sablier:
 
 networks:
   traefik-net:
