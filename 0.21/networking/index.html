@@ -1184,6 +1184,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#declared-ports-vm-sandboxes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Declared ports (VM sandboxes)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#names-without-the-sandbox-prefix" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1819,6 +1830,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#declared-ports-vm-sandboxes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Declared ports (VM sandboxes)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#names-without-the-sandbox-prefix" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1915,6 +1937,35 @@
 <span class="w">      </span><span class="nt">p9m.subdomain</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">web</span>
 </code></pre></div>
 <p>A container with <code>p9m.subdomain</code> that publishes several ports has one web address for all of them; each port's TCP address (below) gets <code>-port&lt;N&gt;</code> too.</p>
+<h2 id="declared-ports-vm-sandboxes">Declared ports (VM sandboxes)<a class="headerlink" href="#declared-ports-vm-sandboxes" title="Permanent link">&para;</a></h2>
+<p>A sandbox of the <strong>VM (no Docker)</strong> runtime (<code>sysbox-vm</code>, <a href="../runtimes-templates/">Runtimes</a>) has no containers to read labels from. Its owner lists the ports that get addresses instead: on the <strong>App ports</strong> tab (<strong>Ports</strong>), with <code>PUT /sandboxes/&lt;name&gt;/ports</code> (<a href="../api/">API</a>), or with the MCP tool <code>set_ports</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>port</code></td>
+<td>The port the app listens on in the machine (1 to 64999; not 22, the machine's SSH, which has its own address, nor 7400, its tunnel client's own).</td>
+</tr>
+<tr>
+<td><code>name</code></td>
+<td>The address: <code>&lt;sandbox&gt;-&lt;name&gt;.&lt;domain&gt;</code>. A DNS label, as <code>p9m.subdomain</code>; not <code>shell</code>, <code>docker</code>, <code>p9m-wake</code> or <code>claude-code</code>, and not ending in <code>-tcp</code> or <code>-docker</code>.</td>
+</tr>
+<tr>
+<td><code>type</code></td>
+<td><code>http</code>, or <code>tcp</code> for a TCP address too, <code>&lt;sandbox&gt;-&lt;name&gt;-tcp.&lt;domain&gt;</code> (as <code>p9m.tcp: "true"</code>). A TCP address is reachable without signing in.</td>
+</tr>
+<tr>
+<td><code>access</code>, <code>allow</code></td>
+<td>Who may open the web address, as <code>p9m.access</code> and <code>p9m.allow</code> (<a href="../app-access/">App access</a>). A <code>public</code> port gets a TCP address too, as a public labelled app does.</td>
+</tr>
+</tbody>
+</table>
+<p>A running machine takes a new list at once; an asleep one at its next start (saving does not wake it). Who may open each app applies at once in both cases: lowering <code>access</code> closes the address within seconds. The list is kept in the sandbox's folder: backups, a restore on another server or as a new sandbox, and a copy bring it back with the disk. A port that a later Purgatorium no longer accepts is left out on its own; the others stay. A port nothing listens on gives the usual <em>the app is not answering</em> page. The admin's <a href="#names-without-the-sandbox-prefix">names without the prefix</a> cover a port by its <code>name</code>, as they cover a <code>p9m.subdomain</code>.</p>
 <h2 id="names-without-the-sandbox-prefix">Names without the sandbox prefix<a class="headerlink" href="#names-without-the-sandbox-prefix" title="Permanent link">&para;</a></h2>
 <p>Every app address starts with its sandbox's name (<code>shop-web.example.com</code>). For an address to give customers, the <strong>admin</strong> can grant a sandbox extra names without the prefix, on its panel's <strong>Details</strong> tab (<strong>App names</strong>) or with <code>PUT /sandboxes/:name/app-names</code>. Two kinds:</p>
 <ul>

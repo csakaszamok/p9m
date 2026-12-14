@@ -2305,6 +2305,7 @@ docker<span class="w"> </span>--context<span class="w"> </span>p9m-shop<span cla
 <ul>
 <li><strong>Sleep:</strong> the sandbox sleeps after its idle timeout without HTTP traffic, 30 minutes by default. The user can change this or turn it off in the UI (<strong>Sleep settings…</strong>) or with <code>PATCH /sandboxes/&lt;name&gt;</code> <code>{"idle_timeout": "2h"}</code>, where <code>0</code> or <code>off</code> means never. Docker traffic keeps a running sandbox awake (a build, <code>docker logs -f</code>, a pull), but a connection that is only open does not; plain HTTP traffic to its apps (or to Portainer) counts too.</li>
 <li><strong>Archive</strong> (<code>DELETE /sandboxes/&lt;name&gt;</code>, <strong>Archive…</strong> in the UI) archives the sandbox: its configuration and data are kept in the archive, and it is removed from the list.</li>
+<li><strong>A VM sandbox</strong> (runtime <code>sysbox-vm</code>, VM (no Docker)) has no Docker: the docker steps above do not apply. Work in it over SSH, and give an app an address with the MCP tool <code>set_ports</code> (or <code>PUT /sandboxes/&lt;name&gt;/ports</code>): <code>{"ports": [{"port": 8080, "name": "web", "type": "http"}]}</code> makes it <code>&lt;sandbox&gt;-web.&lt;domain&gt;</code>.</li>
 <li><strong>The Purgatorium API reference</strong> is at <code>&lt;Purgatorium URL&gt;/swagger</code>.</li>
 </ul>
 

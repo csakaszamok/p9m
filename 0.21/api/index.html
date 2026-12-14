@@ -1822,7 +1822,7 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/sandboxes</code></td>
-<td>List all sandboxes; while <a href="../backups/">backups</a> are set up on the server each has <code>backup</code>: <code>enabled</code>, <code>last_success</code>, <code>problem</code></td>
+<td>List all sandboxes; each has <code>docker</code> (false: a <a href="../runtimes-templates/#the-sysbox-vm-runtime-vm-no-docker">VM sandbox</a>) and <code>app_source</code> (<code>labels</code>, or <code>declared</code> for one whose apps are its <a href="../networking/#declared-ports-vm-sandboxes">declared ports</a>); while <a href="../backups/">backups</a> are set up on the server each has <code>backup</code>: <code>enabled</code>, <code>last_success</code>, <code>problem</code></td>
 </tr>
 <tr>
 <td><code>GET</code></td>
@@ -1832,7 +1832,7 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/sandboxes/:name</code></td>
-<td>Get sandbox details; the Docker client certificates and key (<code>ca_cert</code>, <code>client_cert</code>, <code>client_key</code>) only with <code>?include_keys=true</code>; <code>claude_code</code>: the SSH <code>address</code> (<code>&lt;raw&gt;-claude-code-tcp.&lt;domain&gt;:443</code>), <code>user</code> (<code>agent</code>) and <code>host_keys</code> of its <a href="../claude-desktop/#the-claude-code-container">claude-code container</a>, or null before the Claude desktop app opened it</td>
+<td>Get sandbox details (with <code>docker</code> and <code>app_source</code>, as in the list); the Docker client certificates and key (<code>ca_cert</code>, <code>client_cert</code>, <code>client_key</code>) only with <code>?include_keys=true</code>; <code>claude_code</code>: the SSH <code>address</code> (<code>&lt;raw&gt;-claude-code-tcp.&lt;domain&gt;:443</code>), <code>user</code> (<code>agent</code>) and <code>host_keys</code> of its <a href="../claude-desktop/#the-claude-code-container">claude-code container</a>, or null before the Claude desktop app opened it</td>
 </tr>
 <tr>
 <td><code>GET</code></td>
@@ -1915,6 +1915,16 @@
 <td>Wake the sandbox if it sleeps and start its claude-code container if it is not running (the Claude desktop app's SSH proxy, before each connection): <code>{ claude_code }</code>; <code>409</code> at the owner's limit, <code>500</code> with the last lines when the container does not start</td>
 </tr>
 <tr>
+<td><code>GET</code></td>
+<td><code>/sandboxes/:name/ports</code></td>
+<td>A VM sandbox's declared ports (runtime <code>sysbox-vm</code>, <a href="../networking/#declared-ports-vm-sandboxes">Declared ports</a>): <code>{ name, ports }</code>; <code>409</code> for a sandbox whose apps come from its containers' labels</td>
+</tr>
+<tr>
+<td><code>PUT</code></td>
+<td><code>/sandboxes/:name/ports</code></td>
+<td>Replace a VM sandbox's declared ports: <code>{"ports": [{"port": 8080, "name": "web", "type": "http", "access": "public"}]}</code>; answers <code>{ name, ports, applied }</code>, where <code>applied</code> is false while it sleeps (saving does not wake it: the list applies at its next start); <code>400</code> naming a bad entry, <code>409</code> as above</td>
+</tr>
+<tr>
 <td><code>POST</code></td>
 <td><code>/sandboxes/:name/docker-keys</code></td>
 <td>New Docker access certificates (<strong>Enable</strong> / <strong>Rotate Docker keys…</strong>); restarts the sandbox</td>
@@ -1937,7 +1947,7 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/sandboxes/:name/files</code></td>
-<td>List a folder of the sandbox's files (<code>path</code>, default <code>/root</code>): <code>/root</code>, <code>/home</code>, <code>/srv</code> and <code>/opt</code>, the folders kept over a deep sleep, and the apps' volumes; the sandbox must be running (409 <code>not_running</code> otherwise). See <a href="../files/">Files</a></td>
+<td>List a folder of the sandbox's files (<code>path</code>, default <code>/root</code>): <code>/root</code>, <code>/home</code>, <code>/srv</code> and <code>/opt</code>, the folders kept over a deep sleep, and the apps' volumes (a VM sandbox: <code>/etc</code> too, and no volumes; <code>roots</code> in the answer lists them); the sandbox must be running (409 <code>not_running</code> otherwise). See <a href="../files/">Files</a></td>
 </tr>
 <tr>
 <td><code>GET</code></td>

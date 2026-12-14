@@ -938,6 +938,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#the-sysbox-vm-runtime-vm-no-docker" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The sysbox-vm runtime (VM (no Docker))
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-qemu-runtime" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1753,6 +1764,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#the-sysbox-vm-runtime-vm-no-docker" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The sysbox-vm runtime (VM (no Docker))
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-qemu-runtime" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1807,6 +1829,11 @@
 <td><strong>Docker Desktop on Windows</strong> with KVM (WSL 2): allowed by default, and what <code>auto</code> picks there. Refused on any other host, Linux included (use <code>kata</code> there), unless <code>ALLOWED_RUNTIMES</code> names it (<a href="#the-qemu-runtime">below</a>)</td>
 </tr>
 <tr>
+<td><code>sysbox-vm</code></td>
+<td>as <code>sysbox</code>; <strong>no Docker</strong>: a Debian machine with systemd</td>
+<td><strong>VM (no Docker)</strong> on the New sandbox form: a small machine you work in over SSH, with <code>apt</code> and systemd services, its system and home folders kept. Allowed by default wherever sysbox runs (<a href="#the-sysbox-vm-runtime-vm-no-docker">below</a>)</td>
+</tr>
+<tr>
 <td><code>dind</code></td>
 <td><code>privileged: true</code></td>
 <td><strong>development only</strong> (a laptop, Docker Desktop without KVM, where neither sysbox nor qemu can run): root in a <code>dind</code> sandbox can reach the host. Never on a server; allowed only with <code>ALLOWED_RUNTIMES=sysbox,dind</code> (or <code>all</code>)</td>
@@ -1859,6 +1886,16 @@
 <li>Each awake Kata sandbox costs about 160 to 200 MiB for the VM monitor on top of its memory limit. With <code>DEFAULT_RUNTIME=kata</code>, the suggested <code>SANDBOX_MAX_TOTAL</code> counts 200 MiB per sandbox for it. A Kata sandbox's memory use, as Purgatorium shows it, is the guest's: it leaves out the VM monitor's memory.</li>
 <li>Resources change live: <code>docker update</code> grows CPU and memory at once. Lowering memory takes effect in the guest's cgroup straight away, but the host gets the RAM back at the next sleep and wake.</li>
 <li>A create on a host without Kata gets a 400 that names <code>scripts/install-kata.sh</code>; Kata older than 4.3.1 is refused. The inner Docker and the persistence of <code>docker_data</code> work as with <code>sysbox</code>.</li>
+</ul>
+<h2 id="the-sysbox-vm-runtime-vm-no-docker">The <code>sysbox-vm</code> runtime (VM (no Docker))<a class="headerlink" href="#the-sysbox-vm-runtime-vm-no-docker" title="Permanent link">&para;</a></h2>
+<p>A <code>sysbox-vm</code> sandbox (<code>runtimes/sysbox-vm.yaml</code>, the image <code>ghcr.io/csakaszamok/foxglove:0.14.0-sysbox-vm</code>) is not a Docker host: it is a Debian machine with systemd, isolated by Sysbox as a <code>sysbox</code> sandbox is. Use it like a small VM: log in as root over SSH (<code>&lt;sandbox&gt;-shell-tcp</code>, <a href="../shell-and-logs/">Shell and logs</a>), <code>apt install</code> what you need, run your apps as systemd services.</p>
+<ul>
+<li><strong>These folders are kept:</strong> <code>/etc</code>, <code>/usr</code>, <code>/var</code>, <code>/opt</code>, <code>/root</code>, <code>/home</code> and <code>/srv</code> are volumes, seeded from the image once. What you install survives sleep, deep sleep and a Purgatorium upgrade. <strong>Anything outside them is not kept:</strong> a folder made at the root (<code>/data</code>, <code>/app</code>) is gone when the machine is made anew (a deep sleep, an image upgrade, a mount added), and is in no backup. Put data under <code>/srv</code>, <code>/opt</code>, <code>/var/lib</code> or a home folder. (The root cannot simply be made read-only: under Sysbox that stops systemd.) Under <code>/var</code>, the folders Sysbox keeps for a Docker or Kubernetes inside a container (<code>/var/lib/docker</code>, <code>/var/lib/containerd</code>, <code>/var/lib/kubelet</code>, <code>/var/lib/buildkit</code> and the like) are Sysbox's own, not the volume: what is written there is not kept either. For Docker, use the <code>sysbox</code> runtime. Its operating system's updates (<code>apt upgrade</code>) are then yours, as on any VM; an upgrade of Purgatorium updates only Purgatorium's own parts (the tunnel, the SSH setup, under <code>/p9m</code> in the machine).</li>
+<li><strong>Apps get addresses from the ports you declare</strong>, not from container labels: the <strong>Ports</strong> editor on the <strong>App ports</strong> tab, <code>PUT /sandboxes/&lt;name&gt;/ports</code> or the MCP tool <code>set_ports</code> (<a href="../networking/#declared-ports-vm-sandboxes">Declared ports</a>). Raw TCP stays off unless you ask for it, as in other sandboxes.</li>
+<li><strong>Only the <code>empty</code> template:</strong> there is no Docker to run a stack in. The Docker parts of the console and API (Containers, Docker keys, the docker export, <code>/p9m:init</code>, the Claude desktop app's sessions) are not offered for it.</li>
+<li><strong>Files</strong> shows <code>/root</code>, <code>/home</code>, <code>/srv</code>, <code>/opt</code> and <code>/etc</code>. Backups, archives and copies take these folders, without the contents of the apt cache, <code>/var/tmp</code> and the journal, and with its declared ports.</li>
+<li><code>/tmp</code> and <code>/run</code> are memory (tmpfs), emptied when the machine stops, as on many Linux machines; programs can run from them.</li>
+<li>A service is given 2 minutes to stop when the sandbox sleeps (<code>systemd</code> stops each one, as on shutdown), as Docker sandboxes are.</li>
 </ul>
 <h2 id="the-qemu-runtime">The <code>qemu</code> runtime<a class="headerlink" href="#the-qemu-runtime" title="Permanent link">&para;</a></h2>
 <p><strong>For Docker Desktop on Windows only.</strong> There <code>sysbox</code> cannot run and <code>kata</code> cannot be installed, and a <code>dind</code> sandbox is privileged: root in Docker Desktop's VM, next to every other container's data and the Windows drives Docker Desktop shares. The <code>qemu</code> runtime (<code>runtimes/qemu.yaml</code>, the image <code>ghcr.io/csakaszamok/foxglove:0.13.3-qemu</code>) boots each sandbox as a VM instead, with QEMU and KVM inside an ordinary container that gets <code>/dev/kvm</code> and nothing else: not privileged, no added capability, Docker's default seccomp and AppArmor. Nothing is installed on Windows or in WSL. Inside, a <code>qemu</code> sandbox is what a <code>kata</code> one is: the same image contents, its own Docker, SSH, apps, the web shell, the Files tab, sleep and deep sleep, archive, copy and export.</p>
