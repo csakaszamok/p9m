@@ -266,6 +266,16 @@ describe('restore', () => {
     expect(read('p9m-shop', 'certs/server/cert.pem')).toBe('a new certificate')
   })
 
+  // A VM sandbox's apps are its declared ports, kept in its folder, not in its volumes: they come back with it
+  it('keeps its declared ports, with frpc\'s file for this server, and says which entries it left out', async () => {
+    backedUp(1, { files: { 'ports.json': JSON.stringify([{ port: 8080, name: 'web', type: 'http', access: 'public' }, { port: 7400, name: 'admin', type: 'http' }]) } })
+    const [r] = await restore(['p9m-shop'])
+    expect(r.ok).toBe(true)
+    expect(JSON.parse(read('p9m-shop', 'ports.json'))).toEqual([{ port: 8080, name: 'web', type: 'http', access: 'public' }])
+    expect(read('p9m-shop', 'ports/p9m.toml')).toMatch(/name = "shop-web"/)
+    expect(r.notes.join('\n')).toMatch(/1 of its declared ports.*left out/)
+  })
+
   it('writes its files before its volumes are loaded', async () => {
     backedUp(1, { files: { 'extras.json': JSON.stringify({ p: 'x' }) } })
     d.restic.restoreVolume.mockImplementation(async () => { log.push(`extras ${read('p9m-shop', 'extras.json')}`) })

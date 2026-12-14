@@ -11,13 +11,17 @@ vi.mock('../../services/capabilities', () => ({
 vi.mock('../../services/innerDocker', () => ({ innerDocker: vi.fn(() => { throw new Error('the inner Docker was asked') }) }))
 
 const { innerDocker } = await import('../../services/innerDocker')
-const { appLinks, appLinksForView } = await import('../../services/appLinks')
+const { appLinks, appLinksForView, rememberDeclaredAccess } = await import('../../services/appLinks')
 const { publicTcpPorts } = await import('../../services/tcpNames')
 const { hubEntries, refreshHub } = await import('../../services/hub/list')
 const { sandboxContainers } = await import('../../services/sandboxContainers')
 const { sandboxVolumes } = await import('../../services/sandboxVolumes')
 const { innerLogSource } = await import('../../services/sandboxLogs')
 const { composeUpInner } = await import('../../services/compose')
+const { writePorts } = await import('../../services/declaredPorts')
+const { alsoHosts } = await import('../../services/appNames')
+const { appsDomain } = await import('../../services/domains')
+type DeclaredPort = import('../../services/declaredPorts').DeclaredPort
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-nd-'))
 const never = vi.fn(async () => { throw new Error('the inner Docker was asked') })
@@ -56,5 +60,57 @@ describe('readers of a sandbox without Docker', () => {
     const exec = vi.fn(async () => ({ code: 0, stderr: '' }))
     await expect(composeUpInner('p9m-vm', 'inner', { exec } as never)).rejects.toThrow('this sandbox runs no Docker')
     expect(exec).not.toHaveBeenCalled()
+  })
+})
+
+describe('readers of a sandbox with declared ports', () => {
+  const ports: DeclaredPort[] = [{ port: 8080, name: 'web', type: 'http', access: 'public' }, { port: 5432, name: 'db', type: 'tcp', access: 'owner' }]
+  // A sandbox folder as create leaves it: instance-name, ports.json and the frpc include file
+  const sandbox = (list = ports) => {
+    const usersDir = tmp()
+    const dir = path.join(usersDir, 'p9m-vm')
+    fs.mkdirSync(dir)
+    fs.writeFileSync(path.join(dir, 'instance-name'), 'vm\n')
+    writePorts('p9m-vm', list, { dir, instance: 'vm', domain: appsDomain() })
+    return { usersDir, dir }
+  }
+  const linkDeps = (dir: string) => ({ domains: async () => [`vm-web.${appsDomain()}`], containers: never, instance: () => 'vm', remember: vi.fn(), rememberAccess: vi.fn(), rememberAllow: vi.fn(), recall: () => null, now: () => Date.now() + Math.random() * 1e9, ports: () => JSON.parse(fs.readFileSync(path.join(dir, 'ports.json'), 'utf8')) })
+
+  it('a save remembers every port\'s level and invited list at once, and an empty list clears them', () => {
+    const deps = { instance: () => 'vm', rememberAccess: vi.fn(), rememberAllow: vi.fn() }
+    rememberDeclaredAccess('p9m-vm', [...ports, { port: 3000, name: 'app', type: 'http', access: 'invited', allow: ['a@b.c'] }], deps)
+    expect(deps.rememberAccess).toHaveBeenCalledWith('p9m-vm', { 'vm-web': 'public', 'vm-db': 'owner', 'vm-app': 'invited' })
+    expect(deps.rememberAllow).toHaveBeenCalledWith('p9m-vm', { 'vm-app': ['a@b.c'] })
+    rememberDeclaredAccess('p9m-vm', [], deps)
+    expect(deps.rememberAccess).toHaveBeenLastCalledWith('p9m-vm', {})
+    expect(deps.rememberAllow).toHaveBeenLastCalledWith('p9m-vm', {})
+  })
+
+  it('app links: the declared web port, at its level, without asking the inner Docker', async () => {
+    const { dir } = sandbox()
+    const links = await appLinks('p9m-vm', linkDeps(dir))
+    expect(links).toHaveLength(1)
+    expect(links[0]).toMatchObject({ url: `vm-web.${appsDomain()}`, port: 8080, access: 'public', subdomain: 'web' })
+    expect(never).not.toHaveBeenCalled()
+  })
+  it('the admin\'s short-name grant for a declared port routes to it', async () => {
+    const { dir } = sandbox()
+    const [link] = await appLinks('p9m-vm', linkDeps(dir))
+    expect(alsoHosts(link, ['web'])).toEqual([`web.${appsDomain()}`])
+  })
+  it('TCP addresses: the opted-in tcp port and the public one; none for a port at the default level', async () => {
+    const { usersDir } = sandbox()
+    const hosts = (await publicTcpPorts('p9m-vm', usersDir)).map(p => p.host).sort()
+    expect(hosts).toEqual([`vm-db-tcp.${appsDomain()}`, `vm-web-tcp.${appsDomain()}`])
+    const plain = sandbox([{ port: 8080, name: 'web', type: 'http' }])
+    expect(await publicTcpPorts('p9m-vm', plain.usersDir)).toEqual([])
+    expect(innerDocker).not.toHaveBeenCalled()
+  })
+  it('the Hub reads the declared ports, not the inner Docker', async () => {
+    const { dir } = sandbox()
+    const containers = vi.fn(async () => { throw new Error('the inner Docker was asked') })
+    const deps = { containers, instance: () => 'vm', dir: () => dir, now: Date.now, nameOf: () => null, lastRan: async () => ({ at: null, estimated: false }) as never }
+    await refreshHub('p9m-vm', deps)
+    expect(containers).not.toHaveBeenCalled()
   })
 })

@@ -18,8 +18,8 @@ export function runtimeImages(): Record<string, string> {
   return images
 }
 
-/** The image tag's suffix (-sysbox, -dind): the runtime of a sandbox made before p9m.runtime was read here */
-export const imageKind = (image: unknown): string | undefined => typeof image === 'string' ? /-(\w+)$/.exec(image)?.[1] : undefined
+/** The image tag's suffix after its version (-sysbox, -dind, -sysbox-vm): the runtime of a sandbox made before p9m.runtime was read here */
+export const imageKind = (image: unknown): string | undefined => typeof image === 'string' ? /:\d+(?:\.\d+)*-([a-z][a-z0-9-]*)$/.exec(image)?.[1] : undefined
 
 /** A sandbox service's p9m.runtime label (labels as a map or a KEY=value list), or undefined */
 export function runtimeLabelOf(sandbox: { labels?: unknown } | undefined): string | undefined {

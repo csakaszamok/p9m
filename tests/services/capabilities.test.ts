@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { capabilitiesOf, stampCapabilities } from '../../services/capabilities'
+import { capabilitiesOf, capabilitiesOfStamp, metaCapabilities, stampCapabilities } from '../../services/capabilities'
 import { DOCKER_CAPABILITIES } from '../../services/runtimeLoader'
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'caps-'))
@@ -67,5 +67,21 @@ describe('stampCapabilities', () => {
     const doc: { services: { sandbox: { labels?: Record<string, string> } } } = { services: { sandbox: {} } }
     stampCapabilities(doc, DOCKER_CAPABILITIES)
     expect(doc.services.sandbox.labels).toEqual({ 'p9m.docker': 'true', 'p9m.apps': 'labels' })
+  })
+})
+
+describe('capabilitiesOfStamp (the list and the details, from a container\'s labels)', () => {
+  it('reads the stamp as capabilitiesOf does', () => {
+    expect(capabilitiesOfStamp('false', 'declared')).toEqual({ docker: false, apps: 'declared' })
+    expect(capabilitiesOfStamp('true', 'labels')).toEqual(DOCKER_CAPABILITIES)
+    expect(capabilitiesOfStamp(undefined, undefined)).toEqual(DOCKER_CAPABILITIES)
+    expect(capabilitiesOfStamp('false', 'labels')).toEqual(DOCKER_CAPABILITIES)
+  })
+})
+
+describe('metaCapabilities (the list and details fields)', () => {
+  it('names the apps source app_source: apps is the details\' list of app links', () => {
+    expect(metaCapabilities({ 'p9m.docker': 'false', 'p9m.apps': 'declared' })).toEqual({ docker: false, app_source: 'declared' })
+    expect(metaCapabilities(undefined)).toEqual({ docker: true, app_source: 'labels' })
   })
 })

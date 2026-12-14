@@ -8,6 +8,8 @@ import { accessOfLabel, type Access } from './appAccess/level'
 import { parseAllow } from './appAccess/allow'
 import { subdomainOf } from './subdomain'
 import { capabilitiesOf } from './capabilities'
+import { appContainersOf } from './appContainers'
+import { declaredContainers, readPorts, type DeclaredPort } from './declaredPorts'
 
 /** project: its compose project (tells apart services of the same name); access: who opens it (p9m.access, else
  * the default); access_invalid: its label is not a level (so: owner); allow: p9m.allow of an invited app;
@@ -28,6 +30,8 @@ export interface AppLinkDeps {
   rememberAllow: (name: string, allow: AllowMap) => void
   /** The links it last answered with (rememberedApps) */
   recall: (name: string) => AppLink[] | null
+  /** A sandbox without Docker's declared ports (apps: declared). */
+  ports: (name: string) => DeclaredPort[]
 }
 /** Each app's level by its link name (the first label of its address), from its container's p9m.access */
 export type AccessMap = Record<string, Access>
@@ -104,11 +108,22 @@ export function rememberedAccess(name: string): AccessMap | null {
 export async function freshAccess(name: string, deps: Partial<AppLinkDeps> = {}): Promise<AccessMap | null> {
   const d = { ...defaults, ...deps }
   try {
-    const allowed = publicAppNames(d.instance(name), await d.containers(name))
+    const allowed = publicAppNames(d.instance(name), await appContainersOf(name, { ports: () => d.ports(name), inner: () => d.containers(name) }))
     const map = accessMapOf(allowed)
     if (Object.keys(map).length) { d.rememberAccess(name, map); d.rememberAllow(name, allowMapOf(allowed)) }
     return map
   } catch { return null }
+}
+
+/**
+ * A VM sandbox's levels and invited lists from its declared ports, remembered at once (an empty list too): a save
+ * applies who may open each app now, also while it sleeps, not at the next refresh after it wakes.
+ */
+export function rememberDeclaredAccess(name: string, ports: DeclaredPort[], deps: Partial<Pick<AppLinkDeps, 'instance' | 'rememberAccess' | 'rememberAllow'>> = {}): void {
+  const d = { ...defaults, ...deps }
+  const allowed = publicAppNames(d.instance(name), declaredContainers(ports))
+  d.rememberAccess(name, accessMapOf(allowed))
+  d.rememberAllow(name, allowMapOf(allowed))
 }
 
 /** The app links a sandbox had when it last ran (null if never seen running since this was added). */
@@ -127,6 +142,7 @@ const defaults: AppLinkDeps = {
   rememberAccess: (name, access) => rememberLastSeen(dirOf(name), 'access', access),
   rememberAllow: (name, allow) => rememberLastSeen(dirOf(name), 'allow', allow),
   recall: name => rememberedApps(name),
+  ports: name => readPorts(name),
 }
 const TTL_MS = 10_000
 const cache = new Map<string, { at: number; links: AppLink[] }>()
@@ -166,11 +182,11 @@ export async function appLinksForView(name: string, deps: Partial<AppLinkDeps> =
 }
 
 async function readLinks(name: string, d: AppLinkDeps): Promise<AppLink[]> {
-  // Apps from container labels need the sandbox's Docker; declared ones come later (none yet): never unreachable
-  if (capabilitiesOf(name).apps !== 'labels') return []
+  // Declared ports need no Docker; with none declared there is no app, and nothing to ask frps: never unreachable
+  if (capabilitiesOf(name).apps === 'declared' && !d.ports(name).length) return []
   let links: AppLink[] = []
   try {
-    const [domains, containers] = await Promise.all([d.domains(name), d.containers(name)])
+    const [domains, containers] = await Promise.all([d.domains(name), appContainersOf(name, { ports: () => d.ports(name), inner: () => d.containers(name) })])
     const allowed = publicAppNames(d.instance(name), containers)
     // Every app's level from the labels, also those frps does not serve yet
     if (allowed.size) { d.rememberAccess(name, accessMapOf(allowed)); d.rememberAllow(name, allowMapOf(allowed)) }

@@ -1,5 +1,5 @@
 import { filesRoute } from '../../../../services/filesRoute'
-import { sandboxFiles, FILE_ROOTS, filesMaxUpload } from '../../../../services/sandboxFiles'
+import { sandboxFiles, fileRootsOf, filesMaxUpload } from '../../../../services/sandboxFiles'
 
 export const openapi = {
   mcp: { name: 'list_sandbox_files' },
@@ -17,5 +17,5 @@ export const openapi = {
 
 export default (req: Request): Promise<Response> => filesRoute(req, async c => {
   const path = c.path ?? '/root'
-  return Response.json({ path, roots: FILE_ROOTS, max_upload: filesMaxUpload(), entries: await sandboxFiles.list(c.name, path) })
+  return Response.json({ path, roots: fileRootsOf(c.name), max_upload: filesMaxUpload(), entries: await sandboxFiles.list(c.name, path) })
 })

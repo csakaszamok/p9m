@@ -1,7 +1,7 @@
 name: Sysbox
 
 # The sysbox runtime end to end on a Linux host: installs sysbox on the runner, starts the stack with
-# DEFAULT_RUNTIME=sysbox and runs a new sandbox, the sleep/wake, archive, streaming, copy, export, Claude desktop session and backup scripts against it. A few minutes, but
+# DEFAULT_RUNTIME=sysbox and runs a new sandbox, a VM sandbox (no Docker), the sleep/wake, archive, streaming, copy, export, Claude desktop session and backup scripts against it. A few minutes, but
 # before every release: a new sandbox that never started (0.16-0.18) passed every unit test.
 on:
   # Nightly e2e starts it once a night on the newest release/* branch (and it can be run by hand there); a pull request
@@ -162,6 +162,12 @@ jobs:
         run: bash tests/export-app.sh
 
       # It sets P9M_CLAUDE_CODE_IMAGE in .env (the image it builds), and puts .env back at the end
+      - name: tests/vm-runtime.sh (a VM sandbox without Docker - SSH, a systemd service, declared ports, sleep and wake, image migration, archive)
+        if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'vm-runtime.sh'
+        # The archive under opt/ is written by root (Purgatorium runs in a container)
+        timeout-minutes: 30
+        run: sudo -E bash tests/vm-runtime.sh
+
       - name: tests/claude-code-container.sh (Claude desktop sessions over SSH in the claude-code container)
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'claude-code-container.sh'
         timeout-minutes: 30

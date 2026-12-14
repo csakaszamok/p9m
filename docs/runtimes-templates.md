@@ -7,6 +7,7 @@ A sandbox is a **runtime** (how it runs) plus a **template** (what runs inside),
 | `sysbox` | `runtime: sysbox-runc`, no privileged mode | every server (allowed by default); requires [sysbox](https://github.com/nestybox/sysbox) on a Linux host |
 | `kata` | a lightweight VM per sandbox (Kata Containers 4.3.1 or newer, Cloud Hypervisor), with its own kernel; no privileged mode on the host | untrusted code, on a host with KVM (bare metal or nested virtualization, not a plain VPS). Opt-in: needs `kata` in `ALLOWED_RUNTIMES` (`DEFAULT_RUNTIME=kata` on top of that only makes it the default) and `sudo scripts/install-kata.sh` on the host ([Install](install.md#kata-containers-the-microvm-runtime)) |
 | `qemu` | a VM per sandbox (QEMU with KVM) with its own kernel, in an ordinary container that gets only `/dev/kvm`: not privileged, no added capability | **Docker Desktop on Windows** with KVM (WSL 2): allowed by default, and what `auto` picks there. Refused on any other host, Linux included (use `kata` there), unless `ALLOWED_RUNTIMES` names it ([below](#the-qemu-runtime)) |
+| `sysbox-vm` | as `sysbox`; **no Docker**: a Debian machine with systemd | **VM (no Docker)** on the New sandbox form: a small machine you work in over SSH, with `apt` and systemd services, its system and home folders kept. Allowed by default wherever sysbox runs ([below](#the-sysbox-vm-runtime-vm-no-docker)) |
 | `dind` | `privileged: true` | **development only** (a laptop, Docker Desktop without KVM, where neither sysbox nor qemu can run): root in a `dind` sandbox can reach the host. Never on a server; allowed only with `ALLOWED_RUNTIMES=sysbox,dind` (or `all`) |
 
 | Template | What runs inside |
@@ -28,6 +29,17 @@ All runtimes have the same wiring (FRP tunnel, Traefik route, Sablier sleep/wake
 - Each awake Kata sandbox costs about 160 to 200 MiB for the VM monitor on top of its memory limit. With `DEFAULT_RUNTIME=kata`, the suggested `SANDBOX_MAX_TOTAL` counts 200 MiB per sandbox for it. A Kata sandbox's memory use, as Purgatorium shows it, is the guest's: it leaves out the VM monitor's memory.
 - Resources change live: `docker update` grows CPU and memory at once. Lowering memory takes effect in the guest's cgroup straight away, but the host gets the RAM back at the next sleep and wake.
 - A create on a host without Kata gets a 400 that names `scripts/install-kata.sh`; Kata older than 4.3.1 is refused. The inner Docker and the persistence of `docker_data` work as with `sysbox`.
+
+## The `sysbox-vm` runtime (VM (no Docker))
+
+A `sysbox-vm` sandbox (`runtimes/sysbox-vm.yaml`, the image `ghcr.io/csakaszamok/foxglove:0.14.0-sysbox-vm`) is not a Docker host: it is a Debian machine with systemd, isolated by Sysbox as a `sysbox` sandbox is. Use it like a small VM: log in as root over SSH (`<sandbox>-shell-tcp`, [Shell and logs](shell-and-logs.md)), `apt install` what you need, run your apps as systemd services.
+
+- **These folders are kept:** `/etc`, `/usr`, `/var`, `/opt`, `/root`, `/home` and `/srv` are volumes, seeded from the image once. What you install survives sleep, deep sleep and a Purgatorium upgrade. **Anything outside them is not kept:** a folder made at the root (`/data`, `/app`) is gone when the machine is made anew (a deep sleep, an image upgrade, a mount added), and is in no backup. Put data under `/srv`, `/opt`, `/var/lib` or a home folder. (The root cannot simply be made read-only: under Sysbox that stops systemd.) Under `/var`, the folders Sysbox keeps for a Docker or Kubernetes inside a container (`/var/lib/docker`, `/var/lib/containerd`, `/var/lib/kubelet`, `/var/lib/buildkit` and the like) are Sysbox's own, not the volume: what is written there is not kept either. For Docker, use the `sysbox` runtime. Its operating system's updates (`apt upgrade`) are then yours, as on any VM; an upgrade of Purgatorium updates only Purgatorium's own parts (the tunnel, the SSH setup, under `/p9m` in the machine).
+- **Apps get addresses from the ports you declare**, not from container labels: the **Ports** editor on the **App ports** tab, `PUT /sandboxes/<name>/ports` or the MCP tool `set_ports` ([Declared ports](networking.md#declared-ports-vm-sandboxes)). Raw TCP stays off unless you ask for it, as in other sandboxes.
+- **Only the `empty` template:** there is no Docker to run a stack in. The Docker parts of the console and API (Containers, Docker keys, the docker export, `/p9m:init`, the Claude desktop app's sessions) are not offered for it.
+- **Files** shows `/root`, `/home`, `/srv`, `/opt` and `/etc`. Backups, archives and copies take these folders, without the contents of the apt cache, `/var/tmp` and the journal, and with its declared ports.
+- `/tmp` and `/run` are memory (tmpfs), emptied when the machine stops, as on many Linux machines; programs can run from them.
+- A service is given 2 minutes to stop when the sandbox sleeps (`systemd` stops each one, as on shutdown), as Docker sandboxes are.
 
 ## The `qemu` runtime
 

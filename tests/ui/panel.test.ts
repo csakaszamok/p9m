@@ -1151,3 +1151,69 @@ describe('diskCell (the list)', () => {
     expect(P.diskCell({ status: 'creating' }, now)).toContain('—')
   })
 })
+
+// A VM sandbox (no Docker): no Containers tab, no Volumes chip, and its apps are the ports declared in the Ports editor
+describe('VM sandboxes in the console', () => {
+  const vm = { ...running, runtime: 'sysbox-vm', docker: false, apps: [] }
+  it('has no Containers tab; a Docker sandbox keeps it', () => {
+    expect(P.tabsOf({ docker: false }).map(([id]: string[]) => id)).not.toContain('containers')
+    expect(P.tabsOf({}).map(([id]: string[]) => id)).toContain('containers')
+    expect(P.renderPanel(vm, { ...ctx, docker: false })).not.toContain('data-tab="containers"')
+  })
+  it('its Files have no Volumes chip', () => {
+    expect(P.rootChips(['/root', '/etc'], '/root', { docker: false })).not.toContain('data-files-volumes')
+    expect(P.rootChips(['/root'], '/root', {})).toContain('data-files-volumes')
+    const d = { path: '/etc', roots: ['/root', '/home', '/srv', '/opt', '/etc'], entries: [], max_upload: 1024 }
+    const html = P.filesView(d, { name: 'p9m-vm', now: ctx.now, docker: false })
+    expect(html).not.toContain('data-files-volumes')
+    expect(html).not.toContain('under Volumes')
+  })
+  it('the apps tab holds the Ports editor when its apps are declared', () => {
+    const html = P.renderPanel(vm, { ...ctx, docker: false, apps: 'declared' })
+    expect(html).toContain('data-ports')
+    expect(html).not.toContain('publish a port on all interfaces')
+  })
+  it('a port shows its number, name and access', () => {
+    const html = P.portsEditor([{ port: 8080, name: 'web', type: 'http', access: 'public' }], {})
+    expect(html).toMatch(/<input[^>]*name="port"[^>]*value="8080"/)
+    expect(html).toMatch(/<input[^>]*name="name"[^>]*value="web"/)
+    expect(html).toMatch(/<option value="public" selected>/)
+    expect(html).toMatch(/<option value="http" selected>/)
+    expect(html).toMatch(/data-ports-tcp-warning hidden/)
+  })
+  it('a tcp port shows that its address needs no sign-in', () => {
+    const html = P.portsEditor([{ port: 5432, name: 'db', type: 'tcp' }], {})
+    expect(html).toContain('A TCP address is reachable without signing in.')
+    expect(html).not.toMatch(/data-ports-tcp-warning hidden/)
+  })
+  it("keeps an invited port's allow list", () => {
+    const html = P.portsEditor([{ port: 3000, name: 'app', type: 'http', access: 'invited', allow: ['a@b.c', '@d.e'] }], {})
+    expect(html).toContain('value="a@b.c, @d.e"')
+  })
+  it('an empty list shows one blank row and Save', () => {
+    const html = P.portsEditor([], {})
+    expect(html.match(/data-ports-row/g)).toHaveLength(1)
+    expect(html).toMatch(/<input[^>]*name="port"[^>]*value=""/)
+    expect(html).toContain('data-ports-add')
+    expect(html).toMatch(/<button[^>]*data-ports-save/)
+  })
+  it('escapes what it shows', () => {
+    expect(P.portsEditor([{ port: 1, name: '"><x', type: 'http' }], {})).not.toContain('"><x')
+  })
+})
+
+describe('portsFromForm (what Save sends)', () => {
+  it('reads the rows, drops blank ones, and sends allow only for invited', () => {
+    const rows = [
+      { port: '8080', name: 'web', type: 'http', access: 'public', allow: 'x@y.z' },
+      { port: '', name: '', type: 'http', access: '', allow: '' },
+      { port: '5432', name: 'db', type: 'tcp', access: '', allow: '' },
+      { port: '3000', name: 'app', type: 'http', access: 'invited', allow: 'a@b.c, @d.e' },
+    ]
+    expect(P.portsFromForm(rows)).toEqual([
+      { port: 8080, name: 'web', type: 'http', access: 'public' },
+      { port: 5432, name: 'db', type: 'tcp' },
+      { port: 3000, name: 'app', type: 'http', access: 'invited', allow: ['a@b.c', '@d.e'] },
+    ])
+  })
+})

@@ -4,6 +4,17 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+Upgrading: `docker compose pull && docker compose up -d`. An `.env` with its own `ALLOWED_RUNTIMES` list must add `sysbox-vm` to offer VM sandboxes; without one they are allowed wherever sysbox runs. Nothing to do in the Claude desktop app.
+
+### Added
+
+- **VM sandboxes (no Docker):** the `sysbox-vm` runtime, **VM (no Docker)** on the New sandbox form. A Debian machine with systemd under Sysbox: root over SSH, `apt` and systemd services; `/etc`, `/usr`, `/var`, `/opt`, `/root`, `/home` and `/srv` are kept across sleep and upgrades (nothing outside them is, nor Sysbox's own `/var/lib/docker` and the like). Its apps get addresses from the ports its owner declares (the **Ports** editor, `GET`/`PUT /sandboxes/:name/ports`, the MCP tools `get_ports` and `set_ports`); raw TCP stays off unless a port is `tcp` or public. It starts with the `empty` template, and the Docker parts of the console are hidden for it. See [Runtimes and templates](https://csakaszamok.github.io/p9m/latest/runtimes-templates/#the-sysbox-vm-runtime-vm-no-docker).
+- `GET /runtimes` says which runtimes run Docker (`docker`), and the sandbox list and details carry `docker` and `app_source` (`labels` or `declared`).
+
+### Fixed
+
+- Image migration read a tag suffix with a dash (`-sysbox-vm`) as its last word, and kept a runtime's image on a host without sysbox only when its tag ended in `-sysbox`: it now goes by the runtime's OCI runtime.
+
 ## [0.21.24] - 2026-12-14
 
 Upgrading from 0.21.23: `docker compose pull && docker compose up -d`. Nothing to do in the Claude desktop app.

@@ -69,6 +69,9 @@ const STOP = ['stop', '-t', '20']
 const MAX_FILE = 1024 * 1024
 /** A project teleported into the sandbox keeps its secrets here: never backed up, emptied or loaded */
 const SECRETS = '/data/docker_data/volumes/claude_secrets'
+// A VM sandbox's apt cache, /var/tmp and journal (its sandbox_var volume): rebuilt or not needed, often large. Their
+// contents only: the folders stay (journald keeps a journal only in a /var/log/journal that is there)
+const VM_CACHES = ['/data/sandbox_var/cache/apt/*', '/data/sandbox_var/tmp/*', '/data/sandbox_var/log/journal/*']
 
 const UNREACHABLE = /unable to open (config file|repository)|returned error, retrying|dial tcp|no such host|no route to host|connection (refused|reset|timed out)|i\/o timeout|TLS handshake|bind source path does not exist/i
 
@@ -298,7 +301,7 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
         return ['-v', `${v}:/data/${suffixId(v.slice(sandbox.length + 1))}:ro`]
       })
       const command = ['backup', '--json', '--quiet', '--host', hostId(backupId), ...tags.flatMap(t => ['--tag', tagOf(t)]),
-        '--exclude', SECRETS, '--exclude', '/data/_config/ssh-host-keys', '--exclude', `/data/_config/${HOLD_FILE}`, '/data']
+        '--exclude', SECRETS, ...VM_CACHES.flatMap(c => ['--exclude', c]), '--exclude', '/data/_config/ssh-host-keys', '--exclude', `/data/_config/${HOLD_FILE}`, '/data']
       await volumesExist(volumes)
       const config = `${await resolveHostSandboxesDir()}${dir.slice(sandboxesDir().length)}`
       // SYS_ADMIN: the overlay layers of a sandbox's Docker have trusted.* attributes

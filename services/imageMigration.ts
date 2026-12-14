@@ -9,12 +9,13 @@ import { DOCKER_LOGS } from './sandbox'
 import { kataNewEnough, kataVersion, MIN_KATA } from './kataVersion'
 import { keepLastPrune, sleepPruneOf } from './sleepPrune'
 import { MIN_SYSBOX, sysboxNewEnough, sysboxVersion, versionText } from './sysboxVersion'
+import { ociRuntimeOf } from './defaultRuntime'
 
 type Compose = { services?: Record<string, { image?: unknown; labels?: unknown; stop_grace_period?: unknown; environment?: unknown } | undefined> }
 
 /** foxglove's version from an image tag (`…/foxglove:0.11.0-sysbox` → [0, 11, 0]); null for any other image. */
 export function foxgloveVersion(image: unknown): number[] | null {
-  const m = typeof image === 'string' ? /\/foxglove:(\d+)\.(\d+)\.(\d+)-\w+$/.exec(image) : null
+  const m = typeof image === 'string' ? /\/foxglove:(\d+)\.(\d+)\.(\d+)-[a-z][a-z0-9-]*$/.exec(image) : null
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
 }
 /** Below 0: a is older than b. */
@@ -36,7 +37,7 @@ export function withCurrentImage(text: string, images: Record<string, string>): 
 }
 
 /** The stop grace period each runtime's compose gives the sandbox container (runtimes/*.yaml): time for the inner Docker to clean itself. */
-export const STOP_GRACE: Record<string, string> = { sysbox: '2m', kata: '2m', dind: '2m', qemu: '3m' }
+export const STOP_GRACE: Record<string, string> = { sysbox: '2m', kata: '2m', dind: '2m', qemu: '3m', 'sysbox-vm': '2m' }
 
 /** Seconds in a compose duration (`40s`, `2m`, `1m30s`, `1h`); null when it is none (a number, `1.5m`, empty, ...). */
 export function durationSeconds(value: unknown): number | null {
@@ -84,19 +85,28 @@ export function withLogRotation(text: string): string | null {
   return JSON.stringify({ ...cfg, ...DOCKER_LOGS }, null, 2)
 }
 
-/** The images to move to: without the -sysbox one where the host's sysbox cannot run it, or its version is unknown; likewise -kata. */
-async function imagesThisHostRuns(images: Record<string, string>): Promise<Record<string, string>> {
+/** A runtime on this OCI runtime: by its runtime file, or, when that cannot be read, by its image tag's suffix. */
+const runsOn = (runtime: string, image: string, oci: string, kind: string): boolean => {
+  const have = ociRuntimeOf(runtime)
+  return have !== null ? have === oci : imageKind(image) === kind
+}
+
+/**
+ * The images to move to: without those of the runtimes on sysbox-runc (sysbox, sysbox-vm) where the host's sysbox cannot
+ * run them, or its version is unknown; likewise kata. By the runtime file's OCI runtime, not the tag's suffix.
+ */
+export async function imagesThisHostRuns(images: Record<string, string>): Promise<Record<string, string>> {
   const [sysbox, kata] = [await sysboxVersion(), await kataVersion()]
   const others = { ...images }
   if (!(sysbox && sysboxNewEnough(sysbox))) {
     const log = sysbox ? console.warn : console.log // no version: most often a host without sysbox, nothing to warn of
     log(`[image] sysbox ${sysbox ? versionText(sysbox) : 'version unknown'}: -sysbox sandboxes stay on their image, the new one needs sysbox ${versionText(MIN_SYSBOX)} or newer`)
-    for (const [runtime, image] of Object.entries(others)) if (imageKind(image) === 'sysbox') delete others[runtime]
+    for (const [runtime, image] of Object.entries(others)) if (runsOn(runtime, image, 'sysbox-runc', 'sysbox')) delete others[runtime]
   }
   if (!(kata && kataNewEnough(kata))) {
     const log = kata ? console.warn : console.log
     log(`[image] kata ${kata ? versionText(kata) : 'version unknown'}: -kata sandboxes stay on their image, the new one needs kata ${versionText(MIN_KATA)} or newer`)
-    for (const [runtime, image] of Object.entries(others)) if (imageKind(image) === 'kata') delete others[runtime]
+    for (const [runtime, image] of Object.entries(others)) if (runsOn(runtime, image, 'kata', 'kata')) delete others[runtime]
   }
   return others
 }

@@ -1,6 +1,6 @@
 import { requirePrincipal } from './principal'
 import { getOwnedSandbox } from './access'
-import { safePath } from './sandboxFiles'
+import { fileRootsOf, safePath } from './sandboxFiles'
 
 /** What a Files route gets: the sandbox's name, the request's URL and its checked path (null if it gave none). */
 export interface FilesCall { name: string; url: URL; path: string | null }
@@ -27,7 +27,7 @@ export async function filesRoute(req: Request, run: (c: FilesCall) => Promise<Re
   try {
     const sandbox = await getOwnedSandbox(p, name)
     const raw = opts.path !== undefined ? opts.path : url.searchParams.get('path')
-    const path = raw === null || raw === '' ? null : safePath(raw)
+    const path = raw === null || raw === '' ? null : safePath(raw, fileRootsOf(name))
     if (sandbox.status !== 'running') {
       return Response.json({ error: 'The sandbox is not running: wake it to use its files', reason: 'not_running' }, { status: 409 })
     }

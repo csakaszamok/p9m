@@ -4,9 +4,14 @@
 import path from 'node:path'
 import { tarFile, firstFile } from './tar'
 import { parseMemory } from './resources'
+import { hasDocker } from './capabilities'
 
 export const FILE_ROOTS = ['/root', '/home', '/srv', '/opt']
-const ROOTS_TEXT = '/root, /home, /srv and /opt'
+/** A VM sandbox (no Docker) keeps its whole disk: its /etc is shown too; it has no inner Docker volumes. */
+export const VM_FILE_ROOTS = [...FILE_ROOTS, '/etc']
+/** The folders a sandbox's Files tab shows: a VM's /etc too. */
+export const fileRootsOf = (name: string): string[] => hasDocker(name) ? FILE_ROOTS : VM_FILE_ROOTS
+const rootsText = (roots: string[]) => `${roots.slice(0, -1).join(', ')} and ${roots.at(-1)}`
 export const TEXT_MAX = 1024 * 1024
 
 export const VOLUMES_DIR = '/var/lib/docker/volumes'
@@ -19,11 +24,12 @@ export function volumeOf(p: string): { name: string; root: string } | null {
   return m ? { name: m[1], root: `${VOLUMES_DIR}/${m[1]}/_data` } : null
 }
 
-/** A normalized absolute path inside one of FILE_ROOTS or an inner Docker volume, or an error. */
-export function safePath(p: string): string {
+/** A normalized absolute path inside one of the roots or (a Docker sandbox's) an inner Docker volume, or an error. */
+export function safePath(p: string, roots: string[] = FILE_ROOTS): string {
   const n = p.startsWith('/') ? path.posix.normalize(p).replace(/(.)\/+$/, '$1') : ''
-  if (!FILE_ROOTS.some(r => n === r || n.startsWith(`${r}/`)) && !volumeOf(n)) {
-    throw new Error(`Only ${ROOTS_TEXT} are kept (and shown), and the apps' volumes: ${p || '(no path)'}`)
+  const vm = roots.includes('/etc')
+  if (!roots.some(r => n === r || n.startsWith(`${r}/`)) && (vm || !volumeOf(n))) {
+    throw new Error(vm ? `Only ${rootsText(roots)} are kept (and shown): ${p || '(no path)'}` : `Only ${rootsText(roots)} are kept (and shown), and the apps' volumes: ${p || '(no path)'}`)
   }
   return n
 }
@@ -123,7 +129,7 @@ export function createSandboxFiles(deps: FilesDeps) {
     mkdir,
 
     async remove(name: string, p: string): Promise<void> {
-      if (FILE_ROOTS.includes(p)) throw new Error(`${p} itself cannot be removed`)
+      if (VM_FILE_ROOTS.includes(p)) throw new Error(`${p} itself cannot be removed`)
       const vol = volumeOf(p)
       if (vol?.root === p) throw new Error(`The volume ${vol.name} itself cannot be removed here`)
       const r = await deps.exec(name, ['rm', '-rf', '--', p])

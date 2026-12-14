@@ -6,6 +6,9 @@ import { hostResources } from '../docker'
 import { formatDuration } from '../duration'
 import { changeHold, failHold, HeldError, holdOf, holdSandbox, releaseHold } from '../hold'
 import { foxgloveVersion, older } from '../imageMigration'
+import { imageKind } from '../networkMigration'
+import { portsOfText, writePorts } from '../declaredPorts'
+import { appsDomain } from '../domains'
 import { sandboxName } from '../naming'
 import type { Principal } from '../principal'
 import { isRemoving, refuseIfRemoving } from '../removing'
@@ -126,9 +129,9 @@ async function look({ backupId, owner, entry }: FoundBackup, d: RestoreDeps, sig
  */
 export function imageRefusal(manifestImage: string, serverImage: string | null): string | null {
   if (manifestImage === serverImage) return null
-  const kind = (image: string) => /-(\w+)$/.exec(image)?.[1]
+  // The whole suffix: -sysbox-vm is not -vm
   const then = foxgloveVersion(manifestImage), now = foxgloveVersion(serverImage)
-  if (!then || !now || kind(manifestImage) !== kind(serverImage!)) {
+  if (!then || !now || imageKind(manifestImage) !== imageKind(serverImage)) {
     return `This backup is of the sandbox image ${manifestImage}, whose data cannot be used with ${serverImage ?? 'any image here'}`
   }
   if (older(then, now) <= 0) return null
@@ -289,6 +292,9 @@ export async function restoreAsNew(from: { backupId: string; entryId: string }, 
 async function asNew(found: FoundBackup, raw: string, name: string, owner: string, job: Job, d: RestoreDeps): Promise<void> {
   const signal = job.abort.signal
   const backup = await look(found, d, signal)
+  // A VM sandbox's apps are its declared ports, kept in its folder: the new one gets them. Nothing else of the folder
+  const declared = listRuntimes().find(r => r.name === backup.manifest.runtime)?.capabilities?.apps === 'declared'
+  const ports = declared ? portsOfText(await orAbort(d.restic.readConfig(found.entry.id, 'ports.json', signal), signal, 0)).ports : []
   const role = isAdminOwner(owner) ? 'admin' : 'user'
   const body = { name: raw, create_inner_stack: false, ...settingsFor(backup.manifest, owner, await orAbort(d.host(), signal, 0)) }
   signal.throwIfAborted()
@@ -307,6 +313,7 @@ async function asNew(found: FoundBackup, raw: string, name: string, owner: strin
     signal.throwIfAborted()
     refuseIfRemoving(name)
     holdSandbox(name, 'restore', false)
+    if (ports.length) writePorts(name, ports, { dir: sandboxDir(name)!, instance: raw, domain: appsDomain() })
     const volumes = volumesToLoad(name, await orAbort(d.volumes(name), signal, 0), backup)
     if (volumes.lacks.length) throw new Error(`This backup has volumes that a new sandbox does not have: ${volumes.lacks.join(', ')}`)
     await load(name, found.entry.id, volumes.load, job, d)

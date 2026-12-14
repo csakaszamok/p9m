@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 // @ts-expect-error a plain .mjs script
-import { unpackScript, packArgs, SECRETS_IN_DOCKER_DATA, imageProblem } from '../../scripts/clone-sandbox.mjs'
+import { unpackScript, packArgs, SECRETS_IN_DOCKER_DATA, imageProblem, volumeExcludes, portsOfCopy } from '../../scripts/clone-sandbox.mjs'
 
 // Running the script against a volume is covered by tests/clone-sandbox.sh (e2e)
 describe('the script that loads a copied volume', () => {
@@ -26,8 +26,25 @@ describe('the tar that saves a volume', () => {
     expect(args).toContain('--exclude=./volumes/claude_secrets')
   })
 
+  it('leaves out the secrets of docker_data, and a VM disk\'s apt cache, /var/tmp and journal', () => {
+    expect(volumeExcludes('docker_data')).toEqual(SECRETS_IN_DOCKER_DATA)
+    expect(volumeExcludes('sandbox_var')).toEqual(['./cache/apt/*', './tmp/*', './log/journal/*'])
+    expect(volumeExcludes('sandbox_opt')).toEqual([])
+  })
+
   it("a copy of a qemu sandbox is refused by a server whose image for it differs, with the existing message", () => {
     expect(imageProblem('foxglove-qemu:1', 'foxglove-dind:1')).toBe('the copy is of image foxglove-qemu:1, this server makes foxglove-dind:1: bring both servers to the same Purgatorium version')
     expect(imageProblem('foxglove-qemu:1', 'foxglove-qemu:1')).toBeNull()
+  })
+})
+
+// A VM sandbox's apps are its declared ports: the copy carries them, and the new sandbox gets them (PUT /ports)
+describe('the declared ports of a copy', () => {
+  it('are the manifest\'s list; none for a copy without one (a Docker sandbox, or an older copy)', () => {
+    const ports = [{ port: 8080, name: 'web', type: 'http' }]
+    expect(portsOfCopy({ ports })).toEqual(ports)
+    expect(portsOfCopy({})).toBeNull()
+    expect(portsOfCopy({ ports: [] })).toBeNull()
+    expect(portsOfCopy({ ports: 'web' })).toBeNull()
   })
 })

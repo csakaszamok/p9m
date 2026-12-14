@@ -25,7 +25,7 @@ export async function defaultRuntime(env: NodeJS.ProcessEnv = process.env): Prom
 }
 
 /** The OCI runtime a runtime's sandbox service asks Docker for (sysbox-runc, kata), or null: none (dind) or an unknown runtime. */
-function ociRuntimeOf(name: string): string | null {
+export function ociRuntimeOf(name: string): string | null {
   try {
     const services = loadRuntime(name).docker_compose.services as Record<string, { runtime?: unknown }> | undefined
     const runtime = services?.sandbox?.runtime
@@ -68,10 +68,10 @@ export async function runtimeMissing(name: string, env: NodeJS.ProcessEnv = proc
   return null
 }
 
-/** Without ALLOWED_RUNTIMES: sysbox, and qemu (which runtimeMissing refuses off Docker Desktop for Windows). The privileged dind is for development */
-export const DEFAULT_ALLOWED_RUNTIMES = ['sysbox', 'qemu']
+/** Without ALLOWED_RUNTIMES: sysbox, its VM (sysbox-vm, no Docker), and qemu (which runtimeMissing refuses off Docker Desktop for Windows). The privileged dind is for development */
+export const DEFAULT_ALLOWED_RUNTIMES = ['sysbox', 'qemu', 'sysbox-vm']
 
-/** ALLOWED_RUNTIMES: the runtimes new sandboxes may use (comma list, case-insensitive; empty: sysbox and qemu), or null = all of them (`all`). */
+/** ALLOWED_RUNTIMES: the runtimes new sandboxes may use (comma list, case-insensitive; empty: sysbox, qemu and sysbox-vm), or null = all of them (`all`). */
 export function allowedRuntimes(env: NodeJS.ProcessEnv = process.env): string[] | null {
   const list = (env.ALLOWED_RUNTIMES ?? '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
   if (list.includes('all')) return null

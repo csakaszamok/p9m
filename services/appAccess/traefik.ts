@@ -101,6 +101,11 @@ export function shortLabelsOf(name: string, links: AppLink[] | null = remembered
 async function refreshAccess(): Promise<void> {
   // Reading the links also remembers every app's level from the labels (appLinks)
   lastLive = await refreshRunningLinks()
+  rebuildAccessIndex()
+}
+
+/** The index forwardAuth answers from, rebuilt from the levels remembered now (a VM's ports just saved), without a round. */
+export function rebuildAccessIndex(): void {
   rebuildIndex({ sandboxes: listSandboxDirs().map(e => ({ name: e.name, owner: e.owner })), accessOf: rememberedAccess, allowOf: rememberedAllow, shortsOf: shortLabelsOf, env: process.env })
 }
 

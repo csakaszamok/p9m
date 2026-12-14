@@ -38,6 +38,8 @@ The pages follow the device's light or dark setting until the account chooses on
 
 ## App names
 
+A **VM (no Docker)** sandbox ([the `sysbox-vm` runtime](runtimes-templates.md#the-sysbox-vm-runtime-vm-no-docker)) has a **Ports** editor on its **App ports** tab: a row a port, with the port the app listens on in the machine, the name of its address, the type (`http`, or `tcp` for a TCP address too, which needs no sign-in) and who may open it (*Invited* asks for whom). **Save** applies them to a running sandbox at once; a wrong row is named in the error, and nothing changes. Its panel has no Containers tab, its Files show `/etc` too and no Volumes, and **Let your agent deploy…** is not offered. In the **New sandbox** form, choosing a VM runtime sets the template to `empty`.
+
 On a sandbox panel's **Details** tab, the admin grants **App names**: names without the sandbox prefix (`shop`) or patterns (`shop-*`), comma-separated. An app whose `p9m.subdomain` one covers also answers there, and the **App ports** tab adds an *also at* link. A refused name is named in the error, and nothing changes. The owner sees them read-only. See [Names without the sandbox prefix](networking.md#names-without-the-sandbox-prefix).
 
 ## Host folders

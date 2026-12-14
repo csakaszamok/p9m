@@ -1,9 +1,25 @@
 import { describe, it, expect, vi } from 'vitest'
 import { Readable } from 'node:stream'
-import { safePath, parseListing, createSandboxFiles, FILE_ROOTS, volumeOf } from '../../services/sandboxFiles'
+import { safePath, parseListing, createSandboxFiles, FILE_ROOTS, VM_FILE_ROOTS, volumeOf } from '../../services/sandboxFiles'
 import { tarFile, firstFile } from '../../services/tar'
 
 const collect = async (s: AsyncIterable<Uint8Array>) => { const parts: Buffer[] = []; for await (const c of s) parts.push(Buffer.from(c)); return Buffer.concat(parts) }
+
+// A VM sandbox (no Docker): its /etc is kept too, and it has no inner Docker volumes
+describe('safePath on a VM sandbox', () => {
+  it('allows /etc, refuses the inner Docker volumes', () => {
+    expect(VM_FILE_ROOTS).toEqual(['/root', '/home', '/srv', '/opt', '/etc'])
+    expect(safePath('/etc/hosts', VM_FILE_ROOTS)).toBe('/etc/hosts')
+    expect(() => safePath('/var/lib/docker/volumes/x/_data/a', VM_FILE_ROOTS)).toThrow(/^Only \/root, \/home, \/srv, \/opt and \/etc/)
+  })
+  it('a Docker sandbox still refuses /etc', () => {
+    expect(() => safePath('/etc/hosts')).toThrow(/^Only \/root/)
+  })
+  it('/etc itself cannot be removed', async () => {
+    const files = createSandboxFiles({ exec: async () => ({ code: 0, stdout: '', stderr: '' }), getArchive: async () => { throw new Error('no') }, putArchive: async () => {} } as never)
+    await expect(files.remove('p9m-vm', '/etc')).rejects.toThrow('/etc itself cannot be removed')
+  })
+})
 
 describe('safePath', () => {
   it('only inside the folders that outlive a deep sleep', () => {

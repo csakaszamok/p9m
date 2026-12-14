@@ -433,7 +433,7 @@ describe('backup', () => {
     const cmd = command(args)
     expect(values(cmd, '--host')).toEqual(['id1'])
     expect(values(cmd, '--tag')).toEqual(['p9m:backup', 'name:p9m-shop', 'owner:a@b.c'])
-    expect(values(cmd, '--exclude')).toEqual(['/data/docker_data/volumes/claude_secrets', '/data/_config/ssh-host-keys', '/data/_config/hold.json'])
+    expect(values(cmd, '--exclude')).toEqual(['/data/docker_data/volumes/claude_secrets', '/data/sandbox_var/cache/apt/*', '/data/sandbox_var/tmp/*', '/data/sandbox_var/log/journal/*', '/data/_config/ssh-host-keys', '/data/_config/hold.json'])
     expect(cmd).not.toContain('--ignore-ctime')
     expect(cmd.at(-1)).toBe('/data')
   })

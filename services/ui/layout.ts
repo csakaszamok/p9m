@@ -288,6 +288,7 @@ export const SANDBOX_VIEW_BODY = `
     <small class="muted"><span data-name-hint>lowercase letters, digits, - and _</span> · <button type="button" class="link" data-new-name>another name</button></small>
     <label class="adv">Runtime<select name="runtime" data-runtimes></select></label>
     <label>Template<select name="template" data-templates></select></label>
+    <small class="muted" data-vm-hint hidden>VM sandboxes start empty: no Docker stack.</small>
     <details class="adv" data-compose-section><summary>Starter stack <small class="muted">what the template starts inside the sandbox, as it is; add your own apps afterwards</small></summary>
       <pre class="code" data-compose-view aria-label="Starter stack"></pre>
     </details>

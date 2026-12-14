@@ -117,6 +117,18 @@ describe('docker service', () => {
     expect(list[0].owner).toBe('admin')
     expect(list[0].status).toBe('running')
     expect(list[0].start_error).toBeUndefined()
+    // Unstamped: Docker and labels. Not as `apps`: the details' apps is its list of app links
+    expect(list[0].docker).toBe(true)
+    expect(list[0].app_source).toBe('labels')
+    expect(list[0]).not.toHaveProperty('apps')
+  })
+
+  it('listManagedContainers reads a VM sandbox\'s stamp', async () => {
+    const d = (globalThis as { __docker?: any }).__docker
+    d.listContainers.mockResolvedValueOnce([{ Id: 'vm1', Names: ['/p9m-vm'], Labels: { 'p9m.managed': 'true', 'p9m.docker': 'false', 'p9m.apps': 'declared' }, State: 'running', Status: 'Up 1 minute' }])
+    const [vm] = await listManagedContainers()
+    expect([vm.docker, vm.app_source]).toEqual([false, 'declared'])
+    expect(vm).not.toHaveProperty('apps')
   })
 
   it('listManagedContainers tells a sandbox that cannot start from an asleep one', async () => {

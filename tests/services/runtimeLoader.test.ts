@@ -20,13 +20,15 @@ function expectSshMounts(name: string) {
 
 // The inner Docker cleans itself when the sandbox stops (prune-on-stop): time to do it, and the setting
 describe('the runtimes give the inner Docker time to clean itself when the sandbox stops', () => {
-  const grace = { dind: '2m', kata: '2m', qemu: '3m', sysbox: '2m' }
+  const grace = { dind: '2m', kata: '2m', qemu: '3m', sysbox: '2m', 'sysbox-vm': '2m' }
+  // sysbox-vm is the only runtime on foxglove 0.14.0: moving the others would migrate every sandbox's image
+  const foxglove: Record<string, string> = { dind: '0.13.3', kata: '0.13.3', qemu: '0.13.3', sysbox: '0.13.3', 'sysbox-vm': '0.14.0' }
   for (const [name, want] of Object.entries(grace)) {
     it(name, () => {
       const sb = loadRuntime(name, DIR).docker_compose.services as Record<string, { stop_grace_period?: string; environment?: Record<string, string>; image?: string }>
       expect(sb.sandbox.stop_grace_period).toBe(want)
       expect(sb.sandbox.environment?.SLEEP_PRUNE).toBe('${sleep_prune}')
-      expect(sb.sandbox.image).toMatch(/foxglove:0\.13\.3-/)
+      expect(sb.sandbox.image).toBe(`ghcr.io/csakaszamok/foxglove:${foxglove[name]}-${name}`)
       // The image migration gives an existing sandbox the same time: its table must not drift from the runtime files
       expect(STOP_GRACE[name]).toBe(want)
     })
@@ -38,7 +40,7 @@ describe('the runtimes give the inner Docker time to clean itself when the sandb
 
 // On traefik-net a sandbox reached every other sandbox's ports: it is on its own network, frps there under its name
 describe('the runtimes keep a sandbox off the network the sandboxes share', () => {
-  for (const name of ['dind', 'kata', 'qemu', 'sysbox']) {
+  for (const name of ['dind', 'kata', 'qemu', 'sysbox', 'sysbox-vm']) {
     it(name, () => {
       const s = loadRuntime(name, DIR).docker_compose.services as Record<string, { networks?: unknown; environment?: Record<string, string>; command?: string }>
       expect(s.sandbox.networks).toEqual(['default'])
@@ -52,6 +54,31 @@ describe('the runtimes keep a sandbox off the network the sandboxes share', () =
       expect(s.socat.command).toContain('5000:p9m-registry-cache:5000 5001:p9m-registry-cache-ghcr:5000')
     })
   }
+})
+
+// VM (no Docker): Debian with systemd under Sysbox, its whole disk kept, apps from declared ports
+describe('the sysbox-vm runtime', () => {
+  const r = () => loadRuntime('sysbox-vm', DIR)
+  const sb = () => (r().docker_compose.services as Record<string, { runtime?: string; volumes: string[]; stop_signal?: string; tmpfs?: string[]; labels: Record<string, string> }>).sandbox
+  it('runs no Docker, its apps are declared, shown as VM (no Docker)', () => {
+    expect(r().capabilities).toEqual({ docker: false, apps: 'declared' })
+    expect(r().description).toMatch(/^VM \(no Docker\)/)
+    expect(r().daemon_json).toBeUndefined()
+    expect(sb().runtime).toBe('sysbox-runc')
+    expectSshMounts('sysbox-vm')
+  })
+  it('keeps the whole disk, mounts the declared ports, and has no Docker mounts', () => {
+    expect(sb().volumes).toEqual(expect.arrayContaining(['sandbox_etc:/etc', 'sandbox_usr:/usr', 'sandbox_var:/var', 'sandbox_opt:/opt', 'sandbox_root:/root', 'sandbox_home:/home', 'sandbox_srv:/srv', '${sandbox_dir}/ports:/etc/p9m/ports:ro']))
+    expect(sb().volumes.join(' ')).not.toMatch(/docker_data|certs|\/inner|daemon\.json/)
+    expect(Object.keys(r().docker_compose.volumes as object).sort()).toEqual(['sandbox_etc', 'sandbox_home', 'sandbox_opt', 'sandbox_root', 'sandbox_srv', 'sandbox_usr', 'sandbox_var'])
+  })
+  it('stops systemd with its own signal, on tmpfs /run', () => {
+    expect(sb().stop_signal).toBe('SIGRTMIN+3')
+    // Docker's tmpfs default is noexec and 1777: /tmp must run what is unpacked there (go test, installers, JNI
+    // libraries), and /run is systemd's 0755
+    expect(sb().tmpfs).toEqual(['/run:mode=755,exec', '/run/lock', '/tmp:mode=1777,exec'])
+    expect(sb().labels['p9m.ssh']).toBe('true')
+  })
 })
 
 describe('loadRuntime', () => {
@@ -131,9 +158,9 @@ describe('loadRuntime', () => {
 })
 
 describe('listRuntimes', () => {
-  it('lists dind, kata, qemu and sysbox, sorted, each with a description', () => {
+  it('lists dind, kata, qemu, sysbox and sysbox-vm, sorted, each with a description', () => {
     const list = listRuntimes(DIR)
-    expect(list.map(r => r.name)).toEqual(['dind', 'kata', 'qemu', 'sysbox'])
+    expect(list.map(r => r.name)).toEqual(['dind', 'kata', 'qemu', 'sysbox', 'sysbox-vm'])
     for (const r of list) expect(r.description).toBeTruthy()
   })
 
@@ -154,7 +181,7 @@ describe('listRuntimes', () => {
 describe('the sandbox router reaches socat by name', () => {
   // Not by the container's address: after a wake Traefik learns that only ~1.5 s after Sablier lets the
   // request through, and meanwhile sent it to the stopped container's empty address (500 Internal Server Error)
-  it.each(['dind', 'kata', 'qemu', 'sysbox'])('%s', name => {
+  it.each(['dind', 'kata', 'qemu', 'sysbox', 'sysbox-vm'])('%s', name => {
     const labels = servicesOf(name).socat.labels ?? {}
     expect(labels['traefik.http.services.frps-${name}.loadbalancer.server.url']).toBe('http://${name}-socat:8080')
     expect(labels['traefik.http.services.frps-${name}.loadbalancer.server.port']).toBeUndefined()
@@ -163,7 +190,7 @@ describe('the sandbox router reaches socat by name', () => {
 
 describe('the sandbox router exists only while the sandbox runs', () => {
   // Asleep, its requests fall to p9m's catch-all, which wakes it within the owner's limits
-  it.each(['dind', 'kata', 'qemu', 'sysbox'])('%s', name => {
+  it.each(['dind', 'kata', 'qemu', 'sysbox', 'sysbox-vm'])('%s', name => {
     expect(servicesOf(name).socat.labels?.['traefik.docker.allownonrunning']).toBeUndefined()
   })
 })

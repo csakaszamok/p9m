@@ -181,14 +181,18 @@
   function appsTab(s, ctx) {
     const extras = s.extras || {}
     const rows = appRows(s)
-    // Let your agent deploy: here in both views, for the owner (the new token is theirs)
-    const agent = (s.owner || 'admin') === ctx.me ? AGENT_BUTTON : ''
+    // A VM sandbox's apps are the ports its owner declares: the Ports editor (filled by the console) below its links
+    const declared = ctx.apps === 'declared'
+    const ports = declared ? '<h3>Ports</h3><div data-ports><p class="muted">Loading…</p></div>' : ''
+    // Let your agent deploy: here in both views, for the owner (the new token is theirs); not to a VM (no Docker)
+    const agent = (s.owner || 'admin') === ctx.me && ctx.docker !== false ? AGENT_BUTTON : ''
     // Running, but the sandbox did not answer just now (a busy server): the apps it last had. Just started
     // (s.starting, the first 90 s): an hourglass, not a warning, as its tunnel and apps are still on their way
     const stale = !s.apps_stale ? ''
       : s.starting ? `<p class="muted starting">⏳ ${STARTING_APPS}${rows.length ? ': these are the apps it had last time.' : '.'}</p>`
       : `<p class="not-answering">⚠ ${STALE_APPS}${rows.length ? ': these are the apps it had last time.' : '.'}</p>`
-    if (!rows.length) return (stale || '<p class="muted">No apps yet — publish a port on all interfaces (e.g. 8080:8080) to get a link.</p>') + agent
+    if (!rows.length) return (stale || (declared ? '<p class="muted">No apps yet — declare the port an app listens on below to get a link.</p>'
+      : '<p class="muted">No apps yet — publish a port on all interfaces (e.g. 8080:8080) to get a link.</p>')) + ports + agent
     const mark = a => a === true ? ' <span class="ok" title="answering">✓</span><span class="sr-only">answering</span>'
       : a === false && s.starting ? ' <span class="muted" title="starting">⏳</span><span class="sr-only">starting</span>'
       : a === false ? ' <span class="warn" title="not answering">⚠</span><span class="sr-only">not answering</span>' : ''
@@ -213,10 +217,45 @@
     </tr>`)
     const down = s.starting ? [] : rows.filter(r => r.answers === false).map(r => r.service)
     const tip = !down.length ? ''
+      : declared ? `<p class="not-answering">⚠ ${down.map(esc).join(', ')} ${down.length === 1 ? 'is' : 'are'} not answering — is the app running and listening on its port in the machine?</p>`
       : down.length === 1 ? `<p class="not-answering">⚠ ${esc(down[0])} is not answering — does it listen on 0.0.0.0 (not 127.0.0.1) inside its container?</p>`
       : `<p class="not-answering">⚠ ${down.map(esc).join(', ')} are not answering — do they listen on 0.0.0.0 (not 127.0.0.1) inside their containers?</p>`
     const asleep = s.status !== 'running' && rows.some(r => r.url) ? '<p class="muted">opening one wakes the sandbox</p>' : ''
-    return stale + table(ctx.simple ? ['App', 'Web'] : ['App', 'Web', 'TCP', ''], body, 'apps-table') + tip + asleep + agent
+    return stale + table(ctx.simple ? ['App', 'Web'] : ['App', 'Web', 'TCP', ''], body, 'apps-table') + tip + asleep + ports + agent
+  }
+
+  // ---------- a VM sandbox's declared ports (GET/PUT /sandboxes/:name/ports) ----------
+  const PORT_ACCESS = [['', 'Default'], ['public', 'Public'], ['domain', 'Your domain'], ['invited', 'Invited'], ['owner', 'Owner only']]
+  const TCP_WARNING = 'A TCP address is reachable without signing in.'
+  const option = (value, label, on) => `<option value="${esc(value)}"${on ? ' selected' : ''}>${esc(label)}</option>`
+  /** One port's row; allow as a list (from the server) or the text typed (a draft). */
+  function portRow(p = {}) {
+    const allow = Array.isArray(p.allow) ? p.allow.join(', ') : p.allow ?? ''
+    const tcp = p.type === 'tcp'
+    return `<tr data-ports-row>
+      <td><input name="port" type="number" min="1" max="64999" value="${esc(p.port ?? '')}" aria-label="Port" placeholder="8080"></td>
+      <td><input name="name" value="${esc(p.name ?? '')}" aria-label="Name" placeholder="web"></td>
+      <td><select name="type" aria-label="Type">${option('http', 'http', !tcp)}${option('tcp', 'tcp', tcp)}</select>
+        <p class="warn" data-ports-tcp-warning${tcp ? '' : ' hidden'}>${TCP_WARNING}</p></td>
+      <td><select name="access" aria-label="Who may open it">${PORT_ACCESS.map(([v, l]) => option(v, l, (p.access ?? '') === v)).join('')}</select>
+        <input name="allow" value="${esc(allow)}" aria-label="Invited" placeholder="a@b.c, @example.com"${p.access === 'invited' ? '' : ' hidden'}></td>
+      <td><button type="button" class="link danger-link" data-ports-remove>Remove</button></td></tr>`
+  }
+  /** The Ports editor: a row a port (one blank row for none), Add, Save. */
+  function portsEditor(ports, ctx) {
+    const rows = (ports.length ? ports : [{}]).map(portRow)
+    return `<form class="ports-form" data-ports-form>${table(['Port', 'Name', 'Type', 'Access', ''], rows, 'ports-table')}
+      <div class="actions"><button type="button" data-ports-add>Add port</button> <button class="primary" data-ports-save>Save</button></div>
+      <p class="error" data-ports-error hidden></p><p class="muted" data-ports-status hidden></p>
+      <p class="muted">The port an app listens on in the machine (127.0.0.1 is enough) and the name of its address. http: a web address, for who Access says; tcp: a TCP address too.</p></form>`
+  }
+  /** The editor's rows (each field's text) as the ports Save sends: blank rows left out, allow only for invited. */
+  function portsFromForm(rows) {
+    return rows.filter(r => String(r.port ?? '').trim() || String(r.name ?? '').trim()).map(r => {
+      const allow = String(r.allow ?? '').split(',').map(a => a.trim()).filter(Boolean)
+      return { port: Number(String(r.port).trim()), name: String(r.name ?? '').trim(), type: r.type === 'tcp' ? 'tcp' : 'http',
+        ...(r.access ? { access: r.access } : {}), ...(r.access === 'invited' && allow.length ? { allow } : {}) }
+    })
   }
 
   function accessTab(s, ctx) {
@@ -257,7 +296,7 @@
     }
     if ((s.owner || 'admin') === ctx.me) parts.push(table(['API', ''], [kv('Token', '<button data-act="token">Token for this sandbox…</button>')]))
     // What a coding agent needs, for the owner (the new token is theirs), whatever the Docker access state
-    if ((s.owner || 'admin') === ctx.me) parts.unshift(AGENT_BUTTON)
+    if ((s.owner || 'admin') === ctx.me && ctx.docker !== false) parts.unshift(AGENT_BUTTON)
     return parts.length ? parts.join('') : '<p class="muted">Nothing to connect to here.</p>'
   }
 
@@ -511,8 +550,9 @@
   // ---------- the Files tab (GET /sandboxes/:name/files) ----------
   const fileSize = b => b < 1024 ? `${b} B` : b < 1024 ** 2 ? `${Math.round(b / 1024)} KB` : fmtBytes(b)
   const VOLUME_ROOT = /^\/var\/lib\/docker\/volumes\/[^/]+\/_data/
-  const rootChips = (roots, on) => roots.map(r => `<button class="files-root${r === on ? ' on' : ''}" data-files-path="${esc(r)}">${esc(r)}</button>`).join('')
-    + `<button class="files-root${on === 'volumes' ? ' on' : ''}" data-files-volumes title="The volumes of the apps in this sandbox's own Docker">Volumes</button>`
+  // A VM sandbox (no Docker) has no inner Docker volumes: no Volumes chip
+  const rootChips = (roots, on, ctx = {}) => roots.map(r => `<button class="files-root${r === on ? ' on' : ''}" data-files-path="${esc(r)}">${esc(r)}</button>`).join('')
+    + (ctx.docker === false ? '' : `<button class="files-root${on === 'volumes' ? ' on' : ''}" data-files-volumes title="The volumes of the apps in this sandbox's own Docker">Volumes</button>`)
   const userName = u => u.service && u.service !== u.name ? `${u.service} (${u.name})` : u.name
   function filesView(d, ctx) {
     const href = p => `/sandboxes/${encodeURIComponent(ctx.name)}/files/content?path=${encodeURIComponent(p)}`
@@ -533,8 +573,9 @@
     const running = volRoot ? (ctx.volume?.containers || []).filter(u => u.running) : []
     const warning = running.length ? `<p class="warn files-warn">${running.map(u => esc(userName(u))).join(', ')} ${running.length === 1 ? 'is' : 'are'} running and using this volume: a copy of a database's files taken while it runs may not be consistent, and changes here may surprise it. Stop the app first for that.</p>` : ''
     const note = volRoot ? "A volume of an app in this sandbox's own Docker; it is kept over a deep sleep. Uploaded files belong to root (readable by everyone)."
+      : ctx.docker === false ? `Only ${d.roots.join(', ')} are shown here. Kept over a deep sleep: these, /usr and /var; anything outside them (a /data folder) is not.`
       : "Only /root, /home, /srv and /opt are shown: they are kept over a deep sleep. The apps' own data is under Volumes."
-    return `<div class="files-roots">${rootChips(d.roots, volRoot ? 'volumes' : root)}</div>
+    return `<div class="files-roots">${rootChips(d.roots, volRoot ? 'volumes' : root, ctx)}</div>
       ${warning}
       <div class="files-bar"><span class="files-crumbs">${crumbs}</span>
         <span class="files-tools"><label class="button-like">Upload…<input type="file" multiple data-files-input hidden></label>
@@ -553,15 +594,15 @@
       const users = v.containers.length ? v.containers.map(u => `${esc(userName(u))} <span class="muted">at ${esc(u.mount)}${u.running ? '' : ', stopped'}</span>`).join('<br>') : '<span class="muted">no container</span>'
       return `<tr><td class="files-name"><button class="link" data-files-path="${esc(v.path)}">${esc(v.name)}/</button></td><td>${v.project ? esc(v.project) : '<span class="muted">—</span>'}</td><td>${users}</td></tr>`
     })
-    return `<div class="files-roots">${rootChips(roots, 'volumes')}</div>
+    return `<div class="files-roots">${rootChips(roots, 'volumes', ctx)}</div>
       ${rows.length ? table(['Volume', 'Project', 'Used by'], rows, 'files-table') : `<p class="muted files-empty">No volumes in this sandbox's Docker yet.</p>`}
       <p class="muted files-note">The volumes of the apps in this sandbox's own Docker (a database's data, an app's uploads). They are kept over a deep sleep.</p>
       <p class="muted" data-files-status hidden></p>`
   }
 
-  /** The tabs shown: Simple has only Apps and Details */
+  /** The tabs shown: Simple has only Apps and Details; a VM sandbox (no Docker) has no Containers */
   const SIMPLE_TABS = ['apps', 'settings']
-  const tabsOf = ctx => ctx.simple ? TABS.filter(([id]) => SIMPLE_TABS.includes(id)) : TABS
+  const tabsOf = ctx => (ctx.simple ? TABS.filter(([id]) => SIMPLE_TABS.includes(id)) : TABS).filter(([id]) => !(id === 'containers' && ctx.docker === false))
 
   /** Right after a click, from the list's row: the new sandbox's name and status at once, never the previous one's
    * details while its own load (on a slow or busy server that takes seconds) */
@@ -750,7 +791,7 @@
   /** The sandbox shown in the drawer is gone from the list (archived in another tab or by the admin): not one being created. */
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { backupsSection, backupsOverview, backupMark, backupCron, BACKUP_TEXT, vanished, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
+  const api = { tabsOf, rootChips, portsEditor, portRow, portsFromForm, TCP_WARNING, backupsSection, backupsOverview, backupMark, backupCron, BACKUP_TEXT, vanished, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)
