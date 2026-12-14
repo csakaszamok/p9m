@@ -140,6 +140,13 @@ jobs:
         # The archive under opt/ is written by root (Purgatorium runs in a container)
         run: sudo -E bash tests/archive.sh
 
+      # After its job's other scripts: it reads what the filter refused while they ran, then recreates the filter and
+      # runs a sleep and a wake again
+      - name: tests/docker-filter.sh (Traefik and Sablier reach Docker only through the filter)
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'docker-filter.sh'
+        timeout-minutes: 15
+        run: bash tests/docker-filter.sh
+
       - name: tests/image-migration.sh (a running sandbox moves to the runtime's image)
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'image-migration.sh'
         run: bash tests/image-migration.sh
@@ -178,6 +185,17 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'backup.sh'
         timeout-minutes: 45
         run: bash tests/backup.sh
+
+      # In every job: what its scripts did (create, sleep, wake, deep sleep, backup...) needed no Docker call that the
+      # filter withholds from Traefik and Sablier. The calls they made are printed for the record
+      - name: The Docker filter refused nothing in this job
+        if: inputs.only == ''
+        run: |
+          log=$(docker compose logs --no-color --no-log-prefix docker-filter)
+          grep ' first ' <<<"$log" || true
+          if grep ' refused ' <<<"$log"; then
+            echo "::error::docker-filter refused calls of Traefik or Sablier: a rule is missing in services/dockerFilter/rules.ts"; exit 1
+          fi
 
       - name: Logs
         if: failure()

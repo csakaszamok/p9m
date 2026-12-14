@@ -63,8 +63,8 @@ docker compose up -d --quiet-pull >/dev/null 2>&1 || { docker compose ps -a; doc
 # Traefik and Sablier start only after docker-filter is healthy (they reach Docker through it, not the socket)
 [ "$(docker compose ps --format '{{.Health}}' docker-filter)" = healthy ] && pass "docker-filter is healthy" || { docker compose logs docker-filter; fail "docker-filter"; }
 for svc in traefik sablier; do
-  docker inspect --format '{{range .Mounts}}{{println .Source}}{{end}}' "$(docker compose ps -q "$svc")" | grep -q 'docker\.sock$' \
-    && fail "$svc mounts the Docker socket" || pass "$svc does not mount the Docker socket"
+  mounts=$(docker inspect --format '{{range .Mounts}}{{println .Source}}{{end}}' "$(docker compose ps -q "$svc")")
+  grep -q 'docker\.sock$' <<<"$mounts" && fail "$svc mounts the Docker socket" || pass "$svc does not mount the Docker socket"
 done
 wait_api
 has_portainer && fail "starter has Portainer" || pass "starter from the image (no Portainer)"
