@@ -26,6 +26,8 @@ const RULES: Rule[] = [
   { method: 'GET', path: new RegExp(`^/containers/(${ID})/json$`), name: '/containers/{id}/json', trim: 'details', clients: BOTH },
   { method: 'POST', path: new RegExp(`^/containers/(${ID})/start$`), name: '/containers/{id}/start', trim: 'none', clients: ['sablier'] },
   { method: 'POST', path: new RegExp(`^/containers/(${ID})/stop$`), name: '/containers/{id}/stop', trim: 'none', clients: ['sablier'] },
+  // Sablier waits for a container it stopped (condition=not-running). The answer holds only an exit code
+  { method: 'POST', path: new RegExp(`^/containers/(${ID})/wait$`), name: '/containers/{id}/wait', trim: 'none', clients: ['sablier'] },
 ]
 
 const VERSION_PREFIX = /^\/v\d+\.\d+(?=\/)/

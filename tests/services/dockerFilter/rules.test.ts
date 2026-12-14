@@ -25,7 +25,9 @@ describe('verdict: what each client may call', () => {
     expect(verdict('traefik', 'get', '/version')).toEqual({ allow: true, trim: 'none' })
   })
 
-  it.each(['/v1.44/containers/abc/start', '/containers/abc/stop?t=10', '/containers/abc/start', '/v1.44/containers/abc/stop'])(
+  // Sablier 1.18 waits for a container it stopped: POST /containers/{id}/wait?condition=not-running (seen in the e2e run)
+  it.each(['/v1.44/containers/abc/start', '/containers/abc/stop?t=10', '/containers/abc/start', '/v1.44/containers/abc/stop',
+    '/v1.48/containers/p9m-x-socat/wait', '/containers/abc/wait?condition=not-running'])(
     'POST %s: Sablier only', url => {
       expect(verdict('sablier', 'POST', url)).toEqual({ allow: true, trim: 'none' })
       expect(verdict('traefik', 'POST', url)).toEqual(NO)
