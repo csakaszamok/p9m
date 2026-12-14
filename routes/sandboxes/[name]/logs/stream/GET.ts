@@ -1,5 +1,7 @@
 import { requirePrincipal } from '../../../../../services/principal'
 import { getOwnedSandbox } from '../../../../../services/access'
+import { hasDocker } from '../../../../../services/capabilities'
+import { noDockerResponse } from '../../../../../services/noDocker'
 import { acquireViewer, innerLogSource, sseLogStream } from '../../../../../services/sandboxLogs'
 
 export const openapi = {
@@ -26,6 +28,7 @@ export default async (req: Request): Promise<Response> => {
     const msg = err instanceof Error ? err.message : 'error'
     return Response.json({ error: msg }, { status: msg.includes('not found') ? 404 : 500 })
   }
+  if (!hasDocker(name)) return noDockerResponse()
   const release = acquireViewer(name)
   if (!release) return Response.json({ error: 'too many log viewers for this sandbox' }, { status: 429 })
   const body = sseLogStream({ running: sandbox.status === 'running', source: () => innerLogSource(name), release })

@@ -1,5 +1,7 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
+import { hasDocker } from '../../../../services/capabilities'
+import { noDockerResponse } from '../../../../services/noDocker'
 import { createToken, type TokenExpiry } from '../../../../services/tokens'
 import { dockerAccessState } from '../../../../services/dockerAccess'
 import { prepareExport } from '../../../../services/agentExport'
@@ -28,6 +30,7 @@ export default async (req: Request): Promise<Response> => {
   const name = new URL(req.url).pathname.split('/')[2]
   let sandbox
   try { sandbox = await getOwnedSandbox(p, name) } catch { return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404 }) }
+  if (!hasDocker(name)) return noDockerResponse()
   // A token limited to a sandbox could otherwise mint itself new tokens and keys
   if (p.sandbox) return Response.json({ error: 'not with a token limited to one sandbox' }, { status: 403 })
   const body = await req.json().catch(() => ({})) as { name?: unknown; expires_in?: unknown; docker?: unknown; format?: unknown }

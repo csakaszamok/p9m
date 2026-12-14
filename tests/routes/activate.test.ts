@@ -28,6 +28,9 @@ vi.mock('../../services/dockerAccess', () => ({
   dockerAccessState: vi.fn((n: string) => n === 'p9m-off' || n === 'p9m-awake' ? 'needs-certs' : 'ready'),
   regenerateCerts: vi.fn(async () => {}),
 }))
+// Every sandbox runs Docker unless a test says otherwise
+let docker = true
+vi.mock('../../services/capabilities', () => ({ hasDocker: vi.fn(() => docker) }))
 vi.mock('../../services/sandboxCreate', () => ({
   createSandboxRequest: vi.fn(async () => Response.json({ name: 'p9m-k3x9q2' }, { status: 201 })),
 }))
@@ -307,6 +310,18 @@ describe('/activate', () => {
     expect(vi.mocked(regenerateCerts).mock.calls[0][0]).toBe('p9m-off')
     expect(vi.mocked(regenerateCerts).mock.calls[0][1]).toHaveProperty('restart')
     expect(redeemDevice(device_code, confirmOf(html))).toMatchObject({ status: 'approved', sandbox: 'p9m-off' })
+  })
+
+  it('POST approve for a sandbox without Docker: 409, no certificates, still pending', async () => {
+    const { user_code } = startDevice({ sandbox: 'off' })
+    docker = false
+    try {
+      const res = await send({ code: user_code, decision: 'approve' })
+      expect(res.status).toBe(409)
+      expect(await res.text()).toContain('this sandbox runs no Docker')
+      expect(regenerateCerts).not.toHaveBeenCalled()
+      expect(statusOf(user_code)).toBe('pending')
+    } finally { docker = true }
   })
 
   it('the certificates fail: 500 with the error, still pending', async () => {

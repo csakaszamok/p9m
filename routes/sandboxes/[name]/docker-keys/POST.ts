@@ -1,5 +1,7 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
+import { hasDocker } from '../../../../services/capabilities'
+import { noDockerResponse } from '../../../../services/noDocker'
 import { regenerateCerts, dockerAccessState, dockerHostName } from '../../../../services/dockerAccess'
 
 export const openapi = {
@@ -26,6 +28,7 @@ export default async (req: Request): Promise<Response> => {
     const msg = err instanceof Error ? err.message : 'error'
     return Response.json({ error: msg }, { status: msg.includes('not found') ? 404 : 500 })
   }
+  if (!hasDocker(name)) return noDockerResponse()
   // A token limited to a sandbox could otherwise hand itself new keys
   if (p.sandbox) return Response.json({ error: 'not with a token limited to one sandbox' }, { status: 403 })
   try {

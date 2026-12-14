@@ -1,5 +1,7 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
+import { hasDocker } from '../../../../services/capabilities'
+import { noDockerResponse } from '../../../../services/noDocker'
 import { dockerAccessState } from '../../../../services/dockerAccess'
 import { checkDockerKeys, issueProjectLink, projectLinkAnswer, readDockerKeys } from '../../../../services/projectLink'
 
@@ -23,6 +25,7 @@ export default async (req: Request): Promise<Response> => {
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
   try { await getOwnedSandbox(p, name) } catch { return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404 }) }
+  if (!hasDocker(name)) return noDockerResponse()
   if (dockerAccessState(name) !== 'ready') return Response.json({ error: 'enable Docker access first (the sandbox → Access → Enable; it restarts the sandbox)' }, { status: 409 })
   try {
     const k = readDockerKeys(name)
