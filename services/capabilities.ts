@@ -1,5 +1,5 @@
 import fs from 'fs'
-import yaml from 'js-yaml'
+import { parseComposeText } from './composeCache'
 import { sandboxParent } from './sandboxPaths'
 import { loadRuntime, DOCKER_CAPABILITIES, type RuntimeCapabilities } from './runtimeLoader'
 
@@ -13,7 +13,8 @@ export function capabilitiesOf(name: string, deps: { composePath?: string; runti
   let labels: Record<string, unknown> = {}
   try {
     const file = deps.composePath ?? `${sandboxParent(name)}/${name}/docker-compose.yml`
-    const doc = yaml.load(fs.readFileSync(file, 'utf8')) as { services?: { sandbox?: { labels?: unknown } } } | null
+    // Parsed once per text: the readers ask for every sandbox on every poll
+    const doc = parseComposeText(fs.readFileSync(file, 'utf8')) as { services?: { sandbox?: { labels?: unknown } } } | null
     const found = doc?.services?.sandbox?.labels
     if (found && typeof found === 'object' && !Array.isArray(found)) labels = found as Record<string, unknown>
   } catch { return { ...DOCKER_CAPABILITIES } }

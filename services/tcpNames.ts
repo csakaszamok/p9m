@@ -5,6 +5,7 @@ import { sandboxParent } from './sandboxPaths'
 import { rememberLastSeen, lastSeen } from './lastSeen'
 import { subdomainOf } from './subdomain'
 import { accessOfLabel } from './appAccess/level'
+import { capabilitiesOf } from './capabilities'
 
 export interface InnerContainer {
   Names: string[]
@@ -71,6 +72,8 @@ export function tcpPortsOf(instance: string, containers: InnerContainer[], domai
 /** The sandbox's -tcp addresses, from its inner Docker (throws if that is not reachable, e.g. asleep). */
 export async function publicTcpPorts(name: string, usersDir = sandboxParent(name)): Promise<TcpPort[]> {
   const dir = `${usersDir}/${name}`
+  // Ports from container labels need the sandbox's Docker; declared ones come later (none yet)
+  if (capabilitiesOf(name, { composePath: `${dir}/docker-compose.yml` }).apps !== 'labels') return []
   const instance = fs.readFileSync(`${dir}/instance-name`, 'utf8').trim()
   const inner = innerDocker(name, usersDir)
   const containers = await inner.listContainers() as unknown as InnerContainer[]

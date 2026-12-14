@@ -1,6 +1,7 @@
 // The volumes of the apps in a sandbox's own Docker, for the Files tab: their files are in the sandbox container,
 // under docker_data (/var/lib/docker/volumes/<name>/_data), so the Files routes reach them like /root.
 import { VOLUMES_DIR, volumeOf } from './sandboxFiles'
+import { hasDocker } from './capabilities'
 
 interface InnerVolume { Name: string; Driver: string; Labels: Record<string, string> | null }
 interface InnerMount { Type: string; Name?: string; Source?: string; Destination: string }
@@ -29,6 +30,7 @@ export function volumeRows(volumes: InnerVolume[], containers: InnerContainer[])
 
 /** A running sandbox's volumes, asked of its own Docker. */
 export async function sandboxVolumes(name: string): Promise<VolumeRow[]> {
+  if (!hasDocker(name)) return []
   const docker = (await import('./innerDocker')).innerDocker(name)
   const [{ Volumes }, containers] = await Promise.all([docker.listVolumes(), docker.listContainers({ all: true })])
   return volumeRows((Volumes ?? []) as unknown as InnerVolume[], containers as unknown as InnerContainer[])

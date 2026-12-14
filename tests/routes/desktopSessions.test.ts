@@ -31,7 +31,8 @@ vi.mock('../../services/sandboxCreate', () => ({
 }))
 // Every sandbox runs Docker unless a test says otherwise
 let docker = true
-vi.mock('../../services/capabilities', () => ({ hasDocker: vi.fn(() => docker) }))
+const noDocker = new Set<string>()
+vi.mock('../../services/capabilities', () => ({ hasDocker: vi.fn((n: string) => docker && !noDocker.has(n)) }))
 vi.mock('../../services/claudeCode', () => ({
   addClaudeCodeKey: vi.fn(() => ({ added: true })),
   ensureClaudeCode: vi.fn(async () => {}),
@@ -170,6 +171,16 @@ describe('GET /desktop/choose', () => {
     expect(html).toContain('name="new" value="1"')
     expect(html).toContain('New sandbox')
     expect(html).not.toContain('secret')
+  })
+
+  it('a sandbox of theirs without Docker is not offered', async () => {
+    const s = await started()
+    noDocker.add('p9m-off')
+    try {
+      const html = await (await page(s.id, cookie('alice@example.com'))).text()
+      expect(html).toContain('name="sandbox" value="p9m-shop"')
+      expect(html).not.toContain('p9m-off')
+    } finally { noDocker.clear() }
   })
 
   it('another signed-in user, the admin too: a 404 page naming none of the owner\'s sandboxes', async () => {

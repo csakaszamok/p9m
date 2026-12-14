@@ -7,6 +7,7 @@ import { frpsApiAuth } from './frpsApi'
 import { accessOfLabel, type Access } from './appAccess/level'
 import { parseAllow } from './appAccess/allow'
 import { subdomainOf } from './subdomain'
+import { capabilitiesOf } from './capabilities'
 
 /** project: its compose project (tells apart services of the same name); access: who opens it (p9m.access, else
  * the default); access_invalid: its label is not a level (so: owner); allow: p9m.allow of an invited app;
@@ -165,6 +166,8 @@ export async function appLinksForView(name: string, deps: Partial<AppLinkDeps> =
 }
 
 async function readLinks(name: string, d: AppLinkDeps): Promise<AppLink[]> {
+  // Apps from container labels need the sandbox's Docker; declared ones come later (none yet): never unreachable
+  if (capabilitiesOf(name).apps !== 'labels') return []
   let links: AppLink[] = []
   try {
     const [domains, containers] = await Promise.all([d.domains(name), d.containers(name)])

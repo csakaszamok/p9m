@@ -2,6 +2,8 @@ import { exec } from 'node:child_process'
 import { promisify } from 'node:util'
 import path from 'node:path'
 import { assertNotHeld, holdIn } from './hold'
+import { hasDocker } from './capabilities'
+import { NO_DOCKER } from './noDocker'
 
 const execAsync = promisify(exec)
 
@@ -117,6 +119,7 @@ type InnerOpts = { exec: SandboxExec; sleep?: (ms: number) => Promise<void> }
  * starts, and the container may not be running yet); the result and how many tries it took.
  */
 async function runInner(name: string, cmd: string[], opts: InnerOpts): Promise<{ code: number; stderr: string; tries: number }> {
+  if (!hasDocker(name)) throw new Error(NO_DOCKER)
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
   const deadline = Date.now() + 90000
   let tries = 0

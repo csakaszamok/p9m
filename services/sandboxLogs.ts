@@ -2,6 +2,8 @@ import type { Readable } from 'stream'
 import { lineSplitter, splitTimestamp, serviceOf, timeKey, truncate, type LogLine } from './logLines'
 import { innerDocker } from './innerDocker'
 import { sandboxParent } from './sandboxPaths'
+import { capabilitiesOf } from './capabilities'
+import { NO_DOCKER } from './noDocker'
 
 export interface LogContainer { Id: string; Names?: string[]; Labels?: Record<string, string> }
 export interface LogSource {
@@ -148,6 +150,10 @@ export function acquireViewer(name: string, max = 5): (() => void) | null {
 
 /** The sandbox's inner Docker as a log source: listing gives up after 5 s, followed logs never time out. */
 export function innerLogSource(name: string, usersDir = sandboxParent(name), make = innerDocker): LogSource {
+  // No Docker: no containers, so nothing to follow
+  if (!capabilitiesOf(name, { composePath: `${usersDir}/${name}/docker-compose.yml` }).docker) {
+    return { list: async () => [], tty: async () => false, logs: async () => { throw new Error(NO_DOCKER) } }
+  }
   const api = make(name, usersDir, 5000)
   const follow = make(name, usersDir, 0)
   return {

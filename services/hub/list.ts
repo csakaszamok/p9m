@@ -10,6 +10,7 @@ import { sandboxService } from '../sandbox'
 import type { SandboxMeta } from '../docker'
 import type { InnerContainer } from '../tcpNames'
 import { lastRunningOf, type LastRunning } from '../lastRunning'
+import { capabilitiesOf } from '../capabilities'
 
 export interface HubEntry extends HubApp {
   owner: string
@@ -72,6 +73,8 @@ export function rememberedHub(name: string, dir = defaults.dir(name)): Remembere
 const EMPTY_GRACE_MS = 120_000
 
 async function liveApps(name: string, d: HubListDeps, prev: Remembered | null): Promise<Remembered> {
+  // Published apps come from container labels, on the sandbox's Docker
+  if (capabilitiesOf(name).apps !== 'labels') return { apps: [], unlinked: [] }
   const containers = await d.containers(name)
   if (!containers.length) {
     // Right after a wake the apps are coming back: keep them a while; still none after that (compose down): gone

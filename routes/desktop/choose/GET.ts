@@ -6,6 +6,7 @@ import { signNext } from '../../../services/appAccess/sign'
 import { sessionById } from '../../../services/desktopSessions'
 import { visibleSandboxStates } from '../../../services/access'
 import { rawNameOf } from '../../../services/naming'
+import { hasDocker } from '../../../services/capabilities'
 import { onAdminHost, userUrl } from '../../../services/userHost'
 
 const label = (status: string) => status === 'running' ? 'running' : status === 'deep_sleep' ? 'deep sleep' : 'asleep'
@@ -30,8 +31,9 @@ export default async (req: Request): Promise<Response> => {
   if (s.status !== 'pending') return chooseDone(s.status, s.error)
 
   // Their own sandboxes only (as a user, also for the admin): the owner check the approve step makes again
+  // Only those with a Docker: the session runs in their claude-code container
   const mine = (await visibleSandboxStates({ sub: session.sub, role: 'user', via: 'session' }))
-    .slice().sort((a, b) => a.name.localeCompare(b.name))
+    .filter(sb => hasDocker(sb.name)).sort((a, b) => a.name.localeCompare(b.name))
   const buttons = mine.map(sb => {
     const raw = rawNameOf(sb.name) ?? sb.name
     return `<button name="sandbox" value="${escapeHtml(sb.name)}" data-busy="${escapeHtml(sb.status === 'running' ? `Opening ${raw}…` : `Waking ${raw}…`)}"><b>${escapeHtml(raw)}</b> <span class="muted">${label(sb.status)}</span></button>`
