@@ -13,13 +13,32 @@ export function runtimeImages(): Record<string, string> {
   const images: Record<string, string> = {}
   for (const r of listRuntimes()) {
     const image = (r.docker_compose.services as Record<string, { image?: string }> | undefined)?.sandbox?.image
-    const kind = image && /-(\w+)$/.exec(image)?.[1]
-    if (image && kind) images[kind] = image
+    if (image) images[r.name] = image
   }
   return images
 }
 
-type Service = { image?: unknown; environment?: Record<string, unknown>; networks?: unknown; command?: unknown }
+/** The image tag's suffix (-sysbox, -dind): the runtime of a sandbox made before p9m.runtime was read here */
+export const imageKind = (image: unknown): string | undefined => typeof image === 'string' ? /-(\w+)$/.exec(image)?.[1] : undefined
+
+/** A sandbox service's p9m.runtime label (labels as a map or a KEY=value list), or undefined */
+export function runtimeLabelOf(sandbox: { labels?: unknown } | undefined): string | undefined {
+  const labels = sandbox?.labels
+  const value = Array.isArray(labels)
+    ? labels.find((l): l is string => typeof l === 'string' && l.startsWith('p9m.runtime='))?.slice('p9m.runtime='.length)
+    : labels && typeof labels === 'object' ? (labels as Record<string, unknown>)['p9m.runtime'] : undefined
+  return typeof value === 'string' && value ? value : undefined
+}
+
+/** The image a sandbox moves to: its runtime's (p9m.runtime), or, without that label or that runtime, the one its tag's suffix names */
+export function wantedImage(sandbox: { image?: unknown; labels?: unknown } | undefined, images: Record<string, string>): string | undefined {
+  const label = runtimeLabelOf(sandbox)
+  if (label && images[label]) return images[label]
+  const kind = imageKind(sandbox?.image)
+  return kind ? images[kind] : undefined
+}
+
+type Service = { image?: unknown; labels?: unknown; environment?: Record<string, unknown>; networks?: unknown; command?: unknown }
 type Compose = { services?: Record<string, Service | undefined> }
 
 /** socat's relays (runtimes/*.yaml): frps's vhost and API for Traefik and Purgatorium, Purgatorium's services for the sandbox */
@@ -43,8 +62,8 @@ export function withIsolatedNetwork(text: string, name: string, env: { registryH
     : Object.fromEntries(Object.entries((nets ?? {}) as Record<string, unknown>).filter(([k]) => k !== 'traefik-net'))
   if (s.sandbox.environment) s.sandbox.environment.FRP_SERVER_PORT = String(FRPS_PORTS.bind)
   // Its frpc must have the tcp proxies (foxglove 0.11.0): the runtime's image of the same kind (-dind, -sysbox)
-  const kind = typeof s.sandbox.image === 'string' ? /-(\w+)$/.exec(s.sandbox.image)?.[1] : undefined
-  if (kind && env.images[kind]) s.sandbox.image = env.images[kind]
+  const want = wantedImage(s.sandbox, env.images)
+  if (want) s.sandbox.image = want
   s.frps.networks = { default: null, 'traefik-net': { aliases: [name] } }
   s.socat.command = socatCommand(name)
   s.socat.networks = { default: { aliases: ['registry-cache', env.registryHost, env.uiHost] }, 'traefik-net': null }

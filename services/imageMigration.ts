@@ -4,13 +4,13 @@ import { composeCreate, composeUp } from './compose'
 import { getSandboxState } from './docker'
 import { entriesIn, listSandboxDirs } from './sandboxPaths'
 import { skipHeld } from './hold'
-import { runtimeImages } from './networkMigration'
+import { runtimeImages, imageKind, runtimeLabelOf, wantedImage } from './networkMigration'
 import { DOCKER_LOGS } from './sandbox'
 import { kataNewEnough, kataVersion, MIN_KATA } from './kataVersion'
 import { keepLastPrune, sleepPruneOf } from './sleepPrune'
 import { MIN_SYSBOX, sysboxNewEnough, sysboxVersion, versionText } from './sysboxVersion'
 
-type Compose = { services?: Record<string, { image?: unknown; stop_grace_period?: unknown; environment?: unknown } | undefined> }
+type Compose = { services?: Record<string, { image?: unknown; labels?: unknown; stop_grace_period?: unknown; environment?: unknown } | undefined> }
 
 /** foxglove's version from an image tag (`…/foxglove:0.11.0-sysbox` → [0, 11, 0]); null for any other image. */
 export function foxgloveVersion(image: unknown): number[] | null {
@@ -28,8 +28,7 @@ export function withCurrentImage(text: string, images: Record<string, string>): 
   const doc = yaml.load(text) as Compose | null
   const sandbox = doc?.services?.sandbox
   const have = foxgloveVersion(sandbox?.image)
-  const kind = typeof sandbox?.image === 'string' ? /-(\w+)$/.exec(sandbox.image)?.[1] : undefined
-  const want = kind ? images[kind] : undefined
+  const want = wantedImage(sandbox, images)
   const wantVersion = foxgloveVersion(want)
   if (!sandbox || !have || !want || !wantVersion || older(have, wantVersion) >= 0) return null
   sandbox.image = want
@@ -57,8 +56,10 @@ export function withSleepPrune(text: string, setting: 'on' | 'off'): string {
   const sandbox = doc?.services?.sandbox
   if (!sandbox) return text
   let changed = false
-  const kind = typeof sandbox.image === 'string' ? /-(\w+)$/.exec(sandbox.image)?.[1] : undefined
-  const grace = kind ? STOP_GRACE[kind] : undefined
+  // Its runtime's (a runtime not listed: 2m), or, made before p9m.runtime was read here, its tag suffix's
+  const label = runtimeLabelOf(sandbox)
+  const kind = imageKind(sandbox.image)
+  const grace = label ? STOP_GRACE[label] ?? '2m' : kind ? STOP_GRACE[kind] : undefined
   if (grace) {
     const have = durationSeconds(sandbox.stop_grace_period)
     if (have === null || have < durationSeconds(grace)!) { sandbox.stop_grace_period = grace; changed = true }
@@ -90,12 +91,12 @@ async function imagesThisHostRuns(images: Record<string, string>): Promise<Recor
   if (!(sysbox && sysboxNewEnough(sysbox))) {
     const log = sysbox ? console.warn : console.log // no version: most often a host without sysbox, nothing to warn of
     log(`[image] sysbox ${sysbox ? versionText(sysbox) : 'version unknown'}: -sysbox sandboxes stay on their image, the new one needs sysbox ${versionText(MIN_SYSBOX)} or newer`)
-    delete others.sysbox
+    for (const [runtime, image] of Object.entries(others)) if (imageKind(image) === 'sysbox') delete others[runtime]
   }
   if (!(kata && kataNewEnough(kata))) {
     const log = kata ? console.warn : console.log
     log(`[image] kata ${kata ? versionText(kata) : 'version unknown'}: -kata sandboxes stay on their image, the new one needs kata ${versionText(MIN_KATA)} or newer`)
-    delete others.kata
+    for (const [runtime, image] of Object.entries(others)) if (imageKind(image) === 'kata') delete others[runtime]
   }
   return others
 }
