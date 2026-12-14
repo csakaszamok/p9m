@@ -6,7 +6,7 @@ import { capabilitiesOf, stampCapabilities } from '../../services/capabilities'
 import { DOCKER_CAPABILITIES } from '../../services/runtimeLoader'
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'caps-'))
-function compose(dir: string, labels: Record<string, string> | null): string {
+function compose(dir: string, labels: Record<string, string> | string[] | null): string {
   const file = path.join(dir, 'docker-compose.yml')
   const sandbox = labels ? { image: 'x', labels } : { image: 'x' }
   fs.writeFileSync(file, JSON.stringify({ services: { sandbox } }))
@@ -22,28 +22,33 @@ describe('capabilitiesOf', () => {
   it('a stamped sandbox reads its stamp, whatever its runtime file says', () => {
     const rt = runtimes({ vm: 'docker_compose: {}\n' })
     const file = compose(tmp(), { 'p9m.runtime': 'vm', 'p9m.docker': 'false', 'p9m.apps': 'declared' })
-    expect(capabilitiesOf('p9m-a', { composePath: file, runtimesDir: rt })).toEqual({ docker: false, apps: 'declared' })
+    expect(capabilitiesOf('p9m-a', { composePath: file })).toEqual({ docker: false, apps: 'declared' })
   })
-  it('an unstamped sandbox reads its runtime file', () => {
+  // Every unstamped sandbox was made before the stamp, when every runtime ran Docker: a later edit of its runtime file never flips it
+  it('an unstamped sandbox is a Docker sandbox, whatever its runtime file says now', () => {
     const rt = runtimes({ vm: 'capabilities: { docker: false, apps: declared }\ndocker_compose: {}\n' })
     const file = compose(tmp(), { 'p9m.runtime': 'vm' })
-    expect(capabilitiesOf('p9m-a', { composePath: file, runtimesDir: rt })).toEqual({ docker: false, apps: 'declared' })
+    expect(capabilitiesOf('p9m-a', { composePath: file })).toEqual(DOCKER_CAPABILITIES)
+  })
+  it('a stamp in list-form labels is read', () => {
+    const file = compose(tmp(), ['p9m.runtime=vm', 'p9m.docker=false', 'p9m.apps=declared'])
+    expect(capabilitiesOf('p9m-a', { composePath: file })).toEqual({ docker: false, apps: 'declared' })
   })
   it('an unstamped sandbox whose runtime file is gone is a Docker sandbox', () => {
     const file = compose(tmp(), { 'p9m.runtime': 'gone' })
-    expect(capabilitiesOf('p9m-a', { composePath: file, runtimesDir: runtimes({}) })).toEqual(DOCKER_CAPABILITIES)
+    expect(capabilitiesOf('p9m-a', { composePath: file })).toEqual(DOCKER_CAPABILITIES)
   })
   it('a sandbox without p9m.runtime is a Docker sandbox', () => {
     const file = compose(tmp(), { 'p9m.owner': 'admin' })
-    expect(capabilitiesOf('p9m-a', { composePath: file, runtimesDir: runtimes({}) })).toEqual(DOCKER_CAPABILITIES)
+    expect(capabilitiesOf('p9m-a', { composePath: file })).toEqual(DOCKER_CAPABILITIES)
   })
   it('an unreadable compose file is a Docker sandbox', () => {
-    expect(capabilitiesOf('p9m-a', { composePath: path.join(tmp(), 'missing.yml'), runtimesDir: runtimes({}) })).toEqual(DOCKER_CAPABILITIES)
+    expect(capabilitiesOf('p9m-a', { composePath: path.join(tmp(), 'missing.yml') })).toEqual(DOCKER_CAPABILITIES)
   })
-  it('a half or broken stamp falls back to the runtime file', () => {
+  it('a half or broken stamp is a Docker sandbox', () => {
     const rt = runtimes({ vm: 'capabilities: { docker: false, apps: declared }\ndocker_compose: {}\n' })
     const file = compose(tmp(), { 'p9m.runtime': 'vm', 'p9m.docker': 'maybe' })
-    expect(capabilitiesOf('p9m-a', { composePath: file, runtimesDir: rt }).docker).toBe(false)
+    expect(capabilitiesOf('p9m-a', { composePath: file })).toEqual(DOCKER_CAPABILITIES)
   })
 })
 
@@ -52,6 +57,11 @@ describe('stampCapabilities', () => {
     const doc = { services: { sandbox: { labels: { 'p9m.owner': 'admin' } } } }
     stampCapabilities(doc, { docker: false, apps: 'declared' })
     expect(doc.services.sandbox.labels).toEqual({ 'p9m.owner': 'admin', 'p9m.docker': 'false', 'p9m.apps': 'declared' })
+  })
+  it('list-form labels stay a list: kept, the stamp added, an old stamp replaced', () => {
+    const doc = { services: { sandbox: { labels: ['p9m.managed=true', 'traefik.enable=true', 'p9m.docker=true'] } } }
+    stampCapabilities(doc, { docker: false, apps: 'declared' })
+    expect(doc.services.sandbox.labels).toEqual(['p9m.managed=true', 'traefik.enable=true', 'p9m.docker=false', 'p9m.apps=declared'])
   })
   it('on a sandbox service without labels', () => {
     const doc: { services: { sandbox: { labels?: Record<string, string> } } } = { services: { sandbox: {} } }
