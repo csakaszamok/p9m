@@ -29,7 +29,18 @@ vi.mock('../../services/sandboxLogs', () => ({
   acquireViewer: vi.fn(() => () => {}), innerLogSource: vi.fn(), sseLogStream: vi.fn(() => new ReadableStream({ start: c => c.close() })),
 }))
 
-const route = async (p: string) => (await import(`../../routes/sandboxes/[name]/${p}`)).default as (r: Request) => Promise<Response>
+type Handler = (r: Request) => Promise<Response>
+const HANDLERS: Record<string, Handler> = {
+  'docker-keys/POST.ts': (await import('../../routes/sandboxes/[name]/docker-keys/POST.ts')).default,
+  'export/POST.ts': (await import('../../routes/sandboxes/[name]/export/POST.ts')).default,
+  'project-link/POST.ts': (await import('../../routes/sandboxes/[name]/project-link/POST.ts')).default,
+  'claude-code/POST.ts': (await import('../../routes/sandboxes/[name]/claude-code/POST.ts')).default,
+  'containers/GET.ts': (await import('../../routes/sandboxes/[name]/containers/GET.ts')).default,
+  'volumes/GET.ts': (await import('../../routes/sandboxes/[name]/volumes/GET.ts')).default,
+  'logs/stream/GET.ts': (await import('../../routes/sandboxes/[name]/logs/stream/GET.ts')).default,
+  'GET.ts': (await import('../../routes/sandboxes/[name]/GET.ts')).default,
+}
+const route = async (p: string) => HANDLERS[p]
 const call = async (file: string, method: string, path: string, name = 'p9m-vm') => (await route(file))(new Request(`http://localhost/sandboxes/${name}${path}`, {
   method, headers: { Authorization: 'Bearer admin-secret', 'Content-Type': 'application/json' }, ...(method === 'POST' ? { body: '{}' } : {}),
 }))
