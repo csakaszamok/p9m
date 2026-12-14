@@ -1,7 +1,7 @@
 name: Sysbox
 
 # The sysbox runtime end to end on a Linux host: installs sysbox on the runner, starts the stack with
-# DEFAULT_RUNTIME=sysbox and runs a new sandbox, the sleep/wake, archive, streaming, copy, export, Claude desktop session and backup scripts against it. A few minutes, but
+# DEFAULT_RUNTIME=sysbox and runs a new sandbox, a VM sandbox (no Docker), the sleep/wake, archive, streaming, copy, export, Claude desktop session and backup scripts against it. A few minutes, but
 # before every release: a new sandbox that never started (0.16-0.18) passed every unit test.
 on:
   # Nightly e2e starts it once a night on the newest release/* branch (and it can be run by hand there); a pull request
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'One script in tests/ to run alone, e.g. backup.sh (empty: all of them, in four jobs)'
+        description: 'One script in tests/ to run alone, e.g. backup.sh (empty: all of them, in five jobs)'
         type: string
         default: ''
   pull_request:
@@ -38,10 +38,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Four jobs, each on its own runner with its own stack, the scripts spread by how long each took there (no job
+        # Five jobs, each on its own runner with its own stack, the scripts spread by how long each took there (no job
         # holds two of the long ones); one job when inputs.only names a script. backup.sh stays last in its job (it
         # turns backups on and changes .env)
-        shard: ${{ inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4]') }}
+        shard: ${{ inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4, 5]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # A script named by hand must be one this workflow runs (and a plain file name): else no job would run anything
@@ -139,6 +139,12 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'archive.sh'
         # The archive under opt/ is written by root (Purgatorium runs in a container)
         run: sudo -E bash tests/archive.sh
+
+      - name: tests/vm-runtime.sh (a VM sandbox, no Docker: SSH, a systemd service, declared ports, sleep and wake, image migration, archive)
+        if: (inputs.only == '' && matrix.shard == 5) || inputs.only == 'vm-runtime.sh'
+        # The archive under opt/ is written by root (Purgatorium runs in a container)
+        timeout-minutes: 30
+        run: sudo -E bash tests/vm-runtime.sh
 
       - name: tests/image-migration.sh (a running sandbox moves to the runtime's image)
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'image-migration.sh'

@@ -2,7 +2,8 @@
 # Integration test: scheduled backups with restic, against a local S3 server. A sandbox is backed up and answers again;
 # restored in place and as a new sandbox; visited while it is backed up; Purgatorium killed during a backup and during a
 # restore; deleted and made again under its name; and brought back by restore-backups.mjs after its volumes and its folder
-# in opt/sandboxes are gone. No claude_secrets in the repository. A restored sandbox's Docker still pulls and runs images.
+# in opt/sandboxes are gone. No claude_secrets in the repository. A restored sandbox's Docker still pulls and runs images. Where sysbox-vm can
+# run, a VM sandbox's whole disk is backed up (without its apt cache) and restored in place.
 #
 # Usage: bash tests/backup.sh   (from the root of the checkout the stack runs from; about 20-40 minutes)
 #
@@ -402,6 +403,40 @@ done
 start "$SB"; wait_docker "$SB"
 wait_app "$(app "$SB_RAW")" "$FINAL" && pass "Its app answers" || fail "the app after --all"
 pulls "$SB" "Brought back with --old-server-is-gone"
+
+
+# ---- 7. A VM sandbox (no Docker, where sysbox-vm can run): its whole disk is backed up, without the apt cache, and
+# restored in place
+
+if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-vm" and .missing == null)' >/dev/null; then
+  info "7. A VM sandbox (sysbox-vm)..."
+  VM_RAW="bv$ID"
+  VM=$(create "{\"name\":\"$VM_RAW\",\"runtime\":\"sysbox-vm\",\"template\":\"empty\"}"); [ -n "$VM" ] && [ "$VM" != null ] || fail "create a VM sandbox"
+  vm_up() { docker exec "$VM" systemctl is-system-running 2>/dev/null | grep -qE '^(running|degraded)$'; }
+  # A marker in each part of the disk; a file in the apt cache, which is left out
+  mark() { docker exec "$VM" sh -c "mkdir -p /usr/local/share/p9m /var/lib/p9m && for f in /etc/p9m-test /usr/local/share/p9m/test /var/lib/p9m/test /root/p9m-test; do echo $1 > \$f; done"; }
+  marked() { [ "$(docker exec "$VM" sh -c 'cat /etc/p9m-test /usr/local/share/p9m/test /var/lib/p9m/test /root/p9m-test' 2>/dev/null | sort -u)" = "$1" ]; }
+  wait_for 180 "the VM sandbox's systemd did not start" vm_up
+  mark first
+  docker exec "$VM" sh -c 'mkdir -p /var/cache/apt/archives && head -c 1048576 /dev/zero > /var/cache/apt/archives/p9m-test.deb'
+  [ "$(call PUT "/sandboxes/$VM/backups" '{"enabled":true,"cron":"0 3 * * *","time_zone":"UTC"}')" = 200 ] || fail "turning the VM's backups on: $(body)"
+  RESULT=$(back_up "$VM"); [ "$RESULT" = ok ] && pass "The VM sandbox is backed up" || fail "VM backup: $(bk "$VM" | jq -c .last)"
+  VM_FIRST=$(newest "$VM")
+  restic_ ls --json "$VM_FIRST" > "$TMP/vm-ls" || fail "restic ls of the VM's backup"
+  for p in /data/sandbox_etc/p9m-test /data/sandbox_usr/local/share/p9m/test /data/sandbox_var/lib/p9m/test /data/sandbox_root/p9m-test; do
+    grep -q "\"path\":\"$p\"" "$TMP/vm-ls" || fail "$p is not in the VM's backup"
+  done
+  pass "...with /etc, /usr, /var and /root"
+  ! grep -q '"path":"/data/sandbox_var/cache/apt/archives/p9m-test.deb"' "$TMP/vm-ls" && pass "...without the apt cache" || fail "the apt cache is in the backup"
+  wait_for 180 "the VM did not start again after its backup" vm_up
+  mark later
+  RESULT=$(restore "$VM" "{\"in_place\":true,\"confirm\":\"$VM_RAW\"}" "$VM_FIRST"); [ "$RESULT" = ok ] || fail "VM restore in place: $(bk "$VM" | jq -c .last_restore)"
+  [ "$(status "$VM")" = running ] || start "$VM"
+  wait_for 180 "the restored VM did not start" vm_up
+  marked first && pass "Restored in place: /etc, /usr, /var and /root are as at the backup" || fail "after the restore: $(docker exec "$VM" sh -c 'cat /etc/p9m-test /usr/local/share/p9m/test /var/lib/p9m/test /root/p9m-test' 2>&1 | paste -sd ' ')"
+  [ "$(docker exec "$VM" cat /proc/1/comm)" = systemd ] && pass "...and systemd runs it" || fail "PID 1 after the restore: $(docker exec "$VM" cat /proc/1/comm)"
+  del "$VM"
+fi
 
 echo ""
 echo "=== All checks passed ==="

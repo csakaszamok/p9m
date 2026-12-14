@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# A VM sandbox (the sysbox-vm runtime, no Docker): made with the empty template only; systemd runs it, it has no
+# Docker; root gets in over SSH; a package installed and a systemd service it runs; the ports declared for it get an
+# app address (and a TCP address only for a tcp port); asleep, a visit wakes it and its service answers again; moved to
+# a newer image by the image migration, it keeps what was installed; the Docker routes refuse it; deleted, it is
+# archived with its whole disk (without the apt cache) and leaves no volume behind. Its backups: tests/backup.sh.
+# Against a running stack on a host with sysbox (sysbox.yml starts one), from the root of its checkout.
+# Usage: P9M_TOKEN=… [P9M_API=http://localhost:8081] [APP_BASE=http://localhost] bash tests/vm-runtime.sh
+set -euo pipefail
+. "$(dirname "$0")/sandbox-exec.sh"
+RED='\033[0;31m'; GREEN='\033[0;32m'; RESET='\033[0m'
+pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
+fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
+P9M_TOKEN=${P9M_TOKEN:-abc123}
+API=${P9M_API:-http://localhost:8081} APP=${APP_BASE:-http://localhost} DOMAIN=${HOST_DOMAIN:-lvh.me}
+api() { curl -sf -m 120 -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$@"; }
+TMP=$(mktemp -d)
+# call METHOD PATH [BODY]: the status; the answer in $TMP/body
+call() { curl -s -m 600 -o "$TMP/body" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' ${3:+-d "$3"} "$API$2" || echo 000; }
+body() { cat "$TMP/body"; }
+# wait_for SECONDS WHAT CMD...: CMD succeeds within SECONDS, or the test fails
+wait_for() { local secs=$1 what=$2; local end=$((SECONDS + secs)); shift 2; until "$@"; do [ "$SECONDS" -lt "$end" ] || fail "$what: not within ${secs}s"; sleep 3; done; }
+
+command -v jq >/dev/null || fail "jq is needed"
+api "$API/runtimes" | jq -e '.[] | select(.name == "sysbox-vm" and .missing == null and .docker == false)' >/dev/null \
+  || fail "GET /runtimes has no sysbox-vm that can run here with docker: false: $(api "$API/runtimes" | jq -c '[.[] | {name, missing, docker}]')"
+
+raw="vm$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+full=p9m-$raw
+cleanup() { set +e; api -X DELETE "$API/sandboxes/$full" >/dev/null 2>&1; docker image rm "$OLD_IMAGE" >/dev/null 2>&1; rm -rf "$TMP"; }
+OLD_IMAGE=
+trap cleanup EXIT
+
+# 1. Only the empty template
+[ "$(call POST /sandboxes "{\"name\":\"${raw}x\",\"runtime\":\"sysbox-vm\",\"template\":\"starter\"}")" = 400 ] \
+  && pass "A VM with the starter template: 400 ($(jq -r .error "$TMP/body"))" || fail "starter template: $(body)"
+[ "$(call POST /sandboxes "{\"name\":\"$raw\",\"runtime\":\"sysbox-vm\",\"template\":\"empty\"}")" = 201 ] || fail "create: $(body)"
+full=$(jq -r .name "$TMP/body")
+pass "Created $full"
+api "$API/sandboxes" | jq -e --arg n "$full" '.[] | select(.name == $n and .docker == false and .app_source == "declared")' >/dev/null \
+  && pass "The list says docker: false, app_source: declared" || fail "the list: $(api "$API/sandboxes" | jq -c --arg n "$full" '.[] | select(.name == $n)')"
+
+# 2. systemd, no Docker, root over SSH
+booted() { sbx "$full" systemctl is-system-running 2>/dev/null | grep -qE '^(running|degraded)$'; }
+wait_for 180 "systemd finished starting" booted
+[ "$(sbx "$full" cat /proc/1/comm)" = systemd ] && pass "PID 1 is systemd" || fail "PID 1 is $(sbx "$full" cat /proc/1/comm)"
+sbx "$full" sh -c 'command -v dockerd' >/dev/null 2>&1 && fail "dockerd is in the VM" || pass "No dockerd in the VM"
+[ "$(call POST "/sandboxes/$full/ssh-key")" = 201 ] || fail "ssh-key: $(body)"
+jq -r .private_key "$TMP/body" > "$TMP/key"
+chmod 600 "$TMP/key"
+host="$raw-shell-tcp.$DOMAIN"
+vm_ssh() { ssh -i "$TMP/key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=20 \
+  -o ProxyCommand="openssl s_client -quiet -connect 127.0.0.1:443 -servername %h" "root@$host" "$@"; }
+ssh_works() { [ "$(vm_ssh whoami 2>/dev/null)" = root ]; }
+wait_for 90 "root logs in over SSH ($host)" ssh_works
+pass "root logs in over SSH through $host"
+
+# 3. A package and a systemd service
+sbx "$full" sh -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-minimal >/dev/null' || fail "apt-get install python3-minimal"
+sbx "$full" sh -c 'mkdir -p /srv/www && echo "vm-ok" > /srv/www/index.html && cat > /etc/systemd/system/web.service <<EOF
+[Unit]
+Description=A test page
+[Service]
+WorkingDirectory=/srv/www
+ExecStart=/usr/bin/python3 -m http.server 8080
+Restart=always
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload && systemctl enable --now web.service' || fail "web.service"
+pass "python3 installed, web.service enabled and started"
+
+# 4. A declared port gets an address
+[ "$(call PUT "/sandboxes/$full/ports" '{"ports":[{"port":8080,"name":"web","type":"http","access":"public"}]}')" = 200 ] || fail "PUT ports: $(body)"
+[ "$(jq -r .applied "$TMP/body")" = true ] && pass "PUT ports: applied" || fail "not applied: $(body)"
+answers() { curl -s -m 5 -H "Host: $raw-web.$DOMAIN" "$APP/" | grep -q vm-ok; }
+wait_for 30 "$raw-web.$DOMAIN answers" answers
+pass "$raw-web.$DOMAIN answers with the VM's page"
+[ "$(call PUT "/sandboxes/$full/ports" '{"ports":[{"port":8080,"name":"web","type":"http","access":"nobody"}]}')" = 400 ] \
+  && pass "A wrong access: 400 ($(jq -r .error "$TMP/body"))" || fail "wrong access: $(body)"
+
+# 5. TCP only for a tcp port
+[ "$(call PUT "/sandboxes/$full/ports" '{"ports":[{"port":8080,"name":"web","type":"http","access":"owner"},{"port":5432,"name":"db","type":"tcp"}]}')" = 200 ] || fail "PUT ports with db: $(body)"
+tcp() { api "$API/sandboxes/$full" | jq -r '.tcp_addresses[].address'; }
+has_db() { tcp | grep -qx "$raw-db-tcp.$DOMAIN:443"; }
+wait_for 30 "the TCP address of db is listed" has_db
+tcp | grep -q -- "-web-tcp\." && fail "an owner-only http port has a TCP address: $(tcp | paste -sd ' ')" || pass "TCP: $raw-db-tcp only, none for web"
+[ "$(call PUT "/sandboxes/$full/ports" '{"ports":[{"port":8080,"name":"web","type":"http","access":"public"}]}')" = 200 ] || fail "PUT ports back: $(body)"
+wait_for 30 "$raw-web.$DOMAIN answers again" answers
+
+# 6. Asleep, a visit wakes it
+api -X POST "$API/sandboxes/$full/stop" >/dev/null || fail "stop"
+asleep() { [ "$(docker inspect -f '{{.State.Status}}' "$full" 2>/dev/null)" = exited ]; }
+wait_for 120 "the sandbox stopped" asleep
+pass "Asleep"
+woken() { curl -s -m 10 -H "Host: $raw-web.$DOMAIN" "$APP/" | grep -q vm-ok; }
+wait_for 180 "a visit woke it and its page answered" woken
+[ "$(sbx "$full" systemctl is-active web.service)" = active ] && pass "A visit woke it: the page answers, web.service is active" || fail "web.service is $(sbx "$full" systemctl is-active web.service)"
+
+# 7. The image migration keeps what was installed (as tests/image-migration.sh: an older tag, then p9m restarted)
+image() { docker inspect -f '{{.Config.Image}}' "$full" 2>/dev/null; }
+NEW_IMAGE=$(image)
+[[ "$NEW_IMAGE" == */foxglove:*-sysbox-vm ]] || fail "the sandbox runs $NEW_IMAGE"
+OLD_IMAGE="${NEW_IMAGE%:*}:0.13.9-sysbox-vm"
+docker tag "$NEW_IMAGE" "$OLD_IMAGE"
+docker compose exec -T p9m sh -c "f=\$(ls -d /opt/sandboxes/*/$full)/docker-compose.yml
+  sed -i -E 's|(/foxglove:)[0-9.]+-sysbox-vm|\10.13.9-sysbox-vm|' \"\$f\" && docker compose -f \"\$f\" up -d --pull never"
+on_old() { [ "$(image)" = "$OLD_IMAGE" ]; }
+wait_for 60 "the sandbox runs $OLD_IMAGE" on_old
+api_up() { api -o /dev/null "$API/sandboxes"; }
+docker compose restart p9m >/dev/null
+wait_for 120 "Purgatorium is back" api_up
+moved() { [ "$(image)" = "$NEW_IMAGE" ]; }
+wait_for 240 "the migration moved it back to $NEW_IMAGE" moved
+wait_for 180 "systemd finished starting after the move" booted
+sbx "$full" sh -c 'command -v python3' >/dev/null && [ "$(sbx "$full" systemctl is-active web.service)" = active ] \
+  && pass "Moved from 0.13.9 to $NEW_IMAGE: python3 and web.service are still there" || fail "after the move: python3 or web.service is gone"
+wait_for 60 "the page answers after the move" answers
+
+# 8. Its backups and restores: tests/backup.sh (it needs the S3 server that script sets up)
+# 9. The Docker routes refuse it
+for route in docker-keys export; do
+  code=$(call POST "/sandboxes/$full/$route" '{}')
+  [ "$code" = 409 ] && [ "$(jq -r .error "$TMP/body")" = "this sandbox runs no Docker" ] && pass "POST $route: 409, this sandbox runs no Docker" || fail "POST $route: $code $(body)"
+done
+
+# 10. Deleted: archived with its whole disk, no volume left
+sbx "$full" sh -c 'mkdir -p /var/cache/apt/archives && head -c 1048576 /dev/zero > /var/cache/apt/archives/p9m-test.deb'
+[ "$(call DELETE "/sandboxes/$full")" = 200 ] || fail "delete: $(body)"
+ARCHIVE=$(jq -r '.archive // empty' "$TMP/body")
+[ -n "$ARCHIVE" ] || fail "no archive in the answer: $(body)"
+LOCAL="opt/archive/${ARCHIVE#/opt/archive/}"
+for v in etc usr var opt root home srv; do
+  sudo -n test -s "$LOCAL/volumes/${full}_sandbox_$v.tar.gz" 2>/dev/null || test -s "$LOCAL/volumes/${full}_sandbox_$v.tar.gz" || fail "no sandbox_$v in the archive"
+done
+pass "Archived to $ARCHIVE with its whole disk"
+if sudo -n tar -tzf "$LOCAL/volumes/${full}_sandbox_var.tar.gz" 2>/dev/null | grep -q 'cache/apt/archives/p9m-test.deb'; then fail "the apt cache is in the archive"; fi
+sudo -n tar -tzf "$LOCAL/volumes/${full}_sandbox_etc.tar.gz" 2>/dev/null | grep -q 'systemd/system/web.service' && pass "...its web.service unit in sandbox_etc, without the apt cache" || fail "no web.service in the archived /etc"
+left=$(docker volume ls -q --filter "label=com.docker.compose.project=$full")
+[ -z "$left" ] && pass "No volume of $full is left" || fail "volumes left: $left"
+full=
+sudo -n rm -rf "$LOCAL" 2>/dev/null || true
+
+echo ""
+echo "=== All checks passed ==="
