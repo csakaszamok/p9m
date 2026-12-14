@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.21.26] - 2026-12-14
+
+Upgrading from 0.21.25: `docker compose pull && docker compose up -d`. **Each VM sandbox is recreated once** at Purgatorium's start, because the image migration moves it to foxglove 0.14.1 (a running one is down for a few seconds; its kept folders stay; an asleep one is recreated without being started). Other sandboxes are not touched. Nothing to do in the Claude desktop app.
+
 ### Fixed
 
 - **A VM sandbox said it was `degraded`** (`systemctl status`, `systemctl is-system-running`): four kernel units Sysbox gives it no access to failed at every boot. VM sandboxes move to foxglove 0.14.1, which masks them: the machine is `running`. Each VM sandbox is recreated once at Purgatorium's start (image migration); its kept folders stay.
