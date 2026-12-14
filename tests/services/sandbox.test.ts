@@ -39,7 +39,9 @@ vi.mock('../../services/appLinks', async orig => {
 vi.mock('../../services/appNames', async orig => ({ ...(await orig<typeof import('../../services/appNames')>()), allGrants: vi.fn(() => []) }))
 vi.mock('../../services/sandboxSsh', () => ({ writeAuthorizedKeys: vi.fn(() => 0), createGeneratedKey: vi.fn(() => '-----BEGIN OPENSSH PRIVATE KEY-----\nx\n') }))
 vi.mock('../../services/sshKeys', () => ({ sshKeysOf: vi.fn(() => []) }))
-vi.mock('../../services/project', () => ({
+// volumeExcludes as it is: what an archive leaves out is part of what these tests check
+vi.mock('../../services/project', async (orig) => ({
+  volumeExcludes: (await orig<typeof import('../../services/project')>()).volumeExcludes,
   stopProjectContainers: vi.fn().mockResolvedValue(undefined),
   removeProjectContainers: vi.fn().mockResolvedValue(undefined),
   listProjectVolumes: vi.fn().mockResolvedValue([]),

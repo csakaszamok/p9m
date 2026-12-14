@@ -747,6 +747,17 @@ describe('as a new sandbox', () => {
     await asNew()
     expect(d.restic.readConfig.mock.calls.map(c => c[1])).toEqual(['backup-manifest.json'])
   })
+  // A VM sandbox's apps are its declared ports, kept in its folder: the new one gets them, under its own name
+  it("of a VM sandbox: its declared ports too, and nothing else of its directory", async () => {
+    const vmImage = (loadRuntime('sysbox-vm', path.resolve('runtimes')).docker_compose.services as Record<string, { image: string }>).sandbox.image
+    Object.assign(manifest, { runtime: 'sysbox-vm', template: 'empty', image: vmImage })
+    const ports = [{ port: 8080, name: 'web', type: 'http', access: 'owner' }]
+    d.restic.readConfig.mockImplementation(async (_s, file) => file === 'ports.json' ? JSON.stringify(ports) : JSON.stringify(manifest))
+    expect(await asNew()).toBe(NEW)
+    expect(d.restic.readConfig.mock.calls.map(c => c[1])).toEqual(['backup-manifest.json', 'ports.json'])
+    expect(JSON.parse(fs.readFileSync(path.join(sandboxDir(NEW)!, 'ports.json'), 'utf8'))).toEqual(ports)
+    expect(fs.readFileSync(path.join(sandboxDir(NEW)!, 'ports', 'p9m.toml'), 'utf8')).toContain(`name = "${NEW.replace(/^p9m-/, '')}-web"`)
+  })
   it('nothing secret is logged', async () => {
     await asNew()
     for (const f of [console.log, console.warn, console.error]) expect(JSON.stringify(vi.mocked(f).mock.calls)).not.toContain('the-client-key')
@@ -1015,6 +1026,11 @@ describe('as a new sandbox', () => {
 
 describe('imageRefusal', () => {
   const fox = (tag: string) => `ghcr.io/csakaszamok/foxglove:${tag}`
+  // The kind is the whole suffix: a sysbox-vm disk is not a sysbox sandbox's, nor one of a runtime ending in -vm
+  it.each([['0.14.0-sysbox-vm', '0.14.1-vm'], ['0.14.0-sysbox-vm', '0.14.1-sysbox'], ['0.13.0-sysbox', '0.14.0-sysbox-vm']])('%s on %s: refused', (then, now) => {
+    expect(imageRefusal(fox(then), fox(now))).toMatch(/cannot be used with/)
+  })
+  it('0.14.0-sysbox-vm on 0.14.1-sysbox-vm: fine', () => expect(imageRefusal(fox('0.14.0-sysbox-vm'), fox('0.14.1-sysbox-vm'))).toBeNull())
   it.each(['0.13.0-sysbox', '0.12.9-sysbox', '0.2.14-sysbox'])('%s on 0.13.0-sysbox: fine', tag => {
     expect(imageRefusal(fox(tag), fox('0.13.0-sysbox'))).toBeNull()
   })

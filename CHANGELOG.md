@@ -8,7 +8,7 @@ Upgrading: `docker compose pull && docker compose up -d`. An `.env` with its own
 
 ### Added
 
-- **VM sandboxes (no Docker):** the `sysbox-vm` runtime, **VM (no Docker)** on the New sandbox form. A Debian machine with systemd under Sysbox: root over SSH, `apt` and systemd services, the whole disk kept across sleep and upgrades. Its apps get addresses from the ports its owner declares (the **Ports** editor, `GET`/`PUT /sandboxes/:name/ports`, the MCP tools `get_ports` and `set_ports`); raw TCP stays off unless a port is `tcp` or public. It starts with the `empty` template, and the Docker parts of the console are hidden for it. See [Runtimes and templates](https://csakaszamok.github.io/p9m/latest/runtimes-templates/#the-sysbox-vm-runtime-vm-no-docker).
+- **VM sandboxes (no Docker):** the `sysbox-vm` runtime, **VM (no Docker)** on the New sandbox form. A Debian machine with systemd under Sysbox: root over SSH, `apt` and systemd services; `/etc`, `/usr`, `/var`, `/opt`, `/root`, `/home` and `/srv` are kept across sleep and upgrades (nothing outside them is). Its apps get addresses from the ports its owner declares (the **Ports** editor, `GET`/`PUT /sandboxes/:name/ports`, the MCP tools `get_ports` and `set_ports`); raw TCP stays off unless a port is `tcp` or public. It starts with the `empty` template, and the Docker parts of the console are hidden for it. See [Runtimes and templates](https://csakaszamok.github.io/p9m/latest/runtimes-templates/#the-sysbox-vm-runtime-vm-no-docker).
 - `GET /runtimes` says which runtimes run Docker (`docker`), and the sandbox list and details carry `docker` and `app_source` (`labels` or `declared`).
 
 ### Fixed

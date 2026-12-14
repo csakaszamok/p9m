@@ -418,7 +418,7 @@ if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-v
   marked() { [ "$(docker exec "$VM" sh -c 'cat /etc/p9m-test /usr/local/share/p9m/test /var/lib/p9m/test /root/p9m-test' 2>/dev/null | sort -u)" = "$1" ]; }
   wait_for 180 "the VM sandbox's systemd did not start" vm_up
   mark first
-  docker exec "$VM" sh -c 'mkdir -p /var/cache/apt/archives && head -c 1048576 /dev/zero > /var/cache/apt/archives/p9m-test.deb'
+  docker exec "$VM" sh -c 'mkdir -p /var/cache/apt/archives /var/log/journal && head -c 1048576 /dev/zero > /var/cache/apt/archives/p9m-test.deb'
   [ "$(call PUT "/sandboxes/$VM/backups" '{"enabled":true,"cron":"0 3 * * *","time_zone":"UTC"}')" = 200 ] || fail "turning the VM's backups on: $(body)"
   RESULT=$(back_up "$VM"); [ "$RESULT" = ok ] && pass "The VM sandbox is backed up" || fail "VM backup: $(bk "$VM" | jq -c .last)"
   VM_FIRST=$(newest "$VM")
@@ -428,6 +428,8 @@ if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-v
   done
   pass "...with /etc, /usr, /var and /root"
   ! grep -q '"path":"/data/sandbox_var/cache/apt/archives/p9m-test.deb"' "$TMP/vm-ls" && pass "...without the apt cache" || fail "the apt cache is in the backup"
+  # Only the contents are left out: journald keeps a journal only in a /var/log/journal that is there
+  grep -q '"path":"/data/sandbox_var/log/journal"' "$TMP/vm-ls" && pass "...with the journal's folder" || fail "/var/log/journal itself is not in the backup"
   wait_for 180 "the VM did not start again after its backup" vm_up
   mark later
   RESULT=$(restore "$VM" "{\"in_place\":true,\"confirm\":\"$VM_RAW\"}" "$VM_FIRST"); [ "$RESULT" = ok ] || fail "VM restore in place: $(bk "$VM" | jq -c .last_restore)"

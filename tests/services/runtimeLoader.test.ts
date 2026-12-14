@@ -20,7 +20,7 @@ function expectSshMounts(name: string) {
 
 // The inner Docker cleans itself when the sandbox stops (prune-on-stop): time to do it, and the setting
 describe('the runtimes give the inner Docker time to clean itself when the sandbox stops', () => {
-  const grace = { dind: '2m', kata: '2m', qemu: '3m', sysbox: '2m', 'sysbox-vm': '1m' }
+  const grace = { dind: '2m', kata: '2m', qemu: '3m', sysbox: '2m', 'sysbox-vm': '2m' }
   // sysbox-vm is the only runtime on foxglove 0.14.0: moving the others would migrate every sandbox's image
   const foxglove: Record<string, string> = { dind: '0.13.3', kata: '0.13.3', qemu: '0.13.3', sysbox: '0.13.3', 'sysbox-vm': '0.14.0' }
   for (const [name, want] of Object.entries(grace)) {
@@ -74,7 +74,9 @@ describe('the sysbox-vm runtime', () => {
   })
   it('stops systemd with its own signal, on tmpfs /run', () => {
     expect(sb().stop_signal).toBe('SIGRTMIN+3')
-    expect(sb().tmpfs).toEqual(['/run', '/run/lock', '/tmp'])
+    // Docker's tmpfs default is noexec and 1777: /tmp must run what is unpacked there (go test, installers, JNI
+    // libraries), and /run is systemd's 0755
+    expect(sb().tmpfs).toEqual(['/run:mode=755,exec', '/run/lock', '/tmp:mode=1777,exec'])
     expect(sb().labels['p9m.ssh']).toBe('true')
   })
 })

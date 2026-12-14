@@ -1,7 +1,7 @@
 # A sandbox that is a small machine, not a Docker host: Debian with systemd as PID 1 (foxglove -sysbox-vm), run by
 # Sysbox, with frps, socat and the Traefik and Sablier labels as the sysbox runtime. Its apps are the ports its owner
 # declares (PUT /sandboxes/<name>/ports, the Ports editor), not containers' labels; it starts with the empty template.
-description: "VM (no Docker): a Debian machine with systemd, its whole disk kept (needs sysbox on a Linux host)"
+description: "VM (no Docker): a Debian machine with systemd, its system and home folders kept (needs sysbox on a Linux host)"
 
 capabilities: { docker: false, apps: declared }
 
@@ -11,11 +11,13 @@ docker_compose:
       image: ghcr.io/csakaszamok/foxglove:0.14.0-sysbox-vm
       container_name: ${name}
       runtime: sysbox-runc
-      # systemd's own signal to shut down: it stops the machine's services, then exits
+      # systemd's own signal to shut down: it stops the machine's services, then exits. More than systemd's own 90 s a
+      # service, so a database the owner runs is not killed while it shuts down
       stop_signal: SIGRTMIN+3
-      stop_grace_period: 1m
-      # systemd wants its runtime folders on tmpfs (the env p9m's units read is in /run)
-      tmpfs: [/run, /run/lock, /tmp]
+      stop_grace_period: 2m
+      # systemd wants its runtime folders on tmpfs (the env p9m's units read is in /run). Not Docker's defaults (noexec,
+      # 1777): /tmp runs what is unpacked there (go test, installers, JNI libraries), /run is systemd's 0755
+      tmpfs: ["/run:mode=755,exec", /run/lock, "/tmp:mode=1777,exec"]
       environment:
         FRP_SERVER_ADDR: "${name}-frps"
         FRP_SERVER_PORT: "65000"
@@ -29,7 +31,8 @@ docker_compose:
         - "${sandbox_dir}/ssh-host-keys:/etc/ssh/host-keys"
         # The declared ports, as frpc proxy files (ports/p9m.toml): frpc takes them in and reloads on a change
         - "${sandbox_dir}/ports:/etc/p9m/ports:ro"
-        # The whole disk survives a deep sleep, a recreated container and an image upgrade, as on a VM: seeded from
+        # These folders survive a deep sleep, a recreated container and an image upgrade, as on a VM (anything outside
+        # them is the container's own, gone when it is made anew): seeded from
         # the image once, then the machine's own (its OS updates too)
         - sandbox_etc:/etc
         - sandbox_usr:/usr

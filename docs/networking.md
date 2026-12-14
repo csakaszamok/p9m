@@ -39,12 +39,12 @@ A sandbox of the **VM (no Docker)** runtime (`sysbox-vm`, [Runtimes](runtimes-te
 
 | Field | What it does |
 |---|---|
-| `port` | The port the app listens on in the machine (1 to 64999; not 22, the machine's SSH, which has its own address). |
+| `port` | The port the app listens on in the machine (1 to 64999; not 22, the machine's SSH, which has its own address, nor 7400, its tunnel client's own). |
 | `name` | The address: `<sandbox>-<name>.<domain>`. A DNS label, as `p9m.subdomain`; not `shell`, `docker`, `p9m-wake` or `claude-code`, and not ending in `-tcp` or `-docker`. |
 | `type` | `http`, or `tcp` for a TCP address too, `<sandbox>-<name>-tcp.<domain>` (as `p9m.tcp: "true"`). A TCP address is reachable without signing in. |
 | `access`, `allow` | Who may open the web address, as `p9m.access` and `p9m.allow` ([App access](app-access.md)). A `public` port gets a TCP address too, as a public labelled app does. |
 
-A running machine takes a new list at once; an asleep one at its next start (saving does not wake it). A port nothing listens on gives the usual *the app is not answering* page. The admin's [names without the prefix](#names-without-the-sandbox-prefix) cover a port by its `name`, as they cover a `p9m.subdomain`.
+A running machine takes a new list at once; an asleep one at its next start (saving does not wake it). Who may open each app applies at once in both cases: lowering `access` closes the address within seconds. The list is kept in the sandbox's folder: backups, a restore on another server or as a new sandbox, and a copy bring it back with the disk. A port that a later Purgatorium no longer accepts is left out on its own; the others stay. A port nothing listens on gives the usual *the app is not answering* page. The admin's [names without the prefix](#names-without-the-sandbox-prefix) cover a port by its `name`, as they cover a `p9m.subdomain`.
 
 ## Names without the sandbox prefix
 

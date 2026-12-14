@@ -9,7 +9,7 @@ import { parseAllow } from './appAccess/allow'
 import { subdomainOf } from './subdomain'
 import { capabilitiesOf } from './capabilities'
 import { appContainersOf } from './appContainers'
-import { readPorts, type DeclaredPort } from './declaredPorts'
+import { declaredContainers, readPorts, type DeclaredPort } from './declaredPorts'
 
 /** project: its compose project (tells apart services of the same name); access: who opens it (p9m.access, else
  * the default); access_invalid: its label is not a level (so: owner); allow: p9m.allow of an invited app;
@@ -113,6 +113,17 @@ export async function freshAccess(name: string, deps: Partial<AppLinkDeps> = {})
     if (Object.keys(map).length) { d.rememberAccess(name, map); d.rememberAllow(name, allowMapOf(allowed)) }
     return map
   } catch { return null }
+}
+
+/**
+ * A VM sandbox's levels and invited lists from its declared ports, remembered at once (an empty list too): a save
+ * applies who may open each app now, also while it sleeps, not at the next refresh after it wakes.
+ */
+export function rememberDeclaredAccess(name: string, ports: DeclaredPort[], deps: Partial<Pick<AppLinkDeps, 'instance' | 'rememberAccess' | 'rememberAllow'>> = {}): void {
+  const d = { ...defaults, ...deps }
+  const allowed = publicAppNames(d.instance(name), declaredContainers(ports))
+  d.rememberAccess(name, accessMapOf(allowed))
+  d.rememberAllow(name, allowMapOf(allowed))
 }
 
 /** The app links a sandbox had when it last ran (null if never seen running since this was added). */

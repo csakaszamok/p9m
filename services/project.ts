@@ -20,7 +20,7 @@ export async function listProjectVolumes(project: string): Promise<string[]> {
  */
 export const SECRETS_IN_DOCKER_DATA = ['./claude_secrets', './volumes/claude_secrets']
 /** A VM's apt cache, /var/tmp and journal: rebuilt or not needed, often large. */
-export const VM_VAR_CACHES = ['./cache/apt', './tmp', './log/journal']
+export const VM_VAR_CACHES = ['./cache/apt/*', './tmp/*', './log/journal/*']
 
 /** What an archive leaves out of a sandbox's volume (tar --exclude, relative to the volume), by its name. */
 export function volumeExcludes(volume: string): string[] {

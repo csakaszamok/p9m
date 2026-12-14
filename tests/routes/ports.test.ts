@@ -24,7 +24,10 @@ vi.mock('../../services/declaredPorts', async importActual => ({
   writePorts: (name: string, ports: unknown[]) => writePorts(name, ports),
 }))
 const forgetAppLinks = vi.fn()
-vi.mock('../../services/appLinks', () => ({ forgetAppLinks: (n: string) => forgetAppLinks(n) }))
+const rememberDeclaredAccess = vi.fn()
+vi.mock('../../services/appLinks', () => ({ forgetAppLinks: (n: string) => forgetAppLinks(n), rememberDeclaredAccess: (n: string, p: unknown[]) => rememberDeclaredAccess(n, p) }))
+const rebuildAccessIndex = vi.fn()
+vi.mock('../../services/appAccess/traefik', () => ({ rebuildAccessIndex: () => rebuildAccessIndex() }))
 
 const GET = (await import('../../routes/sandboxes/[name]/ports/GET')).default
 const PUT = (await import('../../routes/sandboxes/[name]/ports/PUT')).default
@@ -36,11 +39,21 @@ const req = (method: string, body?: unknown, name = 'p9m-vm') => new Request(`ht
 
 beforeEach(() => {
   apps = 'declared'; status = 'running'; saved = []
-  execRun.mockClear(); writePorts.mockClear(); forgetAppLinks.mockClear(); startSandbox.mockClear()
+  execRun.mockClear(); writePorts.mockClear(); forgetAppLinks.mockClear(); startSandbox.mockClear(); rememberDeclaredAccess.mockClear(); rebuildAccessIndex.mockClear()
   execRun.mockImplementation(async () => ({ code: 0, stdout: '', stderr: '' }))
 })
 
 describe('PUT /sandboxes/:name/ports', () => {
+  // Who may open each app applies at once, asleep too: lowering it closes the address now, not at the next round
+  it('applies the new access levels at once, also to a sleeping sandbox and for an empty list', async () => {
+    for (const [s, ports] of [['running', [web]], ['exited', [web]], ['exited', []]] as const) {
+      status = s; rememberDeclaredAccess.mockClear(); rebuildAccessIndex.mockClear()
+      expect((await PUT(req('PUT', { ports }))).status).toBe(200)
+      expect(rememberDeclaredAccess).toHaveBeenCalledWith('p9m-vm', ports)
+      expect(rebuildAccessIndex).toHaveBeenCalledTimes(1)
+    }
+  })
+
   it('saves the list and reloads frpc in the running machine', async () => {
     const res = await PUT(req('PUT', { ports: [web] }))
     expect(res.status).toBe(200)

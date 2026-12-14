@@ -11,7 +11,7 @@ vi.mock('../../services/capabilities', () => ({
 vi.mock('../../services/innerDocker', () => ({ innerDocker: vi.fn(() => { throw new Error('the inner Docker was asked') }) }))
 
 const { innerDocker } = await import('../../services/innerDocker')
-const { appLinks, appLinksForView } = await import('../../services/appLinks')
+const { appLinks, appLinksForView, rememberDeclaredAccess } = await import('../../services/appLinks')
 const { publicTcpPorts } = await import('../../services/tcpNames')
 const { hubEntries, refreshHub } = await import('../../services/hub/list')
 const { sandboxContainers } = await import('../../services/sandboxContainers')
@@ -75,6 +75,16 @@ describe('readers of a sandbox with declared ports', () => {
     return { usersDir, dir }
   }
   const linkDeps = (dir: string) => ({ domains: async () => [`vm-web.${appsDomain()}`], containers: never, instance: () => 'vm', remember: vi.fn(), rememberAccess: vi.fn(), rememberAllow: vi.fn(), recall: () => null, now: () => Date.now() + Math.random() * 1e9, ports: () => JSON.parse(fs.readFileSync(path.join(dir, 'ports.json'), 'utf8')) })
+
+  it('a save remembers every port\'s level and invited list at once, and an empty list clears them', () => {
+    const deps = { instance: () => 'vm', rememberAccess: vi.fn(), rememberAllow: vi.fn() }
+    rememberDeclaredAccess('p9m-vm', [...ports, { port: 3000, name: 'app', type: 'http', access: 'invited', allow: ['a@b.c'] }], deps)
+    expect(deps.rememberAccess).toHaveBeenCalledWith('p9m-vm', { 'vm-web': 'public', 'vm-db': 'owner', 'vm-app': 'invited' })
+    expect(deps.rememberAllow).toHaveBeenCalledWith('p9m-vm', { 'vm-app': ['a@b.c'] })
+    rememberDeclaredAccess('p9m-vm', [], deps)
+    expect(deps.rememberAccess).toHaveBeenLastCalledWith('p9m-vm', {})
+    expect(deps.rememberAllow).toHaveBeenLastCalledWith('p9m-vm', {})
+  })
 
   it('app links: the declared web port, at its level, without asking the inner Docker', async () => {
     const { dir } = sandbox()

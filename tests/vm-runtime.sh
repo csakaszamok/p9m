@@ -36,6 +36,9 @@ trap cleanup EXIT
   && pass "A VM with the starter template: 400 ($(jq -r .error "$TMP/body"))" || fail "starter template: $(body)"
 [ "$(call POST /sandboxes "{\"name\":\"$raw\",\"runtime\":\"sysbox-vm\",\"template\":\"empty\"}")" = 201 ] || fail "create: $(body)"
 full=$(jq -r .name "$TMP/body")
+# Its generated SSH key comes with the create answer (once)
+jq -r '.ssh_private_key // empty' "$TMP/body" > "$TMP/key"
+[ -s "$TMP/key" ] || fail "the create answer has no ssh_private_key"
 pass "Created $full"
 api "$API/sandboxes" | jq -e --arg n "$full" '.[] | select(.name == $n and .docker == false and .app_source == "declared")' >/dev/null \
   && pass "The list says docker: false, app_source: declared" || fail "the list: $(api "$API/sandboxes" | jq -c --arg n "$full" '.[] | select(.name == $n)')"
@@ -45,8 +48,6 @@ booted() { sbx "$full" systemctl is-system-running 2>/dev/null | grep -qE '^(run
 wait_for 180 "systemd finished starting" booted
 [ "$(sbx "$full" cat /proc/1/comm)" = systemd ] && pass "PID 1 is systemd" || fail "PID 1 is $(sbx "$full" cat /proc/1/comm)"
 sbx "$full" sh -c 'command -v dockerd' >/dev/null 2>&1 && fail "dockerd is in the VM" || pass "No dockerd in the VM"
-[ "$(call POST "/sandboxes/$full/ssh-key")" = 201 ] || fail "ssh-key: $(body)"
-jq -r .private_key "$TMP/body" > "$TMP/key"
 chmod 600 "$TMP/key"
 host="$raw-shell-tcp.$DOMAIN"
 vm_ssh() { ssh -i "$TMP/key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=20 \
@@ -130,16 +131,21 @@ sbx "$full" sh -c 'mkdir -p /var/cache/apt/archives && head -c 1048576 /dev/zero
 ARCHIVE=$(jq -r '.archive // empty' "$TMP/body")
 [ -n "$ARCHIVE" ] || fail "no archive in the answer: $(body)"
 LOCAL="opt/archive/${ARCHIVE#/opt/archive/}"
+# Run as root (sudo -E, as archive.sh): the archive under opt/ is root's
 for v in etc usr var opt root home srv; do
-  sudo -n test -s "$LOCAL/volumes/${full}_sandbox_$v.tar.gz" 2>/dev/null || test -s "$LOCAL/volumes/${full}_sandbox_$v.tar.gz" || fail "no sandbox_$v in the archive"
+  test -s "$LOCAL/volumes/${full}_sandbox_$v.tar.gz" || fail "no sandbox_$v in the archive"
 done
 pass "Archived to $ARCHIVE with its whole disk"
-if sudo -n tar -tzf "$LOCAL/volumes/${full}_sandbox_var.tar.gz" 2>/dev/null | grep -q 'cache/apt/archives/p9m-test.deb'; then fail "the apt cache is in the archive"; fi
-sudo -n tar -tzf "$LOCAL/volumes/${full}_sandbox_etc.tar.gz" 2>/dev/null | grep -q 'systemd/system/web.service' && pass "...its web.service unit in sandbox_etc, without the apt cache" || fail "no web.service in the archived /etc"
+# Listed first, then searched: grep -q leaving early would end tar with SIGPIPE, which pipefail counts
+var_list=$(tar -tzf "$LOCAL/volumes/${full}_sandbox_var.tar.gz") || fail "cannot list the archived sandbox_var"
+etc_list=$(tar -tzf "$LOCAL/volumes/${full}_sandbox_etc.tar.gz") || fail "cannot list the archived sandbox_etc"
+grep -q 'cache/apt/archives/p9m-test.deb' <<<"$var_list" && fail "the apt cache is in the archive"
+grep -qx '\./log/journal/\?' <<<"$var_list" || fail "the archive has no /var/log/journal folder (only its contents are left out)"
+grep -q 'systemd/system/web.service' <<<"$etc_list" && pass "...its web.service unit in sandbox_etc, without the apt cache" || fail "no web.service in the archived /etc"
 left=$(docker volume ls -q --filter "label=com.docker.compose.project=$full")
 [ -z "$left" ] && pass "No volume of $full is left" || fail "volumes left: $left"
 full=
-sudo -n rm -rf "$LOCAL" 2>/dev/null || true
+rm -rf "$LOCAL"
 
 echo ""
 echo "=== All checks passed ==="

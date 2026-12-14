@@ -25,6 +25,8 @@ const ACCESS: Access[] = ['public', 'domain', 'invited', 'owner']
 const MAX_PORTS = 50
 /** frps listens on every declared port of the sandbox (its tcp proxies), on 22 (the machine's SSH) and on its own. */
 const FRPS_LOWEST = Math.min(FRPS_PORTS.bind, FRPS_PORTS.vhost, FRPS_PORTS.api)
+/** frpc's admin API in the machine (foxglove vm/frpc-base.sh): it holds the tunnel's token, never an app's port. */
+const FRPC_ADMIN = 7400
 
 function problemOf(p: unknown, i: number): string | null {
   if (!p || typeof p !== 'object' || Array.isArray(p)) return `port ${i}: must be an object {port, name, type, access}`
@@ -35,6 +37,7 @@ function problemOf(p: unknown, i: number): string | null {
   if (/-(tcp|docker)$/.test(name)) return `${label}: a name must not end in -tcp or -docker`
   if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) return `${label}: the port must be a whole number from 1 to 65535`
   if (port === 22) return `${label}: 22 is the machine's SSH, which has its own address`
+  if (port === FRPC_ADMIN) return `${label}: ${FRPC_ADMIN} is the machine's tunnel client's own`
   if (port >= FRPS_LOWEST) return `${label}: ports from ${FRPS_LOWEST} up are the sandbox tunnel's own`
   if (type !== 'http' && type !== 'tcp') return `${label}: type must be http or tcp`
   if (access !== undefined && !(ACCESS as unknown[]).includes(access)) return `${label}: access must be one of ${ACCESS.join(', ')}`
@@ -65,12 +68,30 @@ export function validatePorts(input: unknown): { ports: DeclaredPort[] } | { err
 
 const dirOf = (name: string) => `${sandboxParent(name)}/${name}`
 
-/** The sandbox's declared ports; none when the file is missing or not a valid list. */
+/**
+ * The sandbox's declared ports; none when the file is missing or not a list. An entry not valid now (a rule a later
+ * release added), or repeating a name or port, is left out alone: the others stay, and a Save keeps them.
+ */
 export function readPorts(name: string, dir: string = dirOf(name)): DeclaredPort[] {
-  try {
-    const v = validatePorts(JSON.parse(fs.readFileSync(path.join(dir, 'ports.json'), 'utf8')))
-    return 'ports' in v ? v.ports : []
-  } catch { return [] }
+  let text: string
+  try { text = fs.readFileSync(path.join(dir, 'ports.json'), 'utf8') } catch { return [] }
+  const { ports, left } = portsOfText(text)
+  for (const why of left) console.warn(`[ports] ${name}: left out of ports.json: ${why}`)
+  return ports
+}
+
+/** A ports.json's text as readPorts reads it, with why each entry left out was (a backup's, restored on another server). */
+export function portsOfText(text: string | null): { ports: DeclaredPort[]; left: string[] } {
+  let list: unknown
+  try { list = JSON.parse(text ?? 'null') } catch { return { ports: [], left: text ? ['not JSON'] : [] } }
+  if (!Array.isArray(list)) return { ports: [], left: list === null ? [] : ['not a list'] }
+  const ports: DeclaredPort[] = [], left: string[] = []
+  for (const p of list.slice(0, MAX_PORTS)) {
+    const v = validatePorts([...ports, p])
+    if ('ports' in v) ports.push(v.ports.at(-1)!)
+    else left.push(v.error)
+  }
+  return { ports, left }
 }
 
 /** frpc's proxies for the ports, as foxglove's frpc.tmpl writes them for a published port: the gateway decides which -tcp address is offered. */

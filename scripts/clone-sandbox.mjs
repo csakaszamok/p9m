@@ -27,7 +27,7 @@ const TAR_RUN = ['run', '--rm', '-i', '--network', 'none', '--cap-add', 'SYS_ADM
  */
 export const SECRETS_IN_DOCKER_DATA = ['./claude_secrets', './volumes/claude_secrets']
 /** A VM's apt cache, /var/tmp and journal (sandbox_var): rebuilt or not needed, often large */
-const VM_VAR_CACHES = ['./cache/apt', './tmp', './log/journal']
+const VM_VAR_CACHES = ['./cache/apt/*', './tmp/*', './log/journal/*']
 
 /** What a copy leaves out of a volume, by its suffix (as services/project.ts volumeExcludes) */
 export function volumeExcludes(suffix) {
@@ -130,8 +130,15 @@ export function imageProblem(copyImage, serverImage) {
     ? `the copy is of image ${copyImage}, this server makes ${serverImage}: bring both servers to the same Purgatorium version` : null
 }
 
+/** A VM sandbox's declared ports in a copy's manifest (its apps), to PUT on the new one; null when there are none */
+export function portsOfCopy(manifest) {
+  return Array.isArray(manifest.ports) && manifest.ports.length ? manifest.ports : null
+}
+
 async function pack(name, opts) {
   const info = await apiOk('GET', sandbox(name))
+  // A VM sandbox's apps are its declared ports, kept in its folder, not in its volumes
+  const ports = info.app_source === 'declared' ? (await apiOk('GET', `${sandbox(name)}/ports`)).ports : null
   const { stdout } = await run('docker', ['volume', 'ls', '-q', '--filter', `label=com.docker.compose.project=${name}`])
   const volumes = stdout.split('\n').map(v => v.trim()).filter(Boolean)
   if (!volumes.length) die(`${name} has no volumes`)
@@ -170,7 +177,7 @@ async function pack(name, opts) {
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
       format: 1, source: name, owner: info.owner, runtime: info.runtime, template: info.template, image: sourceImage(name),
       limits: info.limits ?? null, idle_timeout: info.idle_timeout ?? null, deep_sleep_after: info.deep_sleep_after ?? null,
-      copied_at: new Date().toISOString(), via: claim.json.via, secrets_excluded: true, files,
+      copied_at: new Date().toISOString(), via: claim.json.via, secrets_excluded: true, files, ...(ports ? { ports } : {}),
     }, null, 2), { mode: 0o600 })
   } finally {
     if (wasRunning) {
@@ -218,6 +225,13 @@ async function unpack(id, newName, opts) {
     await unpackVolume(`${target}_${f.suffix}`, path.join(dir, f.file))
   }
   if (!await isStopped(target) || await startedAt(target) !== before) die(`${target} was woken while the copy was loaded: delete it and run this again`)
+  const ports = portsOfCopy(manifest)
+  if (ports) {
+    // Saved while it is stopped: the machine's tunnel takes them in when it starts
+    const { status, json } = await api('PUT', `${sandbox(target)}/ports`, { ports })
+    if (status >= 300) console.error(`clone-sandbox: the declared ports of ${manifest.source} were not set on ${target}: ${json.error ?? status}. Set them in its App ports tab.`)
+    else console.log(`Its declared ports: ${ports.map(p => `${p.name} (${p.port})`).join(', ')}`)
+  }
   console.log(`\n${target} holds the copy and is stopped. Before it runs, check its apps' settings: they are the source's, and may point at its database or send mail.\nIt starts with the Start button, or when someone opens one of its addresses.`)
 }
 

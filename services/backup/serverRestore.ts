@@ -5,6 +5,8 @@ import { takeDownNow } from '../deepSleep'
 import { hostResources } from '../docker'
 import { changeHold, failHold, holdSandbox, NOTHING_HELD, releaseHold } from '../hold'
 import { readMounts } from '../hostMounts'
+import { portsOfText, writePorts, type DeclaredPort } from '../declaredPorts'
+import { appsDomain } from '../domains'
 import { RAW_NAME, rawNameOf, sandboxName, sandboxPrefix } from '../naming'
 import { listProjectVolumes } from '../project'
 import type { Limits } from '../resources'
@@ -187,6 +189,8 @@ interface Plan {
   body: Record<string, unknown>
   /** Files of its directory to write, by their path in it, with their mode */
   files: Array<{ file: string; text: string; mode: number }>
+  /** A VM sandbox's declared ports (its apps): written with frpc's file for this server's domain */
+  ports: DeclaredPort[]
   notes: string[]
 }
 
@@ -250,6 +254,9 @@ async function look(found: Found, oldServerIsGone: boolean, d: ServerRestoreDeps
   // The template's stack, with those passwords; read by the sandbox (as /inner)
   const inner = await read('inner/docker-compose.yml')
   if (inner !== null) files.push({ file: 'inner/docker-compose.yml', text: inner, mode: 0o644 })
+  // A VM sandbox's apps: its declared ports live in its folder, not in its volumes
+  const ports = portsOfText(await read('ports.json'))
+  if (ports.left.length) notes.push(`${ports.left.length} of its declared ports could not be used here, and were left out: ${ports.left.join('; ')}`)
 
   const wasOn = wasEnabled(await read(STATE_FILE))
   if (!oldServerIsGone) notes.push(`Its backups are off, and this server makes and forgets none of them, so that two servers never write for it: once the old server is gone, run restore-backups old-server-is-gone ${name}`)
@@ -270,7 +277,7 @@ async function look(found: Found, oldServerIsGone: boolean, d: ServerRestoreDeps
     ...(deepSleepAfter ? { deep_sleep_after: deepSleepAfter } : {}),
     ...(keys.keys.length ? { ssh_keys: keys.keys } : {}),
   }
-  return { name, snapshot, manifest, state, volumes, body, files, notes }
+  return { name, snapshot, manifest, state, volumes, body, files, ports: ports.ports, notes }
 }
 
 function scheduleOf(v: unknown): Schedule {
@@ -347,6 +354,7 @@ async function fill(plan: Plan, job: Job, d: ServerRestoreDeps, signal: AbortSig
       const dir = sandboxDir(name)
       if (!dir) throw new Error(`Sandbox not found: ${name}`)
       for (const { file, text, mode } of plan.files) writeSandboxFileAtomic(dir, file, text, mode)
+      if (plan.ports.length) writePorts(name, plan.ports, { dir, instance: rawNameOf(name)!, domain: appsDomain() })
       const volumes = volumesToLoad(name, await orAbort(d.volumes(name), job.abort.signal, 0), plan)
       if (volumes.lacks.length) throw new Error(`This backup has volumes that a new sandbox does not have: ${volumes.lacks.join(', ')}`)
       say(`${name}: loading ${volumes.load.map(v => v.suffix).join(', ')}`)

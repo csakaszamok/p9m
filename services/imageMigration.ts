@@ -37,7 +37,7 @@ export function withCurrentImage(text: string, images: Record<string, string>): 
 }
 
 /** The stop grace period each runtime's compose gives the sandbox container (runtimes/*.yaml): time for the inner Docker to clean itself. */
-export const STOP_GRACE: Record<string, string> = { sysbox: '2m', kata: '2m', dind: '2m', qemu: '3m', 'sysbox-vm': '1m' }
+export const STOP_GRACE: Record<string, string> = { sysbox: '2m', kata: '2m', dind: '2m', qemu: '3m', 'sysbox-vm': '2m' }
 
 /** Seconds in a compose duration (`40s`, `2m`, `1m30s`, `1h`); null when it is none (a number, `1.5m`, empty, ...). */
 export function durationSeconds(value: unknown): number | null {

@@ -3,7 +3,8 @@ import { getOwnedSandbox } from '../../../../services/access'
 import { capabilitiesOf } from '../../../../services/capabilities'
 import { LABELS_SANDBOX, validatePorts, writePorts } from '../../../../services/declaredPorts'
 import { execRun } from '../../../../services/docker'
-import { forgetAppLinks } from '../../../../services/appLinks'
+import { forgetAppLinks, rememberDeclaredAccess } from '../../../../services/appLinks'
+import { rebuildAccessIndex } from '../../../../services/appAccess/traefik'
 
 export const openapi = {
   mcp: { name: 'set_ports' },
@@ -42,6 +43,10 @@ export default async (req: Request): Promise<Response> => {
   const v = validatePorts((body as { ports?: unknown } | null)?.ports)
   if ('error' in v) return Response.json({ error: v.error }, { status: 400 })
   writePorts(name, v.ports)
+  // Who may open each app applies now, asleep too: lowering it closes the address at once (Traefik reads the remembered
+  // levels every 2 s; forwardAuth's index is rebuilt here)
+  rememberDeclaredAccess(name, v.ports)
+  rebuildAccessIndex()
   // An asleep machine reads the files when it starts: saving never wakes it
   let applied = false
   if (sandbox.status === 'running') applied = await execRun(name, RELOAD).then(r => r.code === 0, () => false)

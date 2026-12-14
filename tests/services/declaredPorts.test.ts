@@ -22,6 +22,11 @@ describe('validatePorts', () => {
     expect(errorOf({ port: 1 })).toMatch(/list/)
     expect(errorOf(['web'])).toMatch(/0/)
   })
+  // frpc's own admin API (127.0.0.1:7400 in the machine) holds the tunnel's token: never an app
+  it('refuses 7400, the tunnel client\'s own', () => {
+    expect(errorOf([{ port: 7400, name: 'admin', type: 'http' }])).toMatch(/^port 0 \(admin\): 7400 is the machine's tunnel client's own/)
+  })
+
   it.each([22, 65000, 65075, 65080, 65535, 0, 70000, 8080.5, '8080'])('refuses port %s, naming the entry', port => {
     expect(errorOf([{ ...web, port }])).toMatch(/web|0/)
   })
@@ -89,5 +94,11 @@ describe('readPorts / writePorts', () => {
     expect(readPorts('p9m-vm', dir)).toEqual([])
     fs.writeFileSync(path.join(dir, 'ports.json'), JSON.stringify([{ port: 22, name: 'shell', type: 'tcp' }]))
     expect(readPorts('p9m-vm', dir)).toEqual([])
+  })
+  // A rule a later release adds must not take every other port with it (a Save from the console would then wipe them)
+  it('drops only the entries that are not valid now, and a repeated name or port after its first', () => {
+    const dir = tmp()
+    fs.writeFileSync(path.join(dir, 'ports.json'), JSON.stringify([web, { port: 7400, name: 'admin', type: 'http' }, { port: 9000, name: 'web', type: 'http' }, { port: 5432, name: 'db', type: 'tcp' }]))
+    expect(readPorts('p9m-vm', dir)).toEqual([web, { port: 5432, name: 'db', type: 'tcp' }])
   })
 })
