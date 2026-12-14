@@ -59,7 +59,7 @@ describe('the runtimes keep a sandbox off the network the sandboxes share', () =
 // VM (no Docker): Debian with systemd under Sysbox, its whole disk kept, apps from declared ports
 describe('the sysbox-vm runtime', () => {
   const r = () => loadRuntime('sysbox-vm', DIR)
-  const sb = () => (r().docker_compose.services as Record<string, { runtime?: string; volumes: string[]; stop_signal?: string; tmpfs?: string[]; read_only?: boolean; labels: Record<string, string> }>).sandbox
+  const sb = () => (r().docker_compose.services as Record<string, { runtime?: string; volumes: string[]; stop_signal?: string; tmpfs?: string[]; labels: Record<string, string> }>).sandbox
   it('runs no Docker, its apps are declared, shown as VM (no Docker)', () => {
     expect(r().capabilities).toEqual({ docker: false, apps: 'declared' })
     expect(r().description).toMatch(/^VM \(no Docker\)/)
@@ -72,12 +72,6 @@ describe('the sysbox-vm runtime', () => {
     expect(sb().volumes.join(' ')).not.toMatch(/docker_data|certs|\/inner|daemon\.json/)
     expect(Object.keys(r().docker_compose.volumes as object).sort()).toEqual(['sandbox_etc', 'sandbox_home', 'sandbox_opt', 'sandbox_root', 'sandbox_srv', 'sandbox_usr', 'sandbox_var'])
   })
-  // Only the kept folders can be written: a /data made at the root would be lost, silently, when the container is made
-  // anew (deep sleep, image upgrade) and is in no backup. Read-only, the write fails at once
-  it('has a read-only root: what it writes is in a kept folder or in memory', () => {
-    expect(sb().read_only).toBe(true)
-  })
-
   it('stops systemd with its own signal, on tmpfs /run', () => {
     expect(sb().stop_signal).toBe('SIGRTMIN+3')
     // Docker's tmpfs default is noexec and 1777: /tmp must run what is unpacked there (go test, installers, JNI

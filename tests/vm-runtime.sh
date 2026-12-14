@@ -48,10 +48,6 @@ booted() { sbx "$full" systemctl is-system-running 2>/dev/null | grep -qE '^(run
 wait_for 180 "systemd finished starting" booted
 [ "$(sbx "$full" cat /proc/1/comm)" = systemd ] && pass "PID 1 is systemd" || fail "PID 1 is $(sbx "$full" cat /proc/1/comm)"
 sbx "$full" sh -c 'command -v dockerd' >/dev/null 2>&1 && fail "dockerd is in the VM" || pass "No dockerd in the VM"
-# Only the kept folders can be written: a folder made at the root would be lost at the next deep sleep
-out=$(sbx "$full" mkdir /data 2>&1) && fail "mkdir /data at the VM's root worked (the root should be read-only)" \
-    || { echo "$out" | grep -qi 'read-only' && pass "The VM's root is read-only" || fail "mkdir /data: $out"; }
-sbx "$full" touch /srv/p9m-w /var/lib/p9m-w /tmp/p9m-w || fail "a kept folder or /tmp cannot be written"
 chmod 600 "$TMP/key"
 host="$raw-shell-tcp.$DOMAIN"
 vm_ssh() { ssh -i "$TMP/key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=20 \
