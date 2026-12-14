@@ -14,6 +14,7 @@ import bcrypt from 'bcryptjs'
 import { generateCertBundle } from './tls'
 import { loadTemplate } from './templateLoader'
 import { loadRuntime } from './runtimeLoader'
+import { stampCapabilities } from './capabilities'
 import { appEntriesOffline, appHostsFromCompose } from './appUrls'
 import { waitForTunnels } from './tunnelWait'
 import { appLinks, appLinksForView, frpsDomains, rememberedApps } from './appLinks'
@@ -394,6 +395,8 @@ export const sandboxService = {
     // start_interval (a router sooner) needs Docker Engine 25: taken out below it, or compose refuses the file
     // Every container's log rotated on the host (withLogLimits)
     const runtimeCompose = withLogLimits((await startIntervalSupported()) ? runtime.docker_compose : withoutStartInterval(runtime.docker_compose))
+    // What the runtime provides goes with the sandbox (capabilitiesOf reads it from here)
+    stampCapabilities(runtimeCompose, runtime.capabilities)
     const writeCompose = () => fs.writeFileSync(`${dir}/docker-compose.yml`, applyVars(runtimeCompose, vars))
     if (needsSubnet) {
       await subnetLock(async () => {

@@ -359,6 +359,15 @@ describe('sandbox service', () => {
   // ${…} that Purgatorium itself fills in; anything else is left for docker compose
   const OURS = /\$\{(name|raw_name|template_name|runtime_name|compose_source|created_at|host_users_dir|host_domain|frp_token|frps_api_auth|idle_timeout|deep_sleep_after|owner|demo_password|cpus|memory|disk_mb|sleep_prune|subnet|ip_range|dns_ip|portainer_[a-z_]+)\}/
 
+  // What its runtime provides, kept with the sandbox: an edited or removed runtime file does not change it
+  it("stamps a new sandbox with its runtime's capabilities", async () => {
+    vi.mocked(fs.writeFileSync).mockClear()
+    await sandboxService.createSandbox('cap1', false)
+    const labels = (yaml.load(written('p9m-cap1', 'docker-compose.yml')!) as { services: { sandbox: { labels: Record<string, string> } } }).services.sandbox.labels
+    expect(labels['p9m.docker']).toBe('true')
+    expect(labels['p9m.apps']).toBe('labels')
+  }, 60000)
+
   it("gives a new sandbox's frps API a password, which socat's health check uses", async () => {
     vi.mocked(fs.writeFileSync).mockClear()
     await sandboxService.createSandbox('fa1', false)
