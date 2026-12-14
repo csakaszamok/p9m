@@ -2,6 +2,7 @@
 import { innerDocker } from './innerDocker'
 import { resumeScript, type TerminalResume } from './terminalResume'
 import { ttyShell } from './docker'
+import { hasDocker } from './capabilities'
 
 interface InnerContainer { Id: string; Names: string[]; Image: string; State: string; Status: string; Labels: Record<string, string> | null }
 
@@ -27,6 +28,7 @@ export function containerRows(containers: InnerContainer[]): ContainerRow[] {
 
 /** A running sandbox's containers, asked of its own Docker. */
 export async function sandboxContainers(name: string): Promise<ContainerRow[]> {
+  if (!hasDocker(name)) return []
   return containerRows(await innerDocker(name).listContainers({ all: true }) as unknown as InnerContainer[])
 }
 

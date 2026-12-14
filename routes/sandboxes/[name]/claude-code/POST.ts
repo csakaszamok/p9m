@@ -1,5 +1,7 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
+import { hasDocker } from '../../../../services/capabilities'
+import { noDockerResponse } from '../../../../services/noDocker'
 import { claudeCodeInfo } from '../../../../services/claudeCode'
 import { claudeCodeUp, errorTail } from '../../../../services/claudeCodeUp'
 
@@ -25,6 +27,7 @@ export default async (req: Request): Promise<Response> => {
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
   try { await getOwnedSandbox(p, name) } catch { return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404, headers }) }
+  if (!hasDocker(name)) return noDockerResponse()
   try {
     await claudeCodeUp(name)
   } catch (err) {

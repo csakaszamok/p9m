@@ -1,5 +1,7 @@
 import { filesRoute } from '../../../../services/filesRoute'
 import { sandboxContainers } from '../../../../services/sandboxContainers'
+import { hasDocker } from '../../../../services/capabilities'
+import { noDockerResponse } from '../../../../services/noDocker'
 
 export const openapi = {
   mcp: { name: 'list_sandbox_containers' },
@@ -13,4 +15,4 @@ export const openapi = {
   },
 }
 
-export default (req: Request): Promise<Response> => filesRoute(req, async c => Response.json({ containers: await sandboxContainers(c.name) }))
+export default (req: Request): Promise<Response> => filesRoute(req, async c => hasDocker(c.name) ? Response.json({ containers: await sandboxContainers(c.name) }) : noDockerResponse())

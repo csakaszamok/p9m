@@ -5,6 +5,8 @@ import { approveDevice, claimDevice, denyDevice, deviceByUserCode, releaseDevice
 import { getOwnedSandbox } from '../../services/access'
 import { dockerAccessState, regenerateCerts } from '../../services/dockerAccess'
 import { createSandboxRequest } from '../../services/sandboxCreate'
+import { hasDocker } from '../../services/capabilities'
+import { NO_DOCKER } from '../../services/noDocker'
 
 export default async (req: Request): Promise<Response> => {
   const session = pageSession(req)
@@ -71,6 +73,7 @@ export default async (req: Request): Promise<Response> => {
 
 /** Docker access on (new certificates) unless it is; the error page when it fails */
 async function withDockerAccess(name: string, status: string): Promise<Response | null> {
+  if (!hasDocker(name)) return messagePage(`Claude Code cannot use this sandbox: ${NO_DOCKER}.`, 409, 'error')
   if (dockerAccessState(name) === 'ready') return null
   try {
     // A sandbox in deep sleep has no containers to restart: the new certificates load when it wakes

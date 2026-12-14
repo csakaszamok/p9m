@@ -29,6 +29,10 @@ vi.mock('../../services/sandbox', () => ({
 vi.mock('../../services/sandboxCreate', () => ({
   createSandboxRequest: vi.fn(async () => Response.json({ name: 'p9m-k3x9q2' }, { status: 201 })),
 }))
+// Every sandbox runs Docker unless a test says otherwise
+let docker = true
+const noDocker = new Set<string>()
+vi.mock('../../services/capabilities', () => ({ hasDocker: vi.fn((n: string) => docker && !noDocker.has(n)) }))
 vi.mock('../../services/claudeCode', () => ({
   addClaudeCodeKey: vi.fn(() => ({ added: true })),
   ensureClaudeCode: vi.fn(async () => {}),
@@ -172,6 +176,16 @@ describe('GET /desktop/choose', () => {
     expect(html).not.toContain('secret')
   })
 
+  it('a sandbox of theirs without Docker is not offered', async () => {
+    const s = await started()
+    noDocker.add('p9m-off')
+    try {
+      const html = await (await page(s.id, cookie('alice@example.com'))).text()
+      expect(html).toContain('<option value="p9m-shop"')
+      expect(html).not.toContain('p9m-off')
+    } finally { noDocker.clear() }
+  })
+
   it('another signed-in user, the admin too: a 404 page naming none of the owner\'s sandboxes', async () => {
     const s = await started()
     for (const c of [cookie('bob@example.com'), cookie('admin', 'admin')]) {
@@ -195,6 +209,19 @@ describe('GET /desktop/choose', () => {
 })
 
 describe('POST /desktop/choose', () => {
+  it('a picked sandbox without Docker: 409, still pending, no key added, nothing started', async () => {
+    const s = await started()
+    docker = false
+    try {
+      const res = await choose({ id: s.id, sandbox: 'p9m-shop' })
+      expect(res.status).toBe(409)
+      expect(await res.text()).toContain('this sandbox runs no Docker')
+      expect(sessionById(s.id)?.status).toBe('pending')
+      expect(addClaudeCodeKey).not.toHaveBeenCalled()
+      expect(ensureClaudeCode).not.toHaveBeenCalled()
+    } finally { docker = true }
+  })
+
   it('from another site: 403, the request stays pending', async () => {
     const s = await started()
     const res = await choose({ id: s.id, sandbox: 'p9m-shop' }, cookie('alice@example.com'), 'https://evil.example.org')

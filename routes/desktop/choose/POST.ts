@@ -9,6 +9,8 @@ import { addCreatedSandbox, tokenIsLive } from '../../../services/tokens'
 import { addClaudeCodeKey } from '../../../services/claudeCode'
 import { claudeCodeUp, errorTail } from '../../../services/claudeCodeUp'
 import { rawNameOf } from '../../../services/naming'
+import { hasDocker } from '../../../services/capabilities'
+import { NO_DOCKER } from '../../../services/noDocker'
 
 export default async (req: Request): Promise<Response> => {
   const session = pageSession(req)
@@ -52,6 +54,11 @@ export default async (req: Request): Promise<Response> => {
       try { sandbox = await getOwnedSandbox({ sub: session.sub, role: 'user', via: 'session' }, fullSandboxName(picked)) } catch {
         releaseSession(id)
         return chooseMessage('You cannot open a Claude session in this sandbox.', 403, 'error')
+      }
+      // The session runs in its claude-code container, on the sandbox's Docker
+      if (!hasDocker(sandbox.name)) {
+        releaseSession(id)
+        return chooseMessage(`A Claude session cannot run in this sandbox: ${NO_DOCKER}.`, 409, 'error')
       }
       name = sandbox.name
       asleep = sandbox.status !== 'running'

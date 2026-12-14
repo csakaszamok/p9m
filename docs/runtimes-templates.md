@@ -45,7 +45,22 @@ What differs from `kata`:
 - A copy keeps its runtime: a `qemu` sandbox is copied into a `qemu` sandbox. The inner Docker's data does not move between runtimes: an existing `dind` sandbox stays `dind`.
 - **Backups of `qemu` sandboxes are not available yet** ([Backups](backups.md)).
 
-**Runtimes** are `runtimes/<name>.yaml`: a `description`, the sandbox's own `docker_compose` (the DinD container, frps, socat, and their Traefik and Sablier labels) and an optional `daemon_json`. **Templates** are directories, `templates/<name>/`:
+**Runtimes** are `runtimes/<name>.yaml`: a `description`, the sandbox's own `docker_compose` (the DinD container, frps, socat, and their Traefik and Sablier labels) and an optional `daemon_json`.
+
+**Capabilities.** A runtime file may say what the runtime provides, in an optional `capabilities` block:
+
+```yaml
+capabilities:
+  docker: true      # an inner dockerd: TLS :2376, Docker access, templates, docker_data, labels
+  apps: labels      # where app addresses come from: labels (the inner Docker) | declared (the user's port list)
+```
+
+- Without the block, a runtime is `docker: true, apps: labels`: every runtime so far, and a custom one in `RUNTIMES_DIR` written before the block existed.
+- `docker: false` needs `apps: declared`. A runtime file that breaks this, or has a value other than those above, is refused like any invalid runtime file: it is not listed.
+- A sandbox keeps the capabilities it was created with (`p9m.docker` and `p9m.apps` on its sandbox container). Editing or removing the runtime file later does not change an existing sandbox; a sandbox made before capabilities existed is a Docker sandbox.
+- On a runtime with `docker: false`, a sandbox can only be made from a template without services (`empty`), and the routes that need its Docker (Docker keys, export, project link, containers, volumes, the log stream, Claude Code) answer 409 `this sandbox runs no Docker`. No runtime shipped with Purgatorium has `docker: false` yet.
+
+**Templates** are directories, `templates/<name>/`:
 
 - `compose.yaml` (required): the stack deployed into the sandbox's own Docker on creation, a plain compose file.
 - `template.yaml` (optional, every field optional): `description` (default: the directory name), `before_script` (JavaScript run on create; what it returns becomes `${variables}` for both compose files and the sandbox's `extras`, e.g. a generated password), `idle_timeout` (Go duration, default `30m`: how long a sandbox may go without HTTP traffic before it sleeps; a create request can override it), `deep_sleep_after` (default `7d`), `inner_project_name` (default `inner`).

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { loadRuntime, listRuntimes } from '../../services/runtimeLoader'
+import { loadRuntime, listRuntimes, parseCapabilities, DOCKER_CAPABILITIES } from '../../services/runtimeLoader'
 import { STOP_GRACE } from '../../services/imageMigration'
 
 const DIR = path.join(process.cwd(), 'runtimes')
@@ -176,5 +176,40 @@ describe('the sandbox keeps /opt, /root, /home and /srv in named volumes', () =>
     const root = name === 'qemu' ? '/vm/rootfs' : ''
     expect(sb.volumes).toEqual(expect.arrayContaining([`sandbox_opt:${root}/opt`, `sandbox_root:${root}/root`, `sandbox_home:${root}/home`, `sandbox_srv:${root}/srv`]))
     expect(Object.keys((r.docker_compose as { volumes: Record<string, unknown> }).volumes)).toEqual(expect.arrayContaining(['docker_data', 'sandbox_opt', 'sandbox_root', 'sandbox_home', 'sandbox_srv']))
+  })
+})
+
+describe('capabilities', () => {
+  for (const name of ['sysbox', 'kata', 'qemu', 'dind']) {
+    it(`${name} is a Docker runtime`, () => {
+      expect(loadRuntime(name, DIR).capabilities).toEqual({ docker: true, apps: 'labels' })
+    })
+    // A stamp (p9m.docker, p9m.apps) goes into this map at create
+    it(`${name} writes its sandbox labels as a map`, () => {
+      const labels = servicesOf(name).sandbox.labels
+      expect(labels && typeof labels === 'object' && !Array.isArray(labels)).toBe(true)
+    })
+  }
+
+  it('no block: Docker and labels', () => {
+    expect(parseCapabilities(undefined, 'x')).toEqual(DOCKER_CAPABILITIES)
+    expect(DOCKER_CAPABILITIES).toEqual({ docker: true, apps: 'labels' })
+  })
+  it('docker: false with apps: declared', () => {
+    expect(parseCapabilities({ docker: false, apps: 'declared' }, 'x')).toEqual({ docker: false, apps: 'declared' })
+  })
+  it('docker: false needs apps: declared', () => {
+    expect(() => parseCapabilities({ docker: false }, 'x')).toThrow(/x: docker: false needs apps: declared/)
+  })
+  it('apps is labels or declared', () => {
+    expect(() => parseCapabilities({ apps: 'containers' }, 'x')).toThrow(/x: apps must be labels or declared/)
+  })
+
+  it('a runtime file with the block is read; one with a bad block is left out of the list', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-caps-'))
+    fs.writeFileSync(path.join(tmp, 'vm.yaml'), 'description: vm\ncapabilities: { docker: false, apps: declared }\ndocker_compose: {}\n')
+    fs.writeFileSync(path.join(tmp, 'bad.yaml'), 'description: bad\ncapabilities: { docker: false }\ndocker_compose: {}\n')
+    expect(loadRuntime('vm', tmp).capabilities.docker).toBe(false)
+    expect(listRuntimes(tmp).map(r => r.name)).toEqual(['vm'])
   })
 })

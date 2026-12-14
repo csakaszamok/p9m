@@ -2,6 +2,8 @@ import { allowFields, type AllowFields } from '../../../services/appProbe'
 import { appsDomain } from '../../../services/domains'
 import { requirePrincipal } from '../../../services/principal'
 import { getOwnedSandbox } from '../../../services/access'
+import { hasDocker } from '../../../services/capabilities'
+import { noDockerResponse } from '../../../services/noDocker'
 import { sleepTimes } from '../../../services/sleepTimes'
 import { publicTcpPorts, rememberedTcpPorts } from '../../../services/tcpNames'
 import { sleepSettingsOf } from '../../../services/sleepSettings'
@@ -47,6 +49,8 @@ export default async (req: Request): Promise<Response> => {
     // Whether each app answers (only a running sandbox is asked; never through Traefik/Sablier)
     // The Docker client keys only when asked for: a private key in an answer goes into an agent's context and transcript
     const withKeys = new URL(req.url).searchParams.get('include_keys') === 'true'
+    // The keys are the sandbox Docker's: one without Docker has none
+    if (withKeys && !hasDocker(sandbox.name)) return noDockerResponse()
     const { app_services, ca_cert, client_cert, client_key, ...info } = sandbox as typeof sandbox & { ca_cert?: string; client_cert?: string; client_key?: string }
     if (withKeys) Object.assign(info, { ca_cert, client_cert, client_key })
     // apps_stale (from getSandbox): frps or its inner Docker did not answer just now, these are the apps it last had

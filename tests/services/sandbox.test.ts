@@ -359,6 +359,44 @@ describe('sandbox service', () => {
   // ${…} that Purgatorium itself fills in; anything else is left for docker compose
   const OURS = /\$\{(name|raw_name|template_name|runtime_name|compose_source|created_at|host_users_dir|host_domain|frp_token|frps_api_auth|idle_timeout|deep_sleep_after|owner|demo_password|cpus|memory|disk_mb|sleep_prune|subnet|ip_range|dns_ip|portainer_[a-z_]+)\}/
 
+  // What its runtime provides, kept with the sandbox: an edited or removed runtime file does not change it
+  it("stamps a new sandbox with its runtime's capabilities", async () => {
+    vi.mocked(fs.writeFileSync).mockClear()
+    await sandboxService.createSandbox('cap1', false)
+    const labels = (yaml.load(written('p9m-cap1', 'docker-compose.yml')!) as { services: { sandbox: { labels: Record<string, string> } } }).services.sandbox.labels
+    expect(labels['p9m.docker']).toBe('true')
+    expect(labels['p9m.apps']).toBe('labels')
+  }, 60000)
+
+  // A runtime that runs no Docker: no Docker certificates, daemon.json, inner folder or inner stack
+  it('a Docker-free sandbox gets no Docker certificates, daemon.json or inner stack', async () => {
+    const real = await vi.importActual<typeof import('fs')>('fs')
+    const dir = real.mkdtempSync(require('path').join(require('os').tmpdir(), 'p9m-runtimes-'))
+    const sysbox = real.readFileSync('./runtimes/sysbox.yaml', 'utf8').replace(/^daemon_json:[\s\S]*?(?=^docker_compose:)/m, '')
+    real.writeFileSync(`${dir}/vm.yaml`, `capabilities: { docker: false, apps: declared }\n${sysbox}`)
+    vi.stubEnv('RUNTIMES_DIR', dir)
+    try {
+      vi.mocked(fs.writeFileSync).mockClear(); vi.mocked(fs.mkdirSync).mockClear(); vi.mocked(composeUpInner).mockClear()
+      await sandboxService.createSandbox('nd1', true, undefined, undefined, 'admin', 'starter', 'vm')
+      const writes = vi.mocked(fs.writeFileSync).mock.calls.map(c => String(c[0]).replace(/\\/g, '/')).filter(p => p.includes('/p9m-nd1/'))
+      expect(writes.some(p => p.includes('/certs/'))).toBe(false)
+      expect(writes.some(p => p.endsWith('/daemon.json'))).toBe(false)
+      expect(writes.some(p => p.includes('/inner/'))).toBe(false)
+      expect(vi.mocked(fs.mkdirSync).mock.calls.some(c => String(c[0]).endsWith('/p9m-nd1/inner'))).toBe(false)
+      expect(composeUpInner).not.toHaveBeenCalled()
+      const labels = (yaml.load(written('p9m-nd1', 'docker-compose.yml')!) as { services: { sandbox: { labels: Record<string, string> } } }).services.sandbox.labels
+      expect(labels['p9m.docker']).toBe('false')
+    } finally { vi.stubEnv('RUNTIMES_DIR', './runtimes') }
+  }, 60000)
+
+  it('a Docker sandbox still gets them', async () => {
+    vi.mocked(fs.writeFileSync).mockClear()
+    await sandboxService.createSandbox('nd2', false, undefined, undefined, 'admin', 'empty', 'sysbox')
+    const writes = vi.mocked(fs.writeFileSync).mock.calls.map(c => String(c[0]).replace(/\\/g, '/')).filter(p => p.includes('/p9m-nd2/'))
+    expect(writes.some(p => p.endsWith('/certs/server/cert.pem'))).toBe(true)
+    expect(writes.some(p => p.endsWith('/daemon.json'))).toBe(true)
+  }, 60000)
+
   it("gives a new sandbox's frps API a password, which socat's health check uses", async () => {
     vi.mocked(fs.writeFileSync).mockClear()
     await sandboxService.createSandbox('fa1', false)

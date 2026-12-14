@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- **Runtimes can declare that they run no Docker** (an optional `capabilities` block in a runtime file: `docker`, `apps`). Nothing changes for existing runtimes and sandboxes: without the block a runtime runs Docker, as every runtime does today. A sandbox keeps what its runtime declared when it was created. Image migration and the stop grace now follow a sandbox's runtime rather than its image tag's suffix, so two runtimes on the same kind of image no longer mix up. See [Runtimes and templates](https://csakaszamok.github.io/p9m/latest/runtimes-templates/).
+
 ### Fixed
 
 - The Claude desktop app's **Open a Claude session** page could not scroll: with many sandboxes the list ran off the screen, and the last ones could not be picked. The sign-in pages now scroll when they are taller than the window. The page lists your sandboxes in a dropdown, with **Open** beside it, instead of a button each.

@@ -90,6 +90,10 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
   // e.g. the empty template: no services, so no starter stack
   const templateServices = (loadTemplate(templateName).compose as { services?: unknown }).services
   const hasServices = !!templateServices && typeof templateServices === 'object' && Object.keys(templateServices).length > 0
+  // A template's services run on the sandbox's Docker: a runtime without one takes only a template without services
+  if (hasServices && listRuntimes().find(r => r.name === runtimeName)?.capabilities?.docker === false) {
+    return Response.json({ error: 'this runtime runs no Docker: only the empty template' }, { status: 400 })
+  }
   const innerStack = hasServices && create_inner_stack !== false
   let sshKeys: string[] | undefined
   if (ssh_keys !== undefined) {

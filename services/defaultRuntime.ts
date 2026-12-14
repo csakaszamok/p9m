@@ -53,11 +53,11 @@ export async function runtimeMissing(name: string, env: NodeJS.ProcessEnv = proc
   const oci = ociRuntimeOf(name)
   if (!oci) return null
   if (!(await hostRuntimes()).includes(oci)) {
-    if (name === 'sysbox') return 'sysbox is not installed on this host (no sysbox-runc runtime in Docker): install sysbox (the privileged dind runtime is for development only: ALLOWED_RUNTIMES=sysbox,dind)'
+    if (oci === 'sysbox-runc') return 'sysbox is not installed on this host (no sysbox-runc runtime in Docker): install sysbox (the privileged dind runtime is for development only: ALLOWED_RUNTIMES=sysbox,dind)'
     if (name === 'kata') return 'Kata is not installed on this host (no kata runtime in Docker): run scripts/install-kata.sh (needs KVM)'
     return `${name} is not installed on this host (no ${oci} runtime in Docker)`
   }
-  if (name === 'sysbox') {
+  if (oci === 'sysbox-runc') {
     const version = await sysboxVersion()
     return version && !sysboxNewEnough(version) ? `sysbox ${versionText(version)} on this host is too old: the sandbox image needs ${versionText(MIN_SYSBOX)} or newer, upgrade sysbox` : null
   }
