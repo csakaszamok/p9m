@@ -44,6 +44,15 @@ describe('ui/activate.js', () => {
     expect(actions.children).toMatchObject([{ className: 'busy', disabled: true, textContent: 'Creating the sandbox…' }])
   })
 
+  it('/desktop/choose: the dropdown\'s pick goes too, and the busy text is the picked sandbox\'s', () => {
+    const { form, actions } = run(async () => {})
+    const pick = { name: 'sandbox', value: 'p9m-zmmwiv', selectedOptions: [{ dataset: { busy: 'Waking zmmwiv…' } }] }
+    ;(actions as unknown as Record<string, unknown>).querySelectorAll = (s: string) => s === 'select' ? [pick] : []
+    form.fire('submit', { submitter: { name: 'open', value: '1', dataset: { busy: 'Opening…', busyPick: '' } } })
+    expect(form.children).toMatchObject([{ type: 'hidden', name: 'open', value: '1' }, { type: 'hidden', name: 'sandbox', value: 'p9m-zmmwiv' }])
+    expect(actions.children).toMatchObject([{ className: 'busy', textContent: 'Waking zmmwiv…' }])
+  })
+
   it('the busy button counts the seconds waited', () => {
     let t = 0
     const { form, actions, second } = run(async () => {}, () => t)

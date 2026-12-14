@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Fixed
+
+- The Claude desktop app's **Open a Claude session** page could not scroll: with many sandboxes the list ran off the screen, and the last ones could not be picked. The sign-in pages now scroll when they are taller than the window. The page lists your sandboxes in a dropdown, with **Open** beside it, instead of a button each.
+
 ## [0.21.23] - 2026-12-13
 
 Upgrading from 0.21.22: `docker compose pull && docker compose up -d`, then rerun the Claude desktop app's install line once on each computer. Sessions saved in the app before that fail until it is rerun.
