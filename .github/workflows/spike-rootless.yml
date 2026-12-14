@@ -1,0 +1,37 @@
+name: Spike rootless sysbox
+
+# Throwaway: rootless Docker inside a Sysbox sandbox (spike/rootless-sysbox only)
+on:
+  push:
+    branches: ['spike/rootless-sysbox']
+
+permissions:
+  contents: read
+
+jobs:
+  spike:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SYSBOX_VERSION: 0.7.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install sysbox
+        run: |
+          deb="sysbox-ce_${SYSBOX_VERSION}.linux_amd64.deb"
+          wget -q "https://github.com/nestybox/sysbox/releases/download/v${SYSBOX_VERSION}/$deb"
+          docker rm -f $(docker ps -aq) 2>/dev/null || true
+          sudo apt-get update -q
+          sudo apt-get install -y -q jq "./$deb"
+          docker info --format '{{json .Runtimes}}' | jq -e 'has("sysbox-runc")'
+      - name: Spike (host defaults)
+        run: bash spike/rootless-sysbox/run.sh 2>&1 | tee spike-default.log
+      - name: Spike (unprivileged user namespaces not restricted by AppArmor)
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bash spike/rootless-sysbox/run.sh 2>&1 | tee spike-userns.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spike-logs
+          path: spike-*.log
