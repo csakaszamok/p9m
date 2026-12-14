@@ -233,18 +233,22 @@ details { margin-top: 12px }
 .created { background: var(--ok-bg); border: 1px solid var(--ok-line); border-radius: 8px; padding: 12px; margin: 12px 0 }
 .copy { display: flex; gap: 8px; margin-top: 8px }
 .copy code { flex: 1; background: var(--code-bg); padding: 6px 8px; border-radius: 6px; word-break: break-all }
-body.login { display: flex; align-items: center; justify-content: center; min-height: 100vh; background: var(--login-bg); overflow: hidden }
+/* Centred while it fits (the card's auto margins), scrolled when it is taller than the window: never cut off at the top */
+body.login { display: flex; box-sizing: border-box; min-height: 100vh; margin: 0; padding: 24px 0; background: var(--login-bg); overflow-x: hidden }
 body.login .heat { position: fixed; left: 50%; bottom: -35vh; width: 130vw; height: 70vh; transform: translateX(-50%); pointer-events: none;
                    background: radial-gradient(ellipse at center, rgba(255,110,40,.20), rgba(255,80,20,.06) 45%, transparent 70%) }
-body.login .card { position: relative; z-index: 1; background: var(--login-card); backdrop-filter: blur(6px); border: 1px solid rgba(255,140,60,.14);
+body.login .card { position: relative; z-index: 1; margin: auto; background: var(--login-card); backdrop-filter: blur(6px); border: 1px solid rgba(255,140,60,.14);
                    border-radius: 16px; padding: 32px; width: min(380px, 92vw); box-shadow: 0 20px 60px rgba(0,0,0,.5) }
 body.login .logo { display: block; margin-bottom: 12px; filter: drop-shadow(0 0 8px rgba(255,120,30,.45)) }
 body.login h1 { margin: 0 }
 body.login form button { margin-top: 14px }
 body.login .actions { display: flex; flex-wrap: wrap; gap: 8px }
-/* /desktop/choose: New sandbox and one button per sandbox, one under the other */
+/* /desktop/choose: New sandbox, then a dropdown of the user's sandboxes with Open beside it */
 body.login .actions.choose { flex-direction: column; align-items: stretch; margin-top: 14px }
 body.login .actions.choose button { margin-top: 0; text-align: left }
+body.login .actions.choose .pick { display: flex; gap: 8px }
+body.login .actions.choose .pick select { flex: 1; min-width: 0 }
+body.login .actions.choose .pick button { flex: none; text-align: center }
 body.login .approve-warn { margin: 14px 0 0; padding: 10px 12px; border: 1px solid rgba(249,115,22,.55); border-left-width: 4px; border-radius: 8px; background: rgba(249,115,22,.1); color: var(--accent-text); font-weight: 600; font-size: .92em }
 body.login .capacity { margin: 14px 0 }
 body.login .agents { margin-top: 16px; font-size: .9em }

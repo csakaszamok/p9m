@@ -164,11 +164,14 @@ describe('GET /desktop/choose', () => {
     const html = await res.text()
     expect(html).toContain('<form method="post" action="/desktop/choose" data-activate>')
     expect(html).toContain(`name="id" value="${s.id}"`)
-    expect(html).toContain('name="sandbox" value="p9m-shop"')
-    expect(html).toContain('>shop<')
-    expect(html).toContain('name="sandbox" value="p9m-off"')
-    expect(html).toContain('deep sleep')
-    expect(html).toContain('name="new" value="1"')
+    // A dropdown of their sandboxes, none picked at first (an Open without a pick is held by the browser), and Open
+    expect(html).toContain('<select name="sandbox" required')
+    expect(html).toContain('<option value="" selected disabled>')
+    expect(html).toMatch(/<option value="p9m-shop" data-busy="Opening shop…">shop — running<\/option>/)
+    expect(html).toMatch(/<option value="p9m-off" data-busy="Waking off…">off — deep sleep<\/option>/)
+    expect(html).toContain('name="open" value="1" data-busy="Opening…" data-busy-pick')
+    // New sandbox needs no pick
+    expect(html).toMatch(/name="new" value="1" formnovalidate/)
     expect(html).toContain('New sandbox')
     expect(html).not.toContain('secret')
   })
@@ -178,7 +181,7 @@ describe('GET /desktop/choose', () => {
     noDocker.add('p9m-off')
     try {
       const html = await (await page(s.id, cookie('alice@example.com'))).text()
-      expect(html).toContain('name="sandbox" value="p9m-shop"')
+      expect(html).toContain('<option value="p9m-shop"')
       expect(html).not.toContain('p9m-off')
     } finally { noDocker.clear() }
   })

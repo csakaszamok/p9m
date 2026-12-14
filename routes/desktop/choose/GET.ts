@@ -34,17 +34,26 @@ export default async (req: Request): Promise<Response> => {
   // Only those with a Docker: the session runs in their claude-code container
   const mine = (await visibleSandboxStates({ sub: session.sub, role: 'user', via: 'session' }))
     .filter(sb => hasDocker(sb.name)).sort((a, b) => a.name.localeCompare(b.name))
-  const buttons = mine.map(sb => {
+  // A dropdown, however many there are (a button each ran off the page); none picked at first, so Open picks nothing by
+  // mistake (the browser holds it back until one is chosen)
+  const options = mine.map(sb => {
     const raw = rawNameOf(sb.name) ?? sb.name
-    return `<button name="sandbox" value="${escapeHtml(sb.name)}" data-busy="${escapeHtml(sb.status === 'running' ? `Opening ${raw}…` : `Waking ${raw}…`)}"><b>${escapeHtml(raw)}</b> <span class="muted">${label(sb.status)}</span></button>`
-  }).join('\n      ')
+    return `<option value="${escapeHtml(sb.name)}" data-busy="${escapeHtml(sb.status === 'running' ? `Opening ${raw}…` : `Waking ${raw}…`)}">${escapeHtml(raw)} — ${label(sb.status)}</option>`
+  }).join('\n          ')
+  const pick = mine.length ? `<div class="pick">
+        <select name="sandbox" required aria-label="One of your sandboxes">
+          <option value="" selected disabled>One of your sandboxes…</option>
+          ${options}
+        </select>
+        <button name="open" value="1" data-busy="Opening…" data-busy-pick>Open</button>
+      </div>` : ''
   return choosePage(`<form method="post" action="/desktop/choose" data-activate>
     <input type="hidden" name="id" value="${escapeHtml(id)}">
     <p>The Claude desktop app on your computer asks to open a session. Pick the sandbox it runs in: the app's SSH key gets into that sandbox's claude-code container, and its token reaches the sandbox.</p>
     <p class="approve-warn">Pick only if you just chose the p9m session item in the Claude desktop app yourself. Never pick for a link someone sent you.</p>
     <div class="actions choose">
-      <button class="primary" name="new" value="1" data-busy="Creating the sandbox…">New sandbox</button>
-      ${buttons}
+      <button class="primary" name="new" value="1" formnovalidate data-busy="Creating the sandbox…">New sandbox</button>
+      ${pick}
     </div>
   </form>`)
 }
