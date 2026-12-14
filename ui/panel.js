@@ -573,7 +573,7 @@
     const running = volRoot ? (ctx.volume?.containers || []).filter(u => u.running) : []
     const warning = running.length ? `<p class="warn files-warn">${running.map(u => esc(userName(u))).join(', ')} ${running.length === 1 ? 'is' : 'are'} running and using this volume: a copy of a database's files taken while it runs may not be consistent, and changes here may surprise it. Stop the app first for that.</p>` : ''
     const note = volRoot ? "A volume of an app in this sandbox's own Docker; it is kept over a deep sleep. Uploaded files belong to root (readable by everyone)."
-      : ctx.docker === false ? `Only ${d.roots.join(', ')} are shown here. Kept over a deep sleep: these, /usr and /var; anything outside them (a /data folder) is not.`
+      : ctx.docker === false ? `Only ${d.roots.join(', ')} are shown here. Kept over a deep sleep: these, /usr and /var; the rest of the machine's root is read-only.`
       : "Only /root, /home, /srv and /opt are shown: they are kept over a deep sleep. The apps' own data is under Volumes."
     return `<div class="files-roots">${rootChips(d.roots, volRoot ? 'volumes' : root, ctx)}</div>
       ${warning}

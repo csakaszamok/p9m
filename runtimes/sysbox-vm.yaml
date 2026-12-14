@@ -18,6 +18,10 @@ docker_compose:
       # systemd wants its runtime folders on tmpfs (the env p9m's units read is in /run). Not Docker's defaults (noexec,
       # 1777): /tmp runs what is unpacked there (go test, installers, JNI libraries), /run is systemd's 0755
       tmpfs: ["/run:mode=755,exec", /run/lock, "/tmp:mode=1777,exec"]
+      # Only the kept folders below (and the tmpfs above) can be written: a folder made at the root (/data) would be the
+      # container's own, lost when it is made anew (deep sleep, image upgrade) and in no backup. Read-only, the write
+      # fails at once instead
+      read_only: true
       environment:
         FRP_SERVER_ADDR: "${name}-frps"
         FRP_SERVER_PORT: "65000"
@@ -31,8 +35,8 @@ docker_compose:
         - "${sandbox_dir}/ssh-host-keys:/etc/ssh/host-keys"
         # The declared ports, as frpc proxy files (ports/p9m.toml): frpc takes them in and reloads on a change
         - "${sandbox_dir}/ports:/etc/p9m/ports:ro"
-        # These folders survive a deep sleep, a recreated container and an image upgrade, as on a VM (anything outside
-        # them is the container's own, gone when it is made anew): seeded from
+        # These folders survive a deep sleep, a recreated container and an image upgrade, as on a VM (the rest of the
+        # root is read-only): seeded from
         # the image once, then the machine's own (its OS updates too)
         - sandbox_etc:/etc
         - sandbox_usr:/usr
