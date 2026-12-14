@@ -39,7 +39,7 @@ import { parseComposeText } from './composeCache'
 import { hashPassword } from './registryAuth'
 import { ownHostTaken, uiHost } from './uiHost'
 import { userHost } from './userHost'
-import { listProjectVolumes, exportVolume, removeVolume, stopProjectContainers, removeProjectContainers } from './project'
+import { listProjectVolumes, exportVolume, volumeExcludes, removeVolume, stopProjectContainers, removeProjectContainers } from './project'
 import { allocateSubnet, subnetsInCompose, subnetPool, type SubnetBlock } from './subnetPool'
 import { LOG_ROTATION, withLogLimits } from './logMigration'
 import { defaultTemplateName } from './defaultTemplate'
@@ -646,12 +646,6 @@ function forgetQuietly(name: string): void {
 // waiting. At most 4 at a time; the others wait their turn
 const archiving = concurrency(4)
 
-/**
- * /p9m:teleport's secrets, as paths in docker_data: in the inner Docker's volumes folder, or beside a qemu sandbox's
- * Docker image file (its guest bind-mounts that folder over the volume). Both are always left out, whatever the runtime
- * says, so a compose file that cannot be read never lets them through
- */
-export const SECRETS_IN_DOCKER_DATA = ['./claude_secrets', './volumes/claude_secrets']
 
 async function archive(name: string): Promise<string> {
   if (!SANDBOX_NAME.test(name)) throw new Error(`Invalid sandbox name: ${name}`)
@@ -674,7 +668,7 @@ async function archive(name: string): Promise<string> {
   fs.mkdirSync(dest, { mode: 0o700 })
   fs.mkdirSync(`${dest}/volumes`)
   // A project teleported into the sandbox keeps its secrets in the inner Docker's claude_secrets volume: never archived
-  for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volume.endsWith('_docker_data') ? SECRETS_IN_DOCKER_DATA : [])
+  for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volumeExcludes(volume))
   // Regular files only, nothing the sandbox could have planted (setuid files, devices, links). Nor what would not fit a
   // sandbox put back by hand: a hold (it could not start), and its backups, which go once they were kept long enough
   // after the delete; nor the claude-code container's authorized_keys: deleting took the sandbox off every token's list,

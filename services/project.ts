@@ -13,6 +13,22 @@ export async function listProjectVolumes(project: string): Promise<string[]> {
 
 /** Stream a volume's contents as tar.gz into destFile via a throwaway alpine container. */
 /** A volume as a .tar.gz; `exclude`: paths in it (./…) left out. */
+/**
+ * /p9m:teleport's secrets, as paths in docker_data: in the inner Docker's volumes folder, or beside a qemu sandbox's
+ * Docker image file (its guest bind-mounts that folder over the volume). Both are always left out, whatever the runtime
+ * says, so a compose file that cannot be read never lets them through
+ */
+export const SECRETS_IN_DOCKER_DATA = ['./claude_secrets', './volumes/claude_secrets']
+/** A VM's apt cache, /var/tmp and journal: rebuilt or not needed, often large. */
+export const VM_VAR_CACHES = ['./cache/apt', './tmp', './log/journal']
+
+/** What an archive leaves out of a sandbox's volume (tar --exclude, relative to the volume), by its name. */
+export function volumeExcludes(volume: string): string[] {
+  if (volume.endsWith('_docker_data')) return SECRETS_IN_DOCKER_DATA
+  if (volume.endsWith('_sandbox_var')) return VM_VAR_CACHES
+  return []
+}
+
 export function exportVolume(volume: string, destFile: string, exclude: string[] = []): Promise<void> {
   return new Promise((resolve, reject) => {
     const out = fs.createWriteStream(destFile)

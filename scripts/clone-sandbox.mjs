@@ -26,6 +26,15 @@ const TAR_RUN = ['run', '--rm', '-i', '--network', 'none', '--cap-add', 'SYS_ADM
  * archived. In the inner Docker's volumes folder, or beside a qemu sandbox's Docker image file: both, whatever the runtime
  */
 export const SECRETS_IN_DOCKER_DATA = ['./claude_secrets', './volumes/claude_secrets']
+/** A VM's apt cache, /var/tmp and journal (sandbox_var): rebuilt or not needed, often large */
+const VM_VAR_CACHES = ['./cache/apt', './tmp', './log/journal']
+
+/** What a copy leaves out of a volume, by its suffix (as services/project.ts volumeExcludes) */
+export function volumeExcludes(suffix) {
+  if (suffix === 'docker_data') return SECRETS_IN_DOCKER_DATA
+  if (suffix === 'sandbox_var') return VM_VAR_CACHES
+  return []
+}
 
 const run = promisify(execFile)
 const die = (message, code = 1) => { console.error(`clone-sandbox: ${message}`); process.exit(code) }
@@ -150,7 +159,7 @@ async function pack(name, opts) {
       const suffix = volume.slice(name.length + 1)
       const file = `${suffix}.tar.gz`
       console.log(`Saving ${suffix}...`)
-      const digest = await packVolume(volume, path.join(dir, file), suffix === 'docker_data' ? SECRETS_IN_DOCKER_DATA : [])
+      const digest = await packVolume(volume, path.join(dir, file), volumeExcludes(suffix))
       files.push({ suffix, file, sha256: digest, size: fs.statSync(path.join(dir, file)).size })
     }
     // A visit to its address wakes it: what was saved may then be half written
