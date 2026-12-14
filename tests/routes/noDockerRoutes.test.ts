@@ -31,14 +31,14 @@ vi.mock('../../services/sandboxLogs', () => ({
 
 type Handler = (r: Request) => Promise<Response>
 const HANDLERS: Record<string, Handler> = {
-  'docker-keys/POST.ts': (await import('../../routes/sandboxes/[name]/docker-keys/POST.ts')).default,
-  'export/POST.ts': (await import('../../routes/sandboxes/[name]/export/POST.ts')).default,
-  'project-link/POST.ts': (await import('../../routes/sandboxes/[name]/project-link/POST.ts')).default,
-  'claude-code/POST.ts': (await import('../../routes/sandboxes/[name]/claude-code/POST.ts')).default,
-  'containers/GET.ts': (await import('../../routes/sandboxes/[name]/containers/GET.ts')).default,
-  'volumes/GET.ts': (await import('../../routes/sandboxes/[name]/volumes/GET.ts')).default,
-  'logs/stream/GET.ts': (await import('../../routes/sandboxes/[name]/logs/stream/GET.ts')).default,
-  'GET.ts': (await import('../../routes/sandboxes/[name]/GET.ts')).default,
+  'docker-keys/POST.ts': (await import('../../routes/sandboxes/[name]/docker-keys/POST')).default,
+  'export/POST.ts': (await import('../../routes/sandboxes/[name]/export/POST')).default,
+  'project-link/POST.ts': (await import('../../routes/sandboxes/[name]/project-link/POST')).default,
+  'claude-code/POST.ts': (await import('../../routes/sandboxes/[name]/claude-code/POST')).default,
+  'containers/GET.ts': (await import('../../routes/sandboxes/[name]/containers/GET')).default,
+  'volumes/GET.ts': (await import('../../routes/sandboxes/[name]/volumes/GET')).default,
+  'logs/stream/GET.ts': (await import('../../routes/sandboxes/[name]/logs/stream/GET')).default,
+  'GET.ts': (await import('../../routes/sandboxes/[name]/GET')).default,
 }
 const route = async (p: string) => HANDLERS[p]
 const call = async (file: string, method: string, path: string, name = 'p9m-vm') => (await route(file))(new Request(`http://localhost/sandboxes/${name}${path}`, {
