@@ -25,7 +25,7 @@ export async function defaultRuntime(env: NodeJS.ProcessEnv = process.env): Prom
 }
 
 /** The OCI runtime a runtime's sandbox service asks Docker for (sysbox-runc, kata), or null: none (dind) or an unknown runtime. */
-function ociRuntimeOf(name: string): string | null {
+export function ociRuntimeOf(name: string): string | null {
   try {
     const services = loadRuntime(name).docker_compose.services as Record<string, { runtime?: unknown }> | undefined
     const runtime = services?.sandbox?.runtime
