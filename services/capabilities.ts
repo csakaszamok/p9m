@@ -30,6 +30,15 @@ export function capabilitiesOf(name: string, deps: { composePath?: string } = {}
   return capabilitiesOfStamp(labelOf(sandbox, 'p9m.docker'), labelOf(sandbox, 'p9m.apps'))
 }
 
+/**
+ * A sandbox's stamp as the list and details give it: docker, and where its apps come from as app_source (the details'
+ * apps is its list of app links, and the console's search reads it as one).
+ */
+export function metaCapabilities(labels: Record<string, string> | undefined): { docker: boolean; app_source: 'labels' | 'declared' } {
+  const c = capabilitiesOfStamp(labels?.['p9m.docker'], labels?.['p9m.apps'])
+  return { docker: c.docker, app_source: c.apps }
+}
+
 /** The p9m.docker and p9m.apps stamp's values as capabilities; anything but a whole, valid stamp is Docker and labels. */
 export function capabilitiesOfStamp(docker: unknown, apps: unknown): RuntimeCapabilities {
   if (docker === 'true' && (apps === 'labels' || apps === 'declared')) return { docker: true, apps }

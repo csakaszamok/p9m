@@ -236,6 +236,43 @@ async function loadContainers(name) {
   }
 }
 
+// A VM sandbox (no Docker) as the list knows it: its Files have no Volumes
+const dockerOf = name => sandboxes.find(s => s.name === name)?.docker !== false
+
+// A VM sandbox's Ports editor (GET/PUT /sandboxes/:name/ports). What is typed and not saved yet is kept as a draft, so
+// a refresh of the details (which renders the panel anew) does not lose it
+const portsDraft = new Map()
+const portRows = form => [...form.querySelectorAll('[data-ports-row]')].map(tr => Object.fromEntries(['port', 'name', 'type', 'access', 'allow'].map(k => [k, tr.querySelector(`[name=${k}]`).value])))
+async function loadPorts(name) {
+  const box = $('[data-panel] [data-ports]')
+  if (!box) return
+  try {
+    const { ports } = await api(`/sandboxes/${encodeURIComponent(name)}/ports`)
+    if (selected === name && box.isConnected) box.innerHTML = P9mPanel.portsEditor(portsDraft.get(name) ?? ports, {})
+  } catch (e) { if (box.isConnected) box.innerHTML = `<p class="error">${esc(e.message)}</p>` }
+}
+function portsChanged(form) {
+  if (selected) portsDraft.set(selected, portRows(form))
+  const status = form.querySelector('[data-ports-status]'); if (status) status.hidden = true
+}
+async function savePorts(form) {
+  const name = selected
+  const error = form.querySelector('[data-ports-error]'), status = form.querySelector('[data-ports-status]')
+  error.hidden = true; status.hidden = true
+  const button = form.querySelector('[data-ports-save]'); button.disabled = true
+  try {
+    const r = await api(`/sandboxes/${encodeURIComponent(name)}/ports`, { method: 'PUT', body: JSON.stringify({ ports: P9mPanel.portsFromForm(portRows(form)) }) })
+    portsDraft.delete(name)
+    const running = sandboxes.find(s => s.name === name)?.status === 'running'
+    status.textContent = running && !r.applied ? 'Saved, but the sandbox did not take them in: restart it to use them.'
+      : running ? 'Saved: the links follow in a few seconds.' : 'Saved: they are used when the sandbox wakes.'
+    status.hidden = false
+    if (selected === name) setTimeout(() => { if (selected === name) void showPanel(name) }, 3000)
+  } catch (e) {
+    error.textContent = e.message; error.hidden = false
+  } finally { button.disabled = false }
+}
+
 // The Registry tab: the sandbox's images and their secret-scan results
 async function loadRegistry(name) {
   const box = $('[data-panel] [data-registry]')
@@ -331,7 +368,7 @@ async function loadFiles(name, path = filesAt.get(name) || '/root') {
       const volumes = await listVolumes(name)
       if (selected !== name || !box.isConnected) return
       filesAt.set(name, 'volumes')
-      box.innerHTML = P9mPanel.volumesView({ volumes }, { name, now: Date.now(), roots: filesListing?.roots })
+      box.innerHTML = P9mPanel.volumesView({ volumes }, { name, now: Date.now(), roots: filesListing?.roots, docker: dockerOf(name) })
       return
     }
     const [d, volumes] = await Promise.all([api(`${filesBase(name)}?path=${encodeURIComponent(path)}`),
@@ -339,7 +376,7 @@ async function loadFiles(name, path = filesAt.get(name) || '/root') {
     if (selected !== name || !box.isConnected) return
     filesAt.set(name, d.path); filesListing = d
     const volume = volumes?.find(v => d.path === v.path || d.path.startsWith(`${v.path}/`))
-    box.innerHTML = P9mPanel.filesView(d, { name, now: Date.now(), volume })
+    box.innerHTML = P9mPanel.filesView(d, { name, now: Date.now(), volume, docker: dockerOf(name) })
   } catch (e) {
     // A folder removed meanwhile (or in a terminal): back to /root
     if (path !== '/root' && /^No such|^Not a folder/.test(e.message)) { filesAt.delete(name); return loadFiles(name, '/root') }
@@ -604,7 +641,8 @@ async function showPanel(name) {
   }
   renderedName = name
   renderedJSON = sJSON
-  panel.innerHTML = P9mPanel.renderPanel(s, { isAdmin, me, shortName, tab: panelTab, protocol: location.protocol, simple: simpleView() })
+  panel.innerHTML = P9mPanel.renderPanel(s, { isAdmin, me, shortName, tab: panelTab, protocol: location.protocol, simple: simpleView(), docker: s.docker !== false, apps: s.app_source })
+  if (s.app_source === 'declared') void loadPorts(name)
   if (panelTab === 'registry') void loadRegistry(name)
   if (panelTab === 'containers') void loadContainers(name)
   if (panelTab === 'files') void loadFiles(name)
@@ -904,6 +942,20 @@ async function submitSleep(ev) {
   } finally { btn.disabled = false }
 }
 
+// The runtimes and templates as the server listed them (a runtime's docker: false is a VM)
+const catalogs = new Map()
+// A runtime without Docker (a VM) starts with the empty template, and has no stack to deploy
+function applyRuntime() {
+  const form = $('[data-new-form]')
+  const vm = (catalogs.get('/runtimes') || []).find(r => r.name === form.runtime.value)?.docker === false
+  const tpl = form.template
+  if (vm && [...tpl.options].some(o => o.value === 'empty')) { tpl.value = 'empty'; void showTemplateStack('empty') }
+  tpl.disabled = vm
+  form.create_inner_stack.disabled = vm
+  if (vm) form.create_inner_stack.checked = false
+  $('[data-vm-hint]').hidden = !vm
+}
+
 // Fills a select from GET /runtimes or /templates once, with the server's default selected. A runtime that cannot run
 // here (missing) says why in its option and is not preselected: the first one that can run is, if the default cannot
 async function fillCatalog(sel, path) {
@@ -912,6 +964,7 @@ async function fillCatalog(sel, path) {
     const items = await api(path)
     const ok = t => !t.missing
     const chosen = items.find(t => t.default && ok(t)) ?? items.find(ok)
+    catalogs.set(path, items)
     sel.innerHTML = items.map(t => `<option value="${esc(t.name)}"${t === chosen ? ' selected' : ''}>${esc(t.name)} — ${esc(t.description)}${t.missing ? ` (cannot run here: ${esc(t.missing)})` : ''}</option>`).join('')
   } catch { sel.innerHTML = '<option value="">default</option>' }
 }
@@ -940,6 +993,7 @@ async function openNewDialog() {
   // An empty name (not one kept from a failed create) gets a generated one, selected: typing replaces it
   const named = $('[data-new-form]').elements.name.value ? null : suggestName()
   await Promise.all([fillCatalog($('[data-runtimes]'), '/runtimes'), fillCatalog($('[data-templates]'), '/templates')])
+  applyRuntime()
   const tpl = $('[data-templates]').value
   if (shownTemplate !== tpl) await showTemplateStack(tpl)
   await named
@@ -963,7 +1017,9 @@ async function submitNew(ev) {
   const form = ev.target
   const data = Object.fromEntries(new FormData(form))
   const body = { name: data.name, create_inner_stack: form.create_inner_stack.checked }
-  if (data.template) body.template = data.template
+  // Disabled (a VM's empty template) is not in the form's data
+  if (form.template.disabled) body.template = form.template.value
+  else if (data.template) body.template = data.template
   if (data.runtime) body.runtime = data.runtime
   if (data.cpus) body.cpus = data.cpus
   if (data.memory) body.memory = data.memory
@@ -994,6 +1050,7 @@ async function submitNew(ev) {
     if (dlg.open) { err.textContent = `${data.name}: ${e.message}`; err.hidden = false; return }
     for (const [k, v] of Object.entries(draft.values)) { const el = form.elements[k]; if (el && el.type !== 'checkbox') el.value = v }
     form.create_inner_stack.checked = draft.inner
+    applyRuntime()
     err.textContent = e.message; err.hidden = false
     dlg.showModal()
     return
@@ -1049,6 +1106,12 @@ function initSandboxes() {
     if ('filesVolumes' in b.dataset) return void loadFiles(selected, 'volumes')
     if (b.dataset.filesDelete) return void deleteFile(b.dataset.filesDelete)
     if (b.dataset.mountRemove) return void changeMount(null, b.dataset.mountRemove)
+    if ('portsAdd' in b.dataset) { const form = b.closest('[data-ports-form]'); form.querySelector('tbody').insertAdjacentHTML('beforeend', P9mPanel.portRow()); return void portsChanged(form) }
+    if ('portsRemove' in b.dataset) {
+      const form = b.closest('[data-ports-form]'); b.closest('[data-ports-row]').remove()
+      if (!form.querySelector('[data-ports-row]')) form.querySelector('tbody').insertAdjacentHTML('beforeend', P9mPanel.portRow())
+      return void portsChanged(form)
+    }
     if (b.dataset.backupNow !== undefined) return void changeBackups('', 'POST', {}, () => `${shortName(selected)} will be backed up now.`)
     if (b.dataset.show !== undefined) {
       const s = b.parentElement.querySelector('[data-secret]'); s.hidden = !s.hidden; b.textContent = s.hidden ? 'show' : 'hide'
@@ -1062,6 +1125,16 @@ function initSandboxes() {
   // Resources: a host folder to mount; the target's placeholder shows the default (/mnt/<last part of the host path>)
   $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-mount-form]')) { e.preventDefault(); void changeMount(e.target) } })
   $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-app-names-form]')) { e.preventDefault(); void saveAppNames(e.target) } })
+  $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-ports-form]')) { e.preventDefault(); void savePorts(e.target) } })
+  // The Ports editor: tcp shows that its address needs no sign-in, invited asks who; every change is kept as a draft
+  $('[data-panel]').addEventListener('input', e => { const form = e.target.closest('[data-ports-form]'); if (form) portsChanged(form) })
+  $('[data-panel]').addEventListener('change', e => {
+    const form = e.target.closest('[data-ports-form]'); if (!form) return
+    const row = e.target.closest('[data-ports-row]')
+    if (e.target.name === 'type') row.querySelector('[data-ports-tcp-warning]').hidden = e.target.value !== 'tcp'
+    if (e.target.name === 'access') row.querySelector('[name=allow]').hidden = e.target.value !== 'invited'
+    portsChanged(form)
+  })
   $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-backup-on], [data-backup-off], [data-backup-restore]')) { e.preventDefault(); void submitBackups(e.target) } })
   $('[data-panel]').addEventListener('input', e => {
     if (!e.target.matches('[data-mount-form] [name=host]')) return
@@ -1074,13 +1147,14 @@ function initSandboxes() {
   $('[data-panel]').addEventListener('drop', e => { const z = e.target.closest('[data-files]'); if (!z) return; e.preventDefault(); z.classList.remove('drop'); void dropped(e.dataTransfer).then(uploadFiles, err => filesStatus(`Could not read what was dropped: ${err.message}`, true)) })
   $('[data-panel]').addEventListener('keydown', e => {
     const t = e.target.closest('[role="tab"]'); if (!t) return
-    const ids = P9mPanel.TABS.map(([id]) => id), i = ids.indexOf(t.dataset.tab)
+    const ids = [...$('[data-panel]').querySelectorAll('[role="tab"]')].map(b => b.dataset.tab), i = ids.indexOf(t.dataset.tab)
     const next = { ArrowRight: ids[(i + 1) % ids.length], ArrowLeft: ids[(i - 1 + ids.length) % ids.length], Home: ids[0], End: ids[ids.length - 1] }[e.key]
     if (next) { e.preventDefault(); selectTab(next, true) }
   })
   $('[data-new]').addEventListener('click', openNewDialog)
   $('[data-new-form]').addEventListener('submit', submitNew)
   $('[data-templates]').addEventListener('change', e => showTemplateStack(e.target.value))
+  $('[data-runtimes]').addEventListener('change', applyRuntime)
   $('[data-sleep-form]').addEventListener('submit', submitSleep)
   $('[data-resource-form]').addEventListener('submit', submitResources)
   initTokenDialog()

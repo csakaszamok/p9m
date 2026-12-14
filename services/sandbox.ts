@@ -14,7 +14,7 @@ import bcrypt from 'bcryptjs'
 import { generateCertBundle } from './tls'
 import { loadTemplate } from './templateLoader'
 import { loadRuntime } from './runtimeLoader'
-import { capabilitiesOfStamp, stampCapabilities } from './capabilities'
+import { metaCapabilities, stampCapabilities } from './capabilities'
 import { writePorts } from './declaredPorts'
 import { appEntriesOffline, appHostsFromCompose } from './appUrls'
 import { waitForTunnels } from './tunnelWait'
@@ -195,7 +195,7 @@ function deepSleepMeta(name: string): SandboxMeta | null {
     const compose = parseComposeText(fs.readFileSync(composePath, 'utf8')) as { services?: { sandbox?: { labels?: Record<string, string> } } } | null
     labels = compose?.services?.sandbox?.labels ?? {}
   } catch { /* unreadable compose: report without template info */ }
-  return { name, template: readLabel(labels, 'template') ?? '', runtime: readLabel(labels, 'runtime') ?? '', compose: readLabel(labels, 'compose') === 'edited' ? 'edited' : 'template', ssh: readLabel(labels, 'ssh') === 'true', owner: readLabel(labels, 'owner') ?? 'admin', status: 'deep_sleep', container_id: '', created_at: readLabel(labels, 'created_at') ?? '', ...capabilitiesOfStamp(readLabel(labels, 'docker'), readLabel(labels, 'apps')) }
+  return { name, template: readLabel(labels, 'template') ?? '', runtime: readLabel(labels, 'runtime') ?? '', compose: readLabel(labels, 'compose') === 'edited' ? 'edited' : 'template', ssh: readLabel(labels, 'ssh') === 'true', owner: readLabel(labels, 'owner') ?? 'admin', status: 'deep_sleep', container_id: '', created_at: readLabel(labels, 'created_at') ?? '', ...metaCapabilities(labels) }
 }
 
 function deepSleepingSandboxes(live: SandboxMeta[]): SandboxMeta[] {

@@ -1071,7 +1071,8 @@ describe('deep-sleeping sandboxes in the API', () => {
 
   it('lists a container-less sandbox dir as deep_sleep', async () => {
     const list = await sandboxService.listSandboxes()
-    expect(list).toEqual([expect.objectContaining({ name, status: 'deep_sleep', template: 'dind-standard', owner: 'alice@example.com', tunnel_urls: [] })])
+    expect(list).toEqual([expect.objectContaining({ name, status: 'deep_sleep', template: 'dind-standard', owner: 'alice@example.com', tunnel_urls: [], docker: true, app_source: 'labels' })])
+    expect(list[0]).not.toHaveProperty('apps')
   })
 
   // Counting for the quota needs states and owners only: the full list asks every running sandbox's inner Docker
