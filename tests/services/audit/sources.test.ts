@@ -6,7 +6,8 @@ import path from 'path'
 // Events that are not one request's: sign-ins, here; the others beside their own tests (terminalServer, registry,
 // backup scheduler and upkeep, registryGc, sandbox)
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-sources-'))
-vi.stubEnv('HUB_NAMES_FILE', path.join(tmp, 'hub-names.json'))
+// Not stubbed: afterEach's unstubAllEnvs would take it away, and rememberName would write to /app/data
+process.env.HUB_NAMES_FILE = path.join(tmp, 'hub-names.json')
 vi.mock('../../../services/oidc', async orig => ({ ...(await orig<object>()), finishLogin: vi.fn() }))
 
 const { tempAuditLog } = await import('../../helpers/auditLog')
@@ -57,6 +58,13 @@ describe('login.admin (adminSignIn)', () => {
     const evs = await log.events()
     expect(evs.map(e => e.detail?.why)).toEqual([...Array(FREE_FAILURES).fill('bad password'), 'throttled', 'off'])
     expect(evs.every(e => e.outcome === 'denied')).toBe(true)
+  })
+
+  it('a user name that is a p9m token is never recorded: anonymous', async () => {
+    await adminSignIn('1.1.1.1', 'p9m_SECRETTOKEN', 'pw', wrong, new LoginLimiter())
+    const [ev] = await log.events()
+    expect(ev).toMatchObject({ action: 'login.admin', outcome: 'denied', actor: { sub: 'anonymous' } })
+    expect(await log.text()).not.toContain('p9m_SECRETTOKEN')
   })
 
   it('the user name is cut to 100 characters; the channel is the request\'s', async () => {

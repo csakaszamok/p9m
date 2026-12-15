@@ -86,9 +86,14 @@ describe('attachTerminals', () => {
       expect(await log.text()).not.toContain('s3cret-cookie')
     })
 
-    it('terminal.refused: denied, the status and why', async () => {
+    it.each([
+      [403, 'Cross-site request rejected', 'denied'],
+      [401, 'Sign in first', 'denied'],
+      [429, 'At most 4 terminals at once', 'failed'],
+      [404, 'Sandbox not found: p9m-a1', 'failed'],
+    ] as const)('terminal.refused %i: the outcome its status gives, the status and why', async (status, reason, outcome) => {
       server = http.createServer((_req, res) => res.end('ok'))
-      attachTerminals(server, { check: async () => ({ ok: false as const, status: 403 as const, reason: 'Cross-site request rejected' }), run: vi.fn() })
+      attachTerminals(server, { check: async () => ({ ok: false as const, status, reason }), run: vi.fn() })
       await new Promise<void>(r => server!.listen(0, '127.0.0.1', r))
       const port = (server.address() as net.AddressInfo).port
       await new Promise<void>(resolve => {
@@ -96,7 +101,7 @@ describe('attachTerminals', () => {
         c.on('data', () => {}); c.on('close', () => resolve()); c.on('error', () => {})
       })
       const [ev] = await until(1)
-      expect(ev).toMatchObject({ action: 'terminal.refused', outcome: 'denied', status: 403, actor: { sub: 'anonymous' }, target: { kind: 'sandbox', name: 'p9m-a1' }, detail: { why: 'Cross-site request rejected' } })
+      expect(ev).toMatchObject({ action: 'terminal.refused', outcome, status, actor: { sub: 'anonymous' }, target: { kind: 'sandbox', name: 'p9m-a1' }, detail: { why: reason } })
     })
   })
 })

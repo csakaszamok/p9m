@@ -77,6 +77,17 @@ describe('GET /v2/auth, the audit log', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   })
 
+  it('a refused login with a user name that is no registry user: anonymous, nothing typed recorded', async () => {
+    expect((await get(req('repository:shop/todo:pull', 'p9m_SECRETTOKEN:'))).status).toBe(401)
+    expect((await get(req('repository:shop/todo:pull', 'p9m_SECRETTOKEN:p9m_unknown'))).status).toBe(401)
+    const evs = await log.events()
+    expect(evs.map(e => [e.action, e.outcome, e.actor])).toEqual([
+      ['registry.login', 'denied', { sub: 'anonymous' }],
+      ['registry.login', 'denied', { sub: 'anonymous' }],
+    ])
+    expect(await log.text()).not.toContain('SECRETTOKEN')
+  })
+
   it('a bad password: registry.login denied, the password nowhere', async () => {
     expect((await get(req('repository:shop/todo:pull', 'shop:wrong-secret'))).status).toBe(401)
     const [ev] = await log.events()

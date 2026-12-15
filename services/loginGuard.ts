@@ -113,9 +113,10 @@ export async function adminSignIn(address: string, user: string, password: strin
   return null
 }
 
-// The audit log: the user name typed (cut), never the password; why, when it was refused
+// The audit log: the user name typed (cut), never the password, nor a name that is a token; why, when it was refused
 function adminEvent(address: string, user: string, why?: 'bad password' | 'throttled' | 'off'): void {
-  signInEvent('login.admin', address, { sub: user.slice(0, 100) || ANONYMOUS.sub, via: 'session' }, why ? 'denied' : 'ok', why)
+  const actor: Actor = !user || user.startsWith('p9m_') ? ANONYMOUS : { sub: user.slice(0, 100), via: 'session' }
+  signInEvent('login.admin', address, actor, why ? 'denied' : 'ok', why)
 }
 
 function signInEvent(action: string, address: string, actor: Actor, outcome: Outcome, why?: string): void {

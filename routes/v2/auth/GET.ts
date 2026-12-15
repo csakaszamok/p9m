@@ -20,36 +20,37 @@ const unauthorized = () => Response.json(
 )
 
 /**
- * Who the Basic credentials are: the admin token, a p9m token (any user name), or a sandbox's registry password; and
- * the actor for the audit log (refused: the user name given, cut).
+ * Who the Basic credentials are: the admin token, a p9m token (any user name), or a sandbox's registry password; and,
+ * made only when an event is recorded, the actor for the audit log. Refused: the user name only when it is a registry
+ * user, else anonymous (a client may put a token in the user field).
  */
-async function whoIs(authHeader: string): Promise<{ who: Who | null; actor: Actor }> {
+async function whoIs(authHeader: string): Promise<{ who: Who | null; actor: () => Actor }> {
   const decoded = Buffer.from(authHeader.slice(6), 'base64').toString('utf8')
   const i = decoded.indexOf(':')
-  if (i === -1) return { who: null, actor: ANONYMOUS }
+  if (i === -1) return { who: null, actor: () => ANONYMOUS }
   const user = decoded.slice(0, i), password = decoded.slice(i + 1)
   const admin = process.env.ADMIN_TOKEN
-  if (admin && isAdminToken(password, admin)) return { who: { kind: 'admin' }, actor: { sub: 'admin', role: 'admin', via: 'admin-token' } }
-  const named = user.slice(0, 100) || ANONYMOUS.sub
+  if (admin && isAdminToken(password, admin)) return { who: { kind: 'admin' }, actor: () => ({ sub: 'admin', role: 'admin', via: 'admin-token' }) }
+  const refused = (via: 'token' | 'registry-password') => (): Actor => registryHashOf(user) ? { sub: user, via } : ANONYMOUS
   if (password.startsWith('p9m_')) {
     const t = resolveToken(password)
-    if (!t || t.creator) return { who: null, actor: { sub: named, via: 'token' } } // a creator token is no registry credential
-    const actor: Actor = { sub: t.owner, role: 'user', via: 'token', ...(t.id ? { token_id: t.id } : {}), ...(t.sandbox ? { scope: t.sandbox } : {}) }
+    if (!t || t.creator) return { who: null, actor: refused('token') } // a creator token is no registry credential
+    const actor = (): Actor => ({ sub: t.owner, role: 'user', via: 'token', ...(t.id ? { token_id: t.id } : {}), ...(t.sandbox ? { scope: t.sandbox } : {}) })
     return { who: t.sandbox ? { kind: 'sandbox', raw: rawNameOf(t.sandbox) ?? t.sandbox } : { kind: 'owner', owner: t.owner }, actor }
   }
   const hash = registryHashOf(user)
-  if (!(hash && await verifyPassword(password, hash))) return { who: null, actor: { sub: named, via: 'registry-password' } }
+  if (!(hash && await verifyPassword(password, hash))) return { who: null, actor: refused('registry-password') }
   const sandbox = sandboxName(user)
-  return { who: { kind: 'sandbox', raw: user }, actor: { sub: sandboxOwner(sandbox) ?? named, via: 'registry-password', scope: sandbox } }
+  return { who: { kind: 'sandbox', raw: user }, actor: () => ({ sub: sandboxOwner(sandbox) ?? user, via: 'registry-password', scope: sandbox }) }
 }
 
 /** The audit log: never awaited. */
-function record(req: Request, action: string, outcome: Outcome, status: number, actor: Actor, repository?: string): void {
+function record(req: Request, action: string, outcome: Outcome, status: number, actor: () => Actor, repository?: string): void {
   try {
     const ctx = auditContext()
     const ip = ctx?.ip ?? clientIp(req)
     void recordEvent({
-      action, outcome, status, channel: ctx?.channel ?? 'api', actor,
+      action, outcome, status, channel: ctx?.channel ?? 'api', actor: actor(),
       ...(ip ? { ip: ip.slice(0, 100) } : {}),
       ...(repository ? { detail: { repository: repository.slice(0, 512) } } : {}),
     })
@@ -63,9 +64,9 @@ export default audited('GET v2/auth', async (req: Request): Promise<Response> =>
   const scope = url.searchParams.getAll('scope').join(' ')
   const auth = req.headers.get('Authorization') ?? ''
   let who: Who
-  let actor: Actor = ANONYMOUS
+  let actor = (): Actor => ANONYMOUS
   if (!auth) who = { kind: 'anonymous' }
-  else if (!auth.startsWith('Basic ')) { record(req, 'registry.login', 'denied', 401, ANONYMOUS); return unauthorized() }
+  else if (!auth.startsWith('Basic ')) { record(req, 'registry.login', 'denied', 401, actor); return unauthorized() }
   else {
     // A wrong password is an error, never a silent anonymous pull
     const found = await whoIs(auth)

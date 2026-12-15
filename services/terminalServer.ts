@@ -5,7 +5,7 @@ import { runTerminal } from './terminalSession'
 import type { TerminalResume } from './terminalResume'
 import { clientAddress } from './loginGuard'
 import { recordEvent } from './audit/index'
-import { ANONYMOUS } from './audit/event'
+import { ANONYMOUS, outcomeOf } from './audit/event'
 import type { Actor, Detail, Outcome } from './audit/event'
 import { sandboxOwner } from './audit/owner'
 
@@ -43,7 +43,7 @@ export function attachTerminals(server: Server, deps: Deps = { check: checkTermi
       console.log(`[terminal] ${req.url}: refused ${gate.status} (${gate.reason}); origin=${req.headers.origin ?? '-'} host=${req.headers.host ?? '-'}`)
       // Only for a terminal's URL: any other upgrade is no terminal refused
       const name = nameIn(req.url)
-      if (name) record('terminal.refused', 'denied', ANONYMOUS, name, { why: gate.reason.slice(0, 200) }, gate.status)
+      if (name) record('terminal.refused', outcomeOf(gate.status), ANONYMOUS, name, { why: gate.reason.slice(0, 200) }, gate.status)
       if (!socket.destroyed) socket.end(`HTTP/1.1 ${gate.status} ${gate.reason.replace(/[\r\n]/g, ' ')}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
       return
     }
