@@ -506,7 +506,8 @@ form:has([name="when"][value="cron"]:checked) :is(.bk-weekly, .bk-time) { displa
 .audit-filter { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 10px; margin: 0 0 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line-2) }
 .audit-filter label { flex: 1 1 130px; margin: 6px 0 0; color: var(--muted); font-size: 12.5px }
 .audit-filter .actions { display: flex; gap: 8px; margin-top: 6px }
-.audit-grid td { vertical-align: top }
+/* baseline: the monospace action lines up with the rest of the row */
+.audit-grid td { vertical-align: baseline }
 /* break-word, not anywhere: an address keeps its column wide enough to read when the table scrolls sideways */
 .audit-grid td:nth-child(2), .audit-target { overflow-wrap: break-word; min-width: 11em }
 .audit-time, .audit-grid td:last-child { white-space: nowrap }
@@ -522,8 +523,30 @@ form:has([name="when"][value="cron"]:checked) :is(.bk-weekly, .bk-time) { displa
 .audit-more { display: flex; justify-content: center; margin-top: 10px }
 /* A sandbox's Activity, in its panel's Details tab */
 .audit-activity { margin-top: 16px }
-.audit-activity-table td:nth-child(2) { overflow-wrap: anywhere }
+.audit-activity-list { margin: 0 0 8px; padding: 0; list-style: none; font-size: 13px }
+.audit-activity-list li { padding: 6px 0; border-bottom: 1px solid var(--line-3) }
+.audit-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px }
+.audit-line .audit-outcome { margin-left: auto }
+.audit-who { overflow-wrap: break-word }
 @media (max-width: 560px) {
   .audit-filter label { flex-basis: 40% }
-  .audit-activity-table td.audit-time { white-space: normal }
+}
+/* Where the table no longer fits (the page's own width: the rail open or not): each event stacked (time and outcome,
+   the action, who, the target), no sideways scroll */
+.audit { container: audit / inline-size }
+@container audit (max-width: 760px) {
+  .audit-list { overflow-x: visible }
+  .audit-grid thead { display: none }
+  .audit-grid tr.audit-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "time outcome" "action action" "who who" "target target";
+                             gap: 2px 12px; padding: 8px 10px; border-bottom: 1px solid var(--line-3) }
+  .audit-grid tr.audit-row > td { display: block; padding: 0; border: 0; min-width: 0 }
+  .audit-grid tr.audit-row > td:nth-child(1) { grid-area: time }
+  .audit-grid tr.audit-row > td:nth-child(2) { grid-area: who; color: var(--muted) }
+  .audit-grid tr.audit-row > td:nth-child(3) { grid-area: action; white-space: normal; overflow-wrap: anywhere }
+  .audit-grid tr.audit-row > td:nth-child(4) { grid-area: target }
+  .audit-grid tr.audit-row > td:nth-child(5) { grid-area: outcome; text-align: right }
+  .audit-grid tr.audit-detail, .audit-grid tr.audit-message { display: block }
+  .audit-grid tr.audit-detail > td, .audit-grid tr.audit-message > td { display: block }
+  .audit-fields { grid-template-columns: minmax(0, 1fr) }
+  .audit-fields dd { margin-bottom: 4px }
 }

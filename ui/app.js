@@ -351,23 +351,38 @@ function submitBackups(form) {
 
 // ---------- the Details tab's Activity (the admin's): the sandbox's latest audit events ----------
 const activityShown = new Map() // sandbox → its events as last read, shown at once when the panel is rendered again
-let activityRead = null // the sandbox whose events were read since its panel opened: each read is itself recorded, so once
+// The sandbox read since its panel opened (each read is itself recorded, so once), and that read's error: kept, with a
+// Retry, until the panel closes; the panel's refresh does not ask again by itself
+let activityRead = null, activityFailed = null
 async function loadActivity(name) {
   const box = () => selected === name ? $('[data-panel] [data-activity]') : null
   if (!box() || !window.P9mAudit) return
-  if (activityShown.has(name)) P9mAudit.fillActivity(box(), activityShown.get(name), name)
-  if (activityRead === name) return
+  const read = activityRead === name
+  const { show, fetch } = P9mAudit.activityStep({ read, failed: read ? activityFailed : null, cached: activityShown.has(name) })
+  if (show === 'events') P9mAudit.fillActivity(box(), activityShown.get(name), name)
+  if (show === 'error') P9mAudit.activityError(box(), activityFailed)
+  if (!fetch) return
   activityRead = name
+  activityFailed = null
   try {
     // More than ten: the admin's own reads of this list are left out of it
     const { events } = await api(`/sandboxes/${encodeURIComponent(name)}/audit?limit=30`)
     activityShown.set(name, events)
     if (box()) P9mAudit.fillActivity(box(), events, name)
   } catch (e) {
-    if (activityRead === name) activityRead = null // asked again the next time the tab is shown
+    if (e.message === 'signed out' || activityRead !== name) return
     // Only this section says so: the rest of the panel stays as it is
-    if (e.message !== 'signed out' && box() && !activityShown.has(name)) P9mAudit.activityError(box(), e.message)
+    activityFailed = e.message
+    if (box()) P9mAudit.activityError(box(), e.message)
   }
+}
+function retryActivity() {
+  if (!selected) return
+  activityRead = null
+  activityFailed = null
+  const box = $('[data-panel] [data-activity]')
+  if (box) box.replaceChildren(Object.assign(document.createElement('h3'), { textContent: 'Activity' }), Object.assign(document.createElement('p'), { className: 'muted', textContent: 'Loading…' }))
+  void loadActivity(selected)
 }
 
 // ---------- the Files tab: the sandbox's own files (/root, /home, /srv, /opt) and its apps' volumes ----------
@@ -628,6 +643,7 @@ function openDrawer(name) {
 function closeDrawer() {
   selected = null
   activityRead = null
+  activityFailed = null
   renderedName = null
   renderedJSON = null
   $('[data-drawer]').hidden = true
@@ -1134,6 +1150,7 @@ function initSandboxes() {
       if (!form.querySelector('[data-ports-row]')) form.querySelector('tbody').insertAdjacentHTML('beforeend', P9mPanel.portRow())
       return void portsChanged(form)
     }
+    if (b.dataset.activityRetry !== undefined) return retryActivity()
     if (b.dataset.backupNow !== undefined) return void changeBackups('', 'POST', {}, () => `${shortName(selected)} will be backed up now.`)
     if (b.dataset.show !== undefined) {
       const s = b.parentElement.querySelector('[data-secret]'); s.hidden = !s.hidden; b.textContent = s.hidden ? 'show' : 'hide'

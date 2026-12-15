@@ -132,6 +132,23 @@ describe("the panel's Activity", () => {
     const list = [ev(30, 'sandbox.audit.read'), ...Array.from({ length: 12 }, (_, i) => ev(29 - i, 'sandbox.start'))]
     expect(A.activityOf(list).map((e: { seq: number }) => e.seq)).toEqual([29, 28, 27, 26, 25, 24, 23, 22, 21, 20])
   })
+  it('an empty list says why: nothing at all, or only the hidden reads', () => {
+    expect(A.activityEmpty([])).toBe('Nothing recorded yet.')
+    expect(A.activityEmpty([{ seq: 3, action: 'sandbox.audit.read' }, { seq: 2, action: 'sandbox.audit.read' }])).toBe('No recent activity.')
+    expect(A.activityEmpty([{ seq: 3, action: 'sandbox.start' }])).toBe(null)
+  })
+  it('what a render of the panel does: read once per opening, a failure stays until Retry', () => {
+    // Opened: Loading… and the read
+    expect(A.activityStep({ read: false, failed: null, cached: false })).toEqual({ show: 'loading', fetch: true })
+    // Opened again later: the last list at once, and a fresh read
+    expect(A.activityStep({ read: false, failed: null, cached: true })).toEqual({ show: 'events', fetch: true })
+    // A refresh while the read is on its way, or after it
+    expect(A.activityStep({ read: true, failed: null, cached: false })).toEqual({ show: 'loading', fetch: false })
+    expect(A.activityStep({ read: true, failed: null, cached: true })).toEqual({ show: 'events', fetch: false })
+    // It failed: the error (with Retry) on every refresh, never a read by itself
+    expect(A.activityStep({ read: true, failed: 'HTTP 500', cached: false })).toEqual({ show: 'error', fetch: false })
+    expect(A.activityStep({ read: true, failed: 'HTTP 500', cached: true })).toEqual({ show: 'error', fetch: false })
+  })
   it('the link to the rest: the page filtered to that target', () => {
     expect(A.pageLink('p9m-shop')).toBe('/settings/audit?target=p9m-shop')
   })

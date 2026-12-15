@@ -93,6 +93,16 @@
 
   /** A sandbox's Activity: its ten latest events, without the admin's own looks at this list (each is recorded). */
   const activityOf = events => events.filter(e => e.action !== 'sandbox.audit.read').slice(0, ACTIVITY)
+  /** Why the list is empty: no event at all, or only those reads; null when it is not. */
+  const activityEmpty = events => !events.length ? 'Nothing recorded yet.' : activityOf(events).length ? null : 'No recent activity.'
+  /**
+   * What a render of the panel shows (loading, events, error) and whether it reads the list. read: it was read (or is
+   * being read) since the panel opened; failed: that read's error, kept until Retry (no read by itself while it is open).
+   */
+  function activityStep({ read, failed, cached }) {
+    if (failed) return { show: 'error', fetch: false }
+    return { show: cached ? 'events' : 'loading', fetch: !read }
+  }
   const pageLink = target => `${PAGE}?${queryOf({ target })}`
 
   // ---------- the DOM: built with createElement and textContent only ----------
@@ -142,32 +152,39 @@
   }
 
   function messageRow(doc, text, cls = 'muted') {
-    return el(doc, 'tr', {}, el(doc, 'td', { colspan: '5', cls, text }))
+    return el(doc, 'tr', { cls: 'audit-message' }, el(doc, 'td', { colspan: '5', cls, text }))
   }
 
-  /** A sandbox's Activity in its panel: time, who, action, outcome; the link to the rest of the log. */
+  /** A sandbox's Activity in its panel: two lines an event (time, action, outcome; then who), the link to the rest of the log. */
   function fillActivity(box, events, name) {
     const doc = box.ownerDocument
     const list = activityOf(events)
     const kids = [el(doc, 'h3', { text: 'Activity' })]
-    if (!list.length) kids.push(el(doc, 'p', { cls: 'muted', text: 'Nothing recorded yet.' }))
+    const empty = activityEmpty(events)
+    if (empty) kids.push(el(doc, 'p', { cls: 'muted', text: empty }))
     else {
-      const tbody = el(doc, 'tbody')
+      const ul = el(doc, 'ul', { cls: 'audit-activity-list' })
       for (const e of list) {
         const t = timeOf(e.at)
-        const time = el(doc, 'td', { cls: 'audit-time', text: t.text })
+        const time = el(doc, 'span', { cls: 'audit-time', text: t.text })
         if (t.title) time.title = t.title
-        tbody.append(el(doc, 'tr', {}, time, whoCell(doc, e), el(doc, 'td', { cls: 'audit-action', text: e.action ?? '' }), el(doc, 'td', {}, outcomeSpan(doc, e.outcome))))
+        const who = el(doc, 'div', { cls: 'audit-who muted', text: whoText(e.actor) })
+        if (e.actor?.sub === 'anonymous' && e.ip) who.append(` ${e.ip}`)
+        ul.append(el(doc, 'li', {},
+          el(doc, 'div', { cls: 'audit-line' }, time, el(doc, 'span', { cls: 'audit-action', text: e.action ?? '' }), outcomeSpan(doc, e.outcome)),
+          who))
       }
-      kids.push(el(doc, 'table', { cls: 'panel-table audit-activity-table' }, tbody))
+      kids.push(ul)
     }
     kids.push(el(doc, 'p', {}, el(doc, 'a', { href: pageLink(name), text: 'All in the audit log' })))
     box.replaceChildren(...kids)
   }
 
+  /** The read failed: the error and a Retry (data-activity-retry, ui/app.js). */
   function activityError(box, message) {
     const doc = box.ownerDocument
-    box.replaceChildren(el(doc, 'h3', { text: 'Activity' }), el(doc, 'p', { cls: 'error', text: `Could not read it: ${message}` }))
+    box.replaceChildren(el(doc, 'h3', { text: 'Activity' }),
+      el(doc, 'p', { cls: 'error', text: `Could not read it: ${message} ` }, el(doc, 'button', { type: 'button', cls: 'link', 'data-activity-retry': '', text: 'Retry' })))
   }
 
   /** The page: the filter from the address, the table, then the chain check once (it can be slow on a big log). */
@@ -200,12 +217,15 @@
         note.textContent = said ?? ''
         note.hidden = !said
         if (!more) rows.replaceChildren()
+        else for (const r of rows.querySelectorAll('tr.audit-message')) r.remove()
         for (const e of res.events) rows.append(eventRow(doc, e))
         if (empty && !more) rows.append(messageRow(doc, empty))
         nextBefore = res.next_before ?? null
       } catch (e) {
         if (mine !== asked || e.message === 'signed out') return
         if (!more) rows.replaceChildren()
+        // Older failing again: one error row, not one more each time
+        for (const r of rows.querySelectorAll('tr.audit-message')) r.remove()
         rows.append(messageRow(doc, e.message, 'error'))
       } finally {
         if (mine === asked) { older.hidden = nextBefore === null; older.disabled = false }
@@ -259,7 +279,7 @@
     void apply(filterOf(win.location.search), false).then(check)
   }
 
-  const api = { FILTER_KEYS, queryOf, filterOf, whoText, outcomeOf, chainLine, logState, targetText, timeOf, fieldsOf, activityOf, pageLink, fillActivity, activityError, initPage }
+  const api = { FILTER_KEYS, queryOf, filterOf, whoText, outcomeOf, chainLine, logState, targetText, timeOf, fieldsOf, activityOf, activityEmpty, activityStep, pageLink, fillActivity, activityError, initPage }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mAudit = api
 })(typeof window !== 'undefined' ? window : globalThis)
