@@ -1616,6 +1616,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#to-purgatorium-without-the-docker-socket" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        To Purgatorium without the Docker socket
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#to-the-docker-filter-traefik-and-sablier-without-the-docker-socket" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1797,6 +1808,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#to-purgatorium-without-the-docker-socket" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        To Purgatorium without the Docker socket
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#to-the-docker-filter-traefik-and-sablier-without-the-docker-socket" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1874,6 +1896,17 @@
 docker<span class="w"> </span>compose<span class="w"> </span>pull<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
 </code></pre></div>
 <p>If <code>.env</code> sets <code>P9M_VERSION</code>, change or remove it. Each release's notes are in the <a href="https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md">changelog</a>.</p>
+<h2 id="to-purgatorium-without-the-docker-socket">To Purgatorium without the Docker socket<a class="headerlink" href="#to-purgatorium-without-the-docker-socket" title="Permanent link">&para;</a></h2>
+<p>Until now the Purgatorium container mounted the host's Docker socket, so a break-in into it was root on the host. From this release it reaches Docker through <code>docker-filter</code>, as Traefik and Sablier already do, and the filter reads what it asks for: no privileged container, no host folder but the listed ones, nothing done to containers that are not a sandbox's (see <a href="../security/">Security</a> for the rules and for what they do not cover).</p>
+<p><strong>The new <code>docker-compose.yml</code> is needed</strong>: download it as above, then <code>docker compose pull &amp;&amp; docker compose up -d</code>. If <code>.env</code> sets <code>P9M_VERSION</code>, set it to that release or a later one (or <code>0.21</code>, <code>latest</code>) before you use the new file: an older image's filter has no socket for Purgatorium, so <code>docker-filter</code> would not turn healthy and Purgatorium, Traefik and Sablier would wait for it. Nothing has to change in <code>.env</code>, and no sandbox is recreated; Purgatorium, <code>docker-filter</code>, Traefik and Sablier are recreated once (a few seconds without the web interface and the apps' addresses; open terminals drop).</p>
+<p>With the old file everything works as before, without the protection: Purgatorium warns in its log at each start, and <code>check-host.sh</code> lists it.</p>
+<p>If something that worked is now refused, the message names the rule (<code>docker-filter: refused: ...</code>, also in <code>docker compose logs docker-filter</code>), and nothing was changed by the refused call. <code>DOCKER_RULES=report</code> in <code>.env</code> and <code>docker compose up -d</code> lets everything through again and logs what would have been refused; please <a href="https://github.com/csakaszamok/p9m/issues">report</a> such a line. Known cases:</p>
+<ul>
+<li>a <a href="../runtimes-templates/">custom runtime</a> in <code>RUNTIMES_DIR</code> that asks for more than the built-in ones (a capability, a device, a host folder): use <code>report</code> or <code>off</code>;</li>
+<li>a sandbox left from the removed <code>dind</code> runtime: it sleeps and wakes, but after a deep sleep it cannot be made again, because it ran privileged. Export its app or archive it first, or use <code>off</code> while you move it;</li>
+<li>while the filter is down or being recreated, Purgatorium has no Docker: sandboxes keep running, creating, waking and terminals wait until it is back (<code>restart: unless-stopped</code>).</li>
+</ul>
+<p>To go back to an older release, put back that release's <code>docker-compose.yml</code> too (for the reason above).</p>
 <h2 id="to-the-docker-filter-traefik-and-sablier-without-the-docker-socket">To the Docker filter: Traefik and Sablier without the Docker socket<a class="headerlink" href="#to-the-docker-filter-traefik-and-sablier-without-the-docker-socket" title="Permanent link">&para;</a></h2>
 <p>Until now Traefik and Sablier mounted the host's Docker socket, which is root on the host; Traefik is the container that faces the internet. The release that adds <code>docker-filter</code> takes it from both: they reach Docker through that new container, which lets each make only the few calls it needs and passes on no secrets (see <a href="../security/">Security</a>).</p>
 <p><strong>The new <code>docker-compose.yml</code> is needed</strong>: download it as above, then <code>docker compose pull &amp;&amp; docker compose up -d</code>. If <code>.env</code> sets <code>P9M_VERSION</code>, it must name that release or a later one (or <code>0.21</code>, <code>latest</code>) before you use the new file: an older image has no filter in it, <code>docker-filter</code> would not start, and Traefik and Sablier wait for it. Nothing changes in <code>.env</code>, and no sandbox is recreated; Traefik and Sablier are recreated once (apps are unreachable for a few seconds).</p>
