@@ -228,6 +228,16 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   docker compose up -d --force-recreate --no-deps --wait docker-filter >/dev/null 2>&1 \
     || { docker compose logs --no-color --tail=50 docker-filter; fail "docker-filter did not come back healthy"; }
   pass "docker-filter is healthy again"
+  # Sablier reopens its event stream by itself, a few seconds later each time the filter went away (here four times in
+  # a row). A sandbox made before that is one whose start Sablier never saw: wait until it listens again
+  for i in $(seq 1 60); do
+    if has "$(filter_log)" 'first sablier GET /events'; then break; fi
+    [ "$i" -lt 60 ] || fail "Sablier did not reopen its event stream within 2 minutes of the filter's return"
+    sleep 2
+  done
+  # It keeps two streams, and the filter's log names only the first
+  sleep 10
+  pass "Sablier listens to Docker's events again"
   # A new sandbox (Purgatorium), its route (Traefik), a stop when idle and a wake on a request (Sablier), all through
   # the new sockets
   bash "$here/sablier-wake.sh"
