@@ -3,7 +3,6 @@ import { adminLoginEnabled } from './loginGuard'
 import { openSignInWarning } from './allowlist'
 import { publicPullOn } from './registryAccess'
 import { backupWarnings } from './backup/config'
-import { runtimeAllowed } from './defaultRuntime'
 
 /**
  * Local-dev defaults that must not survive into a publicly reachable
@@ -29,12 +28,19 @@ export function insecureConfigWarnings(env: NodeJS.ProcessEnv = process.env): st
     // Older env.example files had it on, so it may be nobody's choice
     warnings.push('WARNING: REGISTRY_PUBLIC_PULL is on: anyone who reaches the registry can pull the sandboxes\' images without a login. Set it to false unless that is what you want.')
   }
-  if (runtimeAllowed('dind', env)) {
-    // Earlier Windows installs wrote sysbox,dind into .env, so it may be nobody's choice
-    warnings.push("WARNING: ALLOWED_RUNTIMES allows dind: dind sandboxes run privileged, root on this host (or in Docker Desktop's VM), one step from every other container's data and Purgatorium's keys. Remove dind from ALLOWED_RUNTIMES unless that is what you want; on Docker Desktop for Windows use qemu.")
+  // The privileged dind runtime is gone; earlier Windows installs wrote sysbox,dind into .env
+  const named = (v: string | undefined) => (v ?? '').split(',').some(n => n.trim().toLowerCase() === 'dind')
+  for (const key of ['ALLOWED_RUNTIMES', 'DEFAULT_RUNTIME'] as const) {
+    if (named(env[key])) warnings.push(`WARNING: ${key} names dind: the dind runtime was removed (its sandboxes ran privileged). Remove it from ${key}; new sandboxes run on sysbox, kata or qemu.`)
   }
   warnings.push(...backupWarnings(env))
   return warnings
+}
+
+/** Sandboxes made with the removed dind runtime: they keep running from their own compose file, privileged. Null: none. */
+export function leftoverDindWarning(names: string[]): string | null {
+  if (!names.length) return null
+  return `WARNING: ${names.length === 1 ? 'a sandbox still runs' : 'sandboxes still run'} on the removed dind runtime (privileged: root in one can reach the host), and ${names.length === 1 ? 'is' : 'are'} no longer updated: ${names.join(', ')}. Export or archive ${names.length === 1 ? 'it' : 'them'}, then delete ${names.length === 1 ? 'it' : 'them'}.`
 }
 
 /** HOST_MOUNT_ROOTS entries that are ignored, and a root of / (any host folder could be mounted). */

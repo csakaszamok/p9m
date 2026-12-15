@@ -9,8 +9,8 @@ import {
 } from '../../services/hostMounts'
 import { withUsersDir, mountedUsersDir } from '../../services/pathMigration'
 
-// The sandbox's compose file as created from runtimes/dind.yaml (its mounts are what the targets must keep clear of)
-const RUNTIME = yaml.load(fs.readFileSync(path.join(__dirname, '..', '..', 'runtimes', 'dind.yaml'), 'utf8')) as { docker_compose: unknown }
+// The sandbox's compose file as created from runtimes/sysbox.yaml (its mounts are what the targets must keep clear of)
+const RUNTIME = yaml.load(fs.readFileSync(path.join(__dirname, '..', '..', 'runtimes', 'sysbox.yaml'), 'utf8')) as { docker_compose: unknown }
 const HOST = '/data/p9m/opt/sandboxes/admin'
 const compose = () => yaml.dump(RUNTIME.docker_compose, { lineWidth: -1 }).split('${sandbox_dir}').join(`${HOST}/p9m-shop`).split('${name}').join('p9m-shop')
 const ctx = (existing: HostMount[] = [], text = compose()) => ({ roots: ['/srv/shared', '/data/projects'], existing, own: ownTargets(text) })
@@ -266,7 +266,7 @@ describe('addMount: Kata sandboxes', () => {
     expect(await result).toEqual([{ ...rw, readonly: true }])
     expect(mountOptions).not.toHaveBeenCalled()
   })
-  it('a dind sandbox: read-write added, and the host mount is never inspected', async () => {
+  it('a sysbox sandbox: read-write added, and the host mount is never inspected', async () => {
     const { result, mountOptions } = run(compose(), rw, ['rw'])
     expect(await result).toEqual([{ ...rw, readonly: false }])
     expect(mountOptions).not.toHaveBeenCalled()

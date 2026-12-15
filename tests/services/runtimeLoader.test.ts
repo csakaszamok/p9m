@@ -20,9 +20,9 @@ function expectSshMounts(name: string) {
 
 // The inner Docker cleans itself when the sandbox stops (prune-on-stop): time to do it, and the setting
 describe('the runtimes give the inner Docker time to clean itself when the sandbox stops', () => {
-  const grace = { dind: '2m', kata: '2m', qemu: '3m', sysbox: '2m', 'sysbox-vm': '2m' }
+  const grace = { kata: '2m', qemu: '3m', sysbox: '2m', 'sysbox-vm': '2m' }
   // sysbox-vm is the only runtime on foxglove 0.14.x: moving the others would migrate every sandbox's image
-  const foxglove: Record<string, string> = { dind: '0.13.3', kata: '0.13.3', qemu: '0.13.3', sysbox: '0.13.3', 'sysbox-vm': '0.14.1' }
+  const foxglove: Record<string, string> = { kata: '0.13.3', qemu: '0.13.3', sysbox: '0.13.3', 'sysbox-vm': '0.14.1' }
   for (const [name, want] of Object.entries(grace)) {
     it(name, () => {
       const sb = loadRuntime(name, DIR).docker_compose.services as Record<string, { stop_grace_period?: string; environment?: Record<string, string>; image?: string }>
@@ -33,14 +33,15 @@ describe('the runtimes give the inner Docker time to clean itself when the sandb
       expect(STOP_GRACE[name]).toBe(want)
     })
   }
-  it('the image migration has a grace period for exactly the runtimes there are', () => {
-    expect(Object.keys(STOP_GRACE).sort()).toEqual(listRuntimes(DIR).map(r => r.name).sort())
+  it('the image migration has a grace period for every runtime there is, and for dind (removed): a leftover dind sandbox keeps its own', () => {
+    expect(Object.keys(STOP_GRACE).sort()).toEqual([...listRuntimes(DIR).map(r => r.name), 'dind'].sort())
+    expect(STOP_GRACE.dind).toBe('2m')
   })
 })
 
 // On traefik-net a sandbox reached every other sandbox's ports: it is on its own network, frps there under its name
 describe('the runtimes keep a sandbox off the network the sandboxes share', () => {
-  for (const name of ['dind', 'kata', 'qemu', 'sysbox', 'sysbox-vm']) {
+  for (const name of ['kata', 'qemu', 'sysbox', 'sysbox-vm']) {
     it(name, () => {
       const s = loadRuntime(name, DIR).docker_compose.services as Record<string, { networks?: unknown; environment?: Record<string, string>; command?: string }>
       expect(s.sandbox.networks).toEqual(['default'])
@@ -82,24 +83,19 @@ describe('the sysbox-vm runtime', () => {
 })
 
 describe('loadRuntime', () => {
-  it('loads dind: privileged sandbox with frps and socat, labelled with runtime and template', () => {
-    const r = loadRuntime('dind', DIR)
-    expect(r.name).toBe('dind')
-    expect(r.description).toMatch(/privileged/i)
-    const s = servicesOf('dind')
-    expect(Object.keys(s)).toEqual(['sandbox', 'frps', 'socat'])
-    expect(s.sandbox.privileged).toBe(true)
-    expect(s.sandbox.labels?.['p9m.runtime']).toBe('${runtime_name}')
-    expect(s.sandbox.labels?.['p9m.template']).toBe('${template_name}')
-    expect(s.sandbox.labels?.['p9m.compose']).toBe('${compose_source}')
-    expect(s.sandbox.labels?.['p9m.ssh']).toBe('true')
-    expect(r.daemon_json).toBeUndefined()
-    expectSshMounts('dind')
+  it('dind (privileged) is gone: an unknown runtime, and no runtime is privileged', () => {
+    expect(() => loadRuntime('dind', DIR)).toThrow('Runtime not found: dind')
+    const list = listRuntimes(DIR)
+    expect(list.map(r => r.name)).not.toContain('dind')
+    for (const r of list) expect(servicesOf(r.name).sandbox.privileged, r.name).toBeUndefined()
   })
 
-  it('loads sysbox: sysbox-runc instead of privileged, TLS through daemon_json', () => {
+  it('loads sysbox: sysbox-runc instead of privileged, with frps and socat, labelled with runtime and template, TLS through daemon_json', () => {
     const r = loadRuntime('sysbox', DIR)
+    expect(r.name).toBe('sysbox')
     const s = servicesOf('sysbox')
+    expect(Object.keys(s)).toEqual(['sandbox', 'frps', 'socat'])
+    expect(s.sandbox.labels?.['p9m.template']).toBe('${template_name}')
     expect(s.sandbox.runtime).toBe('sysbox-runc')
     expect(s.sandbox.privileged).toBeUndefined()
     expect(s.sandbox.labels?.['p9m.runtime']).toBe('${runtime_name}')
@@ -151,16 +147,16 @@ describe('loadRuntime', () => {
   })
 
   it('refuses unknown names and anything that is not a plain name', () => {
-    for (const n of ['nope', '../templates/starter/compose', 'dind/../dind', '..\\dind', '', 'Dind']) {
+    for (const n of ['nope', 'dind', '../templates/starter/compose', 'sysbox/../sysbox', '..\\sysbox', '', 'Sysbox']) {
       expect(() => loadRuntime(n, DIR), n).toThrow(`Runtime not found: ${n}`)
     }
   })
 })
 
 describe('listRuntimes', () => {
-  it('lists dind, kata, qemu, sysbox and sysbox-vm, sorted, each with a description', () => {
+  it('lists kata, qemu, sysbox and sysbox-vm, sorted, each with a description', () => {
     const list = listRuntimes(DIR)
-    expect(list.map(r => r.name)).toEqual(['dind', 'kata', 'qemu', 'sysbox', 'sysbox-vm'])
+    expect(list.map(r => r.name)).toEqual(['kata', 'qemu', 'sysbox', 'sysbox-vm'])
     for (const r of list) expect(r.description).toBeTruthy()
   })
 
@@ -181,7 +177,7 @@ describe('listRuntimes', () => {
 describe('the sandbox router reaches socat by name', () => {
   // Not by the container's address: after a wake Traefik learns that only ~1.5 s after Sablier lets the
   // request through, and meanwhile sent it to the stopped container's empty address (500 Internal Server Error)
-  it.each(['dind', 'kata', 'qemu', 'sysbox', 'sysbox-vm'])('%s', name => {
+  it.each(['kata', 'qemu', 'sysbox', 'sysbox-vm'])('%s', name => {
     const labels = servicesOf(name).socat.labels ?? {}
     expect(labels['traefik.http.services.frps-${name}.loadbalancer.server.url']).toBe('http://${name}-socat:8080')
     expect(labels['traefik.http.services.frps-${name}.loadbalancer.server.port']).toBeUndefined()
@@ -190,14 +186,14 @@ describe('the sandbox router reaches socat by name', () => {
 
 describe('the sandbox router exists only while the sandbox runs', () => {
   // Asleep, its requests fall to p9m's catch-all, which wakes it within the owner's limits
-  it.each(['dind', 'kata', 'qemu', 'sysbox', 'sysbox-vm'])('%s', name => {
+  it.each(['kata', 'qemu', 'sysbox', 'sysbox-vm'])('%s', name => {
     expect(servicesOf(name).socat.labels?.['traefik.docker.allownonrunning']).toBeUndefined()
   })
 })
 
 describe('the sandbox keeps /opt, /root, /home and /srv in named volumes', () => {
   // Without them, a deep sleep (compose down) or a removed container lost what was written there
-  it.each(['dind', 'kata', 'qemu', 'sysbox'])('%s', name => {
+  it.each(['kata', 'qemu', 'sysbox'])('%s', name => {
     const r = loadRuntime(name, DIR)
     const sb = (r.docker_compose.services as Record<string, { volumes: string[] }>).sandbox
     const root = name === 'qemu' ? '/vm/rootfs' : ''
@@ -207,7 +203,7 @@ describe('the sandbox keeps /opt, /root, /home and /srv in named volumes', () =>
 })
 
 describe('capabilities', () => {
-  for (const name of ['sysbox', 'kata', 'qemu', 'dind']) {
+  for (const name of ['sysbox', 'kata', 'qemu']) {
     it(`${name} is a Docker runtime`, () => {
       expect(loadRuntime(name, DIR).capabilities).toEqual({ docker: true, apps: 'labels' })
     })

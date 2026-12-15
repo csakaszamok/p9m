@@ -15,9 +15,9 @@ const { defaultRuntime, runtimeMissing, qemuWrongHost, runtimeAllowed, allowedRu
 beforeEach(() => { _resetDefaultRuntime(); installed = ['runc']; kata = [4, 3, 1]; desktop = false; kvm = null })
 
 describe('defaultRuntime', () => {
-  it('auto (the default): sysbox where the host has sysbox-runc, dind otherwise when allowed', async () => {
-    expect(await defaultRuntime({ ALLOWED_RUNTIMES: 'all' })).toBe('dind')
-    // dind not allowed (the default): sysbox, so a create says sysbox is missing
+  it('auto (the default): sysbox, with or without sysbox-runc on the host (a create then says sysbox is missing)', async () => {
+    expect(await defaultRuntime({ ALLOWED_RUNTIMES: 'all' })).toBe('sysbox')
+    expect(await defaultRuntime({ ALLOWED_RUNTIMES: 'sysbox,dind' })).toBe('sysbox')
     expect(await defaultRuntime({})).toBe('sysbox')
     _resetDefaultRuntime(); installed = ['runc', 'sysbox-runc']
     expect(await defaultRuntime({ DEFAULT_RUNTIME: 'auto' })).toBe('sysbox')
@@ -28,9 +28,9 @@ describe('defaultRuntime', () => {
     installed = ['runc', 'sysbox-runc']
     expect(await defaultRuntime({})).toBe('qemu')
   })
-  it('auto: Docker Desktop for Windows without KVM: dind when allowed, else sysbox', async () => {
+  it('auto: Docker Desktop for Windows without KVM: sysbox (which a create says is missing)', async () => {
     desktop = true; kvm = 'no /dev/kvm'
-    expect(await defaultRuntime({ ALLOWED_RUNTIMES: 'all' })).toBe('dind')
+    expect(await defaultRuntime({ ALLOWED_RUNTIMES: 'all' })).toBe('sysbox')
     expect(await defaultRuntime({})).toBe('sysbox')
   })
   it('auto: qemu not in ALLOWED_RUNTIMES is never picked; other hosts never pick it', async () => {
@@ -38,10 +38,10 @@ describe('defaultRuntime', () => {
     expect(await defaultRuntime({ ALLOWED_RUNTIMES: 'sysbox' })).toBe('sysbox')
     desktop = false
     expect(await defaultRuntime({ ALLOWED_RUNTIMES: 'sysbox,qemu' })).toBe('sysbox')
-    expect(await defaultRuntime({ ALLOWED_RUNTIMES: 'all' })).toBe('dind')
+    expect(await defaultRuntime({ ALLOWED_RUNTIMES: 'all' })).toBe('sysbox')
   })
   it('a runtime named in DEFAULT_RUNTIME is kept as it is', async () => {
-    expect(await defaultRuntime({ DEFAULT_RUNTIME: 'dind' })).toBe('dind')
+    expect(await defaultRuntime({ DEFAULT_RUNTIME: 'kata' })).toBe('kata')
     expect(await defaultRuntime({ DEFAULT_RUNTIME: 'sysbox' })).toBe('sysbox')
   })
 })
@@ -51,15 +51,15 @@ describe('runtimeMissing', () => {
     _resetDefaultRuntime(); installed = ['runc', 'sysbox-runc']
     sysbox = [0, 6, 7]
     expect(await runtimeMissing('sysbox')).toMatch(/sysbox 0\.6\.7 on this host is too old.*0\.7\.0/)
-    expect(await runtimeMissing('dind')).toBeNull()
     sysbox = null
     expect(await runtimeMissing('sysbox')).toBeNull()
     sysbox = [0, 7, 1]
     expect(await runtimeMissing('sysbox')).toBeNull()
   })
-  it('sysbox without sysbox-runc on the host says so; dind always runs', async () => {
+  it('sysbox without sysbox-runc on the host says so, and what to do on a laptop; no word of the removed dind', async () => {
     expect(await runtimeMissing('sysbox')).toMatch(/sysbox is not installed on this host/)
-    expect(await runtimeMissing('dind')).toBeNull()
+    expect(await runtimeMissing('sysbox')).toMatch(/Linux VM/)
+    expect(await runtimeMissing('sysbox')).not.toMatch(/dind/)
     _resetDefaultRuntime(); installed = ['runc', 'sysbox-runc']
     expect(await runtimeMissing('sysbox')).toBeNull()
   })
@@ -109,27 +109,27 @@ describe('runtimeMissing: kata and others', () => {
     kata = [4, 3, 1]
     expect(await runtimeMissing('kata')).toBeNull()
   })
-  it('dind (no OCI runtime) and an unknown runtime are not missing', async () => {
+  it('an unknown runtime (the removed dind too) is not missing: a create refuses it as unknown', async () => {
     expect(await runtimeMissing('dind')).toBeNull()
     expect(await runtimeMissing('nope')).toBeNull()
   })
 })
 
 describe('ALLOWED_RUNTIMES', () => {
-  it('empty or unset: sysbox, qemu and sysbox-vm (dind is for development); all: every runtime', () => {
+  it('empty or unset: sysbox, qemu and sysbox-vm; all: every runtime', () => {
     expect(allowedRuntimes({})).toEqual(['sysbox', 'qemu', 'sysbox-vm'])
     expect(allowedRuntimes({ ALLOWED_RUNTIMES: '' })).toEqual(['sysbox', 'qemu', 'sysbox-vm'])
     expect(allowedRuntimes({ ALLOWED_RUNTIMES: ' , ' })).toEqual(['sysbox', 'qemu', 'sysbox-vm'])
-    expect(runtimeAllowed('dind', {})).toBe(false)
+    expect(runtimeAllowed('kata', {})).toBe(false)
     expect(runtimeAllowed('sysbox', {})).toBe(true)
     expect(runtimeAllowed('sysbox-vm', {})).toBe(true)
     expect(allowedRuntimes({ ALLOWED_RUNTIMES: 'All' })).toBeNull()
-    expect(runtimeAllowed('dind', { ALLOWED_RUNTIMES: 'all' })).toBe(true)
+    expect(runtimeAllowed('kata', { ALLOWED_RUNTIMES: 'all' })).toBe(true)
   })
   it('a comma list (spaces and case ignored) allows only those', () => {
     const env = { ALLOWED_RUNTIMES: ' Sysbox, kata ' }
     expect(allowedRuntimes(env)).toEqual(['sysbox', 'kata'])
     expect(runtimeAllowed('sysbox', env)).toBe(true)
-    expect(runtimeAllowed('dind', env)).toBe(false)
+    expect(runtimeAllowed('qemu', env)).toBe(false)
   })
 })

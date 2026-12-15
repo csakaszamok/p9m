@@ -77,7 +77,7 @@ const mockFetch = vi.fn()
 vi.stubGlobal('fetch', mockFetch)
 
 vi.stubEnv('DEFAULT_TEMPLATE', 'starter')
-vi.stubEnv('DEFAULT_RUNTIME', 'dind')
+vi.stubEnv('DEFAULT_RUNTIME', 'sysbox')
 vi.stubEnv('HOST_ADDRESS', '127.0.0.1')
 vi.stubEnv('TEMPLATES_DIR', './templates')
 vi.stubEnv('RUNTIMES_DIR', './runtimes')
@@ -488,7 +488,7 @@ describe('sandbox service', () => {
     expect(written('p9m-u2', 'inner/docker-compose.yml')).toBeUndefined()
   }, 60000)
 
-  for (const runtime of ['dind', 'kata', 'sysbox']) {
+  for (const runtime of ['kata', 'sysbox']) {
     for (const template of ['starter', 'tcp-demo']) {
       it(`${runtime} + ${template}: the outer compose from the runtime, labelled with both names`, async () => {
         vi.mocked(fs.writeFileSync).mockClear()
@@ -499,16 +499,16 @@ describe('sandbox service', () => {
         expect(labels['p9m.runtime']).toBe(runtime)
         expect(labels['p9m.template']).toBe(template)
         expect(outer).not.toMatch(OURS)
+        expect(outer).not.toContain('privileged')
         if (runtime === 'sysbox') expect(outer).toContain('runtime: sysbox-runc')
-        else if (runtime === 'kata') {
+        else {
           // The first /28 of the default pool: the dns service at its first address after the gateway
           expect(outer).toContain('runtime: kata')
-          expect(outer).not.toContain('privileged')
           expect(outer).toContain('subnet: 10.213.0.0/28')
           expect(outer).toContain('ipv4_address: 10.213.0.2')
           const sb = (yaml.load(outer) as { services: { sandbox: { environment: Record<string, string> } } }).services.sandbox
           expect(sb.environment.DNS_SERVER).toBe('10.213.0.2')
-        } else expect(outer).toContain('privileged: true')
+        }
       }, 60000)
     }
   }
@@ -578,7 +578,7 @@ describe('sandbox service', () => {
     await sandboxService.createSandbox('cf1', false, undefined, undefined, 'admin', 'starter', 'kata')
     expect(written('p9m-cf1', 'Corefile')).toBe(COREFILE)
     expect(COREFILE).toBe('.:53 {\n  forward . 127.0.0.11\n  cache 5\n  errors\n}\n')
-    await sandboxService.createSandbox('cf2', false, undefined, undefined, 'admin', 'starter', 'dind')
+    await sandboxService.createSandbox('cf2', false, undefined, undefined, 'admin', 'starter', 'sysbox')
     expect(written('p9m-cf2', 'Corefile')).toBeUndefined()
   }, 60000)
 
@@ -587,7 +587,7 @@ describe('sandbox service', () => {
     if (setting === undefined) delete process.env.SLEEP_PRUNE; else process.env.SLEEP_PRUNE = setting
     vi.mocked(fs.writeFileSync).mockClear()
     try {
-      await sandboxService.createSandbox('sp1', false, undefined, undefined, 'admin', 'starter', 'dind')
+      await sandboxService.createSandbox('sp1', false, undefined, undefined, 'admin', 'starter', 'sysbox')
       const outer = written('p9m-sp1', 'docker-compose.yml')!
       const sb = (yaml.load(outer) as { services: { sandbox: { environment: Record<string, string> } } }).services.sandbox
       expect(sb.environment.SLEEP_PRUNE).toBe(want)
@@ -610,9 +610,9 @@ describe('sandbox service', () => {
     }
   }, 60000)
 
-  it('dind + tcp-demo: the inner compose from the template, with the generated demo password', async () => {
+  it('sysbox + tcp-demo: the inner compose from the template, with the generated demo password', async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    const result = await sandboxService.createSandbox('demo9', true, undefined, undefined, 'admin', 'tcp-demo', 'dind')
+    const result = await sandboxService.createSandbox('demo9', true, undefined, undefined, 'admin', 'tcp-demo', 'sysbox')
     expect(result.extras.demo_password).toMatch(/^[0-9a-f]{24}$/)
     const inner = written('p9m-demo9', 'inner/docker-compose.yml')!
     expect(Object.keys((yaml.load(inner) as { services: Record<string, unknown> }).services)).toEqual(['db', 'redis', 'ssh', 'pgweb'])
@@ -997,36 +997,19 @@ describe('sysbox runtime', () => {
     vi.mocked(listManagedContainers).mockResolvedValue([])
   })
 
-  it('keeps the dind daemon.json free of hosts/tls (its entrypoint passes those as flags)', async () => {
-    await sandboxService.createSandbox('dj1', false)
-    const cfg = JSON.parse(written('/opt/sandboxes/admin/p9m-dj1/daemon.json'))
-    expect(cfg['registry-mirrors']).toBeDefined()
-    expect(cfg.hosts).toBeUndefined()
-    // The p9m registry, reached through Traefik inside: its public certificate is not verifiable there
-    expect(cfg['insecure-registries']).toContain(`registry.${process.env.HOST_DOMAIN ?? 'lvh.me'}`)
-  }, 60000)
-
   it('merges the runtime daemon_json so plain dockerd serves TLS on 2376', async () => {
-    vi.stubEnv('DEFAULT_RUNTIME', 'sysbox')
-    try {
-      await sandboxService.createSandbox('sb1', false)
-    } finally {
-      vi.stubEnv('DEFAULT_RUNTIME', 'dind')
-    }
+    await sandboxService.createSandbox('sb1', false)
     const cfg = JSON.parse(written('/opt/sandboxes/admin/p9m-sb1/daemon.json'))
     expect(cfg['registry-mirrors']).toBeDefined()
+    // The p9m registry, reached through Traefik inside: its public certificate is not verifiable there
+    expect(cfg['insecure-registries']).toContain(`registry.${process.env.HOST_DOMAIN ?? 'lvh.me'}`)
     expect(cfg.hosts).toContain('tcp://0.0.0.0:2376')
     expect(cfg.tlsverify).toBe(true)
     expect(cfg.tlscert).toBe('/certs/server/cert.pem')
   }, 60000)
 
-  it('renders a sysbox sandbox with the same sleep/wake wiring as dind', async () => {
-    vi.stubEnv('DEFAULT_RUNTIME', 'sysbox')
-    try {
-      await sandboxService.createSandbox('sb2', false)
-    } finally {
-      vi.stubEnv('DEFAULT_RUNTIME', 'dind')
-    }
+  it('renders a sysbox sandbox with its sleep/wake wiring', async () => {
+    await sandboxService.createSandbox('sb2', false)
     const compose = yaml.load(written('/opt/sandboxes/admin/p9m-sb2/docker-compose.yml')) as {
       services: Record<string, { runtime?: string; privileged?: boolean; image?: string; labels?: Record<string, string>; volumes?: string[] }>
       volumes: Record<string, unknown>
@@ -1156,7 +1139,7 @@ describe('tunnel URLs only for running sandboxes', () => {
 })
 
 describe('HTTPS routing in runtimes', () => {
-  for (const runtime of ['dind', 'kata', 'sysbox']) {
+  for (const runtime of ['kata', 'sysbox']) {
     it(`${runtime}: the sandbox router listens on web and websecure`, () => {
       const t = yaml.load(realFs.readFileSync(`runtimes/${runtime}.yaml`, 'utf8')) as { docker_compose: { services: { socat: { labels: Record<string, string> } } } }
       expect(t.docker_compose.services.socat.labels['traefik.http.routers.frps-${name}.entrypoints']).toBe('web,websecure')

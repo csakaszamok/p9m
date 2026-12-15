@@ -21,4 +21,4 @@ In short (the details: [Security](https://csakaszamok.github.io/p9m/latest/secur
 
 ## Scope
 
-The privileged `dind` runtime (development only, not allowed by default) lets code with root inside a sandbox reach the host, and the host's Docker socket is Purgatorium's by design: those are documented limitations, not vulnerabilities. Reports about escaping a `sysbox` or `kata` sandbox, bypassing sign-in or tokens, reaching another user's sandbox, or anything else the documentation says Purgatorium prevents are in scope.
+The host's Docker socket is Purgatorium's by design: that is a documented limitation, not a vulnerability. Reports about escaping a `sysbox` or `kata` sandbox, bypassing sign-in or tokens, reaching another user's sandbox, or anything else the documentation says Purgatorium prevents are in scope.

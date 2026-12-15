@@ -21,8 +21,9 @@ vi.mock('../../../services/tokens', () => ({
   resolveToken: vi.fn((t: string) => t === 'p9m_user' ? { id: 't0', owner: 'u@example.com', sandbox: null } : t === 'p9m_creator' ? { id: 't1', owner: 'u@example.com', sandbox: null, creator: [] } : null),
   addCreatedSandbox: vi.fn(),
 }))
-// A Docker Desktop-like host by default: no sysbox, so DEFAULT_RUNTIME=auto gives dind
-let hostRuntimes = ['runc']
+// A Linux host with sysbox by default: DEFAULT_RUNTIME=auto gives sysbox
+const WITH_SYSBOX = ['runc', 'sysbox-runc']
+let hostRuntimes = WITH_SYSBOX
 vi.mock('../../../services/sysboxVersion', async importActual => ({ ...await importActual<typeof import('../../../services/sysboxVersion')>(), sysboxVersion: vi.fn(async () => [0, 7, 1]) }))
 vi.mock('../../../services/docker', () => ({ hostResources: vi.fn(async () => ({ cpus: 20, memory: 32 * 1024 ** 3 })), dockerRuntimes: vi.fn(async () => hostRuntimes), dockerHostInfo: vi.fn(async () => ({ OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' })) }))
 vi.mock('../../../services/templateLoader', () => {
@@ -37,7 +38,7 @@ vi.mock('../../../services/templateLoader', () => {
 let desktopWindows = false
 vi.mock('../../../services/qemuHost', () => ({ KVM_UNCHECKED: 'cannot check KVM right now', onDockerDesktopWindows: vi.fn(async () => desktopWindows), kvmProblem: vi.fn(async () => null) }))
 vi.mock('../../../services/runtimeLoader', () => ({
-  listRuntimes: () => [{ name: 'dind' }, { name: 'sysbox' }, { name: 'qemu' }],
+  listRuntimes: () => [{ name: 'kata' }, { name: 'sysbox' }, { name: 'qemu' }],
   loadRuntime: (n: string) => {
     const runtime = n === 'sysbox' ? 'sysbox-runc' : n === 'kata' ? 'kata' : undefined
     return { name: n, docker_compose: { services: { sandbox: runtime ? { runtime } : {} } } }
@@ -155,14 +156,14 @@ describe('POST /sandboxes', () => {
   it('passes a valid idle_timeout through to the service', async () => {
     const res = await handler(jsonReq({ name: 'idle', idle_timeout: '15m' }))
     expect(res.status).toBe(201)
-    expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('idle', false, '15m', undefined, 'admin', 'empty', 'dind', undefined, { cpus: 2, memory: 4 * 1024 ** 3 })
+    expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('idle', false, '15m', undefined, 'admin', 'empty', 'sysbox', undefined, { cpus: 2, memory: 4 * 1024 ** 3 })
   })
 
   it('accepts 0 or off (never) for both, passing off to the service', async () => {
     for (const v of ['0', 'off', 0]) {
       const res = await handler(jsonReq({ name: 'never', idle_timeout: v, deep_sleep_after: v }))
       expect(res.status).toBe(201)
-      expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('never', false, 'off', 'off', 'admin', 'empty', 'dind', undefined, { cpus: 2, memory: 4 * 1024 ** 3 })
+      expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('never', false, 'off', 'off', 'admin', 'empty', 'sysbox', undefined, { cpus: 2, memory: 4 * 1024 ** 3 })
     }
   })
 
@@ -177,7 +178,7 @@ describe('POST /sandboxes', () => {
     for (const deep_sleep_after of ['12h', '7d', 'off']) {
       const res = await handler(jsonReq({ name: 'deep', deep_sleep_after }))
       expect(res.status).toBe(201)
-      expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('deep', false, undefined, deep_sleep_after, 'admin', 'empty', 'dind', undefined, { cpus: 2, memory: 4 * 1024 ** 3 })
+      expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('deep', false, undefined, deep_sleep_after, 'admin', 'empty', 'sysbox', undefined, { cpus: 2, memory: 4 * 1024 ** 3 })
     }
   })
 
@@ -196,24 +197,24 @@ describe('POST /sandboxes', () => {
 
   it('passes the runtime and the template through to the service', async () => {
     const { _resetDefaultRuntime } = await import('../../../services/defaultRuntime')
-    _resetDefaultRuntime(); hostRuntimes = ['runc', 'sysbox-runc']
+    _resetDefaultRuntime(); hostRuntimes = WITH_SYSBOX
     const res = await handler(jsonReq({ name: 'tmpl', runtime: 'sysbox', template: 'tcp-demo' }))
-    _resetDefaultRuntime(); hostRuntimes = ['runc']
+    _resetDefaultRuntime()
     expect(res.status).toBe(201)
     expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('tmpl', true, undefined, undefined, 'admin', 'tcp-demo', 'sysbox', undefined, { cpus: 2, memory: 4 * 1024 ** 3 })
   })
 
-  it('fills in DEFAULT_RUNTIME / DEFAULT_TEMPLATE, else auto (dind without sysbox) and empty', async () => {
+  it('fills in DEFAULT_RUNTIME / DEFAULT_TEMPLATE, else auto (sysbox) and empty', async () => {
     await handler(jsonReq({ name: 'def1' }))
-    expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('def1', false, undefined, undefined, 'admin', 'empty', 'dind', undefined, { cpus: 2, memory: 4 * 1024 ** 3 })
+    expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('def1', false, undefined, undefined, 'admin', 'empty', 'sysbox', undefined, { cpus: 2, memory: 4 * 1024 ** 3 })
     vi.stubEnv('DEFAULT_RUNTIME', 'sysbox')
     vi.stubEnv('DEFAULT_TEMPLATE', 'tcp-demo')
     const { _resetDefaultRuntime } = await import('../../../services/defaultRuntime')
-    _resetDefaultRuntime(); hostRuntimes = ['runc', 'sysbox-runc'] // a host where sysbox is installed
+    _resetDefaultRuntime()
     try {
       await handler(jsonReq({ name: 'def2' }))
       expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('def2', true, undefined, undefined, 'admin', 'tcp-demo', 'sysbox', undefined, { cpus: 2, memory: 4 * 1024 ** 3 })
-    } finally { delete process.env.DEFAULT_RUNTIME; delete process.env.DEFAULT_TEMPLATE; _resetDefaultRuntime(); hostRuntimes = ['runc'] }
+    } finally { delete process.env.DEFAULT_RUNTIME; delete process.env.DEFAULT_TEMPLATE; _resetDefaultRuntime() }
   })
 
   it('rejects an unknown template, also an old single-file name, with 400', async () => {
@@ -224,39 +225,39 @@ describe('POST /sandboxes', () => {
     }
   })
 
-  it('rejects an unknown runtime with 400', async () => {
-    const res = await handler(jsonReq({ name: 'bad', runtime: 'kata' }))
+  it('rejects an unknown runtime (the removed dind) with 400', async () => {
+    const res = await handler(jsonReq({ name: 'bad', runtime: 'dind' }))
     expect(res.status).toBe(400)
     expect((await res.json()).error).toBe('Unknown runtime')
   })
 
-  it('without ALLOWED_RUNTIMES only sysbox: on a host without it, a create says to install sysbox (dind is for development)', async () => {
+  it('without ALLOWED_RUNTIMES: kata is not allowed, and on a host without sysbox a create says to install sysbox', async () => {
     vi.mocked(sandboxService.createSandbox).mockClear()
     vi.stubEnv('ALLOWED_RUNTIMES', '')
     const { _resetDefaultRuntime } = await import('../../../services/defaultRuntime')
     _resetDefaultRuntime(); hostRuntimes = ['runc']
     try {
-      const dind = await handler(jsonReq({ name: 'nd', runtime: 'dind' }))
-      expect(dind.status).toBe(400)
-      expect((await dind.json()).error).toMatch(/dind is not allowed on this server/)
+      const kata = await handler(jsonReq({ name: 'nd', runtime: 'kata' }))
+      expect(kata.status).toBe(400)
+      expect((await kata.json()).error).toMatch(/kata is not allowed on this server/)
       const def = await handler(jsonReq({ name: 'nd2' }))
       expect(def.status).toBe(400)
-      expect((await def.json()).error).toMatch(/sysbox is not installed on this host.*development only/)
+      expect((await def.json()).error).toMatch(/sysbox is not installed on this host.*install sysbox/)
       expect(sandboxService.createSandbox).not.toHaveBeenCalled()
-    } finally { vi.stubEnv('ALLOWED_RUNTIMES', 'all') }
+    } finally { vi.stubEnv('ALLOWED_RUNTIMES', 'all'); _resetDefaultRuntime(); hostRuntimes = WITH_SYSBOX }
   })
 
   it('a runtime not in ALLOWED_RUNTIMES: 400, nothing created (the default too, saying so)', async () => {
     vi.mocked(sandboxService.createSandbox).mockClear()
     vi.stubEnv('ALLOWED_RUNTIMES', 'sysbox')
-    vi.stubEnv('DEFAULT_RUNTIME', 'dind')
+    vi.stubEnv('DEFAULT_RUNTIME', 'qemu')
     try {
-      const res = await handler(jsonReq({ name: 'na', runtime: 'dind' }))
+      const res = await handler(jsonReq({ name: 'na', runtime: 'qemu' }))
       expect(res.status).toBe(400)
-      expect((await res.json()).error).toMatch(/dind is not allowed on this server/)
+      expect((await res.json()).error).toMatch(/qemu is not allowed on this server/)
       const def = await handler(jsonReq({ name: 'na2' }))
       expect(def.status).toBe(400)
-      expect((await def.json()).error).toMatch(/the default runtime \(dind\) is not allowed/)
+      expect((await def.json()).error).toMatch(/the default runtime \(qemu\) is not allowed/)
       expect(sandboxService.createSandbox).not.toHaveBeenCalled()
     } finally { vi.stubEnv('ALLOWED_RUNTIMES', 'all'); vi.stubEnv('DEFAULT_RUNTIME', '') }
   })
@@ -298,7 +299,7 @@ describe('POST /sandboxes', () => {
     const key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILQbLq+klAOn7bvdZ+bf7t83dWYc3AfKM/YVFsjF6tLa agent'
     const res = await handler(jsonReq({ name: 'k1', ssh_keys: [`  ${key}\r\n`] }))
     expect(res.status).toBe(201)
-    expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('k1', false, undefined, undefined, 'admin', 'empty', 'dind', [key], { cpus: 2, memory: 4 * 1024 ** 3 })
+    expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('k1', false, undefined, undefined, 'admin', 'empty', 'sysbox', [key], { cpus: 2, memory: 4 * 1024 ** 3 })
     for (const [ssh_keys, error] of [
       ['x', 'ssh_keys must be a list of public keys'],
       [[key, 7], 'ssh_keys must be a list of public keys'],
@@ -332,7 +333,7 @@ describe('POST /sandboxes', () => {
       expect(byDefault.status).toBe(400)
       expect((await byDefault.json()).error).toBe(msg)
       // Other runtimes keep the 64m floor
-      expect((await handler(jsonReq({ name: 'q3', runtime: 'dind' }))).status).toBe(201)
+      expect((await handler(jsonReq({ name: 'q3', runtime: 'sysbox' }))).status).toBe(201)
       vi.stubEnv('SANDBOX_MEMORY', '')
       expect(sandboxService.createSandbox).toHaveBeenCalledTimes(1)
       expect((await handler(jsonReq({ name: 'q4', runtime: 'qemu', memory: '832m' }))).status).toBe(201)
@@ -388,7 +389,7 @@ describe('POST /sandboxes', () => {
     expect(res.status).toBe(400)
     expect((await res.json()).error).toMatch(/sysbox is not installed on this host/)
     expect(sandboxService.createSandbox).not.toHaveBeenCalled()
-    _resetDefaultRuntime()
+    _resetDefaultRuntime(); hostRuntimes = WITH_SYSBOX
   })
 })
 

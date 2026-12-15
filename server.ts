@@ -9,7 +9,8 @@ import { errorPage, ERROR_PAGE_PATH } from "./services/errorPage";
 import { startSessionWatch } from "./services/sessionWatch";
 import { startTrafficKeepAlive } from "./services/trafficKeepAlive";
 import { openSignInWarning } from "./services/allowlist";
-import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings } from "./services/configWarnings";
+import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning } from "./services/configWarnings";
+import { listManagedContainers } from "./services/docker";
 import { directSocketWarning, projectContainers } from "./services/socketMounts";
 import { syncTlsConfig } from "./services/tlsConfig";
 import { migrateHostPaths } from "./services/pathMigration";
@@ -369,7 +370,9 @@ repoInfo();
 { const open = openSignInWarning(); if (open) console.warn(open); }
 // A docker-compose.yml from before docker-filter: Traefik (on the internet) and Sablier still hold the Docker socket
 void projectContainers().then(containers => { const direct = directSocketWarning(containers); if (direct) console.warn(direct); });
-// Say once which runtime new sandboxes get, and why dind when sysbox would be safer
+// Sandboxes made with the removed dind runtime keep running, privileged: name them
+void listManagedContainers().then(list => { const left = leftoverDindWarning(list.filter(s => s.runtime === "dind").map(s => s.name)); if (left) console.warn(left); }).catch(() => {});
+// Say once which runtime new sandboxes get
 void defaultRuntime().then(async rt => {
   const auto = !process.env.DEFAULT_RUNTIME || process.env.DEFAULT_RUNTIME === "auto";
   if (auto && rt === "qemu") console.log("[runtime] new sandboxes run on qemu (auto): Docker Desktop for Windows with KVM");
@@ -381,7 +384,6 @@ void defaultRuntime().then(async rt => {
   }
   // Docker Desktop for Windows with working KVM, but an ALLOWED_RUNTIMES (e.g. an upgraded .env) without qemu: sysbox and Kata do not run here
   else if (auto && await onDockerDesktopWindows() && !runtimeAllowed("qemu") && !(await kvmProblem())) { console.warn(`[runtime] KVM works here: add qemu to ALLOWED_RUNTIMES (a VM per sandbox); new sandboxes run on ${rt}`); return; }
-  else if (auto && rt === "dind") console.warn("[runtime] sysbox is not installed: new sandboxes run privileged (dind), which is for development only. Install sysbox on a Linux host for isolation (or Kata with scripts/install-kata.sh, on a host with KVM).");
   else console.log(`[runtime] new sandboxes run on ${rt}${auto ? " (auto)" : ""}`);
   void runtimeMissing(rt).then(missing => { if (missing) console.warn(`[runtime] new sandboxes cannot be created: ${missing}`) });
   if (!runtimeAllowed(rt)) console.warn(`[runtime] the default runtime ${rt} is not in ALLOWED_RUNTIMES: a create without a runtime is refused; set DEFAULT_RUNTIME to an allowed one`);

@@ -6,7 +6,7 @@ services:
   p9m:
     build: .
     environment:
-      # Development: dind too (Docker Desktop has no sysbox, and no KVM for kata); a server keeps the default, sysbox only
+      # Development: every runtime the host can run (a server keeps the default: sysbox, sysbox-vm and qemu)
       ALLOWED_RUNTIMES: ${ALLOWED_RUNTIMES:-all}
     volumes:
       - ./server.ts:/app/server.ts
