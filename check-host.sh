@@ -48,8 +48,9 @@ mount_hardened() {
   grep -qx nosuid <<< "$opts" && grep -qx nodev <<< "$opts"
 }
 
-# The runtimes .env allows (empty: sysbox only; all: every one). The Kata checks run only where Kata is meant to be used.
-allowed=$(env_get ALLOWED_RUNTIMES | tr 'A-Z' 'a-z' | tr -d ' ')
+# The runtimes .env allows (empty: sysbox only; all: every one; the removed dind counts for nothing). The Kata checks run only where Kata is meant to be used.
+allowed_raw=$(env_get ALLOWED_RUNTIMES | tr 'A-Z' 'a-z' | tr -d ' ')
+allowed=$(tr , '\n' <<< "$allowed_raw" | grep -vx -e dind -e '' | paste -sd, - || true)
 default_runtime=$(env_get DEFAULT_RUNTIME | tr 'A-Z' 'a-z' | tr -d ' ')
 sysbox_allowed=false kata_allowed=false kata_wanted=false
 [[ -z "$allowed" || ",$allowed," == *",sysbox,"* || ",$allowed," == *",all,"* ]] && sysbox_allowed=true
@@ -59,7 +60,7 @@ sysbox_allowed=false kata_allowed=false kata_wanted=false
 
 section "System"
 if [ "$(uname -s)" != Linux ]; then
-  fail "Not Linux ($(uname -s))" "Purgatorium runs on a Linux host (Docker Desktop works for trying it, not for a server)"
+  fail "Not Linux ($(uname -s))" "Purgatorium runs on a Linux host (Docker Desktop on Windows with KVM works for trying it, not for a server)"
 else
   # shellcheck disable=SC1091
   os=$( (. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME") || echo Linux)
@@ -68,7 +69,7 @@ else
   if $kata_wanted && ! version_ge "$kernel" 5.8; then
     fail "$os, kernel $kernel" "Kata sandboxes need kernel 5.8 or newer: upgrade the kernel"
   elif $sysbox_allowed && ! version_ge "$kernel" 5.5; then
-    warn "$os, kernel $kernel" "sysbox needs kernel 5.5 or newer; without it sandboxes run privileged (dind)"
+    warn "$os, kernel $kernel" "sysbox needs kernel 5.5 or newer: without it no sysbox sandbox can be created"
   else ok "$os, kernel $kernel"; fi
 fi
 cpus=$(nproc 2>/dev/null || echo 0)
@@ -111,20 +112,22 @@ if $docker_ok; then
   runtimes=$(docker info --format '{{range $k, $v := .Runtimes}}{{$k}} {{end}}' 2>/dev/null)
   # ALLOWED_RUNTIMES=all allows Kata wherever Docker has it: then its host checks apply too
   [[ ",$allowed," == *",all,"* && " $runtimes " == *" kata "* ]] && kata_wanted=true
-  dind_allowed=false
-  [[ ",$allowed," == *",dind,"* || ",$allowed," == *",all,"* ]] && dind_allowed=true
+  # The privileged dind runtime was removed: a name left in .env does nothing
+  if [[ ",$allowed_raw," == *",dind,"* ]]; then
+    warn "ALLOWED_RUNTIMES=$allowed_raw names dind, a runtime that was removed (its sandboxes ran privileged)" "take dind out of ALLOWED_RUNTIMES in .env"
+  fi
+  if [ "$default_runtime" = dind ]; then
+    warn "DEFAULT_RUNTIME=dind names a runtime that was removed: it counts as auto" "take DEFAULT_RUNTIME=dind out of .env"
+  fi
   if [[ " $runtimes " != *" sysbox-runc "* ]]; then
-    if $dind_allowed; then
-      insecure "sysbox is not installed, and ALLOWED_RUNTIMES=$allowed lets sandboxes run privileged (dind): root in a sandbox can reach the host" \
-               "dind is for development only: install sysbox (https://github.com/nestybox/sysbox) and empty ALLOWED_RUNTIMES"
-    elif ! $sysbox_allowed; then
+    if ! $sysbox_allowed; then
       ok "sysbox is not installed (not needed: ALLOWED_RUNTIMES=$allowed)"
     elif $kata_wanted; then
       fail "sysbox is not installed, but ALLOWED_RUNTIMES=$allowed allows it: new sysbox sandboxes cannot be created" \
            "install sysbox (https://github.com/nestybox/sysbox), or take sysbox out of ALLOWED_RUNTIMES (e.g. ALLOWED_RUNTIMES=kata)"
     else
-      fail "sysbox is not installed: new sandboxes cannot be created (only sysbox is allowed; dind is for development only)" \
-           "install sysbox: https://github.com/nestybox/sysbox (to try Purgatorium on a laptop: ALLOWED_RUNTIMES=sysbox,dind in .env)"
+      fail "sysbox is not installed: new sandboxes cannot be created (only sysbox is allowed)" \
+           "install sysbox: https://github.com/nestybox/sysbox (on a laptop: run Purgatorium in a Linux VM with Docker and sysbox)"
     fi
   else
     inactive=""
@@ -139,7 +142,6 @@ if $docker_ok; then
       fail "sysbox $sysbox_version is too old: new sandboxes cannot be created" "upgrade sysbox to 0.7.0 or newer: https://github.com/nestybox/sysbox/releases"
     elif out=$(timeout 120 docker run --rm --runtime=sysbox-runc ghcr.io/csakaszamok/alpine:3.22 true 2>&1); then
       ok "sysbox works (new sandboxes use it: no privileged containers)"
-      if $dind_allowed; then insecure "ALLOWED_RUNTIMES=$allowed also allows the privileged dind runtime" "dind is for development only: empty ALLOWED_RUNTIMES (sysbox only)"; fi
     else
       fail "sysbox is installed, but a test container did not start" "$(echo "$out" | tail -1)"
     fi

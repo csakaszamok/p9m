@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Removed
+
+- **The `dind` runtime**, the only one whose sandbox ran `privileged` (root in it could reach the host; it was for development, and not allowed by default). New sandboxes run on `sysbox`, `sysbox-vm`, `kata` or `qemu`. An `.env` that still names it (`ALLOWED_RUNTIMES=sysbox,dind`, `DEFAULT_RUNTIME=dind`) is told so in the log at start, and `check-host.sh` lists it: take `dind` out (until then it counts for nothing in the list, and as `auto` for the default). A sandbox made with `dind` earlier is not touched: it keeps running from its own compose file, sleeps and wakes, and can be exported and archived, but gets no more updates, and Purgatorium names it in its log at start. Its backups and copies can only be restored into itself, not as a new sandbox: to move its work, export its app or archive it. Docker Desktop without KVM (a Mac, or Windows without nested virtualization) has no runtime left: run Purgatorium in a Linux virtual machine with Docker and sysbox ([Install](docs/install.md)).
+
 ## [0.21.27] - 2026-12-15
 
 Upgrading from 0.21.26: **download this release's `docker-compose.yml`** (see [Upgrading](docs/upgrading.md#to-the-docker-filter-traefik-and-sablier-without-the-docker-socket)), then `docker compose pull && docker compose up -d`. If `.env` sets `P9M_VERSION`, set it to 0.21.27 or later first. Traefik and Sablier are recreated (a few seconds without the web interface and routes; sandboxes keep running). A server that keeps its old `docker-compose.yml` works as before, with the Docker socket still in Traefik and Sablier: Purgatorium says so in its log at each start, and `check-host.sh` lists it. Nothing to do in the Claude desktop app.

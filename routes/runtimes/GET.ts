@@ -4,7 +4,7 @@ import { listRuntimes } from '../../services/runtimeLoader'
 
 export const openapi = {
   mcp: { name: 'list_runtimes' },
-  summary: 'List the runtimes new sandboxes may use (how a sandbox runs: dind, sysbox, kata, qemu; ALLOWED_RUNTIMES), and why one cannot run on this host',
+  summary: 'List the runtimes new sandboxes may use (how a sandbox runs: sysbox, sysbox-vm, kata, qemu; ALLOWED_RUNTIMES), and why one cannot run on this host',
   tags: ['templates'],
   security: [{ bearerAuth: [] }],
   responses: {

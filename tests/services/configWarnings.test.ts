@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings } from '../../services/configWarnings'
+import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning } from '../../services/configWarnings'
 
 describe('backups', () => {
   it('warns when a repository has no password', () => {
@@ -15,12 +15,30 @@ describe('the registry', () => {
   })
 })
 
-describe('the privileged dind runtime', () => {
-  it.each(['sysbox,dind', 'DIND', 'all', ' sysbox , dind '])('warns while ALLOWED_RUNTIMES allows it (%s)', v => {
-    expect(insecureConfigWarnings({ ALLOWED_RUNTIMES: v }).join()).toContain('dind sandboxes run privileged')
+describe('the removed dind runtime', () => {
+  it.each(['sysbox,dind', 'DIND', ' sysbox , dind '])('says it is gone while ALLOWED_RUNTIMES names it (%s)', v => {
+    const text = insecureConfigWarnings({ ALLOWED_RUNTIMES: v }).join()
+    expect(text).toContain('the dind runtime was removed')
+    expect(text).toContain('ALLOWED_RUNTIMES')
   })
-  it.each([undefined, '', 'sysbox', 'sysbox,qemu', 'kata'])('says nothing otherwise (%s)', v => {
+  it('says it is gone when DEFAULT_RUNTIME names it', () => {
+    const text = insecureConfigWarnings({ DEFAULT_RUNTIME: 'Dind' }).join()
+    expect(text).toContain('the dind runtime was removed')
+    expect(text).toContain('DEFAULT_RUNTIME')
+    expect(text).toContain('auto')
+  })
+  it.each([undefined, '', 'sysbox', 'sysbox,qemu', 'kata', 'all'])('says nothing otherwise (%s)', v => {
     expect(insecureConfigWarnings({ ALLOWED_RUNTIMES: v }).join()).not.toContain('dind')
+  })
+  it('names the sandboxes that still run on it: privileged, no longer updated', () => {
+    expect(leftoverDindWarning([])).toBeNull()
+    const text = leftoverDindWarning(['p9m-old', 'p9m-older'])!
+    expect(text).toContain('p9m-old, p9m-older')
+    expect(text).toContain('privileged')
+    expect(text).toContain('export its app or archive it')
+    expect(text).toContain('only be restored into itself')
+    expect(text).not.toContain('delete')
+    expect(leftoverDindWarning(['p9m-one'])).toContain('a sandbox still runs')
   })
 })
 

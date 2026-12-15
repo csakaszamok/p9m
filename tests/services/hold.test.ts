@@ -56,7 +56,8 @@ const { getSandboxState } = await import('../../services/docker')
 const OLD_COMPOSE = (name: string) => yaml.dump({
   services: {
     sandbox: {
-      image: 'ghcr.io/csakaszamok/foxglove:0.1.0-dind', environment: { FRP_SERVER_PORT: '7000', BASE_DOMAIN: 'old.example' }, networks: ['default', 'traefik-net'],
+      // qemu: a kind the image migration moves on any host (sysbox and kata need the host's version)
+      image: 'ghcr.io/csakaszamok/foxglove:0.1.0-qemu', environment: { FRP_SERVER_PORT: '7000', BASE_DOMAIN: 'old.example' }, networks: ['default', 'traefik-net'],
       labels: { 'p9m.owner': 'u@x', 'p9m.deep_sleep_after': '7d' }, volumes: [`/old/${name}/certs:/certs`, `/old/${name}/inner:/inner`],
     },
     frps: { networks: ['default'] },
@@ -432,7 +433,7 @@ describe('what Purgatorium does by itself leaves a held sandbox alone', () => {
     ['apps domain', async () => (await import('../../services/appsDomainMigration')).migrateAppsDomain(path.join(root, 'u@x'), 'new.example')],
     ['mounts', async () => (await import('../../services/mountMigration')).migrateReadOnlyMounts(path.join(root, 'u@x'))],
     ['network', async () => (await import('../../services/networkMigration')).migrateIsolatedNetwork(path.join(root, 'u@x'), { registryHost: 'r', uiHost: 'u', images: {} })],
-    ['image', async () => (await import('../../services/imageMigration')).migrateSandboxImage(path.join(root, 'u@x'), { dind: 'ghcr.io/csakaszamok/foxglove:0.2.0-dind' })],
+    ['image', async () => (await import('../../services/imageMigration')).migrateSandboxImage(path.join(root, 'u@x'), { qemu: 'ghcr.io/csakaszamok/foxglove:0.2.0-qemu' })],
     ['logs', async () => (await import('../../services/logMigration')).migrateLogLimits(path.join(root, 'u@x'))],
     ['timeout', async () => (await import('../../services/uploadTimeoutMigration')).migrateVhostTimeout(path.join(root, 'u@x'))],
   ])('the migration at start: %s', async (_, migrate) => {

@@ -4,8 +4,8 @@ import { loadRuntime } from './runtimeLoader'
 import { KVM_UNCHECKED, kvmProblem, onDockerDesktopWindows } from './qemuHost'
 import { MIN_SYSBOX, sysboxNewEnough, sysboxVersion, versionText } from './sysboxVersion'
 
-/** sysbox needs this OCI runtime on the host (Linux only; not in Docker Desktop) */
-const SYSBOX_RUNC = 'sysbox-runc'
+/** The privileged runtime that was removed: a name left in .env counts for nothing */
+const REMOVED_RUNTIME = 'dind'
 let installed: Promise<string[]> | null = null
 const hostRuntimes = () => (installed ??= dockerRuntimes().catch(() => []))
 
@@ -13,18 +13,19 @@ const hostRuntimes = () => (installed ??= dockerRuntimes().catch(() => []))
 export function _resetDefaultRuntime(): void { installed = null }
 
 /**
- * The runtime for a sandbox when a request names none. DEFAULT_RUNTIME=auto (the default) picks sysbox — no
- * privileged container — where the host has sysbox-runc, or where dind is not allowed (a create then says sysbox is
- * missing); dind otherwise. On Docker Desktop for Windows with KVM (and qemu allowed) it is qemu. A named runtime is kept as it is.
+ * The runtime for a sandbox when a request names none. DEFAULT_RUNTIME=auto (the default) picks sysbox (where the
+ * host has no sysbox-runc, a create says sysbox is missing). On Docker Desktop for Windows with KVM (and qemu allowed)
+ * it is qemu. A named runtime is kept as it is.
  */
 export async function defaultRuntime(env: NodeJS.ProcessEnv = process.env): Promise<string> {
   const raw = env.DEFAULT_RUNTIME || 'auto'
-  if (raw !== 'auto') return raw
+  // The removed dind counts as auto (configWarnings says so at start)
+  if (raw !== 'auto' && raw.trim().toLowerCase() !== REMOVED_RUNTIME) return raw
   if (runtimeAllowed('qemu', env) && await onDockerDesktopWindows() && !(await kvmProblem())) return 'qemu'
-  return (await hostRuntimes()).includes(SYSBOX_RUNC) || !runtimeAllowed('dind', env) ? 'sysbox' : 'dind'
+  return 'sysbox'
 }
 
-/** The OCI runtime a runtime's sandbox service asks Docker for (sysbox-runc, kata), or null: none (dind) or an unknown runtime. */
+/** The OCI runtime a runtime's sandbox service asks Docker for (sysbox-runc, kata), or null: none (qemu) or an unknown runtime. */
 export function ociRuntimeOf(name: string): string | null {
   try {
     const services = loadRuntime(name).docker_compose.services as Record<string, { runtime?: unknown }> | undefined
@@ -53,7 +54,7 @@ export async function runtimeMissing(name: string, env: NodeJS.ProcessEnv = proc
   const oci = ociRuntimeOf(name)
   if (!oci) return null
   if (!(await hostRuntimes()).includes(oci)) {
-    if (oci === 'sysbox-runc') return 'sysbox is not installed on this host (no sysbox-runc runtime in Docker): install sysbox (the privileged dind runtime is for development only: ALLOWED_RUNTIMES=sysbox,dind)'
+    if (oci === 'sysbox-runc') return 'sysbox is not installed on this host (no sysbox-runc runtime in Docker): install sysbox (on a laptop: run Purgatorium in a Linux VM with Docker and sysbox; see Install)'
     if (name === 'kata') return 'Kata is not installed on this host (no kata runtime in Docker): run scripts/install-kata.sh (needs KVM)'
     return `${name} is not installed on this host (no ${oci} runtime in Docker)`
   }
@@ -68,18 +69,19 @@ export async function runtimeMissing(name: string, env: NodeJS.ProcessEnv = proc
   return null
 }
 
-/** Without ALLOWED_RUNTIMES: sysbox, its VM (sysbox-vm, no Docker), and qemu (which runtimeMissing refuses off Docker Desktop for Windows). The privileged dind is for development */
+/** Without ALLOWED_RUNTIMES: sysbox, its VM (sysbox-vm, no Docker), and qemu (which runtimeMissing refuses off Docker Desktop for Windows). */
 export const DEFAULT_ALLOWED_RUNTIMES = ['sysbox', 'qemu', 'sysbox-vm']
 
 /** ALLOWED_RUNTIMES: the runtimes new sandboxes may use (comma list, case-insensitive; empty: sysbox, qemu and sysbox-vm), or null = all of them (`all`). */
 export function allowedRuntimes(env: NodeJS.ProcessEnv = process.env): string[] | null {
-  const list = (env.ALLOWED_RUNTIMES ?? '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+  const list = (env.ALLOWED_RUNTIMES ?? '').split(',').map(s => s.trim().toLowerCase()).filter(s => s && s !== REMOVED_RUNTIME)
   if (list.includes('all')) return null
   return list.length ? list : DEFAULT_ALLOWED_RUNTIMES
 }
 
 /** Whether new sandboxes may use this runtime (existing ones keep running whatever it says). */
 export function runtimeAllowed(name: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (name.toLowerCase() === REMOVED_RUNTIME) return false
   const allowed = allowedRuntimes(env)
   return !allowed || allowed.includes(name.toLowerCase())
 }

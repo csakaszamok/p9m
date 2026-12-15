@@ -38,7 +38,7 @@ With curl through the [API](https://csakaszamok.github.io/p9m/latest/api/), by a
 
 ## Try it on your laptop
 
-With Docker Desktop, or Docker Engine and the compose plugin on Linux, and ports 80 and 443 free (on Windows, in Git Bash or WSL):
+With Docker Desktop on Windows where KVM works (WSL 2 with nested virtualization), or on Linux with Docker Engine, the compose plugin and [sysbox](https://github.com/nestybox/sysbox); ports 80 and 443 free (on Windows, in Git Bash or WSL). On a Mac, or on Windows without KVM, Purgatorium starts but no sandbox can be created: use a Linux virtual machine with Docker and sysbox.
 
 ```bash
 mkdir p9m && cd p9m
@@ -88,7 +88,7 @@ More in [how it compares](https://csakaszamok.github.io/p9m/latest/comparison/).
 
 **[csakaszamok.github.io/p9m](https://csakaszamok.github.io/p9m/latest/)**: [tutorials](https://csakaszamok.github.io/p9m/latest/tutorials/), [install](https://csakaszamok.github.io/p9m/latest/install/), [configuration](https://csakaszamok.github.io/p9m/latest/configuration/), [let your agent deploy](https://csakaszamok.github.io/p9m/latest/agents/), [MCP](https://csakaszamok.github.io/p9m/latest/mcp/), [API](https://csakaszamok.github.io/p9m/latest/api/), and [`llms-full.txt`](https://csakaszamok.github.io/p9m/latest/llms-full.txt) for agents.
 
-> **Security:** sandboxes run under [sysbox](https://github.com/nestybox/sysbox), without a privileged container; install it on the server. For code you do not trust, the opt-in `kata` runtime runs each sandbox in its own VM (needs a host with KVM). On Docker Desktop for Windows with KVM, sandboxes run under `qemu`, each in its own VM, in a container that is not privileged. The privileged `dind` runtime is for development only (Docker Desktop without KVM, a laptop) and is not allowed unless `ALLOWED_RUNTIMES` says so. Web apps in a sandbox open only for its owner unless labelled otherwise ([details](https://csakaszamok.github.io/p9m/latest/security/)).
+> **Security:** sandboxes run under [sysbox](https://github.com/nestybox/sysbox), without a privileged container; install it on the server. For code you do not trust, the opt-in `kata` runtime runs each sandbox in its own VM (needs a host with KVM). On Docker Desktop for Windows with KVM, sandboxes run under `qemu`, each in its own VM, in a container that is not privileged. No runtime runs a sandbox privileged. Web apps in a sandbox open only for its owner unless labelled otherwise ([details](https://csakaszamok.github.io/p9m/latest/security/)).
 
 [Contributing](CONTRIBUTING.md) · [Security issues](SECURITY.md) · [AGPL-3.0](LICENSE)
 

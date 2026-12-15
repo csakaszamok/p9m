@@ -41,7 +41,7 @@ describe('withLogLimits', () => {
   })
 
   it('gives every service of every runtime rotated logs, without changing the runtime', () => {
-    for (const name of ['dind', 'kata', 'sysbox']) {
+    for (const name of ['kata', 'sysbox']) {
       const runtime = loadRuntime(name, path.join(__dirname, '../../runtimes')).docker_compose
       const out = withLogLimits(runtime) as Doc
       expect(Object.keys(out.services).length, name).toBeGreaterThanOrEqual(3)

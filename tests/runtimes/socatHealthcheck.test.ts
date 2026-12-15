@@ -6,7 +6,7 @@ import path from 'path'
 import yaml from 'js-yaml'
 
 // socat's health check, run as written in each runtime against a stand-in for the frps API
-const RUNTIMES = ['dind', 'kata', 'qemu', 'sysbox']
+const RUNTIMES = ['kata', 'qemu', 'sysbox']
 const hasSh = spawnSync('sh', ['-c', 'true']).status === 0
 
 function check(runtime: string): string {
@@ -38,7 +38,7 @@ function run(script: string, answers: { http: string; stcp: string }, since?: nu
 
 describe.skipIf(!hasSh)("socat's health check", () => {
   it('every runtime has the same check', () => {
-    for (const runtime of RUNTIMES) expect(check(runtime), runtime).toBe(check('dind'))
+    for (const runtime of RUNTIMES) expect(check(runtime), runtime).toBe(check('sysbox'))
   })
 
   for (const runtime of RUNTIMES) {
