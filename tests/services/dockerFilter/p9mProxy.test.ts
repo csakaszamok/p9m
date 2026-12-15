@@ -92,6 +92,7 @@ function fakeHost(): Host {
     subnetPool: '10.213.0.0/16',
     isSandboxProject: async p => p === 'p9m-abc',
     volume: async name => (name === 'p9m-abc_data' ? { labels: { 'com.docker.compose.project': 'p9m-abc' } } : null),
+    volumeUsers: async () => [],
     network: async name => {
       if (name === 'p9m-abc_default') return { id: ID('9'), name, labels: { 'com.docker.compose.project': 'p9m-abc' } }
       if (name === 'traefik-net') return { id: ID('8'), name, labels: { 'com.docker.compose.project': 'p9m' } }
@@ -427,12 +428,22 @@ describe('p9m socket: a call that becomes a stream', () => {
 
 describe('p9m host: from Docker and the sandboxes folder', () => {
   /** A Docker that knows the filter's own container, the stack's p9m container and some projects' containers. */
+  const asked: string[] = []
   async function hostDocker(projects: Record<string, Record<string, string>[]> = {}) {
     const at = sock('hostdocker')
     const server = http.createServer((req, res) => {
       const url = new URL(req.url ?? '', 'http://d')
       const json = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
       if (url.pathname === '/containers/self/json') return json(200, { Id: 'self', Config: { Labels: { 'com.docker.compose.project': 'stack' } }, Mounts: [{ Destination: '/opt/sandboxes', Source: '/srv/p9m/opt/sandboxes' }, { Destination: '/var/run/docker.sock', Source: '/var/run/docker.sock' }] })
+      if (url.pathname === '/containers/json' && url.searchParams.get('filters')?.includes('"volume"')) {
+        asked.push(`${url.searchParams.get('all')} ${url.searchParams.get('filters')}`)
+        // As Docker answers the filter: by the volume's name, and by a mount's path in the container too
+        return json(200, [
+          { Id: 'a', Labels: { 'p9m.helper': 'x' }, Mounts: [{ Type: 'volume', Name: 'f'.repeat(64), Destination: '/d' }] },
+          { Id: 'b', Labels: { other: 'path' }, Mounts: [{ Type: 'bind', Source: '/x', Destination: 'f'.repeat(64) }] },
+          { Id: 'c', Labels: null, Mounts: [{ Type: 'volume', Name: 'f'.repeat(64), Destination: '/e' }, { Type: 'volume', Name: 'other', Destination: '/o' }] },
+        ])
+      }
       if (url.pathname === '/containers/json') {
         const labels = (JSON.parse(url.searchParams.get('filters') ?? '{}') as { label?: string[] }).label ?? []
         const project = labels.find(l => l.startsWith('com.docker.compose.project='))?.split('=')[1] ?? ''
@@ -461,6 +472,12 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
   }
 
   const ours = (project: string) => ({ 'com.docker.compose.project': project, 'com.docker.compose.project.working_dir': `/opt/sandboxes/admin/${project}` })
+
+  it('who holds a volume: every container, stopped ones too, that mounts it by that name', async () => {
+    const host = dockerHost({ upstream: await hostDocker(), env: {}, sandboxesMount: '/opt/sandboxes', self: () => 'self' })
+    expect(await host.volumeUsers('f'.repeat(64))).toEqual([{ 'p9m.helper': 'x' }, {}])
+    expect(asked.at(-1)).toBe(`true {"volume":["${'f'.repeat(64)}"]}`)
+  })
 
   it('its own project, the host\'s paths, the runtimes\' binaries', async () => {
     const host = dockerHost({ upstream: await hostDocker(), env: {}, sandboxesMount: '/opt/sandboxes', self: () => 'self' })

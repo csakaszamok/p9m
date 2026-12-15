@@ -170,6 +170,11 @@ p9m_refused "the event stream" GET "/events?since=0&until=1"
 p9m_refused "pruning volumes" POST /volumes/prune
 p9m_refused "removing a volume that is not a sandbox's" DELETE "/volumes/${project}_registry_data"
 p9m_refused "a path that climbs out" GET "/images/../containers/$traefik_id/json"
+# Someone else's anonymous volume (any image with a VOLUME line makes one): named like the sandboxes' own, held by none
+anon=$(docker volume create "$(printf 'f%.0s' $(seq 64))")
+p9m_refused "mounting someone else's anonymous volume" POST /containers/create "$(helper "{\"Binds\":[\"$anon:/stolen\"]}")"
+p9m_refused "removing someone else's anonymous volume" DELETE "/volumes/$anon"
+docker volume rm "$anon" >/dev/null || fail "the anonymous volume is gone: the filter let its removal through"
 [ "$(docker inspect --format '{{.State.Running}}' "$traefik_id")" = true ] || fail "Traefik is not running after all that"
 # The same helper without the extras passes: the refusals above are the rules', not a filter that refuses everything
 out=$(as_p9m POST /containers/create "$(helper '{"NetworkMode":"none"}')")

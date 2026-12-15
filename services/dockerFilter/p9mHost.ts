@@ -169,6 +169,15 @@ export function dockerHost(o: HostOptions): Host {
       if (answer.status !== 200 || !isObj(answer.body)) throw new Error('docker-filter cannot read a volume')
       return { labels: labelsOf(answer.body.Labels) }
     },
+    async volumeUsers(name) {
+      const filters = encodeURIComponent(JSON.stringify({ volume: [name] }))
+      const answer = await get(`/containers/json?all=true&filters=${filters}`)
+      if (answer.status !== 200 || !Array.isArray(answer.body)) throw new Error('docker-filter cannot list containers')
+      // Docker's filter also takes a mount's path in the container: only those that hold the volume by its name
+      return answer.body.filter(isObj)
+        .filter(c => Array.isArray(c.Mounts) && c.Mounts.some(m => isObj(m) && m.Type === 'volume' && m.Name === name))
+        .map(c => labelsOf(c.Labels))
+    },
     async network(nameOrId) {
       const answer = await get(`/networks/${encodeURIComponent(nameOrId)}`)
       if (answer.status === 404) return null

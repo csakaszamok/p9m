@@ -28,6 +28,7 @@ function fakeHost(over: Partial<Host> = {}): Host {
       if (name === 'p9m_registry_data') return { labels: { 'com.docker.compose.project': 'p9m' } }
       return null
     },
+    volumeUsers: async () => [],
     network: async name => {
       if (name === `${SANDBOX}_default`) return { id: 'n1', name, labels: { 'com.docker.compose.project': SANDBOX } }
       if (name === 'nextcloud_default') return { id: 'n2', name, labels: { 'com.docker.compose.project': 'nextcloud' } }
@@ -367,7 +368,15 @@ describe('p9m rules: whose is it', () => {
   it('a volume and a network', async () => {
     expect(await volumeIsOurs(`${SANDBOX}_x`, { 'com.docker.compose.project': SANDBOX }, host)).toBe(true)
     expect(await volumeIsOurs('p9m-restic-cache', {}, host)).toBe(true)
-    expect(await volumeIsOurs('a'.repeat(64), {}, host)).toBe(true)
+    // An anonymous volume (compose names it again when it recreates a container): only one a container of ours holds,
+    // and no container of anyone else. Every image with a VOLUME line makes such a volume, for anyone on the host
+    const users = (...labels: Labels[]) => fakeHost({ volumeUsers: async () => labels })
+    expect(await volumeIsOurs('a'.repeat(64), {}, users(SANDBOX_LABELS))).toBe(true)
+    expect(await volumeIsOurs('a'.repeat(64), { 'com.docker.volume.anonymous': '' }, users(SANDBOX_LABELS, { 'p9m.helper': 'disk-free' }))).toBe(true)
+    expect(await volumeIsOurs('a'.repeat(64), { 'com.docker.volume.anonymous': '' }, users())).toBe(false)
+    expect(await volumeIsOurs('a'.repeat(64), {}, users({ 'com.docker.compose.project': 'nextcloud', 'com.docker.compose.project.working_dir': '/srv/nextcloud' }))).toBe(false)
+    expect(await volumeIsOurs('a'.repeat(64), {}, users(SANDBOX_LABELS, {}))).toBe(false)
+    expect(await volumeIsOurs('a'.repeat(64), {}, users({ 'com.docker.compose.project': 'p9m', 'com.docker.compose.project.working_dir': '/srv/p9m' }))).toBe(false)
     expect(await volumeIsOurs('nextcloud_data', { 'com.docker.compose.project': 'nextcloud' }, host)).toBe(false)
     // Named like a sandbox's, but its label says whose it is
     expect(await volumeIsOurs(`${SANDBOX}_x`, { 'com.docker.compose.project': 'nextcloud' }, host)).toBe(false)
@@ -443,4 +452,14 @@ describe('p9m rules: paths and binds as text', () => {
   })
 
   it('the backup image is the one Purgatorium runs', () => { expect(RESTIC_IMAGE).toBe(RESTIC_IMAGE_USED) })
+})
+
+describe('routeOf: what follows the id', () => {
+  it('is cut after the id itself, also when the id is a piece of the word before it', () => {
+    expect(routeOf('POST', '/containers/c/stop').route.rest).toBe('/stop')
+    expect(routeOf('POST', '/v1.44/containers/containers/stop').route.rest).toBe('/stop')
+    expect(routeOf('DELETE', '/volumes/v').route.rest).toBe('')
+    expect(routeOf('POST', '/exec/e/start').route.rest).toBe('/start')
+    expect(routeOf('POST', '/containers/p9m-abc/stop').route).toMatchObject({ id: 'p9m-abc', rest: '/stop' })
+  })
 })

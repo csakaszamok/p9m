@@ -40,6 +40,8 @@ export interface Host {
   /** A compose project that is a sandbox of this Purgatorium: not the own stack, no foreign container in it. */
   isSandboxProject(project: string): Promise<boolean>
   volume(name: string): Promise<{ labels: Labels } | null>
+  /** The labels of every container, running or not, that mounts this volume. */
+  volumeUsers(name: string): Promise<Labels[]>
   network(nameOrId: string): Promise<{ id: string; name: string; labels: Labels } | null>
 }
 
@@ -107,7 +109,14 @@ const ANONYMOUS = /^[0-9a-f]{64}$/
 export async function volumeIsOurs(name: string, labels: Labels, host: Host): Promise<boolean> {
   if (name === RESTIC_CACHE) return true
   if (labels[PROJECT] !== undefined) return host.isSandboxProject(labels[PROJECT])
-  return ANONYMOUS.test(name)
+  // An anonymous volume has no label saying whose it is, and any image with a VOLUME line makes one, for anyone on the
+  // host: ours is one that containers of ours hold, and nobody else's (compose names it when it recreates a container,
+  // while the old container is still there)
+  if (!ANONYMOUS.test(name)) return false
+  const users = await host.volumeUsers(name)
+  if (!users.length) return false
+  for (const user of users) if (!await containerIsOurs(user, host)) return false
+  return true
 }
 
 export async function networkIsOurs(labels: Labels, host: Host): Promise<boolean> {
@@ -415,7 +424,12 @@ export interface Route {
 const ID = '([A-Za-z0-9][A-Za-z0-9_.-]*)'
 type Row = Omit<Route, 'id' | 'rest'> & { method: string; path: RegExp }
 const row = (method: string, path: string, target: Target, query: string[] = [], more: Partial<Route> = {}): Row =>
-  ({ method, path: new RegExp(`^${path}$`), name: path.replace(ID, '{id}'), target, body: 'none', query, ...more })
+{
+  // What follows the id is its own group: looking for the id in the path would find it in "/containers/" first
+  const at = path.indexOf(ID)
+  const pattern = at < 0 ? path : `${path.slice(0, at)}${ID}(${path.slice(at + ID.length)})`
+  return { method, path: new RegExp(`^${pattern}$`), name: path.replace(ID, '{id}'), target, body: 'none', query, ...more }
+}
 
 const ROWS: Row[] = [
   row('GET', '/_ping', 'none'), row('HEAD', '/_ping', 'none'), row('GET', '/version', 'none'), row('GET', '/info', 'none'),
@@ -469,7 +483,7 @@ export function routeOf(method: string, url: string): { route: Route; path: stri
     const hit = r.path.exec(path)
     if (!hit) continue
     const { method: _method, path: _path, ...route } = r
-    found = hit[1] === undefined ? route : { ...route, id: hit[1], rest: path.slice(path.indexOf(hit[1]) + hit[1].length) }
+    found = hit[1] === undefined ? route : { ...route, id: hit[1], rest: hit[2] }
     break
   }
   if (!found && m === 'GET' && IMAGE_JSON.test(path)) found = { name: '/images/{ref}/json', target: 'none', body: 'none', query: ['manifests'] }
