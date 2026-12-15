@@ -1,0 +1,484 @@
+/**
+ * What Purgatorium itself may ask of Docker (docs/security.md). Everything here is an allowlist: a call, a query
+ * parameter or a field that is not named does not pass. What Purgatorium may create is read field by field, and the
+ * filter sends Docker its own writing of what it read, never the bytes it received (Docker's JSON reader takes
+ * "hostconfig" for "HostConfig" and merges a key given twice).
+ *
+ * A field nobody listed: dropped when empty (Docker's default then applies, which is what an ordinary container
+ * gets), refused when it holds anything.
+ *
+ * Only Node's standard library: this runs in the docker-filter container, beside the Docker socket.
+ */
+
+/** A refusal: the rule that said no and the field (or call) it was about. Never holds a value. */
+export class Refused extends Error {
+  constructor(public readonly rule: string, public readonly field: string) { super(`refused: ${field} (rule: ${rule})`) }
+}
+
+export type Labels = Record<string, string>
+
+/** What the rules must know about the host; services/dockerFilter/p9mHost.ts answers from Docker and the folder. */
+export interface Host {
+  /** The compose project docker-filter itself runs in (Purgatorium's own stack). */
+  ownProject(): Promise<string>
+  /** opt/sandboxes as Purgatorium's compose sees it (the working directory compose writes on its containers). */
+  sandboxesDir: string
+  /** The host's path of opt/sandboxes; null when it cannot be told (no bind from it passes then). */
+  hostSandboxesDir(): Promise<string | null>
+  /** 'ok': inside opt/sandboxes with no symlink on the way (a part that does not exist yet is fine). */
+  sandboxPath(hostPath: string, hostSandboxesDir: string): 'ok' | 'symlink' | 'unreadable'
+  /** HOST_MOUNT_ROOTS, cleaned; never "/". */
+  mountRoots: string[]
+  /** BACKUP_REPOSITORY when it is a folder on the host. */
+  backupFolder: string | null
+  /** The host's path of ./backup/ssh; null when it cannot be told. */
+  backupSshDir(): Promise<string | null>
+  /** The runtimes' own binaries (sysbox-runc, Kata's shim), as Docker reports them, and the usual places. */
+  runtimeBinaries(): Promise<string[]>
+  /** SANDBOX_SUBNET_POOL. */
+  subnetPool: string
+  /** A compose project that is a sandbox of this Purgatorium: not the own stack, no foreign container in it. */
+  isSandboxProject(project: string): Promise<boolean>
+  volume(name: string): Promise<{ labels: Labels } | null>
+  network(nameOrId: string): Promise<{ id: string; name: string; labels: Labels } | null>
+}
+
+export const RESTIC_CACHE = 'p9m-restic-cache'
+export const TRAEFIK_NET = 'traefik-net'
+/** The same image services/backup/restic.ts runs (a test holds the two together). */
+export const RESTIC_IMAGE = 'ghcr.io/csakaszamok/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a'
+/** scripts/clone-sandbox.mjs's tar image. */
+export const CLONE_IMAGE = 'debian:13-slim'
+/** services/registryGc.ts: the one command Purgatorium runs in its own stack. */
+export const REGISTRY_GC = ['registry', 'garbage-collect', '--delete-untagged', '/etc/docker/registry/config.yml']
+
+const PROJECT = 'com.docker.compose.project'
+const WORKING_DIR = 'com.docker.compose.project.working_dir'
+const HELPER = 'p9m.helper'
+const SYS_ADMIN_HELPERS: Record<string, string> = { restic: RESTIC_IMAGE, clone: CLONE_IMAGE }
+
+type Obj = Record<string, unknown>
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
+const isEmpty = (v: unknown): boolean =>
+  v === null || v === undefined || v === '' || v === 0 || v === false || (Array.isArray(v) && v.length === 0) || (isObj(v) && Object.keys(v).length === 0)
+
+const inside = (p: string, dir: string) => p.startsWith(`${dir}/`)
+const atOrInside = (p: string, dir: string) => p === dir || inside(p, dir)
+
+/** A host path as text: forward slashes, no trailing slash, a lower-case drive letter. Null: "..", ".", an empty part. */
+export function hostPath(raw: unknown): string | null {
+  if (typeof raw !== 'string' || /[\x00-\x1f\x7f]/.test(raw)) return null
+  let p = raw.replace(/\\/g, '/')
+  const drive = /^[A-Za-z]:\//.test(p)
+  if (!drive && !p.startsWith('/')) return null
+  if (drive) p = p[0].toLowerCase() + p.slice(1)
+  if (p.length > 1) p = p.replace(/\/$/, '')
+  const parts = p.split('/').slice(1)
+  if (p !== '/' && parts.some(part => part === '' || part === '.' || part === '..')) return null
+  return p
+}
+
+/** `source:target[:options]` of HostConfig.Binds; the source may be a Windows drive path (C:/x or C:\x). */
+export function parseBind(bind: unknown): { source: string; target: string; options: string[] } | null {
+  if (typeof bind !== 'string') return null
+  const m = /^((?:[A-Za-z]:[\\/])?[^:]*):((?:[A-Za-z]:[\\/])?[^:]*)(?::([^:]*))?$/.exec(bind)
+  if (!m || !m[1] || !m[2]) return null
+  return { source: m[1], target: m[2], options: m[3] === undefined || m[3] === '' ? [] : m[3].split(',') }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Whose is it
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** A container of a sandbox (compose wrote where its project lives) or one of Purgatorium's helpers. */
+export async function containerIsOurs(labels: Labels, host: Host): Promise<boolean> {
+  const project = labels[PROJECT]
+  if (project === undefined) return typeof labels[HELPER] === 'string'
+  const dir = labels[WORKING_DIR]
+  return typeof dir === 'string' && inside(dir, host.sandboxesDir) && project !== await host.ownProject()
+}
+
+export async function inOwnStack(labels: Labels, host: Host): Promise<boolean> {
+  return labels[PROJECT] !== undefined && labels[PROJECT] === await host.ownProject()
+}
+
+const ANONYMOUS = /^[0-9a-f]{64}$/
+
+export async function volumeIsOurs(name: string, labels: Labels, host: Host): Promise<boolean> {
+  if (name === RESTIC_CACHE) return true
+  if (labels[PROJECT] !== undefined) return host.isSandboxProject(labels[PROJECT])
+  return ANONYMOUS.test(name)
+}
+
+export async function networkIsOurs(labels: Labels, host: Host): Promise<boolean> {
+  return labels[PROJECT] !== undefined && host.isSandboxProject(labels[PROJECT])
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Reading an object field by field
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** What a listed field becomes: the value to send on, or undefined to leave it out. Throws Refused. */
+type Field = (value: unknown, at: string) => unknown | Promise<unknown>
+type Spec = Record<string, Field>
+
+const any: Field = v => v
+const empty: Field = (v, at) => { if (!isEmpty(v)) throw new Refused('not allowed', at); return undefined }
+const oneOf = (...allowed: unknown[]): Field => (v, at) => {
+  if (isEmpty(v)) return undefined
+  if (!allowed.includes(v)) throw new Refused('value', at)
+  return v
+}
+const object = (spec: Spec): Field => async (v, at) => (isEmpty(v) ? undefined : read(v, spec, at))
+const listOf = (spec: Spec): Field => async (v, at) => {
+  if (isEmpty(v)) return undefined
+  if (!Array.isArray(v)) throw new Refused('shape', at)
+  const out: unknown[] = []
+  for (const [i, item] of v.entries()) out.push(await read(item, spec, `${at}[${i}]`))
+  return out
+}
+const mapOf = (spec: Spec): Field => async (v, at) => {
+  if (isEmpty(v)) return undefined
+  if (!isObj(v)) throw new Refused('shape', at)
+  const out: Obj = {}
+  for (const [key, item] of Object.entries(v)) out[key] = (await read(item, spec, `${at}.${key}`)) ?? {}
+  return out
+}
+
+/** The listed fields as their Field says; any other: left out when empty, refused otherwise. */
+async function read(value: unknown, spec: Spec, at: string): Promise<Obj> {
+  if (!isObj(value)) throw new Refused('shape', at || 'body')
+  const out: Obj = {}
+  for (const [key, v] of Object.entries(value)) {
+    const where = at ? `${at}.${key}` : key
+    const field = Object.prototype.hasOwnProperty.call(spec, key) ? spec[key] : empty
+    const kept = await field(v, where)
+    if (kept !== undefined) out[key] = kept
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// POST /containers/create
+// ---------------------------------------------------------------------------------------------------------------------
+
+const KVM: Spec = { PathOnHost: oneOf('/dev/kvm'), PathInContainer: oneOf('/dev/kvm'), CgroupPermissions: oneOf('rwm', 'rw', 'r') }
+const capName = (c: unknown) => String(c).toUpperCase().replace(/^CAP_/, '')
+const secName = (s: unknown) => String(s).trim().replace(/^no-new-privileges([:=]true)?$/, 'no-new-privileges')
+const KATA_SECURITY = ['seccomp=unconfined', 'apparmor=unconfined', 'systempaths=unconfined']
+const BUILT_IN_NETWORKS = ['default', 'bridge', 'none']
+
+const ENDPOINT: Spec = { Aliases: any, IPAMConfig: object({ IPv4Address: any, IPv6Address: any }), IPAddress: any, MacAddress: any, DNSNames: any, GwPriority: any }
+
+async function labelsOf(value: unknown, host: Host): Promise<{ labels: Labels; helper: string | null }> {
+  if (!isObj(value) || Object.values(value).some(v => typeof v !== 'string')) throw new Refused('shape', 'Labels')
+  const labels = value as Labels
+  if (labels[PROJECT] !== undefined) {
+    // Named as a sandbox's: a real one's, and never Purgatorium's own stack (a container there could pose as its registry)
+    if (!await containerIsOurs(labels, host) || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
+    return { labels, helper: null }
+  }
+  if (typeof labels[HELPER] !== 'string' || !labels[HELPER]) throw new Refused('whose', 'Labels')
+  return { labels, helper: labels[HELPER] }
+}
+
+async function allowedNetwork(name: unknown, host: Host, at: string, traefik: boolean): Promise<void> {
+  if (typeof name !== 'string') throw new Refused('shape', at)
+  if (BUILT_IN_NETWORKS.includes(name) || (traefik && name === TRAEFIK_NET)) return
+  const network = await host.network(name)
+  if (!network || !await networkIsOurs(network.labels, host)) throw new Refused('network', at)
+}
+
+async function allowedVolume(name: string, host: Host, at: string): Promise<void> {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name)) throw new Refused('volume', at)
+  const volume = await host.volume(name)
+  // One that Docker would make on the way: only the backup cache
+  if (!volume) { if (name !== RESTIC_CACHE) throw new Refused('volume', at); return }
+  if (!await volumeIsOurs(name, volume.labels, host)) throw new Refused('volume', at)
+}
+
+const DOCKER_SOCKET = /(^|\/)docker\.sock$/
+
+async function allowedBind(source: unknown, readOnly: boolean, host: Host, at: string): Promise<void> {
+  const p = hostPath(source)
+  if (!p || DOCKER_SOCKET.test(p)) throw new Refused('bind', at)
+  const sandboxes = await host.hostSandboxesDir()
+  if (sandboxes && inside(p, sandboxes)) {
+    const found = host.sandboxPath(p, sandboxes)
+    if (found !== 'ok') throw new Refused(found === 'symlink' ? 'bind through a symlink' : 'bind', at)
+    return
+  }
+  if (host.mountRoots.some(root => atOrInside(p, root))) return
+  if (host.backupFolder && p === hostPath(host.backupFolder)) return
+  if (readOnly && p === await host.backupSshDir()) return
+  if (readOnly && (await host.runtimeBinaries()).includes(p)) return
+  throw new Refused('bind', at)
+}
+
+/**
+ * A container Purgatorium asks for. Returns what goes to Docker: the same request, without the fields that were empty
+ * and not listed. Throws Refused.
+ */
+export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
+  if (!isObj(body)) throw new Refused('shape', 'body')
+  const { helper } = await labelsOf(body.Labels, host)
+  const hostConfig = isObj(body.HostConfig) ? body.HostConfig : {}
+  const runtime = typeof hostConfig.Runtime === 'string' ? hostConfig.Runtime : ''
+  const kata = runtime === 'kata'
+  const image = body.Image
+
+  const hostSpec: Spec = {
+    // Resources and behaviour: nothing here reaches outside the container
+    AutoRemove: any, Memory: any, MemorySwap: any, MemoryReservation: any, MemorySwappiness: any, NanoCpus: any,
+    CpuShares: any, CpuPeriod: any, CpuQuota: any, CpuRealtimePeriod: any, CpuRealtimeRuntime: any, CpusetCpus: any,
+    CpusetMems: any, CpuCount: any, CpuPercent: any, PidsLimit: any, OomKillDisable: any, ShmSize: any, Ulimits: any,
+    RestartPolicy: any, ReadonlyRootfs: any, Dns: any, DnsOptions: any, DnsSearch: any, ExtraHosts: any, Init: any,
+    ConsoleSize: any, Tmpfs: any, BlkioWeight: any,
+    OomScoreAdj: (v, at) => { if (typeof v !== 'number' || v < 0) throw new Refused('value', at); return v },
+    IpcMode: oneOf('private'), CgroupnsMode: oneOf('private'),
+    Runtime: oneOf('runc', 'sysbox-runc', 'kata'),
+    NetworkMode: async (v, at) => { await allowedNetwork(v, host, at, false); return v },
+    LogConfig: object({ Type: oneOf('json-file', 'local', 'none'), Config: any }),
+    CapDrop: any,
+    CapAdd: (v, at) => {
+      if (isEmpty(v)) return undefined
+      if (!Array.isArray(v)) throw new Refused('shape', at)
+      if (kata) return v
+      const sysAdminHelper = helper !== null && SYS_ADMIN_HELPERS[helper] !== undefined && SYS_ADMIN_HELPERS[helper] === image
+      if (!sysAdminHelper || v.some(c => capName(c) !== 'SYS_ADMIN')) throw new Refused('capability', at)
+      return v
+    },
+    SecurityOpt: (v, at) => {
+      if (isEmpty(v)) return undefined
+      if (!Array.isArray(v)) throw new Refused('shape', at)
+      for (const opt of v) {
+        const name = secName(opt)
+        if (name !== 'no-new-privileges' && !(kata && KATA_SECURITY.includes(name))) throw new Refused('security option', at)
+      }
+      return v
+    },
+    // An empty list is not "nothing": it unmasks /proc and /sys. Only in a Kata sandbox, whose kernel is its own
+    MaskedPaths: (v, at) => { if (v === null || v === undefined) return undefined; if (!kata) throw new Refused('system paths', at); return v },
+    ReadonlyPaths: (v, at) => { if (v === null || v === undefined) return undefined; if (!kata) throw new Refused('system paths', at); return v },
+    DeviceCgroupRules: (v, at) => {
+      if (isEmpty(v)) return undefined
+      if (!kata || !Array.isArray(v) || v.some(rule => rule !== 'a *:* rwm')) throw new Refused('device', at)
+      return v
+    },
+    Devices: listOf(KVM),
+    Binds: async (v, at) => {
+      if (isEmpty(v)) return undefined
+      if (!Array.isArray(v)) throw new Refused('shape', at)
+      for (const [i, bind] of v.entries()) {
+        const where = `${at}[${i}]`
+        const parsed = parseBind(bind)
+        if (!parsed || parsed.options.some(o => o !== 'ro' && o !== 'rw')) throw new Refused('bind', where)
+        if (/^([A-Za-z]:)?[\\/]/.test(parsed.source)) await allowedBind(parsed.source, parsed.options.includes('ro'), host, where)
+        else await allowedVolume(parsed.source, host, where)
+      }
+      return v
+    },
+    Mounts: async (v, at) => {
+      if (isEmpty(v)) return undefined
+      if (!Array.isArray(v)) throw new Refused('shape', at)
+      const out: unknown[] = []
+      for (const [i, mount] of v.entries()) {
+        const where = `${at}[${i}]`
+        if (!isObj(mount)) throw new Refused('shape', where)
+        const kept = await read(mount, {
+          Type: oneOf('bind', 'volume', 'tmpfs'), Source: any, Target: any, ReadOnly: any, TmpfsOptions: any,
+          BindOptions: object({ Propagation: oneOf('rprivate'), CreateMountpoint: any, NonRecursive: any }),
+          VolumeOptions: object({ NoCopy: any }),
+        }, where)
+        if (kept.Type === 'bind') await allowedBind(kept.Source, kept.ReadOnly === true, host, `${where}.Source`)
+        else if (kept.Type === 'volume') {
+          if (typeof kept.Source !== 'string' || !kept.Source) throw new Refused('volume', `${where}.Source`)
+          await allowedVolume(kept.Source, host, `${where}.Source`)
+        } else if (kept.Type !== 'tmpfs' || kept.Source !== undefined) throw new Refused('mount', where)
+        out.push(kept)
+      }
+      return out
+    },
+  }
+
+  return read(body, {
+    Hostname: any, Domainname: any, User: any, AttachStdin: any, AttachStdout: any, AttachStderr: any, Tty: any,
+    OpenStdin: any, StdinOnce: any, Env: any, Cmd: any, Entrypoint: any, Image: any, WorkingDir: any, Labels: any,
+    StopSignal: any, StopTimeout: any, Healthcheck: any, NetworkDisabled: any, ExposedPorts: any, Shell: any,
+    ArgsEscaped: any, MacAddress: any,
+    // Anonymous volumes: container paths only
+    Volumes: (v, at) => { if (isEmpty(v)) return undefined; if (!isObj(v) || Object.values(v).some(x => !isEmpty(x))) throw new Refused('shape', at); return v },
+    HostConfig: object(hostSpec),
+    NetworkingConfig: object({
+      EndpointsConfig: async (v, at) => {
+        if (isEmpty(v)) return undefined
+        if (!isObj(v)) throw new Refused('shape', at)
+        const out: Obj = {}
+        for (const [name, endpoint] of Object.entries(v)) {
+          await allowedNetwork(name, host, `${at}.${name}`, true)
+          out[name] = isEmpty(endpoint) ? {} : await read(endpoint, ENDPOINT, `${at}.${name}`)
+        }
+        return out
+      },
+    }),
+  }, '')
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The other bodies
+// ---------------------------------------------------------------------------------------------------------------------
+
+const EXEC: Spec = { AttachStdin: any, AttachStdout: any, AttachStderr: any, Tty: any, Cmd: any, Env: any, WorkingDir: any, User: any, DetachKeys: any, ConsoleSize: any }
+
+/** A command in one of Purgatorium's containers (never privileged: the field is not listed). */
+export const checkExec = (body: unknown): Promise<Obj> => read(body, EXEC, '')
+
+/** In Purgatorium's own stack: the registry's garbage collection, word for word, and nothing with it. */
+export async function checkRegistryExec(body: unknown): Promise<Obj> {
+  const kept = await read(body, { Cmd: any, AttachStdin: empty, AttachStdout: any, AttachStderr: any, Tty: empty }, '')
+  if (!Array.isArray(kept.Cmd) || kept.Cmd.length !== REGISTRY_GC.length || kept.Cmd.some((word, i) => word !== REGISTRY_GC[i])) throw new Refused('own stack', 'Cmd')
+  return kept
+}
+
+export const checkUpdate = (body: unknown): Promise<Obj> =>
+  read(body, { NanoCpus: any, CpuQuota: any, CpuPeriod: any, Memory: any, MemorySwap: any }, '')
+
+export async function checkVolumeCreate(body: unknown, host: Host): Promise<Obj> {
+  const kept = await read(body, { Name: any, Labels: any, Driver: oneOf('local') }, '')
+  const labels = isObj(kept.Labels) ? kept.Labels as Labels : {}
+  if (typeof kept.Name !== 'string' || labels[PROJECT] === undefined || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
+  return kept
+}
+
+function ipv4(text: string): number | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(text)
+  if (!m || m.slice(1).some(n => Number(n) > 255)) return null
+  return m.slice(1).reduce((sum, n) => sum * 256 + Number(n), 0)
+}
+
+/** An IPv4 address or block that lies wholly inside the pool. */
+export function inPool(block: unknown, pool: string): boolean {
+  const parse = (text: string) => {
+    const [address, prefix = '32'] = text.split('/')
+    const base = ipv4(address), bits = Number(prefix)
+    if (base === null || !/^\d+$/.test(prefix) || bits > 32) return null
+    const size = 2 ** (32 - bits)
+    return { first: Math.floor(base / size) * size, size, bits }
+  }
+  if (typeof block !== 'string') return false
+  const a = parse(block), p = parse(pool)
+  return !!a && !!p && a.bits >= p.bits && a.first >= p.first && a.first + a.size <= p.first + p.size
+}
+
+export async function checkNetworkCreate(body: unknown, host: Host): Promise<Obj> {
+  const inside = (v: unknown, at: string) => { if (isEmpty(v)) return undefined; if (!inPool(v, host.subnetPool)) throw new Refused('subnet', at); return v }
+  const kept = await read(body, {
+    Name: any, Labels: any, Driver: oneOf('bridge'), Scope: oneOf('local'), Internal: any, EnableIPv4: oneOf(true),
+    IPAM: object({ Driver: oneOf('default'), Config: listOf({ Subnet: inside, IPRange: inside, Gateway: inside }) }),
+  }, '')
+  const labels = isObj(kept.Labels) ? kept.Labels as Labels : {}
+  if (typeof kept.Name !== 'string' || labels[PROJECT] === undefined || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
+  return kept
+}
+
+/** The body of a network connect or disconnect: which container, and how it joins. */
+export const checkNetworkJoin = (body: unknown): Promise<Obj> =>
+  read(body, { Container: any, Force: any, EndpointConfig: object(ENDPOINT) }, '')
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The calls
+// ---------------------------------------------------------------------------------------------------------------------
+
+export type Target = 'container' | 'exec' | 'volume' | 'network' | 'none'
+export type Body = 'create' | 'exec' | 'update' | 'volume' | 'network' | 'join' | 'none'
+export interface Route {
+  name: string
+  target: Target
+  /** The id or name in the path, when the call has one. */
+  id?: string
+  /** What follows the id (`/start`), to write the path again with the id Docker gave. */
+  rest?: string
+  body: Body
+  /** Query parameters sent on. */
+  query: string[]
+  /** Others are dropped, not refused (dockerode repeats its body's fields in the query of a create). */
+  dropQuery?: boolean
+  /** May turn into a raw stream (attach, exec start). */
+  upgrade?: boolean
+  /** Also allowed on a container of Purgatorium's own stack. */
+  ownStack?: 'read' | 'registry'
+  /** The call removes its target. */
+  removes?: boolean
+}
+
+// A name or id. "." and ".." are refused before any pattern is tried
+const ID = '([A-Za-z0-9][A-Za-z0-9_.-]*)'
+type Row = Omit<Route, 'id' | 'rest'> & { method: string; path: RegExp }
+const row = (method: string, path: string, target: Target, query: string[] = [], more: Partial<Route> = {}): Row =>
+  ({ method, path: new RegExp(`^${path}$`), name: path.replace(ID, '{id}'), target, body: 'none', query, ...more })
+
+const ROWS: Row[] = [
+  row('GET', '/_ping', 'none'), row('HEAD', '/_ping', 'none'), row('GET', '/version', 'none'), row('GET', '/info', 'none'),
+  row('GET', '/containers/json', 'none', ['all', 'filters', 'limit', 'size']),
+  row('GET', '/volumes', 'none', ['filters']),
+  row('GET', '/networks', 'none', ['filters']),
+  row('POST', '/images/create', 'none', ['fromImage', 'tag', 'platform']),
+  row('POST', '/containers/create', 'none', ['name', 'platform'], { body: 'create', dropQuery: true }),
+  row('GET', `/containers/${ID}/json`, 'container', ['size'], { ownStack: 'read' }),
+  row('GET', `/containers/${ID}/logs`, 'container', ['stdout', 'stderr', 'timestamps', 'tail', 'since', 'until', 'follow', 'details']),
+  row('GET', `/containers/${ID}/stats`, 'container', ['stream', 'one-shot']),
+  row('POST', `/containers/${ID}/start`, 'container'),
+  row('POST', `/containers/${ID}/stop`, 'container', ['t', 'signal']),
+  row('POST', `/containers/${ID}/restart`, 'container', ['t', 'signal']),
+  row('POST', `/containers/${ID}/kill`, 'container', ['signal']),
+  row('POST', `/containers/${ID}/wait`, 'container', ['condition']),
+  row('POST', `/containers/${ID}/rename`, 'container', ['name']),
+  row('POST', `/containers/${ID}/resize`, 'container', ['h', 'w']),
+  row('POST', `/containers/${ID}/attach`, 'container', ['stream', 'stdin', 'stdout', 'stderr', 'logs', 'detachKeys'], { upgrade: true }),
+  row('POST', `/containers/${ID}/update`, 'container', [], { body: 'update' }),
+  row('POST', `/containers/${ID}/exec`, 'container', [], { body: 'exec', ownStack: 'registry' }),
+  row('DELETE', `/containers/${ID}`, 'container', ['force', 'v'], { removes: true }),
+  row('POST', `/exec/${ID}/start`, 'exec', [], { upgrade: true, ownStack: 'registry' }),
+  row('POST', `/exec/${ID}/resize`, 'exec', ['h', 'w']),
+  row('GET', `/exec/${ID}/json`, 'exec', [], { ownStack: 'registry' }),
+  row('POST', '/volumes/create', 'none', [], { body: 'volume' }),
+  row('GET', `/volumes/${ID}`, 'volume'),
+  row('DELETE', `/volumes/${ID}`, 'volume', ['force'], { removes: true }),
+  row('POST', '/networks/create', 'none', [], { body: 'network' }),
+  row('GET', `/networks/${ID}`, 'network', ['verbose', 'scope']),
+  row('DELETE', `/networks/${ID}`, 'network', [], { removes: true }),
+  row('POST', `/networks/${ID}/connect`, 'network', [], { body: 'join' }),
+  row('POST', `/networks/${ID}/disconnect`, 'network', [], { body: 'join' }),
+]
+
+const VERSION_PREFIX = /^\/v\d+\.\d+(?=\/)/
+// An image reference: repository path, tag or digest. No "..", no "//" (checked before)
+const IMAGE_JSON = /^\/images\/([A-Za-z0-9][A-Za-z0-9_.:@/-]*)\/json$/
+
+/** The call a request is, with the query it may carry on. Throws Refused for anything not listed. */
+export function routeOf(method: string, url: string): { route: Route; path: string; query: URLSearchParams } {
+  const q = url.indexOf('?')
+  const rawPath = q < 0 ? url : url.slice(0, q)
+  // Docker cleans the path: "..", "." and "//" would name another call than the one read here; "%" could hide them
+  if (!rawPath.startsWith('/') || rawPath.includes('%') || rawPath.includes('//') || rawPath.split('/').some(part => part === '.' || part === '..')) throw new Refused('path', 'path')
+  const path = rawPath.replace(VERSION_PREFIX, '')
+  const m = method.toUpperCase()
+  let found: Route | null = null
+  for (const r of ROWS) {
+    if (r.method !== m) continue
+    const hit = r.path.exec(path)
+    if (!hit) continue
+    const { method: _method, path: _path, ...route } = r
+    found = hit[1] === undefined ? route : { ...route, id: hit[1], rest: path.slice(path.indexOf(hit[1]) + hit[1].length) }
+    break
+  }
+  if (!found && m === 'GET' && IMAGE_JSON.test(path)) found = { name: '/images/{ref}/json', target: 'none', body: 'none', query: ['manifests'] }
+  if (!found) throw new Refused('call', `${m} ${path.replace(/[^\x21-\x7e]/g, '?').slice(0, 120)}`)
+  const given = new URLSearchParams(q < 0 ? '' : url.slice(q + 1))
+  const query = new URLSearchParams()
+  for (const [key, value] of given) {
+    if (found.query.includes(key)) query.append(key, value)
+    else if (!found.dropQuery) throw new Refused('query', key.replace(/[^\w.-]/g, '?').slice(0, 60))
+  }
+  return { route: found, path, query }
+}

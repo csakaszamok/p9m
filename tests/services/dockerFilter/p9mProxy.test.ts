@@ -1,0 +1,540 @@
+import { describe, it, expect, afterEach } from 'vitest'
+import http from 'node:http'
+import net from 'node:net'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import type { Duplex } from 'node:stream'
+import { startFilter } from '../../../services/dockerFilter/proxy'
+import { dockerHost, mountRootsOf, backupFolderOf, selfId } from '../../../services/dockerFilter/p9mHost'
+import { modeOf, type Mode } from '../../../services/dockerFilter/p9mProxy'
+import { REGISTRY_GC, type Host } from '../../../services/dockerFilter/p9mRules'
+
+const WIN = process.platform === 'win32'
+const sock = (name: string) => {
+  const id = `p9m-test-${name}-${crypto.randomBytes(6).toString('hex')}`
+  return WIN ? `\\\\.\\pipe\\${id}` : path.join(os.tmpdir(), `${id}.sock`)
+}
+
+const cleanups: (() => Promise<void> | void)[] = []
+afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c() })
+
+const ID = (c: string) => c.repeat(64)
+const SANDBOX = { 'com.docker.compose.project': 'p9m-abc', 'com.docker.compose.project.working_dir': '/opt/sandboxes/admin/p9m-abc' }
+const CONTAINERS: Record<string, { Id: string; Config: { Labels: Record<string, string> } }> = {
+  'p9m-abc': { Id: ID('a'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox' } } },
+  [ID('a')]: { Id: ID('a'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox' } } },
+  nextcloud: { Id: ID('b'), Config: { Labels: { 'com.docker.compose.project': 'nextcloud', 'com.docker.compose.project.working_dir': '/srv/nextcloud' } } },
+  [ID('b')]: { Id: ID('b'), Config: { Labels: { 'com.docker.compose.project': 'nextcloud' } } },
+  'p9m-traefik-1': { Id: ID('c'), Config: { Labels: { 'com.docker.compose.project': 'p9m', 'com.docker.compose.service': 'traefik' } } },
+  'p9m-registry-1': { Id: ID('d'), Config: { Labels: { 'com.docker.compose.project': 'p9m', 'com.docker.compose.service': 'registry' } } },
+  [ID('d')]: { Id: ID('d'), Config: { Labels: { 'com.docker.compose.project': 'p9m', 'com.docker.compose.service': 'registry' } } },
+  'p9m-restic-1': { Id: ID('e'), Config: { Labels: { 'p9m.helper': 'restic' } } },
+}
+const EXECS: Record<string, unknown> = {
+  ours: { ID: ID('1'), ContainerID: ID('a'), ProcessConfig: { entrypoint: 'sh', arguments: [] } },
+  foreign: { ID: ID('2'), ContainerID: ID('b'), ProcessConfig: { entrypoint: 'sh', arguments: [] } },
+  gc: { ID: ID('3'), ContainerID: ID('d'), ProcessConfig: { entrypoint: REGISTRY_GC[0], arguments: REGISTRY_GC.slice(1) } },
+  'registry-shell': { ID: ID('4'), ContainerID: ID('d'), ProcessConfig: { entrypoint: 'sh', arguments: [] } },
+}
+for (const c of Object.values({ ...CONTAINERS })) CONTAINERS[c.Id] ??= c
+for (const e of Object.values({ ...EXECS })) EXECS[(e as { ID: string }).ID] ??= e
+const VOLUMES: Record<string, unknown> = {
+  'p9m-abc_data': { Name: 'p9m-abc_data', Labels: { 'com.docker.compose.project': 'p9m-abc' } },
+  nextcloud_data: { Name: 'nextcloud_data', Labels: { 'com.docker.compose.project': 'nextcloud' } },
+  'p9m-restic-cache': { Name: 'p9m-restic-cache', Labels: null },
+}
+
+type Seen = { method: string; url: string; body: string; headers: http.IncomingHttpHeaders }
+type Upgrade = (req: http.IncomingMessage, socket: Duplex, head: Buffer) => void
+
+/** A fake Docker: answers the filter's own look-ups, records every other request and answers it 200. */
+async function fakeDocker(upgrade?: Upgrade) {
+  const at = sock('docker')
+  const seen: Seen[] = []
+  const lookups: string[] = []
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c))
+    req.on('end', () => {
+      const url = req.url ?? ''
+      const json = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
+      const lookup = /^\/(containers|exec|volumes)\/([^/?]+)(\/json)?$/.exec(url)
+      if (req.method === 'GET' && lookup) {
+        lookups.push(url)
+        const table = lookup[1] === 'containers' ? CONTAINERS : lookup[1] === 'exec' ? EXECS : VOLUMES
+        const found = (table as Record<string, unknown>)[lookup[2]]
+        if (found) json(200, found); else json(404, { message: `No such ${lookup[1]}: ${lookup[2]}` })
+        return
+      }
+      seen.push({ method: req.method ?? '', url, body: Buffer.concat(chunks).toString(), headers: req.headers })
+      json(200, { ok: true })
+    })
+  })
+  // An upgraded socket is no longer the server's to close: destroyed with the test
+  if (upgrade) server.on('upgrade', (req, socket, head) => { socket.on('error', () => {}); cleanups.push(() => { socket.destroy() }); upgrade(req, socket, head) })
+  await new Promise<void>(resolve => server.listen(at, resolve))
+  cleanups.push(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) }))
+  return { at, seen, lookups }
+}
+
+function fakeHost(): Host {
+  return {
+    ownProject: async () => 'p9m',
+    sandboxesDir: '/opt/sandboxes',
+    hostSandboxesDir: async () => '/srv/p9m/opt/sandboxes',
+    sandboxPath: () => 'ok',
+    mountRoots: [],
+    backupFolder: null,
+    backupSshDir: async () => null,
+    runtimeBinaries: async () => [],
+    subnetPool: '10.213.0.0/16',
+    isSandboxProject: async p => p === 'p9m-abc',
+    volume: async name => (name === 'p9m-abc_data' ? { labels: { 'com.docker.compose.project': 'p9m-abc' } } : null),
+    network: async name => {
+      if (name === 'p9m-abc_default') return { id: ID('9'), name, labels: { 'com.docker.compose.project': 'p9m-abc' } }
+      if (name === 'traefik-net') return { id: ID('8'), name, labels: { 'com.docker.compose.project': 'p9m' } }
+      if (name === 'nextcloud_default') return { id: ID('7'), name, labels: { 'com.docker.compose.project': 'nextcloud' } }
+      return null
+    },
+  }
+}
+
+async function filter(docker: { at: string }, mode: Mode = 'enforce') {
+  const at = sock('p9m')
+  const logs: string[] = []
+  const f = await startFilter({ upstream: docker.at, listeners: [{ client: 'p9m', path: at, host: fakeHost(), mode }], log: l => logs.push(l) })
+  cleanups.push(() => f.close())
+  return { at, logs }
+}
+
+function call(at: string, method: string, url: string, body?: string | object, headers: http.OutgoingHttpHeaders = {}): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const text = body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body)
+    const req = http.request({ socketPath: at, method, path: url, headers: { ...(text !== undefined ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) } : {}), ...headers }, agent: false }, res => {
+      const chunks: Buffer[] = []
+      res.on('data', c => chunks.push(c))
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString() }))
+    })
+    req.on('error', reject)
+    req.end(text)
+  })
+}
+
+const sandboxBody = (hostConfig: object = {}) => ({ Image: 'foxglove', Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox' }, HostConfig: hostConfig })
+
+describe('p9m socket: creating a container', () => {
+  it('sends Docker its own writing of the body, and only the name of the query', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    const raw = `{"Image":"foxglove","Labels":${JSON.stringify(sandboxBody().Labels)},"HostConfig":{"Privileged":true},"HostConfig":{"Runtime":"sysbox-runc","PidMode":""}}`
+    const res = await call(f.at, 'POST', '/v1.54/containers/create?name=p9m-abc&Privileged=true&HostConfig=x', raw)
+    expect(res.status).toBe(200)
+    expect(docker.seen).toHaveLength(1)
+    expect(docker.seen[0].url).toBe('/v1.54/containers/create?name=p9m-abc')
+    expect(JSON.parse(docker.seen[0].body)).toEqual({ Image: 'foxglove', Labels: sandboxBody().Labels, HostConfig: { Runtime: 'sysbox-runc' } })
+    expect(docker.seen[0].headers['content-length']).toBe(String(Buffer.byteLength(docker.seen[0].body)))
+  })
+
+  it('refuses a privileged one with 403 and the field, and Docker never hears of it', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    const res = await call(f.at, 'POST', '/containers/create?name=x', sandboxBody({ Privileged: true }))
+    expect(res.status).toBe(403)
+    expect(JSON.parse(res.body)).toEqual({ message: 'docker-filter: refused: HostConfig.Privileged (rule: not allowed)' })
+    expect(docker.seen).toEqual([])
+    expect(f.logs).toContain('refused p9m POST /containers/create: not allowed: HostConfig.Privileged')
+  })
+
+  it('refuses a body that is not JSON, and one that is too large', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    expect((await call(f.at, 'POST', '/containers/create', '{"Image":')).status).toBe(403)
+    const big = JSON.stringify({ ...sandboxBody(), Env: ['A=' + 'x'.repeat(5 * 1024 * 1024)] })
+    const res = await call(f.at, 'POST', '/containers/create', big).catch(() => ({ status: 403, body: '' }))
+    expect(res.status).toBe(403)
+    expect(docker.seen).toEqual([])
+  })
+
+  it('the log of a refusal holds no value of the body', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    await call(f.at, 'POST', '/containers/create', { ...sandboxBody({ Privileged: true }), Env: ['ADMIN_TOKEN=secret-value'] })
+    expect(f.logs.join('\n')).not.toContain('secret-value')
+  })
+})
+
+describe('p9m socket: whose container, volume, network', () => {
+  it('a call on a sandbox\'s container goes on under the id Docker gave', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    expect((await call(f.at, 'POST', '/v1.54/containers/p9m-abc/stop?t=20')).status).toBe(200)
+    expect(docker.seen.map(s => `${s.method} ${s.url}`)).toEqual([`POST /v1.54/containers/${ID('a')}/stop?t=20`])
+  })
+
+  it('a helper\'s container too', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    expect((await call(f.at, 'DELETE', '/containers/p9m-restic-1?force=1')).status).toBe(200)
+    expect(docker.seen.map(s => `${s.method} ${s.url}`)).toEqual([`DELETE /containers/${ID('e')}?force=1`])
+  })
+
+  it('a foreign container is not touched, read or run in', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    for (const [method, url, body] of [
+      ['POST', '/containers/nextcloud/stop'], ['DELETE', '/containers/nextcloud?force=1'], ['GET', '/containers/nextcloud/json'],
+      ['GET', '/containers/nextcloud/logs?stdout=1'], ['POST', '/containers/nextcloud/exec', { Cmd: ['sh'] }], ['POST', '/containers/nextcloud/update', { Memory: 1 }],
+      ['POST', '/containers/nextcloud/restart'], ['POST', '/containers/nextcloud/kill'], ['POST', '/containers/nextcloud/rename?name=x'],
+    ] as [string, string, object?][]) {
+      const res = await call(f.at, method, url, body)
+      expect(res.status, `${method} ${url}`).toBe(403)
+      expect(JSON.parse(res.body).message).toBe('docker-filter: refused: container (rule: whose)')
+    }
+    expect(docker.seen).toEqual([])
+  })
+
+  it('Purgatorium\'s own stack: read, never changed; in the registry only its garbage collection', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    expect((await call(f.at, 'GET', '/containers/p9m-traefik-1/json')).status).toBe(200)
+    for (const [method, url, body] of [
+      ['POST', '/containers/p9m-traefik-1/stop'], ['DELETE', '/containers/p9m-traefik-1'], ['POST', '/containers/p9m-traefik-1/exec', { Cmd: ['sh'] }],
+      ['GET', '/containers/p9m-traefik-1/logs?stdout=1'], ['POST', '/containers/p9m-registry-1/stop'], ['POST', '/containers/p9m-registry-1/exec', { Cmd: ['sh'] }],
+      ['POST', '/containers/p9m-registry-1/exec', { Cmd: REGISTRY_GC, Env: ['A=b'] }],
+    ] as [string, string, object?][]) expect((await call(f.at, method, url, body)).status, `${method} ${url}`).toBe(403)
+    docker.seen.length = 0
+    expect((await call(f.at, 'POST', '/containers/p9m-registry-1/exec', { Cmd: REGISTRY_GC })).status).toBe(200)
+    expect(docker.seen.map(s => `${s.method} ${s.url} ${s.body}`)).toEqual([`POST /containers/${ID('d')}/exec ${JSON.stringify({ Cmd: REGISTRY_GC })}`])
+  })
+
+  it('what Docker does not know gets Docker\'s own 404 (compose reads it as "not there yet")', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    for (const [method, url] of [['GET', '/containers/p9m-new/json'], ['POST', '/containers/p9m-new/stop'], ['GET', '/volumes/p9m-new_data'], ['DELETE', '/volumes/p9m-new_data'], ['GET', '/exec/none/json']]) {
+      const res = await call(f.at, method, url)
+      expect(res.status, `${method} ${url}`).toBe(404)
+      expect(JSON.parse(res.body).message).toMatch(/^No such /)
+    }
+    expect(docker.seen).toEqual([])
+  })
+
+  it('an exec is judged by its container', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    expect((await call(f.at, 'GET', '/exec/ours/json')).status).toBe(200)
+    expect((await call(f.at, 'POST', '/exec/ours/resize?h=1&w=2')).status).toBe(200)
+    expect((await call(f.at, 'POST', '/exec/ours/start', { Detach: true })).status).toBe(200)
+    expect((await call(f.at, 'GET', '/exec/gc/json')).status).toBe(200)
+    expect((await call(f.at, 'POST', '/exec/gc/start', { Detach: true })).status).toBe(200)
+    for (const url of ['/exec/foreign/json', '/exec/registry-shell/json']) expect((await call(f.at, 'GET', url)).status, url).toBe(403)
+    for (const url of ['/exec/foreign/start', '/exec/registry-shell/start', '/exec/gc/resize?h=1&w=1']) expect((await call(f.at, 'POST', url, { Detach: true })).status, url).toBe(403)
+    expect(docker.seen.filter(s => s.method === 'POST').map(s => s.url)).toEqual([`/exec/${ID('1')}/resize?h=1&w=2`, `/exec/${ID('1')}/start`, `/exec/${ID('3')}/start`])
+  })
+
+  it('volumes: a sandbox\'s may go, a foreign one and the backups\' cache stay', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    expect((await call(f.at, 'DELETE', '/volumes/nextcloud_data')).status).toBe(403)
+    expect((await call(f.at, 'GET', '/volumes/nextcloud_data')).status).toBe(403)
+    expect((await call(f.at, 'DELETE', '/volumes/p9m-restic-cache')).status).toBe(403)
+    docker.seen.length = 0
+    expect((await call(f.at, 'DELETE', '/volumes/p9m-abc_data')).status).toBe(200)
+    expect(docker.seen.map(s => `${s.method} ${s.url}`)).toEqual(['DELETE /volumes/p9m-abc_data'])
+  })
+
+  it('networks: a sandbox\'s by its id; traefik-net joined, never removed; a foreign one not at all', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    expect((await call(f.at, 'DELETE', '/networks/p9m-abc_default')).status).toBe(200)
+    expect((await call(f.at, 'GET', '/networks/traefik-net')).status).toBe(200)
+    expect((await call(f.at, 'POST', '/networks/traefik-net/connect', { Container: 'p9m-abc', EndpointConfig: { Aliases: ['x'] } })).status).toBe(200)
+    expect(docker.seen.map(s => `${s.method} ${s.url} ${s.body}`)).toEqual([
+      `DELETE /networks/${ID('9')} `, `GET /networks/${ID('8')} `,
+      `POST /networks/${ID('8')}/connect ${JSON.stringify({ Container: ID('a'), EndpointConfig: { Aliases: ['x'] } })}`,
+    ])
+    docker.seen.length = 0
+    expect((await call(f.at, 'DELETE', '/networks/traefik-net')).status).toBe(403)
+    expect((await call(f.at, 'DELETE', '/networks/nextcloud_default')).status).toBe(403)
+    expect((await call(f.at, 'POST', '/networks/nextcloud_default/connect', { Container: 'p9m-abc' })).status).toBe(403)
+    expect((await call(f.at, 'POST', '/networks/traefik-net/connect', { Container: 'nextcloud' })).status).toBe(403)
+    expect(docker.seen).toEqual([])
+  })
+})
+
+describe('p9m socket: calls and headers', () => {
+  it('a call that is not listed gets 403; a listed one passes with its answer', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    for (const [method, url] of [['POST', '/build'], ['GET', '/events'], ['POST', '/containers/prune'], ['GET', '/images/../containers/nextcloud/json'], ['POST', '/images/create?fromSrc=-']]) {
+      expect((await call(f.at, method, url)).status, `${method} ${url}`).toBe(403)
+    }
+    expect(docker.seen).toEqual([])
+    expect((await call(f.at, 'GET', '/v1.54/containers/json?all=1')).body).toBe('{"ok":true}')
+    expect((await call(f.at, 'POST', '/images/create?fromImage=alpine&tag=3', undefined, { 'x-registry-auth': 'e30=' })).status).toBe(200)
+    expect(docker.seen.map(s => s.url)).toEqual(['/v1.54/containers/json?all=1', '/images/create?fromImage=alpine&tag=3'])
+    expect(docker.seen[1].headers['x-registry-auth']).toBe('e30=')
+  })
+
+  it('only what describes the request goes on, never the connection', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    await call(f.at, 'GET', '/version', undefined, { 'x-forwarded-for': '1.2.3.4', 'http2-settings': 'AAMAAABkAAQAoAAAAAIAAAAA', cookie: 'a=b' })
+    expect(Object.keys(docker.seen[0].headers).sort()).toEqual(['connection', 'host'])
+  })
+
+  it('report: nothing is refused, the log says what would have been, and the body goes as it came', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker, 'report')
+    const body = JSON.stringify(sandboxBody({ Privileged: true }))
+    expect((await call(f.at, 'POST', '/containers/create?name=x', body)).status).toBe(200)
+    expect(docker.seen[0].body).toBe(body)
+    expect(f.logs).toContain('would refuse p9m POST /containers/create: not allowed: HostConfig.Privileged')
+    expect((await call(f.at, 'POST', '/containers/nextcloud/stop')).status).toBe(200)
+    expect(f.logs.filter(l => l.startsWith('refused'))).toEqual([])
+  })
+
+  it('off: everything passes, nothing is looked up', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker, 'off')
+    expect((await call(f.at, 'POST', '/build')).status).toBe(200)
+    expect((await call(f.at, 'POST', '/containers/nextcloud/stop')).status).toBe(200)
+    expect(docker.lookups).toEqual([])
+    expect(f.logs).toEqual([])
+  })
+
+  it('modeOf: anything but report and off is enforce', () => {
+    expect([modeOf(undefined), modeOf(''), modeOf('enforce'), modeOf('OFF'), modeOf('report'), modeOf('off')]).toEqual(['enforce', 'enforce', 'enforce', 'enforce', 'report', 'off'])
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// attach and exec start
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** A raw client: writes the request by hand, collects everything that comes back. */
+function rawClient(at: string) {
+  const socket = net.connect({ path: at, allowHalfOpen: true })
+  let got = ''
+  socket.on('data', c => { got += c.toString('latin1') })
+  socket.on('error', () => {})
+  const until = async (test: (s: string) => boolean, ms = 3000) => {
+    const end = Date.now() + ms
+    while (!test(got)) { if (Date.now() > end) throw new Error(`timed out; got: ${JSON.stringify(got)}`); await new Promise(r => setTimeout(r, 10)) }
+    return got
+  }
+  // The other side is done: it ended its half, or the connection is gone
+  const ended = new Promise<void>(resolve => { socket.on('end', () => resolve()); socket.on('close', () => resolve()) })
+  cleanups.push(() => { socket.destroy() })
+  return { socket, until, ended, text: () => got }
+}
+
+const upgradeRequest = (url: string, body = '') =>
+  `POST ${url} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`
+
+describe('p9m socket: a call that becomes a stream', () => {
+  /** Docker's side of an exec: 101, then every byte back in upper case; ends its side when the client ends its own. */
+  const echo: Upgrade = (req, socket, head) => {
+    let pending = Number(req.headers['content-length'] ?? 0) - head.length
+    socket.write('HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n')
+    socket.on('data', (c: Buffer) => {
+      const skip = Math.min(pending, c.length); pending -= skip
+      if (c.length > skip) socket.write(c.subarray(skip).toString().toUpperCase())
+    })
+    socket.on('end', () => socket.end('|done'))
+  }
+
+  it('exec start: bytes both ways, under the exec\'s own id, and the answer still arrives after the client ends its input', async () => {
+    const urls: string[] = []
+    const docker = await fakeDocker((req, socket, head) => { urls.push(req.url ?? ''); echo(req, socket, head) })
+    const f = await filter(docker)
+    const c = rawClient(f.at)
+    c.socket.write(upgradeRequest('/v1.54/exec/ours/start', '{"Detach":false,"Tty":false}'))
+    await c.until(s => s.includes('101 UPGRADED'))
+    c.socket.write('hello')
+    await c.until(s => s.includes('HELLO'))
+    if (WIN) { c.socket.write(' world'); await c.until(s => s.endsWith('HELLO WORLD')) } else { c.socket.end(' world'); await c.until(s => s.endsWith('HELLO WORLD|done')) }
+    expect(urls).toEqual([`/v1.54/exec/${ID('1')}/start`])
+  })
+
+  it('bytes sent right behind the request are not lost', async () => {
+    const docker = await fakeDocker(echo)
+    const f = await filter(docker)
+    const c = rawClient(f.at)
+    c.socket.write(upgradeRequest('/containers/p9m-abc/attach?stream=1&stdin=1&stdout=1') + 'early')
+    await c.until(s => s.endsWith('EARLY'))
+  })
+
+  it('when Docker does not turn the connection into a stream, a second request behind the first never reaches it', async () => {
+    const got: string[] = []
+    const docker = await fakeDocker((req, socket) => {
+      socket.on('data', (c: Buffer) => got.push(c.toString()))
+      socket.write('HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: 17\r\n\r\n{"message":"no"}\n')
+    })
+    const f = await filter(docker)
+    const c = rawClient(f.at)
+    c.socket.write(upgradeRequest('/exec/ours/start', '{"Detach":true}') + 'POST /containers/create HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}')
+    await c.until(s => s.includes('409 Conflict') && s.includes('{"message":"no"}'))
+    c.socket.write('POST /build HTTP/1.1\r\nHost: x\r\n\r\n')
+    await c.ended
+    expect(got.join('')).not.toContain('/containers/create')
+    expect(got.join('')).not.toContain('/build')
+    expect(docker.seen.filter(s => s.method === 'POST')).toEqual([])
+  })
+
+  it('refused: a foreign container\'s attach, a foreign exec, an upgrade on any other call, another protocol', async () => {
+    const reached: string[] = []
+    const docker = await fakeDocker((req, socket) => { reached.push(req.url ?? ''); socket.destroy() })
+    const f = await filter(docker)
+    for (const request of [
+      upgradeRequest('/containers/nextcloud/attach?stream=1'),
+      upgradeRequest('/exec/foreign/start', '{}'),
+      upgradeRequest('/exec/registry-shell/start', '{}'),
+      upgradeRequest('/containers/p9m-abc/stop'),
+      upgradeRequest('/containers/create', '{}'),
+      'GET /_ping HTTP/1.1\r\nHost: x\r\nConnection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\nHTTP2-Settings: AAMAAABkAAQAoAAAAAIAAAAA\r\n\r\n',
+      'POST /exec/ours/start HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: h2c\r\nContent-Length: 0\r\n\r\n',
+    ]) {
+      const c = rawClient(f.at)
+      c.socket.write(request)
+      await c.until(s => s.startsWith('HTTP/1.1 403 Forbidden'))
+      await c.ended
+    }
+    expect(reached).toEqual([])
+  })
+
+  it('an unknown exec gets Docker\'s 404', async () => {
+    const docker = await fakeDocker(echo)
+    const f = await filter(docker)
+    const c = rawClient(f.at)
+    c.socket.write(upgradeRequest('/exec/none/start', '{}'))
+    await c.until(s => s.startsWith('HTTP/1.1 404') && s.includes('No such exec'))
+  })
+
+  it('a body larger than a start\'s few flags is refused', async () => {
+    const docker = await fakeDocker(echo)
+    const f = await filter(docker)
+    const c = rawClient(f.at)
+    c.socket.write(`POST /exec/ours/start HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: 1000000\r\n\r\n`)
+    await c.until(s => s.startsWith('HTTP/1.1 403 Forbidden'))
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What the filter learns about the host from Docker and the folder
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe('p9m host: from Docker and the sandboxes folder', () => {
+  /** A Docker that knows the filter's own container, the stack's p9m container and some projects' containers. */
+  async function hostDocker(projects: Record<string, Record<string, string>[]> = {}) {
+    const at = sock('hostdocker')
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url ?? '', 'http://d')
+      const json = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
+      if (url.pathname === '/containers/self/json') return json(200, { Id: 'self', Config: { Labels: { 'com.docker.compose.project': 'stack' } }, Mounts: [{ Destination: '/opt/sandboxes', Source: '/srv/p9m/opt/sandboxes' }, { Destination: '/var/run/docker.sock', Source: '/var/run/docker.sock' }] })
+      if (url.pathname === '/containers/json') {
+        const labels = (JSON.parse(url.searchParams.get('filters') ?? '{}') as { label?: string[] }).label ?? []
+        const project = labels.find(l => l.startsWith('com.docker.compose.project='))?.split('=')[1] ?? ''
+        if (labels.includes('com.docker.compose.service=p9m')) return json(200, [{ Id: 'p', Labels: {}, Mounts: [{ Destination: '/app/backup', Source: '/srv/p9m/backup' }] }])
+        return json(200, (projects[project] ?? []).map(Labels => ({ Id: 'x', Labels })))
+      }
+      if (url.pathname === '/info') return json(200, { Runtimes: { runc: { path: 'runc' }, 'sysbox-runc': { path: '/opt/sysbox/sysbox-runc' }, kata: { runtimeType: 'io.containerd.kata.v2' } } })
+      if (url.pathname === '/volumes/there') return json(200, { Name: 'there', Labels: { a: 'b' } })
+      if (url.pathname === '/networks/there') return json(200, { Id: 'nid', Name: 'there', Labels: null })
+      return json(404, { message: 'no such thing' })
+    })
+    await new Promise<void>(resolve => server.listen(at, resolve))
+    cleanups.push(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) }))
+    return at
+  }
+
+  function folder(): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-filter-'))
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }))
+    fs.mkdirSync(path.join(dir, 'admin', 'p9m-abc'), { recursive: true })
+    fs.writeFileSync(path.join(dir, 'admin', 'p9m-abc', 'docker-compose.yml'), 'services: {}\n')
+    fs.mkdirSync(path.join(dir, 'old-flat'))
+    fs.writeFileSync(path.join(dir, 'old-flat', 'docker-compose.yml'), 'services: {}\n')
+    fs.mkdirSync(path.join(dir, 'admin', 'empty'))
+    return dir
+  }
+
+  const ours = (project: string) => ({ 'com.docker.compose.project': project, 'com.docker.compose.project.working_dir': `/opt/sandboxes/admin/${project}` })
+
+  it('its own project, the host\'s paths, the runtimes\' binaries', async () => {
+    const host = dockerHost({ upstream: await hostDocker(), env: {}, sandboxesMount: '/opt/sandboxes', self: () => 'self' })
+    expect(await host.ownProject()).toBe('stack')
+    expect(await host.hostSandboxesDir()).toBe('/srv/p9m/opt/sandboxes')
+    expect(await host.backupSshDir()).toBe('/srv/p9m/backup/ssh')
+    expect(await host.runtimeBinaries()).toEqual(['/opt/sysbox/sysbox-runc', '/usr/bin/sysbox-runc', '/usr/bin/containerd-shim-kata-v2', '/usr/local/bin/containerd-shim-kata-v2'])
+    expect(host.subnetPool).toBe('10.213.0.0/16')
+    expect(await host.volume('there')).toEqual({ labels: { a: 'b' } })
+    expect(await host.volume('missing')).toBeNull()
+    expect(await host.network('there')).toEqual({ id: 'nid', name: 'there', labels: {} })
+    expect(await host.network('missing')).toBeNull()
+  })
+
+  it('HOST_SANDBOXES_DIR wins over the mount (Docker Desktop)', async () => {
+    const host = dockerHost({ upstream: await hostDocker(), env: { HOST_SANDBOXES_DIR: 'C:\\p9m\\opt\\sandboxes\\' }, self: () => 'self' })
+    expect(await host.hostSandboxesDir()).toBe('c:/p9m/opt/sandboxes')
+  })
+
+  it('a sandbox project: its folder, or for leftovers its name; never the own stack, never one that holds a foreign container', async () => {
+    const dir = folder()
+    const upstream = await hostDocker({
+      'p9m-abc': [ours('p9m-abc')],
+      'p9m-prod': [{ 'com.docker.compose.project': 'p9m-prod', 'com.docker.compose.project.working_dir': '/srv/p9m-prod' }],
+      'p9m-mixed': [ours('p9m-mixed'), { 'com.docker.compose.project': 'p9m-mixed' }],
+    })
+    const host = dockerHost({ upstream, env: {}, sandboxesMount: dir, self: () => 'self' })
+    expect(await host.isSandboxProject('p9m-abc')).toBe(true)       // folder
+    expect(await host.isSandboxProject('old-flat')).toBe(true)      // the older layout, another prefix
+    expect(await host.isSandboxProject('p9m-leftover')).toBe(true)  // no folder, no container: by its name
+    expect(await host.isSandboxProject('nextcloud')).toBe(false)
+    expect(await host.isSandboxProject('empty')).toBe(false)        // a folder without a compose file
+    expect(await host.isSandboxProject('stack')).toBe(false)        // the own stack
+    expect(await host.isSandboxProject('p9m-prod')).toBe(false)     // named like one, but a foreign stack runs in it
+    expect(await host.isSandboxProject('p9m-mixed')).toBe(false)
+    expect(await host.isSandboxProject('../etc')).toBe(false)
+    expect(await host.isSandboxProject('admin')).toBe(false)        // an owner's folder
+    const other = dockerHost({ upstream, env: { SANDBOX_PREFIX: 'box' }, sandboxesMount: dir, self: () => 'self' })
+    expect(await other.isSandboxProject('p9m-leftover')).toBe(false)
+    expect(await other.isSandboxProject('box-leftover')).toBe(true)
+  })
+
+  it.skipIf(WIN)('a path in the sandboxes folder: fine when real or not there yet, refused through a symlink (also a dangling one)', async () => {
+    const dir = folder()
+    const host = dockerHost({ upstream: await hostDocker(), env: {}, sandboxesMount: dir, self: () => 'self' })
+    const sandbox = path.join(dir, 'admin', 'p9m-abc')
+    fs.mkdirSync(path.join(sandbox, 'inner'))
+    fs.symlinkSync('/etc', path.join(sandbox, 'live'))
+    fs.symlinkSync('/nowhere-yet', path.join(sandbox, 'dangling'))
+    fs.symlinkSync('/etc', path.join(dir, 'admin', 'linked-sandbox'))
+    const at = (rel: string) => host.sandboxPath(`/host/sandboxes/${rel}`, '/host/sandboxes')
+    expect(at('admin/p9m-abc')).toBe('ok')
+    expect(at('admin/p9m-abc/inner')).toBe('ok')
+    expect(at('admin/p9m-abc/not-yet/deeper')).toBe('ok')
+    expect(at('admin/p9m-abc/live')).toBe('symlink')
+    expect(at('admin/p9m-abc/live/hostname')).toBe('symlink')
+    expect(at('admin/p9m-abc/dangling')).toBe('symlink')
+    expect(at('admin/p9m-abc/dangling/x')).toBe('symlink')
+    expect(at('admin/linked-sandbox/x')).toBe('symlink')
+  })
+
+  it('HOST_MOUNT_ROOTS without "/", BACKUP_REPOSITORY when a folder', () => {
+    expect(mountRootsOf('/srv/shared, /mnt/data/ ,/, relative, /a/../b, /with$var')).toEqual(['/srv/shared', '/mnt/data'])
+    expect(mountRootsOf(undefined)).toEqual([])
+    expect(backupFolderOf('/srv/backups')).toBe('/srv/backups')
+    expect(backupFolderOf('local:/srv/backups/')).toBe('/srv/backups')
+    expect(backupFolderOf('D:\\backups')).toBe('d:/backups')
+    expect(backupFolderOf('s3:https://x/y')).toBeNull()
+    expect(backupFolderOf(undefined)).toBeNull()
+  })
+
+  it('its own id from the files Docker mounts into it, else the hostname', () => {
+    const id = 'f'.repeat(64)
+    expect(selfId(p => (p === '/proc/self/mountinfo' ? `1 2 3:4 /var/lib/docker/containers/${id}/hostname /etc/hostname rw` : 'short\n'))).toBe(id)
+    expect(selfId(p => { if (p === '/proc/self/mountinfo') throw new Error('none'); return 'short\n' })).toBe('short')
+  })
+})
