@@ -1616,6 +1616,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#to-the-docker-filter-traefik-and-sablier-without-the-docker-socket" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        To the Docker filter: Traefik and Sablier without the Docker socket
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#to-the-sleep-cleaning" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1786,6 +1797,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#to-the-docker-filter-traefik-and-sablier-without-the-docker-socket" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        To the Docker filter: Traefik and Sablier without the Docker socket
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#to-the-sleep-cleaning" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1852,6 +1874,10 @@
 docker<span class="w"> </span>compose<span class="w"> </span>pull<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
 </code></pre></div>
 <p>If <code>.env</code> sets <code>P9M_VERSION</code>, change or remove it. Each release's notes are in the <a href="https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md">changelog</a>.</p>
+<h2 id="to-the-docker-filter-traefik-and-sablier-without-the-docker-socket">To the Docker filter: Traefik and Sablier without the Docker socket<a class="headerlink" href="#to-the-docker-filter-traefik-and-sablier-without-the-docker-socket" title="Permanent link">&para;</a></h2>
+<p>Until now Traefik and Sablier mounted the host's Docker socket, which is root on the host; Traefik is the container that faces the internet. The release that adds <code>docker-filter</code> takes it from both: they reach Docker through that new container, which lets each make only the few calls it needs and passes on no secrets (see <a href="../security/">Security</a>).</p>
+<p><strong>The new <code>docker-compose.yml</code> is needed</strong>: download it as above, then <code>docker compose pull &amp;&amp; docker compose up -d</code>. If <code>.env</code> sets <code>P9M_VERSION</code>, it must name that release or a later one (or <code>0.21</code>, <code>latest</code>) before you use the new file: an older image has no filter in it, <code>docker-filter</code> would not start, and Traefik and Sablier wait for it. Nothing changes in <code>.env</code>, and no sandbox is recreated; Traefik and Sablier are recreated once (apps are unreachable for a few seconds).</p>
+<p>With the old file everything works as before, without the protection: Purgatorium warns in its log at each start, and <code>check-host.sh</code> lists it.</p>
 <h2 id="to-the-sleep-cleaning">To the sleep cleaning<a class="headerlink" href="#to-the-sleep-cleaning" title="Permanent link">&para;</a></h2>
 <p>The release that adds <a href="../sleep-wake/#cleaning-when-a-sandbox-falls-asleep">cleaning a sandbox's inner Docker when it falls asleep</a> moves every sandbox to foxglove 0.13.2 when Purgatorium starts, which <strong>recreates each sandbox once</strong> (its data stays; a running one's apps are down for a few seconds). A stop can then take up to 90 seconds longer while the inner Docker cleans itself. <code>SLEEP_PRUNE=off</code> in <code>.env</code> keeps the old behaviour (no cleaning), though the longer time to stop stays. Set it before that start and every sandbox is recreated with it. Changed later, it reaches the sandboxes at Purgatorium's next start: asleep ones are recreated without being started, ones in deep sleep take it with their compose file, and a running one takes it at its next wake, so the stop before that wake still cleans (or not) as before. A server restore from backups (<code>restore-backups</code>) makes each sandbox anew, with the current image, stop time and setting.</p>
 <h2 id="to-02110-a-private-registry">To 0.21.10: a private registry<a class="headerlink" href="#to-02110-a-private-registry" title="Permanent link">&para;</a></h2>
