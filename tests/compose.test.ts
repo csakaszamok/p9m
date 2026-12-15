@@ -70,8 +70,9 @@ describe('docker-compose.yml', () => {
   it("Traefik's API is not served", () => {
     expect((compose.services.traefik.command ?? []).some((c: string) => c.startsWith('--api'))).toBe(false)
   })
-  // The Docker socket is root on the host. Traefik (on the internet) and Sablier reach Docker through docker-filter
-  // only: a few calls each, answers without secrets (services/dockerFilter/rules.ts)
+  // The Docker socket is root on the host. Traefik (on the internet), Sablier and Purgatorium reach Docker through
+  // docker-filter only: a few calls each for the first two, answers without secrets (services/dockerFilter/rules.ts);
+  // Purgatorium's calls are checked one by one (p9mRules.ts)
   describe('the Docker socket', () => {
     type Service = {
       image?: string; volumes?: string[]; network_mode?: string; read_only?: boolean; cap_drop?: string[]; security_opt?: string[]
@@ -81,8 +82,8 @@ describe('docker-compose.yml', () => {
     const services = compose.services as unknown as Record<string, Service>
     const mounting = (prefix: string) => Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith(prefix))).sort()
 
-    it('only Purgatorium and docker-filter mount it', () => {
-      expect(mounting('/var/run/docker.sock')).toEqual(['docker-filter', 'p9m'])
+    it('only docker-filter mounts it', () => {
+      expect(mounting('/var/run/docker.sock')).toEqual(['docker-filter'])
     })
     it('docker-filter has no network, a read-only root, no capability, and is the release image with its own entry point', () => {
       const f = services['docker-filter']
@@ -94,7 +95,7 @@ describe('docker-compose.yml', () => {
       expect(f.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/dockerFilter/main.ts'])
       // Plain node, no tsx: it runs every few seconds on every server, and Traefik's start waits for it
       expect(f.healthcheck?.test).toEqual(['CMD', 'node', 'services/dockerFilter/check.cjs',
-        '/run/docker-filter/traefik/docker.sock', '/run/docker-filter/sablier/docker.sock'])
+        '/run/docker-filter/traefik/docker.sock', '/run/docker-filter/sablier/docker.sock', '/run/docker-filter/p9m/docker.sock'])
       expect(f.restart).toBe('unless-stopped')
       expect(f.tmpfs).toEqual(['/tmp'])
     })
@@ -115,6 +116,31 @@ describe('docker-compose.yml', () => {
       expect(services.sablier.depends_on?.['docker-filter']?.condition).toBe('service_healthy')
       // Sablier does not reopen its event stream by itself: recreated with the filter, it would no longer hear a stop
       expect((services.sablier.depends_on?.['docker-filter'] as { restart?: boolean }).restart).toBe(true)
+    })
+    // Over /run, where /var/run points: the socket is where every Docker client in the image looks for it, so no
+    // call site changes, and an older image works with this file
+    it("Purgatorium gets the filter's socket where the host's was: its own volume over /run, read-only", () => {
+      expect(mounting('docker_filter_p9m:')).toEqual(['docker-filter', 'p9m'])
+      expect(services['docker-filter'].volumes).toContain('docker_filter_p9m:/run/docker-filter/p9m')
+      expect(services.p9m.volumes).toContain('docker_filter_p9m:/run:ro')
+      expect(services.p9m.environment?.DOCKER_HOST).toBeUndefined()
+      expect(Object.keys((compose as unknown as { volumes: Record<string, unknown> }).volumes)).toContain('docker_filter_p9m')
+      expect(services.p9m.depends_on?.['docker-filter']?.condition).toBe('service_healthy')
+    })
+    it('the filter sees the sandboxes folder read-only (whose a container is, and no symlink in a bind), and no other folder of the host', () => {
+      expect(services['docker-filter'].volumes).toEqual(['/var/run/docker.sock:/var/run/docker.sock',
+        'docker_filter_traefik:/run/docker-filter/traefik', 'docker_filter_sablier:/run/docker-filter/sablier',
+        'docker_filter_p9m:/run/docker-filter/p9m', './opt/sandboxes:/opt/sandboxes:ro'])
+    })
+    it('the filter is told what Purgatorium is told about the folders it may mount, and DOCKER_RULES (both hear it: Purgatorium warns when it is not enforce)', () => {
+      const f = services['docker-filter'].environment ?? {}
+      expect(f.DOCKER_RULES).toBe('${DOCKER_RULES:-enforce}')
+      expect(services.p9m.environment?.DOCKER_RULES).toBe(f.DOCKER_RULES)
+      for (const key of ['HOST_MOUNT_ROOTS', 'BACKUP_REPOSITORY', 'SANDBOX_SUBNET_POOL', 'HOST_SANDBOXES_DIR']) {
+        expect(f[key], key).toBe(services.p9m.environment?.[key])
+      }
+      // Nothing else of Purgatorium's settings: no token, no sign-in secret
+      expect(Object.keys(f).sort()).toEqual(['BACKUP_REPOSITORY', 'DOCKER_RULES', 'HOST_MOUNT_ROOTS', 'HOST_SANDBOXES_DIR', 'SANDBOX_SUBNET_POOL'])
     })
   })
 })

@@ -6,6 +6,7 @@
  */
 import http from 'node:http'
 import fs from 'node:fs'
+import path from 'node:path'
 import type { Duplex } from 'node:stream'
 import { verdict, ruleName, trimList, trimDetails, trimEvent, type Client } from './rules'
 import { p9mHandler, p9mUpgrade, type Mode } from './p9mProxy'
@@ -15,7 +16,10 @@ import type { Host } from './p9mRules'
  * path: a Unix socket path (a named pipe in tests on Windows). Purgatorium's own socket (p9mProxy.ts) has its rules'
  * view of the host and its mode with it.
  */
-export type Listener = { client: Client; path: string } | { client: 'p9m'; path: string; host: Host; mode: Mode }
+export type Listener = ({ client: Client; path: string } | { client: 'p9m'; path: string; host: Host; mode: Mode }) & {
+  /** Left out, with a line in the log, when the folder of its socket is not there (an older docker-compose.yml). */
+  optional?: boolean
+}
 export type FilterOptions = { upstream: string; listeners: Listener[]; log: (line: string) => void; socketMode?: number }
 
 const NOT_ALLOWED = JSON.stringify({ message: 'docker-filter: not allowed' })
@@ -142,13 +146,18 @@ function refuseUpgrade(client: Client, o: FilterOptions) {
   }
 }
 
-export async function startFilter(o: FilterOptions): Promise<{ close(): Promise<void> }> {
+export async function startFilter(o: FilterOptions): Promise<{ close(): Promise<void>; clients: string[] }> {
   const servers: http.Server[] = []
+  const clients: string[] = []
   const close = async (): Promise<void> => {
     await Promise.all(servers.map(s => new Promise<void>(resolve => { s.closeAllConnections(); s.close(() => resolve()) })))
   }
   try {
     for (const l of o.listeners) {
+      if (l.optional && !fs.existsSync(path.dirname(l.path))) {
+        o.log(`no socket for ${l.client}: ${path.dirname(l.path)} is not there (a docker-compose.yml from before this release?)`)
+        continue
+      }
       // A socket file left by an earlier run (the volume outlives the container) would keep this one from listening
       if (process.platform !== 'win32') fs.rmSync(l.path, { force: true })
       let server: http.Server
@@ -167,11 +176,12 @@ export async function startFilter(o: FilterOptions): Promise<{ close(): Promise<
       }
       await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(l.path, () => { server.off('error', reject); resolve() }) })
       servers.push(server)
+      clients.push(l.client)
       if (process.platform !== 'win32') fs.chmodSync(l.path, o.socketMode ?? 0o666)
     }
   } catch (err) {
     await close()
     throw err
   }
-  return { close }
+  return { close, clients }
 }

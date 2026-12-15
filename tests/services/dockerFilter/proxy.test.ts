@@ -281,6 +281,26 @@ describe('docker filter: its sockets', () => {
     expect((await call(left, 'GET', '/version')).status).toBe(200)
     expect(fs.statSync(left).mode & 0o777).toBe(0o660)
   })
+
+  // A docker-compose.yml from before Purgatorium's own socket has no volume for it, and the filter's root is read-only:
+  // Traefik and Sablier must keep their sockets
+  it('a listener marked optional whose folder is not there is left out, and said in the log; the others listen', async () => {
+    const docker = await fakeDocker(json({ Version: 'x' }))
+    const traefik = sock('traefik')
+    const missing = path.join(os.tmpdir(), `p9m-test-missing-${crypto.randomBytes(6).toString('hex')}`, 'docker.sock')
+    const lines: string[] = []
+    const f = await startFilter({ upstream: docker.path, log: l => lines.push(l), listeners: [{ client: 'sablier', path: missing, optional: true }, { client: 'traefik', path: traefik }] })
+    cleanups.push(() => f.close())
+    expect((await call(traefik, 'GET', '/version')).status).toBe(200)
+    expect(lines[0]).toBe(`no socket for sablier: ${path.dirname(missing)} is not there (a docker-compose.yml from before this release?)`)
+    expect(f.clients).toEqual(['traefik'])
+  })
+
+  it('a listener not marked so fails the start when its folder is not there', async () => {
+    const docker = await fakeDocker(json({ Version: 'x' }))
+    const missing = path.join(os.tmpdir(), `p9m-test-missing-${crypto.randomBytes(6).toString('hex')}`, 'docker.sock')
+    await expect(startFilter({ upstream: docker.path, log: () => {}, listeners: [{ client: 'traefik', path: missing }] })).rejects.toThrow()
+  })
 })
 
 describe('docker filter: its code', () => {

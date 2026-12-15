@@ -20,7 +20,8 @@ const RUNTIMES = process.env.P9M_RUNTIMES_DIR ?? '/app/runtimes'
 // it (and CAP_SYS_ADMIN) can carry; without them an image's deleted files can come back
 const TAR_IMAGE = 'debian:13-slim'
 const TAR_FLAGS = ['--xattrs', "--xattrs-include=*", '--numeric-owner']
-const TAR_RUN = ['run', '--rm', '-i', '--network', 'none', '--cap-add', 'SYS_ADMIN']
+// p9m.helper=clone: docker-filter lets a helper of this kind, on this image, have SYS_ADMIN (services/dockerFilter/p9mRules.ts)
+const TAR_RUN = ['run', '--rm', '--label', 'p9m.helper=clone', '-i', '--network', 'none', '--cap-add', 'SYS_ADMIN']
 /**
  * A project teleported into the sandbox keeps its secrets here (in docker_data): never copied, as they are never
  * archived. In the inner Docker's volumes folder, or beside a qemu sandbox's Docker image file: both, whatever the runtime

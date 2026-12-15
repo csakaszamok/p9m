@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
-# Integration test: Traefik and Sablier reach Docker only through docker-filter.
-#   - neither mounts the Docker socket;
+# Integration test: Traefik, Sablier and Purgatorium reach Docker only through docker-filter.
+#   - none of them mounts the Docker socket;
 #   - what the scripts before this one did (create, sleep, wake...) needed no call the filter refuses;
 #   - through Traefik's socket, creating a container, reading its files or its logs is refused, and a container's
 #     details come without its environment (Purgatorium's holds ADMIN_TOKEN);
 #   - an exec's command line is not in the event stream;
+#   - from inside the Purgatorium container: a privileged container, a bind of / or of the Docker socket, the host's
+#     pid namespace, a capability, a container that is not a sandbox's or a helper, a second spelling of HostConfig, and
+#     anything done to Traefik's container are refused; a plain helper is not;
+#   - DOCKER_RULES=report lets a call through and logs it, off lets it through without a word (.env is changed for it
+#     and put back, Purgatorium and the filter recreated);
 #   - with the filter recreated under them, Traefik and Sablier carry on: a sandbox sleeps and wakes (sablier-wake.sh).
 #
 # Run it from the stack's folder (where docker compose finds the stack), after the other scripts.
 # Usage: bash tests/docker-filter.sh
 #
 # Env vars (optional):
-#   FILTER_RESTART - 1 (default): also recreate the filter and run tests/sablier-wake.sh; 0: skip that part
+#   FILTER_RESTART - 1 (default): also try DOCKER_RULES=report and off, recreate the filter and run
+#                    tests/sablier-wake.sh; 0: skip those parts (nothing is recreated, .env is not touched)
 
 set -euo pipefail
 
@@ -45,6 +51,31 @@ via() {
     req.end()' "$2" "$3"
 }
 status_of() { head -1 <<<"$1"; }
+# as_p9m <METHOD> <path> [json body]: the call from inside the Purgatorium container, on the socket its Docker clients
+# use. Prints the status, then the body.
+as_p9m() {
+  docker compose exec -T p9m node -e '
+    const http = require("http")
+    const [method, path, body] = process.argv.slice(1)
+    const headers = body ? { "content-type": "application/json", "content-length": Buffer.byteLength(body) } : {}
+    const req = http.request({ socketPath: "/var/run/docker.sock", method, path, headers }, res => {
+      let text = ""
+      res.on("data", c => { text += c })
+      res.on("end", () => { console.log(res.statusCode); console.log(text) })
+    })
+    req.on("error", e => { console.log("ERR " + e.message) })
+    req.end(body || undefined)' "$@"
+}
+p9m_refused() { # p9m_refused <what> <METHOD> <path> [json body]
+  local what=$1 out; shift
+  out=$(as_p9m "$@")
+  [ "$(status_of "$out")" = 403 ] || fail "Purgatorium: $what was not refused: ${out:0:300}"
+  has "$out" 'docker-filter: refused: ' || fail "Purgatorium: $what: the refusal does not name its rule: ${out:0:300}"
+  pass "Purgatorium: $what is refused"
+}
+HELPER_IMAGE=ghcr.io/csakaszamok/alpine:3.22
+# helper <HostConfig as json> [more top-level fields, with a leading comma]: the create body of a helper container
+helper() { printf '{"Image":"%s","Cmd":["true"],"Labels":{"p9m.helper":"probe"},"HostConfig":%s%s}' "$HELPER_IMAGE" "$1" "${2:-}"; }
 refused() { # refused <client> <METHOD> <path> <what>
   local out; out=$(via "$1" "$2" "$3")
   [ "$(status_of "$out")" = 403 ] && pass "$1: $4 is refused" || fail "$1: $4 was not refused: ${out:0:300}"
@@ -53,8 +84,8 @@ refused() { # refused <client> <METHOD> <path> <what>
 echo ""
 echo "=== Docker filter integration test ==="
 
-# ── 1. No socket in Traefik and Sablier ──────────────────────────────────────
-for svc in traefik sablier; do
+# ── 1. No socket in Traefik, Sablier and Purgatorium ─────────────────────────
+for svc in traefik sablier p9m; do
   id=$(docker compose ps -q "$svc")
   [ -n "$id" ] || fail "no $svc container"
   mounts=$(docker inspect --format '{{range .Mounts}}{{println .Source}}{{end}}' "$id")
@@ -68,7 +99,7 @@ done
 log=$(filter_log)
 if has "$log" ' refused '; then
   grep ' refused ' <<<"$log" | sort | uniq -c
-  fail "the filter refused calls of Traefik or Sablier (above): a rule is missing in services/dockerFilter/rules.ts, or they call more than they should"
+  fail "the filter refused calls of Traefik, Sablier or Purgatorium (above): a rule is missing in services/dockerFilter/rules.ts or p9mRules.ts, or they call more than they should"
 fi
 pass "the filter refused nothing so far"
 
@@ -113,13 +144,87 @@ out=$(via traefik GET "/events?since=$since&until=$now")
 if has "$out" "$probe\|exec_"; then fail "an exec's command line is in the event stream"; fi
 pass "an exec's command line is not in the event stream (it is in Docker's own)"
 
-# ── 7. The filter recreated under Traefik and Sablier ────────────────────────
+# ── 7. What Purgatorium's socket does not give ───────────────────────────────
+traefik_id=$(docker compose ps -q traefik)
+p9m_refused "a privileged container" POST /containers/create "$(helper '{"Privileged":true}')"
+p9m_refused "a bind of the host's root" POST /containers/create "$(helper '{"Binds":["/:/host"]}')"
+p9m_refused "a bind of /etc, read-only" POST /containers/create "$(helper '{"Binds":["/etc:/host-etc:ro"]}')"
+p9m_refused "a bind of the Docker socket" POST /containers/create "$(helper '{"Binds":["/var/run/docker.sock:/var/run/docker.sock"]}')"
+p9m_refused "a mount of the host's root" POST /containers/create "$(helper '{"Mounts":[{"Type":"bind","Source":"/","Target":"/host"}]}')"
+p9m_refused "the host's pid namespace" POST /containers/create "$(helper '{"PidMode":"host"}')"
+p9m_refused "the host's network" POST /containers/create "$(helper '{"NetworkMode":"host"}')"
+p9m_refused "a capability" POST /containers/create "$(helper '{"CapAdd":["SYS_ADMIN"]}')"
+p9m_refused "a device" POST /containers/create "$(helper '{"Devices":[{"PathOnHost":"/dev/sda","PathInContainer":"/dev/sda","CgroupPermissions":"rwm"}]}')"
+p9m_refused "another container's volumes" POST /containers/create "$(helper "{\"VolumesFrom\":[\"$p9m_id\"]}")"
+p9m_refused "a second spelling of HostConfig" POST /containers/create "$(helper '{}' ',"hostconfig":{"Privileged":true}')"
+p9m_refused "a field the rules do not know" POST /containers/create "$(helper '{"NoSuchField":"x"}')"
+p9m_refused "a container that is nobody's" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"]}"
+p9m_refused "a container in Purgatorium's own project" POST /containers/create \
+  "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"],\"Labels\":{\"com.docker.compose.project\":\"$project\"}}"
+p9m_refused "stopping Traefik" POST "/containers/$traefik_id/stop"
+p9m_refused "removing Traefik" DELETE "/containers/$traefik_id?force=true"
+p9m_refused "running a command in Traefik" POST "/containers/$traefik_id/exec" '{"Cmd":["true"]}'
+p9m_refused "downloading a container's files" GET "/containers/$p9m_id/archive?path=/app/data"
+p9m_refused "building an image" POST /build
+p9m_refused "the event stream" GET "/events?since=0&until=1"
+p9m_refused "pruning volumes" POST /volumes/prune
+p9m_refused "removing a volume that is not a sandbox's" DELETE "/volumes/${project}_registry_data"
+p9m_refused "a path that climbs out" GET "/images/../containers/$traefik_id/json"
+[ "$(docker inspect --format '{{.State.Running}}' "$traefik_id")" = true ] || fail "Traefik is not running after all that"
+# The same helper without the extras passes: the refusals above are the rules', not a filter that refuses everything
+out=$(as_p9m POST /containers/create "$(helper '{"NetworkMode":"none"}')")
+[ "$(status_of "$out")" = 201 ] || fail "Purgatorium cannot create a plain helper container: ${out:0:300}"
+made=$(sed -n 's/.*"Id":"\([0-9a-f]*\)".*/\1/p' <<<"$out")
+out=$(as_p9m DELETE "/containers/$made")
+[ "$(status_of "$out")" = 204 ] || fail "Purgatorium cannot remove its helper container: ${out:0:300}"
+pass "Purgatorium creates and removes a plain helper container"
+log=$(filter_log)
+has "$log" 'refused p9m POST /containers/create: ' || fail "the filter's log does not name the refused create and its rule"
+if has "$log" '"Image"\|"Labels"'; then fail "the filter's log holds a request body"; fi
+pass "the filter's log names each refused call and its rule, without the body"
+
+# ── 8. DOCKER_RULES=report and off ───────────────────────────────────────────
+if [ "${FILTER_RESTART:-1}" = 1 ]; then
+  [ -f .env ] || fail "no .env here: run this from the root of the checkout the stack runs from"
+  env_save=$(mktemp)
+  cp .env "$env_save"
+  put_env_back() { [ ! -f "$env_save" ] || { cp "$env_save" .env; rm -f "$env_save"; }; }
+  trap put_env_back EXIT
+  for mode in report off; do
+    info "DOCKER_RULES=$mode"
+    cp "$env_save" .env
+    printf '\nDOCKER_RULES=%s\n' "$mode" >> .env
+    docker compose up -d --wait docker-filter p9m >/dev/null 2>&1 \
+      || { docker compose logs --no-color --tail=50 docker-filter p9m; fail "the stack did not come back healthy with DOCKER_RULES=$mode"; }
+    # A call the rules refuse and that changes nothing: the list of images
+    out=$(as_p9m GET /images/json)
+    [ "$(status_of "$out")" = 200 ] || fail "DOCKER_RULES=$mode: a call the rules refuse did not pass: ${out:0:300}"
+    log=$(filter_log)
+    if has "$log" ' refused '; then fail "DOCKER_RULES=$mode: the filter refused a call"; fi
+    if [ "$mode" = report ]; then
+      has "$log" 'would refuse p9m GET /images/json' || fail "DOCKER_RULES=report: the call that passed is not in the filter's log"
+    elif has "$log" 'would refuse'; then fail "DOCKER_RULES=off: the filter still logs what it would refuse"
+    fi
+    wait_log=$(docker compose logs --no-color --no-log-prefix p9m 2>/dev/null)
+    has "$wait_log" "DOCKER_RULES=$mode: docker-filter" || fail "DOCKER_RULES=$mode: Purgatorium does not warn about it at start"
+    pass "DOCKER_RULES=$mode: the call passes, $([ "$mode" = report ] && echo 'the filter logs it' || echo 'the filter logs nothing'), Purgatorium warns at start"
+  done
+  put_env_back
+  trap - EXIT
+  docker compose up -d --wait docker-filter p9m >/dev/null 2>&1 \
+    || { docker compose logs --no-color --tail=50 docker-filter p9m; fail "the stack did not come back healthy with .env put back"; }
+  out=$(as_p9m GET /images/json)
+  [ "$(status_of "$out")" = 403 ] && pass "with .env put back the rules are enforced again" || fail "with .env put back the call still passes: ${out:0:300}"
+fi
+
+# ── 9. The filter recreated under Traefik, Sablier and Purgatorium ───────────
 if [ "${FILTER_RESTART:-1}" = 1 ]; then
   info "recreating docker-filter"
   docker compose up -d --force-recreate --no-deps --wait docker-filter >/dev/null 2>&1 \
     || { docker compose logs --no-color --tail=50 docker-filter; fail "docker-filter did not come back healthy"; }
   pass "docker-filter is healthy again"
-  # A route for a new sandbox (Traefik), a stop when idle and a wake on a request (Sablier), all through the new sockets
+  # A new sandbox (Purgatorium), its route (Traefik), a stop when idle and a wake on a request (Sablier), all through
+  # the new sockets
   bash "$here/sablier-wake.sh"
   log=$(filter_log)
   if has "$log" ' refused '; then grep ' refused ' <<<"$log"; fail "the filter refused calls after it was recreated"; fi
