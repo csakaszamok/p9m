@@ -85,7 +85,7 @@ A line for `/dev/kvm` means it works: with `DEFAULT_RUNTIME=auto` (the default) 
 
 Without KVM, Purgatorium says so at start, in its log and on the runtime picker, and no sandbox can be created on Docker Desktop: the privileged `dind` runtime, which ran there, was removed. Run Purgatorium in a Linux virtual machine instead (VirtualBox, VMware, Hyper-V): install Docker Engine and sysbox in it and follow the Linux steps above. Sysbox needs no KVM.
 
-An `.env` that sets `ALLOWED_RUNTIMES` itself (`sysbox,dind` on earlier Windows installs) keeps it: replace `dind` with `qemu` (`ALLOWED_RUNTIMES=sysbox,qemu`) and run `docker compose up -d`. A sandbox made with `dind` earlier keeps running as it is, privileged, and gets no more updates (Purgatorium names it in its log at start): its inner Docker's data does not move to `qemu`, so export or archive it and make a new one.
+An `.env` that sets `ALLOWED_RUNTIMES` itself (`sysbox,dind` on earlier Windows installs) keeps it: replace `dind` with `qemu` (`ALLOWED_RUNTIMES=sysbox,qemu`) and run `docker compose up -d`. A sandbox made with `dind` earlier keeps running as it is, privileged, and gets no more updates (Purgatorium names it in its log at start): its inner Docker's data does not move to `qemu`. To move its work to a new sandbox, [export its app](export-app.md) or archive it: a backup or a copy of a `dind` sandbox can only be restored into itself, not as a new sandbox.
 
 ## Kata Containers, the microVM runtime
 

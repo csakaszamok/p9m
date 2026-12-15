@@ -31,7 +31,7 @@ export function insecureConfigWarnings(env: NodeJS.ProcessEnv = process.env): st
   // The privileged dind runtime is gone; earlier Windows installs wrote sysbox,dind into .env
   const named = (v: string | undefined) => (v ?? '').split(',').some(n => n.trim().toLowerCase() === 'dind')
   for (const key of ['ALLOWED_RUNTIMES', 'DEFAULT_RUNTIME'] as const) {
-    if (named(env[key])) warnings.push(`WARNING: ${key} names dind: the dind runtime was removed (its sandboxes ran privileged). Remove it from ${key}; new sandboxes run on sysbox, kata or qemu.`)
+    if (named(env[key])) warnings.push(`WARNING: ${key} names dind: the dind runtime was removed (its sandboxes ran privileged). Remove it from ${key}${key === 'DEFAULT_RUNTIME' ? ': until then it counts as auto' : ': it counts for nothing there'}.`)
   }
   warnings.push(...backupWarnings(env))
   return warnings
@@ -40,7 +40,8 @@ export function insecureConfigWarnings(env: NodeJS.ProcessEnv = process.env): st
 /** Sandboxes made with the removed dind runtime: they keep running from their own compose file, privileged. Null: none. */
 export function leftoverDindWarning(names: string[]): string | null {
   if (!names.length) return null
-  return `WARNING: ${names.length === 1 ? 'a sandbox still runs' : 'sandboxes still run'} on the removed dind runtime (privileged: root in one can reach the host), and ${names.length === 1 ? 'is' : 'are'} no longer updated: ${names.join(', ')}. Export or archive ${names.length === 1 ? 'it' : 'them'}, then delete ${names.length === 1 ? 'it' : 'them'}.`
+  const one = names.length === 1
+  return `WARNING: ${one ? 'a sandbox still runs' : 'sandboxes still run'} on the removed dind runtime (privileged: root in one can reach the host), and ${one ? 'is' : 'are'} no longer updated: ${names.join(', ')}. To move ${one ? 'its' : 'their'} work to a new sandbox, export its app or archive it: a backup or a copy of a dind sandbox can only be restored into itself.`
 }
 
 /** HOST_MOUNT_ROOTS entries that are ignored, and a root of / (any host folder could be mounted). */

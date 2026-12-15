@@ -25,6 +25,7 @@ describe('the removed dind runtime', () => {
     const text = insecureConfigWarnings({ DEFAULT_RUNTIME: 'Dind' }).join()
     expect(text).toContain('the dind runtime was removed')
     expect(text).toContain('DEFAULT_RUNTIME')
+    expect(text).toContain('auto')
   })
   it.each([undefined, '', 'sysbox', 'sysbox,qemu', 'kata', 'all'])('says nothing otherwise (%s)', v => {
     expect(insecureConfigWarnings({ ALLOWED_RUNTIMES: v }).join()).not.toContain('dind')
@@ -34,7 +35,10 @@ describe('the removed dind runtime', () => {
     const text = leftoverDindWarning(['p9m-old', 'p9m-older'])!
     expect(text).toContain('p9m-old, p9m-older')
     expect(text).toContain('privileged')
-    expect(text).toContain('Export or archive them')
+    expect(text).toContain('export its app or archive it')
+    expect(text).toContain('only be restored into itself')
+    expect(text).not.toContain('delete')
+    expect(leftoverDindWarning(['p9m-one'])).toContain('a sandbox still runs')
   })
 })
 

@@ -4,8 +4,8 @@ import { loadRuntime } from './runtimeLoader'
 import { KVM_UNCHECKED, kvmProblem, onDockerDesktopWindows } from './qemuHost'
 import { MIN_SYSBOX, sysboxNewEnough, sysboxVersion, versionText } from './sysboxVersion'
 
-/** sysbox needs this OCI runtime on the host (Linux only; not in Docker Desktop) */
-const SYSBOX_RUNC = 'sysbox-runc'
+/** The privileged runtime that was removed: a name left in .env counts for nothing */
+const REMOVED_RUNTIME = 'dind'
 let installed: Promise<string[]> | null = null
 const hostRuntimes = () => (installed ??= dockerRuntimes().catch(() => []))
 
@@ -19,7 +19,8 @@ export function _resetDefaultRuntime(): void { installed = null }
  */
 export async function defaultRuntime(env: NodeJS.ProcessEnv = process.env): Promise<string> {
   const raw = env.DEFAULT_RUNTIME || 'auto'
-  if (raw !== 'auto') return raw
+  // The removed dind counts as auto (configWarnings says so at start)
+  if (raw !== 'auto' && raw.trim().toLowerCase() !== REMOVED_RUNTIME) return raw
   if (runtimeAllowed('qemu', env) && await onDockerDesktopWindows() && !(await kvmProblem())) return 'qemu'
   return 'sysbox'
 }
@@ -73,13 +74,14 @@ export const DEFAULT_ALLOWED_RUNTIMES = ['sysbox', 'qemu', 'sysbox-vm']
 
 /** ALLOWED_RUNTIMES: the runtimes new sandboxes may use (comma list, case-insensitive; empty: sysbox, qemu and sysbox-vm), or null = all of them (`all`). */
 export function allowedRuntimes(env: NodeJS.ProcessEnv = process.env): string[] | null {
-  const list = (env.ALLOWED_RUNTIMES ?? '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+  const list = (env.ALLOWED_RUNTIMES ?? '').split(',').map(s => s.trim().toLowerCase()).filter(s => s && s !== REMOVED_RUNTIME)
   if (list.includes('all')) return null
   return list.length ? list : DEFAULT_ALLOWED_RUNTIMES
 }
 
 /** Whether new sandboxes may use this runtime (existing ones keep running whatever it says). */
 export function runtimeAllowed(name: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (name.toLowerCase() === REMOVED_RUNTIME) return false
   const allowed = allowedRuntimes(env)
   return !allowed || allowed.includes(name.toLowerCase())
 }

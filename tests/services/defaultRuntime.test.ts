@@ -42,6 +42,13 @@ describe('defaultRuntime', () => {
   })
   it('a runtime named in DEFAULT_RUNTIME is kept as it is', async () => {
     expect(await defaultRuntime({ DEFAULT_RUNTIME: 'kata' })).toBe('kata')
+  })
+  it('DEFAULT_RUNTIME=dind (removed) counts as auto', async () => {
+    expect(await defaultRuntime({ DEFAULT_RUNTIME: 'dind' })).toBe('sysbox')
+    expect(await defaultRuntime({ DEFAULT_RUNTIME: ' Dind ' })).toBe('sysbox')
+    desktop = true
+    expect(await defaultRuntime({ DEFAULT_RUNTIME: 'dind' })).toBe('qemu')
+    desktop = false
     expect(await defaultRuntime({ DEFAULT_RUNTIME: 'sysbox' })).toBe('sysbox')
   })
 })
@@ -125,6 +132,12 @@ describe('ALLOWED_RUNTIMES', () => {
     expect(runtimeAllowed('sysbox-vm', {})).toBe(true)
     expect(allowedRuntimes({ ALLOWED_RUNTIMES: 'All' })).toBeNull()
     expect(runtimeAllowed('kata', { ALLOWED_RUNTIMES: 'all' })).toBe(true)
+  })
+  it('the removed dind in the list counts for nothing: alone it is the default list', () => {
+    expect(allowedRuntimes({ ALLOWED_RUNTIMES: 'dind' })).toEqual(['sysbox', 'qemu', 'sysbox-vm'])
+    expect(allowedRuntimes({ ALLOWED_RUNTIMES: 'sysbox, DIND' })).toEqual(['sysbox'])
+    expect(runtimeAllowed('dind', { ALLOWED_RUNTIMES: 'sysbox,dind' })).toBe(false)
+    expect(runtimeAllowed('dind', { ALLOWED_RUNTIMES: 'all' })).toBe(false)
   })
   it('a comma list (spaces and case ignored) allows only those', () => {
     const env = { ALLOWED_RUNTIMES: ' Sysbox, kata ' }

@@ -48,8 +48,9 @@ mount_hardened() {
   grep -qx nosuid <<< "$opts" && grep -qx nodev <<< "$opts"
 }
 
-# The runtimes .env allows (empty: sysbox only; all: every one). The Kata checks run only where Kata is meant to be used.
-allowed=$(env_get ALLOWED_RUNTIMES | tr 'A-Z' 'a-z' | tr -d ' ')
+# The runtimes .env allows (empty: sysbox only; all: every one; the removed dind counts for nothing). The Kata checks run only where Kata is meant to be used.
+allowed_raw=$(env_get ALLOWED_RUNTIMES | tr 'A-Z' 'a-z' | tr -d ' ')
+allowed=$(tr , '\n' <<< "$allowed_raw" | grep -vx -e dind -e '' | paste -sd, - || true)
 default_runtime=$(env_get DEFAULT_RUNTIME | tr 'A-Z' 'a-z' | tr -d ' ')
 sysbox_allowed=false kata_allowed=false kata_wanted=false
 [[ -z "$allowed" || ",$allowed," == *",sysbox,"* || ",$allowed," == *",all,"* ]] && sysbox_allowed=true
@@ -59,7 +60,7 @@ sysbox_allowed=false kata_allowed=false kata_wanted=false
 
 section "System"
 if [ "$(uname -s)" != Linux ]; then
-  fail "Not Linux ($(uname -s))" "Purgatorium runs on a Linux host (Docker Desktop works for trying it, not for a server)"
+  fail "Not Linux ($(uname -s))" "Purgatorium runs on a Linux host (Docker Desktop on Windows with KVM works for trying it, not for a server)"
 else
   # shellcheck disable=SC1091
   os=$( (. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME") || echo Linux)
@@ -112,8 +113,11 @@ if $docker_ok; then
   # ALLOWED_RUNTIMES=all allows Kata wherever Docker has it: then its host checks apply too
   [[ ",$allowed," == *",all,"* && " $runtimes " == *" kata "* ]] && kata_wanted=true
   # The privileged dind runtime was removed: a name left in .env does nothing
-  if [[ ",$allowed," == *",dind,"* ]]; then
-    warn "ALLOWED_RUNTIMES=$allowed names dind, a runtime that was removed (its sandboxes ran privileged)" "take dind out of ALLOWED_RUNTIMES in .env"
+  if [[ ",$allowed_raw," == *",dind,"* ]]; then
+    warn "ALLOWED_RUNTIMES=$allowed_raw names dind, a runtime that was removed (its sandboxes ran privileged)" "take dind out of ALLOWED_RUNTIMES in .env"
+  fi
+  if [ "$default_runtime" = dind ]; then
+    warn "DEFAULT_RUNTIME=dind names a runtime that was removed: it counts as auto" "take DEFAULT_RUNTIME=dind out of .env"
   fi
   if [[ " $runtimes " != *" sysbox-runc "* ]]; then
     if ! $sysbox_allowed; then

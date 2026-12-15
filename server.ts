@@ -10,7 +10,7 @@ import { startSessionWatch } from "./services/sessionWatch";
 import { startTrafficKeepAlive } from "./services/trafficKeepAlive";
 import { openSignInWarning } from "./services/allowlist";
 import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning } from "./services/configWarnings";
-import { listManagedContainers } from "./services/docker";
+import { leftoverDindSandboxes } from "./services/leftoverDind";
 import { directSocketWarning, projectContainers } from "./services/socketMounts";
 import { syncTlsConfig } from "./services/tlsConfig";
 import { migrateHostPaths } from "./services/pathMigration";
@@ -371,7 +371,7 @@ repoInfo();
 // A docker-compose.yml from before docker-filter: Traefik (on the internet) and Sablier still hold the Docker socket
 void projectContainers().then(containers => { const direct = directSocketWarning(containers); if (direct) console.warn(direct); });
 // Sandboxes made with the removed dind runtime keep running, privileged: name them
-void listManagedContainers().then(list => { const left = leftoverDindWarning(list.filter(s => s.runtime === "dind").map(s => s.name)); if (left) console.warn(left); }).catch(() => {});
+{ const left = leftoverDindWarning(leftoverDindSandboxes()); if (left) console.warn(left); }
 // Say once which runtime new sandboxes get
 void defaultRuntime().then(async rt => {
   const auto = !process.env.DEFAULT_RUNTIME || process.env.DEFAULT_RUNTIME === "auto";

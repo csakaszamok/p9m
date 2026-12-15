@@ -30,6 +30,10 @@ export function runtimeLabelOf(sandbox: { labels?: unknown } | undefined): strin
   return typeof value === 'string' && value ? value : undefined
 }
 
+/** A sandbox made with the removed dind runtime (by its label, or its image tag): no migration touches it */
+export const isDindSandbox = (sandbox: { image?: unknown; labels?: unknown } | undefined): boolean =>
+  runtimeLabelOf(sandbox) === 'dind' || imageKind(sandbox?.image) === 'dind'
+
 /** The image a sandbox moves to: its runtime's (p9m.runtime), or, without that label or that runtime, the one its tag's suffix names */
 export function wantedImage(sandbox: { image?: unknown; labels?: unknown } | undefined, images: Record<string, string>): string | undefined {
   const label = runtimeLabelOf(sandbox)
@@ -51,12 +55,14 @@ const onTraefikNet = (networks: unknown): boolean =>
 /**
  * The compose file of a sandbox made before 0.12.23 with the networks the runtimes now have: the sandbox on its own
  * network only, frps on traefik-net under the sandbox's name, socat relaying frps's new ports and, for the sandbox,
- * Purgatorium's services. Null when there is nothing to change (already moved, or not a sandbox with frps).
+ * Purgatorium's services. Null when there is nothing to change (already moved, not a sandbox with frps, or one of the removed dind runtime).
  */
 export function withIsolatedNetwork(text: string, name: string, env: { registryHost: string; uiHost: string; images: Record<string, string> }): string | null {
   const doc = yaml.load(text) as Compose | null
   const s = doc?.services
   if (!s?.sandbox || !s.frps || !s.socat || onTraefikNet(s.frps.networks)) return null
+  // The dind runtime was removed: there is no image with the new frpc for it, so it stays as it is
+  if (isDindSandbox(s.sandbox)) return null
   const nets = s.sandbox.networks
   s.sandbox.networks = Array.isArray(nets) ? nets.filter(n => n !== 'traefik-net')
     : Object.fromEntries(Object.entries((nets ?? {}) as Record<string, unknown>).filter(([k]) => k !== 'traefik-net'))

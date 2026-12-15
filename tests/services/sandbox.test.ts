@@ -997,6 +997,14 @@ describe('sysbox runtime', () => {
     vi.mocked(listManagedContainers).mockResolvedValue([])
   })
 
+  it('keeps the daemon.json of a runtime without daemon_json (kata) free of hosts/tls: its entrypoint passes those as flags', async () => {
+    await sandboxService.createSandbox('dj1', false, undefined, undefined, 'admin', 'starter', 'kata')
+    const cfg = JSON.parse(written('/opt/sandboxes/admin/p9m-dj1/daemon.json'))
+    expect(cfg['registry-mirrors']).toBeDefined()
+    expect(cfg.hosts).toBeUndefined()
+    expect(cfg.tls).toBeUndefined()
+  }, 60000)
+
   it('merges the runtime daemon_json so plain dockerd serves TLS on 2376', async () => {
     await sandboxService.createSandbox('sb1', false)
     const cfg = JSON.parse(written('/opt/sandboxes/admin/p9m-sb1/daemon.json'))

@@ -41,9 +41,9 @@ describe('withIsolatedNetwork', () => {
     expect(JSON.stringify(socat.healthcheck)).toContain('$$FRPS_API_AUTH') // the rest as it was
   })
 
-  it('keeps the kind of image (dind) and does nothing to a sandbox moved already', () => {
-    const moved = withIsolatedNetwork(before('p9m-b', 'dind'), 'p9m-b', env)!
-    expect(moved).toContain('foxglove:0.11.0-dind')
+  it('keeps the kind of image and does nothing to a sandbox moved already', () => {
+    const moved = withIsolatedNetwork(before('p9m-b', 'sysbox'), 'p9m-b', env)!
+    expect(moved).toContain('foxglove:0.11.0-sysbox')
     expect(withIsolatedNetwork(moved, 'p9m-b', env)).toBeNull()
   })
 
