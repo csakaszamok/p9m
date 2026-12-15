@@ -1723,7 +1723,7 @@
 </ol>
 <p>Afterwards the name is free again and the sandbox URL returns 404. Archives are never pruned automatically; expect a few hundred MB per sandbox, more with large images.</p>
 <p>If the sandbox had <a href="../backups/">backups</a>, they are kept as well, for <code>BACKUP_KEEP_DELETED</code> (30 days by default): its owner restores one as a new sandbox on the Backups page, which is easier than restoring the archive by hand below. A new sandbox with its name sees none of them.</p>
-<p>The volume tarballs are the volumes as they were, so whatever root in the sandbox put there is in them too: setuid files and, from a <code>sysbox</code> or <code>dind</code> sandbox, device nodes. Treat them as untrusted. Restore them only onto a <code>nosuid,nodev</code> filesystem, or, as below, strip setuid and setgid bits and device nodes (other than the 0:0 overlay whiteouts) right after extracting, the sweep export-restore runs.</p>
+<p>The volume tarballs are the volumes as they were, so whatever root in the sandbox put there is in them too: setuid files and, from a <code>sysbox</code> sandbox, device nodes. Treat them as untrusted. Restore them only onto a <code>nosuid,nodev</code> filesystem, or, as below, strip setuid and setgid bits and device nodes (other than the 0:0 overlay whiteouts) right after extracting, the sweep export-restore runs.</p>
 <p>Restoring by hand:</p>
 <div class="highlight"><pre><span></span><code><span class="nv">A</span><span class="o">=</span>opt/archive/alice@example.com/p9m-alice-2026-09-26T21-47-01-401Z
 mkdir<span class="w"> </span>-p<span class="w"> </span>opt/sandboxes/alice@example.com

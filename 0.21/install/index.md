@@ -16,7 +16,7 @@ less check-host.sh
 bash check-host.sh dev.example.com
 ```
 
-Then, on a Linux host with Docker Engine, the compose plugin (Compose 2.17 or newer) and [sysbox](https://github.com/nestybox/sysbox) 0.7.0 or newer (without it no sandbox can be created, unless you use the [Kata runtime](#kata-containers-the-microvm-runtime) instead: the privileged `dind` runtime is for development only):
+Then, on a Linux host with Docker Engine, the compose plugin (Compose 2.17 or newer) and [sysbox](https://github.com/nestybox/sysbox) 0.7.0 or newer (without it no sandbox can be created, unless you use the [Kata runtime](#kata-containers-the-microvm-runtime) instead):
 
 ```
 mkdir p9m && cd p9m
@@ -84,9 +84,9 @@ A line for `/dev/kvm` means it works: with `DEFAULT_RUNTIME=auto` (the default) 
 - virtualization turned on in the machine's firmware (BIOS or UEFI: Intel VT-x or AMD-V);
 - nested virtualization in WSL 2, on by default on Windows 11 (`nestedVirtualization=true` under `[wsl2]` in `%UserProfile%\.wslconfig`; Windows 10 does not have it). After changing it, run `wsl --shutdown` and start Docker Desktop again.
 
-Without KVM, Purgatorium says so at start, in its log and on the runtime picker, and no sandbox can be created until you allow the privileged `dind` runtime: `ALLOWED_RUNTIMES=sysbox,dind` in `.env`, then `docker compose up -d`. Root in a `dind` sandbox is root in Docker Desktop's VM, which reaches the Windows drives Docker Desktop shares, so only run your own code in one ([Security](https://csakaszamok.github.io/p9m/0.21/security/#docker-desktop-on-windows-dind-or-qemu)).
+Without KVM, Purgatorium says so at start, in its log and on the runtime picker, and no sandbox can be created on Docker Desktop: the privileged `dind` runtime, which ran there, was removed. Run Purgatorium in a Linux virtual machine instead (VirtualBox, VMware, Hyper-V): install Docker Engine and sysbox in it and follow the Linux steps above. Sysbox needs no KVM.
 
-An `.env` that sets `ALLOWED_RUNTIMES` itself (`sysbox,dind` on earlier Windows installs) keeps it: add `qemu` to it (`ALLOWED_RUNTIMES=sysbox,qemu,dind`, or drop `dind` once your `dind` sandboxes are gone) and run `docker compose up -d`. Existing `dind` sandboxes stay `dind`, and their inner Docker's data does not move to `qemu`; new ones get `qemu`.
+An `.env` that sets `ALLOWED_RUNTIMES` itself (`sysbox,dind` on earlier Windows installs) keeps it: replace `dind` with `qemu` (`ALLOWED_RUNTIMES=sysbox,qemu`) and run `docker compose up -d`. A sandbox made with `dind` earlier keeps running as it is, privileged, and gets no more updates (Purgatorium names it in its log at start): its inner Docker's data does not move to `qemu`. To move its work to a new sandbox, [export its app](https://csakaszamok.github.io/p9m/0.21/export-app/index.md) or archive it: a backup or a copy of a `dind` sandbox can only be restored into itself, not as a new sandbox.
 
 ## Kata Containers, the microVM runtime
 
