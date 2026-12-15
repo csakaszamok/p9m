@@ -31,6 +31,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'GET desktop/choose': off('a page: the sandbox picker of a desktop session request; the choice is POST desktop/choose'),
   'GET settings/ssh-keys': off(PAGE),
   'GET settings/tokens': off(PAGE),
+  'GET settings/audit': off('a page; its data comes from GET /audit'),
   'GET assets/[file]': off('static files of the web UI'),
   'GET traefik/access': off("internal: Traefik's configuration poll on the internal network"),
   'GET wake': off("an anonymous visitor's request waking a sandbox: neither access nor data (spec)"),

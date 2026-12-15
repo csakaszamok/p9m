@@ -1,4 +1,4 @@
-// Purgatorium UI: one script for the sandbox views ("mine", "all") and the tokens view.
+// Purgatorium UI: one script for the sandbox views ("mine", "all"), the settings views and the admin's Audit log (ui/audit.js).
 const view = document.body.dataset.view
 const isAdmin = document.body.dataset.role === 'admin'
 const me = document.body.dataset.sub
@@ -211,7 +211,7 @@ function selectTab(tab, focus = false) {
   if (tab === 'registry' && selected) void loadRegistry(selected)
   if (tab === 'containers' && selected) void loadContainers(selected)
   if (tab === 'files' && selected) void loadFiles(selected)
-  if (tab === 'settings' && selected) void loadBackups(selected)
+  if (tab === 'settings' && selected) { void loadBackups(selected); void loadActivity(selected) }
 }
 
 // Just woken, the sandbox's own Docker does not answer for a few seconds: say so and ask again, while the box is shown
@@ -347,6 +347,27 @@ function submitBackups(form) {
   const path = `/${encodeURIComponent(form.dataset.backupRestore)}/restore`
   if (form.dataset.how === 'new') return changeBackups(path, 'POST', { as: field('name') }, res => `The new sandbox ${shortName(res.name)} will be made from the backup.`)
   return changeBackups(path, 'POST', { in_place: true, confirm: field('confirm') }, () => `${short} will be restored.`)
+}
+
+// ---------- the Details tab's Activity (the admin's): the sandbox's latest audit events ----------
+const activityShown = new Map() // sandbox → its events as last read, shown at once when the panel is rendered again
+let activityRead = null // the sandbox whose events were read since its panel opened: each read is itself recorded, so once
+async function loadActivity(name) {
+  const box = () => selected === name ? $('[data-panel] [data-activity]') : null
+  if (!box() || !window.P9mAudit) return
+  if (activityShown.has(name)) P9mAudit.fillActivity(box(), activityShown.get(name), name)
+  if (activityRead === name) return
+  activityRead = name
+  try {
+    // More than ten: the admin's own reads of this list are left out of it
+    const { events } = await api(`/sandboxes/${encodeURIComponent(name)}/audit?limit=30`)
+    activityShown.set(name, events)
+    if (box()) P9mAudit.fillActivity(box(), events, name)
+  } catch (e) {
+    if (activityRead === name) activityRead = null // asked again the next time the tab is shown
+    // Only this section says so: the rest of the panel stays as it is
+    if (e.message !== 'signed out' && box() && !activityShown.has(name)) P9mAudit.activityError(box(), e.message)
+  }
 }
 
 // ---------- the Files tab: the sandbox's own files (/root, /home, /srv, /opt) and its apps' volumes ----------
@@ -606,6 +627,7 @@ function openDrawer(name) {
 }
 function closeDrawer() {
   selected = null
+  activityRead = null
   renderedName = null
   renderedJSON = null
   $('[data-drawer]').hidden = true
@@ -646,7 +668,7 @@ async function showPanel(name) {
   if (panelTab === 'registry') void loadRegistry(name)
   if (panelTab === 'containers') void loadContainers(name)
   if (panelTab === 'files') void loadFiles(name)
-  if (panelTab === 'settings') void loadBackups(name)
+  if (panelTab === 'settings') { void loadBackups(name); void loadActivity(name) }
   if (busy.has(name)) markBusy(panel, busy.get(name))
 }
 
@@ -1318,3 +1340,4 @@ if (view === 'mine' || view === 'all') initSandboxes()
 if (view === 'overview') initOverview()
 if (view === 'tokens') initTokens()
 if (view === 'ssh-keys') initSshKeys()
+if (view === 'audit') P9mAudit.initPage(document, { api, win: window })
