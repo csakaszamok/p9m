@@ -21,7 +21,7 @@ export function cleanDetail(raw: Record<string, unknown>, allowed: string[]): De
   for (const key of allowed) {
     if (!Object.hasOwn(raw, key)) continue
     const v = raw[key]
-    if (typeof v === 'string') out[key] = v.length > MAX_LENGTH ? v.slice(0, MAX_LENGTH) + '…' : v
+    if (typeof v === 'string') out[key] = cut(v)
     else if ((typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean') out[key] = v
   }
   return out
@@ -50,17 +50,30 @@ export function audited(route: string, handler: Handler): Handler {
       write(entry, req, scratch, actor, undefined, target())
       throw err
     }
-    if (!entry.only || entry.only(res.status)) write(entry, req, scratch, actor, res.status, target())
+    if (wanted(entry, res.status)) write(entry, req, scratch, actor, res.status, target())
     return res
 
     function target(): Target | undefined {
-      if (scratch.target) return scratch.target
+      const set = scratch.target
+      if (set) {
+        // A sandbox the handler named (a create): its folder exists only now
+        if (set.kind !== 'sandbox' || set.owner) return set
+        const owner = sandboxOwner(set.name)
+        return owner ? { ...set, owner } : set
+      }
       if (!entry || 'audit' in entry || !entry.target || name === undefined) return undefined
       const owner = sandbox ? ownerBefore ?? sandboxOwner(name) : undefined
       return owner ? { kind: entry.target.kind, name, owner } : { kind: entry.target.kind, name }
     }
   }
 }
+
+// The entry's only(status); a predicate that throws counts as yes (the event is kept, the request untouched)
+function wanted(entry: Audited, status: number): boolean {
+  try { return !entry.only || entry.only(status) } catch { return true }
+}
+
+const cut = (s: string): string => s.length > MAX_LENGTH ? s.slice(0, MAX_LENGTH) + '…' : s
 
 function write(entry: Audited, req: Request, scratch: AuditScratch, actor: Actor, status: number | undefined, target: Target | undefined): void {
   try {
@@ -74,7 +87,7 @@ function write(entry: Audited, req: Request, scratch: AuditScratch, actor: Actor
       actor: scratch.actor ?? actor,
     }
     if (status !== undefined) event.status = status
-    if (ip) event.ip = ip
+    if (ip) event.ip = cut(ip)
     if (target) event.target = target
     if (Object.keys(detail).length) event.detail = detail
     void recordEvent(event)

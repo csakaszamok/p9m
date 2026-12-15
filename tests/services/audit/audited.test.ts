@@ -152,6 +152,50 @@ describe('audited', () => {
     expect(ev.target).toEqual({ kind: 'token', name: 't1' })
   })
 
+  it('a sandbox target the handler sets gets its owner after the handler made it', async () => {
+    const sandboxes = path.join(tmp, 'sandboxes')
+    vi.stubEnv('SANDBOXES_DIR', sandboxes)
+    ACTIONS['POST test/new'] = { action: 'test.create', target: { kind: 'sandbox' } }
+    await audited('POST test/new', () => {
+      const made = path.join(sandboxes, 'dan_example.com', 'dan-app')
+      fs.mkdirSync(made, { recursive: true })
+      fs.writeFileSync(path.join(made, 'docker-compose.yml'), 'labels:\n  p9m.owner: "dan@example.com"\n')
+      setAuditTarget({ kind: 'sandbox', name: 'dan-app' })
+      return ok()
+    })(req('/test/new', admin))
+    const [ev] = await events()
+    expect(ev.target).toEqual({ kind: 'sandbox', name: 'dan-app', owner: 'dan@example.com' })
+  })
+
+  it('a path that does not match the route gives no target name', async () => {
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop', target: { kind: 'box', param: 'name' } }
+    await audited('POST test/[name]/stop', ok)(req('/other/abc/stop', admin))
+    await audited('POST test/[name]/stop', ok)(req('/test/abc/stop/more', admin))
+    const evs = await events()
+    expect(evs.map(e => e.target)).toEqual([undefined, undefined])
+  })
+
+  it('a percent-encoded path parameter is decoded', async () => {
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop', target: { kind: 'box', param: 'name' } }
+    await audited('POST test/[name]/stop', ok)(req('/test/a%40b%20c/stop', admin))
+    const [ev] = await events()
+    expect(ev.target).toEqual({ kind: 'box', name: 'a@b c' })
+  })
+
+  it('an ip is cut to 512 characters', async () => {
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop' }
+    await audited('POST test/[name]/stop', ok)(req('/test/abc/stop', { ...admin, 'x-real-ip': '1'.repeat(5000) }))
+    const [ev] = await events()
+    expect(ev.ip).toBe('1'.repeat(512) + '…')
+  })
+
+  it('an only predicate that throws: the response stands and the event is written', async () => {
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop', only: () => { throw new Error('bad table') } }
+    const res = await audited('POST test/[name]/stop', ok)(req('/test/abc/stop', admin))
+    expect(res.status).toBe(200)
+    expect(await events()).toHaveLength(1)
+  })
+
   it('only: no event when it says no', async () => {
     ACTIONS['POST test/[name]/stop'] = { action: 'test.stop', only: s => s === 403 }
     await audited('POST test/[name]/stop', ok)(req('/test/abc/stop', admin))
