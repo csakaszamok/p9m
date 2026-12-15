@@ -10,8 +10,8 @@ export type ActionEntry =
     /** The only detail keys kept */
     detail?: string[]
     actor?: ActorHow
-    /** Whether an event is written at all, from the status */
-    only?: (status: number) => boolean
+    /** Whether an event is written at all, from the status and the request's URL */
+    only?: (status: number, url: URL) => boolean
   }
 
 const off = (why: string): ActionEntry => ({ audit: false, why })
@@ -61,8 +61,9 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'GET sandbox-name': off('a suggested free sandbox name: no secret'),
   'GET sandboxes': off("the caller's sandboxes and their states: no secret"),
   'GET sandboxes/summary': off('a poll: counts and states of sandboxes, no secret'),
-  // Open: with ?include_keys=true the answer carries the sandbox's Docker client keys, and the table cannot tell
-  'GET sandboxes/[name]': off("a poll of a sandbox's state and settings (its panel asks it often); include_keys=true is not recorded yet"),
+  // A poll of a sandbox's state (its panel asks it often): recorded only when it asks for the Docker client keys,
+  // under the same condition the handler gives them out
+  'GET sandboxes/[name]': { action: 'sandbox.docker_keys.read', target: sandbox, only: (_status, url) => url.searchParams.get('include_keys') === 'true' },
   'GET sandboxes/[name]/containers': off("a list of a sandbox's containers and their states: no secret"),
   'GET sandboxes/[name]/volumes': off("a list of a sandbox's volumes: names and sizes, no content"),
   'GET sandboxes/[name]/ports': off("a sandbox's app ports and who may open them: no secret"),

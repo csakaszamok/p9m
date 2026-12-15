@@ -15,6 +15,7 @@ const { createToken } = await import('../../../services/tokens')
 const postToken = (await import('../../../routes/tokens/POST')).default
 const deleteToken = (await import('../../../routes/tokens/[id]/DELETE')).default
 const deleteSelf = (await import('../../../routes/tokens/self/DELETE')).default
+const getSandbox = (await import('../../../routes/sandboxes/[name]/GET')).default
 
 let dir: string
 let writer: ReturnType<typeof createAuditWriter>
@@ -59,5 +60,15 @@ describe('audited routes', () => {
     ])
     expect(evs[1].actor).toMatchObject({ sub: 'alice@example.com', via: 'token', token_id: b.info.id })
     expect(await text()).not.toContain(b.token)
+  })
+
+  it('GET sandboxes/[name]: recorded only when it asks for the Docker keys', async () => {
+    // No credentials: the handler answers 401 before it looks the sandbox up
+    expect((await getSandbox(new Request('http://p9m.test/sandboxes/box1'))).status).toBe(401)
+    expect((await getSandbox(new Request('http://p9m.test/sandboxes/box1?include_keys=false'))).status).toBe(401)
+    expect((await getSandbox(new Request('http://p9m.test/sandboxes/box1?include_keys=true'))).status).toBe(401)
+    const evs = await events()
+    expect(evs).toHaveLength(1)
+    expect(evs[0]).toMatchObject({ action: 'sandbox.docker_keys.read', outcome: 'denied', status: 401, target: { kind: 'sandbox', name: 'box1' } })
   })
 })

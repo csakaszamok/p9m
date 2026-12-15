@@ -70,6 +70,43 @@ describe('audited', () => {
     expect(await r.text()).toBe('payload')
   })
 
+  it('a sync handler stays sync: the same Response, its detail in one event', async () => {
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop', detail: ['n'] }
+    const answer = new Response('x', { status: 201 })
+    const handler = audited('POST test/[name]/stop', (_r: Request): Response => { addAuditDetail({ n: 7 }); return answer })
+    const out: Response = handler(req('/test/abc/stop', admin))
+    expect(out).toBeInstanceOf(Response)
+    expect(out).toBe(answer)
+    const evs = await events()
+    expect(evs).toHaveLength(1)
+    expect(evs[0]).toMatchObject({ status: 201, outcome: 'ok', detail: { n: 7 } })
+  })
+
+  it('a sync throw is recorded and rethrown synchronously', async () => {
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop', detail: ['n'] }
+    const boom = new Error('boom')
+    const handler = audited('POST test/[name]/stop', (_r: Request): Response => { addAuditDetail({ n: 1 }); throw boom })
+    expect(() => handler(req('/test/abc/stop', admin))).toThrow(boom)
+    const evs = await events()
+    expect(evs).toHaveLength(1)
+    expect(evs[0]).toMatchObject({ outcome: 'failed', detail: { n: 1 } })
+    expect(evs[0]).not.toHaveProperty('status')
+  })
+
+  it('a sync handler of a route not audited is returned as it is', () => {
+    const answer = new Response('x')
+    expect(audited('GET test/unknown', (): Response => answer)(req('/test/unknown'))).toBe(answer)
+  })
+
+  it('only sees the request URL', async () => {
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop', only: (_s, url) => url.searchParams.get('k') === 'true' }
+    const handler = audited('POST test/[name]/stop', ok)
+    await handler(req('/test/abc/stop?k=true', admin))
+    await handler(req('/test/abc/stop?k=1', admin))
+    await handler(req('/test/abc/stop', admin))
+    expect(await events()).toHaveLength(1)
+  })
+
   it('without a context: channel api, ip from x-real-ip', async () => {
     ACTIONS['POST test/[name]/stop'] = { action: 'test.stop' }
     expect(auditContext()).toBeUndefined()
@@ -93,10 +130,10 @@ describe('audited', () => {
     expect(await events()).toEqual([])
   })
 
-  it('a handler that throws: the same error, one failed event without status', async () => {
+  it('an async handler that throws: the same error, one failed event without status', async () => {
     ACTIONS['POST test/[name]/stop'] = { action: 'test.stop' }
     const boom = new Error('boom')
-    await expect(audited('POST test/[name]/stop', () => { throw boom })(req('/test/abc/stop', admin))).rejects.toBe(boom)
+    await expect(audited('POST test/[name]/stop', async () => { throw boom })(req('/test/abc/stop', admin))).rejects.toBe(boom)
     const evs = await events()
     expect(evs).toHaveLength(1)
     expect(evs[0].outcome).toBe('failed')

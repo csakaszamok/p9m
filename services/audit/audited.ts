@@ -29,10 +29,10 @@ export function cleanDetail(raw: Record<string, unknown>, allowed: string[]): De
 
 /**
  * The handler, recording one event per call as the route's ACTIONS entry says. Never reads the body; returns the
- * handler's own Response (or error), without waiting for the write.
+ * handler's own Response (or error), without waiting for the write. A synchronous handler stays synchronous.
  */
-export function audited(route: string, handler: Handler): Handler {
-  return async (req: Request) => {
+export function audited<H extends Handler>(route: string, handler: H): (req: Request) => ReturnType<H> {
+  const wrapped = (req: Request): Response | Promise<Response> => {
     const entry = entryFor(route)
     if (!entry || 'audit' in entry) return handler(req)
 
@@ -43,15 +43,19 @@ export function audited(route: string, handler: Handler): Handler {
     const ownerBefore = sandbox ? sandboxOwner(name) : undefined
 
     const scratch: AuditScratch = { detail: {} }
-    let res: Response
+    // A thrown error (no status) is always recorded; a status only when the entry's only() wants it
+    const done = (status?: number): void => {
+      if (status === undefined || wanted(entry, status, req)) write(entry, req, scratch, actor, status, target())
+    }
+    let out: Response | Promise<Response>
     try {
-      res = await runAuditCall(scratch, () => handler(req))
+      out = runAuditCall(scratch, () => handler(req))
     } catch (err) {
-      write(entry, req, scratch, actor, undefined, target())
+      done()
       throw err
     }
-    if (wanted(entry, res.status)) write(entry, req, scratch, actor, res.status, target())
-    return res
+    if (out instanceof Response) { done(out.status); return out }
+    return Promise.resolve(out).then(res => { done(res.status); return res }, (err: unknown) => { done(); throw err })
 
     function target(): Target | undefined {
       const set = scratch.target
@@ -66,11 +70,12 @@ export function audited(route: string, handler: Handler): Handler {
       return owner ? { kind: entry.target.kind, name, owner } : { kind: entry.target.kind, name }
     }
   }
+  return wrapped as (req: Request) => ReturnType<H>
 }
 
-// The entry's only(status); a predicate that throws counts as yes (the event is kept, the request untouched)
-function wanted(entry: Audited, status: number): boolean {
-  try { return !entry.only || entry.only(status) } catch { return true }
+// The entry's only(status, url); a predicate that throws counts as yes (the event is kept, the request untouched)
+function wanted(entry: Audited, status: number, req: Request): boolean {
+  try { return !entry.only || entry.only(status, new URL(req.url)) } catch { return true }
 }
 
 const cut = (s: string): string => s.length > MAX_LENGTH ? s.slice(0, MAX_LENGTH) + '…' : s
