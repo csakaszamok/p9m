@@ -1,7 +1,7 @@
 name: Sysbox
 
 # The sysbox runtime end to end on a Linux host: installs sysbox on the runner, starts the stack with
-# DEFAULT_RUNTIME=sysbox and runs a new sandbox, a VM sandbox (no Docker), the sleep/wake, archive, streaming, copy, export, Claude desktop session and backup scripts against it. A few minutes, but
+# DEFAULT_RUNTIME=sysbox and runs a new sandbox, a VM sandbox (no Docker), the sleep/wake, archive, streaming, copy, export, Claude desktop session, audit log and backup scripts against it. A few minutes, but
 # before every release: a new sandbox that never started (0.16-0.18) passed every unit test.
 on:
   # Nightly e2e starts it once a night on the newest release/* branch (and it can be run by hand there); a pull request
@@ -127,7 +127,7 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'new-sandbox.sh'
         run: bash tests/new-sandbox.sh
 
-      - name: tests/browser.sh (the New sandbox dialog in a real browser)
+      - name: tests/browser.sh (the New sandbox dialog and the Audit log page in a real browser)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'browser.sh'
         run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/browser.sh
 
@@ -139,6 +139,12 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'archive.sh'
         # The archive under opt/ is written by root (Purgatorium runs in a container)
         run: sudo -E bash tests/archive.sh
+
+      # It sets AUDIT_SYSLOG in .env (a collector it starts), recreates Purgatorium, and puts .env back at the end
+      - name: tests/audit.sh (who did what, in order; the chain, its copy and a changed character; exports; no secret; syslog)
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'audit.sh'
+        timeout-minutes: 20
+        run: bash tests/audit.sh
 
       # After its job's other scripts: it reads what the filter refused while they ran, then recreates the filter and
       # runs a sleep and a wake again
