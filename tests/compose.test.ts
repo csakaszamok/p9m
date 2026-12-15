@@ -70,5 +70,51 @@ describe('docker-compose.yml', () => {
   it("Traefik's API is not served", () => {
     expect((compose.services.traefik.command ?? []).some((c: string) => c.startsWith('--api'))).toBe(false)
   })
-})
+  // The Docker socket is root on the host. Traefik (on the internet) and Sablier reach Docker through docker-filter
+  // only: a few calls each, answers without secrets (services/dockerFilter/rules.ts)
+  describe('the Docker socket', () => {
+    type Service = {
+      image?: string; volumes?: string[]; network_mode?: string; read_only?: boolean; cap_drop?: string[]; security_opt?: string[]
+      healthcheck?: { test?: string[] }; restart?: string; entrypoint?: string[]; command?: string[]
+      environment?: Record<string, string>; depends_on?: Record<string, { condition?: string }>; tmpfs?: string[]
+    }
+    const services = compose.services as unknown as Record<string, Service>
+    const mounting = (prefix: string) => Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith(prefix))).sort()
 
+    it('only Purgatorium and docker-filter mount it', () => {
+      expect(mounting('/var/run/docker.sock')).toEqual(['docker-filter', 'p9m'])
+    })
+    it('docker-filter has no network, a read-only root, no capability, and is the release image with its own entry point', () => {
+      const f = services['docker-filter']
+      expect(f.network_mode).toBe('none')
+      expect(f.read_only).toBe(true)
+      expect(f.cap_drop).toEqual(['ALL'])
+      expect(f.security_opt).toContain('no-new-privileges:true')
+      expect(f.image).toBe(services.p9m.image)
+      expect(f.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/dockerFilter/main.ts'])
+      // Plain node, no tsx: it runs every few seconds on every server, and Traefik's start waits for it
+      expect(f.healthcheck?.test).toEqual(['CMD', 'node', 'services/dockerFilter/check.cjs',
+        '/run/docker-filter/traefik/docker.sock', '/run/docker-filter/sablier/docker.sock'])
+      expect(f.restart).toBe('unless-stopped')
+      expect(f.tmpfs).toEqual(['/tmp'])
+    })
+    it('each client has its own socket folder: a volume only docker-filter and that client mount, read-only in the client', () => {
+      expect(mounting('docker_filter_traefik:')).toEqual(['docker-filter', 'traefik'])
+      expect(mounting('docker_filter_sablier:')).toEqual(['docker-filter', 'sablier'])
+      expect(services['docker-filter'].volumes).toEqual(expect.arrayContaining([
+        'docker_filter_traefik:/run/docker-filter/traefik', 'docker_filter_sablier:/run/docker-filter/sablier']))
+      expect(services.traefik.volumes).toContain('docker_filter_traefik:/run/docker-filter:ro')
+      expect(services.sablier.volumes).toContain('docker_filter_sablier:/run/docker-filter:ro')
+      const volumes = (compose as unknown as { volumes: Record<string, unknown> }).volumes
+      expect(Object.keys(volumes)).toEqual(expect.arrayContaining(['docker_filter_traefik', 'docker_filter_sablier']))
+    })
+    it('Traefik and Sablier are pointed at their socket, and start after the filter is healthy', () => {
+      expect(services.traefik.command).toContain('--providers.docker.endpoint=unix:///run/docker-filter/docker.sock')
+      expect(services.sablier.environment?.DOCKER_HOST).toBe('unix:///run/docker-filter/docker.sock')
+      expect(services.traefik.depends_on?.['docker-filter']?.condition).toBe('service_healthy')
+      expect(services.sablier.depends_on?.['docker-filter']?.condition).toBe('service_healthy')
+      // Sablier does not reopen its event stream by itself: recreated with the filter, it would no longer hear a stop
+      expect((services.sablier.depends_on?.['docker-filter'] as { restart?: boolean }).restart).toBe(true)
+    })
+  })
+})

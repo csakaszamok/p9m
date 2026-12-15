@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Security
+
+- **Traefik and Sablier no longer mount the Docker socket.** That socket is root on the host, and Traefik is the container that faces the internet (its `:ro` mount never limited what it could ask Docker). Both now reach Docker through a new container, `docker-filter`, which has no network: Traefik can only read the containers, their labels and events, Sablier can also start and stop them, and what they read holds no environment, command line or command output (a container's details held `ADMIN_TOKEN` and the other secrets of `.env`). Every other call is refused and logged. **This needs the new `docker-compose.yml`** (see [Upgrading](https://csakaszamok.github.io/p9m/latest/upgrading/)); with the old one everything works as before, and Purgatorium warns at each start and `check-host.sh` lists it. Purgatorium itself still holds the socket: see [Security](https://csakaszamok.github.io/p9m/latest/security/).
+
 ## [0.21.26] - 2026-12-14
 
 Upgrading from 0.21.25: `docker compose pull && docker compose up -d`. **Each VM sandbox is recreated once** at Purgatorium's start, because the image migration moves it to foxglove 0.14.1 (a running one is down for a few seconds; its kept folders stay; an asleep one is recreated without being started). Other sandboxes are not touched. Nothing to do in the Claude desktop app.

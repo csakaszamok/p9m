@@ -60,6 +60,12 @@ bash setup.sh >/dev/null && rm .env.example
 printf 'P9M_VERSION=%s\n' "$TAG" >> .env
 docker compose up -d --quiet-pull >/dev/null 2>&1 || { docker compose ps -a; docker compose logs p9m-init; fail "up failed"; }
 [ "$(docker compose ps -a --format '{{.ExitCode}}' p9m-init)" = 0 ] && pass "p9m-init exited 0" || fail "p9m-init"
+# Traefik and Sablier start only after docker-filter is healthy (they reach Docker through it, not the socket)
+[ "$(docker compose ps --format '{{.Health}}' docker-filter)" = healthy ] && pass "docker-filter is healthy" || { docker compose logs docker-filter; fail "docker-filter"; }
+for svc in traefik sablier; do
+  mounts=$(docker inspect --format '{{range .Mounts}}{{println .Source}}{{end}}' "$(docker compose ps -q "$svc")")
+  grep -q 'docker\.sock$' <<<"$mounts" && fail "$svc mounts the Docker socket" || pass "$svc does not mount the Docker socket"
+done
 wait_api
 has_portainer && fail "starter has Portainer" || pass "starter from the image (no Portainer)"
 [ -f dynamic/errors.yml ] && pass "dynamic/errors.yml written" || fail "no dynamic/errors.yml"
