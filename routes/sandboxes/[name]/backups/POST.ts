@@ -2,6 +2,7 @@ import { requirePrincipal } from '../../../../services/principal'
 import { backupConfig } from '../../../../services/backup/config'
 import { askBackup } from '../../../../services/backup/requests'
 import { refusedAnswer } from '../../../../services/backup/view'
+import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
   mcp: false,
@@ -19,7 +20,7 @@ export const openapi = {
   },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST sandboxes/[name]/backups', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   if (!backupConfig()) return Response.json({ error: 'Not found' }, { status: 404 })
@@ -28,4 +29,4 @@ export default async (req: Request): Promise<Response> => {
     askBackup({ kind: 'principal', p }, name)
     return Response.json({ name }, { status: 202 })
   } catch (err) { return refusedAnswer(err, 'POST /sandboxes/:name/backups') }
-}
+})

@@ -4,6 +4,9 @@ import { createToken } from '../../../services/tokens'
 import { dockerHostName } from '../../../services/dockerAccess'
 import { userUrl } from '../../../services/userHost'
 import { tarFiles } from '../../../services/tar'
+import { isAdminOwner } from '../../../services/allowlist'
+import { audited } from '../../../services/audit/audited'
+import { setAuditActor, setAuditTarget } from '../../../services/audit/context'
 
 export const openapi = {
   // The link itself is the authorization (single use, 5 minutes); project_dir_link makes it
@@ -16,11 +19,14 @@ export const openapi = {
   },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET project-dir/[token]', async (req: Request): Promise<Response> => {
   const token = new URL(req.url).pathname.split('/')[2] ?? ''
   const link = takeProjectLink(token)
   if (!link) return new Response('this link has expired or was used: ask for a new one (project_dir_link)\n', { status: 410, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } })
   const { sandbox: name, withToken } = link
+  setAuditTarget({ kind: 'sandbox', name })
+  // Whom the link's token is for; a link without one does not say who holds it
+  if (withToken) setAuditActor({ sub: withToken.owner, role: isAdminOwner(withToken.owner) ? 'admin' : 'user', via: 'one-time' })
   let files: Array<{ name: string; data: string; mode?: number }>
   try {
     if (withToken) {
@@ -35,4 +41,4 @@ export default async (req: Request): Promise<Response> => {
     return new Response(`cannot give the sandbox's Docker keys: ${err instanceof Error ? err.message : err}\n`, { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
   }
   return new Response(new Uint8Array(tarFiles(files)), { headers: { 'Content-Type': 'application/x-tar', 'Cache-Control': 'no-store' } })
-}
+})

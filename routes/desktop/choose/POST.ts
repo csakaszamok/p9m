@@ -11,10 +11,13 @@ import { claudeCodeUp, errorTail } from '../../../services/claudeCodeUp'
 import { rawNameOf } from '../../../services/naming'
 import { hasDocker } from '../../../services/capabilities'
 import { NO_DOCKER } from '../../../services/noDocker'
+import { audited } from '../../../services/audit/audited'
+import { addAuditDetail, setAuditActor, setAuditTarget } from '../../../services/audit/context'
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST desktop/choose', async (req: Request): Promise<Response> => {
   const session = pageSession(req)
   if (!session) return new Response(null, { status: 303, headers: { location: '/login' } })
+  setAuditActor({ sub: session.sub, role: session.role, via: 'user-session' })
   // A page on another site must not pick a sandbox for the signed-in user
   if (!sameOrigin(req)) return chooseMessage('Cross-site request rejected.', 403, 'error')
   let form: FormData
@@ -28,6 +31,7 @@ export default async (req: Request): Promise<Response> => {
   // The menu item's token revoked or expired since it asked: its poll can never get the answer
   if (!tokenIsLive(s.tokenId)) return chooseExpired()
   const wantNew = form.get('new') === '1'
+  addAuditDetail({ new: wantNew })
   const picked = String(form.get('sandbox') ?? '')
   if (!wantNew && !picked) return chooseMessage('Pick a sandbox, or New sandbox.', 400, 'error')
 
@@ -69,6 +73,7 @@ export default async (req: Request): Promise<Response> => {
   }
 
   // Approved first: a request that expired meanwhile puts nothing on the token's list, no key in the container
+  setAuditTarget({ kind: 'sandbox', name })
   if (!approveSession(id, name)) return chooseExpired()
   try {
     addCreatedSandbox(s.tokenId, name)
@@ -89,4 +94,4 @@ export default async (req: Request): Promise<Response> => {
     markFailed(id, tail)
   })
   return chooseMessage(asleep ? `Waking ${raw}, then starting the session in it… you can close this tab.` : `Starting the session in ${raw}… you can close this tab.`)
-}
+})

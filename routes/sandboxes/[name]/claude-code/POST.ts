@@ -4,6 +4,7 @@ import { hasDocker } from '../../../../services/capabilities'
 import { noDockerResponse } from '../../../../services/noDocker'
 import { claudeCodeInfo } from '../../../../services/claudeCode'
 import { claudeCodeUp, errorTail } from '../../../../services/claudeCodeUp'
+import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
   // The Claude desktop app's SSH proxy, before each connection
@@ -22,7 +23,7 @@ export const openapi = {
 
 const headers = { 'Cache-Control': 'no-store' }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST sandboxes/[name]/claude-code', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
@@ -42,4 +43,4 @@ export default async (req: Request): Promise<Response> => {
   const info = claudeCodeInfo(name)
   if (!info) return Response.json({ error: 'the claude-code container has no host key' }, { status: 500, headers })
   return Response.json({ claude_code: info }, { headers })
-}
+})

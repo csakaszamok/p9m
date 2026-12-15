@@ -14,8 +14,129 @@ export type ActionEntry =
     only?: (status: number) => boolean
   }
 
+const off = (why: string): ActionEntry => ({ audit: false, why })
+const sandbox = { kind: 'sandbox', param: 'name' }
+const PAGE = 'a page: its HTML holds no sandbox data or secret, what it does goes through other routes'
+const SIGN_IN = 'recorded where the sign-in is decided (Task 6)'
+const IN_HANDLER = 'recorded inside the handler (Task 6)'
+
 /** Every route, keyed 'METHOD route dir' (e.g. 'POST sandboxes/[name]/stop'): an action, or why it is not audited. */
-export const ACTIONS: Record<string, ActionEntry> = {}
+export const ACTIONS: Record<string, ActionEntry> = {
+  // Pages, assets and internal endpoints
+  'GET about': off('a public page: the license notices and the source offer'),
+  'GET activate': off('a page: the approval form for a device code; the decision is POST activate'),
+  'GET admin': off(PAGE),
+  'GET index': off(PAGE),
+  'GET login': off('a page: the sign-in form; the sign-in itself is recorded where it is decided (Task 6)'),
+  'GET backups': off('a page: the backups list (dates and sizes); what it does is POST backups'),
+  'GET desktop/choose': off('a page: the sandbox picker of a desktop session request; the choice is POST desktop/choose'),
+  'GET settings/ssh-keys': off(PAGE),
+  'GET settings/tokens': off(PAGE),
+  'GET assets/[file]': off('static files of the web UI'),
+  'GET traefik/access': off("internal: Traefik's configuration poll on the internal network"),
+  'GET wake': off("an anonymous visitor's request waking a sandbox: neither access nor data (spec)"),
+  'GET wake/ready': off('a poll of the waiting page: only whether an app answers yet'),
+  'GET sandboxes/[name]/terminal': off('the page only: opening the terminal is recorded at its websocket (Task 6)'),
+
+  // Sign-in and the registry: recorded where it is decided
+  'POST login': off(SIGN_IN),
+  'GET auth/callback': off(SIGN_IN),
+  'GET auth/oidc': off(SIGN_IN),
+  'GET auth/app': off(SIGN_IN),
+  'GET auth/app/start': off(SIGN_IN),
+  'GET v2/auth': off(IN_HANDLER),
+  'POST registry/notify': off(IN_HANDLER),
+  'POST logout': { action: 'logout' },
+
+  // Polls and lists that hold no secret
+  'GET me': off('who the caller is, their quota and preferences: no secret'),
+  'GET me/active': off("a poll: the browser session's idle time left"),
+  'POST me/active': off("the browser session's idle timer, renewed on the user's clicks: neither access nor data"),
+  'PUT me/theme': off("a display preference of the caller's own"),
+  'PUT me/view': off("a display preference of the caller's own"),
+  'GET overview': off('a poll: counts and states of sandboxes, no secret'),
+  'GET runtimes': off('the list of runtimes: no secret'),
+  'GET templates': off('the list of templates: no secret'),
+  'GET templates/[name]': off("a template's description: no sandbox data, no secret"),
+  'GET sandbox-name': off('a suggested free sandbox name: no secret'),
+  'GET sandboxes': off("the caller's sandboxes and their states: no secret"),
+  'GET sandboxes/summary': off('a poll: counts and states of sandboxes, no secret'),
+  // Open: with ?include_keys=true the answer carries the sandbox's Docker client keys, and the table cannot tell
+  'GET sandboxes/[name]': off("a poll of a sandbox's state and settings (its panel asks it often); include_keys=true is not recorded yet"),
+  'GET sandboxes/[name]/containers': off("a list of a sandbox's containers and their states: no secret"),
+  'GET sandboxes/[name]/volumes': off("a list of a sandbox's volumes: names and sizes, no content"),
+  'GET sandboxes/[name]/ports': off("a sandbox's app ports and who may open them: no secret"),
+  'GET sandboxes/[name]/mounts': off("a list of a sandbox's host mounts: no content"),
+  'GET sandboxes/[name]/backups': off("a list of a sandbox's backups: dates and sizes, no content"),
+  'GET sandboxes/[name]/registry': off("a list of a sandbox's registry images and their scan results (masked)"),
+  'GET sandboxes/[name]/copy-consent': off("a page for the sandbox's owner: the consent form; the decision is POST copy-consent"),
+  'GET ssh-keys': off("the caller's SSH public keys: no secret"),
+  'GET desktop/sessions/[id]': off("a poll: the desktop app asks whether its session request is ready"),
+  'POST sandboxes/[name]/keep-awake': off('keeps a running sandbox from its idle sleep a while: neither access nor data'),
+
+  // Sandboxes
+  'POST sandboxes': { action: 'sandbox.create', detail: ['template', 'runtime'] },
+  'DELETE sandboxes/[name]': { action: 'sandbox.delete', target: sandbox },
+  'PATCH sandboxes/[name]': { action: 'sandbox.update', target: sandbox, detail: ['idle_timeout', 'deep_sleep_after', 'cpus', 'memory', 'disk'] },
+  'POST sandboxes/[name]/start': { action: 'sandbox.start', target: sandbox, detail: ['sleep'] },
+  'POST sandboxes/[name]/stop': { action: 'sandbox.stop', target: sandbox },
+  'POST sandboxes/[name]/restart': { action: 'sandbox.restart', target: sandbox },
+  'POST sandboxes/[name]/deep-sleep': { action: 'sandbox.deep_sleep', target: sandbox },
+  'PUT sandboxes/[name]/app-names': { action: 'sandbox.app_names.update', target: sandbox, detail: ['names'] },
+  'PUT sandboxes/[name]/ports': { action: 'sandbox.ports.update', target: sandbox },
+  'POST sandboxes/[name]/app-ticket': { action: 'sandbox.app_ticket.create', target: sandbox, detail: ['app'] },
+  'POST sandboxes/[name]/project-link': { action: 'sandbox.project_link.create', target: sandbox },
+  'GET project-dir/[token]': { action: 'sandbox.project_dir.download', actor: 'handler' },
+  'POST sandboxes/[name]/export': { action: 'sandbox.export', target: sandbox, detail: ['kind', 'docker', 'name', 'expires'] },
+  'POST sandboxes/[name]/docker-keys': { action: 'sandbox.docker_keys.rotate', target: sandbox },
+  'GET sandboxes/[name]/ssh-key': { action: 'sandbox.ssh_key.read', target: sandbox },
+  'POST sandboxes/[name]/ssh-key': { action: 'sandbox.ssh_key.create', target: sandbox },
+  'POST sandboxes/[name]/claude-code': { action: 'sandbox.claude_code.start', target: sandbox },
+  'POST sandboxes/[name]/mounts': { action: 'sandbox.mount.add', target: sandbox, detail: ['host', 'target', 'mode'] },
+  'DELETE sandboxes/[name]/mounts': { action: 'sandbox.mount.remove', target: sandbox, detail: ['target'] },
+  'DELETE sandboxes/[name]/registry/[app]/[digest]': { action: 'sandbox.registry.delete', target: sandbox, detail: ['repository', 'digest'] },
+  'GET sandboxes/[name]/compose': { action: 'sandbox.compose.read', target: sandbox },
+  'GET sandboxes/[name]/logs': { action: 'sandbox.logs.open', target: sandbox },
+  'GET sandboxes/[name]/logs/stream': { action: 'sandbox.logs.stream', target: sandbox },
+
+  // Files
+  'GET sandboxes/[name]/files': { action: 'sandbox.files.list', target: sandbox, detail: ['path'] },
+  'GET sandboxes/[name]/files/content': { action: 'sandbox.files.download', target: sandbox, detail: ['path'] },
+  'GET sandboxes/[name]/files/text': { action: 'sandbox.files.read', target: sandbox, detail: ['path'] },
+  'PUT sandboxes/[name]/files/content': { action: 'sandbox.files.write', target: sandbox, detail: ['path', 'size'] },
+  'POST sandboxes/[name]/files/mkdir': { action: 'sandbox.files.mkdir', target: sandbox, detail: ['path'] },
+  'DELETE sandboxes/[name]/files': { action: 'sandbox.files.delete', target: sandbox, detail: ['path'] },
+
+  // Copies of a user's sandbox
+  'POST sandboxes/[name]/copy-claim': { action: 'sandbox.copy.claim', target: sandbox, detail: ['via', 'reason', 'what'] },
+  'POST sandboxes/[name]/copy-consent': { action: 'sandbox.copy.consent', target: sandbox, actor: 'handler', detail: ['decision'] },
+
+  // Backups
+  'POST sandboxes/[name]/backups': { action: 'backup.run', target: sandbox },
+  'PUT sandboxes/[name]/backups': { action: 'backup.schedule', target: sandbox, detail: ['enabled', 'cron', 'time_zone'] },
+  'POST sandboxes/[name]/backups/[id]/restore': { action: 'backup.restore', target: sandbox, detail: ['backup_id', 'how'] },
+  'POST backups': { action: 'backup.request', actor: 'handler', detail: ['do', 'how', 'backup_id', 'refused'] },
+
+  // Tokens, SSH keys, users
+  'GET tokens': { action: 'token.list' },
+  'POST tokens': { action: 'token.create', detail: ['name', 'expires', 'scope'] },
+  'DELETE tokens/[id]': { action: 'token.revoke', target: { kind: 'token', param: 'id' } },
+  'DELETE tokens/self': { action: 'token.revoke' },
+  'POST ssh-keys': { action: 'ssh_key.add', detail: ['name', 'type', 'fingerprint'] },
+  'DELETE ssh-keys/[id]': { action: 'ssh_key.remove', target: { kind: 'ssh-key', param: 'id' } },
+  'GET users': { action: 'user.list' },
+  'DELETE users/[sub]': { action: 'user.remove', target: { kind: 'user', param: 'sub' } },
+
+  // Approvals: a device code (/p9m:init, the desktop app) and a desktop session
+  'POST device/code': { action: 'device.code.create', actor: 'anonymous', detail: ['sandbox', 'template', 'desktop'] },
+  'POST activate': { action: 'device.approve', actor: 'handler', detail: ['decision', 'desktop'] },
+  'POST device/token': { action: 'device.token.redeem', actor: 'handler', detail: ['desktop'] },
+  'POST desktop/sessions': { action: 'desktop.session.request' },
+  'POST desktop/choose': { action: 'desktop.session.approve', actor: 'handler', detail: ['new'] },
+
+  // The Hub
+  'POST hub/feed-key': { action: 'hub.feed_key.create' },
+}
 
 export function entryFor(route: string): ActionEntry | undefined {
   return Object.hasOwn(ACTIONS, route) ? ACTIONS[route] : undefined

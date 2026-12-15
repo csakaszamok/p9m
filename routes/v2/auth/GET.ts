@@ -6,6 +6,7 @@ import { publicPullAllowed } from '../../../services/registryScans'
 import { sandboxService } from '../../../services/sandbox'
 import { rawNameOf } from '../../../services/naming'
 import { isAdminToken } from '../../../services/principal'
+import { audited } from '../../../services/audit/audited'
 
 const unauthorized = () => Response.json(
   { errors: [{ code: 'UNAUTHORIZED', message: 'invalid credentials' }] },
@@ -30,7 +31,7 @@ async function whoIs(authHeader: string): Promise<Who | null> {
 }
 
 /** The registry's token endpoint: tokens, registry passwords, or nobody (anonymous pull of scanned images, when on). */
-export default async (req: Request): Promise<Response> => {
+export default audited('GET v2/auth', async (req: Request): Promise<Response> => {
   const url = new URL(req.url)
   const service = url.searchParams.get('service') ?? ''
   const scope = url.searchParams.getAll('scope').join(' ')
@@ -57,4 +58,4 @@ export default async (req: Request): Promise<Response> => {
   const subject = who.kind === 'sandbox' ? who.raw : who.kind === 'owner' ? who.owner : who.kind
   const token = issueToken(subject, service, access)
   return Response.json({ token, access_token: token })
-}
+})

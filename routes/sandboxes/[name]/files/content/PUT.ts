@@ -1,6 +1,8 @@
 import { filesRoute, requirePath } from '../../../../../services/filesRoute'
 import { sandboxFiles, filesMaxUpload } from '../../../../../services/sandboxFiles'
 import { formatBytes } from '../../../../../services/resources'
+import { audited } from '../../../../../services/audit/audited'
+import { addAuditDetail } from '../../../../../services/audit/context'
 
 export const openapi = {
   mcp: { name: 'write_sandbox_file' },
@@ -18,11 +20,12 @@ export const openapi = {
   },
 }
 
-export default (req: Request): Promise<Response> => filesRoute(req, async c => {
+export default audited('PUT sandboxes/[name]/files/content', (req: Request): Promise<Response> => filesRoute(req, async c => {
   const p = requirePath(c)
   const max = filesMaxUpload()
   const data = Buffer.from(await req.arrayBuffer())
+  addAuditDetail({ path: p, size: data.length })
   if (data.length > max) return Response.json({ error: `The file is larger than ${formatBytes(max)} (FILES_MAX_UPLOAD)` }, { status: 413 })
   await sandboxFiles.write(c.name, p, data)
   return Response.json({ path: p, size: data.length }, { status: 201 })
-})
+}))

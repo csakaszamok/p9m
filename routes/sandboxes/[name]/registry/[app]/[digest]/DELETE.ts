@@ -3,6 +3,8 @@ import { getOwnedSandbox } from '../../../../../../services/access'
 import { versionsOf, forgetVersion } from '../../../../../../services/registryScans'
 import { issueToken } from '../../../../../../services/registryAuth'
 import { rawNameOf } from '../../../../../../services/naming'
+import { audited } from '../../../../../../services/audit/audited'
+import { addAuditDetail } from '../../../../../../services/audit/context'
 
 export const openapi = {
   mcp: { name: 'delete_sandbox_image_version' },
@@ -15,13 +17,14 @@ export const openapi = {
 
 const MANIFEST_TYPES = 'application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
 
-export default async (req: Request): Promise<Response> => {
+export default audited('DELETE sandboxes/[name]/registry/[app]/[digest]', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   let name: string, app: string, digest: string
   try { [, , name, , app, digest] = new URL(req.url).pathname.split('/').map(decodeURIComponent) } catch { return Response.json({ error: 'no such version' }, { status: 404 }) }
   try { await getOwnedSandbox(p, name) } catch { return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404 }) }
   const repo = `${rawNameOf(name) ?? name}/${app}`
+  addAuditDetail({ repository: repo, digest })
   if (!versionsOf(repo).some(v => v.digest === digest)) return Response.json({ error: 'no such version' }, { status: 404 })
   const auth = { Authorization: `Bearer ${issueToken('p9m', `registry.${process.env.HOST_DOMAIN ?? 'lvh.me'}`, [{ type: 'repository', name: repo, actions: ['pull', 'push', 'delete'] }])}` }
   const base = `${process.env.REGISTRY_INTERNAL_URL ?? 'http://registry:5000'}/v2/${repo}/manifests`
@@ -37,4 +40,4 @@ export default async (req: Request): Promise<Response> => {
     forgetVersion(repo, d)
   }
   return Response.json({ deleted: digest })
-}
+})

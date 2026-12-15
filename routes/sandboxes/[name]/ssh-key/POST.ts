@@ -1,10 +1,11 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { createGeneratedKey, sandboxHasSsh } from '../../../../services/sandboxSsh'
+import { audited } from '../../../../services/audit/audited'
 
 export const openapi = { mcp: { name: 'generate_sandbox_ssh_key' }, summary: 'Generate the SSH key of a sandbox that has none yet (created with SSH)', tags: ['sandboxes'], security: [{ bearerAuth: [] }] }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST sandboxes/[name]/ssh-key', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
@@ -17,4 +18,4 @@ export default async (req: Request): Promise<Response> => {
     if (err instanceof Error && err.message === 'exists') return Response.json({ error: 'This sandbox already has a generated key' }, { status: 409 })
     throw err
   }
-}
+})

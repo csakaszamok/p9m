@@ -5,8 +5,9 @@ import { capacityHtml, loginCapacity } from '../../services/loginCapacity'
 import { brandTitle, faviconTag, logoImg } from '../../services/ui/brand'
 import { adminLoginEnabled } from '../../services/loginGuard'
 import { isUserHost, userUrl } from '../../services/userHost'
+import { audited } from '../../services/audit/audited'
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET login', async (req: Request): Promise<Response> => {
   if (pageSession(req)) return redirect('/')
   const error = new URL(req.url).searchParams.get('error')
   // Off (the default): the form is not there at all; nor on the users' address (USER_HOST), the admin's is UI_HOST
@@ -39,7 +40,7 @@ ${faviconTag()}</head>
 ${aboutFoot()}
 <script src="/assets/embers.js" defer></script>
 </body></html>`)
-}
+})
 
 /** For users with Claude Code, and for their agent that reads this page: the plugin, from its official marketplace, and
  *  the command that ties a project to a sandbox here (with this server's users' address) */

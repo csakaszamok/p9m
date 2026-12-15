@@ -8,6 +8,8 @@ import { prepareExport } from '../../../../services/agentExport'
 import { zip } from '../../../../services/zip'
 import { rawNameOf } from '../../../../services/naming'
 import { portainerAccess } from '../../../../services/portainerToken'
+import { audited } from '../../../../services/audit/audited'
+import { addAuditDetail } from '../../../../services/audit/context'
 
 export const openapi = {
   // Not an MCP tool: a zip file, which an MCP tool result cannot carry
@@ -24,7 +26,7 @@ export const openapi = {
   },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST sandboxes/[name]/export', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
@@ -41,6 +43,7 @@ export default async (req: Request): Promise<Response> => {
   if (docker && !ready) return Response.json({ error: 'enable Docker access first' }, { status: 409 })
   const expires: TokenExpiry = (['30d', '90d', 'never'] as const).includes(body.expires_in as TokenExpiry) ? body.expires_in as TokenExpiry : '90d'
   const tokenName = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : `export ${new Date().toISOString().slice(0, 10)}`
+  addAuditDetail({ kind: asEnv ? 'env' : 'zip', docker, name: tokenName, expires })
   let build
   try { build = prepareExport(name, { docker }) } catch (err) {
     return Response.json({ error: `cannot read the sandbox's Docker certificates: ${err instanceof Error ? err.message : err}` }, { status: 500 })
@@ -56,4 +59,4 @@ export default async (req: Request): Promise<Response> => {
   return new Response(new Uint8Array(zip(files)), {
     headers: { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="p9m-${raw}.zip"`, 'Cache-Control': 'no-store', ...note },
   })
-}
+})

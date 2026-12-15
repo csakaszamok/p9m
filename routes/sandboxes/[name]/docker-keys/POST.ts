@@ -3,6 +3,7 @@ import { getOwnedSandbox } from '../../../../services/access'
 import { hasDocker } from '../../../../services/capabilities'
 import { noDockerResponse } from '../../../../services/noDocker'
 import { regenerateCerts, dockerAccessState, dockerHostName } from '../../../../services/dockerAccess'
+import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
   mcp: { name: 'rotate_docker_keys' },
@@ -19,7 +20,7 @@ export const openapi = {
   },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST sandboxes/[name]/docker-keys', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
@@ -40,4 +41,4 @@ export default async (req: Request): Promise<Response> => {
     return Response.json({ error: `new certificates are in place, but the restart failed (${msg}): restart the sandbox` }, { status: 500 })
   }
   return Response.json({ name, docker_access: { host: dockerHostName(name), state: dockerAccessState(name) } })
-}
+})

@@ -1,5 +1,6 @@
 import { requirePrincipal } from '../../../services/principal'
 import { setTheme } from '../../../services/userPrefs'
+import { audited } from '../../../services/audit/audited'
 
 export const openapi = {
   // A UI preference, not something an agent needs
@@ -11,11 +12,11 @@ export const openapi = {
   responses: { 200: { description: '{ theme }' }, 400: { description: 'Not light, dark or system' } },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('PUT me/theme', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const body = await req.json().catch(() => null) as { theme?: unknown } | null
   if (body?.theme !== 'light' && body?.theme !== 'dark' && body?.theme !== 'system') return Response.json({ error: 'theme must be "light", "dark" or "system"' }, { status: 400 })
   setTheme(p.sub, body.theme)
   return Response.json({ theme: body.theme })
-}
+})

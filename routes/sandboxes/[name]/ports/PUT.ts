@@ -5,6 +5,7 @@ import { LABELS_SANDBOX, validatePorts, writePorts } from '../../../../services/
 import { execRun } from '../../../../services/docker'
 import { forgetAppLinks, rememberDeclaredAccess } from '../../../../services/appLinks'
 import { rebuildAccessIndex } from '../../../../services/appAccess/traefik'
+import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
   mcp: { name: 'set_ports' },
@@ -28,7 +29,7 @@ export const openapi = {
 /** frpc in the machine reads its include files again (foxglove -sysbox-vm: /run/p9m/frpc.toml, admin API on 127.0.0.1). */
 const RELOAD = ['/p9m/bin/frpc', 'reload', '-c', '/run/p9m/frpc.toml']
 
-export default async (req: Request): Promise<Response> => {
+export default audited('PUT sandboxes/[name]/ports', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
@@ -52,4 +53,4 @@ export default async (req: Request): Promise<Response> => {
   if (sandbox.status === 'running') applied = await execRun(name, RELOAD).then(r => r.code === 0, () => false)
   forgetAppLinks(name)
   return Response.json({ name, ports: v.ports, applied })
-}
+})

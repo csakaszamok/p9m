@@ -1,5 +1,7 @@
 import { filesRoute, requirePath } from '../../../../../services/filesRoute'
 import { sandboxFiles } from '../../../../../services/sandboxFiles'
+import { audited } from '../../../../../services/audit/audited'
+import { addAuditDetail } from '../../../../../services/audit/context'
 
 export const openapi = {
   mcp: { name: 'read_sandbox_file' },
@@ -15,7 +17,8 @@ export const openapi = {
   },
 }
 
-export default (req: Request): Promise<Response> => filesRoute(req, async c => {
+export default audited('GET sandboxes/[name]/files/text', (req: Request): Promise<Response> => filesRoute(req, async c => {
   const p = requirePath(c)
+  addAuditDetail({ path: p })
   return Response.json({ path: p, text: await sandboxFiles.readText(c.name, p) })
-})
+}))

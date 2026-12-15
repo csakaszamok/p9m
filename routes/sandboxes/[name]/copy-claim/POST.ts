@@ -3,6 +3,8 @@ import { getOwnedSandbox } from '../../../../services/access'
 import { isAdminOwner } from '../../../../services/allowlist'
 import { recordCopy, takeCopyConsent, type CopyRecord } from '../../../../services/copyConsent'
 import { userUrl } from '../../../../services/userHost'
+import { audited } from '../../../../services/audit/audited'
+import { addAuditDetail } from '../../../../services/audit/context'
 
 export const openapi = {
   mcp: false,
@@ -18,7 +20,7 @@ export const openapi = {
   },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST sandboxes/[name]/copy-claim', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   if (p.role !== 'admin') return Response.json({ error: 'Only the admin copies a sandbox' }, { status: 403 })
@@ -39,6 +41,7 @@ export default async (req: Request): Promise<Response> => {
   } else {
     return Response.json({ error: 'consent_required', url: `${userUrl()}/sandboxes/${encodeURIComponent(name)}/copy-consent` }, { status: 403 })
   }
+  addAuditDetail({ via: record.via, reason: record.reason, what: record.what })
   recordCopy(name, record)
   return Response.json({ name, owner: sandbox.owner, via: record.via })
-}
+})

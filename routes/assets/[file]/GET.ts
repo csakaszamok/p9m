@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { customLogoFile } from '../../../services/ui/brand'
+import { audited } from '../../../services/audit/audited'
 
 const ASSETS: Record<string, string> = {
   'app.js': 'text/javascript; charset=utf-8',
@@ -21,7 +22,7 @@ const ASSETS: Record<string, string> = {
   'p9m-ssh.ps1': 'text/plain; charset=utf-8',
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET assets/[file]', async (req: Request): Promise<Response> => {
   const file = new URL(req.url).pathname.split('/')[2]
   if (file === 'custom-logo') {
     // UI_LOGO as a file in the container
@@ -32,4 +33,4 @@ export default async (req: Request): Promise<Response> => {
   if (!type) return new Response('Not found', { status: 404 })
   const body = fs.readFileSync(path.join(process.cwd(), 'ui', file))
   return new Response(body, { headers: { 'Content-Type': type, 'Cache-Control': 'no-cache' } })
-}
+})

@@ -6,6 +6,8 @@ import { askBackup, askRestore, turnOff, turnOn } from '../../services/backup/re
 import { describe, type Schedule } from '../../services/backup/schedule'
 import { backupState } from '../../services/backup/state'
 import { sameOrigin } from '../../services/principal'
+import { audited } from '../../services/audit/audited'
+import { addAuditDetail, setAuditActor, setAuditTarget } from '../../services/audit/context'
 
 /** The fields, with the most characters of each */
 const FIELDS = { sandbox: 100, deleted: 100, do: 10, when: 10, time: 10, day: 10, cron: 100, tz: 100, entry: 100, how: 10, name: 200 }
@@ -55,15 +57,18 @@ function act(actor: Actor, f: Fields): string {
 }
 
 /** Only from the owner's browser session: a token (a coding agent) cannot do any of this. */
-export default async (req: Request): Promise<Response> => {
+export default audited('POST backups', async (req: Request): Promise<Response> => {
   if (!backupConfig()) return new Response('Not found', { status: 404 })
   const session = pageSession(req)
   if (!session) return signIn()
+  setAuditActor({ sub: session.sub, role: session.role, via: 'user-session' })
   if (!sameOrigin(req)) return crossSite()
   let note: Note
   let whose = ''
   try {
     const f = await fieldsOf(req)
+    addAuditDetail({ do: f.do, how: f.how || undefined, backup_id: f.entry || undefined })
+    if (f.sandbox) setAuditTarget({ kind: 'sandbox', name: f.sandbox })
     whose = f.sandbox && `${shortName(f.sandbox)}: `
     note = { text: act({ kind: 'session', sub: session.sub }, f), refused: false }
   } catch (err) {
@@ -71,5 +76,7 @@ export default async (req: Request): Promise<Response> => {
     else if (err.code === 'NOT_FOUND') return noSandbox()
     note = { text: whose + (err instanceof RefusedError ? `${err.message}.` : 'that did not work. Try again, or ask the administrator.'), refused: true }
   }
+  // Always a redirect: whether it was refused shows only here
+  addAuditDetail({ refused: note.refused })
   return new Response(null, { status: 303, headers: { location: '/backups', 'cache-control': 'no-store', 'set-cookie': noteCookie(session.sub, note) } })
-}
+})

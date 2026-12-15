@@ -1,6 +1,7 @@
 import { defaultRuntime, qemuWrongHost, runtimeAllowed, runtimeMissing } from '../../services/defaultRuntime'
 import { requirePrincipal } from '../../services/principal'
 import { listRuntimes } from '../../services/runtimeLoader'
+import { audited } from '../../services/audit/audited'
 
 export const openapi = {
   mcp: { name: 'list_runtimes' },
@@ -23,7 +24,7 @@ export const openapi = {
   }
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET runtimes', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const def = await defaultRuntime()
@@ -31,4 +32,4 @@ export default async (req: Request): Promise<Response> => {
   // qemu on a host it is not for stays hidden; the rest say why they cannot run here (e.g. sysbox not installed, no KVM)
   const shown = listRuntimes().filter(r => runtimeAllowed(r.name) && !(r.name === 'qemu' && wrongHost))
   return Response.json(await Promise.all(shown.map(async r => ({ name: r.name, description: r.description, default: r.name === def, missing: await runtimeMissing(r.name), docker: r.capabilities?.docker !== false }))))
-}
+})

@@ -7,6 +7,7 @@ import { usageOf } from '../../services/usageSampler'
 import { diskOf } from '../../services/diskUsage'
 import { backupConfig } from '../../services/backup/config'
 import { backupBrief, saidFor } from '../../services/backup/view'
+import { audited } from '../../services/audit/audited'
 
 export const openapi = {
   mcp: { name: 'list_sandboxes' },
@@ -19,7 +20,7 @@ export const openapi = {
   }
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET sandboxes', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const rows = await visibleSandboxes(p)
@@ -27,4 +28,4 @@ export default async (req: Request): Promise<Response> => {
   // Backups off on the server: no field at all
   const config = backupConfig(), said = config && saidFor(p, config)
   return Response.json(rows.map(s => ({ ...s, ...times.get(s.name), idle_timeout: sleepSettingsOf(s.name).idle_timeout ?? null, limits: limitsOf(s.name), disk: diskOf(s.name), usage: s.status === 'running' ? usageOf(s.name) : null, ...(said ? { backup: backupBrief(s.name, said) } : {}) })))
-}
+})

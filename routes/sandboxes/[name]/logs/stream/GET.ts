@@ -3,6 +3,7 @@ import { getOwnedSandbox } from '../../../../../services/access'
 import { hasDocker } from '../../../../../services/capabilities'
 import { noDockerResponse } from '../../../../../services/noDocker'
 import { acquireViewer, innerLogSource, sseLogStream } from '../../../../../services/sandboxLogs'
+import { audited } from '../../../../../services/audit/audited'
 
 export const openapi = {
   // Not an MCP tool: a stream that never ends: a tool call would not return
@@ -19,7 +20,7 @@ export const openapi = {
   },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET sandboxes/[name]/logs/stream', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
@@ -33,4 +34,4 @@ export default async (req: Request): Promise<Response> => {
   if (!release) return Response.json({ error: 'too many log viewers for this sandbox' }, { status: 429 })
   const body = sseLogStream({ running: sandbox.status === 'running', source: () => innerLogSource(name), release })
   return new Response(body, { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' } })
-}
+})

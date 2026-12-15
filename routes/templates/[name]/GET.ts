@@ -1,6 +1,7 @@
 import { requirePrincipal } from '../../../services/principal'
 import { loadTemplate, loadTemplateText } from '../../../services/templateLoader'
 import { defaultTemplateName } from '../../../services/defaultTemplate'
+import { audited } from '../../../services/audit/audited'
 
 export const openapi = {
   mcp: { name: 'get_template' },
@@ -14,7 +15,7 @@ export const openapi = {
   }
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET templates/[name]', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = decodeURIComponent(new URL(req.url).pathname.split('/')[2] ?? '')
@@ -24,4 +25,4 @@ export default async (req: Request): Promise<Response> => {
   } catch {
     return Response.json({ error: 'Template not found' }, { status: 404 })
   }
-}
+})

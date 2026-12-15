@@ -4,6 +4,7 @@ import { hasDocker } from '../../../../services/capabilities'
 import { noDockerResponse } from '../../../../services/noDocker'
 import { dockerAccessState } from '../../../../services/dockerAccess'
 import { checkDockerKeys, issueProjectLink, projectLinkAnswer, readDockerKeys } from '../../../../services/projectLink'
+import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
   mcp: { name: 'project_dir_link' },
@@ -20,7 +21,7 @@ export const openapi = {
   },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST sandboxes/[name]/project-link', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
@@ -34,4 +35,4 @@ export default async (req: Request): Promise<Response> => {
     return Response.json({ error: `the sandbox's Docker keys: ${err instanceof Error ? err.message : err}` }, { status: 500 })
   }
   return Response.json(projectLinkAnswer(name, issueProjectLink(name)), { headers: { 'Cache-Control': 'no-store' } })
-}
+})

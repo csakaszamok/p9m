@@ -1,5 +1,6 @@
 import { requirePrincipal } from '../../services/principal'
 import { sandboxService } from '../../services/sandbox'
+import { audited } from '../../services/audit/audited'
 
 export const openapi = {
   // create_sandbox without a name generates one: an agent needs no suggestion first
@@ -17,10 +18,10 @@ export const openapi = {
   }
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET sandbox-name', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = await sandboxService.suggestName()
   if (!name) return Response.json({ error: 'No free sandbox name was found' }, { status: 503 })
   return Response.json({ name })
-}
+})

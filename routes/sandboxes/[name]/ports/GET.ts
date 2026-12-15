@@ -2,6 +2,7 @@ import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { capabilitiesOf } from '../../../../services/capabilities'
 import { LABELS_SANDBOX, readPorts } from '../../../../services/declaredPorts'
+import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
   mcp: { name: 'get_ports' },
@@ -17,7 +18,7 @@ export const openapi = {
   },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET sandboxes/[name]/ports', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
@@ -27,4 +28,4 @@ export default async (req: Request): Promise<Response> => {
   }
   if (capabilitiesOf(name).apps !== 'declared') return Response.json({ error: LABELS_SANDBOX }, { status: 409 })
   return Response.json({ name, ports: readPorts(name) })
-}
+})

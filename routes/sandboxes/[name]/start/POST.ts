@@ -1,6 +1,8 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { sandboxService } from '../../../../services/sandbox'
+import { audited } from '../../../../services/audit/audited'
+import { addAuditDetail } from '../../../../services/audit/context'
 
 export const openapi = {
   mcp: { name: 'wake_sandbox' },
@@ -17,12 +19,13 @@ export const openapi = {
   }
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST sandboxes/[name]/start', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
 
   const name = new URL(req.url).pathname.split('/')[2]
   const body = await req.json().catch(() => ({})) as { sleep?: unknown }
+  addAuditDetail({ sleep: body.sleep })
   try {
     await getOwnedSandbox(p, name)
     // The sandbox to put to sleep must be one the caller may act on too
@@ -37,4 +40,4 @@ export default async (req: Request): Promise<Response> => {
     if (msg.includes('not found')) return Response.json({ error: msg }, { status: 404 })
     return Response.json({ error: msg }, { status: 500 })
   }
-}
+})

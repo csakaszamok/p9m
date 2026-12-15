@@ -6,8 +6,9 @@ import { rememberName } from '../../../services/hub/names'
 import { nextAfterSignIn, NEXT_COOKIE } from '../../../services/appAccess/start'
 import { recordSignIn } from '../../../services/userStats'
 import { CLIENT_IP_HEADER, oidcSignInFailed } from '../../../services/loginGuard'
+import { audited } from '../../../services/audit/audited'
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET auth/callback', async (req: Request): Promise<Response> => {
   const headers = new Headers()
   headers.append('set-cookie', cookieHeader(OIDC_FLOW_COOKIE, '', 0))
   const address = req.headers.get(CLIENT_IP_HEADER) ?? 'unknown'
@@ -32,4 +33,4 @@ export default async (req: Request): Promise<Response> => {
     headers.set('location', `/login?error=${encodeURIComponent(msg)}`)
   }
   return new Response(null, { status: 303, headers })
-}
+})

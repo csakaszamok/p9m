@@ -3,6 +3,7 @@ import { getOwnedSandbox } from '../../../../services/access'
 import { reposOf, versionsOf } from '../../../../services/registryScans'
 import { publicPullOn } from '../../../../services/registryAccess'
 import { rawNameOf } from '../../../../services/naming'
+import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
   mcp: { name: 'list_sandbox_images' },
@@ -12,7 +13,7 @@ export const openapi = {
   responses: { 200: { description: '{ registry, public_pull, repos: [{ repo, versions }] }' }, 401: { description: 'Unauthorized' }, 404: { description: 'Sandbox not found' } },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET sandboxes/[name]/registry', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
@@ -23,4 +24,4 @@ export default async (req: Request): Promise<Response> => {
     public_pull: publicPullOn(),
     repos: reposOf(raw).map(repo => ({ repo, versions: versionsOf(repo) })),
   })
-}
+})

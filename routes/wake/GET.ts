@@ -4,8 +4,9 @@ import type { WakeRefusal } from '../../services/quota'
 import type { Hold } from '../../services/hold'
 import { decide } from '../../services/appAccess/decide'
 import { userUrl } from '../../services/userHost'
+import { audited } from '../../services/audit/audited'
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET wake', async (req: Request): Promise<Response> => {
   const host = req.headers.get('host') ?? ''
   const path = (req.headers.get('x-replaced-path') ?? '/') + new URL(req.url).search
   // An app's address from before APPS_DOMAIN: the same app under it (a sandbox migrated at startup answers there)
@@ -29,7 +30,7 @@ export default async (req: Request): Promise<Response> => {
   return new Response(result === 'held' && reason ? heldPage(name, reason, readyUrl) : wakingPage(name, from, readyUrl), {
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }
   })
-}
+})
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))

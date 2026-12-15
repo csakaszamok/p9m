@@ -1,0 +1,63 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+
+// Route modules through their real export: what the wrapper writes for them
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-routes-'))
+vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
+vi.stubEnv('ACCESS_TOKENS_FILE', path.join(tmp, 'access-tokens.json'))
+vi.stubEnv('SANDBOXES_DIR', path.join(tmp, 'sandboxes'))
+
+const { createAuditWriter } = await import('../../../services/audit/writer')
+const { setAuditWriterForTests } = await import('../../../services/audit/index')
+const { createToken } = await import('../../../services/tokens')
+const postToken = (await import('../../../routes/tokens/POST')).default
+const deleteToken = (await import('../../../routes/tokens/[id]/DELETE')).default
+const deleteSelf = (await import('../../../routes/tokens/self/DELETE')).default
+
+let dir: string
+let writer: ReturnType<typeof createAuditWriter>
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(tmp, 'audit-'))
+  writer = createAuditWriter({ dir })
+  setAuditWriterForTests(writer)
+})
+afterEach(() => { setAuditWriterForTests(null) })
+
+const text = async () => {
+  await writer.idle()
+  return fs.readdirSync(dir).filter(f => f.endsWith('.jsonl')).map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('')
+}
+const events = async () => (await text()).split('\n').filter(Boolean).map(l => JSON.parse(l))
+const admin = { authorization: 'Bearer admin-secret', 'content-type': 'application/json' }
+
+describe('audited routes', () => {
+  it('POST tokens: the new token by its id, its name, expiry and scope; never its value', async () => {
+    const res = await postToken(new Request('http://p9m.test/tokens', { method: 'POST', headers: admin, body: JSON.stringify({ name: 'ci', expires_in: '30d' }) }))
+    expect(res.status).toBe(201)
+    const { token, id } = await res.json() as { token: string; id: string }
+    const [ev] = await events()
+    expect(ev).toMatchObject({
+      action: 'token.create', outcome: 'ok', status: 201,
+      actor: { sub: 'admin', via: 'admin-token' },
+      target: { kind: 'token', name: id, owner: 'admin' },
+      detail: { name: 'ci', expires: '30d', scope: 'all' },
+    })
+    expect(await text()).not.toContain(token)
+  })
+
+  it('DELETE tokens/[id] and DELETE tokens/self: one action, the token from the path or the caller', async () => {
+    const a = createToken('alice@example.com', 'a', '30d')
+    expect((await deleteToken(new Request(`http://p9m.test/tokens/${a.info.id}`, { method: 'DELETE', headers: admin }))).status).toBe(200)
+    const b = createToken('alice@example.com', 'b', '30d')
+    expect((await deleteSelf(new Request('http://p9m.test/tokens/self', { method: 'DELETE', headers: { authorization: `Bearer ${b.token}` } }))).status).toBe(200)
+    const evs = await events()
+    expect(evs.map(e => [e.action, e.target])).toEqual([
+      ['token.revoke', { kind: 'token', name: a.info.id }],
+      ['token.revoke', { kind: 'token', name: b.info.id, owner: 'alice@example.com' }],
+    ])
+    expect(evs[1].actor).toMatchObject({ sub: 'alice@example.com', via: 'token', token_id: b.info.id })
+    expect(await text()).not.toContain(b.token)
+  })
+})
