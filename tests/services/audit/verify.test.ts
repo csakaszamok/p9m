@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { spawnSync } from 'child_process'
+import { fileURLToPath } from 'url'
 import { createAuditWriter } from '../../../services/audit/writer'
 import { hashOf, ZERO_HASH } from '../../../services/audit/event'
 import type { EventInput } from '../../../services/audit/event'
@@ -110,7 +111,8 @@ describe('scripts/verify-audit.mjs', () => {
     expect(scriptHashOf(ZERO_HASH, sample)).toBe(hashOf(ZERO_HASH, sample as never))
   })
 
-  const run = (...args: string[]) => spawnSync(process.execPath, ['scripts/verify-audit.mjs', ...args], { encoding: 'utf8' })
+  const script = fileURLToPath(new URL('../../../scripts/verify-audit.mjs', import.meta.url))
+  const run = (...args: string[]) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' })
 
   it('prints usage and exits 2 without an argument', () => {
     const r = run()
@@ -129,5 +131,12 @@ describe('scripts/verify-audit.mjs', () => {
     const bad = run(dir)
     expect(bad.status).toBe(1)
     expect(JSON.parse(bad.stdout.split('\n')[0])).toMatchObject({ ok: false, broken: { line: 7, reason: 'hash' } })
+  })
+})
+
+describe('the image', () => {
+  it('carries the script services/audit/verify.ts imports', () => {
+    const dockerfile = fs.readFileSync(fileURLToPath(new URL('../../../Dockerfile', import.meta.url)), 'utf8')
+    expect(dockerfile).toMatch(/^COPY (\S+ )*scripts\/verify-audit\.mjs (\S+ )*\.\/scripts\/$|^COPY scripts\/verify-audit\.mjs \.\/scripts\/verify-audit\.mjs$/m)
   })
 })
