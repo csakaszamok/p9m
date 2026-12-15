@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.21.27] - 2026-12-15
+
+Upgrading from 0.21.26: **download this release's `docker-compose.yml`** (see [Upgrading](docs/upgrading.md#to-the-docker-filter-traefik-and-sablier-without-the-docker-socket)), then `docker compose pull && docker compose up -d`. If `.env` sets `P9M_VERSION`, set it to 0.21.27 or later first. Traefik and Sablier are recreated (a few seconds without the web interface and routes; sandboxes keep running). A server that keeps its old `docker-compose.yml` works as before, with the Docker socket still in Traefik and Sablier: Purgatorium says so in its log at each start, and `check-host.sh` lists it. Nothing to do in the Claude desktop app.
+
 ### Security
 
 - **Traefik and Sablier no longer mount the Docker socket.** That socket is root on the host, and Traefik is the container that faces the internet (its `:ro` mount never limited what it could ask Docker). Both now reach Docker through a new container, `docker-filter`, which has no network: Traefik can only read the containers, their labels and events, Sablier can also start and stop them, and what they read holds no environment, command line or command output (a container's details held `ADMIN_TOKEN` and the other secrets of `.env`). Every other call is refused and logged. **This needs the new `docker-compose.yml`** (see [Upgrading](https://csakaszamok.github.io/p9m/latest/upgrading/)); with the old one everything works as before, and Purgatorium warns at each start and `check-host.sh` lists it. Purgatorium itself still holds the socket: see [Security](https://csakaszamok.github.io/p9m/latest/security/).
