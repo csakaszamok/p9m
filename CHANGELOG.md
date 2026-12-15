@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.21.28] - 2026-12-15
+
+Upgrading from 0.21.27: `docker compose pull && docker compose up -d`. If `.env` names `dind` (`ALLOWED_RUNTIMES=sysbox,dind` on earlier Windows installs, or `DEFAULT_RUNTIME=dind`), take it out: the runtime is gone, and until then the name counts for nothing. No sandbox is recreated; one made with `dind` earlier keeps running as it is. Nothing to do in the Claude desktop app.
+
 ### Removed
 
 - **The `dind` runtime**, the only one whose sandbox ran `privileged` (root in it could reach the host; it was for development, and not allowed by default). New sandboxes run on `sysbox`, `sysbox-vm`, `kata` or `qemu`. An `.env` that still names it (`ALLOWED_RUNTIMES=sysbox,dind`, `DEFAULT_RUNTIME=dind`) is told so in the log at start, and `check-host.sh` lists it: take `dind` out (until then it counts for nothing in the list, and as `auto` for the default). A sandbox made with `dind` earlier is not touched: it keeps running from its own compose file, sleeps and wakes, and can be exported and archived, but gets no more updates, and Purgatorium names it in its log at start. Its backups and copies can only be restored into itself, not as a new sandbox: to move its work, export its app or archive it. Docker Desktop without KVM (a Mac, or Windows without nested virtualization) has no runtime left: run Purgatorium in a Linux virtual machine with Docker and sysbox ([Install](docs/install.md)).
