@@ -166,6 +166,28 @@ describe('auditWarnings', () => {
     expect(auditWarnings({ AUDIT_SYSLOG: 'tcp://admin:s3cret@logs:601' })).toEqual(['WARNING: AUDIT_SYSLOG: "tcp://***@logs:601" is not udp://, tcp:// or tls:// with a host and a port: nothing is forwarded.'])
     expect(auditWarnings({ AUDIT_SYSLOG: 'https://a:b@x/y@z' }).join()).not.toContain('a:b')
   })
+  it('hides a password whatever it contains', () => {
+    const cases: [string, string, string][] = [   // value, password, what is shown
+      ['tcp://u:pa/ss@host:601', 'pa/ss', 'tcp://***@host:601'],
+      ['tcp://u:p@ss@host:601', 'p@ss', 'tcp://***@host:601'],
+      ['tls://u:p#ss@host:6514', 'p#ss', 'tls://***@host:6514'],
+      ['udp://u:p?ss@host:514', 'p?ss', 'udp://***@host:514'],
+      ['tcp://u:p//ss@host:601', 'p//ss', 'tcp://***@host:601'],
+      ['tcp://u:p ss@host:601', 'p ss', 'tcp://***@host:601'],
+      ['tcp://u:p\nss@host:601', 'p\nss', 'tcp://***@host:601'],
+      ['user:secretpw@host:514', 'secretpw', '***@host:514'],
+      ['//user:secretpw@host:514', 'secretpw', '//***@host:514'],
+      ['not a url user:secretpw@ at all', 'secretpw', '***@ at all'],
+    ]
+    for (const [value, password, shown] of cases) {
+      const [w] = auditWarnings({ AUDIT_SYSLOG: value })
+      expect(w, value).toBe(`WARNING: AUDIT_SYSLOG: "${shown}" is not udp://, tcp:// or tls:// with a host and a port: nothing is forwarded.`)
+      for (const part of [password, ...password.split(/[/@#? \n]+/).filter(p => p.length > 1)]) expect(w, value).not.toContain(part)
+    }
+  })
+  it('prints a value with no @ as it is', () => {
+    expect(auditWarnings({ AUDIT_SYSLOG: 'http://logs/x?y#z' })).toEqual(['WARNING: AUDIT_SYSLOG: "http://logs/x?y#z" is not udp://, tcp:// or tls:// with a host and a port: nothing is forwarded.'])
+  })
   it('says when the log is off', () => {
     expect(auditWarnings({ AUDIT_LOG: 'off' })).toEqual(['WARNING: AUDIT_LOG is off: nothing records who does what on this server.'])
   })
