@@ -134,6 +134,13 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST desktop/sessions': { action: 'desktop.session.request' },
   'POST desktop/choose': { action: 'desktop.session.approve', actor: 'handler', detail: ['new'] },
 
+  // The audit log itself: a read for the first page of a query only (paging through it is the same read)
+  'GET audit': { action: 'audit.read', detail: ['filter'], only: (_status, url) => !url.searchParams.has('before') },
+  'GET audit/export': { action: 'audit.export', detail: ['filter', 'format'] },
+  'GET audit/verify': { action: 'audit.verify' },
+  'GET sandboxes/[name]/audit': { action: 'sandbox.audit.read', target: sandbox, detail: ['filter'], only: (_status, url) => !url.searchParams.has('before') },
+  'POST audit/events': off('writes the event it is given: a script of the admin\'s reports its work (channel script)'),
+
   // The Hub
   'POST hub/feed-key': { action: 'hub.feed_key.create' },
 }
@@ -145,6 +152,8 @@ export const OTHER_ACTIONS: string[] = [
   'terminal.open', 'terminal.refused', 'terminal.close',
   'registry.login', 'registry.push_token', 'registry.push', 'registry.gc',
   'backup.taken', 'backup.restore.finished', 'backup.pruned',
+  // Reported by the scripts through POST audit/events (backup.restore is also a route's: the same act)
+  'server.restore.started', 'server.restore.finished', 'sandbox.copy.pack', 'sandbox.copy.unpack',
 ]
 
 export function entryFor(route: string): ActionEntry | undefined {

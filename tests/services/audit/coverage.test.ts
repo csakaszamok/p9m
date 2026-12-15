@@ -17,6 +17,8 @@ const NOT_AUDITED_CHANGES = [
   'POST login',
   // Its handler records its own events (registry.push)
   'POST registry/notify',
+  // Writes the event a script gives it (server.restore.*, backup.restore, sandbox.copy.*)
+  'POST audit/events',
 ]
 
 // Action names two routes share on purpose (the same act through two doors)

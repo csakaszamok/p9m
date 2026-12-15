@@ -1,0 +1,205 @@
+import fs from 'fs'
+import path from 'path'
+import readline from 'readline'
+import type { AuditEvent, Outcome } from './event'
+
+export interface AuditFilter {
+  from?: string; to?: string; actor?: string; action?: string; target?: string; owner?: string; outcome?: Outcome; ip?: string
+  /** Not from the query: the sandbox route's own condition */
+  targetKind?: string
+}
+
+const MONTH_FILE = /^\d{4}-\d{2}\.jsonl$/
+const MAX_VALUE = 200
+const MAX_LIMIT = 500
+const DEFAULT_LIMIT = 100
+const TEXT_KEYS = ['actor', 'action', 'target', 'owner', 'ip'] as const
+const OUTCOMES: Outcome[] = ['ok', 'denied', 'failed']
+/** The order the filter is written in (an event's detail, the download's name) */
+const KEYS = ['from', 'to', 'actor', 'action', 'target', 'owner', 'outcome', 'ip'] as const
+
+/** from/to: ISO times (a date alone: from its start, to its end); action is a prefix when it ends with '.', else exact. */
+export function parseFilter(q: URLSearchParams): AuditFilter | { error: string } {
+  const f: AuditFilter = {}
+  for (const key of ['from', 'to'] as const) {
+    const raw = q.get(key)?.trim()
+    if (!raw) continue
+    const t = timeOf(raw, key === 'to')
+    if (t === null) return { error: `${key}: not a date or ISO time` }
+    f[key] = t
+  }
+  if (f.from && f.to && f.from > f.to) return { error: 'from is after to' }
+  for (const key of TEXT_KEYS) {
+    const v = q.get(key)?.trim()
+    if (!v) continue
+    if (v.length > MAX_VALUE) return { error: `${key}: longer than ${MAX_VALUE} characters` }
+    f[key] = v
+  }
+  const outcome = q.get('outcome')?.trim()
+  if (outcome) {
+    if (!OUTCOMES.includes(outcome as Outcome)) return { error: 'outcome: ok, denied or failed' }
+    f.outcome = outcome as Outcome
+  }
+  return f
+}
+
+function timeOf(raw: string, endOfDay: boolean): string | null {
+  // A + not encoded in the query arrives as a space: 2026-11-05T10:00:00 02:00
+  raw = raw.replace(/ (\d{2}:?\d{2})$/, '+$1')
+  if (!/^\d{4}-\d{2}-\d{2}/.test(raw)) return null
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+  const d = new Date(dateOnly ? `${raw}T00:00:00.000Z` : raw)
+  if (Number.isNaN(d.getTime())) return null
+  // new Date() rolls 2026-02-31 over into March: a date that does not exist is refused
+  if (dateOnly && d.toISOString().slice(0, 10) !== raw) return null
+  return new Date(d.getTime() + (dateOnly && endOfDay ? 86_400_000 - 1 : 0)).toISOString()
+}
+
+/** before (a seq) and limit (1..500, default 100) from the query. */
+export function parsePage(q: URLSearchParams): { before?: number; limit: number } | { error: string } {
+  const page: { before?: number; limit: number } = { limit: DEFAULT_LIMIT }
+  const limit = q.get('limit')
+  if (limit !== null) {
+    if (!/^\d+$/.test(limit) || +limit < 1 || +limit > MAX_LIMIT) return { error: `limit: 1 to ${MAX_LIMIT}` }
+    page.limit = +limit
+  }
+  const before = q.get('before')
+  if (before !== null) {
+    if (!/^\d{1,15}$/.test(before) || +before < 1) return { error: 'before: a seq' }
+    page.before = +before
+  }
+  return page
+}
+
+/** The filter as one short line, for the audit event of a read. */
+export function filterText(f: AuditFilter): string {
+  return KEYS.filter(k => f[k] !== undefined).map(k => `${k}=${f[k]}`).join('&')
+}
+
+export function matches(e: AuditEvent, f: AuditFilter): boolean {
+  if (f.from && e.at < f.from) return false
+  if (f.to && e.at > f.to) return false
+  if (f.actor && e.actor.sub.toLowerCase() !== f.actor.toLowerCase()) return false
+  if (f.action && !(f.action.endsWith('.') ? e.action.startsWith(f.action) : e.action === f.action)) return false
+  if (f.outcome && e.outcome !== f.outcome) return false
+  if (f.ip && e.ip !== f.ip) return false
+  if (f.targetKind && e.target?.kind !== f.targetKind) return false
+  if (f.target && e.target?.name !== f.target) return false
+  if (f.owner && e.target?.owner?.toLowerCase() !== f.owner.toLowerCase()) return false
+  return true
+}
+
+/** The month files that can hold events between from and to, oldest first; none when the directory is not there. */
+function monthFiles(dir: string, f: AuditFilter): string[] {
+  let names: string[]
+  try { names = fs.readdirSync(dir) } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw err
+  }
+  const first = f.from?.slice(0, 7), last = f.to?.slice(0, 7)
+  return names.filter(n => MONTH_FILE.test(n))
+    .filter(n => (!first || n.slice(0, 7) >= first) && (!last || n.slice(0, 7) <= last))
+    .sort()
+    .map(n => path.join(dir, n))
+}
+
+/** The events of one file in its order, read a line at a time; a line that is not an event is skipped. */
+async function* eventsOf(file: string): AsyncGenerator<AuditEvent> {
+  const input = fs.createReadStream(file, { encoding: 'utf8' })
+  const lines = readline.createInterface({ input, crlfDelay: Infinity })
+  try {
+    for await (const line of lines) {
+      const e = parse(line)
+      if (e) yield e
+    }
+  } finally {
+    lines.close()
+    input.destroy()
+  }
+}
+
+function parse(line: string): AuditEvent | null {
+  if (!line.startsWith('{')) return null
+  try {
+    const e = JSON.parse(line) as AuditEvent
+    const ok = e && typeof e === 'object' && typeof e.seq === 'number' && typeof e.at === 'string' && typeof e.action === 'string' &&
+      e.actor !== null && typeof e.actor === 'object' && typeof e.actor.sub === 'string'
+    return ok ? e : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * One page, newest first: the events matching f with a seq below before. The month files are walked from the newest
+ * back and the walk stops when the page is full; each file is read forward, keeping only the newest matches it needs.
+ */
+export async function readAudit(dir: string, f: AuditFilter, page: { before?: number; limit: number }): Promise<{ events: AuditEvent[]; next_before: number | null }> {
+  const want = page.limit + 1                                  // one more: is there a next page?
+  const found: AuditEvent[] = []
+  for (const file of monthFiles(dir, f).reverse()) {
+    const need = want - found.length
+    const newest: AuditEvent[] = []
+    for await (const e of eventsOf(file)) {
+      if (page.before !== undefined && e.seq >= page.before) break   // a file's seqs only grow
+      if (!matches(e, f)) continue
+      newest.push(e)
+      if (newest.length > need) newest.shift()
+    }
+    found.push(...newest.reverse())
+    if (found.length >= want) break
+  }
+  const events = found.slice(0, page.limit)
+  return { events, next_before: found.length > page.limit ? events[events.length - 1].seq : null }
+}
+
+export const CSV_COLUMNS = ['seq', 'at', 'action', 'outcome', 'status', 'channel', 'actor', 'via', 'token_id', 'ip', 'target_kind', 'target', 'owner', 'detail', 'hash']
+
+// A cell a spreadsheet would take for a formula gets a leading '
+const defuse = (s: string): string => /^[=+\-@\t\r]/.test(s) ? `'${s}` : s
+
+/** One CSV record: every cell quoted, quotes doubled, formulas defused; CRLF at the end. */
+export function csvRow(cells: unknown[]): string {
+  return cells.map(c => `"${defuse(c === undefined || c === null ? '' : String(c)).replaceAll('"', '""')}"`).join(',') + '\r\n'
+}
+
+function csvOf(e: AuditEvent): string {
+  const detail = e.detail && Object.keys(e.detail).length
+    ? JSON.stringify(Object.fromEntries(Object.entries(e.detail).map(([k, v]) => [k, typeof v === 'string' ? defuse(v) : v])))
+    : ''
+  return csvRow([e.seq, e.at, e.action, e.outcome, e.status, e.channel, e.actor.sub, e.actor.via, e.actor.token_id, e.ip,
+    e.target?.kind, e.target?.name, e.target?.owner, detail, e.hash])
+}
+
+const CHUNK = 64 * 1024
+
+/** The whole filtered set, oldest first, as JSON lines or CSV; read as it is sent. */
+export function streamAudit(dir: string, f: AuditFilter, format: 'jsonl' | 'csv'): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder()
+  async function* records(): AsyncGenerator<string> {
+    if (format === 'csv') yield CSV_COLUMNS.join(',') + '\r\n'
+    for (const file of monthFiles(dir, f)) {
+      for await (const e of eventsOf(file)) {
+        if (matches(e, f)) yield format === 'csv' ? csvOf(e) : JSON.stringify(e) + '\n'
+      }
+    }
+  }
+  let it: AsyncGenerator<string> | null = null
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      it ??= records()
+      let out = ''
+      while (out.length < CHUNK) {
+        const next = await it.next()
+        if (next.done) {
+          if (out) controller.enqueue(encoder.encode(out))
+          controller.close()
+          return
+        }
+        out += next.value
+      }
+      controller.enqueue(encoder.encode(out))
+    },
+    async cancel() { await it?.return(undefined) },
+  })
+}

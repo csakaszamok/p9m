@@ -39,6 +39,8 @@ export function volumeExcludes(suffix) {
 
 const run = promisify(execFile)
 const die = (message, code = 1) => { console.error(`clone-sandbox: ${message}`); process.exit(code) }
+// No control character from a server's answer reaches the terminal
+const printable = text => String(text).replace(/[\x00-\x1f\x7f-\x9f]/g, '?')
 
 async function api(method, url, body) {
   const res = await fetch(`${API}${url}`, {
@@ -47,6 +49,36 @@ async function api(method, url, body) {
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   return { status: res.status, json: await res.json().catch(() => ({})) }
+}
+
+/**
+ * Reports what this script did to the audit log, through the server (POST /audit/events with ADMIN_TOKEN): the script
+ * never writes the log itself. A failure is said on stderr and never stops or holds up the work for long.
+ */
+export async function postAuditEvent(event, timeoutMs = 5000) {
+  const stop = new AbortController()
+  const timer = setTimeout(() => stop.abort(), timeoutMs)
+  const gaveUp = new Promise((_resolve, reject) => stop.signal.addEventListener('abort', () => reject(new Error(`no answer in ${timeoutMs / 1000} s`))))
+  const send = async () => {
+    if (!process.env.ADMIN_TOKEN) throw new Error('ADMIN_TOKEN is not set')
+    const res = await fetch(`${process.env.P9M_INTERNAL_API ?? 'http://127.0.0.1:3000'}/audit/events`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${process.env.ADMIN_TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify(event),
+      signal: stop.signal,
+    })
+    if (!res.ok) {
+      const json = await res.json().catch(() => ({}))
+      throw new Error(typeof json.error === 'string' ? `${res.status}: ${json.error}` : String(res.status))
+    }
+  }
+  try {
+    await Promise.race([send(), gaveUp])
+  } catch (err) {
+    console.error(`audit: not recorded (${printable(err instanceof Error ? err.message : String(err))})`)
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 async function apiOk(method, url, body) {
@@ -173,6 +205,7 @@ async function pack(name, opts) {
     // A visit to its address wakes it: what was saved may then be half written
     if (!await isStopped(name) || await startedAt(name) !== before) {
       fs.rmSync(dir, { recursive: true, force: true })
+      await postAuditEvent({ action: 'sandbox.copy.pack', outcome: 'failed', target: { kind: 'sandbox', name, owner: info.owner }, detail: { why: 'woken during the copy' } })
       die(`${name} was woken during the copy (a visit to its address does that), so the copy was thrown away. Run this again.`)
     }
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
@@ -187,6 +220,7 @@ async function pack(name, opts) {
       if (status >= 300) console.error(`clone-sandbox: ${name} did not start again: ${json.error ?? status}`)
     }
   }
+  await postAuditEvent({ action: 'sandbox.copy.pack', outcome: 'ok', target: { kind: 'sandbox', name, owner: info.owner }, detail: { copy: id, via: String(claim.json.via ?? ''), volumes: volumes.length } })
   console.log(`\nCopy made: ${id}\nOn the host: data/copies/${id} (it holds the sandbox's data and passwords: keep it safe, delete it when done)`)
 }
 
@@ -225,7 +259,10 @@ async function unpack(id, newName, opts) {
     console.log(`Loading ${f.suffix}...`)
     await unpackVolume(`${target}_${f.suffix}`, path.join(dir, f.file))
   }
-  if (!await isStopped(target) || await startedAt(target) !== before) die(`${target} was woken while the copy was loaded: delete it and run this again`)
+  if (!await isStopped(target) || await startedAt(target) !== before) {
+    await postAuditEvent({ action: 'sandbox.copy.unpack', outcome: 'failed', target: { kind: 'sandbox', name: target }, detail: { copy: id, source: String(manifest.source), why: 'woken while the copy was loaded' } })
+    die(`${target} was woken while the copy was loaded: delete it and run this again`)
+  }
   const ports = portsOfCopy(manifest)
   if (ports) {
     // Saved while it is stopped: the machine's tunnel takes them in when it starts
@@ -233,6 +270,7 @@ async function unpack(id, newName, opts) {
     if (status >= 300) console.error(`clone-sandbox: the declared ports of ${manifest.source} were not set on ${target}: ${json.error ?? status}. Set them in its App ports tab.`)
     else console.log(`Its declared ports: ${ports.map(p => `${p.name} (${p.port})`).join(', ')}`)
   }
+  await postAuditEvent({ action: 'sandbox.copy.unpack', outcome: 'ok', target: { kind: 'sandbox', name: target }, detail: { copy: id, source: String(manifest.source) } })
   console.log(`\n${target} holds the copy and is stopped. Before it runs, check its apps' settings: they are the source's, and may point at its database or send mail.\nIt starts with the Start button, or when someone opens one of its addresses.`)
 }
 

@@ -50,6 +50,12 @@ export function recordEvent(input: EventInput): Promise<AuditEvent | null> {
   }
 }
 
+/** The newest seq and hash written; null when the log is off or cannot be opened. */
+export function auditHead(): { seq: number; hash: string } | null {
+  if (!auditOn()) return null
+  return openWriter()?.head() ?? null
+}
+
 export function setAuditWriterForTests(w: AuditWriter | null): void {
   writer = w
   closed = null
