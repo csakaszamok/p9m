@@ -3,6 +3,8 @@ import type { AuditWriter } from './writer'
 import { SYSTEM } from './event'
 import type { AuditEvent, EventInput } from './event'
 import { parseKeep, pruneAudit } from './retention'
+import { createForwarder, parseSyslogUrl } from './syslog'
+import type { Forwarder, SyslogTarget } from './syslog'
 
 export function auditDir(): string {
   return process.env.AUDIT_DIR ?? '/app/data/audit'
@@ -25,7 +27,7 @@ function openWriter(): AuditWriter | null {
   const when = new Date(now).toISOString()
   if (closed && now - closed.failedAt < RETRY_MS) { closed.to = when; closed.count++; return null }
   try {
-    writer = createAuditWriter({ dir: auditDir() })
+    writer = createAuditWriter({ dir: auditDir(), onWrite: forward })
   } catch (err) {
     if (!closed) {
       try { console.error(`[audit] cannot open the log: ${err instanceof Error ? err.message : String(err)}`) } catch { /* never mind */ }
@@ -57,6 +59,37 @@ export function auditHead(): { seq: number; hash: string } | null {
   return openWriter()?.head() ?? null
 }
 
+// AUDIT_SYSLOG, read at each write so a test can change it; the forwarder is made again only when it changes
+let fwd: { raw: string; f: Forwarder | null } | null = null
+
+function syslogTarget(): SyslogTarget | null {
+  const t = parseSyslogUrl(process.env.AUDIT_SYSLOG)
+  return t && !('error' in t) ? t : null
+}
+
+function forwarder(): Forwarder | null {
+  const raw = (process.env.AUDIT_SYSLOG ?? '').trim()
+  if (fwd?.raw === raw) return fwd.f
+  fwd?.f?.close()
+  const target = syslogTarget()
+  const f = target ? createForwarder(target, {
+    onGap: (from_seq, to_seq) => void recordEvent({ action: 'audit.forward_gap', outcome: 'ok', channel: 'system', actor: SYSTEM, detail: { from_seq, to_seq } }),
+  }) : null
+  fwd = { raw, f }
+  return f
+}
+
+// Every event the writer appends, its own audit.gap and audit.recovered too. Only queues: never waits.
+function forward(e: AuditEvent): void {
+  try { forwarder()?.send(e) } catch { /* forwarding never breaks the log */ }
+}
+
+/** Closes the syslog connection (tests, shutdown). */
+export function stopAuditForwarding(): void {
+  fwd?.f?.close()
+  fwd = null
+}
+
 export function setAuditWriterForTests(w: AuditWriter | null): void {
   writer = w
   closed = null
@@ -71,6 +104,8 @@ export function auditTick(now: Date = new Date()): void {
     const head = auditHead()
     if (!head) return                                           // the log cannot be opened: a pruned file would go unrecorded
     console.log(head.seq === 0 ? '[audit] head: empty' : `[audit] head: seq ${head.seq} hash ${head.hash}`)
+    // Sent out with the events, so a hash is kept outside the file; with no collector the log line is enough
+    if (syslogTarget()) void recordEvent({ action: 'audit.head', outcome: 'ok', channel: 'system', actor: SYSTEM, detail: { seq: head.seq, hash: head.hash } })
     for (const p of pruneAudit(auditDir(), parseKeep(process.env.AUDIT_KEEP).ms, now)) {
       void recordEvent({ action: 'audit.pruned', outcome: 'ok', channel: 'system', actor: SYSTEM, detail: { ...p } })
     }
@@ -82,6 +117,7 @@ export function auditTick(now: Date = new Date()): void {
 /** Opens the log, runs the tick now and every 24 hours. */
 export function startAudit(): void {
   if (!auditOn()) { console.log('[audit] off (AUDIT_LOG)'); return }
+  if (syslogTarget()) console.log(`[audit] forwarding to ${(process.env.AUDIT_SYSLOG ?? '').trim()}`)
   auditTick()
   if (!timer) timer = setInterval(() => auditTick(), DAY_MS).unref()
 }

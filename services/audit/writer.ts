@@ -13,6 +13,7 @@ export interface WriterOptions {
   now?: () => Date
   log?: (line: string) => void                             // container log, default console.error
   append?: (file: string, text: string) => void            // default: fs.appendFileSync with mode 0o600
+  onWrite?: (e: AuditEvent) => void                        // after each event appended, the writer's own too (forwarding)
 }
 
 /** The month file an event at this time belongs to (UTC). */
@@ -110,6 +111,7 @@ export function createAuditWriter(o: WriterOptions): AuditWriter {
     }
     seq = event.seq
     hash = event.hash
+    if (o.onWrite) try { o.onWrite(event) } catch { /* the event is written: a callback must not change that */ }
     return event
   }
 

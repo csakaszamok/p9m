@@ -147,7 +147,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
 
 /** The actions recorded outside this table: by the writer, sign-ins, terminals, the registry and background work. */
 export const OTHER_ACTIONS: string[] = [
-  'audit.recovered', 'audit.gap', 'audit.pruned',
+  'audit.recovered', 'audit.gap', 'audit.pruned', 'audit.forward_gap', 'audit.head',
   'login.admin', 'login.oidc',
   'terminal.open', 'terminal.refused', 'terminal.close',
   'registry.login', 'registry.push_token', 'registry.push', 'registry.gc',

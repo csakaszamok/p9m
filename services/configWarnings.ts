@@ -4,6 +4,7 @@ import { openSignInWarning } from './allowlist'
 import { publicPullOn } from './registryAccess'
 import { backupWarnings } from './backup/config'
 import { parseKeep } from './audit/retention'
+import { parseSyslogUrl } from './audit/syslog'
 import { modeOf } from './dockerFilter/p9mProxy'
 
 /**
@@ -43,6 +44,8 @@ export function insecureConfigWarnings(env: NodeJS.ProcessEnv = process.env): st
 export function auditWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
   const warnings: string[] = []
   if (parseKeep(env.AUDIT_KEEP).invalid) warnings.push(`WARNING: AUDIT_KEEP: "${env.AUDIT_KEEP}" is not a duration: 365d is used.`)
+  const syslog = parseSyslogUrl(env.AUDIT_SYSLOG)
+  if (syslog && 'error' in syslog) warnings.push(`WARNING: AUDIT_SYSLOG: "${env.AUDIT_SYSLOG}" is not udp://, tcp:// or tls:// with a host and a port: nothing is forwarded.`)
   if ((env.AUDIT_LOG ?? '').trim().toLowerCase() === 'off') warnings.push('WARNING: AUDIT_LOG is off: nothing records who does what on this server.')
   return warnings
 }

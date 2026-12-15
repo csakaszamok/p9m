@@ -156,6 +156,12 @@ describe('auditWarnings', () => {
     expect(auditWarnings({ AUDIT_KEEP: 'abc' })).toEqual(['WARNING: AUDIT_KEEP: "abc" is not a duration: 365d is used.'])
     expect(auditWarnings({ AUDIT_KEEP: '0d' })).toHaveLength(1)
   })
+  it('names an AUDIT_SYSLOG that does not parse', () => {
+    expect(auditWarnings({ AUDIT_SYSLOG: 'http://logs:514' })).toEqual(['WARNING: AUDIT_SYSLOG: "http://logs:514" is not udp://, tcp:// or tls:// with a host and a port: nothing is forwarded.'])
+    expect(auditWarnings({ AUDIT_SYSLOG: 'tcp://logs' })).toHaveLength(1)
+    expect(auditWarnings({ AUDIT_SYSLOG: 'tls://logs:6514' })).toEqual([])
+    expect(auditWarnings({ AUDIT_SYSLOG: '' })).toEqual([])
+  })
   it('says when the log is off', () => {
     expect(auditWarnings({ AUDIT_LOG: 'off' })).toEqual(['WARNING: AUDIT_LOG is off: nothing records who does what on this server.'])
   })
