@@ -4,7 +4,9 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
-Upgrading: **download this release's `docker-compose.yml`** (see [Upgrading](docs/upgrading.md#to-purgatorium-without-the-docker-socket)), then `docker compose pull && docker compose up -d`. If `.env` sets `P9M_VERSION`, set it to this release or later first. Purgatorium, `docker-filter`, Traefik and Sablier are recreated (a few seconds without the web interface and routes, open terminals drop; sandboxes keep running, none is recreated). A server that keeps its old `docker-compose.yml` works as before, with the Docker socket still in Purgatorium: it says so in its log at each start, and `check-host.sh` lists it. Nothing to do in the Claude desktop app.
+## [0.21.29] - 2026-12-15
+
+Upgrading from 0.21.28: **download this release's `docker-compose.yml`** (see [Upgrading](docs/upgrading.md#to-purgatorium-without-the-docker-socket)), then `docker compose pull && docker compose up -d`. If `.env` sets `P9M_VERSION`, set it to 0.21.29 or later first. Purgatorium, `docker-filter`, Traefik and Sablier are recreated (a few seconds without the web interface and routes, open terminals drop; sandboxes keep running, none is recreated). A server that keeps its old `docker-compose.yml` works as before, with the Docker socket still in Purgatorium: it says so in its log at each start, and `check-host.sh` lists it. Nothing to do in the Claude desktop app.
 
 ### Security
 
