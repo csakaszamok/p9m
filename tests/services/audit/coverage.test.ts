@@ -15,7 +15,7 @@ const NOT_AUDITED_CHANGES = [
   'POST me/active',
   'POST sandboxes/[name]/keep-awake',
   'POST login',
-  // Recorded inside the handler (Task 6)
+  // Its handler records its own events (registry.push)
   'POST registry/notify',
 ]
 

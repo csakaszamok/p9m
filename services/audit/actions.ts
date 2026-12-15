@@ -18,7 +18,6 @@ const off = (why: string): ActionEntry => ({ audit: false, why })
 const sandbox = { kind: 'sandbox', param: 'name' }
 const PAGE = 'a page: its HTML holds no sandbox data or secret, what it does goes through other routes'
 const SIGN_IN = 'recorded where the sign-in is decided (Task 6)'
-const IN_HANDLER = 'recorded inside the handler (Task 6)'
 
 /** Every route, keyed 'METHOD route dir' (e.g. 'POST sandboxes/[name]/stop'): an action, or why it is not audited. */
 export const ACTIONS: Record<string, ActionEntry> = {
@@ -44,8 +43,8 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'GET auth/oidc': off(SIGN_IN),
   'GET auth/app': off(SIGN_IN),
   'GET auth/app/start': off(SIGN_IN),
-  'GET v2/auth': off(IN_HANDLER),
-  'POST registry/notify': off(IN_HANDLER),
+  'GET v2/auth': off('the handler records its own events: a refused login (registry.login) and a token with push rights (registry.push_token); pull-only tokens are not recorded'),
+  'POST registry/notify': off('the handler records its own events: one registry.push per pushed version the registry reports'),
   'POST logout': { action: 'logout' },
 
   // Polls and lists that hold no secret
@@ -77,7 +76,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
 
   // Sandboxes
   'POST sandboxes': { action: 'sandbox.create', detail: ['template', 'runtime'] },
-  'DELETE sandboxes/[name]': { action: 'sandbox.delete', target: sandbox },
+  'DELETE sandboxes/[name]': { action: 'sandbox.delete', target: sandbox, detail: ['archived'] },
   'PATCH sandboxes/[name]': { action: 'sandbox.update', target: sandbox, detail: ['idle_timeout', 'deep_sleep_after', 'cpus', 'memory', 'disk'] },
   'POST sandboxes/[name]/start': { action: 'sandbox.start', target: sandbox, detail: ['sleep'] },
   'POST sandboxes/[name]/stop': { action: 'sandbox.stop', target: sandbox },
@@ -138,6 +137,15 @@ export const ACTIONS: Record<string, ActionEntry> = {
   // The Hub
   'POST hub/feed-key': { action: 'hub.feed_key.create' },
 }
+
+/** The actions recorded outside this table: by the writer, sign-ins, terminals, the registry and background work. */
+export const OTHER_ACTIONS: string[] = [
+  'audit.recovered', 'audit.gap',
+  'login.admin', 'login.oidc',
+  'terminal.open', 'terminal.refused', 'terminal.close',
+  'registry.login', 'registry.push_token', 'registry.push', 'registry.gc',
+  'backup.taken', 'backup.restore.finished', 'backup.pruned',
+]
 
 export function entryFor(route: string): ActionEntry | undefined {
   return Object.hasOwn(ACTIONS, route) ? ACTIONS[route] : undefined

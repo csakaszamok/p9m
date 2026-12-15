@@ -107,6 +107,7 @@ import fs from 'fs'
 import yaml from 'js-yaml'
 import { ownerDirName, sandboxDir } from '../../services/sandboxPaths'
 import { copySandboxDir, copySandboxFiles } from '../../services/sandboxFs'
+import { runAuditCall } from '../../services/audit/context'
 
 describe('sandbox service', () => {
   beforeEach(() => {
@@ -743,6 +744,16 @@ describe('archiveSandbox', () => {
     const archive = await sandboxService.archiveSandbox(name)
     spy.mockRestore()
     expect(archive).toMatch(new RegExp(`^/opt/archive/admin/${name}-`))
+  })
+
+  it("marks the request's sandbox.delete event archived once the archive is written, not when it fails", async () => {
+    const failed = { detail: {} }
+    vi.mocked(exportVolume).mockRejectedValueOnce(new Error('disk full'))
+    await expect(runAuditCall(failed, () => sandboxService.archiveSandbox(name))).rejects.toThrow('disk full')
+    expect(failed.detail).toEqual({})
+    const done = { detail: {} }
+    await runAuditCall(done, () => sandboxService.archiveSandbox(name))
+    expect(done.detail).toEqual({ archived: true })
   })
 
   it('archives volumes and config before removing anything', async () => {

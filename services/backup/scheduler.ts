@@ -11,6 +11,10 @@ import { restic, type Restic } from './restic'
 import { isBusy, stoppedBackup, TooLateError, uploadAhead } from './run'
 import { lastSlot, nextSlot } from './schedule'
 import { backupState, changeBackupState, deletedSandboxes, type BackupState } from './state'
+import { recordEvent } from '../audit/index'
+import { SYSTEM } from '../audit/event'
+import type { Detail, Outcome } from '../audit/event'
+import { sandboxOwner } from '../audit/owner'
 import { expire, expired, hadBackups, measureStorage, noteFirstBackup, noteUpkeep, storageSize, tidy, tidyDue, upkeepDue, upkeepOverdue, type Storage, type Turn } from './upkeep'
 
 /**
@@ -122,6 +126,20 @@ interface Chore { key: string; run: (abort: AbortController) => Promise<void>; u
 type Answer = 'queued' | 'already'
 
 const textOf = (err: unknown) => err instanceof Error ? err.message : String(err)
+
+/** The audit log: Purgatorium's own work on a sandbox. Never awaited, never throws. */
+function systemEvent(action: string, outcome: Outcome, name: string, detail?: Detail): void {
+  try {
+    const owner = sandboxOwner(name)
+    void recordEvent({ action, outcome, channel: 'system', actor: SYSTEM, target: { kind: 'sandbox', name, ...(owner ? { owner } : {}) }, ...(detail ? { detail } : {}) })
+  } catch { /* never mind */ }
+}
+
+/** backup.taken: made is what stoppedBackup gave (its id, when it has one); failed: none */
+function backupTaken(name: string, trigger: 'schedule' | 'request', outcome: Outcome, made?: unknown): void {
+  const id = (made as { id?: unknown } | null | undefined)?.id
+  systemEvent('backup.taken', outcome, name, { ...(typeof id === 'string' ? { backup_id: id } : {}), trigger })
+}
 const ASLEEP = ['exited', 'created', 'dead', 'deep_sleep']
 const GAVE_WAY = new Error('The upkeep gave way to a backup')
 
@@ -181,9 +199,13 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
     const [job] = q.waiting.splice(i, 1)
     q.running.add(job)
     const whose = `${job.name}, ${job.kind}`
-    void (async () => job.work())().then(() => said.delete(whose), err => {
+    void (async () => job.work())().then(() => {
+      said.delete(whose)
+      if (job.kind === 'restore') systemEvent('backup.restore.finished', 'ok', job.name)
+    }, err => {
       if (job.kind === 'restore') said.delete(whose) // each was asked for
       complain(whose, err)
+      if (job.kind === 'restore') systemEvent('backup.restore.finished', 'failed', job.name)
     }).finally(() => {
       q.running.delete(job)
       pump()
@@ -286,8 +308,9 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
   async function stop(name: string): Promise<void> {
     if (nows.has(name)) {
       // How it went is noted there
-      try { await d.stoppedBackup(name, {}) } catch (err) {
+      try { backupTaken(name, 'request', 'ok', await d.stoppedBackup(name, {})) } catch (err) {
         if (isBusy(name, err)) console.warn(`[backup] ${name}: not backed up now: ${textOf(err)}`)
+        else backupTaken(name, 'request', 'failed')
       } finally { nows.delete(name) }
       return
     }
@@ -300,10 +323,13 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
   }
 
   async function scheduledStop({ name, state }: BoxView, slot: Date): Promise<void> {
-    try { await d.stoppedBackup(name, { slot, stopBefore: new Date(slot.getTime() + STOP_WITHIN) }) } catch (err) {
+    try { backupTaken(name, 'schedule', 'ok', await d.stoppedBackup(name, { slot, stopBefore: new Date(slot.getTime() + STOP_WITHIN) })) } catch (err) {
       if (err instanceof TooLateError) noteSlot(d.now(), name, state, slot, 'missed', err.message)
       // Otherwise noted there
-      else if (!isBusy(name, err)) stopsAfter.set(name, d.now().getTime() + RETRY)
+      else if (!isBusy(name, err)) {
+        stopsAfter.set(name, d.now().getTime() + RETRY)
+        backupTaken(name, 'schedule', 'failed')
+      }
     }
   }
 

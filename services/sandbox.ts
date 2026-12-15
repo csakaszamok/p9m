@@ -45,6 +45,7 @@ import { LOG_ROTATION, withLogLimits } from './logMigration'
 import { defaultTemplateName } from './defaultTemplate'
 import { forgetSandbox } from './tokens'
 import { markSleptByHand } from './sleptByHand'
+import { addAuditDetail } from './audit/context'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
 const HOST_KEY_FILES = ['ed25519', 'ecdsa', 'rsa'].flatMap(t => [`ssh_host_${t}_key`, `ssh_host_${t}_key.pub`])
@@ -687,6 +688,8 @@ async function archive(name: string): Promise<string> {
     volumes,
     secrets_excluded: true
   }, null, 2))
+  // The request's sandbox.delete event: the archive is written (this runs in that request's call)
+  addAuditDetail({ archived: true })
 
   let backups: BackupState | null = null
   try { backups = backupState(name) } catch (err) { console.error(`[archive] ${name}: its backups stay in the storage:`, err instanceof Error ? err.message : err) }
@@ -738,6 +741,7 @@ async function removeLeftover(name: string): Promise<string> {
     fs.mkdirSync(`${dest}/volumes`)
     for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`)
     fs.writeFileSync(`${dest}/manifest.json`, JSON.stringify({ name, owner: meta?.owner || 'admin', leftover: true, archived_at: archivedAt.toISOString(), volumes }, null, 2))
+    addAuditDetail({ archived: true })
   }
   await removeProjectContainers(name)
   for (const volume of volumes) await removeVolume(volume)

@@ -3,6 +3,11 @@ import { WebSocketServer } from 'ws'
 import { checkTerminalUpgrade, type GateResult } from './terminalGate'
 import { runTerminal } from './terminalSession'
 import type { TerminalResume } from './terminalResume'
+import { clientAddress } from './loginGuard'
+import { recordEvent } from './audit/index'
+import { ANONYMOUS } from './audit/event'
+import type { Actor, Detail, Outcome } from './audit/event'
+import { sandboxOwner } from './audit/owner'
 
 interface Deps {
   check(url: string, headers: Record<string, string | string[] | undefined>): Promise<GateResult>
@@ -17,10 +22,28 @@ export function attachTerminals(server: Server, deps: Deps = { check: checkTermi
     // Node takes its own error listener off the socket before 'upgrade': without one, a client
     // resetting the connection would be an unhandled error that takes the whole API down
     socket.on('error', () => socket.destroy())
+    const xff = req.headers['x-forwarded-for']
+    const ip = clientAddress(req.socket.remoteAddress, Array.isArray(xff) ? xff.join(', ') : xff)
+    // The audit log: never awaited, never in the way of the terminal
+    const record = (action: string, outcome: Outcome, actor: Actor, name: string | undefined, detail?: Detail, status?: number): void => {
+      try {
+        const owner = name ? sandboxOwner(name) : undefined
+        void recordEvent({
+          action, outcome, channel: 'api', actor,
+          ...(status ? { status } : {}),
+          ...(ip && ip !== 'unknown' ? { ip: ip.slice(0, 100) } : {}),
+          ...(name ? { target: { kind: 'sandbox', name, ...(owner ? { owner } : {}) } } : {}),
+          ...(detail ? { detail } : {}),
+        })
+      } catch { /* never mind */ }
+    }
     const gate = await deps.check(req.url ?? '/', req.headers)
       .catch(() => ({ ok: false as const, status: 404 as const, reason: 'Not found' }))
     if (!gate.ok) {
       console.log(`[terminal] ${req.url}: refused ${gate.status} (${gate.reason}); origin=${req.headers.origin ?? '-'} host=${req.headers.host ?? '-'}`)
+      // Only for a terminal's URL: any other upgrade is no terminal refused
+      const name = nameIn(req.url)
+      if (name) record('terminal.refused', 'denied', ANONYMOUS, name, { why: gate.reason.slice(0, 200) }, gate.status)
       if (!socket.destroyed) socket.end(`HTTP/1.1 ${gate.status} ${gate.reason.replace(/[\r\n]/g, ' ')}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
       return
     }
@@ -31,11 +54,24 @@ export function attachTerminals(server: Server, deps: Deps = { check: checkTermi
       ws.on('error', () => ws.terminate()) // a malformed frame: drop this connection, not the server
       const where = gate.container ? `${gate.name}/${gate.container}` : gate.name
       console.log(`[terminal] ${where}: opened by ${gate.sub}${gate.resume ? ` (resume ${gate.resume.resume})` : ''}`)
-      ws.on('close', () => console.log(`[terminal] ${where}: closed`))
+      const actor: Actor = { sub: gate.sub, via: 'session' }
+      const opened = Date.now()
+      record('terminal.open', 'ok', actor, gate.name, gate.container ? { container: gate.container } : undefined)
+      ws.on('close', () => {
+        console.log(`[terminal] ${where}: closed`)
+        record('terminal.close', 'ok', actor, gate.name, { seconds: Math.round((Date.now() - opened) / 1000) })
+      })
       deps.run(ws as never, gate.name, gate.container, gate.resume).catch(err => {
         console.error(`[terminal] ${where}: ${err instanceof Error ? err.message : err}`)
         try { ws.send(JSON.stringify({ type: 'error', text: err instanceof Error ? err.message : String(err) })); ws.close() } catch { /* gone */ }
       })
     })
   })
+}
+
+/** The sandbox a terminal upgrade's URL names; undefined for any other URL. */
+function nameIn(url: string | undefined): string | undefined {
+  const m = /^\/sandboxes\/([^/?]+)\/terminal(?:\?|$)/.exec(url ?? '')
+  if (!m) return undefined
+  try { return decodeURIComponent(m[1]).slice(0, 100) } catch { return undefined }
 }

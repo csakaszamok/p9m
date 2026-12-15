@@ -4,6 +4,9 @@ import { holdOf } from '../hold'
 import { listSandboxDirs, sandboxesMounted } from '../sandboxPaths'
 import type { BackupConfig } from './config'
 import type { Restic, Snapshot } from './restic'
+import { recordEvent } from '../audit/index'
+import { SYSTEM } from '../audit/event'
+import { sandboxOwner } from '../audit/owner'
 import { addUnwanted, backupState, changeBackupState, deletedSandboxes, dropUnwanted, forgetDeleted, withSizes, type BackupState, type DeletedSandbox } from './state'
 
 /**
@@ -42,6 +45,9 @@ export async function tidy(name: string, now: Date, { config, restic }: Storage,
     const kept = reallyKept(s, snapshots, config.keep, now, keepsSafety(name))
     return { ...kept, backups: withSizes(kept.backups, snapshots) }
   })
+  // The audit log: the listed backups that go (not those the repository had lost already)
+  const stay = new Set(backups.map(b => b.id))
+  prunedEvent(name, sandboxOwner(name), before.backups.filter(b => !stay.has(b.id) && snapshots.some(x => x.id === b.id)).length)
   const made = Math.max(...snapshots.filter(s => isBackup(s) && !unwanted.includes(s.id)).map(s => Date.parse(s.time)))
   // A newer upload ahead is for the next backup
   const gone = snapshots.filter(s => unwanted.includes(s.id) || (s.tags.includes('p9m:ahead') && Date.parse(s.time) < made))
@@ -85,14 +91,24 @@ export function expired(now: Date, config: Pick<BackupConfig, 'keepDeletedMs'>):
 
 /** Forgets every backup of a deleted sandbox, if it is past its time. */
 export async function expire(backupId: string, now: Date, { config, restic }: Storage, { signal, mayGoOn }: Turn): Promise<void> {
-  const isExpired = () => expired(now, config).some(d => d.backupId === backupId)
-  if (!isExpired()) return
+  const isExpired = () => expired(now, config).find(d => d.backupId === backupId)
+  const deleted = isExpired()
+  if (!deleted) return
   const snapshots = (await restic.snapshots({ backupId, signal })).filter(s => s.host === backupId)
   signal.throwIfAborted()
   // Once more: the answer may have taken minutes
   if (!mayGoOn() || !isExpired()) return
   await restic.forget(snapshots.map(s => s.id), signal)
   forgetDeleted(backupId)
+  prunedEvent(deleted.name, deleted.owner, snapshots.filter(isBackup).length)
+}
+
+/** backup.pruned, when a sandbox lost backups. Never awaited, never throws. */
+function prunedEvent(name: string, owner: string | undefined, removed: number): void {
+  if (removed <= 0) return
+  try {
+    void recordEvent({ action: 'backup.pruned', outcome: 'ok', channel: 'system', actor: SYSTEM, target: { kind: 'sandbox', name, ...(owner ? { owner } : {}) }, detail: { removed } })
+  } catch { /* never mind */ }
 }
 
 // ---- The weekly upkeep (Restic.upkeep)

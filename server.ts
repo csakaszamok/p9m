@@ -40,6 +40,8 @@ import { repoInfo, p9mVersion } from "./services/repoInfo";
 import { isHubHost } from "./services/hub/config";
 import { handleHub } from "./services/hub/router";
 import { mcpCaller, mcpToolsFor } from "./services/mcp";
+import { runWithAuditContext } from "./services/audit/context";
+import { clientIp } from "./services/clientIp";
 // From the base image (ghcr.io/csakaszamok/rododentron): the API routes as MCP tools
 import { createMcpHandler } from "./mcp-core";
 import { defaultRuntime, runtimeAllowed, runtimeMissing } from "./services/defaultRuntime";
@@ -267,7 +269,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
       const caller = mcpCaller(webReq);
       const out = caller instanceof Response ? caller
         // Per request: the tools listed depend on the caller's token
-        : await createMcpHandler({ name: "p9m", version: repoInfo().version ?? undefined, include: mcpToolsFor(caller) })(webReq);
+        // In the audit context: the tool calls' events get the client's address and channel mcp
+        : await runWithAuditContext({ ip: clientIp(webReq), channel: "mcp" },
+          () => createMcpHandler({ name: "p9m", version: repoInfo().version ?? undefined, include: mcpToolsFor(caller) })(webReq));
       await writeWebResponse(out, res);
     } catch (err) {
       if (tooLarge(err, res)) return;
@@ -301,7 +305,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
     } else if ("default" in handler) {
       // New-style Web API handler
       const webReq = await toWebRequest(req);
-      const webRes = await (handler as NewHandlerModule).default(webReq);
+      const webRes = await runWithAuditContext({ ip: clientIp(webReq), channel: "api" }, () => (handler as NewHandlerModule).default(webReq));
       // Opening a page is doing something: the session's idle time starts again (background polls are not pages)
       if (method === "GET" && req.headers["sec-fetch-mode"] === "navigate" && !setsSessionCookie(webRes.headers.getSetCookie())) {
         const touched = touchedSessionCookie(getCookie(webReq, SESSION_COOKIE));

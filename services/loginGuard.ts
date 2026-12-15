@@ -1,6 +1,10 @@
 // Sign-in against guessing: the admin's password sign-in is off unless ADMIN_LOGIN=on (an emergency door, not the
 // everyday way in), and failed sign-ins are limited per client address, with a cap on the admin's across all of them.
 import { checkAdminLogin } from './principal'
+import { recordEvent } from './audit/index'
+import { auditContext } from './audit/context'
+import { ANONYMOUS } from './audit/event'
+import type { Actor, Outcome } from './audit/event'
 
 /** ADMIN_LOGIN=on: the local admin (ADMIN_USER / ADMIN_PASSWORD) may sign in on the sign-in page. Off by default. */
 export function adminLoginEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -88,21 +92,45 @@ export function clientAddress(remote: string | undefined, forwardedFor: string |
 export async function adminSignIn(address: string, user: string, password: string, check = checkAdminLogin, limiter = loginLimiter): Promise<string | null> {
   if (!adminLoginEnabled()) {
     console.log(`[login] ${address}: admin sign-in refused (ADMIN_LOGIN is off)`)
+    adminEvent(address, user, 'off')
     return 'Administrator sign-in is turned off'
   }
   const wait = Math.max(limiter.waitFor(address), limiter.adminWait())
   if (wait > 0) {
     console.log(`[login] ${address}: refused, too many failed sign-ins (${Math.ceil(wait / 1000)} s to wait)`)
+    adminEvent(address, user, 'throttled')
     return `Too many failed sign-ins: try again in ${waitText(wait)}`
   }
   if (!(await check(user, password))) {
     limiter.failed(address, true)
     console.log(`[login] ${address}: failed admin sign-in`)
+    adminEvent(address, user, 'bad password')
     return 'Invalid username or password'
   }
   limiter.succeeded(address)
   console.log(`[login] ${address}: admin signed in`)
+  adminEvent(address, user)
   return null
+}
+
+// The audit log: the user name typed (cut), never the password; why, when it was refused
+function adminEvent(address: string, user: string, why?: 'bad password' | 'throttled' | 'off'): void {
+  signInEvent('login.admin', address, { sub: user.slice(0, 100) || ANONYMOUS.sub, via: 'session' }, why ? 'denied' : 'ok', why)
+}
+
+function signInEvent(action: string, address: string, actor: Actor, outcome: Outcome, why?: string): void {
+  try {
+    void recordEvent({
+      action, outcome, channel: auditContext()?.channel ?? 'api', actor,
+      ...(address && address !== 'unknown' ? { ip: address.slice(0, 100) } : {}),
+      ...(why ? { detail: { why: why.slice(0, 200) } } : {}),
+    })
+  } catch { /* the audit log never fails a sign-in */ }
+}
+
+/** An OIDC sign-in that worked (the portal's and the Hub's), for the audit log. */
+export function oidcSignedIn(address: string, email: string, role?: 'user' | 'admin'): void {
+  signInEvent('login.oidc', address, { sub: email, ...(role ? { role } : {}), via: 'session' }, 'ok')
 }
 
 /**
@@ -112,6 +140,7 @@ export async function adminSignIn(address: string, user: string, password: strin
  */
 export function oidcSignInFailed(address: string, err: unknown): void {
   console.log(`[login] ${address}: failed sign-in with OIDC: ${err instanceof Error ? err.message : err}`)
+  signInEvent('login.oidc', address, ANONYMOUS, 'denied', err instanceof Error ? err.message : String(err))
 }
 
 /** "3 minutes" / "1 hour", for a message. */

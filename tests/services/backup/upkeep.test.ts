@@ -14,6 +14,7 @@ import { backupState, deletedSandboxes, newBackupState, recordDeleted, updateBac
 import { ResticError, type Restic, type Snapshot } from '../../../services/backup/restic'
 import { failHold, holdSandbox, releaseHold } from '../../../services/hold'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
+import { tempAuditLog } from '../../helpers/auditLog'
 
 const NAME = 'p9m-shop'
 const HOUR = 3_600_000
@@ -412,5 +413,33 @@ describe('the weekly upkeep', () => {
     }
     fs.writeFileSync(path.join(root, 'backup-upkeep.json'), '{"storage":{"size":"3","at":"2026-12-09T12:00:00Z"}}')
     expect(storageSize()).toBeNull()
+  })
+})
+
+describe('the audit log: backup.pruned', () => {
+  let audit: ReturnType<typeof tempAuditLog>
+  beforeEach(() => { audit = tempAuditLog() })
+  afterEach(() => audit.close())
+  const pruned = async () => (await audit.events()).map(e => [e.action, e.outcome, e.channel, e.actor.sub, e.target, e.detail])
+
+  it('per sandbox that lost backups: how many', async () => {
+    config.keep = 2
+    list(entry(0), entry(1, until(DAY)), entry(2), entry(3), entry(4, until(-DAY)), entry(5, until(DAY)))
+    snapshots = [snapshot(3, 'p9m:backup'), snapshot(4, 'p9m:safety'), snapshot(0, 'p9m:backup'), snapshot(2, 'p9m:backup'), snapshot(1, 'p9m:safety')]
+    await run()
+    // 3 and 4 go; 5 was not in the repository any more
+    expect(await pruned()).toEqual([['backup.pruned', 'ok', 'system', 'system', { kind: 'sandbox', name: NAME, owner: 'admin' }, { removed: 2 }]])
+  })
+  it('none lost: nothing', async () => {
+    list(entry(2))
+    snapshots = [snapshot(1, 'p9m:ahead'), snapshot(2, 'p9m:backup'), snapshot(3, 'p9m:ahead')]
+    await run()
+    expect(await pruned()).toEqual([])
+  })
+  it("a deleted sandbox's backups past BACKUP_KEEP_DELETED", async () => {
+    recordDeleted({ backupId: 'old', name: NAME, owner: 'a@b.c', runtime: 'sysbox', deletedAt: ago(31 * DAY), backups: [] })
+    snapshots = [snapshot(1, 'p9m:backup', 'old'), snapshot(2, 'p9m:ahead', 'old'), snapshot(3, 'p9m:safety', 'old')]
+    await expire('old', now, storage(), turn)
+    expect(await pruned()).toEqual([['backup.pruned', 'ok', 'system', 'system', { kind: 'sandbox', name: NAME, owner: 'a@b.c' }, { removed: 2 }]])
   })
 })

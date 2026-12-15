@@ -5,7 +5,7 @@ import { purgatoriumSignInRefusal, oidcAdmin } from '../../../services/allowlist
 import { rememberName } from '../../../services/hub/names'
 import { nextAfterSignIn, NEXT_COOKIE } from '../../../services/appAccess/start'
 import { recordSignIn } from '../../../services/userStats'
-import { CLIENT_IP_HEADER, oidcSignInFailed } from '../../../services/loginGuard'
+import { CLIENT_IP_HEADER, oidcSignedIn, oidcSignInFailed } from '../../../services/loginGuard'
 import { audited } from '../../../services/audit/audited'
 
 export default audited('GET auth/callback', async (req: Request): Promise<Response> => {
@@ -22,7 +22,9 @@ export default audited('GET auth/callback', async (req: Request): Promise<Respon
     }
     rememberName(email, name)
     recordSignIn(email)
-    headers.append('set-cookie', cookieHeader(SESSION_COOKIE, createSession(email, oidcAdmin(email) ? 'admin' : 'user'), SESSION_MAX_AGE))
+    const role = oidcAdmin(email) ? 'admin' : 'user'
+    headers.append('set-cookie', cookieHeader(SESSION_COOKIE, createSession(email, role), SESSION_MAX_AGE))
+    oidcSignedIn(address, email, role)
     // Signed in for a sandbox app (p9m.access): back to it
     const next = nextAfterSignIn(req)
     headers.set('location', next ?? '/')

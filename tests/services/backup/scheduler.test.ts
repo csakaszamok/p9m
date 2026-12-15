@@ -17,6 +17,7 @@ import { HeldError, holdOf, holdSandbox } from '../../../services/hold'
 import { removeOnce } from '../../../services/removing'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
 import { sandboxMeta } from '../../helpers/sandboxMeta'
+import { tempAuditLog } from '../../helpers/auditLog'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -1066,5 +1067,50 @@ describe("Purgatorium's start", () => {
     expect(vi.getTimerCount()).toBe(0)
     await vi.advanceTimersByTimeAsync(10 * MIN)
     expect(list).not.toHaveBeenCalled()
+  })
+})
+
+describe('the audit log', () => {
+  let log: ReturnType<typeof tempAuditLog>
+  beforeEach(() => { log = tempAuditLog() })
+  afterEach(() => log.close())
+  const taken = async () => (await log.events()).map(e => [e.action, e.outcome, e.channel, e.actor.sub, e.target, e.detail])
+
+  it('backup.taken by the schedule: the backup id, ok; one that fails: failed', async () => {
+    const stopped = deps.stoppedBackup
+    s.stop()
+    s = backupScheduler({ ...deps, stoppedBackup: async (name, opts) => { await stopped(name, opts); return { id: snap(7), at: now.toISOString(), stoppedMs: 1 } } })
+    s.start()
+    await settle()
+    for (const n of names(2)) make(n, READY)
+    await round()
+    await stops.end('p9m-1')
+    await stops.fail('p9m-2')
+    expect(await taken()).toEqual([
+      ['backup.taken', 'ok', 'system', 'system', { kind: 'sandbox', name: 'p9m-1', owner: 'admin' }, { backup_id: snap(7), trigger: 'schedule' }],
+      ['backup.taken', 'failed', 'system', 'system', { kind: 'sandbox', name: 'p9m-2', owner: 'admin' }, { trigger: 'schedule' }],
+    ])
+  })
+  it('backup.taken for Back up now: trigger request; one too late or busy: nothing', async () => {
+    make('p9m-1', {}, 'exited', iso('7 12:00'))
+    s.backUpNow('p9m-1')
+    await settle()
+    await stops.end('p9m-1')
+    make('p9m-2', {}, 'exited', iso('7 12:00'))
+    s.backUpNow('p9m-2')
+    await settle()
+    await stops.fail('p9m-2', new BusyError('busy'))
+    expect(await taken()).toEqual([
+      ['backup.taken', 'ok', 'system', 'system', { kind: 'sandbox', name: 'p9m-1', owner: 'admin' }, { trigger: 'request' }],
+    ])
+  })
+  it('backup.restore.finished when a restore ends: ok or failed', async () => {
+    s.queueRestore('p9m-1', async () => {})
+    s.queueRestore('p9m-2', async () => { throw new Error('no') })
+    await settle()
+    expect((await log.events()).map(e => [e.action, e.outcome, e.target?.name])).toEqual([
+      ['backup.restore.finished', 'ok', 'p9m-1'],
+      ['backup.restore.finished', 'failed', 'p9m-2'],
+    ])
   })
 })

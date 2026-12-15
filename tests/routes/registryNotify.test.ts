@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
+import { tempAuditLog } from '../helpers/auditLog'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -30,5 +31,27 @@ describe('POST /registry/notify', () => {
     expect((await post(req())).status).toBe(401)
     expect((await post(req('nope'))).status).toBe(401)
     expect((await post(req('change-me-notify'))).status).toBe(401)
+  })
+})
+
+describe('POST /registry/notify, the audit log', () => {
+  it('registry.push per pushed version: the actor the notification names, else system', async () => {
+    const log = tempAuditLog()
+    try {
+      const secret = notifySecret()
+      const events = [
+        { action: 'push', target: { repository: 'shop/todo', digest: 'sha256:a', tag: '1' }, actor: { name: 'shop' } },
+        { action: 'push', target: { repository: 'shop/todo', digest: 'sha256:b' } },
+        { action: 'pull', target: { repository: 'shop/todo', digest: 'sha256:a' }, actor: { name: 'shop' } },
+      ]
+      const r = new Request('http://p9m:3000/registry/notify', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secret}` }, body: JSON.stringify({ events }) })
+      expect((await post(r)).status).toBe(200)
+      const evs = await log.events()
+      expect(evs.map(e => [e.action, e.outcome, e.channel, e.actor.sub, e.detail])).toEqual([
+        ['registry.push', 'ok', 'api', 'shop', { repository: 'shop/todo', digest: 'sha256:a' }],
+        ['registry.push', 'ok', 'system', 'system', { repository: 'shop/todo', digest: 'sha256:b' }],
+      ])
+      expect(await log.text()).not.toContain(secret)
+    } finally { log.close() }
   })
 })
