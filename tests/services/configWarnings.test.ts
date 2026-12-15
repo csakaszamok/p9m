@@ -162,6 +162,10 @@ describe('auditWarnings', () => {
     expect(auditWarnings({ AUDIT_SYSLOG: 'tls://logs:6514' })).toEqual([])
     expect(auditWarnings({ AUDIT_SYSLOG: '' })).toEqual([])
   })
+  it('hides the user and password in an AUDIT_SYSLOG it names', () => {
+    expect(auditWarnings({ AUDIT_SYSLOG: 'tcp://admin:s3cret@logs:601' })).toEqual(['WARNING: AUDIT_SYSLOG: "tcp://***@logs:601" is not udp://, tcp:// or tls:// with a host and a port: nothing is forwarded.'])
+    expect(auditWarnings({ AUDIT_SYSLOG: 'https://a:b@x/y@z' }).join()).not.toContain('a:b')
+  })
   it('says when the log is off', () => {
     expect(auditWarnings({ AUDIT_LOG: 'off' })).toEqual(['WARNING: AUDIT_LOG is off: nothing records who does what on this server.'])
   })

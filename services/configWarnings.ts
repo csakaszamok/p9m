@@ -45,7 +45,9 @@ export function auditWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
   const warnings: string[] = []
   if (parseKeep(env.AUDIT_KEEP).invalid) warnings.push(`WARNING: AUDIT_KEEP: "${env.AUDIT_KEEP}" is not a duration: 365d is used.`)
   const syslog = parseSyslogUrl(env.AUDIT_SYSLOG)
-  if (syslog && 'error' in syslog) warnings.push(`WARNING: AUDIT_SYSLOG: "${env.AUDIT_SYSLOG}" is not udp://, tcp:// or tls:// with a host and a port: nothing is forwarded.`)
+  // A user and password in the value stay out of the log
+  const shown = (env.AUDIT_SYSLOG ?? '').replace(/^((?:[a-z][a-z0-9+.-]*:)?\/\/)?[^/]*@/i, (_m, scheme?: string) => `${scheme ?? ''}***@`)
+  if (syslog && 'error' in syslog) warnings.push(`WARNING: AUDIT_SYSLOG: "${shown}" is not udp://, tcp:// or tls:// with a host and a port: nothing is forwarded.`)
   if ((env.AUDIT_LOG ?? '').trim().toLowerCase() === 'off') warnings.push('WARNING: AUDIT_LOG is off: nothing records who does what on this server.')
   return warnings
 }

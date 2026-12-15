@@ -73,7 +73,10 @@ function forwarder(): Forwarder | null {
   fwd?.f?.close()
   const target = syslogTarget()
   const f = target ? createForwarder(target, {
-    onGap: (from_seq, to_seq) => void recordEvent({ action: 'audit.forward_gap', outcome: 'ok', channel: 'system', actor: SYSTEM, detail: { from_seq, to_seq } }),
+    onGap: (from_seq, to_seq, partial) => void recordEvent({
+      action: 'audit.forward_gap', outcome: 'ok', channel: 'system', actor: SYSTEM,
+      detail: { from_seq, to_seq, ...(partial ? { partial: true } : {}) },   // partial: some events inside may have been sent
+    }),
   }) : null
   fwd = { raw, f }
   return f

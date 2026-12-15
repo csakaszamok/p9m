@@ -34,7 +34,11 @@ export interface Forwarder {
 export interface ForwarderOptions {
   queueMax?: number                                            // default 10 000; the oldest is dropped when full
   retryMs?: number                                             // default 5 000, doubling up to 60 000
-  onGap?: (from_seq: number, to_seq: number) => void           // the range dropped, once the collector takes events again
+  // Each range of seq dropped, once the collector takes events again. partial: ranges were merged (the list was
+  // full), so some events inside may have been sent
+  onGap?: (from_seq: number, to_seq: number, partial: boolean) => void
+  maxGapRanges?: number                                        // default 32
+  stallMs?: number                                             // default 60 000: no write flushed while blocked, reconnect
   connect?: (t: SyslogTarget) => net.Socket                    // TCP and TLS only (tests)
   log?: (line: string) => void                                 // default console.error
   hostname?: string
@@ -42,6 +46,7 @@ export interface ForwarderOptions {
 
 const MAX_RETRY_MS = 60_000
 const CONNECT_TIMEOUT_MS = 10_000
+const STABLE_MS = 1_000                                        // a connection that carried data this long is back
 
 // A FIFO with O(1) shift: 25 000 sends into a full queue must not move 10 000 entries each.
 class Fifo<T> {
@@ -71,12 +76,15 @@ export function createForwarder(target: SyslogTarget, o: ForwarderOptions = {}):
   const retryMs = Math.max(1, o.retryMs ?? 5_000)
   const log = o.log ?? ((line: string) => console.error(line))
   const hostname = o.hostname ?? safeHostname()
+  const maxGapRanges = Math.max(1, o.maxGapRanges ?? 32)
+  const stallMs = Math.max(1, o.stallMs ?? 60_000)
   const where = `${target.proto}://${target.host.includes(':') ? `[${target.host}]` : target.host}:${target.port}`
 
   const queue = new Fifo<AuditEvent>()
   let inflight: AuditEvent[] = []                              // TCP: handed to the socket, not yet flushed
   let sent = 0, dropped = 0
-  let gap: { from: number; to: number } | null = null
+  const gaps: { from: number; to: number; partial: boolean }[] = []   // dropped, not yet reported; at most maxGapRanges
+  let gapDue = false                                           // UDP: an oversized datagram was dropped, report it now
   let closed = false
   let up = false                                               // connected (TCP/TLS), or the last datagram went out (UDP)
   let failing = false                                          // a failure was logged; the next success says so
@@ -86,6 +94,8 @@ export function createForwarder(target: SyslogTarget, o: ForwarderOptions = {}):
   let pumpQueued = false
   let stream: net.Socket | null = null
   let waitingDrain = false
+  let stallTimer: ReturnType<typeof setTimeout> | null = null
+  let confirmed = false                                        // this connection carried data: backoff and log reset
   let udp: dgram.Socket | null = null
   let udpBusy = false
   let udpReady = false                                         // connect() done: send() may be called
@@ -94,19 +104,43 @@ export function createForwarder(target: SyslogTarget, o: ForwarderOptions = {}):
     try { log(line) } catch { /* never mind */ }
   }
 
+  // A range holds only seq that were dropped: an event sent in between starts a new one. When the list is full the
+  // last range grows instead, marked partial.
   function drop(e: AuditEvent): void {
     dropped++
-    if (!gap) gap = { from: e.seq, to: e.seq }
-    else { gap.from = Math.min(gap.from, e.seq); gap.to = Math.max(gap.to, e.seq) }
+    const last = gaps[gaps.length - 1]
+    if (last && e.seq === last.to + 1) last.to = e.seq
+    else if (gaps.length < maxGapRanges) gaps.push({ from: e.seq, to: e.seq, partial: false })
+    else { last.from = Math.min(last.from, e.seq); last.to = Math.max(last.to, e.seq); last.partial = true }
   }
 
-  // Reported only when the collector takes events and the queue is at most half full, so the gap event itself
-  // finds room: it cannot drop an entry and cause the next gap.
+  // Reported only when the collector takes events and the queue is at most half full, and no more ranges than
+  // there is room for below half, so the gap events themselves cannot drop an entry and cause the next gap.
   function maybeGap(): void {
-    if (!gap || !up || closed || queue.length > queueMax / 2) return
-    const { from, to } = gap
-    gap = null
-    try { o.onGap?.(from, to) } catch { /* the caller's problem */ }
+    if (!gaps.length || closed || (!up && !gapDue)) return
+    let room = Math.floor(queueMax / 2) - queue.length
+    if (room < 1) return
+    gapDue = false
+    while (gaps.length && room-- > 0) {
+      const { from, to, partial } = gaps.shift()!
+      try { o.onGap?.(from, to, partial) } catch { /* the caller's problem */ }
+    }
+  }
+
+  function clearStall(): void {
+    if (stallTimer) { clearTimeout(stallTimer); stallTimer = null }
+  }
+
+  // A collector that is alive but no longer reads: nothing flushes, keep-alive is still answered. Restarted on
+  // each flushed write; when it fires, reconnect and send again what was not flushed.
+  function armStall(gen: number): void {
+    clearStall()
+    stallTimer = setTimeout(() => {
+      stallTimer = null
+      if (gen !== generation || !waitingDrain) return
+      failed(new Error(`the collector stopped reading for ${Math.round(stallMs / 1000)} s`), gen)
+    }, stallMs)
+    stallTimer.unref()
   }
 
   function trim(): void {
@@ -123,6 +157,8 @@ export function createForwarder(target: SyslogTarget, o: ForwarderOptions = {}):
     if (gen !== generation || closed) return
     generation++
     up = false
+    confirmed = false
+    clearStall()
     if (!failing) { failing = true; safeLog(`[audit] syslog ${where}: ${err instanceof Error ? err.message : String(err)} (retrying, the file keeps every event)`) }
     if (stream) { const s = stream; stream = null; try { s.destroy() } catch { /* gone */ } }
     if (udp) { const s = udp; udp = null; try { s.close() } catch { /* gone */ } }
@@ -139,9 +175,19 @@ export function createForwarder(target: SyslogTarget, o: ForwarderOptions = {}):
   function connected(gen: number): void {
     if (gen !== generation || closed) return
     up = true
-    backoff = retryMs
-    if (failing) { failing = false; safeLog(`[audit] syslog ${where}: connected`) }
     schedulePump()
+  }
+
+  // Backoff and the log are reset only once a connection has carried data and stayed up a moment: a collector
+  // that accepts and then resets at once gets the growing backoff and one log line, not two per cycle.
+  function carried(gen: number): void {
+    if (confirmed) return
+    confirmed = true
+    setTimeout(() => {
+      if (gen !== generation || closed) return
+      backoff = retryMs
+      if (failing) { failing = false; safeLog(`[audit] syslog ${where}: connected`) }
+    }, Math.min(STABLE_MS, retryMs)).unref()
   }
 
   function open(): void {
@@ -159,7 +205,7 @@ export function createForwarder(target: SyslogTarget, o: ForwarderOptions = {}):
     let lastError: unknown = null
     s.on('error', err => { lastError = err })                  // 'close' follows
     s.on('close', () => failed(lastError ?? new Error('connection closed'), gen))
-    s.on('drain', () => { if (gen === generation) { waitingDrain = false; schedulePump() } })
+    s.on('drain', () => { if (gen === generation) { waitingDrain = false; clearStall(); schedulePump() } })
     s.on('data', () => { /* a collector says nothing we need */ })
     s.setTimeout(CONNECT_TIMEOUT_MS, () => { lastError = new Error('connect timed out'); s.destroy() })
     s.once(target.proto === 'tls' ? 'secureConnect' : 'connect', () => {
@@ -199,8 +245,10 @@ export function createForwarder(target: SyslogTarget, o: ForwarderOptions = {}):
         if (err || gen !== generation) return                  // re-sent whole on the next connection
         const i = inflight.indexOf(e)
         if (i >= 0) { inflight.splice(i, 1); sent++ }
+        carried(gen)
+        if (waitingDrain) armStall(gen)
       })
-      if (!ok) waitingDrain = true
+      if (!ok) { waitingDrain = true; armStall(gen) }
     }
     maybeGap()
   }
@@ -218,7 +266,11 @@ export function createForwarder(target: SyslogTarget, o: ForwarderOptions = {}):
       s.send(buf, err => {
         if (gen !== generation) return
         udpBusy = false
-        if (err && (err as NodeJS.ErrnoException).code === 'EMSGSIZE') { if (queue.peek() === e) drop(queue.shift()!) }
+        if (err && (err as NodeJS.ErrnoException).code === 'EMSGSIZE') {
+          if (queue.peek() === e) drop(queue.shift()!)
+          gapDue = true                                        // goes out when it can, not after the next datagram
+          maybeGap()
+        }
         else if (err) { failed(err, gen); return }
         else {
           if (queue.peek() === e) queue.shift()
@@ -248,6 +300,7 @@ export function createForwarder(target: SyslogTarget, o: ForwarderOptions = {}):
       closed = true
       generation++
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = null }
+      clearStall()
       if (stream) { try { stream.destroy() } catch { /* gone */ } stream = null }
       if (udp) { try { udp.close() } catch { /* gone */ } udp = null }
       queue.clear()

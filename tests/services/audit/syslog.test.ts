@@ -6,6 +6,7 @@ import net from 'node:net'
 import tls from 'node:tls'
 import dgram from 'node:dgram'
 import { spawn } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { parseSyslogUrl, syslogLine, createForwarder } from '../../../services/audit/syslog'
 import type { Forwarder } from '../../../services/audit/syslog'
 import { createAuditWriter } from '../../../services/audit/writer'
@@ -29,7 +30,7 @@ const forwarder = (...a: Parameters<typeof createForwarder>): Forwarder => {
 }
 
 /** A TCP (or TLS) collector that splits RFC 6587 octet-counted frames, counting BYTES. */
-async function collector(o: { port?: number; tls?: tls.TlsOptions } = {}) {
+async function collector(o: { port?: number; tls?: tls.TlsOptions; paused?: boolean } = {}) {
   const frames: string[] = []
   let connections = 0
   const onSocket = (s: net.Socket) => {
@@ -48,6 +49,7 @@ async function collector(o: { port?: number; tls?: tls.TlsOptions } = {}) {
         buf = buf.subarray(sp + 1 + len)
       }
     })
+    if (o.paused) s.pause()                                     // a collector that does not read
   }
   const server = o.tls ? tls.createServer(o.tls, onSocket) : net.createServer(onSocket)
   server.on('tlsClientError', () => {})
@@ -57,7 +59,7 @@ async function collector(o: { port?: number; tls?: tls.TlsOptions } = {}) {
   const port = (server.address() as net.AddressInfo).port
   const close = () => { for (const s of sockets) s.destroy(); server.close() }
   closers.push(close)
-  return { port, frames, connections: () => connections, close }
+  return { port, frames, connections: () => connections, close, sockets }
 }
 
 async function freePort(): Promise<number> {
@@ -130,7 +132,7 @@ describe('createForwarder over TCP', () => {
     expect(seqs[9_999]).toBe(25_000)
     expect(seqs.every((s, i) => i === 0 || s === seqs[i - 1] + 1)).toBe(true)
     expect(onGap).toHaveBeenCalledTimes(1)
-    expect(onGap).toHaveBeenCalledWith(1, 15_000)
+    expect(onGap).toHaveBeenCalledWith(1, 15_000, false)
     expect(f.stats()).toEqual({ queued: 0, sent: 10_000, dropped: 15_000 })
   }, 30_000)
 
@@ -166,6 +168,102 @@ describe('createForwarder over TCP', () => {
     expect(seqs.size).toBe(50)
     expect(c2.connections()).toBeGreaterThanOrEqual(1)
   }, 30_000)
+
+  // The collector is connected but reads slower than events come: drops and sends interleave while the queue is full
+  async function slowCollector() {
+    const gaps: [number, number, boolean][] = []
+    const c = await collector({ paused: true })
+    const f = forwarder({ proto: 'tcp', host: '127.0.0.1', port: c.port }, { queueMax: 100, onGap: (a, b, p) => gaps.push([a, b, p]) })
+    await vi.waitFor(() => expect(c.sockets.size).toBe(1), { timeout: 10_000 })
+    const trickle = setInterval(() => { for (const s of c.sockets) { s.resume(); setTimeout(() => s.pause(), 1) } }, 10)
+    let seq = 0
+    const until = Date.now() + 1_500
+    while (Date.now() < until) {
+      for (let i = 0; i < 50; i++) f.send(ev(++seq, { pad: 'x'.repeat(8_000) }))
+      await new Promise(r => setTimeout(r, 5))
+    }
+    clearInterval(trickle)
+    setTimeout(() => { for (const s of c.sockets) s.resume() }, 5)
+    const received = () => new Set(c.frames.map(l => tail(l).seq))
+    const dropped = () => gaps.reduce((n, [a, b]) => n + b - a + 1, 0)
+    await vi.waitFor(() => expect(received().size + dropped()).toBeGreaterThanOrEqual(seq), { timeout: 20_000, interval: 50 })
+    return { gaps, received: received(), seq, stats: f.stats() }
+  }
+
+  it('a slow collector: each gap names only seq that were not sent', async () => {
+    const { gaps, received, seq, stats } = await slowCollector()
+    expect(gaps.every(([, , partial]) => !partial)).toBe(true)
+    for (const [a, b] of gaps) for (let n = a; n <= b; n++) expect(received.has(n), `seq ${n} in gap ${a}-${b}`).toBe(false)
+    for (let n = 1; n <= seq; n++) expect(received.has(n) || gaps.some(([a, b]) => n >= a && n <= b), `seq ${n}`).toBe(true)
+    expect(stats.dropped).toBe(gaps.reduce((n, [a, b]) => n + b - a + 1, 0))
+  }, 40_000)
+
+  // The same, step by step: a socket whose flushing the test decides
+  class FakeSocket extends EventEmitter {
+    full = true
+    written: number[] = []
+    private cbs: ((err?: Error | null) => void)[] = []
+    write(b: Buffer, cb: (err?: Error | null) => void): boolean { this.written.push(tail(b.toString('utf8')).seq); this.cbs.push(cb); return !this.full }
+    flush(): void { for (const cb of this.cbs.splice(0)) cb(); this.emit('drain') }
+    setTimeout(): this { return this }
+    setKeepAlive(): this { return this }
+    unref(): this { return this }
+    destroy(): this { this.emit('close'); return this }
+  }
+  const tick = () => new Promise(r => setImmediate(r))
+
+  async function interleaved(maxGapRanges?: number) {
+    const sock = new FakeSocket()
+    const gaps: [number, number, boolean][] = []
+    const f = forwarder({ proto: 'tcp', host: 'collector', port: 601 }, {
+      queueMax: 10, maxGapRanges, onGap: (a, b, p) => gaps.push([a, b, p]), connect: () => sock as unknown as net.Socket,
+    })
+    sock.emit('connect')
+    f.send(ev(1)); await tick()                                 // 1 written, the socket is full
+    for (let i = 2; i <= 21; i++) f.send(ev(i))                 // 2..11 dropped, 12..21 wait
+    await tick()
+    sock.flush(); await tick()                                  // 12 written, full again
+    f.send(ev(22)); f.send(ev(23)); await tick()                // 13 dropped
+    sock.full = false
+    sock.flush(); await tick()                                  // 14..23 written, the gaps reported
+    return { gaps, written: sock.written, stats: f.stats() }
+  }
+
+  it('drops, a send, drops: two ranges, neither holding the sent seq', async () => {
+    const { gaps, written } = await interleaved()
+    expect(written).toEqual([1, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23])
+    expect(gaps).toEqual([[2, 11, false], [13, 13, false]])
+  })
+
+  it('with the range list full the last range grows and says partial', async () => {
+    const { gaps } = await interleaved(1)
+    expect(gaps).toEqual([[2, 13, true]])
+  })
+
+  it('a collector that stops reading is left after stallMs, and the events are sent again', async () => {
+    const c = await collector({ paused: true })
+    const log = vi.fn()
+    const f = forwarder({ proto: 'tcp', host: '127.0.0.1', port: c.port }, { stallMs: 300, retryMs: 20, log })
+    for (let i = 1; i <= 4_000; i++) f.send(ev(i, { pad: 'x'.repeat(8_000) }))
+    await vi.waitFor(() => expect(log.mock.calls.some(([l]) => /stopped reading/.test(l))).toBe(true), { timeout: 20_000 })
+    await vi.waitFor(() => expect(c.connections()).toBeGreaterThanOrEqual(2), { timeout: 10_000 })
+    for (const s of c.sockets) s.resume()
+    await vi.waitFor(() => expect(new Set(c.frames.map(l => tail(l).seq)).size).toBe(4_000), { timeout: 30_000, interval: 50 })
+    expect(f.stats().dropped).toBe(0)
+  }, 60_000)
+
+  it('a collector that accepts and resets at once: one log line, a growing backoff', async () => {
+    const server = net.createServer(s => s.destroy())
+    let connections = 0
+    server.on('connection', () => connections++)
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
+    closers.push(() => server.close())
+    const log = vi.fn()
+    const f = forwarder({ proto: 'tcp', host: '127.0.0.1', port: (server.address() as net.AddressInfo).port }, { retryMs: 20, log })
+    f.send(ev(1))
+    await vi.waitFor(() => expect(connections).toBeGreaterThanOrEqual(4), { timeout: 15_000 })
+    expect(log).toHaveBeenCalledTimes(1)
+  }, 20_000)
 
   it('close() stops reconnecting', async () => {
     const server = net.createServer(s => s.destroy())
@@ -233,6 +331,21 @@ describe('createForwarder over UDP', () => {
     expect(got[0].startsWith('<110>1 ')).toBe(true)
   })
 
+  it('a datagram too big is dropped and reported at once', async () => {
+    const server = dgram.createSocket('udp4')
+    const got: string[] = []
+    server.on('message', m => got.push(m.toString('utf8')))
+    await new Promise<void>(r => server.bind(0, '127.0.0.1', () => r()))
+    closers.push(() => server.close())
+    const onGap = vi.fn()
+    const f = forwarder({ proto: 'udp', host: '127.0.0.1', port: server.address().port }, { onGap })
+    f.send(ev(1, { pad: 'x'.repeat(70_000) }))
+    await vi.waitFor(() => expect(onGap).toHaveBeenCalledWith(1, 1, false), { timeout: 10_000 })
+    f.send(ev(2))
+    await vi.waitFor(() => expect(got).toHaveLength(1), { timeout: 10_000 })
+    expect(f.stats()).toEqual({ queued: 0, sent: 1, dropped: 1 })
+  })
+
   it('an unresolvable host is a failure to retry, never a crash', async () => {
     const log = vi.fn()
     const f = forwarder({ proto: 'udp', host: 'does-not-exist.invalid', port: 514 }, { retryMs: 20, log })
@@ -243,22 +356,32 @@ describe('createForwarder over UDP', () => {
 })
 
 describe('nothing keeps the process alive', () => {
-  const run = (code: string) => new Promise<number | null>((resolve, reject) => {
-    const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', '-e', code], { cwd: process.cwd(), stdio: 'ignore' })
+  const run = (code: string) => new Promise<{ code: number | null; out: string }>((resolve, reject) => {
+    const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', '-e', code], { cwd: process.cwd(), stdio: ['ignore', 'pipe', 'ignore'] })
+    let out = ''
+    child.stdout.on('data', d => { out += d })
     const kill = setTimeout(() => { child.kill(); reject(new Error('the process did not exit')) }, 15_000)
-    child.on('exit', c => { clearTimeout(kill); resolve(c) })
+    child.on('exit', c => { clearTimeout(kill); resolve({ code: c, out }) })
   })
+  // Held open until the first connect has failed, so the retry timer exists when the process is let go
   const script = (port: number, close: boolean) => `
+    const hold = setTimeout(() => {}, 12000)
     import('./services/audit/syslog.ts').then(({ createForwarder }) => {
-      const f = createForwarder({ proto: 'tcp', host: '127.0.0.1', port: ${port} }, { retryMs: 10, log: () => {} })
+      let logged = false
+      const f = createForwarder({ proto: 'tcp', host: '127.0.0.1', port: ${port} }, { retryMs: 10, log: () => {
+        if (logged) return
+        logged = true
+        process.stdout.write('failed')
+        ${close ? 'f.close()' : ''}
+        clearTimeout(hold)
+      } })
       f.send({ v: 1, seq: 1, at: new Date().toISOString(), action: 'x', outcome: 'ok', channel: 'system', actor: { sub: 'system' }, prev: '', hash: '' })
-      ${close ? 'setTimeout(() => f.close(), 200)' : ''}
     })`
 
   it('with close() or without, a forwarder to a collector that is down', async () => {
     const port = await freePort()
-    expect(await run(script(port, true))).toBe(0)
-    expect(await run(script(port, false))).toBe(0)
+    expect(await run(script(port, true))).toEqual({ code: 0, out: 'failed' })
+    expect(await run(script(port, false))).toEqual({ code: 0, out: 'failed' })
   }, 40_000)
 })
 
