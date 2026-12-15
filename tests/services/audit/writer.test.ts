@@ -120,6 +120,49 @@ describe('createAuditWriter', () => {
     expect(evs[1].prev).toBe(evs[0].hash)
   })
 
+  it('cuts off half a line left by a failed append before the next write', async () => {
+    let fail = false
+    const w = createAuditWriter({
+      dir, now, log: () => {},
+      append: (file, text) => {
+        if (fail) { fs.appendFileSync(file, text.slice(0, text.length / 2)); throw new Error('disk full') }
+        fs.appendFileSync(file, text)
+      },
+    })
+    await w.record(input(1))
+    fail = true
+    expect(await w.record(input(2))).toBeNull()
+    fail = false
+    const ev = await w.record(input(3))
+    const raw = fs.readFileSync(path.join(dir, '2026-12.jsonl'), 'utf8')
+    expect(raw.endsWith('\n')).toBe(true)
+    const evs = lines('2026-12.jsonl')
+    expect(evs.map(e => [e.seq, e.action])).toEqual([[1, 'sandbox.create'], [2, 'audit.gap'], [3, 'sandbox.create']])
+    expect(evs[1].detail).toMatchObject({ lost: 1 })
+    expect(ev!.seq).toBe(3)
+    evs.forEach((e, i) => {
+      expect(e.prev).toBe(i === 0 ? ZERO_HASH : evs[i - 1].hash)
+      const { hash, ...rest } = e
+      expect(hashOf(e.prev, rest)).toBe(hash)
+    })
+    const torn = fs.readdirSync(dir).filter(f => /^torn-.*\.txt$/.test(f))
+    expect(torn).toHaveLength(1)
+    expect(fs.readFileSync(path.join(dir, torn[0]), 'utf8')).toContain('"seq":2')
+  })
+
+  it('logs and counts an error thrown outside append as a lost event', async () => {
+    let broken = false
+    const logged: string[] = []
+    const w = createAuditWriter({ dir, now: () => { if (broken) throw new Error('clock broke'); return new Date('2026-12-15T10:00:00Z') }, log: l => logged.push(l) })
+    broken = true
+    expect(await w.record(input(1))).toBeNull()
+    broken = false
+    await w.record(input(2))
+    expect(logged).toEqual(['[audit] write failed: clock broke'])
+    expect(lines('2026-12.jsonl').map(e => e.action)).toEqual(['audit.gap', 'sandbox.create'])
+    expect(lines('2026-12.jsonl')[0].detail).toMatchObject({ lost: 1 })
+  })
+
   it('never rejects, whatever append does', async () => {
     const w = createAuditWriter({ dir, now, log: () => { throw new Error('log broke') }, append: () => { throw 'not an Error' } })
     await expect(w.record(input())).resolves.toBeNull()

@@ -30,6 +30,7 @@ export function createAuditWriter(o: WriterOptions): AuditWriter {
   const append = o.append ?? ((file: string, text: string) => fs.appendFileSync(file, text, { mode: 0o600 }))
   let seq = 0, hash = ZERO_HASH
   let lost: { from: string; to: string; count: number } | null = null
+  let dirty: string | null = null                              // a file a failed append may have left half a line in
   let tail: Promise<unknown> = Promise.resolve()
 
   fs.mkdirSync(o.dir, { recursive: true, mode: 0o700 })
@@ -74,15 +75,35 @@ export function createAuditWriter(o: WriterOptions): AuditWriter {
     fs.appendFileSync(path.join(o.dir, name), fragment + '\n', { mode: 0o600 })
   }
 
-  // Writes one event; null (seq and chain unchanged, the loss counted) when append throws.
+  // A failed append may have left half a line: before the next write, cut it off the same way recovery does.
+  function repairTail(file: string): void {
+    if (!fs.existsSync(file)) return
+    const buf = fs.readFileSync(file)
+    const wholeEnd = buf.lastIndexOf(0x0a) + 1
+    if (wholeEnd === buf.length) return
+    keepTorn(buf.subarray(wholeEnd).toString('utf8'))
+    fs.truncateSync(file, wholeEnd)
+  }
+
+  // Writes one event; null (seq and chain unchanged, the loss counted) when anything in it throws.
   function write(input: EventInput): AuditEvent | null {
-    const at = now()
-    const body: Omit<AuditEvent, 'hash'> = { v: 1, seq: seq + 1, at: at.toISOString(), ...input, prev: hash }
-    const event: AuditEvent = { ...body, hash: hashOf(hash, body) }
+    let when = ''
+    let event: AuditEvent
     try {
-      append(path.join(o.dir, fileOf(at)), JSON.stringify(event) + '\n')
+      const at = now()
+      when = at.toISOString()
+      const file = path.join(o.dir, fileOf(at))
+      if (dirty) { repairTail(dirty); dirty = null }
+      const body: Omit<AuditEvent, 'hash'> = { v: 1, seq: seq + 1, at: when, ...input, prev: hash }
+      event = { ...body, hash: hashOf(hash, body) }
+      try {
+        append(file, JSON.stringify(event) + '\n')
+      } catch (err) {
+        dirty = file
+        throw err
+      }
     } catch (err) {
-      const when = at.toISOString()
+      when ||= new Date().toISOString()
       if (!lost) { lost = { from: when, to: when, count: 1 }; safeLog(`[audit] write failed: ${err instanceof Error ? err.message : String(err)}`) }
       else { lost.to = when; lost.count++ }
       return null
