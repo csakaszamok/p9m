@@ -1,0 +1,243 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { createAuditWriter } from '../../../services/audit/writer'
+import type { AuditWriter } from '../../../services/audit/writer'
+import type { AuditEvent } from '../../../services/audit/event'
+import { recordEvent, setAuditWriterForTests, auditOn, auditDir } from '../../../services/audit/index'
+import { ACTIONS } from '../../../services/audit/actions'
+import { audited, cleanDetail } from '../../../services/audit/audited'
+import { runWithAuditContext, addAuditDetail, setAuditTarget, auditContext } from '../../../services/audit/context'
+import { sandboxOwner } from '../../../services/audit/owner'
+
+let tmp: string
+let dir: string
+let writer: AuditWriter
+
+beforeEach(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'audited-'))
+  dir = path.join(tmp, 'audit')
+  writer = createAuditWriter({ dir })
+  setAuditWriterForTests(writer)
+  vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
+})
+afterEach(() => {
+  setAuditWriterForTests(null)
+  vi.unstubAllEnvs()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  for (const k of Object.keys(ACTIONS)) if (k.startsWith('POST test/') || k.startsWith('GET test/')) delete ACTIONS[k]
+  fs.rmSync(tmp, { recursive: true, force: true })
+})
+
+const fileText = (): string => {
+  if (!fs.existsSync(dir)) return ''
+  return fs.readdirSync(dir).filter(f => f.endsWith('.jsonl')).map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('')
+}
+const events = async (): Promise<AuditEvent[]> => {
+  await writer.idle()
+  return fileText().split('\n').filter(Boolean).map(l => JSON.parse(l))
+}
+const admin = { authorization: 'Bearer admin-secret' }
+const req = (p: string, headers: Record<string, string> = {}, init: RequestInit = {}) =>
+  new Request(`http://p9m.test${p}`, { method: 'POST', headers, ...init })
+const ok = () => new Response('ok', { status: 200 })
+
+describe('audited', () => {
+  it('writes one event with the action, actor, target and the context', async () => {
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop', target: { kind: 'box', param: 'name' } }
+    const handler = audited('POST test/[name]/stop', ok)
+    const res = await runWithAuditContext({ ip: '203.0.113.7', channel: 'mcp' }, () => handler(req('/test/abc/stop', admin)))
+    expect(res.status).toBe(200)
+    const evs = await events()
+    expect(evs).toHaveLength(1)
+    expect(evs[0]).toMatchObject({
+      action: 'test.stop', outcome: 'ok', status: 200, channel: 'mcp', ip: '203.0.113.7',
+      actor: { sub: 'admin', role: 'admin', via: 'admin-token' }, target: { kind: 'box', name: 'abc' },
+    })
+  })
+
+  it('returns the very Response the handler returned and leaves the body unread', async () => {
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop' }
+    const answer = new Response('x')
+    let seen: Request | null = null
+    const handler = audited('POST test/[name]/stop', r => { seen = r; return answer })
+    const r = req('/test/abc/stop', admin, { body: 'payload' })
+    expect(await handler(r)).toBe(answer)
+    expect(seen).toBe(r)
+    expect(r.bodyUsed).toBe(false)
+    expect(await r.text()).toBe('payload')
+  })
+
+  it('without a context: channel api, ip from x-real-ip', async () => {
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop' }
+    expect(auditContext()).toBeUndefined()
+    await audited('POST test/[name]/stop', ok)(req('/test/abc/stop', { ...admin, 'x-real-ip': '198.51.100.4' }))
+    const [ev] = await events()
+    expect(ev).toMatchObject({ channel: 'api', ip: '198.51.100.4' })
+  })
+
+  it('no credentials and a 401: anonymous, denied', async () => {
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop' }
+    await audited('POST test/[name]/stop', () => new Response('no', { status: 401 }))(req('/test/abc/stop'))
+    const [ev] = await events()
+    expect(ev.actor).toEqual({ sub: 'anonymous' })
+    expect(ev).toMatchObject({ outcome: 'denied', status: 401 })
+  })
+
+  it('writes nothing for a route marked not audited, or one not in the table', async () => {
+    ACTIONS['GET test/list'] = { audit: false, why: 'read only' }
+    await audited('GET test/list', ok)(req('/test/list', admin))
+    await audited('GET test/unknown', ok)(req('/test/unknown', admin))
+    expect(await events()).toEqual([])
+  })
+
+  it('a handler that throws: the same error, one failed event without status', async () => {
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop' }
+    const boom = new Error('boom')
+    await expect(audited('POST test/[name]/stop', () => { throw boom })(req('/test/abc/stop', admin))).rejects.toBe(boom)
+    const evs = await events()
+    expect(evs).toHaveLength(1)
+    expect(evs[0].outcome).toBe('failed')
+    expect(evs[0]).not.toHaveProperty('status')
+  })
+
+  it('keeps only listed scalar detail, cut to 512 characters, on one line (Review Focus 3)', async () => {
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop', detail: ['reason', 'note', 'n'] }
+    await audited('POST test/[name]/stop', () => {
+      addAuditDetail({ reason: 'x'.repeat(5_000_000), note: 'a\nb', secret: 'S3CR3T', nested: { a: 1 }, n: 3 })
+      return ok()
+    })(req('/test/abc/stop', admin))
+    const [ev] = await events()
+    expect((ev.detail!.reason as string).length).toBe(513)
+    expect((ev.detail!.reason as string).endsWith('…')).toBe(true)
+    expect(ev.detail).toEqual({ reason: ev.detail!.reason, note: 'a\nb', n: 3 })
+    const text = fileText()
+    expect(text.split('\n').filter(Boolean)).toHaveLength(1)
+    expect(text).not.toContain('S3CR3T')
+  })
+
+  it('never writes the Authorization header, a cookie or the body', async () => {
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop', detail: ['reason'] }
+    await audited('POST test/[name]/stop', ok)(req('/test/abc/stop',
+      { authorization: 'Bearer MARKER-TOKEN', cookie: 'MARKER-COOKIE' }, { body: 'MARKER-BODY' }))
+    expect(await events()).toHaveLength(1)
+    const text = fileText()
+    for (const m of ['MARKER-TOKEN', 'MARKER-COOKIE', 'MARKER-BODY']) expect(text).not.toContain(m)
+  })
+
+  it('two overlapping calls keep their own detail', async () => {
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop', detail: ['who'] }
+    let release!: () => void
+    const gate = new Promise<void>(r => { release = r })
+    const handler = audited('POST test/[name]/stop', async r => {
+      const who = new URL(r.url).pathname.split('/')[2]
+      addAuditDetail({ who })
+      if (who === 'one') await gate
+      return ok()
+    })
+    const first = handler(req('/test/one/stop', admin))
+    await handler(req('/test/two/stop', admin))
+    release()
+    await first
+    const evs = await events()
+    expect(evs.map(e => [e.target, e.detail])).toEqual([[undefined, { who: 'two' }], [undefined, { who: 'one' }]])
+  })
+
+  it('a target only the handler knows', async () => {
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop', target: { kind: 'box', param: 'name' } }
+    await audited('POST test/[name]/stop', () => { setAuditTarget({ kind: 'token', name: 't1' }); return ok() })(req('/test/abc/stop', admin))
+    const [ev] = await events()
+    expect(ev.target).toEqual({ kind: 'token', name: 't1' })
+  })
+
+  it('only: no event when it says no', async () => {
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop', only: s => s === 403 }
+    await audited('POST test/[name]/stop', ok)(req('/test/abc/stop', admin))
+    expect(await events()).toEqual([])
+  })
+
+  it('a sandbox target carries its owner, read before the handler deletes it and after it creates it', async () => {
+    const sandboxes = path.join(tmp, 'sandboxes')
+    vi.stubEnv('SANDBOXES_DIR', sandboxes)
+    const box = path.join(sandboxes, 'alice_example.com', 'alice-app')
+    fs.mkdirSync(box, { recursive: true })
+    fs.writeFileSync(path.join(box, 'docker-compose.yml'), 'labels:\n  p9m.owner: "alice@example.com"\n')
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.delete', target: { kind: 'sandbox', param: 'name' } }
+    await audited('POST test/[name]/stop', () => { fs.rmSync(box, { recursive: true }); return ok() })(req('/test/alice-app/stop', admin))
+    const made = path.join(sandboxes, 'bob_example.com', 'bob-app')
+    await audited('POST test/[name]/stop', () => {
+      fs.mkdirSync(made, { recursive: true })
+      fs.writeFileSync(path.join(made, 'docker-compose.yml'), 'labels:\n  p9m.owner: "bob@example.com"\n')
+      return ok()
+    })(req('/test/bob-app/stop', admin))
+    const evs = await events()
+    expect(evs.map(e => e.target)).toEqual([
+      { kind: 'sandbox', name: 'alice-app', owner: 'alice@example.com' },
+      { kind: 'sandbox', name: 'bob-app', owner: 'bob@example.com' },
+    ])
+  })
+})
+
+describe('cleanDetail', () => {
+  it('keeps listed strings, numbers and booleans', () => {
+    expect(cleanDetail({ a: 'x', b: 2, c: true, d: null, e: [1], f: 'no' }, ['a', 'b', 'c', 'd', 'e'])).toEqual({ a: 'x', b: 2, c: true })
+  })
+})
+
+describe('sandboxOwner', () => {
+  it('reads the owner, admin for the flat layout, undefined for none', () => {
+    const sandboxes = path.join(tmp, 'sandboxes')
+    vi.stubEnv('SANDBOXES_DIR', sandboxes)
+    fs.mkdirSync(path.join(sandboxes, 'carol_example.com', 'carol-x'), { recursive: true })
+    fs.writeFileSync(path.join(sandboxes, 'carol_example.com', 'carol-x', 'docker-compose.yml'), 'labels:\n  p9m.owner: "carol@example.com"\n')
+    fs.mkdirSync(path.join(sandboxes, 'old'), { recursive: true })
+    fs.writeFileSync(path.join(sandboxes, 'old', 'docker-compose.yml'), 'services: {}\n')
+    expect(sandboxOwner('carol-x')).toBe('carol@example.com')
+    expect(sandboxOwner('old')).toBe('admin')
+    expect(sandboxOwner('nope')).toBeUndefined()
+    expect(sandboxOwner('../etc')).toBeUndefined()
+  })
+})
+
+describe('recordEvent', () => {
+  const input = { action: 'test.x', outcome: 'ok' as const, channel: 'system' as const, actor: { sub: 'system' } }
+
+  it('AUDIT_LOG=off: no file is created', async () => {
+    setAuditWriterForTests(null)
+    const off = path.join(tmp, 'off')
+    vi.stubEnv('AUDIT_DIR', off)
+    vi.stubEnv('AUDIT_LOG', 'OFF')
+    expect(auditOn()).toBe(false)
+    expect(auditDir()).toBe(off)
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop' }
+    await audited('POST test/[name]/stop', ok)(req('/test/abc/stop', admin))
+    expect(await recordEvent(input)).toBeNull()
+    expect(fs.existsSync(off)).toBe(false)
+  })
+
+  it('an unwritable directory: null, one log line, a retry after 60 s with a gap event', async () => {
+    setAuditWriterForTests(null)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-15T10:00:00Z'))
+    const blocker = path.join(tmp, 'blocker')
+    fs.writeFileSync(blocker, '')
+    vi.stubEnv('AUDIT_DIR', path.join(blocker, 'audit'))
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await recordEvent(input)).toBeNull()
+    expect(await recordEvent(input)).toBeNull()
+    expect(err).toHaveBeenCalledTimes(1)
+    expect(String(err.mock.calls[0][0])).toMatch(/^\[audit\] cannot open the log: /)
+    const good = path.join(tmp, 'good')
+    vi.stubEnv('AUDIT_DIR', good)
+    vi.setSystemTime(new Date('2026-12-15T10:00:30Z'))
+    expect(await recordEvent(input)).toBeNull()                       // no retry yet
+    vi.setSystemTime(new Date('2026-12-15T10:01:01Z'))
+    const ev = await recordEvent(input)
+    expect(ev).toMatchObject({ action: 'test.x', seq: 2 })
+    const first = JSON.parse(fs.readFileSync(path.join(good, '2026-12.jsonl'), 'utf8').split('\n')[0])
+    expect(first).toMatchObject({ action: 'audit.gap', seq: 1, detail: { from: '2026-12-15T10:00:00.000Z', to: '2026-12-15T10:00:30.000Z', lost: 3 } })
+    expect(err).toHaveBeenCalledTimes(1)
+  })
+})

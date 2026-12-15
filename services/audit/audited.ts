@@ -1,0 +1,109 @@
+import { getPrincipal } from '../principal'
+import { clientIp } from '../clientIp'
+import { ANONYMOUS, outcomeOf } from './event'
+import type { Actor, Detail, EventInput, Target } from './event'
+import { entryFor } from './actions'
+import type { ActionEntry } from './actions'
+import { auditContext, runAuditCall } from './context'
+import type { AuditScratch } from './context'
+import { recordEvent } from './index'
+import { sandboxOwner } from './owner'
+
+export type Handler = (req: Request) => Response | Promise<Response>
+
+type Audited = Exclude<ActionEntry, { audit: false }>
+
+const MAX_LENGTH = 512
+
+/** Only the allowed keys with a string, number or boolean value; strings cut to 512 characters (… marks a cut). */
+export function cleanDetail(raw: Record<string, unknown>, allowed: string[]): Detail {
+  const out: Detail = {}
+  for (const key of allowed) {
+    if (!Object.hasOwn(raw, key)) continue
+    const v = raw[key]
+    if (typeof v === 'string') out[key] = v.length > MAX_LENGTH ? v.slice(0, MAX_LENGTH) + '…' : v
+    else if ((typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean') out[key] = v
+  }
+  return out
+}
+
+/**
+ * The handler, recording one event per call as the route's ACTIONS entry says. Never reads the body; returns the
+ * handler's own Response (or error), without waiting for the write.
+ */
+export function audited(route: string, handler: Handler): Handler {
+  return async (req: Request) => {
+    const entry = entryFor(route)
+    if (!entry || 'audit' in entry) return handler(req)
+
+    const how = entry.actor ?? 'principal'
+    const actor = how === 'principal' ? principalActor(req) : ANONYMOUS
+    const name = entry.target?.param ? paramOf(route, req, entry.target.param) : undefined
+    const sandbox = entry.target?.kind === 'sandbox' && name !== undefined
+    const ownerBefore = sandbox ? sandboxOwner(name) : undefined
+
+    const scratch: AuditScratch = { detail: {} }
+    let res: Response
+    try {
+      res = await runAuditCall(scratch, () => handler(req))
+    } catch (err) {
+      write(entry, req, scratch, actor, undefined, target())
+      throw err
+    }
+    if (!entry.only || entry.only(res.status)) write(entry, req, scratch, actor, res.status, target())
+    return res
+
+    function target(): Target | undefined {
+      if (scratch.target) return scratch.target
+      if (!entry || 'audit' in entry || !entry.target || name === undefined) return undefined
+      const owner = sandbox ? ownerBefore ?? sandboxOwner(name) : undefined
+      return owner ? { kind: entry.target.kind, name, owner } : { kind: entry.target.kind, name }
+    }
+  }
+}
+
+function write(entry: Audited, req: Request, scratch: AuditScratch, actor: Actor, status: number | undefined, target: Target | undefined): void {
+  try {
+    const ctx = auditContext()
+    const ip = ctx?.ip ?? clientIp(req)
+    const detail = cleanDetail(scratch.detail, entry.detail ?? [])
+    const event: EventInput = {
+      action: entry.action,
+      outcome: status === undefined ? 'failed' : outcomeOf(status),
+      channel: ctx?.channel ?? 'api',
+      actor: scratch.actor ?? actor,
+    }
+    if (status !== undefined) event.status = status
+    if (ip) event.ip = ip
+    if (target) event.target = target
+    if (Object.keys(detail).length) event.detail = detail
+    void recordEvent(event)
+  } catch { /* an audit failure never fails the request */ }
+}
+
+// The caller as the request's credentials show it, read before the handler runs (a token may revoke itself)
+function principalActor(req: Request): Actor {
+  try {
+    const p = getPrincipal(req)
+    if (!p) return ANONYMOUS
+    const actor: Actor = { sub: p.sub, role: p.role, via: p.via }
+    if (p.tokenId) actor.token_id = p.tokenId
+    if (p.sandbox) actor.scope = p.sandbox
+    return actor
+  } catch {
+    return ANONYMOUS
+  }
+}
+
+// The value of [param] in the request's path, matched segment by segment against the route ('POST sandboxes/[name]/stop')
+function paramOf(route: string, req: Request, param: string): string | undefined {
+  try {
+    const pattern = route.slice(route.indexOf(' ') + 1).split('/')
+    const parts = new URL(req.url).pathname.split('/').filter(Boolean)
+    if (parts.length !== pattern.length) return undefined
+    if (pattern.some((seg, i) => !seg.startsWith('[') && seg !== parts[i])) return undefined
+    const i = pattern.indexOf(`[${param}]`)
+    if (i >= 0) return decodeURIComponent(parts[i]).slice(0, MAX_LENGTH)
+  } catch { /* a malformed path: no name */ }
+  return undefined
+}
