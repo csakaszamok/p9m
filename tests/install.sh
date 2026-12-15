@@ -73,6 +73,7 @@ for svc in traefik sablier; do
   grep -q 'docker\.sock$' <<<"$mounts" && fail "$svc mounts the Docker socket" || pass "$svc does not mount the Docker socket"
 done
 wait_api
+docker compose logs --no-color --no-log-prefix docker-filter | grep -E ' rec(-body|-upgrade)? ' || true
 has_portainer && fail "starter has Portainer" || pass "starter from the image (no Portainer)"
 [ -f dynamic/errors.yml ] && pass "dynamic/errors.yml written" || fail "no dynamic/errors.yml"
 for _ in $(seq 1 15); do curl -s -m 5 -H 'Host: nothing-here.lvh.me' http://localhost/ | grep -q '<h1>Nothing here</h1>' && break; sleep 2; done

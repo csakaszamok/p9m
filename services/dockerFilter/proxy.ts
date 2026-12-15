@@ -8,9 +8,10 @@ import http from 'node:http'
 import fs from 'node:fs'
 import type { Duplex } from 'node:stream'
 import { verdict, ruleName, trimList, trimDetails, trimEvent, type Client } from './rules'
+import { recordHandler, recordUpgrade } from './record'
 
 /** path: a Unix socket path (a named pipe in tests on Windows). */
-export type Listener = { client: Client; path: string }
+export type Listener = { client: Client; path: string } | { client: 'p9m'; path: string }
 export type FilterOptions = { upstream: string; listeners: Listener[]; log: (line: string) => void; socketMode?: number }
 
 const NOT_ALLOWED = JSON.stringify({ message: 'docker-filter: not allowed' })
@@ -146,8 +147,9 @@ export async function startFilter(o: FilterOptions): Promise<{ close(): Promise<
     for (const l of o.listeners) {
       // A socket file left by an earlier run (the volume outlives the container) would keep this one from listening
       if (process.platform !== 'win32') fs.rmSync(l.path, { force: true })
-      const server = http.createServer(handler(l.client, o, new Set()))
-      server.on('upgrade', refuseUpgrade(l.client, o))
+      const server = l.client === 'p9m' ? http.createServer(recordHandler(o.upstream, o.log)) : http.createServer(handler(l.client, o, new Set()))
+      server.on('upgrade', l.client === 'p9m' ? recordUpgrade(o.upstream, o.log) : refuseUpgrade(l.client, o))
+      if (l.client === 'p9m') { server.requestTimeout = 0; server.headersTimeout = 0; server.keepAliveTimeout = 0; server.timeout = 0 }
       await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(l.path, () => { server.off('error', reject); resolve() }) })
       servers.push(server)
       if (process.platform !== 'win32') fs.chmodSync(l.path, o.socketMode ?? 0o666)

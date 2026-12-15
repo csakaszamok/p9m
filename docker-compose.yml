@@ -17,7 +17,8 @@ services:
       - "${P9M_API_BIND:-127.0.0.1}:8081:3000"
     volumes:
       - ./data:/app/data
-      - /var/run/docker.sock:/var/run/docker.sock
+      # SPIKE: Docker through docker-filter (its socket appears as /var/run/docker.sock)
+      - docker_filter_p9m:/run:ro
       # The host's cgroups, read-only: each sandbox's CPU and memory, its inner containers included (Docker's stats
       # of a sysbox sandbox leave them out)
       - /sys/fs/cgroup:/host/sys/fs/cgroup:ro
@@ -162,6 +163,9 @@ services:
       traefik.http.middlewares.wake-path.replacepath.path: "/wake"
     restart: unless-stopped
     logging: *logging
+    depends_on:
+      docker-filter:
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "test -f /app/data/registry-auth.crt && test -f /app/data/registry-notify.secret"]
       interval: 2s
@@ -225,6 +229,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - docker_filter_traefik:/run/docker-filter/traefik
       - docker_filter_sablier:/run/docker-filter/sablier
+      - docker_filter_p9m:/run/docker-filter/p9m
     network_mode: none
     read_only: true
     # tsx keeps its compile cache there
@@ -233,7 +238,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     healthcheck:
       # Plain node, no call to Docker: both sockets take a connection
-      test: ["CMD", "node", "services/dockerFilter/check.cjs", "/run/docker-filter/traefik/docker.sock", "/run/docker-filter/sablier/docker.sock"]
+      test: ["CMD", "node", "services/dockerFilter/check.cjs", "/run/docker-filter/traefik/docker.sock", "/run/docker-filter/sablier/docker.sock", "/run/docker-filter/p9m/docker.sock"]
       interval: 10s
       timeout: 10s
       retries: 6
@@ -366,6 +371,7 @@ volumes:
   registry_conf:
   docker_filter_traefik:
   docker_filter_sablier:
+  docker_filter_p9m:
 
 networks:
   traefik-net:

@@ -10,6 +10,7 @@ const UPSTREAM = '/var/run/docker.sock'
 const LISTENERS: Listener[] = [
   { client: 'traefik', path: '/run/docker-filter/traefik/docker.sock' },
   { client: 'sablier', path: '/run/docker-filter/sablier/docker.sock' },
+  { client: 'p9m', path: '/run/docker-filter/p9m/docker.sock' },
 ]
 
 async function main(): Promise<void> {
