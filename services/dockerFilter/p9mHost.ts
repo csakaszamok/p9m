@@ -1,0 +1,189 @@
+/**
+ * What the p9m rules need to know about the host (p9mRules.ts's Host), asked of Docker itself and read from the
+ * filter's own read-only mount of opt/sandboxes. Nothing here comes from Purgatorium.
+ *
+ * Only Node's standard library: this runs in the docker-filter container, beside the Docker socket.
+ */
+import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
+import { containerIsOurs, hostPath, type Host, type Labels } from './p9mRules'
+
+export type DockerAnswer = { status: number; body: unknown }
+
+/** One GET to Docker, its JSON answer read whole. */
+export function dockerGet(upstream: string, url: string): Promise<DockerAnswer> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ socketPath: upstream, method: 'GET', path: url, headers: { host: 'docker' }, agent: false }, res => {
+      const chunks: Buffer[] = []
+      res.on('data', (c: Buffer) => chunks.push(c))
+      res.on('error', reject)
+      res.on('end', () => {
+        let body: unknown = null
+        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { /* not JSON: an error page */ }
+        resolve({ status: res.statusCode ?? 502, body })
+      })
+    })
+    req.on('error', reject)
+    req.end()
+  })
+}
+
+type Obj = Record<string, unknown>
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
+const labelsOf = (v: unknown): Labels => (isObj(v) ? Object.fromEntries(Object.entries(v).filter(([, x]) => typeof x === 'string')) as Labels : {})
+
+const PROJECT = 'com.docker.compose.project'
+const SANDBOX_NAME = /^[a-z0-9][a-z0-9_-]{0,70}$/
+const OWN_FILE = /\/containers\/([0-9a-f]{64})\/(?:hostname|hosts|resolv\.conf) /
+
+/** This container's id: from the files Docker mounts into every container, else its hostname (services/selfContainer.ts). */
+export function selfId(read: (p: string) => string = p => fs.readFileSync(p, 'utf8')): string {
+  try {
+    const m = OWN_FILE.exec(read('/proc/self/mountinfo'))
+    if (m) return m[1]
+  } catch { /* not Linux */ }
+  return read('/etc/hostname').trim()
+}
+
+/** HOST_MOUNT_ROOTS as services/hostMounts.ts reads it, without "/": everything would be inside it. */
+export function mountRootsOf(raw: string | undefined): string[] {
+  const roots: string[] = []
+  for (const entry of (raw ?? '').split(',').map(s => s.trim()).filter(Boolean)) {
+    if (!entry.startsWith('/') || /[\\$,\x00-\x1f\x7f]/.test(entry)) continue
+    const root = hostPath(entry)
+    if (root && root !== '/' && !roots.includes(root)) roots.push(root)
+  }
+  return roots
+}
+
+/** BACKUP_REPOSITORY when it names a folder on the host (services/backup/restic.ts). */
+export function backupFolderOf(raw: string | undefined): string | null {
+  const m = /^(?:local:)?(\/.*|[A-Za-z]:[\\/].*)$/.exec(raw ?? '')
+  return m ? hostPath(m[1]) : null
+}
+
+const USUAL_RUNTIME_BINARIES = ['/usr/bin/sysbox-runc', '/usr/bin/containerd-shim-kata-v2', '/usr/local/bin/containerd-shim-kata-v2']
+
+export interface HostOptions {
+  upstream: string
+  env: NodeJS.ProcessEnv
+  /** The filter's own mount of opt/sandboxes. */
+  sandboxesMount?: string
+  self?: () => string
+  /** How long an answer of Docker's about the stack itself is kept (ms). */
+  keep?: number
+}
+
+export function dockerHost(o: HostOptions): Host {
+  const mount = o.sandboxesMount ?? '/opt/sandboxes'
+  const keep = o.keep ?? 30_000
+  const get = (url: string) => dockerGet(o.upstream, url)
+  const kept = new Map<string, { at: number; value: unknown }>()
+  async function cached<T>(key: string, make: () => Promise<T>, forMs = keep): Promise<T> {
+    const hit = kept.get(key)
+    if (hit && Date.now() - hit.at < forMs) return hit.value as T
+    const value = await make()
+    kept.set(key, { at: Date.now(), value })
+    return value
+  }
+
+  const own = () => cached('own', async () => {
+    const answer = await get(`/containers/${(o.self ?? selfId)()}/json`)
+    const info = isObj(answer.body) ? answer.body : {}
+    const project = labelsOf(isObj(info.Config) ? info.Config.Labels : null)[PROJECT]
+    if (answer.status !== 200 || !project) throw new Error('docker-filter cannot tell its own compose project')
+    const mounts = Array.isArray(info.Mounts) ? info.Mounts.filter(isObj) : []
+    return { project, mounts }
+  }, Infinity)
+
+  /** The host's path of a mount of a container of the own stack. */
+  const mountSource = (mounts: Obj[], destination: string): string | null => {
+    const found = mounts.find(m => m.Destination === destination)
+    return found && typeof found.Source === 'string' ? hostPath(found.Source) : null
+  }
+
+  const containersOf = async (project: string): Promise<Labels[]> => {
+    const filters = encodeURIComponent(JSON.stringify({ label: [`${PROJECT}=${project}`] }))
+    const answer = await get(`/containers/json?all=true&filters=${filters}`)
+    if (answer.status !== 200 || !Array.isArray(answer.body)) throw new Error('docker-filter cannot list containers')
+    return answer.body.filter(isObj).map(c => labelsOf(c.Labels))
+  }
+
+  /** opt/sandboxes/<owner>/<name> or the older opt/sandboxes/<name>, as a real folder with its compose file. */
+  const hasFolder = (name: string): boolean => {
+    const isSandbox = (dir: string) => {
+      try { return fs.lstatSync(dir).isDirectory() && fs.lstatSync(path.join(dir, 'docker-compose.yml')).isFile() } catch { return false }
+    }
+    if (isSandbox(path.join(mount, name))) return true
+    let owners: fs.Dirent[] = []
+    try { owners = fs.readdirSync(mount, { withFileTypes: true }) } catch { return false }
+    return owners.some(owner => owner.isDirectory() && isSandbox(path.join(mount, owner.name, name)))
+  }
+
+  const prefix = `${o.env.SANDBOX_PREFIX ?? 'p9m'}-`
+
+  const host: Host = {
+    ownProject: async () => (await own()).project,
+    sandboxesDir: (o.env.SANDBOXES_DIR ?? '/opt/sandboxes').replace(/\/$/, ''),
+    hostSandboxesDir: async () => (o.env.HOST_SANDBOXES_DIR ? hostPath(o.env.HOST_SANDBOXES_DIR) : mountSource((await own()).mounts, mount)),
+    sandboxPath(p, hostSandboxesDir) {
+      // Part by part, never following a link: the first part that is not there ends the walk (nothing can point out of
+      // the folder through a name that does not exist)
+      let at = mount
+      for (const part of p.slice(hostSandboxesDir.length + 1).split('/')) {
+        at = path.join(at, part)
+        let stat: fs.Stats
+        try { stat = fs.lstatSync(at) } catch (err) { return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'ok' : 'unreadable' }
+        if (stat.isSymbolicLink()) return 'symlink'
+      }
+      return 'ok'
+    },
+    mountRoots: mountRootsOf(o.env.HOST_MOUNT_ROOTS),
+    backupFolder: backupFolderOf(o.env.BACKUP_REPOSITORY),
+    backupSshDir: () => cached('backup', async () => {
+      const filters = encodeURIComponent(JSON.stringify({ label: [`${PROJECT}=${(await own()).project}`, 'com.docker.compose.service=p9m'] }))
+      const list = await get(`/containers/json?all=true&filters=${filters}`)
+      const first = Array.isArray(list.body) ? list.body.filter(isObj)[0] : undefined
+      const mounts = first && Array.isArray(first.Mounts) ? first.Mounts.filter(isObj) : []
+      const backup = mountSource(mounts, '/app/backup')
+      return backup ? `${backup}/ssh` : null
+    }),
+    runtimeBinaries: () => cached('runtimes', async () => {
+      const info = await get('/info')
+      const runtimes = isObj(info.body) && isObj(info.body.Runtimes) ? Object.values(info.body.Runtimes).filter(isObj) : []
+      const reported = runtimes.map(r => hostPath(r.path)).filter((p): p is string => p !== null)
+      return [...new Set([...reported, ...USUAL_RUNTIME_BINARIES])]
+    }),
+    subnetPool: o.env.SANDBOX_SUBNET_POOL || '10.213.0.0/16',
+    async isSandboxProject(project) {
+      if (!SANDBOX_NAME.test(project) || project === (await own()).project) return false
+      // A project that holds anything foreign is not a sandbox, whatever it is called
+      for (const labels of await containersOf(project)) if (!await containerIsOurs(labels, host)) return false
+      // Its folder; or, for what a broken-off create or delete left behind without one, its name
+      return hasFolder(project) || project.startsWith(prefix)
+    },
+    async volume(name) {
+      const answer = await get(`/volumes/${encodeURIComponent(name)}`)
+      if (answer.status === 404) return null
+      if (answer.status !== 200 || !isObj(answer.body)) throw new Error('docker-filter cannot read a volume')
+      return { labels: labelsOf(answer.body.Labels) }
+    },
+    async volumeUsers(name) {
+      const filters = encodeURIComponent(JSON.stringify({ volume: [name] }))
+      const answer = await get(`/containers/json?all=true&filters=${filters}`)
+      if (answer.status !== 200 || !Array.isArray(answer.body)) throw new Error('docker-filter cannot list containers')
+      // Docker's filter also takes a mount's path in the container: only those that hold the volume by its name
+      return answer.body.filter(isObj)
+        .filter(c => Array.isArray(c.Mounts) && c.Mounts.some(m => isObj(m) && m.Type === 'volume' && m.Name === name))
+        .map(c => labelsOf(c.Labels))
+    },
+    async network(nameOrId) {
+      const answer = await get(`/networks/${encodeURIComponent(nameOrId)}`)
+      if (answer.status === 404) return null
+      if (answer.status !== 200 || !isObj(answer.body) || typeof answer.body.Id !== 'string') throw new Error('docker-filter cannot read a network')
+      return { id: answer.body.Id, name: String(answer.body.Name ?? ''), labels: labelsOf(answer.body.Labels) }
+    },
+  }
+  return host
+}

@@ -1,0 +1,465 @@
+import { describe, it, expect } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
+import {
+  checkCreate, checkExec, checkRegistryExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf,
+  containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, type Host, type Labels,
+} from '../../../services/dockerFilter/p9mRules'
+import { RESTIC_IMAGE as RESTIC_IMAGE_USED } from '../../../services/backup/restic'
+
+const SANDBOX = 'p9m-X'
+const SANDBOX_LABELS: Labels = { 'com.docker.compose.project': SANDBOX, 'com.docker.compose.project.working_dir': `/opt/sandboxes/admin/${SANDBOX}`, 'com.docker.compose.service': 'sandbox' }
+
+function fakeHost(over: Partial<Host> = {}): Host {
+  return {
+    ownProject: async () => 'p9m',
+    sandboxesDir: '/opt/sandboxes',
+    hostSandboxesDir: async () => '/srv/p9m/opt/sandboxes',
+    sandboxPath: p => (p.includes('/link') ? 'symlink' : 'ok'),
+    mountRoots: ['/var/lib/docker'],
+    backupFolder: '/srv/backups',
+    backupSshDir: async () => '/srv/p9m/backup/ssh',
+    runtimeBinaries: async () => ['/usr/bin/sysbox-runc', '/usr/local/bin/containerd-shim-kata-v2'],
+    subnetPool: '10.213.0.0/16',
+    isSandboxProject: async p => p === SANDBOX,
+    volume: async name => {
+      if (name.startsWith(`${SANDBOX}_`)) return { labels: { 'com.docker.compose.project': SANDBOX } }
+      if (name === 'nextcloud_data') return { labels: { 'com.docker.compose.project': 'nextcloud' } }
+      if (name === 'p9m_registry_data') return { labels: { 'com.docker.compose.project': 'p9m' } }
+      return null
+    },
+    volumeUsers: async () => [],
+    network: async name => {
+      if (name === `${SANDBOX}_default`) return { id: 'n1', name, labels: { 'com.docker.compose.project': SANDBOX } }
+      if (name === 'nextcloud_default') return { id: 'n2', name, labels: { 'com.docker.compose.project': 'nextcloud' } }
+      if (name === 'traefik-net') return { id: 'n3', name, labels: { 'com.docker.compose.project': 'p9m' } }
+      return null
+    },
+    ...over,
+  }
+}
+
+const sandbox = (hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) =>
+  ({ Image: 'ghcr.io/csakaszamok/foxglove:0.13.3-sysbox', Labels: SANDBOX_LABELS, HostConfig: { Runtime: 'sysbox-runc', ...hostConfig }, ...more })
+const helper = (kind: string, hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) =>
+  ({ Image: 'ghcr.io/csakaszamok/alpine:3.22', Labels: { 'p9m.helper': kind }, HostConfig: hostConfig, ...more })
+
+async function refusal(run: Promise<unknown>): Promise<string> {
+  try { await run } catch (err) { if (err instanceof Refused) return `${err.rule}: ${err.field}`; throw err }
+  return 'passed'
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What CI recorded Purgatorium, compose and the docker CLI asking (fixtures/recorded.txt: Sysbox, Kata and QEMU e2e)
+// ---------------------------------------------------------------------------------------------------------------------
+
+type Recorded = { kind: 'call' | 'upgrade' | 'body'; method: string; path: string; query: string[]; body?: Record<string, unknown> }
+function recorded(): Recorded[] {
+  const out: Recorded[] = []
+  for (const line of fs.readFileSync(path.join(__dirname, 'fixtures', 'recorded.txt'), 'utf8').split('\n')) {
+    const call = /^rec(-upgrade)? (\S+) (\S+) q=(\S*)/.exec(line)
+    if (call) out.push({ kind: call[1] ? 'upgrade' : 'call', method: call[2], path: call[3], query: [...new Set(call[4].split(',').filter(Boolean))] })
+    const body = /^rec-body (\S+) (\S+) (\{.*)$/.exec(line)
+    if (body) out.push({ kind: 'body', method: body[1], path: body[2], query: [], body: JSON.parse(body[3]) as Record<string, unknown> })
+  }
+  return out
+}
+
+/** The recording holds label names only, and no environment or command: put back as they would have been. */
+function restored(body: Record<string, unknown>): Record<string, unknown> {
+  const names = Array.isArray(body.Labels) ? body.Labels as string[] : []
+  const labels: Labels = Object.fromEntries(names.map(name => [name, SANDBOX_LABELS[name] ?? 'x']))
+  let image = String(body.Image ?? '')
+  if (image.startsWith('ghcr.io/csakaszamok/restic:')) { image = RESTIC_IMAGE; labels['p9m.helper'] = 'restic' }
+  // Recorded before these helpers had a label of their own
+  if (!names.length && image === 'debian:13-slim') labels['p9m.helper'] = 'clone'
+  if (!names.length && image === 'ghcr.io/csakaszamok/alpine:3.22') labels['p9m.helper'] = 'probe'
+  const words = (v: unknown) => (typeof v === 'string' && /^\[\d+\]$/.test(v) ? ['x'] : v)
+  return { ...body, Image: image, Labels: labels, Env: words(body.Env), Cmd: words(body.Cmd), Entrypoint: words(body.Entrypoint) }
+}
+
+const unset = (v: unknown) => v === null || v === undefined || v === '' || v === 0 || v === false || (Array.isArray(v) && !v.length) || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v as object).length)
+
+/** Without what is unset, at any depth: the filter leaves those out, and Docker reads them the same. */
+function pruned(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(pruned)
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, pruned(x)]).filter(([, x]) => !unset(x)))
+  return v
+}
+
+describe('p9m rules: what CI recorded passes', () => {
+  const all = recorded()
+
+  it('the recording is there', () => {
+    expect(all.filter(r => r.kind === 'body' && r.path === '/containers/create').length).toBeGreaterThan(100)
+    expect(all.filter(r => r.kind === 'call').length).toBeGreaterThan(30)
+  })
+
+  it('every recorded call is a known one, with its query', () => {
+    for (const r of all.filter(x => x.kind !== 'body')) {
+      const url = r.path.replace('{id}', 'abc123').replace('{ref}', 'ghcr.io/x/y:1') + (r.query.length ? `?${r.query.map(q => `${q}=1`).join('&')}` : '')
+      const found = routeOf(r.method, `/v1.54${url}`)
+      expect(found.route.name, url).toBeTruthy()
+      if (r.kind === 'upgrade') expect(found.route.upgrade, url).toBe(true)
+    }
+  })
+
+  it('every recorded container passes, and loses nothing that was set', async () => {
+    const host = fakeHost()
+    for (const r of all.filter(x => x.kind === 'body' && x.path === '/containers/create')) {
+      const body = restored(r.body!)
+      const kept = await checkCreate(body, host)
+      const hc = (body.HostConfig ?? {}) as Record<string, unknown>, keptHc = (kept.HostConfig ?? {}) as Record<string, unknown>
+      for (const [key, sent] of Object.entries(hc)) {
+        if (unset(sent)) continue
+        if (unset(pruned(sent))) continue
+        expect(pruned(keptHc[key]), `HostConfig.${key} of ${String(body.Image)}`).toEqual(pruned(sent))
+      }
+      // Kata's unmasked /proc and /sys stay unmasked
+      if (hc.Runtime === 'kata') { expect(keptHc.MaskedPaths).toEqual([]); expect(keptHc.ReadonlyPaths).toEqual([]) }
+      for (const [key, sent] of Object.entries(body)) {
+        if (unset(sent) || key === 'HostConfig' || key === 'NetworkingConfig') continue
+        expect(pruned(kept[key]), `${key} of ${String(body.Image)}`).toEqual(pruned(sent))
+      }
+      const sentNets = Object.keys((body.NetworkingConfig as { EndpointsConfig?: object } | undefined)?.EndpointsConfig ?? {})
+      const keptNets = Object.keys((kept.NetworkingConfig as { EndpointsConfig?: object } | undefined)?.EndpointsConfig ?? {})
+      expect(keptNets).toEqual(sentNets)
+    }
+  })
+
+  it('every recorded volume, network and exec passes', async () => {
+    const host = fakeHost()
+    for (const r of all.filter(x => x.kind === 'body' && x.path !== '/containers/create')) {
+      const body = restored(r.body!)
+      delete body.Image; if (unset(body.Env)) delete body.Env; if (unset(body.Entrypoint)) delete body.Entrypoint
+      if (r.path === '/volumes/create') { delete body.Cmd; await checkVolumeCreate(body, host) }
+      else if (r.path === '/networks/create') {
+        delete body.Cmd
+        const ipam = body.IPAM as { Config?: { Subnet?: string; IPRange?: string }[] } | null
+        for (const c of ipam?.Config ?? []) { c.Subnet = '10.213.0.16/28'; c.IPRange = '10.213.0.16/28' }
+        await checkNetworkCreate(body, host)
+      } else if (r.path === '/containers/{id}/exec') { delete body.Labels; await checkExec(body) }
+      else throw new Error(`a recorded body the test does not know: ${r.path}`)
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The ways out
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe('p9m rules: a container that reaches the host is refused', () => {
+  const host = fakeHost()
+  const cases: [string, unknown, string][] = [
+    ['privileged', sandbox({ Privileged: true }), 'not allowed: HostConfig.Privileged'],
+    ['the host\'s processes', sandbox({ PidMode: 'host' }), 'not allowed: HostConfig.PidMode'],
+    ['the host\'s network', sandbox({ NetworkMode: 'host' }), 'network: HostConfig.NetworkMode'],
+    ['another container\'s network', sandbox({ NetworkMode: 'container:traefik' }), 'network: HostConfig.NetworkMode'],
+    ['a foreign network', sandbox({ NetworkMode: 'nextcloud_default' }), 'network: HostConfig.NetworkMode'],
+    ['the host\'s ipc', sandbox({ IpcMode: 'host' }), 'value: HostConfig.IpcMode'],
+    ['the host\'s user namespace', sandbox({ UsernsMode: 'host' }), 'not allowed: HostConfig.UsernsMode'],
+    ['the host\'s cgroup namespace', sandbox({ CgroupnsMode: 'host' }), 'value: HostConfig.CgroupnsMode'],
+    ['a published port', sandbox({ PortBindings: { '22/tcp': [{ HostPort: '22' }] } }), 'not allowed: HostConfig.PortBindings'],
+    ['every port published', sandbox({ PublishAllPorts: true }), 'not allowed: HostConfig.PublishAllPorts'],
+    ['a device', sandbox({ Devices: [{ PathOnHost: '/dev/sda', PathInContainer: '/dev/sda', CgroupPermissions: 'rwm' }] }), 'value: HostConfig.Devices[0].PathOnHost'],
+    ['kvm under another name', sandbox({ Devices: [{ PathOnHost: '/dev/mem', PathInContainer: '/dev/kvm', CgroupPermissions: 'rwm' }] }), 'value: HostConfig.Devices[0].PathOnHost'],
+    ['a GPU request', sandbox({ DeviceRequests: [{ Count: -1 }] }), 'not allowed: HostConfig.DeviceRequests'],
+    ['a capability', sandbox({ CapAdd: ['SYS_ADMIN'] }), 'capability: HostConfig.CapAdd'],
+    ['every capability without Kata', sandbox({ CapAdd: ['ALL'] }), 'capability: HostConfig.CapAdd'],
+    ['SYS_ADMIN on a helper that is not a backup', helper('probe', { CapAdd: ['CAP_SYS_ADMIN'] }), 'capability: HostConfig.CapAdd'],
+    ['SYS_ADMIN on a backup helper with another image', helper('restic', { CapAdd: ['SYS_ADMIN'] }), 'capability: HostConfig.CapAdd'],
+    ['another capability on the backup helper', { ...helper('restic', { CapAdd: ['SYS_ADMIN', 'SYS_MODULE'] }), Image: RESTIC_IMAGE }, 'capability: HostConfig.CapAdd'],
+    ['seccomp off without Kata', sandbox({ SecurityOpt: ['seccomp=unconfined'] }), 'security option: HostConfig.SecurityOpt'],
+    ['apparmor off without Kata', sandbox({ SecurityOpt: ['apparmor=unconfined'] }), 'security option: HostConfig.SecurityOpt'],
+    ['SELinux labels off', sandbox({ SecurityOpt: ['label=disable'] }), 'security option: HostConfig.SecurityOpt'],
+    ['/proc and /sys unmasked without Kata', sandbox({ MaskedPaths: [] }), 'system paths: HostConfig.MaskedPaths'],
+    ['/proc and /sys writable without Kata', sandbox({ ReadonlyPaths: [] }), 'system paths: HostConfig.ReadonlyPaths'],
+    ['every device allowed without Kata', sandbox({ DeviceCgroupRules: ['a *:* rwm'] }), 'device: HostConfig.DeviceCgroupRules'],
+    ['an unknown runtime', sandbox({ Runtime: 'io.containerd.runsc.v1' }), 'value: HostConfig.Runtime'],
+    ['a kernel setting', sandbox({ Sysctls: { 'kernel.core_pattern': '|/x' } }), 'not allowed: HostConfig.Sysctls'],
+    ['another container\'s volumes', sandbox({ VolumesFrom: ['traefik'] }), 'not allowed: HostConfig.VolumesFrom'],
+    ['a volume driver', sandbox({ VolumeDriver: 'x' }), 'not allowed: HostConfig.VolumeDriver'],
+    ['a cgroup parent', sandbox({ CgroupParent: '/' }), 'not allowed: HostConfig.CgroupParent'],
+    ['a storage option', sandbox({ StorageOpt: { size: '1T' } }), 'not allowed: HostConfig.StorageOpt'],
+    ['annotations (they can change Kata\'s hypervisor)', sandbox({ Annotations: { 'io.katacontainers.config.hypervisor.path': '/x' } }), 'not allowed: HostConfig.Annotations'],
+    ['a log driver that writes elsewhere', sandbox({ LogConfig: { Type: 'syslog', Config: { 'syslog-address': 'unixgram:///dev/log' } } }), 'value: HostConfig.LogConfig.Type'],
+    ['never killed for memory', sandbox({ OomScoreAdj: -1000 }), 'value: HostConfig.OomScoreAdj'],
+    ['a field nobody listed', sandbox({ SomethingNew: 'x' }), 'not allowed: HostConfig.SomethingNew'],
+    ['a list nobody listed, with something in it', sandbox({ SomethingNew: ['x'] }), 'not allowed: HostConfig.SomethingNew'],
+    ['a top-level field nobody listed', sandbox({}, { SomethingNew: { a: 1 } }), 'not allowed: SomethingNew'],
+    ['HostConfig in lower case (Docker reads it as HostConfig)', sandbox({}, { hostconfig: { Privileged: true } }), 'not allowed: hostconfig'],
+    ['Privileged in lower case', sandbox({ privileged: true }), 'not allowed: HostConfig.privileged'],
+
+    ['a bind of /', sandbox({ Binds: ['/:/host'] }), 'bind: HostConfig.Binds[0]'],
+    ['a bind of the Docker socket', sandbox({ Binds: ['/var/run/docker.sock:/var/run/docker.sock'] }), 'bind: HostConfig.Binds[0]'],
+    ['the Docker socket under a mount root', sandbox({ Binds: ['/var/lib/docker/docker.sock:/s'] }), 'bind: HostConfig.Binds[0]'],
+    ['a bind of /etc', sandbox({ Binds: ['/etc:/e:ro'] }), 'bind: HostConfig.Binds[0]'],
+    ['out of the sandboxes folder with ..', sandbox({ Binds: ['/srv/p9m/opt/sandboxes/../../../etc:/e'] }), 'bind: HostConfig.Binds[0]'],
+    ['the sandboxes folder itself', sandbox({ Binds: ['/srv/p9m/opt/sandboxes:/all'] }), 'bind: HostConfig.Binds[0]'],
+    ['a folder that only starts like the sandboxes folder', sandbox({ Binds: ['/srv/p9m/opt/sandboxes2/x:/x'] }), 'bind: HostConfig.Binds[0]'],
+    ['through a symlink in the sandboxes folder', sandbox({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/link:/x'] }), 'bind through a symlink: HostConfig.Binds[0]'],
+    ['a relabelling bind', sandbox({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/inner:/inner:Z'] }), 'bind: HostConfig.Binds[0]'],
+    ['a shared-propagation bind', sandbox({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/inner:/inner:rshared'] }), 'bind: HostConfig.Binds[0]'],
+    ['the runtime\'s binary, writable', helper('probe', { Binds: ['/usr/bin/sysbox-runc:/sysbox-runc'] }), 'bind: HostConfig.Binds[0]'],
+    ['another host binary as "the runtime"', helper('probe', { Binds: ['/usr/bin/sudo:/sysbox-runc:ro'] }), 'bind: HostConfig.Binds[0]'],
+    ['the backup keys, writable', helper('restic', { Mounts: [{ Type: 'bind', Source: '/srv/p9m/backup/ssh', Target: '/root/.ssh' }] }), 'bind: HostConfig.Mounts[0].Source'],
+    ['a foreign volume', sandbox({ Binds: ['nextcloud_data:/data'] }), 'volume: HostConfig.Binds[0]'],
+    ['a volume of Purgatorium\'s own stack', sandbox({ Binds: ['p9m_registry_data:/data'] }), 'volume: HostConfig.Binds[0]'],
+    ['a volume Docker would make on the way', sandbox({ Binds: ['new_volume:/data'] }), 'volume: HostConfig.Binds[0]'],
+    ['a foreign volume as a mount', sandbox({ Mounts: [{ Type: 'volume', Source: 'nextcloud_data', Target: '/data' }] }), 'volume: HostConfig.Mounts[0].Source'],
+    ['a volume that is a bind of / (driver options)', sandbox({ Mounts: [{ Type: 'volume', Source: `${SANDBOX}_x`, Target: '/m', VolumeOptions: { DriverConfig: { Name: 'local', Options: { type: 'none', o: 'bind', device: '/' } } } }] }), 'not allowed: HostConfig.Mounts[0].VolumeOptions.DriverConfig'],
+    ['a mount of /etc', sandbox({ Mounts: [{ Type: 'bind', Source: '/etc', Target: '/e', ReadOnly: true }] }), 'bind: HostConfig.Mounts[0].Source'],
+    ['a shared-propagation mount', sandbox({ Mounts: [{ Type: 'bind', Source: '/srv/p9m/opt/sandboxes/admin/p9m-X/inner', Target: '/i', BindOptions: { Propagation: 'rshared' } }] }), 'value: HostConfig.Mounts[0].BindOptions.Propagation'],
+    ['a named pipe', sandbox({ Mounts: [{ Type: 'npipe', Source: '//./pipe/docker_engine', Target: '/p' }] }), 'value: HostConfig.Mounts[0].Type'],
+    ['an image mount', sandbox({ Mounts: [{ Type: 'image', Source: 'alpine', Target: '/p' }] }), 'value: HostConfig.Mounts[0].Type'],
+    ['an anonymous volume with options', sandbox({}, { Volumes: { '/d': { x: 1 } } }), 'shape: Volumes'],
+
+    ['a foreign network to join', sandbox({}, { NetworkingConfig: { EndpointsConfig: { nextcloud_default: {} } } }), 'network: NetworkingConfig.EndpointsConfig.nextcloud_default'],
+    ['links on a network', sandbox({}, { NetworkingConfig: { EndpointsConfig: { [`${SANDBOX}_default`]: { Links: ['x:y'] } } } }), `not allowed: NetworkingConfig.EndpointsConfig.${SANDBOX}_default.Links`],
+    ['driver options on a network endpoint', sandbox({}, { NetworkingConfig: { EndpointsConfig: { [`${SANDBOX}_default`]: { DriverOpts: { a: 'b' } } } } }), `not allowed: NetworkingConfig.EndpointsConfig.${SANDBOX}_default.DriverOpts`],
+
+    ['no label at all', { Image: 'alpine', HostConfig: {} }, 'shape: Labels'],
+    ['labels that are neither a sandbox\'s nor a helper\'s', { Image: 'alpine', Labels: { a: 'b' } }, 'whose: Labels'],
+    ['a foreign project\'s name', { Image: 'alpine', Labels: { ...SANDBOX_LABELS, 'com.docker.compose.project': 'nextcloud' } }, 'whose: Labels.com.docker.compose.project'],
+    ['Purgatorium\'s own stack (posing as its registry)', { Image: 'alpine', Labels: { ...SANDBOX_LABELS, 'com.docker.compose.project': 'p9m', 'com.docker.compose.service': 'registry' } }, 'whose: Labels.com.docker.compose.project'],
+    ['a helper that also names the own stack', { Image: 'alpine', Labels: { 'p9m.helper': 'probe', 'com.docker.compose.project': 'p9m' } }, 'whose: Labels.com.docker.compose.project'],
+    ['a project that does not live in the sandboxes folder', { Image: 'alpine', Labels: { ...SANDBOX_LABELS, 'com.docker.compose.project.working_dir': '/srv/other' } }, 'whose: Labels.com.docker.compose.project'],
+    ['not an object', [], 'shape: body'],
+  ]
+  for (const [name, body, expected] of cases) {
+    it(name, async () => { expect(await refusal(checkCreate(body, host))).toBe(expected) })
+  }
+
+  it('no bind from the sandboxes folder passes when the host\'s path of it is not known', async () => {
+    const unknown = fakeHost({ hostSandboxesDir: async () => null })
+    expect(await refusal(checkCreate(sandbox({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/inner:/inner:ro'] }), unknown))).toBe('bind: HostConfig.Binds[0]')
+  })
+})
+
+describe('p9m rules: what a sandbox and a helper do get', () => {
+  const host = fakeHost()
+
+  it('Kata\'s own options, with the Kata runtime', async () => {
+    const kept = await checkCreate(sandbox({ Runtime: 'kata', CapAdd: ['ALL'], SecurityOpt: ['seccomp=unconfined', 'apparmor=unconfined'], MaskedPaths: [], ReadonlyPaths: [], DeviceCgroupRules: ['a *:* rwm'] }), host)
+    expect(kept.HostConfig).toEqual({ Runtime: 'kata', CapAdd: ['ALL'], SecurityOpt: ['seccomp=unconfined', 'apparmor=unconfined'], MaskedPaths: [], ReadonlyPaths: [], DeviceCgroupRules: ['a *:* rwm'] })
+  })
+
+  it('/dev/kvm', async () => {
+    const devices = [{ PathOnHost: '/dev/kvm', PathInContainer: '/dev/kvm', CgroupPermissions: 'rwm' }]
+    expect((await checkCreate(sandbox({ Runtime: '', Devices: devices }), host)).HostConfig).toEqual({ Devices: devices })
+  })
+
+  it('SYS_ADMIN for the backup and clone helpers, on their own images', async () => {
+    await checkCreate({ ...helper('restic', { CapAdd: ['CAP_SYS_ADMIN'] }), Image: RESTIC_IMAGE }, host)
+    await checkCreate({ ...helper('clone', { CapAdd: ['SYS_ADMIN'] }), Image: 'debian:13-slim' }, host)
+  })
+
+  it('the listed host folders', async () => {
+    await checkCreate(sandbox({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/inner:/inner:ro', '/var/lib/docker/shared:/mnt/shared:rw', `${SANDBOX}_docker_data:/var/lib/docker:rw`] }), host)
+    await checkCreate(helper('restic', { Binds: ['p9m-restic-cache:/cache'], Mounts: [
+      { Type: 'bind', Source: '/srv/backups', Target: '/repo' },
+      { Type: 'bind', Source: '/srv/p9m/backup/ssh', Target: '/root/.ssh', ReadOnly: true },
+      { Type: 'bind', Source: '/srv/p9m/opt/sandboxes/admin/p9m-X', Target: '/data/_config', ReadOnly: true },
+    ] }), host)
+    await checkCreate(helper('probe', { Binds: ['/usr/bin/sysbox-runc:/sysbox-runc:ro'] }), host)
+    await checkCreate(helper('probe', { Mounts: [{ Type: 'bind', Source: '/usr/local/bin/containerd-shim-kata-v2', Target: '/kata-shim', ReadOnly: true }] }), host)
+  })
+
+  it('a Windows drive path of Docker Desktop', async () => {
+    const desktop = fakeHost({ hostSandboxesDir: async () => 'c:/p9m/opt/sandboxes' })
+    await checkCreate(sandbox({ Runtime: '', Binds: ['C:\\p9m\\opt\\sandboxes\\admin\\p9m-X\\inner:/vm/rootfs/inner:ro'] }), desktop)
+    expect(await refusal(checkCreate(sandbox({ Runtime: '', Binds: ['C:\\Windows:/w:ro'] }), desktop))).toBe('bind: HostConfig.Binds[0]')
+  })
+
+  it('empty fields nobody listed are left out, so Docker\'s defaults apply', async () => {
+    const kept = await checkCreate(sandbox({ PidMode: '', Privileged: false, PortBindings: {}, SomethingNew: [], OtherNew: null, MaskedPaths: null }, { SomethingNew: '' }), host)
+    expect(kept.HostConfig).toEqual({ Runtime: 'sysbox-runc' })
+    expect(Object.keys(kept).sort()).toEqual(['HostConfig', 'Image', 'Labels'])
+  })
+
+  it('what it returns is what it read: a second HostConfig cannot ride along', async () => {
+    // JSON.parse keeps the last of two keys; Docker would merge both. The filter sends its own writing of what it read
+    const parsed = JSON.parse(`{"Image":"x","Labels":${JSON.stringify(SANDBOX_LABELS)},"HostConfig":{"Privileged":true},"HostConfig":{"Runtime":"sysbox-runc"}}`) as unknown
+    expect(JSON.stringify(await checkCreate(parsed, host))).not.toContain('Privileged')
+  })
+})
+
+describe('p9m rules: the other bodies', () => {
+  const host = fakeHost()
+
+  it('a command: never privileged', async () => {
+    expect(await checkExec({ Cmd: ['ls'], AttachStdout: true, Privileged: false })).toEqual({ Cmd: ['ls'], AttachStdout: true })
+    expect(await refusal(checkExec({ Cmd: ['ls'], Privileged: true }))).toBe('not allowed: Privileged')
+  })
+
+  it('in the own stack only the registry\'s garbage collection, word for word', async () => {
+    await checkRegistryExec({ Cmd: REGISTRY_GC })
+    expect(await refusal(checkRegistryExec({ Cmd: [...REGISTRY_GC, '--dry-run'] }))).toBe('own stack: Cmd')
+    expect(await refusal(checkRegistryExec({ Cmd: ['sh'] }))).toBe('own stack: Cmd')
+    expect(await refusal(checkRegistryExec({ Cmd: REGISTRY_GC, Env: ['A=b'] }))).toBe('not allowed: Env')
+    expect(await refusal(checkRegistryExec({ Cmd: REGISTRY_GC, User: 'root' }))).toBe('not allowed: User')
+  })
+
+  it('an update: cpu and memory only', async () => {
+    expect(await checkUpdate({ NanoCpus: 2e9, Memory: 1, MemorySwap: 1 })).toEqual({ NanoCpus: 2e9, Memory: 1, MemorySwap: 1 })
+    expect(await refusal(checkUpdate({ Privileged: true }))).toBe('not allowed: Privileged')
+    expect(await refusal(checkUpdate({ Devices: [{ PathOnHost: '/dev/sda' }] }))).toBe('not allowed: Devices')
+    expect(await refusal(checkUpdate({ RestartPolicy: { Name: 'always' } }))).toBe('not allowed: RestartPolicy')
+  })
+
+  it('a volume: a sandbox\'s, on the local driver, without options', async () => {
+    const labels = { 'com.docker.compose.project': SANDBOX }
+    await checkVolumeCreate({ Name: `${SANDBOX}_x`, Labels: labels }, host)
+    expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_x`, Labels: labels, DriverOpts: { type: 'none', o: 'bind', device: '/' } }, host))).toBe('not allowed: DriverOpts')
+    expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_x`, Labels: labels, Driver: 'nfs' }, host))).toBe('value: Driver')
+    expect(await refusal(checkVolumeCreate({ Name: 'x', Labels: { 'com.docker.compose.project': 'nextcloud' } }, host))).toBe('whose: Labels.com.docker.compose.project')
+    expect(await refusal(checkVolumeCreate({ Name: 'x' }, host))).toBe('whose: Labels.com.docker.compose.project')
+  })
+
+  it('a network: a sandbox\'s bridge, its addresses inside the pool', async () => {
+    const labels = { 'com.docker.compose.project': SANDBOX }
+    await checkNetworkCreate({ Name: `${SANDBOX}_default`, Labels: labels }, host)
+    await checkNetworkCreate({ Name: `${SANDBOX}_default`, Labels: labels, IPAM: { Config: [{ Subnet: '10.213.4.16/28', IPRange: '10.213.4.24/29' }] } }, host)
+    expect(await refusal(checkNetworkCreate({ Name: 'n', Labels: labels, IPAM: { Config: [{ Subnet: '192.168.1.0/24' }] } }, host))).toBe('subnet: IPAM.Config[0].Subnet')
+    expect(await refusal(checkNetworkCreate({ Name: 'n', Labels: labels, IPAM: { Config: [{ Subnet: '10.0.0.0/8' }] } }, host))).toBe('subnet: IPAM.Config[0].Subnet')
+    expect(await refusal(checkNetworkCreate({ Name: 'n', Labels: labels, Driver: 'macvlan' }, host))).toBe('value: Driver')
+    expect(await refusal(checkNetworkCreate({ Name: 'n', Labels: labels, Driver: 'host' }, host))).toBe('value: Driver')
+    expect(await refusal(checkNetworkCreate({ Name: 'n', Labels: labels, Options: { 'com.docker.network.bridge.name': 'docker0' } }, host))).toBe('not allowed: Options')
+    expect(await refusal(checkNetworkCreate({ Name: 'n', Labels: labels, IPAM: { Driver: 'x' } }, host))).toBe('value: IPAM.Driver')
+    expect(await refusal(checkNetworkCreate({ Name: 'n', Labels: labels, ConfigFrom: { Network: 'x' } }, host))).toBe('not allowed: ConfigFrom')
+    expect(await refusal(checkNetworkCreate({ Name: 'n', Labels: { 'com.docker.compose.project': 'nextcloud' } }, host))).toBe('whose: Labels.com.docker.compose.project')
+  })
+
+  it('joining a network', async () => {
+    expect(await checkNetworkJoin({ Container: 'abc', EndpointConfig: { Aliases: ['a'] } })).toEqual({ Container: 'abc', EndpointConfig: { Aliases: ['a'] } })
+    expect(await refusal(checkNetworkJoin({ Container: 'abc', EndpointConfig: { DriverOpts: { a: 'b' } } }))).toBe('not allowed: EndpointConfig.DriverOpts')
+  })
+
+  it('inPool', () => {
+    expect(inPool('10.213.0.0/28', '10.213.0.0/16')).toBe(true)
+    expect(inPool('10.213.255.240/28', '10.213.0.0/16')).toBe(true)
+    expect(inPool('10.213.0.5', '10.213.0.0/16')).toBe(true)
+    expect(inPool('10.214.0.0/28', '10.213.0.0/16')).toBe(false)
+    expect(inPool('10.212.0.0/15', '10.213.0.0/16')).toBe(false)
+    expect(inPool('fd00::/64', '10.213.0.0/16')).toBe(false)
+    expect(inPool('10.213.0.0/33', '10.213.0.0/16')).toBe(false)
+    expect(inPool(undefined, '10.213.0.0/16')).toBe(false)
+  })
+})
+
+describe('p9m rules: whose is it', () => {
+  const host = fakeHost()
+
+  it('a container: a sandbox\'s by where compose says its project lives, or a helper', async () => {
+    expect(await containerIsOurs(SANDBOX_LABELS, host)).toBe(true)
+    expect(await containerIsOurs({ 'p9m.helper': 'restic' }, host)).toBe(true)
+    expect(await containerIsOurs({}, host)).toBe(false)
+    expect(await containerIsOurs({ 'com.docker.compose.project': 'nextcloud', 'com.docker.compose.project.working_dir': '/srv/nextcloud' }, host)).toBe(false)
+    // Purgatorium's own stack, even if it were installed inside the sandboxes folder
+    expect(await containerIsOurs({ 'com.docker.compose.project': 'p9m', 'com.docker.compose.project.working_dir': '/opt/sandboxes/p9m' }, host)).toBe(false)
+    // A foreign container cannot pose as a helper by also naming a project
+    expect(await containerIsOurs({ 'p9m.helper': 'x', 'com.docker.compose.project': 'nextcloud', 'com.docker.compose.project.working_dir': '/srv/nextcloud' }, host)).toBe(false)
+    expect(await containerIsOurs({ 'com.docker.compose.project': 'x', 'com.docker.compose.project.working_dir': '/opt/sandboxes2/x' }, host)).toBe(false)
+    expect(await inOwnStack({ 'com.docker.compose.project': 'p9m' }, host)).toBe(true)
+    expect(await inOwnStack(SANDBOX_LABELS, host)).toBe(false)
+    expect(await inOwnStack({}, host)).toBe(false)
+  })
+
+  it('a volume and a network', async () => {
+    expect(await volumeIsOurs(`${SANDBOX}_x`, { 'com.docker.compose.project': SANDBOX }, host)).toBe(true)
+    expect(await volumeIsOurs('p9m-restic-cache', {}, host)).toBe(true)
+    // An anonymous volume (compose names it again when it recreates a container): only one a container of ours holds,
+    // and no container of anyone else. Every image with a VOLUME line makes such a volume, for anyone on the host
+    const users = (...labels: Labels[]) => fakeHost({ volumeUsers: async () => labels })
+    expect(await volumeIsOurs('a'.repeat(64), {}, users(SANDBOX_LABELS))).toBe(true)
+    expect(await volumeIsOurs('a'.repeat(64), { 'com.docker.volume.anonymous': '' }, users(SANDBOX_LABELS, { 'p9m.helper': 'disk-free' }))).toBe(true)
+    expect(await volumeIsOurs('a'.repeat(64), { 'com.docker.volume.anonymous': '' }, users())).toBe(false)
+    expect(await volumeIsOurs('a'.repeat(64), {}, users({ 'com.docker.compose.project': 'nextcloud', 'com.docker.compose.project.working_dir': '/srv/nextcloud' }))).toBe(false)
+    expect(await volumeIsOurs('a'.repeat(64), {}, users(SANDBOX_LABELS, {}))).toBe(false)
+    expect(await volumeIsOurs('a'.repeat(64), {}, users({ 'com.docker.compose.project': 'p9m', 'com.docker.compose.project.working_dir': '/srv/p9m' }))).toBe(false)
+    expect(await volumeIsOurs('nextcloud_data', { 'com.docker.compose.project': 'nextcloud' }, host)).toBe(false)
+    // Named like a sandbox's, but its label says whose it is
+    expect(await volumeIsOurs(`${SANDBOX}_x`, { 'com.docker.compose.project': 'nextcloud' }, host)).toBe(false)
+    expect(await volumeIsOurs('mydata', {}, host)).toBe(false)
+    expect(await networkIsOurs({ 'com.docker.compose.project': SANDBOX }, host)).toBe(true)
+    expect(await networkIsOurs({ 'com.docker.compose.project': 'p9m' }, host)).toBe(false)
+    expect(await networkIsOurs({}, host)).toBe(false)
+  })
+})
+
+describe('p9m rules: the calls', () => {
+  const name = (method: string, url: string) => { try { return routeOf(method, url).route.name } catch (err) { return err instanceof Refused ? `${err.rule}: ${err.field}` : String(err) } }
+
+  it('calls Purgatorium never makes are refused', () => {
+    for (const [method, url] of [
+      ['POST', '/build'], ['POST', '/commit'], ['POST', '/images/load'], ['DELETE', '/images/alpine'], ['POST', '/images/alpine/tag'], ['POST', '/images/alpine/push'],
+      ['POST', '/containers/prune'], ['POST', '/volumes/prune'], ['POST', '/networks/prune'], ['POST', '/images/prune'], ['POST', '/system/prune'],
+      ['PUT', '/containers/abc/archive'], ['GET', '/containers/abc/archive'], ['GET', '/containers/abc/export'], ['GET', '/containers/abc/changes'],
+      ['GET', '/events'], ['POST', '/session'], ['POST', '/grpc'], ['GET', '/plugins'], ['POST', '/swarm/init'], ['GET', '/secrets'], ['GET', '/configs'],
+      ['POST', '/containers/abc/pause'], ['GET', '/containers/abc/top'], ['POST', '/auth'], ['GET', '/system/df'], ['GET', '/images/json'],
+    ]) expect(name(method, url), `${method} ${url}`).toMatch(/^call: /)
+  })
+
+  it('a path Docker would read as another call is refused', () => {
+    expect(name('GET', '/images/../containers/abc/json')).toBe('path: path')
+    expect(name('GET', '/containers/./abc/json')).toBe('path: path')
+    expect(name('GET', '/containers//abc/json')).toBe('path: path')
+    expect(name('GET', '/containers/%2e%2e/version')).toBe('path: path')
+    expect(name('GET', '/containers/../version')).toBe('path: path')
+    expect(name('GET', 'containers/json')).toBe('path: path')
+    expect(name('GET', '/containers/a b/json')).toMatch(/^call: /)
+  })
+
+  it('a query parameter that is not listed is refused', () => {
+    expect(name('POST', '/images/create?fromImage=alpine&tag=3')).toBe('/images/create')
+    expect(name('POST', '/images/create?fromSrc=http://x/y.tar')).toBe('query: fromSrc')
+    expect(name('POST', '/images/create?fromImage=a&fromSrc=-')).toBe('query: fromSrc')
+    expect(name('POST', '/containers/abc/start?checkpoint=x')).toBe('query: checkpoint')
+    expect(name('DELETE', '/containers/abc?link=1')).toBe('query: link')
+  })
+
+  it('dockerode\'s create repeats its body in the query: only the name goes on', () => {
+    const found = routeOf('POST', '/containers/create?name=x&HostConfig=%5Bobject+Object%5D&Image=y&Privileged=true')
+    expect(found.query.toString()).toBe('name=x')
+  })
+
+  it('the id, and what follows it', () => {
+    const found = routeOf('POST', '/v1.54/containers/p9m-abc-frps/stop?t=20')
+    expect(found.route).toMatchObject({ name: '/containers/{id}/stop', target: 'container', id: 'p9m-abc-frps', rest: '/stop' })
+    expect(found.query.toString()).toBe('t=20')
+    expect(routeOf('DELETE', '/volumes/p9m-abc_data').route).toMatchObject({ target: 'volume', id: 'p9m-abc_data', rest: '', removes: true })
+    expect(routeOf('POST', '/exec/abc/start').route).toMatchObject({ target: 'exec', upgrade: true })
+    expect(routeOf('GET', '/images/ghcr.io/a/b:1.2@sha256:abc/json?manifests=1').route.name).toBe('/images/{ref}/json')
+  })
+})
+
+describe('p9m rules: paths and binds as text', () => {
+  it('hostPath', () => {
+    expect(hostPath('/srv/x/')).toBe('/srv/x')
+    expect(hostPath('/')).toBe('/')
+    expect(hostPath('C:\\Users\\x')).toBe('c:/Users/x')
+    for (const bad of ['relative', '/a/../b', '/a/./b', '/a//b', '/a\nb', '', 5, null]) expect(hostPath(bad), String(bad)).toBeNull()
+  })
+
+  it('parseBind', () => {
+    expect(parseBind('/a:/b:ro')).toEqual({ source: '/a', target: '/b', options: ['ro'] })
+    expect(parseBind('vol:/b')).toEqual({ source: 'vol', target: '/b', options: [] })
+    expect(parseBind('C:\\a:/b:rw')).toEqual({ source: 'C:\\a', target: '/b', options: ['rw'] })
+    expect(parseBind('C:/a:/b')).toEqual({ source: 'C:/a', target: '/b', options: [] })
+    expect(parseBind('/a')).toBeNull()
+    expect(parseBind('/a:/b:ro:extra')).toBeNull()
+    expect(parseBind(7)).toBeNull()
+  })
+
+  it('the backup image is the one Purgatorium runs', () => { expect(RESTIC_IMAGE).toBe(RESTIC_IMAGE_USED) })
+})
+
+describe('routeOf: what follows the id', () => {
+  it('is cut after the id itself, also when the id is a piece of the word before it', () => {
+    expect(routeOf('POST', '/containers/c/stop').route.rest).toBe('/stop')
+    expect(routeOf('POST', '/v1.44/containers/containers/stop').route.rest).toBe('/stop')
+    expect(routeOf('DELETE', '/volumes/v').route.rest).toBe('')
+    expect(routeOf('POST', '/exec/e/start').route.rest).toBe('/start')
+    expect(routeOf('POST', '/containers/p9m-abc/stop').route).toMatchObject({ id: 'p9m-abc', rest: '/stop' })
+  })
+})

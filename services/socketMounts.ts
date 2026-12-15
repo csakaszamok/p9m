@@ -1,7 +1,7 @@
 /**
- * Does Traefik or Sablier still mount the Docker socket? With this release's docker-compose.yml they reach Docker
- * through docker-filter (services/dockerFilter/rules.ts). A server that kept an older file works as before, with the
- * socket (root on the host) in the container that faces the internet: said in the log at each start.
+ * Does Traefik, Sablier or Purgatorium itself still mount the Docker socket? With this release's docker-compose.yml
+ * they reach Docker through docker-filter (services/dockerFilter/rules.ts, p9mRules.ts). A server that kept an older
+ * file works as before, with the socket (root on the host) in those containers: said in the log at each start.
  */
 
 export type ProjectContainer = { service: string; mounts: string[] }
@@ -18,6 +18,13 @@ export function directSocketWarning(containers: ProjectContainer[]): string | nu
     ? [who.map(s => NAMES[s]).join(' and '), 'mount', 'either']
     : [NAMES[who[0]], 'mounts', 'it']
   return `[security] WARNING: ${subject} ${verb} the Docker socket: a break-in into ${it} gives the host. `
+    + "Download this release's docker-compose.yml, then docker compose up -d (docs: Upgrading)."
+}
+
+/** Null when Purgatorium does not mount the Docker socket itself (it reaches Docker through docker-filter's socket). */
+export function ownSocketWarning(containers: ProjectContainer[]): string | null {
+  if (!containers.some(c => c.service === 'p9m' && c.mounts.some(m => SOCKETS.has(m)))) return null
+  return '[security] WARNING: Purgatorium mounts the Docker socket: docker-filter does not check what it asks Docker (a break-in into Purgatorium gives the host). '
     + "Download this release's docker-compose.yml, then docker compose up -d (docs: Upgrading)."
 }
 

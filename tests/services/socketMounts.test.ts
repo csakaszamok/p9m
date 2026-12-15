@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { directSocketWarning, projectContainers } from '../../services/socketMounts'
+import { directSocketWarning, ownSocketWarning, projectContainers } from '../../services/socketMounts'
 
 const SOCK = '/var/run/docker.sock'
 const FIX = "Download this release's docker-compose.yml, then docker compose up -d (docs: Upgrading)."
@@ -26,6 +26,21 @@ describe('directSocketWarning: a compose file from before the Docker filter', ()
   })
   it('Docker Desktop\'s name for the socket counts too', () => {
     expect(directSocketWarning([{ service: 'traefik', mounts: ['/run/host-services/docker.proxy.sock'] }])).toContain('Traefik mounts')
+  })
+})
+
+describe('ownSocketWarning: Purgatorium itself still mounts the Docker socket', () => {
+  it('says its calls are not checked, and how to change that', () => {
+    expect(ownSocketWarning([{ service: 'p9m', mounts: [SOCK, '/opt/p9m/data'] }, { service: 'docker-filter', mounts: [SOCK] }]))
+      .toBe(`[security] WARNING: Purgatorium mounts the Docker socket: docker-filter does not check what it asks Docker (a break-in into Purgatorium gives the host). ${FIX}`)
+    expect(ownSocketWarning([{ service: 'p9m', mounts: ['/run/host-services/docker.proxy.sock'] }])).toContain('Purgatorium mounts')
+  })
+  it('nothing to say with this release\'s compose file: Purgatorium mounts the filter\'s volume, only docker-filter the socket', () => {
+    expect(ownSocketWarning([
+      { service: 'p9m', mounts: ['/var/lib/docker/volumes/p9m_docker_filter_p9m/_data', '/opt/p9m/data'] },
+      { service: 'docker-filter', mounts: [SOCK] }, { service: 'traefik', mounts: [SOCK] },
+    ])).toBeNull()
+    expect(ownSocketWarning([])).toBeNull()
   })
 })
 

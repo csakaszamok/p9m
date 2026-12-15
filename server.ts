@@ -9,9 +9,9 @@ import { errorPage, ERROR_PAGE_PATH } from "./services/errorPage";
 import { startSessionWatch } from "./services/sessionWatch";
 import { startTrafficKeepAlive } from "./services/trafficKeepAlive";
 import { openSignInWarning } from "./services/allowlist";
-import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning } from "./services/configWarnings";
+import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning } from "./services/configWarnings";
 import { leftoverDindSandboxes } from "./services/leftoverDind";
-import { directSocketWarning, projectContainers } from "./services/socketMounts";
+import { directSocketWarning, ownSocketWarning, projectContainers } from "./services/socketMounts";
 import { syncTlsConfig } from "./services/tlsConfig";
 import { migrateHostPaths } from "./services/pathMigration";
 import { migrateAppsDomain } from "./services/appsDomainMigration";
@@ -368,8 +368,11 @@ startDiskSampler();
 repoInfo();
 // OIDC with no OIDC_ALLOWED_DOMAINS / OIDC_ALLOWED_EMAILS (only with OIDC_ALLOW_ANYONE=true): anyone with an account at the provider gets in
 { const open = openSignInWarning(); if (open) console.warn(open); }
-// A docker-compose.yml from before docker-filter: Traefik (on the internet) and Sablier still hold the Docker socket
-void projectContainers().then(containers => { const direct = directSocketWarning(containers); if (direct) console.warn(direct); });
+// A docker-compose.yml from before docker-filter: Traefik (on the internet) and Sablier, or Purgatorium itself, still
+// hold the Docker socket
+void projectContainers().then(containers => { for (const warning of [directSocketWarning(containers), ownSocketWarning(containers)]) if (warning) console.warn(warning); });
+// The filter is told to let everything through
+{ const rules = dockerRulesWarning(process.env); if (rules) console.warn(rules); }
 // Sandboxes made with the removed dind runtime keep running, privileged: name them
 { const left = leftoverDindWarning(leftoverDindSandboxes()); if (left) console.warn(left); }
 // Say once which runtime new sandboxes get

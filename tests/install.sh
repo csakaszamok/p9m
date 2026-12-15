@@ -66,9 +66,9 @@ if ! up_out=$(docker compose up -d --quiet-pull 2>&1); then
   fail "up failed"
 fi
 [ "$(docker compose ps -a --format '{{.ExitCode}}' p9m-init)" = 0 ] && pass "p9m-init exited 0" || fail "p9m-init"
-# Traefik and Sablier start only after docker-filter is healthy (they reach Docker through it, not the socket)
+# Traefik, Sablier and Purgatorium start only after docker-filter is healthy (they reach Docker through it, not the socket)
 [ "$(docker compose ps --format '{{.Health}}' docker-filter)" = healthy ] && pass "docker-filter is healthy" || { docker compose logs docker-filter; fail "docker-filter"; }
-for svc in traefik sablier; do
+for svc in traefik sablier p9m; do
   mounts=$(docker inspect --format '{{range .Mounts}}{{println .Source}}{{end}}' "$(docker compose ps -q "$svc")")
   grep -q 'docker\.sock$' <<<"$mounts" && fail "$svc mounts the Docker socket" || pass "$svc does not mount the Docker socket"
 done

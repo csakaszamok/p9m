@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { CLONE_IMAGE } from '../../services/dockerFilter/p9mRules'
 // @ts-expect-error a plain .mjs script
 import { unpackScript, packArgs, SECRETS_IN_DOCKER_DATA, imageProblem, volumeExcludes, portsOfCopy } from '../../scripts/clone-sandbox.mjs'
 
@@ -24,6 +25,12 @@ describe('the tar that saves a volume', () => {
     expect(args).toContain('--sparse')
     expect(args).toContain('--exclude=./claude_secrets')
     expect(args).toContain('--exclude=./volumes/claude_secrets')
+  })
+
+  it('its container says what it is (p9m.helper=clone): docker-filter gives SYS_ADMIN to that helper only, on the image its rules name', () => {
+    const args: string[] = packArgs('p9m-a_docker_data', [])
+    expect(args.slice(0, 4)).toEqual(['run', '--rm', '--label', 'p9m.helper=clone'])
+    expect(args).toContain(CLONE_IMAGE)
   })
 
   it('leaves out the secrets of docker_data, and a VM disk\'s apt cache, /var/tmp and journal', () => {

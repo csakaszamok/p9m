@@ -17,7 +17,9 @@ services:
       - "${P9M_API_BIND:-127.0.0.1}:8081:3000"
     volumes:
       - ./data:/app/data
-      - /var/run/docker.sock:/var/run/docker.sock
+      # Docker through docker-filter, which checks every call (services/dockerFilter/p9mRules.ts; docs/security.md).
+      # Its socket folder over /run, where /var/run points: the socket is where the host's used to be
+      - docker_filter_p9m:/run:ro
       # The host's cgroups, read-only: each sandbox's CPU and memory, its inner containers included (Docker's stats
       # of a sysbox sandbox leave them out)
       - /sys/fs/cgroup:/host/sys/fs/cgroup:ro
@@ -82,6 +84,9 @@ services:
       BACKUP_KEEP_DELETED: ${BACKUP_KEEP_DELETED:-30d}
       BACKUP_MAX_STOP: ${BACKUP_MAX_STOP:-30m}
       API_TITLE: "Purgatorium API"
+      # What docker-filter does with a Docker call of Purgatorium's that its rules do not allow: enforce (refuse it),
+      # report (let it through, log it), off (check nothing). Purgatorium only reads it to warn at start
+      DOCKER_RULES: ${DOCKER_RULES:-enforce}
       # Host path of ./opt/sandboxes; override only if auto-detect fails (e.g. HOST_SANDBOXES_DIR=C:/m/docker/.../opt/sandboxes).
       HOST_SANDBOXES_DIR: ${HOST_SANDBOXES_DIR:-}
       # How often to look for sandboxes to put into deep sleep (e.g. 30s, 1m, 1h)
@@ -133,6 +138,9 @@ services:
     dns_opt:
       - timeout:1
       - attempts:2
+    depends_on:
+      docker-filter:
+        condition: service_healthy
     labels:
       traefik.enable: "true"
       # The UI, and the users' address (USER_HOST, sbx.<HOST_DOMAIN> when empty)
@@ -215,9 +223,10 @@ services:
         condition: service_completed_successfully
         restart: true
 
-  # The only container beside Purgatorium that holds the Docker socket, and it has no network: Traefik and Sablier
-  # reach Docker through it, each over its own Unix socket, and get only the calls and the fields they need
-  # (services/dockerFilter/rules.ts; docs/security.md). A break-in into either no longer gives the host.
+  # The only container that holds the Docker socket, and it has no network: Traefik, Sablier and Purgatorium reach
+  # Docker through it, each over its own Unix socket. Traefik and Sablier get only the calls and the fields they need
+  # (services/dockerFilter/rules.ts); what Purgatorium asks Docker to create is read first: no privileged container, no
+  # host folder but the listed ones, nothing done to containers that are not its own (p9mRules.ts; docs/security.md).
   docker-filter:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.21.28}
     entrypoint: ["node_modules/.bin/tsx", "services/dockerFilter/main.ts"]
@@ -225,6 +234,16 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - docker_filter_traefik:/run/docker-filter/traefik
       - docker_filter_sablier:/run/docker-filter/sablier
+      - docker_filter_p9m:/run/docker-filter/p9m
+      # Read-only: which sandboxes there are, and that no bind Purgatorium asks for goes through a symlink
+      - ./opt/sandboxes:/opt/sandboxes:ro
+    environment:
+      DOCKER_RULES: ${DOCKER_RULES:-enforce}
+      # As Purgatorium gets them: the host folders a container of its may mount, and where Kata sandboxes get a subnet
+      HOST_MOUNT_ROOTS: ${HOST_MOUNT_ROOTS:-}
+      BACKUP_REPOSITORY: ${BACKUP_REPOSITORY:-}
+      SANDBOX_SUBNET_POOL: ${SANDBOX_SUBNET_POOL:-}
+      HOST_SANDBOXES_DIR: ${HOST_SANDBOXES_DIR:-}
     network_mode: none
     read_only: true
     # tsx keeps its compile cache there
@@ -232,8 +251,8 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
-      # Plain node, no call to Docker: both sockets take a connection
-      test: ["CMD", "node", "services/dockerFilter/check.cjs", "/run/docker-filter/traefik/docker.sock", "/run/docker-filter/sablier/docker.sock"]
+      # Plain node, no call to Docker: each socket takes a connection
+      test: ["CMD", "node", "services/dockerFilter/check.cjs", "/run/docker-filter/traefik/docker.sock", "/run/docker-filter/sablier/docker.sock", "/run/docker-filter/p9m/docker.sock"]
       interval: 10s
       timeout: 10s
       retries: 6
@@ -366,6 +385,7 @@ volumes:
   registry_conf:
   docker_filter_traefik:
   docker_filter_sablier:
+  docker_filter_p9m:
 
 networks:
   traefik-net:

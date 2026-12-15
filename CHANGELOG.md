@@ -4,6 +4,19 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+Upgrading: **download this release's `docker-compose.yml`** (see [Upgrading](docs/upgrading.md#to-purgatorium-without-the-docker-socket)), then `docker compose pull && docker compose up -d`. If `.env` sets `P9M_VERSION`, set it to this release or later first. Purgatorium, `docker-filter`, Traefik and Sablier are recreated (a few seconds without the web interface and routes, open terminals drop; sandboxes keep running, none is recreated). A server that keeps its old `docker-compose.yml` works as before, with the Docker socket still in Purgatorium: it says so in its log at each start, and `check-host.sh` lists it. Nothing to do in the Claude desktop app.
+
+### Security
+
+- **Purgatorium no longer mounts the Docker socket.** That socket is root on the host, so a break-in into Purgatorium (a bug in the web service, a dependency) was root there with one call. It now reaches Docker through `docker-filter`, over its own socket, and the filter reads every call first: no privileged container, no host network or pid namespace, no device but `/dev/kvm`, no capability outside the listed cases, never the Docker socket, a host folder only inside the sandboxes folder (no symlink on the way), `HOST_MOUNT_ROOTS`, the local backup folder or a runtime's binary; only a sandbox's containers and Purgatorium's helpers can be created; containers and volumes that are not a sandbox's (other software on the host, Traefik, the filter itself) cannot be stopped, removed, entered or mounted; build, commit, image load, plugins, swarm, file download, prune and the event stream are refused. A refused call gets 403 with the rule's name, changes nothing and is logged by the filter. **This needs the new `docker-compose.yml`.** What the rules do not cover is listed in [Security](docs/security.md): Purgatorium still owns the sandboxes; the backup helpers keep `CAP_SYS_ADMIN`; a symlink swapped in the sandboxes folder between check and mount; the folders you name in `HOST_MOUNT_ROOTS`.
+- `DOCKER_RULES` in `.env`: `enforce` (default), `report` (refuse nothing, log what would be refused) or `off`. For a custom runtime that asks for more than the built-in ones, or to find out why something is refused. Purgatorium warns at start while it is not `enforce`, and `check-host.sh` lists it.
+
+### Changed
+
+- A sandbox left from the removed `dind` runtime cannot be made again after a deep sleep while the rules are enforced (it ran privileged); it sleeps and wakes as before.
+- Every throw-away container Purgatorium starts carries a `p9m.helper` label saying what it is for (the volume export, the Traefik nudge, the mount-options and runtime-version checks, a copy's tar).
+- `docker-filter` starts without a socket for Purgatorium when the `docker-compose.yml` is an older one (it has no volume for it), so Traefik and Sablier keep theirs.
+
 ## [0.21.28] - 2026-12-15
 
 Upgrading from 0.21.27: `docker compose pull && docker compose up -d`. If `.env` names `dind` (`ALLOWED_RUNTIMES=sysbox,dind` on earlier Windows installs, or `DEFAULT_RUNTIME=dind`), take it out: the runtime is gone, and until then the name counts for nothing. No sandbox is recreated; one made with `dind` earlier keeps running as it is. Nothing to do in the Claude desktop app.

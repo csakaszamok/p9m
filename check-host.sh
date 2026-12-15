@@ -453,22 +453,26 @@ if [ -f .env ]; then
   fi
   if $api_open; then insecure "the API port 8081 is open to every network, as plain HTTP: tokens and passwords cross it unencrypted" "P9M_API_BIND=127.0.0.1 (or empty, with the docker-compose.yml of 0.14.0 or later) in .env, then docker compose up -d"
   else ok "the API port 8081 listens on this machine only (P9M_API_BIND)"; fi
-  # A docker-compose.yml from before the Docker filter: Traefik (on the internet) and Sablier hold the socket itself
+  # A docker-compose.yml from before the Docker filter: Traefik (on the internet), Sablier or Purgatorium hold the socket itself
   if $docker_ok; then
     direct=false
-    for svc in traefik sablier; do
+    for svc in traefik sablier p9m; do
       for id in $(docker ps -q --filter "label=com.docker.compose.service=$svc" 2>/dev/null); do
         if docker inspect --format '{{range .Mounts}}{{println .Source}}{{end}}' "$id" 2>/dev/null \
           | grep -qxE '/var/run/docker\.sock|/run/docker\.sock|/run/host-services/docker\.proxy\.sock'; then
           direct=true
-          case "$svc" in traefik) who=Traefik ;; *) who=Sablier ;; esac
+          case "$svc" in traefik) who=Traefik ;; sablier) who=Sablier ;; *) who=Purgatorium ;; esac
           insecure "$who mounts the Docker socket: a break-in into it gives the host" "download the docker-compose.yml of this release, then docker compose up -d"
         fi
       done
     done
     if ! $direct && [ -n "$(docker ps -q --filter label=com.docker.compose.service=docker-filter 2>/dev/null)" ]; then
-      ok "Traefik and Sablier reach Docker through docker-filter, not the socket"
+      ok "Traefik, Sablier and Purgatorium reach Docker through docker-filter, not the socket"
     fi
+    case "$(env_get DOCKER_RULES)" in
+      report) insecure "DOCKER_RULES=report: docker-filter refuses nothing Purgatorium asks Docker (it only logs it)" "DOCKER_RULES=enforce (or remove the line) in .env, then docker compose up -d" ;;
+      off) insecure "DOCKER_RULES=off: docker-filter checks nothing Purgatorium asks Docker" "DOCKER_RULES=enforce (or remove the line) in .env, then docker compose up -d" ;;
+    esac
   fi
   case "$(env_get ADMIN_LOGIN | tr 'A-Z' 'a-z' | tr -d ' ')" in
     on|true|1|yes) insecure "ADMIN_LOGIN is on: the admin can sign in with a password" "it is for emergencies: ADMIN_LOGIN=off once you are done, then docker compose up -d" ;;

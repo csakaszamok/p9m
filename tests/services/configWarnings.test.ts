@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning } from '../../services/configWarnings'
+import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning } from '../../services/configWarnings'
 
 describe('backups', () => {
   it('warns when a repository has no password', () => {
@@ -129,5 +129,19 @@ describe('hostMountWarnings', () => {
 describe('insecureConfigWarnings: .env.example admin token', () => {
   it('warns when ADMIN_TOKEN is the .env.example placeholder', () => {
     expect(insecureConfigWarnings({ ADMIN_TOKEN: 'change-me-to-a-strong-secret' }).some(w => w.includes('ADMIN_TOKEN'))).toBe(true)
+  })
+})
+
+describe('dockerRulesWarning: docker-filter is told not to refuse', () => {
+  it('nothing to say when the rules are enforced (the default, and any value it does not know)', () => {
+    expect(dockerRulesWarning({})).toBeNull()
+    expect(dockerRulesWarning({ DOCKER_RULES: 'enforce' })).toBeNull()
+    expect(dockerRulesWarning({ DOCKER_RULES: 'Off' })).toBeNull()
+  })
+  it('report: nothing is refused, only logged', () => {
+    expect(dockerRulesWarning({ DOCKER_RULES: 'report' })).toBe('[security] WARNING: DOCKER_RULES=report: docker-filter refuses nothing Purgatorium asks Docker, it only logs what it would refuse (a break-in into Purgatorium gives the host). Set DOCKER_RULES=enforce (or remove the line) once you no longer need it.')
+  })
+  it('off: nothing is checked', () => {
+    expect(dockerRulesWarning({ DOCKER_RULES: 'off' })).toBe('[security] WARNING: DOCKER_RULES=off: docker-filter checks nothing Purgatorium asks Docker (a break-in into Purgatorium gives the host). Set DOCKER_RULES=enforce (or remove the line) once you no longer need it.')
   })
 })

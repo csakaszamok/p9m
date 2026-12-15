@@ -3,6 +3,7 @@ import { adminLoginEnabled } from './loginGuard'
 import { openSignInWarning } from './allowlist'
 import { publicPullOn } from './registryAccess'
 import { backupWarnings } from './backup/config'
+import { modeOf } from './dockerFilter/p9mProxy'
 
 /**
  * Local-dev defaults that must not survive into a publicly reachable
@@ -35,6 +36,14 @@ export function insecureConfigWarnings(env: NodeJS.ProcessEnv = process.env): st
   }
   warnings.push(...backupWarnings(env))
   return warnings
+}
+
+/** DOCKER_RULES=report or off: docker-filter lets through everything Purgatorium asks Docker. Null: enforced. */
+export function dockerRulesWarning(env: NodeJS.ProcessEnv = process.env): string | null {
+  const mode = modeOf(env.DOCKER_RULES)
+  if (mode === 'enforce') return null
+  const what = mode === 'report' ? 'refuses nothing Purgatorium asks Docker, it only logs what it would refuse' : 'checks nothing Purgatorium asks Docker'
+  return `[security] WARNING: DOCKER_RULES=${mode}: docker-filter ${what} (a break-in into Purgatorium gives the host). Set DOCKER_RULES=enforce (or remove the line) once you no longer need it.`
 }
 
 /** Sandboxes made with the removed dind runtime: they keep running from their own compose file, privileged. Null: none. */

@@ -37,6 +37,7 @@ describe('sysboxVersion', () => {
     host({ runc: { path: 'runc' }, 'sysbox-runc': { path: '/opt/bin/sysbox-runc' } }, '0.7.1')
     expect(await sysboxVersion()).toEqual([0, 7, 1])
     expect(execFile.mock.calls[1][1]).toContain('/opt/bin/sysbox-runc:/sysbox-runc:ro')
+    expect(execFile.mock.calls[1][1].slice(0, 4)).toEqual(['run', '--rm', '--label', 'p9m.helper=sysbox-version'])
   })
   it('a bare name in the list is in /usr/bin', async () => {
     host({ 'sysbox-runc': { path: 'sysbox-runc' } }, '0.7.1')

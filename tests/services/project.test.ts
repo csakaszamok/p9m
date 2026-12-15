@@ -53,7 +53,7 @@ describe('project helpers', () => {
 
   it('nudges Traefik with a throwaway container (start/die events)', async () => {
     await nudgeTraefik()
-    expect(calls).toEqual([['docker', 'run', '--rm', '--network', 'none', 'ghcr.io/csakaszamok/alpine:3.22', 'true']])
+    expect(calls).toEqual([['docker', 'run', '--rm', '--label', 'p9m.helper=nudge', '--network', 'none', 'ghcr.io/csakaszamok/alpine:3.22', 'true']])
   })
 
   it('lists project volumes by label', async () => {
@@ -65,6 +65,7 @@ describe('project helpers', () => {
     const dest = path.join(os.tmpdir(), `p9m-export-${process.pid}.tgz`)
     await exportVolume('p9m-a_docker_data', dest, ['./volumes/claude_secrets'])
     expect(calls.at(-1)!.slice(-7)).toEqual(['tar', 'czf', '-', '--exclude=./volumes/claude_secrets', '-C', '/data', '.'])
+    expect(calls.at(-1)!.slice(0, 5)).toEqual(['docker', 'run', '--rm', '--label', 'p9m.helper=export'])
     await exportVolume('p9m-a_frps', dest)
     expect(calls.at(-1)!.slice(-6)).toEqual(['tar', 'czf', '-', '-C', '/data', '.'])
   })
