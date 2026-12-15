@@ -58,7 +58,13 @@ cp "$repo/.env.example" "$dir/.env.example"   # what setup.sh copies when P9M_RE
 cd "$dir"
 bash setup.sh >/dev/null && rm .env.example
 printf 'P9M_VERSION=%s\n' "$TAG" >> .env
-docker compose up -d --quiet-pull >/dev/null 2>&1 || { docker compose ps -a; docker compose logs p9m-init; fail "up failed"; }
+# compose's own words are kept: without them a failed up says only which container did not start, not why
+if ! up_out=$(docker compose up -d --quiet-pull 2>&1); then
+  echo "$up_out" | tail -40
+  docker compose ps -a
+  docker compose logs --no-color --tail=40 p9m-init docker-filter traefik sablier 2>&1 || true
+  fail "up failed"
+fi
 [ "$(docker compose ps -a --format '{{.ExitCode}}' p9m-init)" = 0 ] && pass "p9m-init exited 0" || fail "p9m-init"
 # Traefik and Sablier start only after docker-filter is healthy (they reach Docker through it, not the socket)
 [ "$(docker compose ps --format '{{.Health}}' docker-filter)" = healthy ] && pass "docker-filter is healthy" || { docker compose logs docker-filter; fail "docker-filter"; }
