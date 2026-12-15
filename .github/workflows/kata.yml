@@ -155,8 +155,14 @@ jobs:
           r=$(sudo setpriv --reuid=65534 --regid=65534 --clear-groups stat "$keys/suidid" 2>&1 || true)
           echo "an unprivileged host user: $r"
           echo "$r" | grep -q 'Permission denied' || { echo "an unprivileged host user reached the guest's setuid file"; exit 1; }
-          # Purgatorium's own check for a read-write host folder (services/hostMounts.ts) sees both flags
-          docker compose exec -T p9m node_modules/.bin/tsx -e "import('./services/hostMounts').then(async m => { const o = await m.hostMountOptions('/var/lib/docker'); console.log('hostMountOptions', o); process.exit(o.includes('nosuid') && o.includes('nodev') ? 0 : 1) })"
+          # Purgatorium's own check for a read-write host folder (services/hostMounts.ts) sees both flags. Its helper binds
+          # the folder, which docker-filter allows only for a folder the operator named: one on the data root, named in
+          # HOST_MOUNT_ROOTS (Purgatorium and the filter are recreated with it)
+          sudo mkdir -p /var/lib/docker/p9m-test-mounts
+          printf '\nHOST_MOUNT_ROOTS=/var/lib/docker/p9m-test-mounts\n' >> .env
+          docker compose up -d --wait docker-filter p9m
+          for i in $(seq 1 60); do curl -sf -o /dev/null -H "Authorization: Bearer $P9M_TOKEN" http://localhost:8081/sandboxes && break; sleep 2; done
+          docker compose exec -T p9m node_modules/.bin/tsx -e "import('./services/hostMounts').then(async m => { const o = await m.hostMountOptions('/var/lib/docker/p9m-test-mounts'); console.log('hostMountOptions', o); process.exit(o.includes('nosuid') && o.includes('nodev') ? 0 : 1) })"
 
       - name: tests/new-sandbox.sh (made as the UI makes it; running in the list and its details, not restarting)
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'new-sandbox.sh'
