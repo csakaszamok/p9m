@@ -113,9 +113,10 @@ describe('auditTick and startAudit', () => {
     const w = await fill()
     expect(w.head().seq).toBe(7)
     process.env.AUDIT_DIR = dir
+    setAuditWriterForTests(w)
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     auditTick(new Date('2026-12-15T12:00:00Z'))
-    await new Promise(r => setTimeout(r, 100))
+    await w.idle()
     expect(log).toHaveBeenCalledWith(expect.stringMatching(/^\[audit\] head: seq 7 hash [0-9a-f]{64}$/))
     const lines = fs.readFileSync(path.join(dir, fs.readdirSync(dir).sort().pop()!), 'utf8').trim().split('\n').map(l => JSON.parse(l))
     const pruned = lines.filter(e => e.action === 'audit.pruned')
@@ -135,5 +136,65 @@ describe('auditTick and startAudit', () => {
     process.env.AUDIT_LOG = 'off'
     startAudit()
     expect(log.mock.calls).toEqual([['[audit] off (AUDIT_LOG)']])
+  })
+
+  it('does not prune when the log cannot be opened', async () => {
+    await fill()
+    fs.rmSync(path.join(dir, '2026-12.jsonl'))
+    fs.mkdirSync(path.join(dir, '2026-12.jsonl'))               // the newest "file" is a directory: the writer cannot open
+    process.env.AUDIT_DIR = dir
+    setAuditWriterForTests(null)
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    auditTick(new Date('2026-12-15T12:00:00Z'))
+    expect(fs.readdirSync(dir)).toEqual(['2025-10.jsonl', '2025-11.jsonl', '2026-12.jsonl'])
+    expect(log).not.toHaveBeenCalled()
+  })
+})
+
+describe('the newest file and odd files', () => {
+  const now = new Date('2026-12-15T12:00:00Z')
+
+  it('never removes the newest month file, however old, and the chain continues after a tick and a restart', async () => {
+    let clock = new Date('2026-10-05T10:00:00Z')
+    const w = createAuditWriter({ dir, now: () => clock })
+    await w.record(input(1))
+    clock = new Date('2026-11-05T10:00:00Z')
+    await w.record(input(2))
+    expect(pruneAudit(dir, DAY, now).map(r => r.file)).toEqual(['2026-10.jsonl'])
+    expect(fs.readdirSync(dir)).toEqual(['2026-11.jsonl'])
+    process.env.AUDIT_DIR = dir
+    setAuditWriterForTests(w)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    process.env.AUDIT_KEEP = '1d'
+    auditTick(now)
+    await w.idle()
+    expect(fs.readdirSync(dir)).toEqual(['2026-11.jsonl'])
+    const w2 = createAuditWriter({ dir, now: () => now })
+    const e = await w2.record(input(3))
+    expect(e!.seq).toBe(3)                                      // 2026-10 went in the direct call (no event), 2026-11 stayed
+    expect(verifyAudit(dir)).toMatchObject({ ok: true, after_prune: true })
+  })
+
+  it('keeps a file with no readable event and says so', () => {
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, '2025-01.jsonl'), 'garbage\n')
+    fs.writeFileSync(path.join(dir, '2025-02.jsonl'), '')
+    fs.writeFileSync(path.join(dir, '2026-12.jsonl'), '')
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(pruneAudit(dir, DAY, now)).toEqual([])
+    expect(fs.readdirSync(dir)).toEqual(['2025-01.jsonl', '2025-02.jsonl', '2026-12.jsonl'])
+    expect(err).toHaveBeenCalledWith('[audit] cannot prune 2025-01.jsonl: no readable event')
+    expect(err).toHaveBeenCalledWith('[audit] cannot prune 2025-02.jsonl: no readable event')
+  })
+
+  it('ignores a name with a month or year that cannot be', () => {
+    fs.mkdirSync(dir, { recursive: true })
+    for (const n of ['2026-13.jsonl', '2026-00.jsonl', '1969-12.jsonl']) fs.writeFileSync(path.join(dir, n), '')
+    fs.writeFileSync(path.join(dir, '2020-01.jsonl'), '')
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    pruneAudit(dir, DAY, now)
+    expect(fs.readdirSync(dir)).toHaveLength(4)
+    expect(err).not.toHaveBeenCalledWith(expect.stringContaining('2026-13'))
   })
 })

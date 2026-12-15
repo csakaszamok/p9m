@@ -33,8 +33,9 @@ function summary(file: string): { first_seq: number; last_seq: number; last_hash
 }
 
 /**
- * Removes the month files whose whole month ended more than keepMs before now (UTC); never the current month's.
- * Returns what was removed. A file that cannot be read or removed is logged and left.
+ * Removes the month files whose whole month ended more than keepMs before now (UTC); never the current month's and
+ * never the newest file there is (it holds the writer's head, and the clock may be wrong). Returns what was removed.
+ * A file that cannot be read, holds no event or cannot be removed is logged and left.
  */
 export function pruneAudit(dir: string, keepMs: number | null, now: Date): Pruned[] {
   if (keepMs === null || !(keepMs > 0)) return []
@@ -43,22 +44,27 @@ export function pruneAudit(dir: string, keepMs: number | null, now: Date): Prune
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log(`cannot prune ${dir}`, err)
     return []
   }
+  const months = names.filter(n => validMonth(MONTH_FILE.exec(n))).sort()
   const removed: Pruned[] = []
-  for (const name of names.sort()) {
-    const m = MONTH_FILE.exec(name)
-    if (!m) continue
+  for (const name of months.slice(0, -1)) {
+    const m = MONTH_FILE.exec(name)!
     const end = Date.UTC(+m[1], +m[2], 1)                       // the first instant of the next month
     if (now.getTime() - end <= keepMs || end > now.getTime()) continue
     const file = path.join(dir, name)
     try {
       const s = summary(file)
+      if (!s) { log(`cannot prune ${name}`, new Error('no readable event')); continue }
       fs.unlinkSync(file)
-      if (s) removed.push({ file: name, ...s })
+      removed.push({ file: name, ...s })
     } catch (err) {
       log(`cannot prune ${name}`, err)
     }
   }
   return removed
+}
+
+function validMonth(m: RegExpExecArray | null): boolean {
+  return !!m && +m[1] >= 1970 && +m[2] >= 1 && +m[2] <= 12
 }
 
 function log(what: string, err: unknown): void {

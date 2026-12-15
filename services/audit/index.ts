@@ -69,7 +69,8 @@ let timer: ReturnType<typeof setInterval> | null = null
 export function auditTick(now: Date = new Date()): void {
   try {
     const head = auditHead()
-    if (head) console.log(head.seq === 0 ? '[audit] head: empty' : `[audit] head: seq ${head.seq} hash ${head.hash}`)
+    if (!head) return                                           // the log cannot be opened: a pruned file would go unrecorded
+    console.log(head.seq === 0 ? '[audit] head: empty' : `[audit] head: seq ${head.seq} hash ${head.hash}`)
     for (const p of pruneAudit(auditDir(), parseKeep(process.env.AUDIT_KEEP).ms, now)) {
       void recordEvent({ action: 'audit.pruned', outcome: 'ok', channel: 'system', actor: SYSTEM, detail: { ...p } })
     }
