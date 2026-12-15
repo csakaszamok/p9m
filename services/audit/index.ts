@@ -2,6 +2,7 @@ import { createAuditWriter } from './writer'
 import type { AuditWriter } from './writer'
 import { SYSTEM } from './event'
 import type { AuditEvent, EventInput } from './event'
+import { parseKeep, pruneAudit } from './retention'
 
 export function auditDir(): string {
   return process.env.AUDIT_DIR ?? '/app/data/audit'
@@ -59,4 +60,27 @@ export function auditHead(): { seq: number; hash: string } | null {
 export function setAuditWriterForTests(w: AuditWriter | null): void {
   writer = w
   closed = null
+}
+
+const DAY_MS = 24 * 3_600_000
+let timer: ReturnType<typeof setInterval> | null = null
+
+/** Logs the newest seq and hash, then prunes the month files past AUDIT_KEEP, one audit.pruned event for each. Never throws. */
+export function auditTick(now: Date = new Date()): void {
+  try {
+    const head = auditHead()
+    if (head) console.log(head.seq === 0 ? '[audit] head: empty' : `[audit] head: seq ${head.seq} hash ${head.hash}`)
+    for (const p of pruneAudit(auditDir(), parseKeep(process.env.AUDIT_KEEP).ms, now)) {
+      void recordEvent({ action: 'audit.pruned', outcome: 'ok', channel: 'system', actor: SYSTEM, detail: { ...p } })
+    }
+  } catch (err) {
+    try { console.error(`[audit] daily tick failed: ${err instanceof Error ? err.message : String(err)}`) } catch { /* never mind */ }
+  }
+}
+
+/** Opens the log, runs the tick now and every 24 hours. */
+export function startAudit(): void {
+  if (!auditOn()) { console.log('[audit] off (AUDIT_LOG)'); return }
+  auditTick()
+  if (!timer) timer = setInterval(() => auditTick(), DAY_MS).unref()
 }

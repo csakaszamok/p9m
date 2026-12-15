@@ -3,6 +3,7 @@ import { adminLoginEnabled } from './loginGuard'
 import { openSignInWarning } from './allowlist'
 import { publicPullOn } from './registryAccess'
 import { backupWarnings } from './backup/config'
+import { parseKeep } from './audit/retention'
 import { modeOf } from './dockerFilter/p9mProxy'
 
 /**
@@ -35,6 +36,14 @@ export function insecureConfigWarnings(env: NodeJS.ProcessEnv = process.env): st
     if (named(env[key])) warnings.push(`WARNING: ${key} names dind: the dind runtime was removed (its sandboxes ran privileged). Remove it from ${key}${key === 'DEFAULT_RUNTIME' ? ': until then it counts as auto' : ': it counts for nothing there'}.`)
   }
   warnings.push(...backupWarnings(env))
+  return warnings
+}
+
+/** AUDIT_KEEP that is not a duration or forever, and AUDIT_LOG=off. */
+export function auditWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
+  const warnings: string[] = []
+  if (parseKeep(env.AUDIT_KEEP).invalid) warnings.push(`WARNING: AUDIT_KEEP: "${env.AUDIT_KEEP}" is not a duration: 365d is used.`)
+  if ((env.AUDIT_LOG ?? '').trim().toLowerCase() === 'off') warnings.push('WARNING: AUDIT_LOG is off: nothing records who does what on this server.')
   return warnings
 }
 

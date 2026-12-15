@@ -11,3 +11,4 @@ export interface VerifyResult {
 export function canonical(value: unknown): string
 export function hashOf(prev: string, withoutHash: object): string
 export function verifyAuditDir(dir: string): VerifyResult
+export function eachLine(file: string, onLine: (text: string) => boolean | void): void

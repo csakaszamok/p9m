@@ -25,7 +25,7 @@ export const canonical = value => JSON.stringify(sorted(value))
 export const hashOf = (prev, withoutHash) => crypto.createHash('sha256').update(prev + '\n' + canonical(withoutHash)).digest('hex')
 
 // Calls onLine(text) for every line of the file, reading it in 64 KiB chunks (a file is never held whole).
-function eachLine(file, onLine) {
+export function eachLine(file, onLine) {
   const fd = fs.openSync(file, 'r')
   try {
     const chunk = Buffer.alloc(64 * 1024)

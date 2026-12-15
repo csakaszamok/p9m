@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning } from '../../services/configWarnings'
+import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings } from '../../services/configWarnings'
 
 describe('backups', () => {
   it('warns when a repository has no password', () => {
@@ -143,5 +143,20 @@ describe('dockerRulesWarning: docker-filter is told not to refuse', () => {
   })
   it('off: nothing is checked', () => {
     expect(dockerRulesWarning({ DOCKER_RULES: 'off' })).toBe('[security] WARNING: DOCKER_RULES=off: docker-filter checks nothing Purgatorium asks Docker (a break-in into Purgatorium gives the host). Set DOCKER_RULES=enforce (or remove the line) once you no longer need it.')
+  })
+})
+
+describe('auditWarnings', () => {
+  it('nothing to say by default, with forever or a duration', () => {
+    expect(auditWarnings({})).toEqual([])
+    expect(auditWarnings({ AUDIT_KEEP: 'forever', AUDIT_LOG: 'on' })).toEqual([])
+    expect(auditWarnings({ AUDIT_KEEP: '90d' })).toEqual([])
+  })
+  it('names an AUDIT_KEEP that is not a duration', () => {
+    expect(auditWarnings({ AUDIT_KEEP: 'abc' })).toEqual(['WARNING: AUDIT_KEEP: "abc" is not a duration: 365d is used.'])
+    expect(auditWarnings({ AUDIT_KEEP: '0d' })).toHaveLength(1)
+  })
+  it('says when the log is off', () => {
+    expect(auditWarnings({ AUDIT_LOG: 'off' })).toEqual(['WARNING: AUDIT_LOG is off: nothing records who does what on this server.'])
   })
 })

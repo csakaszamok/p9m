@@ -2,6 +2,7 @@ import { appsDomain } from "./services/domains";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { recoverBackups } from "./services/backup/run";
 import { startBackupScheduler } from "./services/backup/scheduler";
+import { startAudit } from "./services/audit";
 import { startDeepSleepScheduler } from "./services/deepSleep";
 import { startAccessRefresher } from "./services/appAccess/traefik";
 import { internalOnly, internalListenAddress, INTERNAL_NETWORK, INTERNAL_PORT } from "./services/appAccess/internal";
@@ -9,7 +10,7 @@ import { errorPage, ERROR_PAGE_PATH } from "./services/errorPage";
 import { startSessionWatch } from "./services/sessionWatch";
 import { startTrafficKeepAlive } from "./services/trafficKeepAlive";
 import { openSignInWarning } from "./services/allowlist";
-import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning } from "./services/configWarnings";
+import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings } from "./services/configWarnings";
 import { leftoverDindSandboxes } from "./services/leftoverDind";
 import { directSocketWarning, ownSocketWarning, projectContainers } from "./services/socketMounts";
 import { syncTlsConfig } from "./services/tlsConfig";
@@ -415,7 +416,9 @@ const migrate = () => migrateHostPaths().catch(err => console.error("[paths] mig
 // Around them: sandboxes an earlier Purgatorium had stopped for a backup are let go, and started again once migrated
 // Only then new backups: until then one could be taken for such a one
 recoverBackups(migrate).catch(err => console.error("[backup] recovery failed:", err)).then(() => startBackupScheduler());
-for (const warning of [...insecureConfigWarnings(process.env), ...hostMountWarnings(process.env)]) console.warn(warning);
+// The audit log opens at once: it needs nothing the migrations touch
+startAudit();
+for (const warning of [...insecureConfigWarnings(process.env), ...hostMountWarnings(process.env), ...auditWarnings(process.env)]) console.warn(warning);
 
 
 // --- Dynamic route resolution ---
