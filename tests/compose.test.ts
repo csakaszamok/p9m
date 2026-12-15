@@ -34,6 +34,17 @@ describe('docker-compose.yml', () => {
     expect(env.BACKUP_MAX_STOP).toBe('${BACKUP_MAX_STOP:-30m}')
     expect(p9m.volumes).toContain('./backup:/app/backup:ro')
   })
+  // An older docker-compose.yml without them gets the same defaults: services/audit reads them so
+  it('passes the audit log settings to Purgatorium, and to no other service', () => {
+    const env = compose.services.p9m.environment ?? {}
+    expect(env.AUDIT_LOG).toBe('${AUDIT_LOG:-on}')
+    expect(env.AUDIT_KEEP).toBe('${AUDIT_KEEP:-365d}')
+    expect(env.AUDIT_SYSLOG).toBe('${AUDIT_SYSLOG:-}')
+    const others = Object.entries(compose.services).filter(([name]) => name !== 'p9m')
+      .filter(([, s]) => Object.keys(s.environment ?? {}).some(k => k.startsWith('AUDIT_')))
+      .map(([name]) => name)
+    expect(others).toEqual([])
+  })
   it('the UI is at UI_HOST, p9m.<HOST_DOMAIN> by default, for Traefik and the sandboxes alike', () => {
     const p9m = compose.services.p9m as { environment?: Record<string, string>; labels?: Record<string, string> }
     const ui = '${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}'

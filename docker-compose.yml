@@ -83,6 +83,12 @@ services:
       BACKUP_KEEP: ${BACKUP_KEEP:-7}
       BACKUP_KEEP_DELETED: ${BACKUP_KEEP_DELETED:-30d}
       BACKUP_MAX_STOP: ${BACKUP_MAX_STOP:-30m}
+      # The audit log in data/audit (docs: audit-log.md): off turns it off
+      AUDIT_LOG: ${AUDIT_LOG:-on}
+      # How long its month files are kept (e.g. 365d, 730d), or forever
+      AUDIT_KEEP: ${AUDIT_KEEP:-365d}
+      # A copy of each event to a syslog collector: udp://host:514, tcp://host:601 or tls://host:6514; empty: none
+      AUDIT_SYSLOG: ${AUDIT_SYSLOG:-}
       API_TITLE: "Purgatorium API"
       # What docker-filter does with a Docker call of Purgatorium's that its rules do not allow: enforce (refuse it),
       # report (let it through, log it), off (check nothing). Purgatorium only reads it to warn at start

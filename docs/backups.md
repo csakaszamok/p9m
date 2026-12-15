@@ -105,7 +105,7 @@ Not in it:
 - The sandbox's SSH host keys: a sandbox made from a backup gets new ones.
 - Host folders the admin mounted into it (Mounts): the page says *Not backed up: the server's folders mounted into it*.
 - What was only in memory.
-- **Purgatorium's own folders**: `data/`, `.env`, `certs/`, `backup/`, `dynamic/`, `opt/archive/` and the registry's images (the `registry_data` volume). Save them by other means, if you need more than the sandboxes after losing the server: the [restore below](#after-losing-the-server) needs only the backups and the settings.
+- **Purgatorium's own folders**: `data/` (the [audit log](audit-log.md#backups) too), `.env`, `certs/`, `backup/`, `dynamic/`, `opt/archive/` and the registry's images (the `registry_data` volume). Save them by other means, if you need more than the sandboxes after losing the server: the [restore below](#after-losing-the-server) needs only the backups and the settings.
 
 ### When they run
 

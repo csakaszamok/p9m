@@ -96,6 +96,7 @@ nav:
   - Reference:
       - API: api.md
       - Security: security.md
+      - Audit log: audit-log.md
       - Upgrading: upgrading.md
       - Comparison: comparison.md
       - Roadmap: roadmap.md
@@ -145,5 +146,6 @@ plugins:
         Reference:
           - api.md
           - security.md
+          - audit-log.md
           - upgrading.md
           - comparison.md
