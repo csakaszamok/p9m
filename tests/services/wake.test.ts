@@ -63,6 +63,7 @@ import { composeUp, composeStart } from '../../services/compose'
 import { keepLastPrune, recreateIfSleepPruneChanged } from '../../services/sleepPrune'
 import { removeOnce } from '../../services/removing'
 import { listManagedContainers } from '../../services/docker'
+import { claimStart, startInProgress } from '../../services/startClaim'
 
 describe('movedAppHost', () => {
   beforeEach(() => { dirs = ['p9m-a', 'p9m-ab'] })
@@ -332,6 +333,41 @@ describe('wakeByHost: onStart', () => {
     await new Promise(r => setTimeout(r, 10))
     expect(limited).not.toHaveBeenCalled()
     errors.mockRestore()
+  })
+
+  it('requests arriving together: one starts it (one onStart), the others get the wake under way', async () => {
+    dirs = ['p9m-os4']
+    vi.mocked(composeUp).mockReturnValue(new Promise(() => {}))
+    const onStart = vi.fn()
+    const all = await Promise.all(Array.from({ length: 5 }, () => wakeByHost('os4-web.lvh.me', { onStart })))
+    expect(all.map(r => r.result).sort()).toEqual(['in_progress', 'in_progress', 'in_progress', 'in_progress', 'started'])
+    expect(composeUp).toHaveBeenCalledTimes(1)
+  })
+
+  it('a start another path began (Wake in the panel, a TCP connection, the session watch): the wake under way, nothing started', async () => {
+    dirs = ['p9m-os5']
+    vi.mocked(composeUp).mockReturnValue(new Promise(() => {}))
+    const claim = claimStart('p9m-os5')!
+    const onStart = vi.fn()
+    expect((await wakeByHost('os5-web.lvh.me', { onStart })).result).toBe('in_progress')
+    expect(composeUp).not.toHaveBeenCalled()
+    claim.release()
+    expect((await wakeByHost('os5-web.lvh.me', { onStart })).result).toBe('started')
+  })
+
+  it('at the limit, or running: the claim is let go at once', async () => {
+    dirs = ['p9m-os6']
+    refusal = { reason: 'running', title: 't', message: 'm', limit: 1, running: [] }
+    expect((await wakeByHost('os6-web.lvh.me')).result).toBe('limit')
+    expect(startInProgress('p9m-os6')).toBe(false)
+    expect((await wakeByHost('os6-web.lvh.me')).result).toBe('limit')
+    refusal = null
+    vi.mocked(listManagedContainers).mockResolvedValue([sandboxMeta({ name: 'p9m-os6', template: 't', status: 'running', container_id: 'x', created_at: '' })])
+    expect((await wakeByHost('os6-web.lvh.me')).result).toBe('no_route')
+    expect(startInProgress('p9m-os6')).toBe(false)
+    vi.mocked(listManagedContainers).mockRejectedValueOnce(new Error('docker down'))
+    await expect(wakeByHost('os6-web.lvh.me')).rejects.toThrow('docker down')
+    expect(startInProgress('p9m-os6')).toBe(false)
   })
 
   it('an onStart that throws changes nothing for the wake', async () => {

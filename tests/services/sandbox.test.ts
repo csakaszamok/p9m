@@ -1211,6 +1211,41 @@ describe('startSandbox and the limits', () => {
     spy.mockRestore()
   })
 
+  // One start in progress per sandbox, shared with the web wake, the TCP wake and the session watch: whoever came first
+  // is the one the audit log names (sandbox.wake), and the others wait for it
+  it('holds the start claim while it starts, released after, also when the start fails; started or running', async () => {
+    const { startInProgress, claimStart } = await import('../../services/startClaim')
+    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    spy.mockResolvedValue({ name: 'p9m-x', owner: 'u@x', status: 'exited' } as never)
+    let done!: () => void
+    vi.mocked(composeStart).mockReturnValueOnce(new Promise<void>(r => { done = r }))
+    const p = sandboxService.startSandbox('p9m-x')
+    expect(startInProgress('p9m-x')).toBe(true)                 // taken before its first await
+    await vi.waitFor(() => expect(composeStart).toHaveBeenCalled())
+    done()
+    expect(await p).toBe('started')
+    expect(startInProgress('p9m-x')).toBe(false)
+    vi.mocked(composeStart).mockRejectedValueOnce(new Error('start failed'))
+    await expect(sandboxService.startSandbox('p9m-x')).rejects.toThrow('start failed')
+    expect(startInProgress('p9m-x')).toBe(false)
+    slot = { ok: false, refusal }
+    await expect(sandboxService.startSandbox('p9m-x')).rejects.toMatchObject({ code: 'LIMIT' })
+    expect(startInProgress('p9m-x')).toBe(false)
+    slot = { ok: true, release: vi.fn() }
+    // Another path's claim: started all the same (POST start answers as before), that claim left alone
+    const other = claimStart('p9m-x')!
+    expect(await sandboxService.startSandbox('p9m-x')).toBe('started')
+    expect(startInProgress('p9m-x')).toBe(true)
+    // Its own path's claim, handed in: not taken again, not released
+    expect(await sandboxService.startSandbox('p9m-x', { claim: other })).toBe('started')
+    expect(startInProgress('p9m-x')).toBe(true)
+    other.release()
+    expect(startInProgress('p9m-x')).toBe(false)
+    spy.mockResolvedValue({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
+    expect(await sandboxService.startSandbox('p9m-x')).toBe('running')
+    spy.mockRestore()
+  })
+
   it('swap: puts the named running sandbox of the same owner to sleep first, then wakes this one', async () => {
     const spy = vi.spyOn(sandboxService, 'getSandbox')
     spy.mockImplementation(async (n: string) => ({ name: n, owner: 'u@x', status: n === 'p9m-shop' ? 'running' : 'exited' }) as never)

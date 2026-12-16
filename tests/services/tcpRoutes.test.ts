@@ -16,6 +16,7 @@ import { getSandboxState } from '../../services/docker'
 import { sandboxHasSsh } from '../../services/sandboxSsh'
 import { sandboxService } from '../../services/sandbox'
 import { tempAuditLog } from '../helpers/auditLog'
+import { claimStart } from '../../services/startClaim'
 
 const running = { name: 'p9m-shop', status: 'running', finishedAt: '', deepSleepAfter: '7d', staleNetwork: false, error: '' }
 async function listener(): Promise<{ port: number; close: () => void }> {
@@ -96,7 +97,7 @@ describe('resolveTcpHost', () => {
       return [{ host: 'shop-inner-db-port5432-tcp.lvh.me', port: l.port, privatePort: l.port }]
     })
     const target = await resolveTcpHost('shop-inner-db-port5432-tcp.lvh.me', { host: '127.0.0.1', retryMs: 50 })
-    expect(sandboxService.startSandbox).toHaveBeenCalledWith('p9m-shop')
+    expect(sandboxService.startSandbox).toHaveBeenCalledWith('p9m-shop', expect.anything())
     expect(target?.port).toBe(l!.port)
     l!.close()
   })
@@ -120,7 +121,7 @@ describe('resolveTcpHost under load and while waking', () => {
     const l = await listener()
     let up = false
     vi.mocked(getSandboxState).mockImplementation(async () => (up ? { ...running, startedAt: minutesAgo(0) } : { ...running, status: 'exited' }))
-    vi.mocked(sandboxService.startSandbox).mockImplementation(async () => { await new Promise(r => setTimeout(r, 100)); up = true })
+    vi.mocked(sandboxService.startSandbox).mockImplementation(async () => { await new Promise(r => setTimeout(r, 100)); up = true; return 'started' as const })
     vi.mocked(publicTcpPorts).mockResolvedValue([{ host: 'shop-db-tcp.lvh.me', port: l.port, privatePort: l.port }])
     const all = await Promise.all(Array.from({ length: 10 }, () => resolveTcpHost('shop-db-tcp.lvh.me', { host: '127.0.0.1', retryMs: 20 })))
     expect(all.every(t => t?.port === l.port)).toBe(true)
@@ -211,7 +212,7 @@ describe('sandbox.wake by a TCP or SSH connection', () => {
     const l = await listener()
     let up = false
     vi.mocked(getSandboxState).mockImplementation(async () => (up ? { ...running, startedAt: new Date().toISOString() } : { ...running, status: 'exited' }))
-    vi.mocked(sandboxService.startSandbox).mockImplementation(async () => { await new Promise(r => setTimeout(r, 100)); up = true })
+    vi.mocked(sandboxService.startSandbox).mockImplementation(async () => { await new Promise(r => setTimeout(r, 100)); up = true; return 'started' as const })
     vi.mocked(publicTcpPorts).mockResolvedValue([{ host: 'shop-db-tcp.lvh.me', port: l.port, privatePort: l.port }])
     await Promise.all(Array.from({ length: 10 }, (_, i) => resolveTcpHost('Shop-DB-tcp.lvh.me', { host: '127.0.0.1', retryMs: 20, ip: `10.0.0.${i + 1}` })))
     const evs = await log.events()
@@ -225,7 +226,7 @@ describe('sandbox.wake by a TCP or SSH connection', () => {
 
   it("by ssh: the sandbox's shell and its claude-code container's SSH address", async () => {
     vi.mocked(getSandboxState).mockResolvedValue({ ...running, status: 'exited' })
-    vi.mocked(sandboxService.startSandbox).mockResolvedValue(undefined)
+    vi.mocked(sandboxService.startSandbox).mockResolvedValue('started')
     vi.mocked(publicTcpPorts).mockResolvedValue([])
     await resolveTcpHost('shop-shell-tcp.lvh.me', { host: '127.0.0.1', sshPort: 1, deadlineMs: 50, retryMs: 10, ip: '10.0.0.9' })
     await resolveTcpHost('shop-claude-code-tcp.lvh.me', { host: '127.0.0.1', deadlineMs: 50, retryMs: 10, ip: '10.0.0.9' })
@@ -249,6 +250,19 @@ describe('sandbox.wake by a TCP or SSH connection', () => {
     const evs = await log.events()
     expect(evs.map(e => e.outcome)).toEqual(['failed'])
     expect(evs[0]).toMatchObject({ action: 'sandbox.wake', ip: '10.0.0.9', detail: { by: 'tcp' } })
+  })
+
+  it("a start another path began (Wake in the panel, a web request): no second start, no event; one that finds it running: no event", async () => {
+    vi.mocked(getSandboxState).mockResolvedValue({ ...running, status: 'exited' })
+    vi.mocked(publicTcpPorts).mockResolvedValue([])
+    const claim = claimStart('p9m-shop')!
+    await resolveTcpHost('shop-db-tcp.lvh.me', { deadlineMs: 50, retryMs: 10, ip: '10.0.0.9' })
+    expect(sandboxService.startSandbox).not.toHaveBeenCalled()
+    claim.release()
+    vi.mocked(sandboxService.startSandbox).mockResolvedValueOnce('running')
+    await resolveTcpHost('shop-db-tcp.lvh.me', { deadlineMs: 50, retryMs: 10, ip: '10.0.0.9' })
+    expect(sandboxService.startSandbox).toHaveBeenCalledTimes(1)
+    expect(await log.events()).toEqual([])
   })
 
   it('an unknown address wakes nothing and writes nothing', async () => {

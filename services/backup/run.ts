@@ -49,7 +49,7 @@ const CLEANUP_RETRY_MS = 60_000
 // setTimeout fires at once for a longer time
 const MAX_TIMER_MS = 2 ** 31 - 1
 
-const resumeSandbox: RunDeps['resume'] = (name, kept) => kept ? sandboxService.resumeSandbox(name) : sandboxService.startSandbox(name)
+const resumeSandbox: RunDeps['resume'] = (name, kept) => kept ? sandboxService.resumeSandbox(name) : sandboxService.startSandbox(name).then(() => {})
 
 export function withDefaults(deps: Partial<RunDeps>): RunDeps {
   const config = deps.config ?? backupConfig()

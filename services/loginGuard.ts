@@ -82,26 +82,43 @@ export const TRAEFIK_LOOKUP_EVERY_MS = 5_000
 /** And in the background, so a Traefik recreated by an upgrade is known before its first request. */
 const TRAEFIK_REFRESH_MS = 60_000
 
-type Lookup = () => Promise<string[]>
-const dnsLookup: Lookup = async () => {
-  const { lookup } = await import('node:dns/promises')
-  const found = await Promise.all(TRAEFIK_NAMES.map(n => lookup(n, { all: true }).then(a => a.map(x => x.address), () => [] as string[])))
-  const all = found.flat()
-  if (!all.length) throw new Error('traefik does not resolve')
+/** One name's addresses; rejects when it does not resolve. */
+type Lookup = (name: string) => Promise<string[]>
+// c-ares, not getaddrinfo: no threadpool, its own timeout and tries, and no search domains (a company's
+// traefik.<search domain> must not be taken for Traefik). It reads the container's resolv.conf: Docker's 127.0.0.11
+let resolver: import('node:dns').promises.Resolver | null = null
+const dnsLookup: Lookup = async name => {
+  if (!resolver) { const { promises } = await import('node:dns'); resolver = new promises.Resolver({ timeout: 1000, tries: 2 }) }
+  const r = resolver
+  const [v4, v6] = await Promise.all([r.resolve4(name).catch(() => [] as string[]), r.resolve6(name).catch(() => [] as string[])])
+  const all = [...v4, ...v6]
+  if (!all.length) throw new Error(`${name} does not resolve`)
   return all
 }
 let traefikLookup: Lookup = dnsLookup
-/** Null until the name resolved once: until then (and where there is no Traefik: dev, tests) any private peer is believed. */
+/** The last addresses each name resolved to (a name that fails one time keeps them) */
+let byName = new Map<string, string[]>()
+/** Null until a name resolved to a private address once: until then (and where there is no Traefik: dev, tests) any
+ * private peer is believed. */
 let traefik: Set<string> | null = null
 let lastLookup = 0
 let inFlight: Promise<void> | null = null
 
-/** Looks Traefik's addresses up; a failure keeps the last ones known. Never rejects. */
+/** Looks Traefik's addresses up, name by name; a name that fails keeps its last ones. Only private addresses count. Never rejects. */
 export function refreshTraefikAddresses(): Promise<void> {
   if (inFlight) return inFlight
   lastLookup = Date.now()
-  inFlight = traefikLookup()
-    .then(addrs => { traefik = new Set(addrs.map(a => a.replace(/^::ffff:/, ''))) }, () => { /* the last ones known stay */ })
+  const lookup = traefikLookup
+  inFlight = Promise.all(TRAEFIK_NAMES.map(async name => {
+    try {
+      const found = (await lookup(name)).map(a => a.replace(/^::ffff:/, '')).filter(a => PRIVATE.test(a))
+      if (found.length) byName.set(name, found)
+    } catch { /* the last ones known stay */ }
+  }))
+    .then(() => {
+      const all = [...byName.values()].flat()
+      if (all.length) traefik = new Set(all)
+    })
     .finally(() => { inFlight = null })
   return inFlight
 }
@@ -111,7 +128,7 @@ export function traefikLookupDone(): Promise<void> { return inFlight ?? Promise.
 
 /** Forgets Traefik's addresses; lookup: what to ask instead of DNS (tests). */
 export function _resetTraefikAddresses(lookup: Lookup = dnsLookup): void {
-  traefik = null; lastLookup = 0; inFlight = null; traefikLookup = lookup
+  traefik = null; byName = new Map(); lastLookup = 0; inFlight = null; traefikLookup = lookup
 }
 
 let refreshTimer: ReturnType<typeof setInterval> | null = null

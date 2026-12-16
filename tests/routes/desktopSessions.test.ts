@@ -82,7 +82,7 @@ beforeEach(() => {
   vi.mocked(createSandboxRequest).mockClear()
   vi.mocked(addClaudeCodeKey).mockClear()
   vi.mocked(ensureClaudeCode).mockReset().mockResolvedValue(undefined)
-  vi.mocked(sandboxService.startSandbox).mockReset().mockResolvedValue(undefined)
+  vi.mocked(sandboxService.startSandbox).mockReset().mockResolvedValue('started')
 })
 
 describe('POST /desktop/sessions', () => {

@@ -5,7 +5,7 @@ const { LoginLimiter, loginLimiter, adminLoginEnabled, adminSignIn, clientAddres
   FREE_FAILURES, ADMIN_FAILURES_PER_HOUR, refreshTraefikAddresses, traefikLookupDone, _resetTraefikAddresses,
   TRAEFIK_LOOKUP_EVERY_MS } = await import('../../services/loginGuard')
 // No lookup of the real name in these tests
-const noTraefik = async (): Promise<string[]> => { throw new Error('no Traefik here') }
+const noTraefik = async (_name: string): Promise<string[]> => { throw new Error('no Traefik here') }
 _resetTraefikAddresses(noTraefik)
 const { hubLoginPage } = await import('../../services/hub/page')
 const login = (await import('../../routes/login/GET')).default
@@ -100,9 +100,34 @@ describe('clientAddress', () => {
 // The host calling the published port arrives from the Docker network's gateway, a sandbox on traefik-net from its own
 // address: both private, both could send any X-Forwarded-For. Once Traefik's addresses are known, only Traefik is believed.
 describe('clientAddress once Traefik is known by name', () => {
+  // Per name: traefik (one network's address), traefik.traefik-net, traefik.sablier-net
   let answer: string[] | Error = ['172.18.0.3', '172.19.0.4']
-  const lookup = vi.fn(async (): Promise<string[]> => { if (answer instanceof Error) throw answer; return answer })
-  beforeEach(() => { answer = ['172.18.0.3', '172.19.0.4']; lookup.mockClear(); _resetTraefikAddresses(lookup) })
+  let perName: Record<string, string[] | Error> | null = null
+  const lookup = vi.fn(async (name: string): Promise<string[]> => {
+    const a = perName ? perName[name] ?? [] : answer
+    if (a instanceof Error) throw a
+    return a
+  })
+  beforeEach(() => { answer = ['172.18.0.3', '172.19.0.4']; perName = null; lookup.mockClear(); _resetTraefikAddresses(lookup) })
+
+  it('asks each name; a name that fails this time keeps its last addresses', async () => {
+    perName = { traefik: ['172.18.0.3'], 'traefik.traefik-net': ['172.18.0.3'], 'traefik.sablier-net': ['172.19.0.4'] }
+    await refreshTraefikAddresses()
+    expect(lookup.mock.calls.map(c => c[0]).sort()).toEqual(['traefik', 'traefik.sablier-net', 'traefik.traefik-net'])
+    perName = { traefik: ['172.18.0.3'], 'traefik.traefik-net': ['172.18.0.3'], 'traefik.sablier-net': new Error('timeout') }
+    await refreshTraefikAddresses()
+    expect(clientAddress('172.19.0.4', '203.0.113.7')).toBe('203.0.113.7')
+  })
+
+  it('only private addresses count as Traefik (a name answered from outside is not believed)', async () => {
+    answer = ['198.51.100.20']
+    await refreshTraefikAddresses()
+    expect(clientAddress('172.18.0.1', '203.0.113.7')).toBe('203.0.113.7')   // never resolved to a private one: today's rule
+    answer = ['198.51.100.20', '172.18.0.3']
+    await refreshTraefikAddresses()
+    expect(clientAddress('172.18.0.3', '203.0.113.7')).toBe('203.0.113.7')
+    expect(clientAddress('172.18.0.1', '203.0.113.7')).toBe('172.18.0.1')
+  })
   afterEach(() => { _resetTraefikAddresses(noTraefik); vi.useRealTimers() })
 
   it("Traefik's address with the header: the visitor's (on either network they share)", async () => {

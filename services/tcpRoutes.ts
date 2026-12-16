@@ -10,6 +10,7 @@ import { rawNameOf } from './naming'
 import { dockerAccessState } from './dockerAccess'
 import { CLAUDE_CODE_SUBDOMAIN } from './claudeCodeName'
 import { isRemoving } from './removing'
+import { claimStart } from './startClaim'
 import { recordWake, refusedStart, type WakeCause } from './audit/wakeEvent'
 import { ANONYMOUS } from './audit/event'
 
@@ -31,14 +32,17 @@ export function _resetTcpRoutes(): void { waking.clear(); portsCache.clear(); as
 function wake(sandbox: string, cause: WakeCause): Promise<void> {
   let p = waking.get(sandbox)
   if (!p) {
+    // Another path is starting it (Start, a web request, the session watch): wait for its port, start nothing
+    const claim = claimStart(sandbox)
+    if (!claim) return Promise.resolve()
     // startSandbox also opens the Sablier session, so it sleeps again without HTTP traffic
-    p = sandboxService.startSandbox(sandbox)
-      .then(() => recordWake(sandbox, true, cause), (err: unknown) => {
+    p = sandboxService.startSandbox(sandbox, { claim })
+      .then(r => { if (r !== 'running') recordWake(sandbox, true, cause) }, (err: unknown) => {
         // Refused before anything started (a limit, a hold, a delete): no wake
         if (!refusedStart(err) && !isRemoving(sandbox)) recordWake(sandbox, false, cause)
         throw err
       })
-      .finally(() => waking.delete(sandbox))
+      .finally(() => { claim.release(); waking.delete(sandbox) })
     waking.set(sandbox, p)
   }
   return p

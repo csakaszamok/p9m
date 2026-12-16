@@ -26,11 +26,40 @@ export function cleanUserAgent(ua: string | null | undefined): string | undefine
   return s || undefined
 }
 
+// A start that keeps failing (a page reloading, a client reconnecting) is tried again and again: one failed event per
+// sandbox per 10 minutes, whatever path asks; the next one says how many were left out (attempts). A success starts over.
+export const FAILED_EVERY_MS = 10 * 60_000
+/** Sandboxes remembered at most; the oldest are forgotten first */
+export const MAX_FAILING = 1000
+const failing = new Map<string, { at: number; left: number }>()
+
+/** Sandboxes whose failures are being counted (tests). */
+export function failingCount(): number { return failing.size }
+export function _resetWakeFailures(): void { failing.clear() }
+
+/** Whether this failure is written, and how many were left out before it. */
+function failureToWrite(name: string, now: number): { write: boolean; left: number } {
+  const last = failing.get(name)
+  if (last && now - last.at < FAILED_EVERY_MS) { last.left++; return { write: false, left: 0 } }
+  failing.delete(name)                                           // to the end: the Map's order is the age
+  failing.set(name, { at: now, left: 0 })
+  while (failing.size > MAX_FAILING) failing.delete(failing.keys().next().value!)
+  return { write: true, left: last?.left ?? 0 }
+}
+
 /** Writes one sandbox.wake; never throws, never waits. ok: the start succeeded. */
 export function recordWake(name: string, ok: boolean, cause: WakeCause): void {
   try {
+    let left = 0
+    if (ok) failing.delete(name)
+    else {
+      const f = failureToWrite(name, Date.now())
+      if (!f.write) return
+      left = f.left
+    }
     const owner = sandboxOwner(name)
     const detail: Detail = { by: cause.by }
+    if (left) detail.attempts = left
     if (cause.address) detail.address = cause.address.slice(0, MAX_ADDRESS)
     if (cause.from) detail.from = cause.from
     const ua = cleanUserAgent(cause.userAgent)

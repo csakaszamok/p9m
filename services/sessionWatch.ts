@@ -3,6 +3,7 @@ import { readSessionExpiries } from './sleepTimes'
 import { deepSleepIntervalMs } from './deepSleep'
 import { recordWake, refusedStart } from './audit/wakeEvent'
 import { SYSTEM } from './audit/event'
+import { claimStart, type StartClaim } from './startClaim'
 
 /**
  * Sablier only puts a sandbox to sleep once it has a session, and p9m opens one after every start it makes.
@@ -29,8 +30,8 @@ export interface SessionWatchDeps {
   heal: (name: string) => Promise<void>
   /** Stopped sandboxes that never sleep, not put to sleep on purpose, not held or busy; since: when they stopped */
   stoppedNeverSleep: () => Promise<{ name: string; since: string }[]>
-  /** Wakes the sandbox as Start does (within its owner's limits) */
-  start: (name: string) => Promise<void>
+  /** Wakes the sandbox as Start does (within its owner's limits); false when this call did not wake it */
+  start: (name: string) => Promise<boolean | void>
   /** The audit log: a start of it that succeeded, or failed (sandbox.wake) */
   woke: (name: string, ok: boolean) => void
   log: (msg: string) => void
@@ -88,6 +89,16 @@ async function stoppedNeverSleep(): Promise<{ name: string; since: string }[]> {
   return out
 }
 
+/**
+ * The session watch's start: only when no other start of the sandbox is under way (that one is the wake the audit log
+ * names), within its claim. True when this call woke it, false when it did not (another start, or it ran already).
+ */
+export async function startNeverSleeping(name: string, start: (name: string, opts: { claim: StartClaim }) => Promise<'started' | 'running'>): Promise<boolean> {
+  const claim = claimStart(name)
+  if (!claim) return false
+  try { return (await start(name, { claim })) !== 'running' } finally { claim.release() }
+}
+
 const defaults: SessionWatchDeps = {
   running: runningSandboxes,
   expiries: readSessionExpiries,
@@ -95,7 +106,7 @@ const defaults: SessionWatchDeps = {
   stoppedCompanions,
   heal,
   stoppedNeverSleep,
-  start: async name => (await import('./sandbox')).sandboxService.startSandbox(name),
+  start: async name => startNeverSleeping(name, async (n, o) => (await import('./sandbox')).sandboxService.startSandbox(n, o)),
   woke: (name, ok) => recordWake(name, ok, { by: 'session watch', channel: 'system', actor: SYSTEM }),
   log: msg => console.log(`[sleep] ${msg}`),
 }
@@ -118,9 +129,9 @@ export function createSessionWatch(over: Partial<SessionWatchDeps> = {}) {
       seen.set(name, since)
       try {
         if (!failed.has(name)) d.log(`${name} never sleeps, but was stopped (not by a Sleep): starting it`)
-        await d.start(name)
+        const started = await d.start(name)
         failed.delete(name)
-        woke(name, true)
+        if (started !== false) woke(name, true)
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         if (failed.get(name) !== msg) {

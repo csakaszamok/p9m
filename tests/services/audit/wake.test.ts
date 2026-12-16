@@ -28,11 +28,15 @@ const { CLIENT_IP_HEADER, requestAddress } = await import('../../../services/cli
 const { clientAddress } = await import('../../../services/loginGuard')
 const audit = await import('../../../services/audit/index')
 const { sandboxOwner } = await import('../../../services/audit/owner')
-const { recordWake, cleanUserAgent } = await import('../../../services/audit/wakeEvent')
+const { recordWake, cleanUserAgent, _resetWakeFailures } = await import('../../../services/audit/wakeEvent')
+const { _resetTraefikAddresses } = await import('../../../services/loginGuard')
+// No DNS lookup of Traefik here: today's rule (a private peer's X-Forwarded-For) stays
+_resetTraefikAddresses(async () => { throw new Error('no Traefik here') })
 
 let log: ReturnType<typeof tempAuditLog>
 beforeEach(() => {
   started = undefined
+  _resetWakeFailures()
   log = tempAuditLog()
   vi.spyOn(console, 'log').mockImplementation(() => {})
 })
@@ -162,6 +166,35 @@ describe('sandbox.wake by a web request', () => {
 })
 
 describe('recordWake', () => {
+  const cause = { by: 'web' as const, channel: 'api' as const, actor: { sub: 'anonymous' } }
+  afterEach(() => vi.useRealTimers())
+
+  it('a start that keeps failing: one failed event per sandbox per 10 minutes, then how many were left out', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    for (let i = 0; i < 4; i++) recordWake('p9m-shop', false, { ...cause, by: i % 2 ? 'tcp' : 'web' })
+    recordWake('p9m-other', false, cause)
+    vi.setSystemTime(Date.now() + 10 * 60_000)
+    recordWake('p9m-shop', false, cause)
+    recordWake('p9m-shop', false, cause)
+    const evs = await log.events()
+    expect(evs.map(e => [e.target?.name, e.outcome, e.detail?.attempts])).toEqual([
+      ['p9m-shop', 'failed', undefined], ['p9m-other', 'failed', undefined], ['p9m-shop', 'failed', 3]])
+  })
+
+  it('a success in between starts over', async () => {
+    recordWake('p9m-shop', false, cause)
+    recordWake('p9m-shop', true, cause)
+    recordWake('p9m-shop', false, cause)
+    expect((await log.events()).map(e => e.outcome)).toEqual(['failed', 'ok', 'failed'])
+  })
+
+  it('remembers a bounded number of sandboxes', async () => {
+    const { MAX_FAILING } = await import('../../../services/audit/wakeEvent')
+    for (let i = 0; i < MAX_FAILING + 50; i++) recordWake(`p9m-s${i}`, false, cause)
+    const { failingCount } = await import('../../../services/audit/wakeEvent')
+    expect(failingCount()).toBeLessThanOrEqual(MAX_FAILING)
+  })
+
   it('the session watch: system, no ip', async () => {
     recordWake('p9m-shop', true, { by: 'session watch', channel: 'system', actor: { sub: 'system' } })
     const [ev] = await log.events()
