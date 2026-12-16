@@ -966,6 +966,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#what-keeps-waking-my-sandbox" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What keeps waking my sandbox?
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#cleaning-when-a-sandbox-falls-asleep" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1614,6 +1625,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../audit-log/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../upgrading/" class="md-nav__link">
         
   
@@ -1753,6 +1792,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#what-keeps-waking-my-sandbox" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What keeps waking my sandbox?
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#cleaning-when-a-sandbox-falls-asleep" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1795,6 +1845,18 @@
 </code></pre></div>
 </blockquote>
 <p>HTTP traffic through Traefik counts as activity, and so does traffic on a Docker connection (<code>DOCKER_HOST=tcp://&lt;raw&gt;-docker.&lt;domain&gt;:443</code>): Purgatorium renews the session once a minute while bytes go through it. SSH into the sandbox (<code>&lt;name&gt;-shell-tcp.&lt;domain&gt;</code>) counts the same way, from the moment it connects, and wakes a sleeping one. An SSH client that sends keep-alives (<code>ServerAliveInterval</code>) keeps the sandbox awake for as long as it stays connected; a session with nothing going through it does not. A Docker connection that is only open does not count, and a Docker connection never wakes a sleeping sandbox: Docker Desktop keeps every context connected for its Builds view and reconnects at once, so it would wake the sandbox each time it fell asleep. Wake it first (<strong>Wake</strong>, <code>POST /sandboxes/:name/start</code>, or open one of its apps); until then <code>docker</code> cannot connect. Sablier persists its sessions (<code>--storage.file</code>), so restarting Sablier does not put running sandboxes to sleep. A sandbox started without Purgatorium (Docker restarting it, <code>docker compose start</code> by hand, or Purgatorium restarted while it was starting one) has no session at first; Purgatorium notices within two minutes and opens one, so it still sleeps after its <code>idle_timeout</code>. After a host reboot, sandboxes that were asleep stay asleep.</p>
+<h2 id="what-keeps-waking-my-sandbox">What keeps waking my sandbox?<a class="headerlink" href="#what-keeps-waking-my-sandbox" title="Permanent link">&para;</a></h2>
+<p>Nearly every wake is in the <a href="../audit-log/">audit log</a> (Settings, <strong>Audit log</strong>; a sandbox's owner reads theirs with a personal token, <code>GET /sandboxes/:name/audit</code>). Filter on the sandbox and on these actions:</p>
+<ul>
+<li><code>action=sandbox.wake</code>: a web request to one of its addresses (<code>by: web</code>, with the host asked for, the browser's user agent and, for an app that is not public, the signed-in visitor), an SSH or TCP connection (<code>by: ssh</code> or <code>tcp</code>, with the name asked for), or Purgatorium starting a sandbox that never sleeps (<code>by: session watch</code>);</li>
+<li><code>action=sandbox.claude_code.start</code>: the Claude desktop app, before each connection (<code>woke: true</code> when that one woke it);</li>
+<li><code>action=sandbox.start</code> (and <code>sandbox.restart</code>): <strong>Wake</strong> in the panel, the API or an agent over MCP;</li>
+<li><code>action=terminal.open</code>: a browser terminal opened into it;</li>
+<li><code>action=sandbox.export</code>: a zip or <code>p9m.env</code> with a Portainer token (making the token wakes it);</li>
+<li><code>action=backup.</code>: a backup or a restore, which starts it again when it is done (<code>backup.taken</code>, <code>backup.restore.finished</code>).</li>
+</ul>
+<p>One wake is not recorded: for a moment after a sandbox is put to sleep Traefik still has its router, and a request in that moment makes Sablier start it again by itself, without a <code>sandbox.wake</code>.</p>
+<p>A browser tab left open on one of its apps (Portainer, say) is the usual cause: its requests wake the sandbox each time it falls asleep, and each wake is one <code>sandbox.wake</code> with the same user agent. A Docker connection never wakes a sandbox (see above).</p>
 <h2 id="cleaning-when-a-sandbox-falls-asleep">Cleaning when a sandbox falls asleep<a class="headerlink" href="#cleaning-when-a-sandbox-falls-asleep" title="Permanent link">&para;</a></h2>
 <p>Unused data piles up in a sandbox's inner Docker, and a sleeping sandbox keeps all of it, so the sandbox cleans up as it stops, while its inner Docker still knows every container: <code>docker image prune -f</code> removes the <em>dangling</em> images (the ones that lost their tag, typically the earlier build of an image you rebuilt) that no container uses, and <code>docker builder prune -af</code> removes the whole build cache (the next build is slower). Images with a tag, containers (running or stopped, with their own files) and volumes are never touched, and neither is an image a container still uses. It happens at every stop, whether Sablier stopped an idle sandbox or you put it into deep sleep from the panel.</p>
 <p>To make room, the sandbox container gets 2 minutes to stop (3 minutes under <code>qemu</code>), so a stop can take up to 90 seconds longer than before when there is a lot to clean. The container's log has one line about it, which the panel's <strong>Details</strong> tab shows as <em>Last cleaned when it stopped</em>, and <code>GET /sandboxes/:name</code> as <code>last_prune</code> (<code>at</code> and <code>line</code>; <code>null</code> before the first stop). The line stays through deep sleep:</p>

@@ -1625,6 +1625,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../audit-log/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../upgrading/" class="md-nav__link">
         
   
@@ -2123,6 +2151,31 @@
 <td><code>DELETE</code></td>
 <td><code>/users/:account</code></td>
 <td>Forget an account's stats row (admin); the account and its sandboxes stay</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/audit</code></td>
+<td>The <a href="../audit-log/">audit log</a> (admin), newest first: <code>{ events, next_before, head }</code>; filters <code>from</code>, <code>to</code>, <code>actor</code>, <code>action</code> (<code>token.</code> for a prefix), <code>target</code>, <code>owner</code>, <code>outcome</code>, <code>ip</code>; <code>before</code> and <code>limit</code> (up to 500) page it</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/audit/export</code></td>
+<td>The filtered set as a file, oldest first (admin): <code>format=jsonl</code> (default) or <code>csv</code></td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/audit/verify</code></td>
+<td>Check the audit log's hash chain (admin): <code>ok</code>, <code>first_seq</code>, <code>last_seq</code>, <code>last_hash</code>, <code>after_prune</code>, or where it is <code>broken</code></td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/audit/events</code></td>
+<td>An event from a script beside the server (<code>restore-backups.mjs</code>, <code>clone-sandbox.mjs</code>): <code>ADMIN_TOKEN</code> only, and only the actions scripts report; <code>503</code> while the log is off or cannot be written</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/sandboxes/:name/audit</code></td>
+<td>A sandbox's audit events: the admin, or its owner with a personal token (the events of the time it was theirs, without other people's addresses); not a token limited to one sandbox</td>
 </tr>
 </tbody>
 </table>

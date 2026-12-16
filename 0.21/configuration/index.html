@@ -1566,6 +1566,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../audit-log/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../upgrading/" class="md-nav__link">
         
   
@@ -1983,6 +2011,21 @@
 <td><code>BACKUP_MIN_INTERVAL</code>, <code>BACKUP_KEEP</code>, <code>BACKUP_KEEP_DELETED</code>, <code>BACKUP_MAX_STOP</code></td>
 <td><code>24h</code>, <code>7</code>, <code>30d</code>, <code>30m</code></td>
 <td>How close together a user's scheduled backups may be, how many are kept per sandbox, how long a deleted sandbox's are kept, and the longest a backup may keep a sandbox stopped (see <a href="../backups/#setting-up-the-storage">Backups</a>)</td>
+</tr>
+<tr>
+<td><code>AUDIT_LOG</code></td>
+<td><code>on</code></td>
+<td>The <a href="../audit-log/">audit log</a> in <code>data/audit/</code>: who did what on the server. <code>off</code> writes nothing; Purgatorium warns at start while it is off, and <code>check-host.sh</code> lists it</td>
+</tr>
+<tr>
+<td><code>AUDIT_KEEP</code></td>
+<td><code>365d</code></td>
+<td>How long the audit log's month files are kept: a duration (<code>730d</code>) or <code>forever</code>. Whole months go, once the month ended more than this long ago; the newest file stays. Anything else counts as <code>365d</code>, with a warning at start. See <a href="../audit-log/#retention-and-personal-data">Retention</a></td>
+</tr>
+<tr>
+<td><code>AUDIT_SYSLOG</code></td>
+<td>(empty: off)</td>
+<td>A copy of each audit event to your syslog collector: <code>udp://host:514</code>, <code>tcp://host:601</code> or <code>tls://host:6514</code> (the certificate must be from a public CA: <code>NODE_EXTRA_CA_CERTS</code> is not passed). A value that does not parse is named in the log at start, and nothing is forwarded. See <a href="../audit-log/#forwarding">Forwarding</a></td>
 </tr>
 </tbody>
 </table>
