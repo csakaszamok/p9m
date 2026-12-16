@@ -977,6 +977,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#locking-a-sandbox" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Locking a sandbox
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#cleaning-when-a-sandbox-falls-asleep" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1803,6 +1814,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#locking-a-sandbox" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Locking a sandbox
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#cleaning-when-a-sandbox-falls-asleep" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1857,6 +1879,56 @@
 </ul>
 <p>One wake is not recorded: for a moment after a sandbox is put to sleep Traefik still has its router, and a request in that moment makes Sablier start it again by itself, without a <code>sandbox.wake</code>.</p>
 <p>A browser tab left open on one of its apps (Portainer, say) is the usual cause: its requests wake the sandbox each time it falls asleep, and each wake is one <code>sandbox.wake</code> with the same user agent. A Docker connection never wakes a sandbox (see above).</p>
+<p>If it must not wake at all, whoever asks, <a href="#locking-a-sandbox">lock it</a>: the visits it then refuses are <code>sandbox.wake</code> events with the outcome <code>denied</code>.</p>
+<h2 id="locking-a-sandbox">Locking a sandbox<a class="headerlink" href="#locking-a-sandbox" title="Permanent link">&para;</a></h2>
+<p>A locked sandbox stays asleep once it sleeps, until it is unlocked. The admin locks it with <strong>Lock…</strong> in its panel; its owner on a page of their own, <code>https://sbx.&lt;domain&gt;/sandboxes/&lt;name&gt;/lock-page</code> (<code>USER_HOST</code>), signed in in the browser (<code>GET /sandboxes/:name</code> gives the link as <code>lock_page</code>, so an agent can hand it over). Locking and unlocking need a browser session: no token can do either, not even <code>ADMIN_TOKEN</code>, so an agent cannot lift a lock. What an admin locked, only an admin unlocks; the owner reads <em>Locked by an admin</em>, without a name (the sandbox's audit log, which its owner can read, does name who locked it, as for everything an admin does).</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>While it runs</th>
+<th>Once it sleeps</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Visits, SSH, TCP</td>
+<td>work as ever</td>
+<td>refused: a visitor reads <em>This sandbox is locked</em> (status 423), a connection is closed</td>
+</tr>
+<tr>
+<td><strong>Sleep</strong>, idle sleep, deep sleep</td>
+<td>as ever</td>
+<td>it goes into deep sleep at once (its containers are removed, its data stays)</td>
+</tr>
+<tr>
+<td><strong>Restart</strong>, changing its settings</td>
+<td>as ever</td>
+<td>a restart is refused; settings are changed, and it stays asleep</td>
+</tr>
+<tr>
+<td><strong>Wake</strong>, the API, MCP, a terminal, the Claude desktop app</td>
+<td>as ever</td>
+<td>refused: 423 with <code>reason: "locked"</code></td>
+</tr>
+<tr>
+<td>A backup</td>
+<td>stops it and starts it again, as ever</td>
+<td>is made; it stays asleep</td>
+</tr>
+<tr>
+<td>A <a href="../copy-sandbox/">copy</a> by the admin</td>
+<td>refused: it needs a stop, so unlock it first</td>
+<td>is made; it stays asleep</td>
+</tr>
+<tr>
+<td><strong>Archive…</strong></td>
+<td>as ever</td>
+<td>as ever</td>
+</tr>
+</tbody>
+</table>
+<p>Locking does not put a running sandbox to sleep: choose <strong>Sleep</strong> too for that. Unlocking does not start it; the first wake afterwards makes its containers anew, which can take up to a minute. Purgatorium looks every five seconds: a sandbox that fell asleep by itself is locked in within about ten seconds, and one that something then starts past Purgatorium (Sablier) is taken down again and recorded as <code>sandbox.lock.enforced</code>. After an <em>idle</em> sleep those first seconds are open: a request that reaches Sablier in them starts it as before, and it runs until it next falls asleep. <strong>Sleep</strong> and <strong>Deep sleep</strong> lock it in at once. The lock is a file in the sandbox's directory (<code>lock.json</code>); it is not in the archive, in backups or in a copy. A <code>lock.json</code> that cannot be read counts as an admin's lock.</p>
 <h2 id="cleaning-when-a-sandbox-falls-asleep">Cleaning when a sandbox falls asleep<a class="headerlink" href="#cleaning-when-a-sandbox-falls-asleep" title="Permanent link">&para;</a></h2>
 <p>Unused data piles up in a sandbox's inner Docker, and a sleeping sandbox keeps all of it, so the sandbox cleans up as it stops, while its inner Docker still knows every container: <code>docker image prune -f</code> removes the <em>dangling</em> images (the ones that lost their tag, typically the earlier build of an image you rebuilt) that no container uses, and <code>docker builder prune -af</code> removes the whole build cache (the next build is slower). Images with a tag, containers (running or stopped, with their own files) and volumes are never touched, and neither is an image a container still uses. It happens at every stop, whether Sablier stopped an idle sandbox or you put it into deep sleep from the panel.</p>
 <p>To make room, the sandbox container gets 2 minutes to stop (3 minutes under <code>qemu</code>), so a stop can take up to 90 seconds longer than before when there is a lot to clean. The container's log has one line about it, which the panel's <strong>Details</strong> tab shows as <em>Last cleaned when it stopped</em>, and <code>GET /sandboxes/:name</code> as <code>last_prune</code> (<code>at</code> and <code>line</code>; <code>null</code> before the first stop). The line stays through deep sleep:</p>

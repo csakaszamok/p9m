@@ -2052,7 +2052,7 @@
 
 <h1 id="audit-log">Audit log<a class="headerlink" href="#audit-log" title="Permanent link">&para;</a></h1>
 <p>Purgatorium records who did what on the server: who got access and who lost it, who moved data out of a sandbox or into it, who changed a sandbox, and the attempts that were refused. Each event is one line of JSON in <code>data/audit/</code>, and each line carries the hash of the line before it, so a changed, removed or reordered line shows when the chain is checked. The admin reads, filters and exports it; a sandbox's owner reads the events about their sandbox.</p>
-<p>It is on by default (<code>AUDIT_LOG</code>). It is evidence you can show in an audit (ISO 27001, SOC 2, a customer's questionnaire, see <a href="#for-an-audit">For an audit</a>); it does not make the server or your company compliant with anything by itself.</p>
+<p>It is on by default (<code>AUDIT_LOG</code>). It is evidence you can show in an audit (ISO 27001, SOC 2, NIS2, a customer's questionnaire, see <a href="#for-an-audit">For an audit</a>); it does not make the server or your company compliant with anything by itself.</p>
 <h2 id="what-it-is-for">What it is for<a class="headerlink" href="#what-it-is-for" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Showing an auditor who had access to what, and when it was given and taken away: tokens made and revoked, SSH keys added, Docker keys rotated, host folders mounted, sign-ins and refused sign-ins.</li>
@@ -2161,6 +2161,18 @@
 <td>It is put into deep sleep through the API or the UI</td>
 </tr>
 <tr>
+<td><code>sandbox.lock</code></td>
+<td>It is locked, in the panel or on its owner's page: once it sleeps, nothing wakes it</td>
+</tr>
+<tr>
+<td><code>sandbox.unlock</code></td>
+<td>It is unlocked</td>
+</tr>
+<tr>
+<td><code>sandbox.lock.enforced</code></td>
+<td>A locked, sleeping sandbox was started by something other than Purgatorium, and was taken down again (recorded as <code>system</code>)</td>
+</tr>
+<tr>
 <td><code>sandbox.app_names.update</code></td>
 <td>The admin grants or changes its app names (<code>names</code>)</td>
 </tr>
@@ -2206,7 +2218,7 @@
 </tr>
 <tr>
 <td><code>sandbox.wake</code></td>
-<td>A sleeping sandbox is woken by something other than the calls above: a web request to one of its addresses (<code>by</code> <code>web</code>; the signed-in visitor when its app is not public, else <code>anonymous</code>; <code>address</code> the host asked for, <code>from</code> <code>asleep</code> or <code>deep_sleep</code>, <code>user_agent</code> cut to 200 characters), an SSH or TCP connection (<code>by</code> <code>ssh</code> or <code>tcp</code>, <code>address</code> the name asked for), or Purgatorium starting a never-sleeping sandbox that something else stopped (<code>by</code> <code>session watch</code>, as <code>system</code>). Once per wake that starts, written when the start has ended, and only by whoever started it first: a wake under way by any path (a request, a connection, <strong>Wake</strong> in the panel, the session watch, a backup's resume), a waiting page's reloads, a running sandbox, a limit or a backup's hold write nothing. A start that keeps failing is <code>failed</code> at most once per sandbox every 10 minutes; the next one, failed or ok, says how many failed attempts were left out (<code>attempts</code>). Never the path, the query or a cookie. See <a href="../sleep-wake/#what-keeps-waking-my-sandbox">What keeps waking my sandbox?</a></td>
+<td>A sleeping sandbox is woken by something other than the calls above: a web request to one of its addresses (<code>by</code> <code>web</code>; the signed-in visitor when its app is not public, else <code>anonymous</code>; <code>address</code> the host asked for, <code>from</code> <code>asleep</code> or <code>deep_sleep</code>, <code>user_agent</code> cut to 200 characters), an SSH or TCP connection (<code>by</code> <code>ssh</code> or <code>tcp</code>, <code>address</code> the name asked for), or Purgatorium starting a never-sleeping sandbox that something else stopped (<code>by</code> <code>session watch</code>, as <code>system</code>). Once per wake that starts, written when the start has ended, and only by whoever started it first: a wake under way by any path (a request, a connection, <strong>Wake</strong> in the panel, the session watch, a backup's resume), a waiting page's reloads, a running sandbox, a limit or a backup's hold write nothing. A start that keeps failing is <code>failed</code> at most once per sandbox every 10 minutes; the next one, failed or ok, says how many failed attempts were left out (<code>attempts</code>). Never the path, the query or a cookie. See <a href="../sleep-wake/#what-keeps-waking-my-sandbox">What keeps waking my sandbox?</a>. A wake a <a href="../sleep-wake/#locking-a-sandbox">lock</a> refused is <code>denied</code>, at most one per sandbox in 10 minutes (<code>attempts</code>: how many were left out)</td>
 </tr>
 <tr>
 <td><code>sandbox.mount.add</code></td>
@@ -2419,7 +2431,7 @@
 </tr>
 <tr>
 <td><code>outcome</code></td>
-<td><code>ok</code>; <code>denied</code> for 401 and 403; <code>failed</code> for any other status of 400 or more, or an error</td>
+<td><code>ok</code>; <code>denied</code> for 401, 403 and 423 (the sandbox is locked); <code>failed</code> for any other status of 400 or more, or an error</td>
 </tr>
 <tr>
 <td><code>status</code></td>
@@ -2575,6 +2587,11 @@ The chain is broken in 2026-12.jsonl at line 1 (hash).
 <td>SOC 2 CC7, system operations</td>
 <td>A trail of changes and data movements, failed and refused ones included; a write that failed, a torn line and a gap in forwarding are themselves recorded. A period with <code>AUDIT_LOG=off</code> is not: it shows only as a gap in time between two events, and the container's log has the warning from that start</td>
 <td>Watch it, investigate and respond; keep evidence that you did</td>
+</tr>
+<tr>
+<td>NIS2 (Directive (EU) 2022/2555) Article 21(2)(b), incident handling; for the entities under Implementing Regulation (EU) 2024/2690, its Annex, point 3.2, monitoring and logging</td>
+<td>Of the events point 3.2.3 lists: access and sign-ins, permissions given out and taken back, the work of administrative accounts, changes to sandboxes and backups. Kept for a set period (<code>AUDIT_KEEP</code>), with a hash chain that shows changes</td>
+<td>Everything else on that list (network traffic, the host, the stopping of a log: <code>AUDIT_LOG=off</code> is only in the container's log); review the log and set alarms; back it up and keep it from being changed; synchronize clocks; report significant incidents (Article 23)</td>
 </tr>
 </tbody>
 </table>

@@ -1881,6 +1881,7 @@
 <p>On the source server, in the folder of Purgatorium's <code>docker-compose.yml</code>:</p>
 <div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>p9m<span class="w"> </span>node<span class="w"> </span>/app/scripts/clone-sandbox.mjs<span class="w"> </span>pack<span class="w"> </span>p9m-shop
 </code></pre></div>
+<p>A running sandbox that is <a href="../sleep-wake/#locking-a-sandbox">locked</a> is not copied: unlock it first.</p>
 <p>This writes the copy to <code>data/copies/&lt;copy&gt;</code>. For another server, copy that folder to <code>data/copies/</code> there, with its files as they are (<code>scp -rp</code>, as root). Then, on the server that gets it:</p>
 <div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>p9m<span class="w"> </span>node<span class="w"> </span>/app/scripts/clone-sandbox.mjs<span class="w"> </span>unpack<span class="w"> </span>&lt;copy&gt;<span class="w"> </span>shop-uat
 </code></pre></div>
