@@ -1,0 +1,2688 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Self-hosted sandboxes for your team and their AI agents">
+      
+      
+      
+        <link rel="canonical" href="https://csakaszamok.github.io/p9m/0.22/audit-log/">
+      
+      
+        <link rel="prev" href="../security/">
+      
+      
+        <link rel="next" href="../upgrading/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../media/logo.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Audit log - Purgatorium (p9m)</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../media/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="deep-orange">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#audit-log" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Purgatorium (p9m)" class="md-header__button md-logo" aria-label="Purgatorium (p9m)" data-md-component="logo">
+      
+  <img src="../media/logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Purgatorium (p9m)
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Audit log
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="deep-orange"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="deep-orange"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/csakaszamok/p9m" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    csakaszamok/p9m
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../install/" class="md-tabs__link">
+          
+  
+  
+  Getting started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../tutorials/" class="md-tabs__link">
+          
+  
+  
+  Tutorials
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../web-ui/" class="md-tabs__link">
+          
+  
+  
+  Using Purgatorium
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../agents/" class="md-tabs__link">
+          
+  
+  
+  Agents
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../api/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Purgatorium (p9m)" class="md-nav__button md-logo" aria-label="Purgatorium (p9m)" data-md-component="logo">
+      
+  <img src="../media/logo.svg" alt="logo">
+
+    </a>
+    Purgatorium (p9m)
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/csakaszamok/p9m" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    csakaszamok/p9m
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-sandbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    First sandbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../https/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTPS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutorials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/claude-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    With Claude Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/claude-code-cheatsheet/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code on one page
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/other-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    With any agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/hub/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Share on the Hub
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using Purgatorium
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Using Purgatorium
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../web-ui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web UI and sign-in
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runtimes-templates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtimes and templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sleep-wake/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sleep and wake
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../resources/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CPU, memory and disk
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deep-sleep/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deep sleep
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../archive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Delete = archive
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../copy-sandbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Copy a sandbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../export-app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Export an app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../networking/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Isolation and TCP addresses
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../shell-and-logs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SSH, terminal and logs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../files/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hub/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hub
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../app-access/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    App access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Let your agent deploy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../claude-plugin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code plugin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../claude-desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude desktop app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit log
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-is-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What it is for
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-recorded" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is recorded
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-not-recorded" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is not recorded
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The fields
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-and-exporting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading and exporting
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#checking-the-chain" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checking the chain
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#forwarding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Forwarding
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#retention-and-personal-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Retention and personal data
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#backups" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Backups
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-a-write-fails" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When a write fails
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Settings
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#for-an-audit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        For an audit
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Comparison
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-is-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What it is for
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-recorded" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is recorded
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-not-recorded" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is not recorded
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The fields
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-and-exporting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading and exporting
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#checking-the-chain" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checking the chain
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#forwarding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Forwarding
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#retention-and-personal-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Retention and personal data
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#backups" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Backups
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-a-write-fails" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When a write fails
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Settings
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#for-an-audit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        For an audit
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="audit-log">Audit log<a class="headerlink" href="#audit-log" title="Permanent link">&para;</a></h1>
+<p>Purgatorium records who did what on the server: who got access and who lost it, who moved data out of a sandbox or into it, who changed a sandbox, and the attempts that were refused. Each event is one line of JSON in <code>data/audit/</code>, and each line carries the hash of the line before it, so a changed, removed or reordered line shows when the chain is checked. The admin reads, filters and exports it; a sandbox's owner reads the events about their sandbox.</p>
+<p>It is on by default (<code>AUDIT_LOG</code>). It is evidence you can show in an audit (ISO 27001, SOC 2, a customer's questionnaire, see <a href="#for-an-audit">For an audit</a>); it does not make the server or your company compliant with anything by itself.</p>
+<h2 id="what-it-is-for">What it is for<a class="headerlink" href="#what-it-is-for" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Showing an auditor who had access to what, and when it was given and taken away: tokens made and revoked, SSH keys added, Docker keys rotated, host folders mounted, sign-ins and refused sign-ins.</li>
+<li>Showing who took data out of a sandbox: files downloaded or read, logs, the starter stack, an export or a copy, a backup restored.</li>
+<li>Seeing what the admin did on someone else's sandbox.</li>
+<li>Finding out afterwards what happened, from which address, with which token.</li>
+</ul>
+<h2 id="what-is-recorded">What is recorded<a class="headerlink" href="#what-is-recorded" title="Permanent link">&para;</a></h2>
+<p>Every API call and every MCP tool call that changes something (aside from a few that touch neither access nor data, such as display preferences), and the calls that give out a sandbox's data or a secret, are recorded with their result, refused and failed ones too. An MCP tool call is recorded under the same action as the API call it stands for, with <code>channel</code> <code>mcp</code>. Purgatorium's own background work that moves or removes data (scheduled backups, their pruning, the registry's garbage collection) is recorded as <code>system</code>. The scripts that run beside the server (<code>restore-backups.mjs</code>, <code>clone-sandbox.mjs</code>) report their work through the server, as <code>script</code>.</p>
+<p>Every route is listed in <code>services/audit/actions.ts</code>, either with the action it records or with the reason it records nothing; a test fails for a route that is in neither.</p>
+<p><strong>A limit for what anyone can cause.</strong> An event of a caller nobody identified (<code>actor.sub</code> <code>anonymous</code>: a refused or failed request without credentials, <code>device.code.create</code>, <code>terminal.refused</code>, <code>registry.login</code>, a refused <code>login.admin</code> or <code>login.oidc</code>) is written at most 30 times per address and action in 10 minutes, and 600 times from all addresses together; the rest are counted, and when the 10 minutes are over an <code>audit.limited</code> event says how many were left out, also when the flood just stopped. The first refused sign-in of an address is written at once, whatever the other addresses do, as long as fewer than 2000 addresses are counted in the window; beyond that, it counts with all addresses together. Sign-ins that work and everything a signed-in caller or a token does are never limited. So a flood from the internet cannot fill the disk, and the log still shows that it happened. Counts not yet written when Purgatorium stops are lost.</p>
+<table>
+<thead>
+<tr>
+<th>Action</th>
+<th>Recorded when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>login.admin</code></td>
+<td>Someone signs in with <code>ADMIN_USER</code> / <code>ADMIN_PASSWORD</code>, as <code>admin</code> like everything the admin does then, or is refused (<code>detail.why</code>: <code>bad password</code>, <code>unknown user</code>, <code>throttled</code>, <code>off</code>). What was typed is never kept: a refused sign-in with <code>ADMIN_USER</code> is <code>admin</code> without a <code>role</code>, with any other name <code>anonymous</code></td>
+</tr>
+<tr>
+<td><code>login.oidc</code></td>
+<td>Someone signs in with OIDC (the portal or the Hub), or a sign-in fails (<code>detail.why</code>)</td>
+</tr>
+<tr>
+<td><code>logout</code></td>
+<td>Someone signs out of the web UI or the Hub</td>
+</tr>
+<tr>
+<td><code>token.create</code></td>
+<td>A personal access token is made (its <code>name</code>, <code>expires</code>, <code>scope</code>), never the token itself. Tokens are also made by <code>sandbox.export</code>, <code>sandbox.project_dir.download</code> and <code>device.token.redeem</code>, each naming the new token's id (<code>token_id</code>, or the <code>target</code>)</td>
+</tr>
+<tr>
+<td><code>token.revoke</code></td>
+<td>A token is revoked, by its id or by itself (<code>DELETE /tokens/self</code>); the <code>target</code> names whose it was</td>
+</tr>
+<tr>
+<td><code>token.list</code></td>
+<td>Someone lists their tokens (or the admin, everyone's)</td>
+</tr>
+<tr>
+<td><code>ssh_key.add</code></td>
+<td>An SSH public key is added (<code>name</code>, <code>type</code>, <code>fingerprint</code>)</td>
+</tr>
+<tr>
+<td><code>ssh_key.remove</code></td>
+<td>An SSH key is removed</td>
+</tr>
+<tr>
+<td><code>user.list</code></td>
+<td>The admin lists the accounts</td>
+</tr>
+<tr>
+<td><code>user.remove</code></td>
+<td>The admin forgets an account's stats row (<code>DELETE /users/:account</code>)</td>
+</tr>
+<tr>
+<td><code>device.code.create</code></td>
+<td>A device approval starts (<code>/p9m:init</code>, the Claude desktop app's installer); nobody is identified yet</td>
+</tr>
+<tr>
+<td><code>device.approve</code></td>
+<td>A signed-in user approves or denies a device code (<code>decision</code>; <code>new</code> when the approval created the sandbox)</td>
+</tr>
+<tr>
+<td><code>device.token.redeem</code></td>
+<td>The code from the approval page is handed in, and the token or the <code>.p9m</code> folder goes out (<code>token_id</code> of a token it made for a sandbox)</td>
+</tr>
+<tr>
+<td><code>desktop.session.request</code></td>
+<td>The Claude desktop app asks for a session</td>
+</tr>
+<tr>
+<td><code>desktop.session.approve</code></td>
+<td>Its owner picks the sandbox for it in the browser (<code>new</code>: a new sandbox)</td>
+</tr>
+<tr>
+<td><code>sandbox.create</code></td>
+<td>A sandbox is created (<code>name</code> asked for, when it has a valid shape; <code>template</code>, <code>runtime</code>). A sandbox is also created by <code>device.approve</code> and <code>desktop.session.approve</code> (with <code>new</code>) and by <code>backup.restore</code> as a new sandbox (with <code>as</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.delete</code></td>
+<td>A sandbox is archived and removed (<code>archived</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.update</code></td>
+<td>Its sleep times or limits are changed (the new values)</td>
+</tr>
+<tr>
+<td><code>sandbox.start</code></td>
+<td>It is woken through the API or the UI (<code>sleep</code>: the sandbox put to sleep first)</td>
+</tr>
+<tr>
+<td><code>sandbox.stop</code></td>
+<td>It is put to sleep through the API or the UI</td>
+</tr>
+<tr>
+<td><code>sandbox.restart</code></td>
+<td>It is restarted</td>
+</tr>
+<tr>
+<td><code>sandbox.deep_sleep</code></td>
+<td>It is put into deep sleep through the API or the UI</td>
+</tr>
+<tr>
+<td><code>sandbox.app_names.update</code></td>
+<td>The admin grants or changes its app names (<code>names</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.ports.update</code></td>
+<td>A VM sandbox's declared ports are replaced (<code>ports</code>: how many at each level, then each as <code>name:port/type</code> and who may open it, <code>public</code>, <code>domain</code>, <code>owner</code> or <code>invited(n)</code> with the number invited, the most open first, e.g. <code>1 public, 2 owner: web:8080/http public, …</code>; <code>none</code> for an empty list)</td>
+</tr>
+<tr>
+<td><code>sandbox.app_ticket.create</code></td>
+<td>A one-time link to one of its non-public apps is made (<code>app</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.project_link.create</code></td>
+<td>A single-use link to the project's <code>.p9m</code> folder is made</td>
+</tr>
+<tr>
+<td><code>sandbox.project_dir.download</code></td>
+<td>That link is used: the <code>.p9m</code> folder with the Docker keys and a new token goes out (<code>token_id</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.export</code></td>
+<td>The zip or <code>p9m.env</code> for coding agents is made (<code>kind</code>, <code>docker</code>, and the new token's <code>name</code>, <code>expires</code> and <code>token_id</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.docker_keys.read</code></td>
+<td>The sandbox's Docker client keys are read (<code>GET /sandboxes/:name?include_keys=true</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.docker_keys.rotate</code></td>
+<td>Its Docker keys are made anew (<strong>Enable</strong> / <strong>Rotate Docker keys…</strong>)</td>
+</tr>
+<tr>
+<td><code>sandbox.ssh_key.read</code></td>
+<td>Its generated SSH private key is downloaded</td>
+</tr>
+<tr>
+<td><code>sandbox.ssh_key.create</code></td>
+<td>Its SSH key is generated</td>
+</tr>
+<tr>
+<td><code>sandbox.claude_code.start</code></td>
+<td>Its claude-code container is started for the Claude desktop app (<code>woke</code>: this call woke the sandbox first)</td>
+</tr>
+<tr>
+<td><code>sandbox.wake</code></td>
+<td>A sleeping sandbox is woken by something other than the calls above: a web request to one of its addresses (<code>by</code> <code>web</code>; the signed-in visitor when its app is not public, else <code>anonymous</code>; <code>address</code> the host asked for, <code>from</code> <code>asleep</code> or <code>deep_sleep</code>, <code>user_agent</code> cut to 200 characters), an SSH or TCP connection (<code>by</code> <code>ssh</code> or <code>tcp</code>, <code>address</code> the name asked for), or Purgatorium starting a never-sleeping sandbox that something else stopped (<code>by</code> <code>session watch</code>, as <code>system</code>). Once per wake that starts, written when the start has ended, and only by whoever started it first: a wake under way by any path (a request, a connection, <strong>Wake</strong> in the panel, the session watch, a backup's resume), a waiting page's reloads, a running sandbox, a limit or a backup's hold write nothing. A start that keeps failing is <code>failed</code> at most once per sandbox every 10 minutes; the next one, failed or ok, says how many failed attempts were left out (<code>attempts</code>). Never the path, the query or a cookie. See <a href="../sleep-wake/#what-keeps-waking-my-sandbox">What keeps waking my sandbox?</a></td>
+</tr>
+<tr>
+<td><code>sandbox.mount.add</code></td>
+<td>The admin mounts a host folder into it (<code>host</code>, <code>target</code>, <code>mode</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.mount.remove</code></td>
+<td>The admin unmounts one (<code>target</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.registry.delete</code></td>
+<td>A version of one of its images is deleted from the registry (<code>repository</code>, <code>digest</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.compose.read</code></td>
+<td>Its starter stack (compose text, secrets masked) is read</td>
+</tr>
+<tr>
+<td><code>sandbox.logs.open</code></td>
+<td>Its logs page is opened</td>
+</tr>
+<tr>
+<td><code>sandbox.logs.stream</code></td>
+<td>Its app logs are streamed</td>
+</tr>
+<tr>
+<td><code>sandbox.files.list</code></td>
+<td>A folder of its files is listed (<code>path</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.files.download</code></td>
+<td>A file or a folder is downloaded (<code>path</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.files.read</code></td>
+<td>A text file is read (<code>path</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.files.write</code></td>
+<td>A file is uploaded (<code>path</code>, <code>size</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.files.mkdir</code></td>
+<td>A folder is made (<code>path</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.files.delete</code></td>
+<td>A file or folder is deleted (<code>path</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.copy.claim</code></td>
+<td>The admin records a copy or an export of it and uses up its owner's permission (<code>via</code>, <code>reason</code>, <code>what</code>); see <a href="../copy-sandbox/">Copy a sandbox</a></td>
+</tr>
+<tr>
+<td><code>sandbox.copy.consent</code></td>
+<td>Its owner gives or refuses that permission (<code>decision</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.copy.pack</code></td>
+<td><code>clone-sandbox.mjs</code> packed a copy of it, or failed to (<code>why</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.copy.unpack</code></td>
+<td><code>clone-sandbox.mjs</code> loaded a copy into a sandbox (<code>source</code>), or failed to (<code>why</code>)</td>
+</tr>
+<tr>
+<td><code>sandbox.audit.read</code></td>
+<td>A sandbox's audit events are read (<code>filter</code>); paging through them is not recorded again</td>
+</tr>
+<tr>
+<td><code>terminal.open</code></td>
+<td>A browser terminal into it is opened (<code>container</code>, when it is one of its containers)</td>
+</tr>
+<tr>
+<td><code>terminal.close</code></td>
+<td>That terminal is closed (<code>seconds</code> it was open)</td>
+</tr>
+<tr>
+<td><code>terminal.refused</code></td>
+<td>A terminal is refused (<code>why</code>)</td>
+</tr>
+<tr>
+<td><code>backup.run</code></td>
+<td>The admin backs it up now</td>
+</tr>
+<tr>
+<td><code>backup.schedule</code></td>
+<td>Its backups are turned on or off, or their time changed (<code>enabled</code>, <code>cron</code>, <code>time_zone</code>)</td>
+</tr>
+<tr>
+<td><code>backup.restore</code></td>
+<td>A backup of it is restored (<code>backup_id</code>, <code>how</code>; <code>as</code>: the new sandbox, for a restore as a new one): by the admin in the UI or the API, or by <code>restore-backups.mjs</code></td>
+</tr>
+<tr>
+<td><code>backup.request</code></td>
+<td>The owner does something on the Backups page: turn on or off, back up now, restore (<code>do</code>, <code>how</code>, <code>backup_id</code>; <code>refused</code> when it was not allowed)</td>
+</tr>
+<tr>
+<td><code>backup.taken</code></td>
+<td>A backup finished or failed (<code>backup_id</code>, <code>trigger</code>)</td>
+</tr>
+<tr>
+<td><code>backup.restore.finished</code></td>
+<td>A restore finished or failed</td>
+</tr>
+<tr>
+<td><code>backup.pruned</code></td>
+<td>Older backups of it were removed (<code>removed</code>)</td>
+</tr>
+<tr>
+<td><code>server.restore.started</code></td>
+<td><code>restore-backups.mjs</code> starts restoring sandboxes after a lost server</td>
+</tr>
+<tr>
+<td><code>server.restore.finished</code></td>
+<td>It is done (<code>restored</code>, <code>failed</code>)</td>
+</tr>
+<tr>
+<td><code>registry.login</code></td>
+<td>A login to the registry is refused</td>
+</tr>
+<tr>
+<td><code>registry.push_token</code></td>
+<td>The registry gives out a token that may push (<code>repository</code>). Tokens for pulls are not recorded</td>
+</tr>
+<tr>
+<td><code>registry.push</code></td>
+<td>The registry reports a pushed image (<code>repository</code>, <code>digest</code>), with who pushed it when the registry names them</td>
+</tr>
+<tr>
+<td><code>registry.gc</code></td>
+<td>The registry's weekly garbage collection ran</td>
+</tr>
+<tr>
+<td><code>hub.feed_key.create</code></td>
+<td>The admin makes a new Hub feed link (the old one stops working)</td>
+</tr>
+<tr>
+<td><code>audit.read</code></td>
+<td>The admin reads the audit log (<code>filter</code>); paging through the same query is not recorded again</td>
+</tr>
+<tr>
+<td><code>audit.export</code></td>
+<td>The admin exports it (<code>filter</code>, <code>format</code>)</td>
+</tr>
+<tr>
+<td><code>audit.verify</code></td>
+<td>The admin checks the chain</td>
+</tr>
+<tr>
+<td><code>audit.head</code></td>
+<td>With forwarding on: the newest <code>seq</code> and <code>hash</code>, at start and once a day (see <a href="#checking-the-chain">Checking the chain</a>)</td>
+</tr>
+<tr>
+<td><code>audit.gap</code></td>
+<td>Events could not be written for a while (<code>from</code>, <code>to</code>, <code>lost</code>: how many)</td>
+</tr>
+<tr>
+<td><code>audit.recovered</code></td>
+<td>A half-written last line was moved aside, at start or before the next write after a failed one (<code>file</code>, <code>torn</code>: the <code>torn-&lt;time&gt;.txt</code> it went to)</td>
+</tr>
+<tr>
+<td><code>audit.pruned</code></td>
+<td>A month file was removed by <code>AUDIT_KEEP</code> (<code>file</code>, <code>first_seq</code>, <code>last_seq</code>, <code>last_hash</code>)</td>
+</tr>
+<tr>
+<td><code>audit.forward_gap</code></td>
+<td>Events were not sent to the syslog collector: dropped from a full queue, or too big for a UDP datagram (<code>from_seq</code>, <code>to_seq</code>, <code>partial</code>)</td>
+</tr>
+<tr>
+<td><code>audit.limited</code></td>
+<td>Events of nobody identified were left out by the limit below (<code>action</code>, <code>count</code>, <code>since</code>: when the 10 minutes began); with <code>ip</code> when one address went over its limit, without when all addresses together did</td>
+</tr>
+</tbody>
+</table>
+<h2 id="what-is-not-recorded">What is not recorded<a class="headerlink" href="#what-is-not-recorded" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>What happens inside a sandbox</strong>: what an agent or a person runs there, its apps, its own Docker. That is the sandbox's business.</li>
+<li><strong>Pulls from the registry.</strong> A pull asks for several tokens and changes nothing; pushes and refused logins are recorded.</li>
+<li><strong>Sleep on its own</strong>: sleep after idle time, deep sleep by the timer. Putting a sandbox to sleep through the UI, the API or MCP is recorded, and so is every wake (<code>sandbox.wake</code> and the calls above), with one exception: for a moment after a sandbox is put to sleep Traefik still has its router, and a request in that moment makes Sablier start it again by itself, without a <code>sandbox.wake</code>.</li>
+<li><strong>Connections through the TCP gateway</strong>: SSH into a sandbox, its Docker API from outside, other TCP addresses. The sandbox's own keys let them in; Purgatorium does not know the person. Handing out those keys is recorded, and a connection that wakes a sleeping sandbox is recorded as <code>sandbox.wake</code>.</li>
+<li><strong>The Docker filter's refusals.</strong> They are in <code>docker compose logs docker-filter</code>. A request that fails because of one is recorded as failed, like any other.</li>
+<li>Opening a sandbox's apps, page views, polls, display preferences and lists that hold no secret. <code>services/audit/actions.ts</code> gives the reason for each route left out.</li>
+</ul>
+<h2 id="the-fields">The fields<a class="headerlink" href="#the-fields" title="Permanent link">&para;</a></h2>
+<p>One JSON object per line:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>v</code></td>
+<td><code>1</code>, the format's version</td>
+</tr>
+<tr>
+<td><code>seq</code></td>
+<td>Counts up from 1 for the life of the log, across files</td>
+</tr>
+<tr>
+<td><code>at</code></td>
+<td>When, in UTC, ISO 8601 with milliseconds, by the server's clock</td>
+</tr>
+<tr>
+<td><code>action</code></td>
+<td>What, from the table above</td>
+</tr>
+<tr>
+<td><code>outcome</code></td>
+<td><code>ok</code>; <code>denied</code> for 401 and 403; <code>failed</code> for any other status of 400 or more, or an error</td>
+</tr>
+<tr>
+<td><code>status</code></td>
+<td>The HTTP status, when the event is a request that answered</td>
+</tr>
+<tr>
+<td><code>channel</code></td>
+<td><code>api</code> (the web UI, the API, the browser terminal), <code>mcp</code>, <code>script</code> or <code>system</code></td>
+</tr>
+<tr>
+<td><code>actor</code></td>
+<td>Who: <code>{ sub, role, via, token_id, scope }</code>. <code>sub</code> is an e-mail address, <code>admin</code>, <code>system</code> (Purgatorium's own work) or <code>anonymous</code> (nobody identified); <code>via</code> is <code>session</code>, <code>token</code>, <code>admin-token</code>, <code>user-session</code> (the owner's browser session on the pages users have), <code>one-time</code> (a code or a single-use link) or <code>registry-password</code>; <code>token_id</code> is the token's id, never the token; <code>scope</code> the sandbox a token is limited to</td>
+</tr>
+<tr>
+<td><code>ip</code></td>
+<td>The client's address, as the connection shows it: the address Traefik saw when the request came through Traefik (its <code>X-Forwarded-For</code> is believed only from Traefik itself), else the connection's own; an <code>X-Real-Ip</code> or <code>X-Forwarded-For</code> a client sends is never taken. A call from the server itself (<code>curl</code> to the published port <code>8081</code>) shows the Docker network's gateway address (such as <code>172.18.0.1</code>). For a <code>sandbox.wake</code> by <code>ssh</code> or <code>tcp</code> it is Traefik's address on the Docker network: Traefik passes those connections through without the client's address. None for system events</td>
+</tr>
+<tr>
+<td><code>target</code></td>
+<td>On what: <code>{ kind, name, owner }</code>, e.g. a sandbox with its owner at that moment, a token's or an SSH key's id</td>
+</tr>
+<tr>
+<td><code>detail</code></td>
+<td>Only the keys listed for the action (in the table above). Strings are cut at 512 characters (<code>…</code> marks the cut). Never a request body, a token, a password, a cookie or the environment</td>
+</tr>
+<tr>
+<td><code>prev</code></td>
+<td>The <code>hash</code> of the line before (64 zeros for the first line ever)</td>
+</tr>
+<tr>
+<td><code>hash</code></td>
+<td>SHA-256 of <code>prev</code>, a newline, and the line's JSON without <code>hash</code> (so with <code>prev</code> in it), its keys sorted at every level, no spaces</td>
+</tr>
+</tbody>
+</table>
+<p>The files are <code>data/audit/YYYY-MM.jsonl</code>, one per UTC month (<code>/app/data/audit</code> in the container), readable and writable by root only (<code>0600</code>). The first line of a month continues the chain of the month before.</p>
+<h2 id="reading-and-exporting">Reading and exporting<a class="headerlink" href="#reading-and-exporting" title="Permanent link">&para;</a></h2>
+<p><strong>The admin, in the web UI:</strong> Settings → <strong>Audit log</strong> (<code>/settings/audit</code>, in the Advanced view). A filter row (from, to, who, action, target, IP, outcome), a table of time, who, action, target and outcome, newest first; a row opens the whole event. The line at the top says whether the chain is whole. <strong>Export</strong> gives the filtered events as JSONL or CSV. On a sandbox's panel, the <strong>Details</strong> tab has an <strong>Activity</strong> list of its latest events, with a link to the rest.</p>
+<p><strong>The admin, over the API</strong> (with <code>ADMIN_TOKEN</code>, or as MCP tools <code>read_audit_log</code> and <code>verify_audit_log</code>):</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># newest first, 100 a page (limit up to 500); the next page: before=&lt;next_before of the answer&gt;</span>
+curl<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="nv">$ADMIN_TOKEN</span><span class="s2">"</span><span class="w"> </span><span class="s2">"https://p9m.example.com/audit?action=token.&amp;from=2026-12-01"</span>
+<span class="c1"># the whole filtered set as a file, oldest first: format=jsonl (the default) or csv</span>
+curl<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="nv">$ADMIN_TOKEN</span><span class="s2">"</span><span class="w"> </span>-o<span class="w"> </span>audit.jsonl<span class="w"> </span><span class="s2">"https://p9m.example.com/audit/export?format=jsonl"</span>
+</code></pre></div>
+<p>The filters are <code>from</code> and <code>to</code> (a date, or an ISO time; dates are UTC days), <code>actor</code>, <code>action</code> (exact, or a prefix ending with a dot: <code>token.</code>), <code>target</code>, <code>owner</code>, <code>outcome</code> and <code>ip</code>. Over MCP a page holds at most 100 events (a tool's answer is cut beyond 100 000 bytes); <code>next_before</code> gives the next. The export has no MCP tool. If reading the files fails midway, the download fails instead of ending short, and <code>[audit] export failed: …</code> is in the container's log.</p>
+<p>The JSONL export holds the events field for field as they are in the file. The CSV is for reading in a spreadsheet: a value that starts with <code>=</code>, <code>+</code>, <code>-</code>, <code>@</code>, a tab or a carriage return gets a <code>'</code> in front so that a spreadsheet does not run it as a formula, and it leaves out <code>v</code>, <code>prev</code> and the actor's <code>role</code> and <code>scope</code>. Only the JSONL can be checked against the chain.</p>
+<p><strong>A sandbox's owner</strong> reads the events about their sandbox with a personal access token (users have no web UI), over the API or as the MCP tool <code>get_sandbox_audit</code>:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="nv">$P9M_TOKEN</span><span class="s2">"</span><span class="w"> </span><span class="s2">"https://p9m.example.com/sandboxes/p9m-shop/audit?limit=20"</span>
+</code></pre></div>
+<p>They get the events recorded while the sandbox was theirs (<code>target.owner</code>), also after it was deleted, not those of an earlier owner of the same name. Other people's addresses are left out, and the <code>ip</code> filter is refused for them. A token limited to one sandbox, or the Claude desktop app's token, cannot read it. The admin gets every event of the name from the same route.</p>
+<h2 id="checking-the-chain">Checking the chain<a class="headerlink" href="#checking-the-chain" title="Permanent link">&para;</a></h2>
+<p><code>GET /audit/verify</code> (the admin; the MCP tool <code>verify_audit_log</code>; the line on the Audit log page) walks the files and answers whether the chain is whole, with its first and last <code>seq</code> and the last <code>hash</code>, or where it breaks. It runs <code>verify-audit.mjs</code> in a separate process, one check at a time, so a big log does not hold up the server; when the newest file's last line is not JSON (an event may be being written that moment) it checks once more before answering; a log with no file yet is whole with 0 events. When the check cannot run it answers 500.</p>
+<p>An auditor can check a copy of the files without Purgatorium, with nothing but Node.js and <code>scripts/verify-audit.mjs</code> (in the repository, and in the image):</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># on the server, inside the container</span>
+docker<span class="w"> </span>compose<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>p9m<span class="w"> </span>node<span class="w"> </span>/app/scripts/verify-audit.mjs<span class="w"> </span>/app/data/audit
+<span class="c1"># on a copy of the folder</span>
+node<span class="w"> </span>scripts/verify-audit.mjs<span class="w"> </span>./audit-copy
+</code></pre></div>
+<p>It reads every <code>YYYY-MM.jsonl</code> in the folder and prints one line of JSON and a sentence:</p>
+<div class="highlight"><pre><span></span><code>{"ok":true,"files":2,"events":4,"first_seq":1,"last_seq":4,"last_hash":"6ac5efef…","after_prune":false}
+The chain is whole: 4 events in 2 files.
+</code></pre></div>
+<p>After older months were pruned, it adds <code>, starting after older events were pruned.</code> (<code>after_prune: true</code>, <code>first_seq</code> above 1). A break:</p>
+<div class="highlight"><pre><span></span><code>{"ok":false,…,"broken":{"file":"2026-12.jsonl","line":1,"reason":"hash"}}
+The chain is broken in 2026-12.jsonl at line 1 (hash).
+</code></pre></div>
+<p><code>reason</code> is <code>json</code> (not an event), <code>hash</code> (the line was changed), <code>prev</code> (a line before it is missing or was moved) or <code>seq</code> (a number skipped). The exit code is 0 when whole, 1 when broken, 2 for a wrong command line, a folder that is not there or one without a month file (<code>No such folder: …</code> or <code>No month file (YYYY-MM.jsonl) in …</code>, and <code>"error"</code> in the JSON): a mistyped path never reads as whole. To check a JSONL export, save it under a month file's name (e.g. <code>2026-12.jsonl</code>) in an empty folder; only an export without a filter verifies, since a filter leaves lines out.</p>
+<p><strong>What the chain proves:</strong> between its first and last line nothing was changed, removed, added or reordered, unless someone wrote the hashes anew.</p>
+<p><strong>What it does not prove:</strong> whoever is root on the host, or has broken into Purgatorium's container, can rewrite the files, compute every hash again, or cut lines off the end, and the check still passes. Removing the oldest files looks like a prune; each real prune leaves an <code>audit.pruned</code> event naming the file and its last hash, which must be the <code>prev</code> of the first line left. A rewrite shows only against a hash kept somewhere else:</p>
+<ul>
+<li>forwarding (<code>AUDIT_SYSLOG</code>): your collector has every event and, once a day, an <code>audit.head</code> event with the newest <code>seq</code> and <code>hash</code>;</li>
+<li>the line <code>[audit] head: seq … hash …</code> that Purgatorium writes to its own log at start and once a day (<code>docker compose logs p9m</code>; on the same host, and rotated);</li>
+<li>a <code>seq</code> and <code>hash</code> you note down from time to time, outside the server. To compare later, find that <code>seq</code> in the files (<code>grep '"seq":1234,' data/audit/*.jsonl</code>) and check that its hash is the one you noted.</li>
+</ul>
+<p>The time in <code>at</code> is the server's clock: keep it synchronized (NTP). A file is never written to after a newer one: when the clock is set back across a month's end, the events go on into the newer month's file with their real time, so a file can hold times from before its month, and the chain stays whole. A clock set far ahead names a file ahead of time, and that file is pruned by its name.</p>
+<h2 id="forwarding">Forwarding<a class="headerlink" href="#forwarding" title="Permanent link">&para;</a></h2>
+<p><code>AUDIT_SYSLOG</code> in <code>.env</code> sends a copy of each event to your own log collector, out of the server admin's reach: <code>udp://host:514</code>, <code>tcp://host:601</code> or <code>tls://host:6514</code> (<code>docker compose up -d</code> after changing it). Each event is one RFC 5424 message (facility log audit, app name <code>p9m</code>, message id <code>audit</code>) whose text is the event's JSON, as in the file; over TCP and TLS framed with octet counting (RFC 6587). A value that does not parse is named in Purgatorium's log at start, and nothing is forwarded.</p>
+<ul>
+<li><code>tls://</code> always checks the collector's certificate and name against Node's built-in list of public certificate authorities; there is no setting to skip the check. <code>docker-compose.yml</code> does not pass <code>NODE_EXTRA_CA_CERTS</code>, so a certificate from your company's own CA is refused: use one from a public CA, or <code>tcp://</code> on a network you trust.</li>
+<li><code>udp://</code> takes an IPv4 address, an IPv6 one in brackets (<code>udp://[2001:db8::1]:514</code>), or a name that has an IPv4 address. An event too big for one datagram is not sent, and an <code>audit.forward_gap</code> names it. Otherwise UDP confirms nothing: a collector whose port is closed may be noticed (and retried as above), but a line lost on the way, or by a collector that is down, is lost without anyone noticing. Use TCP or TLS if every line matters.</li>
+<li>Forwarding never holds up a request: events wait in a queue in memory (10 000 at most). While the collector cannot be reached, Purgatorium tries again (after 5 seconds, then longer, up to a minute) and logs it once (<code>[audit] syslog …: … (retrying, the file keeps every event)</code>). When the queue is full the oldest waiting events are dropped (they are still in the file), and once the collector takes events again an <code>audit.forward_gap</code> event names each range of <code>seq</code> not confirmed as sent. Beyond 32 ranges they are merged into one with <code>partial: true</code>: some events inside it were sent.</li>
+<li>After a reconnect an event may arrive twice: <code>seq</code> tells.</li>
+<li>Events still waiting when Purgatorium stops or restarts are not sent afterwards, and no event says so: a hole in <code>seq</code> at the collector does. The files on the server are the source of truth; old ranges are not sent again.</li>
+<li>With forwarding on, the <code>audit.head</code> event (the newest <code>seq</code> and <code>hash</code>) is written at start and once a day, and goes out with the rest. Without forwarding it is not written; the <code>[audit] head</code> line in the container's log is.</li>
+</ul>
+<h2 id="retention-and-personal-data">Retention and personal data<a class="headerlink" href="#retention-and-personal-data" title="Permanent link">&para;</a></h2>
+<p><code>AUDIT_KEEP</code> (default <code>365d</code>) is how long the log is kept: a number of days (<code>730d</code>; <code>h</code>, <code>m</code> and <code>s</code> work too), or <code>forever</code>. Whole month files go: a month's file is removed once that month ended more than <code>AUDIT_KEEP</code> ago, so events are kept at least that long and at most a month longer. The newest file that holds an event is never removed, nor any file after it. Purgatorium looks at start and every 24 hours after, and records an <code>audit.pruned</code> event for each file it removes; the check then says the log starts at a later <code>seq</code>. A value that is not a duration counts as <code>365d</code>, with a warning at start.</p>
+<p>The log holds e-mail addresses and IP addresses. Forgetting an account (<code>DELETE /users/:account</code>) or deleting a sandbox does not remove any line: a hash chain cannot lose a line without breaking. <code>AUDIT_KEEP</code> is the control: set it to what your privacy policy allows, and apply the same to your collector's copy.</p>
+<h2 id="backups">Backups<a class="headerlink" href="#backups" title="Permanent link">&para;</a></h2>
+<p><code>data/</code> is not in the <a href="../backups/#what-is-backed-up-and-what-is-not">backups</a>, and neither is the audit log. To keep a copy off the server, forward it (<code>AUDIT_SYSLOG</code>), or copy <code>data/audit/</code> elsewhere regularly (the files only grow, so copying them again is cheap). Losing the server without either loses the log.</p>
+<h2 id="when-a-write-fails">When a write fails<a class="headerlink" href="#when-a-write-fails" title="Permanent link">&para;</a></h2>
+<p>A failed write (a full disk, a permissions problem) never stops a request: the work goes on, the event is lost, and <code>[audit] write failed: …</code> (or <code>[audit] cannot open the log: …</code>) goes to the container's log. When writing works again, the first line is an <code>audit.gap</code> event saying from when to when, and how many events were lost. A line left half-written by a crash or a failed write is moved into <code>data/audit/torn-&lt;time&gt;.txt</code> at the next start, or before the next write, and an <code>audit.recovered</code> event says so. While the disk stays full this is tried again once a second at most.</p>
+<h2 id="settings">Settings<a class="headerlink" href="#settings" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>AUDIT_LOG</code></td>
+<td><code>on</code></td>
+<td><code>off</code> writes nothing. Purgatorium warns at start, and <code>check-host.sh</code> lists it. The files already written stay</td>
+</tr>
+<tr>
+<td><code>AUDIT_KEEP</code></td>
+<td><code>365d</code></td>
+<td>How long the month files are kept, or <code>forever</code></td>
+</tr>
+<tr>
+<td><code>AUDIT_SYSLOG</code></td>
+<td>(empty)</td>
+<td><code>udp://host:514</code>, <code>tcp://host:601</code> or <code>tls://host:6514</code>: a copy of each event to that collector</td>
+</tr>
+</tbody>
+</table>
+<p>With a <code>docker-compose.yml</code> from before, without these lines, the defaults apply: the log is on, kept for a year, not forwarded. See also <a href="../configuration/">Configuration</a>.</p>
+<h2 id="for-an-audit">For an audit<a class="headerlink" href="#for-an-audit" title="Permanent link">&para;</a></h2>
+<p>How the log relates to the controls auditors usually ask about. It gives the records; the controls are met by what your company does with them.</p>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>What the log gives</th>
+<th>What you still do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ISO 27001:2022 A 8.15, logging</td>
+<td>Who did what, when, from where, with what result, for access and data events, refused attempts included; a hash chain that shows changes; retention by <code>AUDIT_KEEP</code></td>
+<td>Decide what must be logged and for how long; keep a copy out of the server admin's reach (forwarding, or copies); protect and back up that copy</td>
+</tr>
+<tr>
+<td>ISO 27001:2022 A 8.16, monitoring</td>
+<td>Filters by person, action, target, address and outcome; an export; forwarding to your own tools</td>
+<td>Review the log, or have your collector alert on what matters (refused sign-ins, tokens made, mounts, copies); act on what you find</td>
+</tr>
+<tr>
+<td>ISO 27001:2022 A 8.17, clock synchronization</td>
+<td>Times in UTC from the server's clock</td>
+<td>Keep the host's clock synchronized (NTP), and its collector's</td>
+</tr>
+<tr>
+<td>SOC 2 CC6, logical access</td>
+<td>Tokens, SSH keys, Docker keys, sign-ins, device approvals and the admin's work on users' sandboxes, each with its actor</td>
+<td>Grant and review access by your own process; use the log as evidence of it</td>
+</tr>
+<tr>
+<td>SOC 2 CC7, system operations</td>
+<td>A trail of changes and data movements, failed and refused ones included; a write that failed, a torn line and a gap in forwarding are themselves recorded. A period with <code>AUDIT_LOG=off</code> is not: it shows only as a gap in time between two events, and the container's log has the warning from that start</td>
+<td>Watch it, investigate and respond; keep evidence that you did</td>
+</tr>
+</tbody>
+</table>
+<p>What it does not cover, for the same audit: what happens inside a sandbox, the host itself (its own logs, SSH, sudo), and the Docker filter's refusals (in <code>docker compose logs docker-filter</code>). A hostile admin, or an intruder with root on the host, can rewrite the files; only forwarding, or a hash kept elsewhere, shows that.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../security/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Security">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Security
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../upgrading/" class="md-footer__link md-footer__link--next" aria-label="Next: Upgrading">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Upgrading
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      AGPL-3.0 · Based on Purgatorium (p9m)
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.footer", "search.suggest", "search.highlight", "content.code.copy", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
