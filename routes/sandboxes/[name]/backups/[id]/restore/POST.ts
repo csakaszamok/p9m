@@ -5,6 +5,7 @@ import { askRestore, type RestoreWay } from '../../../../../../services/backup/r
 import { refusedAnswer } from '../../../../../../services/backup/view'
 import { audited } from '../../../../../../services/audit/audited'
 import { addAuditDetail } from '../../../../../../services/audit/context'
+import { RAW_NAME, sandboxName } from '../../../../../../services/naming'
 
 export const openapi = {
   mcp: false,
@@ -44,7 +45,11 @@ export default audited('POST sandboxes/[name]/backups/[id]/restore', async (req:
   addAuditDetail({ backup_id: id })
   try {
     const way = wayOf(await req.json().catch(() => null))
-    addAuditDetail({ how: way.how })
-    return Response.json({ name: askRestore({ kind: 'principal', p }, { sandbox: name }, id, way) }, { status: 202 })
+    // The sandbox a restore as new makes (data goes into it): the name asked for when it has a valid shape, then the one made
+    const asked = way.how === 'restore_as_new' && RAW_NAME.test(way.name.trim()) ? sandboxName(way.name.trim()) : undefined
+    addAuditDetail({ how: way.how, as: asked })
+    const made = askRestore({ kind: 'principal', p }, { sandbox: name }, id, way)
+    if (way.how === 'restore_as_new') addAuditDetail({ as: made })
+    return Response.json({ name: made }, { status: 202 })
   } catch (err) { return refusedAnswer(err, 'POST /sandboxes/:name/backups/:id/restore') }
 })

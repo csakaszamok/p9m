@@ -39,7 +39,8 @@ export function audited<H extends Handler>(route: string, handler: H): (req: Req
     const actor = how === 'principal' ? principalActor(req) : ANONYMOUS
     const name = entry.target?.param ? paramOf(route, req, entry.target.param) : undefined
     const sandbox = entry.target?.kind === 'sandbox' && name !== undefined
-    const ownerBefore = sandbox ? sandboxOwner(name) : undefined
+    // Read before the handler may delete the sandbox; a GET deletes nothing, so it reads it only for an event it writes
+    const ownerBefore = sandbox && req.method !== 'GET' ? sandboxOwner(name) : undefined
 
     const scratch: AuditScratch = { detail: {} }
     // A thrown error (no status) is always recorded; a status only when the entry's only() wants it

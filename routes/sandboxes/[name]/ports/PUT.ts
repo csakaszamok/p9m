@@ -1,11 +1,12 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { capabilitiesOf } from '../../../../services/capabilities'
-import { LABELS_SANDBOX, validatePorts, writePorts } from '../../../../services/declaredPorts'
+import { LABELS_SANDBOX, validatePorts, writePorts, type DeclaredPort } from '../../../../services/declaredPorts'
 import { execRun } from '../../../../services/docker'
 import { forgetAppLinks, rememberDeclaredAccess } from '../../../../services/appLinks'
 import { rebuildAccessIndex } from '../../../../services/appAccess/traefik'
 import { audited } from '../../../../services/audit/audited'
+import { addAuditDetail } from '../../../../services/audit/context'
 
 export const openapi = {
   mcp: { name: 'set_ports' },
@@ -26,6 +27,15 @@ export const openapi = {
   },
 }
 
+/** For the audit log: who may open each port, e.g. 'web:8080/http public, api:3000/http invited(3)'. */
+function portsText(ports: DeclaredPort[]): string {
+  if (!ports.length) return 'none'
+  return ports.map(p => {
+    const access = p.access ?? 'owner'
+    return `${p.name}:${p.port}/${p.type} ${access === 'invited' ? `invited(${p.allow?.length ?? 0})` : access}`
+  }).join(', ')
+}
+
 /** frpc in the machine reads its include files again (foxglove -sysbox-vm: /run/p9m/frpc.toml, admin API on 127.0.0.1). */
 const RELOAD = ['/p9m/bin/frpc', 'reload', '-c', '/run/p9m/frpc.toml']
 
@@ -43,6 +53,7 @@ export default audited('PUT sandboxes/[name]/ports', async (req: Request): Promi
   try { body = await req.json() } catch { return Response.json({ error: 'Body must be a JSON object' }, { status: 400 }) }
   const v = validatePorts((body as { ports?: unknown } | null)?.ports)
   if ('error' in v) return Response.json({ error: v.error }, { status: 400 })
+  addAuditDetail({ ports: portsText(v.ports) })
   writePorts(name, v.ports)
   // Who may open each app applies now, asleep too: lowering it closes the address at once (Traefik reads the remembered
   // levels every 2 s; forwardAuth's index is rebuilt here)

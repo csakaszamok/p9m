@@ -3,6 +3,7 @@ import { createSandboxRequest } from '../../services/sandboxCreate'
 import { audited } from '../../services/audit/audited'
 import { addAuditDetail, setAuditTarget } from '../../services/audit/context'
 import { fullSandboxName } from '../../services/ui/activatePage'
+import { RAW_NAME } from '../../services/naming'
 
 export const openapi = {
   mcp: { name: 'create_sandbox' },
@@ -66,7 +67,8 @@ export default audited('POST sandboxes', async (req: Request): Promise<Response>
   if (p instanceof Response) return p
   const body = await req.json().catch(() => ({}))
   const fields = body && typeof body === 'object' && !Array.isArray(body) ? body : {}
-  addAuditDetail({ template: fields.template, runtime: fields.runtime })
+  const asked = typeof fields.name === 'string' && RAW_NAME.test(fields.name.trim()) ? fields.name.trim() : undefined
+  addAuditDetail({ name: asked, template: fields.template, runtime: fields.runtime })
   const res = await createSandboxRequest(p, fields)
   // The full name it made: only the answer has it (a generated name)
   if (res.status === 201) {

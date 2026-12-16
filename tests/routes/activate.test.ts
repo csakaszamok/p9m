@@ -246,6 +246,22 @@ describe('/activate', () => {
     expect(redeemDevice(device_code, confirmOf(html))).toEqual({ status: 'approved', sandbox: 'p9m-k3x9q2', owner: 'alice@example.com', desktop: false })
   })
 
+  it('the audit log: the approver from the browser session, the sandbox, new when the approval created it', async () => {
+    const { tempAuditLog } = await import('../helpers/auditLog')
+    const log = tempAuditLog()
+    try {
+      await send({ code: startDevice({ template: 'tcp-demo' }).user_code, decision: 'approve' })
+      await send({ code: startDevice({ sandbox: 'shop' }).user_code, decision: 'approve' })
+      await send({ code: startDevice({ sandbox: 'shop' }).user_code, decision: 'deny' })
+      const evs = await log.events()
+      expect(evs.map(e => [e.action, e.outcome, e.actor, e.target, e.detail])).toEqual([
+        ['device.approve', 'ok', { sub: 'alice@example.com', role: 'user', via: 'user-session' }, { kind: 'sandbox', name: 'p9m-k3x9q2' }, { decision: 'approve', desktop: false, new: true }],
+        ['device.approve', 'ok', { sub: 'alice@example.com', role: 'user', via: 'user-session' }, { kind: 'sandbox', name: 'p9m-shop' }, { decision: 'approve', desktop: false }],
+        ['device.approve', 'ok', { sub: 'alice@example.com', role: 'user', via: 'user-session' }, undefined, { decision: 'deny', desktop: false }],
+      ])
+    } finally { log.close() }
+  })
+
   it('POST approve a new sandbox without a template: the default', async () => {
     const { user_code } = startDevice()
     await send({ code: user_code, decision: 'approve' })

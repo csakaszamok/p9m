@@ -109,3 +109,22 @@ describe('GET /sandboxes/:name/ports', () => {
     expect((await GET(req('GET', undefined, 'p9m-stranger'))).status).toBe(404)
   })
 })
+
+describe('PUT /sandboxes/:name/ports, the audit log', () => {
+  it('says what each port was set to, after the check; a refused list says nothing of it', async () => {
+    const { tempAuditLog } = await import('../helpers/auditLog')
+    const log = tempAuditLog()
+    try {
+      const ports = [web, { port: 3000, name: 'api', type: 'http', access: 'invited', allow: ['a@x.test', 'b@x.test', '@y.test'] }, { port: 5432, name: 'db', type: 'tcp' }]
+      expect((await PUT(req('PUT', { ports }))).status).toBe(200)
+      expect((await PUT(req('PUT', { ports: [] }))).status).toBe(200)
+      expect((await PUT(req('PUT', { ports: [{ ...web, port: 22 }] }))).status).toBe(400)
+      const evs = await log.events()
+      expect(evs.map(e => [e.action, e.outcome, e.detail])).toEqual([
+        ['sandbox.ports.update', 'ok', { ports: 'web:8080/http public, api:3000/http invited(3), db:5432/tcp owner' }],
+        ['sandbox.ports.update', 'ok', { ports: 'none' }],
+        ['sandbox.ports.update', 'failed', undefined],
+      ])
+    } finally { log.close() }
+  })
+})

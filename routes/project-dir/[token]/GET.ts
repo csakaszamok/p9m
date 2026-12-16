@@ -6,7 +6,7 @@ import { userUrl } from '../../../services/userHost'
 import { tarFiles } from '../../../services/tar'
 import { isAdminOwner } from '../../../services/allowlist'
 import { audited } from '../../../services/audit/audited'
-import { setAuditActor, setAuditTarget } from '../../../services/audit/context'
+import { addAuditDetail, setAuditActor, setAuditTarget } from '../../../services/audit/context'
 
 export const openapi = {
   // The link itself is the authorization (single use, 5 minutes); project_dir_link makes it
@@ -34,7 +34,8 @@ export default audited('GET project-dir/[token]', async (req: Request): Promise<
       const k = readDockerKeys(name)
       checkDockerKeys(k.ca_cert, k.client_cert, k.client_key)
       const build = prepareExport(name, { docker: true })
-      const { token: t } = createToken(withToken.owner, `Claude Code init ${new Date().toISOString().slice(0, 10)}`, '90d', new Date(), name)
+      const { token: t, info } = createToken(withToken.owner, `Claude Code init ${new Date().toISOString().slice(0, 10)}`, '90d', new Date(), name)
+      addAuditDetail({ token_id: info.id })
       files = build(t).map(f => ({ name: f.path, data: f.data, mode: f.mode }))
     } else files = projectDirFiles({ name, ...readDockerKeys(name), docker_host: dockerHostName(name) }, userUrl())
   } catch (err) {

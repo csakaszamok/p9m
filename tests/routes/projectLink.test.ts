@@ -102,3 +102,20 @@ describe('project_dir_link', () => {
     expect((await bad.json()).error).toMatch(/does not match/)
   })
 })
+
+describe('project_dir_link, the audit log', () => {
+  it('the download names the token it made, and whom it is for', async () => {
+    const { tempAuditLog } = await import('../helpers/auditLog')
+    const log = tempAuditLog()
+    try {
+      const owner = 'carol@example.com'
+      expect((await fetchDir(`https://p9m.example.com/project-dir/${issueProjectLink('p9m-shop', Date.now(), { owner })}`)).status).toBe(200)
+      const [made] = listTokens(owner)
+      const [ev] = await log.events()
+      expect(ev).toMatchObject({
+        action: 'sandbox.project_dir.download', outcome: 'ok', actor: { sub: owner, role: 'user', via: 'one-time' },
+        target: { kind: 'sandbox', name: 'p9m-shop' }, detail: { token_id: made.id },
+      })
+    } finally { log.close() }
+  })
+})

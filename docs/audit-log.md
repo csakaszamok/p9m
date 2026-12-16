@@ -24,19 +24,19 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `login.admin` | Someone signs in with `ADMIN_USER` / `ADMIN_PASSWORD`, as `admin` like everything the admin does then, or is refused (`detail.why`: `bad password`, `unknown user`, `throttled`, `off`). What was typed is never kept: a refused sign-in with `ADMIN_USER` is `admin` without a `role`, with any other name `anonymous` |
 | `login.oidc` | Someone signs in with OIDC (the portal or the Hub), or a sign-in fails (`detail.why`) |
 | `logout` | Someone signs out of the web UI or the Hub |
-| `token.create` | A personal access token is made (its `name`, `expires`, `scope`), never the token itself |
-| `token.revoke` | A token is revoked, by its id or by itself (`DELETE /tokens/self`) |
+| `token.create` | A personal access token is made (its `name`, `expires`, `scope`), never the token itself. Tokens are also made by `sandbox.export`, `sandbox.project_dir.download` and `device.token.redeem`, each naming the new token's id (`token_id`, or the `target`) |
+| `token.revoke` | A token is revoked, by its id or by itself (`DELETE /tokens/self`); the `target` names whose it was |
 | `token.list` | Someone lists their tokens (or the admin, everyone's) |
 | `ssh_key.add` | An SSH public key is added (`name`, `type`, `fingerprint`) |
 | `ssh_key.remove` | An SSH key is removed |
 | `user.list` | The admin lists the accounts |
 | `user.remove` | The admin forgets an account's stats row (`DELETE /users/:account`) |
 | `device.code.create` | A device approval starts (`/p9m:init`, the Claude desktop app's installer); nobody is identified yet |
-| `device.approve` | A signed-in user approves or denies a device code (`decision`) |
-| `device.token.redeem` | The code from the approval page is handed in, and the token or the `.p9m` folder goes out |
+| `device.approve` | A signed-in user approves or denies a device code (`decision`; `new` when the approval created the sandbox) |
+| `device.token.redeem` | The code from the approval page is handed in, and the token or the `.p9m` folder goes out (`token_id` of a token it made for a sandbox) |
 | `desktop.session.request` | The Claude desktop app asks for a session |
 | `desktop.session.approve` | Its owner picks the sandbox for it in the browser (`new`: a new sandbox) |
-| `sandbox.create` | A sandbox is created (`template`, `runtime`) |
+| `sandbox.create` | A sandbox is created (`name` asked for, when it has a valid shape; `template`, `runtime`). A sandbox is also created by `device.approve` and `desktop.session.approve` (with `new`) and by `backup.restore` as a new sandbox (with `as`) |
 | `sandbox.delete` | A sandbox is archived and removed (`archived`) |
 | `sandbox.update` | Its sleep times or limits are changed (the new values) |
 | `sandbox.start` | It is woken through the API or the UI (`sleep`: the sandbox put to sleep first) |
@@ -44,11 +44,11 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `sandbox.restart` | It is restarted |
 | `sandbox.deep_sleep` | It is put into deep sleep through the API or the UI |
 | `sandbox.app_names.update` | The admin grants or changes its app names (`names`) |
-| `sandbox.ports.update` | A VM sandbox's declared ports are replaced |
+| `sandbox.ports.update` | A VM sandbox's declared ports are replaced (`ports`: each as `name:port/type` and who may open it, `public`, `domain`, `owner` or `invited(n)` with the number invited; `none` for an empty list) |
 | `sandbox.app_ticket.create` | A one-time link to one of its non-public apps is made (`app`) |
 | `sandbox.project_link.create` | A single-use link to the project's `.p9m` folder is made |
-| `sandbox.project_dir.download` | That link is used: the `.p9m` folder with the Docker keys and a new token goes out |
-| `sandbox.export` | The zip or `p9m.env` for coding agents is made (`kind`, `docker`, and the new token's `name` and `expires`) |
+| `sandbox.project_dir.download` | That link is used: the `.p9m` folder with the Docker keys and a new token goes out (`token_id`) |
+| `sandbox.export` | The zip or `p9m.env` for coding agents is made (`kind`, `docker`, and the new token's `name`, `expires` and `token_id`) |
 | `sandbox.docker_keys.read` | The sandbox's Docker client keys are read (`GET /sandboxes/:name?include_keys=true`) |
 | `sandbox.docker_keys.rotate` | Its Docker keys are made anew (**Enable** / **Rotate Docker keys…**) |
 | `sandbox.ssh_key.read` | Its generated SSH private key is downloaded |
@@ -77,7 +77,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `terminal.refused` | A terminal is refused (`why`) |
 | `backup.run` | The admin backs it up now |
 | `backup.schedule` | Its backups are turned on or off, or their time changed (`enabled`, `cron`, `time_zone`) |
-| `backup.restore` | A backup of it is restored (`backup_id`, `how`): by the admin in the UI or the API, or by `restore-backups.mjs` |
+| `backup.restore` | A backup of it is restored (`backup_id`, `how`; `as`: the new sandbox, for a restore as a new one): by the admin in the UI or the API, or by `restore-backups.mjs` |
 | `backup.request` | The owner does something on the Backups page: turn on or off, back up now, restore (`do`, `how`, `backup_id`; `refused` when it was not allowed) |
 | `backup.taken` | A backup finished or failed (`backup_id`, `trigger`) |
 | `backup.restore.finished` | A restore finished or failed |

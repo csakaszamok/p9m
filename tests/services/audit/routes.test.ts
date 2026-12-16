@@ -16,6 +16,7 @@ const postToken = (await import('../../../routes/tokens/POST')).default
 const deleteToken = (await import('../../../routes/tokens/[id]/DELETE')).default
 const deleteSelf = (await import('../../../routes/tokens/self/DELETE')).default
 const getSandbox = (await import('../../../routes/sandboxes/[name]/GET')).default
+const postSandbox = (await import('../../../routes/sandboxes/POST')).default
 
 let dir: string
 let writer: ReturnType<typeof createAuditWriter>
@@ -55,7 +56,7 @@ describe('audited routes', () => {
     expect((await deleteSelf(new Request('http://p9m.test/tokens/self', { method: 'DELETE', headers: { authorization: `Bearer ${b.token}` } }))).status).toBe(200)
     const evs = await events()
     expect(evs.map(e => [e.action, e.target])).toEqual([
-      ['token.revoke', { kind: 'token', name: a.info.id }],
+      ['token.revoke', { kind: 'token', name: a.info.id, owner: 'alice@example.com' }],
       ['token.revoke', { kind: 'token', name: b.info.id, owner: 'alice@example.com' }],
     ])
     expect(evs[1].actor).toMatchObject({ sub: 'alice@example.com', via: 'token', token_id: b.info.id })
@@ -70,5 +71,24 @@ describe('audited routes', () => {
     const evs = await events()
     expect(evs).toHaveLength(1)
     expect(evs[0]).toMatchObject({ action: 'sandbox.docker_keys.read', outcome: 'denied', status: 401, target: { kind: 'sandbox', name: 'box1' } })
+  })
+  it('DELETE tokens/[id] of a token that is not there: no owner', async () => {
+    expect((await deleteToken(new Request('http://p9m.test/tokens/nope', { method: 'DELETE', headers: admin }))).status).toBe(404)
+    const [ev] = await events()
+    expect(ev).toMatchObject({ action: 'token.revoke', outcome: 'failed', target: { kind: 'token', name: 'nope' } })
+    expect(ev.target.owner).toBeUndefined()
+  })
+
+  it('POST sandboxes refused: the name asked for when it has a valid shape, never anything else', async () => {
+    const post = (body: unknown) => postSandbox(new Request('http://p9m.test/sandboxes', { method: 'POST', headers: admin, body: JSON.stringify(body) }))
+    expect((await post({ name: 'shop', compose: 'x' })).status).toBe(400)
+    expect((await post({ name: 'Not A Name!', compose: 'x' })).status).toBe(400)
+    expect((await post({ name: { secret: 1 }, compose: 'x' })).status).toBe(400)
+    const evs = await events()
+    expect(evs.map(e => [e.action, e.outcome, e.detail?.name])).toEqual([
+      ['sandbox.create', 'failed', 'shop'],
+      ['sandbox.create', 'failed', undefined],
+      ['sandbox.create', 'failed', undefined],
+    ])
   })
 })

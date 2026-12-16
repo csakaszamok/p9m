@@ -17,7 +17,7 @@ export type ActionEntry =
 const off = (why: string): ActionEntry => ({ audit: false, why })
 const sandbox = { kind: 'sandbox', param: 'name' }
 const PAGE = 'a page: its HTML holds no sandbox data or secret, what it does goes through other routes'
-const SIGN_IN = 'recorded where the sign-in is decided (Task 6)'
+const SIGN_IN = 'recorded where the sign-in is decided (login.admin, login.oidc)'
 
 /** Every route, keyed 'METHOD route dir' (e.g. 'POST sandboxes/[name]/stop'): an action, or why it is not audited. */
 export const ACTIONS: Record<string, ActionEntry> = {
@@ -26,7 +26,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'GET activate': off('a page: the approval form for a device code; the decision is POST activate'),
   'GET admin': off(PAGE),
   'GET index': off(PAGE),
-  'GET login': off('a page: the sign-in form; the sign-in itself is recorded where it is decided (Task 6)'),
+  'GET login': off('a page: the sign-in form; the sign-in itself is recorded where it is decided (login.admin)'),
   'GET backups': off('a page: the backups list (dates and sizes); what it does is POST backups'),
   'GET desktop/choose': off('a page: the sandbox picker of a desktop session request; the choice is POST desktop/choose'),
   'GET settings/ssh-keys': off(PAGE),
@@ -36,7 +36,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'GET traefik/access': off("internal: Traefik's configuration poll on the internal network"),
   'GET wake': off("polled by the waiting page: the wake itself is recorded as sandbox.wake, once per wake that starts"),
   'GET wake/ready': off('a poll of the waiting page: only whether an app answers yet'),
-  'GET sandboxes/[name]/terminal': off('the page only: opening the terminal is recorded at its websocket (Task 6)'),
+  'GET sandboxes/[name]/terminal': off('the page only: opening the terminal is recorded at its websocket (terminal.open)'),
 
   // Sign-in and the registry: recorded where it is decided
   'POST login': off(SIGN_IN),
@@ -76,7 +76,8 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST sandboxes/[name]/keep-awake': off('keeps a running sandbox from its idle sleep a while: neither access nor data'),
 
   // Sandboxes
-  'POST sandboxes': { action: 'sandbox.create', detail: ['template', 'runtime'] },
+  // name: the name asked for, when it has a valid shape (the target names the sandbox made)
+  'POST sandboxes': { action: 'sandbox.create', detail: ['name', 'template', 'runtime'] },
   'DELETE sandboxes/[name]': { action: 'sandbox.delete', target: sandbox, detail: ['archived'] },
   'PATCH sandboxes/[name]': { action: 'sandbox.update', target: sandbox, detail: ['idle_timeout', 'deep_sleep_after', 'cpus', 'memory', 'disk'] },
   'POST sandboxes/[name]/start': { action: 'sandbox.start', target: sandbox, detail: ['sleep'] },
@@ -84,11 +85,12 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST sandboxes/[name]/restart': { action: 'sandbox.restart', target: sandbox },
   'POST sandboxes/[name]/deep-sleep': { action: 'sandbox.deep_sleep', target: sandbox },
   'PUT sandboxes/[name]/app-names': { action: 'sandbox.app_names.update', target: sandbox, detail: ['names'] },
-  'PUT sandboxes/[name]/ports': { action: 'sandbox.ports.update', target: sandbox },
+  // ports: each port as name:port/type and who may open it (public, domain, owner, invited(n))
+  'PUT sandboxes/[name]/ports': { action: 'sandbox.ports.update', target: sandbox, detail: ['ports'] },
   'POST sandboxes/[name]/app-ticket': { action: 'sandbox.app_ticket.create', target: sandbox, detail: ['app'] },
   'POST sandboxes/[name]/project-link': { action: 'sandbox.project_link.create', target: sandbox },
-  'GET project-dir/[token]': { action: 'sandbox.project_dir.download', actor: 'handler' },
-  'POST sandboxes/[name]/export': { action: 'sandbox.export', target: sandbox, detail: ['kind', 'docker', 'name', 'expires'] },
+  'GET project-dir/[token]': { action: 'sandbox.project_dir.download', actor: 'handler', detail: ['token_id'] },
+  'POST sandboxes/[name]/export': { action: 'sandbox.export', target: sandbox, detail: ['kind', 'docker', 'name', 'expires', 'token_id'] },
   'POST sandboxes/[name]/docker-keys': { action: 'sandbox.docker_keys.rotate', target: sandbox },
   'GET sandboxes/[name]/ssh-key': { action: 'sandbox.ssh_key.read', target: sandbox },
   'POST sandboxes/[name]/ssh-key': { action: 'sandbox.ssh_key.create', target: sandbox },
@@ -116,7 +118,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   // Backups
   'POST sandboxes/[name]/backups': { action: 'backup.run', target: sandbox },
   'PUT sandboxes/[name]/backups': { action: 'backup.schedule', target: sandbox, detail: ['enabled', 'cron', 'time_zone'] },
-  'POST sandboxes/[name]/backups/[id]/restore': { action: 'backup.restore', target: sandbox, detail: ['backup_id', 'how'] },
+  'POST sandboxes/[name]/backups/[id]/restore': { action: 'backup.restore', target: sandbox, detail: ['backup_id', 'how', 'as'] },
   'POST backups': { action: 'backup.request', actor: 'handler', detail: ['do', 'how', 'backup_id', 'refused'] },
 
   // Tokens, SSH keys, users
@@ -131,8 +133,9 @@ export const ACTIONS: Record<string, ActionEntry> = {
 
   // Approvals: a device code (/p9m:init, the desktop app) and a desktop session
   'POST device/code': { action: 'device.code.create', actor: 'anonymous', detail: ['sandbox', 'template', 'desktop'] },
-  'POST activate': { action: 'device.approve', actor: 'handler', detail: ['decision', 'desktop'] },
-  'POST device/token': { action: 'device.token.redeem', actor: 'handler', detail: ['desktop'] },
+  // new: the approval created the sandbox (as POST sandboxes would)
+  'POST activate': { action: 'device.approve', actor: 'handler', detail: ['decision', 'desktop', 'new'] },
+  'POST device/token': { action: 'device.token.redeem', actor: 'handler', detail: ['desktop', 'token_id'] },
   'POST desktop/sessions': { action: 'desktop.session.request' },
   'POST desktop/choose': { action: 'desktop.session.approve', actor: 'handler', detail: ['new'] },
 

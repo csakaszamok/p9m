@@ -251,6 +251,22 @@ describe('audited', () => {
     expect(await events()).toEqual([])
   })
 
+  it('a GET reads the sandbox owner only when its event is written (a poll costs no scan)', async () => {
+    const sandboxes = path.join(tmp, 'sandboxes')
+    vi.stubEnv('SANDBOXES_DIR', sandboxes)
+    const box = path.join(sandboxes, 'alice_example.com', 'alice-app')
+    fs.mkdirSync(box, { recursive: true })
+    fs.writeFileSync(path.join(box, 'docker-compose.yml'), 'labels:\n  p9m.owner: "alice@example.com"\n')
+    ACTIONS['GET test/[name]'] = { action: 'test.read', target: { kind: 'sandbox', param: 'name' }, only: (_s, url) => url.searchParams.has('k') }
+    const handler = audited('GET test/[name]', ok)
+    const scans = vi.spyOn(fs, 'readdirSync')
+    await handler(new Request('http://p9m.test/test/alice-app', { headers: admin }))
+    expect(scans).not.toHaveBeenCalled()
+    await handler(new Request('http://p9m.test/test/alice-app?k=1', { headers: admin }))
+    const [ev] = await events()
+    expect(ev.target).toEqual({ kind: 'sandbox', name: 'alice-app', owner: 'alice@example.com' })
+  })
+
   it('a sandbox target carries its owner, read before the handler deletes it and after it creates it', async () => {
     const sandboxes = path.join(tmp, 'sandboxes')
     vi.stubEnv('SANDBOXES_DIR', sandboxes)

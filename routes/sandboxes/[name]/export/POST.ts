@@ -49,7 +49,8 @@ export default audited('POST sandboxes/[name]/export', async (req: Request): Pro
     return Response.json({ error: `cannot read the sandbox's Docker certificates: ${err instanceof Error ? err.message : err}` }, { status: 500 })
   }
   // Only now: a token nobody receives is never made
-  const { token } = createToken(sandbox.owner, tokenName, expires, new Date(), name)
+  const { token, info } = createToken(sandbox.owner, tokenName, expires, new Date(), name)
+  addAuditDetail({ token_id: info.id })
   const raw = rawNameOf(name) ?? name
   // A Portainer API token instead of its admin password (wakes the sandbox); without one the export goes on
   const portainer = await portainerAccess(sandbox, `p9m: ${tokenName}`)

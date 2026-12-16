@@ -63,6 +63,7 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
         return messagePage(`The sandbox could not be created: ${body.error ?? `error ${res.status}`}`, res.status === 201 ? 500 : res.status, 'error')
       }
       const name = fullSandboxName(body.name)
+      addAuditDetail({ new: true })
       const failed = await withDockerAccess(name, 'running')
       if (failed) { releaseDevice(code); return failed }
       grant = { sandbox: name, owner: session.sub }

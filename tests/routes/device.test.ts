@@ -196,6 +196,21 @@ describe('POST /device/token', () => {
       expect(moveClaudeCodeKeys).toHaveBeenLastCalledWith(mine.info.id, resolveToken(b.token)!.id, ['p9m-a'])
     })
 
+    it('the audit log: the owner by the one-time code, the sandbox, the token it made by its id', async () => {
+      const { tempAuditLog } = await import('../helpers/auditLog')
+      const log = tempAuditLog()
+      try {
+        const mine = createCreatorToken('alice@example.com')
+        const b = await (await open({ previous_token: mine.token })).json()
+        const ev = (await log.events()).find(e => e.action === 'device.token.redeem')
+        expect(ev).toMatchObject({
+          action: 'device.token.redeem', outcome: 'ok', actor: { sub: 'alice@example.com', role: 'user', via: 'one-time' },
+          target: { kind: 'sandbox', name: 'p9m-shop' }, detail: { desktop: true, token_id: resolveToken(b.token)!.id },
+        })
+        expect(await log.text()).not.toContain(b.token)
+      } finally { log.close() }
+    })
+
     it('a key over 8192 bytes: 400 before the code is used, the old token kept', async () => {
       vi.mocked(addSandboxKey).mockClear()
       const mine = createCreatorToken('alice@example.com')

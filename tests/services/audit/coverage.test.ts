@@ -4,6 +4,7 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 import { ACTIONS } from '../../../services/audit/actions'
 
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const ROUTES = path.join(ROOT, 'routes')
 const METHOD_FILE = /^(GET|POST|PUT|PATCH|DELETE)\.ts$/
@@ -20,6 +21,27 @@ const NOT_AUDITED_CHANGES = [
   // Writes the event a script gives it (server.restore.*, backup.restore, sandbox.copy.*)
   'POST audit/events',
 ]
+
+// The GETs that give out a sandbox's data or a secret: they must stay audited (a later off() would hide them)
+const SECRET_GETS = [
+  'GET sandboxes/[name]/files',
+  'GET sandboxes/[name]/files/content',
+  'GET sandboxes/[name]/files/text',
+  'GET sandboxes/[name]/ssh-key',
+  'GET sandboxes/[name]/compose',
+  'GET sandboxes/[name]/logs',
+  'GET sandboxes/[name]/logs/stream',
+  'GET project-dir/[token]',
+  'GET tokens',
+  'GET users',
+  'GET audit',
+  'GET audit/export',
+  'GET sandboxes/[name]/audit',
+]
+
+/** Whether a route module's source exports its handler through the wrapper under this key, at the start of a line. */
+const wrapsExport = (src: string, key: string): boolean =>
+  new RegExp(`^export default audited\\('${escape(key)}',`, 'm').test(src)
 
 // Action names two routes share on purpose (the same act through two doors)
 const SHARED_ACTIONS: Record<string, string[]> = {
@@ -45,7 +67,6 @@ function routeFiles(): RouteFile[] {
   return out.sort((a, b) => a.key.localeCompare(b.key))
 }
 
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 describe('the audit table covers every route', () => {
   const files = routeFiles()
@@ -81,9 +102,26 @@ describe('the audit table covers every route', () => {
   it('exports every route module through the wrapper, under its own name', () => {
     const wrong = files.filter(f => {
       const src = fs.readFileSync(f.file, 'utf8')
-      return !new RegExp(`export default audited\\('${escape(f.key)}',`).test(src)
+      return !wrapsExport(src, f.key)
     }).map(f => f.key)
     expect(wrong, `route modules not exported through audited('<METHOD> <dir>', …):\n${wrong.join('\n')}`).toEqual([])
+  })
+
+  it('only an export at the start of a line counts, not one in a comment', () => {
+    expect(wrapsExport("export default audited('GET x', h)", 'GET x')).toBe(true)
+    expect(wrapsExport("// export default audited('GET x', h)\nexport default h", 'GET x')).toBe(false)
+    expect(wrapsExport("const a = 1 /* export default audited('GET x', */", 'GET x')).toBe(false)
+  })
+
+  it('keeps the GETs that give out data or a secret audited', () => {
+    const off = SECRET_GETS.filter(k => !Object.hasOwn(ACTIONS, k) || 'audit' in ACTIONS[k])
+    expect(off).toEqual([])
+    // A sandbox's state: audited exactly when it gives out the Docker keys
+    const state = ACTIONS['GET sandboxes/[name]']
+    expect('audit' in state).toBe(false)
+    if ('audit' in state) return
+    expect(state.only!(200, new URL('http://p9m.test/sandboxes/x?include_keys=true'))).toBe(true)
+    expect(state.only!(200, new URL('http://p9m.test/sandboxes/x'))).toBe(false)
   })
 
   it('uses well-formed action names, each for one route unless listed as shared', () => {

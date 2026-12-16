@@ -52,6 +52,7 @@ export default audited('POST device/token', async (req: Request): Promise<Respon
       if ('error' in added) return Response.json({ error: `ssh_key: ${added.error}` }, { status: 400, headers })
     }
     const { token, info } = createCreatorToken(r.owner, new Date(), [...new Set([...previous.creator, r.sandbox])])
+    addAuditDetail({ token_id: info.id })
     // The item's key in claude-code containers goes over to the new token before the old one is revoked
     moveClaudeCodeKeys(previous.id, info.id, previous.creator)
     revokeToken(previous.id)
