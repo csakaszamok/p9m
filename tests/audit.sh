@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # Integration test: the audit log (docs/audit-log.md) of a running stack.
 #   1. a personal token is made over the API; with it a sandbox is created over MCP (through Traefik, as an agent
-#      reaches it), a file written and read back, the sandbox stopped; a sign-in with a wrong admin password; a token
-#      limited to the sandbox is refused its events; the sandbox is deleted, its owner's token reads its events; the
-#      token is revoked
-#   2. GET /audit holds those acts in that order, with who, how, from where and on what
+#      reaches it), a file written and read back, the sandbox stopped; a web request to its app (a secret-looking value
+#      in its query) wakes it; a sign-in with a wrong admin password; a call on the API port with a forged X-Real-Ip; a
+#      token limited to the sandbox is refused its events; the sandbox is deleted, its owner's token reads its events;
+#      the token is revoked
+#   2. GET /audit holds those acts in that order, with who, how, from where and on what; exactly one sandbox.wake, the
+#      forged address not believed
 #   3. GET /audit/verify is ok; the month files in data/audit/ are 0600
 #   4. the JSONL export up to a time is the files' lines up to it; the CSV has the header and as many records
 #   5. a copy of data/audit/ verifies with scripts/verify-audit.mjs; one character changed in it, it names the line
-#   6. neither ADMIN_TOKEN, nor the token of step 1, nor the wrong password is anywhere under data/audit/
+#   6. neither ADMIN_TOKEN, nor the token of step 1, nor the wrong password, nor the wake's query value is anywhere
+#      under data/audit/ (searched again at the end, after step 7)
 #   7. AUDIT_SYSLOG=tcp://… to a collector in a container on the stack's network: the events arrive there, octet-counted
-#      RFC 5424 lines, the same as in the file (.env is changed for it and put back, Purgatorium recreated twice)
+#      RFC 5424 lines, the same as in the file (.env is changed for it and put back, Purgatorium recreated twice, and
+#      its API waited for each time)
 #
 # Run it from the stack's folder (where docker compose finds the stack), with node on the host (an auditor's check
 # runs scripts/verify-audit.mjs there).
@@ -54,7 +58,7 @@ cleanup() {
   [ -z "$listener" ] || docker rm -f "$listener" >/dev/null 2>&1
   if [ -n "$env_save" ] && [ -f "$env_save" ]; then
     cp "$env_save" .env
-    timeout 300 docker compose up -d --wait p9m >/dev/null 2>&1 || echo "WARN: Purgatorium did not come back healthy with .env put back"
+    timeout 300 docker compose up -d --wait p9m >/dev/null 2>&1 && api_up || echo "WARN: Purgatorium did not come back with .env put back"
   fi
   rm -rf "$work"
 }
@@ -70,6 +74,34 @@ req() {
 }
 err() { check error "$work/body"; }
 hex() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+# Its healthcheck only looks for two files that are there since the stack's first start: --wait is satisfied before
+# the new server listens (as tests/backup.sh). A route that is not audited, until it answers; 1 when it never does
+api_up() {
+  local i
+  for i in $(seq 1 100); do
+    [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $P9M_TOKEN" "$API/sandboxes/summary" || true)" = 200 ] && return 0
+    sleep 3
+  done
+  return 1
+}
+# recreate_p9m <why>: Purgatorium recreated with .env as it is now, healthy and answering
+recreate_p9m() {
+  timeout 300 docker compose up -d --wait p9m >/dev/null 2>&1 \
+    || { docker compose logs --no-color --tail=50 p9m || true; fail "the stack did not come back healthy $1"; }
+  api_up || fail "Purgatorium's API does not answer within 5 minutes $1"
+}
+# copy_log <dest>: data/audit/ as an auditor would get it (docker cp writes it as the host user). An event written
+# meanwhile may be caught half-way: copied again, up to three times, until every month file ends with its newline
+copy_log() {
+  local i
+  for i in 1 2 3; do
+    rm -rf "$1"
+    docker cp "$(docker compose ps -q p9m):/app/data/audit" "$1" >/dev/null || fail "cannot copy /app/data/audit out of the p9m container"
+    check whole "$1" >/dev/null && return 0
+    sleep 1
+  done
+  fail "the copy of data/audit/: $(check whole "$1")"
+}
 
 echo ""
 echo "=== Audit log integration test ==="
@@ -87,13 +119,14 @@ revoke=$token_id
 rm -f "$work/body"
 pass "a personal token is made over the API (id $token_id)"
 
-# Over MCP, through Traefik like any agent: Traefik gives Purgatorium the client's address (X-Real-Ip), the event's ip
+# Over MCP, through Traefik like any agent: the event's ip is the client's, as Traefik passes it on. The starter
+# template: its app (http-echo) is the address a web request wakes it by below
 raw="audit$(hex 3)"
 made="p9m-$raw"
 rm -f "$work/body"
 code=$(curl -s -m 600 --noproxy '*' -o "$work/body" -w '%{http_code}' -H "Host: $UI_HOST" -H "Authorization: Bearer $token" \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-  -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_sandbox\",\"arguments\":{\"name\":\"$raw\",\"template\":\"empty\"}}}" \
+  -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_sandbox\",\"arguments\":{\"name\":\"$raw\",\"template\":\"starter\"}}}" \
   "$APP/mcp") || true
 [ "$code" = 200 ] || fail "POST /mcp (through Traefik, Host $UI_HOST) answered $code: $(err)"
 # The answer holds the sandbox's keys: only its name is taken
@@ -121,6 +154,21 @@ code=$(req "$token" POST "$API/sandboxes/$full/stop")
 [ "$code" = 200 ] || fail "POST /sandboxes/$full/stop answered $code: $(err)"
 pass "it is stopped over REST"
 
+# A visitor's request to its app wakes it (APPS_ACCESS_DEFAULT=public on CI; otherwise a sign-in page answers and
+# nothing wakes). The query holds a secret-looking value that must not reach the log; the polls while it wakes (the
+# waiting page) must not add a wake each
+wake_host="$raw-inner-http-echo-port5678.$DOMAIN"
+wake_ua="p9m-audit-e2e/$$"
+wake_secret="wake-secret-$(hex 12)"
+woke=''
+for i in $(seq 1 45); do
+  body=$(curl -s -m 10 --noproxy '*' -A "$wake_ua" -H "Host: $wake_host" "$APP/?access_token=$wake_secret" || true)
+  if has "$body" hello; then woke=1; break; fi
+  sleep 2
+done
+[ -n "$woke" ] || fail "a request to $wake_host did not wake it within 90 s (last answer: $(head -c 200 <<<"$body" | tr '\n' ' '))"
+pass "a web request to its app wakes it ($i requests until the app answered)"
+
 # One wrong password from this address: five are free per address (services/loginGuard.ts), thirty an hour for the
 # admin from all addresses together, so neither the admin nor the scripts after this one are locked out. The Origin
 # is the API's own: a cross-site sign-in is refused before it is even looked at (and not recorded)
@@ -129,6 +177,13 @@ code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Origin: $API" --data-url
   --data-urlencode "password=$wrong" "$API/login") || true
 [ "$code" = 303 ] || fail "POST /login answered $code (303 back to the sign-in page expected)"
 pass "a sign-in with a wrong admin password is tried"
+
+# On the API port nobody's X-Real-Ip or X-Forwarded-For is believed: the event gets the connection's address
+forged=203.0.113.99
+ipmark="audit-e2e-ip-$$-$(hex 3)"
+code=$(req "$P9M_TOKEN" GET "$API/audit?limit=1&action=$ipmark" -H "X-Real-Ip: $forged" -H "X-Forwarded-For: $forged")
+[ "$code" = 200 ] || fail "GET /audit with a forged X-Real-Ip answered $code: $(err)"
+pass "a call on the API port with a forged X-Real-Ip ($forged) is made"
 
 code=$(req "$P9M_TOKEN" POST "$API/tokens" -H 'Content-Type: application/json' \
   -d "{\"name\":\"$tname-scoped\",\"expires_in\":\"30d\",\"sandbox\":\"$full\"}")
@@ -171,11 +226,15 @@ pass "the token is revoked"
 for i in $(seq 1 15); do
   code=$(req "$P9M_TOKEN" GET "$API/audit?from=$start&limit=500")
   [ "$code" = 200 ] || fail "GET /audit answered $code: $(err)"
-  out=$(TOKEN_NAME=$tname TOKEN_ID=$token_id SANDBOX=$full FILE_PATH=$fpath FILE_SIZE=$fsize check order "$work/body") && break
+  out=$(TOKEN_NAME=$tname TOKEN_ID=$token_id SANDBOX=$full FILE_PATH=$fpath FILE_SIZE=$fsize WAKE_HOST=$wake_host check order "$work/body") && break
   [ "$i" -lt 15 ] || fail "GET /audit: $out"
   sleep 1
 done
 pass "GET /audit holds them in this order: $out"
+out=$(SANDBOX=$full WAKE_HOST=$wake_host WAKE_UA=$wake_ua check wake "$work/body") || fail "sandbox.wake: $out"
+pass "exactly one sandbox.wake for it: $out"
+out=$(MARKER=$ipmark FORGED=$forged check ip "$work/body") || fail "the call with a forged X-Real-Ip: $out"
+pass "the call with a forged X-Real-Ip is recorded with the connection's address ($out), not $forged"
 
 # ── 3. The chain, the files' mode ────────────────────────────────────────────
 code=$(req "$P9M_TOKEN" GET "$API/audit/verify")
@@ -207,8 +266,8 @@ for f in jsonl csv; do
 done
 
 # ── 5. A copy of the folder, as an auditor would get it ──────────────────────
-# After the export: every event up to $to is in it. docker cp writes it as the host user
-docker cp "$p9m_id:/app/data/audit" "$work/audit" >/dev/null || fail "cannot copy /app/data/audit out of the p9m container"
+# After the export: every event up to $to is in it
+copy_log "$work/audit"
 out=$(node "$here/../scripts/verify-audit.mjs" "$work/audit") || fail "scripts/verify-audit.mjs on the copy: $out"
 pass "a copy of data/audit/ verifies with scripts/verify-audit.mjs: $(tail -n 1 <<<"$out")"
 cp -r "$work/audit" "$work/tampered"
@@ -226,10 +285,14 @@ pass "the CSV export has the header and as many records, in the same order ($out
 
 # ── 6. No secret in the log ──────────────────────────────────────────────────
 admin_token=$(sed -n 's/^ADMIN_TOKEN=//p' .env 2>/dev/null | tail -n 1 | tr -d '"'"'" || true)
-out=$(SECRET_1=$P9M_TOKEN SECRET_2=$token SECRET_3=$wrong SECRET_4=$admin_token check secrets "$work/audit") \
-  || fail "a secret is in data/audit/ (1: P9M_TOKEN, 2: the personal token, 3: the wrong password, 4: .env's ADMIN_TOKEN): $out"
-pass "neither ADMIN_TOKEN, nor the personal token, nor the wrong password is under data/audit/"
-token=''
+# no_secret <copy> <when>
+no_secret() {
+  local out
+  out=$(SECRET_1=$P9M_TOKEN SECRET_2=$token SECRET_3=$wrong SECRET_4=$admin_token SECRET_5=$wake_secret check secrets "$1") \
+    || fail "a secret is in data/audit/ $2 (1: P9M_TOKEN, 2: the personal token, 3: the wrong password, 4: .env's ADMIN_TOKEN, 5: the wake's query value): $out"
+  pass "neither ADMIN_TOKEN, nor the personal token, nor the wrong password, nor the wake's query value is under data/audit/ $2"
+}
+no_secret "$work/audit" "(the copy above)"
 
 # ── 7. Forwarding to a syslog collector ──────────────────────────────────────
 if [ "${SYSLOG_CHECK:-1}" = 1 ]; then
@@ -251,8 +314,7 @@ if [ "${SYSLOG_CHECK:-1}" = 1 ]; then
   env_save="$work/env"
   cp .env "$env_save"
   { grep -v '^AUDIT_SYSLOG=' "$env_save" || true; printf 'AUDIT_SYSLOG=tcp://%s:5140\n' "$listener"; } > .env
-  timeout 300 docker compose up -d --wait p9m >/dev/null 2>&1 \
-    || { docker compose logs --no-color --tail=50 p9m || true; fail "the stack did not come back healthy with AUDIT_SYSLOG"; }
+  recreate_p9m "with AUDIT_SYSLOG"
   [ "$(docker compose exec -T p9m printenv AUDIT_SYSLOG)" = "tcp://$listener:5140" ] \
     || fail "Purgatorium's container has no AUDIT_SYSLOG: docker-compose.yml must pass it to p9m"
   # An act with a mark of its own: a read whose filter is recorded in its event. The ő makes its line longer in bytes
@@ -276,14 +338,18 @@ if [ "${SYSLOG_CHECK:-1}" = 1 ]; then
   info "AUDIT_SYSLOG put back"
   cp "$env_save" .env
   env_save=''
-  timeout 300 docker compose up -d --wait p9m >/dev/null 2>&1 \
-    || { docker compose logs --no-color --tail=50 p9m || true; fail "the stack did not come back healthy with .env put back"; }
+  recreate_p9m "with .env put back"
   [ "$(docker compose exec -T p9m printenv AUDIT_SYSLOG || true)" != "tcp://$listener:5140" ] \
     || fail "with .env put back Purgatorium still forwards to the collector"
   docker rm -f "$listener" >/dev/null
   listener=''
-  pass "with .env put back Purgatorium is recreated without the collector"
+  pass "with .env put back Purgatorium is recreated without the collector, and its API answers"
 fi
+
+# Again at the end: what the syslog part and the recreates wrote too
+copy_log "$work/audit-end"
+no_secret "$work/audit-end" "at the end"
+token=''
 
 echo ""
 echo -e "${GREEN}=== Audit log test passed ===${RESET}"

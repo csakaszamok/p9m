@@ -1,6 +1,7 @@
 // The admin's Audit log page in a real browser: it opens with rows (this sign-in's login.admin among them), no script
 // error, the chain is whole, and both exports download: JSON lines of events, and a CSV with its header and as many
-// records. Run by tests/browser.sh (P9M_UI, P9M_PASSWORD; TARGET_IP: where *.lvh.me goes).
+// records. Run by tests/browser.sh (P9M_UI, P9M_PASSWORD; TARGET_IP: where *.lvh.me goes), after new-sandbox.mjs: the
+// loop there stops at the first failure, and this one must not hide that check.
 import fs from 'node:fs'
 import { chromium } from 'playwright'
 

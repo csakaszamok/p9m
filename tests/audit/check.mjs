@@ -70,7 +70,7 @@ const commands = {
   },
 
   // order <file>: GET /audit holds the acts of step 1 in this order. Env: TOKEN_NAME, TOKEN_ID, SANDBOX, FILE_PATH,
-  // FILE_SIZE
+  // FILE_SIZE, WAKE_HOST
   order([file]) {
     const body = readJson(file)
     if (body.next_before !== null) fail('more than one page of events since the start: raise the limit')
@@ -88,6 +88,7 @@ const commands = {
         && e.detail?.path === fpath && e.detail?.size === fsize],
       ['sandbox.files.download of the file', e => e.action === 'sandbox.files.download' && ok(e) && byToken(e) && on(e) && e.detail?.path === fpath],
       ['sandbox.stop', e => e.action === 'sandbox.stop' && ok(e) && byToken(e) && on(e)],
+      ['sandbox.wake by the web request', e => e.action === 'sandbox.wake' && on(e) && e.detail?.by === 'web' && e.detail?.address === env('WAKE_HOST')],
       ['login.admin denied (the wrong password)', e => e.action === 'login.admin' && e.outcome === 'denied' && e.actor?.sub === 'admin'
         && typeof e.ip === 'string' && e.ip.length > 0],
       ['sandbox.delete, with the owner', e => e.action === 'sandbox.delete' && ok(e) && byToken(e) && on(e) && e.target?.owner === 'admin'],
@@ -106,6 +107,47 @@ const commands = {
       found.push(events[i++])
     }
     console.log(found.map(brief).join(', '))
+  },
+
+  // wake <file>: exactly one sandbox.wake of the sandbox in a GET /audit answer, by a web request: channel api, ok, an
+  // anonymous visitor with an address, the host asked for, from asleep, the user agent sent. Env: SANDBOX, WAKE_HOST,
+  // WAKE_UA
+  wake([file]) {
+    const wakes = (readJson(file).events ?? []).filter(e => e.action === 'sandbox.wake' && e.target?.name === env('SANDBOX'))
+    if (wakes.length !== 1) fail(`${wakes.length} sandbox.wake events for it: ${wakes.map(e => `#${e.seq} by ${e.detail?.by}`).join(', ')}`)
+    const e = wakes[0], d = e.detail ?? {}
+    const wrong = [
+      e.outcome !== 'ok' && `outcome ${e.outcome}`,
+      e.channel !== 'api' && `channel ${e.channel}`,
+      e.actor?.sub !== 'anonymous' && `actor ${e.actor?.sub}`,
+      !(typeof e.ip === 'string' && e.ip) && 'no ip',
+      e.target?.kind !== 'sandbox' && `target kind ${e.target?.kind}`,
+      e.target?.owner !== 'admin' && `owner ${e.target?.owner}`,
+      d.by !== 'web' && `by ${d.by}`,
+      d.address !== env('WAKE_HOST') && `address ${d.address}`,
+      d.from !== 'asleep' && `from ${d.from}`,
+      d.user_agent !== env('WAKE_UA') && `user_agent ${JSON.stringify(d.user_agent)}`,
+    ].filter(Boolean)
+    if (wrong.length) fail(`#${e.seq}: ${wrong.join(', ')}`)
+    console.log(`#${e.seq}, from ${e.ip}`)
+  },
+
+  // ip <file>: the audit.read whose filter holds the env's MARKER has an ip, and not the env's FORGED one
+  ip([file]) {
+    const e = (readJson(file).events ?? []).find(e => e.action === 'audit.read' && String(e.detail?.filter ?? '').includes(env('MARKER')))
+    if (!e) fail('no audit.read with the marker')
+    if (!(typeof e.ip === 'string' && e.ip)) fail(`#${e.seq} has no ip`)
+    if (e.ip.includes(env('FORGED'))) fail(`#${e.seq} has the forged ip ${e.ip}`)
+    console.log(e.ip)
+  },
+
+  // whole <dir>: a copy with at least one month file, each ending with its newline (not caught half-way)
+  whole([dir]) {
+    const names = fs.readdirSync(dir).filter(n => MONTH_FILE.test(n))
+    if (!names.length) fail('no month file')
+    const torn = names.filter(n => { const b = fs.readFileSync(path.join(dir, n)); return b.length && b[b.length - 1] !== 0x0a })
+    if (torn.length) fail(`${torn.join(', ')} does not end with a newline`)
+    console.log(`${names.length} files`)
   },
 
   // owner-view <file>: a sandbox's events as its owner's token sees them (GET /sandboxes/<name>/audit). Env: SANDBOX
