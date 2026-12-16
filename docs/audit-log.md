@@ -2,7 +2,7 @@
 
 Purgatorium records who did what on the server: who got access and who lost it, who moved data out of a sandbox or into it, who changed a sandbox, and the attempts that were refused. Each event is one line of JSON in `data/audit/`, and each line carries the hash of the line before it, so a changed, removed or reordered line shows when the chain is checked. The admin reads, filters and exports it; a sandbox's owner reads the events about their sandbox.
 
-It is on by default (`AUDIT_LOG`). It is evidence you can show in an audit (ISO 27001, SOC 2, a customer's questionnaire, see [For an audit](#for-an-audit)); it does not make the server or your company compliant with anything by itself.
+It is on by default (`AUDIT_LOG`). It is evidence you can show in an audit (ISO 27001, SOC 2, NIS2, a customer's questionnaire, see [For an audit](#for-an-audit)); it does not make the server or your company compliant with anything by itself.
 
 ## What it is for
 
@@ -240,5 +240,6 @@ How the log relates to the controls auditors usually ask about. It gives the rec
 | ISO 27001:2022 A 8.17, clock synchronization | Times in UTC from the server's clock | Keep the host's clock synchronized (NTP), and its collector's |
 | SOC 2 CC6, logical access | Tokens, SSH keys, Docker keys, sign-ins, device approvals and the admin's work on users' sandboxes, each with its actor | Grant and review access by your own process; use the log as evidence of it |
 | SOC 2 CC7, system operations | A trail of changes and data movements, failed and refused ones included; a write that failed, a torn line and a gap in forwarding are themselves recorded. A period with `AUDIT_LOG=off` is not: it shows only as a gap in time between two events, and the container's log has the warning from that start | Watch it, investigate and respond; keep evidence that you did |
+| NIS2 (Directive (EU) 2022/2555) Article 21(2)(b), incident handling; for the entities under Implementing Regulation (EU) 2024/2690, its Annex, point 3.2, monitoring and logging | Of the events point 3.2.3 lists: access and sign-ins, permissions given out and taken back, the work of administrative accounts, changes to sandboxes and backups. Kept for a set period (`AUDIT_KEEP`), with a hash chain that shows changes | Everything else on that list (network traffic, the host, the stopping of a log: `AUDIT_LOG=off` is only in the container's log); review the log and set alarms; back it up and keep it from being changed; synchronize clocks; report significant incidents (Article 23) |
 
 What it does not cover, for the same audit: what happens inside a sandbox, the host itself (its own logs, SSH, sudo), and the Docker filter's refusals (in `docker compose logs docker-filter`). A hostile admin, or an intruder with root on the host, can rewrite the files; only forwarding, or a hash kept elsewhere, shows that.

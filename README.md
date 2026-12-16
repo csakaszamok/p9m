@@ -17,6 +17,7 @@ Think of it as a self-hosted Vercel for the apps your team and its agents spin u
 - **A public URL for every app**, and TLS addresses for Postgres, Redis and SSH
 - **Sleeps when idle, wakes on the next request**; a delete archives, nothing is lost
 - **Made for agents:** tokens limited to one sandbox, an [agent guide](docs/agent-guide.md), an MCP server and a [Claude Code plugin](https://csakaszamok.github.io/p9m/latest/claude-plugin/) (`/plugin marketplace add p9m-team/p9m`, then `/p9m:init <address>` gets each project a sandbox: users need no web UI, only the admin has one). `p9m-team/p9m` is the official marketplace: it points at this repository's `plugins/p9m`, so use that name, not this repository's
+- **An audit log:** who did what, from where and with what result, in a hash-chained file you can check, export and forward to syslog; usable as evidence in an ISO 27001, SOC 2 or NIS2 audit ([what it covers and what stays your job](https://csakaszamok.github.io/p9m/latest/audit-log/#for-an-audit))
 
 ### Hide the complexity. Keep it simple. Focus on what matters.
 

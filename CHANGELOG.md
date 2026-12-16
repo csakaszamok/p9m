@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Docs
+
+- The README names the audit log, and [For an audit](docs/audit-log.md#for-an-audit) has a row for NIS2 (Article 21, and point 3.2 of Implementing Regulation (EU) 2024/2690).
+
 ## [0.22.0] - 2026-12-16
 
 Upgrading from 0.21.x: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml` (it passes the new `AUDIT_LOG`, `AUDIT_KEEP` and `AUDIT_SYSLOG`; if `.env` sets `P9M_VERSION`, set it to `0.22` or `0.22.0` first), then `docker compose pull && docker compose up -d`. Purgatorium and `docker-filter` are recreated (a few seconds without the web interface, open terminals drop); sandboxes keep running, none is recreated. The audit log is on from that start: set `AUDIT_LOG=off` before it if you do not want one. If a reverse proxy of your own sends visitors to port `8081`, read the Security note below first. From 0.21.28 or older: also read 0.21.29's note. Nothing to do in the Claude desktop app.
