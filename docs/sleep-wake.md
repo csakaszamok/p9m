@@ -18,6 +18,16 @@ Handled entirely by [Sablier](https://github.com/sablierapp/sablier). The sandbo
 
 HTTP traffic through Traefik counts as activity, and so does traffic on a Docker connection (`DOCKER_HOST=tcp://<raw>-docker.<domain>:443`): Purgatorium renews the session once a minute while bytes go through it. SSH into the sandbox (`<name>-shell-tcp.<domain>`) counts the same way, from the moment it connects, and wakes a sleeping one. An SSH client that sends keep-alives (`ServerAliveInterval`) keeps the sandbox awake for as long as it stays connected; a session with nothing going through it does not. A Docker connection that is only open does not count, and a Docker connection never wakes a sleeping sandbox: Docker Desktop keeps every context connected for its Builds view and reconnects at once, so it would wake the sandbox each time it fell asleep. Wake it first (**Wake**, `POST /sandboxes/:name/start`, or open one of its apps); until then `docker` cannot connect. Sablier persists its sessions (`--storage.file`), so restarting Sablier does not put running sandboxes to sleep. A sandbox started without Purgatorium (Docker restarting it, `docker compose start` by hand, or Purgatorium restarted while it was starting one) has no session at first; Purgatorium notices within two minutes and opens one, so it still sleeps after its `idle_timeout`. After a host reboot, sandboxes that were asleep stay asleep.
 
+## What keeps waking my sandbox?
+
+Every wake is in the [audit log](audit-log.md) (Settings, **Audit log**; a sandbox's owner reads theirs with a personal token, `GET /sandboxes/:name/audit`). Filter on the sandbox and on these actions:
+
+- `action=sandbox.wake`: a web request to one of its addresses (`by: web`, with the host asked for, the browser's user agent and, for an app that is not public, the signed-in visitor), an SSH or TCP connection (`by: ssh` or `tcp`, with the name asked for), or Purgatorium starting a sandbox that never sleeps (`by: session watch`);
+- `action=sandbox.claude_code.start`: the Claude desktop app, before each connection (`woke: true` when that one woke it);
+- `action=sandbox.start` (and `sandbox.restart`): **Wake** in the panel, the API or an agent over MCP.
+
+A browser tab left open on one of its apps (Portainer, say) is the usual cause: its requests wake the sandbox each time it falls asleep, and each wake is one `sandbox.wake` with the same user agent. A Docker connection never wakes a sandbox (see above).
+
 ## Cleaning when a sandbox falls asleep
 
 Unused data piles up in a sandbox's inner Docker, and a sleeping sandbox keeps all of it, so the sandbox cleans up as it stops, while its inner Docker still knows every container: `docker image prune -f` removes the *dangling* images (the ones that lost their tag, typically the earlier build of an image you rebuilt) that no container uses, and `docker builder prune -af` removes the whole build cache (the next build is slower). Images with a tag, containers (running or stopped, with their own files) and volumes are never touched, and neither is an image a container still uses. It happens at every stop, whether Sablier stopped an idle sandbox or you put it into deep sleep from the panel.

@@ -107,12 +107,14 @@ describe('audited', () => {
     expect(await events()).toHaveLength(1)
   })
 
-  it('without a context: channel api, ip from x-real-ip', async () => {
+  it('without a context: channel api, ip from the address server.ts put on the request, never X-Real-Ip', async () => {
     ACTIONS['POST test/[name]/stop'] = { action: 'test.stop' }
     expect(auditContext()).toBeUndefined()
-    await audited('POST test/[name]/stop', ok)(req('/test/abc/stop', { ...admin, 'x-real-ip': '198.51.100.4' }))
-    const [ev] = await events()
+    await audited('POST test/[name]/stop', ok)(req('/test/abc/stop', { ...admin, 'x-p9m-client-ip': '198.51.100.4', 'x-real-ip': '6.6.6.6' }))
+    await audited('POST test/[name]/stop', ok)(req('/test/abc/stop', { ...admin, 'x-real-ip': '6.6.6.6', 'x-forwarded-for': '6.6.6.6' }))
+    const [ev, forged] = await events()
     expect(ev).toMatchObject({ channel: 'api', ip: '198.51.100.4' })
+    expect(forged).not.toHaveProperty('ip')
   })
 
   it('no credentials and a 401: anonymous, denied', async () => {
@@ -221,7 +223,7 @@ describe('audited', () => {
 
   it('an ip is cut to 512 characters', async () => {
     ACTIONS['POST test/[name]/stop'] = { action: 'test.stop' }
-    await audited('POST test/[name]/stop', ok)(req('/test/abc/stop', { ...admin, 'x-real-ip': '1'.repeat(5000) }))
+    await audited('POST test/[name]/stop', ok)(req('/test/abc/stop', { ...admin, 'x-p9m-client-ip': '1'.repeat(5000) }))
     const [ev] = await events()
     expect(ev.ip).toBe('1'.repeat(512) + '…')
   })

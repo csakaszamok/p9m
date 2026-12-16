@@ -12,6 +12,7 @@ function watch(over: Partial<SessionWatchDeps> = {}) {
     heal: vi.fn(async () => {}),
     stoppedNeverSleep: vi.fn(async () => []),
     start: vi.fn(async () => {}),
+    woke: vi.fn(),
     log: vi.fn(),
     ...over,
   }
@@ -166,5 +167,26 @@ describe('session watch: a sandbox that never sleeps is started again', () => {
     for (let i = 0; i < 4; i++) await w.runOnce()
     expect(start).toHaveBeenCalledTimes(3)
     expect((deps.log as ReturnType<typeof vi.fn>).mock.calls.filter(([m]) => String(m).includes('at the limit'))).toHaveLength(1)
+  })
+
+  // The audit log (sandbox.wake, by: session watch): a start that worked, and a failure once per reason, as the log line
+  it('says what it started, and a failure once per reason; a limit or a hold: nothing', async () => {
+    const start = vi.fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('compose start failed'))
+      .mockRejectedValueOnce(new Error('compose start failed'))
+      .mockRejectedValueOnce(Object.assign(new Error('at the limit'), { code: 'LIMIT' }))
+      .mockRejectedValueOnce(Object.assign(new Error('being backed up'), { code: 'HELD' }))
+    const { deps, w } = watch({ running: vi.fn(async () => []), stoppedNeverSleep: vi.fn(async () => [site]), start })
+    for (let i = 0; i < 6; i++) await w.runOnce()
+    expect(start).toHaveBeenCalledTimes(5)
+    expect(vi.mocked(deps.woke).mock.calls).toEqual([['p9m-site', true], ['p9m-site', false]])
+  })
+
+  it('a woke that throws does not stop the scan', async () => {
+    const { deps, w } = watch({ running: vi.fn(async () => []), stoppedNeverSleep: vi.fn(async () => [site, { ...site, name: 'p9m-b' }]), woke: vi.fn(() => { throw new Error('audit') }) })
+    await w.runOnce()
+    await w.runOnce()
+    expect(deps.start).toHaveBeenCalledWith('p9m-b')
   })
 })

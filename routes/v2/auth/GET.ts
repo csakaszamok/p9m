@@ -8,11 +8,10 @@ import { rawNameOf, sandboxName } from '../../../services/naming'
 import { isAdminToken } from '../../../services/principal'
 import { audited } from '../../../services/audit/audited'
 import { recordEvent } from '../../../services/audit/index'
-import { auditContext } from '../../../services/audit/context'
+import { auditContext, auditIp } from '../../../services/audit/context'
 import { ANONYMOUS } from '../../../services/audit/event'
 import type { Actor, Outcome } from '../../../services/audit/event'
 import { sandboxOwner } from '../../../services/audit/owner'
-import { clientIp } from '../../../services/clientIp'
 
 const unauthorized = () => Response.json(
   { errors: [{ code: 'UNAUTHORIZED', message: 'invalid credentials' }] },
@@ -48,7 +47,7 @@ async function whoIs(authHeader: string): Promise<{ who: Who | null; actor: () =
 function record(req: Request, action: string, outcome: Outcome, status: number, actor: () => Actor, repository?: string): void {
   try {
     const ctx = auditContext()
-    const ip = ctx?.ip ?? clientIp(req)
+    const ip = auditIp(req)
     void recordEvent({
       action, outcome, status, channel: ctx?.channel ?? 'api', actor: actor(),
       ...(ip ? { ip: ip.slice(0, 100) } : {}),

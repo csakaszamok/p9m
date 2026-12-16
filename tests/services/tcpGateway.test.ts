@@ -56,6 +56,18 @@ describe('startTcpGateway', () => {
     expect(target.got()).toBe('ping')
   })
 
+  it("tells resolve the connection's address (what the socket says)", async () => {
+    const target = await echo()
+    const from: Array<string | null> = []
+    const g = await startTcpGateway({ port: 0, host: '127.0.0.1', ...creds, log: () => {}, resolve: async (_sni, _signal, ip) => { from.push(ip); return { host: '127.0.0.1', port: target.port } } })
+    closers.push(() => g.close())
+    const sock = tls.connect({ port: (g.address() as net.AddressInfo).port, host: '127.0.0.1', servername: 'shop-db-tcp.lvh.me', ca: creds.cert })
+    closers.push(() => sock.destroy())
+    await new Promise(r => sock.once('secureConnect', r))
+    expect(await roundTrip(sock, 'ping')).toBe('ping')
+    expect(from).toEqual(['127.0.0.1'])
+  })
+
   it('answers a Postgres SSLRequest with S, then does TLS', async () => {
     const target = await echo()
     const port = await gateway(async () => ({ host: '127.0.0.1', port: target.port }))

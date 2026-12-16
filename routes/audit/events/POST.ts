@@ -1,7 +1,6 @@
 import { requirePrincipal } from '../../../services/principal'
-import { clientIp } from '../../../services/clientIp'
 import { recordEvent } from '../../../services/audit/index'
-import { auditContext } from '../../../services/audit/context'
+import { auditIp } from '../../../services/audit/context'
 import { sandboxOwner } from '../../../services/audit/owner'
 import type { Detail, EventInput, Outcome, Target } from '../../../services/audit/event'
 import { audited } from '../../../services/audit/audited'
@@ -85,7 +84,7 @@ export default audited('POST audit/events', async (req: Request): Promise<Respon
     if (typeof d === 'string') return bad(d)
     if (Object.keys(d).length) event.detail = d
   }
-  const ip = auditContext()?.ip ?? clientIp(req)
+  const ip = auditIp(req)
   if (ip) event.ip = ip.slice(0, MAX_LENGTH)
   const written = await recordEvent(event)
   if (!written) return Response.json({ error: 'not recorded: the audit log is off or cannot be written' }, { status: 503 })

@@ -1,10 +1,9 @@
 import { getPrincipal } from '../principal'
-import { clientIp } from '../clientIp'
 import { ANONYMOUS, outcomeOf } from './event'
 import type { Actor, Detail, EventInput, Target } from './event'
 import { entryFor } from './actions'
 import type { ActionEntry } from './actions'
-import { auditContext, runAuditCall } from './context'
+import { auditContext, auditIp, runAuditCall } from './context'
 import type { AuditScratch } from './context'
 import { recordEvent } from './index'
 import { sandboxOwner } from './owner'
@@ -83,7 +82,7 @@ const cut = (s: string): string => s.length > MAX_LENGTH ? s.slice(0, MAX_LENGTH
 function write(entry: Audited, req: Request, scratch: AuditScratch, actor: Actor, status: number | undefined, target: Target | undefined): void {
   try {
     const ctx = auditContext()
-    const ip = ctx?.ip ?? clientIp(req)
+    const ip = auditIp(req)
     const detail = cleanDetail(scratch.detail, entry.detail ?? [])
     const event: EventInput = {
       action: entry.action,

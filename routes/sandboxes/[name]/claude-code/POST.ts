@@ -5,6 +5,7 @@ import { noDockerResponse } from '../../../../services/noDocker'
 import { claudeCodeInfo } from '../../../../services/claudeCode'
 import { claudeCodeUp, errorTail } from '../../../../services/claudeCodeUp'
 import { audited } from '../../../../services/audit/audited'
+import { addAuditDetail } from '../../../../services/audit/context'
 
 export const openapi = {
   // The Claude desktop app's SSH proxy, before each connection
@@ -30,7 +31,7 @@ export default audited('POST sandboxes/[name]/claude-code', async (req: Request)
   try { await getOwnedSandbox(p, name) } catch { return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404, headers }) }
   if (!hasDocker(name)) return noDockerResponse()
   try {
-    await claudeCodeUp(name)
+    await claudeCodeUp(name, { onWoke: () => addAuditDetail({ woke: true }) })
   } catch (err) {
     const e = err as { code?: string; refusal?: { reason: string; limit: number; running: string[] } }
     const msg = err instanceof Error ? err.message : String(err)

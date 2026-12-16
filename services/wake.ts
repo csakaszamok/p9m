@@ -183,7 +183,12 @@ function heldVisit(name: string): WakeResult | null {
   return { result: 'held', name, reason: hold.reason, ...(hold.failed ? { failed: true as const } : {}) }
 }
 
-export async function wakeByHost(host: string): Promise<WakeResult> {
+/**
+ * Wakes the sandbox of a host, if it sleeps; the start runs in the background. onStart: told once whether the start
+ * this call began succeeded (the containers run), for the audit log; never for a wake already under way. Its error is
+ * ignored.
+ */
+export async function wakeByHost(host: string, opts: { onStart?: (ok: boolean, name: string, from: 'asleep' | 'deep_sleep') => void } = {}): Promise<WakeResult> {
   const name = findSandboxDirByHost(host)
   if (!name || isRemoving(name)) return { result: 'not_found' }
   // With HTTPS on, a sandbox whose router only listens on `web` can never be
@@ -219,17 +224,24 @@ export async function wakeByHost(host: string): Promise<WakeResult> {
   if (heldSince) { slot.release(); return heldSince }
   starting.set(name, from)
   markWoken(name)
+  let told = false
+  const tell = (ok: boolean): void => {
+    if (told) return
+    told = true
+    try { opts.onStart?.(ok, name, from) } catch { /* the audit log never gets in the way of a wake */ }
+  }
   // Asleep: the log still ends with the stop's prune line; keep it before the container runs again (or is made anew
   // for a SLEEP_PRUNE changed while it ran)
   ;(live ? keepLastPrune(name).then(() => recreateIfSleepPruneChanged(name, composePath)).then(() => composeStart(composePath)) : composeUp(composePath))
     .then(async () => {
+      tell(true)
       // Its containers run now and count as running: the reservation is not needed while the session opens
       slot.release()
       markWoken(name)
       console.log(`[wake] ${name} woken from ${from === 'asleep' ? 'sleep' : 'deep sleep'} by a request`)
       await primeSablierSession(name)
     })
-    .catch(err => console.error(`[wake] starting ${name} failed:`, err instanceof Error ? err.message : err))
+    .catch(err => { tell(false); console.error(`[wake] starting ${name} failed:`, err instanceof Error ? err.message : err) })
     .finally(() => { starting.delete(name); slot.release() })
   return { result: 'started', name, from }
 }

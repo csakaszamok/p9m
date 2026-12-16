@@ -8,6 +8,10 @@ import type { Target } from './tcpGateway'
 import { sandboxHasSsh } from './sandboxSsh'
 import { rawNameOf } from './naming'
 import { dockerAccessState } from './dockerAccess'
+import { CLAUDE_CODE_SUBDOMAIN } from './claudeCodeName'
+import { isRemoving } from './removing'
+import { recordWake, refusedStart, type WakeCause } from './audit/wakeEvent'
+import { ANONYMOUS } from './audit/event'
 
 // A sandbox that started less than this long ago may not have its inner containers up yet:
 // a missing port then means "wait", not "no such address".
@@ -23,11 +27,17 @@ const portsCache = new Map<string, { at: number; ports: Promise<TcpPort[]> }>()
 
 export function _resetTcpRoutes(): void { waking.clear(); portsCache.clear(); asleepLogged.clear() }
 
-function wake(sandbox: string): Promise<void> {
+/** cause: the first connection's, for the audit log (one sandbox.wake per wake, however many connections asked). */
+function wake(sandbox: string, cause: WakeCause): Promise<void> {
   let p = waking.get(sandbox)
   if (!p) {
     // startSandbox also opens the Sablier session, so it sleeps again without HTTP traffic
     p = sandboxService.startSandbox(sandbox)
+      .then(() => recordWake(sandbox, true, cause), (err: unknown) => {
+        // Refused before anything started (a limit, a hold, a delete): no wake
+        if (!refusedStart(err) && !isRemoving(sandbox)) recordWake(sandbox, false, cause)
+        throw err
+      })
       .finally(() => waking.delete(sandbox))
     waking.set(sandbox, p)
   }
@@ -68,7 +78,7 @@ export function sshSandboxOf(sni: string): string | null {
  * so it sleeps again without HTTP traffic), then waits until the port answers, at most
  * `deadlineMs`, or until `signal` says the client has gone.
  */
-export async function resolveTcpHost(sni: string, opts: { deadlineMs?: number; retryMs?: number; host?: string; signal?: AbortSignal; sshPort?: number } = {}): Promise<Target | null> {
+export async function resolveTcpHost(sni: string, opts: { deadlineMs?: number; retryMs?: number; host?: string; signal?: AbortSignal; sshPort?: number; ip?: string | null } = {}): Promise<Target | null> {
   const domain = appsDomain()
   const name = sni.toLowerCase()
   const suffix = `-tcp.${domain}`
@@ -82,7 +92,9 @@ export async function resolveTcpHost(sni: string, opts: { deadlineMs?: number; r
   const state = await getSandboxState(sandbox)
   const running = state?.status === 'running'
   if (!running && !wakeInProgress(sandbox)) {
-    try { await wake(sandbox) } catch (err) {
+    // The connection's address is what the gateway's socket says: Traefik passes the TLS through without the client's
+    const ssh = shell || name === `${rawNameOf(sandbox) ?? sandbox}-${CLAUDE_CODE_SUBDOMAIN}${suffix}`
+    try { await wake(sandbox, { by: ssh ? 'ssh' : 'tcp', channel: 'api', actor: ANONYMOUS, ip: opts.ip, address: name }) } catch (err) {
       // At the owner's limit (or a failed start): nothing to wait for
       console.log(`[tcp] ${sandbox} not woken: ${err instanceof Error ? err.message : err}`)
       return null

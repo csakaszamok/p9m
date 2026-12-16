@@ -301,6 +301,52 @@ describe('wakeByHost: every wake through p9m', () => {
   })
 })
 
+// For the audit log (sandbox.wake): how the start ended, told once, without changing what the visitor gets or when
+describe('wakeByHost: onStart', () => {
+  beforeEach(() => { refusal = null; vi.mocked(composeUp).mockReset(); vi.mocked(listManagedContainers).mockResolvedValue([]) })
+
+  it('true once the containers are started, before the session opens; not for the requests meanwhile', async () => {
+    dirs = ['p9m-os1']
+    let up!: () => void
+    vi.mocked(composeUp).mockReturnValue(new Promise<void>(r => { up = r }))
+    const first = vi.fn(), later = vi.fn()
+    expect(await wakeByHost('os1-web.lvh.me', { onStart: first })).toEqual({ result: 'started', name: 'p9m-os1', from: 'deep_sleep' })
+    expect((await wakeByHost('os1-web.lvh.me', { onStart: later })).result).toBe('in_progress')
+    expect(first).not.toHaveBeenCalled()
+    up()
+    await vi.waitFor(() => expect(first).toHaveBeenCalledWith(true, 'p9m-os1', 'deep_sleep'))
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(later).not.toHaveBeenCalled()
+  })
+
+  it('false when the start failed; at the limit: never', async () => {
+    dirs = ['p9m-os2']
+    vi.mocked(composeUp).mockRejectedValueOnce(new Error('pull failed'))
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const failed = vi.fn()
+    await wakeByHost('os2-web.lvh.me', { onStart: failed })
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledWith(false, 'p9m-os2', 'deep_sleep'))
+    refusal = { reason: 'running', title: 't', message: 'm', limit: 1, running: [] }
+    const limited = vi.fn()
+    expect((await wakeByHost('os2-web.lvh.me', { onStart: limited })).result).toBe('limit')
+    await new Promise(r => setTimeout(r, 10))
+    expect(limited).not.toHaveBeenCalled()
+    errors.mockRestore()
+  })
+
+  it('an onStart that throws changes nothing for the wake', async () => {
+    dirs = ['p9m-os3']
+    vi.mocked(composeUp).mockResolvedValue(undefined)
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const onStart = vi.fn(() => { throw new Error('audit down') })
+    expect((await wakeByHost('os3-web.lvh.me', { onStart })).result).toBe('started')
+    await vi.waitFor(() => expect(onStart).toHaveBeenCalled())
+    await new Promise(r => setTimeout(r, 10))
+    expect(errors.mock.calls.some(c => String(c[0]).includes('starting p9m-os3 failed'))).toBe(false)
+    errors.mockRestore()
+  })
+})
+
 // A request to a sandbox's address while it is being created (its directory exists, its containers not yet)
 // read as deep sleep and started a second compose up next to the create's
 describe('a sandbox being created', () => {

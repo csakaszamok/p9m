@@ -34,7 +34,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'GET settings/audit': off('a page; its data comes from GET /audit'),
   'GET assets/[file]': off('static files of the web UI'),
   'GET traefik/access': off("internal: Traefik's configuration poll on the internal network"),
-  'GET wake': off("an anonymous visitor's request waking a sandbox: neither access nor data (spec)"),
+  'GET wake': off("polled by the waiting page: the wake itself is recorded as sandbox.wake, once per wake that starts"),
   'GET wake/ready': off('a poll of the waiting page: only whether an app answers yet'),
   'GET sandboxes/[name]/terminal': off('the page only: opening the terminal is recorded at its websocket (Task 6)'),
 
@@ -92,7 +92,8 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST sandboxes/[name]/docker-keys': { action: 'sandbox.docker_keys.rotate', target: sandbox },
   'GET sandboxes/[name]/ssh-key': { action: 'sandbox.ssh_key.read', target: sandbox },
   'POST sandboxes/[name]/ssh-key': { action: 'sandbox.ssh_key.create', target: sandbox },
-  'POST sandboxes/[name]/claude-code': { action: 'sandbox.claude_code.start', target: sandbox },
+  // woke: this call started the sandbox
+  'POST sandboxes/[name]/claude-code': { action: 'sandbox.claude_code.start', target: sandbox, detail: ['woke'] },
   'POST sandboxes/[name]/mounts': { action: 'sandbox.mount.add', target: sandbox, detail: ['host', 'target', 'mode'] },
   'DELETE sandboxes/[name]/mounts': { action: 'sandbox.mount.remove', target: sandbox, detail: ['target'] },
   'DELETE sandboxes/[name]/registry/[app]/[digest]': { action: 'sandbox.registry.delete', target: sandbox, detail: ['repository', 'digest'] },
@@ -153,6 +154,8 @@ export const OTHER_ACTIONS: string[] = [
   'terminal.open', 'terminal.refused', 'terminal.close',
   'registry.login', 'registry.push_token', 'registry.push', 'registry.gc',
   'backup.taken', 'backup.restore.finished', 'backup.pruned',
+  // What woke a sleeping sandbox: a web request, an SSH or TCP connection, the session watch
+  'sandbox.wake',
   // Reported by the scripts through POST audit/events (backup.restore is also a route's: the same act)
   'server.restore.started', 'server.restore.finished', 'sandbox.copy.pack', 'sandbox.copy.unpack',
 ]

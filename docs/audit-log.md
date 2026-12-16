@@ -51,7 +51,8 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `sandbox.docker_keys.rotate` | Its Docker keys are made anew (**Enable** / **Rotate Docker keys…**) |
 | `sandbox.ssh_key.read` | Its generated SSH private key is downloaded |
 | `sandbox.ssh_key.create` | Its SSH key is generated |
-| `sandbox.claude_code.start` | Its claude-code container is started for the Claude desktop app |
+| `sandbox.claude_code.start` | Its claude-code container is started for the Claude desktop app (`woke`: this call woke the sandbox first) |
+| `sandbox.wake` | A sleeping sandbox is woken by something other than the calls above: a web request to one of its addresses (`by` `web`; the signed-in visitor when its app is not public, else `anonymous`; `address` the host asked for, `from` `asleep` or `deep_sleep`, `user_agent` cut to 200 characters), an SSH or TCP connection (`by` `ssh` or `tcp`, `address` the name asked for), or Purgatorium starting a never-sleeping sandbox that something else stopped (`by` `session watch`, as `system`). Once per wake that starts, written when the start has ended (`failed` when it did not start); a waiting page's reloads, a sandbox already waking or running, a limit or a backup's hold write nothing. Never the path, the query or a cookie. See [What keeps waking my sandbox?](sleep-wake.md#what-keeps-waking-my-sandbox) |
 | `sandbox.mount.add` | The admin mounts a host folder into it (`host`, `target`, `mode`) |
 | `sandbox.mount.remove` | The admin unmounts one (`target`) |
 | `sandbox.registry.delete` | A version of one of its images is deleted from the registry (`repository`, `digest`) |
@@ -99,8 +100,8 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 
 - **What happens inside a sandbox**: what an agent or a person runs there, its apps, its own Docker. That is the sandbox's business.
 - **Pulls from the registry.** A pull asks for several tokens and changes nothing; pushes and refused logins are recorded.
-- **Wake and sleep on their own**: a visitor's request waking a sandbox, sleep after idle time, deep sleep by the timer. Waking or stopping one through the UI, the API or MCP is recorded.
-- **Connections through the TCP gateway**: SSH into a sandbox, its Docker API from outside, other TCP addresses. The sandbox's own keys let them in; Purgatorium does not know the person. Handing out those keys is recorded.
+- **Sleep on its own**: sleep after idle time, deep sleep by the timer. Putting a sandbox to sleep through the UI, the API or MCP is recorded, and so is every wake (`sandbox.wake` and the calls above).
+- **Connections through the TCP gateway**: SSH into a sandbox, its Docker API from outside, other TCP addresses. The sandbox's own keys let them in; Purgatorium does not know the person. Handing out those keys is recorded, and a connection that wakes a sleeping sandbox is recorded as `sandbox.wake`.
 - **The Docker filter's refusals.** They are in `docker compose logs docker-filter`. A request that fails because of one is recorded as failed, like any other.
 - Opening a sandbox's apps, page views, polls, display preferences and lists that hold no secret. `services/audit/actions.ts` gives the reason for each route left out.
 
@@ -118,7 +119,7 @@ One JSON object per line:
 | `status` | The HTTP status, when the event is a request that answered |
 | `channel` | `api` (the web UI, the API, the browser terminal), `mcp`, `script` or `system` |
 | `actor` | Who: `{ sub, role, via, token_id, scope }`. `sub` is an e-mail address, `admin`, `system` (Purgatorium's own work) or `anonymous` (nobody identified); `via` is `session`, `token`, `admin-token`, `user-session` (the owner's browser session on the pages users have), `one-time` (a code or a single-use link) or `registry-password`; `token_id` is the token's id, never the token; `scope` the sandbox a token is limited to |
-| `ip` | The client's address; none for system events |
+| `ip` | The client's address, as the connection shows it: the address Traefik saw when the request came through Traefik (its `X-Forwarded-For` is believed only from Traefik itself), else the connection's own; an `X-Real-Ip` or `X-Forwarded-For` a client sends is never taken. A call from the server itself (`curl` to the published port `8081`) shows the Docker network's gateway address (such as `172.18.0.1`). For a `sandbox.wake` by `ssh` or `tcp` it is Traefik's address on the Docker network: Traefik passes those connections through without the client's address. None for system events |
 | `target` | On what: `{ kind, name, owner }`, e.g. a sandbox with its owner at that moment, a token's or an SSH key's id |
 | `detail` | Only the keys listed for the action (in the table above). Strings are cut at 512 characters (`…` marks the cut). Never a request body, a token, a password, a cookie or the environment |
 | `prev` | The `hash` of the line before (64 zeros for the first line ever) |

@@ -194,7 +194,7 @@ describe('GET /sandboxes/[name]/audit', () => {
 
 describe('POST /audit/events', () => {
   const post = (body: unknown, headers: Record<string, string>) => Promise.resolve(postEvent(new Request('http://p9m.test/audit/events', {
-    method: 'POST', headers: { 'content-type': 'application/json', 'x-real-ip': '127.0.0.1', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body),
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-p9m-client-ip': '127.0.0.1', 'x-real-ip': '6.6.6.6', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body),
   })))
   const started = { action: 'server.restore.started', outcome: 'ok', detail: { sandboxes: 'all', old_server_is_gone: false } }
 

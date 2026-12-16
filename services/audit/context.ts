@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Actor, Target } from './event'
+import { requestAddress } from '../clientIp'
 
 export interface AuditRequestContext { ip: string | null; channel: 'api' | 'mcp' }
 /** What one audited call's handler adds to its event. */
@@ -15,6 +16,12 @@ export function runWithAuditContext<T>(ctx: AuditRequestContext, fn: () => T): T
 
 export function auditContext(): AuditRequestContext | undefined {
   return requests.getStore()
+}
+
+/** The address for an event: the request context's (an MCP tool call's request has none of its own), else the one server.ts put on the request. */
+export function auditIp(req: Request): string | null {
+  const ctx = requests.getStore()
+  return ctx ? ctx.ip : requestAddress(req)
 }
 
 /** Runs one audited call with a fresh scratch (audited.ts). */

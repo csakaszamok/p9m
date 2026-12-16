@@ -69,18 +69,72 @@ export class LoginLimiter {
 
 export const loginLimiter = new LoginLimiter()
 
-/** The header server.ts puts the client's address in (a client sending its own is overwritten). */
-export const CLIENT_IP_HEADER = 'x-p9m-client-ip'
+export { CLIENT_IP_HEADER } from './clientIp'
 
 const PRIVATE = /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd][0-9a-f]{2}:|fe80:)/i
 
+// Traefik's addresses, by its service name. Docker's DNS answers a bare name from one network only, so each network
+// Traefik shares with Purgatorium is asked by name too (traefik-net: the API, the wake; sablier-net: the internal port).
+// No sandbox can take these names: every container and alias of a sandbox starts with the sandbox prefix (p9m-).
+const TRAEFIK_NAMES = ['traefik', 'traefik.traefik-net', 'traefik.sablier-net']
+/** An unknown private peer sending X-Forwarded-For looks the names up again, at most this often. */
+export const TRAEFIK_LOOKUP_EVERY_MS = 5_000
+/** And in the background, so a Traefik recreated by an upgrade is known before its first request. */
+const TRAEFIK_REFRESH_MS = 60_000
+
+type Lookup = () => Promise<string[]>
+const dnsLookup: Lookup = async () => {
+  const { lookup } = await import('node:dns/promises')
+  const found = await Promise.all(TRAEFIK_NAMES.map(n => lookup(n, { all: true }).then(a => a.map(x => x.address), () => [] as string[])))
+  const all = found.flat()
+  if (!all.length) throw new Error('traefik does not resolve')
+  return all
+}
+let traefikLookup: Lookup = dnsLookup
+/** Null until the name resolved once: until then (and where there is no Traefik: dev, tests) any private peer is believed. */
+let traefik: Set<string> | null = null
+let lastLookup = 0
+let inFlight: Promise<void> | null = null
+
+/** Looks Traefik's addresses up; a failure keeps the last ones known. Never rejects. */
+export function refreshTraefikAddresses(): Promise<void> {
+  if (inFlight) return inFlight
+  lastLookup = Date.now()
+  inFlight = traefikLookup()
+    .then(addrs => { traefik = new Set(addrs.map(a => a.replace(/^::ffff:/, ''))) }, () => { /* the last ones known stay */ })
+    .finally(() => { inFlight = null })
+  return inFlight
+}
+
+/** The lookup under way, if any (tests). */
+export function traefikLookupDone(): Promise<void> { return inFlight ?? Promise.resolve() }
+
+/** Forgets Traefik's addresses; lookup: what to ask instead of DNS (tests). */
+export function _resetTraefikAddresses(lookup: Lookup = dnsLookup): void {
+  traefik = null; lastLookup = 0; inFlight = null; traefikLookup = lookup
+}
+
+let refreshTimer: ReturnType<typeof setInterval> | null = null
+/** At start: the first lookup, then one every minute. */
+export function startTraefikWatch(): void {
+  void refreshTraefikAddresses()
+  if (!refreshTimer) refreshTimer = setInterval(() => void refreshTraefikAddresses(), TRAEFIK_REFRESH_MS).unref()
+}
+
 /**
- * The client's address: the connection's own, or, when that is a private one (Traefik on the Docker network),
- * the last X-Forwarded-For entry, the one Traefik added. A client on the published API port cannot pick its own.
+ * The client's address: the connection's own, or, when the connection is Traefik's, the last X-Forwarded-For entry,
+ * the one Traefik added. Any other peer (the host on the published API port, from the Docker network's gateway; a
+ * sandbox calling Purgatorium directly) gets its own address, whatever it sends. Until Traefik's name has resolved
+ * once, any private peer counts as Traefik.
  */
 export function clientAddress(remote: string | undefined, forwardedFor: string | undefined): string {
   const own = (remote ?? '').replace(/^::ffff:/, '')
   if (!PRIVATE.test(own) || !forwardedFor) return own || 'unknown'
+  if (!traefik?.has(own)) {
+    // Traefik recreated (new addresses), or not known yet: ask again, never waiting for it here
+    if (Date.now() - lastLookup >= TRAEFIK_LOOKUP_EVERY_MS) void refreshTraefikAddresses()
+    if (traefik) return own
+  }
   const last = forwardedFor.split(',').map(s => s.trim()).filter(Boolean).pop()
   return last ? last.replace(/^::ffff:/, '') : own
 }

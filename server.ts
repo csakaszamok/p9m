@@ -33,7 +33,7 @@ import { pathToFileURL } from "node:url";
 import { writeWebResponse, readBody } from "./services/http";
 import { bodyLimit } from "./services/bodyLimit";
 import { attachTerminals } from "./services/terminalServer";
-import { CLIENT_IP_HEADER, clientAddress } from "./services/loginGuard";
+import { CLIENT_IP_HEADER, clientAddress, startTraefikWatch } from "./services/loginGuard";
 import { getCookie, SESSION_COOKIE, setsSessionCookie, touchedSessionCookie } from "./services/session";
 import { startUsageSampler } from "./services/usageSampler";
 import { startDiskSampler } from "./services/diskUsage";
@@ -42,7 +42,7 @@ import { isHubHost } from "./services/hub/config";
 import { handleHub } from "./services/hub/router";
 import { mcpCaller, mcpToolsFor } from "./services/mcp";
 import { runWithAuditContext } from "./services/audit/context";
-import { clientIp } from "./services/clientIp";
+import { requestAddress } from "./services/clientIp";
 // From the base image (ghcr.io/csakaszamok/rododentron): the API routes as MCP tools
 import { createMcpHandler } from "./mcp-core";
 import { defaultRuntime, runtimeAllowed, runtimeMissing } from "./services/defaultRuntime";
@@ -199,7 +199,7 @@ async function toWebRequest(req: IncomingMessage): Promise<Request> {
     if (v) headers.set(k, Array.isArray(v) ? v.join(", ") : v);
   }
   const body = await readBody(req, bodyLimit(req.method ?? "GET", url.pathname, headers));
-  // Who is asking, for the sign-in limits: set here, so a client cannot send its own
+  // Who is asking, for the sign-in limits and the audit log: set here, so a client cannot send its own
   const xff = req.headers["x-forwarded-for"];
   headers.set(CLIENT_IP_HEADER, clientAddress(req.socket.remoteAddress, Array.isArray(xff) ? xff.join(", ") : xff));
   return new Request(url.toString(), {
@@ -271,7 +271,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
       const out = caller instanceof Response ? caller
         // Per request: the tools listed depend on the caller's token
         // In the audit context: the tool calls' events get the client's address and channel mcp
-        : await runWithAuditContext({ ip: clientIp(webReq), channel: "mcp" },
+        : await runWithAuditContext({ ip: requestAddress(webReq), channel: "mcp" },
           () => createMcpHandler({ name: "p9m", version: repoInfo().version ?? undefined, include: mcpToolsFor(caller) })(webReq));
       await writeWebResponse(out, res);
     } catch (err) {
@@ -306,7 +306,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
     } else if ("default" in handler) {
       // New-style Web API handler
       const webReq = await toWebRequest(req);
-      const webRes = await runWithAuditContext({ ip: clientIp(webReq), channel: "api" }, () => (handler as NewHandlerModule).default(webReq));
+      const webRes = await runWithAuditContext({ ip: requestAddress(webReq), channel: "api" }, () => (handler as NewHandlerModule).default(webReq));
       // Opening a page is doing something: the session's idle time starts again (background polls are not pages)
       if (method === "GET" && req.headers["sec-fetch-mode"] === "navigate" && !setsSessionCookie(webRes.headers.getSetCookie())) {
         const touched = touchedSessionCookie(getCookie(webReq, SESSION_COOKIE));
@@ -324,6 +324,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
     if (!res.headersSent) res.writeHead(500).end(String(err));
   }
 }
+// Traefik's addresses: only Traefik's X-Forwarded-For is believed (clientAddress)
+startTraefikWatch();
 const server = createServer((req, res) => handle(req, res, false));
 server.listen(3000, () => console.log("Listening on :3000"));
 // Only for Traefik on the internal network (not published, not on traefik-net with the sandboxes' frps and socat): app access
@@ -338,7 +340,7 @@ attachTerminals(server);
 const tcpPort = Number(process.env.TCP_GATEWAY_PORT ?? 4443);
 const tcpCreds = tcpTlsCredentials();
 startTcpGateway({
-  port: tcpPort, key: tcpCreds.key, cert: tcpCreds.cert, resolve: (sni, signal) => resolveTcpHost(sni, { signal }),
+  port: tcpPort, key: tcpCreds.key, cert: tcpCreds.cert, resolve: (sni, signal, ip) => resolveTcpHost(sni, { signal, ip }),
   // SSH (<raw>-shell-tcp.<domain>) does not pass Sablier either: renew its session at once (it may be about to end),
   // then while bytes go through. Every 20 s: an idle_timeout may be under a minute
   keepAlive: (sni, lastTraffic) => {

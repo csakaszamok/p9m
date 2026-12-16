@@ -1,6 +1,8 @@
 import { listManagedContainers, getSandboxState, containerRunState } from './docker'
 import { readSessionExpiries } from './sleepTimes'
 import { deepSleepIntervalMs } from './deepSleep'
+import { recordWake, refusedStart } from './audit/wakeEvent'
+import { SYSTEM } from './audit/event'
 
 /**
  * Sablier only puts a sandbox to sleep once it has a session, and p9m opens one after every start it makes.
@@ -29,6 +31,8 @@ export interface SessionWatchDeps {
   stoppedNeverSleep: () => Promise<{ name: string; since: string }[]>
   /** Wakes the sandbox as Start does (within its owner's limits) */
   start: (name: string) => Promise<void>
+  /** The audit log: a start of it that succeeded, or failed (sandbox.wake) */
+  woke: (name: string, ok: boolean) => void
   log: (msg: string) => void
 }
 
@@ -92,6 +96,7 @@ const defaults: SessionWatchDeps = {
   heal,
   stoppedNeverSleep,
   start: async name => (await import('./sandbox')).sandboxService.startSandbox(name),
+  woke: (name, ok) => recordWake(name, ok, { by: 'session watch', channel: 'system', actor: SYSTEM }),
   log: msg => console.log(`[sleep] ${msg}`),
 }
 
@@ -104,6 +109,7 @@ export function createSessionWatch(over: Partial<SessionWatchDeps> = {}) {
   // A sandbox that never sleeps → its stop, when the last scan saw it stopped; the last failed start's message
   let stopped = new Map<string, string>()
   const failed = new Map<string, string>()
+  const woke = (name: string, ok: boolean): void => { try { d.woke(name, ok) } catch { /* never in the way of the scan */ } }
   async function startNeverSleep(): Promise<void> {
     const seen = new Map<string, string>()
     for (const { name, since } of await d.stoppedNeverSleep()) {
@@ -114,9 +120,14 @@ export function createSessionWatch(over: Partial<SessionWatchDeps> = {}) {
         if (!failed.has(name)) d.log(`${name} never sleeps, but was stopped (not by a Sleep): starting it`)
         await d.start(name)
         failed.delete(name)
+        woke(name, true)
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
-        if (failed.get(name) !== msg) d.log(`${name}: could not start it: ${msg}`)
+        if (failed.get(name) !== msg) {
+          d.log(`${name}: could not start it: ${msg}`)
+          // A limit or a hold started nothing: no wake. A failure once per reason, as the log line
+          if (!refusedStart(err)) woke(name, false)
+        }
         failed.set(name, msg)
       }
     }

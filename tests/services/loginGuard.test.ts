@@ -1,8 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 vi.stubEnv('SESSION_SECRET', 'test-secret')
 const { LoginLimiter, loginLimiter, adminLoginEnabled, adminSignIn, clientAddress, waitText, oidcSignInFailed,
-  FREE_FAILURES, ADMIN_FAILURES_PER_HOUR } = await import('../../services/loginGuard')
+  FREE_FAILURES, ADMIN_FAILURES_PER_HOUR, refreshTraefikAddresses, traefikLookupDone, _resetTraefikAddresses,
+  TRAEFIK_LOOKUP_EVERY_MS } = await import('../../services/loginGuard')
+// No lookup of the real name in these tests
+const noTraefik = async (): Promise<string[]> => { throw new Error('no Traefik here') }
+_resetTraefikAddresses(noTraefik)
 const { hubLoginPage } = await import('../../services/hub/page')
 const login = (await import('../../routes/login/GET')).default
 
@@ -90,6 +94,64 @@ describe('clientAddress', () => {
   it('a public client on the API port cannot choose its address with X-Forwarded-For', () => {
     expect(clientAddress('198.51.100.9', '1.2.3.4')).toBe('198.51.100.9')
     expect(clientAddress(undefined, undefined)).toBe('unknown')
+  })
+})
+
+// The host calling the published port arrives from the Docker network's gateway, a sandbox on traefik-net from its own
+// address: both private, both could send any X-Forwarded-For. Once Traefik's addresses are known, only Traefik is believed.
+describe('clientAddress once Traefik is known by name', () => {
+  let answer: string[] | Error = ['172.18.0.3', '172.19.0.4']
+  const lookup = vi.fn(async (): Promise<string[]> => { if (answer instanceof Error) throw answer; return answer })
+  beforeEach(() => { answer = ['172.18.0.3', '172.19.0.4']; lookup.mockClear(); _resetTraefikAddresses(lookup) })
+  afterEach(() => { _resetTraefikAddresses(noTraefik); vi.useRealTimers() })
+
+  it("Traefik's address with the header: the visitor's (on either network they share)", async () => {
+    await refreshTraefikAddresses()
+    expect(clientAddress('172.18.0.3', '6.6.6.6, 203.0.113.7')).toBe('203.0.113.7')
+    expect(clientAddress('::ffff:172.19.0.4', '203.0.113.8')).toBe('203.0.113.8')
+  })
+
+  it('a gateway peer (the host on the published port) with a forged X-Forwarded-For: its own address', async () => {
+    await refreshTraefikAddresses()
+    expect(clientAddress('172.18.0.1', '203.0.113.7')).toBe('172.18.0.1')
+  })
+
+  it("a sandbox's address with a forged header: the sandbox's", async () => {
+    await refreshTraefikAddresses()
+    expect(clientAddress('172.18.0.42', '1.2.3.4')).toBe('172.18.0.42')
+  })
+
+  it('a failing lookup keeps the last known addresses', async () => {
+    await refreshTraefikAddresses()
+    answer = new Error('ENOTFOUND')
+    await refreshTraefikAddresses()
+    expect(clientAddress('172.18.0.3', '203.0.113.7')).toBe('203.0.113.7')
+    expect(clientAddress('172.18.0.1', '203.0.113.7')).toBe('172.18.0.1')
+  })
+
+  it("never resolved (dev, tests): today's rule", async () => {
+    answer = new Error('ENOTFOUND')
+    await refreshTraefikAddresses()
+    expect(clientAddress('172.18.0.1', '203.0.113.7')).toBe('203.0.113.7')
+  })
+
+  it('a refreshed Traefik address is picked up: an unknown private peer with the header looks the name up again, at most every few seconds', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    await refreshTraefikAddresses()
+    answer = ['172.18.0.9']                                     // Traefik recreated by an upgrade
+    vi.setSystemTime(Date.now() + TRAEFIK_LOOKUP_EVERY_MS + 1)
+    expect(clientAddress('172.18.0.9', '203.0.113.7')).toBe('172.18.0.9')   // not known yet: its own
+    await traefikLookupDone()
+    expect(clientAddress('172.18.0.9', '203.0.113.7')).toBe('203.0.113.7')
+    expect(clientAddress('172.18.0.3', '203.0.113.7')).toBe('172.18.0.3')   // the old one is no longer Traefik
+    const n = lookup.mock.calls.length
+    for (let i = 0; i < 20; i++) clientAddress('172.18.0.42', '1.2.3.4')
+    await traefikLookupDone()
+    expect(lookup.mock.calls.length).toBeLessThanOrEqual(n + 1)
+    vi.setSystemTime(Date.now() + TRAEFIK_LOOKUP_EVERY_MS + 1)
+    clientAddress('172.18.0.42', '1.2.3.4')
+    await traefikLookupDone()
+    expect(lookup.mock.calls.length).toBeGreaterThan(n)
   })
 })
 
