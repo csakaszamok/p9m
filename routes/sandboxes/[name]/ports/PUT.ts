@@ -28,10 +28,17 @@ export const openapi = {
 }
 
 /** For the audit log: who may open each port, e.g. 'web:8080/http public, api:3000/http invited(3)'. */
+// Most open first: the detail is cut at 512 characters, and 50 ports with long names are more. The counts come first,
+// then the ports open to everyone, so what matters most is never what is cut off
+const LEVELS = ['public', 'domain', 'invited', 'owner'] as const
+
 function portsText(ports: DeclaredPort[]): string {
   if (!ports.length) return 'none'
-  return ports.map(p => {
-    const access = p.access ?? 'owner'
+  const levelOf = (p: DeclaredPort) => p.access ?? 'owner'
+  const counts = LEVELS.map(l => [l, ports.filter(p => levelOf(p) === l).length] as const).filter(([, n]) => n).map(([l, n]) => `${n} ${l}`)
+  const sorted = [...ports].sort((a, b) => LEVELS.indexOf(levelOf(a)) - LEVELS.indexOf(levelOf(b)))
+  return `${counts.join(', ')}: ` + sorted.map(p => {
+    const access = levelOf(p)
     return `${p.name}:${p.port}/${p.type} ${access === 'invited' ? `invited(${p.allow?.length ?? 0})` : access}`
   }).join(', ')
 }

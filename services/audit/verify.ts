@@ -1,3 +1,4 @@
+import fs from 'fs'
 import path from 'path'
 import { execFile } from 'child_process'
 import { verifyAuditDir } from '../../scripts/verify-audit.mjs'
@@ -25,7 +26,20 @@ let running: Promise<VerifyResult> | null = null
  */
 export function verifyAuditInChild(dir: string = auditDir(), o: { script?: string; timeoutMs?: number } = {}): Promise<VerifyResult> {
   if (running) return running
-  const run = new Promise<VerifyResult>((resolve, reject) => {
+  running = checkInChild(dir, o)
+    // A last line not JSON in the newest file can be an event being appended right now: checked once more. A file that
+    // is truly cut stays broken (the stand-alone script answers as before)
+    .then(r => r.broken?.reason === 'json' && r.broken.file === newestFile(dir) ? checkInChild(dir, o) : r)
+    .finally(() => { running = null })
+  return running
+}
+
+function newestFile(dir: string): string | undefined {
+  try { return fs.readdirSync(dir).filter(f => /^\d{4}-\d{2}\.jsonl$/.test(f)).sort().at(-1) } catch { return undefined }
+}
+
+function checkInChild(dir: string, o: { script?: string; timeoutMs?: number }): Promise<VerifyResult> {
+  return new Promise<VerifyResult>((resolve, reject) => {
     execFile(process.execPath, [o.script ?? SCRIPT(), dir], { timeout: o.timeoutMs ?? TIME_LIMIT_MS, maxBuffer: 1024 * 1024, windowsHide: true }, (err, stdout) => {
       const code = err ? (err as { code?: unknown }).code : 0
       let r: (VerifyResult & { error?: string }) | null = null
@@ -37,6 +51,4 @@ export function verifyAuditInChild(dir: string = auditDir(), o: { script?: strin
       reject(new Error(err ? err.message.split('\n')[0] : 'no result'))
     })
   })
-  running = run.finally(() => { running = null })
-  return running
 }

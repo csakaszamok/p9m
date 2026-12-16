@@ -11,6 +11,7 @@ export interface AuditWriter {
 export interface WriterOptions {
   dir: string
   now?: () => Date
+  clock?: () => number                                     // milliseconds that never step back (waits), default performance.now
   log?: (line: string) => void                             // container log, default console.error
   append?: (file: string, text: string) => void            // default: fs.appendFileSync with mode 0o600
   onWrite?: (e: AuditEvent) => void                        // after each event appended, the writer's own too (forwarding)
@@ -85,6 +86,7 @@ export function lastEventOf(file: string): { seq: number; hash: string } | null 
  */
 export function createAuditWriter(o: WriterOptions): AuditWriter {
   const now = o.now ?? (() => new Date())
+  const clock = o.clock ?? (() => performance.now())
   const log = o.log ?? ((line: string) => console.error(line))
   const append = o.append ?? ((file: string, text: string) => fs.appendFileSync(file, text, { mode: 0o600 }))
   let seq = 0, hash = ZERO_HASH
@@ -184,8 +186,8 @@ export function createAuditWriter(o: WriterOptions): AuditWriter {
     const d = dirty
     let when = ''
     try {
-      const t = now().getTime()
-      when = new Date(t).toISOString()
+      when = now().toISOString()
+      const t = clock()
       if (t < d.retryAt) throw new Error('the torn end of the file is not repaired yet')
       const torn = fs.existsSync(d.file) ? tailOf(d.file).torn : null
       if (torn) {
@@ -198,7 +200,12 @@ export function createAuditWriter(o: WriterOptions): AuditWriter {
         }
       }
       dirty = null
-      if (torn) write({ action: 'audit.recovered', outcome: 'ok', channel: 'system', actor: SYSTEM, detail: { file: path.basename(d.file), torn: d.torn } })
+      if (torn && !write({ action: 'audit.recovered', outcome: 'ok', channel: 'system', actor: SYSTEM, detail: { file: path.basename(d.file), torn: d.torn } })) {
+        // write() counted one loss: it stands for the event waiting behind this one, which is not written either. What
+        // the failed append left is cut on the next try, a second from now, into the same torn file
+        if (dirty) dirty = { ...(dirty as { file: string }), torn: d.torn, retryAt: t + REPAIR_RETRY_MS }
+        return false
+      }
       return true
     } catch (err) {
       lose(when || new Date().toISOString(), err)

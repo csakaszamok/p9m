@@ -166,6 +166,29 @@ describe('verifyAuditInChild', () => {
     expect(await verifyAuditInChild(path.join(dir, 'none'))).toEqual(empty)
   })
 
+  it('a last line of the newest file without its newline (an append under way): checked once more before answering', async () => {
+    await fill()
+    // A check that first finds the append half done, then the line whole
+    const counter = path.join(path.dirname(dir), 'runs.txt')
+    const script = path.join(path.dirname(dir), 'racing.mjs')
+    fs.writeFileSync(script, `import fs from 'fs'
+const f = ${JSON.stringify(counter)}
+const n = fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8')) : 0
+fs.writeFileSync(f, String(n + 1))
+if (n === 0) { console.log(JSON.stringify({ ok: false, files: 2, events: 49, first_seq: 1, last_seq: 49, last_hash: null, after_prune: false, broken: { file: '2026-12.jsonl', line: 31, reason: 'json' } })); process.exit(1) }
+console.log(JSON.stringify({ ok: true, files: 2, events: 50, first_seq: 1, last_seq: 50, last_hash: 'h', after_prune: false }))
+`)
+    expect(await verifyAuditInChild(dir, { script })).toMatchObject({ ok: true, events: 50 })
+    expect(fs.readFileSync(counter, 'utf8')).toBe('2')
+  })
+
+  it('a newest file truly cut stays broken; a json break in an older file is answered at once', async () => {
+    await fill()
+    const newest = fs.readdirSync(dir).filter(f => f.endsWith('.jsonl')).sort().at(-1)!
+    fs.appendFileSync(path.join(dir, newest), '{"v":1,"seq":51,')
+    expect(await verifyAuditInChild(dir)).toMatchObject({ ok: false, broken: { file: newest, reason: 'json' } })
+  })
+
   it('one run at a time: calls meanwhile share it', async () => {
     await fill()
     const a = verifyAuditInChild(dir)

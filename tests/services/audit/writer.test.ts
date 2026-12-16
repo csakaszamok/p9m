@@ -257,7 +257,7 @@ describe('createAuditWriter', () => {
     let t = new Date('2026-12-15T10:00:00Z')
     let full = false
     const w = createAuditWriter({
-      dir, now: () => t, log: () => {},
+      dir, now: () => t, clock: () => t.getTime(), log: () => {},
       append: (file, text) => { if (full) { fs.appendFileSync(file, text.slice(0, 10)); throw new Error('ENOSPC') } fs.appendFileSync(file, text) },
     })
     await w.record(input(1))
@@ -324,6 +324,71 @@ describe('a clock that steps back', () => {
     await w.record(input())
     await w.record(input())
     expect(logged).toEqual(['[audit] the clock is behind the newest file 2027-01.jsonl: writing on in it'])
+  })
+})
+
+describe('a repair whose own audit.recovered fails', () => {
+  // Every append writes half its line and fails; cutting and keeping the torn end works. The clock moves 2 s per event,
+  // so the repair is tried before each one
+  function halfFailing() {
+    let mono = 0, failing = false
+    const w = createAuditWriter({
+      dir, now: at('2026-12-15T10:00:00Z'), clock: () => mono, log: () => {},
+      append: (f, text) => { if (failing) { fs.appendFileSync(f, text.slice(0, 10)); throw new Error('disk full') } fs.appendFileSync(f, text) },
+    })
+    return { w, fail: (on: boolean) => { failing = on }, tick: () => { mono += 2_000 } }
+  }
+  const torn = () => fs.readdirSync(dir).filter(f => /^torn-.*\.txt$/.test(f))
+
+  it('only the append fails, for 50 events: lost is 50, one torn file, the chain whole', async () => {
+    const { w, fail, tick } = halfFailing()
+    await w.record(input(0))
+    fail(true)
+    for (let i = 1; i <= 50; i++) { tick(); await w.record(input(i)) }
+    fail(false)
+    tick()
+    await w.record(input(51))
+    const evs = lines('2026-12.jsonl')
+    expect(evs.map(e => e.action)).toEqual(['sandbox.create', 'audit.recovered', 'audit.gap', 'sandbox.create'])
+    expect(evs[2].detail).toMatchObject({ lost: 50 })
+    expect(evs[3].detail).toEqual({ n: 51 })
+    expect(torn()).toHaveLength(1)
+    expect(verifyAuditDir(dir).ok).toBe(true)
+  })
+
+  it('half, half, ok: the two events lost are counted, nothing of the writer\'s own, the chain whole', async () => {
+    const { w, fail, tick } = halfFailing()
+    await w.record(input(0))
+    fail(true)
+    tick(); await w.record(input(1))
+    tick(); await w.record(input(2))
+    fail(false)
+    tick(); await w.record(input(3))
+    const evs = lines('2026-12.jsonl')
+    expect(evs.map(e => e.action)).toEqual(['sandbox.create', 'audit.recovered', 'audit.gap', 'sandbox.create'])
+    expect(evs[2].detail).toMatchObject({ lost: 2 })
+    expect(evs[3].detail).toEqual({ n: 3 })
+    expect(torn()).toHaveLength(1)
+    expect(verifyAuditDir(dir).ok).toBe(true)
+  })
+
+  it('waits on a clock that never steps back: a wall clock stepped back 30 days loses nothing more', async () => {
+    let wall = new Date('2026-12-15T10:00:00Z'), mono = 0, failing = false
+    const w = createAuditWriter({
+      dir, now: () => wall, clock: () => mono, log: () => {},
+      append: (f, text) => { if (failing) { fs.appendFileSync(f, text.slice(0, 10)); throw new Error('disk full') } fs.appendFileSync(f, text) },
+    })
+    await w.record(input(0))
+    failing = true
+    await w.record(input(1))
+    failing = false
+    const cut = vi.spyOn(fs, 'truncateSync').mockImplementationOnce(() => { throw new Error('EIO') })
+    await w.record(input(2))                                     // its repair fails: the next try waits a second
+    cut.mockRestore()
+    wall = new Date('2026-11-15T10:00:00Z')
+    mono += 1_500
+    await w.record(input(3))
+    expect(lines('2026-12.jsonl').at(-1)?.detail).toEqual({ n: 3 })
   })
 })
 

@@ -17,7 +17,7 @@ Every API call and every MCP tool call that changes something (aside from a few 
 
 Every route is listed in `services/audit/actions.ts`, either with the action it records or with the reason it records nothing; a test fails for a route that is in neither.
 
-**A limit for what anyone can cause.** An event of a caller nobody identified (`actor.sub` `anonymous`: a refused or failed request without credentials, `device.code.create`, `terminal.refused`, `registry.login`, a refused `login.admin` or `login.oidc`) is written at most 30 times per address and action in 10 minutes, and 600 times from all addresses together; the rest are counted, and when the 10 minutes are over an `audit.limited` event says how many were left out, also when the flood just stopped. The first refused sign-in of an address is always written at once. Sign-ins that work and everything a signed-in caller or a token does are never limited. So a flood from the internet cannot fill the disk, and the log still shows that it happened. Counts not yet written when Purgatorium stops are lost.
+**A limit for what anyone can cause.** An event of a caller nobody identified (`actor.sub` `anonymous`: a refused or failed request without credentials, `device.code.create`, `terminal.refused`, `registry.login`, a refused `login.admin` or `login.oidc`) is written at most 30 times per address and action in 10 minutes, and 600 times from all addresses together; the rest are counted, and when the 10 minutes are over an `audit.limited` event says how many were left out, also when the flood just stopped. The first refused sign-in of an address is written at once, whatever the other addresses do, as long as fewer than 2000 addresses are counted in the window; beyond that, it counts with all addresses together. Sign-ins that work and everything a signed-in caller or a token does are never limited. So a flood from the internet cannot fill the disk, and the log still shows that it happened. Counts not yet written when Purgatorium stops are lost.
 
 | Action | Recorded when |
 |---|---|
@@ -44,7 +44,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `sandbox.restart` | It is restarted |
 | `sandbox.deep_sleep` | It is put into deep sleep through the API or the UI |
 | `sandbox.app_names.update` | The admin grants or changes its app names (`names`) |
-| `sandbox.ports.update` | A VM sandbox's declared ports are replaced (`ports`: each as `name:port/type` and who may open it, `public`, `domain`, `owner` or `invited(n)` with the number invited; `none` for an empty list) |
+| `sandbox.ports.update` | A VM sandbox's declared ports are replaced (`ports`: how many at each level, then each as `name:port/type` and who may open it, `public`, `domain`, `owner` or `invited(n)` with the number invited, the most open first, e.g. `1 public, 2 owner: web:8080/http public, …`; `none` for an empty list) |
 | `sandbox.app_ticket.create` | A one-time link to one of its non-public apps is made (`app`) |
 | `sandbox.project_link.create` | A single-use link to the project's `.p9m` folder is made |
 | `sandbox.project_dir.download` | That link is used: the `.p9m` folder with the Docker keys and a new token goes out (`token_id`) |
@@ -157,7 +157,7 @@ They get the events recorded while the sandbox was theirs (`target.owner`), also
 
 ## Checking the chain
 
-`GET /audit/verify` (the admin; the MCP tool `verify_audit_log`; the line on the Audit log page) walks the files and answers whether the chain is whole, with its first and last `seq` and the last `hash`, or where it breaks. It runs `verify-audit.mjs` in a separate process, one check at a time, so a big log does not hold up the server; a log with no file yet is whole with 0 events. When the check cannot run it answers 500.
+`GET /audit/verify` (the admin; the MCP tool `verify_audit_log`; the line on the Audit log page) walks the files and answers whether the chain is whole, with its first and last `seq` and the last `hash`, or where it breaks. It runs `verify-audit.mjs` in a separate process, one check at a time, so a big log does not hold up the server; when the newest file's last line is not JSON (an event may be being written that moment) it checks once more before answering; a log with no file yet is whole with 0 events. When the check cannot run it answers 500.
 
 An auditor can check a copy of the files without Purgatorium, with nothing but Node.js and `scripts/verify-audit.mjs` (in the repository, and in the image):
 
