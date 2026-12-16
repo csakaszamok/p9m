@@ -125,6 +125,16 @@ describe('audited', () => {
     expect(ev).toMatchObject({ outcome: 'denied', status: 401 })
   })
 
+  it('nobody identified: limited per address and action, the rest counted; an authenticated caller never is', async () => {
+    ACTIONS['POST test/[name]/stop'] = { action: 'test.stop' }
+    const h = audited('POST test/[name]/stop', (r: Request) => new Response('no', { status: r.headers.has('authorization') ? 200 : 401 }))
+    for (let i = 0; i < 35; i++) await h(req('/test/abc/stop', { 'x-p9m-client-ip': '198.51.100.4' }))
+    for (let i = 0; i < 35; i++) await h(req('/test/abc/stop', { ...admin, 'x-p9m-client-ip': '198.51.100.4' }))
+    const evs = await events()
+    expect(evs.filter(e => e.actor.sub === 'anonymous')).toHaveLength(30)
+    expect(evs.filter(e => e.actor.sub === 'admin')).toHaveLength(35)
+  })
+
   it('writes nothing for a route marked not audited, or one not in the table', async () => {
     ACTIONS['GET test/list'] = { audit: false, why: 'read only' }
     await audited('GET test/list', ok)(req('/test/list', admin))

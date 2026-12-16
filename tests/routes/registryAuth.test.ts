@@ -94,4 +94,10 @@ describe('GET /v2/auth, the audit log', () => {
     expect(ev).toMatchObject({ action: 'registry.login', outcome: 'denied', status: 401, actor: { sub: 'shop', via: 'registry-password' } })
     expect(await log.text()).not.toContain('wrong-secret')
   })
+
+  it('refused logins are limited: 30 per address in 10 minutes, the rest counted', async () => {
+    for (let i = 0; i < 35; i++) expect((await get(req('repository:shop/todo:pull', 'shop:wrong'))).status).toBe(401)
+    const evs = await log.events()
+    expect(evs.filter(e => e.action === 'registry.login')).toHaveLength(30)
+  })
 })

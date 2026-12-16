@@ -1,7 +1,7 @@
 // Sign-in against guessing: the admin's password sign-in is off unless ADMIN_LOGIN=on (an emergency door, not the
 // everyday way in), and failed sign-ins are limited per client address, with a cap on the admin's across all of them.
 import { checkAdminLogin } from './principal'
-import { recordEvent } from './audit/index'
+import { recordEvent, recordUnauthenticated } from './audit/index'
 import { auditContext } from './audit/context'
 import { ANONYMOUS } from './audit/event'
 import type { Actor, Outcome } from './audit/event'
@@ -175,7 +175,7 @@ export async function adminSignIn(address: string, user: string, password: strin
   if (!(await check(user, password))) {
     limiter.failed(address, true)
     console.log(`[login] ${address}: failed admin sign-in`)
-    adminEvent(address, user, 'bad password')
+    adminEvent(address, user, user === process.env.ADMIN_USER ? 'bad password' : 'unknown user')
     return 'Invalid username or password'
   }
   limiter.succeeded(address)
@@ -184,25 +184,36 @@ export async function adminSignIn(address: string, user: string, password: strin
   return null
 }
 
-// The audit log: the user name typed (cut), never the password, nor a name that is a token; why, when it was refused
-function adminEvent(address: string, user: string, why?: 'bad password' | 'throttled' | 'off'): void {
-  const actor: Actor = !user || user.startsWith('p9m_') ? ANONYMOUS : { sub: user.slice(0, 100), via: 'session' }
-  signInEvent('login.admin', address, actor, why ? 'denied' : 'ok', why)
+// The audit log never holds what was typed (a password typed into the user field, a name made up to stand as someone):
+// the admin when it is ADMIN_USER (as everything the admin does afterwards; the role only when signed in), else
+// anonymous, and why it was refused.
+function adminEvent(address: string, user: string, why?: 'bad password' | 'unknown user' | 'throttled' | 'off'): void {
+  const isAdmin = !!user && user === process.env.ADMIN_USER
+  const actor: Actor = !isAdmin ? ANONYMOUS : why ? { sub: 'admin', via: 'session' } : { sub: 'admin', role: 'admin', via: 'session' }
+  signInEvent('login.admin', address, actor, why ? 'denied' : 'ok', !isAdmin && why === 'bad password' ? 'unknown user' : why)
 }
 
+// A refused sign-in can come from anyone: limited per address (the first one is always written at once)
 function signInEvent(action: string, address: string, actor: Actor, outcome: Outcome, why?: string): void {
   try {
-    void recordEvent({
+    const event = {
       action, outcome, channel: auditContext()?.channel ?? 'api', actor,
       ...(address && address !== 'unknown' ? { ip: address.slice(0, 100) } : {}),
       ...(why ? { detail: { why: why.slice(0, 200) } } : {}),
-    })
+    }
+    if (outcome === 'ok') void recordEvent(event)
+    else recordUnauthenticated(event)
   } catch { /* the audit log never fails a sign-in */ }
 }
 
 /** An OIDC sign-in that worked (the portal's and the Hub's), for the audit log. */
 export function oidcSignedIn(address: string, email: string, role?: 'user' | 'admin'): void {
   signInEvent('login.oidc', address, { sub: email, ...(role ? { role } : {}), via: 'session' }, 'ok')
+}
+
+/** A sign-out of the Hub, for the audit log (the portal's is its route's event). */
+export function hubSignedOut(address: string, sub: string): void {
+  signInEvent('logout', address, sub === 'admin' ? { sub, role: 'admin', via: 'session' } : { sub, via: 'session' }, 'ok')
 }
 
 /**

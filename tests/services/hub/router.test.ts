@@ -132,6 +132,17 @@ describe('the Hub: signing out', () => {
     expect(r.status).toBe(303)
     expect(signedOutAt('peter@example.com')).not.toBeNull()
   })
+
+  it('records a logout event, like the portal\'s sign-out', async () => {
+    process.env.APP_SIGNOUTS_FILE = path.join(dir, 'app-signouts.json')
+    const { tempAuditLog } = await import('../../helpers/auditLog')
+    const log = tempAuditLog()
+    try {
+      await send('POST', '/logout', { ...as('peter@example.com'), 'x-p9m-client-ip': '203.0.113.8' })
+      await send('POST', '/logout', {})
+      expect((await log.events()).map(e => [e.action, e.outcome, e.actor, e.ip])).toEqual([['logout', 'ok', { sub: 'peter@example.com', via: 'session' }, '203.0.113.8']])
+    } finally { log.close() }
+  })
 })
 
 describe('the Hub: invited apps', () => {

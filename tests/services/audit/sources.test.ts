@@ -35,18 +35,37 @@ describe('login.admin (adminSignIn)', () => {
     vi.stubEnv('ADMIN_PASSWORD', 'pw')
   })
 
-  it('ok: the user name typed, via session, the address', async () => {
-    expect(await adminSignIn('203.0.113.9', 'admin', 'the-password', ok, new LoginLimiter())).toBeNull()
+  it('ok: the admin, as everything the admin does afterwards; via session, the address', async () => {
+    vi.stubEnv('ADMIN_USER', 'root')
+    expect(await adminSignIn('203.0.113.9', 'root', 'the-password', ok, new LoginLimiter())).toBeNull()
     const [ev] = await log.events()
-    expect(ev).toMatchObject({ action: 'login.admin', outcome: 'ok', channel: 'api', actor: { sub: 'admin', via: 'session' }, ip: '203.0.113.9' })
+    expect(ev).toMatchObject({ action: 'login.admin', outcome: 'ok', channel: 'api', actor: { sub: 'admin', role: 'admin', via: 'session' }, ip: '203.0.113.9' })
     expect(ev.detail).toBeUndefined()
+    expect(await log.text()).not.toContain('root')
   })
 
-  it('a wrong password: denied, bad password; the password typed is nowhere in the file', async () => {
-    await adminSignIn('203.0.113.9', 'root', 'hunter2-secret', wrong, new LoginLimiter())
+  it('a wrong password for the admin: the admin without a role, denied, bad password; the password typed is nowhere', async () => {
+    await adminSignIn('203.0.113.9', 'admin', 'hunter2-secret', wrong, new LoginLimiter())
     const [ev] = await log.events()
-    expect(ev).toMatchObject({ action: 'login.admin', outcome: 'denied', actor: { sub: 'root', via: 'session' }, detail: { why: 'bad password' } })
+    expect(ev).toMatchObject({ action: 'login.admin', outcome: 'denied', actor: { sub: 'admin', via: 'session' }, detail: { why: 'bad password' } })
+    expect(ev.actor.role).toBeUndefined()
     expect(await log.text()).not.toContain('hunter2-secret')
+  })
+
+  it('any other user name: anonymous, unknown user; what was typed is written nowhere, the console line neither', async () => {
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {})
+    await adminSignIn('203.0.113.9', 'hunter2-typed-in-the-user-field', 'x', wrong, new LoginLimiter())
+    await adminSignIn('203.0.113.9', 'alice@corp.example', 'x', wrong, new LoginLimiter())
+    await adminSignIn('203.0.113.9', 'system', 'x', wrong, new LoginLimiter())
+    const evs = await log.events()
+    expect(evs.map(e => [e.outcome, e.actor, e.detail?.why])).toEqual([
+      ['denied', { sub: 'anonymous' }, 'unknown user'],
+      ['denied', { sub: 'anonymous' }, 'unknown user'],
+      ['denied', { sub: 'anonymous' }, 'unknown user'],
+    ])
+    const text = await log.text()
+    for (const typed of ['hunter2-typed', 'alice@corp', '"system"']) expect(text).not.toContain(typed)
+    expect(JSON.stringify(out.mock.calls)).not.toContain('hunter2-typed')
   })
 
   it('throttled, and off: denied with why', async () => {
@@ -57,6 +76,7 @@ describe('login.admin (adminSignIn)', () => {
     await adminSignIn('1.1.1.1', 'admin', 'pw', ok, l)
     const evs = await log.events()
     expect(evs.map(e => e.detail?.why)).toEqual([...Array(FREE_FAILURES).fill('bad password'), 'throttled', 'off'])
+    expect(evs.every(e => e.actor.sub === 'admin')).toBe(true)
     expect(evs.every(e => e.outcome === 'denied')).toBe(true)
   })
 
@@ -67,11 +87,18 @@ describe('login.admin (adminSignIn)', () => {
     expect(await log.text()).not.toContain('p9m_SECRETTOKEN')
   })
 
-  it('the user name is cut to 100 characters; the channel is the request\'s', async () => {
-    await runWithAuditContext({ ip: '198.51.100.1', channel: 'mcp' }, () => adminSignIn('1.1.1.1', 'x'.repeat(5000), 'pw', wrong, new LoginLimiter()))
+  it('the channel is the request\'s', async () => {
+    await runWithAuditContext({ ip: '198.51.100.1', channel: 'mcp' }, () => adminSignIn('1.1.1.1', 'admin', 'pw', wrong, new LoginLimiter()))
     const [ev] = await log.events()
-    expect(ev.actor.sub).toBe('x'.repeat(100))
     expect(ev.channel).toBe('mcp')
+  })
+
+  it('refused sign-ins are limited per address, the first one written at once; sign-ins that work never are', async () => {
+    for (let i = 0; i < 35; i++) await adminSignIn('203.0.113.50', 'admin', 'guess', wrong, new LoginLimiter())
+    for (let i = 0; i < 35; i++) await adminSignIn('203.0.113.51', 'admin', 'pw', ok, new LoginLimiter())
+    const evs = await log.events()
+    expect(evs.filter(e => e.outcome === 'denied')).toHaveLength(30)
+    expect(evs.filter(e => e.outcome === 'ok')).toHaveLength(35)
   })
 })
 

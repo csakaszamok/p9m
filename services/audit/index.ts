@@ -4,6 +4,7 @@ import { SYSTEM } from './event'
 import type { AuditEvent, EventInput } from './event'
 import { parseKeep, pruneAudit } from './retention'
 import { createForwarder, parseSyslogUrl } from './syslog'
+import { AuditLimiter } from './limit'
 import type { Forwarder, SyslogTarget } from './syslog'
 
 export function auditDir(): string {
@@ -53,6 +54,19 @@ export function recordEvent(input: EventInput): Promise<AuditEvent | null> {
   }
 }
 
+const limiter = new AuditLimiter(e => void recordEvent(e))
+
+/**
+ * For an event whose caller was not authenticated (anyone on the internet can cause one): written unless its address
+ * and action, or all addresses together, are over their limit; then counted, and an audit.limited event says how many
+ * (services/audit/limit.ts). Never throws, never waits.
+ */
+export function recordUnauthenticated(input: EventInput): void {
+  try {
+    if (auditOn()) limiter.record(input)
+  } catch { /* the audit log never fails a request */ }
+}
+
 /** The newest seq and hash written; null when the log is off or cannot be opened. */
 export function auditHead(): { seq: number; hash: string } | null {
   if (!auditOn()) return null
@@ -96,6 +110,7 @@ export function stopAuditForwarding(): void {
 export function setAuditWriterForTests(w: AuditWriter | null): void {
   writer = w
   closed = null
+  limiter.reset()
 }
 
 const DAY_MS = 24 * 3_600_000

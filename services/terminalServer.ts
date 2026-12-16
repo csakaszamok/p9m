@@ -4,7 +4,7 @@ import { checkTerminalUpgrade, type GateResult } from './terminalGate'
 import { runTerminal } from './terminalSession'
 import type { TerminalResume } from './terminalResume'
 import { clientAddress } from './loginGuard'
-import { recordEvent } from './audit/index'
+import { recordEvent, recordUnauthenticated } from './audit/index'
 import { ANONYMOUS, outcomeOf } from './audit/event'
 import type { Actor, Detail, Outcome } from './audit/event'
 import { sandboxOwner } from './audit/owner'
@@ -28,13 +28,16 @@ export function attachTerminals(server: Server, deps: Deps = { check: checkTermi
     const record = (action: string, outcome: Outcome, actor: Actor, name: string | undefined, detail?: Detail, status?: number): void => {
       try {
         const owner = name ? sandboxOwner(name) : undefined
-        void recordEvent({
-          action, outcome, channel: 'api', actor,
+        const event = {
+          action, outcome, channel: 'api' as const, actor,
           ...(status ? { status } : {}),
           ...(ip && ip !== 'unknown' ? { ip: ip.slice(0, 100) } : {}),
           ...(name ? { target: { kind: 'sandbox', name, ...(owner ? { owner } : {}) } } : {}),
           ...(detail ? { detail } : {}),
-        })
+        }
+        // A refusal can come from anyone: limited per address
+        if (action === 'terminal.refused') recordUnauthenticated(event)
+        else void recordEvent(event)
       } catch { /* never mind */ }
     }
     const gate = await deps.check(req.url ?? '/', req.headers)

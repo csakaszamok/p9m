@@ -17,11 +17,13 @@ Every API call and every MCP tool call that changes something (aside from a few 
 
 Every route is listed in `services/audit/actions.ts`, either with the action it records or with the reason it records nothing; a test fails for a route that is in neither.
 
+**A limit for what anyone can cause.** An event of a caller nobody identified (`actor.sub` `anonymous`: a refused or failed request without credentials, `device.code.create`, `terminal.refused`, `registry.login`, a refused `login.admin` or `login.oidc`) is written at most 30 times per address and action in 10 minutes, and 600 times from all addresses together; the rest are counted, and when the 10 minutes are over an `audit.limited` event says how many were left out, also when the flood just stopped. The first refused sign-in of an address is always written at once. Sign-ins that work and everything a signed-in caller or a token does are never limited. So a flood from the internet cannot fill the disk, and the log still shows that it happened. Counts not yet written when Purgatorium stops are lost.
+
 | Action | Recorded when |
 |---|---|
-| `login.admin` | Someone signs in with `ADMIN_USER` / `ADMIN_PASSWORD`, or is refused (`detail.why`: `bad password`, `throttled`, `off`). The user name typed is kept, never the password |
+| `login.admin` | Someone signs in with `ADMIN_USER` / `ADMIN_PASSWORD`, as `admin` like everything the admin does then, or is refused (`detail.why`: `bad password`, `unknown user`, `throttled`, `off`). What was typed is never kept: a refused sign-in with `ADMIN_USER` is `admin` without a `role`, with any other name `anonymous` |
 | `login.oidc` | Someone signs in with OIDC (the portal or the Hub), or a sign-in fails (`detail.why`) |
-| `logout` | Someone signs out of the web UI |
+| `logout` | Someone signs out of the web UI or the Hub |
 | `token.create` | A personal access token is made (its `name`, `expires`, `scope`), never the token itself |
 | `token.revoke` | A token is revoked, by its id or by itself (`DELETE /tokens/self`) |
 | `token.list` | Someone lists their tokens (or the admin, everyone's) |
@@ -95,6 +97,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `audit.recovered` | A half-written last line was moved aside, at start or before the next write after a failed one (`file`, `torn`: the `torn-<time>.txt` it went to) |
 | `audit.pruned` | A month file was removed by `AUDIT_KEEP` (`file`, `first_seq`, `last_seq`, `last_hash`) |
 | `audit.forward_gap` | Events were dropped from the queue to the syslog collector (`from_seq`, `to_seq`, `partial`) |
+| `audit.limited` | Events of nobody identified were left out by the limit below (`action`, `count`, `since`: when the 10 minutes began); with `ip` when one address went over its limit, without when all addresses together did |
 
 ## What is not recorded
 

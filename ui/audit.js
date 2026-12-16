@@ -1,5 +1,5 @@
 // The admin's Audit log page (Settings › Audit log) and a sandbox's Activity in its panel. P9mAudit in the browser,
-// module.exports in Node for the tests (the pure parts). An event's content is anyone's (file names, typed user names):
+// module.exports in Node for the tests (the pure parts). An event's content is anyone's (file names, a sandbox's name in a path):
 // every value of one goes into the page as text (textContent), never as HTML.
 ;(function (root) {
   const FILTER_KEYS = ['from', 'to', 'actor', 'action', 'target', 'outcome', 'ip']

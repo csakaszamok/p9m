@@ -7,7 +7,7 @@ import { sandboxService } from '../../../services/sandbox'
 import { rawNameOf, sandboxName } from '../../../services/naming'
 import { isAdminToken } from '../../../services/principal'
 import { audited } from '../../../services/audit/audited'
-import { recordEvent } from '../../../services/audit/index'
+import { recordEvent, recordUnauthenticated } from '../../../services/audit/index'
 import { auditContext, auditIp } from '../../../services/audit/context'
 import { ANONYMOUS } from '../../../services/audit/event'
 import type { Actor, Outcome } from '../../../services/audit/event'
@@ -48,11 +48,14 @@ function record(req: Request, action: string, outcome: Outcome, status: number, 
   try {
     const ctx = auditContext()
     const ip = auditIp(req)
-    void recordEvent({
+    const event = {
       action, outcome, status, channel: ctx?.channel ?? 'api', actor: actor(),
       ...(ip ? { ip: ip.slice(0, 100) } : {}),
       ...(repository ? { detail: { repository: repository.slice(0, 512) } } : {}),
-    })
+    }
+    // A refused login can come from anyone: limited per address
+    if (outcome === 'ok') void recordEvent(event)
+    else recordUnauthenticated(event)
   } catch { /* never mind */ }
 }
 

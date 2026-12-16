@@ -103,5 +103,20 @@ describe('attachTerminals', () => {
       const [ev] = await until(1)
       expect(ev).toMatchObject({ action: 'terminal.refused', outcome, status, actor: { sub: 'anonymous' }, target: { kind: 'sandbox', name: 'p9m-a1' }, detail: { why: reason } })
     })
+
+    it('terminal.refused is limited: 30 per address in 10 minutes', async () => {
+      server = http.createServer((_req, res) => res.end('ok'))
+      attachTerminals(server, { check: async () => ({ ok: false as const, status: 401, reason: 'Sign in first' }), run: vi.fn() })
+      await new Promise<void>(r => server!.listen(0, '127.0.0.1', r))
+      const port = (server.address() as net.AddressInfo).port
+      for (let i = 0; i < 35; i++) {
+        await new Promise<void>(resolve => {
+          const c = net.connect(port, '127.0.0.1', () => c.write(UPGRADE))
+          c.on('data', () => {}); c.on('close', () => resolve()); c.on('error', () => {})
+        })
+      }
+      await until(35)
+      expect((await log.events()).filter(e => e.action === 'terminal.refused')).toHaveLength(30)
+    })
   })
 })

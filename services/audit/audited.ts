@@ -5,7 +5,7 @@ import { entryFor } from './actions'
 import type { ActionEntry } from './actions'
 import { auditContext, auditIp, runAuditCall } from './context'
 import type { AuditScratch } from './context'
-import { recordEvent } from './index'
+import { recordEvent, recordUnauthenticated } from './index'
 import { sandboxOwner } from './owner'
 
 export type Handler = (req: Request) => Response | Promise<Response>
@@ -84,17 +84,20 @@ function write(entry: Audited, req: Request, scratch: AuditScratch, actor: Actor
     const ctx = auditContext()
     const ip = auditIp(req)
     const detail = cleanDetail(scratch.detail, entry.detail ?? [])
+    const who = scratch.actor ?? actor
     const event: EventInput = {
       action: entry.action,
       outcome: status === undefined ? 'failed' : outcomeOf(status),
       channel: ctx?.channel ?? 'api',
-      actor: scratch.actor ?? actor,
+      actor: who,
     }
     if (status !== undefined) event.status = status
     if (ip) event.ip = cut(ip)
     if (target) event.target = target
     if (Object.keys(detail).length) event.detail = detail
-    void recordEvent(event)
+    // Nobody identified: anyone on the internet can send such requests, so they are limited
+    if (who.sub === ANONYMOUS.sub) recordUnauthenticated(event)
+    else void recordEvent(event)
   } catch { /* an audit failure never fails the request */ }
 }
 
