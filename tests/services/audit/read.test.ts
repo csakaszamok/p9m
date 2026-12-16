@@ -88,17 +88,20 @@ describe('readAudit', () => {
     expect(await all({ targetKind: 'token' })).toEqual([])
   })
 
-  it('from and to: whole files outside the range are not opened', async () => {
+  it('from: files before it are not opened; to: later files are, a clock set back writes on in a newer file', async () => {
     const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-read-range-'))
     try {
       fs.copyFileSync(path.join(dir, '2026-11.jsonl'), path.join(copy, '2026-11.jsonl'))
-      // Opening either would fail (a directory under a month file's name)
+      // Opening it would fail (a directory under a month file's name)
       fs.mkdirSync(path.join(copy, '2026-10.jsonl'))
-      fs.mkdirSync(path.join(copy, '2026-12.jsonl'))
+      // The writer never goes back to an older file: a November time can stand in December's
+      const late = { ...JSON.parse(fs.readFileSync(path.join(dir, '2026-12.jsonl'), 'utf8').split('\n')[0]), at: '2026-11-30T23:00:00.000Z' }
+      fs.writeFileSync(path.join(copy, '2026-12.jsonl'), JSON.stringify(late) + '\n')
       const f = parseFilter(new URLSearchParams('from=2026-11-01&to=2026-11-30'))
       expect('error' in f).toBe(false)
       const page = await readAudit(copy, f as AuditFilter, { limit: 500 })
-      expect(page.events).toHaveLength(90)
+      expect(page.events).toHaveLength(91)
+      expect(page.events[0].at).toBe('2026-11-30T23:00:00.000Z')
       expect(page.events.every(e => e.at.startsWith('2026-11-'))).toBe(true)
       // Within a file: by the event's time; to= a date is the whole of that day
       const some = parseFilter(new URLSearchParams('from=2026-11-05T00:00:00Z&to=2026-11-06'))

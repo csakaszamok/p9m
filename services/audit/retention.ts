@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { parseDuration } from '../duration'
 import { eachLine } from '../../scripts/verify-audit.mjs'
+import { lastEventOf } from './writer'
 
 const MONTH_FILE = /^(\d{4})-(\d{2})\.jsonl$/
 const DEFAULT_KEEP_MS = 365 * 86_400_000
@@ -33,8 +34,9 @@ function summary(file: string): { first_seq: number; last_seq: number; last_hash
 }
 
 /**
- * Removes the month files whose whole month ended more than keepMs before now (UTC); never the current month's and
- * never the newest file there is (it holds the writer's head, and the clock may be wrong). Returns what was removed.
+ * Removes the month files whose whole month ended more than keepMs before now (UTC); never the current month's, never
+ * the newest file that holds an event, nor any after it (the writer's head is there, and the clock may be wrong: a newer
+ * file may be empty, or named ahead of the clock). Returns what was removed.
  * A file that cannot be read, holds no event or cannot be removed is logged and left.
  */
 export function pruneAudit(dir: string, keepMs: number | null, now: Date): Pruned[] {
@@ -45,8 +47,11 @@ export function pruneAudit(dir: string, keepMs: number | null, now: Date): Prune
     return []
   }
   const months = names.filter(n => validMonth(MONTH_FILE.exec(n))).sort()
+  // The newest file whose last line is an event (read from its end); with none, the newest file
+  let head = months.length - 1
+  for (let i = months.length - 1; i >= 0; i--) if (lastEventOf(path.join(dir, months[i]))) { head = i; break }
   const removed: Pruned[] = []
-  for (const name of months.slice(0, -1)) {
+  for (const name of months.slice(0, Math.max(0, head))) {
     const m = MONTH_FILE.exec(name)!
     const end = Date.UTC(+m[1], +m[2], 1)                       // the first instant of the next month
     if (now.getTime() - end <= keepMs || end > now.getTime()) continue

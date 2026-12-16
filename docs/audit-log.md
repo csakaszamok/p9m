@@ -92,7 +92,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `audit.verify` | The admin checks the chain |
 | `audit.head` | With forwarding on: the newest `seq` and `hash`, at start and once a day (see [Checking the chain](#checking-the-chain)) |
 | `audit.gap` | Events could not be written for a while (`from`, `to`, `lost`: how many) |
-| `audit.recovered` | At start, a half-written last line was moved aside (`file`) |
+| `audit.recovered` | A half-written last line was moved aside, at start or before the next write after a failed one (`file`, `torn`: the `torn-<time>.txt` it went to) |
 | `audit.pruned` | A month file was removed by `AUDIT_KEEP` (`file`, `first_seq`, `last_seq`, `last_hash`) |
 | `audit.forward_gap` | Events were dropped from the queue to the syslog collector (`from_seq`, `to_seq`, `partial`) |
 
@@ -123,7 +123,7 @@ One JSON object per line:
 | `target` | On what: `{ kind, name, owner }`, e.g. a sandbox with its owner at that moment, a token's or an SSH key's id |
 | `detail` | Only the keys listed for the action (in the table above). Strings are cut at 512 characters (`…` marks the cut). Never a request body, a token, a password, a cookie or the environment |
 | `prev` | The `hash` of the line before (64 zeros for the first line ever) |
-| `hash` | SHA-256 of `prev`, a newline, and the line's JSON without `hash`, its keys sorted |
+| `hash` | SHA-256 of `prev`, a newline, and the line's JSON without `hash` (so with `prev` in it), its keys sorted at every level, no spaces |
 
 The files are `data/audit/YYYY-MM.jsonl`, one per UTC month (`/app/data/audit` in the container), readable and writable by root only (`0600`). The first line of a month continues the chain of the month before.
 
@@ -189,7 +189,7 @@ The chain is broken in 2026-12.jsonl at line 1 (hash).
 - the line `[audit] head: seq … hash …` that Purgatorium writes to its own log at start and once a day (`docker compose logs p9m`; on the same host, and rotated);
 - a `seq` and `hash` you note down from time to time, outside the server. To compare later, find that `seq` in the files (`grep '"seq":1234,' data/audit/*.jsonl`) and check that its hash is the one you noted.
 
-The time in `at` is the server's clock: keep it synchronized (NTP).
+The time in `at` is the server's clock: keep it synchronized (NTP). A file is never written to after a newer one: when the clock is set back across a month's end, the events go on into the newer month's file with their real time, so a file can hold times from before its month, and the chain stays whole. A clock set far ahead names a file ahead of time, and that file is pruned by its name.
 
 ## Forwarding
 
@@ -204,7 +204,7 @@ The time in `at` is the server's clock: keep it synchronized (NTP).
 
 ## Retention and personal data
 
-`AUDIT_KEEP` (default `365d`) is how long the log is kept: a number of days (`730d`; `h`, `m` and `s` work too), or `forever`. Whole month files go: a month's file is removed once that month ended more than `AUDIT_KEEP` ago, so events are kept at least that long and at most a month longer. The newest file is never removed. Purgatorium looks at start and every 24 hours after, and records an `audit.pruned` event for each file it removes; the check then says the log starts at a later `seq`. A value that is not a duration counts as `365d`, with a warning at start.
+`AUDIT_KEEP` (default `365d`) is how long the log is kept: a number of days (`730d`; `h`, `m` and `s` work too), or `forever`. Whole month files go: a month's file is removed once that month ended more than `AUDIT_KEEP` ago, so events are kept at least that long and at most a month longer. The newest file that holds an event is never removed, nor any file after it. Purgatorium looks at start and every 24 hours after, and records an `audit.pruned` event for each file it removes; the check then says the log starts at a later `seq`. A value that is not a duration counts as `365d`, with a warning at start.
 
 The log holds e-mail addresses and IP addresses. Forgetting an account (`DELETE /users/:account`) or deleting a sandbox does not remove any line: a hash chain cannot lose a line without breaking. `AUDIT_KEEP` is the control: set it to what your privacy policy allows, and apply the same to your collector's copy.
 
@@ -214,7 +214,7 @@ The log holds e-mail addresses and IP addresses. Forgetting an account (`DELETE 
 
 ## When a write fails
 
-A failed write (a full disk, a permissions problem) never stops a request: the work goes on, the event is lost, and `[audit] write failed: …` (or `[audit] cannot open the log: …`) goes to the container's log. When writing works again, the first line is an `audit.gap` event saying from when to when, and how many events were lost. A line left half-written by a crash is moved into `data/audit/torn-<time>.txt` at the next start, and an `audit.recovered` event says so.
+A failed write (a full disk, a permissions problem) never stops a request: the work goes on, the event is lost, and `[audit] write failed: …` (or `[audit] cannot open the log: …`) goes to the container's log. When writing works again, the first line is an `audit.gap` event saying from when to when, and how many events were lost. A line left half-written by a crash or a failed write is moved into `data/audit/torn-<time>.txt` at the next start, or before the next write, and an `audit.recovered` event says so. While the disk stays full this is tried again once a second at most.
 
 ## Settings
 

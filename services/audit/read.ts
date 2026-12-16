@@ -89,16 +89,20 @@ export function matches(e: AuditEvent, f: AuditFilter): boolean {
   return true
 }
 
-/** The month files that can hold events between from and to, oldest first; none when the directory is not there. */
+/**
+ * The month files that can hold events from `from` on, oldest first; none when the directory is not there. A file never
+ * holds an event of a later month than its name, but may hold earlier ones (the writer does not go back to an older
+ * file when the clock is set back): so there is no upper bound by `to`.
+ */
 function monthFiles(dir: string, f: AuditFilter): string[] {
   let names: string[]
   try { names = fs.readdirSync(dir) } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw err
   }
-  const first = f.from?.slice(0, 7), last = f.to?.slice(0, 7)
+  const first = f.from?.slice(0, 7)
   return names.filter(n => MONTH_FILE.test(n))
-    .filter(n => (!first || n.slice(0, 7) >= first) && (!last || n.slice(0, 7) <= last))
+    .filter(n => !first || n.slice(0, 7) >= first)
     .sort()
     .map(n => path.join(dir, n))
 }

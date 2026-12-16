@@ -188,6 +188,24 @@ describe('the newest file and odd files', () => {
     expect(err).toHaveBeenCalledWith('[audit] cannot prune 2025-02.jsonl: no readable event')
   })
 
+  it('never removes the newest file that holds an event, when a newer one is empty', async () => {
+    await fill()
+    fs.writeFileSync(path.join(dir, '2027-01.jsonl'), '')        // made by an append that failed at once
+    const removed = pruneAudit(dir, 365 * DAY, new Date('2028-03-01T00:00:00Z'))
+    expect(removed.map(r => r.file)).toEqual(['2025-10.jsonl', '2025-11.jsonl'])
+    expect(fs.readdirSync(dir)).toEqual(['2026-12.jsonl', '2027-01.jsonl'])
+  })
+
+  it('prunes as usual while the newest file is named ahead of the clock', async () => {
+    const w = await fill()
+    const ahead = createAuditWriter({ dir, now: () => new Date('2027-03-01T00:00:00Z') })
+    await ahead.record(input(8))
+    expect(w.head().seq).toBe(7)
+    expect(pruneAudit(dir, 365 * DAY, now).map(r => r.file)).toEqual(['2025-10.jsonl', '2025-11.jsonl'])
+    expect(fs.readdirSync(dir)).toEqual(['2026-12.jsonl', '2027-03.jsonl'])
+    expect(verifyAudit(dir)).toMatchObject({ ok: true, after_prune: true })
+  })
+
   it('ignores a name with a month or year that cannot be', () => {
     fs.mkdirSync(dir, { recursive: true })
     for (const n of ['2026-13.jsonl', '2026-00.jsonl', '1969-12.jsonl']) fs.writeFileSync(path.join(dir, n), '')
