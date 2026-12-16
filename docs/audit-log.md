@@ -143,7 +143,7 @@ curl -H "Authorization: Bearer $ADMIN_TOKEN" "https://p9m.example.com/audit?acti
 curl -H "Authorization: Bearer $ADMIN_TOKEN" -o audit.jsonl "https://p9m.example.com/audit/export?format=jsonl"
 ```
 
-The filters are `from` and `to` (a date, or an ISO time; dates are UTC days), `actor`, `action` (exact, or a prefix ending with a dot: `token.`), `target`, `owner`, `outcome` and `ip`. The export has no MCP tool.
+The filters are `from` and `to` (a date, or an ISO time; dates are UTC days), `actor`, `action` (exact, or a prefix ending with a dot: `token.`), `target`, `owner`, `outcome` and `ip`. Over MCP a page holds at most 100 events (a tool's answer is cut beyond 100 000 bytes); `next_before` gives the next. The export has no MCP tool. If reading the files fails midway, the download fails instead of ending short, and `[audit] export failed: …` is in the container's log.
 
 The JSONL export holds the events field for field as they are in the file. The CSV is for reading in a spreadsheet: a value that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a `'` in front so that a spreadsheet does not run it as a formula, and it leaves out `v`, `prev` and the actor's `role` and `scope`. Only the JSONL can be checked against the chain.
 
@@ -157,7 +157,7 @@ They get the events recorded while the sandbox was theirs (`target.owner`), also
 
 ## Checking the chain
 
-`GET /audit/verify` (the admin; the MCP tool `verify_audit_log`; the line on the Audit log page) walks the files and answers whether the chain is whole, with its first and last `seq` and the last `hash`, or where it breaks.
+`GET /audit/verify` (the admin; the MCP tool `verify_audit_log`; the line on the Audit log page) walks the files and answers whether the chain is whole, with its first and last `seq` and the last `hash`, or where it breaks. It runs `verify-audit.mjs` in a separate process, one check at a time, so a big log does not hold up the server; a log with no file yet is whole with 0 events. When the check cannot run it answers 500.
 
 An auditor can check a copy of the files without Purgatorium, with nothing but Node.js and `scripts/verify-audit.mjs` (in the repository, and in the image):
 
@@ -182,7 +182,7 @@ After older months were pruned, it adds `, starting after older events were prun
 The chain is broken in 2026-12.jsonl at line 1 (hash).
 ```
 
-`reason` is `json` (not an event), `hash` (the line was changed), `prev` (a line before it is missing or was moved) or `seq` (a number skipped). The exit code is 0 when whole, 1 when broken, 2 for a wrong command line. A folder with no month file in it, a wrong path too, counts as whole with `"files":0`: check the numbers. To check a JSONL export, save it under a month file's name (e.g. `2026-12.jsonl`) in an empty folder; only an export without a filter verifies, since a filter leaves lines out.
+`reason` is `json` (not an event), `hash` (the line was changed), `prev` (a line before it is missing or was moved) or `seq` (a number skipped). The exit code is 0 when whole, 1 when broken, 2 for a wrong command line, a folder that is not there or one without a month file (`No such folder: …` or `No month file (YYYY-MM.jsonl) in …`, and `"error"` in the JSON): a mistyped path never reads as whole. To check a JSONL export, save it under a month file's name (e.g. `2026-12.jsonl`) in an empty folder; only an export without a filter verifies, since a filter leaves lines out.
 
 **What the chain proves:** between its first and last line nothing was changed, removed, added or reordered, unless someone wrote the hashes anew.
 

@@ -1,6 +1,7 @@
 // Checks the hash chain of the audit log files (data/audit/YYYY-MM.jsonl) with nothing but Node,
 // so an auditor can run it on a copy of the files:  node scripts/verify-audit.mjs <dir>
-// Prints the result as one line of JSON and a plain sentence. Exit 0: whole, 1: broken, 2: usage.
+// Prints the result as one line of JSON and a plain sentence. Exit 0: whole, 1: broken, 2: a wrong command line, a
+// folder that is not there or one without a month file (a mistyped path must not read as an all-clear).
 // It carries its own copy of canonical() and hashOf() from services/audit/event.ts; a test keeps the two equal.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -85,6 +86,12 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
     process.exit(2)
   }
   const r = verifyAuditDir(dir)
+  if (r.files === 0) {
+    const missing = !fs.existsSync(dir)
+    console.log(JSON.stringify({ ...r, ok: false, error: missing ? 'no such folder' : 'no month file' }))
+    console.log(missing ? `No such folder: ${dir}.` : `No month file (YYYY-MM.jsonl) in ${dir}.`)
+    process.exit(2)
+  }
   console.log(JSON.stringify(r))
   if (r.ok) {
     console.log(`The chain is whole: ${r.events} events in ${r.files} files${r.after_prune ? ', starting after older events were pruned' : ''}.`)

@@ -17,6 +17,7 @@ export async function writeWebResponse(webRes: Response, res: ServerResponse): P
   const reader = webRes.body.getReader()
   // The client may have left while the handler worked ('close' already fired): the finally cancels then too
   res.on('close', () => { reader.cancel().catch(() => {}) })
+  let failed = false
   try {
     while (!res.destroyed) {
       const { done, value } = await reader.read()
@@ -29,9 +30,13 @@ export async function writeWebResponse(webRes: Response, res: ServerResponse): P
         })
       }
     }
-  } catch { /* cancelled, or the body failed: end what was sent */ } finally {
+  } catch {
+    // Cancelled (the client left), or the body failed: a download cut short must not end as if it were whole
+    failed = !res.destroyed
+  } finally {
     reader.cancel().catch(() => {})
-    res.end()
+    if (failed) res.destroy()
+    else res.end()
   }
 }
 

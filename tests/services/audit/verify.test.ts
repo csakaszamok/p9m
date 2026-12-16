@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url'
 import { createAuditWriter } from '../../../services/audit/writer'
 import { hashOf, ZERO_HASH } from '../../../services/audit/event'
 import type { EventInput } from '../../../services/audit/event'
-import { verifyAudit } from '../../../services/audit/verify'
+import { verifyAudit, verifyAuditInChild } from '../../../services/audit/verify'
 import { hashOf as scriptHashOf } from '../../../scripts/verify-audit.mjs'
 
 let dir: string
@@ -131,6 +131,58 @@ describe('scripts/verify-audit.mjs', () => {
     const bad = run(dir)
     expect(bad.status).toBe(1)
     expect(JSON.parse(bad.stdout.split('\n')[0])).toMatchObject({ ok: false, broken: { line: 7, reason: 'hash' } })
+  })
+
+  // A mistyped path must never read as an all-clear
+  it('exits 2 for a folder that is not there, or one without a month file', () => {
+    const missing = run(path.join(dir, 'nope'))
+    expect(missing.status).toBe(2)
+    expect(JSON.parse(missing.stdout.split('\n')[0])).toMatchObject({ ok: false, files: 0, error: 'no such folder' })
+    expect(missing.stdout).toMatch(/^No such folder: .*nope\.$/m)
+    expect(missing.stdout).not.toMatch(/whole/)
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'torn-x.txt'), 'x\n')
+    const empty = run(dir)
+    expect(empty.status).toBe(2)
+    expect(JSON.parse(empty.stdout.split('\n')[0])).toMatchObject({ ok: false, files: 0, error: 'no month file' })
+    expect(empty.stdout).toMatch(/^No month file \(YYYY-MM\.jsonl\) in .*audit\.$/m)
+  })
+})
+
+describe('verifyAuditInChild', () => {
+  it('checks in another process: whole, broken, and an empty or missing log is whole with 0 events', async () => {
+    await fill()
+    const reads = vi.spyOn(fs, 'openSync')
+    expect(await verifyAuditInChild(dir)).toMatchObject({ ok: true, files: 2, events: 50 })
+    expect(reads.mock.calls.filter(c => String(c[0]).endsWith('.jsonl'))).toEqual([])
+    reads.mockRestore()
+    const lines = read('2026-12.jsonl')
+    lines[6] = lines[6].replace('box-27', 'box-28')
+    write('2026-12.jsonl', lines)
+    expect(await verifyAuditInChild(dir)).toMatchObject({ ok: false, broken: { file: '2026-12.jsonl', line: 7, reason: 'hash' } })
+    const empty = { ok: true, files: 0, events: 0, first_seq: null, last_seq: null, last_hash: null, after_prune: false }
+    expect(await verifyAuditInChild(path.join(dir, 'nope'))).toEqual(empty)
+    fs.mkdirSync(path.join(dir, 'none'))
+    expect(await verifyAuditInChild(path.join(dir, 'none'))).toEqual(empty)
+  })
+
+  it('one run at a time: calls meanwhile share it', async () => {
+    await fill()
+    const a = verifyAuditInChild(dir)
+    const b = verifyAuditInChild(dir)
+    expect(b).toBe(a)
+    await a
+    const c = verifyAuditInChild(dir)
+    expect(c).not.toBe(a)
+    await c
+  })
+
+  it('rejects when the check cannot run or answers no result, and when it takes too long', async () => {
+    await fill()
+    await expect(verifyAuditInChild(dir, { script: path.join(dir, 'no-such-script.mjs') })).rejects.toThrow()
+    const slow = path.join(path.dirname(dir), 'slow.mjs')
+    fs.writeFileSync(slow, 'setTimeout(() => {}, 60_000)\n')
+    await expect(verifyAuditInChild(dir, { script: slow, timeoutMs: 300 })).rejects.toThrow(/too long|timed out|killed/i)
   })
 })
 

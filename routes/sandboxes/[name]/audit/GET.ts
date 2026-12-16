@@ -1,8 +1,8 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { auditDir } from '../../../../services/audit/index'
-import { filterText, parseFilter, parsePage, readAudit } from '../../../../services/audit/read'
+import { AUDIT_PARAMETERS as P, MCP_LIMIT, filterText, parseFilter, parsePage, readAudit } from '../../../../services/audit/read'
 import { audited } from '../../../../services/audit/audited'
-import { addAuditDetail } from '../../../../services/audit/context'
+import { addAuditDetail, auditContext } from '../../../../services/audit/context'
 
 export const openapi = {
   mcp: { name: 'get_sandbox_audit' },
@@ -11,9 +11,9 @@ export const openapi = {
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   parameters: [
-    { name: 'action', in: 'query', description: 'An action (sandbox.start), or a prefix ending with a dot (sandbox.files.)', schema: { type: 'string' } },
-    { name: 'before', in: 'query', description: 'Only events with a seq below this (the next page)', schema: { type: 'integer' } },
-    { name: 'limit', in: 'query', description: 'Events per page, 1 to 500 (default 100)', schema: { type: 'integer' } },
+    P.from, P.to, P.actor,
+    { ...P.action, description: 'An action (sandbox.start), or a prefix ending with a dot (sandbox.files.)' },
+    P.outcome, { ...P.ip, description: 'The address the request came from (the admin only)' }, P.before, P.limit,
   ],
   responses: {
     200: { description: '{ events, next_before }' },
@@ -38,6 +38,7 @@ export default audited('GET sandboxes/[name]/audit', async (req: Request): Promi
   if ('error' in filter) return Response.json({ error: filter.error }, { status: 400 })
   const page = parsePage(url.searchParams)
   if ('error' in page) return Response.json({ error: page.error }, { status: 400 })
+  if (auditContext()?.channel === 'mcp') page.limit = Math.min(page.limit, MCP_LIMIT)
   const admin = p.role === 'admin'
   // Other people's addresses are not shown to a user: nor can a user search by one
   if (!admin && filter.ip) return Response.json({ error: "ip: only the admin's filter" }, { status: 400 })

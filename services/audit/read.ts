@@ -55,6 +55,25 @@ function timeOf(raw: string, endOfDay: boolean): string | null {
   return new Date(d.getTime() + (dateOnly && endOfDay ? 86_400_000 - 1 : 0)).toISOString()
 }
 
+/** Events a page at most over MCP: a tool's answer is cut beyond 100 000 bytes, which would break its JSON */
+export const MCP_LIMIT = 100
+
+type Parameter = { name: string; in: 'query'; description: string; schema: { type: 'string' | 'integer' } }
+const q = (name: string, description: string, type: 'string' | 'integer' = 'string'): Parameter => ({ name, in: 'query', description, schema: { type } })
+/** The filters and paging as OpenAPI parameters (the MCP tools' input), for the routes that read the log. */
+export const AUDIT_PARAMETERS: Record<string, Parameter> = {
+  from: q('from', 'From this ISO time or date (UTC)'),
+  to: q('to', 'Up to this ISO time, or the end of this date (UTC)'),
+  actor: q('actor', 'Who: an e-mail, admin, system or anonymous'),
+  action: q('action', 'An action (token.create), or a prefix ending with a dot (token.)'),
+  target: q('target', "The target's name, e.g. a sandbox's full name"),
+  owner: q('owner', "The target's owner when the event was recorded"),
+  outcome: q('outcome', 'ok, denied or failed'),
+  ip: q('ip', 'The address the request came from'),
+  before: q('before', 'Only events with a seq below this (the next page)', 'integer'),
+  limit: q('limit', `Events per page, 1 to 500 (default 100); over MCP at most ${MCP_LIMIT}: ask for the next page with before`, 'integer'),
+}
+
 /** before (a seq) and limit (1..500, default 100) from the query. */
 export function parsePage(q: URLSearchParams): { before?: number; limit: number } | { error: string } {
   const page: { before?: number; limit: number } = { limit: DEFAULT_LIMIT }
@@ -189,18 +208,25 @@ export function streamAudit(dir: string, f: AuditFilter, format: 'jsonl' | 'csv'
     }
   }
   let it: AsyncGenerator<string> | null = null
+  // A read that fails midway is logged, and the stream errors: the download fails visibly instead of ending short
+  const next = async (): Promise<IteratorResult<string>> => {
+    try { return await it!.next() } catch (err) {
+      try { console.error(`[audit] export failed: ${err instanceof Error ? err.message : String(err)}`) } catch { /* never mind */ }
+      throw err
+    }
+  }
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       it ??= records()
       let out = ''
       while (out.length < CHUNK) {
-        const next = await it.next()
-        if (next.done) {
+        const n = await next()
+        if (n.done) {
           if (out) controller.enqueue(encoder.encode(out))
           controller.close()
           return
         }
-        out += next.value
+        out += n.value
       }
       controller.enqueue(encoder.encode(out))
     },

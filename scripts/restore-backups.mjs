@@ -27,6 +27,12 @@ const say = text => console.log(printable(text))
  * never writes the log itself. A failure is said on stderr and never stops or holds up the work for long.
  */
 export async function postAuditEvent(event, timeoutMs = 5000) {
+  // The server takes only strings, numbers and booleans in detail: anything else as text (an Error, an object), so the
+  // event is not refused for it; an empty value is left out
+  if (event.detail) {
+    event = { ...event, detail: Object.fromEntries(Object.entries(event.detail).filter(([, v]) => v !== undefined && v !== null)
+      .map(([k, v]) => [k, ['string', 'number', 'boolean'].includes(typeof v) ? v : String(v)])) }
+  }
   const stop = new AbortController()
   const timer = setTimeout(() => stop.abort(), timeoutMs)
   const gaveUp = new Promise((_resolve, reject) => stop.signal.addEventListener('abort', () => reject(new Error(`no answer in ${timeoutMs / 1000} s`))))

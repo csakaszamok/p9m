@@ -1,6 +1,6 @@
 import { requirePrincipal } from '../../../services/principal'
 import { auditDir } from '../../../services/audit/index'
-import { filterText, parseFilter, streamAudit } from '../../../services/audit/read'
+import { AUDIT_PARAMETERS as P, filterText, parseFilter, streamAudit } from '../../../services/audit/read'
 import type { AuditFilter } from '../../../services/audit/read'
 import { audited } from '../../../services/audit/audited'
 import { addAuditDetail } from '../../../services/audit/context'
@@ -13,7 +13,7 @@ export const openapi = {
   security: [{ bearerAuth: [] }],
   parameters: [
     { name: 'format', in: 'query', description: 'jsonl (default) or csv', schema: { type: 'string' } },
-    { name: 'from', in: 'query', description: 'The filter, as in GET /audit: from, to, actor, action, target, owner, outcome, ip', schema: { type: 'string' } },
+    P.from, P.to, P.actor, P.action, P.target, P.owner, P.outcome, P.ip,
   ],
   responses: {
     200: { description: 'The file (content-disposition: attachment)' },

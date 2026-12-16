@@ -21,6 +21,12 @@ const exportLog = (await import('../../routes/audit/export/GET')).default
 const verifyLog = (await import('../../routes/audit/verify/GET')).default
 const postEvent = (await import('../../routes/audit/events/POST')).default
 const sandboxLog = (await import('../../routes/sandboxes/[name]/audit/GET')).default
+const routeOpenapi = {
+  read: (await import('../../routes/audit/GET')).openapi,
+  export: (await import('../../routes/audit/export/GET')).openapi,
+  sandbox: (await import('../../routes/sandboxes/[name]/audit/GET')).openapi,
+}
+const { runWithAuditContext } = await import('../../services/audit/context')
 type Script = { postAuditEvent: (event: object, timeoutMs?: number) => Promise<void> }
 // @ts-expect-error a plain script, without types
 const restoreBackups = await import('../../scripts/restore-backups.mjs') as Script
@@ -130,6 +136,17 @@ describe('GET /audit/verify', () => {
     // Its own audit.verify event comes after the answer
     const all = (await events()).slice(0, -1)
     expect(body).toMatchObject({ ok: true, events: all.length, last_seq: all.length, last_hash: all.at(-1)!.hash })
+  })
+
+  it('a check that cannot run: 500 with a plain message, never ok', async () => {
+    const real = process.execPath
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    process.execPath = path.join(tmp, 'no-node-here')
+    try {
+      const res = await get(verifyLog, '/audit/verify', admin)
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ error: 'The audit log could not be checked' })
+    } finally { process.execPath = real }
   })
 })
 
@@ -262,6 +279,17 @@ describe('the scripts post their events', () => {
     ])
   })
 
+  it('restore-backups: a detail value that is not a string, number or boolean is sent as text, an empty one left out', async () => {
+    vi.stubEnv('P9M_INTERNAL_API', 'http://p9m.test')
+    vi.stubGlobal('fetch', throughRoute)
+    try {
+      await restoreBackups.postAuditEvent({ action: 'backup.restore', outcome: 'failed', target: { kind: 'sandbox', name: 'p9m-a' }, detail: { how: 'lost server', message: new Error('restic: no snapshot'), gone: undefined, n: null } })
+    } finally { vi.unstubAllGlobals() }
+    const [ev] = await events()
+    expect(ev).toMatchObject({ action: 'backup.restore', outcome: 'failed', detail: { how: 'lost server', message: 'Error: restic: no snapshot' } })
+    expect(Object.keys(ev.detail!)).toEqual(['how', 'message'])
+  })
+
   it('a failed post says so on stderr, never with the token, and the script goes on', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('connect ECONNREFUSED') }))
@@ -285,5 +313,27 @@ describe('the scripts post their events', () => {
       expect(Date.now() - t).toBeLessThan(2000)
     } finally { vi.unstubAllGlobals() }
     expect(err.mock.calls).toEqual([['audit: not recorded (no answer in 0.05 s)']])
+  })
+})
+
+describe('the MCP tools', () => {
+  it('answer at most 100 events a page over MCP (a tool\'s answer is cut beyond 100 000 bytes), with the next page', async () => {
+    await record(Array.from({ length: 150 }, () => sandboxEvent('p9m-a', 'a@x.test', 'a@x.test')))
+    const mcp = <T>(fn: () => T) => runWithAuditContext({ ip: null, channel: 'mcp' }, fn)
+    const all = await (await mcp(() => get(readLog, '/audit?limit=500', admin))).json()
+    expect(all.events).toHaveLength(100)
+    expect(all.next_before).toBe(all.events.at(-1).seq)
+    const one = await (await mcp(() => get(sandboxLog, '/sandboxes/p9m-a/audit?limit=500', admin))).json()
+    expect(one.events).toHaveLength(100)
+    expect((await (await get(readLog, '/audit?limit=500', admin)).json()).events.length).toBeGreaterThan(100)
+    expect(routeOpenapi.read.parameters.find(x => x.name === 'limit')!.description).toMatch(/MCP.*100/)
+  })
+
+  it('list every filter they take', () => {
+    const names = (o: { parameters: Array<{ name: string }> }) => o.parameters.map(x => x.name).sort()
+    const filters = ['from', 'to', 'actor', 'action', 'target', 'owner', 'outcome', 'ip']
+    expect(names(routeOpenapi.read)).toEqual([...filters, 'before', 'limit'].sort())
+    expect(names(routeOpenapi.export)).toEqual([...filters, 'format'].sort())
+    expect(names(routeOpenapi.sandbox)).toEqual(['from', 'to', 'actor', 'action', 'outcome', 'ip', 'before', 'limit'].sort())
   })
 })

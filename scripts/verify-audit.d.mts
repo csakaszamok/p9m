@@ -7,6 +7,8 @@ export interface VerifyResult {
   last_hash: string | null
   after_prune: boolean
   broken?: { file: string; line: number; reason: 'json' | 'hash' | 'prev' | 'seq' }
+  /** From the command line only, with exit 2 */
+  error?: 'no such folder' | 'no month file'
 }
 export function canonical(value: unknown): string
 export function hashOf(prev: string, withoutHash: object): string

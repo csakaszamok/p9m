@@ -17,6 +17,8 @@ services:
       - ./runtimes:/app/runtimes
       - ./error-pages:/app/error-pages:ro
       - ./package.json:/app/p9m/package.json:ro
+      # services/audit imports it: an image built before it was there starts with it too
+      - ./scripts/verify-audit.mjs:/app/scripts/verify-audit.mjs:ro
   docker-filter:
     build: .
     volumes:

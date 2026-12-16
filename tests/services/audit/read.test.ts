@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -157,6 +157,18 @@ describe('streamAudit', () => {
     expect(CSV_COLUMNS).toEqual(['seq', 'at', 'action', 'outcome', 'status', 'channel', 'actor', 'via', 'token_id', 'ip', 'target_kind', 'target', 'owner', 'detail', 'hash'])
     expect(rows).toHaveLength(51)
     expect(rows[1]).toMatch(/^"1","2026-10-01T10:00:00\.000Z","token\.create","denied","200","api","admin","","","10\.0\.0\.2","sandbox","p9m-b","anna@x\.test","","[0-9a-f]{64}"$/)
+  })
+
+  it('a read that fails midway: logged, and the stream errors (never a clean end)', async () => {
+    const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-read-fail-'))
+    try {
+      fs.copyFileSync(path.join(dir, '2026-10.jsonl'), path.join(copy, '2026-10.jsonl'))
+      fs.mkdirSync(path.join(copy, '2026-11.jsonl'))                // reading it fails
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+      await expect(text(streamAudit(copy, {}, 'jsonl'))).rejects.toThrow()
+      expect(err).toHaveBeenCalledWith(expect.stringMatching(/^\[audit\] export failed: /))
+      err.mockRestore()
+    } finally { fs.rmSync(copy, { recursive: true, force: true }) }
   })
 
   it('csv: quotes doubled, a newline stays inside its record, a formula is defused', async () => {
