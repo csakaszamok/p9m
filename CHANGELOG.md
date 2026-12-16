@@ -4,9 +4,17 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-16
+
+Upgrading from 0.22.0: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.22.1/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.22` or `0.22.1`), then `docker compose pull && docker compose up -d`. Purgatorium and `docker-filter` are recreated (a few seconds without the web interface, open terminals drop); sandboxes keep running, none is recreated, and none is locked. From 0.21.x or older: also read 0.22.0's note. Nothing to do in the Claude desktop app.
+
 ### Added
 
 - **Lock a sandbox.** A locked sandbox stays asleep once it sleeps: no visit, SSH or TCP connection, terminal, Claude desktop app, API call, agent or Sablier wakes it until it is unlocked, and visitors read that it is locked. While it still runs, all works as ever (a restart and a backup too). The admin locks it in its panel, its owner on a page of their own (`/sandboxes/<name>/lock-page` on the users' address, signed in); no token can lock or unlock, so an agent cannot lift it, and an admin's lock only an admin lifts. Such calls answer 423 with `reason: "locked"`. Locking, unlocking and what still tries to wake it are in the audit log. See [Locking a sandbox](docs/sleep-wake.md#locking-a-sandbox).
+
+### Fixed
+
+- An owner who signs in from the link that asks for permission to copy their sandbox gets back to that page; until now they landed on the start page and had to open the link again.
 
 ### Docs
 
@@ -15,7 +23,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [0.22.0] - 2026-12-16
 
-Upgrading from 0.21.x: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/latest/download/docker-compose.yml` (it passes the new `AUDIT_LOG`, `AUDIT_KEEP` and `AUDIT_SYSLOG`; if `.env` sets `P9M_VERSION`, set it to `0.22` or `0.22.0` first), then `docker compose pull && docker compose up -d`. Purgatorium and `docker-filter` are recreated (a few seconds without the web interface, open terminals drop); sandboxes keep running, none is recreated. The audit log is on from that start: set `AUDIT_LOG=off` before it if you do not want one. If a reverse proxy of your own sends visitors to port `8081`, read the Security note below first. From 0.21.28 or older: also read 0.21.29's note. Nothing to do in the Claude desktop app.
+Upgrading from 0.21.x: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.22.0/docker-compose.yml` (it passes the new `AUDIT_LOG`, `AUDIT_KEEP` and `AUDIT_SYSLOG`; if `.env` sets `P9M_VERSION`, set it to `0.22` or `0.22.0` first), then `docker compose pull && docker compose up -d`. Purgatorium and `docker-filter` are recreated (a few seconds without the web interface, open terminals drop); sandboxes keep running, none is recreated. The audit log is on from that start: set `AUDIT_LOG=off` before it if you do not want one. If a reverse proxy of your own sends visitors to port `8081`, read the Security note below first. From 0.21.28 or older: also read 0.21.29's note. Nothing to do in the Claude desktop app.
 
 ### Added
 

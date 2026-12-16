@@ -5,13 +5,13 @@ No git clone is needed: every file comes from a GitHub release, and the image ca
 First check the machine; it changes nothing (give it the `HOST_DOMAIN` you plan to use):
 
 ```bash
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.22.0/check-host.sh | bash -s -- dev.example.com
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.22.1/check-host.sh | bash -s -- dev.example.com
 ```
 
 Or download it, read it, then run it:
 
 ```bash
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.22.0/check-host.sh
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.22.1/check-host.sh
 less check-host.sh
 bash check-host.sh dev.example.com
 ```
@@ -20,12 +20,12 @@ Then, on a Linux host with Docker Engine, the compose plugin (Compose 2.17 or ne
 
 ```bash
 mkdir p9m && cd p9m
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.22.0/docker-compose.yml
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.22.0/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.22.1/docker-compose.yml
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.22.1/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
 docker compose up -d
 ```
 
-The directory must be called `p9m`: the compose project name comes from it. The commands name one release on purpose: what you run stays the same until you choose another, so a later release, or one somebody else managed to publish, does not reach your server by itself. The newest one is on the [releases page](https://github.com/csakaszamok/p9m/releases); change `v0.22.0` in each command to install another.
+The directory must be called `p9m`: the compose project name comes from it. The commands name one release on purpose: what you run stays the same until you choose another, so a later release, or one somebody else managed to publish, does not reach your server by itself. The newest one is on the [releases page](https://github.com/csakaszamok/p9m/releases); change `v0.22.1` in each command to install another.
 
 `check-host.sh` checks Docker and Docker Compose, sysbox (and, if you use it, Kata), the address pools, ports, disk and registry access, and changes nothing (its sysbox check runs one throw-away `alpine` container); with the `HOST_DOMAIN` you plan to use it also checks the DNS records and, if `certs/` has one, the certificate. Lines marked ✘ must be fixed first, ⚠ are worth reading. Run it again in the `p9m` folder once Purgatorium is set up: it then also checks the security of its `.env` and of the host (the API port, the admin's password sign-in, default secrets, an open OIDC sign-in, HTTPS, other open ports, the firewall, automatic updates, SSH passwords), marks each problem with **!**, and lists them all again at the end under *NOT SECURE*.
 
@@ -95,7 +95,7 @@ For code you do not trust, the `kata` runtime puts each sandbox in its own VM ([
 - **Kata 4.3.1** with Cloud Hypervisor (or QEMU), set up for Purgatorium. Do not install Kata by hand: run the script from the release (from a clone, `sudo scripts/install-kata.sh` is the same); it changes the host:
 
 ```bash
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.22.0/install-kata.sh
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.22.1/install-kata.sh
 less install-kata.sh
 sudo bash install-kata.sh            # --hypervisor clh|qemu (default clh), --yes to allow stopping running containers
 ```
