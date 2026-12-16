@@ -153,3 +153,26 @@ describe("the panel's Activity", () => {
     expect(A.pageLink('p9m-shop')).toBe('/settings/audit?target=p9m-shop')
   })
 })
+
+// A minimal document: what audit.js's el() uses
+type Node = { tag: string; attrs: Record<string, string>; kids: Node[]; className: string; textContent: string; setAttribute(k: string, v: string): void; append(...k: unknown[]): void }
+const fakeDoc = {
+  createElement(tag: string): Node {
+    const n: Node = { tag, attrs: {}, kids: [], className: '', textContent: '', setAttribute(k, v) { n.attrs[k] = v }, append(...k) { for (const x of k) if (typeof x === 'object') n.kids.push(x as Node) } }
+    return n
+  },
+}
+
+describe("the page's table on a narrow screen (each row stacked: the browser's table roles are lost)", () => {
+  const e = { seq: 3, at: '2026-12-15T10:00:00.000Z', action: 'sandbox.start', outcome: 'ok', actor: { sub: 'a@x.test' }, target: { kind: 'sandbox', name: 'p9m-a' } }
+  it('says row and cell itself', () => {
+    const tr = A.eventRow(fakeDoc, e) as Node
+    expect(tr.attrs.role).toBe('row')
+    expect(tr.kids.map(td => td.attrs.role)).toEqual(['cell', 'cell', 'cell', 'cell', 'cell'])
+    for (const row of [A.detailRow(fakeDoc, e), A.messageRow(fakeDoc, 'Loading…')] as Node[]) {
+      expect(row.attrs.role).toBe('row')
+      expect(row.kids[0].attrs.role).toBe('cell')
+    }
+  })
+})
+

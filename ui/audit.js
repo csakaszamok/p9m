@@ -123,8 +123,11 @@
     return el(doc, 'span', { cls: `audit-outcome ${cls}`.trim(), text })
   }
 
+  // The rows and cells say their roles: stacked on a narrow screen (style.css) a browser no longer reads them as a table
+  const ROW = { role: 'row' }, CELL = { role: 'cell' }
+
   function whoCell(doc, e) {
-    const td = el(doc, 'td', { text: whoText(e.actor) })
+    const td = el(doc, 'td', { ...CELL, text: whoText(e.actor) })
     // Nobody signed in: where it came from is all there is
     if (e.actor?.sub === 'anonymous' && e.ip) td.append(' ', el(doc, 'span', { cls: 'muted', text: e.ip }))
     return td
@@ -135,12 +138,12 @@
     const t = timeOf(e.at)
     const open = el(doc, 'button', { type: 'button', cls: 'link audit-open', 'aria-expanded': 'false', text: t.text })
     if (t.title) open.title = t.title
-    const tr = el(doc, 'tr', { cls: 'audit-row' },
-      el(doc, 'td', { cls: 'audit-time' }, open),
+    const tr = el(doc, 'tr', { ...ROW, cls: 'audit-row' },
+      el(doc, 'td', { ...CELL, cls: 'audit-time' }, open),
       whoCell(doc, e),
-      el(doc, 'td', { cls: 'audit-action', text: e.action ?? '' }),
-      el(doc, 'td', { cls: 'audit-target', text: targetText(e.target) }),
-      el(doc, 'td', {}, outcomeSpan(doc, e.outcome)))
+      el(doc, 'td', { ...CELL, cls: 'audit-action', text: e.action ?? '' }),
+      el(doc, 'td', { ...CELL, cls: 'audit-target', text: targetText(e.target) }),
+      el(doc, 'td', CELL, outcomeSpan(doc, e.outcome)))
     tr.auditEvent = e
     return tr
   }
@@ -148,11 +151,11 @@
   function detailRow(doc, e) {
     const dl = el(doc, 'dl', { cls: 'audit-fields' })
     for (const [k, v] of fieldsOf(e)) dl.append(el(doc, 'dt', { text: k }), el(doc, 'dd', { cls: k === 'prev' || k === 'hash' ? 'audit-hash' : '', text: v }))
-    return el(doc, 'tr', { cls: 'audit-detail' }, el(doc, 'td', { colspan: '5' }, dl))
+    return el(doc, 'tr', { ...ROW, cls: 'audit-detail' }, el(doc, 'td', { ...CELL, colspan: '5' }, dl))
   }
 
   function messageRow(doc, text, cls = 'muted') {
-    return el(doc, 'tr', { cls: 'audit-message' }, el(doc, 'td', { colspan: '5', cls, text }))
+    return el(doc, 'tr', { ...ROW, cls: 'audit-message' }, el(doc, 'td', { ...CELL, colspan: '5', cls, text }))
   }
 
   /** A sandbox's Activity in its panel: two lines an event (time, action, outcome; then who), the link to the rest of the log. */
@@ -279,7 +282,7 @@
     void apply(filterOf(win.location.search), false).then(check)
   }
 
-  const api = { FILTER_KEYS, queryOf, filterOf, whoText, outcomeOf, chainLine, logState, targetText, timeOf, fieldsOf, activityOf, activityEmpty, activityStep, pageLink, fillActivity, activityError, initPage }
+  const api = { FILTER_KEYS, queryOf, filterOf, whoText, outcomeOf, chainLine, logState, targetText, timeOf, fieldsOf, activityOf, activityEmpty, activityStep, pageLink, fillActivity, activityError, initPage, eventRow, detailRow, messageRow }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mAudit = api
 })(typeof window !== 'undefined' ? window : globalThis)

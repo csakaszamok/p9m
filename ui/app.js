@@ -368,6 +368,8 @@ async function loadActivity(name) {
     // More than ten: the admin's own reads of this list are left out of it
     const { events } = await api(`/sandboxes/${encodeURIComponent(name)}/audit?limit=30`)
     activityShown.set(name, events)
+    // A read before this one (a Retry while it ran) may have failed since: this one stands
+    if (activityRead === name) activityFailed = null
     if (box()) P9mAudit.fillActivity(box(), events, name)
   } catch (e) {
     if (e.message === 'signed out' || activityRead !== name) return

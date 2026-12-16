@@ -536,7 +536,8 @@ form:has([name="when"][value="cron"]:checked) :is(.bk-weekly, .bk-time) { displa
 .audit { container: audit / inline-size }
 @container audit (max-width: 760px) {
   .audit-list { overflow-x: visible }
-  .audit-grid thead { display: none }
+  /* Hidden from the eye only: a screen reader still names each column */
+  .audit-grid thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap }
   .audit-grid tr.audit-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "time outcome" "action action" "who who" "target target";
                              gap: 2px 12px; padding: 8px 10px; border-bottom: 1px solid var(--line-3) }
   .audit-grid tr.audit-row > td { display: block; padding: 0; border: 0; min-width: 0 }

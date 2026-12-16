@@ -178,6 +178,9 @@ describe('pages', () => {
     const page = await (await auditPage(r('/settings/audit', ADMIN))).text()
     expect(page).toContain('data-view="audit"')
     expect(page).toContain('data-audit-filter')
+    // Stacked on a narrow screen, the table says what it is itself; its head is hidden only from the eye
+    expect(page).toContain('<table class="grid audit-grid" role="table" aria-label="Audit events"><thead role="rowgroup"><tr role="row"><th role="columnheader">Time</th>')
+    expect(page).toContain('<tbody role="rowgroup" data-audit-rows>')
     expect(page).toContain('href="/audit/export?format=csv"')
     expect(page.indexOf('/assets/audit.js')).toBeGreaterThan(-1)
     expect(page.indexOf('/assets/audit.js')).toBeLessThan(page.indexOf('/assets/app.js'))

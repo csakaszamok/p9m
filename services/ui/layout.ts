@@ -400,7 +400,7 @@ export const AUDIT_VIEW_BODY = `
   </form>
   <p class="warn" data-audit-note role="status" hidden></p>
   <div class="list audit-list">
-    <table class="grid audit-grid"><thead><tr><th>Time</th><th>Who</th><th>Action</th><th>Target</th><th>Outcome</th></tr></thead><tbody data-audit-rows><tr><td class="muted" colspan="5">Loading…</td></tr></tbody></table>
+    <table class="grid audit-grid" role="table" aria-label="Audit events"><thead role="rowgroup"><tr role="row"><th role="columnheader">Time</th><th role="columnheader">Who</th><th role="columnheader">Action</th><th role="columnheader">Target</th><th role="columnheader">Outcome</th></tr></thead><tbody role="rowgroup" data-audit-rows><tr role="row"><td role="cell" class="muted" colspan="5">Loading…</td></tr></tbody></table>
   </div>
   <div class="actions audit-more"><button type="button" data-audit-older hidden>Older ▸</button></div>
 </section>`
