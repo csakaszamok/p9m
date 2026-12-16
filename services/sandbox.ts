@@ -46,7 +46,8 @@ import { LOG_ROTATION, withLogLimits } from './logMigration'
 import { defaultTemplateName } from './defaultTemplate'
 import { forgetSandbox } from './tokens'
 import { markSleptByHand } from './sleptByHand'
-import { LOCK_FILE, LockedError, lockOf } from './lock'
+import { LOCK_FILE, LockedError, lockOf, markAsleep } from './lock'
+import { lockWatch } from './lockWatch'
 import { addAuditDetail } from './audit/context'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
@@ -557,9 +558,14 @@ export const sandboxService = {
     try {
       await composeStop(`${dirOf(name)}/docker-compose.yml`, heldSince)
       // On purpose: a sandbox that never sleeps stays asleep (the session watch starts one stopped any other way)
-      if (heldSince === undefined) markSleptByHand(name)
+      if (heldSince === undefined) {
+        markSleptByHand(name)
+        // Locked: nothing starts it from here on, and the watch removes its containers
+        markAsleep(name)
+      }
       removeDynamicConfig(name)
     } finally { sablierStopDone(name) }
+    if (heldSince === undefined) void lockWatch.look(name)
   },
 
   /**

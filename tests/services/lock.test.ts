@@ -51,6 +51,7 @@ const { holdOf, holdSandbox } = await import('../../services/hold')
 const { wakeByHost, primeSablierSession } = await import('../../services/wake')
 const { claimStart, startInProgress } = await import('../../services/startClaim')
 const project = await import('../../services/project')
+const { deepSleepNow } = await import('../../services/deepSleep')
 
 // A sandbox as made before every migration at Purgatorium's start
 const OLD_COMPOSE = (name: string) => yaml.dump({
@@ -215,6 +216,30 @@ describe('starting a locked sandbox', () => {
     await sandboxService.restartSandbox('p9m-a')
     expect(docker.commands.filter(c => c.endsWith(' stop'))).toHaveLength(1)
     expect(docker.commands.at(-1)).toMatch(/ start$/)
+  })
+})
+
+describe('putting a locked sandbox to sleep by hand', () => {
+  it('Sleep: asleep at once, and its containers go, so that Sablier has nothing to start', async () => {
+    live = [container('p9m-a', 'running')]
+    setLock('p9m-a', 'u@x', 'user')
+    await sandboxService.stopSandbox('p9m-a')
+    expect(lockOf('p9m-a')?.asleep).toBe(true)
+    live = [container('p9m-a')]
+    await vi.waitFor(() => expect(docker.commands.some(c => c.endsWith(' down'))).toBe(true))
+  })
+  it('Deep sleep: asleep at once', async () => {
+    live = [container('p9m-a', 'running')]
+    setLock('p9m-a', 'u@x', 'user')
+    await deepSleepNow('p9m-a')
+    expect(lockOf('p9m-a')?.asleep).toBe(true)
+  })
+  it('the stop of a backup is no sleep', async () => {
+    live = [container('p9m-a', 'running')]
+    setLock('p9m-a', 'u@x', 'user')
+    const { since } = holdSandbox('p9m-a', 'backup', true)
+    await sandboxService.stopSandbox('p9m-a', since)
+    expect(lockOf('p9m-a')?.asleep).toBeUndefined()
   })
 })
 
