@@ -897,7 +897,7 @@ describe('archiveSandbox', () => {
     const archive = await sandboxService.archiveSandbox(name)
     // Not the claude-code container's authorized_keys: one put back by hand would let in keys of tokens that no longer
     // reach it, until the next connection made the file again
-    expect(copySandboxDir).toHaveBeenCalledWith(dir, `${archive}/config`, ['ssh-host-keys', 'hold.json', 'backup.json', 'backup-manifest.json', 'inner/claude-code/authorized_keys'])
+    expect(copySandboxDir).toHaveBeenCalledWith(dir, `${archive}/config`, ['ssh-host-keys', 'hold.json', 'lock.json', 'backup.json', 'backup-manifest.json', 'inner/claude-code/authorized_keys'])
     // A sandbox put back by hand keeps its host keys: its SSH clients' known_hosts still fit
     expect(copySandboxFiles).toHaveBeenCalledWith(`${dir}/ssh-host-keys`, `${archive}/config/ssh-host-keys`, [
       'ssh_host_ed25519_key', 'ssh_host_ed25519_key.pub', 'ssh_host_ecdsa_key', 'ssh_host_ecdsa_key.pub', 'ssh_host_rsa_key', 'ssh_host_rsa_key.pub'])

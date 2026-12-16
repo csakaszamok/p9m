@@ -1,0 +1,215 @@
+import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import yaml from 'js-yaml'
+import { sandboxMeta } from '../helpers/sandboxMeta'
+import type { SandboxMeta } from '../../services/docker'
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-lock-'))
+vi.stubEnv('SANDBOXES_DIR', root)
+vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
+afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+
+// The docker compose commands run; `gate`: what they wait for
+const docker = vi.hoisted(() => ({ commands: [] as string[], gate: undefined as Promise<void> | undefined }))
+vi.mock('node:child_process', async orig => ({
+  ...(await orig<typeof import('node:child_process')>()),
+  exec: (cmd: string, done: (err: null, out: { stdout: string; stderr: string }) => void) => {
+    docker.commands.push(cmd)
+    void Promise.resolve(docker.gate).then(() => done(null, { stdout: '', stderr: '' }))
+  },
+}))
+let live: SandboxMeta[] = []
+vi.mock('../../services/docker', async orig => ({
+  ...(await orig<typeof import('../../services/docker')>()),
+  listManagedContainers: vi.fn(async () => live), getSandboxState: vi.fn(async () => null), justStarted: vi.fn(async () => false), restartIfRunning: vi.fn(async () => {}),
+}))
+vi.mock('../../services/project', async orig => ({
+  ...(await orig<typeof import('../../services/project')>()), removeProjectContainers: vi.fn(async () => {}), nudgeTraefik: vi.fn(async () => {}),
+  stopProjectContainers: vi.fn(async () => { throw new Error('docker down') }), listProjectVolumes: vi.fn(),
+}))
+vi.mock('../../services/sysboxVersion', async orig => ({ ...(await orig<typeof import('../../services/sysboxVersion')>()), sysboxVersion: async () => null }))
+vi.mock('../../services/kataVersion', async orig => ({ ...(await orig<typeof import('../../services/kataVersion')>()), kataVersion: async () => null }))
+// Requests through Traefik (the Sablier session probes): frps answers, so the first one is enough
+const probes = vi.hoisted(() => [] as string[])
+vi.mock('node:http', async () => {
+  const { EventEmitter } = await import('node:events')
+  const request = (opts: { headers: Record<string, string> }, cb: (res: unknown) => void) => {
+    probes.push(opts.headers.host)
+    const res = Object.assign(new EventEmitter(), { statusCode: 404, setEncoding: () => {} })
+    setImmediate(() => { cb(res); res.emit('end') })
+    return Object.assign(new EventEmitter(), { destroy: () => {}, end: () => {} })
+  }
+  return { default: { request }, request }
+})
+
+const { lockOf, setLock, markAsleep, removeLock, assertNotSealed, lockedNames, LockedError } = await import('../../services/lock')
+const { composeUp, composeStart, composeCreate, composeUpService, composeStop, startUnderWay } = await import('../../services/compose')
+const { sandboxService } = await import('../../services/sandbox')
+const project = await import('../../services/project')
+
+// A sandbox as made before every migration at Purgatorium's start
+const OLD_COMPOSE = (name: string) => yaml.dump({
+  services: {
+    sandbox: {
+      // qemu: a kind the image migration moves on any host (sysbox and kata need the host's version)
+      image: 'ghcr.io/csakaszamok/foxglove:0.1.0-qemu', environment: { FRP_SERVER_PORT: '7000', BASE_DOMAIN: 'old.example' }, networks: ['default', 'traefik-net'],
+      labels: { 'p9m.owner': 'u@x', 'p9m.deep_sleep_after': '7d' }, volumes: [`/old/${name}/certs:/certs`, `/old/${name}/inner:/inner`],
+    },
+    frps: { networks: ['default'] },
+    socat: {
+      networks: ['default', 'traefik-net'],
+      labels: {
+        'traefik.http.routers.x.rule': `HostRegexp(\`^${name.slice(4)}-[a-z0-9-]+[.]old.example$\`)`, 'traefik.http.routers.x.entrypoints': 'web,websecure',
+        [`traefik.http.middlewares.sablier-${name}.plugin.sablier.sessionDuration`]: '30m',
+      },
+    },
+  },
+}, { lineWidth: -1 })
+const FRPS = 'bindPort = 7000\nvhostHTTPPort = 8080\n'
+const dirOf = (name: string) => path.join(root, 'u@x', name)
+const composeOf = (name: string) => `${dirOf(name)}/docker-compose.yml`
+const lockFile = (name: string) => path.join(dirOf(name), 'lock.json')
+const container = (name: string, status = 'exited') => sandboxMeta({ name, owner: 'u@x', status })
+
+beforeEach(() => {
+  for (const name of ['p9m-a', 'p9m-b']) {
+    fs.rmSync(dirOf(name), { recursive: true, force: true })
+    fs.mkdirSync(dirOf(name), { recursive: true })
+    fs.writeFileSync(composeOf(name), OLD_COMPOSE(name))
+  }
+  live = []
+  docker.commands.length = 0
+  docker.gate = undefined
+  probes.length = 0
+})
+
+const seal = (name: string) => { setLock(name, 'u@x', 'user'); markAsleep(name) }
+
+describe('a lock', () => {
+  it('is written next to the compose file, and says who and since when', () => {
+    expect(lockOf('p9m-a')).toBeNull()
+    expect(lockedNames()).toEqual([])
+    const lock = setLock('p9m-a', 'u@x', 'user')
+    expect(lock).toEqual({ by: 'u@x', role: 'user', at: expect.stringMatching(/^\d{4}-.*Z$/) })
+    expect(lockOf('p9m-a')).toEqual(lock)
+    expect(JSON.parse(fs.readFileSync(lockFile('p9m-a'), 'utf8'))).toEqual(lock)
+    expect(lockOf('p9m-b')).toBeNull()
+    expect(lockedNames()).toEqual(['p9m-a'])
+  })
+  it.skipIf(process.platform === 'win32')('is for Purgatorium only to read', () => {
+    setLock('p9m-a', 'u@x', 'user')
+    expect(fs.statSync(lockFile('p9m-a')).mode & 0o777).toBe(0o600)
+  })
+  it('remembers that the sandbox was seen asleep, and keeps the rest', () => {
+    const lock = setLock('p9m-a', 'u@x', 'user')
+    markAsleep('p9m-a')
+    expect(lockOf('p9m-a')).toEqual({ ...lock, asleep: true })
+    markAsleep('p9m-b')
+    expect(lockOf('p9m-b')).toBeNull()
+  })
+  it('set again by the owner: as it was', () => {
+    seal('p9m-a')
+    const was = lockOf('p9m-a')
+    expect(setLock('p9m-a', 'u@x', 'user')).toEqual(was)
+  })
+  it("an admin's takes the place of the owner's, asleep as it was; the owner's never that of an admin's", () => {
+    seal('p9m-a')
+    expect(setLock('p9m-a', 'root@x', 'admin')).toMatchObject({ by: 'root@x', role: 'admin', asleep: true })
+    expect(() => setLock('p9m-a', 'u@x', 'user')).toThrow(LockedError)
+    expect(lockOf('p9m-a')).toMatchObject({ by: 'root@x', role: 'admin' })
+  })
+  it('is removed, also twice', () => {
+    setLock('p9m-a', 'u@x', 'user')
+    removeLock('p9m-a')
+    removeLock('p9m-a')
+    expect(lockOf('p9m-a')).toBeNull()
+  })
+  it('of an unknown sandbox: none, and none can be set', () => {
+    expect(lockOf('p9m-none')).toBeNull()
+    expect(() => setLock('p9m-none', 'u@x', 'user')).toThrow('Sandbox not found: p9m-none')
+    expect(() => { removeLock('p9m-none'); markAsleep('p9m-none') }).not.toThrow()
+  })
+  // A damaged file must not unlock what someone locked
+  it("that cannot be read counts as an admin's, asleep", () => {
+    for (const text of ['', '{"by":', 'null', '[]', '{"by":"u@x","role":"other","at":""}']) {
+      fs.writeFileSync(lockFile('p9m-a'), text)
+      expect(lockOf('p9m-a'), text).toMatchObject({ role: 'admin', asleep: true })
+      expect(() => assertNotSealed(composeOf('p9m-a')), text).toThrow(LockedError)
+    }
+  })
+  it.skipIf(process.platform === 'win32')('a symlink in its place counts as one that cannot be read', () => {
+    fs.symlinkSync(path.join(root, 'nowhere.json'), lockFile('p9m-a'))
+    expect(lockOf('p9m-a')).toMatchObject({ role: 'admin', asleep: true })
+    removeLock('p9m-a')
+    expect(lockOf('p9m-a')).toBeNull()
+  })
+  it('its error says who unlocks it, without naming the admin', () => {
+    expect(new LockedError('p9m-a', { by: 'u@x', role: 'user', at: '' }).message).toBe('p9m-a is locked: its owner or an admin unlocks it in Purgatorium')
+    const e = new LockedError('p9m-a', { by: 'root@x', role: 'admin', at: '' })
+    expect(e.message).toBe('p9m-a is locked by an admin: only an admin unlocks it in Purgatorium')
+    expect(e.code).toBe('LOCKED')
+  })
+  it('does not go with the sandbox into the archive', async () => {
+    seal('p9m-a')
+    vi.mocked(project.stopProjectContainers).mockResolvedValueOnce()
+    vi.mocked(project.listProjectVolumes).mockResolvedValueOnce([])
+    const archive = await sandboxService.archiveSandbox('p9m-a')
+    expect(fs.existsSync(path.join(archive, 'config', 'docker-compose.yml'))).toBe(true)
+    expect(fs.existsSync(path.join(archive, 'config', 'lock.json'))).toBe(false)
+  })
+})
+
+describe('starting a locked sandbox', () => {
+  const starts: Array<[string, (c: string) => Promise<void>]> = [
+    ['composeUp', c => composeUp(c)], ['composeStart', c => composeStart(c)], ['composeCreate', c => composeCreate(c)],
+    ['composeUpService', c => composeUpService(c, 'socat', true)],
+  ]
+  it.each(starts)('%s: refused once it sleeps, as ever while it runs', async (_, start) => {
+    setLock('p9m-a', 'u@x', 'user')
+    await start(composeOf('p9m-a'))
+    expect(docker.commands.length).toBeGreaterThan(0)
+    docker.commands.length = 0
+    markAsleep('p9m-a')
+    await expect(start(composeOf('p9m-a'))).rejects.toMatchObject({ code: 'LOCKED' })
+    expect(docker.commands).toEqual([])
+  })
+  it('stopping it is never refused', async () => {
+    seal('p9m-a')
+    await composeStop(composeOf('p9m-a'))
+    expect(docker.commands).toHaveLength(1)
+  })
+  it('a start under way can be seen', async () => {
+    let go!: () => void
+    docker.gate = new Promise<void>(r => { go = r })
+    expect(startUnderWay(composeOf('p9m-a'))).toBe(false)
+    const p = composeStart(composeOf('p9m-a'))
+    expect(startUnderWay(composeOf('p9m-a'))).toBe(true)
+    expect(startUnderWay(composeOf('p9m-b'))).toBe(false)
+    go()
+    await p
+    expect(startUnderWay(composeOf('p9m-a'))).toBe(false)
+  })
+  // Before the watch has seen it asleep too
+  it.each(['exited', 'created'])('startSandbox: refused when it is %s', async status => {
+    setLock('p9m-a', 'u@x', 'user')
+    live = [container('p9m-a', status)]
+    await expect(sandboxService.startSandbox('p9m-a')).rejects.toMatchObject({ code: 'LOCKED' })
+    await expect(sandboxService.restartSandbox('p9m-a')).rejects.toMatchObject({ code: 'LOCKED' })
+    expect(docker.commands).toEqual([])
+  })
+  it('startSandbox: refused in deep sleep', async () => {
+    setLock('p9m-a', 'u@x', 'user')
+    await expect(sandboxService.startSandbox('p9m-a')).rejects.toMatchObject({ code: 'LOCKED' })
+    expect(docker.commands).toEqual([])
+  })
+  it('one that runs is started and restarted as ever', async () => {
+    setLock('p9m-a', 'u@x', 'user')
+    live = [container('p9m-a', 'running')]
+    await expect(sandboxService.startSandbox('p9m-a')).resolves.toBe('running')
+    await sandboxService.restartSandbox('p9m-a')
+    expect(docker.commands.filter(c => c.endsWith(' stop'))).toHaveLength(1)
+    expect(docker.commands.at(-1)).toMatch(/ start$/)
+  })
+})

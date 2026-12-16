@@ -46,6 +46,7 @@ import { LOG_ROTATION, withLogLimits } from './logMigration'
 import { defaultTemplateName } from './defaultTemplate'
 import { forgetSandbox } from './tokens'
 import { markSleptByHand } from './sleptByHand'
+import { LOCK_FILE, LockedError, lockOf } from './lock'
 import { addAuditDetail } from './audit/context'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
@@ -563,8 +564,8 @@ export const sandboxService = {
 
   /**
    * Wakes a sandbox. Asleep or in deep sleep it takes a running slot (and from deep sleep a slot): refused at
-   * the owner's limit (code LIMIT), and while it is held (HeldError). `sleep`: one of the owner's running sandboxes to
-   * put to sleep first (a swap).
+   * the owner's limit (code LIMIT), and while it is held (HeldError) or locked (LockedError). `sleep`: one of the
+   * owner's running sandboxes to put to sleep first (a swap).
    */
   async startSandbox(name: string, opts: { sleep?: string; claim?: StartClaim } = {}): Promise<'started' | 'running'> {
     // The one start in progress (startClaim.ts), taken before the first await, unless the caller holds it. Another
@@ -574,6 +575,9 @@ export const sandboxService = {
       refuseIfRemoving(name)
       const sandbox = await this.getSandbox(name)
       const composePath = `${dirOf(name)}/docker-compose.yml`
+      // Locked: as soon as it does not run, also before the watch has seen that (lockWatch.ts)
+      const lock = sandbox.status === 'running' ? null : lockOf(name)
+      if (lock) throw new LockedError(name, lock)
       assertNotHeld(composePath)
       if (sandbox.status === 'running') { await composeStart(composePath); openSleepSession(name); return 'running' }
       own?.setFrom(sandbox.status === 'deep_sleep' ? 'deep_sleep' : 'asleep')
@@ -692,10 +696,10 @@ async function archive(name: string): Promise<string> {
   // A project teleported into the sandbox keeps its secrets in the inner Docker's claude_secrets volume: never archived
   for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volumeExcludes(volume))
   // Regular files only, nothing the sandbox could have planted (setuid files, devices, links). Nor what would not fit a
-  // sandbox put back by hand: a hold (it could not start), and its backups, which go once they were kept long enough
+  // sandbox put back by hand: a hold or a lock (it could not start), and its backups, which go once they were kept long enough
   // after the delete; nor the claude-code container's authorized_keys: deleting took the sandbox off every token's list,
   // and the container would let those keys in until a connection made the file again from claude-code-keys.json
-  copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', HOLD_FILE, STATE_FILE, MANIFEST_FILE, 'inner/claude-code/authorized_keys'])
+  copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', HOLD_FILE, LOCK_FILE, STATE_FILE, MANIFEST_FILE, 'inner/claude-code/authorized_keys'])
   // Its SSH host keys, so one put back by hand is the same machine to the SSH clients that knew it (their known_hosts):
   // the sandbox writes that folder, so only the key files by name, and only regular ones
   copySandboxFiles(`${dir}/ssh-host-keys`, `${dest}/config/ssh-host-keys`, HOST_KEY_FILES)
