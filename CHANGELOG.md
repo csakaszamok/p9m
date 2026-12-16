@@ -4,8 +4,13 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **Lock a sandbox.** A locked sandbox stays asleep once it sleeps: no visit, SSH or TCP connection, terminal, Claude desktop app, API call, agent or Sablier wakes it until it is unlocked, and visitors read that it is locked. While it still runs, all works as ever (a restart and a backup too). The admin locks it in its panel, its owner on a page of their own (`/sandboxes/<name>/lock-page` on the users' address, signed in); no token can lock or unlock, so an agent cannot lift it, and an admin's lock only an admin lifts. Such calls answer 423 with `reason: "locked"`. Locking, unlocking and what still tries to wake it are in the audit log. See [Locking a sandbox](docs/sleep-wake.md#locking-a-sandbox).
+
 ### Docs
 
+- The install and upgrade commands in the README, the docs and the scripts download the files of one given release instead of the latest, so nothing newer reaches a server unless you choose it; the release check refuses a release whose links name another version.
 - The README has a section *For auditors*, the **Audit log** page links straight to it in the docs, and [For an audit](docs/audit-log.md#for-an-audit) has a row for NIS2 (Article 21, and point 3.2 of Implementing Regulation (EU) 2024/2690).
 
 ## [0.22.0] - 2026-12-16

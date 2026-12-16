@@ -33,6 +33,23 @@ One wake is not recorded: for a moment after a sandbox is put to sleep Traefik s
 
 A browser tab left open on one of its apps (Portainer, say) is the usual cause: its requests wake the sandbox each time it falls asleep, and each wake is one `sandbox.wake` with the same user agent. A Docker connection never wakes a sandbox (see above).
 
+If it must not wake at all, whoever asks, [lock it](#locking-a-sandbox): the visits it then refuses are `sandbox.wake` events with the outcome `denied`.
+
+## Locking a sandbox
+
+A locked sandbox stays asleep once it sleeps, until it is unlocked. The admin locks it with **Lock…** in its panel; its owner on a page of their own, `https://sbx.<domain>/sandboxes/<name>/lock-page` (`USER_HOST`), signed in in the browser (`GET /sandboxes/:name` gives the link as `lock_page`, so an agent can hand it over). Locking and unlocking need a browser session: no token can do either, not even `ADMIN_TOKEN`, so an agent cannot lift a lock. What an admin locked, only an admin unlocks; the owner reads *Locked by an admin*, without a name.
+
+| | While it runs | Once it sleeps |
+|---|---|---|
+| Visits, SSH, TCP | work as ever | refused: a visitor reads *This sandbox is locked* (status 423), a connection is closed |
+| **Sleep**, idle sleep, deep sleep | as ever | it goes into deep sleep at once (its containers are removed, its data stays) |
+| **Restart**, changing its settings | as ever | a restart is refused; settings are changed, and it stays asleep |
+| **Wake**, the API, MCP, a terminal, the Claude desktop app | as ever | refused: 423 with `reason: "locked"` |
+| A backup | stops it and starts it again, as ever | is made; it stays asleep |
+| **Archive…** | as ever | as ever |
+
+Locking does not put a running sandbox to sleep: choose **Sleep** too for that. Unlocking does not start it; the first wake afterwards makes its containers anew, which can take up to a minute. Purgatorium looks every five seconds: a sandbox that fell asleep by itself is locked in within about ten seconds, and one that something starts past Purgatorium (Sablier, in the moment after a stop) is taken down again and recorded as `sandbox.lock.enforced`. The lock is a file in the sandbox's directory (`lock.json`); it is not in the archive, in backups or in a copy. A `lock.json` that cannot be read counts as an admin's lock.
+
 ## Cleaning when a sandbox falls asleep
 
 Unused data piles up in a sandbox's inner Docker, and a sleeping sandbox keeps all of it, so the sandbox cleans up as it stops, while its inner Docker still knows every container: `docker image prune -f` removes the *dangling* images (the ones that lost their tag, typically the earlier build of an image you rebuilt) that no container uses, and `docker builder prune -af` removes the whole build cache (the next build is slower). Images with a tag, containers (running or stopped, with their own files) and volumes are never touched, and neither is an image a container still uses. It happens at every stop, whether Sablier stopped an idle sandbox or you put it into deep sleep from the panel.

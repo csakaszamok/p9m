@@ -206,3 +206,9 @@ curl -s -o /dev/null -w '%{http_code}\n' "$P9M_URL/backups"
 ```
 
 `404`: it does not; say so. `303`: give them `<P9M_URL>/backups`, to open in their browser and sign in.
+
+## A locked sandbox (423, `reason: "locked"`)
+
+Someone locked the sandbox, so that nothing wakes it. No token unlocks it: stop, say so, and give the user the
+`lock_page` of `GET /sandboxes/:name`, to open in their browser and sign in. When an admin locked it
+(`locked.role` is `admin`), only an admin can unlock it.

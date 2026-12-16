@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // How often each release's files were downloaded from GitHub: an installation fetches docker-compose.yml and
-// setup.sh from releases/latest/download, so their counts are about the installations and upgrades.
+// setup.sh of its release, so their counts are about the installations and upgrades.
 // GitHub keeps only the totals, not who or where. No dependencies; GITHUB_TOKEN raises the API's rate limit.
 //
 //   node scripts/release-downloads.mjs [owner/repo]

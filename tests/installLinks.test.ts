@@ -1,0 +1,38 @@
+import { describe, it, expect } from 'vitest'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+// Install commands download the files of one given release, never of whatever is newest at that moment
+const root = path.join(__dirname, '..')
+const FILES = ['README.md', 'docs/install.md', 'docs/upgrading.md', 'setup.sh', 'check-host.sh']
+const version = (JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { version: string }).version
+const CHECKED = [...FILES, 'docker-compose.yml', 'package.json', 'server.json', 'plugins/p9m/.claude-plugin/plugin.json', 'scripts/check-release-version.sh']
+
+describe('the install links', () => {
+  it.each(FILES)("%s: this version's files, not the latest", file => {
+    const text = fs.readFileSync(path.join(root, file), 'utf8')
+    expect(text).not.toContain('releases/latest/download')
+    const named = [...text.matchAll(/releases\/download\/v([^/]+)\//g)].map(m => m[1])
+    expect(named.length).toBeGreaterThan(0)
+    expect(new Set(named)).toEqual(new Set([version]))
+  })
+
+  it('the release check refuses a link to another version, or to the latest', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-links-'))
+    const check = () => { try { execFileSync('bash', ['scripts/check-release-version.sh', `v${version}`], { cwd: dir, stdio: 'pipe' }); return 'ok' } catch (e) { return String((e as { stderr: Buffer }).stderr) } }
+    try {
+      for (const f of CHECKED) {
+        fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true })
+        fs.writeFileSync(path.join(dir, f), fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n'))
+      }
+      expect(check()).toBe('ok')
+      const install = path.join(dir, 'docs/install.md'), good = fs.readFileSync(install, 'utf8')
+      for (const bad of ['releases/latest/download/', 'releases/download/v0.1.0/']) {
+        fs.writeFileSync(install, good.replace(`releases/download/v${version}/`, bad))
+        expect(check(), bad).toContain('docs/install.md')
+      }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  }, 30_000)
+})
