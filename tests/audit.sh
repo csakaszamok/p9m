@@ -152,6 +152,15 @@ pass "a file is written into it and read back ($fsize bytes)"
 
 code=$(req "$token" POST "$API/sandboxes/$full/stop")
 [ "$code" = 200 ] || fail "POST /sandboxes/$full/stop answered $code: $(err)"
+# Until it reads as stopped, then a few seconds more: Traefik may still hold its router for a moment, and a request
+# then makes Sablier start it by itself, with no sandbox.wake
+for i in $(seq 1 30); do
+  code=$(req "$P9M_TOKEN" GET "$API/sandboxes/$full")
+  [ "$code" = 200 ] && [ "$(check get "$work/body" status 2>/dev/null)" = exited ] && break
+  [ "$i" -lt 30 ] || fail "$full does not read as stopped 60 s after POST stop (status $code)"
+  sleep 2
+done
+sleep 5
 pass "it is stopped over REST"
 
 # A visitor's request to its app wakes it (APPS_ACCESS_DEFAULT=public on CI; otherwise a sign-in page answers and
@@ -160,9 +169,13 @@ pass "it is stopped over REST"
 wake_host="$raw-inner-http-echo-port5678.$DOMAIN"
 wake_ua="p9m-audit-e2e/$$"
 wake_secret="wake-secret-$(hex 12)"
+wake() { curl -s -m 10 --noproxy '*' -A "$wake_ua" -H "Host: $wake_host" "$APP/?access_token=$wake_secret" || true; }
+# The first answer is Purgatorium's waiting page: this request is the one that wakes it (as tests/sablier-wake.sh)
+body=$(wake)
+has "$(tr '[:upper:]' '[:lower:]' <<<"$body")" 'waking up' || fail "the first request to $wake_host did not get the waiting page: $(head -c 200 <<<"$body" | tr '\n' ' ')"
 woke=''
 for i in $(seq 1 45); do
-  body=$(curl -s -m 10 --noproxy '*' -A "$wake_ua" -H "Host: $wake_host" "$APP/?access_token=$wake_secret" || true)
+  body=$(wake)
   if has "$body" hello; then woke=1; break; fi
   sleep 2
 done

@@ -96,7 +96,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `audit.gap` | Events could not be written for a while (`from`, `to`, `lost`: how many) |
 | `audit.recovered` | A half-written last line was moved aside, at start or before the next write after a failed one (`file`, `torn`: the `torn-<time>.txt` it went to) |
 | `audit.pruned` | A month file was removed by `AUDIT_KEEP` (`file`, `first_seq`, `last_seq`, `last_hash`) |
-| `audit.forward_gap` | Events were dropped from the queue to the syslog collector (`from_seq`, `to_seq`, `partial`) |
+| `audit.forward_gap` | Events were not sent to the syslog collector: dropped from a full queue, or too big for a UDP datagram (`from_seq`, `to_seq`, `partial`) |
 | `audit.limited` | Events of nobody identified were left out by the limit below (`action`, `count`, `since`: when the 10 minutes began); with `ip` when one address went over its limit, without when all addresses together did |
 
 ## What is not recorded
@@ -199,7 +199,7 @@ The time in `at` is the server's clock: keep it synchronized (NTP). A file is ne
 `AUDIT_SYSLOG` in `.env` sends a copy of each event to your own log collector, out of the server admin's reach: `udp://host:514`, `tcp://host:601` or `tls://host:6514` (`docker compose up -d` after changing it). Each event is one RFC 5424 message (facility log audit, app name `p9m`, message id `audit`) whose text is the event's JSON, as in the file; over TCP and TLS framed with octet counting (RFC 6587). A value that does not parse is named in Purgatorium's log at start, and nothing is forwarded.
 
 - `tls://` always checks the collector's certificate and name against Node's built-in list of public certificate authorities; there is no setting to skip the check. `docker-compose.yml` does not pass `NODE_EXTRA_CA_CERTS`, so a certificate from your company's own CA is refused: use one from a public CA, or `tcp://` on a network you trust.
-- `udp://` needs an IPv4 address, or a name that has one. UDP confirms nothing: a line lost on the way, or by a collector that is down, is lost without anyone noticing. Use TCP or TLS if every line matters.
+- `udp://` takes an IPv4 address, an IPv6 one in brackets (`udp://[2001:db8::1]:514`), or a name that has an IPv4 address. An event too big for one datagram is not sent, and an `audit.forward_gap` names it. Otherwise UDP confirms nothing: a collector whose port is closed may be noticed (and retried as above), but a line lost on the way, or by a collector that is down, is lost without anyone noticing. Use TCP or TLS if every line matters.
 - Forwarding never holds up a request: events wait in a queue in memory (10 000 at most). While the collector cannot be reached, Purgatorium tries again (after 5 seconds, then longer, up to a minute) and logs it once (`[audit] syslog …: … (retrying, the file keeps every event)`). When the queue is full the oldest waiting events are dropped (they are still in the file), and once the collector takes events again an `audit.forward_gap` event names each range of `seq` not confirmed as sent. Beyond 32 ranges they are merged into one with `partial: true`: some events inside it were sent.
 - After a reconnect an event may arrive twice: `seq` tells.
 - Events still waiting when Purgatorium stops or restarts are not sent afterwards, and no event says so: a hole in `seq` at the collector does. The files on the server are the source of truth; old ranges are not sent again.
@@ -239,6 +239,6 @@ How the log relates to the controls auditors usually ask about. It gives the rec
 | ISO 27001:2022 A 8.16, monitoring | Filters by person, action, target, address and outcome; an export; forwarding to your own tools | Review the log, or have your collector alert on what matters (refused sign-ins, tokens made, mounts, copies); act on what you find |
 | ISO 27001:2022 A 8.17, clock synchronization | Times in UTC from the server's clock | Keep the host's clock synchronized (NTP), and its collector's |
 | SOC 2 CC6, logical access | Tokens, SSH keys, Docker keys, sign-ins, device approvals and the admin's work on users' sandboxes, each with its actor | Grant and review access by your own process; use the log as evidence of it |
-| SOC 2 CC7, system operations | A trail of changes and data movements, failed and refused ones included; gaps in the log are themselves recorded | Watch it, investigate and respond; keep evidence that you did |
+| SOC 2 CC7, system operations | A trail of changes and data movements, failed and refused ones included; a write that failed, a torn line and a gap in forwarding are themselves recorded. A period with `AUDIT_LOG=off` is not: it shows only as a gap in time between two events, and the container's log has the warning from that start | Watch it, investigate and respond; keep evidence that you did |
 
 What it does not cover, for the same audit: what happens inside a sandbox, the host itself (its own logs, SSH, sudo), and the Docker filter's refusals (in `docker compose logs docker-filter`). A hostile admin, or an intruder with root on the host, can rewrite the files; only forwarding, or a hash kept elsewhere, shows that.
