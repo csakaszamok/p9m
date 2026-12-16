@@ -46,6 +46,9 @@ const wrapsExport = (src: string, key: string): boolean =>
 // Action names two routes share on purpose (the same act through two doors)
 const SHARED_ACTIONS: Record<string, string[]> = {
   'token.revoke': ['DELETE tokens/[id]', 'DELETE tokens/self'],
+  // In the panel (the admin) and on the owner's page
+  'sandbox.lock': ['POST sandboxes/[name]/lock', 'POST sandboxes/[name]/lock-page'],
+  'sandbox.unlock': ['DELETE sandboxes/[name]/lock', 'POST sandboxes/[name]/unlock-page'],
 }
 
 interface RouteFile { key: string; file: string; method: string; dir: string }

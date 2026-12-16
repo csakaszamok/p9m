@@ -43,6 +43,9 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `sandbox.stop` | It is put to sleep through the API or the UI |
 | `sandbox.restart` | It is restarted |
 | `sandbox.deep_sleep` | It is put into deep sleep through the API or the UI |
+| `sandbox.lock` | It is locked, in the panel or on its owner's page: once it sleeps, nothing wakes it |
+| `sandbox.unlock` | It is unlocked |
+| `sandbox.lock.enforced` | A locked, sleeping sandbox was started by something other than Purgatorium, and was taken down again (recorded as `system`) |
 | `sandbox.app_names.update` | The admin grants or changes its app names (`names`) |
 | `sandbox.ports.update` | A VM sandbox's declared ports are replaced (`ports`: how many at each level, then each as `name:port/type` and who may open it, `public`, `domain`, `owner` or `invited(n)` with the number invited, the most open first, e.g. `1 public, 2 owner: web:8080/http public, …`; `none` for an empty list) |
 | `sandbox.app_ticket.create` | A one-time link to one of its non-public apps is made (`app`) |
@@ -118,7 +121,7 @@ One JSON object per line:
 | `seq` | Counts up from 1 for the life of the log, across files |
 | `at` | When, in UTC, ISO 8601 with milliseconds, by the server's clock |
 | `action` | What, from the table above |
-| `outcome` | `ok`; `denied` for 401 and 403; `failed` for any other status of 400 or more, or an error |
+| `outcome` | `ok`; `denied` for 401, 403 and 423 (the sandbox is locked); `failed` for any other status of 400 or more, or an error |
 | `status` | The HTTP status, when the event is a request that answered |
 | `channel` | `api` (the web UI, the API, the browser terminal), `mcp`, `script` or `system` |
 | `actor` | Who: `{ sub, role, via, token_id, scope }`. `sub` is an e-mail address, `admin`, `system` (Purgatorium's own work) or `anonymous` (nobody identified); `via` is `session`, `token`, `admin-token`, `user-session` (the owner's browser session on the pages users have), `one-time` (a code or a single-use link) or `registry-password`; `token_id` is the token's id, never the token; `scope` the sandbox a token is limited to |

@@ -71,6 +71,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'GET sandboxes/[name]/backups': off("a list of a sandbox's backups: dates and sizes, no content"),
   'GET sandboxes/[name]/registry': off("a list of a sandbox's registry images and their scan results (masked)"),
   'GET sandboxes/[name]/copy-consent': off("a page for the sandbox's owner: the consent form; the decision is POST copy-consent"),
+  'GET sandboxes/[name]/lock-page': off("a page for the sandbox's owner: whether it is locked; the decision is POST lock-page or unlock-page"),
   'GET ssh-keys': off("the caller's SSH public keys: no secret"),
   'GET desktop/sessions/[id]': off("a poll: the desktop app asks whether its session request is ready"),
   'POST sandboxes/[name]/keep-awake': off('keeps a running sandbox from its idle sleep a while: neither access nor data'),
@@ -84,6 +85,11 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST sandboxes/[name]/stop': { action: 'sandbox.stop', target: sandbox },
   'POST sandboxes/[name]/restart': { action: 'sandbox.restart', target: sandbox },
   'POST sandboxes/[name]/deep-sleep': { action: 'sandbox.deep_sleep', target: sandbox },
+  'POST sandboxes/[name]/lock': { action: 'sandbox.lock', target: sandbox },
+  'DELETE sandboxes/[name]/lock': { action: 'sandbox.unlock', target: sandbox },
+  // The owner's page
+  'POST sandboxes/[name]/lock-page': { action: 'sandbox.lock', target: sandbox, actor: 'handler' },
+  'POST sandboxes/[name]/unlock-page': { action: 'sandbox.unlock', target: sandbox, actor: 'handler' },
   'PUT sandboxes/[name]/app-names': { action: 'sandbox.app_names.update', target: sandbox, detail: ['names'] },
   // ports: each port as name:port/type and who may open it (public, domain, owner, invited(n))
   'PUT sandboxes/[name]/ports': { action: 'sandbox.ports.update', target: sandbox, detail: ['ports'] },
@@ -159,6 +165,8 @@ export const OTHER_ACTIONS: string[] = [
   'backup.taken', 'backup.restore.finished', 'backup.pruned',
   // What woke a sleeping sandbox: a web request, an SSH or TCP connection, the session watch
   'sandbox.wake',
+  // A locked, sleeping sandbox that something started past Purgatorium was taken down again
+  'sandbox.lock.enforced',
   // Reported by the scripts through POST audit/events (backup.restore is also a route's: the same act)
   'server.restore.started', 'server.restore.finished', 'sandbox.copy.pack', 'sandbox.copy.unpack',
 ]

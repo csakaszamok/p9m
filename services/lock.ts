@@ -83,3 +83,10 @@ export function assertNotSealed(composePath: string): void {
 export function lockedNames(): string[] {
   return listSandboxDirs().filter(e => lockIn(e.dir)).map(e => e.name)
 }
+
+/** A lock as GET /sandboxes shows it. An admin's name is for admins only. */
+export function lockView(name: string, p: { role: Lock['role'] }): { role: Lock['role']; at: string; by?: string } | undefined {
+  const lock = lockOf(name)
+  if (!lock) return undefined
+  return { role: lock.role, at: lock.at, ...(lock.by && (lock.role === 'user' || p.role === 'admin') ? { by: lock.by } : {}) }
+}
