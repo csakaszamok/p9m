@@ -6,7 +6,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Docs
 
-- The README names the audit log, and [For an audit](docs/audit-log.md#for-an-audit) has a row for NIS2 (Article 21, and point 3.2 of Implementing Regulation (EU) 2024/2690).
+- The README has a section *For auditors*, the **Audit log** page links straight to it in the docs, and [For an audit](docs/audit-log.md#for-an-audit) has a row for NIS2 (Article 21, and point 3.2 of Implementing Regulation (EU) 2024/2690).
 
 ## [0.22.0] - 2026-12-16
 
