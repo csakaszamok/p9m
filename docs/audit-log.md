@@ -54,7 +54,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `sandbox.ssh_key.read` | Its generated SSH private key is downloaded |
 | `sandbox.ssh_key.create` | Its SSH key is generated |
 | `sandbox.claude_code.start` | Its claude-code container is started for the Claude desktop app (`woke`: this call woke the sandbox first) |
-| `sandbox.wake` | A sleeping sandbox is woken by something other than the calls above: a web request to one of its addresses (`by` `web`; the signed-in visitor when its app is not public, else `anonymous`; `address` the host asked for, `from` `asleep` or `deep_sleep`, `user_agent` cut to 200 characters), an SSH or TCP connection (`by` `ssh` or `tcp`, `address` the name asked for), or Purgatorium starting a never-sleeping sandbox that something else stopped (`by` `session watch`, as `system`). Once per wake that starts, written when the start has ended, and only by whoever started it first: a wake under way by any path (a request, a connection, **Wake** in the panel, the session watch, a backup's resume), a waiting page's reloads, a running sandbox, a limit or a backup's hold write nothing. A start that keeps failing is `failed` at most once per sandbox every 10 minutes; the next one says how many failed attempts were left out (`attempts`). Never the path, the query or a cookie. See [What keeps waking my sandbox?](sleep-wake.md#what-keeps-waking-my-sandbox) |
+| `sandbox.wake` | A sleeping sandbox is woken by something other than the calls above: a web request to one of its addresses (`by` `web`; the signed-in visitor when its app is not public, else `anonymous`; `address` the host asked for, `from` `asleep` or `deep_sleep`, `user_agent` cut to 200 characters), an SSH or TCP connection (`by` `ssh` or `tcp`, `address` the name asked for), or Purgatorium starting a never-sleeping sandbox that something else stopped (`by` `session watch`, as `system`). Once per wake that starts, written when the start has ended, and only by whoever started it first: a wake under way by any path (a request, a connection, **Wake** in the panel, the session watch, a backup's resume), a waiting page's reloads, a running sandbox, a limit or a backup's hold write nothing. A start that keeps failing is `failed` at most once per sandbox every 10 minutes; the next one, failed or ok, says how many failed attempts were left out (`attempts`). Never the path, the query or a cookie. See [What keeps waking my sandbox?](sleep-wake.md#what-keeps-waking-my-sandbox) |
 | `sandbox.mount.add` | The admin mounts a host folder into it (`host`, `target`, `mode`) |
 | `sandbox.mount.remove` | The admin unmounts one (`target`) |
 | `sandbox.registry.delete` | A version of one of its images is deleted from the registry (`repository`, `digest`) |
@@ -69,8 +69,8 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `sandbox.files.delete` | A file or folder is deleted (`path`) |
 | `sandbox.copy.claim` | The admin records a copy or an export of it and uses up its owner's permission (`via`, `reason`, `what`); see [Copy a sandbox](copy-sandbox.md) |
 | `sandbox.copy.consent` | Its owner gives or refuses that permission (`decision`) |
-| `sandbox.copy.pack` | `clone-sandbox.mjs` packed a copy of it |
-| `sandbox.copy.unpack` | `clone-sandbox.mjs` loaded a copy into a sandbox (`source`) |
+| `sandbox.copy.pack` | `clone-sandbox.mjs` packed a copy of it, or failed to (`why`) |
+| `sandbox.copy.unpack` | `clone-sandbox.mjs` loaded a copy into a sandbox (`source`), or failed to (`why`) |
 | `sandbox.audit.read` | A sandbox's audit events are read (`filter`); paging through them is not recorded again |
 | `terminal.open` | A browser terminal into it is opened (`container`, when it is one of its containers) |
 | `terminal.close` | That terminal is closed (`seconds` it was open) |

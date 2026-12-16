@@ -81,6 +81,17 @@ export async function postAuditEvent(event, timeoutMs = 5000) {
   }
 }
 
+/** Runs work; when it throws (a full disk, a tar that fails) the event is reported as failed with why, and the error goes on. */
+export async function reportFailure(event, work) {
+  try {
+    return await work()
+  } catch (err) {
+    const why = printable(err instanceof Error ? err.message : String(err)).slice(0, 300)
+    await postAuditEvent({ ...event, outcome: 'failed', detail: { ...event.detail, why } })
+    throw err
+  }
+}
+
 async function apiOk(method, url, body) {
   const { status, json } = await api(method, url, body)
   if (status >= 300) die(`${method} ${url}: ${json.error ?? status}`)
@@ -194,14 +205,16 @@ async function pack(name, opts) {
   try {
     const before = await startedAt(name)
     const files = []
-    for (const volume of volumes) {
-      if (!volume.startsWith(`${name}_`)) die(`unexpected volume: ${volume}`)
-      const suffix = volume.slice(name.length + 1)
-      const file = `${suffix}.tar.gz`
-      console.log(`Saving ${suffix}...`)
-      const digest = await packVolume(volume, path.join(dir, file), volumeExcludes(suffix))
-      files.push({ suffix, file, sha256: digest, size: fs.statSync(path.join(dir, file)).size })
-    }
+    await reportFailure({ action: 'sandbox.copy.pack', target: { kind: 'sandbox', name, owner: info.owner }, detail: { copy: id } }, async () => {
+      for (const volume of volumes) {
+        if (!volume.startsWith(`${name}_`)) die(`unexpected volume: ${volume}`)
+        const suffix = volume.slice(name.length + 1)
+        const file = `${suffix}.tar.gz`
+        console.log(`Saving ${suffix}...`)
+        const digest = await packVolume(volume, path.join(dir, file), volumeExcludes(suffix))
+        files.push({ suffix, file, sha256: digest, size: fs.statSync(path.join(dir, file)).size })
+      }
+    })
     // A visit to its address wakes it: what was saved may then be half written
     if (!await isStopped(name) || await startedAt(name) !== before) {
       fs.rmSync(dir, { recursive: true, force: true })
@@ -255,10 +268,12 @@ async function unpack(id, newName, opts) {
   await apiOk('POST', `${sandbox(target)}/stop`)
   if (!await isStopped(target)) die(`${target} is still running`)
   const before = await startedAt(target)
-  for (const f of manifest.files) {
-    console.log(`Loading ${f.suffix}...`)
-    await unpackVolume(`${target}_${f.suffix}`, path.join(dir, f.file))
-  }
+  await reportFailure({ action: 'sandbox.copy.unpack', target: { kind: 'sandbox', name: target }, detail: { copy: id, source: String(manifest.source) } }, async () => {
+    for (const f of manifest.files) {
+      console.log(`Loading ${f.suffix}...`)
+      await unpackVolume(`${target}_${f.suffix}`, path.join(dir, f.file))
+    }
+  })
   if (!await isStopped(target) || await startedAt(target) !== before) {
     await postAuditEvent({ action: 'sandbox.copy.unpack', outcome: 'failed', target: { kind: 'sandbox', name: target }, detail: { copy: id, source: String(manifest.source), why: 'woken while the copy was loaded' } })
     die(`${target} was woken while the copy was loaded: delete it and run this again`)

@@ -738,6 +738,13 @@ describe('archiveSandbox', () => {
     expect(forgetSandbox).toHaveBeenCalledExactlyOnceWith(name)
   })
 
+  it('clears a start claim of the sandbox once archived: a new sandbox of the name is not held up by it', async () => {
+    const { claimStart, startInProgress } = await import('../../services/startClaim')
+    claimStart(name)
+    await sandboxService.archiveSandbox(name)
+    expect(startInProgress(name)).toBe(false)
+  })
+
   it('still returns the archive when the creator token list cannot be updated', async () => {
     vi.mocked(forgetSandbox).mockImplementationOnce(() => { throw new Error('Token store unreadable') })
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -1209,6 +1216,24 @@ describe('startSandbox and the limits', () => {
     await sandboxService.startSandbox('p9m-x')
     expect(reserveWake).not.toHaveBeenCalled()
     spy.mockRestore()
+  })
+
+  // A first start that pulls images can take long: a second one must not run beside it; a delete frees the name
+  it('a start claim holds for up to 60 minutes, and deleting the sandbox clears it', async () => {
+    const { startInProgress, claimStart, clearStartClaim, CLAIM_MAX_MS } = await import('../../services/startClaim')
+    expect(CLAIM_MAX_MS).toBe(60 * 60_000)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const c = claimStart('p9m-slow')!
+      vi.setSystemTime(Date.now() + 30 * 60_000)
+      expect(startInProgress('p9m-slow')).toBe(true)
+      vi.setSystemTime(Date.now() + 31 * 60_000)
+      expect(startInProgress('p9m-slow')).toBe(false)
+      c.release()
+      claimStart('p9m-gone')
+      clearStartClaim('p9m-gone')
+      expect(startInProgress('p9m-gone')).toBe(false)
+    } finally { vi.useRealTimers() }
   })
 
   // One start in progress per sandbox, shared with the web wake, the TCP wake and the session watch: whoever came first

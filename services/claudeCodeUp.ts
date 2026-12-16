@@ -16,8 +16,10 @@ export function claudeCodeUp(name: string, opts: { wake?: boolean; onWoke?: () =
   if (!p) {
     p = (async () => {
       if (opts.wake !== false && (await sandboxService.getSandbox(name)).status !== 'running') {
-        await sandboxService.startSandbox(name)
-        try { opts.onWoke?.() } catch { /* the audit log never gets in the way */ }
+        // 'running': another start had it up by then, this call woke nothing
+        if ((await sandboxService.startSandbox(name)) === 'started') {
+          try { opts.onWoke?.() } catch { /* the audit log never gets in the way */ }
+        }
       }
       await ensureClaudeCode(name, { exec: execRun })
     })().finally(() => bringingUp.delete(name))

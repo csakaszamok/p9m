@@ -188,6 +188,13 @@ describe('recordWake', () => {
     expect((await log.events()).map(e => e.outcome)).toEqual(['failed', 'ok', 'failed'])
   })
 
+  it('failures left out are counted on the success that follows', async () => {
+    for (let i = 0; i < 3; i++) recordWake('p9m-shop', false, cause)
+    recordWake('p9m-shop', true, cause)
+    recordWake('p9m-shop', true, cause)
+    expect((await log.events()).map(e => [e.outcome, e.detail?.attempts])).toEqual([['failed', undefined], ['ok', 2], ['ok', undefined]])
+  })
+
   it('remembers a bounded number of sandboxes', async () => {
     const { MAX_FAILING } = await import('../../../services/audit/wakeEvent')
     for (let i = 0; i < MAX_FAILING + 50; i++) recordWake(`p9m-s${i}`, false, cause)

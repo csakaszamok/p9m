@@ -12,9 +12,10 @@ export interface StartClaim {
 
 interface Entry { at: number; from?: 'asleep' | 'deep_sleep' }
 
-// Nothing bounds a start that never ends (a docker compose that hangs): after this, its claim counts for nothing, so
-// the sandbox can be woken again
-export const CLAIM_MAX_MS = 10 * 60_000
+// A claim lives while its start runs (released when it ends). Nothing else bounds a start that never ends (a docker
+// compose that hangs): after this, its claim counts for nothing, so the sandbox can be woken again. Long enough for a
+// first start that pulls big images, so that a second start never runs beside it
+export const CLAIM_MAX_MS = 60 * 60_000
 
 const claims = new Map<string, Entry>()
 
@@ -33,6 +34,11 @@ export function claimStart(name: string, from?: 'asleep' | 'deep_sleep'): StartC
     release: () => { if (claims.get(name) === entry) claims.delete(name) },
     setFrom: f => { entry.from = f },
   }
+}
+
+/** Forgets the claim of a sandbox that was deleted: a new sandbox of the name is not held up by a start of the old. */
+export function clearStartClaim(name: string): void {
+  claims.delete(name)
 }
 
 /** Whether a start of this sandbox is under way. */

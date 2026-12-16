@@ -20,11 +20,16 @@ HTTP traffic through Traefik counts as activity, and so does traffic on a Docker
 
 ## What keeps waking my sandbox?
 
-Every wake is in the [audit log](audit-log.md) (Settings, **Audit log**; a sandbox's owner reads theirs with a personal token, `GET /sandboxes/:name/audit`). Filter on the sandbox and on these actions:
+Nearly every wake is in the [audit log](audit-log.md) (Settings, **Audit log**; a sandbox's owner reads theirs with a personal token, `GET /sandboxes/:name/audit`). Filter on the sandbox and on these actions:
 
 - `action=sandbox.wake`: a web request to one of its addresses (`by: web`, with the host asked for, the browser's user agent and, for an app that is not public, the signed-in visitor), an SSH or TCP connection (`by: ssh` or `tcp`, with the name asked for), or Purgatorium starting a sandbox that never sleeps (`by: session watch`);
 - `action=sandbox.claude_code.start`: the Claude desktop app, before each connection (`woke: true` when that one woke it);
-- `action=sandbox.start` (and `sandbox.restart`): **Wake** in the panel, the API or an agent over MCP.
+- `action=sandbox.start` (and `sandbox.restart`): **Wake** in the panel, the API or an agent over MCP;
+- `action=terminal.open`: a browser terminal opened into it;
+- `action=sandbox.export`: a zip or `p9m.env` with a Portainer token (making the token wakes it);
+- `action=backup.`: a backup or a restore, which starts it again when it is done (`backup.taken`, `backup.restore.finished`).
+
+One wake is not recorded: for a moment after a sandbox is put to sleep Traefik still has its router, and a request in that moment makes Sablier start it again by itself, without a `sandbox.wake`.
 
 A browser tab left open on one of its apps (Portainer, say) is the usual cause: its requests wake the sandbox each time it falls asleep, and each wake is one `sandbox.wake` with the same user agent. A Docker connection never wakes a sandbox (see above).
 

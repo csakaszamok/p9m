@@ -27,7 +27,8 @@ export function cleanUserAgent(ua: string | null | undefined): string | undefine
 }
 
 // A start that keeps failing (a page reloading, a client reconnecting) is tried again and again: one failed event per
-// sandbox per 10 minutes, whatever path asks; the next one says how many were left out (attempts). A success starts over.
+// sandbox per 10 minutes, whatever path asks; the next one, failed or ok, says how many were left out (attempts). A
+// success starts over.
 export const FAILED_EVERY_MS = 10 * 60_000
 /** Sandboxes remembered at most; the oldest are forgotten first */
 export const MAX_FAILING = 1000
@@ -51,7 +52,7 @@ function failureToWrite(name: string, now: number): { write: boolean; left: numb
 export function recordWake(name: string, ok: boolean, cause: WakeCause): void {
   try {
     let left = 0
-    if (ok) failing.delete(name)
+    if (ok) { left = failing.get(name)?.left ?? 0; failing.delete(name) }
     else {
       const f = failureToWrite(name, Date.now())
       if (!f.write) return

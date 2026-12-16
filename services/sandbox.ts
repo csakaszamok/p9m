@@ -34,7 +34,7 @@ import { removeOnce, refuseIfRemoving } from './removing'
 import { measurementDone, diskDefault } from './diskUsage'
 import { copySandboxDir, copySandboxFiles } from './sandboxFs'
 import { assertNotHeld, HeldError, holdOf, HOLD_FILE, resumeDone, wakeAfterHold } from './hold'
-import { claimStart, type StartClaim } from './startClaim'
+import { claimStart, clearStartClaim, type StartClaim } from './startClaim'
 import { backupState, MANIFEST_FILE, recordDeleted, STATE_FILE, type BackupState } from './backup/state'
 import { parseComposeText } from './composeCache'
 import { hashPassword } from './registryAuth'
@@ -637,6 +637,8 @@ export const sandboxService = {
         try { dir = await archive(name) } finally { sablierStopDone(name) }
         // A creator token's list lets go of it: a new sandbox of the same name is not theirs
         forgetQuietly(name)
+        // Nor is a start of the old one still counted (a start that hung)
+        clearStartClaim(name)
         return dir
       })
     })

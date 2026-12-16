@@ -1,7 +1,7 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { CLONE_IMAGE } from '../../services/dockerFilter/p9mRules'
 // @ts-expect-error a plain .mjs script
-import { unpackScript, packArgs, SECRETS_IN_DOCKER_DATA, imageProblem, volumeExcludes, portsOfCopy } from '../../scripts/clone-sandbox.mjs'
+import { unpackScript, packArgs, SECRETS_IN_DOCKER_DATA, imageProblem, volumeExcludes, portsOfCopy, reportFailure } from '../../scripts/clone-sandbox.mjs'
 
 // Running the script against a volume is covered by tests/clone-sandbox.sh (e2e)
 describe('the script that loads a copied volume', () => {
@@ -55,3 +55,19 @@ describe('the declared ports of a copy', () => {
     expect(portsOfCopy({ ports: 'web' })).toBeNull()
   })
 })
+
+describe('a copy that fails on the way', () => {
+  it('is reported as failed with why (a full disk, a tar that fails), and the error goes on', async () => {
+    const sent: unknown[] = []
+    vi.stubEnv('ADMIN_TOKEN', 'x')
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => { sent.push(JSON.parse(String(init.body))); return Response.json({}) }))
+    try {
+      const target = { kind: 'sandbox', name: 'p9m-a', owner: 'a@x.test' }
+      await expect(reportFailure({ action: 'sandbox.copy.pack', target, detail: { copy: 'c1' } }, async () => { throw new Error('tar: write error: No space left on device') }))
+        .rejects.toThrow('No space left')
+      expect(await reportFailure({ action: 'sandbox.copy.unpack', target }, async () => 7)).toBe(7)
+    } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs() }
+    expect(sent).toEqual([{ action: 'sandbox.copy.pack', outcome: 'failed', target: { kind: 'sandbox', name: 'p9m-a', owner: 'a@x.test' }, detail: { copy: 'c1', why: 'tar: write error: No space left on device' } }])
+  })
+})
+
