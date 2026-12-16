@@ -1261,6 +1261,11 @@ describe('a locked sandbox', () => {
     expect(P.lockMark({})).toBe('')
     expect(head({ ...asleep, locked: lock })).toContain(P.lockMark({ locked: lock }))
   })
+  it('no Wake in any tab once it sleeps', () => {
+    const html = P.renderPanel({ ...asleep, status: 'deep_sleep', locked: lock }, ctx)
+    expect(html).not.toContain('data-act="start"')
+    expect(panelOf(html, 'files')).toContain('locked: unlock it')
+  })
   it('the list finds it by "locked"', () => {
     expect(P.matchesFilter({ ...asleep, locked: lock }, 'locked')).toBe(true)
     expect(P.matchesFilter(asleep, 'locked')).toBe(false)

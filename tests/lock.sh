@@ -93,7 +93,11 @@ sleep 60
 kill "$visits"; wait "$visits" 2>/dev/null || true; visits=''
 for i in $(seq 1 60); do s=$(status); [ "$s" = deep_sleep ] && break; sleep 3; done
 [ "$s" = deep_sleep ] || fail "a locked sandbox put to sleep is '$s' (deep_sleep expected)"
-left=$(docker ps -aq --filter "label=com.docker.compose.project=$FULL" | wc -l)
+# The take-down may still be at the others when its main container is gone
+for i in $(seq 1 20); do
+  left=$(docker ps -aq --filter "label=com.docker.compose.project=$FULL" | wc -l)
+  [ "$left" -eq 0 ] && break; sleep 3
+done
 [ "$left" -eq 0 ] || fail "$left of its containers are still there: Sablier could start them"
 pass "put to sleep under constant requests: its containers are gone"
 

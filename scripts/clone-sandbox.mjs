@@ -174,6 +174,11 @@ export function imageProblem(copyImage, serverImage) {
     ? `the copy is of image ${copyImage}, this server makes ${serverImage}: bring both servers to the same Purgatorium version` : null
 }
 
+/** Why a sandbox cannot be copied now, or null. A copy stops it, and a locked one would stay asleep after that */
+export function lockProblem(info) {
+  return info.locked && info.status === 'running' ? `${info.name} is locked: the stop for the copy would leave it asleep. Unlock it first (or copy it once it sleeps)` : null
+}
+
 /** A VM sandbox's declared ports in a copy's manifest (its apps), to PUT on the new one; null when there are none */
 export function portsOfCopy(manifest) {
   return Array.isArray(manifest.ports) && manifest.ports.length ? manifest.ports : null
@@ -181,6 +186,8 @@ export function portsOfCopy(manifest) {
 
 async function pack(name, opts) {
   const info = await apiOk('GET', sandbox(name))
+  const locked = lockProblem(info) // before the owner's permission is used up
+  if (locked) die(locked)
   // A VM sandbox's apps are its declared ports, kept in its folder, not in its volumes
   const ports = info.app_source === 'declared' ? (await apiOk('GET', `${sandbox(name)}/ports`)).ports : null
   const { stdout } = await run('docker', ['volume', 'ls', '-q', '--filter', `label=com.docker.compose.project=${name}`])

@@ -90,3 +90,8 @@ export function lockView(name: string, p: { role: Lock['role'] }): { role: Lock[
   if (!lock) return undefined
   return { role: lock.role, at: lock.at, ...(lock.by && (lock.role === 'user' || p.role === 'admin') ? { by: lock.by } : {}) }
 }
+
+/** After a Sleep or a Deep sleep by hand. That is done, also when this cannot be written: the watch tries again. */
+export function markAsleepNow(name: string): void {
+  try { markAsleep(name) } catch (err) { console.error(`[lock] ${name}: could not mark it asleep yet: ${err instanceof Error ? err.message : err}`) }
+}

@@ -13,6 +13,7 @@ function watch(over: Partial<LockWatchDeps> = {}) {
     locked: vi.fn(() => Object.keys(locks)),
     lockOf: vi.fn((n: string) => locks[n] ?? null),
     markAsleep: vi.fn((n: string) => { locks[n] = { ...locks[n], asleep: true } }),
+    ready: vi.fn(async () => {}),
     states: vi.fn(async () => new Map(Object.entries(states))),
     underWay: vi.fn(() => busy),
     held: vi.fn(() => held),
@@ -188,6 +189,14 @@ describe('the lock watch', () => {
     await w.look(A)
     expect(deps.markAsleep).toHaveBeenCalledWith(A)
     expect(deps.takeDown).toHaveBeenCalledTimes(1)
+  })
+  // Docker's answer may be from before the start's end
+  it('look: what was starting when it asked is left to the rounds', async () => {
+    busy = true
+    const { deps, w } = watch({ states: vi.fn(async () => { busy = false; return new Map([[A, 'exited']]) }) })
+    await w.look(A)
+    expect(deps.markAsleep).not.toHaveBeenCalled()
+    expect(deps.takeDown).not.toHaveBeenCalled()
   })
   it('look: never throws', async () => {
     const { w } = watch({ states: vi.fn(async () => { throw new Error('docker down') }) })

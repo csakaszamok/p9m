@@ -346,3 +346,37 @@ describe('what starts a sandbox by itself', () => {
     expect(call).not.toHaveBeenCalled()
   })
 })
+
+describe('a start while a running locked sandbox is down for a moment', () => {
+  it('its backup: the backup is what it says', async () => {
+    live = [container('p9m-a')]
+    setLock('p9m-a', 'u@x', 'user')
+    holdSandbox('p9m-a', 'backup', true)
+    await expect(sandboxService.startSandbox('p9m-a')).rejects.toMatchObject({ code: 'HELD' })
+  })
+  it('its container being made anew: not refused as locked', async () => {
+    live = []
+    setLock('p9m-a', 'u@x', 'user')
+    let go!: () => void
+    docker.gate = new Promise<void>(r => { go = r })
+    const p = composeUpService(composeOf('p9m-a'), 'sandbox', true)
+    const start = sandboxService.startSandbox('p9m-a')
+    start.catch(() => {})
+    go(); await p
+    await expect(start).resolves.toBe('started')
+  })
+})
+
+describe('a full disk', () => {
+  it('Sleep and Deep sleep are done all the same', async () => {
+    const full = vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error('ENOSPC') })
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      live = [container('p9m-a', 'running')]
+      fs.writeFileSync(path.join(dirOf('p9m-a'), 'lock.json'), JSON.stringify({ by: 'u@x', role: 'user', at: 'x' }))
+      await expect(sandboxService.stopSandbox('p9m-a')).resolves.toBeUndefined()
+      await expect(deepSleepNow('p9m-a')).resolves.toBeUndefined()
+      expect(err).toHaveBeenCalledWith(expect.stringContaining('ENOSPC'))
+    } finally { full.mockRestore(); err.mockRestore() }
+  })
+})

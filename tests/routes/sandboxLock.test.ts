@@ -123,6 +123,11 @@ describe("the owner's page", () => {
     expect(res.status).toBe(303)
     expect(res.headers.get('location')).toBe('/login')
   })
+  it('signing in leads back to it', async () => {
+    const { nextAfterSignIn } = await import('../../services/appAccess/start')
+    const next = (await get({})).headers.get('set-cookie')!.split(';')[0]
+    expect(nextAfterSignIn(req('GET', '/', { cookie: next }))).toBe('/sandboxes/p9m-a/lock-page')
+  })
   it('the owner locks and unlocks', async () => {
     expect(await (await get(ALICE)).text()).toContain('action="/sandboxes/p9m-a/lock-page"')
     const locked = await post(pageLock, ALICE)

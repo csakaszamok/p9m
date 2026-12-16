@@ -14,6 +14,8 @@ export interface LockWatchDeps {
   locked(): string[]
   lockOf(name: string): Lock | null
   markAsleep(name: string): void
+  /** Before underWay and held are asked without states */
+  ready(): Promise<void>
   /** The status of each sandbox that has a container; it throws when Docker does not answer */
   states(): Promise<Map<string, string>>
   /** A create, a start, a restart, a stop or a delete, or its container being made anew */
@@ -38,6 +40,7 @@ const defaults: LockWatchDeps = {
   locked: lockedNames,
   lockOf,
   markAsleep,
+  ready: async () => { loaded ??= await load() },
   states: async () => {
     loaded ??= await load()
     return new Map((await loaded.docker.listManagedContainers()).map(c => [c.name, c.status]))
@@ -131,6 +134,9 @@ export function createLockWatch(over: Partial<LockWatchDeps> = {}) {
     /** Right after a Lock, a Sleep or a Deep sleep. Never throws. */
     async look(name: string): Promise<void> {
       if (!d.lockOf(name)) return
+      try { await d.ready() } catch { return }
+      // Starting already: Docker's answer may be from before that ends. The rounds look at it
+      if (d.underWay(name) || d.held(name)) return
       const states = await d.states().catch(() => null)
       if (!states) return
       check(name, states.get(name), true)

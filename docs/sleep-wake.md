@@ -37,7 +37,7 @@ If it must not wake at all, whoever asks, [lock it](#locking-a-sandbox): the vis
 
 ## Locking a sandbox
 
-A locked sandbox stays asleep once it sleeps, until it is unlocked. The admin locks it with **Lock…** in its panel; its owner on a page of their own, `https://sbx.<domain>/sandboxes/<name>/lock-page` (`USER_HOST`), signed in in the browser (`GET /sandboxes/:name` gives the link as `lock_page`, so an agent can hand it over). Locking and unlocking need a browser session: no token can do either, not even `ADMIN_TOKEN`, so an agent cannot lift a lock. What an admin locked, only an admin unlocks; the owner reads *Locked by an admin*, without a name.
+A locked sandbox stays asleep once it sleeps, until it is unlocked. The admin locks it with **Lock…** in its panel; its owner on a page of their own, `https://sbx.<domain>/sandboxes/<name>/lock-page` (`USER_HOST`), signed in in the browser (`GET /sandboxes/:name` gives the link as `lock_page`, so an agent can hand it over). Locking and unlocking need a browser session: no token can do either, not even `ADMIN_TOKEN`, so an agent cannot lift a lock. What an admin locked, only an admin unlocks; the owner reads *Locked by an admin*, without a name (the sandbox's audit log, which its owner can read, does name who locked it, as for everything an admin does).
 
 | | While it runs | Once it sleeps |
 |---|---|---|
@@ -46,9 +46,10 @@ A locked sandbox stays asleep once it sleeps, until it is unlocked. The admin lo
 | **Restart**, changing its settings | as ever | a restart is refused; settings are changed, and it stays asleep |
 | **Wake**, the API, MCP, a terminal, the Claude desktop app | as ever | refused: 423 with `reason: "locked"` |
 | A backup | stops it and starts it again, as ever | is made; it stays asleep |
+| A [copy](copy-sandbox.md) by the admin | refused: it needs a stop, so unlock it first | is made; it stays asleep |
 | **Archive…** | as ever | as ever |
 
-Locking does not put a running sandbox to sleep: choose **Sleep** too for that. Unlocking does not start it; the first wake afterwards makes its containers anew, which can take up to a minute. Purgatorium looks every five seconds: a sandbox that fell asleep by itself is locked in within about ten seconds, and one that something starts past Purgatorium (Sablier, in the moment after a stop) is taken down again and recorded as `sandbox.lock.enforced`. The lock is a file in the sandbox's directory (`lock.json`); it is not in the archive, in backups or in a copy. A `lock.json` that cannot be read counts as an admin's lock.
+Locking does not put a running sandbox to sleep: choose **Sleep** too for that. Unlocking does not start it; the first wake afterwards makes its containers anew, which can take up to a minute. Purgatorium looks every five seconds: a sandbox that fell asleep by itself is locked in within about ten seconds, and one that something then starts past Purgatorium (Sablier) is taken down again and recorded as `sandbox.lock.enforced`. After an *idle* sleep those first seconds are open: a request that reaches Sablier in them starts it as before, and it runs until it next falls asleep. **Sleep** and **Deep sleep** lock it in at once. The lock is a file in the sandbox's directory (`lock.json`); it is not in the archive, in backups or in a copy. A `lock.json` that cannot be read counts as an admin's lock.
 
 ## Cleaning when a sandbox falls asleep
 

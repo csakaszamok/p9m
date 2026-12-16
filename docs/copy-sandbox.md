@@ -12,6 +12,8 @@ On the source server, in the folder of Purgatorium's `docker-compose.yml`:
 docker compose exec p9m node /app/scripts/clone-sandbox.mjs pack p9m-shop
 ```
 
+A running sandbox that is [locked](sleep-wake.md#locking-a-sandbox) is not copied: unlock it first.
+
 This writes the copy to `data/copies/<copy>`. For another server, copy that folder to `data/copies/` there, with its files as they are (`scp -rp`, as root). Then, on the server that gets it:
 
 ```bash

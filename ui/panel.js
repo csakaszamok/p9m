@@ -629,6 +629,8 @@
   }
 
   function renderPanel(s, ctx) {
+    const notRunning = what => sealed(s) ? `<p class="muted">The sandbox sleeps and is locked: unlock it to see its ${what}.</p>`
+      : `<p class="muted">The sandbox is ${esc(statusLabel(s.status))}: wake it to see its ${what}.</p><div class="actions"><button data-act="start">Wake</button></div>`
     const shown = tabsOf(ctx)
     const tab = shown.some(([id]) => id === ctx.tab) ? ctx.tab : 'apps'
     const tabs = shown.map(([id, label]) => `<button role="tab" id="tab-${id}" aria-selected="${id === tab}" aria-controls="tabpanel-${id}" tabindex="${id === tab ? 0 : -1}" data-tab="${id}">${label}</button>`).join('')
@@ -638,9 +640,9 @@
       resources: `<div data-resources>${resourcesTable(s)}</div><div class="actions"><button data-act="resources">Change limits…</button></div>${mountsSection(s, ctx)}`,
       registry: '<div data-registry><p class="muted">Loading…</p></div>',
       containers: s.status === 'running' ? '<div data-containers><p class="muted">Loading…</p></div>'
-        : `<p class="muted">The sandbox is ${esc(statusLabel(s.status))}: wake it to see its containers.</p><div class="actions"><button data-act="start">Wake</button></div>`,
+        : notRunning('containers'),
       files: s.status === 'running' ? '<div data-files><p class="muted">Loading…</p></div>'
-        : `<p class="muted">The sandbox is ${esc(statusLabel(s.status))}: wake it to see its files.</p><div class="actions"><button data-act="start">Wake</button></div>`,
+        : notRunning('files'),
       settings: settingsTab(s, ctx),
     }
     return `${header(s, ctx)}

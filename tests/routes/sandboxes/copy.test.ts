@@ -83,6 +83,11 @@ describe('copying a sandbox', () => {
       expect(res.status).toBe(303)
       expect(res.headers.get('location')).toBe('/login')
     })
+    it('signing in leads back to it', async () => {
+      const { nextAfterSignIn } = await import('../../../services/appAccess/start')
+      const res = await pageGet(new Request('http://p9m.lvh.me/sandboxes/p9m-a/copy-consent', { headers: { host: 'p9m.lvh.me' } }))
+      expect(nextAfterSignIn(new Request('http://p9m.lvh.me/', { headers: { cookie: res.headers.get('set-cookie')!.split(';')[0] } }))).toBe('/sandboxes/p9m-a/copy-consent')
+    })
     it('shows the owner what a copy holds', async () => {
       const res = await pageGet(new Request('http://p9m.lvh.me/sandboxes/p9m-a/copy-consent', { headers: { host: 'p9m.lvh.me', cookie: cookie('alice@example.com') } }))
       expect(res.status).toBe(200)

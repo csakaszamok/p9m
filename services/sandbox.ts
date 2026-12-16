@@ -28,7 +28,7 @@ import { sessionDurationOf, cappedSleepDefault } from './sleepSettings'
 import { listManagedContainers, resolveHostSandboxesDir, execRun, justStarted, dockerSubnets, type SandboxMeta } from './docker'
 import { sandboxDir, sandboxParent, listSandboxDirs, newSandboxDir, archiveRoot, ownerDirName, ownerOfCompose, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from './sandboxPaths'
 import { keepLastPrune, recreateIfSleepPruneChanged } from './sleepPrune'
-import { composeUp, composeStop, composeStart, composeDown, composeUpInner } from './compose'
+import { composeUp, composeStop, composeStart, composeDown, composeUpInner, startUnderWay } from './compose'
 import { concurrency } from './concurrency'
 import { removeOnce, refuseIfRemoving } from './removing'
 import { measurementDone, diskDefault } from './diskUsage'
@@ -46,7 +46,7 @@ import { LOG_ROTATION, withLogLimits } from './logMigration'
 import { defaultTemplateName } from './defaultTemplate'
 import { forgetSandbox } from './tokens'
 import { markSleptByHand } from './sleptByHand'
-import { LOCK_FILE, LockedError, lockOf, markAsleep } from './lock'
+import { LOCK_FILE, LockedError, lockOf, markAsleepNow } from './lock'
 import { lockWatch } from './lockWatch'
 import { addAuditDetail } from './audit/context'
 
@@ -561,7 +561,7 @@ export const sandboxService = {
       if (heldSince === undefined) {
         markSleptByHand(name)
         // Locked: nothing starts it from here on, and the watch removes its containers
-        markAsleep(name)
+        markAsleepNow(name)
       }
       removeDynamicConfig(name)
     } finally { sablierStopDone(name) }
@@ -583,7 +583,9 @@ export const sandboxService = {
       const composePath = `${dirOf(name)}/docker-compose.yml`
       // Locked: as soon as it does not run, also before the watch has seen that (lockWatch.ts)
       const lock = sandbox.status === 'running' ? null : lockOf(name)
-      if (lock) throw new LockedError(name, lock)
+      // Only down for a moment (a backup, a restart, its container being made anew): it runs on after that
+      const back = lock && !lock.asleep && (holdOf(name)?.wasRunning || startUnderWay(composePath) || (!own && !opts.claim))
+      if (lock && !back) throw new LockedError(name, lock)
       assertNotHeld(composePath)
       if (sandbox.status === 'running') { await composeStart(composePath); openSleepSession(name); return 'running' }
       own?.setFrom(sandbox.status === 'deep_sleep' ? 'deep_sleep' : 'asleep')
