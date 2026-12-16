@@ -75,7 +75,7 @@ async function heal(name: string): Promise<void> {
   primeSablierSession(name, 150).catch(() => {})
 }
 
-async function stoppedNeverSleep(): Promise<{ name: string; since: string }[]> {
+export async function stoppedNeverSleep(): Promise<{ name: string; since: string }[]> {
   const [{ sleepSettingsOf }, { sleptByHand }, { holdOf }, { lockOf }, { sablierStopping, wakeInProgress, isCreating }, { isRemoving }] = await Promise.all([
     import('./sleepSettings'), import('./sleptByHand'), import('./hold'), import('./lock'), import('./wake'), import('./removing')])
   const out: { name: string; since: string }[] = []

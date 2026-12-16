@@ -323,3 +323,26 @@ describe('the API of a locked, sleeping sandbox', () => {
     expect(fs.existsSync(`${dirOf('p9m-a')}/certs`)).toBe(false)
   })
 })
+
+describe('what starts a sandbox by itself', () => {
+  // Never sleeps (idle_timeout off), and stopped by something else than a Sleep: the session watch starts it again
+  it('the session watch leaves a locked one alone', async () => {
+    const { stoppedNeverSleep } = await import('../../services/sessionWatch')
+    fs.writeFileSync(composeOf('p9m-a'), fs.readFileSync(composeOf('p9m-a'), 'utf8').replace('sessionDuration: 30m', 'sessionDuration: 87600h'))
+    live = [container('p9m-a')]
+    const { getSandboxState } = await import('../../services/docker')
+    vi.mocked(getSandboxState).mockResolvedValue({ status: 'exited', finishedAt: 'x' } as never)
+    expect((await stoppedNeverSleep()).map(s => s.name)).toEqual(['p9m-a'])
+    setLock('p9m-a', 'u@x', 'user')
+    expect(await stoppedNeverSleep()).toEqual([])
+    vi.mocked(getSandboxState).mockResolvedValue(null)
+  })
+  it('an export asks no Portainer token of one that sleeps', async () => {
+    const { portainerAccess } = await import('../../services/portainerToken')
+    seal('p9m-a')
+    const call = vi.fn()
+    const res = await portainerAccess({ name: 'p9m-a', status: 'exited', tunnel_urls: ['a-portainer.lvh.me'], extras: { portainer_url: 'https://a-portainer.lvh.me', portainer_password: 'x' } } as never, 'x', { call, wake: async () => {} } as never)
+    expect(res).toEqual({ skipped: expect.stringContaining('is locked') })
+    expect(call).not.toHaveBeenCalled()
+  })
+})
