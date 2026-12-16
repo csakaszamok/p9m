@@ -5,12 +5,13 @@ import http from 'node:http'
 import https from 'node:https'
 import { certsPresent } from './tlsConfig'
 import { listManagedContainers } from './docker'
-import { composeUp, composeStart } from './compose'
+import { composeUp, composeStart, startUnderWay } from './compose'
 import { keepLastPrune, recreateIfSleepPruneChanged } from './sleepPrune'
 import type { WakeRefusal } from './quota'
 import { rawNameOf } from './naming'
 import { isRemoving } from './removing'
 import { holdOf, wakeAfterHold, type Hold } from './hold'
+import { lockOf } from './lock'
 import { listSandboxDirs, sandboxParent } from './sandboxPaths'
 import { clearSleptByHand } from './sleptByHand'
 import { claimStart, startFrom, startInProgress } from './startClaim'
@@ -136,8 +137,8 @@ export async function primeSablierSession(name: string, attempts = 30, delayMs =
   const raw = rawNameOf(name) ?? name
   const host = `${raw}-p9m-wake.${appsDomain()}`
   const generation = primeGeneration.get(name) ?? 0
-  // Held stopped (a backup, a restore): a request to a router Traefik has not dropped yet would start it
-  const stopped = () => stopping.has(name) || (primeGeneration.get(name) ?? 0) !== generation || holdOf(name) !== null
+  // Held stopped (a backup, a restore), or locked and asleep: a request to a router Traefik has not dropped yet would start it
+  const stopped = () => stopping.has(name) || (primeGeneration.get(name) ?? 0) !== generation || holdOf(name) !== null || lockOf(name)?.asleep === true
   for (let i = 0; i < attempts; i++) {
     if (stopped()) return false
     const inFlight = primeInFlight.get(name) ?? new Set<Promise<unknown>>()
@@ -172,7 +173,7 @@ const ROUTER_GRACE_MS = 180_000
  * longer asleep by hand. */
 export function markWoken(name: string): void { wokenAt.set(name, Date.now()); clearSleptByHand(name) }
 
-type WakeResult = { result: 'not_found' | 'started' | 'in_progress' | 'outdated' | 'no_route' | 'limit' | 'held'; name?: string; from?: 'asleep' | 'deep_sleep'; refusal?: WakeRefusal; reason?: Hold['reason']; failed?: true }
+type WakeResult = { result: 'not_found' | 'started' | 'in_progress' | 'outdated' | 'no_route' | 'limit' | 'held' | 'locked'; name?: string; from?: 'asleep' | 'deep_sleep'; refusal?: WakeRefusal; reason?: Hold['reason']; failed?: true }
 
 /** A visit to a held sandbox: it waits, and the sandbox is woken once it is no longer held. Null when it is not held. */
 function heldVisit(name: string): WakeResult | null {
@@ -197,6 +198,10 @@ export async function wakeByHost(host: string, opts: { onStart?: (ok: boolean, n
   }
   // p9m's own Sablier session probe (primeSablierSession)
   const probe = host.toLowerCase().startsWith(`${rawNameOf(name) ?? name}-p9m-wake.`)
+  // Locked and asleep: before a hold, so that the visit has no one wake it after the backup. One that runs, or ran until
+  // its backup, is as any other
+  const lock = probe ? null : lockOf(name)
+  if (lock && (lock.asleep || holdOf(name)?.wasRunning === false)) return { result: 'locked', name }
   const held = probe ? null : heldVisit(name)
   if (held) return held
   if (startInProgress(name)) return { result: 'in_progress', name, from: startFrom(name) }
@@ -218,12 +223,15 @@ export async function wakeByHost(host: string, opts: { onStart?: (ok: boolean, n
     const from = live ? 'asleep' as const : 'deep_sleep' as const
     claim.setFrom(from)
     const composePath = `${sandboxParent(name)}/${name}/docker-compose.yml`
+    // Locked, and it does not run: it stays so. A settings change takes its container away for a moment: wait for that
+    if (lockOf(name)) { claim.release(); return startUnderWay(composePath) ? { result: 'in_progress', name } : { result: 'locked', name } }
     const owner = live?.owner ?? /^\s*p9m\.owner:\s*["']?([^"'\s]+)["']?\s*$/m.exec(fs.readFileSync(composePath, 'utf8'))?.[1] ?? 'admin'
     const { reserveWake } = await import('./quota')
     const reserved = await reserveWake(owner, name, live ? live.status : 'deep_sleep')
     if (!reserved.ok) { claim.release(); return { result: 'limit', name, refusal: reserved.refusal } }
     const s = slot = reserved
     if (isRemoving(name)) { claim.release(); s.release(); return { result: 'not_found' } } // a delete since
+    if (lockOf(name)) { claim.release(); s.release(); return { result: 'locked', name } } // locked since
     const heldSince = heldVisit(name)
     if (heldSince) { claim.release(); s.release(); return heldSince }
     markWoken(name)

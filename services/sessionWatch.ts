@@ -75,13 +75,13 @@ async function heal(name: string): Promise<void> {
   primeSablierSession(name, 150).catch(() => {})
 }
 
-async function stoppedNeverSleep(): Promise<{ name: string; since: string }[]> {
-  const [{ sleepSettingsOf }, { sleptByHand }, { holdOf }, { sablierStopping, wakeInProgress, isCreating }, { isRemoving }] = await Promise.all([
-    import('./sleepSettings'), import('./sleptByHand'), import('./hold'), import('./wake'), import('./removing')])
+export async function stoppedNeverSleep(): Promise<{ name: string; since: string }[]> {
+  const [{ sleepSettingsOf }, { sleptByHand }, { holdOf }, { lockOf }, { sablierStopping, wakeInProgress, isCreating }, { isRemoving }] = await Promise.all([
+    import('./sleepSettings'), import('./sleptByHand'), import('./hold'), import('./lock'), import('./wake'), import('./removing')])
   const out: { name: string; since: string }[] = []
   for (const { name, status } of await listManagedContainers()) {
     if (status !== 'exited' && status !== 'created') continue
-    if (sleepSettingsOf(name).idle_timeout !== 'off' || sleptByHand(name)) continue
+    if (sleepSettingsOf(name).idle_timeout !== 'off' || sleptByHand(name) || lockOf(name)) continue
     if (holdOf(name) !== null || sablierStopping(name) || wakeInProgress(name) || isCreating(name) || isRemoving(name)) continue
     const state = await getSandboxState(name)
     if (state && state.status !== 'running') out.push({ name, since: `${state.status} ${state.finishedAt} ${state.createdAt ?? ''}` })

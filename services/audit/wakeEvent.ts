@@ -2,7 +2,7 @@
 // once per wake that really starts, when the start has ended; wakes other events name (sandbox.start, a terminal, a
 // backup's resume) are not recorded again.
 import { recordEvent } from './index'
-import type { Actor, Channel, Detail } from './event'
+import type { Actor, Channel, Detail, Outcome } from './event'
 import { sandboxOwner } from './owner'
 
 export interface WakeCause {
@@ -32,18 +32,21 @@ export function cleanUserAgent(ua: string | null | undefined): string | undefine
 export const FAILED_EVERY_MS = 10 * 60_000
 /** Sandboxes remembered at most; the oldest are forgotten first */
 export const MAX_FAILING = 1000
-const failing = new Map<string, { at: number; left: number }>()
+type Counted = Map<string, { at: number; left: number }>
+const failing: Counted = new Map()
+/** Refused because the sandbox is locked: counted apart, so that neither hides the other */
+const refused: Counted = new Map()
 
 /** Sandboxes whose failures are being counted (tests). */
 export function failingCount(): number { return failing.size }
-export function _resetWakeFailures(): void { failing.clear() }
+export function _resetWakeFailures(): void { failing.clear(); refused.clear() }
 // Milliseconds that never step back: a wall clock set back must not keep a sandbox's failures unwritten
 let clock = (): number => performance.now()
 /** Another clock (tests); null: the default. */
 export function _setWakeClock(c: (() => number) | null): void { clock = c ?? (() => performance.now()) }
 
-/** Whether this failure is written, and how many were left out before it. */
-function failureToWrite(name: string, now: number): { write: boolean; left: number } {
+/** Whether this failure (or refusal) is written, and how many were left out before it. */
+function failureToWrite(failing: Counted, name: string, now: number): { write: boolean; left: number } {
   const last = failing.get(name)
   if (last && now - last.at < FAILED_EVERY_MS) { last.left++; return { write: false, left: 0 } }
   failing.delete(name)                                           // to the end: the Map's order is the age
@@ -53,12 +56,17 @@ function failureToWrite(name: string, now: number): { write: boolean; left: numb
 }
 
 /** Writes one sandbox.wake; never throws, never waits. ok: the start succeeded. */
-export function recordWake(name: string, ok: boolean, cause: WakeCause): void {
+export function recordWake(name: string, ok: boolean, cause: WakeCause): void { record(name, ok ? 'ok' : 'failed', cause) }
+
+/** A sandbox.wake that a lock refused (denied): what keeps trying to wake a locked sandbox. */
+export function recordRefusedWake(name: string, cause: WakeCause): void { record(name, 'denied', cause) }
+
+function record(name: string, outcome: Outcome, cause: WakeCause): void {
   try {
     let left = 0
-    if (ok) { left = failing.get(name)?.left ?? 0; failing.delete(name) }
+    if (outcome === 'ok') { left = failing.get(name)?.left ?? 0; failing.delete(name) }
     else {
-      const f = failureToWrite(name, clock())
+      const f = failureToWrite(outcome === 'denied' ? refused : failing, name, clock())
       if (!f.write) return
       left = f.left
     }
@@ -70,7 +78,7 @@ export function recordWake(name: string, ok: boolean, cause: WakeCause): void {
     const ua = cleanUserAgent(cause.userAgent)
     if (ua) detail.user_agent = ua
     void recordEvent({
-      action: 'sandbox.wake', outcome: ok ? 'ok' : 'failed', channel: cause.channel, actor: cause.actor,
+      action: 'sandbox.wake', outcome, channel: cause.channel, actor: cause.actor,
       ...(cause.ip && cause.ip !== 'unknown' ? { ip: cause.ip.slice(0, 100) } : {}),
       target: { kind: 'sandbox', name, ...(owner ? { owner } : {}) },
       detail,
@@ -78,8 +86,8 @@ export function recordWake(name: string, ok: boolean, cause: WakeCause): void {
   } catch { /* the audit log never gets in the way of a wake */ }
 }
 
-/** A start refused before anything started (the owner's limit, a backup's hold, a delete): no wake to record. */
+/** A start refused before anything started (the owner's limit, a backup's hold, a lock, a delete): no wake to record. */
 export function refusedStart(err: unknown): boolean {
   const code = (err as { code?: unknown } | null)?.code
-  return code === 'LIMIT' || code === 'HELD' || code === 'BAD_SWAP'
+  return code === 'LIMIT' || code === 'HELD' || code === 'LOCKED' || code === 'BAD_SWAP'
 }

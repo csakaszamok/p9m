@@ -182,6 +182,8 @@ describe('pages', () => {
     expect(page).toContain('<table class="grid audit-grid" role="table" aria-label="Audit events"><thead role="rowgroup"><tr role="row"><th role="columnheader">Time</th>')
     expect(page).toContain('<tbody role="rowgroup" data-audit-rows>')
     expect(page).toContain('href="/audit/export?format=csv"')
+    // For an auditor: straight to the controls (ISO 27001, SOC 2, NIS2) in the docs
+    expect(page).toContain('<a href="https://csakaszamok.github.io/p9m/latest/audit-log/#for-an-audit" target="_blank" rel="noopener">For auditors</a>')
     expect(page.indexOf('/assets/audit.js')).toBeGreaterThan(-1)
     expect(page.indexOf('/assets/audit.js')).toBeLessThan(page.indexOf('/assets/app.js'))
     expect((await asset(r('/assets/audit.js'))).status).toBe(200)

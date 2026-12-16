@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { CLONE_IMAGE } from '../../services/dockerFilter/p9mRules'
 // @ts-expect-error a plain .mjs script
-import { unpackScript, packArgs, SECRETS_IN_DOCKER_DATA, imageProblem, volumeExcludes, portsOfCopy, reportFailure } from '../../scripts/clone-sandbox.mjs'
+import { unpackScript, packArgs, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, reportFailure } from '../../scripts/clone-sandbox.mjs'
 
 // Running the script against a volume is covered by tests/clone-sandbox.sh (e2e)
 describe('the script that loads a copied volume', () => {
@@ -71,3 +71,11 @@ describe('a copy that fails on the way', () => {
   })
 })
 
+describe('copying a locked sandbox', () => {
+  it('not while it runs: the stop for the copy would leave it asleep; asleep it copies as any', () => {
+    const locked = { role: 'user', by: 'a@x', at: 'x' }
+    expect(lockProblem({ name: 'p9m-a', status: 'running', locked })).toMatch(/^p9m-a is locked: .*Unlock it first/)
+    expect(lockProblem({ name: 'p9m-a', status: 'deep_sleep', locked })).toBeNull()
+    expect(lockProblem({ name: 'p9m-a', status: 'running' })).toBeNull()
+  })
+})

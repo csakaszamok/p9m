@@ -204,6 +204,8 @@ table.grid tbody tr.selected { background: var(--selected) }
 /* Status: an ember dot in the list (running flickers, asleep breathes, deep sleep is ash),
    a glowing pill at the top of the details panel. Failed stays plainly red. */
 .status { display: inline-flex; align-items: center; gap: 8px }
+.lock-mark { display: inline-flex; align-items: baseline; gap: 4px; color: var(--muted-warm); font-size: 12.5px; white-space: nowrap }
+.lock-mark svg { width: 13px; height: 13px; fill: currentColor; flex: none; position: relative; top: 1.5px }
 .status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; flex: none }
 .status.running::before { background: radial-gradient(circle at 50% 60%, #fff3c4 0 18%, #ffb347 40%, #ff6a00 75%); box-shadow: 0 0 6px 2px rgba(255,120,20,.6); animation: ember-flicker 1.6s infinite ease-in-out }
 .status.exited::before, .status.starting::before, .status.creating::before { background: radial-gradient(circle at 50% 55%, #ff9a3c 0 25%, #c2410c 70%, #7a1f05); animation: ember-breathe 3.2s infinite ease-in-out }

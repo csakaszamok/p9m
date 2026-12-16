@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { writeFileAtomic } from '../atomicWrite'
 import { ownMountSource, resolveHostSandboxesDir } from '../docker'
 import { HOLD_FILE } from '../hold'
+import { LOCK_FILE } from '../lock'
 import { sandboxDir, sandboxesDir } from '../sandboxPaths'
 import type { BackupConfig } from './config'
 
@@ -301,7 +302,7 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
         return ['-v', `${v}:/data/${suffixId(v.slice(sandbox.length + 1))}:ro`]
       })
       const command = ['backup', '--json', '--quiet', '--host', hostId(backupId), ...tags.flatMap(t => ['--tag', tagOf(t)]),
-        '--exclude', SECRETS, ...VM_CACHES.flatMap(c => ['--exclude', c]), '--exclude', '/data/_config/ssh-host-keys', '--exclude', `/data/_config/${HOLD_FILE}`, '/data']
+        '--exclude', SECRETS, ...VM_CACHES.flatMap(c => ['--exclude', c]), '--exclude', '/data/_config/ssh-host-keys', '--exclude', `/data/_config/${HOLD_FILE}`, '--exclude', `/data/_config/${LOCK_FILE}`, '/data']
       await volumesExist(volumes)
       const config = `${await resolveHostSandboxesDir()}${dir.slice(sandboxesDir().length)}`
       // SYS_ADMIN: the overlay layers of a sandbox's Docker have trusted.* attributes

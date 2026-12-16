@@ -8,6 +8,7 @@ import { startAccessRefresher } from "./services/appAccess/traefik";
 import { internalOnly, internalListenAddress, INTERNAL_NETWORK, INTERNAL_PORT } from "./services/appAccess/internal";
 import { errorPage, ERROR_PAGE_PATH } from "./services/errorPage";
 import { startSessionWatch } from "./services/sessionWatch";
+import { startLockWatch } from "./services/lockWatch";
 import { startTrafficKeepAlive } from "./services/trafficKeepAlive";
 import { openSignInWarning } from "./services/allowlist";
 import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings } from "./services/configWarnings";
@@ -369,6 +370,8 @@ startDeepSleepScheduler();
 startAccessRefresher();
 // A running sandbox without a Sablier session (started outside p9m) would never sleep: open its session
 startSessionWatch();
+// A locked sandbox that fell asleep: its containers go, so that nothing starts it
+startLockWatch();
 startUsageSampler(10_000);
 startDiskSampler();
 // The topbar's GitHub star and fork counts: fetched now, so the first page has them

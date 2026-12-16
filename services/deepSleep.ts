@@ -6,6 +6,7 @@ import { parseDuration } from './duration'
 import { sandboxParent } from './sandboxPaths'
 import { rememberLastRunning } from './lastRunning'
 import { holdOf, resumeDone } from './hold'
+import { markAsleepNow } from './lock'
 import { keepLastPrune } from './sleepPrune'
 
 export type SandboxStateLike = SandboxState
@@ -60,6 +61,7 @@ async function takeDown(name: string): Promise<void> {
 export async function deepSleepNow(name: string): Promise<void> {
   resumeDone(name)
   await takeDownNow(name)
+  markAsleepNow(name) // a locked one: nothing starts it from here on
   console.log(`[deep-sleep] ${name} put into deep sleep on request`)
 }
 

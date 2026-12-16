@@ -17,6 +17,7 @@ export const openapi = {
     403: { description: 'Not with a token limited to one sandbox' },
     404: { description: 'Sandbox not found' },
     409: { description: 'The sandbox is being backed up or restored' },
+    423: { description: 'The sandbox is locked and asleep ({ error, reason: "locked" }): it is unlocked in Purgatorium, signed in' },
   },
 }
 
@@ -37,6 +38,7 @@ export default audited('POST sandboxes/[name]/docker-keys', async (req: Request)
     await regenerateCerts(name, sandbox.status === 'deep_sleep' ? { restart: async () => {} } : undefined)
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
+    if ((err as { code?: string }).code === 'LOCKED') return Response.json({ error: msg, reason: 'locked' }, { status: 423 })
     if ((err as { code?: string }).code === 'HELD') return Response.json({ error: msg }, { status: 409 })
     return Response.json({ error: `new certificates are in place, but the restart failed (${msg}): restart the sandbox` }, { status: 500 })
   }

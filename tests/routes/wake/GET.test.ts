@@ -11,6 +11,7 @@ vi.mock('../../../services/wake', () => ({
       : host.startsWith('bk-') ? { result: 'held', name: 'p9m-bk', reason: 'backup' }
       : host.startsWith('rs-') ? { result: 'held', name: 'p9m-rs', reason: 'restore' }
       : host.startsWith('rf-') ? { result: 'held', name: 'p9m-rf', reason: 'restore', failed: true }
+      : host.startsWith('lk-') || host.startsWith('own-lk') ? { result: 'locked', name: 'p9m-lk' }
       : host.startsWith('nr-') ? { result: 'no_route', name: 'p9m-nr' }
       : { result: 'not_found' }),
   movedAppHost: vi.fn((host: string) => host.startsWith('mv-') ? host.replace(/\.p9m\.dev$/, '.p9m.app') : null),
@@ -64,6 +65,23 @@ describe('GET /wake', () => {
     }
     expect(html).not.toContain('src="/assets/')
     expect(html).toContain('data-coal')
+  })
+
+  it('a locked sandbox: says so, and does not try again by itself', async () => {
+    const res = await handler(req('lk-web.lvh.me'))
+    expect(res.status).toBe(423)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    const html = await res.text()
+    expect(html).toContain('This sandbox is locked')
+    expect(html).toContain('p9m-lk')
+    expect(html).not.toContain('http-equiv="refresh"')
+    expect(html).not.toContain('<script')
+  })
+
+  it('a locked sandbox whose app is not public: sign-in first, its name not said', async () => {
+    const res = await handler(req('own-lk.lvh.me'))
+    expect(res.status).toBe(302)
+    expect(await res.text()).not.toContain('p9m-lk')
   })
 
   it('escapes the sandbox name in the waiting page', async () => {

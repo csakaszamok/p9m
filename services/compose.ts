@@ -2,6 +2,7 @@ import { exec } from 'node:child_process'
 import { promisify } from 'node:util'
 import path from 'node:path'
 import { assertNotHeld, holdIn } from './hold'
+import { assertNotSealed } from './lock'
 import { hasDocker } from './capabilities'
 import { NO_DOCKER } from './noDocker'
 
@@ -12,25 +13,31 @@ async function run(cmd: string): Promise<void> {
   if (stderr) process.stderr.write(stderr)
 }
 
-/** Starts under way, per compose file */
+/** Starts under way, per compose file (its resolved path: the callers build it in more than one way) */
 const starts = new Map<string, Set<Promise<void>>>()
 
-/** Everything that starts a sandbox's containers goes through here: refused (HeldError) while it is held. */
+/** Everything that starts a sandbox's containers goes through here: refused while it is held (HeldError), and once it is
+ * locked and asleep (LockedError). */
 async function startUnlessHeld(composePath: string, start: () => Promise<void>): Promise<void> {
+  assertNotSealed(composePath)
   assertNotHeld(composePath)
-  const underWay = starts.get(composePath) ?? new Set<Promise<void>>()
-  starts.set(composePath, underWay)
+  const key = path.resolve(composePath)
+  const underWay = starts.get(key) ?? new Set<Promise<void>>()
+  starts.set(key, underWay)
   const p = start()
   underWay.add(p)
   try { await p } finally {
     underWay.delete(p)
-    if (!underWay.size) starts.delete(composePath)
+    if (!underWay.size) starts.delete(key)
   }
 }
 
+/** Whether one is under way: its containers may be gone for a moment (composeUpService). */
+export function startUnderWay(composePath: string): boolean { return starts.has(path.resolve(composePath)) }
+
 /** A start that began before its sandbox was held ends first: it would bring containers up after the stop. */
 async function startsBeforeHold(composePath: string): Promise<void> {
-  if (holdIn(path.dirname(composePath))) await Promise.allSettled([...(starts.get(composePath) ?? [])])
+  if (holdIn(path.dirname(composePath))) await Promise.allSettled([...(starts.get(path.resolve(composePath)) ?? [])])
 }
 
 export function composeUp(composePath: string, pull: 'always' | 'missing' | 'never' = 'missing'): Promise<void> {

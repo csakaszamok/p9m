@@ -18,6 +18,7 @@ export const openapi = {
     401: { description: 'Unauthorized' },
     404: { description: 'Sandbox not found (or not one this token reaches)' },
     409: { description: 'Waking it is refused: at the owner\'s limit ({ error, reason, running }), or it is being backed up or restored' },
+    423: { description: 'The sandbox is locked and asleep ({ error, reason: "locked" }): it is unlocked in Purgatorium, signed in' },
     500: { description: 'The container did not start: error has the last lines' },
   },
 }
@@ -36,6 +37,7 @@ export default audited('POST sandboxes/[name]/claude-code', async (req: Request)
     const e = err as { code?: string; refusal?: { reason: string; limit: number; running: string[] } }
     const msg = err instanceof Error ? err.message : String(err)
     if (e.code === 'LIMIT' && e.refusal) return Response.json({ error: msg, reason: e.refusal.reason, limit: e.refusal.limit, running: e.refusal.running }, { status: 409, headers })
+    if (e.code === 'LOCKED') return Response.json({ error: msg, reason: 'locked' }, { status: 423, headers })
     if (e.code === 'HELD') return Response.json({ error: msg }, { status: 409, headers })
     const tail = errorTail(err)
     console.error(`[claude-code] ${name} did not start: ${tail}`)

@@ -2,7 +2,7 @@
 
 Purgatorium records who did what on the server: who got access and who lost it, who moved data out of a sandbox or into it, who changed a sandbox, and the attempts that were refused. Each event is one line of JSON in `data/audit/`, and each line carries the hash of the line before it, so a changed, removed or reordered line shows when the chain is checked. The admin reads, filters and exports it; a sandbox's owner reads the events about their sandbox.
 
-It is on by default (`AUDIT_LOG`). It is evidence you can show in an audit (ISO 27001, SOC 2, a customer's questionnaire, see [For an audit](#for-an-audit)); it does not make the server or your company compliant with anything by itself.
+It is on by default (`AUDIT_LOG`). It is evidence you can show in an audit (ISO 27001, SOC 2, NIS2, a customer's questionnaire, see [For an audit](#for-an-audit)); it does not make the server or your company compliant with anything by itself.
 
 ## What it is for
 
@@ -43,6 +43,9 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `sandbox.stop` | It is put to sleep through the API or the UI |
 | `sandbox.restart` | It is restarted |
 | `sandbox.deep_sleep` | It is put into deep sleep through the API or the UI |
+| `sandbox.lock` | It is locked, in the panel or on its owner's page: once it sleeps, nothing wakes it |
+| `sandbox.unlock` | It is unlocked |
+| `sandbox.lock.enforced` | A locked, sleeping sandbox was started by something other than Purgatorium, and was taken down again (recorded as `system`) |
 | `sandbox.app_names.update` | The admin grants or changes its app names (`names`) |
 | `sandbox.ports.update` | A VM sandbox's declared ports are replaced (`ports`: how many at each level, then each as `name:port/type` and who may open it, `public`, `domain`, `owner` or `invited(n)` with the number invited, the most open first, e.g. `1 public, 2 owner: web:8080/http public, …`; `none` for an empty list) |
 | `sandbox.app_ticket.create` | A one-time link to one of its non-public apps is made (`app`) |
@@ -54,7 +57,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `sandbox.ssh_key.read` | Its generated SSH private key is downloaded |
 | `sandbox.ssh_key.create` | Its SSH key is generated |
 | `sandbox.claude_code.start` | Its claude-code container is started for the Claude desktop app (`woke`: this call woke the sandbox first) |
-| `sandbox.wake` | A sleeping sandbox is woken by something other than the calls above: a web request to one of its addresses (`by` `web`; the signed-in visitor when its app is not public, else `anonymous`; `address` the host asked for, `from` `asleep` or `deep_sleep`, `user_agent` cut to 200 characters), an SSH or TCP connection (`by` `ssh` or `tcp`, `address` the name asked for), or Purgatorium starting a never-sleeping sandbox that something else stopped (`by` `session watch`, as `system`). Once per wake that starts, written when the start has ended, and only by whoever started it first: a wake under way by any path (a request, a connection, **Wake** in the panel, the session watch, a backup's resume), a waiting page's reloads, a running sandbox, a limit or a backup's hold write nothing. A start that keeps failing is `failed` at most once per sandbox every 10 minutes; the next one, failed or ok, says how many failed attempts were left out (`attempts`). Never the path, the query or a cookie. See [What keeps waking my sandbox?](sleep-wake.md#what-keeps-waking-my-sandbox) |
+| `sandbox.wake` | A sleeping sandbox is woken by something other than the calls above: a web request to one of its addresses (`by` `web`; the signed-in visitor when its app is not public, else `anonymous`; `address` the host asked for, `from` `asleep` or `deep_sleep`, `user_agent` cut to 200 characters), an SSH or TCP connection (`by` `ssh` or `tcp`, `address` the name asked for), or Purgatorium starting a never-sleeping sandbox that something else stopped (`by` `session watch`, as `system`). Once per wake that starts, written when the start has ended, and only by whoever started it first: a wake under way by any path (a request, a connection, **Wake** in the panel, the session watch, a backup's resume), a waiting page's reloads, a running sandbox, a limit or a backup's hold write nothing. A start that keeps failing is `failed` at most once per sandbox every 10 minutes; the next one, failed or ok, says how many failed attempts were left out (`attempts`). Never the path, the query or a cookie. See [What keeps waking my sandbox?](sleep-wake.md#what-keeps-waking-my-sandbox). A wake a [lock](sleep-wake.md#locking-a-sandbox) refused is `denied`, at most one per sandbox in 10 minutes (`attempts`: how many were left out) |
 | `sandbox.mount.add` | The admin mounts a host folder into it (`host`, `target`, `mode`) |
 | `sandbox.mount.remove` | The admin unmounts one (`target`) |
 | `sandbox.registry.delete` | A version of one of its images is deleted from the registry (`repository`, `digest`) |
@@ -118,7 +121,7 @@ One JSON object per line:
 | `seq` | Counts up from 1 for the life of the log, across files |
 | `at` | When, in UTC, ISO 8601 with milliseconds, by the server's clock |
 | `action` | What, from the table above |
-| `outcome` | `ok`; `denied` for 401 and 403; `failed` for any other status of 400 or more, or an error |
+| `outcome` | `ok`; `denied` for 401, 403 and 423 (the sandbox is locked); `failed` for any other status of 400 or more, or an error |
 | `status` | The HTTP status, when the event is a request that answered |
 | `channel` | `api` (the web UI, the API, the browser terminal), `mcp`, `script` or `system` |
 | `actor` | Who: `{ sub, role, via, token_id, scope }`. `sub` is an e-mail address, `admin`, `system` (Purgatorium's own work) or `anonymous` (nobody identified); `via` is `session`, `token`, `admin-token`, `user-session` (the owner's browser session on the pages users have), `one-time` (a code or a single-use link) or `registry-password`; `token_id` is the token's id, never the token; `scope` the sandbox a token is limited to |
@@ -240,5 +243,6 @@ How the log relates to the controls auditors usually ask about. It gives the rec
 | ISO 27001:2022 A 8.17, clock synchronization | Times in UTC from the server's clock | Keep the host's clock synchronized (NTP), and its collector's |
 | SOC 2 CC6, logical access | Tokens, SSH keys, Docker keys, sign-ins, device approvals and the admin's work on users' sandboxes, each with its actor | Grant and review access by your own process; use the log as evidence of it |
 | SOC 2 CC7, system operations | A trail of changes and data movements, failed and refused ones included; a write that failed, a torn line and a gap in forwarding are themselves recorded. A period with `AUDIT_LOG=off` is not: it shows only as a gap in time between two events, and the container's log has the warning from that start | Watch it, investigate and respond; keep evidence that you did |
+| NIS2 (Directive (EU) 2022/2555) Article 21(2)(b), incident handling; for the entities under Implementing Regulation (EU) 2024/2690, its Annex, point 3.2, monitoring and logging | Of the events point 3.2.3 lists: access and sign-ins, permissions given out and taken back, the work of administrative accounts, changes to sandboxes and backups. Kept for a set period (`AUDIT_KEEP`), with a hash chain that shows changes | Everything else on that list (network traffic, the host, the stopping of a log: `AUDIT_LOG=off` is only in the container's log); review the log and set alarms; back it up and keep it from being changed; synchronize clocks; report significant incidents (Article 23) |
 
 What it does not cover, for the same audit: what happens inside a sandbox, the host itself (its own logs, SSH, sudo), and the Docker filter's refusals (in `docker compose logs docker-filter`). A hostile admin, or an intruder with root on the host, can rewrite the files; only forwarding, or a hash kept elsewhere, shows that.

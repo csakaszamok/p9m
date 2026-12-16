@@ -387,7 +387,7 @@ export const AUDIT_VIEW_BODY = `
     <span class="audit-check"><span class="audit-chain muted" data-audit-chain role="status">checking the chain…</span> <button type="button" class="link" data-audit-retry hidden>Retry</button></span>
     <span class="audit-export"><span class="muted">Export</span> <a href="/audit/export?format=jsonl" data-audit-export="jsonl" download>JSONL</a> <a href="/audit/export?format=csv" data-audit-export="csv" download>CSV</a></span>
   </div>
-  <p class="muted">Who did what, newest first. A row opens the whole event. From and To are days in UTC; times below are yours.</p>
+  <p class="muted">Who did what, newest first. A row opens the whole event. From and To are days in UTC; times below are yours. <a href="https://csakaszamok.github.io/p9m/latest/audit-log/#for-an-audit" target="_blank" rel="noopener">For auditors</a>: what it covers for ISO 27001, SOC 2 and NIS2.</p>
   <form class="audit-filter" data-audit-filter>
     <label>From<input type="date" name="from"></label>
     <label>To<input type="date" name="to"></label>

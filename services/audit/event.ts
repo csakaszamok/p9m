@@ -32,8 +32,8 @@ export function hashOf(prev: string, withoutHash: Omit<AuditEvent, 'hash'>): str
   return createHash('sha256').update(prev + '\n' + canonical(withoutHash)).digest('hex')
 }
 
-// 401 and 403 are denied; any other status of 400 or more is failed.
+// 401, 403 and 423 (locked) are denied; any other status of 400 or more is failed.
 export function outcomeOf(status: number): Outcome {
-  if (status === 401 || status === 403) return 'denied'
+  if (status === 401 || status === 403 || status === 423) return 'denied'
   return status >= 400 ? 'failed' : 'ok'
 }

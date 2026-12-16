@@ -134,6 +134,11 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'sablier-wake.sh'
         run: bash tests/sablier-wake.sh
 
+      - name: tests/lock.sh (a locked sandbox stays asleep whatever asks)
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'lock.sh'
+        timeout-minutes: 20
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/lock.sh
+
       - name: tests/archive.sh
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'archive.sh'
         # The archive under opt/ is written by root (Purgatorium runs in a container)

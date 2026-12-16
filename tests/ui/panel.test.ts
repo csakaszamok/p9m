@@ -1217,3 +1217,57 @@ describe('portsFromForm (what Save sends)', () => {
     ])
   })
 })
+
+describe('a locked sandbox', () => {
+  const lock = { role: 'user', by: 'ann@x.test', at: '2026-10-04T14:00:00Z' }
+  const asleep = { ...running, status: 'exited', stops_at: null, usage: null }
+  const head = (s: object, c: object = ctx) => /<div class="panel-head">[\s\S]*?(?=<div class="tabs")/.exec(P.renderPanel(s, c))![0]
+  const acts = (s: object, c?: object) => [...head(s, c).matchAll(/data-act="([^"]+)"/g)].map(m => m[1]).filter(a => a !== 'keep-awake')
+
+  it('the buttons, by state', () => {
+    expect(acts(running)).toEqual(['terminal', 'logs', 'stop', 'lock'])
+    expect(acts(asleep)).toEqual(['start', 'logs', 'lock'])
+    expect(acts({ ...asleep, status: 'deep_sleep' })).toEqual(['start', 'lock'])
+    expect(acts({ ...running, locked: lock })).toEqual(['terminal', 'logs', 'stop', 'unlock'])
+    expect(acts({ ...asleep, locked: lock })).toEqual(['unlock'])
+    expect(acts({ ...asleep, status: 'deep_sleep', locked: lock })).toEqual(['unlock'])
+    expect(acts({ ...asleep, status: 'starting' })).toEqual([])
+  })
+  it('Simple: Sleep or Wake as before, and Unlock when it is locked', () => {
+    const simple = { ...ctx, simple: true }
+    expect(acts(running, simple)).toEqual(['stop'])
+    expect(acts(asleep, simple)).toEqual(['start'])
+    expect(acts({ ...asleep, locked: lock }, simple)).toEqual(['unlock'])
+  })
+  it("an admin's lock has no Unlock for who is none", () => {
+    const admins = { role: 'admin', at: lock.at }
+    expect(acts({ ...asleep, locked: admins }, { ...ctx, isAdmin: false })).toEqual([])
+    expect(head({ ...asleep, locked: admins }, { ...ctx, isAdmin: false })).toContain('Locked by an admin')
+    expect(acts({ ...asleep, locked: { ...admins, by: 'boss@x.test' } })).toEqual(['unlock'])
+  })
+  it('says who locked it and what that means, in words', () => {
+    expect(head({ ...running, locked: lock })).toMatch(/Locked by ann@x\.test on .*once it sleeps, nothing wakes it/)
+    const html = head({ ...asleep, locked: lock })
+    expect(html).toMatch(/Locked by ann@x\.test on .*nothing wakes it until it is unlocked/)
+    expect(html).not.toContain('opening an app wakes it')
+    expect(P.renderPanel({ ...asleep, locked: lock }, ctx)).not.toContain('opening one wakes the sandbox')
+    expect(head({ ...asleep, locked: { ...lock, by: '<b>x' } })).not.toContain('<b>x')
+  })
+  it('a lock with no name or time (its file is damaged)', () => {
+    expect(head({ ...asleep, locked: { role: 'admin', at: '' } })).toMatch(/Locked by an admin: /)
+  })
+  it('the mark beside the status: a padlock and the word', () => {
+    expect(P.lockMark({ locked: lock })).toContain('locked')
+    expect(P.lockMark({})).toBe('')
+    expect(head({ ...asleep, locked: lock })).toContain(P.lockMark({ locked: lock }))
+  })
+  it('no Wake in any tab once it sleeps', () => {
+    const html = P.renderPanel({ ...asleep, status: 'deep_sleep', locked: lock }, ctx)
+    expect(html).not.toContain('data-act="start"')
+    expect(panelOf(html, 'files')).toContain('locked: unlock it')
+  })
+  it('the list finds it by "locked"', () => {
+    expect(P.matchesFilter({ ...asleep, locked: lock }, 'locked')).toBe(true)
+    expect(P.matchesFilter(asleep, 'locked')).toBe(false)
+  })
+})
