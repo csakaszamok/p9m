@@ -28,7 +28,7 @@ const { CLIENT_IP_HEADER, requestAddress } = await import('../../../services/cli
 const { clientAddress } = await import('../../../services/loginGuard')
 const audit = await import('../../../services/audit/index')
 const { sandboxOwner } = await import('../../../services/audit/owner')
-const { recordWake, cleanUserAgent, _resetWakeFailures } = await import('../../../services/audit/wakeEvent')
+const { recordWake, cleanUserAgent, _resetWakeFailures, _setWakeClock } = await import('../../../services/audit/wakeEvent')
 const { _resetTraefikAddresses } = await import('../../../services/loginGuard')
 // No DNS lookup of Traefik here: today's rule (a private peer's X-Forwarded-For) stays
 _resetTraefikAddresses(async () => { throw new Error('no Traefik here') })
@@ -170,15 +170,32 @@ describe('recordWake', () => {
   afterEach(() => vi.useRealTimers())
 
   it('a start that keeps failing: one failed event per sandbox per 10 minutes, then how many were left out', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    for (let i = 0; i < 4; i++) recordWake('p9m-shop', false, { ...cause, by: i % 2 ? 'tcp' : 'web' })
-    recordWake('p9m-other', false, cause)
-    vi.setSystemTime(Date.now() + 10 * 60_000)
-    recordWake('p9m-shop', false, cause)
-    recordWake('p9m-shop', false, cause)
+    let mono = 0
+    _setWakeClock(() => mono)
+    try {
+      for (let i = 0; i < 4; i++) recordWake('p9m-shop', false, { ...cause, by: i % 2 ? 'tcp' : 'web' })
+      recordWake('p9m-other', false, cause)
+      mono += 10 * 60_000
+      recordWake('p9m-shop', false, cause)
+      recordWake('p9m-shop', false, cause)
+    } finally { _setWakeClock(null) }
     const evs = await log.events()
     expect(evs.map(e => [e.target?.name, e.outcome, e.detail?.attempts])).toEqual([
       ['p9m-shop', 'failed', undefined], ['p9m-other', 'failed', undefined], ['p9m-shop', 'failed', 3]])
+  })
+
+  it('counts its 10 minutes on a clock that never steps back', async () => {
+    let mono = 0
+    _setWakeClock(() => mono)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      recordWake('p9m-shop', false, cause)
+      recordWake('p9m-shop', false, cause)
+      vi.setSystemTime(Date.now() - 30 * 24 * 3_600_000)
+      mono += 10 * 60_000
+      recordWake('p9m-shop', false, cause)
+    } finally { _setWakeClock(null) }
+    expect((await log.events()).map(e => [e.outcome, e.detail?.attempts])).toEqual([['failed', undefined], ['failed', 1]])
   })
 
   it('a success in between starts over', async () => {

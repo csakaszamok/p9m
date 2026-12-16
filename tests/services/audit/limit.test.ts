@@ -9,7 +9,7 @@ const denied = (ip: string, action = 'registry.login'): EventInput => ({ action,
 function limiter(start = Date.UTC(2026, 11, 16, 10)) {
   let t = start
   const written: EventInput[] = []
-  const l = new AuditLimiter(e => { written.push(e) }, () => t)
+  const l = new AuditLimiter(e => { written.push(e) }, () => t, () => t)
   return { l, written, at: (ms: number) => { t = start + ms }, limited: () => written.filter(e => e.action === 'audit.limited') }
 }
 
@@ -89,3 +89,20 @@ describe('AuditLimiter', () => {
     expect(written).toHaveLength(PER_ADDRESS + 1)
   })
 })
+
+describe('AuditLimiter and the clock', () => {
+  it('counts its windows on a clock that never steps back: a wall clock stepped back 30 days does not keep an address limited', () => {
+    let mono = 0, wall = Date.UTC(2026, 11, 16, 10)
+    const written: EventInput[] = []
+    const l = new AuditLimiter(e => { written.push(e) }, () => mono, () => wall)
+    for (let i = 0; i < PER_ADDRESS + 5; i++) l.record(denied('203.0.113.9'))
+    expect(written).toHaveLength(PER_ADDRESS)
+    wall -= 30 * 24 * 3_600_000
+    mono += LIMIT_WINDOW_MS + 1
+    l.record(denied('203.0.113.9'))
+    expect(written.map(e => e.action)).toEqual([...Array(PER_ADDRESS).fill('registry.login'), 'audit.limited', 'registry.login'])
+    // since is the wall time the window started
+    expect(written[PER_ADDRESS].detail).toEqual({ action: 'registry.login', count: 5, since: '2026-12-16T10:00:00.000Z' })
+  })
+})
+

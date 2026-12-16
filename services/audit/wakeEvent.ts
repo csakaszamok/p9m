@@ -37,6 +37,10 @@ const failing = new Map<string, { at: number; left: number }>()
 /** Sandboxes whose failures are being counted (tests). */
 export function failingCount(): number { return failing.size }
 export function _resetWakeFailures(): void { failing.clear() }
+// Milliseconds that never step back: a wall clock set back must not keep a sandbox's failures unwritten
+let clock = (): number => performance.now()
+/** Another clock (tests); null: the default. */
+export function _setWakeClock(c: (() => number) | null): void { clock = c ?? (() => performance.now()) }
 
 /** Whether this failure is written, and how many were left out before it. */
 function failureToWrite(name: string, now: number): { write: boolean; left: number } {
@@ -54,7 +58,7 @@ export function recordWake(name: string, ok: boolean, cause: WakeCause): void {
     let left = 0
     if (ok) { left = failing.get(name)?.left ?? 0; failing.delete(name) }
     else {
-      const f = failureToWrite(name, Date.now())
+      const f = failureToWrite(name, clock())
       if (!f.write) return
       left = f.left
     }

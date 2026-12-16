@@ -15,14 +15,15 @@ export const ALL_ADDRESSES = 600
 export const MAX_ADDRESSES = 2000
 const FLUSH_EVERY_MS = 60_000
 
-interface Count { action: string; ip?: string; start: number; n: number; left: number }
+// start: on the clock that never steps back (windows); since: the wall time it started (the event says it)
+interface Count { action: string; ip?: string; start: number; since: number; n: number; left: number }
 
 export class AuditLimiter {
   private byKey = new Map<string, Count>()
-  private all = { start: 0, n: 0, left: new Map<string, number>() }
+  private all = { start: -Infinity, since: 0, n: 0, left: new Map<string, number>() }
   private timer: ReturnType<typeof setInterval> | null = null
 
-  constructor(private write: (e: EventInput) => void, private now: () => number = Date.now) {}
+  constructor(private write: (e: EventInput) => void, private now: () => number = () => performance.now(), private wall: () => number = Date.now) {}
 
   /** Writes the event, or counts it when its address and action, or all addresses, are over their limit. */
   record(e: EventInput): void {
@@ -37,7 +38,7 @@ export class AuditLimiter {
     if (this.all.n >= ALL_ADDRESSES && !firstSignIn) { this.countAll(e.action); return }
     if (!c) {
       if (this.byKey.size >= MAX_ADDRESSES) { this.countAll(e.action); return }
-      c = { action: e.action, ...(e.ip ? { ip: e.ip } : {}), start: t, n: 0, left: 0 }
+      c = { action: e.action, ...(e.ip ? { ip: e.ip } : {}), start: t, since: this.wall(), n: 0, left: 0 }
       this.byKey.set(key, c)
       this.arm()
     }
@@ -56,7 +57,7 @@ export class AuditLimiter {
   /** Forgets every count, writing nothing (tests). */
   reset(): void {
     this.byKey.clear()
-    this.all = { start: 0, n: 0, left: new Map() }
+    this.all = { start: -Infinity, since: 0, n: 0, left: new Map() }
     if (this.timer) { clearInterval(this.timer); this.timer = null }
   }
 
@@ -72,12 +73,12 @@ export class AuditLimiter {
 
   private rollAll(t: number): void {
     if (t - this.all.start < LIMIT_WINDOW_MS) return
-    for (const [action, count] of this.all.left) this.limited(action, count, this.all.start)
-    this.all = { start: t, n: 0, left: new Map() }
+    for (const [action, count] of this.all.left) this.limited(action, count, this.all.since)
+    this.all = { start: t, since: this.wall(), n: 0, left: new Map() }
   }
 
   private close(c: Count): void {
-    if (c.left) this.limited(c.action, c.left, c.start, c.ip)
+    if (c.left) this.limited(c.action, c.left, c.since, c.ip)
   }
 
   private limited(action: string, count: number, since: number, ip?: string): void {
