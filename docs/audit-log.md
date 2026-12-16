@@ -135,7 +135,7 @@ The files are `data/audit/YYYY-MM.jsonl`, one per UTC month (`/app/data/audit` i
 
 ## Reading and exporting
 
-**The admin, in the web UI:** Settings → **Audit log** (`/settings/audit`, in the Advanced view). A filter row (from, to, who, action, target, IP, outcome), a table of time, who, action, target and outcome, newest first; a row opens the whole event. The line at the top says whether the chain is whole. **Export** gives the filtered events as JSONL or CSV. On a sandbox's panel, the **Details** tab has an **Activity** list of its latest events, with a link to the rest.
+**The admin, in the web UI:** Settings → **Audit log** (`/settings/audit`, in the Advanced view). A filter row (from, to, who, action, target, IP, outcome), a table of time, who, action, target and outcome, newest first; a row opens the whole event. Who, action, target and IP find any part of the value, case ignored (`delete`, `anna`); in quotes the whole value (`"p9m-shop"`). Successful looks at the log itself (`audit.read`, `audit.verify`, `sandbox.audit.read`) are left out until **Show views of the audit log** is checked or the action field names `audit`; they are recorded all the same, and refused ones and exports always show. The line at the top says whether the chain is whole. **Export** gives the filtered events as JSONL or CSV, with the same ones left out: for a file with every event, check the box first. On a sandbox's panel, the **Details** tab has an **Activity** list of its latest events, with a link to the rest.
 
 **The admin, over the API** (with `ADMIN_TOKEN`, or as MCP tools `read_audit_log` and `verify_audit_log`):
 
@@ -146,7 +146,7 @@ curl -H "Authorization: Bearer $ADMIN_TOKEN" "https://p9m.example.com/audit?acti
 curl -H "Authorization: Bearer $ADMIN_TOKEN" -o audit.jsonl "https://p9m.example.com/audit/export?format=jsonl"
 ```
 
-The filters are `from` and `to` (a date, or an ISO time; dates are UTC days), `actor`, `action` (exact, or a prefix ending with a dot: `token.`), `target`, `owner`, `outcome` and `ip`. Over MCP a page holds at most 100 events (a tool's answer is cut beyond 100 000 bytes); `next_before` gives the next. The export has no MCP tool. If reading the files fails midway, the download fails instead of ending short, and `[audit] export failed: …` is in the container's log.
+The filters are `from` and `to` (a date, or an ISO time; dates are UTC days), `actor`, `action` (exact, or a prefix ending with a dot: `token.`), `target`, `owner`, `outcome` and `ip`. With `match=contains`, `actor`, `action`, `target`, `owner` and `ip` match any part of the value, case ignored, and a value in double quotes the whole; `views=hide` leaves out the successful looks at the log itself, unless `action` names `audit`. Without these two every filter is exact and nothing is left out. Over MCP a page holds at most 100 events (a tool's answer is cut beyond 100 000 bytes); `next_before` gives the next. The export has no MCP tool. If reading the files fails midway, the download fails instead of ending short, and `[audit] export failed: …` is in the container's log.
 
 The JSONL export holds the events field for field as they are in the file. The CSV is for reading in a spreadsheet: a value that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a `'` in front so that a spreadsheet does not run it as a formula, and it leaves out `v`, `prev` and the actor's `role` and `scope`. Only the JSONL can be checked against the chain.
 

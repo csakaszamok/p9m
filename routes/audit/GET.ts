@@ -10,7 +10,7 @@ export const openapi = {
   description: 'Each event: seq, at, action, outcome (ok, denied, failed), status, channel (api, mcp, script, system), actor { sub, role, via, token_id, scope }, ip, target { kind, name, owner }, detail, prev, hash. Next page: before = next_before. The whole filtered set as a file: GET /audit/export.',
   tags: ['audit'],
   security: [{ bearerAuth: [] }],
-  parameters: [P.from, P.to, P.actor, P.action, P.target, P.owner, P.outcome, P.ip, P.before, P.limit],
+  parameters: [P.from, P.to, P.actor, P.action, P.target, P.owner, P.outcome, P.ip, P.match, P.views, P.before, P.limit],
   responses: {
     200: { description: '{ events, next_before: the next page\'s before, or null, head: { seq, hash } of the newest event written, or null }' },
     400: { description: 'A filter or paging value that is not one' },

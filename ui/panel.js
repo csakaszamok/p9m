@@ -106,6 +106,76 @@
     return `<span${d.over ? ' class="warn"' : ''} title="${esc(title)}">${d.over ? '⚠ ' : ''}${fmtBytes(d.used)}</span>`
   }
 
+  // ---------- sortable tables: a column is { label, value(row), desc, cls, title } ----------
+  // value: what it sorts by (a column without one does not sort); desc: its first click puts the largest first.
+  // sort is { key: a column's label, desc }, or null for the table's own order.
+  const timeValue = iso => { const d = iso ? parseCreated(iso) : null; return d ? d.getTime() : null }
+  const compare = (a, b) => typeof a === 'string' && typeof b === 'string'
+    ? a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+    : a < b ? -1 : a > b ? 1 : 0
+
+  /** The rows in the sort's order, a new list; those without a value last both ways, equal ones in the order they came. */
+  function sortRows(rows, cols, sort) {
+    const col = sort && cols.find(c => c.label === sort.key && c.value)
+    if (!col) return rows
+    const none = v => v === null || v === undefined || v === '' || Number.isNaN(v)
+    return rows.map(row => [row, col.value(row)])
+      .sort(([, a], [, b]) => none(a) || none(b) ? Number(none(a)) - Number(none(b)) : sort.desc ? compare(b, a) : compare(a, b))
+      .map(([row]) => row)
+  }
+  /** After a click on a column's head: its own direction first, then the other way round, then the table's own order. */
+  function nextSort(sort, key, descFirst) {
+    if (!sort || sort.key !== key) return { key, desc: descFirst }
+    return sort.desc === descFirst ? { key, desc: !descFirst } : null
+  }
+  /** A table's head; a column that sorts is a button (data-sort, ui/app.js). */
+  function headRow(table, cols, sort) {
+    return `<tr>${cols.map(c => {
+      const attrs = `${c.cls ? ` class="${c.cls}"` : ''}${c.title ? ` title="${esc(c.title)}"` : ''}`
+      if (!c.value) return `<th${attrs}>${esc(c.label)}</th>`
+      const on = sort && sort.key === c.label
+      return `<th${attrs}${on ? ` aria-sort="${sort.desc ? 'descending' : 'ascending'}"` : ''}><button type="button" class="sort" data-sort="${table}" data-sort-key="${esc(c.label)}"${c.desc ? ' data-sort-desc' : ''}>${esc(c.label)}</button></th>`
+    }).join('')}</tr>`
+  }
+  const STATUS_ORDER = ['creating', 'running', 'exited', 'deep_sleep']
+  /** Failed to start first, then running, asleep, deep sleep; a status not known here last */
+  const statusValue = s => {
+    if (s.start_error) return -1
+    const i = STATUS_ORDER.indexOf(s.status === 'created' ? 'exited' : s.status)
+    return i < 0 ? STATUS_ORDER.length : i
+  }
+  const ownerName = o => (o || 'admin') === 'admin' ? 'admin API' : o
+  const diskValue = s => s.disk ? s.disk.used : null
+  /** The sandbox list's columns. Simple view hides those of class adv, the open drawer those of class side (style.css) */
+  function sandboxColumns(view, shortName) {
+    return [
+      { label: 'Name', value: s => shortName(s.name) },
+      ...(view === 'all' ? [{ label: 'Owner', value: s => ownerName(s.owner) }] : []),
+      { label: 'Status', value: statusValue },
+      // The soonest first; never (off) after every time
+      { label: 'Sleeps in', value: s => s.idle_timeout === 'off' ? Infinity : s.status !== 'running' ? null : s.stops_at ? timeValue(s.stops_at) : s.going_to_sleep ? 0 : null },
+      { label: 'Deep sleep in', cls: 'adv side', value: s => s.deep_sleep_after === 'off' ? Infinity : s.status === 'exited' || s.status === 'created' ? timeValue(s.deep_sleep_at) : null },
+      { label: 'CPU · Mem', cls: 'adv side', desc: true, title: 'Sorts by CPU', value: s => s.status === 'running' && s.usage && s.limits ? s.usage.cpu / s.limits.cpus : null },
+      { label: 'Disk', desc: true, value: diskValue },
+      { label: 'Template', cls: 'adv side', value: s => [s.runtime, s.template].filter(Boolean).join(' · ') },
+      { label: 'Created', cls: 'side', desc: true, value: s => timeValue(s.created_at) },
+    ]
+  }
+  function tokenColumns(isAdmin, shortName) {
+    return [
+      { label: 'Name', value: t => t.name }, { label: 'Token' },
+      ...(isAdmin ? [{ label: 'Owner', value: t => t.owner }] : []),
+      { label: 'Access', value: t => t.kind === 'creator' ? 'Claude desktop' : t.sandbox ? shortName(t.sandbox) : 'all sandboxes' },
+      { label: 'Created', desc: true, value: t => timeValue(t.created_at) },
+      { label: 'Expires', value: t => t.expires_at ? timeValue(t.expires_at) : Infinity },
+      { label: 'Last used', desc: true, value: t => timeValue(t.last_used_at) }, { label: '' },
+    ]
+  }
+  const SSH_KEY_COLUMNS = [
+    { label: 'Name', value: k => k.name }, { label: 'Type', value: k => k.type }, { label: 'Fingerprint' },
+    { label: 'Added', desc: true, value: k => timeValue(k.created_at) }, { label: '' },
+  ]
+
   const firstLabel = host => String(host).toLowerCase().split('.')[0].split(':')[0]
 
   /** One row per app link, with the TLS TCP address of the same port; TCP addresses without a link get their own row. */
@@ -518,15 +588,27 @@
       : `<p class="muted">The last upkeep went well, ${when(u.at)}.</p>`
     // Measured after each upkeep: the overview never runs restic
     const storage = b.storage ? `<p>Storage: ${fmtBytes(b.storage.size)} <span class="muted">(measured ${when(b.storage.measured_at)})</span></p>` : ''
-    const rows = list.map(s => {
+    const sorts = ctx.sorts || {}
+    const plain = n => ctx.shortName ? ctx.shortName(n) : n
+    const cols = [
+      { label: 'Sandbox', value: s => plain(s.name) }, { label: 'Owner', value: s => ownerName(s.owner) },
+      { label: 'Backups', value: s => s.backup && s.backup.enabled ? 0 : 1 },
+      { label: 'Last success', desc: true, value: s => timeValue(s.backup && s.backup.last_success) }, { label: '' },
+    ]
+    const deletedCols = [
+      { label: 'Sandbox', value: d => plain(d.name) }, { label: 'Owner', value: d => ownerName(d.owner) },
+      { label: 'Deleted', desc: true, value: d => timeValue(d.deleted_at) }, { label: 'Kept until', value: d => timeValue(d.kept_until) },
+      { label: 'Backups', desc: true, value: d => Number(d.backups) }, { label: '' },
+    ]
+    const rows = sortRows(list, cols, sorts['ov-backups']).map(s => {
       const k = s.backup || {}
       return `<tr><td>${name(s.name)}</td><td>${owner(s.owner)}</td>${k.enabled ? '<td>On</td>' : '<td class="muted">Off</td>'}<td${k.last_success ? '' : ' class="muted"'}>${k.last_success ? when(k.last_success) : '—'}</td><td${k.problem ? ' class="warn"' : k.note ? ' class="muted"' : ''}>${k.problem ? `⚠ ${localTimes(k.problem)}` : k.note ? esc(k.note) : ''}</td></tr>`
     }).join('')
     // The admin's own are restored on the Backups page (/backups), which the admin's session reaches too; another's by its owner
-    const deleted = (b.deleted || []).map(d => `<tr><td>${name(d.name)}</td><td>${owner(d.owner)}</td><td>${when(d.deleted_at)}</td><td>${when(d.kept_until)}</td><td>${Number(d.backups)}</td><td>${(d.owner || 'admin') === 'admin' ? '<a href="/backups">Restore…</a>' : ''}</td></tr>`).join('')
+    const deleted = sortRows(b.deleted || [], deletedCols, sorts['ov-deleted']).map(d => `<tr><td>${name(d.name)}</td><td>${owner(d.owner)}</td><td>${when(d.deleted_at)}</td><td>${when(d.kept_until)}</td><td>${Number(d.backups)}</td><td>${(d.owner || 'admin') === 'admin' ? '<a href="/backups">Restore…</a>' : ''}</td></tr>`).join('')
     return `<section class="ov-box ov-backups" id="ov-backups"><h2>Backups</h2>${storage}${upkeep}${b.problem ? `<p class="bk-warn">⚠ ${esc(b.problem)}</p>` : ''}
-      <div class="ov-tablewrap"><table class="ov-table"><thead><tr><th>Sandbox</th><th>Owner</th><th>Backups</th><th>Last success</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
-      ${deleted ? `<h2 class="ov-gap">Deleted, backups kept</h2><div class="ov-tablewrap"><table class="ov-table"><thead><tr><th>Sandbox</th><th>Owner</th><th>Deleted</th><th>Kept until</th><th>Backups</th><th></th></tr></thead><tbody>${deleted}</tbody></table></div>` : ''}
+      <div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-backups', cols, sorts['ov-backups'])}</thead><tbody>${rows}</tbody></table></div>
+      ${deleted ? `<h2 class="ov-gap">Deleted, backups kept</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-deleted', deletedCols, sorts['ov-deleted'])}</thead><tbody>${deleted}</tbody></table></div>` : ''}
       <p class="ov-note">Deleted sandboxes are restored on their owners' Backups page; the admin's own on <a href="/backups">yours</a>.</p></section>`
   }
 
@@ -685,6 +767,7 @@
 
   function overviewHtml(sum, list, ctx) {
     const name = n => esc(ctx.shortName ? ctx.shortName(n) : n)
+    const sorts = ctx.sorts || {}
     const c = countsOf(list, sum.quota ?? null, sum.archived ?? 0)
     const listHref = q => ctx.isAdmin ? `/admin${q ? `?${q}` : ''}` : '/'
     let first
@@ -755,16 +838,25 @@
       out += `<div class="ov-grid2"><section class="ov-box"><h2>Host resources</h2>${res}<p class="ov-note">Solid: what running sandboxes use now${r && typeof r.cpu.server === 'number' ? '; lighter: the rest of the server (Purgatorium, Traefik, Docker, the system)' : ''}. Striped: what their limits reserve. Asleep sandboxes use nothing.</p>${suggestion(r && r.capacity, sum.server_limit)}</section>
         <section class="ov-box"><h2>Disk</h2>${disk}${topList}</section></div>`
       const owners = (sum.by_owner || []).map(o => ({ ...o, ...countsOf(list.filter(s => (s.owner || 'admin') === o.owner), o.quota, o.archived) }))
-      const ownerRows = owners.map(o => {
+      const ownerCols = [
+        { label: 'Owner', value: o => ownerName(o.owner) }, { label: 'Sandboxes', desc: true, value: o => o.total },
+        { label: 'Running', desc: true, value: o => o.running }, { label: 'Asleep', desc: true, value: o => o.asleep },
+        { label: 'Deep sleep', cls: 'ov-hide', desc: true, value: o => o.deep_sleep }, { label: 'Archived', cls: 'ov-hide', desc: true, value: o => o.archived },
+      ]
+      const ownerRows = sortRows(owners, ownerCols, sorts['ov-owners']).map(o => {
         const qb = o.quota === null ? '' : `<span class="ov-qbar${o.running >= o.quota ? ' full' : ''}"><span style="width:${Math.min(100, o.running / o.quota * 100).toFixed(1)}%"></span></span>`
         return `<tr><td><a href="/admin?owner=${encodeURIComponent(o.owner)}">${esc(o.owner === 'admin' ? 'admin API' : o.owner)}</a></td><td>${o.total}</td><td>${qb}${dot('running small')}${o.running} / ${o.quota === null ? '∞' : o.quota}${o.quota !== null && o.max_running !== undefined && o.max_running !== o.quota ? ` (+${o.max_running === null ? '∞' : o.max_running - o.quota})` : ''}</td><td>${dot('asleep small')}${o.asleep}</td><td class="ov-hide">${dot('deep small')}${o.deep_sleep}</td><td class="ov-hide">${o.archived}</td></tr>`
       }).join('')
       if (sum.backups) out += backupsOverview(sum.backups, list, ctx)
-      out += `<section class="ov-box"><h2>Per owner</h2><div class="ov-tablewrap"><table class="ov-table"><thead><tr><th>Owner</th><th>Sandboxes</th><th>Running</th><th>Asleep</th><th class="ov-hide">Deep sleep</th><th class="ov-hide">Archived</th></tr></thead><tbody>${ownerRows}</tbody></table></div><p class="ov-note">An owner opens All sandboxes, filtered to them.</p></section>`
+      out += `<section class="ov-box"><h2>Per owner</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-owners', ownerCols, sorts['ov-owners'])}</thead><tbody>${ownerRows}</tbody></table></div><p class="ov-note">An owner opens All sandboxes, filtered to them.</p></section>`
     } else if (list.length) {
       const label = { running: 'running', exited: 'asleep', deep_sleep: 'deep sleep' }
       const cls = { running: 'running', deep_sleep: 'deep' }
-      out += `<section class="ov-box"><h2>Your sandboxes</h2><div class="ov-tablewrap"><table class="ov-table"><thead><tr><th>Name</th><th>Status</th><th>Disk</th></tr></thead><tbody>${list.map(s => `<tr><td><strong>${name(s.name)}</strong></td><td>${dot(`${cls[s.status] || 'asleep'} small`)}${label[s.status] || esc(s.status)}</td><td>${s.disk && s.disk.used !== null ? `${s.disk.over ? '⚠ ' : ''}${fmtBytes(s.disk.used)} <span class="muted">/ ${fmtBytes(s.disk.limit)}</span>` : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table></div></section>`
+      const cols = [
+        { label: 'Name', value: s => ctx.shortName ? ctx.shortName(s.name) : s.name }, { label: 'Status', value: statusValue },
+        { label: 'Disk', desc: true, value: diskValue },
+      ]
+      out += `<section class="ov-box"><h2>Your sandboxes</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-mine', cols, sorts['ov-mine'])}</thead><tbody>${sortRows(list, cols, sorts['ov-mine']).map(s => `<tr><td><strong>${name(s.name)}</strong></td><td>${dot(`${cls[s.status] || 'asleep'} small`)}${label[s.status] || esc(s.status)}</td><td>${s.disk && s.disk.used !== null ? `${s.disk.over ? '⚠ ' : ''}${fmtBytes(s.disk.used)} <span class="muted">/ ${fmtBytes(s.disk.limit)}</span>` : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table></div></section>`
     }
     return out
   }
@@ -773,14 +865,21 @@
    * Overview's Users table (admin): one row per account, newest last seen first. An owner from before the stats were
    * kept has no dates and no delete button (nothing stored to delete).
    */
-  function usersTable(users, now = Date.now()) {
+  function usersTable(users, now = Date.now(), sort = null) {
     if (!users.length) return ''
     const ago = iso => iso ? `<span title="${esc(iso)}">${esc(relativeAge(new Date(iso), now))}</span>` : '<span class="muted">—</span>'
-    const rows = users.map(u => {
+    const cols = [
+      { label: 'Account', value: u => u.sub }, { label: 'Last seen', desc: true, value: u => timeValue(u.last_seen) },
+      { label: 'Last sign-in', cls: 'ov-hide', desc: true, value: u => timeValue(u.last_sign_in) }, { label: 'Sign-ins', desc: true, value: u => u.sign_ins },
+      { label: 'Sandboxes', desc: true, title: 'Sandboxes now / created since the stats were kept', value: u => u.sandboxes_now },
+      { label: 'Last API use', cls: 'ov-hide', desc: true, value: u => timeValue(u.last_api_use) },
+      { label: 'First seen', cls: 'ov-hide', desc: true, value: u => timeValue(u.first_seen) }, { label: '' },
+    ]
+    const rows = sortRows(users, cols, sort).map(u => {
       const never = u.first_seen && !u.sandboxes_created && !u.sandboxes_now
       return `<tr data-user="${esc(u.sub)}"><td>${esc(u.sub)}${never ? ' <span class="tag muted">no sandbox yet</span>' : ''}</td><td>${ago(u.last_seen)}</td><td class="ov-hide">${ago(u.last_sign_in)}</td><td>${u.sign_ins}</td><td>${u.sandboxes_now} / ${u.sandboxes_created}</td><td class="ov-hide">${ago(u.last_api_use)}</td><td class="ov-hide">${ago(u.first_seen)}</td><td>${u.first_seen ? `<button type="button" class="link" data-user-delete="${esc(u.sub)}" title="Forget this row (the account and its sandboxes stay)">Delete</button>` : ''}</td></tr>`
     }).join('')
-    return `<section class="ov-box"><h2>Users</h2><div class="ov-tablewrap"><table class="ov-table"><thead><tr><th>Account</th><th>Last seen</th><th class="ov-hide">Last sign-in</th><th>Sign-ins</th><th title="Sandboxes now / created since the stats were kept">Sandboxes</th><th class="ov-hide">Last API use</th><th class="ov-hide">First seen</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><p class="ov-note">Sandboxes: owned now / created. Kept until deleted here; an owner without dates has had sandboxes since before the stats were kept.</p></section>`
+    return `<section class="ov-box"><h2>Users</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-users', cols, sort)}</thead><tbody>${rows}</tbody></table></div><p class="ov-note">Sandboxes: owned now / created. Kept until deleted here; an owner without dates has had sandboxes since before the stats were kept.</p></section>`
   }
 
   /**
@@ -810,7 +909,7 @@
   /** The sandbox shown in the drawer is gone from the list (archived in another tab or by the admin): not one being created. */
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { tabsOf, rootChips, portsEditor, portRow, portsFromForm, TCP_WARNING, backupsSection, backupsOverview, backupMark, lockMark, backupCron, BACKUP_TEXT, vanished, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
+  const api = { sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, TCP_WARNING, backupsSection, backupsOverview, backupMark, lockMark, backupCron, BACKUP_TEXT, vanished, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

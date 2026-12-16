@@ -13,7 +13,7 @@ export const openapi = {
   security: [{ bearerAuth: [] }],
   parameters: [
     { name: 'format', in: 'query', description: 'jsonl (default) or csv', schema: { type: 'string' } },
-    P.from, P.to, P.actor, P.action, P.target, P.owner, P.outcome, P.ip,
+    P.from, P.to, P.actor, P.action, P.target, P.owner, P.outcome, P.ip, P.match, P.views,
   ],
   responses: {
     200: { description: 'The file (content-disposition: attachment)' },

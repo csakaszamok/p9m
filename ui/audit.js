@@ -2,7 +2,8 @@
 // module.exports in Node for the tests (the pure parts). An event's content is anyone's (file names, a sandbox's name in a path):
 // every value of one goes into the page as text (textContent), never as HTML.
 ;(function (root) {
-  const FILTER_KEYS = ['from', 'to', 'actor', 'action', 'target', 'outcome', 'ip']
+  // views: 'show' in the page's address when the looks at the log itself are to be seen (the checkbox)
+  const FILTER_KEYS = ['from', 'to', 'actor', 'action', 'target', 'outcome', 'ip', 'views']
   const PAGE = '/settings/audit'
   const ACTIVITY = 10
 
@@ -15,6 +16,12 @@
     }
     for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== null && v !== '') q.set(k, String(v))
     return q.toString()
+  }
+
+  /** The page's filter as the API's query: a field matches any part of the value; the looks at the log only when asked for. */
+  function apiQuery(filter, extra = {}) {
+    const { views, ...rest } = filter
+    return queryOf(rest, { match: 'contains', ...(views === 'show' ? {} : { views: 'hide' }), ...extra })
   }
 
   /** The filter in an address's query: only its keys, the empty ones left out. */
@@ -60,7 +67,7 @@
   function logState(res, filtered) {
     const note = res.head ? null : "The audit log is off (AUDIT_LOG), or it cannot be opened: the server's log says which."
     let empty = null
-    if (!res.events.length) empty = filtered ? 'Nothing matches this filter.' : note ? null : 'Nothing recorded yet.'
+    if (!res.events.length) empty = filtered || res.head?.seq ? 'Nothing matches this filter.' : note ? null : 'Nothing recorded yet.'
     return { note, empty }
   }
 
@@ -103,7 +110,8 @@
     if (failed) return { show: 'error', fetch: false }
     return { show: cached ? 'events' : 'loading', fetch: !read }
   }
-  const pageLink = target => `${PAGE}?${queryOf({ target })}`
+  // In quotes: this sandbox only, not every name with this one in it
+  const pageLink = target => `${PAGE}?${queryOf({ target: `"${target}"` })}`
 
   // ---------- the DOM: built with createElement and textContent only ----------
 
@@ -200,13 +208,14 @@
     function fillForm(f) {
       for (const k of FILTER_KEYS) {
         const input = form.elements[k]
+        if (input.type === 'checkbox') { input.checked = f[k] === input.value; continue }
         // A time from a link, not a day: the date picker would drop it
         if (input.type === 'date' && f[k] && !/^\d{4}-\d{2}-\d{2}$/.test(f[k])) input.type = 'text'
         input.value = f[k] ?? ''
       }
     }
     function exportLinks() {
-      for (const a of doc.querySelectorAll('[data-audit-export]')) a.setAttribute('href', `/audit/export?${queryOf(filter, { format: a.dataset.auditExport })}`)
+      for (const a of doc.querySelectorAll('[data-audit-export]')) a.setAttribute('href', `/audit/export?${apiQuery(filter, { format: a.dataset.auditExport })}`)
     }
 
     async function load(more = false) {
@@ -214,7 +223,7 @@
       older.disabled = true
       if (!more) { nextBefore = null; rows.replaceChildren(messageRow(doc, 'Loading…')) }
       try {
-        const res = await api(`/audit?${queryOf(filter, { before: more ? nextBefore : undefined })}`)
+        const res = await api(`/audit?${apiQuery(filter, { before: more ? nextBefore : undefined })}`)
         if (mine !== asked) return
         const { note: said, empty } = logState(res, Object.keys(filter).length > 0)
         note.textContent = said ?? ''
@@ -260,9 +269,13 @@
     form.addEventListener('submit', e => {
       e.preventDefault()
       const f = {}
-      for (const k of FILTER_KEYS) f[k] = form.elements[k].value
+      for (const k of FILTER_KEYS) {
+        const input = form.elements[k]
+        f[k] = input.type === 'checkbox' && !input.checked ? '' : input.value
+      }
       void apply(filterOf(queryOf(f)), true)
     })
+    form.elements.views.addEventListener('change', () => form.requestSubmit())
     $('[data-audit-clear]').addEventListener('click', () => void apply({}, true))
     win.addEventListener('popstate', () => void apply(filterOf(win.location.search), false))
     older.addEventListener('click', () => void load(true))
@@ -282,7 +295,7 @@
     void apply(filterOf(win.location.search), false).then(check)
   }
 
-  const api = { FILTER_KEYS, queryOf, filterOf, whoText, outcomeOf, chainLine, logState, targetText, timeOf, fieldsOf, activityOf, activityEmpty, activityStep, pageLink, fillActivity, activityError, initPage, eventRow, detailRow, messageRow }
+  const api = { FILTER_KEYS, queryOf, apiQuery, filterOf, whoText, outcomeOf, chainLine, logState, targetText, timeOf, fieldsOf, activityOf, activityEmpty, activityStep, pageLink, fillActivity, activityError, initPage, eventRow, detailRow, messageRow }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mAudit = api
 })(typeof window !== 'undefined' ? window : globalThis)

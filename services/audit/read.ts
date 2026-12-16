@@ -5,9 +5,16 @@ import type { AuditEvent, Outcome } from './event'
 
 export interface AuditFilter {
   from?: string; to?: string; actor?: string; action?: string; target?: string; owner?: string; outcome?: Outcome; ip?: string
-  /** Not from the query: the sandbox route's own condition */
-  targetKind?: string
+  /** contains: actor, action, target, owner and ip match any part of the value, case ignored; a value in "quotes" the whole */
+  match?: 'contains'
+  /** hide: without the successful looks at the log itself (VIEWS), unless action names audit */
+  views?: 'hide'
+  /** Not from the query: what the sandbox route lets its caller see; exact whatever match says */
+  scope?: { kind: string; name: string; owner?: string }
 }
+
+/** Looks at the log, which views=hide leaves out; an export is not one: the events leave the server */
+const VIEWS = ['audit.read', 'audit.verify', 'sandbox.audit.read']
 
 const MONTH_FILE = /^\d{4}-\d{2}\.jsonl$/
 const MAX_VALUE = 200
@@ -16,7 +23,7 @@ const DEFAULT_LIMIT = 100
 const TEXT_KEYS = ['actor', 'action', 'target', 'owner', 'ip'] as const
 const OUTCOMES: Outcome[] = ['ok', 'denied', 'failed']
 /** The order the filter is written in (an event's detail, the download's name) */
-const KEYS = ['from', 'to', 'actor', 'action', 'target', 'owner', 'outcome', 'ip'] as const
+const KEYS = ['from', 'to', 'actor', 'action', 'target', 'owner', 'outcome', 'ip', 'match', 'views'] as const
 
 /** from/to: ISO times (a date alone: from its start, to its end); action is a prefix when it ends with '.', else exact. */
 export function parseFilter(q: URLSearchParams): AuditFilter | { error: string } {
@@ -40,6 +47,12 @@ export function parseFilter(q: URLSearchParams): AuditFilter | { error: string }
     if (!OUTCOMES.includes(outcome as Outcome)) return { error: 'outcome: ok, denied or failed' }
     f.outcome = outcome as Outcome
   }
+  const match = q.get('match')?.trim()
+  if (match && match !== 'exact' && match !== 'contains') return { error: 'match: exact or contains' }
+  if (match === 'contains') f.match = match
+  const views = q.get('views')?.trim()
+  if (views && views !== 'show' && views !== 'hide') return { error: 'views: show or hide' }
+  if (views === 'hide') f.views = views
   return f
 }
 
@@ -70,6 +83,8 @@ export const AUDIT_PARAMETERS: Record<string, Parameter> = {
   owner: q('owner', "The target's owner when the event was recorded"),
   outcome: q('outcome', 'ok, denied or failed'),
   ip: q('ip', 'The address the request came from'),
+  match: q('match', 'exact (default), or contains: actor, action, target, owner and ip match any part of the value, case ignored; a value in "quotes" the whole'),
+  views: q('views', 'show (default), or hide: without the successful reads and checks of the audit log itself, unless action names audit'),
   before: q('before', 'Only events with a seq below this (the next page)', 'integer'),
   limit: q('limit', `Events per page, 1 to 500 (default 100); over MCP at most ${MCP_LIMIT}: ask for the next page with before`, 'integer'),
 }
@@ -95,14 +110,30 @@ export function filterText(f: AuditFilter): string {
   return KEYS.filter(k => f[k] !== undefined).map(k => `${k}=${f[k]}`).join('&')
 }
 
+/** match=contains: part of the value, or with the wanted text in quotes the whole value; case ignored */
+function contains(value: string | undefined, wanted: string): boolean {
+  const v = (value ?? '').toLowerCase(), w = wanted.toLowerCase()
+  const quoted = /^"(.+)"$/.exec(w)
+  return quoted ? v === quoted[1] : v.includes(w)
+}
+
 export function matches(e: AuditEvent, f: AuditFilter): boolean {
+  // First, and never loosened by the query: a sandbox's owner sees only what is theirs
+  if (f.scope) {
+    if (e.target?.kind !== f.scope.kind || e.target.name !== f.scope.name) return false
+    if (f.scope.owner !== undefined && e.target.owner?.toLowerCase() !== f.scope.owner.toLowerCase()) return false
+  }
   if (f.from && e.at < f.from) return false
   if (f.to && e.at > f.to) return false
+  if (f.outcome && e.outcome !== f.outcome) return false
+  if (f.views === 'hide' && e.outcome === 'ok' && VIEWS.includes(e.action) && !f.action?.toLowerCase().includes('audit')) return false
+  if (f.match === 'contains') {
+    return (!f.actor || contains(e.actor.sub, f.actor)) && (!f.action || contains(e.action, f.action)) &&
+      (!f.ip || contains(e.ip, f.ip)) && (!f.target || contains(e.target?.name, f.target)) && (!f.owner || contains(e.target?.owner, f.owner))
+  }
   if (f.actor && e.actor.sub.toLowerCase() !== f.actor.toLowerCase()) return false
   if (f.action && !(f.action.endsWith('.') ? e.action.startsWith(f.action) : e.action === f.action)) return false
-  if (f.outcome && e.outcome !== f.outcome) return false
   if (f.ip && e.ip !== f.ip) return false
-  if (f.targetKind && e.target?.kind !== f.targetKind) return false
   if (f.target && e.target?.name !== f.target) return false
   if (f.owner && e.target?.owner?.toLowerCase() !== f.owner.toLowerCase()) return false
   return true

@@ -19,6 +19,11 @@ describe('the filter in the query', () => {
     expect(A.queryOf({ action: 'login.' }, { before: 120, limit: 100 })).toBe('action=login.&before=120&limit=100')
     expect(A.queryOf({}, { format: 'csv' })).toBe('format=csv')
   })
+  it("the API's query: any part of a value, the looks at the log only when the box is checked", () => {
+    expect(A.apiQuery({})).toBe('match=contains&views=hide')
+    expect(A.apiQuery({ actor: 'anna', views: 'show' }, { before: 5 })).toBe('actor=anna&match=contains&before=5')
+    expect(A.queryOf(A.filterOf('?views=show&actor=anna'))).toBe('actor=anna&views=show')
+  })
   it('read back from the address: only the filter keys, trimmed', () => {
     expect(A.filterOf('?actor=a%40x.test&action=token.&before=5&x=1&target=')).toEqual({ actor: 'a@x.test', action: 'token.' })
     expect(A.queryOf(A.filterOf('?ip=203.0.113.7&outcome=failed'))).toBe('outcome=failed&ip=203.0.113.7')
@@ -87,6 +92,9 @@ describe('what the page says above the table', () => {
   it('a filter that matches nothing', () => {
     expect(A.logState({ events: [], head: { seq: 9, hash: 'h' } }, true)).toEqual({ note: null, empty: 'Nothing matches this filter.' })
   })
+  it('only hidden looks at the log are there: not an empty log', () => {
+    expect(A.logState({ events: [], head: { seq: 3, hash: 'h' } }, false)).toEqual({ note: null, empty: 'Nothing matches this filter.' })
+  })
   it('events: nothing to say', () => {
     expect(A.logState({ events: [{}], head: { seq: 9, hash: 'h' } }, false)).toEqual({ note: null, empty: null })
   })
@@ -150,7 +158,7 @@ describe("the panel's Activity", () => {
     expect(A.activityStep({ read: true, failed: 'HTTP 500', cached: true })).toEqual({ show: 'error', fetch: false })
   })
   it('the link to the rest: the page filtered to that target', () => {
-    expect(A.pageLink('p9m-shop')).toBe('/settings/audit?target=p9m-shop')
+    expect(A.pageLink('p9m-shop')).toBe('/settings/audit?target=%22p9m-shop%22')
   })
 })
 

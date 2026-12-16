@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 import { createAuditWriter } from '../../../services/audit/writer'
 import type { AuditEvent, EventInput } from '../../../services/audit/event'
-import { parseFilter, readAudit, streamAudit, CSV_COLUMNS, csvRow } from '../../../services/audit/read'
+import { matches, parseFilter, readAudit, streamAudit, CSV_COLUMNS, csvRow } from '../../../services/audit/read'
 import type { AuditFilter } from '../../../services/audit/read'
 
 // 250 events over three month files: 80 in October, 90 in November, 80 in December 2026
@@ -85,7 +85,42 @@ describe('readAudit', () => {
     expect((await all({ target: 'p9m-a' })).every(e => e.target?.name === 'p9m-a')).toBe(true)
     expect(await all({ target: 'p9m-a', actor: 'admin' })).toEqual([])
     expect(await all({ owner: 'nobody@x.test' })).toEqual([])
-    expect(await all({ targetKind: 'token' })).toEqual([])
+    expect(await all({ scope: { kind: 'token', name: 'p9m-a' } })).toEqual([])
+  })
+
+  it('match=contains: any part of the value, case ignored; in quotes the whole value', async () => {
+    const f = (q: string) => parseFilter(new URLSearchParams(q)) as AuditFilter
+    expect(await all(f('match=contains&actor=ANNA'))).toHaveLength(125)
+    expect(new Set((await all(f('match=contains&action=token'))).map(e => e.action))).toEqual(new Set(['token.create', 'token.revoke', 'tokens']))
+    expect(new Set((await all(f('match=contains&action=.re'))).map(e => e.action))).toEqual(new Set(['token.revoke']))
+    expect(await all(f('match=contains&ip=0.0.2'))).toHaveLength(84)
+    expect(await all(f('match=contains&target=p9m'))).toHaveLength(250)
+    expect(await all(f('match=contains&target="p9m"'))).toEqual([])
+    expect(await all(f('match=contains&target="P9M-a"'))).toHaveLength(125)
+    expect((await all(f('match=contains&owner=anna&outcome=denied')))).toHaveLength(50)
+    // Without it, as before
+    expect(await all(f('actor=anna'))).toEqual([])
+    expect(await all(f('match=exact&actor=anna'))).toEqual([])
+    expect(parseFilter(new URLSearchParams('match=meh'))).toEqual({ error: 'match: exact or contains' })
+    expect(parseFilter(new URLSearchParams('views=meh'))).toEqual({ error: 'views: show or hide' })
+  })
+
+  it('the scope is exact whatever match says', async () => {
+    expect(await all({ match: 'contains', scope: { kind: 'sandbox', name: 'p9m' } })).toEqual([])
+    expect(await all({ match: 'contains', scope: { kind: 'sandbox', name: 'p9m-a', owner: 'na@x.test' } })).toEqual([])
+    expect(await all({ match: 'contains', scope: { kind: 'sandbox', name: 'p9m-a', owner: 'Anna@x.test' } })).toHaveLength(125)
+  })
+
+  it('views=hide: without the successful looks at the log; refused ones and exports stay; action audit shows them', () => {
+    const e = (action: string, outcome = 'ok') => ({ action, outcome, at: '2026-12-01', actor: { sub: 'admin' } }) as AuditEvent
+    for (const a of ['audit.read', 'audit.verify', 'sandbox.audit.read']) {
+      expect(matches(e(a), { views: 'hide' }), a).toBe(false)
+      expect(matches(e(a), {}), a).toBe(true)
+      expect(matches(e(a, 'denied'), { views: 'hide' }), a).toBe(true)
+      expect(matches(e(a), { views: 'hide', match: 'contains', action: 'audit' }), a).toBe(true)
+    }
+    expect(matches(e('audit.export'), { views: 'hide' })).toBe(true)
+    expect(matches(e('sandbox.start'), { views: 'hide' })).toBe(true)
   })
 
   it('from: files before it are not opened; to: later files are, a clock set back writes on in a newer file', async () => {
