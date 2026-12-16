@@ -5,6 +5,9 @@ import { rawNameOf } from '../../../services/naming'
 import { addSandboxKey, sandboxOwner } from '../../../services/sandboxSsh'
 import { moveClaudeCodeKeys } from '../../../services/claudeCode'
 import { MAX_SSH_KEY } from '../../../services/sshKeys'
+import { isAdminOwner } from '../../../services/allowlist'
+import { audited } from '../../../services/audit/audited'
+import { addAuditDetail, setAuditActor, setAuditTarget } from '../../../services/audit/context'
 
 export const openapi = {
   // No auth: the device code and the confirmation code (both in the body, never a URL) are the secret
@@ -22,7 +25,7 @@ export const openapi = {
 
 const headers = { 'Cache-Control': 'no-store' }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST device/token', async (req: Request): Promise<Response> => {
   let body: unknown
   try { body = await req.json() } catch { body = null }
   const { device_code, code, previous_token, ssh_key } = (body ?? {}) as { device_code?: unknown; code?: unknown; previous_token?: unknown; ssh_key?: unknown }
@@ -36,6 +39,9 @@ export default async (req: Request): Promise<Response> => {
   if (r.status === 'denied') return Response.json(r, { status: 403, headers })
   if (r.status === 'pending') return Response.json(r, { status: 409, headers })
   if (r.status === 'wrong') return Response.json(r, { status: 400, headers })
+  setAuditActor({ sub: r.owner, role: isAdminOwner(r.owner) ? 'admin' : 'user', via: 'one-time' })
+  addAuditDetail({ desktop: r.desktop })
+  if (r.sandbox) setAuditTarget({ kind: 'sandbox', name: r.sandbox })
   if (r.desktop && r.sandbox) {
     // Opening one more sandbox: the desktop's own token goes on with that one added; the approval alone hands out nothing
     const previous = previous_token ? resolveToken(previous_token) : null
@@ -46,6 +52,7 @@ export default async (req: Request): Promise<Response> => {
       if ('error' in added) return Response.json({ error: `ssh_key: ${added.error}` }, { status: 400, headers })
     }
     const { token, info } = createCreatorToken(r.owner, new Date(), [...new Set([...previous.creator, r.sandbox])])
+    addAuditDetail({ token_id: info.id })
     // The item's key in claude-code containers goes over to the new token before the old one is revoked
     moveClaudeCodeKeys(previous.id, info.id, previous.creator)
     revokeToken(previous.id)
@@ -56,6 +63,7 @@ export default async (req: Request): Promise<Response> => {
     const previous = previous_token ? resolveToken(previous_token) : null
     const mine = previous?.creator && previous.owner === r.owner ? previous : null
     const { token, info } = createCreatorToken(r.owner, new Date(), mine?.creator ?? [])
+    setAuditTarget({ kind: 'token', name: info.id, owner: r.owner })
     if (mine) {
       moveClaudeCodeKeys(mine.id, info.id, mine.creator ?? [])
       revokeToken(mine.id)
@@ -64,4 +72,4 @@ export default async (req: Request): Promise<Response> => {
   }
   if (!r.sandbox) return Response.json({ status: 'expired' }, { status: 410, headers })
   return Response.json({ status: 'approved', sandbox: r.sandbox, name: rawNameOf(r.sandbox) ?? r.sandbox, ...projectLinkAnswer(r.sandbox, issueProjectLink(r.sandbox, Date.now(), { owner: r.owner })) }, { headers })
-}
+})

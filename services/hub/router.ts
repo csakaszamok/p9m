@@ -14,7 +14,7 @@ import { html, redirect } from '../ui/layout'
 import { CUSTOM_LOGO, customLogoFile } from '../ui/brand'
 import { aboutPage } from '../ui/aboutPage'
 import { sameOrigin } from '../principal'
-import { adminLoginEnabled, adminSignIn, CLIENT_IP_HEADER, oidcSignInFailed } from '../loginGuard'
+import { adminLoginEnabled, adminSignIn, CLIENT_IP_HEADER, hubSignedOut, oidcSignedIn, oidcSignInFailed } from '../loginGuard'
 import { beginLogin, finishLogin, oidcEnabled, providerName, LoginError } from '../oidc'
 import { hubAllowed, subAllowed } from '../allowlist'
 import { getCookie, SESSION_MAX_AGE } from '../session'
@@ -77,7 +77,7 @@ export async function handleHub(req: Request, deps: Deps = {}): Promise<Response
     if (!sameOrigin(req)) return new Response('Cross-site request rejected', { status: 403 })
     // Ends this person's app cookies too (invited apps, and their others)
     const leaving = hubViewer(req)
-    if (leaving) recordSignOut(leaving.sub)
+    if (leaving) { recordSignOut(leaving.sub); hubSignedOut(req.headers.get(CLIENT_IP_HEADER) ?? 'unknown', leaving.sub) }
     return new Response(null, { status: 303, headers: { location: '/login', 'set-cookie': hubCookieHeader(HUB_COOKIE, '', 0) } })
   }
   if (req.method === 'GET' && p === '/auth/oidc') {
@@ -98,6 +98,7 @@ export async function handleHub(req: Request, deps: Deps = {}): Promise<Response
         e => (hubAllowed(e) ? null : 'Your account is not allowed to use the Hub.'))
       rememberName(email, name)
       headers.append('set-cookie', hubCookieHeader(HUB_COOKIE, createHubSession(email, name), SESSION_MAX_AGE))
+      oidcSignedIn(address, email)
       headers.set('location', hubNextAfterSignIn(req) ?? '/')
       headers.append('set-cookie', hubCookieHeader(HUB_NEXT_COOKIE, '', 0))
     } catch (err) {

@@ -2,6 +2,7 @@ import { requirePrincipal } from '../../services/principal'
 import { listUserStats } from '../../services/userStats'
 import { listTokens } from '../../services/tokens'
 import { sandboxService } from '../../services/sandbox'
+import { audited } from '../../services/audit/audited'
 
 export const openapi = {
   // Not an MCP tool: who signed in when is the admin's to look at, not an agent's
@@ -12,7 +13,7 @@ export const openapi = {
   responses: { 200: { description: '{ users }' }, 401: { description: 'Unauthorized' }, 403: { description: 'Only the administrator' } },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET users', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   if (p.role !== 'admin') return Response.json({ error: 'Only the administrator' }, { status: 403 })
@@ -30,4 +31,4 @@ export default async (req: Request): Promise<Response> => {
     .map(sub => ({ sub, first_seen: null, last_seen: null, last_sign_in: null, sign_ins: 0, sandboxes_created: 0, last_sandbox_created: null }))
   const users = [...stats, ...earlier].map(u => ({ ...u, sandboxes_now: owned.get(u.sub) ?? 0, last_api_use: lastApi.get(u.sub) ?? null }))
   return Response.json({ users }, { headers: { 'Cache-Control': 'no-store' } })
-}
+})

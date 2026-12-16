@@ -1,6 +1,8 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { mountRoute } from '../../../../services/mountRoute'
 import { removeMount } from '../../../../services/hostMounts'
+import { audited } from '../../../../services/audit/audited'
+import { addAuditDetail } from '../../../../services/audit/context'
 
 export const openapi = {
   mcp: { name: 'remove_sandbox_mount' },
@@ -19,10 +21,11 @@ export const openapi = {
   },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('DELETE sandboxes/[name]/mounts', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const target = new URL(req.url).searchParams.get('target')
   if (!target) return Response.json({ error: 'target is required: the mount\'s path inside the sandbox' }, { status: 400 })
+  addAuditDetail({ target })
   return mountRoute(req, p, (name, status) => removeMount(name, status, target))
-}
+})

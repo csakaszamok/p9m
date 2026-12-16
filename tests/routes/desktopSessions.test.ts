@@ -82,7 +82,7 @@ beforeEach(() => {
   vi.mocked(createSandboxRequest).mockClear()
   vi.mocked(addClaudeCodeKey).mockClear()
   vi.mocked(ensureClaudeCode).mockReset().mockResolvedValue(undefined)
-  vi.mocked(sandboxService.startSandbox).mockReset().mockResolvedValue(undefined)
+  vi.mocked(sandboxService.startSandbox).mockReset().mockResolvedValue('started')
 })
 
 describe('POST /desktop/sessions', () => {
@@ -426,5 +426,21 @@ describe('POST /sandboxes/:name/claude-code', () => {
     expect(res.status).toBe(500)
     expect((await res.json()).error).toContain('no space left on device')
     errors.mockRestore()
+  })
+
+  it('its event says woke: true when this call started the sandbox, also when the container then fails', async () => {
+    const { tempAuditLog } = await import('../helpers/auditLog')
+    const log = tempAuditLog()
+    try {
+      const { token } = createCreatorToken('alice@example.com', new Date(), ['p9m-off', 'p9m-shop'])
+      await ensure(token, 'p9m-off')
+      await ensure(token, 'p9m-shop')
+      vi.mocked(ensureClaudeCode).mockRejectedValueOnce(new Error('compose up failed'))
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      await ensure(token, 'p9m-off')
+      errors.mockRestore()
+      const evs = (await log.events()).filter(e => e.action === 'sandbox.claude_code.start')
+      expect(evs.map(e => [e.target?.name, e.outcome, e.detail?.woke])).toEqual([['p9m-off', 'ok', true], ['p9m-shop', 'ok', undefined], ['p9m-off', 'failed', true]])
+    } finally { log.close() }
   })
 })

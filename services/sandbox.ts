@@ -34,6 +34,7 @@ import { removeOnce, refuseIfRemoving } from './removing'
 import { measurementDone, diskDefault } from './diskUsage'
 import { copySandboxDir, copySandboxFiles } from './sandboxFs'
 import { assertNotHeld, HeldError, holdOf, HOLD_FILE, resumeDone, wakeAfterHold } from './hold'
+import { claimStart, clearStartClaim, type StartClaim } from './startClaim'
 import { backupState, MANIFEST_FILE, recordDeleted, STATE_FILE, type BackupState } from './backup/state'
 import { parseComposeText } from './composeCache'
 import { hashPassword } from './registryAuth'
@@ -45,6 +46,7 @@ import { LOG_ROTATION, withLogLimits } from './logMigration'
 import { defaultTemplateName } from './defaultTemplate'
 import { forgetSandbox } from './tokens'
 import { markSleptByHand } from './sleptByHand'
+import { addAuditDetail } from './audit/context'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
 const HOST_KEY_FILES = ['ed25519', 'ecdsa', 'rsa'].flatMap(t => [`ssh_host_${t}_key`, `ssh_host_${t}_key.pub`])
@@ -243,6 +245,26 @@ function offlineApps(meta: SandboxMeta): Array<{ host: string; service: string }
   const innerProject = () => { try { return loadTemplate(meta.template).inner_project_name } catch { return undefined } }
   return rememberedApps(meta.name)?.map(l => ({ host: l.url, service: l.service }))
     ?? appEntriesOffline(meta.name, dirOf(meta.name), appsDomain(), innerProject)
+}
+
+/** restartSandbox, within its start claim (own: null when another start holds it). */
+async function restartWithClaim(name: string, own: StartClaim | null): Promise<void> {
+  refuseIfRemoving(name)
+  const sandbox = await sandboxService.getSandbox(name)
+  // Restarting a stopped sandbox wakes it: within the owner's limits, like any wake
+  if (sandbox.status !== 'running') { await sandboxService.startSandbox(name, own ? { claim: own } : {}); return }
+  assertNotHeld(`${dirOf(name)}/docker-compose.yml`) // before it is stopped
+  markWoken(name) // while it restarts, its address reaches p9m: a waiting page
+  await cancelSablierPrime(name)
+  try { await composeStop(`${dirOf(name)}/docker-compose.yml`) } finally { sablierStopDone(name) }
+  await keepLastPrune(name)
+  await recreateIfSleepPruneChanged(name, `${dirOf(name)}/docker-compose.yml`)
+  try { await composeStart(`${dirOf(name)}/docker-compose.yml`) } catch (err) {
+    if (err instanceof HeldError) wakeAfterHold(name) // held since the stop: started afterwards
+    throw err
+  }
+  markWoken(name)
+  openSleepSession(name)
 }
 
 export const sandboxService = {
@@ -544,56 +566,54 @@ export const sandboxService = {
    * the owner's limit (code LIMIT), and while it is held (HeldError). `sleep`: one of the owner's running sandboxes to
    * put to sleep first (a swap).
    */
-  async startSandbox(name: string, opts: { sleep?: string } = {}): Promise<void> {
-    refuseIfRemoving(name)
-    const sandbox = await this.getSandbox(name)
-    const composePath = `${dirOf(name)}/docker-compose.yml`
-    assertNotHeld(composePath)
-    if (sandbox.status === 'running') { await composeStart(composePath); openSleepSession(name); return }
-    if (opts.sleep) {
-      const other = opts.sleep === name ? null : await this.getSandbox(opts.sleep).catch(() => null)
-      if (!other || other.owner !== sandbox.owner || other.status !== 'running' || holdOf(opts.sleep)) {
-        throw Object.assign(new Error(`${opts.sleep} is not another running sandbox of the same owner`), { code: 'BAD_SWAP' })
-      }
-    }
-    const { reserveWake } = await import('./quota')
-    // A swap reserves first, counting the one to sleep as gone: nothing is put to sleep for a wake that would be refused
-    const slot = opts.sleep ? await reserveWake(sandbox.owner, name, sandbox.status, opts.sleep) : await reserveWake(sandbox.owner, name, sandbox.status)
-    if (!slot.ok) throw Object.assign(new Error(slot.refusal.message), { code: 'LIMIT', refusal: slot.refusal })
+  async startSandbox(name: string, opts: { sleep?: string; claim?: StartClaim } = {}): Promise<'started' | 'running'> {
+    // The one start in progress (startClaim.ts), taken before the first await, unless the caller holds it. Another
+    // path's start under way does not stop this one (Start answers as it always has); that one is the one named.
+    const own = opts.claim ? null : claimStart(name)
     try {
-      if (opts.sleep) await this.stopSandbox(opts.sleep)
-      refuseIfRemoving(name) // a delete since
-      await startContainers(name, sandbox.status)
-    } finally { slot.release() }
-    markWoken(name)
-    openSleepSession(name)
+      refuseIfRemoving(name)
+      const sandbox = await this.getSandbox(name)
+      const composePath = `${dirOf(name)}/docker-compose.yml`
+      assertNotHeld(composePath)
+      if (sandbox.status === 'running') { await composeStart(composePath); openSleepSession(name); return 'running' }
+      own?.setFrom(sandbox.status === 'deep_sleep' ? 'deep_sleep' : 'asleep')
+      if (opts.sleep) {
+        const other = opts.sleep === name ? null : await this.getSandbox(opts.sleep).catch(() => null)
+        if (!other || other.owner !== sandbox.owner || other.status !== 'running' || holdOf(opts.sleep)) {
+          throw Object.assign(new Error(`${opts.sleep} is not another running sandbox of the same owner`), { code: 'BAD_SWAP' })
+        }
+      }
+      const { reserveWake } = await import('./quota')
+      // A swap reserves first, counting the one to sleep as gone: nothing is put to sleep for a wake that would be refused
+      const slot = opts.sleep ? await reserveWake(sandbox.owner, name, sandbox.status, opts.sleep) : await reserveWake(sandbox.owner, name, sandbox.status)
+      if (!slot.ok) throw Object.assign(new Error(slot.refusal.message), { code: 'LIMIT', refusal: slot.refusal })
+      try {
+        if (opts.sleep) await this.stopSandbox(opts.sleep)
+        refuseIfRemoving(name) // a delete since
+        await startContainers(name, sandbox.status)
+      } finally { slot.release() }
+      markWoken(name)
+      openSleepSession(name)
+      return 'started'
+    } finally { own?.release() }
   },
 
   /** Starts a sandbox that was held, once it no longer is: past the limits, its place was kept (takesPlace in quota.ts). */
   async resumeSandbox(name: string): Promise<void> {
-    refuseIfRemoving(name)
-    await startContainers(name, (await this.getSandbox(name)).status)
-    markWoken(name)
-    openSleepSession(name)
+    // A visit meanwhile waits for this start (the backup's events name it) instead of starting it too
+    const own = claimStart(name)
+    try {
+      refuseIfRemoving(name)
+      await startContainers(name, (await this.getSandbox(name)).status)
+      markWoken(name)
+      openSleepSession(name)
+    } finally { own?.release() }
   },
 
   async restartSandbox(name: string): Promise<void> {
-    refuseIfRemoving(name)
-    const sandbox = await this.getSandbox(name)
-    // Restarting a stopped sandbox wakes it: within the owner's limits, like any wake
-    if (sandbox.status !== 'running') return this.startSandbox(name)
-    assertNotHeld(`${dirOf(name)}/docker-compose.yml`) // before it is stopped
-    markWoken(name) // while it restarts, its address reaches p9m: a waiting page
-    await cancelSablierPrime(name)
-    try { await composeStop(`${dirOf(name)}/docker-compose.yml`) } finally { sablierStopDone(name) }
-    await keepLastPrune(name)
-    await recreateIfSleepPruneChanged(name, `${dirOf(name)}/docker-compose.yml`)
-    try { await composeStart(`${dirOf(name)}/docker-compose.yml`) } catch (err) {
-      if (err instanceof HeldError) wakeAfterHold(name) // held since the stop: started afterwards
-      throw err
-    }
-    markWoken(name)
-    openSleepSession(name)
+    // While it is stopped and started again, a visit waits for it instead of starting it too
+    const own = claimStart(name)
+    try { await restartWithClaim(name, own) } finally { own?.release() }
   },
 
   /**
@@ -617,6 +637,8 @@ export const sandboxService = {
         try { dir = await archive(name) } finally { sablierStopDone(name) }
         // A creator token's list lets go of it: a new sandbox of the same name is not theirs
         forgetQuietly(name)
+        // Nor is a start of the old one still counted (a start that hung)
+        clearStartClaim(name)
         return dir
       })
     })
@@ -687,6 +709,8 @@ async function archive(name: string): Promise<string> {
     volumes,
     secrets_excluded: true
   }, null, 2))
+  // The request's sandbox.delete event: the archive is written (this runs in that request's call)
+  addAuditDetail({ archived: true })
 
   let backups: BackupState | null = null
   try { backups = backupState(name) } catch (err) { console.error(`[archive] ${name}: its backups stay in the storage:`, err instanceof Error ? err.message : err) }
@@ -738,6 +762,7 @@ async function removeLeftover(name: string): Promise<string> {
     fs.mkdirSync(`${dest}/volumes`)
     for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`)
     fs.writeFileSync(`${dest}/manifest.json`, JSON.stringify({ name, owner: meta?.owner || 'admin', leftover: true, archived_at: archivedAt.toISOString(), volumes }, null, 2))
+    addAuditDetail({ archived: true })
   }
   await removeProjectContainers(name)
   for (const volume of volumes) await removeVolume(volume)

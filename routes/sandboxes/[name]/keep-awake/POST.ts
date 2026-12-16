@@ -2,6 +2,7 @@ import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { primeSablierSession } from '../../../../services/wake'
 import { sleepTimes } from '../../../../services/sleepTimes'
+import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
   mcp: { name: 'keep_sandbox_awake' },
@@ -18,7 +19,7 @@ export const openapi = {
   },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST sandboxes/[name]/keep-awake', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
@@ -33,4 +34,4 @@ export default async (req: Request): Promise<Response> => {
   }
   const { stops_in, stops_at } = await sleepTimes(name)
   return Response.json({ name, stops_in, stops_at })
-}
+})

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createSessionWatch, longStopped, COMPANION_GRACE_MS, type SessionWatchDeps } from '../../services/sessionWatch'
+import { createSessionWatch, longStopped, startNeverSleeping, COMPANION_GRACE_MS, type SessionWatchDeps } from '../../services/sessionWatch'
 
 const STARTED = '2026-10-09T08:09:29Z'
 
@@ -12,6 +12,7 @@ function watch(over: Partial<SessionWatchDeps> = {}) {
     heal: vi.fn(async () => {}),
     stoppedNeverSleep: vi.fn(async () => []),
     start: vi.fn(async () => {}),
+    woke: vi.fn(),
     log: vi.fn(),
     ...over,
   }
@@ -166,5 +167,53 @@ describe('session watch: a sandbox that never sleeps is started again', () => {
     for (let i = 0; i < 4; i++) await w.runOnce()
     expect(start).toHaveBeenCalledTimes(3)
     expect((deps.log as ReturnType<typeof vi.fn>).mock.calls.filter(([m]) => String(m).includes('at the limit'))).toHaveLength(1)
+  })
+
+  // The audit log (sandbox.wake, by: session watch): a start that worked, and a failure once per reason, as the log line
+  it('says what it started, and a failure once per reason; a limit or a hold: nothing', async () => {
+    const start = vi.fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('compose start failed'))
+      .mockRejectedValueOnce(new Error('compose start failed'))
+      .mockRejectedValueOnce(Object.assign(new Error('at the limit'), { code: 'LIMIT' }))
+      .mockRejectedValueOnce(Object.assign(new Error('being backed up'), { code: 'HELD' }))
+    const { deps, w } = watch({ running: vi.fn(async () => []), stoppedNeverSleep: vi.fn(async () => [site]), start })
+    for (let i = 0; i < 6; i++) await w.runOnce()
+    expect(start).toHaveBeenCalledTimes(5)
+    expect(vi.mocked(deps.woke).mock.calls).toEqual([['p9m-site', true], ['p9m-site', false]])
+  })
+
+  it('a woke that throws does not stop the scan', async () => {
+    const { deps, w } = watch({ running: vi.fn(async () => []), stoppedNeverSleep: vi.fn(async () => [site, { ...site, name: 'p9m-b' }]), woke: vi.fn(() => { throw new Error('audit') }) })
+    await w.runOnce()
+    await w.runOnce()
+    expect(deps.start).toHaveBeenCalledWith('p9m-b')
+  })
+
+  it('a start that did not wake it (another path was starting it, or it ran already): no event', async () => {
+    const { deps, w } = watch({ running: vi.fn(async () => []), stoppedNeverSleep: vi.fn(async () => [site]), start: vi.fn(async () => false) })
+    await w.runOnce()
+    await w.runOnce()
+    expect(deps.start).toHaveBeenCalled()
+    expect(deps.woke).not.toHaveBeenCalled()
+  })
+})
+
+describe('startNeverSleeping (the session watch\'s start)', () => {
+  it('starts only when no other start is under way, with its claim; true when it woke it', async () => {
+    const { claimStart, startInProgress } = await import('../../services/startClaim')
+    const start = vi.fn(async (_n: string, o: { claim?: unknown }) => { expect(o.claim).toBeTruthy(); expect(startInProgress('p9m-w')).toBe(true); return 'started' as const })
+    expect(await startNeverSleeping('p9m-w', start)).toBe(true)
+    expect(startInProgress('p9m-w')).toBe(false)
+    start.mockResolvedValueOnce('running' as never)
+    expect(await startNeverSleeping('p9m-w', start)).toBe(false)
+    const other = claimStart('p9m-w')!
+    start.mockClear()
+    expect(await startNeverSleeping('p9m-w', start)).toBe(false)
+    expect(start).not.toHaveBeenCalled()
+    other.release()
+    start.mockRejectedValueOnce(new Error('boom'))
+    await expect(startNeverSleeping('p9m-w', start)).rejects.toThrow('boom')
+    expect(startInProgress('p9m-w')).toBe(false)
   })
 })

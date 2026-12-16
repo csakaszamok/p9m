@@ -2,6 +2,7 @@ import { requirePrincipal } from '../../../services/principal'
 import { summaryFor } from '../../../services/summary'
 import { backupConfig } from '../../../services/backup/config'
 import { backupOverview } from '../../../services/backup/view'
+import { audited } from '../../../services/audit/audited'
 
 export const openapi = {
   mcp: { name: 'sandbox_summary' },
@@ -16,11 +17,11 @@ export const openapi = {
   },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET sandboxes/summary', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   // A token for one sandbox sees only that one: counting the rest would leak them
   if (p.sandbox) return Response.json({ error: 'not with a token limited to one sandbox' }, { status: 403 })
   const config = p.role === 'admin' ? backupConfig() : null
   return Response.json({ ...(await summaryFor(p)), ...(config ? { backups: backupOverview(config) } : {}) })
-}
+})

@@ -70,6 +70,25 @@ describe('writeWebResponse, the client gone or slow', () => {
     server.close()
   })
 
+  // A download cut short by a failing body must not look complete to the browser or curl
+  it('a body that fails midway: the transfer fails, it does not end as if whole', async () => {
+    let n = 0
+    const s = await serve(() => new Response(new ReadableStream({
+      pull(c) { if (n++ < 2) c.enqueue(new TextEncoder().encode('line\n')); else c.error(new Error('disk read failed')) },
+    })))
+    const outcome = await new Promise<string>(resolve => {
+      const req = http.get(`http://127.0.0.1:${s.port}/`, r => {
+        r.on('data', () => {})
+        r.on('end', () => resolve('ended'))
+        r.on('error', () => resolve('error'))
+        r.on('aborted', () => resolve('error'))
+      })
+      req.on('error', () => resolve('error'))
+    })
+    expect(outcome).toBe('error')
+    s.close()
+  })
+
   // A noisy app watched over a slow link must not pile up in p9m's memory
   it('reads no further than the client takes (backpressure)', async () => {
     let pulls = 0

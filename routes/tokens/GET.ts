@@ -1,9 +1,10 @@
 import { requirePrincipal } from '../../services/principal'
 import { listTokens } from '../../services/tokens'
+import { audited } from '../../services/audit/audited'
 
 export const openapi = { mcp: { name: 'list_tokens' }, summary: 'List personal access tokens (admin: all)', tags: ['tokens'], security: [{ bearerAuth: [] }] }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET tokens', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   try {
@@ -12,4 +13,4 @@ export default async (req: Request): Promise<Response> => {
     console.error('[tokens] store unreadable:', err instanceof Error ? err.message : err)
     return Response.json({ error: 'Token store unreadable' }, { status: 500 })
   }
-}
+})

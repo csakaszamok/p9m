@@ -2,6 +2,7 @@ import { appsDomain } from "./services/domains";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { recoverBackups } from "./services/backup/run";
 import { startBackupScheduler } from "./services/backup/scheduler";
+import { startAudit } from "./services/audit";
 import { startDeepSleepScheduler } from "./services/deepSleep";
 import { startAccessRefresher } from "./services/appAccess/traefik";
 import { internalOnly, internalListenAddress, INTERNAL_NETWORK, INTERNAL_PORT } from "./services/appAccess/internal";
@@ -9,7 +10,7 @@ import { errorPage, ERROR_PAGE_PATH } from "./services/errorPage";
 import { startSessionWatch } from "./services/sessionWatch";
 import { startTrafficKeepAlive } from "./services/trafficKeepAlive";
 import { openSignInWarning } from "./services/allowlist";
-import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning } from "./services/configWarnings";
+import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings } from "./services/configWarnings";
 import { leftoverDindSandboxes } from "./services/leftoverDind";
 import { directSocketWarning, ownSocketWarning, projectContainers } from "./services/socketMounts";
 import { syncTlsConfig } from "./services/tlsConfig";
@@ -32,7 +33,7 @@ import { pathToFileURL } from "node:url";
 import { writeWebResponse, readBody } from "./services/http";
 import { bodyLimit } from "./services/bodyLimit";
 import { attachTerminals } from "./services/terminalServer";
-import { CLIENT_IP_HEADER, clientAddress } from "./services/loginGuard";
+import { CLIENT_IP_HEADER, clientAddress, startTraefikWatch } from "./services/loginGuard";
 import { getCookie, SESSION_COOKIE, setsSessionCookie, touchedSessionCookie } from "./services/session";
 import { startUsageSampler } from "./services/usageSampler";
 import { startDiskSampler } from "./services/diskUsage";
@@ -40,6 +41,8 @@ import { repoInfo, p9mVersion } from "./services/repoInfo";
 import { isHubHost } from "./services/hub/config";
 import { handleHub } from "./services/hub/router";
 import { mcpCaller, mcpToolsFor } from "./services/mcp";
+import { runWithAuditContext } from "./services/audit/context";
+import { requestAddress } from "./services/clientIp";
 // From the base image (ghcr.io/csakaszamok/rododentron): the API routes as MCP tools
 import { createMcpHandler } from "./mcp-core";
 import { defaultRuntime, runtimeAllowed, runtimeMissing } from "./services/defaultRuntime";
@@ -196,7 +199,7 @@ async function toWebRequest(req: IncomingMessage): Promise<Request> {
     if (v) headers.set(k, Array.isArray(v) ? v.join(", ") : v);
   }
   const body = await readBody(req, bodyLimit(req.method ?? "GET", url.pathname, headers));
-  // Who is asking, for the sign-in limits: set here, so a client cannot send its own
+  // Who is asking, for the sign-in limits and the audit log: set here, so a client cannot send its own
   const xff = req.headers["x-forwarded-for"];
   headers.set(CLIENT_IP_HEADER, clientAddress(req.socket.remoteAddress, Array.isArray(xff) ? xff.join(", ") : xff));
   return new Request(url.toString(), {
@@ -267,7 +270,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
       const caller = mcpCaller(webReq);
       const out = caller instanceof Response ? caller
         // Per request: the tools listed depend on the caller's token
-        : await createMcpHandler({ name: "p9m", version: repoInfo().version ?? undefined, include: mcpToolsFor(caller) })(webReq);
+        // In the audit context: the tool calls' events get the client's address and channel mcp
+        : await runWithAuditContext({ ip: requestAddress(webReq), channel: "mcp" },
+          () => createMcpHandler({ name: "p9m", version: repoInfo().version ?? undefined, include: mcpToolsFor(caller) })(webReq));
       await writeWebResponse(out, res);
     } catch (err) {
       if (tooLarge(err, res)) return;
@@ -301,7 +306,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
     } else if ("default" in handler) {
       // New-style Web API handler
       const webReq = await toWebRequest(req);
-      const webRes = await (handler as NewHandlerModule).default(webReq);
+      const webRes = await runWithAuditContext({ ip: requestAddress(webReq), channel: "api" }, () => (handler as NewHandlerModule).default(webReq));
       // Opening a page is doing something: the session's idle time starts again (background polls are not pages)
       if (method === "GET" && req.headers["sec-fetch-mode"] === "navigate" && !setsSessionCookie(webRes.headers.getSetCookie())) {
         const touched = touchedSessionCookie(getCookie(webReq, SESSION_COOKIE));
@@ -319,6 +324,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
     if (!res.headersSent) res.writeHead(500).end(String(err));
   }
 }
+// Traefik's addresses: only Traefik's X-Forwarded-For is believed (clientAddress)
+startTraefikWatch();
 const server = createServer((req, res) => handle(req, res, false));
 server.listen(3000, () => console.log("Listening on :3000"));
 // Only for Traefik on the internal network (not published, not on traefik-net with the sandboxes' frps and socat): app access
@@ -333,7 +340,7 @@ attachTerminals(server);
 const tcpPort = Number(process.env.TCP_GATEWAY_PORT ?? 4443);
 const tcpCreds = tcpTlsCredentials();
 startTcpGateway({
-  port: tcpPort, key: tcpCreds.key, cert: tcpCreds.cert, resolve: (sni, signal) => resolveTcpHost(sni, { signal }),
+  port: tcpPort, key: tcpCreds.key, cert: tcpCreds.cert, resolve: (sni, signal, ip) => resolveTcpHost(sni, { signal, ip }),
   // SSH (<raw>-shell-tcp.<domain>) does not pass Sablier either: renew its session at once (it may be about to end),
   // then while bytes go through. Every 20 s: an idle_timeout may be under a minute
   keepAlive: (sni, lastTraffic) => {
@@ -411,7 +418,9 @@ const migrate = () => migrateHostPaths().catch(err => console.error("[paths] mig
 // Around them: sandboxes an earlier Purgatorium had stopped for a backup are let go, and started again once migrated
 // Only then new backups: until then one could be taken for such a one
 recoverBackups(migrate).catch(err => console.error("[backup] recovery failed:", err)).then(() => startBackupScheduler());
-for (const warning of [...insecureConfigWarnings(process.env), ...hostMountWarnings(process.env)]) console.warn(warning);
+// The audit log opens at once: it needs nothing the migrations touch
+startAudit();
+for (const warning of [...insecureConfigWarnings(process.env), ...hostMountWarnings(process.env), ...auditWarnings(process.env)]) console.warn(warning);
 
 
 // --- Dynamic route resolution ---

@@ -13,9 +13,8 @@ import { isRemoving } from './removing'
 import { holdOf, wakeAfterHold, type Hold } from './hold'
 import { listSandboxDirs, sandboxParent } from './sandboxPaths'
 import { clearSleptByHand } from './sleptByHand'
+import { claimStart, startFrom, startInProgress } from './startClaim'
 
-/** Sandboxes being woken, and where from: the waiting page reloads and keeps saying it */
-const starting = new Map<string, 'asleep' | 'deep_sleep'>()
 
 /** Whether a deep-sleep wake (compose up) of this sandbox is running right now. */
 /** Sandboxes being created: their directory exists before their containers, which reads as deep sleep */
@@ -26,7 +25,7 @@ export function creatingDone(name: string): void { creating.delete(name) }
 export function isCreating(name: string): boolean { return creating.has(name) }
 
 export function wakeInProgress(name: string): boolean {
-  return starting.has(name) || creating.has(name)
+  return startInProgress(name) || creating.has(name)
 }
 
 
@@ -183,7 +182,12 @@ function heldVisit(name: string): WakeResult | null {
   return { result: 'held', name, reason: hold.reason, ...(hold.failed ? { failed: true as const } : {}) }
 }
 
-export async function wakeByHost(host: string): Promise<WakeResult> {
+/**
+ * Wakes the sandbox of a host, if it sleeps; the start runs in the background. onStart: told once whether the start
+ * this call began succeeded (the containers run), for the audit log; never for a wake already under way. Its error is
+ * ignored.
+ */
+export async function wakeByHost(host: string, opts: { onStart?: (ok: boolean, name: string, from: 'asleep' | 'deep_sleep') => void } = {}): Promise<WakeResult> {
   const name = findSandboxDirByHost(host)
   if (!name || isRemoving(name)) return { result: 'not_found' }
   // With HTTPS on, a sandbox whose router only listens on `web` can never be
@@ -195,41 +199,63 @@ export async function wakeByHost(host: string): Promise<WakeResult> {
   const probe = host.toLowerCase().startsWith(`${rawNameOf(name) ?? name}-p9m-wake.`)
   const held = probe ? null : heldVisit(name)
   if (held) return held
-  if (starting.has(name)) return { result: 'in_progress', name, from: starting.get(name) }
+  if (startInProgress(name)) return { result: 'in_progress', name, from: startFrom(name) }
   // Being created: the create starts it, a request meanwhile must not start it a second time
   if (creating.has(name)) return { result: 'in_progress', name, from: 'asleep' }
-  const live = (await listManagedContainers()).find(c => c.name === name)
   // The probe must never wake a sandbox someone has just put to sleep
-  if (probe && live?.status !== 'running') return { result: 'in_progress', name }
-  if (live?.status === 'running') {
-    // Running, so the request should have hit the sandbox router: right after a wake (any path) Traefik may not
-    // have it yet; later, no router matches this address at all
-    const woke = wokenAt.get(name)
-    return { result: woke !== undefined && Date.now() - woke < ROUTER_GRACE_MS ? 'in_progress' : 'no_route', name }
+  if (probe) {
+    const live = (await listManagedContainers()).find(c => c.name === name)
+    return live?.status === 'running' ? runningAnswer(name) : { result: 'in_progress', name }
   }
-  // Asleep (its router exists only while it runs) or in deep sleep (no containers): p9m wakes it, within the limits
-  const from = live ? 'asleep' as const : 'deep_sleep' as const
-  const composePath = `${sandboxParent(name)}/${name}/docker-compose.yml`
-  const owner = live?.owner ?? /^\s*p9m\.owner:\s*["']?([^"'\s]+)["']?\s*$/m.exec(fs.readFileSync(composePath, 'utf8'))?.[1] ?? 'admin'
-  const { reserveWake } = await import('./quota')
-  const slot = await reserveWake(owner, name, live ? live.status : 'deep_sleep')
-  if (!slot.ok) return { result: 'limit', name, refusal: slot.refusal }
-  if (isRemoving(name)) { slot.release(); return { result: 'not_found' } } // a delete since
-  const heldSince = heldVisit(name)
-  if (heldSince) { slot.release(); return heldSince }
-  starting.set(name, from)
-  markWoken(name)
-  // Asleep: the log still ends with the stop's prune line; keep it before the container runs again (or is made anew
-  // for a SLEEP_PRUNE changed while it ran)
-  ;(live ? keepLastPrune(name).then(() => recreateIfSleepPruneChanged(name, composePath)).then(() => composeStart(composePath)) : composeUp(composePath))
-    .then(async () => {
-      // Its containers run now and count as running: the reservation is not needed while the session opens
-      slot.release()
-      markWoken(name)
-      console.log(`[wake] ${name} woken from ${from === 'asleep' ? 'sleep' : 'deep sleep'} by a request`)
-      await primeSablierSession(name)
-    })
-    .catch(err => console.error(`[wake] starting ${name} failed:`, err instanceof Error ? err.message : err))
-    .finally(() => { starting.delete(name); slot.release() })
-  return { result: 'started', name, from }
+  // Claimed before the first await: requests arriving together, and the other paths (Start, a TCP connection, the
+  // session watch), see this start and wait for it. Let go on every answer that starts nothing
+  const claim = claimStart(name)!
+  let slot: { release: () => void } | null = null
+  try {
+    const live = (await listManagedContainers()).find(c => c.name === name)
+    if (live?.status === 'running') { claim.release(); return runningAnswer(name) }
+    // Asleep (its router exists only while it runs) or in deep sleep (no containers): p9m wakes it, within the limits
+    const from = live ? 'asleep' as const : 'deep_sleep' as const
+    claim.setFrom(from)
+    const composePath = `${sandboxParent(name)}/${name}/docker-compose.yml`
+    const owner = live?.owner ?? /^\s*p9m\.owner:\s*["']?([^"'\s]+)["']?\s*$/m.exec(fs.readFileSync(composePath, 'utf8'))?.[1] ?? 'admin'
+    const { reserveWake } = await import('./quota')
+    const reserved = await reserveWake(owner, name, live ? live.status : 'deep_sleep')
+    if (!reserved.ok) { claim.release(); return { result: 'limit', name, refusal: reserved.refusal } }
+    const s = slot = reserved
+    if (isRemoving(name)) { claim.release(); s.release(); return { result: 'not_found' } } // a delete since
+    const heldSince = heldVisit(name)
+    if (heldSince) { claim.release(); s.release(); return heldSince }
+    markWoken(name)
+    let told = false
+    const tell = (ok: boolean): void => {
+      if (told) return
+      told = true
+      try { opts.onStart?.(ok, name, from) } catch { /* the audit log never gets in the way of a wake */ }
+    }
+    // Asleep: the log still ends with the stop's prune line; keep it before the container runs again (or is made anew
+    // for a SLEEP_PRUNE changed while it ran)
+    ;(live ? keepLastPrune(name).then(() => recreateIfSleepPruneChanged(name, composePath)).then(() => composeStart(composePath)) : composeUp(composePath))
+      .then(async () => {
+        tell(true)
+        // Its containers run now and count as running: the reservation is not needed while the session opens
+        s.release()
+        markWoken(name)
+        console.log(`[wake] ${name} woken from ${from === 'asleep' ? 'sleep' : 'deep sleep'} by a request`)
+        await primeSablierSession(name)
+      })
+      .catch(err => { tell(false); console.error(`[wake] starting ${name} failed:`, err instanceof Error ? err.message : err) })
+      .finally(() => { claim.release(); s.release() })
+    return { result: 'started', name, from }
+  } catch (err) {
+    claim.release(); slot?.release()
+    throw err
+  }
+}
+
+/** A running sandbox's address reached p9m: right after a wake (any path) Traefik may not have its router yet; later,
+ * no router matches this address at all. */
+function runningAnswer(name: string): WakeResult {
+  const woke = wokenAt.get(name)
+  return { result: woke !== undefined && Date.now() - woke < ROUTER_GRACE_MS ? 'in_progress' : 'no_route', name }
 }

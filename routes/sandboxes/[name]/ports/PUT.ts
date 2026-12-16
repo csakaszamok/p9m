@@ -1,10 +1,12 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { capabilitiesOf } from '../../../../services/capabilities'
-import { LABELS_SANDBOX, validatePorts, writePorts } from '../../../../services/declaredPorts'
+import { LABELS_SANDBOX, validatePorts, writePorts, type DeclaredPort } from '../../../../services/declaredPorts'
 import { execRun } from '../../../../services/docker'
 import { forgetAppLinks, rememberDeclaredAccess } from '../../../../services/appLinks'
 import { rebuildAccessIndex } from '../../../../services/appAccess/traefik'
+import { audited } from '../../../../services/audit/audited'
+import { addAuditDetail } from '../../../../services/audit/context'
 
 export const openapi = {
   mcp: { name: 'set_ports' },
@@ -25,10 +27,26 @@ export const openapi = {
   },
 }
 
+/** For the audit log: who may open each port, e.g. 'web:8080/http public, api:3000/http invited(3)'. */
+// Most open first: the detail is cut at 512 characters, and 50 ports with long names are more. The counts come first,
+// then the ports open to everyone, so what matters most is never what is cut off
+const LEVELS = ['public', 'domain', 'invited', 'owner'] as const
+
+function portsText(ports: DeclaredPort[]): string {
+  if (!ports.length) return 'none'
+  const levelOf = (p: DeclaredPort) => p.access ?? 'owner'
+  const counts = LEVELS.map(l => [l, ports.filter(p => levelOf(p) === l).length] as const).filter(([, n]) => n).map(([l, n]) => `${n} ${l}`)
+  const sorted = [...ports].sort((a, b) => LEVELS.indexOf(levelOf(a)) - LEVELS.indexOf(levelOf(b)))
+  return `${counts.join(', ')}: ` + sorted.map(p => {
+    const access = levelOf(p)
+    return `${p.name}:${p.port}/${p.type} ${access === 'invited' ? `invited(${p.allow?.length ?? 0})` : access}`
+  }).join(', ')
+}
+
 /** frpc in the machine reads its include files again (foxglove -sysbox-vm: /run/p9m/frpc.toml, admin API on 127.0.0.1). */
 const RELOAD = ['/p9m/bin/frpc', 'reload', '-c', '/run/p9m/frpc.toml']
 
-export default async (req: Request): Promise<Response> => {
+export default audited('PUT sandboxes/[name]/ports', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
@@ -42,6 +60,7 @@ export default async (req: Request): Promise<Response> => {
   try { body = await req.json() } catch { return Response.json({ error: 'Body must be a JSON object' }, { status: 400 }) }
   const v = validatePorts((body as { ports?: unknown } | null)?.ports)
   if ('error' in v) return Response.json({ error: v.error }, { status: 400 })
+  addAuditDetail({ ports: portsText(v.ports) })
   writePorts(name, v.ports)
   // Who may open each app applies now, asleep too: lowering it closes the address at once (Traefik reads the remembered
   // levels every 2 s; forwardAuth's index is rebuilt here)
@@ -52,4 +71,4 @@ export default async (req: Request): Promise<Response> => {
   if (sandbox.status === 'running') applied = await execRun(name, RELOAD).then(r => r.code === 0, () => false)
   forgetAppLinks(name)
   return Response.json({ name, ports: v.ports, applied })
-}
+})

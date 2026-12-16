@@ -495,3 +495,59 @@ form:has([name="when"][value="cron"]:checked) :is(.bk-weekly, .bk-time) { displa
   .bk-row { flex-wrap: wrap }
   .bk-key { flex-basis: 100% }
 }
+
+/* The admin's Audit log page (ui/audit.js); the chain line keeps its line while it is checked, so nothing below moves */
+.audit-head { flex-wrap: wrap }
+.audit-head h1 { flex: 1 0 auto }
+.audit-check { min-height: 21px; font-size: 13px }
+.audit-export { display: inline-flex; align-items: center; gap: 6px; font-size: 13px }
+.audit-export a { padding: 4px 10px; border: 1px solid var(--border); border-radius: 4px; color: var(--accent-text); font-weight: 500; text-decoration: none }
+.audit-export a:hover { background: var(--accent-soft) }
+.audit-filter { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 10px; margin: 0 0 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line-2) }
+.audit-filter label { flex: 1 1 130px; margin: 6px 0 0; color: var(--muted); font-size: 12.5px }
+.audit-filter .actions { display: flex; gap: 8px; margin-top: 6px }
+/* baseline: the monospace action lines up with the rest of the row */
+.audit-grid td { vertical-align: baseline }
+/* break-word, not anywhere: an address keeps its column wide enough to read when the table scrolls sideways */
+.audit-grid td:nth-child(2), .audit-target { overflow-wrap: break-word; min-width: 11em }
+.audit-time, .audit-grid td:last-child { white-space: nowrap }
+.audit-action { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap }
+.audit-open { text-align: left; font-variant-numeric: tabular-nums }
+.audit-row { cursor: pointer }
+.audit-row:hover { background: var(--hover) }
+.audit-detail td { background: var(--bg) }
+.audit-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 14px; margin: 4px 0 }
+.audit-fields dt { color: var(--muted) }
+.audit-fields dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere }
+.audit-fields .audit-hash { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--code-fg) }
+.audit-more { display: flex; justify-content: center; margin-top: 10px }
+/* A sandbox's Activity, in its panel's Details tab */
+.audit-activity { margin-top: 16px }
+.audit-activity-list { margin: 0 0 8px; padding: 0; list-style: none; font-size: 13px }
+.audit-activity-list li { padding: 6px 0; border-bottom: 1px solid var(--line-3) }
+.audit-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px }
+.audit-line .audit-outcome { margin-left: auto }
+.audit-who { overflow-wrap: break-word }
+@media (max-width: 560px) {
+  .audit-filter label { flex-basis: 40% }
+}
+/* Where the table no longer fits (the page's own width: the rail open or not): each event stacked (time and outcome,
+   the action, who, the target), no sideways scroll */
+.audit { container: audit / inline-size }
+@container audit (max-width: 760px) {
+  .audit-list { overflow-x: visible }
+  /* Hidden from the eye only: a screen reader still names each column */
+  .audit-grid thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap }
+  .audit-grid tr.audit-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "time outcome" "action action" "who who" "target target";
+                             gap: 2px 12px; padding: 8px 10px; border-bottom: 1px solid var(--line-3) }
+  .audit-grid tr.audit-row > td { display: block; padding: 0; border: 0; min-width: 0 }
+  .audit-grid tr.audit-row > td:nth-child(1) { grid-area: time }
+  .audit-grid tr.audit-row > td:nth-child(2) { grid-area: who; color: var(--muted) }
+  .audit-grid tr.audit-row > td:nth-child(3) { grid-area: action; white-space: normal; overflow-wrap: anywhere }
+  .audit-grid tr.audit-row > td:nth-child(4) { grid-area: target }
+  .audit-grid tr.audit-row > td:nth-child(5) { grid-area: outcome; text-align: right }
+  .audit-grid tr.audit-detail, .audit-grid tr.audit-message { display: block }
+  .audit-grid tr.audit-detail > td, .audit-grid tr.audit-message > td { display: block }
+  .audit-fields { grid-template-columns: minmax(0, 1fr) }
+  .audit-fields dd { margin-bottom: 4px }
+}

@@ -16,6 +16,7 @@ const defaults: Record<string, string> = {
   BACKUPS_DELETED_FILE: path.join(dir, 'backups-deleted.json'),
   DISK_USAGE_FILE: path.join(dir, 'disk-usage.json'),
   USER_STATS_FILE: path.join(dir, 'user-stats.json'),
+  AUDIT_DIR: path.join(dir, 'audit'),
   // Sandbox directories: empty temp dirs unless a test points them elsewhere
   SANDBOXES_DIR: path.join(dir, 'sandboxes'),
   ARCHIVE_DIR: path.join(dir, 'archive'),

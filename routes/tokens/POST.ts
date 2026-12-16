@@ -1,6 +1,8 @@
 import { requirePrincipal } from '../../services/principal'
 import { createToken, type TokenExpiry } from '../../services/tokens'
 import { getOwnedSandbox } from '../../services/access'
+import { audited } from '../../services/audit/audited'
+import { addAuditDetail, setAuditTarget } from '../../services/audit/context'
 
 export const openapi = {
   mcp: { name: 'create_token' },
@@ -19,7 +21,7 @@ export const openapi = {
 
 const EXPIRIES: TokenExpiry[] = ['30d', '90d', 'never']
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST tokens', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const body = await req.json().catch(() => ({})) as { name?: unknown; expires_in?: unknown; sandbox?: unknown }
@@ -31,6 +33,7 @@ export default async (req: Request): Promise<Response> => {
     return Response.json({ error: 'sandbox must be a sandbox name' }, { status: 400 })
   }
   const sandbox = typeof body.sandbox === 'string' && body.sandbox ? body.sandbox : null
+  addAuditDetail({ name, expires: expiresIn, scope: sandbox ?? 'all' })
   if (sandbox) {
     // Only one's own sandbox: the admin can see others', but a token for them would be the admin's
     const found = await getOwnedSandbox(p, sandbox).catch(() => null)
@@ -38,9 +41,10 @@ export default async (req: Request): Promise<Response> => {
   }
   try {
     const { token, info } = createToken(p.sub, name, expiresIn, new Date(), sandbox)
+    setAuditTarget({ kind: 'token', name: info.id, owner: p.sub })
     return Response.json({ token, ...info }, { status: 201 })
   } catch (err) {
     console.error('[tokens] store unreadable:', err instanceof Error ? err.message : err)
     return Response.json({ error: 'Token store unreadable' }, { status: 500 })
   }
-}
+})

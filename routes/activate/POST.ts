@@ -7,10 +7,13 @@ import { dockerAccessState, regenerateCerts } from '../../services/dockerAccess'
 import { createSandboxRequest } from '../../services/sandboxCreate'
 import { hasDocker } from '../../services/capabilities'
 import { NO_DOCKER } from '../../services/noDocker'
+import { audited } from '../../services/audit/audited'
+import { addAuditDetail, setAuditActor, setAuditTarget } from '../../services/audit/context'
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST activate', async (req: Request): Promise<Response> => {
   const session = pageSession(req)
   if (!session) return new Response(null, { status: 303, headers: { location: '/login' } })
+  setAuditActor({ sub: session.sub, role: session.role, via: 'user-session' })
   // A page on another site must not approve a code for the signed-in user
   if (!sameOrigin(req)) return messagePage('Cross-site request rejected.', 403, 'error')
   let form: FormData
@@ -19,6 +22,7 @@ export default async (req: Request): Promise<Response> => {
   const device = code ? deviceByUserCode(code) : null
   if (!device) return expiredPage()
   if (device.status !== 'pending') return statusPage(device.status, 409)
+  addAuditDetail({ decision: form.get('decision'), desktop: device.desktop })
 
   if (form.get('decision') === 'deny') return denyDevice(code) ? messagePage('Denied.') : expiredPage()
   if (form.get('decision') !== 'approve') return messagePage('Bad request.', 400, 'error')
@@ -59,6 +63,7 @@ export default async (req: Request): Promise<Response> => {
         return messagePage(`The sandbox could not be created: ${body.error ?? `error ${res.status}`}`, res.status === 201 ? 500 : res.status, 'error')
       }
       const name = fullSandboxName(body.name)
+      addAuditDetail({ new: true })
       const failed = await withDockerAccess(name, 'running')
       if (failed) { releaseDevice(code); return failed }
       grant = { sandbox: name, owner: session.sub }
@@ -67,9 +72,10 @@ export default async (req: Request): Promise<Response> => {
     releaseDevice(code)
     throw err
   }
+  if (grant.sandbox) setAuditTarget({ kind: 'sandbox', name: grant.sandbox })
   const confirm = approveDevice(code, grant)
   return confirm ? confirmPage(confirm) : expiredPage()
-}
+})
 
 /** Docker access on (new certificates) unless it is; the error page when it fails */
 async function withDockerAccess(name: string, status: string): Promise<Response | null> {

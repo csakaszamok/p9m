@@ -1,5 +1,7 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { appTicket } from '../../../../services/appAccess/ticketRoute'
+import { audited } from '../../../../services/audit/audited'
+import { addAuditDetail } from '../../../../services/audit/context'
 
 export const openapi = {
   mcp: { name: 'app_ticket' },
@@ -19,11 +21,12 @@ export const openapi = {
   },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST sandboxes/[name]/app-ticket', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
   const body = await req.json().catch(() => null) as { app?: unknown } | null
+  addAuditDetail({ app: body?.app })
   const r = await appTicket(p, name, body?.app)
   return Response.json(r.body, { status: r.status, headers: { 'Cache-Control': 'no-store' } })
-}
+})

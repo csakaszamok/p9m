@@ -3,9 +3,10 @@ import { guiSession } from '../../../../services/ui/headlessPage'
 import { getOwnedSandbox } from '../../../../services/access'
 import { rawNameOf } from '../../../../services/naming'
 import { faviconTag, logoImg, titleSuffix } from '../../../../services/ui/brand'
+import { audited } from '../../../../services/audit/audited'
 
 /** The logs page; it reads /sandboxes/:name/logs/stream. */
-export default async (req: Request): Promise<Response> => {
+export default audited('GET sandboxes/[name]/logs', async (req: Request): Promise<Response> => {
   const session = guiSession(req)
   if (session instanceof Response) return session
   let name: string
@@ -27,4 +28,4 @@ ${faviconTag()}
 <button class="log-newer" data-log-newer hidden>↓ new lines</button>
 <script src="/assets/logs.js"></script><script src="/assets/idle.js" defer></script>
 </body></html>`)
-}
+})

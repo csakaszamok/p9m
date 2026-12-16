@@ -1,6 +1,8 @@
 import { requirePrincipal } from '../../services/principal'
 import { addSshKey } from '../../services/sshKeys'
 import { refreshOwnerSandboxes } from '../../services/sandboxSsh'
+import { audited } from '../../services/audit/audited'
+import { addAuditDetail, setAuditTarget } from '../../services/audit/context'
 
 export const openapi = {
   mcp: { name: 'add_ssh_key' },
@@ -13,7 +15,7 @@ export const openapi = {
   } } } } }
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST ssh-keys', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const body = await req.json().catch(() => ({})) as { key?: unknown; name?: unknown }
@@ -22,10 +24,12 @@ export default async (req: Request): Promise<Response> => {
   try {
     const r = addSshKey(p.sub, body.key, body.name as string | undefined)
     if ('error' in r) return Response.json({ error: r.error }, { status: r.status })
+    setAuditTarget({ kind: 'ssh-key', name: r.info.id, owner: p.sub })
+    addAuditDetail({ name: r.info.name, type: r.info.type, fingerprint: r.info.fingerprint })
     refreshOwnerSandboxes(p.sub)
     return Response.json(r.info, { status: 201 })
   } catch (err) {
     console.error('[ssh-keys] store unreadable:', err instanceof Error ? err.message : err)
     return Response.json({ error: 'SSH key store unreadable' }, { status: 500 })
   }
-}
+})

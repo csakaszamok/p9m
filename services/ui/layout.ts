@@ -65,7 +65,7 @@ export function updateNotice(info: RepoInfo): string {
   return `<a class="update-notice${later ? ' later' : ''}" href="${info.url}/releases/tag/v${escapeHtml(v)}" target="_blank" rel="noopener" title="${title}">v${escapeHtml(v)} ${later ? 'out' : 'available'}</a>`
 }
 
-export type View = 'overview' | 'mine' | 'all' | 'tokens' | 'ssh-keys'
+export type View = 'overview' | 'mine' | 'all' | 'tokens' | 'ssh-keys' | 'audit'
 
 // The rail's icons: 20 px strokes in the text colour
 const icon = (d: string) => `<svg class="rail-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`
@@ -75,6 +75,7 @@ const RAIL_ICONS = {
   all: icon('<path d="M10 2.5 17.5 6.5 10 10.5 2.5 6.5Z"/><path d="m2.5 10 7.5 4 7.5-4M2.5 13.5l7.5 4 7.5-4"/>'),
   tokens: icon('<circle cx="6.5" cy="13.5" r="3.5"/><path d="m9 11 8-8M14 6l2 2M12 8l1.5 1.5"/>'),
   'ssh-keys': icon('<rect x="2.5" y="3.5" width="15" height="13" rx="1.5"/><path d="m6 8 2.5 2L6 12M10.5 12.5H14"/>'),
+  audit: icon('<path d="M5 2.5h7l3 3v12H5Z"/><path d="M12 2.5v3h3M7.5 9.5h5M7.5 12.5h5M7.5 15.5h3"/>'),
 }
 const MENU_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 5.5h14M3 10h14M3 14.5h14"/></svg>'
 
@@ -85,7 +86,7 @@ export function initials(sub: string): string {
   return letters.toUpperCase() || '?'
 }
 
-/** The left rail: what Simple hides is marked adv; All sandboxes for the admin only. */
+/** The left rail: what Simple hides is marked adv; All sandboxes and the Audit log for the admin only. */
 export function railNav(view: View, role: 'admin' | 'user'): string {
   const item = (href: string, label: string, v: View, adv = false) => {
     const on = v === view
@@ -99,6 +100,7 @@ export function railNav(view: View, role: 'admin' | 'user'): string {
     <div class="rail-sec adv">Settings</div>
     ${item('/settings/tokens', 'Access tokens', 'tokens', true)}
     ${item('/settings/ssh-keys', 'SSH keys', 'ssh-keys', true)}
+    ${role === 'admin' ? item('/settings/audit', 'Audit log', 'audit', true) : ''}
   </nav>`
 }
 
@@ -110,6 +112,7 @@ export function breadcrumb(view: View): string {
     overview: '<span>Overview</span>',
     tokens: '<span>Settings</span> › <span>Access tokens</span>',
     'ssh-keys': '<span>Settings</span> › <span>SSH keys</span>',
+    audit: '<span>Settings</span> › <span>Audit log</span>',
   }[view]
   return `<nav class="crumbs" data-crumbs aria-label="Breadcrumb">${parts}</nav>`
 }
@@ -162,6 +165,7 @@ ${railNav(view, session.role)}
 <main>${breadcrumb(view)}${body}</main>
 </div>
 <script src="/assets/panel.js" defer></script>
+<script src="/assets/audit.js" defer></script>
 <script src="/assets/shell.js" defer></script>
 <script src="/assets/app.js" defer></script>
 <script src="/assets/idle.js" defer></script>
@@ -374,3 +378,29 @@ export const TOKENS_VIEW_BODY = `
   <p class="muted">Give a token to your own agents: they act on the API as you (<code>Authorization: Bearer p9m_…</code>). A token can be limited to one sandbox.</p>
   <table class="grid"><thead data-token-head></thead><tbody data-token-rows><tr><td class="muted">Loading…</td></tr></tbody></table>
 </section>${TOKEN_DIALOG}${EXPORT_DIALOG}${CONFIRM_DIALOG}`
+
+// The admin's audit log (ui/audit.js): the filter is in the address, so a filtered view can be linked. From and To are
+// days in UTC, as GET /audit reads them; the table's times are the browser's
+export const AUDIT_VIEW_BODY = `
+<section class="audit">
+  <div class="list-head audit-head"><h1>Audit log</h1>
+    <span class="audit-check"><span class="audit-chain muted" data-audit-chain role="status">checking the chain…</span> <button type="button" class="link" data-audit-retry hidden>Retry</button></span>
+    <span class="audit-export"><span class="muted">Export</span> <a href="/audit/export?format=jsonl" data-audit-export="jsonl" download>JSONL</a> <a href="/audit/export?format=csv" data-audit-export="csv" download>CSV</a></span>
+  </div>
+  <p class="muted">Who did what, newest first. A row opens the whole event. From and To are days in UTC; times below are yours.</p>
+  <form class="audit-filter" data-audit-filter>
+    <label>From<input type="date" name="from"></label>
+    <label>To<input type="date" name="to"></label>
+    <label>Who<input name="actor" placeholder="a@x.test, admin, anonymous" autocomplete="off" spellcheck="false"></label>
+    <label>Action<input name="action" placeholder="token. or token.create" autocomplete="off" spellcheck="false"></label>
+    <label>Target<input name="target" placeholder="p9m-shop" autocomplete="off" spellcheck="false"></label>
+    <label>IP<input name="ip" placeholder="203.0.113.7" autocomplete="off" spellcheck="false"></label>
+    <label>Outcome<select name="outcome"><option value="">any</option><option value="ok">ok</option><option value="denied">denied</option><option value="failed">failed</option></select></label>
+    <div class="actions"><button class="primary">Show</button><button type="button" data-audit-clear>Clear</button></div>
+  </form>
+  <p class="warn" data-audit-note role="status" hidden></p>
+  <div class="list audit-list">
+    <table class="grid audit-grid" role="table" aria-label="Audit events"><thead role="rowgroup"><tr role="row"><th role="columnheader">Time</th><th role="columnheader">Who</th><th role="columnheader">Action</th><th role="columnheader">Target</th><th role="columnheader">Outcome</th></tr></thead><tbody role="rowgroup" data-audit-rows><tr role="row"><td role="cell" class="muted" colspan="5">Loading…</td></tr></tbody></table>
+  </div>
+  <div class="actions audit-more"><button type="button" data-audit-older hidden>Older ▸</button></div>
+</section>`

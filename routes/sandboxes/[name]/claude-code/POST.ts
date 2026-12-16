@@ -4,6 +4,8 @@ import { hasDocker } from '../../../../services/capabilities'
 import { noDockerResponse } from '../../../../services/noDocker'
 import { claudeCodeInfo } from '../../../../services/claudeCode'
 import { claudeCodeUp, errorTail } from '../../../../services/claudeCodeUp'
+import { audited } from '../../../../services/audit/audited'
+import { addAuditDetail } from '../../../../services/audit/context'
 
 export const openapi = {
   // The Claude desktop app's SSH proxy, before each connection
@@ -22,14 +24,14 @@ export const openapi = {
 
 const headers = { 'Cache-Control': 'no-store' }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST sandboxes/[name]/claude-code', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
   try { await getOwnedSandbox(p, name) } catch { return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404, headers }) }
   if (!hasDocker(name)) return noDockerResponse()
   try {
-    await claudeCodeUp(name)
+    await claudeCodeUp(name, { onWoke: () => addAuditDetail({ woke: true }) })
   } catch (err) {
     const e = err as { code?: string; refusal?: { reason: string; limit: number; running: string[] } }
     const msg = err instanceof Error ? err.message : String(err)
@@ -42,4 +44,4 @@ export default async (req: Request): Promise<Response> => {
   const info = claudeCodeInfo(name)
   if (!info) return Response.json({ error: 'the claude-code container has no host key' }, { status: 500, headers })
   return Response.json({ claude_code: info }, { headers })
-}
+})

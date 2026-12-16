@@ -389,6 +389,8 @@
       + (ctx.simple ? mountsSection(s, { ...ctx, isAdmin: false }) : '')
       // Only while backups are on on the server: GET /sandboxes/:name/backups fills it (backupsSection)
       + (s.backup ? '<div class="backups-section" data-backups><h3>Backups</h3><p class="muted">Loading…</p></div>' : '')
+      // The admin's: its latest audit events, filled by ui/app.js through ui/audit.js (as text, never as HTML)
+      + (ctx.isAdmin ? '<div class="audit-activity" data-activity><h3>Activity</h3><p class="muted">Loading…</p></div>' : '')
       + `<div class="danger-zone"><h3>Danger zone</h3><div class="actions">${s.status !== 'deep_sleep' ? '<button data-act="deep-sleep">Deep sleep now</button>' : ''}<button class="danger" data-act="delete">Archive…</button></div></div>`
   }
 

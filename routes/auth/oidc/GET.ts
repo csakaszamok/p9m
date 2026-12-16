@@ -1,8 +1,9 @@
 import { beginLogin, oidcEnabled, purgatoriumRedirectUri, OIDC_FLOW_COOKIE } from '../../../services/oidc'
 import { cookieHeader } from '../../../services/session'
 import { errorDetail } from '../../../services/outboundNet'
+import { audited } from '../../../services/audit/audited'
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET auth/oidc', async (req: Request): Promise<Response> => {
   if (!oidcEnabled()) return new Response(null, { status: 303, headers: { location: '/login' } })
   try {
     const { url, flow } = await beginLogin(purgatoriumRedirectUri(req))
@@ -11,4 +12,4 @@ export default async (req: Request): Promise<Response> => {
     console.error('[oidc] discovery failed:', errorDetail(err))
     return new Response(null, { status: 303, headers: { location: `/login?error=${encodeURIComponent('Sign-in provider unavailable')}` } })
   }
-}
+})

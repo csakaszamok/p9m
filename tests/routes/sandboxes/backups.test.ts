@@ -280,6 +280,23 @@ describe('POST /sandboxes/:name/backups/:id/restore', () => {
     expect((await restoreOf('p9m-shop', snap(7), { as: 'shop2' })).status).toBe(202)
   })
 
+  it('the audit log: a restore as a new sandbox names it, also when it is refused', async () => {
+    const { tempAuditLog } = await import('../../helpers/auditLog')
+    const log = tempAuditLog()
+    try {
+      make('p9m-mine', 'admin', { backups: [entry(5)] })
+      await restoreOf('p9m-mine', snap(5), { as: 'mine2' })
+      await restoreOf('p9m-shop', snap(7), { as: 'shop2' })
+      await restoreOf('p9m-shop', snap(7), { as: 'Not A Name' })
+      const evs = await log.events()
+      expect(evs.map(e => [e.action, e.outcome, e.detail])).toEqual([
+        ['backup.restore', 'ok', { backup_id: snap(5), how: 'restore_as_new', as: 'p9m-mine2' }],
+        ['backup.restore', 'denied', { backup_id: snap(7), how: 'restore_as_new', as: 'p9m-shop2' }],
+        ['backup.restore', 'failed', { backup_id: snap(7), how: 'restore_as_new' }],
+      ])
+    } finally { log.close() }
+  })
+
   it('a token: 403 on its own, 404 on another\'s', async () => {
     for (const h of [SHOP_TOKEN, ANN_TOKEN]) {
       expect((await restoreOf('p9m-shop', snap(7), { in_place: true }, h)).status).toBe(403)

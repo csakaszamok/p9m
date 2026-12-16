@@ -1,6 +1,8 @@
 import path from 'node:path'
 import { filesRoute, requirePath, attachment } from '../../../../../services/filesRoute'
 import { sandboxFiles } from '../../../../../services/sandboxFiles'
+import { audited } from '../../../../../services/audit/audited'
+import { addAuditDetail } from '../../../../../services/audit/context'
 
 export const openapi = {
   // Not an MCP tool: a file's bytes (read_sandbox_file gives a text file's content)
@@ -26,8 +28,9 @@ const stream = (body: AsyncIterable<Uint8Array>) => new ReadableStream<Uint8Arra
   },
 })
 
-export default (req: Request): Promise<Response> => filesRoute(req, async c => {
+export default audited('GET sandboxes/[name]/files/content', (req: Request): Promise<Response> => filesRoute(req, async c => {
   const p = requirePath(c)
+  addAuditDetail({ path: p })
   const d = await sandboxFiles.download(c.name, p)
   const base = path.posix.basename(p)
   return new Response(stream(d.body), {
@@ -37,4 +40,4 @@ export default (req: Request): Promise<Response> => filesRoute(req, async c => {
       ...(d.size !== null ? { 'Content-Length': String(d.size) } : {}),
     },
   })
-})
+}))

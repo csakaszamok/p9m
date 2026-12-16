@@ -6,10 +6,11 @@ import { resourceDefaults } from '../../services/resources'
 import { hostResources } from '../../services/docker'
 import { viewOf, canSwitchView, themeOf } from '../../services/userPrefs'
 import { sandboxService } from '../../services/sandbox'
+import { audited } from '../../services/audit/audited'
 
 export const openapi = { mcp: { name: 'who_am_i' }, summary: 'Who am I', tags: ['auth'], security: [{ bearerAuth: [] }] }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET me', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const def = resourceDefaults()
@@ -24,4 +25,4 @@ export default async (req: Request): Promise<Response> => {
   // The server's places for the topbar, for everyone: the sign-in page shows them publicly already
   const server_places = server === null ? null : { used, limit: server }
   return Response.json({ ...p, ...(await quotaStatus(p, all)), ...(await runningStatus(p, all)), server_full, server_places, resources, view: viewOf(p.sub, p.role), view_switch: canSwitchView(p.role), theme: themeOf(p.sub), url: p.role === 'admin' ? publicUrl() : userUrl() })
-}
+})

@@ -2,6 +2,8 @@ import { startDevice, DEVICE_TTL_MS } from '../../../services/deviceAuth'
 import { userUrl } from '../../../services/userHost'
 import { listTemplates } from '../../../services/templateLoader'
 import { clientIp } from '../../../services/clientIp'
+import { audited } from '../../../services/audit/audited'
+import { addAuditDetail } from '../../../services/audit/context'
 
 export const openapi = {
   // No auth: the user approves the code in the browser (/activate); /p9m:init calls this
@@ -33,12 +35,13 @@ export const openapi = {
 const NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/
 const headers = { 'Cache-Control': 'no-store' }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST device/code', async (req: Request): Promise<Response> => {
   const text = await req.text()
   let body: unknown = {}
   if (text.trim()) { try { body = JSON.parse(text) } catch { return Response.json({ error: 'the body is not JSON' }, { status: 400, headers }) } }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return Response.json({ error: 'the body must be a JSON object' }, { status: 400, headers })
   const { sandbox, template, desktop } = body as { sandbox?: unknown; template?: unknown; desktop?: unknown }
+  addAuditDetail({ sandbox, template, desktop })
   if (desktop !== undefined && desktop !== true) return Response.json({ error: 'desktop must be true' }, { status: 400, headers })
   if (desktop && template !== undefined) return Response.json({ error: 'desktop creates its sandboxes itself: leave out template' }, { status: 400, headers })
   if (sandbox !== undefined && (typeof sandbox !== 'string' || !NAME.test(sandbox))) return Response.json({ error: 'sandbox must be a name: lower case letters, digits, - and _, up to 63' }, { status: 400, headers })
@@ -55,4 +58,4 @@ export default async (req: Request): Promise<Response> => {
     verification_uri_complete: `${verification_uri}?code=${started.user_code}`,
     expires_in: DEVICE_TTL_MS / 1000,
   }, { headers })
-}
+})

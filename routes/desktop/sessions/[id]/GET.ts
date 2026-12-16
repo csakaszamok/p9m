@@ -2,6 +2,7 @@ import { requirePrincipal } from '../../../../services/principal'
 import { sessionById } from '../../../../services/desktopSessions'
 import { claudeCodeInfo } from '../../../../services/claudeCode'
 import { rawNameOf } from '../../../../services/naming'
+import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
   mcp: false,
@@ -18,7 +19,7 @@ export const openapi = {
 
 const headers = { 'Cache-Control': 'no-store' }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET desktop/sessions/[id]', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const id = new URL(req.url).pathname.split('/')[3] ?? ''
@@ -33,4 +34,4 @@ export default async (req: Request): Promise<Response> => {
     return Response.json({ status: 'failed', error: 'the claude-code container has no host key' }, { headers })
   }
   return Response.json({ status: s.status }, { headers })
-}
+})

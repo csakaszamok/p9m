@@ -15,7 +15,7 @@ vi.mock('../../services/dockerAccess', () => ({
   dockerAccessState: vi.fn(() => 'ready'), regenerateCerts: vi.fn(async () => {}), dockerHostName: vi.fn(() => 'x-docker.lvh.me'), dockerAccessInfo: vi.fn(() => ({})),
 }))
 vi.mock('../../services/agentExport', () => ({ prepareExport: vi.fn(() => () => [{ path: 'p9m/p9m.env', data: 'X=1' }]) }))
-vi.mock('../../services/tokens', () => ({ createToken: vi.fn(() => ({ token: 'p9m_t' })) }))
+vi.mock('../../services/tokens', () => ({ createToken: vi.fn(() => ({ token: 'p9m_t', info: { id: 't1' } })) }))
 vi.mock('../../services/portainerToken', () => ({ portainerAccess: vi.fn(async () => ({ skipped: 'none' })) }))
 vi.mock('../../services/projectLink', () => ({
   readDockerKeys: vi.fn(() => ({ ca_cert: 'a', client_cert: 'b', client_key: 'c' })), checkDockerKeys: vi.fn(),

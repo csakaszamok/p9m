@@ -3,6 +3,7 @@ import { MAX_SSH_KEY, parsePublicKey } from '../../../services/sshKeys'
 import { startSession, SESSION_TTL_MS } from '../../../services/desktopSessions'
 import { userUrl } from '../../../services/userHost'
 import { CLAUDE_CODE_SUBDOMAIN } from '../../../services/claudeCodeName'
+import { audited } from '../../../services/audit/audited'
 
 export const openapi = {
   // The Claude desktop app's menu item (p9m-desktop.ps1 session), with its creator token
@@ -25,7 +26,7 @@ export const openapi = {
 
 const headers = { 'Cache-Control': 'no-store' }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST desktop/sessions', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   if (!p.creator || !p.tokenId) return Response.json({ error: "only the Claude desktop app's token starts a session request" }, { status: 403, headers })
@@ -41,4 +42,4 @@ export default async (req: Request): Promise<Response> => {
     return Response.json({ error: 'too many pending session requests, try again in a few minutes' }, { status: 503, headers })
   }
   return Response.json({ id, url: `${userUrl()}/desktop/choose?id=${id}`, expires_in: SESSION_TTL_MS / 1000 }, { status: 201, headers })
-}
+})

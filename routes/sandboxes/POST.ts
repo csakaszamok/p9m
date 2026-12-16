@@ -1,5 +1,9 @@
 import { requirePrincipal } from '../../services/principal'
 import { createSandboxRequest } from '../../services/sandboxCreate'
+import { audited } from '../../services/audit/audited'
+import { addAuditDetail, setAuditTarget } from '../../services/audit/context'
+import { fullSandboxName } from '../../services/ui/activatePage'
+import { RAW_NAME } from '../../services/naming'
 
 export const openapi = {
   mcp: { name: 'create_sandbox' },
@@ -58,9 +62,18 @@ export const openapi = {
   security: [{ bearerAuth: [] }],
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST sandboxes', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const body = await req.json().catch(() => ({}))
-  return createSandboxRequest(p, body && typeof body === 'object' && !Array.isArray(body) ? body : {})
-}
+  const fields = body && typeof body === 'object' && !Array.isArray(body) ? body : {}
+  const asked = typeof fields.name === 'string' && RAW_NAME.test(fields.name.trim()) ? fields.name.trim() : undefined
+  addAuditDetail({ name: asked, template: fields.template, runtime: fields.runtime })
+  const res = await createSandboxRequest(p, fields)
+  // The full name it made: only the answer has it (a generated name)
+  if (res.status === 201) {
+    const made = await res.clone().json().catch(() => null) as { name?: unknown } | null
+    if (typeof made?.name === 'string') setAuditTarget({ kind: 'sandbox', name: fullSandboxName(made.name) })
+  }
+  return res
+})

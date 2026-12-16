@@ -31,6 +31,8 @@ COPY scripts/clone-sandbox.mjs ./scripts/clone-sandbox.mjs
 # After losing the server: docker compose exec p9m node /app/scripts/restore-backups.mjs list
 COPY scripts/restore-backups.mjs ./scripts/restore-backups.mjs
 COPY scripts/export-app.mjs scripts/export-compose.mjs scripts/export-restore.sh ./scripts/
+# services/audit/verify.ts imports it; also: docker compose exec p9m node /app/scripts/verify-audit.mjs /app/data/audit
+COPY scripts/verify-audit.mjs ./scripts/verify-audit.mjs
 COPY ui ./ui
 # Purgatorium's own package.json (its version for the topbar); /app/package.json is the base image's
 COPY package.json ./p9m/package.json

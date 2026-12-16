@@ -4,8 +4,12 @@ import type { WakeRefusal } from '../../services/quota'
 import type { Hold } from '../../services/hold'
 import { decide } from '../../services/appAccess/decide'
 import { userUrl } from '../../services/userHost'
+import { audited } from '../../services/audit/audited'
+import { auditIp } from '../../services/audit/context'
+import { recordWake } from '../../services/audit/wakeEvent'
+import { ANONYMOUS } from '../../services/audit/event'
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET wake', async (req: Request): Promise<Response> => {
   const host = req.headers.get('host') ?? ''
   const path = (req.headers.get('x-replaced-path') ?? '/') + new URL(req.url).search
   // An app's address from before APPS_DOMAIN: the same app under it (a sandbox migrated at startup answers there)
@@ -14,7 +18,14 @@ export default async (req: Request): Promise<Response> => {
   // An app that is not public: only someone who may open it gets to wake it (the original path is X-Replaced-Path)
   const gate = await decide({ host, proto: req.headers.get('x-forwarded-proto') ?? 'https', uri: path, cookie: req.headers.get('cookie') ?? '' })
   if (gate.status === 302) return new Response(null, { status: 302, headers: gate.headers })
-  const { result, name, from, refusal, reason, failed } = await wakeByHost(host)
+  // The audit log (sandbox.wake), once the start this request began has ended: who, from where, with what client.
+  // Never the path, the query, a cookie or another header.
+  const visitor = gate.status === 200 ? gate.headers['X-P9m-User'] : undefined
+  const ip = auditIp(req)
+  const userAgent = req.headers.get('user-agent')
+  const onStart = (ok: boolean, name: string, from: 'asleep' | 'deep_sleep'): void =>
+    recordWake(name, ok, { by: 'web', channel: 'api', actor: visitor ? { sub: visitor, via: 'session' } : ANONYMOUS, ip, address: host, from, userAgent })
+  const { result, name, from, refusal, reason, failed } = await wakeByHost(host, { onStart })
   if (result === 'not_found' || !name) return new Response('Not found', { status: 404 })
   // Any request wakes a sleeping sandbox: say which one, e.g. a Portainer tab left open
   if (result === 'started') console.log(`[wake] ${name}: a request for ${host} (${req.headers.get('user-agent') ?? 'no user agent'}) wakes it from ${from === 'asleep' ? 'sleep' : 'deep sleep'}`)
@@ -29,7 +40,7 @@ export default async (req: Request): Promise<Response> => {
   return new Response(result === 'held' && reason ? heldPage(name, reason, readyUrl) : wakingPage(name, from, readyUrl), {
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }
   })
-}
+})
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))

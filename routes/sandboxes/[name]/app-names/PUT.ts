@@ -2,6 +2,8 @@ import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { listSandboxDirs } from '../../../../services/sandboxPaths'
 import { allGrants, validateGrants, writeGrants, grantContextFor } from '../../../../services/appNames'
+import { audited } from '../../../../services/audit/audited'
+import { addAuditDetail } from '../../../../services/audit/context'
 
 export const openapi = {
   mcp: { name: 'set_sandbox_app_names' },
@@ -22,7 +24,7 @@ export const openapi = {
   },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('PUT sandboxes/[name]/app-names', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   // A name without the prefix is a server-wide address: never the owner's own call
@@ -41,6 +43,7 @@ export default async (req: Request): Promise<Response> => {
   // seeing the first. (A sandbox created meanwhile is caught by the provider's check on every build: closed.)
   const v = validateGrants(names as string[], grantContextFor(name, listSandboxDirs().map(e => e.name), allGrants(), process.env))
   if ('error' in v) return Response.json({ error: v.error }, { status: 400 })
+  addAuditDetail({ names: v.ok.join(' ') })
   writeGrants(name, v.ok)
   return Response.json({ name, app_names: v.ok })
-}
+})

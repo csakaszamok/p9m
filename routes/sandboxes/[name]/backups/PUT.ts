@@ -3,6 +3,8 @@ import { RefusedError, type Actor } from '../../../../services/backup/access'
 import { backupConfig } from '../../../../services/backup/config'
 import { turnOff, turnOn } from '../../../../services/backup/requests'
 import { backupView, refusedAnswer } from '../../../../services/backup/view'
+import { audited } from '../../../../services/audit/audited'
+import { addAuditDetail } from '../../../../services/audit/context'
 
 export const openapi = {
   mcp: false,
@@ -31,7 +33,7 @@ function text(v: unknown, field: string): string {
   return v
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('PUT sandboxes/[name]/backups', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   // Off on the server: as if there were no such route
@@ -43,6 +45,7 @@ export default async (req: Request): Promise<Response> => {
     const body: unknown = await req.json().catch(() => null)
     if (typeof body !== 'object' || body === null || Array.isArray(body)) throw invalid('Send a JSON object: { enabled, cron, time_zone }')
     const { enabled, cron, time_zone } = body as Record<string, unknown>
+    addAuditDetail({ enabled, cron, time_zone })
     if (typeof enabled !== 'boolean') throw invalid('enabled: true or false')
     if (enabled) {
       const timeZone = text(time_zone, 'time_zone')
@@ -52,4 +55,4 @@ export default async (req: Request): Promise<Response> => {
     } else turnOff(actor, name)
     return Response.json(backupView(actor, name, config))
   } catch (err) { return refusedAnswer(err, 'PUT /sandboxes/:name/backups') }
-}
+})

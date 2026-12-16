@@ -497,6 +497,11 @@ if [ -f .env ]; then
   else
     ok "sandbox apps without a label open only for their owner (or the domain) (APPS_ACCESS_DEFAULT)"
   fi
+  # Anything but off is on (services/audit/index.ts)
+  case "$(env_get AUDIT_LOG | tr 'A-Z' 'a-z' | tr -d ' ')" in
+    off) insecure "AUDIT_LOG is off: nothing records who does what on this server" "AUDIT_LOG=on (or remove the line) in .env, then docker compose up -d" ;;
+    *) ok "the audit log is on (AUDIT_LOG)" ;;
+  esac
   public_url=$(env_get PUBLIC_URL)
   case "$public_url" in
     https://*) ok "the UI is served over HTTPS ($public_url)" ;;

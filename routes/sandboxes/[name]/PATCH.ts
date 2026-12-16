@@ -6,6 +6,8 @@ import { applyLimits, limitsOf, runtimeOf } from '../../../services/resourceSett
 import { hostResources } from '../../../services/docker'
 import { setDiskLimit, diskOf } from '../../../services/diskUsage'
 import { parseMemory } from '../../../services/resources'
+import { audited } from '../../../services/audit/audited'
+import { addAuditDetail } from '../../../services/audit/context'
 
 export const openapi = {
   mcp: { name: 'set_sleep_settings' },
@@ -37,7 +39,7 @@ export const openapi = {
   }
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('PATCH sandboxes/[name]', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
@@ -45,6 +47,7 @@ export default async (req: Request): Promise<Response> => {
   let body: unknown
   try { body = await req.json() } catch { return Response.json({ error: 'Body must be a JSON object' }, { status: 400 }) }
   const b = (typeof body === 'object' && body !== null && !Array.isArray(body) ? body : {}) as Record<string, unknown>
+  addAuditDetail({ idle_timeout: b.idle_timeout, deep_sleep_after: b.deep_sleep_after, cpus: b.cpus, memory: b.memory, disk: b.disk })
   const wantsSleep = b.idle_timeout !== undefined || b.deep_sleep_after !== undefined
   const wantsLimits = b.cpus !== undefined || b.memory !== undefined
   const wantsDisk = b.disk !== undefined
@@ -86,4 +89,4 @@ export default async (req: Request): Promise<Response> => {
     if (msg.includes('cannot be changed') || msg.startsWith('now using') || msg.startsWith('cannot check its memory use')) return Response.json({ error: msg }, { status: 409 })
     return Response.json({ error: msg }, { status: 500 })
   }
-}
+})

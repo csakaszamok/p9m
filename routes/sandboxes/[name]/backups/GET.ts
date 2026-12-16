@@ -1,6 +1,7 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { backupConfig } from '../../../../services/backup/config'
 import { backupView, refusedAnswer } from '../../../../services/backup/view'
+import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
   mcp: { name: 'get_sandbox_backups' },
@@ -15,7 +16,7 @@ export const openapi = {
   },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET sandboxes/[name]/backups', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   // Off on the server: as if there were no such route
@@ -23,4 +24,4 @@ export default async (req: Request): Promise<Response> => {
   if (!config) return Response.json({ error: 'Not found' }, { status: 404 })
   const name = new URL(req.url).pathname.split('/')[2]
   try { return Response.json(backupView({ kind: 'principal', p }, name, config)) } catch (err) { return refusedAnswer(err, 'GET /sandboxes/:name/backups') }
-}
+})

@@ -63,6 +63,7 @@ import { composeUp, composeStart } from '../../services/compose'
 import { keepLastPrune, recreateIfSleepPruneChanged } from '../../services/sleepPrune'
 import { removeOnce } from '../../services/removing'
 import { listManagedContainers } from '../../services/docker'
+import { claimStart, startInProgress } from '../../services/startClaim'
 
 describe('movedAppHost', () => {
   beforeEach(() => { dirs = ['p9m-a', 'p9m-ab'] })
@@ -298,6 +299,87 @@ describe('wakeByHost: every wake through p9m', () => {
     vi.mocked(listManagedContainers).mockResolvedValue([sandboxMeta({ name: 'p9m-pn', owner: 'u@x', template: 't', status: 'running', container_id: 'x', created_at: '' })] as never)
     markWoken('p9m-pn')
     expect(await wakeByHost('pn-web.lvh.me')).toEqual({ result: 'in_progress', name: 'p9m-pn' })
+  })
+})
+
+// For the audit log (sandbox.wake): how the start ended, told once, without changing what the visitor gets or when
+describe('wakeByHost: onStart', () => {
+  beforeEach(() => { refusal = null; vi.mocked(composeUp).mockReset(); vi.mocked(listManagedContainers).mockResolvedValue([]) })
+
+  it('true once the containers are started, before the session opens; not for the requests meanwhile', async () => {
+    dirs = ['p9m-os1']
+    let up!: () => void
+    vi.mocked(composeUp).mockReturnValue(new Promise<void>(r => { up = r }))
+    const first = vi.fn(), later = vi.fn()
+    expect(await wakeByHost('os1-web.lvh.me', { onStart: first })).toEqual({ result: 'started', name: 'p9m-os1', from: 'deep_sleep' })
+    expect((await wakeByHost('os1-web.lvh.me', { onStart: later })).result).toBe('in_progress')
+    expect(first).not.toHaveBeenCalled()
+    up()
+    await vi.waitFor(() => expect(first).toHaveBeenCalledWith(true, 'p9m-os1', 'deep_sleep'))
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(later).not.toHaveBeenCalled()
+  })
+
+  it('false when the start failed; at the limit: never', async () => {
+    dirs = ['p9m-os2']
+    vi.mocked(composeUp).mockRejectedValueOnce(new Error('pull failed'))
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const failed = vi.fn()
+    await wakeByHost('os2-web.lvh.me', { onStart: failed })
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledWith(false, 'p9m-os2', 'deep_sleep'))
+    refusal = { reason: 'running', title: 't', message: 'm', limit: 1, running: [] }
+    const limited = vi.fn()
+    expect((await wakeByHost('os2-web.lvh.me', { onStart: limited })).result).toBe('limit')
+    await new Promise(r => setTimeout(r, 10))
+    expect(limited).not.toHaveBeenCalled()
+    errors.mockRestore()
+  })
+
+  it('requests arriving together: one starts it (one onStart), the others get the wake under way', async () => {
+    dirs = ['p9m-os4']
+    vi.mocked(composeUp).mockReturnValue(new Promise(() => {}))
+    const onStart = vi.fn()
+    const all = await Promise.all(Array.from({ length: 5 }, () => wakeByHost('os4-web.lvh.me', { onStart })))
+    expect(all.map(r => r.result).sort()).toEqual(['in_progress', 'in_progress', 'in_progress', 'in_progress', 'started'])
+    expect(composeUp).toHaveBeenCalledTimes(1)
+  })
+
+  it('a start another path began (Wake in the panel, a TCP connection, the session watch): the wake under way, nothing started', async () => {
+    dirs = ['p9m-os5']
+    vi.mocked(composeUp).mockReturnValue(new Promise(() => {}))
+    const claim = claimStart('p9m-os5')!
+    const onStart = vi.fn()
+    expect((await wakeByHost('os5-web.lvh.me', { onStart })).result).toBe('in_progress')
+    expect(composeUp).not.toHaveBeenCalled()
+    claim.release()
+    expect((await wakeByHost('os5-web.lvh.me', { onStart })).result).toBe('started')
+  })
+
+  it('at the limit, or running: the claim is let go at once', async () => {
+    dirs = ['p9m-os6']
+    refusal = { reason: 'running', title: 't', message: 'm', limit: 1, running: [] }
+    expect((await wakeByHost('os6-web.lvh.me')).result).toBe('limit')
+    expect(startInProgress('p9m-os6')).toBe(false)
+    expect((await wakeByHost('os6-web.lvh.me')).result).toBe('limit')
+    refusal = null
+    vi.mocked(listManagedContainers).mockResolvedValue([sandboxMeta({ name: 'p9m-os6', template: 't', status: 'running', container_id: 'x', created_at: '' })])
+    expect((await wakeByHost('os6-web.lvh.me')).result).toBe('no_route')
+    expect(startInProgress('p9m-os6')).toBe(false)
+    vi.mocked(listManagedContainers).mockRejectedValueOnce(new Error('docker down'))
+    await expect(wakeByHost('os6-web.lvh.me')).rejects.toThrow('docker down')
+    expect(startInProgress('p9m-os6')).toBe(false)
+  })
+
+  it('an onStart that throws changes nothing for the wake', async () => {
+    dirs = ['p9m-os3']
+    vi.mocked(composeUp).mockResolvedValue(undefined)
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const onStart = vi.fn(() => { throw new Error('audit down') })
+    expect((await wakeByHost('os3-web.lvh.me', { onStart })).result).toBe('started')
+    await vi.waitFor(() => expect(onStart).toHaveBeenCalled())
+    await new Promise(r => setTimeout(r, 10))
+    expect(errors.mock.calls.some(c => String(c[0]).includes('starting p9m-os3 failed'))).toBe(false)
+    errors.mockRestore()
   })
 })
 

@@ -114,3 +114,16 @@ describe('the .p9m folder', () => {
     expect(files.every(f => f.path.startsWith('.p9m/'))).toBe(true)
   })
 })
+
+describe('POST /sandboxes/:name/export, the audit log', () => {
+  it('names the token it made by its id, never its value', async () => {
+    const { tempAuditLog } = await import('../../helpers/auditLog')
+    const log = tempAuditLog()
+    try {
+      expect((await post(req('p9m-shop', 'p9m_u'))).status).toBe(200)
+      const [ev] = await log.events()
+      expect(ev).toMatchObject({ action: 'sandbox.export', outcome: 'ok', detail: { kind: 'zip', docker: true, name: 'laptop agent', expires: '30d', token_id: 'x' } })
+      expect(await log.text()).not.toContain('p9m_newtokenvalue')
+    } finally { log.close() }
+  })
+})

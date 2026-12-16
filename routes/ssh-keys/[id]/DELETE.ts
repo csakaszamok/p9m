@@ -1,10 +1,11 @@
 import { requirePrincipal } from '../../../services/principal'
 import { removeSshKey } from '../../../services/sshKeys'
 import { refreshOwnerSandboxes } from '../../../services/sandboxSsh'
+import { audited } from '../../../services/audit/audited'
 
 export const openapi = { mcp: { name: 'delete_ssh_key' }, summary: 'Delete one of your SSH keys (it no longer lets you in, at once)', tags: ['ssh-keys'], security: [{ bearerAuth: [] }] }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('DELETE ssh-keys/[id]', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const id = new URL(req.url).pathname.split('/')[2]
@@ -16,4 +17,4 @@ export default async (req: Request): Promise<Response> => {
     console.error('[ssh-keys] store unreadable:', err instanceof Error ? err.message : err)
     return Response.json({ error: 'SSH key store unreadable' }, { status: 500 })
   }
-}
+})

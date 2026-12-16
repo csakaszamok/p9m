@@ -6,6 +6,8 @@ import { readSni } from './sni'
 export interface Target { host: string; port: number }
 const SSL_REQUEST = Buffer.from([0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f])
 
+const addressOf = (sock: net.Socket): string | null => sock.remoteAddress?.replace(/^::ffff:/, '') || null
+
 /** What a connection starts with: a TLS handshake, a Postgres SSLRequest, or something else. */
 export function classifyFirstBytes(buf: Buffer): 'tls' | 'postgres' | 'other' | 'more' {
   if (buf.length === 0) return 'more'
@@ -26,7 +28,8 @@ export function classifyFirstBytes(buf: Buffer): 'tls' | 'postgres' | 'other' | 
  */
 export function startTcpGateway(opts: {
   port: number; host?: string; key: string | Buffer; cert: string | Buffer
-  resolve: (sni: string, signal: AbortSignal) => Promise<Target | null>
+  /** ip: the connection's address as the socket says it (behind Traefik: Traefik's), null when it has none */
+  resolve: (sni: string, signal: AbortSignal, ip: string | null) => Promise<Target | null>
   firstBytesTimeoutMs?: number; maxPending?: number; log?: (line: string) => void
   /** While a connection whose TLS ends here is open; as passthrough's. */
   keepAlive?: (sni: string, lastTraffic: () => number) => () => void
@@ -70,9 +73,9 @@ export function startTcpGateway(opts: {
       if (kind === 'other') { client.destroy(); return }
       if (kind === 'postgres') {
         client.write('S')
-        terminate(withPrefix(client, buf.subarray(SSL_REQUEST.length)), timer)
+        terminate(withPrefix(client, buf.subarray(SSL_REQUEST.length)), timer, addressOf(client))
       } else {
-        terminate(withPrefix(client, buf), timer)
+        terminate(withPrefix(client, buf), timer, addressOf(client))
       }
     }
     client.on('data', onData)
@@ -128,7 +131,7 @@ export function startTcpGateway(opts: {
     })
   }
 
-  function terminate(raw: Duplex, handshakeTimer: NodeJS.Timeout) {
+  function terminate(raw: Duplex, handshakeTimer: NodeJS.Timeout, ip: string | null) {
     const secure = new tls.TLSSocket(raw, { isServer: true, key: opts.key, cert: opts.cert })
     secure.on('error', err => { log(`TLS: ${err.message}`); secure.destroy() })
     secure.once('secure', async () => {
@@ -140,7 +143,7 @@ export function startTcpGateway(opts: {
       secure.once('close', () => gone.abort())
       pending++
       let target: Target | null = null
-      try { target = await opts.resolve(sni, gone.signal) } catch (err) { log(`${sni}: ${err instanceof Error ? err.message : err}`) }
+      try { target = await opts.resolve(sni, gone.signal, ip) } catch (err) { log(`${sni}: ${err instanceof Error ? err.message : err}`) }
       finally { pending-- }
       if (!target) { log(`${sni || '(no SNI)'}: no such address`); secure.destroy(); return }
       if (secure.destroyed) return // the client left while we were resolving (waking)

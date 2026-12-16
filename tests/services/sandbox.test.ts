@@ -107,6 +107,7 @@ import fs from 'fs'
 import yaml from 'js-yaml'
 import { ownerDirName, sandboxDir } from '../../services/sandboxPaths'
 import { copySandboxDir, copySandboxFiles } from '../../services/sandboxFs'
+import { runAuditCall } from '../../services/audit/context'
 
 describe('sandbox service', () => {
   beforeEach(() => {
@@ -737,12 +738,29 @@ describe('archiveSandbox', () => {
     expect(forgetSandbox).toHaveBeenCalledExactlyOnceWith(name)
   })
 
+  it('clears a start claim of the sandbox once archived: a new sandbox of the name is not held up by it', async () => {
+    const { claimStart, startInProgress } = await import('../../services/startClaim')
+    claimStart(name)
+    await sandboxService.archiveSandbox(name)
+    expect(startInProgress(name)).toBe(false)
+  })
+
   it('still returns the archive when the creator token list cannot be updated', async () => {
     vi.mocked(forgetSandbox).mockImplementationOnce(() => { throw new Error('Token store unreadable') })
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const archive = await sandboxService.archiveSandbox(name)
     spy.mockRestore()
     expect(archive).toMatch(new RegExp(`^/opt/archive/admin/${name}-`))
+  })
+
+  it("marks the request's sandbox.delete event archived once the archive is written, not when it fails", async () => {
+    const failed = { detail: {} }
+    vi.mocked(exportVolume).mockRejectedValueOnce(new Error('disk full'))
+    await expect(runAuditCall(failed, () => sandboxService.archiveSandbox(name))).rejects.toThrow('disk full')
+    expect(failed.detail).toEqual({})
+    const done = { detail: {} }
+    await runAuditCall(done, () => sandboxService.archiveSandbox(name))
+    expect(done.detail).toEqual({ archived: true })
   })
 
   it('archives volumes and config before removing anything', async () => {
@@ -1197,6 +1215,59 @@ describe('startSandbox and the limits', () => {
     spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
     await sandboxService.startSandbox('p9m-x')
     expect(reserveWake).not.toHaveBeenCalled()
+    spy.mockRestore()
+  })
+
+  // A first start that pulls images can take long: a second one must not run beside it; a delete frees the name
+  it('a start claim holds for up to 60 minutes, and deleting the sandbox clears it', async () => {
+    const { startInProgress, claimStart, clearStartClaim, CLAIM_MAX_MS } = await import('../../services/startClaim')
+    expect(CLAIM_MAX_MS).toBe(60 * 60_000)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const c = claimStart('p9m-slow')!
+      vi.setSystemTime(Date.now() + 30 * 60_000)
+      expect(startInProgress('p9m-slow')).toBe(true)
+      vi.setSystemTime(Date.now() + 31 * 60_000)
+      expect(startInProgress('p9m-slow')).toBe(false)
+      c.release()
+      claimStart('p9m-gone')
+      clearStartClaim('p9m-gone')
+      expect(startInProgress('p9m-gone')).toBe(false)
+    } finally { vi.useRealTimers() }
+  })
+
+  // One start in progress per sandbox, shared with the web wake, the TCP wake and the session watch: whoever came first
+  // is the one the audit log names (sandbox.wake), and the others wait for it
+  it('holds the start claim while it starts, released after, also when the start fails; started or running', async () => {
+    const { startInProgress, claimStart } = await import('../../services/startClaim')
+    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    spy.mockResolvedValue({ name: 'p9m-x', owner: 'u@x', status: 'exited' } as never)
+    let done!: () => void
+    vi.mocked(composeStart).mockReturnValueOnce(new Promise<void>(r => { done = r }))
+    const p = sandboxService.startSandbox('p9m-x')
+    expect(startInProgress('p9m-x')).toBe(true)                 // taken before its first await
+    await vi.waitFor(() => expect(composeStart).toHaveBeenCalled())
+    done()
+    expect(await p).toBe('started')
+    expect(startInProgress('p9m-x')).toBe(false)
+    vi.mocked(composeStart).mockRejectedValueOnce(new Error('start failed'))
+    await expect(sandboxService.startSandbox('p9m-x')).rejects.toThrow('start failed')
+    expect(startInProgress('p9m-x')).toBe(false)
+    slot = { ok: false, refusal }
+    await expect(sandboxService.startSandbox('p9m-x')).rejects.toMatchObject({ code: 'LIMIT' })
+    expect(startInProgress('p9m-x')).toBe(false)
+    slot = { ok: true, release: vi.fn() }
+    // Another path's claim: started all the same (POST start answers as before), that claim left alone
+    const other = claimStart('p9m-x')!
+    expect(await sandboxService.startSandbox('p9m-x')).toBe('started')
+    expect(startInProgress('p9m-x')).toBe(true)
+    // Its own path's claim, handed in: not taken again, not released
+    expect(await sandboxService.startSandbox('p9m-x', { claim: other })).toBe('started')
+    expect(startInProgress('p9m-x')).toBe(true)
+    other.release()
+    expect(startInProgress('p9m-x')).toBe(false)
+    spy.mockResolvedValue({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
+    expect(await sandboxService.startSandbox('p9m-x')).toBe('running')
     spy.mockRestore()
   })
 

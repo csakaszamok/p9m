@@ -1,6 +1,7 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { sandboxService } from '../../../../services/sandbox'
+import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
   mcp: { name: 'sleep_sandbox' },
@@ -14,7 +15,7 @@ export const openapi = {
   }
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST sandboxes/[name]/stop', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
 
@@ -28,4 +29,4 @@ export default async (req: Request): Promise<Response> => {
     if (msg.includes('not found')) return Response.json({ error: msg }, { status: 404 })
     return Response.json({ error: msg }, { status: 500 })
   }
-}
+})

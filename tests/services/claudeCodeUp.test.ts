@@ -1,0 +1,24 @@
+import { describe, it, expect, vi } from 'vitest'
+
+// claudeCodeUp's onWoke (sandbox.claude_code.start's woke): only when this call started the sandbox
+let answer: 'started' | 'running' = 'started'
+vi.mock('../../services/sandbox', () => ({
+  sandboxService: {
+    getSandbox: vi.fn(async () => ({ status: 'exited' })),
+    startSandbox: vi.fn(async () => answer),
+  },
+}))
+vi.mock('../../services/docker', () => ({ execRun: vi.fn() }))
+vi.mock('../../services/claudeCode', () => ({ ensureClaudeCode: vi.fn(async () => {}) }))
+const { claudeCodeUp } = await import('../../services/claudeCodeUp')
+
+describe('claudeCodeUp', () => {
+  it('says it woke the sandbox only when its start started it, not when another start had it running by then', async () => {
+    const onWoke = vi.fn()
+    await claudeCodeUp('p9m-a', { onWoke })
+    expect(onWoke).toHaveBeenCalledTimes(1)
+    answer = 'running'
+    await claudeCodeUp('p9m-a', { onWoke })
+    expect(onWoke).toHaveBeenCalledTimes(1)
+  })
+})

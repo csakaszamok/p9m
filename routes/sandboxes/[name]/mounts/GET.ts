@@ -1,6 +1,7 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { mountsOf, hostMountRoots } from '../../../../services/hostMounts'
+import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
   mcp: { name: 'list_sandbox_mounts' },
@@ -15,7 +16,7 @@ export const openapi = {
   },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET sandboxes/[name]/mounts', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
@@ -27,4 +28,4 @@ export default async (req: Request): Promise<Response> => {
   }
   const roots = hostMountRoots()
   return Response.json({ name, enabled: roots.length > 0, ...(p.role === 'admin' ? { roots } : {}), mounts: mountsOf(name) })
-}
+})

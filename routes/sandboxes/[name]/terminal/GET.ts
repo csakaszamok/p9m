@@ -9,6 +9,7 @@ import { getOwnedSandbox } from '../../../../services/access'
 import { rawNameOf } from '../../../../services/naming'
 import { faviconTag, logoImg, titleSuffix } from '../../../../services/ui/brand'
 import { CONTAINER_NAME } from '../../../../services/sandboxContainers'
+import { audited } from '../../../../services/audit/audited'
 
 const goTo = (location: string, cookie?: string) => new Response(null, { status: 303, headers: { location, 'cache-control': 'no-store', ...(cookie ? { 'set-cookie': cookie } : {}) } })
 
@@ -16,7 +17,7 @@ const goTo = (location: string, cookie?: string) => new Response(null, { status:
  *  teleported conversation there, see terminalResume.ts); the websocket on this same path is handled in server.ts
  *  (upgrade). The admin's page, and the one page users have besides /activate: their own sandboxes' terminals, the
  *  link /p9m:teleport gives them. */
-export default async (req: Request): Promise<Response> => {
+export default audited('GET sandboxes/[name]/terminal', async (req: Request): Promise<Response> => {
   const url = new URL(req.url)
   const here = `${url.pathname}${url.search}`
   const signedIn = pageSession(req)
@@ -45,4 +46,4 @@ ${faviconTag()}
 <div data-term></div>
 <script src="/assets/xterm.js"></script><script src="/assets/addon-fit.js"></script><script src="/assets/terminal.js"></script><script src="/assets/idle.js" defer></script>
 </body></html>`)
-}
+})

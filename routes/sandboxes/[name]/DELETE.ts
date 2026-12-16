@@ -1,6 +1,7 @@
 import { requirePrincipal } from '../../../services/principal'
 import { getOwnedSandbox } from '../../../services/access'
 import { sandboxService } from '../../../services/sandbox'
+import { audited } from '../../../services/audit/audited'
 
 export const openapi = {
   mcp: { name: 'archive_sandbox' },
@@ -15,7 +16,7 @@ export const openapi = {
   }
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('DELETE sandboxes/[name]', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
@@ -30,4 +31,4 @@ export default async (req: Request): Promise<Response> => {
     console.error(`[archive] ${name} failed:`, msg)
     return Response.json({ error: msg }, { status: 500 })
   }
-}
+})

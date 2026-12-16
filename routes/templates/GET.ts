@@ -1,6 +1,7 @@
 import { requirePrincipal } from '../../services/principal'
 import { listTemplates } from '../../services/templateLoader'
 import { defaultTemplateName } from '../../services/defaultTemplate'
+import { audited } from '../../services/audit/audited'
 
 export const openapi = {
   mcp: { name: 'list_templates' },
@@ -23,9 +24,9 @@ export const openapi = {
   }
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET templates', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const def = defaultTemplateName()
   return Response.json(listTemplates().map(t => ({ name: t.name, description: t.description, default: t.name === def })))
-}
+})

@@ -20,6 +20,7 @@ const admin = (await import('../../routes/admin/GET')).default
 const overview = (await import('../../routes/overview/GET')).default
 const tokens = (await import('../../routes/settings/tokens/GET')).default
 const sshKeys = (await import('../../routes/settings/ssh-keys/GET')).default
+const auditPage = (await import('../../routes/settings/audit/GET')).default
 const login = (await import('../../routes/login/GET')).default
 const asset = (await import('../../routes/assets/[file]/GET')).default
 const terminalPage = (await import('../../routes/sandboxes/[name]/terminal/GET')).default
@@ -171,6 +172,24 @@ describe('pages', () => {
 
   it('renders the tokens page', async () => {
     expect(await (await tokens(r('/settings/tokens', ADMIN))).text()).toContain('data-view="tokens"')
+  })
+
+  it("the Audit log: the admin's page, in the rail for the admin only; its script before app.js", async () => {
+    const page = await (await auditPage(r('/settings/audit', ADMIN))).text()
+    expect(page).toContain('data-view="audit"')
+    expect(page).toContain('data-audit-filter')
+    // Stacked on a narrow screen, the table says what it is itself; its head is hidden only from the eye
+    expect(page).toContain('<table class="grid audit-grid" role="table" aria-label="Audit events"><thead role="rowgroup"><tr role="row"><th role="columnheader">Time</th>')
+    expect(page).toContain('<tbody role="rowgroup" data-audit-rows>')
+    expect(page).toContain('href="/audit/export?format=csv"')
+    expect(page.indexOf('/assets/audit.js')).toBeGreaterThan(-1)
+    expect(page.indexOf('/assets/audit.js')).toBeLessThan(page.indexOf('/assets/app.js'))
+    expect((await asset(r('/assets/audit.js'))).status).toBe(200)
+    expect(await (await index(r('/', ADMIN))).text()).toContain('href="/settings/audit"')
+    const user = await (await auditPage(r('/settings/audit', as('alice@example.com', 'user')))).text()
+    expect(user).toContain('Signed in as alice@example.com')
+    expect(user).not.toContain('data-audit-filter')
+    expect((await auditPage(r('/settings/audit'))).status).toBe(302)
   })
 
   it('offers a token limited to one sandbox, on the tokens page and next to a sandbox', async () => {

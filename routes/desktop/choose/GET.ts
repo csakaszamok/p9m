@@ -8,12 +8,13 @@ import { visibleSandboxStates } from '../../../services/access'
 import { rawNameOf } from '../../../services/naming'
 import { hasDocker } from '../../../services/capabilities'
 import { onAdminHost, userUrl } from '../../../services/userHost'
+import { audited } from '../../../services/audit/audited'
 
 const label = (status: string) => status === 'running' ? 'running' : status === 'deep_sleep' ? 'deep sleep' : 'asleep'
 
 // The Claude desktop app's session request: New sandbox, or one of the signed-in owner's own. Only the owner of the
 // token that asked sees anything here.
-export default async (req: Request): Promise<Response> => {
+export default audited('GET desktop/choose', async (req: Request): Promise<Response> => {
   const id = new URL(req.url).searchParams.get('id') ?? ''
   const here = `/desktop/choose?id=${encodeURIComponent(id)}`
   // USER_HOST on: picked on the users' address, where they sign in
@@ -56,4 +57,4 @@ export default async (req: Request): Promise<Response> => {
       ${pick}
     </div>
   </form>`)
-}
+})

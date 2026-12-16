@@ -1,5 +1,7 @@
 import { filesRoute, requirePath } from '../../../../../services/filesRoute'
 import { sandboxFiles } from '../../../../../services/sandboxFiles'
+import { audited } from '../../../../../services/audit/audited'
+import { addAuditDetail } from '../../../../../services/audit/context'
 
 export const openapi = {
   mcp: { name: 'create_sandbox_folder' },
@@ -15,11 +17,12 @@ export const openapi = {
   },
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('POST sandboxes/[name]/files/mkdir', async (req: Request): Promise<Response> => {
   const body = await req.json().catch(() => ({})) as { path?: unknown }
   return filesRoute(req, async c => {
     const path = requirePath(c)
+    addAuditDetail({ path })
     await sandboxFiles.mkdir(c.name, path)
     return Response.json({ created: path }, { status: 201 })
   }, { path: typeof body.path === 'string' ? body.path : null })
-}
+})

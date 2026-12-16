@@ -26,6 +26,7 @@ import { markStarted } from '../../../services/docker'
 import { isCreating } from '../../../services/wake'
 import { backupConfig } from '../../../services/backup/config'
 import { backupBrief, saidFor } from '../../../services/backup/view'
+import { audited } from '../../../services/audit/audited'
 
 export const openapi = {
   mcp: { name: 'get_sandbox' },
@@ -40,7 +41,7 @@ export const openapi = {
   }
 }
 
-export default async (req: Request): Promise<Response> => {
+export default audited('GET sandboxes/[name]', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
@@ -87,7 +88,7 @@ export default async (req: Request): Promise<Response> => {
     if (msg.includes('not found')) return Response.json({ error: msg }, { status: 404 })
     return Response.json({ error: msg }, { status: 500 })
   }
-}
+})
 
 /** Asleep: each app's p9m.access as it was when it last ran */
 function withRememberedAccess<T extends { url: string }>(name: string, apps: T[]): Array<T & { access?: string; access_invalid?: true } & AllowFields> {
