@@ -24,7 +24,7 @@
   function matchesFilter(s, text) {
     const words = String(text || '').toLowerCase().split(/\s+/).filter(Boolean)
     if (!words.length) return true
-    const hay = [s.name, s.owner, s.status, statusLabel(s.status), s.start_error ? 'failed' : '', s.template, s.runtime,
+    const hay = [s.name, s.owner, s.status, statusLabel(s.status), s.start_error ? 'failed' : '', s.locked ? 'locked' : '', s.template, s.runtime,
       ...(s.apps || []).flatMap(a => [a.service, a.url])].filter(Boolean).join(' ').toLowerCase()
     return words.every(w => hay.includes(w))
   }
@@ -152,25 +152,40 @@
     return n(Math.round(d / 365), 'year')
   }
 
+  // Locked (GET /sandboxes, locked): once it sleeps nothing wakes it. A padlock and the word, not color alone
+  const PADLOCK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2h.5A1.5 1.5 0 0 1 13.5 8.5v4A1.5 1.5 0 0 1 12 14H4a1.5 1.5 0 0 1-1.5-1.5v-4A1.5 1.5 0 0 1 4 7h.5Zm1.5 0h4V5a2 2 0 1 0-4 0v2Z"/></svg>'
+  const lockMark = s => s.locked ? `<span class="lock-mark">${PADLOCK}locked</span>` : ''
+  // It does not run, so nothing can wake it (being created it is still on its way up)
+  const sealed = s => !!s.locked && !['running', 'starting', 'creating'].includes(s.status)
+  function lockLine(s) {
+    const { role, by, at } = s.locked
+    const since = at ? ` on ${esc(new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(at)))}` : ''
+    return `Locked by ${by ? esc(by) : role === 'admin' ? 'an admin' : 'its owner'}${since}: ${sealed(s) ? 'nothing wakes it until it is unlocked' : 'once it sleeps, nothing wakes it'}`
+  }
+
   function header(s, ctx) {
     const st = s.status
     // Simple: only Sleep or Wake (no Terminal, no Logs)
-    const buttons = ctx.simple ? (st === 'running' ? '<button data-act="stop">Sleep</button>' : st === 'starting' ? '' : '<button class="primary" data-act="start">Wake</button>')
+    const lock = s.locked
+      ? (s.locked.role === 'admin' && !ctx.isAdmin ? '' : `<button${sealed(s) ? ' class="primary"' : ''} data-act="unlock">Unlock</button>`)
+      : ctx.simple || st === 'starting' || st === 'creating' ? '' : '<button data-act="lock">Lock…</button>'
+    const buttons = sealed(s) ? '' : ctx.simple ? (st === 'running' ? '<button data-act="stop">Sleep</button>' : st === 'starting' ? '' : '<button class="primary" data-act="start">Wake</button>')
       : st === 'running' ? '<button class="primary" data-act="terminal">Terminal</button><button data-act="logs">Logs</button><button data-act="stop">Sleep</button>'
       : st === 'deep_sleep' ? '<button class="primary" data-act="start">Wake</button>'
       : st === 'starting' ? ''
       : '<button class="primary" data-act="start">Wake</button><button data-act="logs">Logs</button>'
     const reset = '<button class="link" data-act="keep-awake" title="Start the countdown over, as a visit would">Reset</button>'
-    const line = st === 'running'
+    const line = sealed(s) ? '' : st === 'running'
       ? (s.idle_timeout === 'off' ? 'Never sleeps' : `${s.stops_at ? `Sleeps in ${countdown(s.stops_at, ctx.now)}` : s.going_to_sleep ? 'Going to sleep…' : 'The idle countdown has not started yet'} · ${reset}`)
       : st === 'deep_sleep' ? 'In deep sleep · opening an app or Wake rebuilds it'
       // Asleep: only what matters now; when it last ran and when deep sleep comes are on the Details tab
       : st === 'exited' || st === 'created'
         ? (s.start_error ? '' : 'Asleep · opening an app wakes it')
         : ''
-    return `<div class="panel-head"><h2>${esc(ctx.shortName(s.name))}</h2><span class="status ${esc(statusClass(s))}">${esc(s.start_error ? 'failed to start' : statusLabel(st))}</span>
-      <div class="actions head-actions">${buttons}</div></div>
+    return `<div class="panel-head"><h2>${esc(ctx.shortName(s.name))}</h2><span class="status ${esc(statusClass(s))}">${esc(s.start_error ? 'failed to start' : statusLabel(st))}</span>${lockMark(s)}
+      <div class="actions head-actions">${buttons}${lock}</div></div>
       ${line ? `<p class="panel-sub">${line}</p>` : ''}
+      ${s.locked ? `<p class="panel-sub">${lockLine(s)}</p>` : ''}
       ${s.start_error ? `<p class="error panel-error">${esc(s.start_error)}</p>` : ''}`
   }
 
@@ -220,7 +235,7 @@
       : declared ? `<p class="not-answering">⚠ ${down.map(esc).join(', ')} ${down.length === 1 ? 'is' : 'are'} not answering — is the app running and listening on its port in the machine?</p>`
       : down.length === 1 ? `<p class="not-answering">⚠ ${esc(down[0])} is not answering — does it listen on 0.0.0.0 (not 127.0.0.1) inside its container?</p>`
       : `<p class="not-answering">⚠ ${down.map(esc).join(', ')} are not answering — do they listen on 0.0.0.0 (not 127.0.0.1) inside their containers?</p>`
-    const asleep = s.status !== 'running' && rows.some(r => r.url) ? '<p class="muted">opening one wakes the sandbox</p>' : ''
+    const asleep = s.status !== 'running' && !s.locked && rows.some(r => r.url) ? '<p class="muted">opening one wakes the sandbox</p>' : ''
     return stale + table(ctx.simple ? ['App', 'Web'] : ['App', 'Web', 'TCP', ''], body, 'apps-table') + tip + asleep + ports + agent
   }
 
@@ -793,7 +808,7 @@
   /** The sandbox shown in the drawer is gone from the list (archived in another tab or by the admin): not one being created. */
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { tabsOf, rootChips, portsEditor, portRow, portsFromForm, TCP_WARNING, backupsSection, backupsOverview, backupMark, backupCron, BACKUP_TEXT, vanished, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
+  const api = { tabsOf, rootChips, portsEditor, portRow, portsFromForm, TCP_WARNING, backupsSection, backupsOverview, backupMark, lockMark, backupCron, BACKUP_TEXT, vanished, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

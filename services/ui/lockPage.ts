@@ -17,7 +17,7 @@ export function lockPage(name: string, note = '', status = 200): Response {
   const short = `<code>${escapeHtml(rawNameOf(name) ?? name)}</code>`
   const lock = lockOf(name)
   const form = (action: string, label: string) => `<form method="post" action="/sandboxes/${encodeURIComponent(name)}/${action}"><button>${label}</button></form>`
-  const since = lock?.at ? ` since ${escapeHtml(lock.at)}` : ''
+  const since = lock?.at ? ` since ${escapeHtml(lock.at.slice(0, 16).replace('T', ' '))} UTC` : ''
   const body = !lock
     ? `<p>${short} is not locked.</p>
   <p class="muted">Locked, it stays asleep once it sleeps: no visit, connection, tool or agent wakes it, and visitors read that it is locked. While it still runs, all works as before. Locking does not put it to sleep.</p>

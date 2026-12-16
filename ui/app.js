@@ -96,7 +96,7 @@ function renderRows() {
       <td>${busy.has(s.name)
         ? `<span class="status starting">${esc(ACTIONS[busy.get(s.name)].row)}</span>`
         : `<span class="status ${esc(statusClass(s))}">${esc(s.start_error ? 'failed to start' : statusLabel(s.status))}</span>${pending.has(s.name) ? ` ${P9mPanel.stopwatch(pending.get(s.name))}` : ''}`}${s.apps_stale ? (s.starting ? ` <span class="muted" title="${esc(P9mPanel.STARTING_APPS)}">⏳</span><span class="sr-only">${esc(P9mPanel.STARTING_APPS)}</span>`
-          : ` <span class="warn" title="${esc(P9mPanel.STALE_APPS)}">⚠</span><span class="sr-only">${esc(P9mPanel.STALE_APPS)}</span>`) : ''}${P9mPanel.backupMark(s)}</td>
+          : ` <span class="warn" title="${esc(P9mPanel.STALE_APPS)}">⚠</span><span class="sr-only">${esc(P9mPanel.STALE_APPS)}</span>`) : ''}${s.locked ? ` ${P9mPanel.lockMark(s)}` : ''}${P9mPanel.backupMark(s)}</td>
       <td>${sleepCell(s)}</td>
       <td class="adv side">${deepSleepCell(s)}</td>
       <td class="adv side">${usageCell(s)}</td>
@@ -697,13 +697,8 @@ const ACTIONS = {
   'deep-sleep': { label: 'Deep sleep', busy: 'Going into deep sleep…', status: 'going into deep sleep…', row: 'going into deep sleep…' },
   start: { label: 'Wake', busy: 'Waking…', status: 'waking… (from deep sleep this takes up to a minute)', row: 'waking…' },
   delete: { label: 'Archive…', busy: 'Archiving…', status: 'archiving… with large volumes this can take a few minutes', row: 'archiving…' },
-}
-const actButton = a => `<button data-act="${a}">${ACTIONS[a].label}</button>`
-
-function lifecycleButtons(s) {
-  if (s.status === 'running') return actButton('stop') + actButton('deep-sleep')
-  if (s.status === 'deep_sleep') return actButton('start')
-  return actButton('start') + actButton('deep-sleep') // asleep, created, failed
+  lock: { label: 'Lock…', busy: 'Locking…', status: 'locking…', row: 'locking…' },
+  unlock: { label: 'Unlock', busy: 'Unlocking…', status: 'unlocking…', row: 'unlocking…' },
 }
 
 // Resolves true for OK, false for Cancel, Esc or a click outside the buttons
@@ -766,6 +761,7 @@ async function act(action) {
   if (action === 'token') return $('[data-token-dialog]') ? openTokenDialog(name) : location.reload()
   if (action === 'compose') return $('[data-compose-dialog]') ? openComposeDialog(name) : location.reload()
   if (action === 'delete' && !await confirmDialog(`Archive ${shortName(name)}? It disappears from the list; its configuration and data are kept in the archive.`, 'Archive')) return
+  if (action === 'lock' && !await confirmDialog(`Lock ${shortName(name)}? Once it sleeps, nothing wakes it until you unlock it. A running sandbox runs on until then.`, 'Lock')) return
   if (busy.has(name)) return // the same action started while the question was open
   const panel = $('[data-panel]')
   busy.set(name, action)
@@ -774,6 +770,7 @@ async function act(action) {
   $('[data-act-error]').hidden = true
   try {
     if (action === 'delete') await api(`/sandboxes/${encodeURIComponent(name)}`, { method: 'DELETE' })
+    else if (action === 'unlock') await api(`/sandboxes/${encodeURIComponent(name)}/lock`, { method: 'DELETE' })
     else await api(`/sandboxes/${encodeURIComponent(name)}/${action}`, { method: 'POST' })
     busy.delete(name)
     // The user may have moved on to another sandbox meanwhile: its panel is not ours to change
