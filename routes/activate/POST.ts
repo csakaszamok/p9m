@@ -87,7 +87,7 @@ async function withDockerAccess(name: string, status: string): Promise<Response 
     return null
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    if ((err as { code?: string }).code === 'HELD') return messagePage(`Docker access could not be enabled now: ${msg}.`, 409, 'error')
+    if (['HELD', 'LOCKED'].includes(String((err as { code?: string }).code))) return messagePage(`Docker access could not be enabled now: ${msg}.`, 409, 'error')
     return messagePage(`Docker access could not be enabled (${msg}): restart the sandbox, then approve again.`, 500, 'error')
   }
 }

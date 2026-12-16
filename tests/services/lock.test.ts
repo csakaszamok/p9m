@@ -47,6 +47,9 @@ vi.mock('node:http', async () => {
 const { lockOf, setLock, markAsleep, removeLock, assertNotSealed, lockedNames, LockedError } = await import('../../services/lock')
 const { composeUp, composeStart, composeCreate, composeUpService, composeStop, startUnderWay } = await import('../../services/compose')
 const { sandboxService } = await import('../../services/sandbox')
+const { holdOf, holdSandbox } = await import('../../services/hold')
+const { wakeByHost, primeSablierSession } = await import('../../services/wake')
+const { claimStart, startInProgress } = await import('../../services/startClaim')
 const project = await import('../../services/project')
 
 // A sandbox as made before every migration at Purgatorium's start
@@ -71,6 +74,7 @@ const FRPS = 'bindPort = 7000\nvhostHTTPPort = 8080\n'
 const dirOf = (name: string) => path.join(root, 'u@x', name)
 const composeOf = (name: string) => `${dirOf(name)}/docker-compose.yml`
 const lockFile = (name: string) => path.join(dirOf(name), 'lock.json')
+const post = (p: string, body?: unknown) => new Request(`http://localhost${p}`, { method: 'POST', headers: { Authorization: 'Bearer admin-secret' }, ...(body ? { body: JSON.stringify(body) } : {}) })
 const container = (name: string, status = 'exited') => sandboxMeta({ name, owner: 'u@x', status })
 
 beforeEach(() => {
@@ -211,5 +215,86 @@ describe('starting a locked sandbox', () => {
     await sandboxService.restartSandbox('p9m-a')
     expect(docker.commands.filter(c => c.endsWith(' stop'))).toHaveLength(1)
     expect(docker.commands.at(-1)).toMatch(/ start$/)
+  })
+})
+
+describe('a visit to a locked sandbox', () => {
+  const LOCKED = { result: 'locked', name: 'p9m-a' }
+  it.each(['exited', 'deep_sleep'])('asleep (%s): locked, also before the watch has seen it; nothing starts, no claim stays', async status => {
+    live = status === 'deep_sleep' ? [] : [container('p9m-a', status)]
+    setLock('p9m-a', 'u@x', 'user')
+    expect(await wakeByHost('a-web.lvh.me')).toEqual(LOCKED)
+    expect(startInProgress('p9m-a')).toBe(false)
+    markAsleep('p9m-a')
+    expect(await wakeByHost('a-web.lvh.me')).toEqual(LOCKED)
+    expect(docker.commands).toEqual([])
+  })
+  it('while it runs: as ever', async () => {
+    live = [container('p9m-a', 'running')]
+    setLock('p9m-a', 'u@x', 'user')
+    // Its router may be on its way still (a wake of an earlier test)
+    expect(['no_route', 'in_progress']).toContain((await wakeByHost('a-web.lvh.me')).result)
+  })
+  it('while a start or a restart is under way: waits for it', async () => {
+    live = [container('p9m-a')]
+    setLock('p9m-a', 'u@x', 'user')
+    const claim = claimStart('p9m-a')!
+    expect(await wakeByHost('a-web.lvh.me')).toMatchObject({ result: 'in_progress' })
+    claim.release()
+  })
+  // A settings change takes its container away for a moment
+  it('while its container is made anew: waits for that', async () => {
+    live = []
+    setLock('p9m-a', 'u@x', 'user')
+    let go!: () => void
+    docker.gate = new Promise<void>(r => { go = r })
+    const p = composeUpService(composeOf('p9m-a'), 'sandbox', true)
+    expect(await wakeByHost('a-web.lvh.me')).toMatchObject({ result: 'in_progress' })
+    expect(startInProgress('p9m-a')).toBe(false)
+    go()
+    await p
+  })
+  it('asleep and being backed up: locked, and not woken after the backup', async () => {
+    live = [container('p9m-a')]
+    seal('p9m-a')
+    holdSandbox('p9m-a', 'backup', false)
+    expect(await wakeByHost('a-web.lvh.me')).toEqual(LOCKED)
+    expect(holdOf('p9m-a')?.wakeAfter).toBe(false)
+  })
+  it('stopped for a backup, and started again after it: the backup page', async () => {
+    live = [container('p9m-a')]
+    setLock('p9m-a', 'u@x', 'user')
+    holdSandbox('p9m-a', 'backup', true)
+    expect(await wakeByHost('a-web.lvh.me')).toEqual({ result: 'held', name: 'p9m-a', reason: 'backup' })
+  })
+  it('locked while the visit is being looked at: locked', async () => {
+    const { reserveWake } = await import('../../services/quota')
+    expect(reserveWake).toBeTypeOf('function')
+    const { listManagedContainers } = await import('../../services/docker')
+    vi.mocked(listManagedContainers).mockImplementationOnce(async () => { setLock('p9m-a', 'u@x', 'user'); return [container('p9m-a')] })
+    expect(await wakeByHost('a-web.lvh.me')).toEqual(LOCKED)
+    expect(docker.commands).toEqual([])
+  })
+  // A request to a router Traefik has not dropped yet would have Sablier start it
+  it("Purgatorium's own session probe is not sent once it sleeps", async () => {
+    live = [container('p9m-a')]
+    seal('p9m-a')
+    expect(await primeSablierSession('p9m-a', 3, 1)).toBe(false)
+    expect(probes).toEqual([])
+    removeLock('p9m-a')
+    expect(await primeSablierSession('p9m-a', 3, 1)).toBe(true)
+  })
+})
+
+describe('the API of a locked, sleeping sandbox', () => {
+  it.each(['start', 'restart', 'docker-keys', 'claude-code'])('%s: 423, says why', async action => {
+    live = [container('p9m-a')]
+    seal('p9m-a')
+    const { default: handler } = await import(`../../routes/sandboxes/[name]/${action}/POST.ts`)
+    const res = await handler(post(`/sandboxes/p9m-a/${action}`)) as Response
+    expect(res.status).toBe(423)
+    expect(await res.json()).toEqual({ error: 'p9m-a is locked: its owner or an admin unlocks it in Purgatorium', reason: 'locked' })
+    expect(docker.commands).toEqual([])
+    expect(fs.existsSync(`${dirOf('p9m-a')}/certs`)).toBe(false)
   })
 })

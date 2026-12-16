@@ -1,4 +1,5 @@
 import { HeldError, holdOf } from './hold'
+import { LockedError, lockOf } from './lock'
 import { requestViaTraefik } from './wake'
 
 export type PortainerCall = (host: string, method: string, path: string, opts?: { body?: unknown; headers?: Record<string, string> }) => Promise<{ status: number; text: string }>
@@ -29,10 +30,12 @@ export async function portainerAccess(
   const host = hostOf(url)
   // Published on 127.0.0.1: no tunnel, so no address an agent could use
   if (!(sandbox.tunnel_urls ?? []).map(hostOf).includes(host)) return { skipped: 'Portainer is private to the sandbox (published on 127.0.0.1)' }
-  // Not while it is held stopped for a backup: the request would have Sablier start it
+  // Not while it is held stopped for a backup, nor once it is locked and asleep: the request would have Sablier start it
   const call: PortainerCall = async (...args) => {
     const hold = holdOf(sandbox.name)
     if (hold) throw new HeldError(sandbox.name, hold)
+    const lock = lockOf(sandbox.name)
+    if (lock?.asleep) throw new LockedError(sandbox.name, lock)
     return (deps.call ?? viaTraefik)(...args)
   }
   const deadline = Date.now() + (deps.deadlineMs ?? 120_000)
@@ -44,7 +47,7 @@ export async function portainerAccess(
     }
     // While the sandbox wakes, its address answers with an HTML waiting page
     for (;;) {
-      const r = await call(host, 'GET', '/api/status').catch(err => { if (err instanceof HeldError) throw err; return null })
+      const r = await call(host, 'GET', '/api/status').catch(err => { if (err instanceof HeldError || err instanceof LockedError) throw err; return null })
       if (r && r.status === 200 && json(r.text)?.Version) break
       if (Date.now() >= deadline) return { skipped: 'Portainer did not answer in time' }
       await new Promise(res => setTimeout(res, retryMs))

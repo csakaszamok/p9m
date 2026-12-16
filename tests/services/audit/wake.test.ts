@@ -28,7 +28,7 @@ const { CLIENT_IP_HEADER, requestAddress } = await import('../../../services/cli
 const { clientAddress } = await import('../../../services/loginGuard')
 const audit = await import('../../../services/audit/index')
 const { sandboxOwner } = await import('../../../services/audit/owner')
-const { recordWake, cleanUserAgent, _resetWakeFailures, _setWakeClock } = await import('../../../services/audit/wakeEvent')
+const { recordWake, recordRefusedWake, cleanUserAgent, _resetWakeFailures, _setWakeClock } = await import('../../../services/audit/wakeEvent')
 const { _resetTraefikAddresses } = await import('../../../services/loginGuard')
 // No DNS lookup of Traefik here: today's rule (a private peer's X-Forwarded-For) stays
 _resetTraefikAddresses(async () => { throw new Error('no Traefik here') })
@@ -196,6 +196,19 @@ describe('recordWake', () => {
       recordWake('p9m-shop', false, cause)
     } finally { _setWakeClock(null) }
     expect((await log.events()).map(e => [e.outcome, e.detail?.attempts])).toEqual([['failed', undefined], ['failed', 1]])
+  })
+
+  it('refused by a lock: denied, one per sandbox per 10 minutes, counted apart from failures', async () => {
+    let mono = 0
+    _setWakeClock(() => mono)
+    try {
+      for (let i = 0; i < 4; i++) recordRefusedWake('p9m-shop', { ...cause, address: 'shop-web.lvh.me' })
+      recordWake('p9m-shop', false, cause)
+      mono += 10 * 60_000
+      recordRefusedWake('p9m-shop', cause)
+    } finally { _setWakeClock(null) }
+    expect((await log.events()).map(e => [e.action, e.outcome, e.detail?.attempts])).toEqual([
+      ['sandbox.wake', 'denied', undefined], ['sandbox.wake', 'failed', undefined], ['sandbox.wake', 'denied', 3]])
   })
 
   it('a success in between starts over', async () => {

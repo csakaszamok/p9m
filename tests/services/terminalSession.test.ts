@@ -158,6 +158,13 @@ describe('runTerminal', () => {
     expect(ws.closed).toBe(true)
   })
 
+  it('locked: says why and closes, without waiting', async () => {
+    const ws = fakeWs()
+    await runTerminal(ws, 'p9m-a1', { state: async () => ({ status: 'exited' }) as never, wake: async () => { throw Object.assign(new Error('p9m-a1 is locked'), { code: 'LOCKED' }) }, wakeTimeoutMs: 60_000, pollMs: 10 })
+    expect(ws.sent.at(-1)).toEqual({ type: 'error', text: 'p9m-a1 is locked' })
+    expect(ws.closed).toBe(true)
+  })
+
   it('at the limit: says why and closes, without waiting', async () => {
     const ws = fakeWs()
     await runTerminal(ws, 'p9m-a1', { state: async () => ({ status: 'exited' }) as never, wake: async () => { throw Object.assign(new Error('Running limit reached: 1 running sandbox allowed, running now: shop. Put one to sleep first.'), { code: 'LIMIT' }) }, wakeTimeoutMs: 60_000, pollMs: 10 })

@@ -11,7 +11,7 @@ import { dockerAccessState } from './dockerAccess'
 import { CLAUDE_CODE_SUBDOMAIN } from './claudeCodeName'
 import { isRemoving } from './removing'
 import { claimStart } from './startClaim'
-import { recordWake, refusedStart, type WakeCause } from './audit/wakeEvent'
+import { recordRefusedWake, recordWake, refusedStart, type WakeCause } from './audit/wakeEvent'
 import { ANONYMOUS } from './audit/event'
 
 // A sandbox that started less than this long ago may not have its inner containers up yet:
@@ -38,8 +38,9 @@ function wake(sandbox: string, cause: WakeCause): Promise<void> {
     // startSandbox also opens the Sablier session, so it sleeps again without HTTP traffic
     p = sandboxService.startSandbox(sandbox, { claim })
       .then(r => { if (r !== 'running') recordWake(sandbox, true, cause) }, (err: unknown) => {
-        // Refused before anything started (a limit, a hold, a delete): no wake
-        if (!refusedStart(err) && !isRemoving(sandbox)) recordWake(sandbox, false, cause)
+        // Refused before anything started (a limit, a hold, a delete): no wake; by a lock: what tried is worth knowing
+        if ((err as { code?: unknown } | null)?.code === 'LOCKED') recordRefusedWake(sandbox, cause)
+        else if (!refusedStart(err) && !isRemoving(sandbox)) recordWake(sandbox, false, cause)
         throw err
       })
       .finally(() => { claim.release(); waking.delete(sandbox) })

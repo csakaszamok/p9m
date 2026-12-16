@@ -399,7 +399,8 @@ async function startAgain(name: string, owner: string, kept: boolean, resume: Ru
   const release = kept ? keepPlace(owner, name) : () => {}
   try { await within(resume(name, kept), RESUME_LIMIT_MS) } catch (err) {
     if (err instanceof HeldError) wakeAfterHold(name) // held again meanwhile: started after that
-    else if ((err as { code?: unknown }).code !== 'LIMIT') throw err // a visitor is told so
+    // A visitor is told so: at the limit, or locked
+    else if (!['LIMIT', 'LOCKED'].includes(String((err as { code?: unknown }).code))) throw err
   } finally { release() }
 }
 

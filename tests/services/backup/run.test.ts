@@ -130,6 +130,12 @@ describe('a stopped backup', () => {
     expect(d.resume.mock.calls).toEqual([[NAME, false]])
     // At its owner's limit: no failure
     asleep()
+    // Locked since the visit: it stays asleep, and the backup is as good
+    asleep()
+    d.resume.mockClear().mockRejectedValue(Object.assign(new Error('locked'), { code: 'LOCKED' }))
+    await stoppedBackup(NAME, {}, d)
+    asleep()
+    expect(d.resume).toHaveBeenCalledTimes(1)
     d.resume.mockClear().mockRejectedValue(Object.assign(new Error('limit'), { code: 'LIMIT' }))
     await stoppedBackup(NAME, {}, d)
     expect(d.resume).toHaveBeenCalledTimes(1)

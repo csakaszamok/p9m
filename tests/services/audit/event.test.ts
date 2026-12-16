@@ -36,7 +36,7 @@ describe('hashOf', () => {
 describe('outcomeOf', () => {
   it('maps statuses', () => {
     for (const s of [200, 204, 302]) expect(outcomeOf(s)).toBe('ok')
-    for (const s of [401, 403]) expect(outcomeOf(s)).toBe('denied')
+    for (const s of [401, 403, 423]) expect(outcomeOf(s)).toBe('denied')
     for (const s of [400, 404, 409, 500, 503]) expect(outcomeOf(s)).toBe('failed')
   })
 })

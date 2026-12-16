@@ -252,6 +252,18 @@ describe('sandbox.wake by a TCP or SSH connection', () => {
     expect(evs[0]).toMatchObject({ action: 'sandbox.wake', ip: '10.0.0.9', detail: { by: 'tcp' } })
   })
 
+  it('locked: no address, at once, and one refused wake in the audit log', async () => {
+    vi.mocked(getSandboxState).mockResolvedValue({ ...running, status: 'exited' })
+    vi.mocked(sandboxService.startSandbox).mockRejectedValue(Object.assign(new Error('p9m-shop is locked'), { code: 'LOCKED' }))
+    const t = Date.now()
+    for (let i = 0; i < 3; i++) expect(await resolveTcpHost('shop-shell-tcp.lvh.me', { deadlineMs: 5000, retryMs: 10, ip: '10.0.0.9' })).toBeNull()
+    expect(Date.now() - t).toBeLessThan(2000)
+    vi.mocked(sandboxService.startSandbox).mockReset().mockResolvedValue('started')
+    const evs = await log.events()
+    expect(evs).toHaveLength(1)
+    expect(evs[0]).toMatchObject({ action: 'sandbox.wake', outcome: 'denied', ip: '10.0.0.9', detail: { by: 'ssh', address: 'shop-shell-tcp.lvh.me' } })
+  })
+
   it("a start another path began (Wake in the panel, a web request): no second start, no event; one that finds it running: no event", async () => {
     vi.mocked(getSandboxState).mockResolvedValue({ ...running, status: 'exited' })
     vi.mocked(publicTcpPorts).mockResolvedValue([])

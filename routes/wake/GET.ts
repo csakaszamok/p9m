@@ -6,7 +6,7 @@ import { decide } from '../../services/appAccess/decide'
 import { userUrl } from '../../services/userHost'
 import { audited } from '../../services/audit/audited'
 import { auditIp } from '../../services/audit/context'
-import { recordWake } from '../../services/audit/wakeEvent'
+import { recordRefusedWake, recordWake } from '../../services/audit/wakeEvent'
 import { ANONYMOUS } from '../../services/audit/event'
 
 export default audited('GET wake', async (req: Request): Promise<Response> => {
@@ -23,13 +23,17 @@ export default audited('GET wake', async (req: Request): Promise<Response> => {
   const visitor = gate.status === 200 ? gate.headers['X-P9m-User'] : undefined
   const ip = auditIp(req)
   const userAgent = req.headers.get('user-agent')
-  const onStart = (ok: boolean, name: string, from: 'asleep' | 'deep_sleep'): void =>
-    recordWake(name, ok, { by: 'web', channel: 'api', actor: visitor ? { sub: visitor, via: 'session' } : ANONYMOUS, ip, address: host, from, userAgent })
+  const cause = { by: 'web' as const, channel: 'api' as const, actor: visitor ? { sub: visitor, via: 'session' as const } : ANONYMOUS, ip, address: host, userAgent }
+  const onStart = (ok: boolean, name: string, from: 'asleep' | 'deep_sleep'): void => recordWake(name, ok, { ...cause, from })
   const { result, name, from, refusal, reason, failed } = await wakeByHost(host, { onStart })
   if (result === 'not_found' || !name) return new Response('Not found', { status: 404 })
   // Any request wakes a sleeping sandbox: say which one, e.g. a Portainer tab left open
   if (result === 'started') console.log(`[wake] ${name}: a request for ${host} (${req.headers.get('user-agent') ?? 'no user agent'}) wakes it from ${from === 'asleep' ? 'sleep' : 'deep sleep'}`)
   if (result === 'limit' && refusal) return limitPage(name, refusal)
+  if (result === 'locked') {
+    recordRefusedWake(name, cause)
+    return messageResponse(423, name, 'This sandbox is locked', 'It stays asleep until it is unlocked in Purgatorium.')
+  }
   if (result === 'outdated') return messageResponse(409, name, 'This sandbox needs to be re-created',
     `It was created before HTTPS was enabled, so its address only works over plain HTTP, which now redirects to HTTPS.
   Delete it in Purgatorium (its data is archived) and create it again to get an HTTPS address.`)
