@@ -2160,7 +2160,7 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/audit</code></td>
-<td>The <a href="../audit-log/">audit log</a> (admin), newest first: <code>{ events, next_before, head }</code>; filters <code>from</code>, <code>to</code>, <code>actor</code>, <code>action</code> (<code>token.</code> for a prefix), <code>target</code>, <code>owner</code>, <code>outcome</code>, <code>ip</code>; <code>before</code> and <code>limit</code> (up to 500) page it</td>
+<td>The <a href="../audit-log/">audit log</a> (admin), newest first: <code>{ events, next_before, head }</code>; filters <code>from</code>, <code>to</code>, <code>actor</code>, <code>action</code> (<code>token.</code> for a prefix), <code>target</code>, <code>owner</code>, <code>outcome</code>, <code>ip</code>; <code>match=contains</code> for any part of a value, <code>views=hide</code> without the looks at the log itself; <code>before</code> and <code>limit</code> (up to 500) page it</td>
 </tr>
 <tr>
 <td><code>GET</code></td>
