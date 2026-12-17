@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import type { Limits } from './resources'
-import { PassThrough } from 'node:stream'
+import { PassThrough, type Duplex } from 'node:stream'
 import { composeDeepSleepAfter } from './sleepSettings'
 import { managedLabelFilters, readLabel } from './naming'
 import { metaCapabilities } from './capabilities'
@@ -362,17 +362,46 @@ export async function hostResources(): Promise<Limits> {
   return hostSize
 }
 
-/** Runs a command in a sandbox container (no TTY) and returns its exit code and output: for the Files tab. */
-export async function execRun(name: string, cmd: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+// What a command in a sandbox prints is its root's to decide: an endless output must not fill Purgatorium's memory
+const MAX_OUTPUT = 16 * 1024 * 1024
+const MAX_ERROR_TEXT = 64 * 1024
+
+/** Collects the start of an error output; the rest is dropped. */
+function errorText(): { sink: NodeJS.WritableStream; text: () => string } {
+  const kept: Buffer[] = []
+  let size = 0
+  const write = (c: Buffer) => {
+    const part = Buffer.from(c.subarray(0, MAX_ERROR_TEXT - size))
+    if (part.length) { kept.push(part); size += part.length }
+    return true
+  }
+  return { sink: { write } as unknown as NodeJS.WritableStream, text: () => Buffer.concat(kept).toString('utf8').trim() }
+}
+
+/**
+ * Runs a command in a sandbox container (no TTY) and returns its exit code and output: for the Files tab. Throws, and
+ * closes the connection, when it prints more than maxBytes (16 MB) or is not done within timeoutMs (no limit).
+ */
+export async function execRun(name: string, cmd: string[], { maxBytes = MAX_OUTPUT, timeoutMs }: { maxBytes?: number; timeoutMs?: number } = {}): Promise<{ code: number; stdout: string; stderr: string }> {
   const exec = await docker.getContainer(name).exec(inGuest(await execPrefixOf(name), { Cmd: cmd, AttachStdout: true, AttachStderr: true }))
-  const stream = await exec.start({ hijack: true, stdin: false }) as unknown as NodeJS.ReadableStream
+  const stream = await exec.start({ hijack: true, stdin: false }) as unknown as Duplex
   const out: Buffer[] = [], err: Buffer[] = []
-  const sink = (into: Buffer[]) => ({ write: (c: Buffer) => { into.push(Buffer.from(c)); return true } }) as unknown as NodeJS.WritableStream
+  let size = 0, timer: NodeJS.Timeout | undefined
   await new Promise<void>((resolve, reject) => {
+    const giveUp = (why: string) => { reject(new Error(why)); stream.destroy() }
+    const sink = (into: Buffer[]) => ({
+      write: (c: Buffer) => {
+        size += c.length
+        if (size <= maxBytes) into.push(Buffer.from(c))
+        else if (!stream.destroyed) giveUp('the sandbox sent too much output')
+        return true
+      },
+    }) as unknown as NodeJS.WritableStream
+    if (timeoutMs) timer = setTimeout(() => giveUp('the sandbox did not answer in time'), timeoutMs)
     docker.modem.demuxStream(stream, sink(out), sink(err))
     stream.on('end', () => resolve())
     stream.on('error', reject)
-  })
+  }).finally(() => clearTimeout(timer))
   return { code: (await exec.inspect()).ExitCode ?? -1, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') }
 }
 
@@ -382,13 +411,22 @@ export async function execRun(name: string, cmd: string[]): Promise<{ code: numb
 /** A path in a sandbox container as a tar stream, laid out like Docker's archive API (one entry named after it). */
 export async function archiveOf(name: string, path: string): Promise<AsyncIterable<Uint8Array>> {
   const exec = await docker.getContainer(name).exec(inGuest(await execPrefixOf(name), { Cmd: ['sh', '-c', 'cd -- "$(dirname -- "$1")" && exec tar -c -- "$(basename -- "$1")"', 'sh', path], AttachStdout: true, AttachStderr: true }))
-  const stream = await exec.start({ hijack: true, stdin: false }) as unknown as NodeJS.ReadableStream
-  const out = new PassThrough(), err: Buffer[] = []
-  docker.modem.demuxStream(stream, out, { write: (c: Buffer) => { err.push(Buffer.from(c)); return true } } as unknown as NodeJS.WritableStream)
+  const stream = await exec.start({ hijack: true, stdin: false }) as unknown as Duplex
+  const out = new PassThrough(), err = errorText()
+  // demuxStream does not wait for a slow reader (a download slower than the sandbox's tar): the connection is paused
+  // for it, or the archive would pile up here
+  const write = (c: Buffer) => {
+    if (out.destroyed) return true
+    if (!out.write(c) && !stream.isPaused()) { stream.pause(); out.once('drain', () => stream.resume()) }
+    return true
+  }
+  docker.modem.demuxStream(stream, { write } as unknown as NodeJS.WritableStream, err.sink)
+  // The reader left: no more is read from the sandbox
+  out.on('close', () => stream.destroy())
   stream.on('end', async () => {
     const code = (await exec.inspect().catch(() => null))?.ExitCode
     if (code === 0) out.end()
-    else out.destroy(new Error(Buffer.concat(err).toString('utf8').trim() || `Could not read ${path}`))
+    else out.destroy(new Error(err.text() || `Could not read ${path}`))
   })
   stream.on('error', e => out.destroy(e))
   return out
@@ -398,15 +436,15 @@ export async function archiveOf(name: string, path: string): Promise<AsyncIterab
 export async function putArchiveTo(name: string, dir: string, tar: Buffer): Promise<void> {
   const exec = await docker.getContainer(name).exec(inGuest(await execPrefixOf(name), { Cmd: ['sh', '-c', '[ -d "$1" ] || exit 3; exec tar -x -C "$1"', 'sh', dir], AttachStdin: true, AttachStdout: true, AttachStderr: true }))
   const stream = await exec.start({ hijack: true, stdin: true }) as unknown as NodeJS.ReadWriteStream
-  const err: Buffer[] = []
-  const sink = (into: Buffer[] | null) => ({ write: (c: Buffer) => { into?.push(Buffer.from(c)); return true } }) as unknown as NodeJS.WritableStream
+  const err = errorText()
+  const ignore = { write: () => true } as unknown as NodeJS.WritableStream
   await new Promise<void>((resolve, reject) => {
-    docker.modem.demuxStream(stream, sink(null), sink(err))
+    docker.modem.demuxStream(stream, ignore, err.sink)
     stream.on('end', () => resolve())
     stream.on('error', reject)
     stream.end(tar)
   })
   const code = (await exec.inspect()).ExitCode
   if (code === 3) throw Object.assign(new Error(`No such folder: ${dir}`), { statusCode: 404 })
-  if (code !== 0) throw new Error(Buffer.concat(err).toString('utf8').trim() || `Could not write into ${dir}`)
+  if (code !== 0) throw new Error(err.text() || `Could not write into ${dir}`)
 }
