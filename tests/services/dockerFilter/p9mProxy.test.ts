@@ -10,6 +10,7 @@ import { startFilter } from '../../../services/dockerFilter/proxy'
 import { dockerHost, mountRootsOf, backupFolderOf, selfId } from '../../../services/dockerFilter/p9mHost'
 import { modeOf, type Mode } from '../../../services/dockerFilter/p9mProxy'
 import { REGISTRY_GC, type Host } from '../../../services/dockerFilter/p9mRules'
+import { EGRESS_IMAGE } from '../../../services/egress/image'
 
 const WIN = process.platform === 'win32'
 const sock = (name: string) => {
@@ -22,8 +23,12 @@ afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c() 
 
 const ID = (c: string) => c.repeat(64)
 const SANDBOX = { 'com.docker.compose.project': 'p9m-abc', 'com.docker.compose.project.working_dir': '/opt/sandboxes/admin/p9m-abc' }
-const CONTAINERS: Record<string, { Id: string; Config: { Labels: Record<string, string> } }> = {
+const CONTAINERS: Record<string, { Id: string; Config: { Image?: string; Labels: Record<string, string> } }> = {
   'p9m-abc': { Id: ID('a'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox' } } },
+  'p9m-abc-egress': { Id: ID('f'), Config: { Image: EGRESS_IMAGE, Labels: { ...SANDBOX, 'com.docker.compose.service': 'egress' } } },
+  // The image under another tag: not the gateway
+  'p9m-abc-fake': { Id: ID('0'), Config: { Image: `${EGRESS_IMAGE}-x`, Labels: { ...SANDBOX, 'com.docker.compose.service': 'fake' } } },
+  'p9m-egress-helper': { Id: ID('5'), Config: { Image: EGRESS_IMAGE, Labels: { 'p9m.helper': 'egress' } } },
   [ID('a')]: { Id: ID('a'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox' } } },
   nextcloud: { Id: ID('b'), Config: { Labels: { 'com.docker.compose.project': 'nextcloud', 'com.docker.compose.project.working_dir': '/srv/nextcloud' } } },
   [ID('b')]: { Id: ID('b'), Config: { Labels: { 'com.docker.compose.project': 'nextcloud' } } },
@@ -97,6 +102,7 @@ function fakeHost(): Host {
       if (name === 'p9m-abc_default') return { id: ID('9'), name, labels: { 'com.docker.compose.project': 'p9m-abc' } }
       if (name === 'traefik-net') return { id: ID('8'), name, labels: { 'com.docker.compose.project': 'p9m' } }
       if (name === 'nextcloud_default') return { id: ID('7'), name, labels: { 'com.docker.compose.project': 'nextcloud' } }
+      if (name === 'egress-net') return { id: ID('6'), name, labels: { 'com.docker.compose.project': 'p9m' } }
       return null
     },
   }
@@ -261,6 +267,39 @@ describe('p9m socket: whose container, volume, network', () => {
     expect((await call(f.at, 'POST', '/networks/nextcloud_default/connect', { Container: 'p9m-abc' })).status).toBe(403)
     expect((await call(f.at, 'POST', '/networks/traefik-net/connect', { Container: 'nextcloud' })).status).toBe(403)
     expect(docker.seen).toEqual([])
+  })
+
+  it('egress-net: read, and joined by a gateway only; the gateway joins nothing but it and its sandbox\'s network', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    // compose looks up an external network before it starts the stack
+    expect((await call(f.at, 'GET', '/networks/egress-net')).status).toBe(200)
+    expect((await call(f.at, 'POST', '/networks/egress-net/connect', { Container: 'p9m-abc-egress', EndpointConfig: { IPAMConfig: { IPv4Address: '10.214.1.0' } } })).status).toBe(200)
+    expect((await call(f.at, 'POST', '/networks/p9m-abc_default/connect', { Container: 'p9m-abc-egress' })).status).toBe(200)
+    expect((await call(f.at, 'POST', '/networks/egress-net/disconnect', { Container: 'p9m-abc-egress' })).status).toBe(200)
+    expect(docker.seen.map(s => `${s.method} ${s.url} ${s.body}`)).toEqual([
+      `GET /networks/${ID('6')} `,
+      `POST /networks/${ID('6')}/connect ${JSON.stringify({ Container: ID('f'), EndpointConfig: { IPAMConfig: { IPv4Address: '10.214.1.0' } } })}`,
+      `POST /networks/${ID('9')}/connect ${JSON.stringify({ Container: ID('f') })}`,
+      `POST /networks/${ID('6')}/disconnect ${JSON.stringify({ Container: ID('f') })}`,
+    ])
+    docker.seen.length = 0
+    for (const container of ['p9m-abc', 'p9m-abc-fake', 'p9m-egress-helper', 'p9m-restic-1', 'nextcloud']) {
+      expect((await call(f.at, 'POST', '/networks/egress-net/connect', { Container: container })).status, container).toBe(403)
+    }
+    expect((await call(f.at, 'POST', '/networks/traefik-net/connect', { Container: 'p9m-abc-egress' })).status).toBe(403)
+    expect((await call(f.at, 'DELETE', '/networks/egress-net')).status).toBe(403)
+    expect(docker.seen).toEqual([])
+  })
+
+  it('no command runs in the gateway: it holds capabilities', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    const res = await call(f.at, 'POST', '/containers/p9m-abc-egress/exec', { Cmd: ['sh'] })
+    expect(res.status).toBe(403)
+    expect(JSON.parse(res.body).message).toBe('docker-filter: refused: container (rule: gateway)')
+    expect((await call(f.at, 'POST', '/containers/p9m-abc-egress/restart')).status).toBe(200)
+    expect(docker.seen.map(s => `${s.method} ${s.url}`)).toEqual([`POST /containers/${ID('f')}/restart`])
   })
 })
 

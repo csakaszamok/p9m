@@ -3,8 +3,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {
   checkCreate, checkExec, checkRegistryExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf,
-  containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, type Host, type Labels,
+  containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, type Host, type Labels,
 } from '../../../services/dockerFilter/p9mRules'
+import { EGRESS_IMAGE } from '../../../services/egress/image'
 import { RESTIC_IMAGE as RESTIC_IMAGE_USED } from '../../../services/backup/restic'
 
 const SANDBOX = 'p9m-X'
@@ -33,6 +34,8 @@ function fakeHost(over: Partial<Host> = {}): Host {
       if (name === `${SANDBOX}_default`) return { id: 'n1', name, labels: { 'com.docker.compose.project': SANDBOX } }
       if (name === 'nextcloud_default') return { id: 'n2', name, labels: { 'com.docker.compose.project': 'nextcloud' } }
       if (name === 'traefik-net') return { id: 'n3', name, labels: { 'com.docker.compose.project': 'p9m' } }
+      if (name === 'egress-net' || name === 'n4') return { id: 'n4', name: 'egress-net', labels: { 'com.docker.compose.project': 'p9m' } }
+      if (name === 'p9m-Y_default') return { id: 'n5', name, labels: { 'com.docker.compose.project': 'p9m-Y' } }
       return null
     },
     ...over,
@@ -56,7 +59,7 @@ async function refusal(run: Promise<unknown>): Promise<string> {
 type Recorded = { kind: 'call' | 'upgrade' | 'body'; method: string; path: string; query: string[]; body?: Record<string, unknown> }
 function recorded(): Recorded[] {
   const out: Recorded[] = []
-  for (const line of fs.readFileSync(path.join(__dirname, 'fixtures', 'recorded.txt'), 'utf8').split('\n')) {
+  for (const line of fs.readFileSync(path.join(__dirname, 'fixtures', 'recorded.txt'), 'utf8').split(/\r?\n/)) {
     const call = /^rec(-upgrade)? (\S+) (\S+) q=(\S*)/.exec(line)
     if (call) out.push({ kind: call[1] ? 'upgrade' : 'call', method: call[2], path: call[3], query: [...new Set(call[4].split(',').filter(Boolean))] })
     const body = /^rec-body (\S+) (\S+) (\{.*)$/.exec(line)
@@ -176,7 +179,7 @@ describe('p9m rules: a container that reaches the host is refused', () => {
     ['/proc and /sys writable without Kata', sandbox({ ReadonlyPaths: [] }), 'system paths: HostConfig.ReadonlyPaths'],
     ['every device allowed without Kata', sandbox({ DeviceCgroupRules: ['a *:* rwm'] }), 'device: HostConfig.DeviceCgroupRules'],
     ['an unknown runtime', sandbox({ Runtime: 'io.containerd.runsc.v1' }), 'value: HostConfig.Runtime'],
-    ['a kernel setting', sandbox({ Sysctls: { 'kernel.core_pattern': '|/x' } }), 'not allowed: HostConfig.Sysctls'],
+    ['a kernel setting', sandbox({ Sysctls: { 'kernel.core_pattern': '|/x' } }), 'sysctl: HostConfig.Sysctls.kernel.core_pattern'],
     ['another container\'s volumes', sandbox({ VolumesFrom: ['traefik'] }), 'not allowed: HostConfig.VolumesFrom'],
     ['a volume driver', sandbox({ VolumeDriver: 'x' }), 'not allowed: HostConfig.VolumeDriver'],
     ['a cgroup parent', sandbox({ CgroupParent: '/' }), 'not allowed: HostConfig.CgroupParent'],
@@ -322,9 +325,8 @@ describe('p9m rules: the other bodies', () => {
     await checkNetworkCreate({ Name: `${SANDBOX}_default`, Labels: labels, IPAM: { Config: [{ Subnet: '10.213.4.16/28', IPRange: '10.213.4.24/29' }] } }, host)
     expect(await refusal(checkNetworkCreate({ Name: 'n', Labels: labels, IPAM: { Config: [{ Subnet: '192.168.1.0/24' }] } }, host))).toBe('subnet: IPAM.Config[0].Subnet')
     expect(await refusal(checkNetworkCreate({ Name: 'n', Labels: labels, IPAM: { Config: [{ Subnet: '10.0.0.0/8' }] } }, host))).toBe('subnet: IPAM.Config[0].Subnet')
-    expect(await refusal(checkNetworkCreate({ Name: 'n', Labels: labels, Driver: 'macvlan' }, host))).toBe('value: Driver')
     expect(await refusal(checkNetworkCreate({ Name: 'n', Labels: labels, Driver: 'host' }, host))).toBe('value: Driver')
-    expect(await refusal(checkNetworkCreate({ Name: 'n', Labels: labels, Options: { 'com.docker.network.bridge.name': 'docker0' } }, host))).toBe('not allowed: Options')
+    expect(await refusal(checkNetworkCreate({ Name: 'n', Labels: labels, Options: { 'com.docker.network.bridge.name': 'docker0' } }, host))).toBe('value: Options.com.docker.network.bridge.name')
     expect(await refusal(checkNetworkCreate({ Name: 'n', Labels: labels, IPAM: { Driver: 'x' } }, host))).toBe('value: IPAM.Driver')
     expect(await refusal(checkNetworkCreate({ Name: 'n', Labels: labels, ConfigFrom: { Network: 'x' } }, host))).toBe('not allowed: ConfigFrom')
     expect(await refusal(checkNetworkCreate({ Name: 'n', Labels: { 'com.docker.compose.project': 'nextcloud' } }, host))).toBe('whose: Labels.com.docker.compose.project')
@@ -344,6 +346,140 @@ describe('p9m rules: the other bodies', () => {
     expect(inPool('fd00::/64', '10.213.0.0/16')).toBe(false)
     expect(inPool('10.213.0.0/33', '10.213.0.0/16')).toBe(false)
     expect(inPool(undefined, '10.213.0.0/16')).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The egress gateway: one container beside each sandbox with rights no other gets
+// ---------------------------------------------------------------------------------------------------------------------
+
+const SYSCTLS = { 'net.ipv4.ip_forward': '0', 'net.ipv6.conf.all.disable_ipv6': '1' }
+const GATEWAY_BIND = '/srv/p9m/opt/sandboxes/admin/p9m-X/envoy.yaml:/etc/p9m/envoy.yaml:ro'
+const endpoint = (ip: string, mac: string) => ({ IPAMConfig: { IPv4Address: ip, IPv6Address: '' }, Links: null, Aliases: null, DriverOpts: null, MacAddress: mac, DNSNames: null })
+/** The gateway as compose sends it (tests/egress-image.sh runs the same with docker run). */
+const gateway = (hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) => ({
+  Hostname: '', User: '', Env: ['SB_IP=10.213.0.3', 'VIP=10.213.0.1', 'OUT_IP=10.214.1.0', 'OUT_VIA=10.214.0.1'], Cmd: null, Entrypoint: null,
+  Image: EGRESS_IMAGE, Healthcheck: null, Labels: { ...SANDBOX_LABELS, 'com.docker.compose.service': 'egress', 'sablier.enable': 'true', 'sablier.group': SANDBOX },
+  HostConfig: {
+    Binds: [GATEWAY_BIND], NetworkMode: `${SANDBOX}_default`, RestartPolicy: { Name: 'unless-stopped', MaximumRetryCount: 0 },
+    CapAdd: ['NET_ADMIN', 'SETUID', 'SETGID'], CapDrop: ['ALL'], ReadonlyRootfs: true, SecurityOpt: ['no-new-privileges:true'], Sysctls: SYSCTLS,
+    LogConfig: { Type: '', Config: null }, Mounts: null, ...hostConfig,
+  },
+  NetworkingConfig: { EndpointsConfig: { [`${SANDBOX}_default`]: endpoint('10.213.0.3', '02:42:0a:d5:00:03'), [EGRESS_NETWORK]: endpoint('10.214.1.0', '02:42:0a:d6:01:00') } },
+  ...more,
+})
+const onNets = (body: Record<string, unknown>, nets: string[], mode?: string) => ({
+  ...body,
+  HostConfig: { ...(body.HostConfig as object), ...(mode ? { NetworkMode: mode } : {}) },
+  NetworkingConfig: { EndpointsConfig: Object.fromEntries(nets.map(n => [n, {}])) },
+})
+
+describe('p9m rules: the egress gateway', () => {
+  const host = fakeHost()
+
+  it('the gateway as compose sends it passes, its rights kept', async () => {
+    const kept = await checkCreate(gateway(), host)
+    expect(kept.HostConfig).toMatchObject({ CapAdd: ['NET_ADMIN', 'SETUID', 'SETGID'], CapDrop: ['ALL'], ReadonlyRootfs: true, Sysctls: SYSCTLS, Binds: [GATEWAY_BIND] })
+    expect(Object.keys((kept.NetworkingConfig as { EndpointsConfig: object }).EndpointsConfig)).toEqual([`${SANDBOX}_default`, EGRESS_NETWORK])
+    // egress-net first: compose may name either network in NetworkMode
+    await checkCreate(gateway({ NetworkMode: EGRESS_NETWORK }), host)
+    await checkCreate(gateway({ CapAdd: ['cap_net_admin', 'CAP_SETUID', 'setgid'], SecurityOpt: ['no-new-privileges'] }), host)
+  })
+
+  const cases: [string, unknown, string][] = [
+    ['another tag of the image', { ...gateway(), Image: 'ghcr.io/csakaszamok/p9m-egress:1.0.1' }, 'capability: HostConfig.CapAdd'],
+    ['the image by another name', { ...gateway(), Image: 'ghcr.io/csakaszamok/p9m-egress@sha256:' + 'a'.repeat(64) }, 'capability: HostConfig.CapAdd'],
+    ['another image', { ...gateway(), Image: 'ghcr.io/csakaszamok/foxglove:0.13.3-sysbox' }, 'capability: HostConfig.CapAdd'],
+    ['a helper (no project) with the image', { ...gateway(), Labels: { 'p9m.helper': 'egress' } }, 'capability: HostConfig.CapAdd'],
+    ['a fourth capability', gateway({ CapAdd: ['NET_ADMIN', 'SETUID', 'SETGID', 'NET_RAW'] }), 'capability: HostConfig.CapAdd'],
+    ['every capability', gateway({ CapAdd: ['ALL'] }), 'capability: HostConfig.CapAdd'],
+    ['SYS_ADMIN', gateway({ CapAdd: ['SYS_ADMIN'] }), 'capability: HostConfig.CapAdd'],
+    ['an entrypoint of its own', gateway({}, { Entrypoint: ['sh'] }), 'gateway: Entrypoint'],
+    ['a command of its own', gateway({}, { Cmd: ['-c', 'id'] }), 'gateway: Cmd'],
+    ['a user', gateway({}, { User: 'root' }), 'gateway: User'],
+    ['user 0', gateway({}, { User: '0' }), 'gateway: User'],
+    ['a health check (a command run with its rights)', gateway({}, { Healthcheck: { Test: ['CMD-SHELL', 'id'] } }), 'gateway: Healthcheck'],
+    ['a bind that is not read-only', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/envoy.yaml:/etc/p9m/envoy.yaml:rw'] }), 'gateway: HostConfig.Binds[0]'],
+    ['a bind without options', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/envoy.yaml:/etc/p9m/envoy.yaml'] }), 'gateway: HostConfig.Binds[0]'],
+    ['a bind over its command', gateway({ Binds: [GATEWAY_BIND, '/srv/p9m/opt/sandboxes/admin/p9m-X/x:/usr/local/bin/p9m-egress:ro'] }), 'gateway: HostConfig.Binds[1]'],
+    ['a volume over its files', gateway({ Mounts: [{ Type: 'volume', Source: `${SANDBOX}_x`, Target: '/usr/local/bin' }] }), 'gateway: HostConfig.Mounts'],
+    ['a device', gateway({ Devices: [{ PathOnHost: '/dev/kvm', PathInContainer: '/dev/kvm', CgroupPermissions: 'rwm' }] }), 'gateway: HostConfig.Devices'],
+    ['a variable its shell would run (BASH_ENV)', gateway({}, { Env: ['SB_IP=10.213.0.3', 'BASH_ENV=/etc/p9m/envoy.yaml'] }), 'gateway: Env'],
+    ['a library to preload', gateway({}, { Env: ['LD_PRELOAD=/etc/p9m/envoy.yaml'] }), 'gateway: Env'],
+    ['an address that is not one', gateway({}, { Env: ['SB_IP=10.213.0.3\nx'] }), 'gateway: Env'],
+    ['the other capabilities kept', gateway({ CapDrop: [] }), 'gateway: HostConfig.CapDrop'],
+    ['a writable root', gateway({ ReadonlyRootfs: false }), 'gateway: HostConfig.ReadonlyRootfs'],
+    ['new privileges allowed', gateway({ SecurityOpt: [] }), 'gateway: HostConfig.SecurityOpt'],
+    ['in Sysbox', gateway({ Runtime: 'sysbox-runc' }), 'value: HostConfig.Runtime'],
+    ['in Kata', gateway({ Runtime: 'kata' }), 'value: HostConfig.Runtime'],
+    ['on traefik-net', onNets(gateway(), [`${SANDBOX}_default`, EGRESS_NETWORK, 'traefik-net']), 'network: NetworkingConfig.EndpointsConfig.traefik-net'],
+    ['on Docker\'s bridge (a way out)', gateway({ NetworkMode: 'bridge' }), 'network: HostConfig.NetworkMode'],
+    ['on another sandbox\'s network', onNets(gateway(), ['p9m-Y_default', EGRESS_NETWORK]), 'network: NetworkingConfig.EndpointsConfig.p9m-Y_default'],
+  ]
+  for (const [name, body, expected] of cases) {
+    it(`refused: ${name}`, async () => { expect(await refusal(checkCreate(body, host))).toBe(expected) })
+  }
+
+  it('NET_ADMIN without the image: refused, as before (outside Kata)', async () => {
+    expect(await refusal(checkCreate(sandbox({ CapAdd: ['NET_ADMIN'] }), host))).toBe('capability: HostConfig.CapAdd')
+    expect(await refusal(checkCreate(helper('probe', { CapAdd: ['NET_ADMIN'] }), host))).toBe('capability: HostConfig.CapAdd')
+    await checkCreate(sandbox({ Runtime: 'kata', CapAdd: ['NET_ADMIN'] }), host)
+  })
+
+  it('egress-net is the gateway\'s only: refused for a sandbox, frps, socat, a helper', async () => {
+    const frps = { Image: 'ghcr.io/fatedier/frps:v0.62.1', Labels: { ...SANDBOX_LABELS, 'com.docker.compose.service': 'frps' }, HostConfig: {} }
+    const socat = { Image: 'ghcr.io/csakaszamok/socat:1', Labels: { ...SANDBOX_LABELS, 'com.docker.compose.service': 'socat' }, HostConfig: {} }
+    for (const [what, body] of [['sandbox', sandbox()], ['frps', frps], ['socat', socat], ['helper', helper('probe')]] as [string, Record<string, unknown>][]) {
+      expect(await refusal(checkCreate(onNets(body, [EGRESS_NETWORK]), host)), what).toBe(`network: NetworkingConfig.EndpointsConfig.${EGRESS_NETWORK}`)
+      expect(await refusal(checkCreate(onNets(body, [], EGRESS_NETWORK), host)), what).toBe('network: HostConfig.NetworkMode')
+      // By its id too
+      expect(await refusal(checkCreate(onNets(body, ['n4']), host)), what).toBe('network: NetworkingConfig.EndpointsConfig.n4')
+    }
+  })
+
+  it('an egress-net that is not Purgatorium\'s own is no egress-net', async () => {
+    const foreign = fakeHost({ network: async name => (name === EGRESS_NETWORK ? { id: 'n9', name, labels: { 'com.docker.compose.project': 'nextcloud' } } : fakeHost().network(name)) })
+    expect(await refusal(checkCreate(gateway(), foreign))).toBe(`network: NetworkingConfig.EndpointsConfig.${EGRESS_NETWORK}`)
+  })
+
+  it('sysctls: IP forwarding off and IPv6 off, on any container; nothing else', async () => {
+    expect((await checkCreate(sandbox({ Sysctls: SYSCTLS }), host)).HostConfig).toMatchObject({ Sysctls: SYSCTLS })
+    await checkCreate(helper('probe', { Sysctls: { 'net.ipv4.ip_forward': '0' } }), host)
+    await checkCreate(sandbox({ Sysctls: { 'net.ipv6.conf.all.disable_ipv6': '1' } }), host)
+    expect(await refusal(checkCreate(sandbox({ Sysctls: { 'net.ipv4.ip_forward': '1' } }), host))).toBe('sysctl: HostConfig.Sysctls.net.ipv4.ip_forward')
+    expect(await refusal(checkCreate(sandbox({ Sysctls: { 'net.ipv6.conf.all.disable_ipv6': '0' } }), host))).toBe('sysctl: HostConfig.Sysctls.net.ipv6.conf.all.disable_ipv6')
+    expect(await refusal(checkCreate(sandbox({ Sysctls: { 'net.ipv4.ip_forward': 0 } }), host))).toBe('sysctl: HostConfig.Sysctls.net.ipv4.ip_forward')
+    expect(await refusal(checkCreate(sandbox({ Sysctls: { ...SYSCTLS, 'net.ipv4.conf.all.route_localnet': '1' } }), host))).toBe('sysctl: HostConfig.Sysctls.net.ipv4.conf.all.route_localnet')
+    expect(await refusal(checkCreate(sandbox({ Sysctls: { toString: '0' } }), host))).toBe('sysctl: HostConfig.Sysctls.toString')
+    expect(await refusal(checkCreate(sandbox({ Sysctls: ['net.ipv4.ip_forward=0'] }), host))).toBe('shape: HostConfig.Sysctls')
+  })
+
+  it('networks: an internal macvlan without a parent; a bridge whose one option is inhibit_ipv4', async () => {
+    const labels = { 'com.docker.compose.project': SANDBOX }
+    const net = (more: Record<string, unknown>) => checkNetworkCreate({ Name: `${SANDBOX}_default`, Labels: labels, IPAM: { Config: [{ Subnet: '10.213.4.16/28', IPRange: '10.213.4.24/29', Gateway: '10.213.4.17' }] }, ...more }, host)
+    const inhibit = { 'com.docker.network.bridge.inhibit_ipv4': 'true' }
+    expect(await net({ Driver: 'macvlan', Internal: true })).toMatchObject({ Driver: 'macvlan', Internal: true })
+    // As compose sends it: what is unset comes as null, {}, false
+    expect(await net({ Driver: 'macvlan', Internal: true, Options: {}, EnableIPv6: false, Attachable: false, Ingress: false, ConfigOnly: false, ConfigFrom: null, Scope: '' })).not.toHaveProperty('Options')
+    await net({ Driver: 'macvlan', Internal: true, Options: null })
+    expect(await net({ Driver: 'bridge', Options: inhibit })).toMatchObject({ Options: inhibit })
+    await net({ Options: inhibit, Internal: true })
+    expect(await refusal(net({ Driver: 'macvlan' }))).toBe('macvlan: Internal')
+    expect(await refusal(net({ Driver: 'macvlan', Internal: false }))).toBe('macvlan: Internal')
+    expect(await refusal(net({ Driver: 'macvlan', Internal: true, Options: { parent: 'eth0' } }))).toBe('value: Options.parent')
+    expect(await refusal(net({ Driver: 'macvlan', Internal: true, Options: inhibit }))).toBe('macvlan: Options')
+    expect(await refusal(net({ Driver: 'macvlan', Internal: true, EnableIPv6: true }))).toBe('not allowed: EnableIPv6')
+    expect(await refusal(net({ Options: { 'com.docker.network.bridge.inhibit_ipv4': 'false' } }))).toBe('value: Options.com.docker.network.bridge.inhibit_ipv4')
+    expect(await refusal(net({ Options: { ...inhibit, 'com.docker.network.bridge.enable_ip_masquerade': 'false' } }))).toBe('value: Options.com.docker.network.bridge.enable_ip_masquerade')
+    expect(await refusal(net({ Options: ['x'] }))).toBe('shape: Options')
+    expect(await refusal(net({ Driver: 'ipvlan', Internal: true }))).toBe('value: Driver')
+    expect(await refusal(net({ Driver: 'host' }))).toBe('value: Driver')
+  })
+
+  it('egress-net is never made through the filter', async () => {
+    const labels = { 'com.docker.compose.project': SANDBOX }
+    expect(await refusal(checkNetworkCreate({ Name: EGRESS_NETWORK, Labels: labels }, host))).toBe('whose: Name')
+    expect(await refusal(checkNetworkCreate({ Name: EGRESS_NETWORK, Labels: labels, Driver: 'macvlan', Internal: true }, host))).toBe('whose: Name')
   })
 })
 
