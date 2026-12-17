@@ -247,7 +247,7 @@
   // What /login leaves in the sandbox (claude_login): asleep, what the last check found; only a running one can remove it
   function claudeLoginNotice(s) {
     if (!s.claude_login?.stored) return ''
-    return `<p class="panel-sub claude-login"><span class="warn">⚠ A long-lived Claude login is stored in this sandbox.</span> Everything that runs in it can read it. If someone else may have had access, also sign out that login in your claude.ai account settings. ${
+    return `<p class="panel-sub claude-login"><span class="warn">⚠ A long-lived Claude login is stored in this sandbox.</span> Everything that runs in it can read it. If someone else may have had access, also sign out that login in the claude.ai account settings. ${
       s.status === 'running' ? '<button class="link" data-act="remove-claude-login">Remove…</button>' : 'Start the sandbox to remove it.'}</p>`
   }
 
