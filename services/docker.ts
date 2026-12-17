@@ -310,11 +310,12 @@ export async function updateResources(name: string, limits: Limits): Promise<voi
   await docker.getContainer(name).update({ NanoCpus: Math.round(limits.cpus * 1e9), Memory: limits.memory, MemorySwap: limits.memory })
 }
 
-/** The last `tail` lines of a sandbox container's own log, each starting with its timestamp (docker logs -t). */
-export async function containerLogLines(name: string, tail: number): Promise<string[]> {
+/** The last `tail` lines of a sandbox container's own log, each starting with its timestamp (docker logs -t);
+ *  since (Unix seconds): only what it logged from then on. */
+export async function containerLogLines(name: string, tail: number, since?: number): Promise<string[]> {
   const c = docker.getContainer(name)
   const tty = Boolean((await c.inspect()).Config?.Tty)
-  const buf = await c.logs({ stdout: true, stderr: true, timestamps: true, tail }) as unknown as Buffer
+  const buf = await c.logs({ stdout: true, stderr: true, timestamps: true, tail, ...(since === undefined ? {} : { since }) }) as unknown as Buffer
   const lines: string[] = []
   const split = lineSplitter(tty, (_stream, raw) => { lines.push(raw) })
   split.push(buf)

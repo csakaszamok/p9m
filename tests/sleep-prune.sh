@@ -179,10 +179,14 @@ pass "The build cache is gone"
 info "[7/9] Deep sleep..."
 keepalive
 AT_BEFORE=$(last_prune_at)
+TOTAL_BEFORE=$(api "" | jq -r '.prune_total.bytes // 0')
 [ -n "$AT_BEFORE" ] || fail "no last_prune.at before deep sleep: $(api "" | jq -c .last_prune)"
 curl -sf -m 600 -X POST "${AUTH[@]}" "$P9M_API/sandboxes/$FULL/deep-sleep" >/dev/null || fail "POST deep-sleep failed"
 wait_status deep_sleep 300
 pass "In deep sleep"
+TOTAL=$(api "" | jq -r '.prune_total.bytes // empty')
+[ "${TOTAL:-0}" -gt 0 ] && [ "$TOTAL" -ge "$TOTAL_BEFORE" ] || fail "prune_total did not keep the first stop's: before $TOTAL_BEFORE, after ${TOTAL:-none}"
+pass "The total stays through deep sleep: $TOTAL_BEFORE -> $TOTAL bytes"
 
 info "[8/9] last_prune after deep sleep: the deep-sleep stop's own line..."
 AT_AFTER=$(last_prune_at)

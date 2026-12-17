@@ -6,6 +6,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Added
 
+- **How much a sandbox's cleanings freed in total.** **Details** showed only what the last stop freed, often `0B`; below it is now the total since the first stop counted (`prune_total` in `GET /sandboxes/:name`).
 - **Users can have the web UI, too.** With `USER_CONSOLE=true` a user signs in on `UI_HOST` and creates and manages their own sandboxes there, in the Simple view, so a sandbox no longer needs Claude Code to be made. Off by default. The server lets a user's browser session call only what that view needs; the users' own address (`sbx.`) stays as it is. See [The console for users](https://csakaszamok.github.io/p9m/latest/web-ui/#the-console-for-users). `USER_VIEW_SWITCH`, which had no effect since 0.13.0, is gone.
 
 ### Fixed

@@ -23,6 +23,9 @@ import { claimStart, type StartClaim } from './startClaim'
  * A sandbox that never sleeps (idle_timeout off) can still be stopped by something else than a Sleep: Docker, a host
  * restart, a migration that made it anew without starting it. Nothing would wake it: an address routed to it past
  * Sablier (a domain of its own) answers 502. Each scan starts those again, unless put to sleep on purpose.
+ *
+ * Every start it sees also means a stop before it, and Sablier's do not pass p9m: what the cleaning of that stop freed is
+ * counted then (sleepPrune), while the line is still near the end of the container's log.
  */
 export interface SessionWatchDeps {
   running: () => Promise<{ name: string; startedAt: string }[]>
@@ -39,6 +42,8 @@ export interface SessionWatchDeps {
   start: (name: string) => Promise<boolean | void>
   /** The audit log: a start of it that succeeded, or failed (sandbox.wake) */
   woke: (name: string, ok: boolean) => void
+  /** The sandbox started since the last scan (or p9m did): counts what its last stop freed */
+  started: (name: string) => Promise<void>
   log: (msg: string) => void
 }
 
@@ -113,6 +118,7 @@ const defaults: SessionWatchDeps = {
   stoppedNeverSleep,
   start: async name => startNeverSleeping(name, async (n, o) => (await import('./sandbox')).sandboxService.startSandbox(n, o)),
   woke: (name, ok) => recordWake(name, ok, { by: 'session watch', channel: 'system', actor: SYSTEM }),
+  started: async name => (await import('./sleepPrune')).keepLastPrune(name),
   log: msg => console.log(`[sleep] ${msg}`),
 }
 
@@ -137,6 +143,8 @@ export function createSessionWatch(over: Partial<SessionWatchDeps> = {}) {
   // A sandbox that never sleeps → its stop, when the last scan saw it stopped; the last failed start's message
   let stopped = new Map<string, string>()
   const failed = new Map<string, string>()
+  // Sandbox → its start time at the last scan
+  let starts = new Map<string, string>()
   const woke = (name: string, ok: boolean): void => { try { d.woke(name, ok) } catch { /* never in the way of the scan */ } }
   async function startNeverSleep(): Promise<void> {
     const seen = new Map<string, string>()
@@ -167,6 +175,9 @@ export function createSessionWatch(over: Partial<SessionWatchDeps> = {}) {
       try {
         await startNeverSleep().catch(err => console.error('[sleep] never-sleep scan failed:', err instanceof Error ? err.message : err))
         const running = await d.running()
+        const before = starts
+        starts = new Map(running.map(r => [r.name, r.startedAt]))
+        for (const { name, startedAt } of running) if (before.get(name) !== startedAt) await d.started(name).catch(() => {})
         const healed = new Set<string>()
         for (const { name } of running) {
           const down = await d.stoppedCompanions(name)

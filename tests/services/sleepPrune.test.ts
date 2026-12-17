@@ -8,7 +8,7 @@ vi.mock('../../services/compose', () => ({ composeCreate: vi.fn().mockResolvedVa
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-prune-'))
 vi.mock('../../services/sandboxPaths', () => ({ sandboxParent: () => root }))
 
-import { parsePruneLine, lastPruneOf, keepLastPrune, sleepPruneOf, recreateIfSleepPruneChanged } from '../../services/sleepPrune'
+import { parsePruneLine, freedBytes, lastPruneOf, pruneOf, keepLastPrune, sleepPruneOf, recreateIfSleepPruneChanged } from '../../services/sleepPrune'
 import { containerLogLines, containerEnv } from '../../services/docker'
 import { composeCreate } from '../../services/compose'
 
@@ -31,6 +31,70 @@ describe('parsePruneLine', () => {
   it('ignores other lines', () => {
     expect(parsePruneLine('2026-12-10T10:00:00Z time="x" level=info msg="Daemon shutdown complete"')).toBeNull()
     expect(parsePruneLine('[p9m-prune] off')).toBeNull()
+  })
+})
+
+describe('freedBytes', () => {
+  it('what a "freed" line says, in decimal units as Docker prints them', () => {
+    const of = (x: string) => freedBytes(`[p9m-prune] freed ${x} (images 1B, build cache 1B)`)
+    expect([of('0B'), of('457kB'), of('1.2GB'), of('400MB'), of('2.5TB')]).toEqual([0, 457_000, 1_200_000_000, 400_000_000, 2_500_000_000_000])
+  })
+  it('null for a stop that cleaned nothing, and for a number it cannot read', () => {
+    for (const l of ['[p9m-prune] off', '[p9m-prune] skipped: docker not running', '[p9m-prune] failed: timed out after 80s', '[p9m-prune] freed lots', '[p9m-prune] freed 1.2XB (images', `[p9m-prune] freed ${'9'.repeat(400)}GB (images`]) {
+      expect(freedBytes(l), l).toBeNull()
+    }
+  })
+})
+
+describe('the total of what the cleanings freed', () => {
+  const at = (h: number, freed: string) => `2026-12-10T${String(h).padStart(2, '0')}:00:00.5Z [p9m-prune] ${freed}`
+  const freed = (x: string) => `freed ${x} (images 0B, build cache ${x})`
+  const log = (...lines: string[]) => { vi.mocked(containerLogLines).mockResolvedValue(lines) }
+
+  it('adds up every line of the log; off and failed stops add nothing', async () => {
+    log(at(1, freed('1GB')), '2026-12-10T01:30:00Z noise', at(2, 'off'), at(3, freed('500MB')), at(4, 'failed: docker system df'))
+    expect(await pruneOf('p9m-a')).toEqual({ last: { at: '2026-12-10T04:00:00.5Z', line: '[p9m-prune] failed: docker system df' }, total: { bytes: 1_500_000_000, since: '2026-12-10T01:00:00.5Z' } })
+  })
+  it('kept in the file, a line counts once however often it is read', async () => {
+    log(at(1, freed('1GB')))
+    await keepLastPrune('p9m-a')
+    await keepLastPrune('p9m-a')
+    expect((await pruneOf('p9m-a')).total?.bytes).toBe(1e9)
+    log(at(1, freed('1GB')), at(2, freed('2GB')))
+    expect((await pruneOf('p9m-a')).total?.bytes).toBe(3e9)
+    await keepLastPrune('p9m-a')
+    expect((await pruneOf('p9m-a')).total?.bytes).toBe(3e9)
+  })
+  it('goes on over a container made anew (deep sleep): its log is empty', async () => {
+    log(at(1, freed('1GB')))
+    await keepLastPrune('p9m-a')
+    vi.mocked(containerLogLines).mockRejectedValue(new Error('no such container'))
+    expect((await pruneOf('p9m-a')).total?.bytes).toBe(1e9)
+    log(at(5, freed('4GB')))
+    await keepLastPrune('p9m-a')
+    expect(await pruneOf('p9m-a')).toMatchObject({ last: { at: '2026-12-10T05:00:00.5Z' }, total: { bytes: 5e9, since: '2026-12-10T01:00:00.5Z' } })
+  })
+  it('starts from the line an older version kept', async () => {
+    fs.writeFileSync(file, JSON.stringify({ at: '2026-12-09T00:00:00Z', line: `[p9m-prune] ${freed('2GB')}` }))
+    log(at(1, freed('1GB')))
+    expect((await pruneOf('p9m-a')).total).toEqual({ bytes: 3e9, since: '2026-12-09T00:00:00Z' })
+  })
+  it('no cleaning that ran: no total', async () => {
+    log(at(1, 'off'))
+    expect((await pruneOf('p9m-a')).total).toBeNull()
+    log()
+    expect(await pruneOf('p9m-a')).toEqual({ last: null, total: null })
+  })
+  it('asks the log only from the last counted line on', async () => {
+    log(at(1, freed('1GB')))
+    await keepLastPrune('p9m-a')
+    await pruneOf('p9m-a')
+    expect(vi.mocked(containerLogLines).mock.lastCall).toEqual(['p9m-a', expect.any(Number), Math.floor(Date.parse('2026-12-10T01:00:00.5Z') / 1000)])
+  })
+  it('a file with a total that is no number: counted again from its line', async () => {
+    fs.writeFileSync(file, JSON.stringify({ at: '2026-12-09T00:00:00Z', line: `[p9m-prune] ${freed('2GB')}`, total: { bytes: 'x' } }))
+    log()
+    expect((await pruneOf('p9m-a')).total?.bytes).toBe(2e9)
   })
 })
 
@@ -61,7 +125,7 @@ describe('keepLastPrune', () => {
   it('writes the last prune line to last-prune.json', async () => {
     vi.mocked(containerLogLines).mockResolvedValue([A])
     await keepLastPrune('p9m-a')
-    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(parsePruneLine(A))
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toMatchObject(parsePruneLine(A)!)
   })
   it('gives up on a stuck engine after 3 s', async () => {
     vi.useFakeTimers()

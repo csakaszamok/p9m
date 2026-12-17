@@ -15,11 +15,30 @@ function watch(over: Partial<SessionWatchDeps> = {}) {
     stoppedNeverSleep: vi.fn(async () => []),
     start: vi.fn(async () => {}),
     woke: vi.fn(),
+    started: vi.fn(async () => {}),
     log: vi.fn(),
     ...over,
   }
   return { deps, w: createSessionWatch(deps) }
 }
+
+describe('session watch: a sandbox that started has stopped before, so what that stop freed is counted', () => {
+  it('once for every start it sees, also of one that Sablier woke', async () => {
+    const running = vi.fn()
+      .mockResolvedValueOnce([{ name: 'p9m-a', startedAt: STARTED }, { name: 'p9m-b', startedAt: STARTED }])
+      .mockResolvedValueOnce([{ name: 'p9m-a', startedAt: STARTED }])
+      .mockResolvedValueOnce([{ name: 'p9m-a', startedAt: '2026-10-09T08:30:00Z' }, { name: 'p9m-b', startedAt: STARTED }])
+    const { deps, w } = watch({ running, sessions: vi.fn(async () => null) })
+    for (let i = 0; i < 3; i++) await w.runOnce()
+    expect(vi.mocked(deps.started).mock.calls.map(c => c[0])).toEqual(['p9m-a', 'p9m-b', 'p9m-a', 'p9m-b'])
+  })
+  it('one that fails does not stop the scan', async () => {
+    const { deps, w } = watch({ started: vi.fn(async () => { throw new Error('boom') }) })
+    await w.runOnce()
+    await w.runOnce()
+    expect(deps.prime).toHaveBeenCalledWith('p9m-a')
+  })
+})
 
 describe('session watch: a running sandbox without a Sablier session gets one', () => {
   // Started outside p9m (or p9m restarted while opening its session): it would never sleep

@@ -4,12 +4,12 @@ import yaml from 'js-yaml'
 import { composeCreate } from './compose'
 import { writeFileAtomic } from './atomicWrite'
 import { sandboxParent } from './sandboxPaths'
-import { splitTimestamp } from './logLines'
+import { splitTimestamp, timeKey } from './logLines'
 
 /**
  * What the cleaning of a sandbox's inner Docker freed when it last stopped: its container logs one line starting
  * with "[p9m-prune]" as it stops. Deep sleep removes the container and its log, so the line is kept in
- * last-prune.json just before.
+ * last-prune.json just before, with the total of what all of them freed.
  */
 
 export interface LastPrune { at: string; line: string }
@@ -36,39 +36,68 @@ function within<T>(p: Promise<T>, ms: number): Promise<T> {
   return Promise.race([p, timeout]).finally(() => clearTimeout(t))
 }
 
-async function fromContainer(name: string): Promise<LastPrune | null> {
-  const lines = await within((async () => (await import('./docker')).containerLogLines(name, 500))(), DOCKER_TIMEOUT_MS)
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const p = parsePruneLine(lines[i])
-    if (p) return p
-  }
-  return null
+/** What the cleanings freed together; since: the first one counted. */
+export interface PruneTotal { bytes: number; since: string }
+export interface Prune { last: LastPrune | null; total: PruneTotal | null }
+
+const UNITS: Record<string, number> = { B: 1, kB: 1e3, MB: 1e6, GB: 1e9, TB: 1e12, PB: 1e15 }
+
+/** The bytes of a "[p9m-prune] freed 1.2GB (…" line (rounded there, to four digits); null for any other line. */
+export function freedBytes(line: string): number | null {
+  const m = /^\[p9m-prune\] freed (\d+(?:\.\d+)?)([A-Za-z]+) \(/.exec(line)
+  const n = m ? Math.round(Number(m[1]) * (UNITS[m[2]] ?? NaN)) : NaN
+  return Number.isSafeInteger(n) ? n : null
 }
 
-function fromFile(name: string): LastPrune | null {
-  try {
-    const j = JSON.parse(fs.readFileSync(path.join(dirOf(name), FILE), 'utf8')) as Partial<LastPrune>
-    return typeof j.at === 'string' && typeof j.line === 'string' ? { at: j.at, line: j.line } : null
-  } catch { return null }
+function add(total: PruneTotal | null, p: LastPrune): PruneTotal | null {
+  const bytes = freedBytes(p.line)
+  return bytes === null ? total : { bytes: (total?.bytes ?? 0) + bytes, since: total?.since ?? p.at }
 }
+
+/** The prune lines of the container's log later than `after` (a timestamp), in order. */
+async function fromContainer(name: string, after: string | null): Promise<LastPrune[]> {
+  const since = after === null ? undefined : Math.floor(Date.parse(after) / 1000)
+  const lines = await within((async () => (await import('./docker')).containerLogLines(name, 2000, since))(), DOCKER_TIMEOUT_MS)
+  return lines.map(parsePruneLine).filter((p): p is LastPrune => p !== null && (after === null || timeKey(p.at) > timeKey(after)))
+}
+
+/** What last-prune.json says: the last line counted, and the total up to it (an older version kept only the line). */
+function fromFile(name: string): Prune {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(dirOf(name), FILE), 'utf8')) as Partial<LastPrune> & { total?: Partial<PruneTotal> | null }
+    if (typeof j.at !== 'string' || Number.isNaN(Date.parse(j.at)) || typeof j.line !== 'string') return { last: null, total: null }
+    const last = { at: j.at, line: j.line }
+    const t = j.total
+    if (t === null) return { last, total: null }
+    return { last, total: t && Number.isFinite(t.bytes) && typeof t.since === 'string' ? { bytes: t.bytes!, since: t.since } : add(null, last) }
+  } catch { return { last: null, total: null } }
+}
+
+/** The kept state with the log's later lines added, each once; fresh: whether there were any. */
+async function read(name: string): Promise<Prune & { fresh: boolean }> {
+  const kept = fromFile(name)
+  const lines = await fromContainer(name, kept.last?.at ?? null)
+  return { last: lines.at(-1) ?? kept.last, total: lines.reduce(add, kept.total), fresh: lines.length > 0 }
+}
+
+/** The last prune line and the total of them all: what last-prune.json keeps, and what the container logged since. */
+export async function pruneOf(name: string): Promise<Prune> {
+  const { last, total } = await read(name).catch(() => fromFile(name))
+  return { last, total }
+}
+
+export const lastPruneOf = async (name: string): Promise<LastPrune | null> => (await pruneOf(name)).last
 
 /**
- * The last prune line: the container log's, or the one kept in last-prune.json (when the sandbox was woken or put
- * into deep sleep), whichever is later. A log that has since grown past its tail has lost the line; the file has it.
+ * Adds the container log's new prune lines to last-prune.json (nothing is written without one): before the container
+ * and its log go, and after every start (sessionWatch), so a line is counted before it leaves the log's tail. Never throws.
  */
-export async function lastPruneOf(name: string): Promise<LastPrune | null> {
-  const [log, file] = [await fromContainer(name).catch(() => null), fromFile(name)]
-  if (!log || !file) return log ?? file
-  return Date.parse(file.at) > Date.parse(log.at) ? file : log
-}
-
-/** Writes last-prune.json from the container's log (only when it has a prune line). Never throws. */
 export async function keepLastPrune(name: string): Promise<void> {
   try {
-    const p = await fromContainer(name)
-    if (p) writeFileAtomic(path.join(dirOf(name), FILE), JSON.stringify(p))
+    const { last, total, fresh } = await read(name)
+    if (fresh) writeFileAtomic(path.join(dirOf(name), FILE), JSON.stringify({ ...last, total }))
   } catch (err) {
-    console.warn(`[deep-sleep] ${name}: could not keep the last prune line:`, err instanceof Error ? err.message : String(err))
+    console.warn(`[sleep-prune] ${name}: could not keep the last prune line:`, err instanceof Error ? err.message : String(err))
   }
 }
 
