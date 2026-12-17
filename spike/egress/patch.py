@@ -1,5 +1,6 @@
 """Adds the gateway to a sandbox's compose file. patch.py FILE VARIANT(inhibit|internal) STATEDIR"""
 import sys, yaml, ipaddress
+import os
 f, variant, state = sys.argv[1:4]
 d = yaml.safe_load(open(f)); s = d['services']; name = s['sandbox']['container_name']
 nets = d['networks']; cur = (nets.get('default') or {}).get('ipam', {}).get('config', [{}])[0]
@@ -10,10 +11,15 @@ nets['default'] = {'ipam': {'config': [{'subnet': str(sub), 'ip_range': f'{ip(8)
 nets['default']['driver_opts'] = {'com.docker.network.bridge.inhibit_ipv4': 'true'}
 if variant == 'internal': nets['default']['internal'] = True
 if variant == 'internal': vip = ip(4)  # .1 is then the bridge's own
+if variant == 'macvlan':  # no interface of the host on it
+    nets['default'].pop('driver_opts'); nets['default'].update(driver='macvlan', internal=True); vip = ip(1)
 nets['egress'] = None
+cf = os.path.dirname(f) + '/Corefile'
+if os.path.exists(cf):
+    t = open(cf).read().replace('cache 5\n', 'cache 5 {\n    disable denial\n  }\n'); open(cf, 'w').write(t)
 s['gw'] = {'image': 'p9m-egress-spike', 'container_name': f'{name}-gw', 'cap_add': ['NET_ADMIN'], 'environment': {'GW_IP': gw, 'VIP': vip},
   'sysctls': {'net.ipv4.ip_forward': '0', 'net.ipv6.conf.all.disable_ipv6': '1'}, 'volumes': [f'{state}:/state'],
-  'networks': {'default': {'ipv4_address': gw}, 'egress': None}, 'restart': 'unless-stopped',
+  'networks': {'default': {'ipv4_address': gw, 'mac_address': '02:70:39:6d:00:03'}, 'egress': None}, 'restart': 'unless-stopped',
   'labels': {'sablier.enable': 'true', 'sablier.group': name}}
 for x in ('sandbox', 'dns'):
     if x in s: s[x]['dns'] = [gw]

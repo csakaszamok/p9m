@@ -11,10 +11,12 @@ nft -f - <<N
 table inet egress {
   chain early { type filter hook prerouting priority mangle; policy accept;
     iifname "$SB" ip daddr { $GW_IP, $VIP } accept
+    iifname "$SB" udp dport 53 accept
     iifname "$SB" meta l4proto udp counter reject
     iifname "$SB" meta l4proto != { tcp, udp } counter drop
   }
   chain divert { type nat hook prerouting priority dstnat; policy accept;
+    iifname "$SB" udp dport 53 redirect to :53
     iifname "$SB" ip daddr != { $GW_IP, $VIP } meta l4proto tcp redirect to :15001
   }
   chain incoming { type filter hook input priority filter; policy accept;
