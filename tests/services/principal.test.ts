@@ -140,6 +140,8 @@ describe('sandbox-scoped tokens', () => {
       ['POST', '/sandboxes/p9m-shop/project-link'],
       // a one-time way into its own non-public apps
       ['POST', '/sandboxes/p9m-shop/app-ticket'],
+      // the Claude login stored in it
+      ['DELETE', '/sandboxes/p9m-shop/claude-login'],
     ]
     for (const [m, p] of allowed) expect(scopedTokenAllows(m, p), `${m} ${p}`).toBe(true)
     const denied: Array<[string, string]> = [
@@ -189,6 +191,7 @@ describe('scoped-token allowlist against the real routes', () => {
       'sandboxes/[name]/PATCH.ts',
       'sandboxes/[name]/app-ticket/POST.ts',
       'sandboxes/[name]/backups/GET.ts',
+      'sandboxes/[name]/claude-login/DELETE.ts',
       'sandboxes/[name]/compose/GET.ts',
       'sandboxes/[name]/containers/GET.ts',
       'sandboxes/[name]/deep-sleep/POST.ts',

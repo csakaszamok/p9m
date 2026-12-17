@@ -102,6 +102,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST sandboxes/[name]/ssh-key': { action: 'sandbox.ssh_key.create', target: sandbox },
   // woke: this call started the sandbox
   'POST sandboxes/[name]/claude-code': { action: 'sandbox.claude_code.start', target: sandbox, detail: ['woke'] },
+  'DELETE sandboxes/[name]/claude-login': { action: 'sandbox.claude_login.remove', target: sandbox },
   'POST sandboxes/[name]/mounts': { action: 'sandbox.mount.add', target: sandbox, detail: ['host', 'target', 'mode'] },
   'DELETE sandboxes/[name]/mounts': { action: 'sandbox.mount.remove', target: sandbox, detail: ['target'] },
   'DELETE sandboxes/[name]/registry/[app]/[digest]': { action: 'sandbox.registry.delete', target: sandbox, detail: ['repository', 'digest'] },

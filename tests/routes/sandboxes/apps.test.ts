@@ -52,7 +52,15 @@ vi.mock('../../../services/claudeCode', () => ({
   claudeCodeInfo: vi.fn((n: string) => n === 'p9m-up' ? { address: 'up-claude-tcp.lvh.me:443', user: 'agent', host_keys: ['ssh-ed25519 AAAA'] } : null),
 }))
 vi.mock('../../../services/wake', () => ({ isCreating: vi.fn(() => false) }))
+vi.mock('../../../services/capabilities', async orig => ({ ...(await orig<typeof import('../../../services/capabilities')>()), hasDocker: vi.fn((n: string) => n !== 'p9m-vm') }))
+vi.mock('../../../services/claudeLogin', () => ({
+  claudeLoginOf: vi.fn((n: string) => n === 'p9m-down' || n === 'p9m-up' ? { stored: true, checked_at: '2026-12-17T10:00:00.000Z' } : null),
+  // A check that never ends: the record does not wait for it
+  refreshClaudeLogin: vi.fn(() => new Promise(() => {})),
+}))
 const { appStatuses } = await import('../../../services/appProbe')
+const { refreshClaudeLogin } = await import('../../../services/claudeLogin')
+const { sandboxService } = await import('../../../services/sandbox')
 const { default: get } = await import('../../../routes/sandboxes/[name]/GET')
 const req = (n: string) => new Request(`http://localhost/sandboxes/${n}`, { headers: { Authorization: 'Bearer admin-secret' } })
 
@@ -148,5 +156,29 @@ describe('GET /sandboxes/:name app names', () => {
   it('the app names granted to it', async () => {
     expect((await (await get(req('p9m-up'))).json()).app_names).toEqual(['shop', 'shop-*'])
     expect((await (await get(req('p9m-down'))).json()).app_names).toEqual([])
+  })
+})
+
+describe('GET /sandboxes/:name claude_login', () => {
+  it('running: the kept state, without waiting for the check it starts', async () => {
+    vi.mocked(refreshClaudeLogin).mockClear()
+    const body = await (await get(req('p9m-up'))).json()
+    expect(body.claude_login).toEqual({ stored: true, checked_at: '2026-12-17T10:00:00.000Z' })
+    expect(refreshClaudeLogin).toHaveBeenCalledWith('p9m-up')
+  })
+
+  it('asleep: the kept state, and no check', async () => {
+    vi.mocked(refreshClaudeLogin).mockClear()
+    const body = await (await get(req('p9m-down'))).json()
+    expect(body.claude_login.stored).toBe(true)
+    expect(refreshClaudeLogin).not.toHaveBeenCalled()
+  })
+
+  it('running without Docker: null, and no check', async () => {
+    vi.mocked(refreshClaudeLogin).mockClear()
+    vi.mocked(sandboxService.getSandbox).mockResolvedValueOnce({ name: 'p9m-vm', owner: 'admin', status: 'running', tunnel_urls: [], extras: {} } as never)
+    const body = await (await get(req('p9m-vm'))).json()
+    expect(body.claude_login).toBeNull()
+    expect(refreshClaudeLogin).not.toHaveBeenCalled()
   })
 })
