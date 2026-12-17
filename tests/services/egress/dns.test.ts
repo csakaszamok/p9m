@@ -15,7 +15,8 @@ vi.stubEnv('USER_HOST', '')
 vi.stubEnv('HUB_HOST', '')
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
-const { answer, ownAddress } = await import('../../../services/egress/dns')
+const { answer, ownAddress, udpLimit } = await import('../../../services/egress/dns')
+const { writeSettings, BASE_LIST } = await import('../../../services/egress/settings')
 const { writeState } = await import('../../../services/egress/state')
 const seen = await import('../../../services/egress/seen')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
@@ -27,6 +28,7 @@ const GATEWAY = '10.213.0.19', SOCAT = '10.213.0.20'
 const user = (host: string) => ({ host, by: 'alice', role: 'user' as const, at: '2026-12-01T00:00:00.000Z' })
 
 beforeEach(() => {
+  fs.rmSync(path.join(root, 'egress.json'), { force: true })
   fs.rmSync(root + '/sandboxes', { recursive: true, force: true })
   fs.rmSync(root + '/seen', { recursive: true, force: true })
   fs.mkdirSync(sbx, { recursive: true })
@@ -173,6 +175,35 @@ describe('answer', () => {
     expect(rcode(await answer(S, query('a b.example.com'), up.resolve))).toBe('REFUSED')
     expect(up.resolve).not.toHaveBeenCalled()
   })
+  it('the upstream gets the name normalised', async () => {
+    const up = upstream()
+    const out = await answer(S, query('ALLOWED.Example.COM.'), up.resolve)
+    expect(read(out).rcode).toBe('NOERROR')
+    expect(up.asked[0].questions![0].name).toBe('allowed.example.com')
+  })
+  it("a single label (Purgatorium's neighbours on Docker's resolver): REFUSED, never asked, also in monitor mode", async () => {
+    writeState(S, { mode: 'monitor', baseList: false, gateway: true, entries: [] })
+    const up = upstream()
+    for (const name of ['docker-filter', 'traefik', 'p9m', 'localhost']) expect(rcode(await answer(S, query(name), up.resolve)), name).toBe('REFUSED')
+    expect(up.resolve).not.toHaveBeenCalled()
+  })
+  it('an upstream answer with an address on the never ranges: REFUSED, nothing remembered', async () => {
+    writeState(S, { mode: 'monitor', baseList: false, gateway: true, entries: [] })
+    for (const bad of ['10.214.0.5', '10.213.0.17', '169.254.169.254']) {
+      const up = upstream(q => [{ name: q.name, type: 'A', ttl: 60, data: '203.0.113.77' }, { name: q.name, type: 'A', ttl: 60, data: bad }])
+      expect(rcode(await answer(S, query('rebind.example.org'), up.resolve)), bad).toBe('REFUSED')
+    }
+    expect(seen.namesFor(S, '203.0.113.77')).toEqual([])
+    // a private address not on the never list passes (an admin may have opened it)
+    const up = upstream(q => [{ name: q.name, type: 'A', ttl: 60, data: '198.18.0.5' }])
+    expect(rcode(await answer(S, query('lab.example.org'), up.resolve))).toBe('NOERROR')
+    expect(seen.namesFor(S, '198.18.0.5')).toEqual(['lab.example.org'])
+  })
+  it("an own name wins over a never entry", async () => {
+    writeSettings({ base: [...BASE_LIST], never: ['registry.example.test', '*.example.test'], newMode: 'block', ownersMayMonitor: true })
+    const p = read(await answer(S, query('registry.example.test'), upstream().resolve))
+    expect(p.answers).toEqual([expect.objectContaining({ data: SOCAT })])
+  })
   it('a sandbox that is not there: REFUSED', async () => {
     expect(rcode(await answer('p9m-none', query('allowed.example.com'), upstream().resolve))).toBe('REFUSED')
   })
@@ -200,13 +231,32 @@ describe('ownAddress', () => {
     expect(ownAddress('web-docker.example.test')).toBe(true)
     expect(ownAddress('gone-app.example.test')).toBe(false)
   })
-  it('an app name the admin granted a sandbox', async () => {
+  it('an app name the admin granted a sandbox; from a short cache', async () => {
     const { writeGrants } = await import('../../../services/appNames')
-    expect(ownAddress('shop.example.test')).toBe(false)
-    writeGrants('p9m-web', ['shop'])
-    expect(ownAddress('shop.example.test')).toBe(true)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 3600_000)
+      expect(ownAddress('shop.example.test')).toBe(false)
+      writeGrants('p9m-web', ['shop'])
+      // asked a moment ago: the same answer for a few seconds
+      expect(ownAddress('shop.example.test')).toBe(false)
+      vi.setSystemTime(Date.now() + 10_000)
+      expect(ownAddress('shop.example.test')).toBe(true)
+    } finally { vi.useRealTimers() }
   })
   it('not www, not the bare domain, not other names', () => {
     for (const h of ['www.example.test', 'example.test', 'github.com', 'registry.example.test.evil.org', '', 'x y']) expect(ownAddress(h), h).toBe(false)
+  })
+})
+
+describe('udpLimit', () => {
+  it('512 without EDNS; what EDNS advertises, between 512 and 1232', () => {
+    const edns = (size: number) => packet.encode({ type: 'query', id: 1, questions: [{ name: 'a.example.com', type: 'A', class: 'IN' }],
+      additionals: [{ type: 'OPT', name: '.', udpPayloadSize: size, extendedRcode: 0, ednsVersion: 0, flags: 0, flag_do: false, options: [] }] })
+    expect(udpLimit(query('a.example.com'))).toBe(512)
+    expect(udpLimit(edns(4096))).toBe(1232)
+    expect(udpLimit(edns(1000))).toBe(1000)
+    expect(udpLimit(edns(100))).toBe(512)
+    expect(udpLimit(Buffer.from('junk'))).toBe(512)
   })
 })

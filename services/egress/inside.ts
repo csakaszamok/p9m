@@ -1,4 +1,5 @@
 import http from 'node:http'
+import type { Socket } from 'node:net'
 import { parseTarget } from './addresses'
 import { sandboxAt } from './gateways'
 import { ask, waitingOf } from './seen'
@@ -69,8 +70,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     : { status: 'asked', message: "Asked: the sandbox's owner decides. Tell the user what you asked for and why." })
 }
 
-/** The page's server; the caller listens on Purgatorium's address on egress-net only. */
-export function insideServer(): http.Server {
+/** The page's server, with at most `connections` connections, `perPeer` of them from one gateway; the caller listens on Purgatorium's address on egress-net only. */
+export function insideServer(limits: { connections: number; perPeer: number } = { connections: 256, perPeer: 4 }): http.Server {
   const server = http.createServer({ maxHeaderSize: 8192, requestTimeout: 10_000, headersTimeout: 5_000 }, (req, res) => {
     handle(req, res).catch(err => {
       console.error(`[egress] the inside page failed (${err instanceof Error ? err.message : err})`)
@@ -78,6 +79,14 @@ export function insideServer(): http.Server {
       else res.destroy()
     })
   })
-  server.maxConnections = 256
+  server.maxConnections = limits.connections
+  const peers = new Map<string, number>()
+  server.on('connection', (sock: Socket) => {
+    const from = sock.remoteAddress ?? ''
+    const n = peers.get(from) ?? 0
+    if (n >= limits.perPeer) { sock.destroy(); return }
+    peers.set(from, n + 1)
+    sock.once('close', () => { const left = (peers.get(from) ?? 1) - 1; if (left > 0) peers.set(from, left); else peers.delete(from) })
+  })
   return server
 }

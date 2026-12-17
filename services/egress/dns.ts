@@ -24,6 +24,7 @@ export const MAX_QUERY = 512
 const UPSTREAM_MS = 2000
 const MAX_ANSWER = 65535
 const EMPTY = Buffer.alloc(0)
+const MAX_UDP = 1232
 const NOERROR = 0, SERVFAIL = 2, REFUSED = 5
 /** Not asked of anyone: the sandbox has no IPv6, and HTTPS / SVCB records would hide the name inside TLS */
 const EMPTY_TYPES = new Set(['AAAA', 'UNKNOWN_64', 'UNKNOWN_65'])
@@ -32,7 +33,36 @@ const EMPTY_TYPES = new Set(['AAAA', 'UNKNOWN_64', 'UNKNOWN_65'])
 export function ownAddress(host: string): boolean {
   const h = normalName(host)
   if (h === null) return false
-  return ownHosts().includes(h) || findSandboxDirByHost(h) !== null
+  if (ownHosts().includes(h)) return true
+  // Reading the sandbox directories for every question would be the sandbox's to set going: a few seconds' cache
+  const now = Date.now()
+  const hit = ownCache.get(h)
+  if (hit && now - hit.at < OWN_MS && now >= hit.at) return hit.own
+  const own = findSandboxDirByHost(h) !== null
+  if (ownCache.size >= OWN_CACHE) ownCache.clear()
+  ownCache.set(h, { at: now, own })
+  return own
+}
+
+const OWN_MS = 5000
+const OWN_CACHE = 1000
+const ownCache = new Map<string, { at: number; own: boolean }>()
+
+/** What a UDP answer may be: 512 bytes without EDNS, else what the query advertises, never more than 1232. */
+export function udpLimit(query: Buffer): number {
+  try {
+    const opt = (packet.decode(query).additionals ?? []).find(a => a.type === 'OPT') as { udpPayloadSize?: number } | undefined
+    const size = opt?.udpPayloadSize
+    return typeof size === 'number' ? Math.min(Math.max(size, 512), MAX_UDP) : 512
+  } catch { return 512 }
+}
+
+/** REFUSED for this query (a limit was reached); empty when it is not one. */
+export function refused(query: Buffer): Buffer {
+  try {
+    const q = packet.decode(query)
+    return q.type === 'query' ? reply(q, REFUSED) : EMPTY
+  } catch { return EMPTY }
 }
 
 function reply(q: packet.Packet, rcode: number, answers: packet.Answer[] = []): Buffer {
@@ -101,6 +131,8 @@ export async function answer(name: string, query: Buffer, resolve: (q: Buffer) =
       return reply(q, NOERROR, question.type === 'A' ? [{ name: question.name, type: 'A', ttl: 60, data: ip }] : [])
     }
 
+    // Docker's resolver would answer the names of Purgatorium's neighbours (docker-filter, traefik...)
+    if (!host.includes('.')) return reply(q, REFUSED)
     const p = policyOf(name)
     // Reverse names of private addresses would tell the names of the host's networks: never asked
     if (host === 'ip6.arpa' || host.endsWith('.ip6.arpa')) return reply(q, REFUSED)
@@ -118,7 +150,7 @@ export async function answer(name: string, query: Buffer, resolve: (q: Buffer) =
 
     // Only the question goes out: a fresh id, no flags but RD, nothing else of the sandbox's packet
     const id = crypto.randomInt(0, 65536)
-    const asked = { name: /[^\x00-\x7f]/.test(question.name) ? host : question.name.replace(/\.$/, ''), type: question.type, class: 'IN' as const }
+    const asked = { name: host, type: question.type, class: 'IN' as const }
     let up: Buffer
     let r: packet.Packet
     try {
@@ -131,6 +163,11 @@ export async function answer(name: string, query: Buffer, resolve: (q: Buffer) =
       return reply(q, SERVFAIL)
     }
     const answers = r.answers ?? []
+    // A name that resolves into Purgatorium's own networks, the sandboxes', egress-net or the metadata range is
+    // passed on to nobody (a name of the sandbox's own pointing inside)
+    const never = p.never.filter(n => isAddress(n))
+    const all = [...answers, ...(r.authorities ?? []), ...(r.additionals ?? [])]
+    if (all.some(a => a.type === 'A' && typeof a.data === 'string' && inRanges(a.data, never))) return reply(q, REFUSED)
     const chain = chainOf(host, answers)
     const ips = answers.flatMap(a => a.type === 'A' && typeof a.data === 'string' && chain.has(normalName(a.name) ?? '') ? [a.data] : [])
     if (ips.length) rememberNames(name, host, ips)

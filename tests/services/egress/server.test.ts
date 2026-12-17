@@ -46,7 +46,7 @@ let checkClient: any
 let logClient: any
 
 beforeAll(async () => {
-  servers = await serveEgress('127.0.0.1', { authz: 0, log: 0, inside: 0, dns: 0 }, { lookup, resolve: async q => upstream(q) })
+  servers = await serveEgress('127.0.0.1', { authz: 0, log: 0, inside: 0, dns: 0 }, { lookup, resolve: async q => upstream(q), limits: { lookupTtlMs: 0 } })
   checkClient = new auth.Authorization(`127.0.0.1:${servers.ports.authz}`, grpc.credentials.createInsecure())
   logClient = new als.AccessLogService(`127.0.0.1:${servers.ports.log}`, grpc.credentials.createInsecure())
 })
@@ -151,6 +151,13 @@ describe('the connection log', () => {
     await send([entry('93.184.216.34', 443, 100, 2000), entry('8.8.4.4', 53, 5, 6)])
     expect(seen.noteConnection).toHaveBeenCalledWith(S, { host: 'allowed.example.com', port: 443, sent: 100, received: 2000 })
     expect(seen.noteConnection).toHaveBeenCalledWith(S, { host: '8.8.4.4', port: 53, sent: 5, received: 6 })
+  })
+  it('huge and zero byte counts', async () => {
+    await send([entry('8.8.4.4', 443, 2 ** 60, 0)])
+    expect(seen.noteConnection).toHaveBeenCalledWith(S, { host: '8.8.4.4', port: 443, sent: 2 ** 60, received: 0 })
+    const [d] = seen.destinationsOf(S)
+    expect(d).toMatchObject({ host: '8.8.4.4', port: 443, received: 0, connections: 1 })
+    expect(Number.isSafeInteger(d.sent)).toBe(true)
   })
   it('a connection that never reached the outside is no destination', async () => {
     await send([entry('203.0.113.9', 443, 10, 0, false)])

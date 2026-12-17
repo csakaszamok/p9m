@@ -6,7 +6,7 @@ import * as grpc from '@grpc/grpc-js'
 import * as loader from '@grpc/proto-loader'
 import { normalName } from './addresses'
 import { decide, type Connection } from './decide'
-import { MAX_QUERY, answer, truncated } from './dns'
+import { MAX_QUERY, answer, refused, truncated, udpLimit } from './dns'
 import { PORTS } from './envoyConfig'
 import { egressNet, firewallOn, sandboxAt, setEgressAddress } from './gateways'
 import { insideServer } from './inside'
@@ -26,6 +26,28 @@ export interface EgressDeps {
   lookup?: (host: string) => Promise<string[]>
   /** Asks the upstream resolver a DNS packet */
   resolve?: (q: Buffer) => Promise<Buffer>
+  limits?: Partial<EgressLimits>
+}
+
+/**
+ * Every budget is kept per gateway as well as in all, so that one sandbox cannot use up the others'. Over a limit the
+ * answer is a refusal or a closed connection, never a pass.
+ */
+export interface EgressLimits {
+  /** DNS answers in progress, in all and per gateway */
+  dnsInFlight: number; dnsPerPeer: number
+  /** DNS over TCP: connections in all and per gateway; idle time and whole life; questions waiting; answer bytes the client has not read */
+  tcpConnections: number; tcpPerPeer: number; tcpIdleMs: number; tcpLifetimeMs: number; tcpWaiting: number; tcpUnread: number
+  /** The inside page's connections, in all and per gateway */
+  insideConnections: number; insidePerPeer: number
+  /** ext_authz lookups in progress per sandbox; how long an answer, a failure included, is kept; how many are kept */
+  lookupsPerSandbox: number; lookupTtlMs: number; lookupCache: number
+}
+export const LIMITS: EgressLimits = {
+  dnsInFlight: 1000, dnsPerPeer: 50,
+  tcpConnections: 256, tcpPerPeer: 8, tcpIdleMs: 10_000, tcpLifetimeMs: 60_000, tcpWaiting: 4, tcpUnread: 128 * 1024,
+  insideConnections: 256, insidePerPeer: 4,
+  lookupsPerSandbox: 8, lookupTtlMs: 30_000, lookupCache: 10_000,
 }
 export interface EgressServers { ports: EgressPorts; close(): Promise<void> }
 type SelfInspect = () => Promise<{ NetworkSettings?: { Networks?: Record<string, { IPAddress?: string }> } }>
@@ -36,9 +58,7 @@ const ALLOW = { status: { code: 0 } }
 const DENY = { status: { code: 7 } }
 const LOOKUP_MS = 1500
 const MAX_LOG_ENTRIES = 1000
-const MAX_UDP_ANSWER = 1232
-const MAX_IN_FLIGHT = 1000
-const TCP_IDLE_MS = 10_000
+const EMPTY = Buffer.alloc(0)
 
 const protoFile = (f: string) => path.join(process.cwd(), 'services', 'egress', 'proto', f)
 const load = (f: string): any => grpc.loadPackageDefinition(loader.loadSync(protoFile(f), { keepCase: true, longs: Number, enums: String, defaults: false, oneofs: true }))
@@ -54,12 +74,60 @@ export function peerIp(peer: string): string | null {
   return host
 }
 
-async function defaultLookup(host: string): Promise<string[]> {
-  return new dns.promises.Resolver({ timeout: LOOKUP_MS, tries: 1 }).resolve4(host)
+let resolver: dns.promises.Resolver | null = null
+function defaultLookup(host: string): Promise<string[]> {
+  resolver ??= new dns.promises.Resolver({ timeout: LOOKUP_MS, tries: 1 })
+  return resolver.resolve4(host)
+}
+
+/** Counts per key (a gateway's address, a sandbox); take: false over the limit */
+export function perKey(limit: number): { take(key: string): boolean; give(key: string): void } {
+  const counts = new Map<string, number>()
+  return {
+    take(key) { const n = counts.get(key) ?? 0; if (n >= limit) return false; counts.set(key, n + 1); return true },
+    give(key) { const n = (counts.get(key) ?? 1) - 1; if (n > 0) counts.set(key, n); else counts.delete(key) },
+  }
+}
+
+type NameLookup = (sandbox: string, host: string) => Promise<string[] | null>
+
+/**
+ * The lookups decide asks for: one at a time per name (the others wait for it), the answer kept for a while, a
+ * failure as an empty one, at most lookupsPerSandbox in progress per sandbox. null: over that, refused.
+ */
+function lookups(lookup: (host: string) => Promise<string[]>, l: EgressLimits): NameLookup {
+  const cache = new Map<string, { at: number; ips: string[] }>()
+  const pending = new Map<string, Promise<string[]>>()
+  const running = perKey(l.lookupsPerSandbox)
+  return async (sandbox, host) => {
+    const now = Date.now()
+    const hit = cache.get(host)
+    if (hit && now - hit.at < l.lookupTtlMs && now >= hit.at) return hit.ips
+    const on = pending.get(host)
+    if (on) return on
+    if (!running.take(sandbox)) return null
+    const asked = (async () => {
+      try {
+        const ips = await lookup(host)
+        return Array.isArray(ips) ? ips.filter((ip): ip is string => typeof ip === 'string').slice(0, 64) : []
+      } catch { return [] }
+    })()
+    pending.set(host, asked)
+    try {
+      const ips = await asked
+      cache.delete(host)
+      if (cache.size >= l.lookupCache) cache.delete(cache.keys().next().value!)
+      cache.set(host, { at: Date.now(), ips })
+      return ips
+    } finally {
+      pending.delete(host)
+      running.give(sandbox)
+    }
+  }
 }
 
 /** One connection's decision for the sandbox whose gateway asks; true: it passes. */
-async function check(peer: string, req: unknown, lookup: (host: string) => Promise<string[]>): Promise<boolean> {
+async function check(peer: string, req: unknown, lookup: NameLookup): Promise<boolean> {
   const name = sandboxAt(peerIp(peer) ?? '')
   if (!name) return false
   const a = (req as any)?.attributes
@@ -71,9 +139,10 @@ async function check(peer: string, req: unknown, lookup: (host: string) => Promi
   const c: Connection = { ip, port, ...(sni !== undefined ? { sni } : {}), names: namesFor(name, ip) }
   let v = decide(c, p, new Date())
   if ('lookup' in v) {
-    let ips: string[] = []
-    try { ips = await lookup(v.lookup) } catch { /* not resolved: no names */ }
-    if (Array.isArray(ips) && ips.length) rememberNames(name, v.lookup, ips)
+    const ips = await lookup(name, v.lookup)
+    // Too many lookups of this sandbox's in progress
+    if (ips === null) return false
+    if (ips.length) rememberNames(name, v.lookup, ips)
     c.names = namesFor(name, ip)
     c.looked = true
     v = decide(c, p, new Date())
@@ -101,6 +170,13 @@ function logged(name: string, e: unknown): void {
   })
 }
 
+/** How many questions, whole or begun, a TCP buffer holds */
+function waiting(buf: Buffer): number {
+  let n = 0
+  for (let at = 0; at < buf.length; at += 2 + (at + 1 < buf.length ? buf.readUInt16BE(at) : 0)) n++
+  return n
+}
+
 function listen(server: net.Server, address: string, port: number): Promise<number> {
   return new Promise((resolve, reject) => {
     server.once('error', reject)
@@ -114,7 +190,8 @@ function bindGrpc(server: grpc.Server, address: string, port: number): Promise<n
 
 /** Every listener, on this address only. Ports 0 (tests): any free one, as returned. */
 export async function serveEgress(address: string, ports: EgressPorts = PORTS, deps: EgressDeps = {}): Promise<EgressServers> {
-  const lookup = deps.lookup ?? defaultLookup
+  const l: EgressLimits = { ...LIMITS, ...deps.limits }
+  const lookup = lookups(deps.lookup ?? defaultLookup, l)
   const resolveDns = deps.resolve
   const closers: Array<() => Promise<void>> = []
   const close = async () => { for (const c of closers.reverse()) await c().catch(() => {}) }
@@ -154,35 +231,47 @@ export async function serveEgress(address: string, ports: EgressPorts = PORTS, d
     closers.push(() => new Promise(r => log.tryShutdown(() => r())))
 
     let inFlight = 0
-    const dnsAnswer = async (name: string, q: Buffer): Promise<Buffer> => {
-      if (inFlight >= MAX_IN_FLIGHT) return Buffer.alloc(0)
+    const dnsPeers = perKey(l.dnsPerPeer)
+    const dnsAnswer = async (peer: string, name: string, q: Buffer): Promise<Buffer> => {
+      if (inFlight >= l.dnsInFlight || !dnsPeers.take(peer)) return refused(q)
       inFlight++
-      try { return await answer(name, q, resolveDns) } finally { inFlight-- }
+      try { return await answer(name, q, resolveDns) } finally { inFlight--; dnsPeers.give(peer) }
     }
 
-    const udp = dgram.createSocket('udp4')
-    udp.on('error', err => console.error(`[egress] DNS (UDP): ${err.message}`))
-    udp.on('message', (msg, from) => {
-      if (msg.length > MAX_QUERY) return
-      const name = sandboxAt(from.address)
-      if (!name) return
-      void dnsAnswer(name, msg).then(b => {
-        if (b.length) udp.send(b.length > MAX_UDP_ANSWER ? truncated(msg) : b, from.port, from.address)
-      }).catch(() => {})
-    })
-    const udpPort = await new Promise<number>((resolve, reject) => {
+    const udpSocket = () => {
+      const udp = dgram.createSocket('udp4')
+      udp.on('error', err => console.error(`[egress] DNS (UDP): ${err.message}`))
+      udp.on('message', (msg, from) => {
+        if (msg.length > MAX_QUERY) return
+        const name = sandboxAt(from.address)
+        if (!name) return
+        void dnsAnswer(from.address, name, msg).then(b => {
+          if (b.length) udp.send(b.length > udpLimit(msg) ? truncated(msg) : b, from.port, from.address)
+        }).catch(() => {})
+      })
+      return udp
+    }
+    const bindUdp = (udp: dgram.Socket, port: number) => new Promise<void>((resolve, reject) => {
       udp.once('error', reject)
-      udp.bind({ address, port: ports.dns }, () => { udp.off('error', reject); resolve(udp.address().port) })
+      udp.bind({ address, port }, () => { udp.off('error', reject); resolve() })
     })
-    closers.push(() => new Promise(r => udp.close(() => r())))
 
+    const tcpPeers = perKey(l.tcpPerPeer)
     const tcp = net.createServer(sock => {
       const from = sock.remoteAddress ?? ''
       sock.on('error', () => {})
-      if (!sandboxAt(from)) { sock.destroy(); return }
-      sock.setTimeout(TCP_IDLE_MS, () => sock.destroy())
-      let buf = Buffer.alloc(0)
+      if (!sandboxAt(from) || !tcpPeers.take(from)) { sock.destroy(); return }
+      // Idle, or open too long however busy
+      const life = setTimeout(() => sock.destroy(), l.tcpLifetimeMs)
+      sock.once('close', () => { tcpPeers.give(from); clearTimeout(life) })
+      sock.setTimeout(l.tcpIdleMs, () => sock.destroy())
+      let buf = EMPTY
       let busy = false
+      const drained = () => new Promise<void>(resolve => {
+        const done = () => { sock.off('drain', done); sock.off('close', done); resolve() }
+        sock.on('drain', done)
+        sock.on('close', done)
+      })
       const pump = async () => {
         if (busy) return
         busy = true
@@ -194,27 +283,44 @@ export async function serveEgress(address: string, ports: EgressPorts = PORTS, d
             const q = buf.subarray(2, 2 + len)
             buf = buf.subarray(2 + len)
             const name = sandboxAt(from)
-            const b = name ? await dnsAnswer(name, q) : Buffer.alloc(0)
-            if (!b.length) { sock.destroy(); return }
+            const b = name ? await dnsAnswer(from, name, q) : EMPTY
+            if (!b.length || sock.destroyed) { sock.destroy(); return }
             const head = Buffer.alloc(2)
             head.writeUInt16BE(b.length)
-            sock.write(Buffer.concat([head, b]))
+            // A client that does not read its answers is not answered without end
+            if (!sock.write(Buffer.concat([head, b]))) {
+              if (sock.writableLength > l.tcpUnread) { sock.destroy(); return }
+              await drained()
+            }
           }
         } catch { sock.destroy() } finally { busy = false }
       }
       sock.on('data', (d: Buffer) => {
         buf = Buffer.concat([buf, d])
-        // A few questions may wait; more is no DNS client
-        if (buf.length > 4 * (2 + MAX_QUERY)) { sock.destroy(); return }
         void pump()
+        // A few questions may wait for the one being answered; more is no DNS client
+        if (waiting(buf) > l.tcpWaiting) sock.destroy()
       })
     })
-    tcp.maxConnections = 256
-    // The same port as UDP (53; with port 0 in tests, the one UDP got)
-    await listen(tcp, address, udpPort)
+    tcp.maxConnections = l.tcpConnections
+    // UDP on the same port as TCP: 53, or with port 0 (tests) the one TCP got, tried again when UDP may not have it
+    let udpPort = 0
+    for (let attempt = 0; ; attempt++) {
+      udpPort = await listen(tcp, address, ports.dns)
+      const udp = udpSocket()
+      try {
+        await bindUdp(udp, udpPort)
+        closers.push(() => new Promise(r => udp.close(() => r())))
+        break
+      } catch (err) {
+        try { udp.close() } catch { /* never bound */ }
+        await new Promise<void>(r => tcp.close(() => r()))
+        if (ports.dns !== 0 || attempt >= 10) throw err
+      }
+    }
     closers.push(() => new Promise(r => tcp.close(() => r())))
 
-    const inside = insideServer()
+    const inside = insideServer({ connections: l.insideConnections, perPeer: l.insidePerPeer })
     const insidePort = await listen(inside, address, ports.inside)
     closers.push(() => new Promise(r => { inside.closeAllConnections(); inside.close(() => r()) }))
 

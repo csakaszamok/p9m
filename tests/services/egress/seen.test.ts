@@ -69,35 +69,47 @@ describe('the waiting list', () => {
     expect(seen.waitingOf(S)).toEqual([])
     expect(seen.waitingOf('../etc')).toEqual([])
   })
-  it('10 000 different names: at most 200 lines, the file under 1 MB, under a second in all', () => {
-    const t0 = performance.now()
-    for (let i = 0; i < 10_000; i++) {
-      seen.noteRefused(S, { host: `n${i}.site${i}.com` }, 'not-allowed')
-      seen.rememberNames(S, `n${i}.site${i}.com`, [`198.51.${(i >> 8) & 255}.${i & 255}`])
-      seen.noteConnection(S, { host: `n${i}.site${i}.com`, port: 443, sent: 10, received: 20 })
+  // Bounded work without a wall clock: nothing is written before the flush, and ten times the names take about ten
+  // times as long (a generous factor; the suite runs many files at once)
+  const writes = () => [vi.spyOn(fs, 'writeFileSync'), vi.spyOn(fs, 'renameSync')]
+  const timed = (f: () => void) => { const t0 = performance.now(); f(); return performance.now() - t0 }
+  it('10 000 different names: at most 200 lines, the file under 1 MB, nothing written before the flush, linear', () => {
+    const names = (name: string, n: number) => () => {
+      for (let i = 0; i < n; i++) {
+        seen.noteRefused(name, { host: `n${i}.site${i}.com` }, 'not-allowed')
+        seen.rememberNames(name, `n${i}.site${i}.com`, [`198.51.${(i >> 8) & 255}.${i & 255}`])
+        seen.noteConnection(name, { host: `n${i}.site${i}.com`, port: 443, sent: 10, received: 20 })
+      }
     }
+    const spies = writes()
+    const small = timed(names('p9m-b', 1000))
+    const big = timed(names(S, 10_000))
+    for (const spy of spies) { expect(spy).not.toHaveBeenCalled(); spy.mockRestore() }
     seen.flushSeen()
-    const ms = performance.now() - t0
     expect(seen.waitingOf(S)).toHaveLength(200)
     expect(hosts()[0]).toBe('n9999.site9999.com') // the newest stay
     expect(fs.statSync(file).size).toBeLessThan(1024 * 1024)
-    expect(ms).toBeLessThan(1000)
-  })
-  it('the worst a program can do still writes under 1 MB, in bounded time', () => {
-    const t0 = performance.now()
-    for (let i = 0; i < 10_000; i++) {
-      const h = long(i)
-      seen.noteRefused(S, { host: h, port: 65535 }, 'not-allowed')
-      seen.rememberNames(S, h, Array.from({ length: 32 }, (_, k) => `10.${(i >> 8) & 255}.${i & 255}.${k}`))
-      seen.noteConnection(S, { host: h, port: 1 + (i % 65535), sent: Number.MAX_SAFE_INTEGER, received: Number.MAX_SAFE_INTEGER })
+    expect(big).toBeLessThan(30 * Math.max(small, 5))
+  }, 60_000)
+  it('the worst a program can do still writes under 1 MB, nothing before the flush, linear', () => {
+    const worst = (name: string, n: number) => () => {
+      for (let i = 0; i < n; i++) {
+        const h = long(i)
+        seen.noteRefused(name, { host: h, port: 65535 }, 'not-allowed')
+        seen.rememberNames(name, h, Array.from({ length: 32 }, (_, k) => `10.${(i >> 8) & 255}.${i & 255}.${k}`))
+        seen.noteConnection(name, { host: h, port: 1 + (i % 65535), sent: Number.MAX_SAFE_INTEGER, received: Number.MAX_SAFE_INTEGER })
+      }
     }
+    const spies = writes()
+    const small = timed(worst('p9m-b', 1000))
+    const big = timed(worst(S, 10_000))
     for (let i = 0; i < 20; i++) seen.ask(S, { host: long(20_000 + i), port: 65535 }, '"\\é'.repeat(70), 'inside')
     for (let i = 0; i < 2000; i++) seen.hide(S, { host: long(30_000 + i), port: 65535 })
+    for (const spy of spies) { expect(spy).not.toHaveBeenCalled(); spy.mockRestore() }
     seen.flushSeen()
-    const ms = performance.now() - t0
     expect(fs.statSync(file).size).toBeLessThan(1024 * 1024)
-    expect(ms).toBeLessThan(4000) // about 2 s on a Windows dev box (most of it 320 000 remembered addresses)
-  })
+    expect(big).toBeLessThan(30 * Math.max(small, 5))
+  }, 60_000)
   it('more than 20 names under the same last two labels fold into one line', () => {
     for (let i = 0; i < 20; i++) seen.noteRefused(S, { host: `h${i}.x.example` }, 'not-allowed')
     expect(seen.waitingOf(S)).toHaveLength(20)
