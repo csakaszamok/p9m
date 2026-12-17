@@ -23,6 +23,8 @@ s['gw'] = {'image': 'p9m-egress-spike', 'container_name': f'{name}-gw', 'cap_add
   'labels': {'sablier.enable': 'true', 'sablier.group': name}}
 for x in ('sandbox', 'dns'):
     if x in s: s[x]['dns'] = [gw]
+if os.environ.get('CLOSED') == '1':
+    for x in ('frps', 'socat'): s[x]['sysctls'] = {'net.ipv4.ip_forward': '0'}
 dep = s['sandbox'].get('depends_on') or []
 s['sandbox']['depends_on'] = (dep if isinstance(dep, list) else list(dep)) + ['gw']
 yaml.safe_dump(d, open(f, 'w'), width=10**6, sort_keys=False)

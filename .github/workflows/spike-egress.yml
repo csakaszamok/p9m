@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         runtime: [sysbox, sysbox-vm, kata, qemu]
-        variant: [inhibit, macvlan]
+        closed: [0, 1]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/docker-mirror
@@ -33,7 +33,7 @@ jobs:
           wget -q "https://github.com/nestybox/sysbox/releases/download/v${SYSBOX_VERSION}/$deb"
           docker rm -f $(docker ps -aq) 2>/dev/null || true
           sudo apt-get update -q && sudo apt-get install -y -q jq "./$deb"
-          for i in $(seq 30); do sudo test -S /run/sysbox/sysfs.sock && break; sleep 1; done; sudo systemctl is-active sysbox
+          for i in 1 2 3 4 5; do sudo test -S /run/sysbox/sysfs.sock && break; sudo systemctl restart sysbox || true; sleep 5; done; sudo systemctl is-active sysbox
       - name: kata and its stack
         if: matrix.runtime == 'kata'
         uses: ./.github/actions/kata-stack
@@ -60,4 +60,4 @@ jobs:
           docker build -q -t p9m-egress-spike spike/egress
       - name: Spike
         timeout-minutes: 30
-        run: bash spike/egress/run.sh ${{ matrix.runtime }} ${{ matrix.variant }}
+        run: CLOSED=${{ matrix.closed }} bash spike/egress/run.sh ${{ matrix.runtime }} ${{ matrix.runtime == 'qemu' && 'inhibit' || 'macvlan' }}

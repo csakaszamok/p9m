@@ -34,4 +34,7 @@ N
 echo "gateway: sandbox side $SB, out $OUT via $VIA"
 ip -4 addr; ip route; cat /etc/resolv.conf
 mkdir -p /state; node /d/decider.js &
-exec /docker-entrypoint.sh envoy -c /d/envoy.yaml --concurrency 1 --log-level warn
+cp /d/envoy.yaml /tmp/envoy.yaml; chmod 644 /tmp/envoy.yaml
+# Monitor mode: connect at once, so a server that speaks first is heard
+[ -f /state/immediate ] && sed -i "/upstream_connect_mode/d; /max_early_data_bytes/d" /tmp/envoy.yaml
+exec /docker-entrypoint.sh envoy -c /tmp/envoy.yaml --concurrency 1 --log-level warn

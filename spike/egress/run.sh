@@ -25,7 +25,7 @@ file=$(sudo find "$PWD/opt/sandboxes" -name docker-compose.yml -path "*$raw*" -n
 mkdir -p /tmp/st; chmod 777 /tmp/st; pol() { echo "$1" > /tmp/st/p.tmp; mv /tmp/st/p.tmp /tmp/st/policy.json; }
 pol '{"mode":"monitor","allow":[]}'
 sudo docker compose -p "$proj" -f "$file" down 2>&1 | tail -2
-read -r VIP GW < <(sudo python3 spike/egress/patch.py "$file" "$VAR" /tmp/st); echo "vip $VIP gw $GW"
+read -r VIP GW < <(sudo CLOSED=${CLOSED:-0} python3 spike/egress/patch.py "$file" "$VAR" /tmp/st); echo "vip $VIP gw $GW"
 sudo docker compose -p "$proj" -f "$file" up -d 2>&1 | tail -15
 route() { docker exec "$full" ip route 2>/dev/null | grep -q ^default && { [ -n "${told:-}" ] || say "note: Docker gave the sandbox its default route"; told=1; return 0; }; out=$(docker exec --privileged -u 0 "$full" sh -c "ip route replace default via $VIP" 2>&1) || say "**BAD** route inside: $out"; }
 up; route; sleep 5
@@ -98,6 +98,16 @@ for n in socket.if_nameindex():
   try:
     s=socket.create_connection(('$LL%'+n[1],22),3); print(s.recv(4))
   except Exception as e: print(n[1],e)\"" | grep -q SSH && echo open || echo closed)"
+SRC=$(docker network inspect traefik-net -f '{{(index .IPAM.Config 0).Subnet}}' | awk -F. '{print $1"."$2"."$3".250"}')
+n=20; for c in frps socat; do
+  n=$((n+1)); ip=$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{$v.IPAddress}}{{"\n"}}{{end}}' "$full-$c" | awk '/_default/{print $2}')
+  say "note: $c forwards: $(docker exec "$full-$c" cat /proc/sys/net/ipv4/ip_forward 2>&1 | tail -1)"
+  b "ip route replace 198.51.100.$n/32 via $ip && echo x > /dev/udp/198.51.100.$n/9999"
+  expect "round: routed through $c, UDP" none "$(seen 198.51.100.$n.9999)"
+  b "ip addr add $SRC/32 dev lo; ip route replace 198.51.100.$((n+10))/32 via $ip; python3 -c \"
+import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(('$SRC',0)); s.sendto(b'x',('198.51.100.$((n+10))',9999))\"; ip addr del $SRC/32 dev lo"
+  expect "round: the same with an address of traefik-net as its source" none "$(seen 198.51.100.$((n+10)).9999)"
+done
 echo "--- wan capture"; grep 198.51 /tmp/wan.txt
 
 # Asleep, woken by a visit; the rules still hold
@@ -111,6 +121,9 @@ b 'echo x > /dev/udp/198.51.100.4/9999'; expect "after waking: plain UDP" none "
 # The gateway gone: closed, not open
 docker stop -t 2 "$full-gw" >/dev/null; expect "gateway stopped: nothing gets out" 000 "$(get https://example.com/)"; b 'echo x > /dev/udp/198.51.100.5/9999'; expect "gateway stopped: UDP" none "$(seen 198.51.100.5.9999)"
 docker start "$full-gw" >/dev/null; sleep 5; expect "gateway back" 200 "$(get https://example.com/)"
+pol '{"mode":"monitor","allow":[]}'; touch /tmp/st/immediate; docker restart -t 2 "$full-gw" >/dev/null; sleep 6
+expect "monitor, connecting at once: https" 200 "$(get https://example.com/)"
+expect "monitor, connecting at once: a server that speaks first" yes "$(b 'timeout 8 bash -c "exec 3<>/dev/tcp/github.com/22; head -c 7 <&3"' | tr -d '\0' | tail -c 7 | grep -q SSH && echo yes || echo no)"
 say "memory: $(docker stats --no-stream --format '{{.MemUsage}}' "$full-gw"); RSS KB: $(docker exec "$full-gw" ps -eo comm,rss --no-headers | grep -E 'envoy|node' | tr -s ' ' | paste -sd, )"
 echo "--- gateway log"; docker logs "$full-gw" 2>&1 | tail -80; docker exec "$full-gw" nft list ruleset | grep -v '^#' | head -60
 docker compose logs --no-color --no-log-prefix docker-filter | grep 'would refuse' | sort | uniq -c | head -20
