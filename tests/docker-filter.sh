@@ -228,19 +228,16 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   docker compose up -d --force-recreate --no-deps --wait docker-filter >/dev/null 2>&1 \
     || { docker compose logs --no-color --tail=50 docker-filter; fail "docker-filter did not come back healthy"; }
   pass "docker-filter is healthy again"
-  # Sablier reopens its event stream by itself, a few seconds later each time the filter went away (here four times in
-  # a row). A sandbox made before that is one whose start Sablier never saw: wait until it listens again
-  for i in $(seq 1 60); do
-    if has "$(filter_log)" 'first sablier GET /events'; then break; fi
-    [ "$i" -lt 60 ] || fail "Sablier did not reopen its event stream within 2 minutes of the filter's return"
-    sleep 2
-  done
-  # It keeps two streams, and the filter's log names only the first
-  sleep 10
-  pass "Sablier listens to Docker's events again"
+  # At once: Sablier reopens its event stream by itself, a few seconds later each time the filter went away (here four
+  # times in a row), and may see only a part of a sandbox made before that; it must fall asleep all the same
+  # (partial-session.sh tests that case by itself)
+  if has "$(filter_log)" 'first sablier GET /events'; then info "Sablier listens already"; else info "Sablier does not listen yet"; fi
+  since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   # A new sandbox (Purgatorium), its route (Traefik), a stop when idle and a wake on a request (Sablier), all through
-  # the new sockets
-  bash "$here/sablier-wake.sh"
+  # the new sockets. The deadline is shorter than the 5 minutes after which the watch finds a socat stopped alone
+  IDLE_TIMEOUT=90s STOP_DEADLINE=280 bash "$here/sablier-wake.sh"
+  info "the session watch, on sessions that covered only a part: $(docker compose logs --no-color --no-log-prefix --since "$since" p9m 2>/dev/null | grep -c 'for only a part of it' || true)"
+  docker compose logs --no-color --no-log-prefix --since "$since" sablier 2>/dev/null | grep -E 'event stream|added to group|instance expired' || true
   log=$(filter_log)
   if has "$log" ' refused '; then grep ' refused ' <<<"$log"; fail "the filter refused calls after it was recreated"; fi
   pass "a sandbox got its route, fell asleep and woke after the filter was recreated"

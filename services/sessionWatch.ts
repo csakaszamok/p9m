@@ -1,5 +1,5 @@
 import { listManagedContainers, getSandboxState, containerRunState } from './docker'
-import { readSessionExpiries } from './sleepTimes'
+import { readSessionInstances } from './sleepTimes'
 import { deepSleepIntervalMs } from './deepSleep'
 import { recordWake, refusedStart } from './audit/wakeEvent'
 import { SYSTEM } from './audit/event'
@@ -11,6 +11,11 @@ import { claimStart, type StartClaim } from './startClaim'
  * opening the session) would run without one: never sleeping, "no traffic yet" until someone opens an app.
  * Each scan finds those and opens their session.
  *
+ * A session can also cover only a part of a sandbox. Sablier learns of new containers from Docker's events, and hears
+ * none for some seconds after docker-filter restarted: of a sandbox made then it may know socat alone, and the request
+ * that opens the session opens it for what is known. Sablier finds the rest within 30 s, but gives it no session: socat
+ * would stop after the idle timeout, the sandbox run on out of reach. Each scan opens the session of those again.
+ *
  * A sandbox can also run while its frps and socat are stopped: Sablier stopped them when their session ran out, but
  * not the sandbox container, made anew since (an image migration at p9m's start) and so outside that session. Without
  * socat it has no router: its apps are out of reach, and no session can be opened for it. Each scan starts those again.
@@ -21,8 +26,8 @@ import { claimStart, type StartClaim } from './startClaim'
  */
 export interface SessionWatchDeps {
   running: () => Promise<{ name: string; startedAt: string }[]>
-  /** Session expiry per group, or null when Sablier's /metrics cannot be read */
-  expiries: () => Promise<Map<string, number> | null>
+  /** The containers that have a session, per group, or null when Sablier's /metrics cannot be read */
+  sessions: () => Promise<Map<string, Set<string>> | null>
   prime: (name: string) => Promise<boolean>
   /** The sandbox's frps and socat containers that have been stopped for a while (not a stop under way) */
   stoppedCompanions: (name: string) => Promise<string[]>
@@ -101,7 +106,7 @@ export async function startNeverSleeping(name: string, start: (name: string, opt
 
 const defaults: SessionWatchDeps = {
   running: runningSandboxes,
-  expiries: readSessionExpiries,
+  sessions: readSessionInstances,
   prime: async name => (await import('./wake')).primeSablierSession(name, 3),
   stoppedCompanions,
   heal,
@@ -111,12 +116,24 @@ const defaults: SessionWatchDeps = {
   log: msg => console.log(`[sleep] ${msg}`),
 }
 
+/**
+ * How often a session that covers only a part is opened again before the sandbox is left as it is. Each time renews the
+ * part that has one: a container that never gets one (a runtime of the admin's own without its Sablier labels) would
+ * otherwise keep the sandbox awake for good.
+ */
+export const PARTIAL_TRIES = 3
+
+/** Every container of a sandbox that sleeps with it (the runtimes' sablier.group); not kata's dns, harmless if it runs on. */
+const membersOf = (name: string): string[] => [name, `${name}-frps`, `${name}-socat`]
+
 export function createSessionWatch(over: Partial<SessionWatchDeps> = {}) {
   const d = { ...defaults, ...over }
-  // Sandbox → its start time, when the last scan saw it running without a session. Only the second sighting of
+  // Sandbox → its start time, when the last scan saw it running without a session, or with one for a part of it. Only the second sighting of
   // the same run counts: right after a session runs out, Sablier is stopping the sandbox, and a new session would
   // wake it again.
   let missing = new Map<string, string>()
+  // Sandbox → how often its session was opened again for covering only a part; forgotten once it covers all of it
+  const partial = new Map<string, number>()
   // A sandbox that never sleeps → its stop, when the last scan saw it stopped; the last failed start's message
   let stopped = new Map<string, string>()
   const failed = new Map<string, string>()
@@ -158,15 +175,21 @@ export function createSessionWatch(over: Partial<SessionWatchDeps> = {}) {
           healed.add(name)
           try { await d.heal(name) } catch (err) { d.log(`${name}: could not start them: ${err instanceof Error ? err.message : err}`) }
         }
-        const expiries = await d.expiries()
-        if (!expiries) return
+        const sessions = await d.sessions()
+        if (!sessions) return
         const seen = new Map<string, string>()
         for (const { name, startedAt } of running) {
-          if (healed.has(name) || expiries.has(name)) continue
+          const open = sessions.get(name)
+          if (open && membersOf(name).every(c => open.has(c))) { partial.delete(name); continue }
+          if (healed.has(name) || (open && (partial.get(name) ?? 0) >= PARTIAL_TRIES)) continue
           if (missing.get(name) !== startedAt) { seen.set(name, startedAt); continue }
-          d.log(`${name} was running without a Sablier session (started outside p9m?): opening one, so it sleeps after its idle timeout`)
+          if (open) partial.set(name, (partial.get(name) ?? 0) + 1)
+          d.log(open
+            ? `${name} has a Sablier session for only a part of it (${[...open].join(', ')}): opening it again, so all of it sleeps after its idle timeout`
+            : `${name} was running without a Sablier session (started outside p9m?): opening one, so it sleeps after its idle timeout`)
           await d.prime(name)
         }
+        for (const name of partial.keys()) if (!running.some(r => r.name === name)) partial.delete(name)
         missing = seen
       } catch (err) {
         console.error('[sleep] session scan failed:', err instanceof Error ? err.message : err)

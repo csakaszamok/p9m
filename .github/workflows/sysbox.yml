@@ -79,6 +79,8 @@ jobs:
           cat > .env <<EOF
           ADMIN_TOKEN=$P9M_TOKEN
           DEFAULT_RUNTIME=sysbox
+          # partial-session.sh waits for the session watch, every 15 s here instead of the default
+          DEEP_SLEEP_CHECK_INTERVAL=15s
           HOST_ADDRESS=localhost
           SESSION_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
           ADMIN_PASSWORD=$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
@@ -134,6 +136,11 @@ jobs:
       - name: tests/sablier-wake.sh
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'sablier-wake.sh'
         run: bash tests/sablier-wake.sh
+
+      - name: tests/partial-session.sh (a Sablier session that covers only a part of a sandbox)
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'partial-session.sh'
+        timeout-minutes: 15
+        run: bash tests/partial-session.sh
 
       - name: tests/lock.sh (a locked sandbox stays asleep whatever asks)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'lock.sh'
