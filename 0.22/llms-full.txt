@@ -582,7 +582,7 @@ A sandbox is a **runtime** (how it runs) plus a **template** (what runs inside),
 
 All runtimes have the same wiring (FRP tunnel, Traefik route, Sablier sleep/wake, `docker_data` volume, archive on delete). The sysbox image runs plain `dockerd`, so its TLS listener is configured through the runtime's `daemon_json` field, which Purgatorium merges into the generated `daemon.json`; the kata image runs Docker's dind entrypoint, which sets up TLS and the 2376 listener from `/certs` itself. Only `sysbox` and `kata` belong on a server. Unless `ALLOWED_RUNTIMES` says otherwise, `sysbox` and `qemu` are allowed, and `qemu` only on the host it is for, Docker Desktop on Windows (see [Security](https://csakaszamok.github.io/p9m/0.22/security/index.md)).
 
-**The `kata` runtime** (`runtimes/kata.yaml`) runs the sandbox in a microVM: Kata 4.3.1 or newer (runtime-rs) with Cloud Hypervisor, and the image `ghcr.io/csakaszamok/foxglove:0.13.3-kata`. Things that differ from `sysbox`:
+**The `kata` runtime** (`runtimes/kata.yaml`) runs the sandbox in a microVM: Kata 4.3.1 or newer (runtime-rs) with Cloud Hypervisor, and the image `ghcr.io/csakaszamok/foxglove:0.14.2-kata`. Things that differ from `sysbox`:
 
 - The sandbox container is not `privileged`, but inside the guest it has all capabilities and unconfined seccomp, AppArmor and systempaths (so the inner Docker works): the VM is the boundary, not the container's own restrictions.
 - Docker's embedded DNS cannot be reached from inside a Kata guest, so each Kata sandbox gets a small CoreDNS sidecar (`<name>-dns`, `coredns/coredns:1.11.3`) at a fixed address on the sandbox's own network. That network is a `/28` taken from `SANDBOX_SUBNET_POOL` ([Configuration](https://csakaszamok.github.io/p9m/0.22/configuration/index.md)); when the pool is used up, creating a Kata sandbox fails with a 503.
@@ -603,7 +603,7 @@ A `sysbox-vm` sandbox (`runtimes/sysbox-vm.yaml`, the image `ghcr.io/csakaszamok
 
 ## The `qemu` runtime
 
-**For Docker Desktop on Windows only.** There `sysbox` cannot run and `kata` cannot be installed, and a privileged container would be root in Docker Desktop's VM, next to every other container's data and the Windows drives Docker Desktop shares. The `qemu` runtime (`runtimes/qemu.yaml`, the image `ghcr.io/csakaszamok/foxglove:0.13.3-qemu`) boots each sandbox as a VM instead, with QEMU and KVM inside an ordinary container that gets `/dev/kvm` and nothing else: not privileged, no added capability, Docker's default seccomp and AppArmor. Nothing is installed on Windows or in WSL. Inside, a `qemu` sandbox is what a `kata` one is: the same image contents, its own Docker, SSH, apps, the web shell, the Files tab, sleep and deep sleep, archive, copy and export.
+**For Docker Desktop on Windows only.** There `sysbox` cannot run and `kata` cannot be installed, and a privileged container would be root in Docker Desktop's VM, next to every other container's data and the Windows drives Docker Desktop shares. The `qemu` runtime (`runtimes/qemu.yaml`, the image `ghcr.io/csakaszamok/foxglove:0.14.2-qemu`) boots each sandbox as a VM instead, with QEMU and KVM inside an ordinary container that gets `/dev/kvm` and nothing else: not privileged, no added capability, Docker's default seccomp and AppArmor. Nothing is installed on Windows or in WSL. Inside, a `qemu` sandbox is what a `kata` one is: the same image contents, its own Docker, SSH, apps, the web shell, the Files tab, sleep and deep sleep, archive, copy and export.
 
 It needs KVM in Docker Desktop ([Install](https://csakaszamok.github.io/p9m/0.22/install/#windows-docker-desktop-and-the-qemu-runtime) says how to check). With `DEFAULT_RUNTIME=auto`, new sandboxes get `qemu` there when KVM works and `qemu` is allowed; at start the server log says which runtime `auto` picked and why. On a Linux host, or Docker Desktop for Mac or Linux, a `qemu` sandbox is refused ("on Linux use kata") unless `ALLOWED_RUNTIMES` names `qemu` itself (the default list and `all` do not count), as the end-to-end tests do on GitHub's KVM runners.
 
@@ -698,7 +698,9 @@ Locking does not put a running sandbox to sleep: choose **Sleep** too for that. 
 
 Unused data piles up in a sandbox's inner Docker, and a sleeping sandbox keeps all of it, so the sandbox cleans up as it stops, while its inner Docker still knows every container: `docker image prune -f` removes the *dangling* images (the ones that lost their tag, typically the earlier build of an image you rebuilt) that no container uses, and `docker builder prune -af` removes the whole build cache (the next build is slower). Images with a tag, containers (running or stopped, with their own files) and volumes are never touched, and neither is an image a container still uses. It happens at every stop, whether Sablier stopped an idle sandbox or you put it into deep sleep from the panel.
 
-To make room, the sandbox container gets 2 minutes to stop (3 minutes under `qemu`), so a stop can take up to 90 seconds longer than before when there is a lot to clean. The container's log has one line about it, which the panel's **Details** tab shows as *Last cleaned when it stopped*, and `GET /sandboxes/:name` as `last_prune` (`at` and `line`; `null` before the first stop). The line stays through deep sleep:
+After the cleaning the inner Docker stops its containers, each with its own stop timeout: Docker's 10 seconds, or what your compose file asks for with `stop_grace_period` (a database that needs longer to write its data out). It gets up to 60 seconds for all of them; a container that needs more is cut short.
+
+To make room for both, the sandbox container gets 3 minutes to stop (4 minutes under `qemu`). Most stops take a few seconds; one with a lot to clean can take up to 90 seconds longer. The container's log has one line about it, which the panel's **Details** tab shows as *Last cleaned when it stopped*, and `GET /sandboxes/:name` as `last_prune` (`at` and `line`; `null` before the first stop). The line stays through deep sleep:
 
 ```
 [p9m-prune] freed 1.2GB (images 300MB, build cache 900MB)
@@ -2314,6 +2316,10 @@ Until now Traefik and Sablier mounted the host's Docker socket, which is root on
 **The new `docker-compose.yml` is needed**: download it as above, then `docker compose pull && docker compose up -d`. If `.env` sets `P9M_VERSION`, it must name that release or a later one (or `0.21`, `latest`) before you use the new file: an older image has no filter in it, `docker-filter` would not start, and Traefik and Sablier wait for it. Nothing changes in `.env`, and no sandbox is recreated; Traefik and Sablier are recreated once (apps are unreachable for a few seconds).
 
 With the old file everything works as before, without the protection: Purgatorium warns in its log at each start, and `check-host.sh` lists it.
+
+## To the longer stop of the inner Docker
+
+The release that gives a sandbox's inner Docker [up to 60 seconds to stop its containers](https://csakaszamok.github.io/p9m/0.22/sleep-wake/#cleaning-when-a-sandbox-falls-asleep), instead of 10, moves every `sysbox`, `kata` and `qemu` sandbox to foxglove 0.14.2 when Purgatorium starts, which **recreates each of them once**: its data stays, and a running one's apps are down for a few seconds. That one stop still runs on the old image, with the 10 seconds: if a sandbox runs a database that needs longer to stop, stop it by hand before the upgrade. `sysbox-vm` machines are not touched.
 
 ## To the sleep cleaning
 
