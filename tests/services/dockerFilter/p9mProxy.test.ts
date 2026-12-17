@@ -8,7 +8,7 @@ import crypto from 'node:crypto'
 import type { Duplex } from 'node:stream'
 import { startFilter } from '../../../services/dockerFilter/proxy'
 import { dockerHost, mountRootsOf, backupFolderOf, selfId } from '../../../services/dockerFilter/p9mHost'
-import { modeOf, type Mode } from '../../../services/dockerFilter/p9mProxy'
+import { modeOf, decide, type Mode } from '../../../services/dockerFilter/p9mProxy'
 import { REGISTRY_GC, type Host } from '../../../services/dockerFilter/p9mRules'
 import { EGRESS_IMAGE } from '../../../services/egress/image'
 
@@ -298,6 +298,10 @@ describe('p9m socket: whose container, volume, network', () => {
     const res = await call(f.at, 'POST', '/containers/p9m-abc-egress/exec', { Cmd: ['sh'] })
     expect(res.status).toBe(403)
     expect(JSON.parse(res.body).message).toBe('docker-filter: refused: container (rule: gateway)')
+    // Nor is anything attached to it
+    const attach = await decide({ upstream: docker.at, host: fakeHost(), mode: 'enforce', log: () => {} }, 'POST', '/containers/p9m-abc-egress/attach?stream=1&stdin=1', null).catch((err: Error) => err.message)
+    expect(attach).toBe('refused: container (rule: gateway)')
+    await decide({ upstream: docker.at, host: fakeHost(), mode: 'enforce', log: () => {} }, 'POST', '/containers/p9m-abc/attach?stream=1', null)
     expect((await call(f.at, 'POST', '/containers/p9m-abc-egress/restart')).status).toBe(200)
     expect(docker.seen.map(s => `${s.method} ${s.url}`)).toEqual([`POST /containers/${ID('f')}/restart`])
   })
@@ -478,7 +482,7 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
         asked.push(`${url.searchParams.get('all')} ${url.searchParams.get('filters')}`)
         // As Docker answers the filter: by the volume's name, and by a mount's path in the container too
         return json(200, [
-          { Id: 'a', Labels: { 'p9m.helper': 'x' }, Mounts: [{ Type: 'volume', Name: 'f'.repeat(64), Destination: '/d' }] },
+          { Id: 'a', Image: 'img', Labels: { 'p9m.helper': 'x' }, Mounts: [{ Type: 'volume', Name: 'f'.repeat(64), Destination: '/d' }] },
           { Id: 'b', Labels: { other: 'path' }, Mounts: [{ Type: 'bind', Source: '/x', Destination: 'f'.repeat(64) }] },
           { Id: 'c', Labels: null, Mounts: [{ Type: 'volume', Name: 'f'.repeat(64), Destination: '/e' }, { Type: 'volume', Name: 'other', Destination: '/o' }] },
         ])
@@ -514,7 +518,7 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
 
   it('who holds a volume: every container, stopped ones too, that mounts it by that name', async () => {
     const host = dockerHost({ upstream: await hostDocker(), env: {}, sandboxesMount: '/opt/sandboxes', self: () => 'self' })
-    expect(await host.volumeUsers('f'.repeat(64))).toEqual([{ 'p9m.helper': 'x' }, {}])
+    expect(await host.volumeUsers('f'.repeat(64))).toEqual([{ labels: { 'p9m.helper': 'x' }, image: 'img' }, { labels: {}, image: undefined }])
     expect(asked.at(-1)).toBe(`true {"volume":["${'f'.repeat(64)}"]}`)
   })
 

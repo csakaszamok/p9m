@@ -355,17 +355,31 @@ describe('p9m rules: the other bodies', () => {
 
 const SYSCTLS = { 'net.ipv4.ip_forward': '0', 'net.ipv6.conf.all.disable_ipv6': '1' }
 const GATEWAY_BIND = '/srv/p9m/opt/sandboxes/admin/p9m-X/envoy.yaml:/etc/p9m/envoy.yaml:ro'
-const endpoint = (ip: string, mac: string) => ({ IPAMConfig: { IPv4Address: ip, IPv6Address: '' }, Links: null, Aliases: null, DriverOpts: null, MacAddress: mac, DNSNames: null })
-/** The gateway as compose sends it (tests/egress-image.sh runs the same with docker run). */
+const endpoint = (ip: string, mac: string) => ({
+  IPAMConfig: { IPv4Address: ip }, Links: null, Aliases: ['p9m-X-egress-1', 'egress'], DriverOpts: null, GwPriority: 0, NetworkID: '', EndpointID: '', Gateway: '',
+  IPAddress: ip, MacAddress: mac, IPPrefixLen: 0, IPv6Gateway: '', GlobalIPv6Address: '', GlobalIPv6PrefixLen: 0, DNSNames: null,
+})
+/**
+ * The gateway as compose (5.7.0, API 1.56) sent it for the service tests/egress-image.sh runs with docker run: one
+ * create, both networks in it, no connect after. Recorded through a proxy, paths and addresses put in this test's terms.
+ */
 const gateway = (hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) => ({
-  Hostname: '', User: '', Env: ['SB_IP=10.213.0.3', 'VIP=10.213.0.1', 'OUT_IP=10.214.1.0', 'OUT_VIA=10.214.0.1'], Cmd: null, Entrypoint: null,
-  Image: EGRESS_IMAGE, Healthcheck: null, Labels: { ...SANDBOX_LABELS, 'com.docker.compose.service': 'egress', 'sablier.enable': 'true', 'sablier.group': SANDBOX },
+  Hostname: '', Domainname: '', User: '', AttachStdin: false, AttachStdout: true, AttachStderr: true, Tty: false, OpenStdin: false, StdinOnce: false,
+  Env: ['VIP=10.213.0.1', 'OUT_IP=10.214.1.0', 'OUT_VIA=10.214.0.1', 'SB_IP=10.213.0.3'], Cmd: null, Image: EGRESS_IMAGE, Volumes: null, WorkingDir: '', Entrypoint: null,
+  Labels: { ...SANDBOX_LABELS, 'com.docker.compose.service': 'egress', 'com.docker.compose.oneoff': 'False', 'sablier.enable': 'true', 'sablier.group': SANDBOX },
   HostConfig: {
-    Binds: [GATEWAY_BIND], NetworkMode: `${SANDBOX}_default`, RestartPolicy: { Name: 'unless-stopped', MaximumRetryCount: 0 },
-    CapAdd: ['NET_ADMIN', 'SETUID', 'SETGID'], CapDrop: ['ALL'], ReadonlyRootfs: true, SecurityOpt: ['no-new-privileges:true'], Sysctls: SYSCTLS,
-    LogConfig: { Type: '', Config: null }, Mounts: null, ...hostConfig,
+    Binds: [GATEWAY_BIND], ContainerIDFile: '', LogConfig: { Type: '', Config: null }, NetworkMode: `${SANDBOX}_default`, PortBindings: {},
+    RestartPolicy: { Name: 'unless-stopped', MaximumRetryCount: 0 }, AutoRemove: false, VolumeDriver: '', VolumesFrom: null, ConsoleSize: [0, 0],
+    CapAdd: ['CAP_NET_ADMIN', 'CAP_SETGID', 'CAP_SETUID'], CapDrop: ['ALL'], CgroupnsMode: '', Dns: null, DnsOptions: null, DnsSearch: null, ExtraHosts: [],
+    GroupAdd: null, IpcMode: '', Cgroup: '', Links: null, OomScoreAdj: 0, PidMode: '', Privileged: false, PublishAllPorts: false, ReadonlyRootfs: true,
+    SecurityOpt: ['no-new-privileges:true'], UTSMode: '', UsernsMode: '', ShmSize: 0, Sysctls: SYSCTLS, Isolation: '', CpuShares: 0, Memory: 0, NanoCpus: 0,
+    CgroupParent: '', BlkioWeight: 0, BlkioWeightDevice: null, BlkioDeviceReadBps: null, BlkioDeviceWriteBps: null, BlkioDeviceReadIOps: null,
+    BlkioDeviceWriteIOps: null, CpuPeriod: 0, CpuQuota: 0, CpuRealtimePeriod: 0, CpuRealtimeRuntime: 0, CpusetCpus: '', CpusetMems: '', Devices: null,
+    DeviceCgroupRules: null, DeviceRequests: null, MemoryReservation: 0, MemorySwap: 0, MemorySwappiness: null, OomKillDisable: false, PidsLimit: null,
+    Ulimits: null, CpuCount: 0, CpuPercent: 0, IOMaximumIOps: 0, IOMaximumBandwidth: 0, MaskedPaths: null, ReadonlyPaths: null,
+    ...hostConfig,
   },
-  NetworkingConfig: { EndpointsConfig: { [`${SANDBOX}_default`]: endpoint('10.213.0.3', '02:42:0a:d5:00:03'), [EGRESS_NETWORK]: endpoint('10.214.1.0', '02:42:0a:d6:01:00') } },
+  NetworkingConfig: { EndpointsConfig: { [EGRESS_NETWORK]: endpoint('10.214.1.0', '02:42:0a:d6:01:00'), [`${SANDBOX}_default`]: endpoint('10.213.0.3', '02:42:0a:d5:00:03') } },
   ...more,
 })
 const onNets = (body: Record<string, unknown>, nets: string[], mode?: string) => ({
@@ -379,42 +393,86 @@ describe('p9m rules: the egress gateway', () => {
 
   it('the gateway as compose sends it passes, its rights kept', async () => {
     const kept = await checkCreate(gateway(), host)
-    expect(kept.HostConfig).toMatchObject({ CapAdd: ['NET_ADMIN', 'SETUID', 'SETGID'], CapDrop: ['ALL'], ReadonlyRootfs: true, Sysctls: SYSCTLS, Binds: [GATEWAY_BIND] })
-    expect(Object.keys((kept.NetworkingConfig as { EndpointsConfig: object }).EndpointsConfig)).toEqual([`${SANDBOX}_default`, EGRESS_NETWORK])
-    // egress-net first: compose may name either network in NetworkMode
+    expect(kept.HostConfig).toEqual({
+      Binds: [GATEWAY_BIND], LogConfig: { Config: null }, NetworkMode: `${SANDBOX}_default`, RestartPolicy: { Name: 'unless-stopped', MaximumRetryCount: 0 },
+      CapAdd: ['CAP_NET_ADMIN', 'CAP_SETGID', 'CAP_SETUID'], CapDrop: ['ALL'], ReadonlyRootfs: true, SecurityOpt: ['no-new-privileges:true'], Sysctls: SYSCTLS,
+    })
+    expect(Object.keys((kept.NetworkingConfig as { EndpointsConfig: object }).EndpointsConfig)).toEqual([EGRESS_NETWORK, `${SANDBOX}_default`])
+    // Compose may name either network in NetworkMode; capabilities and no-new-privileges as Docker reads them
     await checkCreate(gateway({ NetworkMode: EGRESS_NETWORK }), host)
-    await checkCreate(gateway({ CapAdd: ['cap_net_admin', 'CAP_SETUID', 'setgid'], SecurityOpt: ['no-new-privileges'] }), host)
+    await checkCreate(gateway({ CapAdd: ['net_admin', 'SETUID', 'setgid'], SecurityOpt: ['no-new-privileges'], RestartPolicy: { Name: 'unless-stopped' } }), host)
   })
 
   const cases: [string, unknown, string][] = [
+    // Not the gateway: what any other container gets
     ['another tag of the image', { ...gateway(), Image: 'ghcr.io/csakaszamok/p9m-egress:1.0.1' }, 'capability: HostConfig.CapAdd'],
     ['the image by another name', { ...gateway(), Image: 'ghcr.io/csakaszamok/p9m-egress@sha256:' + 'a'.repeat(64) }, 'capability: HostConfig.CapAdd'],
     ['another image', { ...gateway(), Image: 'ghcr.io/csakaszamok/foxglove:0.13.3-sysbox' }, 'capability: HostConfig.CapAdd'],
     ['a helper (no project) with the image', { ...gateway(), Labels: { 'p9m.helper': 'egress' } }, 'capability: HostConfig.CapAdd'],
+    // Its capabilities: exactly the three
     ['a fourth capability', gateway({ CapAdd: ['NET_ADMIN', 'SETUID', 'SETGID', 'NET_RAW'] }), 'capability: HostConfig.CapAdd'],
     ['every capability', gateway({ CapAdd: ['ALL'] }), 'capability: HostConfig.CapAdd'],
     ['SYS_ADMIN', gateway({ CapAdd: ['SYS_ADMIN'] }), 'capability: HostConfig.CapAdd'],
-    ['an entrypoint of its own', gateway({}, { Entrypoint: ['sh'] }), 'gateway: Entrypoint'],
-    ['a command of its own', gateway({}, { Cmd: ['-c', 'id'] }), 'gateway: Cmd'],
-    ['a user', gateway({}, { User: 'root' }), 'gateway: User'],
-    ['user 0', gateway({}, { User: '0' }), 'gateway: User'],
-    ['a health check (a command run with its rights)', gateway({}, { Healthcheck: { Test: ['CMD-SHELL', 'id'] } }), 'gateway: Healthcheck'],
-    ['a bind that is not read-only', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/envoy.yaml:/etc/p9m/envoy.yaml:rw'] }), 'gateway: HostConfig.Binds[0]'],
-    ['a bind without options', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/envoy.yaml:/etc/p9m/envoy.yaml'] }), 'gateway: HostConfig.Binds[0]'],
-    ['a bind over its command', gateway({ Binds: [GATEWAY_BIND, '/srv/p9m/opt/sandboxes/admin/p9m-X/x:/usr/local/bin/p9m-egress:ro'] }), 'gateway: HostConfig.Binds[1]'],
-    ['a volume over its files', gateway({ Mounts: [{ Type: 'volume', Source: `${SANDBOX}_x`, Target: '/usr/local/bin' }] }), 'gateway: HostConfig.Mounts'],
-    ['a device', gateway({ Devices: [{ PathOnHost: '/dev/kvm', PathInContainer: '/dev/kvm', CgroupPermissions: 'rwm' }] }), 'gateway: HostConfig.Devices'],
-    ['a variable its shell would run (BASH_ENV)', gateway({}, { Env: ['SB_IP=10.213.0.3', 'BASH_ENV=/etc/p9m/envoy.yaml'] }), 'gateway: Env'],
-    ['a library to preload', gateway({}, { Env: ['LD_PRELOAD=/etc/p9m/envoy.yaml'] }), 'gateway: Env'],
-    ['an address that is not one', gateway({}, { Env: ['SB_IP=10.213.0.3\nx'] }), 'gateway: Env'],
+    ['two of the three', gateway({ CapAdd: ['NET_ADMIN', 'SETUID'] }), 'capability: HostConfig.CapAdd'],
     ['the other capabilities kept', gateway({ CapDrop: [] }), 'gateway: HostConfig.CapDrop'],
+    ['one more dropped (not its shape)', gateway({ CapDrop: ['ALL', 'NET_RAW'] }), 'gateway: HostConfig.CapDrop'],
+    // Its command, user, and what would run with its rights
+    ['an entrypoint of its own', gateway({}, { Entrypoint: ['sh'] }), 'not allowed: Entrypoint'],
+    ['a command of its own', gateway({}, { Cmd: ['-c', 'id'] }), 'not allowed: Cmd'],
+    ['a user', gateway({}, { User: 'root' }), 'not allowed: User'],
+    ['user 0', gateway({}, { User: '0' }), 'not allowed: User'],
+    ['a health check (a command run with its rights)', gateway({}, { Healthcheck: { Test: ['CMD-SHELL', 'id'] } }), 'not allowed: Healthcheck'],
+    ['a working directory', gateway({}, { WorkingDir: '/tmp' }), 'not allowed: WorkingDir'],
+    ['a stdin to attach to', gateway({}, { OpenStdin: true }), 'not allowed: OpenStdin'],
+    ['stdin once', gateway({}, { StdinOnce: true }), 'not allowed: StdinOnce'],
+    ['a terminal', gateway({}, { Tty: true }), 'not allowed: Tty'],
+    ['attached stdin', gateway({}, { AttachStdin: true }), 'not allowed: AttachStdin'],
+    ['a host name', gateway({}, { Hostname: 'x' }), 'not allowed: Hostname'],
+    ['a stop signal', gateway({}, { StopSignal: 'SIGKILL' }), 'not allowed: StopSignal'],
+    ['an init process', gateway({ Init: true }), 'not allowed: HostConfig.Init'],
+    // Its environment: exactly its four addresses
+    ['a variable its shell would run (BASH_ENV)', gateway({}, { Env: ['SB_IP=10.213.0.3', 'VIP=10.213.0.1', 'OUT_IP=10.214.1.0', 'OUT_VIA=10.214.0.1', 'BASH_ENV=/etc/p9m/envoy.yaml'] }), 'gateway: Env'],
+    ['a library to preload', gateway({}, { Env: ['LD_PRELOAD=/etc/p9m/envoy.yaml'] }), 'gateway: Env'],
+    ['an address that is not one', gateway({}, { Env: ['SB_IP=10.213.0.3\nx', 'VIP=10.213.0.1', 'OUT_IP=10.214.1.0', 'OUT_VIA=10.214.0.1'] }), 'gateway: Env'],
+    ['one of the four missing', gateway({}, { Env: ['SB_IP=10.213.0.3', 'VIP=10.213.0.1', 'OUT_IP=10.214.1.0'] }), 'gateway: Env'],
+    ['one of the four twice', gateway({}, { Env: ['SB_IP=10.213.0.3', 'SB_IP=10.213.0.4', 'VIP=10.213.0.1', 'OUT_IP=10.214.1.0', 'OUT_VIA=10.214.0.1'] }), 'gateway: Env'],
+    ['no environment', gateway({}, { Env: null }), 'gateway: Env'],
+    // Its files: its own envoy.yaml, read-only, and nothing else
+    ['a bind that is not read-only', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/envoy.yaml:/etc/p9m/envoy.yaml:rw'] }), 'gateway: HostConfig.Binds'],
+    ['a bind without options', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/envoy.yaml:/etc/p9m/envoy.yaml'] }), 'gateway: HostConfig.Binds'],
+    ['a bind over its command', gateway({ Binds: [GATEWAY_BIND, '/srv/p9m/opt/sandboxes/admin/p9m-X/x:/usr/local/bin/p9m-egress:ro'] }), 'gateway: HostConfig.Binds'],
+    ['another file as its envoy.yaml', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/x:/etc/p9m/envoy.yaml:ro'] }), 'gateway: HostConfig.Binds'],
+    ['another sandbox\'s envoy.yaml', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-Y/envoy.yaml:/etc/p9m/envoy.yaml:ro'] }), 'gateway: HostConfig.Binds'],
+    ['no envoy.yaml', gateway({ Binds: null }), 'gateway: HostConfig.Binds'],
+    ['an anonymous volume (filled from the image, mountable elsewhere)', gateway({}, { Volumes: { '/usr/local/bin': {} } }), 'not allowed: Volumes'],
+    ['a volume over its files', gateway({ Mounts: [{ Type: 'volume', Source: `${SANDBOX}_x`, Target: '/usr/local/bin' }] }), 'not allowed: HostConfig.Mounts'],
+    ['a tmpfs', gateway({ Tmpfs: { '/etc/p9m': '' } }), 'not allowed: HostConfig.Tmpfs'],
+    ['a device', gateway({ Devices: [{ PathOnHost: '/dev/kvm', PathInContainer: '/dev/kvm', CgroupPermissions: 'rwm' }] }), 'not allowed: HostConfig.Devices'],
+    // The rest of its shape
     ['a writable root', gateway({ ReadonlyRootfs: false }), 'gateway: HostConfig.ReadonlyRootfs'],
     ['new privileges allowed', gateway({ SecurityOpt: [] }), 'gateway: HostConfig.SecurityOpt'],
+    ['another security option', gateway({ SecurityOpt: ['no-new-privileges:true', 'label=disable'] }), 'gateway: HostConfig.SecurityOpt'],
+    ['IP forwarding not off', gateway({ Sysctls: { 'net.ipv6.conf.all.disable_ipv6': '1' } }), 'gateway: HostConfig.Sysctls'],
+    ['IPv6 not off', gateway({ Sysctls: { 'net.ipv4.ip_forward': '0' } }), 'gateway: HostConfig.Sysctls'],
+    ['no sysctls', gateway({ Sysctls: null }), 'gateway: HostConfig.Sysctls'],
+    ['another restart policy', gateway({ RestartPolicy: { Name: 'always' } }), 'gateway: HostConfig.RestartPolicy'],
+    ['retries counted', gateway({ RestartPolicy: { Name: 'unless-stopped', MaximumRetryCount: 3 } }), 'gateway: HostConfig.RestartPolicy'],
+    ['no restart policy', gateway({ RestartPolicy: null }), 'gateway: HostConfig.RestartPolicy'],
+    ['extra hosts', gateway({ ExtraHosts: ['egress.p9m:1.2.3.4'] }), 'not allowed: HostConfig.ExtraHosts'],
+    ['a DNS server', gateway({ Dns: ['1.1.1.1'] }), 'not allowed: HostConfig.Dns'],
+    ['a DNS search domain', gateway({ DnsSearch: ['x'] }), 'not allowed: HostConfig.DnsSearch'],
+    ['a memory limit (not its shape)', gateway({ Memory: 1 << 30 }), 'not allowed: HostConfig.Memory'],
+    ['a console size', gateway({ ConsoleSize: [10, 10] }), 'value: HostConfig.ConsoleSize'],
+    ['a log driver that writes elsewhere', gateway({ LogConfig: { Type: 'syslog', Config: null } }), 'value: HostConfig.LogConfig.Type'],
     ['in Sysbox', gateway({ Runtime: 'sysbox-runc' }), 'value: HostConfig.Runtime'],
     ['in Kata', gateway({ Runtime: 'kata' }), 'value: HostConfig.Runtime'],
+    // Its networks: exactly its sandbox's and egress-net
     ['on traefik-net', onNets(gateway(), [`${SANDBOX}_default`, EGRESS_NETWORK, 'traefik-net']), 'network: NetworkingConfig.EndpointsConfig.traefik-net'],
     ['on Docker\'s bridge (a way out)', gateway({ NetworkMode: 'bridge' }), 'network: HostConfig.NetworkMode'],
     ['on another sandbox\'s network', onNets(gateway(), ['p9m-Y_default', EGRESS_NETWORK]), 'network: NetworkingConfig.EndpointsConfig.p9m-Y_default'],
+    ['without egress-net', onNets(gateway(), [`${SANDBOX}_default`]), 'gateway: NetworkingConfig.EndpointsConfig'],
+    ['without its sandbox\'s network', onNets(gateway(), [EGRESS_NETWORK], EGRESS_NETWORK), 'gateway: NetworkingConfig.EndpointsConfig'],
+    ['NetworkMode not one of its two', gateway({ NetworkMode: 'p9m-Y_default' }), 'network: HostConfig.NetworkMode'],
   ]
   for (const [name, body, expected] of cases) {
     it(`refused: ${name}`, async () => { expect(await refusal(checkCreate(body, host))).toBe(expected) })
@@ -506,8 +564,13 @@ describe('p9m rules: whose is it', () => {
     expect(await volumeIsOurs('p9m-restic-cache', {}, host)).toBe(true)
     // An anonymous volume (compose names it again when it recreates a container): only one a container of ours holds,
     // and no container of anyone else. Every image with a VOLUME line makes such a volume, for anyone on the host
-    const users = (...labels: Labels[]) => fakeHost({ volumeUsers: async () => labels })
+    const users = (...labels: Labels[]) => fakeHost({ volumeUsers: async () => labels.map(l => ({ labels: l, image: 'x' })) })
     expect(await volumeIsOurs('a'.repeat(64), {}, users(SANDBOX_LABELS))).toBe(true)
+    // One the egress gateway holds (filled from its image) is never mounted elsewhere: it would change the gateway's
+    // command
+    const gatewayHolds = fakeHost({ volumeUsers: async () => [{ labels: SANDBOX_LABELS, image: 'x' }, { labels: SANDBOX_LABELS, image: EGRESS_IMAGE }] })
+    expect(await volumeIsOurs('a'.repeat(64), {}, gatewayHolds)).toBe(false)
+    expect(await refusal(checkCreate(helper('probe', { Binds: [`${'a'.repeat(64)}:/x:rw`] }), gatewayHolds))).toBe('volume: HostConfig.Binds[0]')
     expect(await volumeIsOurs('a'.repeat(64), { 'com.docker.volume.anonymous': '' }, users(SANDBOX_LABELS, { 'p9m.helper': 'disk-free' }))).toBe(true)
     expect(await volumeIsOurs('a'.repeat(64), { 'com.docker.volume.anonymous': '' }, users())).toBe(false)
     expect(await volumeIsOurs('a'.repeat(64), {}, users({ 'com.docker.compose.project': 'nextcloud', 'com.docker.compose.project.working_dir': '/srv/nextcloud' }))).toBe(false)

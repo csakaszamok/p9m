@@ -41,8 +41,8 @@ export interface Host {
   /** A compose project that is a sandbox of this Purgatorium: not the own stack, no foreign container in it. */
   isSandboxProject(project: string): Promise<boolean>
   volume(name: string): Promise<{ labels: Labels } | null>
-  /** The labels of every container, running or not, that mounts this volume. */
-  volumeUsers(name: string): Promise<Labels[]>
+  /** Every container, running or not, that mounts this volume: its labels and its image as Docker lists it. */
+  volumeUsers(name: string): Promise<{ labels: Labels; image: unknown }[]>
   network(nameOrId: string): Promise<{ id: string; name: string; labels: Labels } | null>
 }
 
@@ -114,11 +114,12 @@ export async function volumeIsOurs(name: string, labels: Labels, host: Host): Pr
   if (labels[PROJECT] !== undefined) return host.isSandboxProject(labels[PROJECT])
   // An anonymous volume has no label saying whose it is, and any image with a VOLUME line makes one, for anyone on the
   // host: ours is one that containers of ours hold, and nobody else's (compose names it when it recreates a container,
-  // while the old container is still there)
+  // while the old container is still there). One the egress gateway holds is no one else's to mount: whoever wrote in
+  // it would change what the gateway runs with its rights
   if (!ANONYMOUS.test(name)) return false
   const users = await host.volumeUsers(name)
   if (!users.length) return false
-  for (const user of users) if (!await containerIsOurs(user, host)) return false
+  for (const user of users) if (isGateway(user.labels, user.image) || !await containerIsOurs(user.labels, host)) return false
   return true
 }
 
@@ -131,7 +132,10 @@ export async function isEgressNet(network: { name: string; labels: Labels }, hos
   return network.name === EGRESS_NETWORK && inOwnStack(network.labels, host)
 }
 
-/** A sandbox's egress gateway: a container of a sandbox's project (never a helper) on exactly this image. */
+/**
+ * A sandbox's egress gateway: a container of a sandbox's project (never a helper) on exactly this image. Whose the
+ * project is, it does not check: labelsOf (a create) or containerIsOurs (a container Docker has) runs first.
+ */
 export const isGateway = (labels: Labels, image: unknown): boolean => labels[PROJECT] !== undefined && image === EGRESS_IMAGE
 
 /** egress-net holds the gateways only; a gateway is on egress-net and its own sandbox's networks, nowhere else. */
@@ -193,10 +197,26 @@ const KATA_SECURITY = ['seccomp=unconfined', 'apparmor=unconfined', 'systempaths
 const BUILT_IN_NETWORKS = ['default', 'bridge', 'none']
 /** Both take a right away; any other setting is refused. */
 const SYSCTLS: Record<string, string> = { 'net.ipv4.ip_forward': '0', 'net.ipv6.conf.all.disable_ipv6': '1' }
-const GATEWAY_CAPS = ['NET_ADMIN', 'SETUID', 'SETGID']
+const GATEWAY_CAPS = ['NET_ADMIN', 'SETGID', 'SETUID']
+const GATEWAY_ENV = ['OUT_IP', 'OUT_VIA', 'SB_IP', 'VIP']
 const GATEWAY_FILE = '/etc/p9m/envoy.yaml'
-// Its four addresses, nothing else: BASH_ENV or LD_PRELOAD would run a file of Purgatorium's with the gateway's rights
-const GATEWAY_ENV = /^(SB_IP|VIP|OUT_IP|OUT_VIA)=\d{1,3}(\.\d{1,3}){3}$/
+const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/
+
+const sysctls: Field = (v, at) => {
+  if (isEmpty(v)) return undefined
+  if (!isObj(v)) throw new Refused('shape', at)
+  for (const [key, value] of Object.entries(v)) {
+    if (!Object.prototype.hasOwnProperty.call(SYSCTLS, key) || SYSCTLS[key] !== value) throw new Refused('sysctl', `${at}.${key}`)
+  }
+  return v
+}
+
+/** A list of exactly these words (sorted), in any order, each read as Docker reads it. */
+const exactly = (words: string[], name: (w: unknown) => string, rule = 'gateway'): Field => (v, at) => {
+  if (isEmpty(v)) return undefined
+  if (!Array.isArray(v) || v.map(name).sort().join('\n') !== words.join('\n')) throw new Refused(rule, at)
+  return v
+}
 
 const ENDPOINT: Spec = { Aliases: any, IPAMConfig: object({ IPv4Address: any, IPv6Address: any }), IPAddress: any, MacAddress: any, DNSNames: any, GwPriority: any }
 
@@ -224,24 +244,79 @@ async function allowedNetwork(name: unknown, host: Host, at: string, traefik: bo
   if (!egress && !await networkIsOurs(network.labels, host)) throw new Refused('network', at)
 }
 
-/**
- * The gateway runs its image's own command as the image's user, its capabilities only, on a read-only root without new
- * privileges, with nothing but its Envoy file bound in: nothing else may run with its rights.
- */
-function checkGateway(kept: Obj): void {
-  for (const key of ['Entrypoint', 'Cmd', 'User', 'Healthcheck']) if (!isEmpty(kept[key])) throw new Refused('gateway', key)
-  if (!isEmpty(kept.Env) && (!Array.isArray(kept.Env) || kept.Env.some(e => typeof e !== 'string' || !GATEWAY_ENV.test(e)))) throw new Refused('gateway', 'Env')
-  const hc = isObj(kept.HostConfig) ? kept.HostConfig : {}
-  const list = (v: unknown) => (Array.isArray(v) ? v : [])
-  if (!list(hc.CapDrop).some(c => capName(c) === 'ALL')) throw new Refused('gateway', 'HostConfig.CapDrop')
-  if (hc.ReadonlyRootfs !== true) throw new Refused('gateway', 'HostConfig.ReadonlyRootfs')
-  if (!list(hc.SecurityOpt).some(s => secName(s) === 'no-new-privileges')) throw new Refused('gateway', 'HostConfig.SecurityOpt')
-  // A volume or another bind over its files would change its command
-  for (const key of ['Mounts', 'Devices']) if (!isEmpty(hc[key])) throw new Refused('gateway', `HostConfig.${key}`)
-  for (const [i, bind] of list(hc.Binds).entries()) {
-    const parsed = parseBind(bind)
-    if (!parsed || parsed.target !== GATEWAY_FILE || parsed.options.join() !== 'ro') throw new Refused('gateway', `HostConfig.Binds[${i}]`)
+/** A container's networks (NetworkingConfig.EndpointsConfig), each where it may be. */
+const endpoints = (host: Host, gateway: Labels | null): Field => async (v, at) => {
+  if (isEmpty(v)) return undefined
+  if (!isObj(v)) throw new Refused('shape', at)
+  const out: Obj = {}
+  for (const [name, endpoint] of Object.entries(v)) {
+    await allowedNetwork(name, host, `${at}.${name}`, true, gateway)
+    out[name] = isEmpty(endpoint) ? {} : await read(endpoint, ENDPOINT, `${at}.${name}`)
   }
+  return out
+}
+
+/**
+ * The egress gateway, a closed shape: what compose sends for exactly its service (cap_drop ALL; cap_add NET_ADMIN,
+ * SETUID, SETGID; read_only; no-new-privileges; the two sysctls; its envoy.yaml bound read-only; its four addresses;
+ * restart unless-stopped; its sandbox's network and egress-net). Every other field is left out when empty and refused
+ * when it holds anything: no command, user, health check, stdin, volume, tmpfs or host name of Purgatorium's choosing
+ * runs or lands beside the gateway's rights.
+ */
+async function checkGatewayCreate(body: Obj, labels: Labels, host: Host): Promise<Obj> {
+  const kept = await read(body, {
+    Image: any, Labels: any, AttachStdout: oneOf(true), AttachStderr: oneOf(true),
+    // BASH_ENV or LD_PRELOAD would run a file of Purgatorium's with the gateway's rights
+    Env: (v, at) => {
+      if (isEmpty(v)) return undefined
+      const pairs = Array.isArray(v) ? v.map(e => (typeof e === 'string' ? /^([A-Z_]+)=(.*)$/s.exec(e) : null)) : [null]
+      if (pairs.some(m => !m || !IPV4.test(m[2])) || pairs.map(m => m![1]).sort().join() !== GATEWAY_ENV.join()) throw new Refused('gateway', at)
+      return v
+    },
+    HostConfig: object({
+      // Its own sandbox's envoy.yaml, and nothing over its files
+      Binds: async (v, at) => {
+        if (isEmpty(v)) return undefined
+        const sandboxes = await host.hostSandboxesDir()
+        const own = sandboxes && `${sandboxes}${labels[WORKING_DIR].slice(host.sandboxesDir.length)}/envoy.yaml`
+        const bind = Array.isArray(v) && v.length === 1 ? parseBind(v[0]) : null
+        if (!own || !bind || hostPath(bind.source) !== own || bind.target !== GATEWAY_FILE || bind.options.join() !== 'ro') throw new Refused('gateway', at)
+        await allowedBind(bind.source, true, host, at)
+        return v
+      },
+      NetworkMode: async (v, at) => { await allowedNetwork(v, host, at, false, labels); return v },
+      RestartPolicy: (v, at) => {
+        if (isEmpty(v)) return undefined
+        if (!isObj(v) || v.Name !== 'unless-stopped' || !isEmpty(v.MaximumRetryCount) || Object.keys(v).some(k => k !== 'Name' && k !== 'MaximumRetryCount')) throw new Refused('gateway', at)
+        return v
+      },
+      CapAdd: exactly(GATEWAY_CAPS, capName, 'capability'),
+      CapDrop: exactly(['ALL'], capName),
+      SecurityOpt: exactly(['no-new-privileges'], secName),
+      ReadonlyRootfs: oneOf(true),
+      Sysctls: (v, at) => {
+        if (isEmpty(v)) return undefined
+        if (!isObj(v) || Object.keys(v).length !== Object.keys(SYSCTLS).length) throw new Refused('gateway', at)
+        return sysctls(v, at)
+      },
+      // Its capabilities are the host's own, not a VM's or a user namespace's
+      Runtime: oneOf('runc'),
+      LogConfig: object({ Type: oneOf('json-file', 'local', 'none'), Config: any }),
+      // Compose sends [0, 0]; a size only matters to a terminal, which it has none of
+      ConsoleSize: (v, at) => { if (Array.isArray(v) && v.every(n => n === 0)) return undefined; if (!isEmpty(v)) throw new Refused('value', at); return undefined },
+    }),
+    NetworkingConfig: object({ EndpointsConfig: endpoints(host, labels) }),
+  }, '')
+  // What its shape needs, there and not only allowed
+  if (kept.Env === undefined) throw new Refused('gateway', 'Env')
+  const hc = isObj(kept.HostConfig) ? kept.HostConfig : {}
+  for (const key of ['Binds', 'NetworkMode', 'RestartPolicy', 'CapAdd', 'CapDrop', 'SecurityOpt', 'ReadonlyRootfs', 'Sysctls']) {
+    if (hc[key] === undefined) throw new Refused(key === 'CapAdd' ? 'capability' : 'gateway', `HostConfig.${key}`)
+  }
+  const net = isObj(kept.NetworkingConfig) && isObj(kept.NetworkingConfig.EndpointsConfig) ? kept.NetworkingConfig.EndpointsConfig : {}
+  const names = Object.keys(net)
+  if (names.length !== 2 || !names.includes(EGRESS_NETWORK) || !names.includes(String(hc.NetworkMode))) throw new Refused('gateway', 'NetworkingConfig.EndpointsConfig')
+  return kept
 }
 
 async function allowedVolume(name: string, host: Host, at: string): Promise<void> {
@@ -281,7 +356,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
   const runtime = typeof hostConfig.Runtime === 'string' ? hostConfig.Runtime : ''
   const kata = runtime === 'kata'
   const image = body.Image
-  const gateway = isGateway(labels, image) ? labels : null
+  if (isGateway(labels, image)) return checkGatewayCreate(body, labels, host)
 
   const hostSpec: Spec = {
     // Resources and behaviour: nothing here reaches outside the container
@@ -292,23 +367,14 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
     ConsoleSize: any, Tmpfs: any, BlkioWeight: any,
     OomScoreAdj: (v, at) => { if (typeof v !== 'number' || v < 0) throw new Refused('value', at); return v },
     IpcMode: oneOf('private'), CgroupnsMode: oneOf('private'),
-    // The gateway's capabilities are the host's own, not a VM's or a user namespace's
-    Runtime: gateway ? oneOf('runc') : oneOf('runc', 'sysbox-runc', 'kata'),
-    NetworkMode: async (v, at) => { await allowedNetwork(v, host, at, false, gateway); return v },
+    Runtime: oneOf('runc', 'sysbox-runc', 'kata'),
+    NetworkMode: async (v, at) => { await allowedNetwork(v, host, at, false, null); return v },
     LogConfig: object({ Type: oneOf('json-file', 'local', 'none'), Config: any }),
-    Sysctls: (v, at) => {
-      if (isEmpty(v)) return undefined
-      if (!isObj(v)) throw new Refused('shape', at)
-      for (const [key, value] of Object.entries(v)) {
-        if (!Object.prototype.hasOwnProperty.call(SYSCTLS, key) || SYSCTLS[key] !== value) throw new Refused('sysctl', `${at}.${key}`)
-      }
-      return v
-    },
+    Sysctls: sysctls,
     CapDrop: any,
     CapAdd: (v, at) => {
       if (isEmpty(v)) return undefined
       if (!Array.isArray(v)) throw new Refused('shape', at)
-      if (gateway) { if (v.some(c => !GATEWAY_CAPS.includes(capName(c)))) throw new Refused('capability', at); return v }
       if (kata) return v
       const sysAdminHelper = helper !== null && SYS_ADMIN_HELPERS[helper] !== undefined && SYS_ADMIN_HELPERS[helper] === image
       if (!sysAdminHelper || v.some(c => capName(c) !== 'SYS_ADMIN')) throw new Refused('capability', at)
@@ -367,7 +433,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
     },
   }
 
-  const kept = await read(body, {
+  return read(body, {
     Hostname: any, Domainname: any, User: any, AttachStdin: any, AttachStdout: any, AttachStderr: any, Tty: any,
     OpenStdin: any, StdinOnce: any, Env: any, Cmd: any, Entrypoint: any, Image: any, WorkingDir: any, Labels: any,
     StopSignal: any, StopTimeout: any, Healthcheck: any, NetworkDisabled: any, ExposedPorts: any, Shell: any,
@@ -375,21 +441,8 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
     // Anonymous volumes: container paths only
     Volumes: (v, at) => { if (isEmpty(v)) return undefined; if (!isObj(v) || Object.values(v).some(x => !isEmpty(x))) throw new Refused('shape', at); return v },
     HostConfig: object(hostSpec),
-    NetworkingConfig: object({
-      EndpointsConfig: async (v, at) => {
-        if (isEmpty(v)) return undefined
-        if (!isObj(v)) throw new Refused('shape', at)
-        const out: Obj = {}
-        for (const [name, endpoint] of Object.entries(v)) {
-          await allowedNetwork(name, host, `${at}.${name}`, true, gateway)
-          out[name] = isEmpty(endpoint) ? {} : await read(endpoint, ENDPOINT, `${at}.${name}`)
-        }
-        return out
-      },
-    }),
+    NetworkingConfig: object({ EndpointsConfig: endpoints(host, null) }),
   }, '')
-  if (gateway) checkGateway(kept)
-  return kept
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

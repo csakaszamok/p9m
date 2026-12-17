@@ -81,8 +81,9 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     const found = await container(o, route.id!)
     if ('answer' in found) return found
     ownStack = await allowedContainer(o, found.labels, route)
-    // A command in the gateway would run with its capabilities
-    if (route.body === 'exec' && isGateway(found.labels, found.image)) throw new Refused('gateway', 'container')
+    // A command in the gateway would run with its capabilities; and nothing attaches to it (exec and attach are the
+    // container calls that carry a body or turn into a stream)
+    if ((route.body === 'exec' || route.upgrade) && isGateway(found.labels, found.image)) throw new Refused('gateway', 'container')
     path = `/containers/${found.id}${route.rest}`
   } else if (route.target === 'exec') {
     const answer = await dockerGet(o.upstream, `/exec/${route.id!}/json`)
