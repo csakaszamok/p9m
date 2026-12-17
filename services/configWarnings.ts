@@ -6,6 +6,8 @@ import { backupWarnings } from './backup/config'
 import { parseKeep } from './audit/retention'
 import { parseSyslogUrl } from './audit/syslog'
 import { modeOf } from './dockerFilter/p9mProxy'
+import { isAddress, parseTarget } from './egress/addresses'
+import { egressNet } from './egress/gateways'
 
 /**
  * Local-dev defaults that must not survive into a publicly reachable
@@ -97,4 +99,18 @@ export function insecureConfigErrors(env: NodeJS.ProcessEnv = process.env): stri
     errors.push('ADMIN_PASSWORD is the example value; set a strong ADMIN_PASSWORD (or ADMIN_LOGIN=off to turn the admin sign-in off).')
   }
   return errors
+}
+
+/**
+ * The egress firewall's settings: a bad EGRESS_NET (no sandbox gets a gateway), and HOST_ADDRESSES entries that are not
+ * an IPv4 address or range without a port (left out: those addresses are not kept private).
+ */
+export function egressWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
+  const warnings = [...egressNet(env).warnings]
+  const bad = (env.HOST_ADDRESSES ?? '').split(',').map(e => e.trim()).filter(Boolean).filter(e => {
+    const t = parseTarget(e)
+    return !t || t.port !== undefined || !isAddress(t.host)
+  })
+  if (bad.length) warnings.push(`WARNING: HOST_ADDRESSES: left out, not an IPv4 address or range without a port: ${bad.join(', ')}. They are not kept for the admin: an owner could allow such an address of the host like any other.`)
+  return warnings
 }

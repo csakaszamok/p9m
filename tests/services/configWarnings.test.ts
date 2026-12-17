@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings } from '../../services/configWarnings'
+import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings } from '../../services/configWarnings'
 
 describe('backups', () => {
   it('warns when a repository has no password', () => {
@@ -190,5 +190,24 @@ describe('auditWarnings', () => {
   })
   it('says when the log is off', () => {
     expect(auditWarnings({ AUDIT_LOG: 'off' })).toEqual(['WARNING: AUDIT_LOG is off: nothing records who does what on this server.'])
+  })
+})
+
+describe('egressWarnings', () => {
+  it('none by default, and for good addresses and ranges', () => {
+    expect(egressWarnings({})).toEqual([])
+    expect(egressWarnings({ EGRESS_NET: '10.99', HOST_ADDRESSES: '203.0.113.7, 198.51.100.0/24' })).toEqual([])
+  })
+  it('a bad EGRESS_NET: one warning that nothing is filtered', () => {
+    const w = egressWarnings({ EGRESS_NET: '192.168' })
+    expect(w).toHaveLength(1)
+    expect(w[0]).toMatch(/EGRESS_NET/)
+  })
+  it('a HOST_ADDRESSES entry that is not an address or range, or has a port: named and left out', () => {
+    const w = egressWarnings({ HOST_ADDRESSES: '203.0.113.7,host.example.com,1.2.3.4:22,300.1.1.1,0.0.0.0/0' })
+    expect(w).toHaveLength(1)
+    expect(w[0]).toMatch(/HOST_ADDRESSES/)
+    for (const bad of ['host.example.com', '1.2.3.4:22', '300.1.1.1', '0.0.0.0/0']) expect(w[0]).toContain(bad)
+    expect(w[0]).not.toContain('203.0.113.7')
   })
 })

@@ -1,0 +1,263 @@
+import dgram from 'node:dgram'
+import dns from 'node:dns'
+import net from 'node:net'
+import path from 'node:path'
+import * as grpc from '@grpc/grpc-js'
+import * as loader from '@grpc/proto-loader'
+import { normalName } from './addresses'
+import { decide, type Connection } from './decide'
+import { MAX_QUERY, answer, truncated } from './dns'
+import { PORTS } from './envoyConfig'
+import { egressNet, firewallOn, sandboxAt, setEgressAddress } from './gateways'
+import { insideServer } from './inside'
+import { namesFor, noteConnection, noteRefused, rememberNames } from './seen'
+import { policyOf } from './settings'
+
+/**
+ * Purgatorium's side of the gateways, on its address on egress-net only: the decision for every connection (gRPC
+ * ext_authz), the connection log (gRPC access log), DNS (UDP and TCP) and the page a sandbox sees. Everything here
+ * comes from a gateway serving a sandbox that may be hostile: which sandbox asks is only the gateway's address, never
+ * anything in what it sends; whatever fails refuses.
+ */
+
+export type EgressPorts = typeof PORTS
+export interface EgressDeps {
+  /** The addresses of a TLS name decide wants looked up again */
+  lookup?: (host: string) => Promise<string[]>
+  /** Asks the upstream resolver a DNS packet */
+  resolve?: (q: Buffer) => Promise<Buffer>
+}
+export interface EgressServers { ports: EgressPorts; close(): Promise<void> }
+type SelfInspect = () => Promise<{ NetworkSettings?: { Networks?: Record<string, { IPAddress?: string }> } }>
+
+const EGRESS_NETWORK = 'egress-net'
+const ALLOW = { status: { code: 0 } }
+// PERMISSION_DENIED: Envoy closes the connection
+const DENY = { status: { code: 7 } }
+const LOOKUP_MS = 1500
+const MAX_LOG_ENTRIES = 1000
+const MAX_UDP_ANSWER = 1232
+const MAX_IN_FLIGHT = 1000
+const TCP_IDLE_MS = 10_000
+
+const protoFile = (f: string) => path.join(process.cwd(), 'services', 'egress', 'proto', f)
+const load = (f: string): any => grpc.loadPackageDefinition(loader.loadSync(protoFile(f), { keepCase: true, longs: Number, enums: String, defaults: false, oneofs: true }))
+
+/** The peer's IPv4 address from grpc-js's "address:port" */
+export function peerIp(peer: string): string | null {
+  if (typeof peer !== 'string') return null
+  const p = peer.replace(/^ipv4:/, '')
+  const i = p.lastIndexOf(':')
+  if (i <= 0) return null
+  let host = p.slice(0, i).replace(/^\[(.*)\]$/, '$1')
+  if (host.startsWith('::ffff:')) host = host.slice(7)
+  return host
+}
+
+async function defaultLookup(host: string): Promise<string[]> {
+  return new dns.promises.Resolver({ timeout: LOOKUP_MS, tries: 1 }).resolve4(host)
+}
+
+/** One connection's decision for the sandbox whose gateway asks; true: it passes. */
+async function check(peer: string, req: unknown, lookup: (host: string) => Promise<string[]>): Promise<boolean> {
+  const name = sandboxAt(peerIp(peer) ?? '')
+  if (!name) return false
+  const a = (req as any)?.attributes
+  const d = a?.destination?.address?.socket_address
+  const ip = d?.address
+  const port = d?.port_value
+  const sni = typeof a?.tls_session?.sni === 'string' && a.tls_session.sni !== '' ? a.tls_session.sni : undefined
+  const p = policyOf(name)
+  const c: Connection = { ip, port, ...(sni !== undefined ? { sni } : {}), names: namesFor(name, ip) }
+  let v = decide(c, p, new Date())
+  if ('lookup' in v) {
+    let ips: string[] = []
+    try { ips = await lookup(v.lookup) } catch { /* not resolved: no names */ }
+    if (Array.isArray(ips) && ips.length) rememberNames(name, v.lookup, ips)
+    c.names = namesFor(name, ip)
+    c.looked = true
+    v = decide(c, p, new Date())
+  }
+  if ('pass' in v && v.pass) return true
+  if ('pass' in v) {
+    const host = (sni !== undefined ? normalName(sni) : null) ?? c.names[c.names.length - 1] ?? ip
+    noteRefused(name, { host, port }, v.reason)
+  }
+  return false
+}
+
+/** One closed connection of the log: its bytes, under the name remembered for its address, or the address. */
+function logged(name: string, e: unknown): void {
+  const x = e as any
+  const up = x?.common_properties?.upstream_remote_address?.socket_address
+  // Never connected (refused, or failed): no destination
+  if (!up || typeof up.address !== 'string' || up.address === '') return
+  const names = namesFor(name, up.address)
+  noteConnection(name, {
+    host: names[names.length - 1] ?? up.address,
+    port: up.port_value,
+    sent: Number(x?.connection_properties?.received_bytes ?? 0),
+    received: Number(x?.connection_properties?.sent_bytes ?? 0),
+  })
+}
+
+function listen(server: net.Server, address: string, port: number): Promise<number> {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(port, address, () => { server.off('error', reject); resolve((server.address() as net.AddressInfo).port) })
+  })
+}
+
+function bindGrpc(server: grpc.Server, address: string, port: number): Promise<number> {
+  return new Promise((resolve, reject) => server.bindAsync(`${address}:${port}`, grpc.ServerCredentials.createInsecure(), (err, p) => err ? reject(err) : resolve(p)))
+}
+
+/** Every listener, on this address only. Ports 0 (tests): any free one, as returned. */
+export async function serveEgress(address: string, ports: EgressPorts = PORTS, deps: EgressDeps = {}): Promise<EgressServers> {
+  const lookup = deps.lookup ?? defaultLookup
+  const resolveDns = deps.resolve
+  const closers: Array<() => Promise<void>> = []
+  const close = async () => { for (const c of closers.reverse()) await c().catch(() => {}) }
+  try {
+    const authz = new grpc.Server({ 'grpc.max_receive_message_length': 64 * 1024 })
+    authz.addService(load('authz.proto').envoy.service.auth.v3.Authorization.service, {
+      Check: (call: grpc.ServerUnaryCall<unknown, unknown>, cb: grpc.sendUnaryData<unknown>) => {
+        check(call.getPeer(), call.request, lookup)
+          .then(ok => cb(null, ok ? ALLOW : DENY))
+          .catch(err => { console.error(`[egress] a check failed (${err instanceof Error ? err.message : err}): refused`); cb(null, DENY) })
+      },
+    })
+    const authzPort = await bindGrpc(authz, address, ports.authz)
+    closers.push(() => new Promise(r => authz.tryShutdown(() => r())))
+
+    const log = new grpc.Server({ 'grpc.max_receive_message_length': 1024 * 1024 })
+    log.addService(load('als.proto').envoy.service.accesslog.v3.AccessLogService.service, {
+      StreamAccessLogs: (call: grpc.ServerReadableStream<unknown, unknown>, cb: grpc.sendUnaryData<unknown>) => {
+        const ip = peerIp(call.getPeer())
+        call.on('error', () => {})
+        if (!ip || !sandboxAt(ip)) { cb({ code: grpc.status.PERMISSION_DENIED, details: 'not a gateway' }); return }
+        call.on('data', (msg: unknown) => {
+          try {
+            // Asked again for every message: the address may have changed hands since the stream opened
+            const name = sandboxAt(ip)
+            const entries = (msg as any)?.tcp_logs?.log_entry
+            if (!name || !Array.isArray(entries)) return
+            for (const e of entries.slice(0, MAX_LOG_ENTRIES)) logged(name, e)
+          } catch (err) {
+            console.error(`[egress] a connection log entry failed (${err instanceof Error ? err.message : err})`)
+          }
+        })
+        call.on('end', () => cb(null, {}))
+      },
+    })
+    const logPort = await bindGrpc(log, address, ports.log)
+    closers.push(() => new Promise(r => log.tryShutdown(() => r())))
+
+    let inFlight = 0
+    const dnsAnswer = async (name: string, q: Buffer): Promise<Buffer> => {
+      if (inFlight >= MAX_IN_FLIGHT) return Buffer.alloc(0)
+      inFlight++
+      try { return await answer(name, q, resolveDns) } finally { inFlight-- }
+    }
+
+    const udp = dgram.createSocket('udp4')
+    udp.on('error', err => console.error(`[egress] DNS (UDP): ${err.message}`))
+    udp.on('message', (msg, from) => {
+      if (msg.length > MAX_QUERY) return
+      const name = sandboxAt(from.address)
+      if (!name) return
+      void dnsAnswer(name, msg).then(b => {
+        if (b.length) udp.send(b.length > MAX_UDP_ANSWER ? truncated(msg) : b, from.port, from.address)
+      }).catch(() => {})
+    })
+    const udpPort = await new Promise<number>((resolve, reject) => {
+      udp.once('error', reject)
+      udp.bind({ address, port: ports.dns }, () => { udp.off('error', reject); resolve(udp.address().port) })
+    })
+    closers.push(() => new Promise(r => udp.close(() => r())))
+
+    const tcp = net.createServer(sock => {
+      const from = sock.remoteAddress ?? ''
+      sock.on('error', () => {})
+      if (!sandboxAt(from)) { sock.destroy(); return }
+      sock.setTimeout(TCP_IDLE_MS, () => sock.destroy())
+      let buf = Buffer.alloc(0)
+      let busy = false
+      const pump = async () => {
+        if (busy) return
+        busy = true
+        try {
+          while (buf.length >= 2 && !sock.destroyed) {
+            const len = buf.readUInt16BE(0)
+            if (len > MAX_QUERY) { sock.destroy(); return }
+            if (buf.length < 2 + len) return
+            const q = buf.subarray(2, 2 + len)
+            buf = buf.subarray(2 + len)
+            const name = sandboxAt(from)
+            const b = name ? await dnsAnswer(name, q) : Buffer.alloc(0)
+            if (!b.length) { sock.destroy(); return }
+            const head = Buffer.alloc(2)
+            head.writeUInt16BE(b.length)
+            sock.write(Buffer.concat([head, b]))
+          }
+        } catch { sock.destroy() } finally { busy = false }
+      }
+      sock.on('data', (d: Buffer) => {
+        buf = Buffer.concat([buf, d])
+        // A few questions may wait; more is no DNS client
+        if (buf.length > 4 * (2 + MAX_QUERY)) { sock.destroy(); return }
+        void pump()
+      })
+    })
+    tcp.maxConnections = 256
+    // The same port as UDP (53; with port 0 in tests, the one UDP got)
+    await listen(tcp, address, udpPort)
+    closers.push(() => new Promise(r => tcp.close(() => r())))
+
+    const inside = insideServer()
+    const insidePort = await listen(inside, address, ports.inside)
+    closers.push(() => new Promise(r => { inside.closeAllConnections(); inside.close(() => r()) }))
+
+    return { ports: { authz: authzPort, log: logPort, inside: insidePort, dns: udpPort }, close }
+  } catch (err) {
+    await close()
+    throw err
+  }
+}
+
+/** Purgatorium's address on egress-net (as internalListenAddress finds its own); null when it is not there. */
+async function egressAddress(inspect?: SelfInspect): Promise<string | null> {
+  try {
+    const self = await (inspect ?? (async () => {
+      const [{ default: Dockerode }, { selfContainerId }] = await Promise.all([import('dockerode'), import('../selfContainer')])
+      return new Dockerode({ socketPath: '/var/run/docker.sock' }).getContainer(selfContainerId()).inspect()
+    }))()
+    return self.NetworkSettings?.Networks?.[EGRESS_NETWORK]?.IPAddress || null
+  } catch { return null }
+}
+
+/**
+ * Listens on Purgatorium's address on egress-net, the one EGRESS_NET gives it. Not there (an old docker-compose.yml,
+ * not in Docker), a bad EGRESS_NET or EGRESS_FIREWALL=off: nothing listens and egressActive() is false, so no sandbox
+ * gets a gateway.
+ */
+export async function startEgressServer(opts: { inspect?: SelfInspect; serve?: (address: string) => Promise<EgressServers> } = {}): Promise<void> {
+  setEgressAddress(null)
+  if (!firewallOn()) { console.log('[egress] EGRESS_FIREWALL=off: no sandbox gets an egress gateway'); return }
+  // configWarnings says why
+  const n = egressNet()
+  if (n.warnings.length) return
+  const address = await egressAddress(opts.inspect)
+  if (address !== n.purgatorium) {
+    console.warn(`[egress] WARNING: ${address ? `on ${EGRESS_NETWORK} at ${address}, not ${n.purgatorium} (EGRESS_NET)` : `not on the ${EGRESS_NETWORK} network`}: no sandbox gets an egress gateway, nothing the sandboxes send out is filtered. Use the docker-compose.yml of this release.`)
+    return
+  }
+  setEgressAddress(address)
+  try {
+    await (opts.serve ?? (a => serveEgress(a)))(address)
+    console.log(`[egress] answering the gateways on ${address}`)
+  } catch (err) {
+    // Active all the same: the gateways get no answer, so nothing new gets out
+    console.error(`[egress] could not listen on ${address} (${err instanceof Error ? err.message : err}): no sandbox can open a connection`)
+  }
+}

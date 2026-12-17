@@ -1,0 +1,137 @@
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-egress-gateways-'))
+vi.stubEnv('SANDBOXES_DIR', root)
+vi.stubEnv('EGRESS_SETTINGS_FILE', path.join(root, 'egress.json'))
+afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+
+const restarted: string[] = []
+vi.mock('../../../services/docker', () => ({ restartIfRunning: async (n: string) => { restarted.push(n) } }))
+
+const g = await import('../../../services/egress/gateways')
+const { writeState } = await import('../../../services/egress/state')
+const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
+
+const compose = (ip: string, subnet = '10.213.0.0/28') =>
+  `services:\n  egress:\n    networks:\n      egress-net: { ipv4_address: ${ip} }\nnetworks:\n  default:\n    ipam:\n      config:\n        - subnet: ${subnet}\n`
+const put = (name: string, text: string) => {
+  fs.mkdirSync(path.join(root, 'admin', name), { recursive: true })
+  fs.writeFileSync(path.join(root, 'admin', name, 'docker-compose.yml'), text)
+}
+let clock = Date.parse('2026-12-17T00:00:00Z')
+/** The address index is read again after a second */
+const later = () => { clock += 2000; vi.setSystemTime(clock) }
+
+beforeEach(() => {
+  fs.rmSync(path.join(root, 'admin'), { recursive: true, force: true })
+  forgetSandboxDir()
+  vi.useFakeTimers({ toFake: ['Date'] })
+  later()
+  restarted.length = 0
+})
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+describe('egressNet', () => {
+  it('the subnet, the bridge and our address', () => {
+    expect(g.egressNet({})).toEqual({ subnet: '10.214.0.0/16', via: '10.214.0.1', purgatorium: '10.214.0.2', warnings: [] })
+  })
+  it('a bad EGRESS_NET is a warning, not a throw', () => {
+    const n = g.egressNet({ EGRESS_NET: '192.168' })
+    expect(n.warnings).toHaveLength(1)
+    expect(n.warnings[0]).toMatch(/EGRESS_NET/)
+    expect(n.subnet).toBe('')
+  })
+})
+
+describe('sandboxAt', () => {
+  it('the sandbox whose gateway has that address', () => {
+    put('p9m-a', compose('10.214.1.0'))
+    put('p9m-b', compose('10.214.1.1'))
+    expect(g.sandboxAt('10.214.1.0')).toBe('p9m-a')
+    expect(g.sandboxAt('10.214.1.1')).toBe('p9m-b')
+    expect(g.sandboxAt('10.214.1.2')).toBeNull()
+    expect(g.sandboxAt('::ffff:10.214.1.0')).toBe('p9m-a')
+    for (const bad of ['', 'x', '10.214.1.0/32', undefined as unknown as string]) expect(g.sandboxAt(bad)).toBeNull()
+  })
+  it('follows a compose file that changes or goes', () => {
+    put('p9m-a', compose('10.214.1.0'))
+    expect(g.sandboxAt('10.214.1.0')).toBe('p9m-a')
+    later()
+    put('p9m-a', compose('10.214.1.10'))
+    later()
+    expect(g.sandboxAt('10.214.1.0')).toBeNull()
+    expect(g.sandboxAt('10.214.1.10')).toBe('p9m-a')
+    fs.rmSync(path.join(root, 'admin', 'p9m-a'), { recursive: true })
+    later()
+    expect(g.sandboxAt('10.214.1.10')).toBeNull()
+  })
+  it('two files with one address: nobody, and a log line', () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    put('p9m-a', compose('10.214.1.0'))
+    put('p9m-b', compose('10.214.1.0'))
+    expect(g.sandboxAt('10.214.1.0')).toBeNull()
+    expect(log).toHaveBeenCalledTimes(1)
+    expect(String(log.mock.calls[0])).toMatch(/p9m-a.*p9m-b|p9m-b.*p9m-a/)
+  })
+})
+
+describe('addressesOf', () => {
+  it("the sandbox's gateway and socat on its own network", () => {
+    put('p9m-a', compose('10.214.1.0', '10.213.0.32/28'))
+    expect(g.addressesOf('p9m-a')).toEqual({ gateway: '10.213.0.35', socat: '10.213.0.36' })
+    expect(g.addressesOf('p9m-none')).toBeNull()
+  })
+})
+
+describe('freeEgressIp', () => {
+  it('the first address from .1.0 up that no compose file holds', () => {
+    expect(g.freeEgressIp()).toBe('10.214.1.0')
+    put('p9m-a', compose('10.214.1.0'))
+    put('p9m-b', compose('10.214.1.2'))
+    expect(g.freeEgressIp()).toBe('10.214.1.1')
+  })
+  it('sees a file written just now (no cached index)', () => {
+    expect(g.sandboxAt('10.214.1.0')).toBeNull()
+    put('p9m-a', compose('10.214.1.0'))
+    expect(g.freeEgressIp()).toBe('10.214.1.1')
+  })
+})
+
+describe('applyMode', () => {
+  const file = () => path.join(root, 'admin', 'p9m-a', 'envoy.yaml')
+  beforeEach(() => put('p9m-a', compose('10.214.1.0')))
+
+  it('writes envoy.yaml; restarts the gateway only when it changed', async () => {
+    writeState('p9m-a', { mode: 'block', baseList: true, gateway: true, entries: [] })
+    await g.applyMode('p9m-a')
+    const first = fs.readFileSync(file(), 'utf8')
+    expect(first).toMatch(/ON_DOWNSTREAM_DATA/)
+    expect(first).toMatch(/10\.214\.0\.2/)
+    expect(restarted).toEqual(['p9m-a-egress'])
+    await g.applyMode('p9m-a')
+    expect(restarted).toEqual(['p9m-a-egress'])
+    writeState('p9m-a', { mode: 'monitor', baseList: true, gateway: true, entries: [] })
+    await g.applyMode('p9m-a')
+    expect(fs.readFileSync(file(), 'utf8')).not.toBe(first)
+    expect(restarted).toEqual(['p9m-a-egress', 'p9m-a-egress'])
+  })
+  it('monitor mode: private ranges, the host and the never list still wait; private open lets private ones connect at once', async () => {
+    writeState('p9m-a', { mode: 'monitor', baseList: true, gateway: true, entries: [] })
+    await g.applyMode('p9m-a')
+    const text = fs.readFileSync(file(), 'utf8')
+    expect(text).toMatch(/address_prefix: 192\.168\.0\.0\s+prefix_len: 16/)
+    expect(text).toMatch(/address_prefix: 169\.254\.0\.0/)
+    writeState('p9m-a', { mode: 'monitor', privateOpen: true, baseList: true, gateway: true, entries: [] })
+    await g.applyMode('p9m-a')
+    const open = fs.readFileSync(file(), 'utf8')
+    expect(open).not.toMatch(/address_prefix: 192\.168\.0\.0\s+prefix_len: 16/)
+    // the metadata range is on the never list
+    expect(open).toMatch(/address_prefix: 169\.254\.0\.0/)
+  })
+  it('throws for a sandbox that is not there', async () => {
+    await expect(g.applyMode('p9m-none')).rejects.toThrow()
+  })
+})

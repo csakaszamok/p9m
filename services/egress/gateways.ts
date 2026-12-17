@@ -1,0 +1,141 @@
+import fs from 'fs'
+import path from 'path'
+import { listSandboxDirs, sandboxDir } from '../sandboxPaths'
+import { readSandboxFileIfAny, writeSandboxFileAtomic } from '../sandboxFs'
+import { PRIVATE_RANGES, isAddress } from './addresses'
+import { GATEWAY_SERVICE, gatewayIpIn, sandboxAddressesIn } from './compose'
+import { envoyConfig } from './envoyConfig'
+import { egressNet as readNet } from './net'
+import { policyOf } from './settings'
+
+/** Where Envoy's configuration is kept, in the sandbox's directory; the gateway mounts it read-only */
+export const ENVOY_FILE = 'envoy.yaml'
+
+export interface EgressNetSetting { subnet: string; via: string; purgatorium: string; warnings: string[] }
+
+/** egress-net from EGRESS_NET (net.ts); a bad one is a warning and empty values, never a throw. */
+export function egressNet(env: NodeJS.ProcessEnv = process.env): EgressNetSetting {
+  try {
+    const n = readNet(env)
+    return { subnet: n.cidr, via: n.bridge, purgatorium: n.purgatorium, warnings: [] }
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err)
+    return { subnet: '', via: '', purgatorium: '', warnings: [`WARNING: ${why}: no sandbox gets an egress gateway, nothing the sandboxes send out is filtered. Set EGRESS_NET (or remove it) and restart.`] }
+  }
+}
+
+export const firewallOn = (env: NodeJS.ProcessEnv = process.env) => (env.EGRESS_FIREWALL ?? '').trim().toLowerCase() !== 'off'
+
+// Purgatorium's address on egress-net, once startEgressServer found it there
+let onEgressNet: string | null = null
+
+/** Only for startEgressServer: where it listens, or null when it does not. */
+export function setEgressAddress(address: string | null): void {
+  onEgressNet = address
+}
+
+/** EGRESS_FIREWALL is not off, EGRESS_NET is good, and this container is on egress-net at its address. */
+export function egressActive(): boolean {
+  return firewallOn() && egressNet().warnings.length === 0 && onEgressNet !== null
+}
+
+const plainIp = (v: unknown): v is string => typeof v === 'string' && !v.includes('/') && isAddress(v)
+
+interface Parsed { key: string; egress: string | null; addresses: { gateway: string; socat: string } | null }
+// Per sandbox directory, read again only when its compose file changed
+const parsed = new Map<string, Parsed>()
+
+function composeOf(dir: string): Parsed | null {
+  let st: fs.Stats
+  try { st = fs.statSync(path.join(dir, 'docker-compose.yml')) } catch { parsed.delete(dir); return null }
+  const key = `${st.ino}:${st.size}:${st.mtimeMs}`
+  const hit = parsed.get(dir)
+  if (hit?.key === key) return hit
+  const text = readSandboxFileIfAny(dir, 'docker-compose.yml')
+  const p: Parsed = { key, egress: text === null ? null : gatewayIpIn(text), addresses: text === null ? null : sandboxAddressesIn(text) }
+  parsed.set(dir, p)
+  return p
+}
+
+/** Gateway address → the sandboxes whose compose file names it */
+function scan(): Map<string, string[]> {
+  const byIp = new Map<string, string[]>()
+  const dirs = listSandboxDirs()
+  const live = new Set(dirs.map(e => e.dir))
+  for (const d of parsed.keys()) if (!live.has(d)) parsed.delete(d)
+  for (const e of dirs) {
+    const ip = composeOf(e.dir)?.egress
+    if (ip) byIp.set(ip, [...(byIp.get(ip) ?? []), e.name])
+  }
+  return byIp
+}
+
+// Every connection asks: the directories are listed again at most once a second
+const INDEX_MS = 1000
+let index: { at: number; byIp: Map<string, string[]> } | null = null
+const clashes = new Set<string>()
+
+/** A compose file was written: read them again at the next question. */
+export function forgetGateways(): void {
+  index = null
+}
+
+/** The sandbox whose gateway has this address on egress-net; null for none, and for more than one (a log line). */
+export function sandboxAt(ip: string): string | null {
+  if (typeof ip !== 'string') return null
+  const a = ip.startsWith('::ffff:') ? ip.slice(7) : ip
+  if (!plainIp(a)) return null
+  const now = Date.now()
+  if (!index || now - index.at >= INDEX_MS || now < index.at) index = { at: now, byIp: scan() }
+  const names = index.byIp.get(a) ?? []
+  if (names.length === 1) return names[0]
+  if (names.length > 1) {
+    const key = `${a} ${[...names].sort().join(' ')}`
+    if (!clashes.has(key)) {
+      if (clashes.size >= 1000) clashes.clear()
+      clashes.add(key)
+      console.error(`[egress] ${a} is the gateway address of more than one sandbox (${[...names].sort().join(', ')}): everything from it is refused`)
+    }
+  }
+  return null
+}
+
+/** The sandbox's gateway (.3) and socat (.4) on its own network, from its compose file; null when it has none. */
+export function addressesOf(name: string): { gateway: string; socat: string } | null {
+  const dir = sandboxDir(name)
+  return dir ? composeOf(dir)?.addresses ?? null : null
+}
+
+/** The first address from <EGRESS_NET>.1.0 up that no compose file holds; the caller holds sandbox.ts's subnetLock. */
+export function freeEgressIp(): string {
+  const n = egressNet()
+  if (n.warnings.length) throw new Error(n.warnings[0])
+  const used = new Set(listSandboxDirs().map(e => composeOf(e.dir)?.egress).filter(Boolean))
+  const two = n.via.split('.').slice(0, 2).join('.')
+  for (let c = 1; c <= 255; c++) {
+    for (let d = 0; d <= 255; d++) {
+      if (c === 255 && d === 255) break
+      const ip = `${two}.${c}.${d}`
+      if (!used.has(ip)) return ip
+    }
+  }
+  throw new Error('No free gateway address on egress-net')
+}
+
+/** Writes the sandbox's envoy.yaml from its mode; when that changed, restarts its gateway if it runs. */
+export async function applyMode(name: string): Promise<void> {
+  const dir = sandboxDir(name)
+  if (!dir) throw new Error(`Sandbox not found: ${name}`)
+  const n = egressNet()
+  if (n.warnings.length) throw new Error(n.warnings[0])
+  const p = policyOf(name)
+  // In monitor mode what may still be refused waits for the decision: private ranges (unless private open), the
+  // host's addresses, the never list's ranges
+  const careful = [...new Set([...(p.privateOpen ? [] : PRIVATE_RANGES), ...p.hostRanges, ...p.never.filter(r => isAddress(r))])]
+  const text = envoyConfig({ mode: p.mode, privateOpen: p.privateOpen, careful }, n.purgatorium)
+  if (readSandboxFileIfAny(dir, ENVOY_FILE) === text) return
+  // Envoy runs as a plain user: readable by all, nothing secret in it
+  writeSandboxFileAtomic(dir, ENVOY_FILE, text, 0o644)
+  const { restartIfRunning } = await import('../docker')
+  await restartIfRunning(`${name}-${GATEWAY_SERVICE}`)
+}

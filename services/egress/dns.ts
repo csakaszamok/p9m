@@ -1,0 +1,181 @@
+import crypto from 'node:crypto'
+import dgram from 'node:dgram'
+import dns from 'node:dns'
+import net from 'node:net'
+import packet from 'dns-packet'
+import { sandboxDir } from '../sandboxPaths'
+import { ownHosts } from '../uiHost'
+import { findSandboxDirByHost } from '../wake'
+import { PRIVATE_RANGES, inRanges, isAddress, nameMatches, normalName } from './addresses'
+import { decideName } from './decide'
+import { addressesOf } from './gateways'
+import { noteRefused, rememberNames } from './seen'
+import { policyOf } from './settings'
+
+/**
+ * Every DNS question a sandbox asks, whatever server it names, comes here through its gateway. A name it may not
+ * resolve is refused without asking anyone outside, so its questions cannot carry data out.
+ */
+
+/** The page a sandbox sees at http://egress.p9m: answered with its gateway's address */
+export const INSIDE_NAME = 'egress.p9m'
+/** A question is one name: far less than this. Larger packets get no answer. */
+export const MAX_QUERY = 512
+const UPSTREAM_MS = 2000
+const MAX_ANSWER = 65535
+const EMPTY = Buffer.alloc(0)
+const NOERROR = 0, SERVFAIL = 2, REFUSED = 5
+/** Not asked of anyone: the sandbox has no IPv6, and HTTPS / SVCB records would hide the name inside TLS */
+const EMPTY_TYPES = new Set(['AAAA', 'UNKNOWN_64', 'UNKNOWN_65'])
+
+/** This server's own names (the UI, the users' host, the registry, the Hub, every sandbox's app, Docker and TCP addresses, a granted app name): the sandbox reaches them through its own socat. */
+export function ownAddress(host: string): boolean {
+  const h = normalName(host)
+  if (h === null) return false
+  return ownHosts().includes(h) || findSandboxDirByHost(h) !== null
+}
+
+function reply(q: packet.Packet, rcode: number, answers: packet.Answer[] = []): Buffer {
+  const rd = (q.flags ?? 0) & packet.RECURSION_DESIRED
+  return packet.encode({ type: 'response', id: q.id, flags: rd | packet.RECURSION_AVAILABLE | rcode, questions: q.questions, answers })
+}
+
+/** REFUSED with the query's id and nothing else: when even reading it back failed */
+function bareRefused(query: Buffer): Buffer {
+  const b = Buffer.alloc(12)
+  query.copy(b, 0, 0, 2)
+  b.writeUInt16BE(0x8000 | REFUSED, 2)
+  return b
+}
+
+/** Too large for UDP: the header and the question with TC set, so that the client asks again over TCP. */
+export function truncated(query: Buffer): Buffer {
+  try {
+    const q = packet.decode(query)
+    return packet.encode({ type: 'response', id: q.id, flags: ((q.flags ?? 0) & packet.RECURSION_DESIRED) | packet.RECURSION_AVAILABLE | packet.TRUNCATED_RESPONSE, questions: q.questions })
+  } catch { return bareRefused(query) }
+}
+
+/** The address of a reverse name (d.c.b.a.in-addr.arpa); null for anything else under in-addr.arpa */
+function reverseOf(host: string): string | null {
+  const parts = host.split('.').slice(0, -2)
+  if (parts.length !== 4) return null
+  const ip = parts.reverse().join('.')
+  return isAddress(ip) && !ip.includes('/') ? ip : null
+}
+
+/** The asked name and the names a CNAME chain from it leads to */
+function chainOf(host: string, answers: packet.Answer[]): Set<string> {
+  const chain = new Set([host])
+  for (let changed = true, rounds = 0; changed && rounds < 16; rounds++) {
+    changed = false
+    for (const a of answers) {
+      const from = normalName(a.name)
+      const to = a.type === 'CNAME' && typeof a.data === 'string' ? normalName(a.data) : null
+      if (from && to && chain.has(from) && !chain.has(to)) { chain.add(to); changed = true }
+    }
+  }
+  return chain
+}
+
+/**
+ * The answer to a sandbox's DNS packet; an empty buffer when there is none to give (not a question, too large,
+ * unreadable). Never throws.
+ */
+export async function answer(name: string, query: Buffer, resolve: (q: Buffer) => Promise<Buffer> = askUpstream): Promise<Buffer> {
+  if (!Buffer.isBuffer(query) || query.length < 12 || query.length > MAX_QUERY) return EMPTY
+  let q: packet.Packet
+  try { q = packet.decode(query) } catch { return EMPTY }
+  try {
+    if (q.type !== 'query') return EMPTY
+    // opcode QUERY only
+    if (((q.flags ?? 0) >> 11) & 0xf || q.questions?.length !== 1 || !sandboxDir(name)) return reply(q, REFUSED)
+    const question = q.questions[0]
+    const host = normalName(question.name)
+    if (question.class !== 'IN' || host === null) return reply(q, REFUSED)
+
+    if (host === INSIDE_NAME || ownAddress(host)) {
+      const at = addressesOf(name)
+      if (!at) return reply(q, REFUSED)
+      const ip = host === INSIDE_NAME ? at.gateway : at.socat
+      return reply(q, NOERROR, question.type === 'A' ? [{ name: question.name, type: 'A', ttl: 60, data: ip }] : [])
+    }
+
+    const p = policyOf(name)
+    // Reverse names of private addresses would tell the names of the host's networks: never asked
+    if (host === 'ip6.arpa' || host.endsWith('.ip6.arpa')) return reply(q, REFUSED)
+    if (host === 'in-addr.arpa' || host.endsWith('.in-addr.arpa')) {
+      const ip = reverseOf(host)
+      if (!ip || inRanges(ip, [...PRIVATE_RANGES, ...p.hostRanges, ...p.never.filter(r => isAddress(r))])) return reply(q, REFUSED)
+    }
+    if (!decideName(host, p, new Date())) {
+      // Nobody can allow a never name; reverse names are no destination
+      const never = p.never.some(n => !isAddress(n) && nameMatches(n, host))
+      if (!never && !host.endsWith('.arpa')) noteRefused(name, { host }, 'not-allowed')
+      return reply(q, REFUSED)
+    }
+    if (EMPTY_TYPES.has(question.type)) return reply(q, NOERROR)
+
+    // Only the question goes out: a fresh id, no flags but RD, nothing else of the sandbox's packet
+    const id = crypto.randomInt(0, 65536)
+    const asked = { name: /[^\x00-\x7f]/.test(question.name) ? host : question.name.replace(/\.$/, ''), type: question.type, class: 'IN' as const }
+    let up: Buffer
+    let r: packet.Packet
+    try {
+      up = await resolve(packet.encode({ type: 'query', id, flags: packet.RECURSION_DESIRED, questions: [asked] }))
+      if (!Buffer.isBuffer(up) || up.length < 12 || up.length > MAX_ANSWER) return reply(q, SERVFAIL)
+      r = packet.decode(up)
+    } catch { return reply(q, SERVFAIL) }
+    const rq = r.questions ?? []
+    if (r.type !== 'response' || r.id !== id || rq.length !== 1 || normalName(rq[0].name) !== host || rq[0].type !== asked.type || rq[0].class !== 'IN') {
+      return reply(q, SERVFAIL)
+    }
+    const answers = r.answers ?? []
+    const chain = chainOf(host, answers)
+    const ips = answers.flatMap(a => a.type === 'A' && typeof a.data === 'string' && chain.has(normalName(a.name) ?? '') ? [a.data] : [])
+    if (ips.length) rememberNames(name, host, ips)
+    const back = Buffer.from(up)
+    back.writeUInt16BE(q.id ?? 0, 0)
+    return back
+  } catch (err) {
+    console.error(`[egress] ${name}: DNS answer failed (${err instanceof Error ? err.message : err}): refused`)
+    try { return reply(q, REFUSED) } catch { return bareRefused(query) }
+  }
+}
+
+/** This container's own resolver (resolv.conf), over UDP; over TCP when the answer was cut. */
+async function askUpstream(q: Buffer): Promise<Buffer> {
+  const m = /^(\d+\.\d+\.\d+\.\d+)(?::(\d+))?$/.exec(dns.getServers()[0] ?? '')
+  if (!m) throw new Error('no IPv4 resolver')
+  const host = m[1], port = Number(m[2] ?? 53)
+  const r = await overUdp(host, port, q)
+  return r.length >= 4 && (r.readUInt16BE(2) & packet.TRUNCATED_RESPONSE) ? overTcp(host, port, q) : r
+}
+
+function overUdp(host: string, port: number, q: Buffer): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const s = dgram.createSocket('udp4')
+    const done = (err: Error | null, b?: Buffer) => { clearTimeout(t); s.close(); err ? reject(err) : resolve(b!) }
+    const t = setTimeout(() => done(new Error('timeout')), UPSTREAM_MS)
+    s.on('error', e => done(e))
+    // Only the answer with our id
+    s.on('message', (b, from) => { if (from.address === host && b.length >= 2 && b.readUInt16BE(0) === q.readUInt16BE(0)) done(null, b) })
+    s.send(q, port, host)
+  })
+}
+
+function overTcp(host: string, port: number, q: Buffer): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    let got = Buffer.alloc(0)
+    const c = net.connect(port, host, () => { const len = Buffer.alloc(2); len.writeUInt16BE(q.length); c.write(Buffer.concat([len, q])) })
+    const done = (err: Error | null, b?: Buffer) => { clearTimeout(t); c.destroy(); err ? reject(err) : resolve(b!) }
+    const t = setTimeout(() => done(new Error('timeout')), UPSTREAM_MS)
+    c.on('error', e => done(e))
+    c.on('data', d => {
+      got = Buffer.concat([got, d])
+      if (got.length > MAX_ANSWER + 2) return done(new Error('too large'))
+      if (got.length >= 2 && got.length >= 2 + got.readUInt16BE(0)) done(null, got.subarray(2, 2 + got.readUInt16BE(0)))
+    })
+    c.on('close', () => done(new Error('closed')))
+  })
+}
