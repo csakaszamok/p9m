@@ -1,0 +1,62 @@
+name: Spike egress
+# Throwaway: spike/egress. Runs on a push to its branch only
+on:
+  push:
+    branches: [spike/egress-gateway]
+permissions:
+  contents: read
+concurrency: { group: spike-egress, cancel-in-progress: true }
+env:
+  P9M_TOKEN: abc123
+  SYSBOX_VERSION: 0.7.1
+jobs:
+  spike:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [sysbox, sysbox-vm, kata, qemu]
+        variant: [inhibit, internal]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/docker-mirror
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: sysbox
+        if: startsWith(matrix.runtime, 'sysbox')
+        run: |
+          deb="sysbox-ce_${SYSBOX_VERSION}.linux_amd64.deb"
+          wget -q "https://github.com/nestybox/sysbox/releases/download/v${SYSBOX_VERSION}/$deb"
+          docker rm -f $(docker ps -aq) 2>/dev/null || true
+          sudo apt-get update -q && sudo apt-get install -y -q jq "./$deb"
+      - name: kata and its stack
+        if: matrix.runtime == 'kata'
+        uses: ./.github/actions/kata-stack
+        with:
+          hypervisor: clh
+          p9m-token: ${{ env.P9M_TOKEN }}
+      - name: Stack
+        run: |
+          sudo chmod 666 /dev/kvm || true
+          rt=${{ matrix.runtime }}
+          cat > .env <<EOF
+          ADMIN_TOKEN=$P9M_TOKEN
+          DEFAULT_RUNTIME=$rt
+          ALLOWED_RUNTIMES=all
+          DOCKER_RULES=report
+          HOST_ADDRESS=localhost
+          SESSION_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          ADMIN_PASSWORD=$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          APPS_ACCESS_DEFAULT=public
+          COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml:tests/compose/hostname-not-id.yml:tests/compose/loopback-443.yml
+          EOF
+          docker compose build -q && { docker compose up -d --wait || { sleep 10; docker compose up -d --wait; }; }
+          docker version --format '{{.Server.Version}}'; docker compose version
+          docker build -q -t p9m-egress-spike spike/egress
+      - name: Spike
+        timeout-minutes: 30
+        run: bash spike/egress/run.sh ${{ matrix.runtime }} ${{ matrix.variant }}
