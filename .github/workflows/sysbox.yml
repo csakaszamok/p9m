@@ -79,6 +79,8 @@ jobs:
           cat > .env <<EOF
           ADMIN_TOKEN=$P9M_TOKEN
           DEFAULT_RUNTIME=sysbox
+          # docker-filter.sh waits for the session watch, every 15 s here instead of the default
+          DEEP_SLEEP_CHECK_INTERVAL=15s
           HOST_ADDRESS=localhost
           SESSION_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
           ADMIN_PASSWORD=$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')

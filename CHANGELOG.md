@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Fixed
+
+- **A sandbox created right after `docker-filter` restarted falls asleep as any other.** Sablier hears no Docker events for some seconds then, and could open the session for a part of the sandbox only: after the idle timeout its addresses stopped answering while the sandbox itself ran on. Purgatorium now checks that the session covers the whole sandbox, and opens it again if not.
+
 ## [0.22.3] - 2026-12-17
 
 Upgrading from 0.22.2: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.22.3/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.22` or `0.22.3`), then `docker compose pull && docker compose up -d`. Purgatorium and `docker-filter` are recreated (a few seconds without the web interface, open terminals drop). **At its first start every `sysbox`, `kata` and `qemu` sandbox is recreated once**: its data stays, a running one's apps are down for a few seconds. That one stop still has the old limit of 10 seconds: if a sandbox runs a database that needs longer, stop it by hand first. `sysbox-vm` machines are not touched. From 0.22.1 or older: also read the notes of the releases in between. Nothing to do in the Claude desktop app.

@@ -41,13 +41,30 @@ export function parseSessionExpiries(text: string): Map<string, number> {
   return out
 }
 
+/** Sablier /metrics → the containers that have a session, per group. */
+export function parseSessionInstances(text: string): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>()
+  for (const line of text.split('\n')) {
+    const labels = LINE.exec(line)?.[1]
+    if (!labels) continue
+    const group = /(?:^|,)group="([^"]*)"/.exec(labels)?.[1]
+    const instance = /(?:^|,)instance="([^"]*)"/.exec(labels)?.[1]
+    if (!group || !instance) continue
+    out.set(group, (out.get(group) ?? new Set<string>()).add(instance))
+  }
+  return out
+}
+
+export const readSessionExpiries = (): Promise<Map<string, number> | null> => readMetrics(parseSessionExpiries)
+export const readSessionInstances = (): Promise<Map<string, Set<string>> | null> => readMetrics(parseSessionInstances)
+
 /** Read-only: scraping /metrics never renews a session. Unreachable Sablier → null (unknown, not "no sessions"). */
-export async function readSessionExpiries(): Promise<Map<string, number> | null> {
+async function readMetrics<T>(parse: (text: string) => T): Promise<T | null> {
   const base = process.env.SABLIER_URL ?? 'http://sablier:10000'
   try {
     const res = await fetch(`${base}/metrics`, { signal: AbortSignal.timeout(2_000) })
     if (!res.ok) return null
-    return parseSessionExpiries(await res.text())
+    return parse(await res.text())
   } catch {
     return null
   }

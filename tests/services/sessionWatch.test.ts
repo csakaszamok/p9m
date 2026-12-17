@@ -1,12 +1,14 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createSessionWatch, longStopped, startNeverSleeping, COMPANION_GRACE_MS, type SessionWatchDeps } from '../../services/sessionWatch'
+import { createSessionWatch, longStopped, startNeverSleeping, COMPANION_GRACE_MS, PARTIAL_TRIES, type SessionWatchDeps } from '../../services/sessionWatch'
 
 const STARTED = '2026-10-09T08:09:29Z'
+/** The containers of p9m-a, each with its session */
+const WHOLE = new Set(['p9m-a', 'p9m-a-frps', 'p9m-a-socat'])
 
 function watch(over: Partial<SessionWatchDeps> = {}) {
   const deps: SessionWatchDeps = {
     running: vi.fn(async () => [{ name: 'p9m-a', startedAt: STARTED }]),
-    expiries: vi.fn(async () => new Map<string, number>()),
+    sessions: vi.fn(async () => new Map<string, Set<string>>()),
     prime: vi.fn(async () => true),
     stoppedCompanions: vi.fn(async () => []),
     heal: vi.fn(async () => {}),
@@ -52,20 +54,62 @@ describe('session watch: a running sandbox without a Sablier session gets one', 
   })
 
   it('leaves a sandbox with a session alone, and forgets it was seen without one', async () => {
-    const expiries = vi.fn()
+    const sessions = vi.fn()
       .mockResolvedValueOnce(new Map())
-      .mockResolvedValueOnce(new Map([['p9m-a', 2_000_000_000]]))
+      .mockResolvedValueOnce(new Map([['p9m-a', WHOLE]]))
       .mockResolvedValueOnce(new Map())
-    const { deps, w } = watch({ expiries })
+    const { deps, w } = watch({ sessions })
     await w.runOnce()
     await w.runOnce()
     await w.runOnce()
     expect(deps.prime).not.toHaveBeenCalled()
   })
 
+  // Sablier was not listening to Docker when the sandbox was made (docker-filter had just restarted) and saw only a part
+  // of it: the first request opened a session for that part, and the rest would never be stopped
+  it.each([
+    ['socat only', ['p9m-a-socat']],
+    ['all but socat', ['p9m-a', 'p9m-a-frps']],
+    ['all but the sandbox itself', ['p9m-a-frps', 'p9m-a-socat']],
+  ])('opens it again when only a part of the sandbox has one: %s', async (_, part) => {
+    const { deps, w } = watch({ sessions: vi.fn(async () => new Map([['p9m-a', new Set(part)]])) })
+    await w.runOnce()
+    expect(deps.prime).not.toHaveBeenCalled()
+    await w.runOnce()
+    expect(deps.prime).toHaveBeenCalledTimes(1)
+    expect(deps.prime).toHaveBeenCalledWith('p9m-a')
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('only a part'))
+  })
+
+  // A container without Sablier's labels never gets a session: each try renews the others', and would keep it awake
+  it('gives up after a few tries, and starts over once the session was whole or the sandbox stopped', async () => {
+    const PART = new Map([['p9m-a', new Set(['p9m-a-socat'])]])
+    const sessions = vi.fn(async () => PART)
+    const running = vi.fn(async () => [{ name: 'p9m-a', startedAt: STARTED }])
+    const { deps, w } = watch({ sessions, running })
+    const scans = async (n: number) => { for (let i = 0; i < n; i++) await w.runOnce() }
+    await scans(20)
+    expect(deps.prime).toHaveBeenCalledTimes(PARTIAL_TRIES)
+    sessions.mockResolvedValueOnce(new Map([['p9m-a', WHOLE]]))
+    await scans(3)
+    expect(deps.prime).toHaveBeenCalledTimes(PARTIAL_TRIES + 1)
+    await scans(20)
+    expect(deps.prime).toHaveBeenCalledTimes(2 * PARTIAL_TRIES)
+    running.mockResolvedValueOnce([])
+    await scans(3)
+    expect(deps.prime).toHaveBeenCalledTimes(2 * PARTIAL_TRIES + 1)
+  })
+
+  it('a session Sablier completed by the next scan is left alone', async () => {
+    const sessions = vi.fn().mockResolvedValueOnce(new Map([['p9m-a', new Set(['p9m-a-socat'])]])).mockResolvedValue(new Map([['p9m-a', WHOLE]]))
+    const { deps, w } = watch({ sessions })
+    for (let i = 0; i < 3; i++) await w.runOnce()
+    expect(deps.prime).not.toHaveBeenCalled()
+  })
+
   // Unreachable Sablier: "no session" cannot be told from "no data", and a session keeps it awake
   it('does nothing while the sessions cannot be read', async () => {
-    const { deps, w } = watch({ expiries: vi.fn(async () => null) })
+    const { deps, w } = watch({ sessions: vi.fn(async () => null) })
     await w.runOnce()
     await w.runOnce()
     expect(deps.prime).not.toHaveBeenCalled()
@@ -101,13 +145,13 @@ describe('session watch: a running sandbox whose frps and socat stopped gets the
   })
 
   it('does so even while Sablier\'s sessions cannot be read', async () => {
-    const { deps, w } = watch({ expiries: vi.fn(async () => null), stoppedCompanions: vi.fn(async () => ['p9m-a-socat']) })
+    const { deps, w } = watch({ sessions: vi.fn(async () => null), stoppedCompanions: vi.fn(async () => ['p9m-a-socat']) })
     await w.runOnce()
     expect(deps.heal).toHaveBeenCalledWith('p9m-a')
   })
 
   it('leaves a sandbox alone whose frps and socat run', async () => {
-    const { deps, w } = watch({ expiries: vi.fn(async () => new Map([['p9m-a', 2_000_000_000]])) })
+    const { deps, w } = watch({ sessions: vi.fn(async () => new Map([['p9m-a', WHOLE]])) })
     await w.runOnce()
     expect(deps.heal).not.toHaveBeenCalled()
   })

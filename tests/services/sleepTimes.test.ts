@@ -10,7 +10,7 @@ vi.mock('../../services/docker', () => {
 const mockFetch = vi.fn()
 vi.stubGlobal('fetch', mockFetch)
 
-import { parseSessionExpiries, sleepTimes } from '../../services/sleepTimes'
+import { parseSessionExpiries, parseSessionInstances, sleepTimes } from '../../services/sleepTimes'
 import { getSandboxState } from '../../services/docker'
 
 // Real output of Sablier 1.18 /metrics (trimmed)
@@ -32,6 +32,15 @@ describe('parseSessionExpiries', () => {
     const m = parseSessionExpiries(METRICS)
     expect(m.get('p9m-cd656a')).toBe(1790514527)
     expect(m.get('p9m-my-first')).toBe(1790515825)
+    expect(m.size).toBe(2)
+  })
+})
+
+describe('parseSessionInstances', () => {
+  it('maps each group to the containers that have a session', () => {
+    const m = parseSessionInstances(METRICS)
+    expect([...m.get('p9m-cd656a')!].sort()).toEqual(['p9m-cd656a', 'p9m-cd656a-frps', 'p9m-cd656a-socat'])
+    expect([...m.get('p9m-my-first')!]).toEqual(['p9m-my-first'])
     expect(m.size).toBe(2)
   })
 })
