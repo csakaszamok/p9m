@@ -304,14 +304,14 @@ FAKE="sk-ant-ort01-FAKE-$ID"
 put_login() { on "$RAW" "$TMP/key1" "mkdir -p ~/.claude && cat > ~/.claude/.credentials.json && chmod 600 ~/.claude/.credentials.json" || fail "writing the made-up login"; }
 # The first check after this moment (at most one a minute, started by looking at the sandbox)
 login_after() {
-  local since=$1 end=$((SECONDS + 100))
+  local since=$1 end=$((SECONDS + 190))
   while [ "$SECONDS" -lt "$end" ]; do
     curl -sf -m 30 -H "$A" "$API/sandboxes/$SB" > "$TMP/record" || fail "GET /sandboxes/$SB"
     # By the second, and later than it: a check of that very second may have read the old file
     if jq -e --arg t "$since" '(.claude_login.checked_at // "")[0:19] > $t' "$TMP/record" >/dev/null; then jq -r .claude_login.stored "$TMP/record"; return 0; fi
     sleep 3
   done
-  fail "no check of the Claude login within 100 s: $(jq -c .claude_login "$TMP/record")"
+  fail "no check of the Claude login within 190 s: $(jq -c .claude_login "$TMP/record")"
 }
 utc() { date -u +%Y-%m-%dT%H:%M:%S; }
 put_login <<<"{\"claudeAiOauth\":{\"accessToken\":\"$FAKE-a\",\"expiresAt\":1,\"scopes\":[\"user:inference\"]},\"mcpOAuth\":{\"x\":{\"refreshToken\":\"$FAKE-m\"}}}"

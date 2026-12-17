@@ -12,7 +12,7 @@ export const openapi = {
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   responses: {
-    200: { description: '{ claude_login: { stored, checked_at } }: what a check found after it; stored true when a Claude that still runs wrote it again' },
+    200: { description: '{ claude_login: { stored, checked_at } }: what a check found after it; stored true when a Claude that still runs wrote it again, or a stopped container has one; claude_login null when it cannot be told' },
     401: { description: 'Unauthorized' },
     404: { description: 'Sandbox not found' },
     409: { description: 'Not running, or it runs no Docker' },

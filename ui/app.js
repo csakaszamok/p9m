@@ -803,7 +803,7 @@ async function act(action) {
   try {
     if (action === 'delete') await api(`/sandboxes/${encodeURIComponent(name)}`, { method: 'DELETE' })
     else if (action === 'unlock') await api(`/sandboxes/${encodeURIComponent(name)}/lock`, { method: 'DELETE' })
-    else if (action === 'remove-claude-login') left = (await api(`/sandboxes/${encodeURIComponent(name)}/claude-login`, { method: 'DELETE' })).claude_login.stored
+    else if (action === 'remove-claude-login') left = (await api(`/sandboxes/${encodeURIComponent(name)}/claude-login`, { method: 'DELETE' })).claude_login?.stored === true
     else await api(`/sandboxes/${encodeURIComponent(name)}/${action}`, { method: 'POST' })
     busy.delete(name)
     // The user may have moved on to another sandbox meanwhile: its panel is not ours to change

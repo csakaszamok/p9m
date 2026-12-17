@@ -24,7 +24,9 @@ beforeEach(() => {
   fs.mkdirSync(dir, { recursive: true })
 })
 afterEach(() => { vi.restoreAllMocks() })
-const keep = (stored: boolean, checked_at = '2026-12-01T00:00:00.000Z') => fs.writeFileSync(file, JSON.stringify({ stored, checked_at }))
+// Kept: the claude container's state; p9m-claude-code has none
+const keep = (claude: boolean, checked_at = '2026-12-01T00:00:00.000Z') => fs.writeFileSync(file, JSON.stringify({ containers: { 'p9m-claude-code': false, claude }, checked_at }))
+const gone = (...c: string[]) => said(c.map(x => `${x} removed\n`).join(''))
 
 describe('refreshClaudeLogin', () => {
   it('stored when one container says yes', async () => {
@@ -50,15 +52,29 @@ describe('refreshClaudeLogin', () => {
   })
 
   it.each<[string, () => Promise<Result>]>([
-    ['one is unknown', async () => answer('no', 'unknown')],
+    ['both are unknown', async () => answer('unknown', 'unknown')],
     ['the command fails', async () => said('p9m-claude-code no\nclaude no\n', 124)],
     ['the exec throws', async () => { throw new Error('container is not running') }],
-    ['the output is something else', async () => said('p9m-claude-code no\nclaude maybe\n')],
+    ['the output is something else', async () => said('p9m-claude-code perhaps\nclaude maybe\n')],
     ['there is no output', async () => said('')],
   ])('unknown leaves the kept state, and its checked_at, as they were: %s', async (_what, exec) => {
     keep(true)
     await refreshClaudeLogin(name, { exec })
     expect(claudeLoginOf(name)).toEqual({ stored: true, checked_at: '2026-12-01T00:00:00.000Z' })
+  })
+
+  it('unknown for one container leaves only that one as it was', async () => {
+    keep(true)
+    await refreshClaudeLogin(name, { exec: async () => answer('no', 'unknown') })
+    expect(claudeLoginOf(name)?.stored).toBe(true)
+    keep(false)
+    await refreshClaudeLogin(name, { exec: async () => answer('no', 'unknown') })
+    expect(claudeLoginOf(name)?.stored).toBe(false)
+  })
+
+  it('no login in one container and the other never seen: not said to be without one', async () => {
+    await refreshClaudeLogin(name, { exec: async () => answer('no', 'unknown') })
+    expect(claudeLoginOf(name)).toBeNull()
   })
 
   it('two calls within 60 s run one check; after 60 s another runs', async () => {
@@ -93,7 +109,7 @@ describe('refreshClaudeLogin', () => {
 describe('claudeLoginOf', () => {
   it('is null without a file, or with one that is not valid', () => {
     expect(claudeLoginOf(name)).toBeNull()
-    for (const t of ['{', '{"stored":"yes","checked_at":"x"}', '{"stored":true}', 'null']) {
+    for (const t of ['{', '{"containers":{"claude":"yes"},"checked_at":"x"}', '{"containers":{"claude":true}}', '{"containers":null,"checked_at":"x"}', 'null']) {
       fs.writeFileSync(file, t)
       expect(claudeLoginOf(name), t).toBeNull()
     }
@@ -104,10 +120,32 @@ describe('removeClaudeLogin', () => {
   it('removes, then says what a new check finds', async () => {
     keep(true)
     const cmds: string[][] = []
-    const got = await removeClaudeLogin(name, { exec: async (_n, cmd) => { cmds.push(cmd); return isRemove(cmd) ? said('') : answer('no', 'no') } })
+    const got = await removeClaudeLogin(name, { exec: async (_n, cmd) => { cmds.push(cmd); return isRemove(cmd) ? gone('claude') : answer('no', 'no') } })
     expect(cmds.map(c => c.at(-1))).toEqual([REMOVE_SCRIPT, CHECK_SCRIPT])
-    expect(got.stored).toBe(false)
+    expect(got?.stored).toBe(false)
     expect(claudeLoginOf(name)).toEqual(got)
+  })
+
+  it('a stopped container that has none does not keep the notice up', async () => {
+    fs.writeFileSync(file, JSON.stringify({ containers: { 'p9m-claude-code': true }, checked_at: '2026-12-01T00:00:00.000Z' }))
+    await removeClaudeLogin(name, { exec: async (_n, cmd) => isRemove(cmd) ? gone('p9m-claude-code') : answer('no', 'unknown') })
+    expect(claudeLoginOf(name)?.stored).not.toBe(true)
+  })
+
+  it('removed, then the sandbox falls asleep before the check: the notice goes', async () => {
+    keep(true)
+    const got = await removeClaudeLogin(name, { exec: async (_n, cmd) => { if (isRemove(cmd)) return gone('p9m-claude-code', 'claude'); throw new Error('not running') } })
+    expect(got?.stored).toBe(false)
+  })
+
+  it('a stopped container with a login: still stored', async () => {
+    keep(true)
+    const got = await removeClaudeLogin(name, { exec: async (_n, cmd) => isRemove(cmd) ? gone('p9m-claude-code') : answer('no', 'unknown') })
+    expect(got?.stored).toBe(true)
+  })
+
+  it('claims nothing when nothing is known: no kept state, and the check cannot tell', async () => {
+    expect(await removeClaudeLogin(name, { exec: async (_n, cmd) => isRemove(cmd) ? said('') : answer('no', 'unknown') })).toBeNull()
   })
 
   it('throws when the removal fails, and keeps the state', async () => {
@@ -178,6 +216,18 @@ esac
     state('claude', 'false')
     expect(run(CHECK_SCRIPT).out).toBe('p9m-claude-code no\nclaude unknown\n')
     expect(run(CHECK_SCRIPT, { DOWN: '1' }).out).toBe('p9m-claude-code unknown\nclaude unknown\n')
+  })
+
+  it('remove: says which, and takes the file a link leads to', () => {
+    state('claude', 'true'); state('p9m-claude-code', 'false')
+    put('claude', JSON.stringify(oauth('FAKE')))
+    const real = path.join(dir, 'claude', 'real.json')
+    fs.renameSync(cred('claude'), real)
+    let linked = true
+    try { fs.symlinkSync(real, cred('claude')) } catch { linked = false; fs.renameSync(real, cred('claude')) } // Windows without the right to
+    expect(run(REMOVE_SCRIPT)).toEqual({ code: 0, out: 'claude removed\n' })
+    expect(fs.existsSync(cred('claude'))).toBe(false)
+    if (linked) expect(fs.existsSync(real)).toBe(false)
   })
 
   it('remove: the file goes from both, the settings stay; it fails when Docker does not answer', () => {

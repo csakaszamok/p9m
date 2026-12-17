@@ -89,14 +89,14 @@ Purgatorium looks for such a login in the `p9m-claude-code` container and in one
 - The sandbox's panel in the console, which only the admin has, says so, and **Remove…** deletes the file. Asleep, it shows what the last check found.
 - `claude_login` in the sandbox's details (`GET /sandboxes/:name`, or `get_sandbox` from Claude Code) says it to the owner too, and `DELETE /sandboxes/:name/claude-login` removes it ([API](api.md)).
 
-Claude Code then asks you to sign in again, and to its MCP servers too, whose logins are in the same file. Settings and conversations stay. End running Claude sessions first: they can write the login back.
+Claude Code then asks you to sign in again, and to its MCP servers too, whose logins are in the same file. Settings and conversations stay. End running Claude sessions first: they can write the login back. A container that is stopped is left as it is: start it, then remove the login.
 
 What it does not do:
 
 - It does not sign out a login that was already copied. If someone else may have had access, sign that login out in your claude.ai account settings too.
 - It does not find a login kept elsewhere: another container, another `CLAUDE_CONFIG_DIR`, the volume of a container that was removed. Nor an API key, in a variable or saved by a sign-in to the Claude Console.
 - It is a notice, not a protection: root in the sandbox can hide the file.
-- It does not report the sign-in the desktop app passes to its sessions: that one is short-lived, and the app renews it.
+- It does not report a sign-in without a token that renews it: that one ends by itself.
 
 ### SSH
 
