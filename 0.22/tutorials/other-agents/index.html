@@ -1878,12 +1878,13 @@
 <p>For Codex, Cursor, Claude Code without the plugin, or any agent that can run commands on your computer. Your project gets a small <code>.p9m</code> folder from Purgatorium; the agent uses it to build and run your app in your sandbox, and gives you its link.</p>
 <p><strong>What you need:</strong> the agent, <a href="https://docs.docker.com/get-docker/">Docker</a> installed on your computer, and a Purgatorium account.</p>
 <h2 id="1-get-the-p9m-folder">1. Get the <code>.p9m</code> folder<a class="headerlink" href="#1-get-the-p9m-folder" title="Permanent link">&para;</a></h2>
-<p>Users have no web UI in Purgatorium, so the folder comes one of two ways:</p>
+<p>The folder comes one of these ways:</p>
 <ul>
+<li><strong>From the web UI,</strong> where the admin <a href="../../web-ui/#the-console-for-users">lets users use it</a>: sign in at the console's address, make a sandbox with <strong>New sandbox</strong>, then <strong>Let your agent deploy…</strong> → <strong>Download</strong> gives you <code>p9m-&lt;sandbox&gt;.zip</code>, in your Downloads. No Claude Code is needed.</li>
 <li><strong>With Claude Code, once:</strong> in your app's folder, <a href="../claude-code/"><code>/p9m:init &lt;address&gt;</code></a> makes you a sandbox and writes the <code>.p9m</code> folder. From then on any agent can use the folder; Claude Code is not needed any more.</li>
 <li><strong>From the admin:</strong> they open your sandbox in Purgatorium and download its zip (<strong>Let your agent deploy…</strong> → <strong>Download</strong>), <code>p9m-&lt;sandbox&gt;.zip</code>, and give it to you. Save it in your Downloads.</li>
 </ul>
-<p>Either way it holds a token for this sandbox and its keys: treat it like a password. Do not email it or commit it.</p>
+<p>Each way it holds a token for this sandbox and its keys: treat it like a password. Do not email it or commit it.</p>
 <h2 id="2-hand-it-to-the-agent">2. Hand it to the agent<a class="headerlink" href="#2-hand-it-to-the-agent" title="Permanent link">&para;</a></h2>
 <p>Open your app's folder with the agent and say:</p>
 <blockquote>

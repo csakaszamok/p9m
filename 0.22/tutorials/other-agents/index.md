@@ -6,12 +6,13 @@ For Codex, Cursor, Claude Code without the plugin, or any agent that can run com
 
 ## 1. Get the `.p9m` folder
 
-Users have no web UI in Purgatorium, so the folder comes one of two ways:
+The folder comes one of these ways:
 
+- **From the web UI,** where the admin [lets users use it](https://csakaszamok.github.io/p9m/0.22/web-ui/#the-console-for-users): sign in at the console's address, make a sandbox with **New sandbox**, then **Let your agent deploy…** → **Download** gives you `p9m-<sandbox>.zip`, in your Downloads. No Claude Code is needed.
 - **With Claude Code, once:** in your app's folder, [`/p9m:init <address>`](https://csakaszamok.github.io/p9m/0.22/tutorials/claude-code/index.md) makes you a sandbox and writes the `.p9m` folder. From then on any agent can use the folder; Claude Code is not needed any more.
 - **From the admin:** they open your sandbox in Purgatorium and download its zip (**Let your agent deploy…** → **Download**), `p9m-<sandbox>.zip`, and give it to you. Save it in your Downloads.
 
-Either way it holds a token for this sandbox and its keys: treat it like a password. Do not email it or commit it.
+Each way it holds a token for this sandbox and its keys: treat it like a password. Do not email it or commit it.
 
 ## 2. Hand it to the agent
 

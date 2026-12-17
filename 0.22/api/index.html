@@ -1900,7 +1900,7 @@
 <tr>
 <td><code>POST</code>, <code>DELETE</code></td>
 <td><code>/sandboxes/:name/lock</code></td>
-<td>Lock and unlock a sandbox (<a href="../sleep-wake/#locking-a-sandbox">Locking a sandbox</a>): the admin, from a browser session only; 403 for every token. The owner does it on <code>/sandboxes/:name/lock-page</code></td>
+<td>Lock and unlock a sandbox (<a href="../sleep-wake/#locking-a-sandbox">Locking a sandbox</a>): from a browser session in the web UI only; 403 for every token. An owner without the web UI does it on <code>/sandboxes/:name/lock-page</code></td>
 </tr>
 <tr>
 <td><code>POST</code></td>
@@ -2125,7 +2125,7 @@
 <tr>
 <td><code>PUT</code></td>
 <td><code>/me/view</code></td>
-<td>The web UI's view for this account: <code>{"view": "simple"}</code> or <code>"advanced"</code> (<code>GET /me</code> returns it as <code>view</code>, and whether the account may switch as <code>view_switch</code>); a user gets 403 unless <code>USER_VIEW_SWITCH=true</code></td>
+<td>The web UI's view for this account: <code>{"view": "simple"}</code> or <code>"advanced"</code> (<code>GET /me</code> returns it as <code>view</code>, and whether the account may switch as <code>view_switch</code>); only the admin switches: a user gets 403</td>
 </tr>
 <tr>
 <td><code>PUT</code></td>

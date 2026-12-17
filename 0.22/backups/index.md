@@ -10,7 +10,7 @@ Backups are off until the admin sets up the storage, and off for each sandbox un
 
 ## For owners
 
-The **Backups** page is on the users' address: `https://sbx.<domain>/backups` (`USER_HOST`). Sign in there in the browser. Ask Claude Code about backups and it gives the link. Only the owner, signed in on that page, can turn backups on or restore one: no token and no coding agent can. Agents can read the state (see [API](#api)).
+The **Backups** page is on the users' address: `https://sbx.<domain>/backups` (`USER_HOST`). Sign in there in the browser. Ask Claude Code about backups and it gives the link. Where the admin [lets users use the web UI](https://csakaszamok.github.io/p9m/0.22/web-ui/#the-console-for-users), the same is in the sandbox's panel there. Only the owner, signed in in the browser, can turn backups on or restore one: no token and no coding agent can. Agents can read the state (see [API](#api)).
 
 The page lists your sandboxes, each with its backups:
 

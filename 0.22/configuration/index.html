@@ -1805,7 +1805,7 @@
 <tr>
 <td><code>USER_HOST</code></td>
 <td><code>sbx.&lt;HOST_DOMAIN&gt;</code></td>
-<td>The users' own address, e.g. <code>sbx.example.com</code> beside <code>UI_HOST=console.example.com</code>: signing in, approving <code>/p9m:init</code> (<code>/activate</code>), the API and <code>/mcp</code> for their Claude Code, and signing in to the sandbox apps. <code>UI_HOST</code> is then the admin's: a user who signs in there is sent on to <code>USER_HOST</code> (signed in again by the provider, usually without a click), and the admin's pages on <code>USER_HOST</code> go to <code>UI_HOST</code>. The API answers on both, so a project's <code>.p9m</code> from before keeps working; new ones, the <code>/activate</code> links and the users' page name <code>USER_HOST</code>. Under <code>HOST_DOMAIN</code> the wildcard DNS record and certificate cover it; register its <code>/auth/callback</code> with the OIDC provider too. Sandboxes created before reach it by its public address; new ones through Traefik, as the UI. <code>off</code>, or the same as <code>UI_HOST</code>: off, everyone uses <code>UI_HOST</code></td>
+<td>The users' own address, e.g. <code>sbx.example.com</code> beside <code>UI_HOST=console.example.com</code>: signing in, approving <code>/p9m:init</code> (<code>/activate</code>), the API and <code>/mcp</code> for their Claude Code, and signing in to the sandbox apps. <code>UI_HOST</code> is then the admin's (unless <code>USER_CONSOLE=true</code>): a user who signs in there is sent on to <code>USER_HOST</code> (signed in again by the provider, usually without a click), and the admin's pages on <code>USER_HOST</code> go to <code>UI_HOST</code>. The API answers on both, so a project's <code>.p9m</code> from before keeps working; new ones, the <code>/activate</code> links and the users' page name <code>USER_HOST</code>. Under <code>HOST_DOMAIN</code> the wildcard DNS record and certificate cover it; register its <code>/auth/callback</code> with the OIDC provider too. Sandboxes created before reach it by its public address; new ones through Traefik, as the UI. <code>off</code>, or the same as <code>UI_HOST</code>: off, everyone uses <code>UI_HOST</code></td>
 </tr>
 <tr>
 <td><code>OIDC_ISSUER</code>, <code>OIDC_CLIENT_ID</code>, <code>OIDC_CLIENT_SECRET</code>, <code>OIDC_PROVIDER_NAME</code></td>
@@ -1933,9 +1933,9 @@
 <td>The account menu links to the GitHub repo and shows Purgatorium's version, stars and forks; the admin also sees when a newer release is out (one of the running series, else a later series). The server fetches the counts and the releases at most once an hour (users' browsers never contact GitHub, and nothing about the installation is sent); <code>off</code> never asks GitHub, and the link and the version stay</td>
 </tr>
 <tr>
-<td><code>USER_VIEW_SWITCH</code></td>
+<td><code>USER_CONSOLE</code></td>
 <td><code>false</code></td>
-<td>No effect since 0.13.0: users have no web UI. The admin can always switch (see <a href="../web-ui/#simple-and-advanced">Simple and Advanced</a>)</td>
+<td><code>true</code>: users may sign in on <code>UI_HOST</code> too, and create and manage their own sandboxes in the web UI, in its Simple view (see <a href="../web-ui/#the-console-for-users">The console for users</a>). Otherwise the web UI is the admin's only</td>
 </tr>
 <tr>
 <td><code>GITHUB_LINK</code></td>
