@@ -59,7 +59,17 @@ cd "$dir"
 bash setup.sh >/dev/null && rm .env.example
 printf 'P9M_VERSION=%s\n' "$TAG" >> .env
 # compose's own words are kept: without them a failed up says only which container did not start, not why
-if ! up_out=$(docker compose up -d --quiet-pull 2>&1); then
+up() { up_out=$(docker compose up -d --quiet-pull 2>&1); }
+# Some GitHub runners have a proxy listening on 127.0.0.2:443, and 0.0.0.0:443 then cannot be bound: only then Traefik
+# takes 443 on 127.0.0.1 alone, as in the e2e stacks. Otherwise the release file is tested as it is
+up_or_443_taken() {
+  up && return 0
+  grep -qE '0\.0\.0\.0:443(/tcp)?:.*address already in use' <<<"$up_out" || return 1
+  info "0.0.0.0:443 is taken on this machine: once more with 443 on 127.0.0.1 only"
+  export COMPOSE_FILE="$dir/docker-compose.yml:$repo/tests/compose/loopback-443.yml"
+  up
+}
+if ! up_or_443_taken; then
   echo "$up_out" | tail -40
   docker compose ps -a
   docker compose logs --no-color --tail=40 p9m-init docker-filter traefik sablier 2>&1 || true
