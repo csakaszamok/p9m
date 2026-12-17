@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
+import fs from 'node:fs'
 
 vi.stubEnv('SESSION_SECRET', 'test-secret')
 vi.mock('../../services/sandbox', () => ({
@@ -179,11 +180,19 @@ describe('pages', () => {
     expect(page).toContain('data-view="audit"')
     expect(page).toContain('data-audit-filter')
     // Stacked on a narrow screen, the table says what it is itself; its head is hidden only from the eye
-    expect(page).toContain('<table class="grid audit-grid" role="table" aria-label="Audit events"><thead role="rowgroup"><tr role="row"><th role="columnheader">Time</th>')
+    expect(page).toContain('<table class="grid audit-grid" role="table" aria-label="Audit events"><thead role="rowgroup"><tr role="row"><th role="columnheader">ID</th><th role="columnheader">Time</th>')
     expect(page).toContain('<tbody role="rowgroup" data-audit-rows>')
     expect(page).toContain('href="/audit/export?format=csv"')
-    // For an auditor: straight to the controls (ISO 27001, SOC 2, NIS2) in the docs
-    expect(page).toContain('<a href="https://csakaszamok.github.io/p9m/latest/audit-log/#for-an-audit" target="_blank" rel="noopener">For auditors</a>')
+    // For an auditor, in a box that opens: what the log is for, and the docs (the controls of ISO 27001, SOC 2, NIS2)
+    const box = /<details class="audit-auditors">[\s\S]*?<\/details>/.exec(page)![0]
+    expect(box).toContain('<summary>For auditors</summary>')
+    const anchors = [...box.matchAll(/audit-log\/#([a-z-]+)" target="_blank" rel="noopener"/g)].map(m => m[1])
+    expect(anchors).toEqual(['for-an-audit', 'what-is-recorded', 'what-is-not-recorded', 'checking-the-chain'])
+    const heads = fs.readFileSync('docs/audit-log.md', 'utf8').split(/\r?\n/).filter(l => l.startsWith('## ')).map(l => l.slice(3).toLowerCase().replace(/ /g, '-'))
+    for (const a of anchors) expect(heads).toContain(a)
+    // What the line about the chain is, and that Clear is only about the filter
+    expect(page).toContain('Log integrity:</span> <span class="audit-chain')
+    expect(page).toContain('>Clear filter</button>')
     expect(page.indexOf('/assets/audit.js')).toBeGreaterThan(-1)
     expect(page.indexOf('/assets/audit.js')).toBeLessThan(page.indexOf('/assets/app.js'))
     expect((await asset(r('/assets/audit.js'))).status).toBe(200)

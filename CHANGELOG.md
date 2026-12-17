@@ -4,6 +4,11 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- **The Audit log page is easier to read.** The table shows each event's ID, the one the line about the chain counts; that line now says what it is, *Log integrity*; *Clear* is *Clear filter*, as it deletes nothing; and *For auditors* is a box that opens, with a short description and links to the docs.
+- **A click beside a sandbox's details closes them**, as ✕ and Esc do. Buttons, links and fields keep doing their own thing, another sandbox's row opens that one, and nothing closes while something you typed in the details is not saved.
+
 ### Fixed
 
 - **A sandbox created right after `docker-filter` restarted falls asleep as any other.** Sablier hears no Docker events for some seconds then, and could open the session for a part of the sandbox only: after the idle timeout its addresses stopped answering while the sandbox itself ran on. Purgatorium now checks that the session covers the whole sandbox, and opens it again if not.
