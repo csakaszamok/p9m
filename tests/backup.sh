@@ -29,7 +29,14 @@ RESTIC_IMAGE=$(sed -n "s/^export const RESTIC_IMAGE = '\([^']*\)'.*/\1/p" servic
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
 pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
-fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
+# With Purgatorium's log so far: the cleanup makes its container anew, and the log is gone with the old one
+fail() {
+  echo -e "${RED}FAIL${RESET}: $*"
+  echo "Purgatorium's log until then:"
+  docker compose logs --no-color --no-log-prefix --timestamps --tail=80 p9m 2>&1 || true
+  docker compose logs --no-color --no-log-prefix --timestamps docker-filter 2>/dev/null | grep ' refused ' | tail -20 || true
+  exit 1
+}
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
 command -v jq >/dev/null || fail "jq is needed"
@@ -59,7 +66,14 @@ call() { curl -s -m 60 -o "$TMP/body" -w '%{http_code}' -X "$1" -H "$A" -H 'Cont
 body() { cat "$TMP/body"; }
 create() { curl -sf -X POST -H "Content-Type: application/json" -H "$A" -d "$1" "$P9M_API/sandboxes" | jq -r .name; }
 status() { curl -sf -H "$A" "$P9M_API/sandboxes/$1" | jq -r .status; }
-del() { [ -n "${1:-}" ] && curl -sf -m 600 -X DELETE -H "$A" "$P9M_API/sandboxes/$1" >/dev/null 2>&1 || true; }
+# del NAME: goes on when it fails (the caller looks whether it is gone), but says what the answer was
+del() {
+  [ -n "${1:-}" ] || return 0
+  local code rc=0
+  : > "$TMP/deleted"
+  code=$(curl -sS -m 600 -o "$TMP/deleted" -w '%{http_code}' -X DELETE -H "$A" "$P9M_API/sandboxes/$1") || rc=$?
+  [ "$code" = 200 ] || info "deleting $1: HTTP ${code:-none}, curl exit $rc, $(head -c 500 "$TMP/deleted" 2>/dev/null || true)"
+}
 start() { curl -sf -m 300 -X POST -H "$A" "$P9M_API/sandboxes/$1/start" >/dev/null; }
 bk() { curl -sf -m 30 -H "$A" "$P9M_API/sandboxes/$1/backups"; }
 p9m() { docker compose exec -T p9m "$@"; }
