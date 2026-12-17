@@ -86,12 +86,13 @@ const removed = (name: string) => { removals.set(name, (removals.get(name) ?? 0)
 
 async function check(name: string, { exec, now = Date.now }: Opts): Promise<void> {
   const at = removals.get(name)
-  began.set(name, now())
+  const start = now()
+  began.set(name, start)
   const stored = parse(await inSandbox(name, CHECK_SCRIPT, exec))
   if (stored === null || removals.get(name) !== at) return
   try {
     // Archived meanwhile: its folder is not made again
-    if (fs.existsSync(dirOf(name))) writeFileAtomic(path.join(dirOf(name), FILE), JSON.stringify({ stored, checked_at: new Date(now()).toISOString() }))
+    if (fs.existsSync(dirOf(name))) writeFileAtomic(path.join(dirOf(name), FILE), JSON.stringify({ stored, checked_at: new Date(start).toISOString() }))
   } catch (err) {
     console.warn(`[claude-login] ${name}: the state was not kept: ${(err as NodeJS.ErrnoException).code ?? 'error'}`)
   }

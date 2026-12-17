@@ -8,6 +8,8 @@
 #     with that host key pinned: claude and docker on the PATH of a plain command (not a login shell), the container's
 #     docker is the sandbox's, ~/project is the sandbox's /root/project, CLAUDE.md in place; the container is no app in
 #     the sandbox's record, and its SSH address is not among its TCP addresses;
+#   - a long-lived Claude login in the container (a made-up one): the sandbox's record says so, without the login;
+#     one without a refresh token is not reported; DELETE /sandboxes/:name/claude-login removes it;
 #   - `docker rm -f p9m-claude-code` in the sandbox: POST /sandboxes/:name/claude-code (the proxy's call before each
 #     connection) brings it back, with the same host key and the same home;
 #   - a second computer (another creator token, another key) picks the same sandbox while it sleeps: it is woken, and
@@ -294,6 +296,35 @@ for _ in 1 2 3; do
   sleep 5
 done
 pass "The container is not among the sandbox's apps, nor its SSH address among the TCP addresses"
+
+# ---- 2b. A long-lived Claude login in it: said in the record, removed on request (made-up logins)
+
+info "2b. A long-lived Claude login stored in the container..."
+FAKE="sk-ant-ort01-FAKE-$ID"
+put_login() { on "$RAW" "$TMP/key1" "mkdir -p ~/.claude && cat > ~/.claude/.credentials.json && chmod 600 ~/.claude/.credentials.json" || fail "writing the made-up login"; }
+# The first check after this moment (at most one a minute, started by looking at the sandbox)
+login_after() {
+  local since=$1 end=$((SECONDS + 100))
+  while [ "$SECONDS" -lt "$end" ]; do
+    curl -sf -m 30 -H "$A" "$API/sandboxes/$SB" > "$TMP/record" || fail "GET /sandboxes/$SB"
+    # By the second, and later than it: a check of that very second may have read the old file
+    if jq -e --arg t "$since" '(.claude_login.checked_at // "")[0:19] > $t' "$TMP/record" >/dev/null; then jq -r .claude_login.stored "$TMP/record"; return 0; fi
+    sleep 3
+  done
+  fail "no check of the Claude login within 100 s: $(jq -c .claude_login "$TMP/record")"
+}
+utc() { date -u +%Y-%m-%dT%H:%M:%S; }
+put_login <<<"{\"claudeAiOauth\":{\"accessToken\":\"$FAKE-a\",\"expiresAt\":1,\"scopes\":[\"user:inference\"]},\"mcpOAuth\":{\"x\":{\"refreshToken\":\"$FAKE-m\"}}}"
+[ "$(login_after "$(utc)")" = false ] && pass "A short-lived sign-in and an MCP server's login: not reported" || fail "a login without a refresh token is reported"
+put_login <<<"{\"claudeAiOauth\":{\"accessToken\":\"$FAKE-a\",\"refreshToken\":\"$FAKE-r\",\"expiresAt\":1,\"scopes\":[\"user:inference\"]}}"
+on "$RAW" "$TMP/key1" '[ -f ~/.claude/settings.json ] || echo "{}" > ~/.claude/settings.json'
+[ "$(login_after "$(utc)")" = true ] && pass "A login with a refresh token: claude_login.stored is true" || fail "the long-lived login is not reported"
+grep -q "$FAKE" "$TMP/record" && fail "the login itself is in the sandbox's record"
+code=$(as "$P9M_TOKEN" DELETE "/sandboxes/$SB/claude-login")
+[ "$code" = 200 ] && jq -e '.claude_login.stored == false' "$TMP/body" >/dev/null || fail "DELETE claude-login: $code $(body)"
+on "$RAW" "$TMP/key1" '[ ! -e ~/.claude/.credentials.json ] && [ -f ~/.claude/settings.json ]' && pass "DELETE claude-login: the login is gone, the settings stay" || fail "after DELETE claude-login: $(on "$RAW" "$TMP/key1" 'ls -A ~/.claude')"
+docker compose logs --no-color p9m > "$TMP/p9m.log" 2>&1 || fail "Purgatorium's log"
+! grep -q "$FAKE" "$TMP/p9m.log" && pass "The login is not in Purgatorium's log" || fail "the login is in Purgatorium's log"
 
 # ---- 3. Removed by hand, brought back by the proxy's call
 

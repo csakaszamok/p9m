@@ -32,6 +32,12 @@ describe('refreshClaudeLogin', () => {
     expect(claudeLoginOf(name)).toEqual({ stored: true, checked_at: '2026-12-17T10:00:00.000Z' })
   })
 
+  it('checked_at is when the check began: a file written while it ran may not be in it', async () => {
+    let t = Date.parse('2026-12-17T10:00:00.000Z')
+    await refreshClaudeLogin(name, { exec: async () => { t += 5000; return answer('no', 'no') }, now: () => t })
+    expect(claudeLoginOf(name)?.checked_at).toBe('2026-12-17T10:00:00.000Z')
+  })
+
   it('stored when one says yes and the other is unknown', async () => {
     await refreshClaudeLogin(name, { exec: async () => answer('yes', 'unknown') })
     expect(claudeLoginOf(name)?.stored).toBe(true)
