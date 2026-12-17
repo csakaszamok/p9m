@@ -10,6 +10,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Fixed
 
+- **A sandbox's own Docker can no longer fill Purgatorium's memory with its answers:** an answer is read up to 8 MB and for 30 seconds, an error's text up to 64 KB. The log view leaves lines out when they come faster than it can show them, and says how many.
 - **A token limited to one sandbox could reach more of that sandbox's API than it may,** with a request path written so that the check and the router read it differently (a `#` or a `\` in it); from the code, also archive it. Never another sandbox. Such a path is answered with 400 now.
 
 ## [0.22.5] - 2026-12-17
