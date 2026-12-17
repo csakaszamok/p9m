@@ -171,12 +171,20 @@ const fakeDoc = {
   },
 }
 
+describe("the page's table", () => {
+  it("a row starts with the event's ID, as the chain line counts them; a message spans every column", () => {
+    const tr = A.eventRow(fakeDoc, { seq: 223, at: '2026-12-15T10:00:00.000Z', action: 'sandbox.start', outcome: 'ok' }) as Node
+    expect(tr.kids[0]).toMatchObject({ className: 'audit-id', textContent: '#223' })
+    for (const row of [A.detailRow(fakeDoc, { seq: 1 }), A.messageRow(fakeDoc, 'x')] as Node[]) expect(row.kids[0].attrs.colspan).toBe(String(tr.kids.length))
+  })
+})
+
 describe("the page's table on a narrow screen (each row stacked: the browser's table roles are lost)", () => {
   const e = { seq: 3, at: '2026-12-15T10:00:00.000Z', action: 'sandbox.start', outcome: 'ok', actor: { sub: 'a@x.test' }, target: { kind: 'sandbox', name: 'p9m-a' } }
   it('says row and cell itself', () => {
     const tr = A.eventRow(fakeDoc, e) as Node
     expect(tr.attrs.role).toBe('row')
-    expect(tr.kids.map(td => td.attrs.role)).toEqual(['cell', 'cell', 'cell', 'cell', 'cell'])
+    expect(tr.kids.map(td => td.attrs.role)).toEqual(['cell', 'cell', 'cell', 'cell', 'cell', 'cell'])
     for (const row of [A.detailRow(fakeDoc, e), A.messageRow(fakeDoc, 'Loading…')] as Node[]) {
       expect(row.attrs.role).toBe('row')
       expect(row.kids[0].attrs.role).toBe('cell')

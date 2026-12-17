@@ -147,6 +147,7 @@
     const open = el(doc, 'button', { type: 'button', cls: 'link audit-open', 'aria-expanded': 'false', text: t.text })
     if (t.title) open.title = t.title
     const tr = el(doc, 'tr', { ...ROW, cls: 'audit-row' },
+      el(doc, 'td', { ...CELL, cls: 'audit-id', text: e.seq ? `#${e.seq}` : '' }),
       el(doc, 'td', { ...CELL, cls: 'audit-time' }, open),
       whoCell(doc, e),
       el(doc, 'td', { ...CELL, cls: 'audit-action', text: e.action ?? '' }),
@@ -159,11 +160,11 @@
   function detailRow(doc, e) {
     const dl = el(doc, 'dl', { cls: 'audit-fields' })
     for (const [k, v] of fieldsOf(e)) dl.append(el(doc, 'dt', { text: k }), el(doc, 'dd', { cls: k === 'prev' || k === 'hash' ? 'audit-hash' : '', text: v }))
-    return el(doc, 'tr', { ...ROW, cls: 'audit-detail' }, el(doc, 'td', { ...CELL, colspan: '5' }, dl))
+    return el(doc, 'tr', { ...ROW, cls: 'audit-detail' }, el(doc, 'td', { ...CELL, colspan: '6' }, dl))
   }
 
   function messageRow(doc, text, cls = 'muted') {
-    return el(doc, 'tr', { ...ROW, cls: 'audit-message' }, el(doc, 'td', { ...CELL, colspan: '5', cls, text }))
+    return el(doc, 'tr', { ...ROW, cls: 'audit-message' }, el(doc, 'td', { ...CELL, colspan: '6', cls, text }))
   }
 
   /** A sandbox's Activity in its panel: two lines an event (time, action, outcome; then who), the link to the rest of the log. */

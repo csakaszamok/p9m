@@ -4,6 +4,11 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- **The Audit log page is easier to read.** The table shows each event's ID, the one the line about the chain counts; that line now says what it is, *Log integrity*; *Clear* is *Clear filter*, as it deletes nothing; and *For auditors* is a box that opens, with a short description and links to the docs.
+- **A click beside a sandbox's details closes them**, as ✕ and Esc do. Buttons, links and fields keep doing their own thing, another sandbox's row opens that one, and nothing closes while something you typed in the details is not saved.
+
 ## [0.22.3] - 2026-12-17
 
 Upgrading from 0.22.2: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.22.3/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.22` or `0.22.3`), then `docker compose pull && docker compose up -d`. Purgatorium and `docker-filter` are recreated (a few seconds without the web interface, open terminals drop). **At its first start every `sysbox`, `kata` and `qemu` sandbox is recreated once**: its data stays, a running one's apps are down for a few seconds. That one stop still has the old limit of 10 seconds: if a sandbox runs a database that needs longer, stop it by hand first. `sysbox-vm` machines are not touched. From 0.22.1 or older: also read the notes of the releases in between. Nothing to do in the Claude desktop app.
