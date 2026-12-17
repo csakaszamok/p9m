@@ -1876,6 +1876,7 @@
 </li>
 <li>A server that kept an older <code>docker-compose.yml</code> works as before, with the socket in the containers that file gives it to: Purgatorium says so in its log at each start, and <code>check-host.sh</code> lists it. See <a href="../upgrading/#to-purgatorium-without-the-docker-socket">Upgrading</a>.</li>
 <li>A sandbox is on its own network only: Purgatorium and Traefik reach it through its frp tunnel (frpc connects out of it), so no sandbox reaches another one's ports past <a href="../app-access/">app access</a>.</li>
+<li><strong>A login kept in a sandbox can be read by everything in it</strong>: the agent, the packages it installs, the containers it starts. Purgatorium shows when a long-lived Claude login is stored in one, and removes it on request (<a href="../claude-desktop/#a-claude-login-in-a-sandbox">A Claude login in a sandbox</a>); that is a notice, not a protection.</li>
 <li>A <a href="../web-ui/#host-folders">host folder</a> the admin mounts into a sandbox (<code>HOST_MOUNT_ROOTS</code>) is the sandbox owner's, as root, and every app's and agent's in it: read-only only limits writing. Keep the roots narrow.</li>
 </ul>
 <h2 id="docker-desktop-on-windows-qemu">Docker Desktop on Windows: <code>qemu</code><a class="headerlink" href="#docker-desktop-on-windows-qemu" title="Permanent link">&para;</a></h2>

@@ -1948,6 +1948,11 @@
 <td>Wake the sandbox if it sleeps and start its claude-code container if it is not running (the Claude desktop app's SSH proxy, before each connection): <code>{ claude_code }</code>; <code>409</code> at the owner's limit, <code>500</code> with the last lines when the container does not start</td>
 </tr>
 <tr>
+<td><code>DELETE</code></td>
+<td><code>/sandboxes/:name/claude-login</code></td>
+<td>Remove the long-lived Claude login stored in a running sandbox (<code>claude_login</code> in its details says whether there is one): <code>{ claude_login: { stored, checked_at } }</code>; <code>409</code> if it is not running</td>
+</tr>
+<tr>
 <td><code>GET</code></td>
 <td><code>/sandboxes/:name/ports</code></td>
 <td>A VM sandbox's declared ports (runtime <code>sysbox-vm</code>, <a href="../networking/#declared-ports-vm-sandboxes">Declared ports</a>): <code>{ name, ports }</code>; <code>409</code> for a sandbox whose apps come from its containers' labels</td>

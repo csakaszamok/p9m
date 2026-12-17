@@ -72,13 +72,31 @@ Each sandbox the app opens gets one: `p9m-claude-code`, a container on the sandb
 - `~/project` is the sandbox's `/root/project`, which the console's [files](https://csakaszamok.github.io/p9m/0.22/files/index.md) and the sandbox's other containers see too.
 - `/etc/claude-code/CLAUDE.md`, which Claude Code reads in every session, tells the agent that you are on another computer: never a `localhost` address but the app's public address, and how a port gets one.
 
-What is kept: `~/project` is the sandbox's own folder, and the rest of the home folder is a volume of the container (`p9m-claude_home`), kept when the container is made again: your Claude login and settings, the app's remote server, shell history, tool caches. Claude Code itself, `~/.local/bin/claude`, is in that volume too and updates itself. Anything else the agent changes in the container itself (a package installed with `apt`) is gone once the container is made again. Sleep keeps it all: the container stops and starts with the sandbox.
+What is kept: `~/project` is the sandbox's own folder, and the rest of the home folder is a volume of the container (`p9m-claude_home`), kept when the container is made again: Claude Code's settings, a login you made in it (see [below](#a-claude-login-in-a-sandbox)), the app's remote server, shell history, tool caches. Claude Code itself, `~/.local/bin/claude`, is in that volume too and updates itself. Anything else the agent changes in the container itself (a package installed with `apt`) is gone once the container is made again. Sleep keeps it all: the container stops and starts with the sandbox.
 
 Files in `~/project` that are root's (made as root in the sandbox, before the container or since) become `agent`'s each time the container starts, so the agent can edit them without `sudo`. Files of another user keep their owner (a database's data folder, for example, stays the database's). Nothing is moved or deleted, a symbolic link is changed itself, never what it points at, and a file that cannot be changed does not stop the container.
 
 The container's image follows Purgatorium's minor release (`ghcr.io/csakaszamok/p9m-claude-code-ssh:<major>.<minor>`). After Purgatorium is upgraded to a new minor release, the next connection to a sandbox makes its container again from the new image; a session running in it then ends (reconnect it). The home volume and `~/project` stay.
 
 The container is not among the sandbox's apps in the console. Removing it (`docker rm -f p9m-claude-code` in the sandbox) does no harm: the next connection brings it back.
+
+### A Claude login in a sandbox
+
+`/login` in a sandbox (in its terminal, for example) stores your Claude login in `~/.claude/.credentials.json` there, with a token that renews it. It stays through sleep and upgrades, and everything that runs in the sandbox can read it: the agent, the packages it installs, the containers it starts.
+
+Purgatorium looks for such a login in the `p9m-claude-code` container and in one named `claude` (`/p9m:teleport` and the `claude-code` templates), about once a minute while the sandbox runs and someone looks at it. The check runs in the sandbox and answers only yes or no; the login itself never reaches Purgatorium. When there is one:
+
+- The sandbox's panel in the console, which only the admin has, says so, and **Remove…** deletes the file. Asleep, it shows what the last check found.
+- `claude_login` in the sandbox's details (`GET /sandboxes/:name`, or `get_sandbox` from Claude Code) says it to the owner too, and `DELETE /sandboxes/:name/claude-login` removes it ([API](https://csakaszamok.github.io/p9m/0.22/api/index.md)).
+
+Claude Code then asks you to sign in again, and to its MCP servers too, whose logins are in the same file. Settings and conversations stay. End running Claude sessions first: they can write the login back. A container that is stopped is left as it is: start it, then remove the login.
+
+What it does not do:
+
+- It does not sign out a login that was already copied. If someone else may have had access, sign that login out in your claude.ai account settings too.
+- It does not find a login kept elsewhere: another container, another `CLAUDE_CONFIG_DIR`, the volume of a container that was removed. Nor an API key, in a variable or saved by a sign-in to the Claude Console.
+- It is a notice, not a protection: root in the sandbox can hide the file.
+- It does not report a sign-in without a token that renews it: that one ends by itself.
 
 ### SSH
 
