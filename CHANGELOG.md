@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.22.3] - 2026-12-17
+
+Upgrading from 0.22.2: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.22.3/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.22` or `0.22.3`), then `docker compose pull && docker compose up -d`. Purgatorium and `docker-filter` are recreated (a few seconds without the web interface, open terminals drop). **At its first start every `sysbox`, `kata` and `qemu` sandbox is recreated once**: its data stays, a running one's apps are down for a few seconds. That one stop still has the old limit of 10 seconds: if a sandbox runs a database that needs longer, stop it by hand first. `sysbox-vm` machines are not touched. From 0.22.1 or older: also read the notes of the releases in between. Nothing to do in the Claude desktop app.
+
 ### Fixed
 
 - **An app that needs more than 10 seconds to stop is no longer cut short when its sandbox falls asleep.** The sandbox killed its inner Docker after 10 seconds, so a container with a longer `stop_grace_period` (a database writing its data out) was killed with it; under `qemu` the inner Docker's disk could also be left unclean, to be repaired at the next boot. It now gets up to 60 seconds (foxglove 0.14.2), and the sandbox container 3 minutes to stop, `qemu` 4. Purgatorium moves the `sysbox`, `kata` and `qemu` sandboxes at its first start, which recreates each once; see [Upgrading](docs/upgrading.md#to-the-longer-stop-of-the-inner-docker).
