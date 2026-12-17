@@ -184,7 +184,7 @@ export function requirePrincipal(req: Request): Principal | Response {
   }
   if (principal.via === 'session' && principal.role !== 'admin') {
     const url = new URL(req.url)
-    // The Docker keys: in the zip only, which is asked for on purpose
+    // The Docker keys: in the zip only, which is asked for on purpose (POST /sandboxes leaves them out, too)
     if (!userSessionAllows(req.method, url.pathname) || url.searchParams.has('include_keys')) {
       return Response.json({ error: 'Not in the console: use an access token' }, { status: 403 })
     }

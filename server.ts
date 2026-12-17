@@ -11,6 +11,7 @@ import { startSessionWatch } from "./services/sessionWatch";
 import { startLockWatch } from "./services/lockWatch";
 import { startTrafficKeepAlive } from "./services/trafficKeepAlive";
 import { openSignInWarning } from "./services/allowlist";
+import { requestPath } from "./services/requestPath";
 import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings } from "./services/configWarnings";
 import { leftoverDindSandboxes } from "./services/leftoverDind";
 import { directSocketWarning, ownSocketWarning, projectContainers } from "./services/socketMounts";
@@ -231,7 +232,9 @@ ensureKeyPair();
 notifySecret();
 
 async function handle(req: IncomingMessage, res: ServerResponse, internal: boolean): Promise<void> {
-  let path = (req.url ?? "/").split("?")[0];
+  const asked = requestPath(req.url ?? "/");
+  if (asked === null) { res.writeHead(400).end("Bad Request"); return; }
+  let path = asked;
   // The forwardAuth and the HTTP provider only on the internal port; nothing else there
   if (internalOnly(path) !== internal) { res.writeHead(404).end("Not Found"); return; }
   const method = req.method ?? "GET";

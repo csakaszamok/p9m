@@ -75,5 +75,10 @@ export default audited('POST sandboxes', async (req: Request): Promise<Response>
     const made = await res.clone().json().catch(() => null) as { name?: unknown } | null
     if (typeof made?.name === 'string') setAuditTarget({ kind: 'sandbox', name: fullSandboxName(made.name) })
   }
+  // A browser needs no Docker keys: in the console they are in the zip only
+  if (res.status === 201 && p.via === 'session' && p.role !== 'admin') {
+    const { ca_cert: _ca, client_cert: _cert, client_key: _key, registry_password: _pw, ...rest } = await res.json() as Record<string, unknown>
+    return Response.json(rest, { status: 201 })
+  }
   return res
 })

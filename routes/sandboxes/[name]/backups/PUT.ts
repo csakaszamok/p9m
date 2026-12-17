@@ -8,7 +8,7 @@ import { addAuditDetail } from '../../../../services/audit/context'
 
 export const openapi = {
   mcp: false,
-  summary: "Turn a sandbox's backups on or off, or change when (the admin)",
+  summary: "Turn a sandbox's backups on or off, or change when (the admin, or its owner signed in in the web UI)",
   description: "enabled: false turns them off and keeps the backups it has. enabled: true needs cron (five fields) and time_zone (an IANA name, e.g. Europe/Budapest); from now on, not for a time that has passed. The admin turns on only its own sandboxes' (users turn on theirs on the Backups page), and turns off anyone's. A token cannot.",
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],

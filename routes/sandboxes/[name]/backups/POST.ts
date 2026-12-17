@@ -6,7 +6,7 @@ import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
   mcp: false,
-  summary: 'Back up a sandbox now (the admin)',
+  summary: 'Back up a sandbox now (the admin, or its owner signed in in the web UI)',
   description: 'Uploads, then stops the sandbox for the rest, whatever the time and BACKUP_MIN_INTERVAL; one at a time per sandbox. A token cannot.',
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],

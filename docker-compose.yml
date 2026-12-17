@@ -102,7 +102,7 @@ services:
       # UI sign-in. Admin: local account. Everyone else: OIDC (Google or any OpenID Connect provider).
       PUBLIC_URL: ${PUBLIC_URL:-http://${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}}
       UI_HOST: ${UI_HOST:-}
-      # The users' own address: sign-in, /activate, /p9m:init; UI_HOST is then the admin's. Empty: sbx.<HOST_DOMAIN>; off: "off"
+      # The users' own address: sign-in, /activate, /p9m:init; UI_HOST is then the admin's (and theirs with USER_CONSOLE). Empty: sbx.<HOST_DOMAIN>; off: "off"
       USER_HOST: ${USER_HOST:-sbx.${HOST_DOMAIN:-lvh.me}}
       SESSION_SECRET: ${SESSION_SECRET:-}
       # Signed out after this long without doing anything in the web UI (e.g. 30m, 2h; off: never)

@@ -9,7 +9,7 @@ import { RAW_NAME, sandboxName } from '../../../../../../services/naming'
 
 export const openapi = {
   mcp: false,
-  summary: "Restore one of a sandbox's backups, in place or as a new sandbox (the admin)",
+  summary: "Restore one of a sandbox's backups, in place or as a new sandbox (the admin, or its owner signed in in the web UI)",
   description: "{ in_place: true, confirm? }: the sandbox goes back to that backup; what it holds now is backed up first. confirm: its name as someone typed it, checked when given. { as: \"<new name>\" }: a new sandbox, left stopped; the admin's own at once, a user's with its owner's permission (as for copying). A token cannot.",
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],

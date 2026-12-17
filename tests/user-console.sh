@@ -6,7 +6,7 @@
 #
 # Usage: P9M_TOKEN=… bash tests/user-console.sh   (from the install directory: .env holds SESSION_SECRET)
 #
-# Env vars (optional): P9M_API (http://localhost:8081), P9M_UI (http://p9m.<HOST_DOMAIN>), HOST_DOMAIN (lvh.me)
+# Env vars (optional): P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me), UI_HOST, USER_HOST
 
 set -euo pipefail
 
@@ -40,8 +40,9 @@ up() {
 cleanup() {
   set +e
   info "Cleanup"
-  curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL"
+  # Purgatorium first: it may be down or starting when the script failed, and the delete would be lost
   if [ -n "$env_save" ]; then cp "$env_save" .env; up || echo "the stack did not come back with .env put back"; fi
+  curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL"
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -107,6 +108,10 @@ for p in /tokens /ssh-keys "/sandboxes/$FULL/files?path=/root" "/sandboxes/$FULL
 done
 code=$(curl -s -m 60 -o "$work/body" -w '%{http_code}' -X POST -H "Host: $UI_HOST" -H "Cookie: $(session "$ANN")" -H "Origin: http://$NAME-web.$HOST_DOMAIN" "$P9M_API/sandboxes/$FULL/stop")
 [ "$code" = 403 ] || fail "a change asked for by a sandbox's app answered $code"
+# A target the router and the check would read differently (curl never sends a #)
+api_host=${P9M_API#http://}
+raw=$(exec 3<>"/dev/tcp/${api_host%%:*}/${api_host##*:}"; printf 'GET /sandboxes/%s#/ssh-key HTTP/1.1\r\nHost: %s\r\nCookie: %s\r\nConnection: close\r\n\r\n' "$FULL" "$UI_HOST" "$(session "$ANN")" >&3; head -1 <&3)
+grep -q ' 400 ' <<<"$raw" || fail "a path with a # in it answered: $raw"
 pass "what the Simple view does not need, and a change asked for by another page, answer 403"
 
 expect 200 "sleep" "$ANN" "$UI_HOST" POST "/sandboxes/$FULL/stop"

@@ -9,6 +9,9 @@ vi.stubEnv('UI_HOST', 'console.p9m.dev')
 const { createSession } = await import('../../services/session')
 const { getPrincipal, requirePrincipal, userSessionAllows } = await import('../../services/principal')
 const { mcpCaller } = await import('../../services/mcp')
+const created = vi.hoisted(() => ({ name: 'shop', ca_cert: 'CA', client_cert: 'CERT', client_key: 'KEY', registry_username: 'u', registry_password: 'PW', tunnel_urls: [] }))
+vi.mock('../../services/sandboxCreate', () => ({ createSandboxRequest: vi.fn(async () => Response.json(created, { status: 201 })) }))
+const createPost = (await import('../../routes/sandboxes/POST')).default
 const { bodyLimit, DEFAULT_BODY_MAX } = await import('../../services/bodyLimit')
 
 const cookie = `__Host-p9m_session=${createSession('bob@example.com', 'user')}`
@@ -43,6 +46,13 @@ describe("USER_CONSOLE: a user's browser session at the API", () => {
     for (const q of ['include_keys=true', 'x=1&include_keys=true', 'include%5Fkeys=true', 'include_keys=']) {
       expect(status(requirePrincipal(req('GET', `/sandboxes/p9m-shop?${q}`))), q).toBe(403)
     }
+  })
+  it('nor in the answer to a create; a token still gets them', async () => {
+    const body = await (await createPost(req('POST', '/sandboxes'))).json()
+    expect(body).toEqual({ name: 'shop', registry_username: 'u', tunnel_urls: [] })
+    vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
+    const res = await createPost(new Request('http://localhost/sandboxes', { method: 'POST', headers: { authorization: 'Bearer admin-secret' } }))
+    expect([res.status, await res.json()]).toEqual([201, created])
   })
   it("a change asked for by another page, the users' address's included, is refused", () => {
     expect(status(requirePrincipal(req('POST', '/sandboxes')))).toBe(200)
