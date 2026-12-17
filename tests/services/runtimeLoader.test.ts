@@ -20,9 +20,9 @@ function expectSshMounts(name: string) {
 
 // The inner Docker cleans itself when the sandbox stops (prune-on-stop): time to do it, and the setting
 describe('the runtimes give the inner Docker time to clean itself when the sandbox stops', () => {
-  const grace = { kata: '2m', qemu: '3m', sysbox: '2m', 'sysbox-vm': '2m' }
-  // sysbox-vm is the only runtime on foxglove 0.14.x: moving the others would migrate every sandbox's image
-  const foxglove: Record<string, string> = { kata: '0.13.3', qemu: '0.13.3', sysbox: '0.13.3', 'sysbox-vm': '0.14.1' }
+  const grace = { kata: '3m', qemu: '4m', sysbox: '3m', 'sysbox-vm': '2m' }
+  // sysbox-vm has no inner Docker, so 0.14.2 (dockerd gets 60 s to stop) changes nothing for it: moving it would only recreate every VM
+  const foxglove: Record<string, string> = { kata: '0.14.2', qemu: '0.14.2', sysbox: '0.14.2', 'sysbox-vm': '0.14.1' }
   for (const [name, want] of Object.entries(grace)) {
     it(name, () => {
       const sb = loadRuntime(name, DIR).docker_compose.services as Record<string, { stop_grace_period?: string; environment?: Record<string, string>; image?: string }>
@@ -135,7 +135,7 @@ describe('loadRuntime', () => {
     expect(Object.keys(s)).toEqual(['sandbox', 'frps', 'socat'])
     for (const key of ['privileged', 'runtime', 'cap_add', 'security_opt', 'device_cgroup_rules', 'depends_on'] as const) expect(s.sandbox[key], key).toBeUndefined()
     expect(s.sandbox.devices).toEqual(['/dev/kvm'])
-    expect(s.sandbox.stop_grace_period).toBe('3m')
+    expect(s.sandbox.stop_grace_period).toBe('4m')
     expect(s.sandbox.environment?.DNS_SERVER).toBeUndefined()
     expect(s.sandbox.environment?.VM_DOCKER_DISK_MB).toBe('${disk_mb}')
     expect(s.sandbox.labels).toMatchObject({ 'p9m.exec': 'p9m-vm-exec', 'p9m.guest-root': '/vm/rootfs', 'p9m.runtime': '${runtime_name}', 'p9m.ssh': 'true' })

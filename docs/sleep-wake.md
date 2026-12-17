@@ -55,7 +55,9 @@ Locking does not put a running sandbox to sleep: choose **Sleep** too for that. 
 
 Unused data piles up in a sandbox's inner Docker, and a sleeping sandbox keeps all of it, so the sandbox cleans up as it stops, while its inner Docker still knows every container: `docker image prune -f` removes the *dangling* images (the ones that lost their tag, typically the earlier build of an image you rebuilt) that no container uses, and `docker builder prune -af` removes the whole build cache (the next build is slower). Images with a tag, containers (running or stopped, with their own files) and volumes are never touched, and neither is an image a container still uses. It happens at every stop, whether Sablier stopped an idle sandbox or you put it into deep sleep from the panel.
 
-To make room, the sandbox container gets 2 minutes to stop (3 minutes under `qemu`), so a stop can take up to 90 seconds longer than before when there is a lot to clean. The container's log has one line about it, which the panel's **Details** tab shows as *Last cleaned when it stopped*, and `GET /sandboxes/:name` as `last_prune` (`at` and `line`; `null` before the first stop). The line stays through deep sleep:
+After the cleaning the inner Docker stops its containers, each with its own stop timeout: Docker's 10 seconds, or what your compose file asks for with `stop_grace_period` (a database that needs longer to write its data out). It gets up to 60 seconds for all of them; a container that needs more is cut short.
+
+To make room for both, the sandbox container gets 3 minutes to stop (4 minutes under `qemu`). Most stops take a few seconds; one with a lot to clean can take up to 90 seconds longer. The container's log has one line about it, which the panel's **Details** tab shows as *Last cleaned when it stopped*, and `GET /sandboxes/:name` as `last_prune` (`at` and `line`; `null` before the first stop). The line stays through deep sleep:
 
 ```
 [p9m-prune] freed 1.2GB (images 300MB, build cache 900MB)
