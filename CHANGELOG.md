@@ -4,13 +4,16 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **Users can have the web UI, too.** With `USER_CONSOLE=true` a user signs in on `UI_HOST` and creates and manages their own sandboxes there, in the Simple view, so a sandbox no longer needs Claude Code to be made. Off by default. The server lets a user's browser session call only what that view needs; the users' own address (`sbx.`) stays as it is. See [The console for users](https://csakaszamok.github.io/p9m/latest/web-ui/#the-console-for-users). `USER_VIEW_SWITCH`, which had no effect since 0.13.0, is gone.
+
 ## [0.22.5] - 2026-12-17
 
 Upgrading from 0.22.4: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.22.5/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.22` or `0.22.5`), then `docker compose pull && docker compose up -d`. Purgatorium and `docker-filter` are recreated (a few seconds without the web interface, open terminals drop); sandboxes keep running, none is recreated. From 0.22.2 or older: also read 0.22.3's note, which recreates most sandboxes once, and those of the releases in between. Nothing to do in the Claude desktop app.
 
 ### Added
 
-- **Users can have the web UI, too.** With `USER_CONSOLE=true` a user signs in on `UI_HOST` and creates and manages their own sandboxes there, in the Simple view, so a sandbox no longer needs Claude Code to be made. Off by default. The server lets a user's browser session call only what that view needs; the users' own address (`sbx.`) stays as it is. See [The console for users](https://csakaszamok.github.io/p9m/latest/web-ui/#the-console-for-users). `USER_VIEW_SWITCH`, which had no effect since 0.13.0, is gone.
 - **A long-lived Claude login stored in a sandbox is shown, and can be removed.** After `/login` in a sandbox the login stays there, where everything that runs can read it. The sandbox's panel now says so, with *Remove…*; for its owner, `claude_login` in the sandbox's details and `DELETE /sandboxes/:name/claude-login`. The check runs in the sandbox and only says yes or no. See [A Claude login in a sandbox](docs/claude-desktop.md#a-claude-login-in-a-sandbox).
 
 ### Fixed
