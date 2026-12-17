@@ -64,7 +64,7 @@ wait_for "the sandbox moved to a newer image" moved
 [ "$(image)" = "$NEW_IMAGE" ] || fail "moved to $(image), not $NEW_IMAGE"
 wait_for "the app answers after the move" app_answers
 # The move also gave the container the stop time and the setting the inner Docker's cleaning needs
-WANT_GRACE=120; [[ "$NEW_IMAGE" == *-qemu ]] && WANT_GRACE=180
+WANT_GRACE=180; [[ "$NEW_IMAGE" == *-qemu ]] && WANT_GRACE=240
 GRACE=$(docker inspect -f '{{.Config.StopTimeout}}' "$FULL")
 [ "$GRACE" = "$WANT_GRACE" ] || fail "the sandbox container's StopTimeout is $GRACE after the move, expected $WANT_GRACE"
 PRUNE_ENV=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$FULL" | grep -xE 'SLEEP_PRUNE=(on|off)' || true)
