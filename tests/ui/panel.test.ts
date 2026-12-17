@@ -1218,6 +1218,37 @@ describe('portsFromForm (what Save sends)', () => {
   })
 })
 
+describe('a long-lived Claude login stored in the sandbox', () => {
+  const login = { stored: true, checked_at: '2026-10-04T14:59:00.000Z' }
+  const TEXT = 'A long-lived Claude login is stored in this sandbox.'
+  const ACT = 'data-act="remove-claude-login"'
+
+  it('says so, with a button to remove it, on every tab and in the simple view', () => {
+    for (const c of [ctx, { ...ctx, tab: 'settings' }, { ...ctx, simple: true }]) {
+      const html = P.renderPanel({ ...running, claude_login: login }, c)
+      expect(html).toContain(TEXT)
+      expect(html).toContain('claude.ai account settings')
+      expect(html).toContain(ACT)
+      expect(html).not.toContain('Start the sandbox to remove it.')
+    }
+  })
+
+  it('not running: the last known state, and no button', () => {
+    const html = P.renderPanel({ ...running, status: 'exited', claude_login: login }, ctx)
+    expect(html).toContain(TEXT)
+    expect(html).toContain('Start the sandbox to remove it.')
+    expect(html).not.toContain(ACT)
+  })
+
+  it('nothing without one, or before the first check', () => {
+    for (const claude_login of [{ ...login, stored: false }, null, undefined]) {
+      const html = P.renderPanel({ ...running, claude_login }, ctx)
+      expect(html).not.toContain(TEXT)
+      expect(html).not.toContain(ACT)
+    }
+  })
+})
+
 describe('a locked sandbox', () => {
   const lock = { role: 'user', by: 'ann@x.test', at: '2026-10-04T14:00:00Z' }
   const asleep = { ...running, status: 'exited', stops_at: null, usage: null }

@@ -244,6 +244,13 @@
     return `Locked by ${by ? esc(by) : role === 'admin' ? 'an admin' : 'its owner'}${since}: ${sealed(s) ? 'nothing wakes it until it is unlocked' : 'once it sleeps, nothing wakes it'}`
   }
 
+  // What /login leaves in the sandbox (claude_login): asleep, what the last check found; only a running one can remove it
+  function claudeLoginNotice(s) {
+    if (!s.claude_login?.stored) return ''
+    return `<p class="panel-sub claude-login"><span class="warn">⚠ A long-lived Claude login is stored in this sandbox.</span> Everything that runs in it can read it. If someone else may have had access, also sign out that login in your claude.ai account settings. ${
+      s.status === 'running' ? '<button class="link" data-act="remove-claude-login">Remove…</button>' : 'Start the sandbox to remove it.'}</p>`
+  }
+
   function header(s, ctx) {
     const st = s.status
     // Simple: only Sleep or Wake (no Terminal, no Logs)
@@ -267,6 +274,7 @@
       <div class="actions head-actions">${buttons}${lock}</div></div>
       ${line ? `<p class="panel-sub">${line}</p>` : ''}
       ${s.locked ? `<p class="panel-sub">${lockLine(s)}</p>` : ''}
+      ${claudeLoginNotice(s)}
       ${s.start_error ? `<p class="error panel-error">${esc(s.start_error)}</p>` : ''}`
   }
 

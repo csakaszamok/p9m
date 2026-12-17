@@ -699,8 +699,8 @@ async function showPanel(name) {
   let s
   try { s = await api(`/sandboxes/${encodeURIComponent(name)}`) } catch (e) { panel.innerHTML = `<p class="error">${esc(e.message)}</p>`; renderedJSON = null; return }
   if (selected !== name) return
-  // Compare without the seconds left and the CPU/memory use, which change on every poll: re-render only when something else changed
-  const sJSON = JSON.stringify({ ...s, stops_in: undefined, deep_sleep_in: undefined, usage: undefined })
+  // Compare without the seconds left and the CPU/memory use, and when the Claude login was looked for, which change on every poll: re-render only when something else changed
+  const sJSON = JSON.stringify({ ...s, stops_in: undefined, deep_sleep_in: undefined, usage: undefined, claude_login: s.claude_login?.stored })
   s = onLocalClock(s)
   if (renderedName === name && renderedJSON === sJSON) {
     const cell = panel.querySelector('[data-resources]') // only the use changed: update just its meters
@@ -728,6 +728,7 @@ const ACTIONS = {
   delete: { label: 'Archive…', busy: 'Archiving…', status: 'archiving… with large volumes this can take a few minutes', row: 'archiving…' },
   lock: { label: 'Lock…', busy: 'Locking…', status: 'locking…', row: 'locking…' },
   unlock: { label: 'Unlock', busy: 'Unlocking…', status: 'unlocking…', row: 'unlocking…' },
+  'remove-claude-login': { label: 'Remove…', busy: 'Removing…', status: 'removing the Claude login…', row: 'removing the Claude login…' },
 }
 
 // Resolves true for OK, false for Cancel, Esc or a click outside the buttons
@@ -791,21 +792,26 @@ async function act(action) {
   if (action === 'compose') return $('[data-compose-dialog]') ? openComposeDialog(name) : location.reload()
   if (action === 'delete' && !await confirmDialog(`Archive ${shortName(name)}? It disappears from the list; its configuration and data are kept in the archive.`, 'Archive')) return
   if (action === 'lock' && !await confirmDialog(`Lock ${shortName(name)}? Once it sleeps, nothing wakes it until you unlock it. A running sandbox runs on until then.`, 'Lock')) return
+  if (action === 'remove-claude-login' && !await confirmDialog(`Remove the Claude login from ${shortName(name)}? Claude Code in it asks you to sign in again, and logins to its MCP servers go too. Settings and conversations stay. End running Claude sessions first: they can write it back.`, 'Remove')) return
   if (busy.has(name)) return // the same action started while the question was open
   const panel = $('[data-panel]')
   busy.set(name, action)
   markBusy(panel, action)
   renderRows()
   $('[data-act-error]').hidden = true
+  let left = false
   try {
     if (action === 'delete') await api(`/sandboxes/${encodeURIComponent(name)}`, { method: 'DELETE' })
     else if (action === 'unlock') await api(`/sandboxes/${encodeURIComponent(name)}/lock`, { method: 'DELETE' })
+    else if (action === 'remove-claude-login') left = (await api(`/sandboxes/${encodeURIComponent(name)}/claude-login`, { method: 'DELETE' })).claude_login.stored
     else await api(`/sandboxes/${encodeURIComponent(name)}/${action}`, { method: 'POST' })
     busy.delete(name)
     // The user may have moved on to another sandbox meanwhile: its panel is not ours to change
     if (action === 'delete' && selected === name) { selected = null; panel.innerHTML = `<p class="muted">${esc(shortName(name))} is archived.</p>`; renderedName = null; renderedJSON = null; setCrumb(null) }
     await loadList()
     if (selected === name) { renderedJSON = null; await showPanel(name) }
+    const err = $('[data-act-error]')
+    if (left && selected === name && err) { err.textContent = 'A Claude login is still there: a running Claude wrote it back, or its container is stopped.'; err.hidden = false }
   } catch (e) {
     // At the running limit: let the owner choose which running sandbox sleeps instead
     if (action === 'start' && (e.body?.reason === 'running' || e.body?.reason === 'room')) { busy.delete(name); renderRows(); if (selected === name) { renderedJSON = null; await showPanel(name) } return openSwapDialog(name, e.body.running, e.body.limit) }
