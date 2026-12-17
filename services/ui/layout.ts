@@ -362,7 +362,7 @@ export const SSH_KEYS_VIEW_BODY = `
 <section class="tokens">
   <div class="list-head"><h1>SSH keys</h1></div>
   <p class="muted">Your public keys let you into your sandboxes as root: <code>ssh root@&lt;sandbox&gt;-shell-tcp.&lt;domain&gt;</code> through port 443 (Connect… in a sandbox's panel). Adding or deleting a key takes effect at once.</p>
-  <table class="grid"><thead><tr><th>Name</th><th>Type</th><th>Fingerprint</th><th>Added</th><th></th></tr></thead><tbody data-ssh-key-rows><tr><td class="muted" colspan="5">Loading…</td></tr></tbody></table>
+  <table class="grid"><thead data-ssh-key-head></thead><tbody data-ssh-key-rows><tr><td class="muted" colspan="5">Loading…</td></tr></tbody></table>
   <form data-ssh-key-form>
     <h2>Add a key</h2>
     <label>Name <small class="muted">optional; defaults to the key's comment</small><input name="name" maxlength="80" placeholder="laptop"></label>
@@ -387,15 +387,16 @@ export const AUDIT_VIEW_BODY = `
     <span class="audit-check"><span class="audit-chain muted" data-audit-chain role="status">checking the chain…</span> <button type="button" class="link" data-audit-retry hidden>Retry</button></span>
     <span class="audit-export"><span class="muted">Export</span> <a href="/audit/export?format=jsonl" data-audit-export="jsonl" download>JSONL</a> <a href="/audit/export?format=csv" data-audit-export="csv" download>CSV</a></span>
   </div>
-  <p class="muted">Who did what, newest first. A row opens the whole event. From and To are days in UTC; times below are yours. <a href="https://csakaszamok.github.io/p9m/latest/audit-log/#for-an-audit" target="_blank" rel="noopener">For auditors</a>: what it covers for ISO 27001, SOC 2 and NIS2.</p>
+  <p class="muted">Who did what, newest first. A row opens the whole event. A field finds any part of the value; in "quotes", the whole. From and To are days in UTC; times below are yours. <a href="https://csakaszamok.github.io/p9m/latest/audit-log/#for-an-audit" target="_blank" rel="noopener">For auditors</a>: what it covers for ISO 27001, SOC 2 and NIS2.</p>
   <form class="audit-filter" data-audit-filter>
     <label>From<input type="date" name="from"></label>
     <label>To<input type="date" name="to"></label>
-    <label>Who<input name="actor" placeholder="a@x.test, admin, anonymous" autocomplete="off" spellcheck="false"></label>
-    <label>Action<input name="action" placeholder="token. or token.create" autocomplete="off" spellcheck="false"></label>
-    <label>Target<input name="target" placeholder="p9m-shop" autocomplete="off" spellcheck="false"></label>
-    <label>IP<input name="ip" placeholder="203.0.113.7" autocomplete="off" spellcheck="false"></label>
+    <label>Who<input name="actor" placeholder="any part: anna, admin" autocomplete="off" spellcheck="false"></label>
+    <label>Action<input name="action" placeholder="any part: token, delete" autocomplete="off" spellcheck="false"></label>
+    <label>Target<input name="target" placeholder="any part: shop" autocomplete="off" spellcheck="false"></label>
+    <label>IP<input name="ip" placeholder="any part: 203.0" autocomplete="off" spellcheck="false"></label>
     <label>Outcome<select name="outcome"><option value="">any</option><option value="ok">ok</option><option value="denied">denied</option><option value="failed">failed</option></select></label>
+    <label class="check" title="Successful reads and checks of the log itself. They are always recorded; refused ones and exports always show."><input type="checkbox" name="views" value="show">Show views of the audit log</label>
     <div class="actions"><button class="primary">Show</button><button type="button" data-audit-clear>Clear</button></div>
   </form>
   <p class="warn" data-audit-note role="status" hidden></p>

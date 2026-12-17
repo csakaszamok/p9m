@@ -4,6 +4,12 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **Tables sort by column.** A click on a column's head sorts the sandbox lists, the Overview's tables, the access tokens and the SSH keys; a second click turns the order round, a third gives the original one back. Remembered for each table in the browser.
+- **The Audit log page finds any part of a value.** Who, Action, Target and IP match anywhere in the value, case ignored; in quotes the whole value. Over the API: `match=contains`; without it the filters are exact as before.
+- **Show views of the audit log**, a checkbox on the Audit log page. Successful reads and checks of the log itself are left out of the page and its export until it is checked; they are recorded as before, and refused ones and exports always show. Over the API: `views=hide`; without it nothing is left out.
+
 ## [0.22.1] - 2026-12-16
 
 Upgrading from 0.22.0: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.22.1/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.22` or `0.22.1`), then `docker compose pull && docker compose up -d`. Purgatorium and `docker-filter` are recreated (a few seconds without the web interface, open terminals drop); sandboxes keep running, none is recreated, and none is locked. From 0.21.x or older: also read 0.22.0's note. Nothing to do in the Claude desktop app.

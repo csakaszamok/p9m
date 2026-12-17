@@ -90,7 +90,7 @@ describe('GET /audit', () => {
   })
 
   it('a bad filter or limit: 400', async () => {
-    for (const q of ['from=nope', 'limit=0', 'limit=501', 'limit=x', 'before=-1', 'outcome=meh']) {
+    for (const q of ['from=nope', 'limit=0', 'limit=501', 'limit=x', 'before=-1', 'outcome=meh', 'match=meh', 'views=meh']) {
       expect((await get(readLog, `/audit?${q}`, admin)).status, q).toBe(400)
     }
   })
@@ -184,6 +184,9 @@ describe('GET /sandboxes/[name]/audit', () => {
     // owner= in the query does not widen it
     expect(await seqs(userToken('b@x.test'), '?owner=a@x.test')).toEqual([4, 3])
     expect(await seqs(userToken('c@x.test'))).toEqual([])
+    // Nor does a match on parts: not to another owner's events, nor for an address that is part of theirs
+    expect(await seqs(userToken('b@x.test'), '?match=contains&owner=x.test&target=p9m')).toEqual([4, 3])
+    expect(await seqs(userToken('@x.test'), '?match=contains')).toEqual([])
     expect(await seqs(admin)).toEqual([4, 3, 2, 1])
     expect(await seqs(admin, '?owner=a@x.test')).toEqual([2, 1])
     // The admin sees everyone's ip
@@ -331,9 +334,9 @@ describe('the MCP tools', () => {
 
   it('list every filter they take', () => {
     const names = (o: { parameters: Array<{ name: string }> }) => o.parameters.map(x => x.name).sort()
-    const filters = ['from', 'to', 'actor', 'action', 'target', 'owner', 'outcome', 'ip']
+    const filters = ['from', 'to', 'actor', 'action', 'target', 'owner', 'outcome', 'ip', 'match', 'views']
     expect(names(routeOpenapi.read)).toEqual([...filters, 'before', 'limit'].sort())
     expect(names(routeOpenapi.export)).toEqual([...filters, 'format'].sort())
-    expect(names(routeOpenapi.sandbox)).toEqual(['from', 'to', 'actor', 'action', 'outcome', 'ip', 'before', 'limit'].sort())
+    expect(names(routeOpenapi.sandbox)).toEqual(['from', 'to', 'actor', 'action', 'outcome', 'ip', 'match', 'views', 'before', 'limit'].sort())
   })
 })

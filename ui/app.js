@@ -58,6 +58,28 @@ setInterval(() => {
   for (const el of document.querySelectorAll('[data-since]')) el.textContent = P9mPanel.elapsed(Number(el.dataset.since))
 }, 1000)
 
+// ---------- sorting ----------
+// Each table's sort ({ key, desc }, P9mPanel.nextSort), remembered in this browser
+const SORT_KEY = 'p9m.sorts'
+const sorts = (() => { try { return JSON.parse(localStorage.getItem(SORT_KEY)) || {} } catch { return {} } })()
+// What draws a view's tables again from what was last loaded, without asking the server
+let redraw = () => {}
+/** A table drawn again gets a new head: the focus goes back to the sort button that had it. */
+function keepingSortFocus(draw) {
+  const { sort, sortKey } = document.activeElement?.dataset ?? {}
+  draw()
+  if (sort) [...document.querySelectorAll('[data-sort]')].find(b => b.dataset.sort === sort && b.dataset.sortKey === sortKey)?.focus({ preventScroll: true })
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-sort]'); if (!b) return
+  const { sort: table, sortKey } = b.dataset
+  const next = P9mPanel.nextSort(sorts[table], sortKey, b.hasAttribute('data-sort-desc'))
+  if (next) sorts[table] = next
+  else delete sorts[table]
+  try { localStorage.setItem(SORT_KEY, JSON.stringify(sorts)) } catch { /* no storage: remembered for this page only */ }
+  redraw()
+})
+
 // ---------- sandboxes ----------
 let sandboxes = []
 let selected = null
@@ -76,17 +98,16 @@ function filtered() {
   return list.filter(s => P9mPanel.matchesFilter(s, text) && (!status || (s.status === 'created' ? 'exited' : s.status) === status))
 }
 
-function renderRows() {
-  const cols = view === 'all'
-    ? ['Name', 'Owner', 'Status', 'Sleeps in', 'Deep sleep in', 'CPU · Mem', 'Disk', 'Template', 'Created']
-    : ['Name', 'Status', 'Sleeps in', 'Deep sleep in', 'CPU · Mem', 'Disk', 'Template', 'Created']
-  // Simple view hides these (class adv, see style.css)
-  const ADV_COLS = ['Deep sleep in', 'CPU · Mem', 'Template']
-  // With the details drawer beside it, the list keeps fewer columns (class side, see style.css): the drawer shows them
-  const SIDE_COLS = ['Deep sleep in', 'CPU · Mem', 'Template', 'Created']
-  const cls = c => [ADV_COLS.includes(c) && 'adv', SIDE_COLS.includes(c) && 'side'].filter(Boolean).join(' ')
-  $('[data-head]').innerHTML = `<tr>${cols.map(c => `<th${cls(c) ? ` class="${cls(c)}"` : ''}>${c}</th>`).join('')}</tr>`
-  const rows = [...filtered()]
+function renderRows() { keepingSortFocus(drawRows) }
+function drawRows() {
+  const cols = P9mPanel.sandboxColumns(view, shortName)
+  // A column the Simple view hides does not sort there: the order would have no visible reason
+  const hidden = simpleView() && cols.find(c => c.label === sorts[view]?.key)?.cls?.includes('adv')
+  const sort = hidden ? null : sorts[view]
+  $('[data-head]').innerHTML = P9mPanel.headRow(view, cols, sort)
+  const sorted = P9mPanel.sortRows(filtered(), cols, sort)
+  // Being created from this page: on top of a sorted list
+  const rows = sort ? [...sorted.filter(s => pending.has(s.name)), ...sorted.filter(s => !pending.has(s.name))] : [...sorted]
   const filtering = !!($('[data-filter-text]')?.value.trim() || $('[data-filter-status]')?.value)
   for (const name of pending.keys()) if (!rows.some(s => s.name === name)) rows.unshift({ name, status: 'creating', runtime: '', template: '', created_at: '' })
   $('[data-rows]').innerHTML = rows.length ? rows.map(s => `
@@ -129,15 +150,23 @@ async function loadQuota() {
 }
 
 // ---------- overview ----------
+let overview = null
+const renderOverview = () => keepingSortFocus(() => {
+  if (!overview) return
+  const { sum, list, users } = overview
+  $('[data-overview]').innerHTML = P9mPanel.overviewHtml(sum, list, { isAdmin, shortName, sorts }) + P9mPanel.usersTable(users, undefined, sorts['ov-users'])
+})
 async function loadOverview() {
   try {
     const [sum, list, users] = await Promise.all([api('/sandboxes/summary'), api('/sandboxes'), isAdmin ? api('/users').then(r => r.users).catch(() => []) : []])
     // The admin's /sandboxes is everyone's: the server view; a user's is their own
     $('[data-ov-scope]').textContent = isAdmin ? 'the whole server' : 'your sandboxes'
-    $('[data-overview]').innerHTML = P9mPanel.overviewHtml(sum, list, { isAdmin, shortName }) + P9mPanel.usersTable(users)
+    overview = { sum, list, users }
+    renderOverview()
   } catch (e) { if (e.message !== 'signed out') $('[data-overview]').innerHTML = `<p class="error">${esc(e.message)}</p>` }
 }
 function initOverview() {
+  redraw = renderOverview
   loadOverview()
   // Users table: forget a row (asked first; the account and its sandboxes stay)
   $('[data-overview]').addEventListener('click', async e => {
@@ -797,18 +826,21 @@ async function act(action) {
 }
 
 // ---------- SSH keys ----------
+let sshKeys = []
 async function loadSshKeys() {
-  const rows = $('[data-ssh-key-rows]')
-  try {
-    const keys = await api('/ssh-keys')
-    rows.innerHTML = keys.length ? keys.map(k => `<tr>
+  try { sshKeys = await api('/ssh-keys'); renderSshKeys() } catch (e) { $('[data-ssh-key-rows]').innerHTML = `<tr><td class="error" colspan="5">${esc(e.message)}</td></tr>` }
+}
+const renderSshKeys = () => keepingSortFocus(() => {
+  const cols = P9mPanel.SSH_KEY_COLUMNS
+  $('[data-ssh-key-head]').innerHTML = P9mPanel.headRow('ssh-keys', cols, sorts['ssh-keys'])
+  $('[data-ssh-key-rows]').innerHTML = sshKeys.length ? P9mPanel.sortRows(sshKeys, cols, sorts['ssh-keys']).map(k => `<tr>
       <td>${esc(k.name)}</td><td>${esc(k.type)}</td><td><code>${esc(k.fingerprint)}</code></td><td>${esc(new Date(k.created_at).toLocaleDateString())}</td>
       <td><button class="danger" data-delete-key="${esc(k.id)}" data-key-name="${esc(k.name)}">Delete</button></td></tr>`).join('')
       : '<tr><td class="muted" colspan="5">No keys yet: add one below to SSH into your sandboxes.</td></tr>'
-  } catch (e) { rows.innerHTML = `<tr><td class="error" colspan="5">${esc(e.message)}</td></tr>` }
-}
+})
 
 function initSshKeys() {
+  redraw = renderSshKeys
   const form = $('[data-ssh-key-form]')
   form.addEventListener('submit', async ev => {
     ev.preventDefault()
@@ -1106,6 +1138,7 @@ async function submitNew(ev) {
 }
 
 function initSandboxes() {
+  redraw = renderRows
   // Defaults and ceilings for the resource fields, in every view (loadQuota only runs in "mine")
   api('/me').then(m => { meInfo = m; showResourceHint() }).catch(() => {})
   $('[data-title]').textContent = view === 'all' ? 'All sandboxes' : 'My sandboxes'
@@ -1310,15 +1343,21 @@ function agentEnv({ url, token, sandbox }) {
   ].join('\n')
 }
 
+let tokenList = null
 async function loadTokens() {
-  const cols = ['Name', 'Token', ...(isAdmin ? ['Owner'] : []), 'Access', 'Created', 'Expires', 'Last used', '']
-  $('[data-token-head]').innerHTML = `<tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr>`
   let list, existing
   // Without the sandbox list (e.g. Docker is down) tokens are still listed and revocable; only "(deleted)" is left out
   try { [list, existing] = await Promise.all([api('/tokens'), api('/sandboxes').catch(() => null)]) } catch (e) { $('[data-token-rows]').innerHTML = `<tr><td class="error">${esc(e.message)}</td></tr>`; return }
-  const names = existing && new Set(existing.map(s => s.name))
+  tokenList = { list, names: existing && new Set(existing.map(s => s.name)) }
+  renderTokens()
+}
+const renderTokens = () => keepingSortFocus(() => {
+  if (!tokenList) return
+  const { list, names } = tokenList
+  const cols = P9mPanel.tokenColumns(isAdmin, shortName)
+  $('[data-token-head]').innerHTML = P9mPanel.headRow('tokens', cols, sorts.tokens)
   const d = iso => iso ? new Date(iso).toLocaleDateString() : '—'
-  $('[data-token-rows]').innerHTML = list.length ? list.map(t => `
+  $('[data-token-rows]').innerHTML = list.length ? P9mPanel.sortRows(list, cols, sorts.tokens).map(t => `
     <tr>
       <td>${esc(t.name)}</td>
       <td>${t.hint ? `<code>${esc(t.hint)}</code>` : '<span class="muted">—</span>'}</td>
@@ -1327,9 +1366,10 @@ async function loadTokens() {
       <td>${d(t.created_at)}</td><td>${t.expires_at ? d(t.expires_at) : 'never'}</td><td>${d(t.last_used_at)}</td>
       <td><button class="danger" data-revoke="${esc(t.id)}">Revoke</button></td>
     </tr>`).join('') : `<tr><td class="muted" colspan="${cols.length}">No tokens yet.</td></tr>`
-}
+})
 
 function initTokens() {
+  redraw = renderTokens
   $('[data-new-token]').addEventListener('click', () => openTokenDialog())
   initTokenDialog(loadTokens)
   $('[data-token-rows]').addEventListener('click', async e => {

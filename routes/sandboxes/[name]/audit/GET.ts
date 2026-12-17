@@ -7,13 +7,13 @@ import { addAuditDetail, auditContext } from '../../../../services/audit/context
 export const openapi = {
   mcp: { name: 'get_sandbox_audit' },
   summary: "A sandbox's audit events, newest first: who did what to it (its owner: only the events of the time they owned the name)",
-  description: "Not for a token limited to one sandbox. The admin sees every event of the name; a user the ones recorded while the sandbox was theirs, also after it was deleted, and other people's without their address. Filters and paging as GET /audit (from, to, actor, action, outcome, before, limit; ip: the admin only).",
+  description: "Not for a token limited to one sandbox. The admin sees every event of the name; a user the ones recorded while the sandbox was theirs, also after it was deleted, and other people's without their address. Filters and paging as GET /audit (from, to, actor, action, outcome, match, views, before, limit; ip: the admin only).",
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   parameters: [
     P.from, P.to, P.actor,
     { ...P.action, description: 'An action (sandbox.start), or a prefix ending with a dot (sandbox.files.)' },
-    P.outcome, { ...P.ip, description: 'The address the request came from (the admin only)' }, P.before, P.limit,
+    P.outcome, { ...P.ip, description: 'The address the request came from (the admin only)' }, P.match, P.views, P.before, P.limit,
   ],
   responses: {
     200: { description: '{ events, next_before }' },
@@ -45,7 +45,7 @@ export default audited('GET sandboxes/[name]/audit', async (req: Request): Promi
   addAuditDetail({ filter: filterText(filter) })
 
   // A user: only what was recorded while the name was theirs (target.owner then), whatever the query says
-  const scoped = { ...filter, targetKind: 'sandbox', target: name, ...(admin ? {} : { owner: p.sub }) }
+  const scoped = { ...filter, target: undefined, owner: admin ? filter.owner : undefined, scope: { kind: 'sandbox', name, ...(admin ? {} : { owner: p.sub }) } }
   try {
     const { events, next_before } = await readAudit(auditDir(), scoped, page)
     const me = p.sub.toLowerCase()
