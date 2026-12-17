@@ -512,6 +512,10 @@ form:has([name="when"][value="cron"]:checked) :is(.bk-weekly, .bk-time) { displa
 .audit-head { flex-wrap: wrap }
 .audit-head h1 { flex: 1 0 auto }
 .audit-check { min-height: 21px; font-size: 13px }
+.audit-check-label { color: var(--muted) }
+.audit-auditors { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 4px; font-size: 13px }
+.audit-auditors summary { width: max-content; color: var(--accent-text); font-weight: 500; cursor: pointer }
+.audit-auditors p { margin: 8px 0 0; max-width: 80ch }
 .audit-export { display: inline-flex; align-items: center; gap: 6px; font-size: 13px }
 .audit-export a { padding: 4px 10px; border: 1px solid var(--border); border-radius: 4px; color: var(--accent-text); font-weight: 500; text-decoration: none }
 .audit-export a:hover { background: var(--accent-soft) }
@@ -522,8 +526,9 @@ form:has([name="when"][value="cron"]:checked) :is(.bk-weekly, .bk-time) { displa
 /* baseline: the monospace action lines up with the rest of the row */
 .audit-grid td { vertical-align: baseline }
 /* break-word, not anywhere: an address keeps its column wide enough to read when the table scrolls sideways */
-.audit-grid td:nth-child(2), .audit-target { overflow-wrap: break-word; min-width: 11em }
-.audit-time, .audit-grid td:last-child { white-space: nowrap }
+.audit-grid td:nth-child(3), .audit-target { overflow-wrap: break-word; min-width: 11em }
+.audit-id { color: var(--muted); font-variant-numeric: tabular-nums }
+.audit-id, .audit-time, .audit-grid td:last-child { white-space: nowrap }
 .audit-action { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap }
 .audit-open { text-align: left; font-variant-numeric: tabular-nums }
 .audit-row { cursor: pointer }
@@ -551,14 +556,15 @@ form:has([name="when"][value="cron"]:checked) :is(.bk-weekly, .bk-time) { displa
   .audit-list { overflow-x: visible }
   /* Hidden from the eye only: a screen reader still names each column */
   .audit-grid thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap }
-  .audit-grid tr.audit-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "time outcome" "action action" "who who" "target target";
+  .audit-grid tr.audit-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "id time outcome" "action action action" "who who who" "target target target";
                              gap: 2px 12px; padding: 8px 10px; border-bottom: 1px solid var(--line-3) }
   .audit-grid tr.audit-row > td { display: block; padding: 0; border: 0; min-width: 0 }
-  .audit-grid tr.audit-row > td:nth-child(1) { grid-area: time }
-  .audit-grid tr.audit-row > td:nth-child(2) { grid-area: who; color: var(--muted) }
-  .audit-grid tr.audit-row > td:nth-child(3) { grid-area: action; white-space: normal; overflow-wrap: anywhere }
-  .audit-grid tr.audit-row > td:nth-child(4) { grid-area: target }
-  .audit-grid tr.audit-row > td:nth-child(5) { grid-area: outcome; text-align: right }
+  .audit-grid tr.audit-row > td:nth-child(1) { grid-area: id }
+  .audit-grid tr.audit-row > td:nth-child(2) { grid-area: time }
+  .audit-grid tr.audit-row > td:nth-child(3) { grid-area: who; color: var(--muted) }
+  .audit-grid tr.audit-row > td:nth-child(4) { grid-area: action; white-space: normal; overflow-wrap: anywhere }
+  .audit-grid tr.audit-row > td:nth-child(5) { grid-area: target }
+  .audit-grid tr.audit-row > td:nth-child(6) { grid-area: outcome; text-align: right }
   .audit-grid tr.audit-detail, .audit-grid tr.audit-message { display: block }
   .audit-grid tr.audit-detail > td, .audit-grid tr.audit-message > td { display: block }
   .audit-fields { grid-template-columns: minmax(0, 1fr) }

@@ -384,10 +384,16 @@ export const TOKENS_VIEW_BODY = `
 export const AUDIT_VIEW_BODY = `
 <section class="audit">
   <div class="list-head audit-head"><h1>Audit log</h1>
-    <span class="audit-check"><span class="audit-chain muted" data-audit-chain role="status">checking the chain…</span> <button type="button" class="link" data-audit-retry hidden>Retry</button></span>
+    <span class="audit-check" title="Each event carries the hash of the one before it, so a changed, removed or inserted event breaks the chain. Checked when this page opens."><span class="audit-check-label">Log integrity:</span> <span class="audit-chain muted" data-audit-chain role="status">checking the chain…</span> <button type="button" class="link" data-audit-retry hidden>Retry</button></span>
     <span class="audit-export"><span class="muted">Export</span> <a href="/audit/export?format=jsonl" data-audit-export="jsonl" download>JSONL</a> <a href="/audit/export?format=csv" data-audit-export="csv" download>CSV</a></span>
   </div>
-  <p class="muted">Who did what, newest first. A row opens the whole event. A field finds any part of the value; in "quotes", the whole. From and To are days in UTC; times below are yours. <a href="https://csakaszamok.github.io/p9m/latest/audit-log/#for-an-audit" target="_blank" rel="noopener">For auditors</a>: what it covers for ISO 27001, SOC 2 and NIS2.</p>
+  <p class="muted">Who did what, newest first. A row opens the whole event. A field finds any part of the value; in "quotes", the whole. From and To are days in UTC; times below are yours. IDs run without gaps: one missing between two rows is filtered out.</p>
+  <details class="audit-auditors">
+    <summary>For auditors</summary>
+    <p>The log records who got access and who lost it, who moved data, who changed a sandbox, and what was refused. Each event is chained to the one before it by a hash, so a later change shows (<em>Log integrity</em>, above). It can serve as evidence in an ISO 27001, SOC 2 or NIS2 audit; it does not make your company compliant by itself.</p>
+    <p>For a complete export, clear the filter and check <em>Show views of the audit log</em> first: the export holds what the filter lets through.</p>
+    <p><a href="https://csakaszamok.github.io/p9m/latest/audit-log/#for-an-audit" target="_blank" rel="noopener">Control by control</a> · <a href="https://csakaszamok.github.io/p9m/latest/audit-log/#what-is-recorded" target="_blank" rel="noopener">What is recorded</a> · <a href="https://csakaszamok.github.io/p9m/latest/audit-log/#what-is-not-recorded" target="_blank" rel="noopener">What is not</a> · <a href="https://csakaszamok.github.io/p9m/latest/audit-log/#checking-the-chain" target="_blank" rel="noopener">Checking the chain yourself</a></p>
+  </details>
   <form class="audit-filter" data-audit-filter>
     <label>From<input type="date" name="from"></label>
     <label>To<input type="date" name="to"></label>
@@ -397,11 +403,11 @@ export const AUDIT_VIEW_BODY = `
     <label>IP<input name="ip" placeholder="any part: 203.0" autocomplete="off" spellcheck="false"></label>
     <label>Outcome<select name="outcome"><option value="">any</option><option value="ok">ok</option><option value="denied">denied</option><option value="failed">failed</option></select></label>
     <label class="check" title="Successful reads and checks of the log itself. They are always recorded; refused ones and exports always show."><input type="checkbox" name="views" value="show">Show views of the audit log</label>
-    <div class="actions"><button class="primary">Show</button><button type="button" data-audit-clear>Clear</button></div>
+    <div class="actions"><button class="primary">Show</button><button type="button" data-audit-clear title="Empties the filter. The log itself cannot be deleted here.">Clear filter</button></div>
   </form>
   <p class="warn" data-audit-note role="status" hidden></p>
   <div class="list audit-list">
-    <table class="grid audit-grid" role="table" aria-label="Audit events"><thead role="rowgroup"><tr role="row"><th role="columnheader">Time</th><th role="columnheader">Who</th><th role="columnheader">Action</th><th role="columnheader">Target</th><th role="columnheader">Outcome</th></tr></thead><tbody role="rowgroup" data-audit-rows><tr role="row"><td role="cell" class="muted" colspan="5">Loading…</td></tr></tbody></table>
+    <table class="grid audit-grid" role="table" aria-label="Audit events"><thead role="rowgroup"><tr role="row"><th role="columnheader">ID</th><th role="columnheader">Time</th><th role="columnheader">Who</th><th role="columnheader">Action</th><th role="columnheader">Target</th><th role="columnheader">Outcome</th></tr></thead><tbody role="rowgroup" data-audit-rows><tr role="row"><td role="cell" class="muted" colspan="6">Loading…</td></tr></tbody></table>
   </div>
   <div class="actions audit-more"><button type="button" data-audit-older hidden>Older ▸</button></div>
 </section>`

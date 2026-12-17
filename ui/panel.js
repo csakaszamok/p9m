@@ -123,6 +123,17 @@
       .sort(([, a], [, b]) => none(a) || none(b) ? Number(none(a)) - Number(none(b)) : sort.desc ? compare(b, a) : compare(a, b))
       .map(([row]) => row)
   }
+
+  // What does something of its own when clicked: a click on it is not one beside the details
+  const OWN_CLICK = 'a, button, input, select, textarea, label, summary, dialog, tr[data-name], [role="menu"], [data-drawer]'
+  /**
+   * Whether a click closes the details: on nothing in particular, outside them. path: the elements it went through
+   * (composedPath, so also one its own handler has since removed).
+   */
+  const clicksAway = path => !path.some(n => typeof n.matches === 'function' && n.matches(OWN_CLICK))
+  /** Whether one of these fields holds something typed and not saved. */
+  const hasTyped = fields => [...fields].some(f => !['checkbox', 'radio', 'file', 'hidden'].includes(f.type) && f.value !== f.defaultValue)
+
   /** After a click on a column's head: its own direction first, then the other way round, then the table's own order. */
   function nextSort(sort, key, descFirst) {
     if (!sort || sort.key !== key) return { key, desc: descFirst }
@@ -909,7 +920,7 @@
   /** The sandbox shown in the drawer is gone from the list (archived in another tab or by the admin): not one being created. */
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, TCP_WARNING, backupsSection, backupsOverview, backupMark, lockMark, backupCron, BACKUP_TEXT, vanished, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
+  const api = { clicksAway, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, TCP_WARNING, backupsSection, backupsOverview, backupMark, lockMark, backupCron, BACKUP_TEXT, vanished, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

@@ -1162,6 +1162,14 @@ function initSandboxes() {
     closeDrawer()
   })
   $('[data-rows]').addEventListener('click', e => { const tr = e.target.closest('tr[data-name]'); if (tr) showPanel(tr.dataset.name) })
+  // So does a click beside it, unless something typed in it would be lost. The press must be outside too: text selected
+  // in the drawer with the button let go beside it ends in a click there
+  let pressedAway = false
+  document.addEventListener('pointerdown', e => { pressedAway = P9mPanel.clicksAway(e.composedPath()) })
+  document.addEventListener('click', e => {
+    if (!pressedAway || e.defaultPrevented || $('[data-drawer]').hidden || document.querySelector('dialog[open]') || !P9mPanel.clicksAway(e.composedPath())) return
+    if (!String(getSelection() ?? '') && !P9mPanel.hasTyped($('[data-panel]').querySelectorAll('input, textarea'))) closeDrawer()
+  })
   $('[data-connect-login]')?.addEventListener('click', e => {
     const b = e.target.closest('button[data-show]'); if (!b) return
     const s = b.parentElement.querySelector('[data-secret]'); s.hidden = !s.hidden; b.textContent = s.hidden ? 'show' : 'hide'
