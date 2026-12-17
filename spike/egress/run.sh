@@ -7,7 +7,8 @@ SUM=${GITHUB_STEP_SUMMARY:-/dev/stdout}; echo "### $RT / $VAR" >> "$SUM"
 say() { echo "== $*"; echo "- $*" >> "$SUM"; }
 expect() { if [ "$2" = "$3" ]; then say "OK $1 ($3)"; else say "**BAD** $1: wanted $2, got $3"; fi; }
 raw=eg$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n'); tpl=starter; [ "$RT" = sysbox-vm ] && tpl=empty
-curl -s -m 600 "${A[@]}" -X POST -d "{\"name\":\"$raw\",\"runtime\":\"$RT\",\"template\":\"$tpl\"}" $API/sandboxes > /tmp/c.json
+make() { curl -s -m 600 "${A[@]}" -X POST -d "{\"name\":\"$raw\",\"runtime\":\"$RT\",\"template\":\"$tpl\"}" $API/sandboxes > /tmp/c.json; }
+make; jq -e .error /tmp/c.json >/dev/null && { jq -r .error /tmp/c.json | tail -5; sleep 10; make; }
 full=$(jq -r .name /tmp/c.json); jq -r '.ssh_private_key // empty' /tmp/c.json > /tmp/key; chmod 600 /tmp/key
 [ "$full" != null ] || { jq 'del(.ssh_private_key)' /tmp/c.json; say "**BAD** create"; exit 1; }
 b() { timeout "${T:-40}" bash -c '. tests/sandbox-exec.sh; sbx "$@"' _ "$full" bash -c "$1" 2>&1; }
@@ -20,7 +21,7 @@ b 'echo x > /dev/udp/198.51.100.1/9999'; expect "control: unfiltered UDP is seen
 [ "$tpl" = starter ] && expect "control: app answers before the gateway" yes "$(app)"
 
 file=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$full"); proj=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$full")
-file=$(sudo find "$PWD/opt/sandboxes" -name docker-compose.yml -path "*$raw*" | head -1); echo "compose: $file project $proj"
+file=$(sudo find "$PWD/opt/sandboxes" -name docker-compose.yml -path "*$raw*" -not -path "*/inner/*" | head -1); echo "compose: $file project $proj"
 mkdir -p /tmp/st; chmod 777 /tmp/st; pol() { echo "$1" > /tmp/st/p.tmp; mv /tmp/st/p.tmp /tmp/st/policy.json; }
 pol '{"mode":"monitor","allow":[]}'
 sudo docker compose -p "$proj" -f "$file" down 2>&1 | tail -2
@@ -28,6 +29,7 @@ read -r VIP GW < <(sudo python3 spike/egress/patch.py "$file" "$VAR" /tmp/st); e
 sudo docker compose -p "$proj" -f "$file" up -d 2>&1 | tail -15
 route() { [ "$VAR" = internal ] || return 0; out=$(docker exec --privileged -u 0 "$full" sh -c "ip route replace default via $VIP" 2>&1) || say "**BAD** route inside: $out"; }
 up; route; sleep 5
+[ "$(docker inspect -f "{{.State.Status}} {{.RestartCount}}" "$full-gw" 2>&1)" = "running 0" ] || { say "**BAD** the gateway is not up"; docker logs "$full-gw" 2>&1 | tail -30; exit 1; }
 echo "--- sandbox container net"; docker exec "$full" sh -c 'ip addr; ip route; cat /etc/resolv.conf'; docker logs "$full-gw" 2>&1 | tail -40
 BR=br-$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{slice $v.NetworkID 0 12}}{{end}}' "$full"); echo "--- host bridge $BR"; ip addr show "$BR"
 lg() { grep -c "$1" /tmp/st/log.jsonl 2>/dev/null || true; }

@@ -14,10 +14,10 @@ table inet egress {
     iifname "$SB" meta l4proto udp counter reject
     iifname "$SB" meta l4proto != { tcp, udp } counter drop
   }
-  chain pre { type nat hook prerouting priority dstnat; policy accept;
+  chain divert { type nat hook prerouting priority dstnat; policy accept;
     iifname "$SB" ip daddr != { $GW_IP, $VIP } meta l4proto tcp redirect to :15001
   }
-  chain in { type filter hook input priority filter; policy accept;
+  chain incoming { type filter hook input priority filter; policy accept;
     iifname "$SB" ct state established,related accept
     iifname "$SB" udp dport 53 accept
     iifname "$SB" tcp dport 15001 ct status dnat accept
@@ -26,7 +26,7 @@ table inet egress {
     iifname "$OUT" ct state established,related accept
     iifname "$OUT" counter drop
   }
-  chain fwd { type filter hook forward priority filter; policy drop; }
+  chain through { type filter hook forward priority filter; policy drop; }
 }
 N
 echo "gateway: sandbox side $SB, out $OUT via $VIA"

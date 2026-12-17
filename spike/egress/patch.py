@@ -6,8 +6,9 @@ nets = d['networks']; cur = (nets.get('default') or {}).get('ipam', {}).get('con
 sub = ipaddress.ip_network(cur.get('subnet', '10.213.250.0/28')); base = int(sub.network_address); ip = lambda n: str(ipaddress.ip_address(base + n))
 vip, gw = ip(1), ip(3)
 nets['default'] = {'ipam': {'config': [{'subnet': str(sub), 'ip_range': f'{ip(8)}/29', 'gateway': vip}]}}
-if variant == 'inhibit': nets['default']['driver_opts'] = {'com.docker.network.bridge.inhibit_ipv4': 'true'}
-else: nets['default']['internal'] = True
+# internal: Docker's own rules drop what the bridge would forward too, but it gives the sandbox no default route
+nets['default']['driver_opts'] = {'com.docker.network.bridge.inhibit_ipv4': 'true'}
+if variant == 'internal': nets['default']['internal'] = True
 if variant == 'internal': vip = ip(4)  # .1 is then the bridge's own
 nets['egress'] = None
 s['gw'] = {'image': 'p9m-egress-spike', 'container_name': f'{name}-gw', 'cap_add': ['NET_ADMIN'], 'environment': {'GW_IP': gw, 'VIP': vip},
