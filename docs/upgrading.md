@@ -1,9 +1,9 @@
 # Upgrading
 
-To this version, in the install directory (for another, change `v0.22.2`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
+To this version, in the install directory (for another, change `v0.22.3`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```bash
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.22.2/docker-compose.yml
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.22.3/docker-compose.yml
 docker compose pull && docker compose up -d
 ```
 
@@ -32,6 +32,10 @@ Until now Traefik and Sablier mounted the host's Docker socket, which is root on
 **The new `docker-compose.yml` is needed**: download it as above, then `docker compose pull && docker compose up -d`. If `.env` sets `P9M_VERSION`, it must name that release or a later one (or `0.21`, `latest`) before you use the new file: an older image has no filter in it, `docker-filter` would not start, and Traefik and Sablier wait for it. Nothing changes in `.env`, and no sandbox is recreated; Traefik and Sablier are recreated once (apps are unreachable for a few seconds).
 
 With the old file everything works as before, without the protection: Purgatorium warns in its log at each start, and `check-host.sh` lists it.
+
+## To the longer stop of the inner Docker
+
+The release that gives a sandbox's inner Docker [up to 60 seconds to stop its containers](sleep-wake.md#cleaning-when-a-sandbox-falls-asleep), instead of 10, moves every `sysbox`, `kata` and `qemu` sandbox to foxglove 0.14.2 when Purgatorium starts, which **recreates each of them once**: its data stays, and a running one's apps are down for a few seconds. That one stop still runs on the old image, with the 10 seconds: if a sandbox runs a database that needs longer to stop, stop it by hand before the upgrade. `sysbox-vm` machines are not touched.
 
 ## To the sleep cleaning
 

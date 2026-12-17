@@ -41,9 +41,9 @@ describe('runtime-name keys', () => {
     expect(sandboxOf(withCurrentImage(compose('ghcr.io/csakaszamok/foxglove:0.11.0-sysbox', { 'p9m.managed': 'true' }), images)!).image).toBe(images.sysbox)
   })
   it('the stop grace follows p9m.runtime; a runtime it does not know gets 2m', () => {
-    expect(sandboxOf(withSleepPrune(compose('example.com/vm:1.0.0-vm', { 'p9m.runtime': 'qemu' }), 'on')).stop_grace_period).toBe('3m')
+    expect(sandboxOf(withSleepPrune(compose('example.com/vm:1.0.0-vm', { 'p9m.runtime': 'qemu' }), 'on')).stop_grace_period).toBe('4m')
     expect(sandboxOf(withSleepPrune(compose('example.com/vm:1.0.0-vm', { 'p9m.runtime': 'sysbox-x' }), 'on')).stop_grace_period).toBe('2m')
-    expect(sandboxOf(withSleepPrune(compose('example.com/x:1.0.0-qemu', {}), 'on')).stop_grace_period).toBe('3m')
+    expect(sandboxOf(withSleepPrune(compose('example.com/x:1.0.0-qemu', {}), 'on')).stop_grace_period).toBe('4m')
   })
   it('runtimeMissing for any sysbox-runc runtime gives the sysbox install text and version check', async () => {
     _resetDefaultRuntime(); installed = ['runc']

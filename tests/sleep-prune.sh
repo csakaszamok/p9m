@@ -99,7 +99,7 @@ curl -sf -X POST -H "Content-Type: application/json" "${AUTH[@]}" \
   "$P9M_API/sandboxes" >/dev/null || fail "POST /sandboxes failed"
 for i in $(seq 1 40); do [ "$(body | head -c 5)" = "hello" ] && break; sleep 3; done
 [ "$(body | head -c 5)" = "hello" ] || fail "app never answered"
-WANT_GRACE=120; is_vm "$FULL" && WANT_GRACE=180
+WANT_GRACE=180; is_vm "$FULL" && WANT_GRACE=240
 GRACE=$(docker inspect -f '{{.Config.StopTimeout}}' "$FULL")
 [ "$GRACE" = "$WANT_GRACE" ] || fail "the sandbox container's StopTimeout is $GRACE, expected $WANT_GRACE"
 pass "Created and serving; its stop timeout is ${GRACE}s"

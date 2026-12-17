@@ -37,7 +37,7 @@ export interface SessionWatchDeps {
   log: (msg: string) => void
 }
 
-/** Longer than any runtime's stop grace period (qemu 3 min): a stop under way stops the companions first. */
+/** Longer than any runtime's stop grace period (qemu 4 min): a stop under way stops the companions first. */
 export const COMPANION_GRACE_MS = 5 * 60_000
 
 /** Of the given container states, the names stopped for at least COMPANION_GRACE_MS; a missing container is not counted. */

@@ -100,24 +100,24 @@ describe('withSleepPrune', () => {
     const text = composeWith(sysbox)
     const out = withSleepPrune(text, 'on')
     const before = yaml.load(text) as { services: { sandbox: Sb } }
-    before.services.sandbox.stop_grace_period = '2m'
+    before.services.sandbox.stop_grace_period = '3m'
     before.services.sandbox.environment!.SLEEP_PRUNE = 'on'
     expect(yaml.load(out)).toEqual(before)
   })
   it('adds an environment where there is none', () => {
     const out = withSleepPrune(yaml.dump({ services: { sandbox: { image: sysbox } } }), 'off')
-    expect(sandboxOf(out)).toMatchObject({ stop_grace_period: '2m', environment: { SLEEP_PRUNE: 'off' } })
+    expect(sandboxOf(out)).toMatchObject({ stop_grace_period: '3m', environment: { SLEEP_PRUNE: 'off' } })
   })
-  it('raises a shorter grace period to its runtime (qemu: 3m)', () => {
-    expect(sandboxOf(withSleepPrune(composeWith(qemu, { stop_grace_period: '40s' }), 'on')).stop_grace_period).toBe('3m')
-    expect(sandboxOf(withSleepPrune(composeWith(sysbox, { stop_grace_period: '1m30s' }), 'on')).stop_grace_period).toBe('2m')
+  it('raises a shorter grace period to its runtime (qemu: 4m)', () => {
+    expect(sandboxOf(withSleepPrune(composeWith(qemu, { stop_grace_period: '3m' }), 'on')).stop_grace_period).toBe('4m')
+    expect(sandboxOf(withSleepPrune(composeWith(sysbox, { stop_grace_period: '2m' }), 'on')).stop_grace_period).toBe('3m')
   })
   it('keeps a longer one', () => {
     expect(sandboxOf(withSleepPrune(composeWith(sysbox, { stop_grace_period: '5m' }), 'on')).stop_grace_period).toBe('5m')
-    expect(sandboxOf(withSleepPrune(composeWith(qemu, { stop_grace_period: '3m' }), 'on')).stop_grace_period).toBe('3m')
+    expect(sandboxOf(withSleepPrune(composeWith(qemu, { stop_grace_period: '4m' }), 'on')).stop_grace_period).toBe('4m')
   })
   it('replaces one it cannot read', () => {
-    expect(sandboxOf(withSleepPrune(composeWith(sysbox, { stop_grace_period: 'soon' }), 'on')).stop_grace_period).toBe('2m')
+    expect(sandboxOf(withSleepPrune(composeWith(sysbox, { stop_grace_period: 'soon' }), 'on')).stop_grace_period).toBe('3m')
   })
   it('sets SLEEP_PRUNE to the setting, over what it was', () => {
     const off = composeWith(sysbox, { environment: { SLEEP_PRUNE: 'off' }, stop_grace_period: '2m' })
@@ -223,7 +223,7 @@ describe('migrateSandboxImage', () => {
       expect(composeWrites).toHaveLength(1)
     } finally { spy.mockRestore() }
     const sb = sandboxOf(fs.readFileSync(`${dir}/p9m-s/docker-compose.yml`, 'utf8'))
-    expect(sb).toMatchObject({ image: 'ghcr.io/csakaszamok/foxglove:0.13.2-sysbox', stop_grace_period: '2m', environment: { SLEEP_PRUNE: 'on' } })
+    expect(sb).toMatchObject({ image: 'ghcr.io/csakaszamok/foxglove:0.13.2-sysbox', stop_grace_period: '3m', environment: { SLEEP_PRUNE: 'on' } })
     expect(composeCreate).toHaveBeenCalledTimes(1)
     expect(composeUp).not.toHaveBeenCalled()
   })
