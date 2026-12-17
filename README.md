@@ -43,8 +43,8 @@ With Docker Desktop on Windows where KVM works (WSL 2 with nested virtualization
 
 ```bash
 mkdir p9m && cd p9m
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.22.5/docker-compose.yml
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.22.5/setup.sh | bash   # prints the admin password
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.22.6/docker-compose.yml
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.22.6/setup.sh | bash   # prints the admin password
 docker compose up -d
 ```
 
@@ -59,17 +59,17 @@ To remove it: delete the sandboxes in the UI first (each is a compose project of
 On a Linux host with Docker Engine, the compose plugin and [sysbox](https://github.com/nestybox/sysbox), no clone needed. First check the host; it changes nothing:
 
 ```bash
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.22.5/check-host.sh | bash -s -- dev.example.com
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.22.6/check-host.sh | bash -s -- dev.example.com
 ```
 
 Then:
 
 ```bash
 mkdir p9m && cd p9m
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.22.5/docker-compose.yml
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.22.5/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.22.6/docker-compose.yml
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.22.6/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
 docker compose up -d
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.22.5/check-host.sh | bash   # again, in p9m: what is not secure yet
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.22.6/check-host.sh | bash   # again, in p9m: what is not secure yet
 ```
 
 Then sign in at `http://p9m.<HOST_DOMAIN>` (by default `http://p9m.lvh.me`). Rather read the scripts before running them? Download them instead of piping them into `bash`: see [Install](https://csakaszamok.github.io/p9m/latest/install/).

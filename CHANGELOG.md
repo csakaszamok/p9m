@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.22.6] - 2026-12-17
+
+Upgrading from 0.22.5: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.22.6/docker-compose.yml` (it passes `USER_CONSOLE`, and `USER_VIEW_SWITCH` is gone; if `.env` sets `P9M_VERSION`, set it to `0.22` or `0.22.6`), then `docker compose pull && docker compose up -d`. Purgatorium and `docker-filter` are recreated (a few seconds without the web interface, open terminals drop); sandboxes keep running, none is recreated. To let users into the web UI, set `USER_CONSOLE=true` in `.env` and register `https://<UI_HOST>/auth/callback` with the OIDC provider, if it is not yet ([The console for users](docs/web-ui.md#the-console-for-users)); without it they sign in where they did. A `USER_VIEW_SWITCH` in `.env` can be deleted. From 0.22.2 or older: also read 0.22.3's note, which recreates most sandboxes once, and those of the releases in between. Nothing to do in the Claude desktop app.
+
 ### Added
 
 - **How much a sandbox's cleanings freed in total.** **Details** showed only what the last stop freed, often `0B`; below it is now the total since the first stop counted (`prune_total` in `GET /sandboxes/:name`).
