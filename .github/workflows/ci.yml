@@ -100,3 +100,16 @@ jobs:
         with:
           context: images/claude-code-ecc
           push: false
+      # and the egress gateway's, loaded locally and tested; the test writes Envoy's file with the repository's code
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/egress
+          load: true
+          push: false
+          tags: p9m-egress:test
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: SKIP_BUILD=1 bash tests/egress-image.sh
