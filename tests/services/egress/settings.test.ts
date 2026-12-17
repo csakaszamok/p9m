@@ -25,6 +25,7 @@ const { settings, writeSettings, policyOf, BASE_LIST } = await import('../../../
 const { writeState } = await import('../../../services/egress/state')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 const { METADATA_RANGE, parseTarget } = await import('../../../services/egress/addresses')
+const { decide } = await import('../../../services/egress/decide')
 
 const FIXED = [METADATA_RANGE, '10.213.0.0/16', '10.214.0.0/16', '172.19.0.0/16']
 const sbx = path.join(root, 'sandboxes', 'admin', 'p9m-a')
@@ -106,11 +107,42 @@ describe('policyOf', () => {
   it('host addresses: only IPv4 addresses and ranges are kept', () => {
     expect(policyOf('p9m-a', ['203.0.113.7', '2001:db8::1', 'junk', '0.0.0.0/0']).hostRanges).toEqual(['203.0.113.7'])
   })
-  it('a bad EGRESS_NET refuses everything rather than throw', () => {
+  it('the host\'s addresses from HOST_ADDRESSES, with the caller\'s; a bad one left out and logged once', () => {
+    vi.stubEnv('HOST_ADDRESSES', ' 203.0.113.7, 198.51.100.0/24,junk, 2001:db8::1 ,1.2.3.4:80,')
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(policyOf('p9m-a').hostRanges).toEqual(['203.0.113.7', '198.51.100.0/24'])
+    expect(policyOf('p9m-a', ['192.0.2.9']).hostRanges).toEqual(['203.0.113.7', '198.51.100.0/24', '192.0.2.9'])
+    expect(log).toHaveBeenCalledTimes(3)
+    log.mockRestore()
+    vi.stubEnv('HOST_ADDRESSES', '')
+  })
+  it('decide refuses a host address by policyOf alone, whatever the owner\'s entry', () => {
+    vi.stubEnv('HOST_ADDRESSES', '203.0.113.7')
+    writeState('p9m-a', { mode: 'block', baseList: false, gateway: true, entries: [{ host: '203.0.113.7', by: 'a', role: 'user', at: '2026-12-01T00:00:00.000Z' }] })
+    expect(decide({ ip: '203.0.113.7', port: 443, names: [] }, policyOf('p9m-a'), new Date())).toEqual({ pass: false, reason: 'private' })
+    vi.stubEnv('HOST_ADDRESSES', '')
+  })
+  it('hands out nothing a caller could change in its cache', () => {
+    writeSettings(valid)
+    writeState('p9m-a', { mode: 'block', baseList: true, gateway: true, entries: [{ host: 'one.com', by: 'a', role: 'user', at: '2026-12-01T00:00:00.000Z' }] })
+    const p = policyOf('p9m-a')
+    expect(() => p.entries.push(p.entries[0])).toThrow()
+    expect(() => { p.entries[0].host = 'evil.com' }).toThrow()
+    expect(() => p.base.push({ host: 'evil.com' })).toThrow()
+    expect(() => { p.base[0].host = 'evil.com' }).toThrow()
+    expect(policyOf('p9m-a').entries[0].host).toBe('one.com')
+  })
+  it.runIf(process.platform !== 'win32')('writes data/egress.json 0600', () => {
+    writeSettings(valid)
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600)
+  })
+  it('a bad EGRESS_NET refuses everything rather than throw, and says so once', () => {
     vi.stubEnv('EGRESS_NET', 'nonsense')
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const p = policyOf('p9m-a')
+    policyOf('p9m-a')
     vi.stubEnv('EGRESS_NET', '10.214')
+    expect(log).toHaveBeenCalledTimes(1)
     log.mockRestore()
     expect(p.never.some(n => parseTarget(n) === null)).toBe(true) // decide refuses all for a never list it cannot read
   })

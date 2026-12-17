@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -6,6 +6,7 @@ import path from 'path'
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-egress-state-'))
 vi.stubEnv('SANDBOXES_DIR', root)
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+afterEach(() => { vi.restoreAllMocks() })
 
 const { stateOf, writeState, forCopy, EGRESS_FILE } = await import('../../../services/egress/state')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
@@ -59,6 +60,18 @@ describe('stateOf and writeState', () => {
     fs.writeFileSync(file, JSON.stringify({ mode: 'monitor', baseList: true, gateway: false, entries: [{ host: 'x y', by: 'a', role: 'user', at: '' }] }))
     expect(stateOf('p9m-a')).toEqual(CLOSED)
     expect(log).toHaveBeenCalledTimes(3)
+    log.mockRestore()
+  })
+  it('a file that cannot be looked at (not missing) → the closed state', () => {
+    writeState('p9m-a', { mode: 'monitor', baseList: true, gateway: true, entries: [] })
+    const real = fs.lstatSync
+    const lstat = vi.spyOn(fs, 'lstatSync').mockImplementation(((p: fs.PathLike, o?: fs.StatSyncOptions) => {
+      if (String(p).endsWith(EGRESS_FILE)) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
+      return real(p, o)
+    }) as typeof fs.lstatSync)
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(stateOf('p9m-a')).toEqual(CLOSED)
+    lstat.mockRestore()
     log.mockRestore()
   })
   it('a file grown too large → the closed state', () => {

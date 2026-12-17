@@ -1,6 +1,7 @@
 import fs from 'fs'
 import os from 'node:os'
-import { writeFileAtomic } from '../atomicWrite'
+import path from 'path'
+import { writeSandboxFileAtomic } from '../sandboxFs'
 import { subnetPool } from '../subnetPool'
 import { METADATA_RANGE, isAddress, parseTarget, type Target } from './addresses'
 import type { Policy } from './decide'
@@ -70,7 +71,8 @@ function current(): { settings: EgressSettings; base: Target[] } {
       s = { ...defaults(), base: [] }
     }
   }
-  cache = { key, settings: s, base: s.base.map(b => parseTarget(b)!) }
+  // Shared by every policyOf: frozen, so that no caller can change what the next one gets
+  cache = { key, settings: s, base: Object.freeze(s.base.map(b => Object.freeze(parseTarget(b)!))) as Target[] }
   return cache
 }
 
@@ -81,7 +83,9 @@ export function settings(): EgressSettings {
 /** Throws, naming the entry, for anything decide could not read. */
 export function writeSettings(s: EgressSettings): void {
   const settings = checked(s)
-  writeFileAtomic(file(), JSON.stringify(settings, null, 2))
+  // Where the sandboxes may talk to: for Purgatorium only
+  fs.mkdirSync(path.dirname(file()), { recursive: true, mode: 0o700 })
+  writeSandboxFileAtomic(path.dirname(file()), path.basename(file()), JSON.stringify(settings, null, 2), 0o600)
   cache = null
 }
 
@@ -114,8 +118,28 @@ function ownNetworks(): string[] {
   return own.ranges
 }
 
+let hosts: { raw: string; ranges: string[] } | null = null
+
+/**
+ * HOST_ADDRESSES (setup.sh writes it): the host's own addresses, comma-separated IPv4 addresses or ranges. One that is
+ * not is left out, said once per value of the setting.
+ */
+function hostAddresses(): string[] {
+  const raw = process.env.HOST_ADDRESSES ?? ''
+  if (hosts?.raw === raw) return hosts.ranges
+  const ranges: string[] = []
+  for (const part of raw.split(',').map(p => p.trim()).filter(Boolean)) {
+    const t = parseTarget(part)
+    if (t && t.port === undefined && isAddress(t.host)) ranges.push(t.host)
+    else console.error(`[egress] HOST_ADDRESSES: "${part.slice(0, 100)}" is not an IPv4 address or range: left out`)
+  }
+  hosts = { raw, ranges }
+  return ranges
+}
+
 /** decide refuses everything for a never list it cannot read (a /0 is never a target). */
-const CLOSED: Policy = Object.freeze({ mode: 'block', privateOpen: false, entries: [], base: [], never: ['0.0.0.0/0'], hostRanges: [] }) as Policy
+const CLOSED: Policy = Object.freeze({ mode: 'block', privateOpen: false, entries: Object.freeze([]), base: Object.freeze([]), never: Object.freeze(['0.0.0.0/0']), hostRanges: Object.freeze([]) }) as unknown as Policy
+const unreadable = new Set<string>()
 
 /**
  * What decide needs for this sandbox, for every connection: its state, the admin's settings, the fixed never ranges
@@ -133,10 +157,15 @@ export function policyOf(name: string, hostRanges: string[] = []): Policy {
       entries: state?.entries ?? [],
       base: state?.baseList ? base : [],
       never,
-      hostRanges: hostRanges.filter(h => typeof h === 'string' && isAddress(h) && parseTarget(h) !== null),
+      hostRanges: [...new Set([...hostAddresses(), ...hostRanges.filter(h => typeof h === 'string' && isAddress(h) && parseTarget(h) !== null)])],
     }
   } catch (err) {
-    console.error(`[egress] ${name}: no policy (${err instanceof Error ? err.message : err}): everything is refused`)
+    // Said once per process for each reason (a bad EGRESS_NET would otherwise fill the log, once per connection)
+    const why = err instanceof Error ? err.message : String(err)
+    if (!unreadable.has(why) && unreadable.size < 100) {
+      unreadable.add(why)
+      console.error(`[egress] no policy (${why}): everything is refused`)
+    }
     return CLOSED
   }
 }

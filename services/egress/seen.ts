@@ -1,8 +1,8 @@
 import fs from 'fs'
 import path from 'path'
-import { writeFileAtomic } from '../atomicWrite'
-import { SANDBOX_NAME } from '../sandboxPaths'
-import { PRIVATE_RANGES, inRanges, isAddress, nameMatches, normalName, parseTarget, type Target } from './addresses'
+import { writeSandboxFileAtomic } from '../sandboxFs'
+import { SANDBOX_NAME, sandboxDir } from '../sandboxPaths'
+import { METADATA_RANGE, PRIVATE_RANGES, inRanges, isAddress, nameMatches, normalName, parseTarget, type Target } from './addresses'
 import type { Policy, Reason } from './decide'
 import { policyOf } from './settings'
 
@@ -19,16 +19,22 @@ const WAITING = 200
 const FOLD_AFTER = 20
 const OPEN_REQUESTS = 20
 const REASON = 200
-const HIDDEN = 1000
+const HIDDEN = 200
 const DESTINATIONS = 1000
 const DESTINATION_MS = 30 * 24 * 3600_000
 const NAME_MS = 24 * 3600_000
 const ADDRESSES = 5000
 const NAMES_PER_ADDRESS = 20
-const PAIRS = 10_000
+/**
+ * The remembered names' share of the file: each pair costs its address, its name and about 24 bytes of JSON. With the
+ * other caps at their worst (1000 destinations and 200 waiting and 200 hidden lines, each with a 253-character name,
+ * 20 reasons of 200 characters) the file stays under 1 MB.
+ */
+const NAME_BYTES = 250_000
+const pairBytes = (ip: string, host: string) => ip.length + host.length + 24
 const ADDRESSES_PER_ANSWER = 32
 const MAX_TIME = 64
-const MAX_FILE = 8 * 1024 * 1024
+const MAX_FILE = 1024 * 1024
 
 interface Seen {
   /** host|port → line, the least recently seen first */
@@ -37,12 +43,19 @@ interface Seen {
   hidden: Map<string, string>
   /** host|port → destination, the least recently seen first */
   destinations: Map<string, Destination>
-  /** 'ip host' → when it was last given, the oldest first */
+  /** 'ip id' → when it was last given, the oldest first. Names go by a number: keys of up to 253 characters, made
+   * anew for every address of every answer, made a flood of lookups cost seconds */
   pairs: Map<string, number>
-  /** ip → its names, the least recently given first; the addresses, the least recently given first */
-  byIp: Map<string, Set<string>>
+  /** ip → its names' numbers, the least recently given first; the addresses, the least recently given first */
+  byIp: Map<string, Set<number>>
+  /** name → its number, and back with how many pairs use it */
+  ids: Map<string, number>
+  names: Map<number, { host: string; pairs: number }>
+  nextId: number
   /** Last two labels → how many lines under them could still be folded (not asked for, not folded) */
   under: Map<string, number>
+  /** What the pairs cost in the file (pairBytes), at most NAME_BYTES */
+  nameBytes: number
 }
 
 const seenDir = () => process.env.EGRESS_SEEN_DIR ?? '/app/data/egress'
@@ -65,8 +78,15 @@ function target(t: unknown): Target | null {
   return parseTarget(x.port === undefined ? x.host : `${x.host}:${x.port}`)
 }
 
-/** Written by a program: no control characters, at most 200 characters. */
-const cleanReason = (s: unknown) => (typeof s === 'string' ? s : '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, REASON)
+// Control characters, the bidi controls and the zero-width ones (a reason shown in the UI must read as it is), and
+// half pairs
+const UNSHOWN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g
+
+/** Written by a program: nothing unshown, at most 200 characters, never half a pair at the cut. */
+function cleanReason(s: unknown): string {
+  const text = (typeof s === 'string' ? s : '').replace(UNSHOWN, '').slice(0, REASON)
+  return /[\ud800-\udbff]$/.test(text) ? text.slice(0, -1) : text
+}
 
 /** Moves a key to the end: the most recently seen. */
 function touch<K, V>(m: Map<K, V>, k: K, v: V): void {
@@ -75,7 +95,7 @@ function touch<K, V>(m: Map<K, V>, k: K, v: V): void {
 }
 
 function empty(): Seen {
-  return { waiting: new Map(), hidden: new Map(), destinations: new Map(), pairs: new Map(), byIp: new Map(), under: new Map() }
+  return { waiting: new Map(), hidden: new Map(), destinations: new Map(), pairs: new Map(), byIp: new Map(), ids: new Map(), names: new Map(), nextId: 0, under: new Map(), nameBytes: 0 }
 }
 
 const lastTwo = (host: string): string | null => {
@@ -124,50 +144,69 @@ function trimDestinations(r: Seen, now: number): void {
 }
 
 function dropPair(r: Seen, key: string): void {
-  r.pairs.delete(key)
-  const [ip, host] = key.split(' ')
-  const names = r.byIp.get(ip)
-  names?.delete(host)
-  if (names?.size === 0) r.byIp.delete(ip)
+  if (!r.pairs.delete(key)) return
+  const space = key.indexOf(' ')
+  const ip = key.slice(0, space), id = Number(key.slice(space + 1))
+  const name = r.names.get(id)!
+  r.nameBytes -= pairBytes(ip, name.host)
+  if (--name.pairs === 0) { r.names.delete(id); r.ids.delete(name.host) }
+  const ids = r.byIp.get(ip)
+  ids?.delete(id)
+  if (ids?.size === 0) r.byIp.delete(ip)
+}
+
+function idOf(r: Seen, host: string): number {
+  let id = r.ids.get(host)
+  if (id === undefined) {
+    id = r.nextId++
+    r.ids.set(host, id)
+    r.names.set(id, { host, pairs: 0 })
+  }
+  return id
 }
 
 function addPair(r: Seen, ip: string, host: string, at: number): void {
-  const key = `${ip} ${host}`
+  const id = idOf(r, host)
+  const key = `${ip} ${id}`
+  if (!r.pairs.has(key)) { r.nameBytes += pairBytes(ip, host); r.names.get(id)!.pairs++ }
   touch(r.pairs, key, at)
-  const names = r.byIp.get(ip) ?? new Set<string>()
-  names.delete(host)
-  names.add(host)
-  touch(r.byIp, ip, names)
-  if (names.size > NAMES_PER_ADDRESS) dropPair(r, `${ip} ${names.values().next().value!}`)
+  const ids = r.byIp.get(ip) ?? new Set<number>()
+  ids.delete(id)
+  ids.add(id)
+  touch(r.byIp, ip, ids)
+  if (ids.size > NAMES_PER_ADDRESS) dropPair(r, `${ip} ${ids.values().next().value!}`)
   while (r.byIp.size > ADDRESSES) {
-    const [oldIp, oldNames] = r.byIp.entries().next().value!
-    for (const h of oldNames) r.pairs.delete(`${oldIp} ${h}`)
+    const [oldIp, oldIds] = r.byIp.entries().next().value!
+    for (const old of [...oldIds]) dropPair(r, `${oldIp} ${old}`)
     r.byIp.delete(oldIp)
   }
-  while (r.pairs.size > PAIRS) dropPair(r, r.pairs.keys().next().value!)
+  while (r.nameBytes > NAME_BYTES) dropPair(r, r.pairs.keys().next().value!)
 }
 
 function prunePairs(r: Seen, now: number): void {
   for (const [k, at] of r.pairs) if (!(at > now - NAME_MS)) dropPair(r, k)
 }
 
+/** A time from the file: one in the future (a clock set back, a hand edit) is now. */
+const notLater = (s: string, now: number) => Date.parse(s) <= now ? s : iso(now)
+
 /** A line from the file, or null when it is not one. */
-function waitingFrom(x: Partial<Waiting>): Waiting | null {
+function waitingFrom(x: Partial<Waiting>, now: number): Waiting | null {
   const t = target(x)
   if (!t || !Number.isInteger(x.count) || x.count! < 0 || !validTime(x.first) || !validTime(x.last) || (x.needs !== 'owner' && x.needs !== 'admin')) return null
   if (x.folded !== undefined && (!Number.isInteger(x.folded) || x.folded < 0)) return null
   const a = x.asked
   if (a !== undefined && (!a || (a.by !== 'inside' && a.by !== 'api') || !validTime(a.at))) return null
   return {
-    host: t.host, ...(t.port !== undefined ? { port: t.port } : {}), count: x.count!, first: x.first, last: x.last, needs: x.needs,
-    ...(a ? { asked: { reason: cleanReason(a.reason), by: a.by, at: a.at } } : {}), ...(x.folded !== undefined ? { folded: x.folded } : {}),
+    host: t.host, ...(t.port !== undefined ? { port: t.port } : {}), count: x.count!, first: notLater(x.first, now), last: notLater(x.last, now), needs: x.needs,
+    ...(a ? { asked: { reason: cleanReason(a.reason), by: a.by, at: notLater(a.at, now) } } : {}), ...(x.folded !== undefined ? { folded: x.folded } : {}),
   }
 }
 
-function destinationFrom(x: Partial<Destination>): Destination | null {
+function destinationFrom(x: Partial<Destination>, now: number): Destination | null {
   if (typeof x.host !== 'string' || !(validIp(x.host) || normalName(x.host) === x.host) || !validPort(x.port)) return null
   if (!validTime(x.first) || !validTime(x.last)) return null
-  return { host: x.host, port: x.port, first: x.first, last: x.last, connections: byteCount(x.connections), sent: byteCount(x.sent), received: byteCount(x.received) }
+  return { host: x.host, port: x.port, first: notLater(x.first, now), last: notLater(x.last, now), connections: byteCount(x.connections), sent: byteCount(x.sent), received: byteCount(x.received) }
 }
 
 function load(name: string): Seen {
@@ -177,26 +216,31 @@ function load(name: string): Seen {
   try {
     if (!st.isFile() || st.size > MAX_FILE) throw new Error(`not a file of at most ${MAX_FILE} bytes`)
     const data = JSON.parse(fs.readFileSync(fileOf(name), 'utf8')) as { waiting?: unknown; hidden?: unknown; destinations?: unknown; names?: unknown }
-    const list = (v: unknown) => Array.isArray(v) ? v as unknown[] : []
-    for (const x of list(data.waiting)) {
-      const w = x && typeof x === 'object' ? waitingFrom(x) : null
-      if (w) putLine(r, keyOf(w), w)
-    }
-    for (const x of list(data.hidden)) {
-      const t = target(x)
-      const at = (x as { at?: unknown }).at
-      if (t && validTime(at)) touch(r.hidden, keyOf(t), at)
-    }
-    for (const x of list(data.destinations)) {
-      const d = x && typeof x === 'object' ? destinationFrom(x) : null
-      if (d) touch(r.destinations, `${d.host}|${d.port}`, d)
-    }
-    for (const x of list(data.names)) {
-      if (!Array.isArray(x)) continue
-      const [ip, host, at] = x as unknown[]
-      if (validIp(ip) && typeof host === 'string' && normalName(host) === host && typeof at === 'number') addPair(r, ip, host, at)
-    }
     const now = Date.now()
+    // Item by item: one that is not right is left out, the rest stays
+    const each = (v: unknown, read: (x: Partial<Waiting & Destination> & { [k: string]: unknown }) => void) => {
+      if (!Array.isArray(v)) return
+      for (const x of v as unknown[]) {
+        try { if (x && typeof x === 'object') read(x as Parameters<typeof read>[0]) } catch { /* left out */ }
+      }
+    }
+    each(data.waiting, x => {
+      const w = waitingFrom(x, now)
+      if (w) putLine(r, keyOf(w), w)
+    })
+    each(data.hidden, x => {
+      const t = target(x)
+      if (t && validTime(x.at)) touch(r.hidden, keyOf(t), notLater(x.at, now))
+    })
+    each(data.destinations, x => {
+      const d = destinationFrom(x, now)
+      if (d) touch(r.destinations, `${d.host}|${d.port}`, d)
+    })
+    each(data.names, x => {
+      if (!Array.isArray(x)) return
+      const [ip, host, at] = x as unknown[]
+      if (validIp(ip) && typeof host === 'string' && normalName(host) === host && typeof at === 'number') addPair(r, ip, host, Math.min(at, now))
+    })
     trimWaiting(r); trimHidden(r); trimDestinations(r, now); prunePairs(r, now)
   } catch (err) {
     console.error(`[egress] ${fileOf(name)} is damaged (${err instanceof Error ? err.message : err}): starting it anew`)
@@ -205,11 +249,18 @@ function load(name: string): Seen {
   return r
 }
 
-/** The sandbox's record, read from its file the first time; null for a name that is not a sandbox's. */
+/**
+ * The sandbox's record, read from its file the first time; null for a name that is not a sandbox's. Made only for a
+ * sandbox whose directory is there: a late note after forget (the directory gone) brings nothing back.
+ */
 function recordOf(name: string): Seen | null {
   if (typeof name !== 'string' || !SANDBOX_NAME.test(name)) return null
   let r = records.get(name)
-  if (!r) { r = load(name); records.set(name, r) }
+  if (!r) {
+    if (!sandboxDir(name)) return null
+    r = load(name)
+    records.set(name, r)
+  }
   return r
 }
 
@@ -284,10 +335,21 @@ export function noteConnection(name: string, t: { host: string; port: number; se
   dirty.add(name)
 }
 
-/** An address, or a range that holds one, of the private ranges: only an admin allows it. */
-function isPrivate(t: Target): boolean {
+/** An address or range that overlaps one of `ranges`. */
+function overlaps(t: Target, ranges: readonly string[]): boolean {
   if (!isAddress(t.host)) return false
-  return inRanges(t.host.split('/')[0], PRIVATE_RANGES) || PRIVATE_RANGES.some(p => inRanges(p.split('/')[0], [t.host]))
+  const base = t.host.split('/')[0]
+  return ranges.some(r => isAddress(r) && (inRanges(base, [r]) || inRanges(r.split('/')[0], [t.host])))
+}
+
+/** A private address or one of the host's, or a range that holds one: only an admin allows it. */
+const isPrivate = (t: Target, p: Policy) => overlaps(t, PRIVATE_RANGES) || overlaps(t, p.hostRanges)
+
+/** On the never list (or the metadata range, which decide refuses by itself): nothing opens it. */
+function isNever(t: Target, p: Policy): boolean {
+  if (isAddress(t.host)) return overlaps(t, [METADATA_RANGE, ...p.never])
+  const name = t.host.startsWith('*.') ? 'x' + t.host.slice(1) : t.host
+  return p.never.some(n => !isAddress(n) && nameMatches(n, name))
 }
 
 /** An entry that allows all of t: its host (name, pattern or the whole range) and its port. */
@@ -305,7 +367,8 @@ function covers(e: Target, t: Target): boolean {
 }
 
 function allowed(p: Policy, t: Target, now: number): boolean {
-  const priv = isPrivate(t)
+  if (isNever(t, p)) return false
+  const priv = isPrivate(t, p)
   if (p.mode === 'monitor' && (!priv || p.privateOpen)) return true
   const live = p.entries.filter(e => e.until === undefined || Date.parse(e.until) > now)
   if (live.some(e => (!priv || e.role === 'admin') && covers(e, t))) return true
@@ -322,14 +385,16 @@ export function ask(name: string, t: Target, reason: string, by: 'inside' | 'api
   if (!r) throw new Error(`Not a sandbox name: ${name}`)
   if (!tt) throw new Error('Not a host, address or range')
   const now = Date.now()
-  if (allowed(policyOf(name), tt, now)) return 'allowed'
+  const policy = policyOf(name)
+  if (allowed(policy, tt, now)) return 'allowed'
   const key = keyOf(tt)
   const line = r.waiting.get(key)
   if (!line?.asked && [...r.waiting.values()].filter(w => w.asked).length >= OPEN_REQUESTS) return 'limit'
   const at = iso(now)
   dropLine(r, key)
   const w: Waiting = line ?? { host: tt.host, ...(tt.port !== undefined ? { port: tt.port } : {}), count: 0, first: at, last: at, needs: 'owner' }
-  if (isPrivate(tt)) w.needs = 'admin'
+  // Only an admin can open it, or (the never list) see that it was asked for
+  if (isPrivate(tt, policy) || isNever(tt, policy)) w.needs = 'admin'
   w.asked = { reason: cleanReason(reason), by: by === 'inside' ? 'inside' : 'api', at }
   r.hidden.delete(key)
   putLine(r, key, w)
@@ -377,10 +442,10 @@ export function rememberNames(name: string, host: string, ips: string[]): void {
 /** The names this address was given for in the last 24 hours. */
 export function namesFor(name: string, ip: string): string[] {
   const r = recordOf(name)
-  const names = r?.byIp.get(ip)
-  if (!r || !names) return []
+  const ids = r?.byIp.get(ip)
+  if (!r || !ids) return []
   const since = Date.now() - NAME_MS
-  return [...names].filter(h => (r.pairs.get(`${ip} ${h}`) ?? 0) > since)
+  return [...ids].filter(id => (r.pairs.get(`${ip} ${id}`) ?? 0) > since).map(id => r.names.get(id)!.host)
 }
 
 /** The sandbox was deleted: nothing of it stays for a new one of the same name. */
@@ -388,7 +453,9 @@ export function forget(name: string): void {
   if (typeof name !== 'string' || !SANDBOX_NAME.test(name)) return
   records.delete(name)
   dirty.delete(name)
-  fs.rmSync(fileOf(name), { force: true })
+  try { fs.rmSync(fileOf(name), { force: true }) } catch (err) {
+    console.error(`[egress] ${name}: could not remove ${fileOf(name)} (${err instanceof Error ? err.message : err})`)
+  }
 }
 
 /** Writes what changed since the last time; to be called every 60 s and at shutdown. */
@@ -404,10 +471,12 @@ export function flushSeen(): void {
       waiting: [...r.waiting.values()],
       hidden: [...r.hidden].map(([k, at]) => { const [host, port] = k.split('|'); return { host, ...(port ? { port: Number(port) } : {}), at } }),
       destinations: [...r.destinations.values()],
-      names: [...r.pairs].map(([k, at]) => [...k.split(' '), at]),
+      names: [...r.pairs].map(([k, at]) => { const [ip, id] = k.split(' '); return [ip, r.names.get(Number(id))!.host, at] }),
     }
     try {
-      writeFileAtomic(fileOf(name), JSON.stringify(data))
+      // Where each sandbox talked to: for Purgatorium only
+      fs.mkdirSync(seenDir(), { recursive: true, mode: 0o700 })
+      writeSandboxFileAtomic(seenDir(), `${name}.json`, JSON.stringify(data), 0o600)
     } catch (err) {
       dirty.add(name)
       console.error(`[egress] ${name}: could not write ${fileOf(name)} (${err instanceof Error ? err.message : err}); tried again at the next flush`)

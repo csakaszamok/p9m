@@ -48,12 +48,27 @@ function checked(s: unknown): EgressState {
 // policyOf asks for every connection: the file is read again only when it changed (another inode, size or time)
 const cache = new Map<string, { key: string; state: EgressState | null }>()
 
+/** Shared by every policyOf: frozen, so that no caller can change what the next one gets. */
+function frozen(s: EgressState): EgressState {
+  for (const e of s.entries) Object.freeze(e)
+  Object.freeze(s.entries)
+  return Object.freeze(s)
+}
+
 /** The state as read, shared with the cache: not to be changed. null: no file (or no such sandbox). */
 export function cachedState(name: string): EgressState | null {
   const dir = sandboxDir(name)
   if (!dir) return null
   let st: fs.Stats
-  try { st = fs.lstatSync(path.join(dir, EGRESS_FILE)) } catch { cache.delete(name); return null }
+  try { st = fs.lstatSync(path.join(dir, EGRESS_FILE)) } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') { cache.delete(name); return null }
+    // There, maybe, but not to be looked at: closed, as a damaged file; said once, not for every connection
+    if (cache.get(name)?.key !== 'unreadable') {
+      console.error(`[egress] ${name}: ${EGRESS_FILE} cannot be looked at (${err instanceof Error ? err.message : err}): the sandbox is closed`)
+      cache.set(name, { key: 'unreadable', state: frozen(closed()) })
+    }
+    return cache.get(name)!.state
+  }
   const key = `${dir}:${st.ino}:${st.size}:${st.mtimeMs}:${st.isSymbolicLink()}`
   const hit = cache.get(name)
   if (hit?.key === key) return hit.state
@@ -65,7 +80,7 @@ export function cachedState(name: string): EgressState | null {
     console.error(`[egress] ${name}: ${EGRESS_FILE} is not readable (${err instanceof Error ? err.message : err}): the sandbox is closed until it is written again`)
     state = closed()
   }
-  cache.set(name, { key, state })
+  cache.set(name, { key, state: frozen(state) })
   return state
 }
 
@@ -86,7 +101,12 @@ export function writeState(name: string, s: EgressState): void {
   cache.delete(name)
 }
 
-/** For a copy, or a restore as a new sandbox: what the admin gave stays behind (private open, the admin's entries, No gateway). */
+/**
+ * For a copy, or a restore as a new sandbox: what the admin gave stays behind. gateway is always true: a copy never
+ * inherits the admin's No gateway (the plan's "gateway:false" meant leaving that out). Every admin entry is dropped on
+ * purpose, not only those for private addresses: an admin's name entry opens the private addresses it resolves to, and
+ * the host's own addresses are not all known here.
+ */
 export function forCopy(s: EgressState): EgressState {
   return { mode: s.mode, baseList: s.baseList, gateway: true, entries: s.entries.filter(e => e.role !== 'admin').map(e => ({ ...e })) }
 }

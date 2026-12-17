@@ -13,6 +13,7 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 type Seen = typeof import('../../../services/egress/seen')
 let seen: Seen
 const { writeState } = await import('../../../services/egress/state')
+const { writeSettings, BASE_LIST } = await import('../../../services/egress/settings')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 
 const S = 'p9m-a'
@@ -32,6 +33,13 @@ beforeEach(async () => {
   seen = await import('../../../services/egress/seen')
 })
 afterEach(() => vi.useRealTimers())
+
+/** A name of 253 characters, the longest there is, with last two labels of its own */
+const long = (i: number) => {
+  const head = `n${i}`.padEnd(63, 'a') + '.' + 'b'.repeat(63) + '.' + 'c'.repeat(63) + '.', tail = `s${i}.com`
+  return head + 'd'.repeat(253 - head.length - tail.length - 1) + '.' + tail
+}
+const readFile = () => JSON.parse(fs.readFileSync(file, 'utf8')) as { destinations: { host: string }[]; names: unknown[] }
 
 const hosts = (name = S) => seen.waitingOf(name).map(w => w.port ? `${w.host}:${w.port}` : w.host)
 
@@ -75,6 +83,21 @@ describe('the waiting list', () => {
     expect(fs.statSync(file).size).toBeLessThan(1024 * 1024)
     expect(ms).toBeLessThan(1000)
   })
+  it('the worst a program can do still writes under 1 MB, in bounded time', () => {
+    const t0 = performance.now()
+    for (let i = 0; i < 10_000; i++) {
+      const h = long(i)
+      seen.noteRefused(S, { host: h, port: 65535 }, 'not-allowed')
+      seen.rememberNames(S, h, Array.from({ length: 32 }, (_, k) => `10.${(i >> 8) & 255}.${i & 255}.${k}`))
+      seen.noteConnection(S, { host: h, port: 1 + (i % 65535), sent: Number.MAX_SAFE_INTEGER, received: Number.MAX_SAFE_INTEGER })
+    }
+    for (let i = 0; i < 20; i++) seen.ask(S, { host: long(20_000 + i), port: 65535 }, '"\\é'.repeat(70), 'inside')
+    for (let i = 0; i < 2000; i++) seen.hide(S, { host: long(30_000 + i), port: 65535 })
+    seen.flushSeen()
+    const ms = performance.now() - t0
+    expect(fs.statSync(file).size).toBeLessThan(1024 * 1024)
+    expect(ms).toBeLessThan(4000) // about 2 s on a Windows dev box (most of it 320 000 remembered addresses)
+  })
   it('more than 20 names under the same last two labels fold into one line', () => {
     for (let i = 0; i < 20; i++) seen.noteRefused(S, { host: `h${i}.x.example` }, 'not-allowed')
     expect(seen.waitingOf(S)).toHaveLength(20)
@@ -109,6 +132,34 @@ describe('the waiting list', () => {
 })
 
 describe('ask', () => {
+  it('without control, bidi or zero-width characters, and no half of a pair at the cut', () => {
+    seen.ask(S, { host: 'a.example.com' }, 'a\u202Eb\u200Bc\uFEFFd\u2066e\u200Ff\uD800g', 'api')
+    expect(seen.waitingOf(S)[0].asked!.reason).toBe('abcdefg')
+    seen.ask(S, { host: 'b.example.com' }, 'x'.repeat(199) + '\u{1F600}', 'api')
+    expect(seen.waitingOf(S)[0].asked!.reason).toBe('x'.repeat(199))
+  })
+  it('a host address is the admin\'s, whatever the owner\'s entries or the mode', () => {
+    vi.stubEnv('HOST_ADDRESSES', '203.0.113.7')
+    try {
+      const entries = [{ host: '203.0.113.7', by: 'a', role: 'user' as const, at: '2026-12-01T00:00:00Z' }]
+      writeState(S, { mode: 'block', baseList: false, gateway: true, entries })
+      expect(seen.ask(S, { host: '203.0.113.7' }, 'r', 'api')).toBe('asked')
+      expect(seen.waitingOf(S)[0]).toMatchObject({ host: '203.0.113.7', needs: 'admin' })
+      writeState(S, { mode: 'monitor', baseList: false, gateway: true, entries })
+      expect(seen.ask(S, { host: '203.0.113.7', port: 22 }, 'r', 'api')).toBe('asked')
+    } finally { vi.stubEnv('HOST_ADDRESSES', '') }
+  })
+  it('a never target is not allowed, in monitor mode or on the base list either: the admin sees it', () => {
+    writeSettings({ base: BASE_LIST, never: ['github.com'], newMode: 'block', ownersMayMonitor: true })
+    try {
+      writeState(S, { mode: 'block', baseList: true, gateway: true, entries: [] })
+      expect(seen.ask(S, { host: 'github.com' }, 'r', 'api')).toBe('asked')
+      expect(seen.waitingOf(S)[0]).toMatchObject({ host: 'github.com', needs: 'admin' })
+      writeState(S, { mode: 'monitor', baseList: true, gateway: true, entries: [] })
+      expect(seen.ask(S, { host: '169.254.169.254', port: 80 }, 'r', 'api')).toBe('asked')
+      expect(seen.waitingOf(S)[0]).toMatchObject({ needs: 'admin' })
+    } finally { fs.rmSync(path.join(root, 'egress.json'), { force: true }) }
+  })
   it('cuts the reason at 200 characters, without control characters', () => {
     seen.ask(S, { host: 'a.example.com', port: 8443 }, 'line\u0000one\nline\u001b[31mtwo\u007f' + 'x'.repeat(300), 'inside')
     const w = seen.waitingOf(S)[0]
@@ -153,6 +204,14 @@ describe('destinations', () => {
     expect(d).not.toContain('d0.com')
     expect(d).toContain('d1000.com')
   })
+  it('older than 30 days are not written at the flush', () => {
+    vi.useFakeTimers({ now: new Date('2026-11-01T00:00:00Z') })
+    seen.noteConnection(S, { host: 'old.com', port: 443, sent: 1, received: 1 })
+    vi.setSystemTime(new Date('2026-12-02T00:00:00Z'))
+    seen.noteConnection(S, { host: 'new.com', port: 443, sent: 1, received: 1 })
+    seen.flushSeen()
+    expect(readFile().destinations.map(d => d.host)).toEqual(['new.com'])
+  })
   it('older than 30 days go', () => {
     vi.useFakeTimers({ now: new Date('2026-11-01T00:00:00Z') })
     seen.noteConnection(S, { host: 'old.com', port: 443, sent: 1, received: 1 })
@@ -174,6 +233,11 @@ describe('remembered names', () => {
     expect(seen.namesFor(S, '140.82.121.4')).toEqual(['github.com'])
     vi.advanceTimersByTime(2 * HOUR)
     expect(seen.namesFor(S, '140.82.121.4')).toEqual([])
+  })
+  it('32 addresses of one answer at most', () => {
+    seen.rememberNames(S, 'many.com', Array.from({ length: 40 }, (_, i) => `198.51.100.${i}`))
+    expect(seen.namesFor(S, '198.51.100.31')).toEqual(['many.com'])
+    expect(seen.namesFor(S, '198.51.100.32')).toEqual([])
   })
   it('5000 addresses at most', () => {
     for (let i = 0; i < 5001; i++) seen.rememberNames(S, `n${i}.com`, [`198.51.${i >> 8}.${i & 255}`])
@@ -209,7 +273,56 @@ describe('remembered names', () => {
   })
 })
 
+describe('a file read back', () => {
+  it('one bad item does not lose the rest; a time in the future becomes now', () => {
+    fs.mkdirSync(seenDir, { recursive: true })
+    const future = '2099-01-01T00:00:00.000Z'
+    fs.writeFileSync(file, JSON.stringify({
+      waiting: [null, { host: 'a.example.com', count: 1, first: future, last: future, needs: 'owner' }],
+      hidden: [null, 7, { host: 'h.example.com', at: future }],
+      destinations: [null, { host: 'github.com', port: 443, first: future, last: future, connections: 1, sent: 1, received: 1 }],
+      names: [null, ['140.82.121.4', 'github.com', Date.parse(future)]],
+    }))
+    const w = seen.waitingOf(S)
+    expect(w.map(x => x.host)).toEqual(['a.example.com'])
+    expect(Date.parse(w[0].last)).toBeLessThanOrEqual(Date.now())
+    const d = seen.destinationsOf(S)
+    expect(d.map(x => x.host)).toEqual(['github.com'])
+    expect(Date.parse(d[0].last)).toBeLessThanOrEqual(Date.now())
+    seen.noteRefused(S, { host: 'h.example.com' }, 'not-allowed')
+    expect(seen.waitingOf(S)).toHaveLength(1) // still hidden
+    vi.useFakeTimers({ now: Date.now() + 25 * HOUR })
+    expect(seen.namesFor(S, '140.82.121.4')).toEqual([]) // its 24 h count from now, not from 2099
+  })
+})
+
 describe('forget and flushSeen', () => {
+  it('nothing comes back for a deleted sandbox: a late note writes no file', () => {
+    fs.rmSync(sbx, { recursive: true, force: true })
+    forgetSandboxDir()
+    seen.forget(S)
+    seen.noteRefused(S, { host: 'late.example.com' }, 'not-allowed')
+    seen.rememberNames(S, 'late.example.com', ['1.2.3.4'])
+    seen.noteConnection(S, { host: 'late.example.com', port: 443, sent: 1, received: 1 })
+    seen.flushSeen()
+    expect(fs.existsSync(file)).toBe(false)
+    seen.noteRefused('p9m-nosuch', { host: 'a.example.com' }, 'not-allowed')
+    seen.flushSeen()
+    expect(fs.existsSync(path.join(seenDir, 'p9m-nosuch.json'))).toBe(false)
+  })
+  it('forget does not throw when the file cannot be removed', () => {
+    fs.mkdirSync(path.join(file, 'x'), { recursive: true }) // a folder where the file would be
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(() => seen.forget(S)).not.toThrow()
+    expect(log).toHaveBeenCalled()
+    log.mockRestore()
+  })
+  it.runIf(process.platform !== 'win32')('writes its files 0600 in a 0700 folder', () => {
+    seen.noteRefused(S, { host: 'a.example.com' }, 'not-allowed')
+    seen.flushSeen()
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600)
+    expect(fs.statSync(seenDir).mode & 0o777).toBe(0o700)
+  })
   it('forget removes file and memory', () => {
     seen.noteRefused(S, { host: 'a.example.com' }, 'not-allowed')
     seen.flushSeen()
