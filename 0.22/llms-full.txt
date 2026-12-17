@@ -716,7 +716,7 @@ Unused data piles up in a sandbox's inner Docker, and a sleeping sandbox keeps a
 
 After the cleaning the inner Docker stops its containers, each with its own stop timeout: Docker's 10 seconds, or what your compose file asks for with `stop_grace_period` (a database that needs longer to write its data out). It gets up to 60 seconds for all of them; a container that needs more is cut short.
 
-To make room for both, the sandbox container gets 3 minutes to stop (4 minutes under `qemu`). Most stops take a few seconds; one with a lot to clean can take up to 90 seconds longer. The container's log has one line about it, which the panel's **Details** tab shows as *Last cleaned when it stopped*, and `GET /sandboxes/:name` as `last_prune` (`at` and `line`; `null` before the first stop). The line stays through deep sleep:
+To make room for both, the sandbox container gets 3 minutes to stop (4 minutes under `qemu`). Most stops take a few seconds; one with a lot to clean can take up to 90 seconds longer. The container's log has one line about it, which the panel's **Details** tab shows as *Last cleaned when it stopped*, and `GET /sandboxes/:name` as `last_prune` (`at` and `line`; `null` before the first stop). The line stays through deep sleep. Below it, *Freed by cleaning in total* adds up what every stop freed (`prune_total`: `bytes` and `since`, the first stop counted; `null` when no cleaning ran), as one stop with nothing to clean says `0B` whatever the earlier ones freed. Counting starts with Purgatorium 0.22.6; an older sandbox starts from its last line:
 
 ```
 [p9m-prune] freed 1.2GB (images 300MB, build cache 900MB)
