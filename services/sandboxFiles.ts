@@ -105,9 +105,15 @@ export function createSandboxFiles(deps: FilesDeps) {
     async readText(name: string, p: string): Promise<string> {
       const s = await stat(name, p)
       if (s.type === 'dir') throw new Error(`A folder: ${p}`)
-      if (s.size > TEXT_MAX) throw new Error(`Too big to read as text (over 1 MB): ${p}`)
+      const tooBig = () => new Error(`Too big to read as text (over 1 MB): ${p}`)
+      if (s.size > TEXT_MAX) throw tooBig()
       const parts: Buffer[] = []
-      for await (const c of await fileBytes(name, p)) parts.push(Buffer.from(c))
+      let size = 0
+      for await (const c of await fileBytes(name, p)) {
+        // It grew since, or the sandbox said a wrong size
+        if ((size += c.length) > TEXT_MAX) throw tooBig()
+        parts.push(Buffer.from(c))
+      }
       const bytes = Buffer.concat(parts)
       try {
         if (bytes.includes(0)) throw new Error('binary')

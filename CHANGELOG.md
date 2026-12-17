@@ -8,6 +8,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 - **A long-lived Claude login stored in a sandbox is shown, and can be removed.** After `/login` in a sandbox the login stays there, where everything that runs can read it. The sandbox's panel now says so, with *Remove…*; for its owner, `claude_login` in the sandbox's details and `DELETE /sandboxes/:name/claude-login`. The check runs in the sandbox and only says yes or no. See [A Claude login in a sandbox](docs/claude-desktop.md#a-claude-login-in-a-sandbox).
 
+### Fixed
+
+- **A sandbox can no longer fill Purgatorium's memory with what its commands and files send.** A command's output is limited to 16 MB, reading a file as text stops at 1 MB whatever size the sandbox said, and a download slower than the sandbox waits for the browser instead of collecting in memory; closing it also stops the reading.
+
 ## [0.22.4] - 2026-12-17
 
 Upgrading from 0.22.3: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.22.4/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.22` or `0.22.4`), then `docker compose pull && docker compose up -d`. Purgatorium and `docker-filter` are recreated (a few seconds without the web interface, open terminals drop); sandboxes keep running, none is recreated. From 0.22.2 or older: also read 0.22.3's note, which recreates most sandboxes once, and those of the releases in between. Nothing to do in the Claude desktop app.

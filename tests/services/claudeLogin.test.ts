@@ -90,6 +90,12 @@ describe('refreshClaudeLogin', () => {
     expect(exec).toHaveBeenCalledTimes(2)
   })
 
+  it('a sandbox gets to send little, and not for long', async () => {
+    const exec = vi.fn(async (_n: string, _cmd: string[], _limits?: object) => answer('no', 'no'))
+    await refreshClaudeLogin(name, { exec })
+    expect(exec.mock.calls[0][2]).toEqual({ maxBytes: 4096, timeoutMs: 30_000 })
+  })
+
   it('makes no folder for a sandbox that was archived meanwhile', async () => {
     await refreshClaudeLogin(name, { exec: async () => { fs.rmSync(dir, { recursive: true }); return answer('yes', 'no') } })
     expect(fs.existsSync(dir)).toBe(false)

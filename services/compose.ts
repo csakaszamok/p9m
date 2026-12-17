@@ -106,7 +106,7 @@ export async function composeDown(composePath: string): Promise<void> {
 }
 
 /** A command run in a sandbox container (docker exec, no TTY): execRun in services/docker. */
-export type SandboxExec = (name: string, cmd: string[]) => Promise<{ code: number; stdout: string; stderr: string }>
+export type SandboxExec = (name: string, cmd: string[], limits?: { maxBytes?: number; timeoutMs?: number }) => Promise<{ code: number; stdout: string; stderr: string }>
 
 /**
  * docker compose on the sandbox's stack runs in the sandbox itself, on its own Docker (the file is its /inner): what a

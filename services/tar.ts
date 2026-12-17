@@ -83,6 +83,9 @@ function reader(source: AsyncIterable<Uint8Array>) {
 
 const cstr = (b: Buffer) => { const i = b.indexOf(0); return (i < 0 ? b : b.subarray(0, i)).toString('utf8') }
 
+// What comes before the file (its long name) is small; a made-up archive may say anything
+const MAX_META = 1024 * 1024
+
 /** The first regular file in a tar stream: its name, size and data (streamed), or null if there is none. */
 export async function firstFile(source: AsyncIterable<Uint8Array>): Promise<{ name: string; size: number; body: AsyncIterable<Uint8Array> } | null> {
   const r = reader(source)
@@ -98,17 +101,18 @@ export async function firstFile(source: AsyncIterable<Uint8Array>): Promise<{ na
       const name = longName ?? (prefix ? `${prefix}/${cstr(h.subarray(0, 100))}` : cstr(h.subarray(0, 100)))
       async function* body() {
         let left = size
-        while (left > 0) {
-          const chunk = await r.some(left)
-          if (!chunk) break
-          left -= chunk.length
-          yield chunk
-        }
-        r.close()
+        try {
+          while (left > 0) {
+            const chunk = await r.some(left)
+            if (!chunk) break
+            left -= chunk.length
+            yield chunk
+          }
+        } finally { r.close() } // also when the reader stops early
       }
       return { name, size, body: body() }
     }
-    const data = await r.read(padded)
+    const data = padded > MAX_META ? null : await r.read(padded)
     if (!data) { r.close(); return null }
     if (type === 'x') longName = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(data.subarray(0, size).toString('utf8'))?.[1] ?? longName
     else if (type === 'L') longName = cstr(data.subarray(0, size))

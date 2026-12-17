@@ -131,6 +131,14 @@ describe('sandbox files', () => {
     await expect(f.readText('p9m-a', '/root/big.log')).rejects.toThrow('Too big to read as text (over 1 MB): /root/big.log')
     await expect(f.readText('p9m-a', '/root/src')).rejects.toThrow('A folder: /root/src')
   })
+
+  it('readText stops at 1 MB, whatever size the sandbox said', async () => {
+    let sent = 0
+    const body = (function* () { yield tarFile('a.txt', Buffer.alloc(64 * 1024 * 1024, 'a')).subarray(0, 512); while (sent < 64) { sent++; yield Buffer.alloc(1024 * 1024, 'a') } })()
+    const files = createSandboxFiles({ exec: async () => ({ code: 0, stdout: 'regular file\t5\n', stderr: '' }), getArchive: async () => Readable.from(body), putArchive: async () => {} } as never)
+    await expect(files.readText('p9m-a', '/root/a.txt')).rejects.toThrow('Too big to read as text (over 1 MB): /root/a.txt')
+    expect(sent).toBeLessThan(40)
+  })
   it('makes a folder and removes, never one of the four folders themselves', async () => {
     const { exec, f } = fakes()
     await f.mkdir('p9m-a', '/srv/data')

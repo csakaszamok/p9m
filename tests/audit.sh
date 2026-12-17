@@ -149,6 +149,15 @@ code=$(req "$token" GET "$API/sandboxes/$full/files/content?path=$fpath")
 [ "$code" = 200 ] || fail "reading $fpath answered $code: $(err)"
 cmp -s "$work/body" "$work/file" || fail "the file read back is not the one written"
 pass "a file is written into it and read back ($fsize bytes)"
+# A large one, read slower than the sandbox sends it: Purgatorium pauses the sandbox's tar meanwhile, and loses nothing
+head -c 50000000 /dev/urandom > "$work/big"
+code=$(req "$token" PUT "$API/sandboxes/$full/files/content?path=/root/audit-e2e-big.bin" -H 'Content-Type: application/octet-stream' --data-binary "@$work/big")
+[ "$code" = 201 ] || fail "writing a 50 MB file answered $code: $(err)"
+code=$(req "$token" GET "$API/sandboxes/$full/files/content?path=/root/audit-e2e-big.bin" --limit-rate 10M)
+[ "$code" = 200 ] || fail "reading the 50 MB file answered $code: $(err)"
+cmp -s "$work/body" "$work/big" || fail "the 50 MB file read back slowly is not the one written"
+rm -f "$work/big" "$work/body"
+pass "a 50 MB file is read back slowly, whole"
 
 code=$(req "$token" POST "$API/sandboxes/$full/stop")
 [ "$code" = 200 ] || fail "POST /sandboxes/$full/stop answered $code: $(err)"

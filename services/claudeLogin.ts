@@ -49,6 +49,8 @@ exit $rc`
 const FILE = 'claude-login.json'
 const EVERY_MS = 60_000
 const GIVE_UP_MS = 30_000
+// Two short lines
+const MAX_ANSWER = 4096
 
 const dirOf = (name: string) => path.join(sandboxParent(name), name)
 
@@ -91,7 +93,7 @@ async function inSandbox(name: string, script: string, exec?: SandboxExec): Prom
   try {
     const run = exec ?? (await import('./docker')).execRun
     const late = new Promise<null>(r => { t = setTimeout(() => r(null), GIVE_UP_MS) })
-    const r = await Promise.race([run(name, ['timeout', '20', 'sh', '-c', script]), late])
+    const r = await Promise.race([run(name, ['timeout', '20', 'sh', '-c', script], { maxBytes: MAX_ANSWER, timeoutMs: GIVE_UP_MS }), late])
     return r && r.code === 0 ? r.stdout : null
   } catch { return null } finally { clearTimeout(t) }
 }

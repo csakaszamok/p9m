@@ -13,8 +13,9 @@ vi.mock('dockerode', async () => {
   const mockContainer = {
     id: 'abc123',
     exec: vi.fn(async () => {
-      const stream = new EventEmitter() as import('node:events').EventEmitter & { end: () => void }
+      const stream = new EventEmitter() as import('node:events').EventEmitter & { end: () => void; destroy: () => void }
       stream.end = () => {}
+      stream.destroy = () => {}
       setImmediate(() => stream.emit('end'))
       return { start: vi.fn(async () => stream), resize: vi.fn(async () => {}), inspect: vi.fn(async () => ({ ExitCode: 0 })) }
     }),
