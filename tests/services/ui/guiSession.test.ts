@@ -11,7 +11,7 @@ const at = (host: string, path: string, role?: 'user' | 'admin') =>
   guiSession(new Request(`http://localhost${path}`, { headers: { host, ...(role ? { cookie: `__Host-p9m_session=${createSession(role === 'admin' ? 'admin' : 'bob@example.com', role)}` } : {}) } }))
 const location = (r: unknown) => r instanceof Response ? r.headers.get('location') : null
 
-afterEach(() => vi.stubEnv('USER_HOST', 'off'))
+afterEach(() => { vi.stubEnv('USER_HOST', 'off'); vi.stubEnv('USER_CONSOLE', '') })
 
 describe('guiSession', () => {
   it('without USER_HOST: the admin\'s session, a user\'s page, sign-in for nobody', async () => {
@@ -29,5 +29,15 @@ describe('guiSession', () => {
     const html = await page.text()
     expect(html).toContain('/p9m:init https://sbx.p9m.dev')
     expect(html).not.toContain('console.p9m.dev')
+  })
+  it("USER_CONSOLE: a user gets the sandbox list on UI_HOST, and is sent there from its other pages; USER_HOST stays", async () => {
+    vi.stubEnv('USER_HOST', 'sbx.p9m.dev')
+    vi.stubEnv('USER_CONSOLE', 'true')
+    expect(at('console.p9m.dev', '/', 'user')).toMatchObject({ role: 'user', sub: 'bob@example.com' })
+    for (const p of ['/overview', '/admin', '/settings/tokens', '/settings/ssh-keys', '/settings/audit', '/sandboxes/p9m-shop/logs']) {
+      expect(location(at('console.p9m.dev', p, 'user')), p).toBe('/')
+    }
+    expect(await (at('sbx.p9m.dev', '/', 'user') as Response).text()).toContain('/p9m:init https://sbx.p9m.dev')
+    expect(location(at('sbx.p9m.dev', '/', 'admin'))).toBe('https://console.p9m.dev/')
   })
 })

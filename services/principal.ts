@@ -5,6 +5,7 @@ import bcrypt from 'bcryptjs'
 import { readSession, getCookie, SESSION_COOKIE, publicUrl } from './session'
 import { resolveToken } from './tokens'
 import { subAllowed, sessionRole } from './allowlist'
+import { onUserConsole } from './userHost'
 
 export interface Principal {
   sub: string
@@ -85,6 +86,39 @@ const CREATOR_ALLOWED: Array<[string, RegExp]> = [
   ['POST', /^\/sandboxes\/[^/]+\/claude-code$/],
 ]
 
+// What a user's browser session may call in the console (USER_CONSOLE=true): what the web UI's Simple view needs. Closed
+// like the lists above: no tokens, SSH keys, terminal, logs, files, containers or registry.
+const USER_SESSION_ALLOWED: Array<[string, RegExp]> = [
+  ['GET', /^\/me$/],
+  ['PUT', /^\/me\/theme$/],
+  // The New sandbox form
+  ['GET', /^\/(templates|runtimes|sandbox-name)$/],
+  ['GET', /^\/templates\/[^/]+$/],
+  ['GET', /^\/sandboxes$/],
+  ['POST', /^\/sandboxes$/],
+  ['GET', /^\/sandboxes\/[^/]+$/],
+  ['PATCH', /^\/sandboxes\/[^/]+$/],
+  ['DELETE', /^\/sandboxes\/[^/]+$/],
+  ['POST', /^\/sandboxes\/[^/]+\/(start|stop|deep-sleep|keep-awake)$/],
+  ['POST', /^\/sandboxes\/[^/]+\/lock$/],
+  ['DELETE', /^\/sandboxes\/[^/]+\/(lock|claude-login)$/],
+  // A VM sandbox's ports (the App ports tab)
+  ['GET', /^\/sandboxes\/[^/]+\/ports$/],
+  ['PUT', /^\/sandboxes\/[^/]+\/ports$/],
+  // Let your agent deploy…: the zip, and Docker access for it
+  ['POST', /^\/sandboxes\/[^/]+\/(export|docker-keys)$/],
+  ['GET', /^\/sandboxes\/[^/]+\/backups$/],
+  ['PUT', /^\/sandboxes\/[^/]+\/backups$/],
+  ['POST', /^\/sandboxes\/[^/]+\/backups(\/[^/]+\/restore)?$/],
+]
+
+export function userSessionAllows(method: string, urlPath: string, staticRoutes = staticSandboxRoutes()): boolean {
+  const p = urlPath.length > 1 ? urlPath.replace(/\/+$/, '') : urlPath
+  const segment = p.split('/')[2]
+  if (p.startsWith('/sandboxes/') && segment !== undefined && staticRoutes.has(segment)) return false
+  return USER_SESSION_ALLOWED.some(([m, re]) => m === method && re.test(p))
+}
+
 export function creatorTokenAllows(method: string, urlPath: string, staticRoutes = staticSandboxRoutes()): boolean {
   const p = urlPath.length > 1 ? urlPath.replace(/\/+$/, '') : urlPath
   const segment = p.split('/')[2]
@@ -115,8 +149,9 @@ export function getPrincipal(req: Request): Principal | null {
   const session = readSession(getCookie(req, SESSION_COOKIE))
   if (!session) return null
   const role = sessionRole(session.sub, session.role)
-  // Only the admin has a web UI: a user's sign-in reaches no API (they work from Claude Code, with its token)
-  if (role !== 'admin') return null
+  // A user's sign-in reaches the API only in the console, where they may use it (requirePrincipal: only what is on its
+  // list); on their own address, and without USER_CONSOLE, none of it: they work with tokens
+  if (role !== 'admin' && !onUserConsole(req.headers.get('host'))) return null
   return subAllowed(session.sub, role) ? { sub: session.sub, role, via: 'session' } : null
 }
 
@@ -146,6 +181,13 @@ export function requirePrincipal(req: Request): Principal | Response {
   }
   if (principal.creator && !creatorTokenAllows(req.method, new URL(req.url).pathname)) {
     return Response.json({ error: 'This token only creates and manages its own sandboxes' }, { status: 403 })
+  }
+  if (principal.via === 'session' && principal.role !== 'admin') {
+    const url = new URL(req.url)
+    // The Docker keys: in the zip only, which is asked for on purpose (POST /sandboxes leaves them out, too)
+    if (!userSessionAllows(req.method, url.pathname) || url.searchParams.has('include_keys')) {
+      return Response.json({ error: 'Not in the console: use an access token' }, { status: 403 })
+    }
   }
   if (principal.via === 'session' && UNSAFE_METHODS.has(req.method) && !sameOrigin(req)) {
     return Response.json({ error: 'Cross-site request rejected' }, { status: 403 })

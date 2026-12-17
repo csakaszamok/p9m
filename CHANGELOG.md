@@ -4,6 +4,14 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **Users can have the web UI, too.** With `USER_CONSOLE=true` a user signs in on `UI_HOST` and creates and manages their own sandboxes there, in the Simple view, so a sandbox no longer needs Claude Code to be made. Off by default. The server lets a user's browser session call only what that view needs; the users' own address (`sbx.`) stays as it is. See [The console for users](https://csakaszamok.github.io/p9m/latest/web-ui/#the-console-for-users). `USER_VIEW_SWITCH`, which had no effect since 0.13.0, is gone.
+
+### Fixed
+
+- **A token limited to one sandbox could reach more of that sandbox's API than it may,** with a request path written so that the check and the router read it differently (a `#` or a `\` in it); from the code, also archive it. Never another sandbox. Such a path is answered with 400 now.
+
 ## [0.22.5] - 2026-12-17
 
 Upgrading from 0.22.4: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.22.5/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.22` or `0.22.5`), then `docker compose pull && docker compose up -d`. Purgatorium and `docker-filter` are recreated (a few seconds without the web interface, open terminals drop); sandboxes keep running, none is recreated. From 0.22.2 or older: also read 0.22.3's note, which recreates most sandboxes once, and those of the releases in between. Nothing to do in the Claude desktop app.

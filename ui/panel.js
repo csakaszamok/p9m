@@ -210,9 +210,9 @@
     return rows
   }
 
-  // The apps' sign-in is on USER_HOST, where the admin has no session (the admin's is UI_HOST's): the admin's link goes
+  // The apps' sign-in is on USER_HOST; who sees this page is signed in on UI_HOST, maybe only there: the link goes
   // through /auth/app/start on this page's host, which hands the app a ticket from the session here
-  const appHref = (url, ctx) => ctx.isAdmin ? `/auth/app/start?rd=${encodeURIComponent(new URL(url).toString())}` : url
+  const appHref = url => `/auth/app/start?rd=${encodeURIComponent(new URL(url).toString())}`
 
   const copyButton = text => `<button class="link copy-btn" data-copy-text="${esc(text)}" title="Copy">copy</button>`
   const secret = value => `<span class="muted" data-secret-mask>••••••••</span><code data-secret hidden>${esc(value)}</code> <button class="link" data-show>show</button> ${copyButton(value)}`
@@ -256,7 +256,7 @@
     // Simple: only Sleep or Wake (no Terminal, no Logs)
     const lock = s.locked
       ? (s.locked.role === 'admin' && !ctx.isAdmin ? '' : `<button${sealed(s) ? ' class="primary"' : ''} data-act="unlock">Unlock</button>`)
-      : ctx.simple || st === 'starting' || st === 'creating' ? '' : '<button data-act="lock">Lock…</button>'
+      : st === 'starting' || st === 'creating' ? '' : '<button data-act="lock">Lock…</button>'
     const buttons = sealed(s) ? '' : ctx.simple ? (st === 'running' ? '<button data-act="stop">Sleep</button>' : st === 'starting' ? '' : '<button class="primary" data-act="start">Wake</button>')
       : st === 'running' ? '<button class="primary" data-act="terminal">Terminal</button><button data-act="logs">Logs</button><button data-act="stop">Sleep</button>'
       : st === 'deep_sleep' ? '<button class="primary" data-act="start">Wake</button>'

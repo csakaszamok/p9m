@@ -4,7 +4,7 @@ import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
   mcp: false,
-  summary: 'Unlock a sandbox (the admin, signed in)',
+  summary: 'Unlock a sandbox (the admin or its owner, signed in in the web UI)',
   description: 'It does not start it. Only from a browser session: no token can, ADMIN_TOKEN included.',
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],

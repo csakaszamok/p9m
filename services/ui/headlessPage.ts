@@ -1,15 +1,16 @@
-// Users have no web UI: they get and use their sandboxes from Claude Code (/p9m:init, approved in /activate).
-// The admin keeps every page.
+// Users get and use their sandboxes from their coding agent (/p9m:init, approved in /activate), and with
+// USER_CONSOLE=true also in the web UI on UI_HOST: the sandbox list, in the Simple view. The admin keeps every page.
 import type { Session } from '../session'
 import { publicUrl } from '../session'
-import { isUserHost, onAdminHost, userUrl } from '../userHost'
+import { isUserHost, onAdminHost, onUserConsole, userUrl } from '../userHost'
 import { escapeHtml, html, pageSession, redirect } from './layout'
 import { brandTitle, faviconTag, logoImg } from './brand'
 import { aboutFoot } from './aboutFoot'
 import { backupConfig } from '../backup/config'
 
 /**
- * The session of a web UI page (the admin's); a user's sign-in gets the page that points to Claude Code. With
+ * The session of a web UI page (the admin's); a user's sign-in gets the page that points to Claude Code, or, in the
+ * console (USER_CONSOLE), the sandbox list: the only page they have there. With
  * USER_HOST on, each on their own address: the admin's pages on UI_HOST, the users' page on USER_HOST.
  */
 export function guiSession(req: Request): Session | Response {
@@ -17,6 +18,7 @@ export function guiSession(req: Request): Session | Response {
   if (!session) return redirect('/login')
   const url = new URL(req.url)
   if (session.role === 'admin') return isUserHost(req.headers.get('host')) ? redirect(`${publicUrl()}${url.pathname}${url.search}`) : session
+  if (onUserConsole(req.headers.get('host'))) return url.pathname === '/' ? session : redirect('/')
   return onAdminHost(req) ? redirect(`${userUrl()}/`) : headlessPage(session.sub)
 }
 

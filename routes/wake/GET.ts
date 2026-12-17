@@ -3,7 +3,8 @@ import { waitingPage } from '../../services/ui/waitingPage'
 import type { WakeRefusal } from '../../services/quota'
 import type { Hold } from '../../services/hold'
 import { decide } from '../../services/appAccess/decide'
-import { userUrl } from '../../services/userHost'
+import { userConsole, userUrl } from '../../services/userHost'
+import { publicUrl } from '../../services/session'
 import { audited } from '../../services/audit/audited'
 import { auditIp } from '../../services/audit/context'
 import { recordRefusedWake, recordWake } from '../../services/audit/wakeEvent'
@@ -83,7 +84,8 @@ function heldPage(name: string, reason: Hold['reason'], readyUrl: string): strin
 
 /** At the owner's limit: says which limit and what runs, where the owner chooses, and tries again every 30 s. */
 function limitPage(name: string, r: WakeRefusal): Response {
-  const base = publicBase()
+  // Where the owner has their sandboxes: the console when users may use it
+  const base = userConsole() ? publicUrl() : publicBase()
   const text = r.reason === 'running'
     // A public page: the owner's other sandboxes (their addresses) are named only in the signed-in panel
     ? `This sandbox is asleep and cannot wake up: its owner reached their limit of ${r.limit} running sandbox${r.limit === 1 ? '' : 'es'}.`
