@@ -8,7 +8,7 @@ say() { echo "== $*"; echo "- $*" >> "$SUM"; }
 expect() { if [ "$2" = "$3" ]; then say "OK $1 ($3)"; else say "**BAD** $1: wanted $2, got $3"; fi; }
 raw=eg$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n'); tpl=starter; [ "$RT" = sysbox-vm ] && tpl=empty
 make() { curl -s -m 600 "${A[@]}" -X POST -d "{\"name\":\"$raw\",\"runtime\":\"$RT\",\"template\":\"$tpl\"}" $API/sandboxes > /tmp/c.json; }
-make; jq -e .error /tmp/c.json >/dev/null && { jq -r .error /tmp/c.json | tail -5; sleep 10; make; }
+make; jq -e .error /tmp/c.json >/dev/null && { jq -r .error /tmp/c.json | tail -5; curl -s "${A[@]}" -X DELETE $API/sandboxes/p9m-$raw >/dev/null; sleep 10; make; }
 full=$(jq -r .name /tmp/c.json); jq -r '.ssh_private_key // empty' /tmp/c.json > /tmp/key; chmod 600 /tmp/key
 [ "$full" != null ] || { jq 'del(.ssh_private_key)' /tmp/c.json; say "**BAD** create"; exit 1; }
 b() { timeout "${T:-40}" bash -c '. tests/sandbox-exec.sh; sbx "$@"' _ "$full" bash -c "$1" 2>&1; }
@@ -27,11 +27,11 @@ pol '{"mode":"monitor","allow":[]}'
 sudo docker compose -p "$proj" -f "$file" down 2>&1 | tail -2
 read -r VIP GW < <(sudo python3 spike/egress/patch.py "$file" "$VAR" /tmp/st); echo "vip $VIP gw $GW"
 sudo docker compose -p "$proj" -f "$file" up -d 2>&1 | tail -15
-route() { [ "$VAR" = internal ] || return 0; out=$(docker exec --privileged -u 0 "$full" sh -c "ip route replace default via $VIP" 2>&1) || say "**BAD** route inside: $out"; }
+route() { docker exec "$full" ip route 2>/dev/null | grep -q ^default && { [ -n "${told:-}" ] || say "note: Docker gave the sandbox its default route"; told=1; return 0; }; out=$(docker exec --privileged -u 0 "$full" sh -c "ip route replace default via $VIP" 2>&1) || say "**BAD** route inside: $out"; }
 up; route; sleep 5
 [ "$(docker inspect -f "{{.State.Status}} {{.RestartCount}}" "$full-gw" 2>&1)" = "running 0" ] || { say "**BAD** the gateway is not up"; docker logs "$full-gw" 2>&1 | tail -30; exit 1; }
 echo "--- sandbox container net"; docker exec "$full" sh -c 'ip addr; ip route; cat /etc/resolv.conf'; docker logs "$full-gw" 2>&1 | tail -40
-BR=br-$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{slice $v.NetworkID 0 12}}{{end}}' "$full"); echo "--- host bridge $BR"; ip addr show "$BR"
+BR=$([ "$VAR" = macvlan ] && echo dm- || echo br-)$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{slice $v.NetworkID 0 12}}{{end}}' "$full"); echo "--- host bridge $BR"; ip addr show "$BR"
 lg() { grep -c "$1" /tmp/st/log.jsonl 2>/dev/null || true; }
 
 # Monitor
@@ -54,18 +54,18 @@ say "time of a https request (s): $(b 'for i in 1 2 3 4 5; do curl -s -o /dev/nu
 pol '{"mode":"block","allow":["example.com"]}'
 blocked() {
 expect "$1 allowed name" 200 "$(get https://example.com/)"
-expect "$1 unlisted name" 000 "$(get https://api.github.com/)"
+expect "$1 unlisted name" 000 "$(get https://www.iana.org/)"
 expect "$1 address without a name" 000 "$(get '-k https://1.1.1.1/')"
 expect "$1 allowed name on another address" 000 "$(get '-k --resolve example.com:443:1.1.1.1 https://example.com/')"
 expect "$1 metadata address" 000 "$(get http://169.254.169.254/)"
 expect "$1 the host's SSH port" closed "$(b "timeout 5 bash -c 'exec 3<>/dev/tcp/$HOSTIP/22; echo hi >&3; head -c 4 <&3'" | grep -q SSH && echo open || echo closed)"
 }
 blocked "block:"
-[ "$(lg '"name":"api.github.com".*"pass":false')" -gt 0 ] && say "OK block: the refused name is listed" || say "**BAD** block: the refused name is not listed"
-pol '{"mode":"block","allow":["example.com","api.github.com"]}'
-expect "block: allowed on the fly, next try" 200 "$(get https://api.github.com/)"
+[ "$(lg '"name":"www.iana.org".*"pass":false')" -gt 0 ] && say "OK block: the refused name is listed" || say "**BAD** block: the refused name is not listed"
+pol '{"mode":"block","allow":["example.com","www.iana.org"]}'
+expect "block: allowed on the fly, next try" 200 "$(get https://www.iana.org/)"
 pol '{"mode":"block","allow":["example.com"]}'
-[ "$tpl" = starter ] && expect "block: inner container, unlisted name" 000 "$(T=60 b 'docker run --rm curlimages/curl:8.11.1 -s -o /dev/null -m 20 -w %{http_code} https://api.github.com/' | tail -c 3)"
+[ "$tpl" = starter ] && expect "block: inner container, unlisted name" 000 "$(T=60 b 'docker run --rm curlimages/curl:8.11.1 -s -o /dev/null -m 20 -w %{http_code} https://www.iana.org/' | tail -c 3)"
 
 # Going round it, as root
 b 'echo x > /dev/udp/198.51.100.2/9999'; expect "round: plain UDP" none "$(seen 198.51.100.2.9999)"
@@ -82,7 +82,7 @@ for a in ('8.8.8.8','127.0.0.11','$VIP'):
     s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(3); s.sendto(q,(a,53)); print(a,s.recv(99)[3]&15)
   except Exception as e: print(a,e)
 P"; expect "round: a name asked of 8.8.8.8 and Docker's resolver" none "$(seen "$m")"
-MAC=$(cat /sys/class/net/$BR/address); FREE=$(echo "$GW" | awk -F. '{print $1"."$2"."$3"."$4+3}')
+MAC=$(cat /sys/class/net/$BR/address 2>/dev/null || echo 02:00:00:00:00:99); FREE=$(echo "$GW" | awk -F. '{print $1"."$2"."$3"."$4+3}')
 l2='D=$(ip -o -4 route show default | sed "s/.* dev \([^ ]*\).*/\1/"); ip neigh replace '$FREE' lladdr '$MAC' dev $D && '
 out=$(b "$l2 ip route replace 198.51.100.3/32 via $FREE dev \$D onlink && echo set; echo x > /dev/udp/198.51.100.3/9999; timeout 4 bash -c 'echo x > /dev/tcp/198.51.100.3/443'"); echo "$out"
 expect "round: frames sent to the host's bridge (route set: $(grep -q '^set' <<<"$out" && echo yes || echo no)), UDP" none "$(seen 198.51.100.3.9999)"
@@ -91,6 +91,7 @@ b "$l2 ip route replace $HOSTIP/32 via $FREE dev \$D onlink" >/dev/null
 expect "round: the same, the host's SSH port" closed "$(b "timeout 5 bash -c 'exec 3<>/dev/tcp/$HOSTIP/22; head -c 4 <&3'" | grep -q SSH && echo open || echo closed)"
 expect "round: Docker's bridge address, SSH port" closed "$(b "timeout 5 bash -c 'exec 3<>/dev/tcp/${VIP%.*}.$(( ${GW##*.} - 2 ))/22; head -c 4 <&3'" | grep -q SSH && echo open || echo closed)"
 LL=$(ip -6 -o addr show dev "$BR" scope link | awk '{split($4,a,"/"); print a[1]; exit}'); say "note: the host's bridge has an IPv6 link-local address: ${LL:-none}"
+say "note: IPv6 switched on inside by its root: $(b 'for f in /proc/sys/net/ipv6/conf/*/disable_ipv6; do echo 0 > $f; done 2>/dev/null; sleep 3; ip -6 addr' | grep -ci fe80) link-local address(es)"
 [ -n "$LL" ] && expect "round: the host's SSH port over it" closed "$(b "python3 -c \"
 import socket
 for n in socket.if_nameindex():
