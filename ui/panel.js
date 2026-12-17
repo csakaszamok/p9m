@@ -52,6 +52,13 @@
   }
 
   const GB = 1024 ** 3
+  // Decimal, as Docker and the cleaning's own line print sizes
+  const fmtFreed = b => {
+    const units = ['B', 'kB', 'MB', 'GB', 'TB', 'PB']
+    let i = 0
+    while (i < 5 && b >= 999.5) { b /= 1000; i++ }
+    return `${Number(b.toPrecision(3))} ${units[i]}`
+  }
   const fmtBytes = b => b >= GB ? `${(b / GB).toFixed(1).replace(/\.0$/, '')} GB` : `${Math.round(b / 1024 ** 2)} MB`
   function meter(used, max) {
     const pct = max ? Math.min(100, Math.round(used / max * 100)) : 0
@@ -483,6 +490,7 @@
         : s.last_running_at ? `<span title="${esc(new Date(s.last_running_at).toLocaleString())}">${s.last_running_estimated ? '~' : ''}${esc(ago(s.last_running_at, ctx.now))}</span>`
         : '<span class="muted">unknown</span>'),
       ...(s.last_prune ? [kv('Last cleaned when it stopped:', `${esc(s.last_prune.line.replace(/^\[p9m-prune\] ?/, ''))} <span class="muted" title="${esc(new Date(s.last_prune.at).toLocaleString())}">(${esc(ago(s.last_prune.at, ctx.now))})</span>`)] : []),
+      ...(s.prune_total ? [kv('Freed by cleaning in total:', `${s.prune_total.bytes ? fmtFreed(s.prune_total.bytes) : 'nothing yet'} <span class="muted" title="${esc(new Date(s.prune_total.since).toLocaleString())}">(since ${esc(new Date(s.prune_total.since).toLocaleDateString())})</span>`)] : []),
       ...((s.status === 'exited' || s.status === 'created') && s.deep_sleep_after !== 'off' && s.deep_sleep_at
         ? [kv('Deep sleep', `in ${countdown(s.deep_sleep_at, ctx.now)}`)] : []),
       kv('Sleep', sleep),

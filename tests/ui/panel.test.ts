@@ -592,6 +592,16 @@ describe('Details: what the last cleaning freed', () => {
     expect(d).not.toContain('[p9m-prune]')
     expect(d).toContain('(2 h ago)')
     expect(panelOf(P.renderPanel({ ...running, last_prune: null }, ctx), 'settings')).not.toContain('Last cleaned')
+  })
+  it('and the total of them, since when; nothing freed is said, too', () => {
+    const at = '2026-10-04T13:00:00Z'
+    const of = (prune_total: unknown) => panelOf(P.renderPanel({ ...running, last_prune: { at, line: '[p9m-prune] off' }, prune_total }, ctx), 'settings')
+    expect(of({ bytes: 12_340_000_000, since: at })).toMatch(/Freed by cleaning in total:[\s\S]*12\.3 GB[\s\S]*since/)
+    expect(of({ bytes: 457_000, since: at })).toContain('457 kB')
+    expect(of({ bytes: 0, since: at })).toContain('nothing yet')
+    for (const none of [null, undefined]) expect(of(none)).not.toContain('in total')
+  })
+  it('no row for a record without it', () => {
     expect(panelOf(P.renderPanel(running, ctx), 'settings')).not.toContain('Last cleaned')
   })
 })
