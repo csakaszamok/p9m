@@ -5,7 +5,6 @@ import path from 'node:path'
 import { viewOf, setView, canSwitchView, themeOf, setTheme } from '../../services/userPrefs'
 
 const file = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'prefs-')), 'prefs.json')
-const on = { USER_VIEW_SWITCH: 'true' }
 
 describe('the Simple / Advanced view', () => {
   it('is Simple for a user and Advanced for the admin until they choose', () => {
@@ -13,33 +12,18 @@ describe('the Simple / Advanced view', () => {
     expect(viewOf('anna@example.com', 'user', f)).toBe('simple')
     expect(viewOf('admin', 'admin', f)).toBe('advanced')
   })
-  it('remembers each account’s choice (by e-mail, any case)', () => {
+  it('remembers the choice of each admin (by e-mail, any case)', () => {
     const f = file()
-    setView('Anna@Example.com', 'advanced', f)
-    setView('admin', 'simple', f)
-    expect(viewOf('anna@example.com', 'user', f, on)).toBe('advanced')
-    expect(viewOf('admin', 'admin', f)).toBe('simple')
-    expect(viewOf('peter@example.com', 'user', f, on)).toBe('simple')
+    setView('Anna@Example.com', 'simple', f)
+    expect(viewOf('anna@example.com', 'admin', f)).toBe('simple')
+    expect(viewOf('peter@example.com', 'admin', f)).toBe('advanced')
   })
-})
-
-describe('USER_VIEW_SWITCH', () => {
-  it('only the literal true (any case) lets users switch; the admin always may', () => {
-    expect(canSwitchView('user', {})).toBe(false)
-    expect(canSwitchView('user', { USER_VIEW_SWITCH: 'false' })).toBe(false)
-    expect(canSwitchView('user', { USER_VIEW_SWITCH: 'yes' })).toBe(false)
-    expect(canSwitchView('user', { USER_VIEW_SWITCH: 'TRUE' })).toBe(true)
-    expect(canSwitchView('user', on)).toBe(true)
-    expect(canSwitchView('admin', {})).toBe(true)
-  })
-  it('without it a user is in Simple whatever they chose, and the choice is kept for when it is on', () => {
+  it('a user is always in Simple, whatever they chose once, and cannot switch', () => {
     const f = file()
     setView('anna@example.com', 'advanced', f)
-    setView('admin', 'simple', f)
-    expect(viewOf('anna@example.com', 'user', f, {})).toBe('simple')
-    expect(viewOf('anna@example.com', 'user', f, on)).toBe('advanced')
-    expect(viewOf('admin', 'admin', f, {})).toBe('simple')
-    expect(viewOf('root', 'admin', f, {})).toBe('advanced')
+    expect(viewOf('anna@example.com', 'user', f)).toBe('simple')
+    expect(canSwitchView('user')).toBe(false)
+    expect(canSwitchView('admin')).toBe(true)
   })
 })
 
@@ -59,7 +43,7 @@ describe('the light / dark theme', () => {
     setTheme('anna@example.com', 'light', f)
     setView('anna@example.com', 'simple', f)
     expect(themeOf('anna@example.com', f)).toBe('light')
-    expect(viewOf('anna@example.com', 'user', f, on)).toBe('simple')
+    expect(viewOf('anna@example.com', 'admin', f)).toBe('simple')
   })
   it('system forgets the choice: the browser decides again', () => {
     const f = file()

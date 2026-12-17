@@ -8,7 +8,11 @@ const FILES_UPLOAD = /^\/sandboxes\/[^/]+\/files\/content$/
 interface Deps { signedIn: (headers: Headers, path: string) => boolean; filesMax: () => number }
 const defaults: Deps = {
   // From the headers alone, before the body is read: a session cookie or a token the routes would take
-  signedIn: (headers, path) => getPrincipal(new Request(`http://localhost${path}`, { headers })) !== null,
+  signedIn: (headers, path) => {
+    const p = getPrincipal(new Request(`http://localhost${path}`, { headers }))
+    // A user's session in the console has no Files
+    return p !== null && (p.via !== 'session' || p.role === 'admin')
+  },
   filesMax: filesMaxUpload,
 }
 

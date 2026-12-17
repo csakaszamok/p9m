@@ -39,17 +39,15 @@ describe('renderPage: Simple / Advanced', () => {
     expect(page(admin)).toContain('data-mode="advanced"')
   })
   it('follows the choice saved for the account', () => {
-    vi.stubEnv('USER_VIEW_SWITCH', 'true')
-    setView('anna', 'advanced')
-    expect(page(user)).toContain('data-mode="advanced"')
+    setView(admin.sub, 'simple')
+    expect(page(admin)).toContain('data-mode="simple"')
   })
   it('has the switch in the topbar, the current one pressed', () => {
-    vi.stubEnv('USER_VIEW_SWITCH', 'true')
-    const html = page(user)
-    expect(html).toMatch(/<button[^>]*data-mode-set="simple"[^>]*aria-pressed="true"/)
-    expect(html).toMatch(/<button[^>]*data-mode-set="advanced"[^>]*aria-pressed="false"/)
+    const html = page(admin)
+    expect(html).toMatch(/<button[^>]*data-mode-set="simple"[^>]*aria-pressed="false"/)
+    expect(html).toMatch(/<button[^>]*data-mode-set="advanced"[^>]*aria-pressed="true"/)
   })
-  it('without USER_VIEW_SWITCH=true: a user is in Simple with no switch, whatever they chose; the admin keeps it', () => {
+  it('a user is in Simple with no switch, whatever they chose; the admin keeps it', () => {
     setView('anna', 'advanced')
     const html = page(user)
     expect(html).toContain('data-mode="simple"')
@@ -57,8 +55,19 @@ describe('renderPage: Simple / Advanced', () => {
     expect(html).not.toContain('class="mode-switch"')
     expect(page(admin)).toMatch(/<button[^>]*data-mode-set="advanced"[^>]*aria-pressed="true"/)
   })
+  it("a user's rail holds only the sandboxes: the rest is the admin's", () => {
+    const rail = /<nav class="rail"[\s\S]*?<\/nav>/.exec(page(user))![0]
+    expect([...rail.matchAll(/href="([^"]+)"/g)].map(m => m[1])).toEqual(['/'])
+    expect(rail).not.toContain('Settings')
+  })
+  it("the address /p9m:init gets: the users' for a user, the console's for the admin", () => {
+    vi.stubEnv('PUBLIC_URL', 'https://console.p9m.dev')
+    vi.stubEnv('USER_HOST', 'sbx.p9m.dev')
+    expect(page(user)).toContain('data-init-url="https://sbx.p9m.dev"')
+    expect(page(admin)).toContain('data-init-url="https://console.p9m.dev"')
+  })
   it('marks what Simple hides: Overview, Settings, tokens, SSH keys', () => {
-    const html = page(user)
+    const html = page(admin)
     expect(html).toMatch(/<a class="rail-item adv" href="\/overview"/)
     expect(html).toMatch(/<a class="rail-item adv" href="\/settings\/tokens"/)
     expect(html).toMatch(/<a class="rail-item adv" href="\/settings\/ssh-keys"/)
@@ -88,8 +97,7 @@ describe('renderPage: Simple / Advanced', () => {
     expect(initials('')).toBe('?')
   })
   it('the account menu holds the mode switch, About and Sign out', () => {
-    vi.stubEnv('USER_VIEW_SWITCH', 'true')
-    const menu = /<div class="account-menu" data-account-menu hidden>[\s\S]*?<\/div><!--\/account-menu-->/.exec(page(user))?.[0] ?? ''
+    const menu = /<div class="account-menu" data-account-menu hidden>[\s\S]*?<\/div><!--\/account-menu-->/.exec(page(admin))?.[0] ?? ''
     expect(menu).toContain('data-mode-set="simple"')
     expect(menu).toContain('href="/about"')
     expect(menu).toContain('action="/logout"')

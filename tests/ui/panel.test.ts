@@ -872,8 +872,8 @@ describe('a sandbox being created', () => {
   })
 })
 
-describe("Apps: the admin's links", () => {
-  // The apps' sign-in is on USER_HOST, where the admin has no session (the admin's is UI_HOST's): the admin opens an
+describe("Apps: the links", () => {
+  // The apps' sign-in is on USER_HOST, where who sees the console may have no session (theirs is UI_HOST's): they open an
   // app through /auth/app/start on the page's own host, which hands the app a ticket from the session there
   const start = (url: string) => `href="/auth/app/start?rd=${encodeURIComponent(url).replace(/&/g, '&amp;')}"`
   it('the admin: open ↗ goes through /auth/app/start on this host', () => {
@@ -885,10 +885,8 @@ describe("Apps: the admin's links", () => {
     const access = panelOf(P.renderPanel(running, ctx), 'access')
     expect(access).toContain(start('https://shop-portainer.lvh.me/'))
   })
-  it('a user: the app itself, as before', () => {
-    const user = { ...ctx, isAdmin: false, me: 'admin' }
-    expect(panelOf(P.renderPanel(running, user), 'apps')).toContain('href="https://shop-inner-web-port80.lvh.me"')
-    expect(panelOf(P.renderPanel(running, user), 'access')).toContain('href="https://shop-portainer.lvh.me"')
+  it('a user in the console: the same', () => {
+    expect(panelOf(P.renderPanel(running, { ...ctx, isAdmin: false, simple: true }), 'apps')).toContain(start('https://shop-inner-web-port80.lvh.me/'))
   })
 })
 
@@ -1264,10 +1262,10 @@ describe('a locked sandbox', () => {
     expect(acts({ ...asleep, status: 'deep_sleep', locked: lock })).toEqual(['unlock'])
     expect(acts({ ...asleep, status: 'starting' })).toEqual([])
   })
-  it('Simple: Sleep or Wake as before, and Unlock when it is locked', () => {
+  it('Simple: Sleep or Wake, and Lock or Unlock', () => {
     const simple = { ...ctx, simple: true }
-    expect(acts(running, simple)).toEqual(['stop'])
-    expect(acts(asleep, simple)).toEqual(['start'])
+    expect(acts(running, simple)).toEqual(['stop', 'lock'])
+    expect(acts(asleep, simple)).toEqual(['start', 'lock'])
     expect(acts({ ...asleep, locked: lock }, simple)).toEqual(['unlock'])
   })
   it("an admin's lock has no Unlock for who is none", () => {

@@ -1,4 +1,5 @@
-import { readSession, getCookie, SESSION_COOKIE, type Session } from '../session'
+import { readSession, getCookie, publicUrl, SESSION_COOKIE, type Session } from '../session'
+import { userUrl } from '../userHost'
 import { subAllowed, sessionRole } from '../allowlist'
 import { sandboxPrefix } from '../naming'
 import { repoInfo, type RepoInfo } from '../repoInfo'
@@ -86,21 +87,24 @@ export function initials(sub: string): string {
   return letters.toUpperCase() || '?'
 }
 
-/** The left rail: what Simple hides is marked adv; All sandboxes and the Audit log for the admin only. */
+/** The left rail: what Simple hides is marked adv. A user (USER_CONSOLE) has the sandboxes only. */
 export function railNav(view: View, role: 'admin' | 'user'): string {
   const item = (href: string, label: string, v: View, adv = false) => {
     const on = v === view
     const cls = ['rail-item', adv ? 'adv' : '', on ? 'active' : ''].filter(Boolean).join(' ')
     return `<a class="${cls}" href="${href}"${on ? ' aria-current="page"' : ''} title="${label}">${RAIL_ICONS[v]}<span>${label}</span></a>`
   }
+  if (role !== 'admin') return `<nav class="rail" data-rail aria-label="Main">
+    ${item('/', 'Sandboxes', 'mine')}
+  </nav>`
   return `<nav class="rail" data-rail aria-label="Main">
     ${item('/overview', 'Overview', 'overview', true)}
     ${item('/', 'Sandboxes', 'mine')}
-    ${role === 'admin' ? item('/admin', 'All sandboxes', 'all') : ''}
+    ${item('/admin', 'All sandboxes', 'all')}
     <div class="rail-sec adv">Settings</div>
     ${item('/settings/tokens', 'Access tokens', 'tokens', true)}
     ${item('/settings/ssh-keys', 'SSH keys', 'ssh-keys', true)}
-    ${role === 'admin' ? item('/settings/audit', 'Audit log', 'audit', true) : ''}
+    ${item('/settings/audit', 'Audit log', 'audit', true)}
   </nav>`
 }
 
@@ -135,7 +139,7 @@ export function accountMenu(session: Session, mode: 'simple' | 'advanced'): stri
 export function renderPage(opts: { title: string; view: View; session: Session; body: string }): string {
   const { title, view, session, body } = opts
   recordSeen(session.sub)
-  // Simple only hides (class adv), it does not restrict: the API and MCP stay the same
+  // For the admin Simple only hides (class adv): the API stays the same. A user's session is held to it (principal.ts)
   const mode = viewOf(session.sub, session.role)
   const name = brandTitle()
   const brand = name || logoImg(20) ? `<span class="brand">${logoImg(20)}${name ? escapeHtml(name) : ''}</span>` : ''
@@ -148,7 +152,7 @@ ${htmlTag(session.sub)}
 <link rel="stylesheet" href="/assets/style.css">
 ${faviconTag()}
 </head>
-<body data-view="${view}" data-mode="${mode}" data-role="${session.role}" data-sub="${escapeHtml(session.sub)}" data-prefix="${escapeHtml(sandboxPrefix())}">
+<body data-view="${view}" data-mode="${mode}" data-role="${session.role}" data-sub="${escapeHtml(session.sub)}" data-prefix="${escapeHtml(sandboxPrefix())}" data-init-url="${escapeHtml(session.role === 'admin' ? publicUrl() : userUrl())}">
 <header class="appbar">
   <button type="button" class="rail-toggle" data-rail-toggle aria-label="Menu" aria-expanded="true">${MENU_ICON}</button>
   ${brand}

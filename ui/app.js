@@ -2,7 +2,7 @@
 const view = document.body.dataset.view
 const isAdmin = document.body.dataset.role === 'admin'
 const me = document.body.dataset.sub
-// Simple or Advanced (body data-mode): Simple only hides things, the API is the same
+// Simple or Advanced (body data-mode): Simple only hides things; a user, always in it, may call no more than it needs
 const simpleView = () => document.body.dataset.mode === 'simple'
 const $ = sel => document.querySelector(sel)
 // Shared with the details panel (ui/panel.js, loaded first)
@@ -596,7 +596,7 @@ function openExportDialog(name) {
   dlg.dataset.sandbox = name
   // The line to paste into Claude Code in the project's folder
   const initLine = $('[data-init-cmd]')
-  try { initLine.textContent = P9mPanel.initCommand(location.origin, shortName(name)) } catch { initLine.textContent = '' }
+  try { initLine.textContent = P9mPanel.initCommand(document.body.dataset.initUrl || location.origin, shortName(name)) } catch { initLine.textContent = '' }
   let ready = false
   try { ready = JSON.parse(renderedJSON || '{}').docker_access?.state === 'ready' } catch { /* not rendered yet */ }
   $('[data-export-needs-certs]').hidden = ready

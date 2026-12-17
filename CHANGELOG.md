@@ -6,6 +6,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Added
 
+- **Users can have the web UI, too.** With `USER_CONSOLE=true` a user signs in on `UI_HOST` and creates and manages their own sandboxes there, in the Simple view, so a sandbox no longer needs Claude Code to be made. Off by default. The server lets a user's browser session call only what that view needs; the users' own address (`sbx.`) stays as it is. See [The console for users](https://csakaszamok.github.io/p9m/latest/web-ui/#the-console-for-users). `USER_VIEW_SWITCH`, which had no effect since 0.13.0, is gone.
 - **A long-lived Claude login stored in a sandbox is shown, and can be removed.** After `/login` in a sandbox the login stays there, where everything that runs can read it. The sandbox's panel now says so, with *Remove…*; for its owner, `claude_login` in the sandbox's details and `DELETE /sandboxes/:name/claude-login`. The check runs in the sandbox and only says yes or no. See [A Claude login in a sandbox](docs/claude-desktop.md#a-claude-login-in-a-sandbox).
 
 ### Fixed

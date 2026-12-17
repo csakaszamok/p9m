@@ -15,7 +15,7 @@
 | `POST` | `/sandboxes/:name/stop` | Put a sandbox to sleep now (**Sleep** in the UI) |
 | `POST` | `/sandboxes/:name/deep-sleep` | Put a sandbox into deep sleep now, also a running one (**Deep sleep now** on the panel's **Details** tab) |
 | `POST` | `/sandboxes/:name/keep-awake` | Start a running sandbox's sleep countdown over (**Reset** next to *Sleeps in*); 409 if it is not running |
-| `POST`, `DELETE` | `/sandboxes/:name/lock` | Lock and unlock a sandbox ([Locking a sandbox](sleep-wake.md#locking-a-sandbox)): the admin, from a browser session only; 403 for every token. The owner does it on `/sandboxes/:name/lock-page` |
+| `POST`, `DELETE` | `/sandboxes/:name/lock` | Lock and unlock a sandbox ([Locking a sandbox](sleep-wake.md#locking-a-sandbox)): from a browser session in the web UI only; 403 for every token. An owner without the web UI does it on `/sandboxes/:name/lock-page` |
 | `POST` | `/sandboxes/:name/copy-claim` | Record a copy or an export and use up the owner's permission (admin, for [copying a sandbox](copy-sandbox.md) and [exporting an app](export-app.md)): `no_consent: true` with a `reason` goes without it; 403 `consent_required` gives the page to send the owner |
 | `POST` | `/sandboxes/:name/export` | A zip for coding agents: a new token for the sandbox, its Docker client keys, a README (owner/admin; not with a token limited to one sandbox); `docker: false` without the keys, `format: "env"` the p9m.env text |
 | `POST` | `/sandboxes/:name/project-link` | A single-use link (5 minutes) to the project's `.p9m` folder with the Docker client keys, checked first; answers `url`, `command` (`curl … \| tar -x`) and `context_commands`, never the keys |
@@ -60,7 +60,7 @@
 | `DELETE` | `/ssh-keys/:id` | Delete one of your keys (it stops working at once) |
 | `GET` | `/templates/:name` | A template's `compose.yaml` as written (`compose`), to show before a create |
 | `GET` | `/me` | Who you are signed in as, Purgatorium's own address (`url`), your running sandboxes and limit, and `server_places`: the sandbox places on the server, `used` and `limit` (`null` without a server limit) |
-| `PUT` | `/me/view` | The web UI's view for this account: `{"view": "simple"}` or `"advanced"` (`GET /me` returns it as `view`, and whether the account may switch as `view_switch`); a user gets 403 unless `USER_VIEW_SWITCH=true` |
+| `PUT` | `/me/view` | The web UI's view for this account: `{"view": "simple"}` or `"advanced"` (`GET /me` returns it as `view`, and whether the account may switch as `view_switch`); only the admin switches: a user gets 403 |
 | `PUT` | `/me/theme` | The web UI's theme for this account: `{"theme": "light"}`, `"dark"`, or `"system"` to follow the device again (`GET /me` returns it as `theme`, `null` when the device decides); any account may set it |
 | `GET` | `/tokens` | List your personal access tokens (`hint`: the token's start and end, e.g. `p9m_aB3x…9fQz`; null for tokens made before hints) |
 | `POST` | `/tokens` | Mint a personal access token (`name`, optional `expires_in` like `30d`/`90d`/`never`) |

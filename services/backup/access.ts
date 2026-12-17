@@ -13,7 +13,7 @@ import { backupState, deletedSandboxes, type BackupEntry, type DeletedSandbox } 
 /** Who may do what with a sandbox's backups, and whose a backup is. */
 
 export type BackupAction = 'see' | 'enable' | 'disable' | 'now' | 'restore_in_place' | 'restore_as_new'
-/** session: someone signed in on the users' Backups page; principal: a caller of the API (the admin, or a token) */
+/** session: someone signed in on the users' Backups page; principal: a caller of the API (the admin, a token, a user in the console) */
 export type Actor = { kind: 'session'; sub: string } | { kind: 'principal'; p: Principal }
 
 /** A qemu sandbox: its data is one disk image of the VM, which backups do not handle yet */
@@ -35,6 +35,8 @@ const adminOf = (actor: Actor): Principal | null => actor.kind === 'principal' &
  */
 export function mayBackup(actor: Actor, owner: string, action: BackupAction, sandbox?: string): boolean {
   if (actor.kind === 'session') return actor.sub === owner
+  // Signed in in the console (USER_CONSOLE): as on the Backups page
+  if (actor.p.via === 'session' && actor.p.role === 'user') return actor.p.sub === owner
   // As for copying, every admin's sandbox is the admin's own
   if (adminOf(actor)) return action === 'enable' || action === 'restore_as_new' ? isAdminOwner(owner) : true
   return action === 'see' && canAccess(actor.p, owner, sandbox)

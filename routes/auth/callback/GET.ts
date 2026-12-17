@@ -1,6 +1,6 @@
 import { finishLogin, LoginError, OIDC_FLOW_COOKIE, purgatoriumRedirectUri } from '../../../services/oidc'
 import { cookieHeader, createSession, getCookie, SESSION_COOKIE, SESSION_MAX_AGE } from '../../../services/session'
-import { onAdminHost, userUrl } from '../../../services/userHost'
+import { onAdminHost, userConsole, userUrl } from '../../../services/userHost'
 import { purgatoriumSignInRefusal, oidcAdmin } from '../../../services/allowlist'
 import { rememberName } from '../../../services/hub/names'
 import { nextAfterSignIn, NEXT_COOKIE } from '../../../services/appAccess/start'
@@ -15,8 +15,9 @@ export default audited('GET auth/callback', async (req: Request): Promise<Respon
   try {
     const callbackUrl = new URL(`${purgatoriumRedirectUri(req)}${new URL(req.url).search}`)
     const { email, name } = await finishLogin(callbackUrl, getCookie(req, OIDC_FLOW_COOKIE), e => purgatoriumSignInRefusal(e))
-    // USER_HOST on: this address is the admin's; a user signs in on theirs (the provider knows them already)
-    if (!oidcAdmin(email) && onAdminHost(req)) {
+    // USER_HOST on: this address is the admin's, and the users' only with USER_CONSOLE; else a user signs in on theirs
+    // (the provider knows them already)
+    if (!oidcAdmin(email) && onAdminHost(req) && !userConsole()) {
       headers.set('location', `${userUrl()}/auth/oidc`)
       return new Response(null, { status: 303, headers })
     }
