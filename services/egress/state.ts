@@ -1,0 +1,92 @@
+import fs from 'fs'
+import path from 'path'
+import { readSandboxFile, writeSandboxFileAtomic } from '../sandboxFs'
+import { sandboxDir } from '../sandboxPaths'
+import { parseTarget } from './addresses'
+import type { Entry } from './decide'
+
+/**
+ * A sandbox's outgoing rules, in its directory (egress.json, next to its compose file), so they go with it into backups,
+ * archives and copies. Read and written as lock.ts does: 0600, no symlink followed, whole or not at all.
+ */
+export interface EgressState { mode: 'block' | 'monitor'; privateOpen?: true; baseList: boolean; gateway: boolean; entries: Entry[] }
+
+export const EGRESS_FILE = 'egress.json'
+
+const MAX_ENTRIES = 1000
+const MAX_BY = 320
+const MAX_TIME = 64
+
+/** There, but not readable: nothing gets out but what the never list leaves to nobody anyway. */
+const closed = (): EgressState => ({ mode: 'block', baseList: false, gateway: true, entries: [] })
+
+/** An entry as it is kept: its host normalised, only the known fields; throws for anything else. */
+function entryOf(e: unknown): Entry {
+  const x = e as Partial<Entry> | null
+  if (!x || typeof x !== 'object') throw new Error('An entry is not an object')
+  const text = typeof x.host === 'string' && (x.port === undefined || Number.isInteger(x.port)) ? (x.port === undefined ? x.host : `${x.host}:${x.port}`) : null
+  const t = text === null ? null : parseTarget(text)
+  if (!t) throw new Error(`Not a host, address or range: ${String(x.host)}${x.port === undefined ? '' : `:${String(x.port)}`}`)
+  if (typeof x.by !== 'string' || x.by.length > MAX_BY) throw new Error(`${t.host}: no valid "by"`)
+  if (x.role !== 'user' && x.role !== 'admin') throw new Error(`${t.host}: no valid role`)
+  if (typeof x.at !== 'string' || x.at.length > MAX_TIME) throw new Error(`${t.host}: no valid "at"`)
+  if (x.until !== undefined && (typeof x.until !== 'string' || x.until.length > MAX_TIME)) throw new Error(`${t.host}: no valid "until"`)
+  return { host: t.host, ...(t.port !== undefined ? { port: t.port } : {}), by: x.by, role: x.role, at: x.at, ...(x.until !== undefined ? { until: x.until } : {}) }
+}
+
+/** The state as it is kept; throws for anything that is not one. */
+function checked(s: unknown): EgressState {
+  const x = s as Partial<EgressState> | null
+  if (!x || typeof x !== 'object') throw new Error('Not an object')
+  if (x.mode !== 'block' && x.mode !== 'monitor') throw new Error('No valid mode')
+  if (x.privateOpen !== undefined && x.privateOpen !== true) throw new Error('No valid privateOpen')
+  if (typeof x.baseList !== 'boolean' || typeof x.gateway !== 'boolean') throw new Error('No valid baseList or gateway')
+  if (!Array.isArray(x.entries) || x.entries.length > MAX_ENTRIES) throw new Error(`Entries must be a list of at most ${MAX_ENTRIES}`)
+  return { mode: x.mode, ...(x.privateOpen ? { privateOpen: true as const } : {}), baseList: x.baseList, gateway: x.gateway, entries: x.entries.map(entryOf) }
+}
+
+// policyOf asks for every connection: the file is read again only when it changed (another inode, size or time)
+const cache = new Map<string, { key: string; state: EgressState | null }>()
+
+/** The state as read, shared with the cache: not to be changed. null: no file (or no such sandbox). */
+export function cachedState(name: string): EgressState | null {
+  const dir = sandboxDir(name)
+  if (!dir) return null
+  let st: fs.Stats
+  try { st = fs.lstatSync(path.join(dir, EGRESS_FILE)) } catch { cache.delete(name); return null }
+  const key = `${dir}:${st.ino}:${st.size}:${st.mtimeMs}:${st.isSymbolicLink()}`
+  const hit = cache.get(name)
+  if (hit?.key === key) return hit.state
+  let state: EgressState
+  try {
+    if (st.isSymbolicLink()) throw new Error('a symlink')
+    state = checked(JSON.parse(readSandboxFile(dir, EGRESS_FILE)))
+  } catch (err) {
+    console.error(`[egress] ${name}: ${EGRESS_FILE} is not readable (${err instanceof Error ? err.message : err}): the sandbox is closed until it is written again`)
+    state = closed()
+  }
+  cache.set(name, { key, state })
+  return state
+}
+
+/** null: no file. Unreadable (damaged, a symlink, too large): block, nothing allowed, the gateway on. */
+export function stateOf(name: string): EgressState | null {
+  const s = cachedState(name)
+  return s && structuredClone(s)
+}
+
+/** Throws for a state that is not one, or a sandbox that is not there. Entries whose until has passed are left out. */
+export function writeState(name: string, s: EgressState): void {
+  const dir = sandboxDir(name)
+  if (!dir) throw new Error(`Sandbox not found: ${name}`)
+  const state = checked(s)
+  const now = Date.now()
+  state.entries = state.entries.filter(e => e.until === undefined || Date.parse(e.until) > now)
+  writeSandboxFileAtomic(dir, EGRESS_FILE, JSON.stringify(state, null, 2), 0o600)
+  cache.delete(name)
+}
+
+/** For a copy, or a restore as a new sandbox: what the admin gave stays behind (private open, the admin's entries, No gateway). */
+export function forCopy(s: EgressState): EgressState {
+  return { mode: s.mode, baseList: s.baseList, gateway: true, entries: s.entries.filter(e => e.role !== 'admin').map(e => ({ ...e })) }
+}

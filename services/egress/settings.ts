@@ -1,0 +1,142 @@
+import fs from 'fs'
+import os from 'node:os'
+import { writeFileAtomic } from '../atomicWrite'
+import { subnetPool } from '../subnetPool'
+import { METADATA_RANGE, isAddress, parseTarget, type Target } from './addresses'
+import type { Policy } from './decide'
+import { egressNet } from './net'
+import { cachedState } from './state'
+
+/** The admin's limits for every sandbox (Settings → Outgoing traffic), in data/egress.json. */
+export interface EgressSettings { base: string[]; never: string[]; newMode: 'block' | 'monitor'; ownersMayMonitor: boolean }
+
+/**
+ * Allowed for every sandbox in block mode, unless its owner switches it off. Claude Code's hosts are those of
+ * https://code.claude.com/docs/en/network-config ("Network access requirements", 2026-12-17) that a CLI in a sandbox
+ * uses: not the browser's sign-in checks, not the optional telemetry, not storage.googleapis.com (any bucket's owner
+ * could receive data there).
+ */
+export const BASE_LIST: string[] = [
+  'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org',
+  'deb.debian.org', 'security.debian.org', 'archive.ubuntu.com', 'security.ubuntu.com', 'dl-cdn.alpinelinux.org',
+  'github.com', 'github.com:22', 'api.github.com', 'codeload.github.com', '*.githubusercontent.com', 'ghcr.io',
+  'api.anthropic.com', 'claude.ai', 'claude.com', 'platform.claude.com', 'mcp-proxy.anthropic.com', 'downloads.claude.ai', 'code.claude.com',
+]
+
+const file = () => process.env.EGRESS_SETTINGS_FILE ?? '/app/data/egress.json'
+const MAX_LIST = 1000
+const MAX_FILE = 1024 * 1024
+
+const defaults = (): EgressSettings => ({ base: [...BASE_LIST], never: [], newMode: 'block', ownersMayMonitor: true })
+
+const text = (t: Target) => t.port === undefined ? t.host : `${t.host}:${t.port}`
+
+/** The list normalised; throws naming the first entry that is not one. A never entry has no port. */
+function listOf(what: 'base' | 'never', list: unknown): string[] {
+  if (!Array.isArray(list) || list.length > MAX_LIST) throw new Error(`The ${what} list must be a list of at most ${MAX_LIST}`)
+  return list.map(e => {
+    const t = typeof e === 'string' ? parseTarget(e) : null
+    if (!t) throw new Error(`Not a host, address or range in the ${what} list: ${String(e)}`)
+    if (what === 'never' && t.port !== undefined) throw new Error(`A never entry has no port: ${String(e)}`)
+    return text(t)
+  })
+}
+
+function checked(s: unknown): EgressSettings {
+  const x = s as Partial<EgressSettings> | null
+  if (!x || typeof x !== 'object') throw new Error('Not an object')
+  if (x.newMode !== 'block' && x.newMode !== 'monitor') throw new Error('newMode is block or monitor')
+  if (typeof x.ownersMayMonitor !== 'boolean') throw new Error('ownersMayMonitor is true or false')
+  return { base: listOf('base', x.base), never: listOf('never', x.never), newMode: x.newMode, ownersMayMonitor: x.ownersMayMonitor }
+}
+
+// Read again only when the file changed; with the base list as targets, for policyOf
+let cache: { key: string; settings: EgressSettings; base: Target[] } | null = null
+
+function current(): { settings: EgressSettings; base: Target[] } {
+  let st: fs.Stats | null = null
+  try { st = fs.statSync(file()) } catch { /* no file: the defaults */ }
+  const key = st ? `${file()}:${st.ino}:${st.size}:${st.mtimeMs}` : `${file()}:none`
+  if (cache?.key === key) return cache
+  let s: EgressSettings
+  if (!st) s = defaults()
+  else {
+    try {
+      if (!st.isFile() || st.size > MAX_FILE) throw new Error(`not a file of at most ${MAX_FILE} bytes`)
+      s = checked(JSON.parse(fs.readFileSync(file(), 'utf8')))
+    } catch (err) {
+      // A damaged file opens nothing: the defaults, without the base list
+      console.error(`[egress] ${file()} is damaged (${err instanceof Error ? err.message : err}): using the defaults with an empty base list until it is saved again`)
+      s = { ...defaults(), base: [] }
+    }
+  }
+  cache = { key, settings: s, base: s.base.map(b => parseTarget(b)!) }
+  return cache
+}
+
+export function settings(): EgressSettings {
+  return structuredClone(current().settings)
+}
+
+/** Throws, naming the entry, for anything decide could not read. */
+export function writeSettings(s: EgressSettings): void {
+  const settings = checked(s)
+  writeFileAtomic(file(), JSON.stringify(settings, null, 2))
+  cache = null
+}
+
+/** a.b.c.d/p as its network's first address. */
+function network(cidr: string): string | null {
+  const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)\/(\d+)$/.exec(cidr)
+  if (!m) return null
+  const prefix = Number(m[5])
+  if (prefix < 1 || prefix > 32) return null
+  const n = ((Number(m[1]) << 24) | (Number(m[2]) << 16) | (Number(m[3]) << 8) | Number(m[4])) >>> 0
+  const base = prefix === 32 ? n : (n & (~0 << (32 - prefix))) >>> 0
+  const out = `${base >>> 24}.${(base >>> 16) & 255}.${(base >>> 8) & 255}.${base & 255}/${prefix}`
+  return isAddress(out) ? out : null
+}
+
+const OWN_TTL = 60_000
+let own: { at: number; ranges: string[] } | null = null
+
+/** Every IPv4 network Purgatorium's own container is on (its interfaces), asked again after a minute. */
+function ownNetworks(): string[] {
+  if (own && Date.now() - own.at < OWN_TTL) return own.ranges
+  const ranges = new Set<string>()
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const i of list ?? []) {
+      const r = i.family === 'IPv4' && i.cidr ? network(i.cidr) : null
+      if (r) ranges.add(r)
+    }
+  }
+  own = { at: Date.now(), ranges: [...ranges] }
+  return own.ranges
+}
+
+/** decide refuses everything for a never list it cannot read (a /0 is never a target). */
+const CLOSED: Policy = Object.freeze({ mode: 'block', privateOpen: false, entries: [], base: [], never: ['0.0.0.0/0'], hostRanges: [] }) as Policy
+
+/**
+ * What decide needs for this sandbox, for every connection: its state, the admin's settings, the fixed never ranges
+ * (the metadata range, the sandbox subnet pool, egress-net, Purgatorium's own networks) and the host's addresses
+ * (given by the caller). Never throws: anything that cannot be read refuses everything.
+ */
+export function policyOf(name: string, hostRanges: string[] = []): Policy {
+  try {
+    const { settings: s, base } = current()
+    const state = cachedState(name)
+    const never = [...new Set([METADATA_RANGE, subnetPool().pool, egressNet().cidr, ...ownNetworks(), ...s.never])]
+    return {
+      mode: state?.mode ?? 'block',
+      privateOpen: state?.privateOpen === true,
+      entries: state?.entries ?? [],
+      base: state?.baseList ? base : [],
+      never,
+      hostRanges: hostRanges.filter(h => typeof h === 'string' && isAddress(h) && parseTarget(h) !== null),
+    }
+  } catch (err) {
+    console.error(`[egress] ${name}: no policy (${err instanceof Error ? err.message : err}): everything is refused`)
+    return CLOSED
+  }
+}
