@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.22.4] - 2026-12-17
+
+Upgrading from 0.22.3: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.22.4/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.22` or `0.22.4`), then `docker compose pull && docker compose up -d`. Purgatorium and `docker-filter` are recreated (a few seconds without the web interface, open terminals drop); sandboxes keep running, none is recreated. From 0.22.2 or older: also read 0.22.3's note, which recreates most sandboxes once, and those of the releases in between. Nothing to do in the Claude desktop app.
+
 ### Changed
 
 - **The Audit log page is easier to read.** The table shows each event's ID, the one the line about the chain counts; that line now says what it is, *Log integrity*; *Clear* is *Clear filter*, as it deletes nothing; and *For auditors* is a box that opens, with a short description and links to the docs.
