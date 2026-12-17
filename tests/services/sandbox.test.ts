@@ -524,7 +524,7 @@ describe('sandbox service', () => {
     const sb = doc.services.sandbox
     for (const key of ['privileged', 'runtime', 'cap_add', 'security_opt', 'device_cgroup_rules']) expect(sb[key], key).toBeUndefined()
     expect(sb.devices).toEqual(['/dev/kvm'])
-    expect(sb.stop_grace_period).toBe('3m')
+    expect(sb.stop_grace_period).toBe('4m')
     expect(doc.services.dns).toBeUndefined()
     expect(sb.environment.DNS_SERVER).toBeUndefined()
     expect(Object.keys(doc.networks)).toEqual(['traefik-net'])

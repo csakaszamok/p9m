@@ -15,12 +15,12 @@ daemon_json:
 docker_compose:
   services:
     sandbox:
-      image: ghcr.io/csakaszamok/foxglove:0.13.3-sysbox
+      image: ghcr.io/csakaszamok/foxglove:0.14.2-sysbox
       container_name: ${name}
       runtime: sysbox-runc
       # Time for the inner Docker to clean itself (dangling images, build cache: prune-on-stop) and stop its containers
       # before the container is killed
-      stop_grace_period: 2m
+      stop_grace_period: 3m
       environment:
         FRP_SERVER_ADDR: "${name}-frps"
         FRP_SERVER_PORT: "65000"
