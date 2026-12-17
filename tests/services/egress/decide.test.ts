@@ -203,7 +203,7 @@ describe('input that is not an IPv4 connection', () => {
     expect(d({ port: 1.5 }, { mode: 'monitor' })).toEqual({ pass: false, reason: 'not-allowed' })
   })
   it('skips a garbage entry instead of throwing', () => {
-    const p = { entries: [entry('::1'), entry('a b'), entry('*'), entry('example.com')], never: ['', '::1', 'a b'] }
+    const p = { entries: [entry('::1'), entry('a b'), entry('*'), entry('example.com')], never: ['evil.com'] }
     expect(d({ sni: 'example.com', names: ['example.com'] }, p)).toEqual({ pass: true })
   })
 })
@@ -243,5 +243,62 @@ describe('decideName', () => {
       expect(decideName('', policy({ mode }), now)).toBe(false)
       expect(decideName('1.2.3.4', policy({ mode }), now)).toBe(false)
     }
+  })
+})
+
+describe('never and remembered names', () => {
+  const ev = { ip: '93.1.1.1', port: 80 }
+  it('drops a never name from names: an owner entry for it does not pass', () => {
+    expect(d({ ...ev, names: ['evil.com'] }, { never: ['evil.com'], entries: [entry('evil.com')] })).toEqual({ pass: false, reason: 'never' })
+    expect(d({ ...ev, names: ['a.evil.com'] }, { never: ['*.evil.com'], entries: [entry('*.evil.com')] })).toEqual({ pass: false, reason: 'never' })
+  })
+  it('a shared address keeps working through its other names', () => {
+    const p = { never: ['evil.com'], entries: [entry('evil.com'), entry('good.com')] }
+    expect(d({ ...ev, names: ['evil.com', 'good.com'] }, p)).toEqual({ pass: true })
+    expect(d({ ...ev, names: ['evil.com', 'other.com'] }, p)).toEqual({ pass: false, reason: 'not-allowed' })
+  })
+  it('only forbidden names: never, in monitor mode too; none at all: as before', () => {
+    expect(d({ ...ev, names: ['Evil.com.'] }, { mode: 'monitor', never: ['evil.com'] })).toEqual({ pass: false, reason: 'never' })
+    expect(d({ ...ev, names: [] }, { mode: 'monitor', never: ['evil.com'] })).toEqual({ pass: true })
+  })
+  it('a private address is not opened by a never name', () => {
+    expect(d({ ip: '10.1.1.1', port: 443, names: ['evil.com'] }, { never: ['evil.com'], entries: [admin('evil.com')] })).toEqual({ pass: false, reason: 'never' })
+    expect(d({ ip: '10.1.1.1', port: 443, names: ['evil.com', 'intra.corp'] }, { never: ['evil.com'], entries: [admin('evil.com')] })).toEqual({ pass: false, reason: 'private' })
+    expect(d({ ip: '10.1.1.1', port: 443, names: ['evil.com', 'intra.corp'] }, { never: ['evil.com'], entries: [admin('intra.corp')] })).toEqual({ pass: true })
+  })
+})
+
+describe('a broken never list', () => {
+  const bad = ['evil.com:443', '', 'a b', '::1', '*', '10.0.0.0/40', '0.0.0.0/0']
+  it('refuses everything, as never, in both modes', () => {
+    for (const b of bad) for (const mode of ['block', 'monitor'] as const) {
+      const p = { mode, never: ['ok.com', b], entries: [admin('93.184.216.34'), admin('example.com')] }
+      expect(d({}, p), b).toEqual({ pass: false, reason: 'never' })
+      expect(decideName('example.com', policy(p), now), b).toBe(false)
+    }
+  })
+  it('a never list that is not a list, or holds a non-string, is broken', () => {
+    expect(d({}, { mode: 'monitor', never: undefined as any })).toEqual({ pass: false, reason: 'never' })
+    expect(d({}, { mode: 'monitor', never: [5 as any] })).toEqual({ pass: false, reason: 'never' })
+  })
+})
+
+describe('the metadata range', () => {
+  it('is never, whatever the policy holds', () => {
+    for (const mode of ['block', 'monitor'] as const) {
+      const p = { mode, privateOpen: true, entries: [admin('169.254.169.254'), admin('169.254.0.0/16')] }
+      expect(d({ ip: '169.254.169.254', port: 80 }, p)).toEqual({ pass: false, reason: 'never' })
+    }
+  })
+})
+
+describe('small things', () => {
+  it('a stored /0 entry does not count', () => {
+    expect(d({}, { entries: [entry('0.0.0.0/0')] })).toEqual({ pass: false, reason: 'not-allowed' })
+    expect(d({ ip: '10.1.1.1' }, { entries: [admin('0.0.0.0/0')] })).toEqual({ pass: false, reason: 'private' })
+  })
+  it('a sni that is not a string is refused', () => {
+    expect(d({ sni: 5 as any, names: ['example.com'] }, { entries: [entry('example.com')] })).toEqual({ pass: false, reason: 'not-allowed' })
+    expect(d({ sni: null as any }, { mode: 'monitor' })).toEqual({ pass: false, reason: 'not-allowed' })
   })
 })

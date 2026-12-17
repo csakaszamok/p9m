@@ -1,4 +1,4 @@
-import { PRIVATE_RANGES, isAddress, inRanges, nameMatches, normalName, type Target } from './addresses'
+import { PRIVATE_RANGES, METADATA_RANGE, parseTarget, isAddress, inRanges, nameMatches, normalName, type Target } from './addresses'
 
 export interface Entry { host: string; port?: number; by: string; role: 'user' | 'admin'; at: string; until?: string }
 export interface Policy { mode: 'block' | 'monitor'; privateOpen: boolean; entries: Entry[]; base: Target[]; never: string[]; hostRanges: string[] }
@@ -8,7 +8,8 @@ export type Reason = 'never' | 'private' | 'mismatch' | 'not-allowed'
 /** lookup: resolve this name, add it to names when it gives ip, ask again. */
 export type Verdict = { pass: true } | { pass: false; reason: Reason } | { lookup: string }
 
-const REFUSED: Verdict = { pass: false, reason: 'not-allowed' }
+const REFUSED: Verdict = Object.freeze({ pass: false, reason: 'not-allowed' }) as Verdict
+const NEVER: Verdict = Object.freeze({ pass: false, reason: 'never' }) as Verdict
 
 /** Entries made by the owner or the admin that are still in force, and the base list, which counts as the admin's. */
 function live(p: Policy, now: Date): Array<Target & { admin: boolean }> {
@@ -16,6 +17,8 @@ function live(p: Policy, now: Date): Array<Target & { admin: boolean }> {
   for (const e of p.entries ?? []) {
     // An until that is not a date counts as run out: the entry is not used.
     if (e.until !== undefined && !(new Date(e.until).getTime() > now.getTime())) continue
+    // A /0 entry would be everything: it does not count, whoever made it.
+    if (typeof e.host === 'string' && isAddress(e.host) && e.host.endsWith('/0')) continue
     out.push({ host: e.host, port: e.port, admin: e.role === 'admin' })
   }
   // The base list is the admin's, but it never opens a private address.
@@ -36,6 +39,16 @@ function addressAllowed(t: Target, ip: string, port: number): boolean {
   return isAddress(t.host) && inRanges(ip, [t.host]) && portOk(t, port)
 }
 
+/** A never entry is an address, a range, a name or '*.name', without a port. One that is not is a broken list: nothing passes. */
+function neverBroken(never: unknown): boolean {
+  if (!Array.isArray(never)) return true
+  return never.some(n => typeof n !== 'string' || n.includes(':') || parseTarget(n) === null)
+}
+
+function neverName(never: string[], name: string): boolean {
+  return never.some(n => !isAddress(n) && nameMatches(n, name))
+}
+
 function validIp(ip: unknown): ip is string {
   return typeof ip === 'string' && !ip.includes('/') && isAddress(ip)
 }
@@ -50,16 +63,23 @@ export function decide(c: Connection, p: Policy, now: Date): Verdict {
     if (!c || !validIp(c.ip) || !validPort(c.port)) return REFUSED
     const ip = c.ip
     const port = c.port
+    if (c.sni !== undefined && typeof c.sni !== 'string') return REFUSED
     const sni = typeof c.sni === 'string' && c.sni !== '' ? normalName(c.sni) : undefined
     // A TLS name that is not a name at all: nothing to match it with.
     if (typeof c.sni === 'string' && c.sni !== '' && sni === null) return REFUSED
-    const names = (Array.isArray(c.names) ? c.names : []).map(normalName).filter((n): n is string => n !== null)
+    const never = p.never
+    if (neverBroken(never)) return NEVER
+    const all = (Array.isArray(c.names) ? c.names : []).map(normalName).filter((n): n is string => n !== null)
+    // Names remembered before they went on the never list do not count.
+    const names = all.filter(n => !neverName(never, n))
+    // An address this sandbox knows only under forbidden names.
+    if (all.length > 0 && names.length === 0) return NEVER
     const entries = live(p, now)
 
     // 1. never
-    for (const n of p.never ?? []) {
-      if (typeof n !== 'string') continue
-      if (isAddress(n) ? inRanges(ip, [n]) : sni != null && nameMatches(n, sni)) return { pass: false, reason: 'never' }
+    if (inRanges(ip, [METADATA_RANGE])) return NEVER
+    for (const n of never) {
+      if (isAddress(n) ? inRanges(ip, [n]) : sni != null && nameMatches(n, sni)) return NEVER
     }
 
     // 2. a private address
@@ -96,7 +116,7 @@ export function decideName(name: string, p: Policy, now: Date): boolean {
   try {
     const n = normalName(name)
     if (n === null) return false
-    if ((p.never ?? []).some(x => typeof x === 'string' && !isAddress(x) && nameMatches(x, n))) return false
+    if (neverBroken(p.never) || neverName(p.never, n)) return false
     if (p.mode === 'monitor') return true
     return live(p, now).some(t => nameAllowed(t, n, null))
   } catch {
