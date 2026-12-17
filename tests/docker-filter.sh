@@ -229,8 +229,8 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
     || { docker compose logs --no-color --tail=50 docker-filter; fail "docker-filter did not come back healthy"; }
   pass "docker-filter is healthy again"
   # At once: Sablier reopens its event stream by itself, a few seconds later each time the filter went away (here four
-  # times in a row), and may see only a part of a sandbox made before that. Purgatorium's session watch then opens the
-  # session again, on its second scan (DEEP_SLEEP_CHECK_INTERVAL, 15 s in CI), so the sandbox still falls asleep.
+  # times in a row), and may see only a part of a sandbox made before that; it must fall asleep all the same
+  # (partial-session.sh tests that case by itself)
   if has "$(filter_log)" 'first sablier GET /events'; then info "Sablier listens already"; else info "Sablier does not listen yet"; fi
   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   # A new sandbox (Purgatorium), its route (Traefik), a stop when idle and a wake on a request (Sablier), all through
