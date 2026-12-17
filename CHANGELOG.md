@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.22.2] - 2026-12-17
+
+Upgrading from 0.22.1: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.22.2/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.22` or `0.22.2`), then `docker compose pull && docker compose up -d`. Purgatorium and `docker-filter` are recreated (a few seconds without the web interface, open terminals drop); sandboxes keep running, none is recreated. From 0.22.0 or older: also read the notes of the releases in between. Nothing to do in the Claude desktop app.
+
 ### Added
 
 - **Tables sort by column.** A click on a column's head sorts the sandbox lists, the Overview's tables, the access tokens and the SSH keys; a second click turns the order round, a third gives the original one back. Remembered for each table in the browser.
