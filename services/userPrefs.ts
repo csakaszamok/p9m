@@ -19,17 +19,15 @@ function update(sub: string, change: (prefs: Prefs) => Prefs, file: string): voi
   writeFileAtomic(file, JSON.stringify(all))
 }
 
-/** USER_VIEW_SWITCH=true lets users switch; without it they stay in Simple. The admin always may. */
-export function canSwitchView(role: 'user' | 'admin', env: NodeJS.ProcessEnv = process.env): boolean {
-  return role === 'admin' || env.USER_VIEW_SWITCH?.trim().toLowerCase() === 'true'
+/** Only the admin: a user's session in the console may call only what Simple needs (services/principal.ts). */
+export function canSwitchView(role: 'user' | 'admin'): boolean {
+  return role === 'admin'
 }
 
-/** Until they choose: Simple for users (most only open their apps), Advanced for the admin. A user who may not
- *  switch is in Simple; a choice saved before is kept for when USER_VIEW_SWITCH is turned on. */
-export function viewOf(sub: string, role: 'user' | 'admin', file = defaultFile(), env: NodeJS.ProcessEnv = process.env): View {
-  if (!canSwitchView(role, env)) return 'simple'
-  const v = read(file)[sub.toLowerCase()]?.view
-  return v === 'simple' || v === 'advanced' ? v : role === 'admin' ? 'advanced' : 'simple'
+/** Users: Simple, whatever they chose before 0.13.0. The admin: Advanced until they choose. */
+export function viewOf(sub: string, role: 'user' | 'admin', file = defaultFile()): View {
+  if (!canSwitchView(role)) return 'simple'
+  return read(file)[sub.toLowerCase()]?.view === 'simple' ? 'simple' : 'advanced'
 }
 
 export function setView(sub: string, view: View, file = defaultFile()): void {

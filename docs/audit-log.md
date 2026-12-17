@@ -151,7 +151,7 @@ The filters are `from` and `to` (a date, or an ISO time; dates are UTC days), `a
 
 The JSONL export holds the events field for field as they are in the file. The CSV is for reading in a spreadsheet: a value that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a `'` in front so that a spreadsheet does not run it as a formula, and it leaves out `v`, `prev` and the actor's `role` and `scope`. Only the JSONL can be checked against the chain.
 
-**A sandbox's owner** reads the events about their sandbox with a personal access token (users have no web UI), over the API or as the MCP tool `get_sandbox_audit`:
+**A sandbox's owner** reads the events about their sandbox with a personal access token (the web UI does not show them to users), over the API or as the MCP tool `get_sandbox_audit`:
 
 ```bash
 curl -H "Authorization: Bearer $P9M_TOKEN" "https://p9m.example.com/sandboxes/p9m-shop/audit?limit=20"

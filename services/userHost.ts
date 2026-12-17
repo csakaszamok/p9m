@@ -30,6 +30,16 @@ export function requestUrl(req: Request, env: NodeJS.ProcessEnv = process.env): 
   return isUserHost(req.headers.get('host'), env) ? userUrl(env) : adminUrl(env)
 }
 
+/** USER_CONSOLE=true: users may sign in on UI_HOST too, and see the web UI's Simple view of their own sandboxes. */
+export function userConsole(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.USER_CONSOLE?.trim().toLowerCase() === 'true'
+}
+
+/** A user's session may use the web UI on this host: USER_CONSOLE is on, and it is not the users' own address. */
+export function onUserConsole(host: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
+  return userConsole(env) && !isUserHost(host, env)
+}
+
 /** With USER_HOST on, this request is to the admin's address (UI_HOST), not the users'. */
 export function onAdminHost(req: Request, env: NodeJS.ProcessEnv = process.env): boolean {
   return !!userHost(env) && !isUserHost(req.headers.get('host'), env)

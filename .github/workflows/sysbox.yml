@@ -147,6 +147,12 @@ jobs:
         timeout-minutes: 20
         run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/lock.sh
 
+      # It sets USER_CONSOLE in .env, recreates Purgatorium, and puts .env back at the end
+      - name: tests/user-console.sh (the web UI for users, what their session may do and where)
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'user-console.sh'
+        timeout-minutes: 20
+        run: bash tests/user-console.sh
+
       - name: tests/archive.sh
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'archive.sh'
         # The archive under opt/ is written by root (Purgatorium runs in a container)

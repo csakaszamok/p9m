@@ -46,8 +46,8 @@ services:
       GITHUB_STATS: ${GITHUB_STATS:-on}
       # off: no GitHub card in the topbar at all
       GITHUB_LINK: ${GITHUB_LINK:-on}
-      # true: users can switch between the Simple and the Advanced view (otherwise they stay in Simple; the admin always can)
-      USER_VIEW_SWITCH: ${USER_VIEW_SWITCH:-false}
+      # true: users may sign in on UI_HOST too, and create and manage their own sandboxes in the web UI (its Simple view)
+      USER_CONSOLE: ${USER_CONSOLE:-false}
       # The name and logo at the top left, on the sign-in page and in the tab titles: none hides them;
       # the logo can be an https:// address or an image file in the container (e.g. /app/data/logo.png)
       UI_TITLE: ${UI_TITLE:-Purgatorium Agentium}
@@ -102,7 +102,7 @@ services:
       # UI sign-in. Admin: local account. Everyone else: OIDC (Google or any OpenID Connect provider).
       PUBLIC_URL: ${PUBLIC_URL:-http://${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}}
       UI_HOST: ${UI_HOST:-}
-      # The users' own address: sign-in, /activate, /p9m:init; UI_HOST is then the admin's. Empty: sbx.<HOST_DOMAIN>; off: "off"
+      # The users' own address: sign-in, /activate, /p9m:init; UI_HOST is then the admin's (and theirs with USER_CONSOLE). Empty: sbx.<HOST_DOMAIN>; off: "off"
       USER_HOST: ${USER_HOST:-sbx.${HOST_DOMAIN:-lvh.me}}
       SESSION_SECRET: ${SESSION_SECRET:-}
       # Signed out after this long without doing anything in the web UI (e.g. 30m, 2h; off: never)

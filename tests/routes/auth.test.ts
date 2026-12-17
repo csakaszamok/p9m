@@ -185,6 +185,12 @@ describe('OIDC login', () => {
       const res = await cbOn('p9m.lvh.me', there.flow)
       expect(res.headers.get('location')).toBe('http://sbx.lvh.me/auth/oidc')
       expect(cookieValue(res, 'p9m_session')).toBeUndefined()
+      // USER_CONSOLE: the console is theirs too
+      vi.stubEnv('USER_CONSOLE', 'true')
+      const console_ = await cbOn('p9m.lvh.me', (await startOn('p9m.lvh.me')).flow)
+      expect(console_.headers.get('location')).toBe('/')
+      expect(readSession(cookieValue(console_, 'p9m_session'))).toMatchObject({ sub: 'bob@example.com', role: 'user' })
+      vi.stubEnv('USER_CONSOLE', '')
       // The admin signs in there
       claims = { email: 'boss@example.com', email_verified: true }
       expect(readSession(cookieValue(await cbOn('p9m.lvh.me', (await startOn('p9m.lvh.me')).flow), 'p9m_session'))).toMatchObject({ role: 'admin' })

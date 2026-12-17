@@ -2,10 +2,10 @@
 
 Purgatorium has a small web UI (`http://p9m.<HOST_DOMAIN>`, or `UI_HOST`) for creating and managing sandboxes without the API directly, alongside the REST API.
 
-!!! note "Only the admin"
-    Users have no web UI: they get and use their sandboxes from Claude Code ([`/p9m:init`](claude-plugin.md)). A user who signs in sees only how to install the plugin; the sign-in is for approving `/p9m:init`, for the browser terminal of their own sandboxes' containers (the link [`/p9m:teleport`](claude-plugin.md) gives, see [Shell and logs](shell-and-logs.md)), for apps open only to signed-in people (see [App access](app-access.md)), and for the **Backups** page of their sandboxes (`/backups` on the users' address: turning backups on, and restoring one, see [Backups](backups.md)). A user's sign-in reaches no API either: users work with tokens. What follows is the admin's UI.
+!!! note "The admin's, unless you open it"
+    Users have no web UI unless `USER_CONSOLE=true` gives them [its Simple view](#the-console-for-users): they get and use their sandboxes from Claude Code ([`/p9m:init`](claude-plugin.md)). A user who signs in sees only how to install the plugin; the sign-in is for approving `/p9m:init`, for the browser terminal of their own sandboxes' containers (the link [`/p9m:teleport`](claude-plugin.md) gives, see [Shell and logs](shell-and-logs.md)), for apps open only to signed-in people (see [App access](app-access.md)), and for the **Backups** page of their sandboxes (`/backups` on the users' address: turning backups on, and restoring one, see [Backups](backups.md)). Without `USER_CONSOLE` a user's sign-in reaches no API either: users work with tokens. What follows is the admin's UI.
 
-    The users have an address of their own, `sbx.<HOST_DOMAIN>` by default (`USER_HOST`, see [Configuration](configuration.md)): they sign in and approve `/p9m:init` there, and `UI_HOST` is the admin's only.
+    The users have an address of their own, `sbx.<HOST_DOMAIN>` by default (`USER_HOST`, see [Configuration](configuration.md)): they sign in and approve `/p9m:init` there, and `UI_HOST` is the admin's only (with `USER_CONSOLE=true` the users' too).
 
 Two ways to sign in:
 
@@ -32,7 +32,22 @@ Click a column's head to **sort** a table (the sandbox lists, the Overview's tab
 
 ## Simple and Advanced
 
-The account menu has a **Simple | Advanced** switch, remembered for the admin (starting in Advanced). Simple is for when you only want apps online: the left menu shows *Sandboxes* only (and *All sandboxes* for the admin); the list shows the name, status, *Sleeps in* and age; a new sandbox asks for a name and a template; a sandbox panel has **Wake** or **Sleep**, an **App ports** tab (the web address of each app and **Let your agent deploy…**: the Claude Code plugin or a zip for other agents, the same window as in Advanced, which adds its **Options**) and a **Details** tab (when it last ran, the sleep times, warnings, the sandbox's [backups](backups.md) while they are set up on the server, archiving). Advanced shows everything: Overview, tokens, SSH keys, the Terminal and Logs, and the Containers, Access, Files, Resources and Registry tabs. Simple only hides: what an account may do is the same in both, and the API and MCP do not change. `PUT /me/view` with `{"view": "simple"}` or `{"view": "advanced"}` sets it; `GET /me` returns it as `view`, and whether the account may switch as `view_switch`.
+The account menu has a **Simple | Advanced** switch, remembered for the admin (starting in Advanced). Simple is for when you only want apps online: the left menu shows *Sandboxes* only (and *All sandboxes* for the admin); the list shows the name, status, *Sleeps in* and age; a new sandbox asks for a name and a template; a sandbox panel has **Wake** or **Sleep**, an **App ports** tab (the web address of each app and **Let your agent deploy…**: the Claude Code plugin or a zip for other agents, the same window as in Advanced, which adds its **Options**) and a **Details** tab (when it last ran, the sleep times, warnings, the sandbox's [backups](backups.md) while they are set up on the server, archiving). Advanced shows everything: Overview, tokens, SSH keys, the Terminal and Logs, and the Containers, Access, Files, Resources and Registry tabs. For the admin Simple only hides: what the account may do is the same in both, and the API and MCP do not change. `PUT /me/view` with `{"view": "simple"}` or `{"view": "advanced"}` sets it; `GET /me` returns it as `view`, and whether the account may switch as `view_switch`.
+
+## The console for users
+
+With `USER_CONSOLE=true` users, too, may sign in on `UI_HOST`, so that they can create a sandbox without any coding agent. They see the Simple view of their own sandboxes, and cannot switch to Advanced:
+
+- create a sandbox (a name and a template), within the same limits as ever (`SANDBOX_QUOTA` and the rest);
+- wake it, put it to sleep or into deep sleep, change its sleep times, archive it;
+- lock and unlock it;
+- open its apps, and **Let your agent deploy…**;
+- see and remove a [Claude login stored in it](claude-desktop.md);
+- its [backups](backups.md), as on their own Backups page.
+
+There is no terminal, log, file, token or SSH key there. This is checked on the server, not only hidden: a user's browser session may call only what this view needs, and any other API call answers 403. Their access tokens are not affected.
+
+The users' own address (`USER_HOST`) stays as it is, with its own sign-in. The OIDC provider needs `$PUBLIC_URL/auth/callback` registered, which the admin's sign-in uses already. Restart Purgatorium after changing it (`docker compose up -d`).
 
 ## Light and dark
 

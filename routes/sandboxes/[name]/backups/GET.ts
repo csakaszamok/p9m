@@ -6,7 +6,7 @@ import { audited } from '../../../../services/audit/audited'
 export const openapi = {
   mcp: { name: 'get_sandbox_backups' },
   summary: "A sandbox's backups: on or off, when, how the last one went, and the backups it has",
-  description: "Read only: only the owner, signed in on the Backups page of the users' address, and the admin change backups or restore one. Times are ISO; text: the same in words. can: what the caller may do with it now. 404 when backups are off on the server.",
+  description: "Read only: only the owner, signed in in the browser (the Backups page of the users' address, or the web UI where users may use it), and the admin change backups or restore one. Times are ISO; text: the same in words. can: what the caller may do with it now. 404 when backups are off on the server.",
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   responses: {

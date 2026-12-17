@@ -127,6 +127,14 @@ describe('GET /wake', () => {
     expect(html).toContain('href="https://p9m.lvh.me/?wake=p9m-lim"')
     expect(html).toContain('<meta http-equiv="refresh" content="30">')
   })
+  it("the owner's link: the users' address, and the console where they may use it (the dialog is there)", async () => {
+    vi.stubEnv('USER_HOST', 'sbx.lvh.me')
+    try {
+      expect(await (await handler(req('lim-web.lvh.me'))).text()).toContain('href="https://sbx.lvh.me/?wake=p9m-lim"')
+      vi.stubEnv('USER_CONSOLE', 'true')
+      expect(await (await handler(req('lim-web.lvh.me'))).text()).toContain('href="https://p9m.lvh.me/?wake=p9m-lim"')
+    } finally { vi.stubEnv('USER_HOST', 'off'); vi.stubEnv('USER_CONSOLE', '') }
+  })
   it('above the guarantee with no room to spare: says so, links the owner to Purgatorium, retries every 30 s', async () => {
     const res = await handler(req('room-web.lvh.me'))
     expect(res.status).toBe(409)
