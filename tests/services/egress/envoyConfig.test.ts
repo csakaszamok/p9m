@@ -91,6 +91,11 @@ describe('envoyConfig', () => {
     expect(out.filter_chains[0].filter_chain_match.prefix_ranges).toEqual([{ address_prefix: '203.0.113.9', prefix_len: 32 }])
   })
 
+  it('refuses a careful entry that is not an IPv4 address or range', () => {
+    for (const bad of ['::1/128', '2001:db8::/32', 'example.com', '10.0.0.0/33', '10.0.0/8', '256.0.0.1', '10.0.0.0/', ''])
+      expect(() => envoyConfig({ mode: 'monitor', privateOpen: false, careful: [bad] }, P), bad).toThrow()
+  })
+
   it('logs every connection to Purgatorium\'s log port as "out"', () => {
     for (const g of [block, monitor]) {
       const c = load(g)
@@ -131,7 +136,7 @@ describe('envoyConfig', () => {
 
 describe('EGRESS_IMAGE', () => {
   it('is the version in images/egress/VERSION', () => {
-    const v = fs.readFileSync('images/egress/VERSION', 'utf8').trim()
+    const v = fs.readFileSync(new URL('../../../images/egress/VERSION', import.meta.url), 'utf8').trim()
     expect(EGRESS_IMAGE).toBe(`ghcr.io/csakaszamok/p9m-egress:${v}`)
   })
 })

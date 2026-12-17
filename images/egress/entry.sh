@@ -14,6 +14,8 @@ iface() { ip -o -4 addr show | awk -v a="$1" 'index($4, a "/") == 1 { print $2; 
 SB=$(iface "$SB_IP"); OUT=$(iface "$OUT_IP")
 [ -n "$SB" ] || { echo "p9m-egress: no interface has $SB_IP" >&2; exit 1; }
 [ -n "$OUT" ] || { echo "p9m-egress: no interface has $OUT_IP" >&2; exit 1; }
+OUT_NET=$(ip -o -4 route show dev "$OUT" scope link proto kernel | awk '{ print $1; exit }')
+[ -n "$OUT_NET" ] || { echo "p9m-egress: no subnet on $OUT" >&2; exit 1; }
 
 ip addr replace "$VIP/32" dev "$SB"
 # Docker gives the default route to either network, whichever it attached first
@@ -27,6 +29,10 @@ table inet egress {
   chain early {
     type filter hook prerouting priority mangle; policy accept;
     iifname != "$SB" accept
+    # The gateway's own addresses (egress-net's, loopback) are no destination, whatever Purgatorium says: Envoy
+    # would connect to itself
+    ip daddr 127.0.0.0/8 counter drop
+    fib daddr type local ip daddr != { $SB_IP, $VIP } counter drop
     meta l4proto != { tcp, udp } counter drop
     udp dport 53 accept
     # Refused at once, so that QUIC falls back to TCP
@@ -57,10 +63,15 @@ table inet egress {
     type filter hook output priority filter; policy accept;
     # The cloud's metadata service, whatever Purgatorium says
     ip daddr 169.254.0.0/16 counter drop
+    oif lo accept
+    # The host's side of egress-net, and on egress-net only Purgatorium's ports (gateways take nothing new from it)
+    ip daddr $OUT_VIA counter drop
+    ip daddr $OUT_NET ct state new meta l4proto { tcp, udp } th dport { 53, 9001, 9002, 9003 } accept
+    ip daddr $OUT_NET ct state new counter drop
   }
 }
 N
-echo "p9m-egress: sandbox side $SB, out $OUT via $OUT_VIA"
+echo "p9m-egress: sandbox side $SB, out $OUT ($OUT_NET) via $OUT_VIA"
 
 exec setpriv --reuid=envoy --regid=envoy --clear-groups --inh-caps=-all \
   envoy -c /etc/p9m/envoy.yaml --disable-hot-restart --concurrency 1 --log-level warn

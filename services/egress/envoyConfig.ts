@@ -66,9 +66,14 @@ function outChain(waiting: boolean) {
   }
 }
 
+const OCTET = '(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'
+const CIDR = new RegExp(`^(${OCTET}(\\.${OCTET}){3})(/(3[0-2]|[12]?[0-9]))?$`)
+
+/** The gateway has no IPv6: anything but an IPv4 address or range is the caller's mistake */
 function prefixRange(cidr: string) {
-  const [address_prefix, len] = cidr.split('/')
-  return { address_prefix, prefix_len: len === undefined ? (address_prefix.includes(':') ? 128 : 32) : Number(len) }
+  const m = CIDR.exec(cidr)
+  if (!m) throw new Error(`not an IPv4 address or range: ${JSON.stringify(cidr)}`)
+  return { address_prefix: m[1], prefix_len: m[6] === undefined ? 32 : Number(m[6]) }
 }
 
 /** Envoy's configuration (YAML) for a gateway; purgatorium: its address on egress-net */
@@ -101,6 +106,7 @@ export function envoyConfig(g: GatewayMode, purgatorium: string): string {
             typed_config: {
               '@type': type('envoy.extensions.filters.udp.udp_proxy.v3.UdpProxyConfig'),
               stat_prefix: 'dns',
+              // Envoy warns at start that matcher is work in progress; the only other way, cluster, is deprecated
               matcher: {
                 on_no_match: {
                   action: { name: 'route', typed_config: { '@type': type('envoy.extensions.filters.udp.udp_proxy.v3.Route'), cluster: 'dns' } },
