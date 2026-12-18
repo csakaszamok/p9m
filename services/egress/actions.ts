@@ -66,10 +66,17 @@ function filteredState(name: string): EgressState {
   return s
 }
 
-/** 503 while data/egress.json is damaged: what is in force then is not what the admin's file says, so nothing changes. */
-function settingsReadable(): void {
+/** What a 503 says to anyone but the admin's browser session: nothing of the file, its path or what is wrong in it */
+export const SETTINGS_UNAVAILABLE = "This server's outgoing traffic settings need its admin: nothing can be changed or asked for now. Try again later."
+
+/**
+ * 503 while data/egress.json is damaged: what is in force then is not what the admin's file says, so nothing changes.
+ * full: the admin's browser session (allow, remove, refuse and mode are a session's only), who is told what is wrong:
+ * the file's path and its error, which may quote the file. Anyone else, a sandbox's agent's token included: a fixed text.
+ */
+function settingsReadable(full: boolean): void {
   const problem = settingsProblem()
-  if (problem) throw new EgressError(503, problem)
+  if (problem) throw new EgressError(503, full ? problem : SETTINGS_UNAVAILABLE)
 }
 
 /** For the audit log: the count first, as a detail is cut at 512 characters (the list may be cut, the count never). */
@@ -92,7 +99,7 @@ export async function allow(name: string, who: Who, body: Record<string, unknown
   const targets = [...new Map(body.entries.map(targetOf).map(t => [text(t), t])).values()]
   const role: Entry['role'] = who.role === 'admin' ? 'admin' : 'user'
   await serial(name, () => {
-    settingsReadable()
+    settingsReadable(who.role === 'admin')
     const state = filteredState(name)
     const p = readablePolicy(name)
     for (const t of targets) {
@@ -115,7 +122,7 @@ export async function allow(name: string, who: Who, body: Record<string, unknown
 export async function remove(name: string, who: Who, body: Record<string, unknown>): Promise<void> {
   const t = targetOf(body)
   await serial(name, () => {
-    settingsReadable()
+    settingsReadable(who.role === 'admin')
     const state = filteredState(name)
     const same = state.entries.filter(e => e.host === t.host && e.port === t.port)
     if (!same.length) throw new EgressError(404, `No such entry: ${text(t)}`)
@@ -130,10 +137,10 @@ export async function remove(name: string, who: Who, body: Record<string, unknow
  * POST refuse: {host, port?}: off the waiting list until it is asked for again. The owner may also refuse a line only
  * an admin could open: it is their sandbox, and they may not want it; it then leaves the admin's list too.
  */
-export async function refuse(name: string, body: Record<string, unknown>): Promise<void> {
+export async function refuse(name: string, body: Record<string, unknown>, who?: Who): Promise<void> {
   const t = targetOf(body)
   await serial(name, () => {
-    settingsReadable()
+    settingsReadable(who?.role === 'admin')
     filteredState(name)
     hide(name, t)
     addAuditDetail({ host: text(t) })
@@ -153,7 +160,7 @@ export async function setMode(name: string, who: Who, body: Record<string, unkno
   if (body.private_open !== undefined && typeof body.private_open !== 'boolean') throw new EgressError(400, 'private_open is true or false')
   if (body.private_open !== undefined && who.role !== 'admin') throw new EgressError(403, 'Only an admin sets private open')
   return serial(name, async () => {
-    settingsReadable()
+    settingsReadable(who.role === 'admin')
     const state = filteredState(name)
     const mode = (body.mode as EgressState['mode'] | undefined) ?? state.mode
     if (mode === 'monitor' && state.mode !== 'monitor' && who.role !== 'admin' && !settings().ownersMayMonitor) throw new EgressError(403, 'Only an admin switches this sandbox to monitor mode')
@@ -176,13 +183,13 @@ export async function setMode(name: string, who: Who, body: Record<string, unkno
  * POST requests: {host, port?, reason}. Opens nothing: the line waits for the owner (or an admin). Its event is written
  * only for a new request, and at most 50 a day for a sandbox (audit.ts): an agent may ask in a loop.
  */
-export function request(name: string, body: Record<string, unknown>): ReturnType<typeof ask> {
+export function request(name: string, body: Record<string, unknown>, full = false): ReturnType<typeof ask> {
   let written = false
   try {
     only(body, ['host', 'port', 'reason'], '{"host": "...", "port": 443, "reason": "..."}, the port optional')
     if (typeof body.reason !== 'string' || body.reason.length > MAX_REASON) throw new EgressError(400, `reason: why it is needed, at most ${MAX_REASON} characters`)
     const t = targetOf({ host: body.host, ...(body.port !== undefined ? { port: body.port } : {}) })
-    settingsReadable()
+    settingsReadable(full)
     filteredState(name)
     const out = ask(name, t, body.reason, 'api')
     if (out === 'asked' && requestAllowance(name)) {

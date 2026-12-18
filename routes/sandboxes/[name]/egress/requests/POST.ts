@@ -25,10 +25,11 @@ export const openapi = {
 }
 
 export default audited('POST sandboxes/[name]/egress/requests', async (req: Request): Promise<Response> =>
-  egressRoute(req, 'open', async name => {
+  egressRoute(req, 'open', async (name, p) => {
     // A body that is not one asks nothing: no event (an agent may send it in a loop)
     const body = await bodyOf(req).catch(err => { skipAuditEvent(); throw err })
-    const out = request(name, body)
+    // What is wrong with the settings only for the admin's browser session: a token may be a sandbox's agent's
+    const out = request(name, body, p.via === 'session' && p.role === 'admin')
     if (out === 'limit') return Response.json({ error: 'Too many requests are open: wait for the owner to answer them' }, { status: 429 })
     return Response.json(out === 'allowed'
       ? { status: 'allowed', message: 'It is allowed already: try again.' }

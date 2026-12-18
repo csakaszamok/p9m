@@ -107,9 +107,9 @@ const PAGE_ACTIONS: Record<'allow' | 'remove' | 'refuse' | 'mode', (name: string
     await remove(name, who, t)
     return `Removed: ${said(t)}. Connections open stay open.`
   },
-  async refuse(name, _who, q) {
+  async refuse(name, who, q) {
     const t = targetIn(q)
-    await refuse(name, t)
+    await refuse(name, t, who)
     return `Refused: ${said(t)}. It waits no more, until it is asked for again with a reason.`
   },
   async mode(name, who, q) {

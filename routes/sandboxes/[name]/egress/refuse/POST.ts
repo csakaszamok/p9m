@@ -22,6 +22,6 @@ export const openapi = {
 
 export default audited('POST sandboxes/[name]/egress/refuse', async (req: Request): Promise<Response> =>
   egressRoute(req, 'session', async (name, p, runtime) => {
-    await refuse(name, await bodyOf(req))
+    await refuse(name, await bodyOf(req), p)
     return Response.json(egressView(name, runtime, p))
   }))

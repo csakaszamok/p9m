@@ -110,14 +110,15 @@ describe('POST /requests', () => {
     }
     expect(seen.waitingOf(S)).toEqual([])
   })
-  it("503 while the settings file is damaged, with the API's plain message; nothing waits", async () => {
-    fs.writeFileSync(path.join(root, 'egress.json'), 'not json')
+  it("503 while the settings file is damaged, with a fixed text that tells nothing of the file; nothing waits", async () => {
+    fs.writeFileSync(path.join(root, 'egress.json'), JSON.stringify({ base: [], never: ['planted secret entry'], newMode: 'block', ownersMayMonitor: true }))
     try {
       const res = await post(JSON.stringify({ host: 'pkg.example.org', reason: 'build needs it' }))
       expect(res.status).toBe(503)
-      const problem = settingsProblem()
-      expect(problem).toMatch(/damaged/)
-      expect((await res.json()).error).toBe(problem)
+      expect(settingsProblem()).toMatch(/planted secret entry/)
+      const { error } = await res.json()
+      expect(error).toBe("Asking is not possible right now: this server's outgoing traffic settings need its admin. Nothing was asked; try again later.")
+      expect(error).not.toMatch(/planted|\//)
       expect(seen.waitingOf(S)).toEqual([])
       // the page itself still answers
       expect((await fetch(base + '/')).status).toBe(200)

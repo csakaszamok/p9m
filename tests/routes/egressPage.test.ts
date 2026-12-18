@@ -259,14 +259,16 @@ describe("the owner's page: the four forms", () => {
     expect(written()).toEqual(before)
     expect(await (await get(ALICE)).text()).not.toContain('value="monitor"')
   })
-  it('a damaged settings file: 503 with its plain message, nothing written', async () => {
+  it("a damaged settings file: 503 with a fixed text, nothing of the file's path or error; nothing written", async () => {
     const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     fs.mkdirSync(`${root}/data`, { recursive: true }); fs.writeFileSync(`${root}/data/egress.json`, 'not json')
     const before = written()
     for (const [what, h, form] of FORMS) {
       const res = await post(h, what, ALICE, form)
       expect(res.status, what).toBe(503)
-      expect(await res.text(), what).toMatch(/damaged/)
+      const text = await res.text()
+      expect(text, what).toMatch(/need its admin/)
+      expect(text, what).not.toMatch(/damaged|egress\.json|not json/)
     }
     expect(written()).toEqual(before)
     said.mockRestore()

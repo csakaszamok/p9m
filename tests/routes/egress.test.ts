@@ -80,6 +80,7 @@ const requests = (await import('../../routes/sandboxes/[name]/egress/requests/PO
 const getSettings = (await import('../../routes/egress/settings/GET')).default
 const putSettings = (await import('../../routes/egress/settings/PUT')).default
 const waiting = (await import('../../routes/egress/waiting/GET')).default
+const { SETTINGS_UNAVAILABLE } = await import('../../services/egress/actions')
 
 const ORIGIN = 'http://p9m.lvh.me'
 const cookie = (sub: string, role: 'user' | 'admin' = 'user') => ({ cookie: `${SESSION_COOKIE}=${createSession(sub, role)}` })
@@ -555,12 +556,35 @@ describe('a damaged settings file', () => {
     const before = written()
     const a = await call(addEntries, 'POST', '/sandboxes/p9m-a/egress/entries', ALICE, { entries: [{ host: 'evil.example' }] })
     expect(a.status).toBe(503)
-    expect((await a.json()).error).toMatch(/damaged/)
+    expect((await a.json()).error).toBe(SETTINGS_UNAVAILABLE)
     expect((await call(patch, 'PATCH', '/sandboxes/p9m-a/egress', ALICE, { mode: 'monitor' })).status).toBe(503)
     expect(written()).toEqual(before)
     expect(policyOf('p9m-a').never).toContain('evil.example')
     expect(settings()).toMatchObject({ ownersMayMonitor: false, damaged: true })
     expect((await json(call(view, 'GET', '/sandboxes/p9m-a/egress', ALICE))).may.monitor).toBe(false)
+  })
+  it("a 503 tells nobody but the admin's session about the file: a fixed text for an owner and every token", async () => {
+    fs.mkdirSync(`${root}/data`, { recursive: true })
+    fs.writeFileSync(`${root}/data/egress.json`, JSON.stringify({ base: [], never: ['planted secret entry'], newMode: 'block', ownersMayMonitor: true }))
+    const plain = async (res: Response) => {
+      expect(res.status).toBe(503)
+      const { error } = await res.json()
+      expect(error).toBe(SETTINGS_UNAVAILABLE)
+      expect(error).not.toMatch(/planted|\//)
+    }
+    await plain(await call(addEntries, 'POST', '/sandboxes/p9m-a/egress/entries', ALICE, { entries: [{ host: 'example.org' }] }))
+    await plain(await call(patch, 'PATCH', '/sandboxes/p9m-a/egress', ALICE, { mode: 'monitor' }))
+    await plain(await call(refuse, 'POST', '/sandboxes/p9m-a/egress/refuse', ALICE, { host: 'waiting.example.org' }))
+    await plain(await call(requests, 'POST', '/sandboxes/p9m-a/egress/requests', ALICE, { host: 'x.example.org', reason: 'r' }))
+    for (const t of ['admin-secret', 'p9m_alice', 'p9m_scoped']) {
+      await plain(await call(requests, 'POST', '/sandboxes/p9m-a/egress/requests', bearer(t), { host: 'x.example.org', reason: 'r' }))
+    }
+    // The admin, signed in, gets what is wrong
+    const a = await call(requests, 'POST', '/sandboxes/p9m-a/egress/requests', ADMIN, { host: 'x.example.org', reason: 'r' })
+    expect(a.status).toBe(503)
+    expect((await a.json()).error).toMatch(/damaged.*planted secret entry/)
+    const b = await call(addEntries, 'POST', '/sandboxes/p9m-a/egress/entries', ADMIN, { entries: [{ host: 'example.org' }] })
+    expect((await b.json()).error).toMatch(/damaged/)
   })
   it('every writing sandbox route answers 503 meanwhile, for the admin too; reading still works', async () => {
     writeState('p9m-a', { mode: 'block', baseList: true, gateway: true, entries: [{ host: 'kept.example.org', by: 'alice@example.com', role: 'user', at: new Date().toISOString() }] })

@@ -6,6 +6,8 @@ import { noteInsideRequest } from './audit'
 import { ask, cleanReason, waitingOf } from './seen'
 import { settingsProblem } from './settings'
 
+const UNAVAILABLE = "Asking is not possible right now: this server's outgoing traffic settings need its admin. Nothing was asked; try again later."
+
 /**
  * http://egress.p9m, as a sandbox sees it through its gateway: what it was refused lately and how to ask. Who asks is
  * only the gateway's address on egress-net; nothing about rules, the owner or other sandboxes is told.
@@ -65,9 +67,9 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   if (body === null) return send(res, 413, { error: `The body is over ${MAX_BODY} bytes` })
   const r = requestOf(body)
   if (!r) return send(res, 400, { error: 'Send JSON {"host": "...", "port": 443, "reason": "..."}: a host name, address or range, an optional port, a reason' })
-  // As the API: while data/egress.json is damaged nothing can be allowed, so asking would lead nowhere; say why
-  const problem = settingsProblem()
-  if (problem) return send(res, 503, { error: problem })
+  // As the API: while data/egress.json is damaged nothing can be allowed, so asking would lead nowhere. A fixed text:
+  // what is wrong names the file and may quote it, nothing for a sandbox
+  if (settingsProblem()) return send(res, 503, { error: UNAVAILABLE })
   const out = ask(name, r.target, r.reason, 'inside')
   if (out === 'limit') return send(res, 429, { error: 'Too many requests are open: wait for the owner to answer them' })
   if (out === 'asked') noteInsideRequest(name, r.target, cleanReason(r.reason))
