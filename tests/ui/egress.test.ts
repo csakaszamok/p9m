@@ -202,6 +202,28 @@ describe('the Outgoing tab, as the spec sketches it', () => {
       expect(acts(html)).toEqual([])
     })
   }
+  describe('No gateway: the admin only', () => {
+    const gatewayButton = (html: string) => /<button[^>]*data-egress-act="gateway"[^>]*>[^<]*<\/button>/.exec(html)?.[0] ?? null
+    it('filtered: the admin gets No gateway; an owner and a read-only view do not', () => {
+      expect(gatewayButton(tab(view({ may: ADMIN })))).toMatch(/data-on="false"[^>]*>No gateway</)
+      expect(gatewayButton(tab(view()))).toBeNull()
+      expect(gatewayButton(tab(view({ may: { change: false, monitor: false, admin: false } })))).toBeNull()
+    })
+    it("no-gateway: the admin gets Put behind a gateway; an owner does not; other unfiltered states give neither", () => {
+      expect(gatewayButton(tab(view({ filtered: 'no-gateway', may: ADMIN })))).toMatch(/data-on="true"[^>]*>Put behind a gateway</)
+      expect(gatewayButton(tab(view({ filtered: 'no-gateway' })))).toBeNull()
+      for (const f of ['off', 'not-yet', 'runtime']) expect(gatewayButton(tab(view({ filtered: f, may: ADMIN }))), f).toBeNull()
+    })
+    it('the confirmation names what is lost, and that its containers are made anew', () => {
+      const off = E.gatewayConfirm('demo', false)
+      expect(off.ok).toBe('No gateway')
+      for (const lost of [/not filtered/, /where it talked to/i, /waits?\b.*mean/i, /made anew/, /running programs stop/]) expect(off.text).toMatch(lost)
+      expect(off.text).toContain('demo')
+      const on = E.gatewayConfirm('demo', true)
+      expect(on.ok).toBe('Put behind a gateway')
+      for (const said of [/rules/, /made anew/, /running programs stop/]) expect(on.text).toMatch(said)
+    })
+  })
   it('every filtered value has its own sentence', () => {
     expect(Object.keys(E.FILTERED).sort()).toEqual(['no-gateway', 'not-yet', 'off', 'runtime'])
     expect(new Set(Object.values(E.FILTERED)).size).toBe(4)

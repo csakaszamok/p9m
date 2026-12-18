@@ -121,6 +121,21 @@
     return `<div class="egress-subhead">${switcher}</div><p class="muted">${MODE_TEXT[v.mode] ?? ''}</p>${no}${open}`
   }
 
+  /** No gateway, and back: an admin's alone (may.admin), on a filtered sandbox or one an admin took off its gateway */
+  function gatewaySection(v) {
+    if (!v.may.admin) return ''
+    if (v.filtered === 'yes') return `<h3>Gateway</h3><p class="muted">For what needs UDP or ping: without its gateway nothing it sends out is filtered.</p><div class="actions"><button type="button" class="danger" data-egress-act="gateway" data-on="false">No gateway</button></div>`
+    if (v.filtered === 'no-gateway') return `<div class="actions"><button type="button" data-egress-act="gateway" data-on="true">Put behind a gateway</button></div>`
+    return ''
+  }
+  /** The confirmation before No gateway (on: false) or Put behind a gateway (on: true): what is lost, what restarts */
+  function gatewayConfirm(short, on) {
+    const anew = 'Its containers are made anew: running programs stop, and a running sandbox starts again at once.'
+    return on
+      ? { text: `Put ${short} behind a gateway? Its saved rules are in force again from then on. ${anew}`, ok: 'Put behind a gateway', done: 'Behind its gateway again: its rules are in force.' }
+      : { text: `Take ${short} off its gateway? Its outgoing traffic is not filtered any more: every address gets out, its rules stay saved but are not in force, where it talked to is no longer counted, and what waits here means nothing until it is behind a gateway again. ${anew}`, ok: 'No gateway', done: 'Off its gateway: nothing it sends out is filtered.' }
+  }
+
   /**
    * The Outgoing tab. v: GET /sandboxes/:name/egress (EgressView); ctx: { now, error (the last action's, e.g. the
    * damaged settings' 503), warning (a saved change the gateway was not told of) }.
@@ -133,9 +148,9 @@
     const said = lines ? `<div class="egress-said">${lines}<button type="button" class="link" data-egress-act="dismiss" aria-label="Dismiss the message">Dismiss</button></div>` : ''
     if (v.filtered !== 'yes') {
       const kept = v.entries.length ? `<h3>Saved, not in force now</h3><ul class="egress-kept">${v.entries.map(e => `<li><code>${hostHtml(target(e))}</code></li>`).join('')}</ul>` : ''
-      return `<div class="egress">${said}<p class="egress-off">${esc(FILTERED[v.filtered] ?? FILTERED.off)}</p>${kept}</div>`
+      return `<div class="egress">${said}<p class="egress-off">${esc(FILTERED[v.filtered] ?? FILTERED.off)}</p>${kept}${gatewaySection(v)}</div>`
     }
-    return `<div class="egress">${said}${modeSection(v)}${waitingSection(v, ctx)}${entriesSection(v, ctx)}${destinationsSection(v)}</div>`
+    return `<div class="egress">${said}${modeSection(v)}${waitingSection(v, ctx)}${entriesSection(v, ctx)}${destinationsSection(v)}${gatewaySection(v)}</div>`
   }
 
   /**
@@ -340,7 +355,7 @@
   const settingsBody = f => ({ base: listOf(f.base), never: listOf(f.never), new_mode: f.new_mode === 'monitor' ? 'monitor' : 'block', owners_may_monitor: f.owners_may_monitor === 'on' || f.owners_may_monitor === true })
   const savedNote = failed => failed.length ? `Saved. These gateways could not be told yet: ${failed.map(f => `${f.sandbox} (${f.error})`).join(', ')}` : 'Saved.'
 
-  const api = { FILTERED, MODE_TEXT, PRIVATE_RANGES, shapeOf, controlKey, listPlan, saveList, listSaved, listNote, noticePlan, ASK_TEXT, SANDBOX, isPrivate, target, egressTab, allowDialog, allowBody, listDialog, waitingMark, counts, grown, noticeKeeper, noticeHtml, adminWaiting, settingsForm, settingsBody, savedNote }
+  const api = { FILTERED, MODE_TEXT, gatewayConfirm, PRIVATE_RANGES, shapeOf, controlKey, listPlan, saveList, listSaved, listNote, noticePlan, ASK_TEXT, SANDBOX, isPrivate, target, egressTab, allowDialog, allowBody, listDialog, waitingMark, counts, grown, noticeKeeper, noticeHtml, adminWaiting, settingsForm, settingsBody, savedNote }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mEgress = api
 })(typeof window !== 'undefined' ? window : globalThis)

@@ -20,6 +20,8 @@ import { readSandboxFile } from '../sandboxFs'
 import { sandboxDir } from '../sandboxPaths'
 import { cappedSleepDefault, normalizeDeepSleepAfter, normalizeIdleTimeout } from '../sleepSettings'
 import { listTemplates } from '../templateLoader'
+import { applyMode, gatewayOf } from '../egress/gateways'
+import { EGRESS_FILE, forCopy, parseState, writeState, type EgressState } from '../egress/state'
 import { findBackup, sourceOf, type FoundBackup } from './access'
 import { GRACE_MS, orAbort, within } from './limit'
 import { asJob, backUpStopped, bringBack, cancel, stillUsing, textOf, tries, upload, withDefaults, type Job, type RunDeps } from './run'
@@ -295,6 +297,12 @@ async function asNew(found: FoundBackup, raw: string, name: string, owner: strin
   // A VM sandbox's apps are its declared ports, kept in its folder: the new one gets them. Nothing else of the folder
   const declared = listRuntimes().find(r => r.name === backup.manifest.runtime)?.capabilities?.apps === 'declared'
   const ports = declared ? portsOfText(await orAbort(d.restic.readConfig(found.entry.id, 'ports.json', signal), signal, 0)).ports : []
+  // Its outgoing rules, without what the admin gave (forCopy); none, or damaged: the new sandbox keeps its own
+  const rulesText = await orAbort(d.restic.readConfig(found.entry.id, EGRESS_FILE, signal), signal, 0)
+  let rules: EgressState | null = null
+  try { rules = rulesText === null ? null : forCopy(parseState(rulesText)) } catch (err) {
+    console.error(`[backup] ${name}: the outgoing rules in its backup cannot be read (${textOf(err)}): it has those of a new sandbox`)
+  }
   const role = isAdminOwner(owner) ? 'admin' : 'user'
   const body = { name: raw, create_inner_stack: false, ...settingsFor(backup.manifest, owner, await orAbort(d.host(), signal, 0)) }
   signal.throwIfAborted()
@@ -314,6 +322,11 @@ async function asNew(found: FoundBackup, raw: string, name: string, owner: strin
     refuseIfRemoving(name)
     holdSandbox(name, 'restore', false)
     if (ports.length) writePorts(name, ports, { dir: sandboxDir(name)!, instance: raw, domain: appsDomain() })
+    if (rules) {
+      writeState(name, rules)
+      // Envoy's file for its mode, before it is first started
+      if (gatewayOf(name)) await applyMode(name)
+    }
     const volumes = volumesToLoad(name, await orAbort(d.volumes(name), signal, 0), backup)
     if (volumes.lacks.length) throw new Error(`This backup has volumes that a new sandbox does not have: ${volumes.lacks.join(', ')}`)
     await load(name, found.entry.id, volumes.load, job, d)

@@ -12,6 +12,8 @@ import type { Entry } from './decide'
 export interface EgressState { mode: 'block' | 'monitor'; privateOpen?: true; baseList: boolean; gateway: boolean; entries: Entry[] }
 
 export const EGRESS_FILE = 'egress.json'
+/** The note of a move behind its gateway or off it (migration.ts), until it is done or undone */
+export const MOVE_FILE = 'egress-move.json'
 
 const MAX_ENTRIES = 1000
 const MAX_BY = 320
@@ -82,6 +84,11 @@ export function cachedState(name: string): EgressState | null {
   }
   cache.set(name, { key, state: frozen(state) })
   return state
+}
+
+/** egress.json's text (from a backup) as a state; throws for anything that is not one. */
+export function parseState(text: string): EgressState {
+  return checked(JSON.parse(text))
 }
 
 /** null: no file. Unreadable (damaged, a symlink, too large): block, nothing allowed, the gateway on. */

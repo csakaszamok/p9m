@@ -36,7 +36,7 @@ const messageOf = (err: unknown) => err instanceof Error ? err.message : String(
 
 // One change of a sandbox's rules (or of the settings) at a time: each reads its file and writes it whole
 const queues = new Map<string, Promise<unknown>>()
-function serial<T>(key: string, fn: () => T | Promise<T>): Promise<T> {
+export function serial<T>(key: string, fn: () => T | Promise<T>): Promise<T> {
   const run = (queues.get(key) ?? Promise.resolve()).then(fn)
   const tail = run.then(() => {}, () => {})
   queues.set(key, tail)
@@ -194,6 +194,20 @@ export function request(name: string, body: Record<string, unknown>): ReturnType
     // A call that asks nothing new writes no event, a refused body included: an agent may ask in a loop
     if (!written) skipAuditEvent()
   }
+}
+
+/**
+ * PATCH {gateway}: No gateway, or back behind one (migration.ts setGateway). Only an admin, signed in (the route refuses
+ * every token, as for private open); the body nothing else.
+ */
+export async function changeGateway(name: string, who: Who, body: Record<string, unknown>): Promise<void> {
+  only(body, ['gateway'], '{"gateway": true | false} alone')
+  if (typeof body.gateway !== 'boolean') throw new EgressError(400, 'gateway is true or false')
+  if (who.role !== 'admin') throw new EgressError(403, 'Only an admin takes a sandbox off its gateway or puts it back')
+  addAuditDetail({ gateway: body.gateway })
+  // Imported here: migration.ts uses this module's queue
+  const { setGateway } = await import('./migration')
+  await setGateway(name, body.gateway)
 }
 
 export interface SettingsView { base: string[]; never: string[]; fixed_never: string[]; new_mode: 'block' | 'monitor'; owners_may_monitor: boolean; problem?: string }

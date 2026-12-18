@@ -160,7 +160,8 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST sandboxes/[name]/egress/entries': { action: 'egress.allow', target: sandbox, detail: ['entries', 'for'] },
   'DELETE sandboxes/[name]/egress/entries': { action: 'egress.remove', target: sandbox, detail: ['host'] },
   'POST sandboxes/[name]/egress/refuse': { action: 'egress.refuse', target: sandbox, detail: ['host'] },
-  'PATCH sandboxes/[name]/egress': { action: 'egress.mode', target: sandbox, detail: ['mode', 'base_list', 'private_open'] },
+  // Its {gateway} body (No gateway, set by an admin) is an act of its own: egress.gateway (OTHER_ACTIONS)
+  'PATCH sandboxes/[name]/egress': { action: 'egress.mode', target: sandbox, detail: ['mode', 'base_list', 'private_open', 'gateway'] },
   // Only a new request (the handler skips the rest), at most 50 a day for a sandbox; reason: as the waiting list keeps
   // it (cleaned, at most 200 characters), never read as anything but text. Asks from inside are written by audit.ts
   'POST sandboxes/[name]/egress/requests': { action: 'egress.request', target: sandbox, detail: ['host', 'reason', 'by'] },
@@ -192,6 +193,8 @@ export const OTHER_ACTIONS: string[] = [
   'sandbox.lock.enforced',
   // A sandbox's gateway refused a destination: the first time a day, at most 50 a day per sandbox
   'egress.blocked',
+  // An admin took a sandbox off its gateway or put it back: PATCH sandboxes/[name]/egress with {gateway} (setAuditAction)
+  'egress.gateway',
   // Reported by the scripts through POST audit/events (backup.restore is also a route's: the same act)
   'server.restore.started', 'server.restore.finished', 'sandbox.copy.pack', 'sandbox.copy.unpack',
 ]

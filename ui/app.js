@@ -1518,6 +1518,16 @@ async function egressAct(b, name) {
       if (!await confirmDialog(`Switch ${shortName(name)} to ${mode} mode? Its gateway restarts: open connections are cut.`, `Switch to ${mode}`)) return
       return call('PATCH', '', { mode })
     }
+    case 'gateway': {
+      // An admin's: No gateway, or back behind one. Its containers are made anew, which takes as long as a restart
+      const q = P9mEgress.gatewayConfirm(shortName(name), b.dataset.on === 'true')
+      if (!await confirmDialog(q.text, q.ok)) return
+      b.disabled = true
+      try {
+        await api(egressPath(name), { method: 'PATCH', body: JSON.stringify({ gateway: b.dataset.on === 'true' }) })
+        return void await redraw({ note: q.done })
+      } catch (e) { return void await redraw({ error: e.message }) }
+    }
     case 'dismiss': return redraw({})
     case 'make-list': {
       const v = egressShown.name === name ? egressShown.view : null

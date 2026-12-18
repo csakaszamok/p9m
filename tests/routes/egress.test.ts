@@ -54,6 +54,9 @@ vi.mock('../../services/runtimeLoader', async orig => ({
     throw new Error(`Runtime not found: ${name}`)
   },
 }))
+// No gateway: what it does to the containers is tests/services/egress/migration.test.ts's
+const mig = vi.hoisted(() => ({ setGateway: vi.fn(async (_name: string, _on: boolean) => {}) }))
+vi.mock('../../services/egress/migration', () => ({ setGateway: mig.setGateway }))
 const events = vi.hoisted(() => [] as Array<{ action: string; outcome: string; detail?: Record<string, unknown>; target?: { name: string } }>)
 vi.mock('../../services/audit/index', async orig => ({
   ...await orig<Record<string, unknown>>(),
@@ -416,7 +419,7 @@ describe('the mode', () => {
     expect(gw.applyMode).toHaveBeenCalledTimes(1)
   })
   it('bad bodies: 400', async () => {
-    for (const b of [{}, { mode: 'open' }, { base_list: 'yes' }, { private_open: 1 }, { gateway: false }, { mode: 'block', x: 1 }, []])
+    for (const b of [{}, { mode: 'open' }, { base_list: 'yes' }, { private_open: 1 }, { gateway: 'no' }, { gateway: false, mode: 'block' }, { mode: 'block', x: 1 }, []])
       expect((await set(ADMIN, b)).status, JSON.stringify(b)).toBe(400)
   })
   it('the gateway cannot be told: 200 with a warning, the rules saved (decide reads them)', async () => {
@@ -626,6 +629,42 @@ describe('egress.request in the audit log: only when what was asked changes', ()
     }
     await vi.waitFor(() => expect(events.filter(e => e.action === 'egress.refuse')).toHaveLength(60))
     expect(asked()).toHaveLength(50)
+  })
+})
+
+describe('No gateway (PATCH {gateway})', () => {
+  const set = (headers: Record<string, string>, body: unknown) => call(patch, 'PATCH', '/sandboxes/p9m-a/egress', headers, body)
+  it("an owner's session: 403; every token, ADMIN_TOKEN too: 403; nothing done", async () => {
+    expect((await set(ALICE, { gateway: false })).status).toBe(403)
+    for (const t of TOKENS) expect((await set(bearer(t), { gateway: false })).status, t).toBe(403)
+    expect(mig.setGateway).not.toHaveBeenCalled()
+    expect(stateOf('p9m-a')!.gateway).toBe(true)
+  })
+  it("the admin's session: done, and back; the view after it; an event of its own", async () => {
+    gw.gatewayOf.mockImplementation(() => null)
+    mig.setGateway.mockImplementationOnce(async (name: string) => { writeState(name, { ...stateOf(name)!, gateway: false }) })
+    const res = await set(ADMIN, { gateway: false })
+    expect(res.status).toBe(200)
+    expect(mig.setGateway).toHaveBeenCalledWith('p9m-a', false)
+    expect((await res.json()).filtered).toBe('no-gateway')
+    gw.gatewayOf.mockImplementation(() => '10.214.1.0')
+    mig.setGateway.mockImplementationOnce(async (name: string) => { writeState(name, { ...stateOf(name)!, gateway: true }) })
+    const back = await set(ADMIN, { gateway: true })
+    expect(back.status).toBe(200)
+    expect((await back.json()).filtered).toBe('yes')
+    await vi.waitFor(() => expect(events.filter(e => e.action === 'egress.gateway').map(e => [e.outcome, e.detail])).toEqual([['ok', { gateway: false }], ['ok', { gateway: true }]]))
+    expect(events.filter(e => e.action === 'egress.mode')).toEqual([])
+  })
+  it("an owner's refusal is recorded as egress.gateway too", async () => {
+    await set(ALICE, { gateway: false })
+    await vi.waitFor(() => expect(events.map(e => [e.action, e.outcome])).toEqual([['egress.gateway', 'denied']]))
+  })
+  it('what cannot be done now: the status setGateway gives', async () => {
+    const { EgressError } = await import('../../services/egress/actions')
+    mig.setGateway.mockRejectedValueOnce(new EgressError(409, 'p9m-a is locked: unlock it first'))
+    const res = await set(ADMIN, { gateway: false })
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toMatch(/locked/)
   })
 })
 

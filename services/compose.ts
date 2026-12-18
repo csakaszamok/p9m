@@ -100,9 +100,10 @@ async function startOrRecreate(composePath: string, exec: (cmd: string) => Promi
   }
 }
 
-export async function composeDown(composePath: string): Promise<void> {
+/** orphans: also the project's containers that the file no longer names (a service taken out of it, the egress gateway). */
+export async function composeDown(composePath: string, { orphans = false } = {}): Promise<void> {
   await startsBeforeHold(composePath)
-  return run(`docker compose -f "${composePath}" down`)
+  return run(`docker compose -f "${composePath}" down${orphans ? ' --remove-orphans' : ''}`)
 }
 
 /** A command run in a sandbox container (docker exec, no TTY): execRun in services/docker. */

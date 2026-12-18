@@ -23,6 +23,7 @@ import { migrateAppsDomain } from "./services/appsDomainMigration";
 import { migrateReadOnlyMounts } from "./services/mountMigration";
 import { migrateSandboxImage, reconcileSleepPrune } from "./services/imageMigration";
 import { migrateIsolatedNetwork } from "./services/networkMigration";
+import { migrateEgress } from "./services/egress/migration";
 import { migrateLogLimits } from "./services/logMigration";
 import { migrateVhostTimeout } from "./services/uploadTimeoutMigration";
 import { raiseConnectTimeout } from "./services/outboundNet";
@@ -424,6 +425,9 @@ const migrate = () => migrateHostPaths().catch(err => console.error("[paths] mig
   .then(() => migrateAppsDomain()).catch(err => console.error("[apps-domain] migration failed:", err))
   .then(() => migrateReadOnlyMounts()).catch(err => console.error("[mounts] migration failed:", err))
   .then(() => migrateIsolatedNetwork()).catch(err => console.error("[network] migration failed:", err))
+  // Behind their egress gateway (or off it: EGRESS_FIREWALL=off), their image moved with it where the gateway needs a
+  // newer one: on the networks the migrations before give them, before the image migration
+  .then(() => migrateEgress()).catch(err => console.error("[egress] migration failed:", err))
   .then(() => migrateSandboxImage()).catch(err => console.error("[image] migration failed:", err))
   // SLEEP_PRUNE changed in .env since: the sandboxes the image migration did not just move get it
   .then(() => reconcileSleepPrune()).catch(err => console.error("[sleep-prune] reconcile failed:", err))

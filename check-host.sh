@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks whether this machine is ready for Purgatorium, before the first `docker compose up`.
-# Changes nothing on the host; the sysbox check runs one `docker run --rm ghcr.io/csakaszamok/alpine:3.22` (pulls it), the Kata check another.
+# Changes nothing on the host; the sysbox check runs one `docker run --rm ghcr.io/csakaszamok/alpine:3.22` (pulls it), the Kata check another,
+# and the egress firewall's check makes a test macvlan network and removes it.
 #
 #   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.22.6/check-host.sh | bash -s -- [domain]
 #   ./check-host.sh [domain]     # domain: the HOST_DOMAIN you plan to use, e.g. dev.example.com (UI: p9m.dev.example.com)
@@ -38,6 +39,26 @@ suggest() {
     if (d != "" && pd > 0) { disk = int(d * 1024 / pd); if (disk < s) { s = disk; by = "disk" } }
     if (s < 1) s = 1
     print s, ideal, by }'
+}
+# cidr_overlap A B: two IPv4 ranges (a.b.c.d/n, or a bare address) share an address
+cidr_overlap() {
+  awk -v a="$1" -v b="$2" 'function num(s,  p) { split(s, p, "."); return ((p[1] * 256 + p[2]) * 256 + p[3]) * 256 + p[4] }
+    function bits(c,  r) { return split(c, r, "/") > 1 ? r[2] + 0 : 32 }
+    function addr(c,  r) { split(c, r, "/"); return num(r[1]) }
+    BEGIN { n = bits(a) < bits(b) ? bits(a) : bits(b); m = 2 ^ (32 - n)
+      exit !(int(addr(a) / m) == int(addr(b) / m)) }'
+}
+# covered ADDRESS LIST: ADDRESS is in one of the comma-separated addresses or ranges of LIST
+covered() {
+  local e
+  IFS=, read -ra entries <<< "$2"
+  for e in "${entries[@]}"; do e=$(tr -d ' ' <<< "$e"); [ -n "$e" ] && cidr_overlap "$1" "$e" && return 0; done
+  return 1
+}
+# host_addresses: the host's global IPv4 addresses, from its interfaces, Docker's own bridges left out (as setup.sh)
+host_addresses() {
+  has ip || return 0
+  ip -4 -o addr show scope global 2>/dev/null | awk '$2 != "docker0" && $2 !~ /^(br-|veth)/ { split($4, a, "/"); print a[1] }' | sort -u
 }
 # version_ge A B: A >= B (dotted versions)
 version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]; }
@@ -297,6 +318,90 @@ if $docker_ok; then
   elif [ "$free_gb" -lt 10 ]; then fail "$free_gb GB free for Docker ($root)" "sandbox images and volumes need at least 10 GB, more with every sandbox"
   elif [ "$free_gb" -lt 50 ]; then warn "$free_gb GB free for Docker ($root)" "enough to start; sandboxes are flagged above 20 GB each (SANDBOX_DISK)"
   else ok "$free_gb GB free for Docker ($root)"; fi
+fi
+
+section "Egress firewall"
+egress_net="$(env_get EGRESS_NET)"; egress_net=${egress_net:-10.214}
+egress_range="$egress_net.0.0/16"
+# A docker-compose.yml from before it: no egress-net, so no sandbox gets a gateway (Purgatorium says so in its log)
+if [ -f docker-compose.yml ]; then
+  if grep -q 'egress-net' docker-compose.yml; then ok "docker-compose.yml has egress-net (the sandboxes' gateways)"
+  else warn "docker-compose.yml has no egress-net: the egress firewall is off, every sandbox reaches every address" "download the docker-compose.yml of this release, then docker compose up -d"; fi
+fi
+if $docker_ok; then
+  # The gateways need Docker to give a container all its networks at create (API 1.44): Compose connects the
+  # second one afterwards on an older engine, and docker-filter refuses that
+  api=$(dk version --format '{{.Server.APIVersion}}' 2>/dev/null)
+  if [ -n "$api" ] && ! version_ge "$api" 1.44; then
+    warn "Docker Engine ${engine:-?} (API $api): the egress gateways need Docker Engine 25.0 (API 1.44) or newer" "update Docker Engine: until then a sandbox behind a gateway cannot start"
+  fi
+fi
+if has ip; then
+  # egress-net's range must not be one the host already reaches some other way (a VPN, a LAN): its own route is fine
+  own=""
+  if $docker_ok; then own=$(docker network inspect egress-net -f '{{.Id}}' 2>/dev/null | cut -c1-12); fi
+  clash=$(ip -4 route show 2>/dev/null | awk -v own="br-$own" '
+    { r = $1; if (r ~ /^(blackhole|unreachable|prohibit|throw|local|broadcast|multicast)$/) r = $2
+      if (r == "default") next
+      for (i = 1; i < NF; i++) if ($i == "dev" && $(i + 1) == own) next
+      print r }' | while read -r r; do cidr_overlap "$r" "$egress_range" && echo "$r"; done | paste -sd' ' -)
+  if [ -n "$clash" ]; then
+    warn "egress-net's range $egress_range overlaps a route of this host ($clash): the sandboxes' gateways could not reach Purgatorium, or the host could not reach that network" "set EGRESS_NET in .env to a free 10.x (and the same in docker-compose.yml's egress-net), then docker compose up -d"
+  else ok "egress-net's range $egress_range is free on this host"; fi
+fi
+if [ -f .env ]; then
+  # The host's own addresses: only an admin lets a sandbox reach them. Purgatorium cannot list them from its container
+  host_list=$(host_addresses | paste -sd, -)
+  set_list=$(env_get HOST_ADDRESSES)
+  domain_ip=""
+  host_domain=$(env_get HOST_DOMAIN)
+  if [ -n "$host_domain" ] && [ "$host_domain" != lvh.me ]; then
+    for n in "$host_domain" "p9m.$host_domain"; do
+      domain_ip=$(getent ahostsv4 "$n" 2>/dev/null | awk '{print $1; exit}'); [ -n "$domain_ip" ] && break
+    done
+  fi
+  if [ -z "$set_list" ]; then
+    if [ -n "$domain_ip" ] && { covered "$domain_ip" "$host_list" || [[ " $(hostname -I 2>/dev/null) " == *" $domain_ip "* ]]; }; then
+      warn "HOST_ADDRESSES is not set, and $host_domain resolves to $domain_ip, an address of this host: an owner can let a sandbox reach the host there" "bash setup.sh fills HOST_ADDRESSES in from the interfaces (or set it in .env), then docker compose up -d"
+    else
+      warn "HOST_ADDRESSES is not set in .env: the host's own addresses are not kept for the admin${host_list:+ (this host has: $host_list)}" "bash setup.sh fills it in from the interfaces (or set it in .env), then docker compose up -d"
+    fi
+  else
+    missing=""
+    for a in $(tr , ' ' <<< "$host_list"); do covered "$a" "$set_list" || missing="$missing $a"; done
+    gone=""
+    IFS=, read -ra set_entries <<< "$set_list"
+    for e in "${set_entries[@]}"; do
+      e=$(tr -d ' ' <<< "$e")
+      # A bare address the host no longer has (a range is left alone: it may be the admin's own choice)
+      [[ -n "$e" && "$e" != */* ]] && ! covered "$e" "$host_list" && gone="$gone $e"
+    done
+    if [ -n "$missing" ] || [ -n "$gone" ]; then
+      warn "HOST_ADDRESSES differs from this host's addresses:${missing:+ not in it:$missing;}${gone:+ no longer here:$gone}" "set HOST_ADDRESSES=$host_list in .env (or empty it and run bash setup.sh), then docker compose up -d"
+    else ok "HOST_ADDRESSES covers this host's addresses ($set_list)"; fi
+  fi
+fi
+if $docker_ok; then
+  # The sandboxes' own networks are internal macvlan networks without a parent: one made and removed, on a /28
+  # that no route of the host and no Docker network has (nothing in 192.168)
+  macvlan_test="p9m-check-macvlan-$$-$RANDOM"
+  trap 'docker network rm "$macvlan_test" >/dev/null 2>&1 || true' EXIT
+  taken=$( { has ip && ip -4 route show 2>/dev/null | awk '$1 != "default" {print $1}'
+    docker network inspect $(docker network ls -q) -f '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' 2>/dev/null; } | grep -E '^[0-9.]+(/[0-9]+)?$')
+  test_range=""
+  for i in $(seq 240 255); do
+    candidate="10.215.$i.0/28" clash=false
+    while read -r t; do [ -n "$t" ] && cidr_overlap "$t" "$candidate" && { clash=true; break; }; done <<< "$taken"
+    $clash || { test_range=$candidate; break; }
+  done
+  if [ -z "$test_range" ]; then
+    warn "no free /28 in 10.215.240.0/20 to try a macvlan network on: not checked"
+  elif out=$(dk network create -d macvlan --internal --subnet "$test_range" "$macvlan_test" 2>&1); then
+    docker network rm "$macvlan_test" >/dev/null 2>&1
+    ok "a sandbox's network can be made (an internal macvlan network, tried on $test_range and removed)"
+  else
+    warn "a test macvlan network could not be made ($(echo "$out" | tail -1)): sandboxes behind a gateway cannot start" "Docker needs the macvlan driver (the kernel's macvlan module: modprobe macvlan)"
+  fi
 fi
 
 section "How many sandboxes"

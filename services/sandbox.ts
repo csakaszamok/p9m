@@ -25,7 +25,7 @@ import { sshKeysOf } from './sshKeys'
 import { resourceDefaults, memoryForCompose, type Limits } from './resources'
 import { sandboxName, rawNameOf, readLabel } from './naming'
 import { sessionDurationOf, cappedSleepDefault } from './sleepSettings'
-import { listManagedContainers, resolveHostSandboxesDir, execRun, justStarted, dockerSubnets, type SandboxMeta } from './docker'
+import { listManagedContainers, resolveHostSandboxesDir, execRun, justStarted, type SandboxMeta } from './docker'
 import { sandboxDir, sandboxParent, listSandboxDirs, newSandboxDir, archiveRoot, ownerDirName, ownerOfCompose, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from './sandboxPaths'
 import { keepLastPrune, recreateIfSleepPruneChanged } from './sleepPrune'
 import { composeUp, composeStop, composeStart, composeDown, composeUpInner, startUnderWay } from './compose'
@@ -41,7 +41,7 @@ import { hashPassword } from './registryAuth'
 import { ownHostTaken, uiHost } from './uiHost'
 import { userHost } from './userHost'
 import { listProjectVolumes, exportVolume, volumeExcludes, removeVolume, stopProjectContainers, removeProjectContainers } from './project'
-import { allocateSubnet, subnetsInCompose, subnetPool, type SubnetBlock } from './subnetPool'
+import { freeSubnet, subnetLock } from './sandboxSubnet'
 import { LOG_ROTATION, withLogLimits } from './logMigration'
 import { defaultTemplateName } from './defaultTemplate'
 import { forgetSandbox } from './tokens'
@@ -51,7 +51,7 @@ import { lockWatch } from './lockWatch'
 import { addAuditDetail } from './audit/context'
 import { applyMode, egressActive, egressNet, forgetGateways, freeEgressIp } from './egress/gateways'
 import { withGateway } from './egress/compose'
-import { writeState } from './egress/state'
+import { MOVE_FILE, writeState } from './egress/state'
 import { settings as egressSettings } from './egress/settings'
 import { forget as forgetSeen } from './egress/seen'
 
@@ -63,21 +63,6 @@ export const COREFILE = '.:53 {\n  forward . 127.0.0.11\n  cache 5\n  errors\n}\
 
 /** Behind the egress gateway: a refusal is not cached, so a name allowed a moment later resolves at the next try. */
 export const GATEWAY_COREFILE = '.:53 {\n  forward . 127.0.0.11\n  cache 5 {\n    disable denial\n  }\n  errors\n}\n'
-
-// One subnet allocation at a time, from reading the used subnets until the new compose file names its own: the
-// per-name create lock (markCreating) lets two different names through together, and both took the same block
-const subnetLock = concurrency(1)
-
-/** The first free /28 of SANDBOX_SUBNET_POOL: in no sandbox's compose file and overlapping no Docker network. */
-async function freeSubnet(): Promise<SubnetBlock> {
-  const used = listSandboxDirs().flatMap(e => {
-    try { return subnetsInCompose(fs.readFileSync(`${e.dir}/docker-compose.yml`, 'utf8')) } catch { return [] }
-  })
-  used.push(...await dockerSubnets())
-  const block = allocateSubnet(subnetPool().pool, used)
-  if (!block) throw new Error('No free subnet in SANDBOX_SUBNET_POOL')
-  return block
-}
 
 /** The sandbox's directory; for an unknown one a path that does not exist (reads then fail as before). */
 const dirOf = (name: string) => sandboxDir(name) ?? `${sandboxParent(name)}/${name}`
@@ -740,10 +725,11 @@ async function archive(name: string): Promise<string> {
   // A project teleported into the sandbox keeps its secrets in the inner Docker's claude_secrets volume: never archived
   for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volumeExcludes(volume))
   // Regular files only, nothing the sandbox could have planted (setuid files, devices, links). Nor what would not fit a
-  // sandbox put back by hand: a hold or a lock (it could not start), and its backups, which go once they were kept long enough
+  // sandbox put back by hand: a hold or a lock (it could not start), a half-done move behind its egress gateway (it would
+  // be started), and its backups, which go once they were kept long enough
   // after the delete; nor the claude-code container's authorized_keys: deleting took the sandbox off every token's list,
   // and the container would let those keys in until a connection made the file again from claude-code-keys.json
-  copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', HOLD_FILE, LOCK_FILE, STATE_FILE, MANIFEST_FILE, 'inner/claude-code/authorized_keys'])
+  copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', HOLD_FILE, LOCK_FILE, STATE_FILE, MANIFEST_FILE, MOVE_FILE, 'inner/claude-code/authorized_keys'])
   // Its SSH host keys, so one put back by hand is the same machine to the SSH clients that knew it (their known_hosts):
   // the sandbox writes that folder, so only the key files by name, and only regular ones
   copySandboxFiles(`${dir}/ssh-host-keys`, `${dest}/config/ssh-host-keys`, HOST_KEY_FILES)

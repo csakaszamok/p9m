@@ -87,7 +87,7 @@ function write(entry: Audited, req: Request, scratch: AuditScratch, actor: Actor
     const detail = cleanDetail(scratch.detail, entry.detail ?? [])
     const who = scratch.actor ?? actor
     const event: EventInput = {
-      action: entry.action,
+      action: scratch.action ?? entry.action,
       outcome: status === undefined ? 'failed' : outcomeOf(status),
       channel: ctx?.channel ?? 'api',
       actor: who,

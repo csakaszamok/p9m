@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import { CLONE_IMAGE } from '../../services/dockerFilter/p9mRules'
 // @ts-expect-error a plain .mjs script
-import { unpackScript, packArgs, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, reportFailure } from '../../scripts/clone-sandbox.mjs'
+import { unpackScript, packArgs, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, reportFailure, egressForCopy } from '../../scripts/clone-sandbox.mjs'
+import { forCopy, parseState } from '../../services/egress/state'
 
 // Running the script against a volume is covered by tests/clone-sandbox.sh (e2e)
 describe('the script that loads a copied volume', () => {
@@ -53,6 +54,26 @@ describe('the declared ports of a copy', () => {
     expect(portsOfCopy({})).toBeNull()
     expect(portsOfCopy({ ports: [] })).toBeNull()
     expect(portsOfCopy({ ports: 'web' })).toBeNull()
+  })
+})
+
+// The script cannot load the TS: its forCopy is its own, and must give what services/egress/state.ts gives
+describe('the outgoing rules of a copy', () => {
+  const RULES = {
+    mode: 'monitor', privateOpen: true, baseList: false, gateway: false,
+    entries: [
+      { host: 'example.org', by: 'a@b.c', role: 'user', at: '2026-12-01T00:00:00.000Z' },
+      { host: '*.npmjs.org', port: 443, by: 'a@b.c', role: 'user', at: '2026-12-01T00:00:00.000Z', until: '2026-12-02T00:00:00.000Z' },
+      { host: '10.0.0.5', port: 5432, by: 'boss@x', role: 'admin', at: '2026-12-01T00:00:00.000Z' },
+    ],
+  }
+  it("what services/egress/state.ts's forCopy gives: no admin entry, no private open, behind its gateway", () => {
+    const text = JSON.stringify(RULES)
+    expect(egressForCopy(text)).toEqual(forCopy(parseState(text)))
+    expect(egressForCopy(JSON.stringify({ ...RULES, mode: 'block', baseList: true, gateway: true }))).toEqual(forCopy(parseState(JSON.stringify({ ...RULES, mode: 'block', baseList: true, gateway: true }))))
+  })
+  it('none, or damaged: null (the copy keeps those of a new sandbox)', () => {
+    for (const t of ['', '{"mode":', 'null', '[]', '{"mode":"open","baseList":true,"entries":[]}', '{"mode":"block","entries":[]}', '{"mode":"block","baseList":true,"entries":{}}']) expect(egressForCopy(t), t).toBeNull()
   })
 })
 

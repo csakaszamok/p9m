@@ -458,6 +458,75 @@ templates() {
 
 for rt in $RUNTIMES; do run_runtime "$rt"; done
 
+# ---- The way there and back (services/egress/migration.ts): a sandbox made with EGRESS_FIREWALL=off, then the stack
+# switched on: it is put behind a gateway at Purgatorium's start, in monitor mode with private addresses open, its app
+# answers, its volumes are kept, it reaches a private address and a server that speaks first. Then off again: its
+# gateway is taken away and its egress.json kept. The stack is left on, as it was found (also when this part fails).
+firewall() { # firewall on|off: Purgatorium recreated with it, the rest of the stack as it is
+  EGRESS_FIREWALL=$1 timeout 300 docker compose up -d --wait p9m >/dev/null 2>&1 || bad "Purgatorium did not come back with EGRESS_FIREWALL=$1"
+  for _ in $(seq 60); do api -o /dev/null -f "$P9M_API/sandboxes" && return 0; sleep 2; done
+  bad "Purgatorium's API did not answer with EGRESS_FIREWALL=$1"
+}
+gateway_is() { # gateway_is SANDBOX running|gone [SECONDS]: waits until its gateway container is so (the start's migration runs after the API answers)
+  local got
+  for _ in $(seq "${3:-150}"); do
+    got=$(docker inspect -f '{{.State.Status}}' "$1-egress" 2>/dev/null || echo gone)
+    [ "$got" = "$2" ] && { echo "$2"; return; }
+    sleep 2
+  done
+  echo "$got"
+}
+egress_file() { docker compose exec -T p9m sh -c "cat \"\$(ls -d /opt/sandboxes/*/$1 2>/dev/null | head -1)/egress.json\" 2>/dev/null" || true; }
+filtered() { api "$P9M_API/sandboxes/$1/egress" | jq -r '.filtered // empty'; }
+
+run_way_back() {
+  local rt=${RUNTIMES%% *} tpl=starter raw full marker
+  docker_runtime "$rt" || tpl=empty
+  echo ""
+  info "=== $rt: EGRESS_FIREWALL=off, then on, then off ==="
+  trap 'firewall on; cleanup' EXIT
+  firewall off
+  raw=ew$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  full=$(create "$raw" "$rt" "$tpl")
+  [ -n "$full" ] || { bad "off: the sandbox was not created"; firewall on; trap cleanup EXIT; return; }
+  up "$full" || { firewall on; trap cleanup EXIT; return; }
+  expect "off: no gateway" gone "$(gateway_is "$full" gone 1)"
+  expect "off: not filtered" off "$(filtered "$full")"
+  expect "off: no egress.json" "" "$(egress_file "$full")"
+  [ "$tpl" = starter ] && expect "off: the app answers through its tunnel" yes "$(app_of "$raw")"
+  marker=kept-$RANDOM
+  b "$full" "echo $marker > /root/way-back-marker" >/dev/null
+
+  firewall on
+  expect "on: behind a gateway after the start" running "$(gateway_is "$full" running)"
+  gateway_up "$full"
+  expect "on: filtered" yes "$(filtered "$full")"
+  expect "on: monitor mode, private addresses open, as nothing it reached before stops working" \
+    '{"mode":"monitor","privateOpen":true,"baseList":true,"gateway":true}' "$(egress_file "$full" | jq -c '{mode, privateOpen, baseList, gateway}' 2>/dev/null)"
+  up "$full" || { firewall on; trap cleanup EXIT; return; }
+  expect "on: its volumes are kept" "$marker" "$(b "$full" 'cat /root/way-back-marker' | tail -1)"
+  [ "$tpl" = starter ] && expect "on: the app answers through its tunnel" yes "$(app_of "$raw")"
+  T=300 b "$full" 'command -v curl >/dev/null || { if command -v apk >/dev/null; then apk add -q curl; else apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl >/dev/null; fi; }' | tail -3
+  expect "on: https gets out" answered "$(answered "$(get "$full" https://www.iana.org/)")"
+  local before; before=$(conns)
+  expect "on: a private address whose server speaks first is reached (private open)" greetin "$(greeting "$full" "$HOSTIP" 7022)"
+  [ "$(conns)" -gt "$before" ] && pass "on: and its server saw the connection" || bad "on: the private server saw no connection ($before before, $(conns) after)"
+  expect "on: a server that speaks first is heard (GitHub's SSH greeting)" SSH-2.0 "$(greeting "$full" github.com 22 | head -c 7)"
+
+  firewall off
+  expect "off again: the gateway is taken away at the start" gone "$(gateway_is "$full" gone)"
+  expect "off again: not filtered" off "$(filtered "$full")"
+  expect "off again: egress.json is kept" monitor "$(egress_file "$full" | jq -r .mode 2>/dev/null)"
+  up "$full" && expect "off again: its volumes are kept" "$marker" "$(b "$full" 'cat /root/way-back-marker' | tail -1)"
+  [ "$tpl" = starter ] && expect "off again: the app answers through its tunnel" yes "$(app_of "$raw")"
+  expect "off again: it gets out without a gateway" answered "$(answered "$(get "$full" https://www.iana.org/)")"
+
+  firewall on
+  expect "on again: behind its gateway, with the rules it kept" running "$(gateway_is "$full" running)"
+  trap cleanup EXIT
+}
+run_way_back
+
 echo ""
 log=$(docker compose logs --no-color --no-log-prefix --since "$START" docker-filter 2>/dev/null)
 refused=$(grep ' refused ' <<<"$log" | head -20)
