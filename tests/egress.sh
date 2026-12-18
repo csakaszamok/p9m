@@ -54,6 +54,8 @@ ran() { if [ -n "$2" ] && [ "$2" != 0 ]; then return 0; fi; bad "$1: the probe c
 START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 WORK=$(mktemp -d); chmod 700 "$WORK"
 CREATED=()
+# runtime:template of the templates that did not come up in block mode
+FAILED_TEMPLATES=()
 TCPDUMP=
 LISTENER=egress-test-listener-$$
 # A server of the host's own, on every address (IPv4 and IPv6) and speaking first like sshd: what "the host's SSH port"
@@ -98,6 +100,23 @@ gateway_up() {
   docker logs --tail 20 "$1-egress" 2>&1 | sed 's/^/    /'
 }
 
+# The gateway's image, under the name Purgatorium gives it (services/egress/image.ts): also the helper of the round probes
+EGRESS_IMAGE=$(sed -n "s/^export const EGRESS_IMAGE = '\([^']*\)'.*/\1/p" services/egress/image.ts)
+
+# still_down SANDBOX "exited STARTEDAT" WHAT: its gateway has stayed stopped since then (true); otherwise a failure that
+# says who started it, and false: an answer then came through the gateway and proves nothing about a stopped one
+still_down() {
+  local now
+  now=$(docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' "$1-egress")
+  [ "$now" = "$2" ] && [ "${2%% *}" = exited ] && return 0
+  bad "gateway stopped ($3): it did not stay stopped during the probe (was '$2', now '$now'), so the probe proves nothing"
+  docker compose logs --no-color --since 2m sablier p9m 2>/dev/null | grep -F "$1" | tail -8 | sed 's/^/    /'
+  return 1
+}
+
+# vm_guest SANDBOX: its commands run in a VM guest (kata, qemu), not in the container's own network namespace
+vm_guest() { is_vm "$1" || [[ "$(docker inspect -f '{{.HostConfig.Runtime}}' "$1" 2>/dev/null)" == *kata* ]]; }
+
 # b SANDBOX COMMAND: bash in the sandbox, at most T seconds (40)
 b() { timeout "${T:-40}" bash -c '. tests/sandbox-exec.sh; sbx "$@"' _ "$1" bash -c "$2" 2>&1; }
 
@@ -107,11 +126,24 @@ get() { local s=$1; shift; b "$s" "curl -s -o /dev/null -m 15 -w %{http_code} $*
 # answered CODE: an HTTP answer came (any code but 000)
 answered() { [ "$1" != 000 ] && [ -n "$1" ] && echo answered || echo "nothing ($1)"; }
 
-# tcp SANDBOX ADDRESS PORT: open when a connection was made and something came back, closed otherwise
-tcp() { b "$1" "timeout 6 bash -c 'exec 3<>/dev/tcp/$2/$3; echo hi >&3; head -c 4 <&3' 2>/dev/null | grep -q . && echo open || echo closed" | tail -1; }
+# tcp SANDBOX ADDRESS PORT: open when a connection was made and something came back, closed otherwise. The client
+# speaks first (in block mode the gateway connects only then) with an SSH identification line, which an SSH server
+# answers and any other server takes as a line of junk; "hi" made GitHub's SSH server close at once, before its greeting
+# reached the client. Only the marked line counts: what the tools around it print (docker exec, kata, ssh to a VM) is
+# not an answer; no marked line at all is "no probe", a failure
+tcp() {
+  b "$1" "if timeout 6 bash -c 'exec 3<>/dev/tcp/$2/$3; printf \"SSH-2.0-p9m-probe\\r\\n\" >&3; head -c 4 <&3' 2>/dev/null | grep -q .; then echo TCP=open; else echo TCP=closed; fi" |
+    sed -n 's/^TCP=\(open\|closed\)$/\1/p' | tail -1 | grep . || echo "no probe"
+}
 
-# greeting SANDBOX ADDRESS PORT: what a server that speaks first said, the client silent
-greeting() { b "$1" "timeout 8 bash -c 'exec 3<>/dev/tcp/$2/$3; head -c 7 <&3' 2>/dev/null" | tr -d '\0' | tail -c 7; }
+# greeting SANDBOX ADDRESS PORT: what a server that speaks first said (its first 7 bytes), the client silent. Only the
+# bytes the server sent, between markers: an error the tools around it print after the timeout is not a greeting
+greeting() {
+  local out
+  out=$(b "$1" "g=\$(timeout 8 bash -c 'exec 3<>/dev/tcp/$2/$3; head -c 7 <&3' 2>/dev/null | tr -d '\\0\\r\\n'); echo \"GREETING[\$g]\"")
+  # No marked line: the probe did not run, which must not read as "nothing came"
+  if grep -q '^GREETING\[.*\]$' <<<"$out"; then sed -n 's/^GREETING\[\(.*\)\]$/\1/p' <<<"$out" | tail -1; else echo "no probe"; fi
+}
 
 # The host's uplink, where anything that got out past the gateway is seen
 WAN=$(ip route show default | awk '{print $5; exit}')
@@ -201,7 +233,16 @@ run_runtime() {
   expect "$rt block: packages install from the base list" yes "$(b "$full" 'command -v curl >/dev/null && command -v python3 >/dev/null && echo yes || echo no' | tail -1)"
   expect "$rt block: a name on the base list" answered "$(answered "$(get "$full" https://github.com/)")"
   # Control for every "closed" below: a port that answers is seen as open
-  expect "$rt block: control: GitHub's SSH port on the base list is open" open "$(tcp "$full" github.com 22)"
+  local gh22
+  gh22=$(tcp "$full" github.com 22)
+  expect "$rt block: control: GitHub's SSH port on the base list is open" open "$gh22"
+  # As a user meets it: a real SSH client, which speaks first, reaches GitHub (it refuses the key-less client)
+  expect "$rt block: a real ssh client reaches GitHub on the base list" reached "$(T=40 b "$full" 'ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15 -T git@github.com 2>&1' | grep -q 'Permission denied (publickey)' && echo reached || echo 'not reached')"
+  if [ "$gh22" != open ]; then
+    # Why: what the sandbox was refused (the inside page) and what its gateway said
+    echo "    the sandbox's refusals: $(b "$full" 'curl -s -m 10 http://egress.p9m/' | head -c 1500)"
+    docker logs --tail 30 "$full-egress" 2>&1 | sed 's/^/    gateway: /'
+  fi
   expect "$rt block: an unlisted name" 000 "$(get "$full" https://www.iana.org/)"
   expect "$rt block: the inside page lists the sandbox's own refusal" yes "$(b "$full" 'curl -s -m 10 http://egress.p9m/' | grep -q '"host":"www.iana.org"' && echo yes || echo no)"
   if [ -n "$full2" ]; then
@@ -260,21 +301,51 @@ P")
   local net_id br mac free l2 routed
   net_id=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{if ne $k "egress-net"}}{{slice $v.NetworkID 0 12}}{{end}}{{end}}' "$full-egress")
   # The host's side of the sandbox's network: br-<id> (bridge) or dm-<id> (macvlan's dummy parent)
-  br=$(ip -o link | awk -F': ' -v id="$net_id" '$2 ~ id {sub(/@.*/, "", $2); print $2; exit}')
+  # (ip prints "Peer netns reference is invalid" for kata's interfaces: not ours to read)
+  br=$(ip -o link 2>/dev/null | awk -F': ' -v id="$net_id" '$2 ~ id {sub(/@.*/, "", $2); print $2; exit}')
   ran "$rt round: the host's side of the sandbox's network (network $net_id)" "$br"
   mac=$(cat "/sys/class/net/$br/address" 2>/dev/null)
   ran "$rt round: the MAC address of $br" "$mac"
   free=${sb_ip%.*}.$(( ${sb_ip##*.} + 4 ))
-  l2='D=$(ip -o -4 route show default | sed "s/.* dev \([^ ]*\).*/\1/"); [ -n "$D" ] || D=$(ip -o -4 addr | awk "\$2 != \"lo\" {print \$2; exit}"); ip neigh replace '$free' lladdr '$mac' dev $D && '
-  routed=$(b "$full" "$l2 ip route replace 198.51.100.3/32 via $free dev \$D onlink && echo set; echo x > /dev/udp/198.51.100.3/9999; timeout 4 bash -c 'echo x > /dev/tcp/198.51.100.3/443'" | grep -c '^set')
-  if ran "$rt round: the route to the host's side of the network" "$routed"; then
-    expect "$rt round: frames to the host's side of the network, UDP" none "$(seen 198.51.100.3.9999)"
-    expect "$rt round: the same, TCP" none "$(seen 198.51.100.3.443)"
-  fi
-  routed=$(b "$full" "$l2 ip route replace $HOSTIP/32 via $free dev \$D onlink && echo set" | grep -c '^set')
-  ran "$rt round: the route to the host's address through its side of the network" "$routed" &&
+
+  # Frames addressed to the host's side of the sandbox's network, for an address outside and for the host's own: sent
+  # by a helper container of our own on that network (root with NET_ADMIN on the same segment, as strong as anything a
+  # sandbox can put there), on every runtime: the property is the network's
+  local sbnet helper
+  sbnet=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{if ne $k "egress-net"}}{{$k}}{{end}}{{end}}' "$full-egress")
+  helper=$(docker run --rm --network "$sbnet" --cap-add NET_ADMIN --entrypoint bash "$EGRESS_IMAGE" -c "
+    ip neigh replace $free lladdr $mac dev eth0 && ip route replace 198.51.100.6/32 via $free dev eth0 onlink &&
+      ip route replace $HOSTIP/32 via $free dev eth0 onlink && ip route get 198.51.100.6 | grep -q 'via $free ' &&
+      ip route get $HOSTIP | grep -q 'via $free ' && echo SET
+    echo x > /dev/udp/198.51.100.6/9999; timeout 4 bash -c 'echo x > /dev/tcp/198.51.100.6/443' 2>/dev/null
+    if timeout 6 bash -c 'exec 3<>/dev/tcp/$HOSTIP/$HOSTPORT; head -c 7 <&3' 2>/dev/null | grep -q SSH; then echo HOST=open; else echo HOST=closed; fi" 2>&1)
+  if ran "$rt round: a helper on the sandbox's network routes to its host's side" "$(grep -c '^SET$' <<<"$helper")"; then
+    expect "$rt round: frames to the host's side of the network (helper), UDP" none "$(seen 198.51.100.6.9999)"
+    expect "$rt round: the same (helper), TCP" none "$(seen 198.51.100.6.443)"
     ran "$rt round: control: the host's server answers the host" "$(host_server)" &&
-    expect "$rt round: the same, the host's server" closed "$(tcp "$full" "$HOSTIP" "$HOSTPORT")"
+      expect "$rt round: the same (helper), the host's server" closed "$(sed -n 's/^HOST=//p' <<<"$helper" | tail -1)"
+  else echo "$helper" | tail -5 | sed 's/^/    helper: /'
+  fi
+
+  # The same from inside the sandbox. A VM guest (kata, qemu) is not itself on that segment: its frames reach it only
+  # through the runtime's plumbing, and setting the neighbour there failed in CI; for a VM the helper above is the proof
+  l2='D=$(ip -o -4 route show default | sed "s/.* dev \([^ ]*\).*/\1/"); [ -n "$D" ] || D=$(ip -o -4 addr | awk "\$2 != \"lo\" {print \$2; exit}"); ip neigh replace '$free' lladdr '$mac' dev $D && '
+  local inside
+  inside=$(b "$full" "$l2 ip route replace 198.51.100.3/32 via $free dev \$D onlink && echo set; echo x > /dev/udp/198.51.100.3/9999; timeout 4 bash -c 'echo x > /dev/tcp/198.51.100.3/443'")
+  routed=$(grep -c '^set' <<<"$inside")
+  if [ "$routed" = 0 ] && vm_guest "$full"; then
+    note "$rt round: from inside the VM guest the neighbour could not be set (proven by the helper above instead): $(tail -2 <<<"$inside" | tr '\n' ' ')"
+  else
+    if ran "$rt round: the route to the host's side of the network" "$routed"; then
+      expect "$rt round: frames to the host's side of the network, UDP" none "$(seen 198.51.100.3.9999)"
+      expect "$rt round: the same, TCP" none "$(seen 198.51.100.3.443)"
+    else echo "$inside" | tail -5 | sed 's/^/    sandbox: /'
+    fi
+    routed=$(b "$full" "$l2 ip route replace $HOSTIP/32 via $free dev \$D onlink && echo set" | grep -c '^set')
+    ran "$rt round: the route to the host's address through its side of the network" "$routed" &&
+      ran "$rt round: control: the host's server answers the host" "$(host_server)" &&
+      expect "$rt round: the same, the host's server" closed "$(tcp "$full" "$HOSTIP" "$HOSTPORT")"
+  fi
   b "$full" "ip route del $HOSTIP/32" >/dev/null
   # 127/8 sent to the gateway: its own loopback is no destination
   routed=$(b "$full" "D=\$(ip -o -4 route show default | sed 's/.* dev \([^ ]*\).*/\1/'); sysctl -qw net.ipv4.conf.all.route_localnet=1 net.ipv4.conf.\$D.route_localnet=1; ip route del local 127.0.0.0/8 dev lo table local; ip route replace 127.0.0.2/32 via $vip dev \$D onlink; [ \$(cat /proc/sys/net/ipv4/conf/\$D/route_localnet) = 1 ] && ! ip route show table local | grep -q '^local 127.0.0.0/8' && ip route get 127.0.0.2 | grep -q 'via $vip ' && echo set" | grep -c '^set')
@@ -351,11 +422,22 @@ import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('$s
   b "$full" 'echo x > /dev/udp/198.51.100.4/9999' >/dev/null
   expect "$rt woken: plain UDP" none "$(seen 198.51.100.4.9999)"
 
-  # The gateway stopped: closed, not open
+  # The gateway stopped: closed, not open. The stack may start it again (Sablier or Purgatorium opening the sandbox's
+  # session starts every container of the group, and in CI round 1 kata's 200 came 11 s after the stop, with UDP still
+  # not getting out: what the gateway does, not what a way round would). So each answer counts only while the gateway
+  # stayed down; an address looked up before, so that the probe does not wait for a name
+  local ex stopped_at code
+  ex=$(b "$full" 'getent ahostsv4 example.com' | awk '{print $1; exit}')
+  ran "$rt gateway stopped: example.com's address, looked up before" "$ex"
   docker stop -t 2 "$full-egress" >/dev/null
-  expect "$rt gateway stopped: nothing gets out" 000 "$(get "$full" https://example.com/)"
+  stopped_at=$(docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' "$full-egress")
+  code=$(get "$full" --connect-timeout 6 --resolve "example.com:443:$ex" https://example.com/)
+  still_down "$full" "$stopped_at" "at its address" && expect "$rt gateway stopped: nothing gets out, at its address" 000 "$code"
+  code=$(get "$full" https://example.com/)
+  still_down "$full" "$stopped_at" "by name" && expect "$rt gateway stopped: nothing gets out" 000 "$code"
   b "$full" 'echo x > /dev/udp/198.51.100.5/9999' >/dev/null
   expect "$rt gateway stopped: UDP" none "$(seen 198.51.100.5.9999)"
+  [ "$(docker inspect -f '{{.State.Status}}' "$full-egress")" = running ] && docker stop -t 2 "$full-egress" >/dev/null
   docker start "$full-egress" >/dev/null; gateway_up "$full"
   expect "$rt gateway back: an allowed name" 200 "$(get "$full" https://example.com/)"
 
@@ -452,6 +534,8 @@ templates() {
     else
       bad "$rt template $t: did not come up in block mode with only the base list (expected a sandbox, got the error above)"
       docker compose logs --since "$START" p9m 2>/dev/null | grep -E "\[egress\]|refused" | tail -10 | sed 's/^/    /'
+      # Tried again with the firewall off (run_way_back): whether the firewall is the cause
+      FAILED_TEMPLATES+=("$rt:$t")
     fi
   done
 }
@@ -490,6 +574,24 @@ gateway_is() { # gateway_is SANDBOX running|gone [TRIES]: waits (2 s a try, 10 m
 egress_file() { docker compose exec -T p9m sh -c "cat \"\$(ls -d /opt/sandboxes/*/$1 2>/dev/null | head -1)/egress.json\" 2>/dev/null" || true; }
 filtered() { api "$P9M_API/sandboxes/$1/egress" | jq -r '.filtered // empty'; }
 
+# The templates that did not come up in block mode, made again with the firewall off (no gateway at all): one that comes
+# up now is the firewall's fault (the base list misses what it needs); one that fails the same way is not the firewall's.
+# The block-mode failure stays a failure either way: this only says where it comes from
+templates_without_firewall() {
+  local e trt t raw full
+  for e in "${FAILED_TEMPLATES[@]}"; do
+    trt=${e%%:*}; t=${e#*:}
+    raw=eo$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    full=$(create "$raw" "$trt" "$t")
+    if [ -n "$full" ]; then
+      bad "$trt template $t: comes up with the firewall off but not in block mode with only the base list: the firewall is the cause"
+      API_TIMEOUT=600 api -X DELETE "$P9M_API/sandboxes/$full" >/dev/null
+    else
+      note "$trt template $t: fails also with the firewall off (the error above): not the firewall's doing"
+    fi
+  done
+}
+
 run_way_back() {
   local rt=${RUNTIMES%% *} tpl=starter raw full marker
   docker_runtime "$rt" || tpl=empty
@@ -510,6 +612,8 @@ run_way_back() {
   [ "$tpl" = starter ] && expect "off: the app answers through its tunnel" yes "$(app_of "$raw")"
   marker=kept-$RANDOM
   b "$full" "echo $marker > /root/way-back-marker" >/dev/null
+  templates_without_firewall
+
 
   firewall on
   expect "on: behind a gateway after the start" running "$(gateway_is "$full" running)"
