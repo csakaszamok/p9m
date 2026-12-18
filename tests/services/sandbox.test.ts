@@ -1454,6 +1454,12 @@ describe('startSandbox and the limits', () => {
       expect(envoyBeforeStart).toHaveBeenCalledWith('p9m-x')
       expect(vi.mocked(envoyBeforeStart).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(started).mock.invocationCallOrder[0])
     }
+    // Running already: a stopped gateway among its containers starts with it too
+    vi.mocked(envoyBeforeStart).mockClear(); vi.mocked(composeStart).mockClear()
+    spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
+    expect(await sandboxService.startSandbox('p9m-x')).toBe('running')
+    expect(envoyBeforeStart).toHaveBeenCalledWith('p9m-x')
+    expect(vi.mocked(envoyBeforeStart).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStart).mock.invocationCallOrder[0])
     vi.mocked(composeStart).mockClear()
     vi.mocked(envoyBeforeStart).mockRejectedValueOnce(new Error('EROFS'))
     spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status: 'exited' } as never)

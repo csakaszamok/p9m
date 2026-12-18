@@ -612,7 +612,8 @@ export const sandboxService = {
       const back = lock && !lock.asleep && (holdOf(name)?.wasRunning || startUnderWay(composePath) || (!own && !opts.claim))
       if (lock && !back) throw new LockedError(name, lock)
       assertNotHeld(composePath)
-      if (sandbox.status === 'running') { await composeStart(composePath); openSleepSession(name); return 'running' }
+      // Running: a stopped one of its containers (its gateway too) starts, with Envoy's file as its rules say now
+      if (sandbox.status === 'running') { await envoyBeforeStart(name); await composeStart(composePath); openSleepSession(name); return 'running' }
       own?.setFrom(sandbox.status === 'deep_sleep' ? 'deep_sleep' : 'asleep')
       if (opts.sleep) {
         const other = opts.sleep === name ? null : await this.getSandbox(opts.sleep).catch(() => null)

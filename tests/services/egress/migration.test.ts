@@ -74,7 +74,8 @@ const { projectContainers } = await import('../../../services/docker')
 const { claimStart, startInProgress } = await import('../../../services/startClaim')
 const { setLock } = await import('../../../services/lock')
 const { dockerSubnets } = await import('../../../services/docker')
-const { markWoken } = await import('../../../services/wake')
+const { markWoken, isCreating } = await import('../../../services/wake')
+const { removeOnce } = await import('../../../services/removing')
 
 const OLD = 'ghcr.io/csakaszamok/foxglove:0.14.2-sysbox'
 const NEW = 'ghcr.io/csakaszamok/foxglove:0.15.0-sysbox'
@@ -489,6 +490,48 @@ describe('what Docker says it runs (C1)', () => {
     await m.migrateEgress()
     expect(steps).toEqual(['down:p9m-a:orphans', 'up:p9m-a:gateway'])
     expect(there('p9m-a', MOVE_FILE)).toBe(false)
+  })
+})
+
+describe('created or deleted meanwhile: left alone', () => {
+  /** A sandbox behind its gateway whose containers look out of step (a create's or a delete's compose half way) */
+  async function halfWay() {
+    put('p9m-a', rendered('sysbox', 'p9m-a', NEW))
+    await m.migrateEgress()
+    projects.set('p9m-a', [{ service: 'sandbox', state: 'running', error: '' }, { service: 'socat', state: 'running', error: '' }])
+    steps.length = 0
+  }
+  it('being created: no heal (socat may be there a moment before the gateway)', async () => {
+    await halfWay()
+    vi.mocked(isCreating).mockReturnValue(true)
+    try { await m.migrateEgress() } finally { vi.mocked(isCreating).mockReturnValue(false) }
+    expect(steps).toEqual([])
+    expect(there('p9m-a', MOVE_FILE)).toBe(false)
+  })
+  it('being deleted: no heal (nothing of it brought back)', async () => {
+    await halfWay()
+    await removeOnce('p9m-a', async () => { await m.migrateEgress(); return '' })
+    expect(steps).toEqual([])
+    expect(there('p9m-a', MOVE_FILE)).toBe(false)
+  })
+  it('a create that begins between the first look and the claim: no heal either', async () => {
+    await halfWay()
+    // The create begins while Docker is asked what it runs (before the heal's claim)
+    vi.mocked(projectContainers).mockImplementationOnce(async () => { vi.mocked(isCreating).mockReturnValue(true); return projects.get('p9m-a')! })
+    try { await m.migrateEgress() } finally { vi.mocked(isCreating).mockReturnValue(false) }
+    expect(steps).toEqual([])
+    expect(there('p9m-a', MOVE_FILE)).toBe(false)
+    expect(err).toHaveBeenCalledWith(expect.stringMatching(/p9m-a: left as it is.*being created or deleted/))
+  })
+  it("Envoy's file cannot be written: the heal still runs (a sandbox left open is not left so)", async () => {
+    await halfWay()
+    // A directory where its file should be (as a bind of a missing file leaves): it cannot be written
+    fs.rmSync(path.join(dirOf('p9m-a'), 'envoy.yaml'))
+    fs.mkdirSync(path.join(dirOf('p9m-a'), 'envoy.yaml'))
+    fs.writeFileSync(path.join(dirOf('p9m-a'), 'envoy.yaml', 'x'), 'x')
+    await m.migrateEgress()
+    expect(steps).toEqual(['down:p9m-a:orphans', 'up:p9m-a:gateway'])
+    expect(err).toHaveBeenCalledWith(expect.stringMatching(/p9m-a: its gateway's configuration could not be written/))
   })
 })
 

@@ -139,11 +139,21 @@ export function outOfStep(list: ProjectContainer[], gatewayInFile: boolean): boo
  * Runs fn as the sandbox's start: a wake meanwhile waits (the waiting page) instead of starting it between its
  * take-down and its making anew; a lock taken meanwhile is seen. Refused while a start of it is under way.
  */
+/**
+ * A create's or a delete's compose is half way: its containers may look out of step (socat before the gateway, the
+ * gateway gone before socat), and a heal would bring back what a delete takes away.
+ */
+async function beingMadeOrRemoved(name: string): Promise<boolean> {
+  const { isCreating } = await import('../wake')
+  return isCreating(name) || isRemoving(name)
+}
+
 async function claimed<T>(name: string, dir: string, fn: () => Promise<T>): Promise<T> {
   const claim = claimStart(name)
   if (!claim) throw new EgressError(409, `${name} is being started: try again when that is done`)
   try {
     if (lockIn(dir)) throw new EgressError(409, `${name} is locked: unlock it first`)
+    if (await beingMadeOrRemoved(name)) throw new EgressError(409, `${name} is being created or deleted: try again when that is done`)
     return await fn()
   } finally { claim.release() }
 }
@@ -290,6 +300,7 @@ async function migrateOne(name: string, dir: string, env: Env, images: (text: st
   try {
     if (skipHeld('egress', name, dir)) return false
     if (lockIn(dir)) { console.log(`[egress] ${name}: locked, left for when it is unlocked`); return false }
+    if (await beingMadeOrRemoved(name)) { console.log(`[egress] ${name}: being created or deleted, left as it is`); return false }
     const note = readNote(dir)
     const text = fs.readFileSync(path.join(dir, COMPOSE), 'utf8')
     const plan = planOf(text, stateOf(name), env, await images(text))
@@ -307,8 +318,9 @@ async function migrateOne(name: string, dir: string, env: Env, images: (text: st
     const gated = hasGateway(load(text))
     // Without egress-net a gateway cannot be made: its containers are left as they are until then
     if (gated && !(env.firewall && env.active)) return false
-    // Envoy's file as this release and the rules make it (a copy, a restore, a new never list while it was off)
-    if (gated) await applyMode(name)
+    // Envoy's file as this release and the rules make it (a copy, a restore, a new never list while it was off). One
+    // that cannot be written does not stop the heal below: containers running without their gateway are worse
+    if (gated) await applyMode(name).catch(err => console.error(`[egress] ${name}: its gateway's configuration could not be written (${messageOf(err)})`))
     const list = await projectContainers(name)
     if (outOfStep(list, gated)) {
       await heal(name, dir, text, list)
@@ -358,8 +370,7 @@ export function setGateway(name: string, on: boolean): Promise<void> {
     const hold = holdIn(dir)
     if (hold) throw new EgressError(409, new HeldError(name, hold).message)
     if (lockIn(dir)) throw new EgressError(409, `${name} is locked: unlock it first`)
-    const { isCreating } = await import('../wake')
-    if (isCreating(name) || isRemoving(name)) throw new EgressError(409, `${name} is being created or deleted: try again when that is done`)
+    if (await beingMadeOrRemoved(name)) throw new EgressError(409, `${name} is being created or deleted: try again when that is done`)
     if (readNote(dir)) throw new EgressError(409, `${name} is still being moved: try again after Purgatorium's next start`)
     const wanted = { ...state, gateway: on }
     const text = fs.readFileSync(path.join(dir, COMPOSE), 'utf8')
