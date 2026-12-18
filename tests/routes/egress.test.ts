@@ -62,7 +62,7 @@ vi.mock('../../services/audit/index', async orig => ({
 }))
 
 const { stateOf, writeState } = await import('../../services/egress/state')
-const { settings, writeSettings, BASE_LIST } = await import('../../services/egress/settings')
+const { settings, writeSettings, BASE_LIST, _resetSettingsForTests } = await import('../../services/egress/settings')
 const seen = await import('../../services/egress/seen')
 const { decide } = await import('../../services/egress/decide')
 const { policyOf } = await import('../../services/egress/settings')
@@ -106,6 +106,8 @@ const written = () => [stateOf('p9m-a'), stateOf('p9m-b'), seen.waitingOf('p9m-a
 
 beforeEach(() => {
   fs.rmSync(root, { recursive: true, force: true })
+  // A fresh install: no settings file, none read before
+  _resetSettingsForTests()
   makeSandbox('p9m-a', 'alice@example.com')
   makeSandbox('p9m-b', 'bob@example.com')
   makeSandbox('p9m-c', 'alice@example.com', false)
@@ -569,6 +571,22 @@ describe('a damaged settings file', () => {
     expect(written()).toEqual(before)
     expect((await call(view, 'GET', '/sandboxes/p9m-a/egress', ALICE)).status).toBe(200)
   })
+  it('a repair tells every gateway, even when the never list it saves is the one in force', async () => {
+    writeSettings({ ...settings(), never: [] })
+    damage()
+    expect(settings().damaged).toBe(true)
+    gw.applyMode.mockClear()
+    expect((await call(putSettings, 'PUT', '/egress/settings', ADMIN, { base: [], never: [], new_mode: 'block', owners_may_monitor: true })).status).toBe(200)
+    expect(gw.applyMode.mock.calls.map(c => c[0]).sort()).toEqual(['p9m-a', 'p9m-b'])
+  })
+  it('a repair after a start with a damaged file (everything closed) tells every gateway', async () => {
+    _resetSettingsForTests()
+    damage()
+    expect(policyOf('p9m-a').never).toEqual(['0.0.0.0/0'])
+    gw.applyMode.mockClear()
+    expect((await call(putSettings, 'PUT', '/egress/settings', ADMIN, { base: [], never: [], new_mode: 'block', owners_may_monitor: true })).status).toBe(200)
+    expect(gw.applyMode.mock.calls.map(c => c[0]).sort()).toEqual(['p9m-a', 'p9m-b'])
+  })
   it('GET settings shows the problem and what is in force; a valid PUT repairs it, the only write then', async () => {
     writeSettings({ ...settings(), never: ['evil.example'] })
     damage()
@@ -595,6 +613,12 @@ describe('egress.request in the audit log: only when what was asked changes', ()
     await vi.waitFor(() => expect(asked()).toHaveLength(20))
     expect(asked()[0]).toMatchObject({ outcome: 'ok', detail: { host: 'api.example.org', reason: 'try 0', by: 'api' } })
   }, 60_000)
+  it('100 bodies that are not JSON or too large: no event', async () => {
+    for (let i = 0; i < 50; i++) expect((await call(requests, 'POST', '/sandboxes/p9m-a/egress/requests', bearer('p9m_scoped'), `not json ${i}`)).status).toBe(400)
+    for (let i = 0; i < 50; i++) expect((await call(requests, 'POST', '/sandboxes/p9m-a/egress/requests', bearer('p9m_scoped'), JSON.stringify({ host: 'x.example.org', reason: 'x'.repeat(70_000) }))).status).toBe(413)
+    await new Promise(r => setTimeout(r, 10))
+    expect(asked()).toEqual([])
+  })
   it('asked again after the owner refused it: a new event; at most 50 a day for a sandbox', async () => {
     for (let i = 0; i < 60; i++) {
       expect((await ask(bearer('p9m_scoped'), 'again.example.org', `reason ${i}`)).status).toBe(201)

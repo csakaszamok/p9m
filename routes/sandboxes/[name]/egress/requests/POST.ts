@@ -1,6 +1,7 @@
 import { request } from '../../../../../services/egress/actions'
 import { bodyOf, egressRoute } from '../../../../../services/egress/route'
 import { audited } from '../../../../../services/audit/audited'
+import { skipAuditEvent } from '../../../../../services/audit/context'
 
 export const openapi = {
   mcp: { name: 'request_sandbox_egress' },
@@ -25,7 +26,9 @@ export const openapi = {
 
 export default audited('POST sandboxes/[name]/egress/requests', async (req: Request): Promise<Response> =>
   egressRoute(req, 'open', async name => {
-    const out = request(name, await bodyOf(req))
+    // A body that is not one asks nothing: no event (an agent may send it in a loop)
+    const body = await bodyOf(req).catch(err => { skipAuditEvent(); throw err })
+    const out = request(name, body)
     if (out === 'limit') return Response.json({ error: 'Too many requests are open: wait for the owner to answer them' }, { status: 429 })
     return Response.json(out === 'allowed'
       ? { status: 'allowed', message: 'It is allowed already: try again.' }

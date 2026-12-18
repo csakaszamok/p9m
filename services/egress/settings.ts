@@ -66,7 +66,8 @@ const closedSettings = (): EgressSettings => ({ base: [], never: [], newMode: 'b
  * A damaged file (not JSON, not the shape, an entry writeSettings would refuse) opens nothing the admin closed: the
  * settings read last stay in force; without any (a start with a damaged file) every sandbox is refused everything. It
  * is not the defaults, as the plan once said: their empty never list and owners' monitor would open what the admin
- * closed. Saving the settings again repairs it.
+ * closed. A file gone after one was read (removed on the host) counts as damaged too; only a fresh install, no file
+ * and none read before, has the defaults. Saving the settings again repairs it.
  */
 function current(): Current {
   let st: fs.Stats | null = null
@@ -74,7 +75,11 @@ function current(): Current {
   const key = st ? `${file()}:${st.ino}:${st.size}:${st.mtimeMs}` : `${file()}:none`
   if (cache?.key === key) return cache
   let s: EgressSettings, damaged: string | null = null
-  if (!st) s = defaults()
+  if (!st && lastGood) {
+    damaged = 'the file is missing'
+    if (cache?.damaged !== damaged) console.error(`[egress] ${file()} is missing: the settings read last stay in force until it is saved again (Settings → Outgoing traffic)`)
+    s = lastGood
+  } else if (!st) s = defaults()
   else {
     try {
       if (!st.isFile() || st.size > MAX_FILE) throw new Error(`not a file of at most ${MAX_FILE} bytes`)
@@ -101,7 +106,7 @@ export function settings(): EgressSettings & { damaged?: true } {
 export function settingsProblem(): string | null {
   const c = current()
   if (!c.damaged) return null
-  return `The outgoing traffic settings (${file()}) are damaged (${c.damaged}): ${c.closed ? 'every connection of every sandbox is refused' : 'the settings read last are in force'} until they are saved again in Settings → Outgoing traffic. No rule can be changed meanwhile.`
+  return `The outgoing traffic settings (${file()}) are ${c.damaged === 'the file is missing' ? 'missing' : `damaged (${c.damaged})`}: ${c.closed ? 'every connection of every sandbox is refused' : 'the settings read last are in force'} until they are saved again in Settings → Outgoing traffic. No rule can be changed meanwhile.`
 }
 
 /** Throws, naming the entry, for anything decide could not read. */
@@ -203,4 +208,10 @@ export function policyOf(name: string, hostRanges: string[] = []): Policy {
     }
     return CLOSED
   }
+}
+
+/** Tests: as a fresh process, nothing read before. */
+export function _resetSettingsForTests(): void {
+  lastGood = null
+  cache = null
 }

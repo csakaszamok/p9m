@@ -237,6 +237,9 @@ export async function saveSettings(body: Record<string, unknown>): Promise<Array
   const never = Array.isArray(body.never) ? body.never.filter(n => !(typeof n === 'string' && fixed.includes(parseTarget(n)?.host ?? ''))) : body.never
   // A key no sandbox name can be (it has a slash)
   return serial('settings/', async () => {
+    // A repair: what the gateways were given came from what was in force meanwhile (CLOSED, after a start with a
+    // damaged file), whatever the never list now saved
+    const repair = settingsProblem() !== null
     const before = settings().never
     try {
       writeSettings({ base: body.base as string[], never: never as string[], newMode: body.new_mode as 'block' | 'monitor', ownersMayMonitor: body.owners_may_monitor as boolean })
@@ -246,7 +249,7 @@ export async function saveSettings(body: Record<string, unknown>): Promise<Array
     }
     const after = settings()
     addAuditDetail({ base: after.base.length, never: counted(after.never), new_mode: after.newMode, owners_may_monitor: after.ownersMayMonitor })
-    return JSON.stringify(before) === JSON.stringify(after.never) ? [] : applyAll()
+    return !repair && JSON.stringify(before) === JSON.stringify(after.never) ? [] : applyAll()
   })
 }
 

@@ -21,7 +21,7 @@ vi.spyOn(os, 'networkInterfaces').mockReturnValue({
   eth1: [{ address: '10.214.0.2', netmask: '255.255.0.0', family: 'IPv4', mac: '02:42:0a:d6:00:02', internal: false, cidr: '10.214.0.2/16' }],
 })
 
-const { settings, settingsProblem, writeSettings, policyOf, BASE_LIST } = await import('../../../services/egress/settings')
+const { settings, settingsProblem, writeSettings, policyOf, BASE_LIST, _resetSettingsForTests } = await import('../../../services/egress/settings')
 const { writeState } = await import('../../../services/egress/state')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 const { METADATA_RANGE, parseTarget } = await import('../../../services/egress/addresses')
@@ -33,6 +33,7 @@ const valid = { base: ['example.com'], never: ['evil.com'], newMode: 'block' as 
 
 beforeEach(() => {
   fs.rmSync(path.join(root, 'data'), { recursive: true, force: true })
+  _resetSettingsForTests()
   fs.rmSync(path.join(root, 'sandboxes'), { recursive: true, force: true })
   fs.mkdirSync(sbx, { recursive: true })
   fs.writeFileSync(path.join(sbx, 'docker-compose.yml'), 'services: {}\n')
@@ -72,6 +73,20 @@ describe('settings', () => {
     log.mockRestore()
     writeSettings(valid)
     expect(settings()).toEqual(valid)
+    expect(settingsProblem()).toBeNull()
+  })
+  it('a file removed after it was read: what was read stays in force, said missing; a fresh install has the defaults', () => {
+    writeSettings({ ...valid, ownersMayMonitor: false })
+    expect(settings()).toEqual({ ...valid, ownersMayMonitor: false })
+    fs.rmSync(file)
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(settings()).toEqual({ ...valid, ownersMayMonitor: false, damaged: true })
+    expect(settingsProblem()).toMatch(/missing.*the settings read last are in force/)
+    expect(policyOf('p9m-a').never).toContain('evil.com')
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('missing'))
+    log.mockRestore()
+    _resetSettingsForTests()
+    expect(settings()).toEqual({ base: BASE_LIST, never: [], newMode: 'block', ownersMayMonitor: true })
     expect(settingsProblem()).toBeNull()
   })
   it('a start with a damaged file: every sandbox is refused everything until it is saved', async () => {
