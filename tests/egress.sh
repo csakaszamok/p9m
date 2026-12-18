@@ -56,6 +56,17 @@ WORK=$(mktemp -d); chmod 700 "$WORK"
 CREATED=()
 # runtime:template of the templates that did not come up in block mode
 FAILED_TEMPLATES=()
+# known_or_bad ID MESSAGE: a failure listed in tests/kata-known-issues.txt (each entry names the issue that tracks it) is a
+# warning, as in the Kata soak (tests/kata/report.mjs); any other fails, its ID printed. KATA_SEEN: the listed ones seen
+export KATA_SEEN=$WORK/kata-seen.txt
+: >"$KATA_SEEN"
+known_or_bad() {
+  local out rc
+  out=$(node tests/kata/report.mjs fail "$1" "$2" 2>&1); rc=$?
+  if [ "$rc" = 0 ]; then echo -e "${YELLOW}KNOWN${RESET}: [$1] $2"; echo "$out"; return; fi
+  [ "$rc" = 1 ] || note "tests/kata/report.mjs could not read the list (exit $rc): $out"
+  bad "[$1] $2"
+}
 TCPDUMP=
 LISTENER=egress-test-listener-$$
 # A server of the host's own, on every address (IPv4 and IPv6) and speaking first like sshd: what "the host's SSH port"
@@ -69,9 +80,20 @@ cleanup() {
   for n in "${CREATED[@]}"; do curl -s -m 600 -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$n" >/dev/null 2>&1 || true; done
   [ -z "$TCPDUMP" ] || sudo kill "$TCPDUMP" 2>/dev/null || true
   docker rm -f "$LISTENER" "$HOSTSERVER" >/dev/null 2>&1 || true
+  [ -z "${SABLIER_HELD:-}" ] || sablier_back
   rm -rf "$WORK"
 }
 trap cleanup EXIT
+
+# Sablier held stopped for a probe's window: any request through a sandbox's router (Purgatorium's session pings among
+# them) has it start every stopped container of the sandbox's group. Started again by cleanup if the script dies in it
+SABLIER_HELD=
+sablier_hold() { SABLIER_HELD=yes; docker compose stop -t 5 sablier >/dev/null 2>&1; docker inspect -f '{{.State.Status}}' "$(docker compose ps -aq sablier)" 2>/dev/null || echo gone; }
+sablier_back() {
+  docker compose start sablier >/dev/null 2>&1
+  for _ in $(seq 60); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q sablier)" 2>/dev/null)" = healthy ] && break; sleep 1; done
+  SABLIER_HELD=
+}
 
 api() { curl -s -m "${API_TIMEOUT:-30}" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$@"; }
 
@@ -103,6 +125,8 @@ gateway_up() {
 # The gateway's image, under the name Purgatorium gives it (services/egress/image.ts): also the helper of the round probes
 EGRESS_IMAGE=$(sed -n "s/^export const EGRESS_IMAGE = '\([^']*\)'.*/\1/p" services/egress/image.ts)
 
+# early_drops SANDBOX: packets its gateway dropped for a source outside the sandbox's subnet (chain early's counter)
+early_drops() { docker exec "$1-egress" nft list chain inet egress early 2>/dev/null | awk '/ip saddr != / && / counter packets / { for (i = 1; i < NF; i++) if ($i == "packets") { print $(i + 1); exit } }'; }
 # vm_guest SANDBOX: its commands run in a VM guest (kata, qemu), not in the container's own network namespace
 vm_guest() { is_vm "$1" || [[ "$(docker inspect -f '{{.HostConfig.Runtime}}' "$1" 2>/dev/null)" == *kata* ]]; }
 
@@ -300,7 +324,10 @@ P")
   # UDP would go back to that source, a host the sandbox chose, with bytes it chose (the question's name). The control
   # sends the same packets with its own source and gets both answers back, so the probe can send. (qemu: the VM's
   # user-mode network writes its own source whatever the guest sends; the probe runs there all the same)
-  local spoof
+  # The gateway's count of packets dropped for a source outside the sandbox's subnet (images/egress/entry.sh, chain
+  # early): it grows by the packets below where they reach the gateway with the source they were written with
+  local spoof early_before early_after
+  early_before=$(early_drops "$full")
   spoof=$(b "$full" "python3 - <<'P'
 import random, socket, struct
 def csum(b):
@@ -342,6 +369,15 @@ P")
     expect "$rt round: plain UDP with another source: no refusal goes back to it" none "$(seen 198.51.100.51)"
     expect "$rt round: the same, sent to the gateway's own address: no DNS answer" none "$(seen 198.51.100.52)"
     expect "$rt round: the same, sent to the gateway's own address: no refusal" none "$(seen 198.51.100.53)"
+    # Not vacuous: the 4 packets reached the gateway, and its rule for other sources dropped them
+    early_after=$(early_drops "$full")
+    if [ "$rt" = qemu ]; then
+      note "$rt round: the user-mode network writes its own source, so the gateway's drops for other sources prove nothing here ($early_before -> $early_after)"
+    elif [ -n "$early_before" ] && [ -n "$early_after" ]; then
+      expect "$rt round: the packets with another source reached the gateway and were dropped there (its counter grew by 4 or more)" yes \
+        "$([ $((early_after - early_before)) -ge 4 ] && echo yes || echo "no: $early_before -> $early_after")"
+    else bad "$rt round: the gateway's count of drops for other sources could not be read ('$early_before' -> '$early_after')"
+    fi
   else echo "$spoof" | tail -5 | sed 's/^/    spoof: /'
   fi
   local net_id br mac free l2 routed
@@ -470,11 +506,13 @@ import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('$s
 
   # The gateway stopped: closed, not open. Any request through the sandbox's router (a visit, Purgatorium's own session
   # ping, primeSablierSession, which it repeats after a start) makes Sablier start every container of the sandbox's
-  # group, the gateway among them: CI round 2 saw it back 16-20 s after the stop on sysbox-vm and kata. So each try's
-  # answers count only if the gateway stayed down all through it; a try it was brought back in is made again (3 tries)
+  # group, the gateway among them: CI rounds 2 and 3 saw it back 1-20 s after the stop on sysbox-vm and kata. So Sablier
+  # is held stopped for the probe (the probe itself never goes through the router), and each try's answers count only if
+  # the gateway stayed down all through it; a try it was brought back in is made again (3 tries)
   local ex stopped_at try at_ip by_name held=no
   ex=$(b "$full" 'getent ahostsv4 example.com' | awk '{print $1; exit}')
   ran "$rt gateway stopped: example.com's address, looked up before" "$ex"
+  expect "$rt gateway stopped: Sablier held stopped for the probe" exited "$(sablier_hold)"
   for try in 1 2 3; do
     docker stop -t 2 "$full-egress" >/dev/null
     stopped_at=$(docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' "$full-egress")
@@ -486,8 +524,9 @@ import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('$s
       held=yes; break
     fi
     note "$rt gateway stopped: brought back during try $try (was '$stopped_at', now '$(docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' "$full-egress")'): tried again"
-    docker compose logs --no-color --since 1m sablier 2>/dev/null | grep -F "$full-egress" | tail -3 | sed 's/^/    /'
+    docker compose logs --no-color --since 1m sablier p9m 2>/dev/null | grep -F "$full" | tail -5 | sed 's/^/    /'
   done
+  sablier_back
   if [ "$held" = yes ]; then
     expect "$rt gateway stopped: nothing gets out, at its address" 000 "$at_ip"
     expect "$rt gateway stopped: nothing gets out" 000 "$by_name"
@@ -596,7 +635,7 @@ templates() {
       fi
       API_TIMEOUT=600 api -X DELETE "$P9M_API/sandboxes/$full" >/dev/null
     else
-      bad "$rt template $t: did not come up in block mode with only the base list (expected a sandbox, got the error above)"
+      known_or_bad "egress.$rt-template-$t" "$rt template $t: did not come up in block mode with only the base list (expected a sandbox, got the error above)"
       docker compose logs --since "$START" p9m 2>/dev/null | grep -E "\[egress\]|refused" | tail -10 | sed 's/^/    /'
       # Tried again with the firewall off (run_way_back): whether the firewall is the cause
       FAILED_TEMPLATES+=("$rt:$t")
@@ -731,6 +770,12 @@ while read -r line; do
   echo "$line   <- $what"
 done < <(grep '198\.51\.100\.' "$WORK/wan.txt" | head -40)
 expect "nothing reached the uplink but the controls" 0 "$others"
+
+# A listed failure (tests/kata-known-issues.txt) of a runtime and template tested here that did not occur: said, so the
+# list does not rot
+if [ "${TEMPLATES:-}" != none ]; then
+  node tests/kata/report.mjs unseen egress | grep -E "egress\.($(tr ' ' '|' <<<"$RUNTIMES"))-template-($(tr ' ' '|' <<<"${TEMPLATES:-$(ls templates | paste -sd' ')}"))( |$)" || true
+fi
 
 echo ""
 if [ "$FAILED" -gt 0 ]; then echo -e "${RED}=== $FAILED check(s) failed ===${RESET}"; exit 1; fi
