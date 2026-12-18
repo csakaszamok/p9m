@@ -34,7 +34,8 @@ jobs:
   e2e:
     if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'e2e') && (github.event.action != 'labeled' || github.event.label.name == 'e2e'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # The load measurement (tests/egress-load.sh) alone takes longer than a shard
+    timeout-minutes: ${{ inputs.only == 'egress-load.sh' && 130 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -204,6 +205,13 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'egress.sh'
         timeout-minutes: 60
         run: RUNTIMES="sysbox sysbox-vm" bash tests/egress.sh
+
+      # Only by hand (inputs.only), never in the shards: a measurement, not a test. N sandboxes with their gateways, then
+      # the same with "No gateway"; the table it prints goes to the job's summary (docs/egress.md, Load)
+      - name: tests/egress-load.sh (the egress firewall's load, with and without the gateway)
+        if: inputs.only == 'egress-load.sh'
+        timeout-minutes: 100
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/egress-load.sh
 
       - name: tests/isolation.sh (one sandbox's apps cannot reach another's)
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'isolation.sh'
