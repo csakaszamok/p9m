@@ -60,7 +60,7 @@
   const live = (key, text) => `<span data-egress-live="${esc(key)}">${esc(text)}</span>`
   const attrs = t => `data-host="${esc(t.host)}"${t.port === undefined || t.port === null ? '' : ` data-port="${esc(t.port)}"`}`
   /** sandbox: on the admin's page, the line's (a name SANDBOX matched); in a panel, the one shown */
-  const button = (act, t, label, cls = 'link', sandbox = null) => `<button type="button" class="${cls}"${sandbox ? ` data-sandbox="${esc(sandbox)}"` : ''} data-egress-act="${act}"${t ? ` ${attrs(t)}` : ''}>${label}</button>`
+  const button = (act, t, label, cls = 'link', sandbox = null, extra = '') => `<button type="button" class="${cls}"${sandbox ? ` data-sandbox="${esc(sandbox)}"` : ''} data-egress-act="${act}"${t ? ` ${attrs(t)}` : ''}${extra}>${label}</button>`
 
   /** A waiting line's address, count, when, and the reason it was asked for with, as text */
   function lineText(w, now) {
@@ -76,7 +76,9 @@
     if (w.needs === 'admin' && !may.admin) return `<span class="egress-needs">needs an admin</span> ${button('ask', w, 'Ask')} ${refuse}`
     // A folded line is many names: each is allowed on its own (+ Add), or the pattern
     if (w.folded !== undefined) return refuse
-    return `${button('allow', w, 'Allow', 'link', sandbox)} ${button('hour', w, '1 hour', 'link', sandbox)} ${refuse}`
+    // An admin allowing a name refused as private: through the dialog, which says what such an entry opens
+    const confirm = w.needs === 'admin' && may.admin && ipv4(w.host) === null ? ' data-confirm="name"' : ''
+    return `${button('allow', w, 'Allow', 'link', sandbox, confirm)} ${button('hour', w, '1 hour', 'link', sandbox, confirm)} ${refuse}`
   }
 
   function waitingSection(v, ctx) {
@@ -225,14 +227,18 @@
   }
 
   const radio = (value, label, on) => `<label class="check"><input type="radio" name="for" value="${value}"${on ? ' checked' : ''}> ${label}</label>`
-  /** The Allow dialog's fields. t: the waiting line ({host, port?}), or null for + Add (the host to type). */
-  function allowDialog(t, { hour = false } = {}) {
+  /**
+   * The Allow dialog's fields. t: the waiting line ({host, port?}), or null for + Add (the host to type). privateName:
+   * an admin allowing a name refused as private, whose entry opens what the name resolves to (decide.ts, step 2).
+   */
+  function allowDialog(t, { hour = false, privateName = false } = {}) {
     const what = t
       ? `<p><code>${esc(target(t))}</code></p><input type="hidden" name="host" value="${esc(t.host)}">${t.port === undefined || t.port === null ? '' : `<input type="hidden" name="port" value="${esc(t.port)}">`}`
       : '<label>Name, address or range<input name="host" required maxlength="300" placeholder="api.example.com, *.example.com, 203.0.113.0/24" autocomplete="off" spellcheck="false"></label>'
     const port = t && t.port !== undefined && t.port !== null ? '<p class="muted">That port only.</p>'
       : '<label>Port <small class="muted">empty: 80 and 443</small><input name="port" type="number" min="1" max="65535" value="" placeholder="80 and 443" inputmode="numeric"></label>'
-    return `<h2>${t ? 'Allow' : 'Allow an address'}</h2>${what}${port}<div class="egress-for">${radio('', 'Until removed', !hour)}${radio('1h', 'For 1 hour', hour)}</div>`
+    const note = t && privateName ? `<p class="muted">An admin's entry for a name opens whatever private address this name resolves to, now or later, on this port${t.port === undefined || t.port === null ? ' (80 and 443)' : ''}.</p>` : ''
+    return `<h2>${t ? 'Allow' : 'Allow an address'}</h2>${what}${port}${note}<div class="egress-for">${radio('', 'Until removed', !hour)}${radio('1h', 'For 1 hour', hour)}</div>`
   }
   /** The dialog's fields as POST /sandboxes/:name/egress/entries takes them, or what is wrong. */
   function allowBody(f) {

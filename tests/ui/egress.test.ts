@@ -96,6 +96,20 @@ describe('the Outgoing tab, as the spec sketches it', () => {
     // + Add: the host to type
     expect(E.allowDialog(null)).toMatch(/<input[^>]*name="host"[^>]*required/)
   })
+  // M2: an admin's entry for a name opens whatever private address it resolves to, now or later, on that port
+  it("the admin's Allow on a waiting name that needs an admin goes through the dialog, which says what the name opens", () => {
+    const db = { host: 'db.corp.example', port: 5432, count: 3, first: at(1000), last: at(10), needs: 'admin' }
+    const line = lineOf(tab(view({ waiting: [db], may: ADMIN })), 'db.corp.example')
+    expect(line).toMatch(/data-egress-act="allow"[^>]*data-confirm="name"/)
+    const dialog = plain(E.allowDialog({ host: 'db.corp.example', port: 5432 }, { privateName: true }))
+    expect(dialog).toMatch(/opens whatever private address this name resolves to, now or later, on this port/)
+    expect(plain(E.allowDialog({ host: 'db.corp.example', port: 5432 }))).not.toMatch(/whatever private address/)
+    // An address, a line an owner may allow, or the owner's own view: no such note
+    const ip = lineOf(tab(view({ waiting: [{ ...db, host: '10.2.0.15' }], may: ADMIN })), '10.2.0.15')
+    expect(ip).not.toContain('data-confirm')
+    const pub = lineOf(tab(view({ waiting: [{ ...db, needs: 'owner' }], may: ADMIN })), 'db.corp.example')
+    expect(pub).not.toContain('data-confirm')
+  })
   it('the dialog\'s fields read back as the entry POST sends', () => {
     expect(E.allowBody({ host: 'registry.example.org', port: '', for: '' })).toEqual({ entries: [{ host: 'registry.example.org' }] })
     expect(E.allowBody({ host: ' a.test ', port: '8443', for: '1h' })).toEqual({ entries: [{ host: 'a.test', port: 8443 }], for: '1h' })

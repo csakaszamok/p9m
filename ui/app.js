@@ -1496,7 +1496,7 @@ async function egressAct(b, name) {
       await redraw(r.warning ? { warning: r.warning } : {})
     } catch (e) { await redraw({ error: e.message }) }
   }
-  const allowing = (body, hour) => egressDialog(P9mEgress.allowDialog(body, { hour }), 'Allow', async f => {
+  const allowing = (body, hour, privateName = false) => egressDialog(P9mEgress.allowDialog(body, { hour, privateName }), 'Allow', async f => {
     const out = P9mEgress.allowBody(f)
     if (out.error) return out.error
     await api(`${egressPath(name)}/entries`, { method: 'POST', body: JSON.stringify(out) })
@@ -1505,9 +1505,11 @@ async function egressAct(b, name) {
   switch (b.dataset.egressAct) {
     case 'allow': case 'hour': {
       const hour = b.dataset.egressAct === 'hour'
-      // A line with a port opens exactly that; a name asks for the port (empty: 80 and 443)
-      if (t.port !== undefined) return call('POST', '/entries', { entries: [t], ...(hour ? { for: '1h' } : {}) })
-      return allowing(t, hour)
+      // A line with a port opens exactly that; a name asks for the port (empty: 80 and 443). A name refused as private,
+      // allowed by an admin: through the dialog, which says that the entry opens what the name resolves to
+      const privateName = b.dataset.confirm === 'name'
+      if (t.port !== undefined && !privateName) return call('POST', '/entries', { entries: [t], ...(hour ? { for: '1h' } : {}) })
+      return allowing(t, hour, privateName)
     }
     case 'add': return allowing(null, false)
     case 'refuse': return call('POST', '/refuse', t)
