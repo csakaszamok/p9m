@@ -138,9 +138,15 @@ export async function isEgressNet(network: { name: string; labels: Labels }, hos
  */
 export const isGateway = (labels: Labels, image: unknown): boolean => labels[PROJECT] !== undefined && image === EGRESS_IMAGE
 
-/** egress-net holds the gateways only; a gateway is on egress-net and its own sandbox's networks, nowhere else. */
+/** egress-net holds the gateways only; a gateway is made on egress-net and its own sandbox's networks, nowhere else. */
 export const gatewayMayJoin = (gateway: boolean, egress: boolean, network: Labels, container: Labels): boolean =>
   gateway ? egress || (network[PROJECT] !== undefined && network[PROJECT] === container[PROJECT]) : !egress
+
+/**
+ * A network connect or disconnect. Compose makes the gateway with both its networks in one create and never connects
+ * it: one would only take it off its sandbox's network or put it beside another. Nothing is connected to egress-net.
+ */
+export const mayConnect = (gateway: boolean, egress: boolean): boolean => !gateway && !egress
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Reading an object field by field
@@ -274,11 +280,14 @@ async function checkGatewayCreate(body: Obj, labels: Labels, host: Host): Promis
       return v
     },
     HostConfig: object({
-      // Its own sandbox's envoy.yaml, and nothing over its files
+      // Its own sandbox's envoy.yaml, and nothing over its files: the working directory compose writes must be its
+      // project's own sandbox directory (<sandboxes>/<owner>/<project>), so the file is that project's
       Binds: async (v, at) => {
         if (isEmpty(v)) return undefined
         const sandboxes = await host.hostSandboxesDir()
-        const own = sandboxes && `${sandboxes}${labels[WORKING_DIR].slice(host.sandboxesDir.length)}/envoy.yaml`
+        const dir = labels[WORKING_DIR].slice(host.sandboxesDir.length + 1).split('/')
+        const projectDir = dir.length === 2 && dir[1] === labels[PROJECT] ? `/${dir.join('/')}` : null
+        const own = sandboxes && projectDir && `${sandboxes}${projectDir}/envoy.yaml`
         const bind = Array.isArray(v) && v.length === 1 ? parseBind(v[0]) : null
         if (!own || !bind || hostPath(bind.source) !== own || bind.target !== GATEWAY_FILE || bind.options.join() !== 'ro') throw new Refused('gateway', at)
         await allowedBind(bind.source, true, host, at)

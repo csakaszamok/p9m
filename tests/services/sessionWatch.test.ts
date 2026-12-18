@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createSessionWatch, longStopped, startNeverSleeping, COMPANION_GRACE_MS, PARTIAL_TRIES, type SessionWatchDeps } from '../../services/sessionWatch'
+import { createSessionWatch, longStopped, startNeverSleeping, companionsOf, COMPANION_GRACE_MS, PARTIAL_TRIES, type SessionWatchDeps } from '../../services/sessionWatch'
 
 const STARTED = '2026-10-09T08:09:29Z'
 /** The containers of p9m-a, each with its session */
@@ -11,6 +11,7 @@ function watch(over: Partial<SessionWatchDeps> = {}) {
     sessions: vi.fn(async () => new Map<string, Set<string>>()),
     prime: vi.fn(async () => true),
     stoppedCompanions: vi.fn(async () => []),
+    hasGateway: vi.fn(async () => false),
     heal: vi.fn(async () => {}),
     stoppedNeverSleep: vi.fn(async () => []),
     start: vi.fn(async () => {}),
@@ -278,5 +279,32 @@ describe('startNeverSleeping (the session watch\'s start)', () => {
     start.mockRejectedValueOnce(new Error('boom'))
     await expect(startNeverSleeping('p9m-w', start)).rejects.toThrow('boom')
     expect(startInProgress('p9m-w')).toBe(false)
+  })
+})
+
+// The egress gateway sleeps and wakes with its sandbox (its Sablier labels): one of the sandbox's members when it has one
+describe('session watch: the egress gateway is one of the members', () => {
+  const GATED = new Set([...WHOLE, 'p9m-a-egress'])
+  it('a sandbox with a gateway: its session covers the gateway too, or it is opened again', async () => {
+    const { deps, w } = watch({ hasGateway: vi.fn(async () => true), sessions: vi.fn(async () => new Map([['p9m-a', WHOLE]])) })
+    await w.runOnce()
+    await w.runOnce()
+    expect(deps.prime).toHaveBeenCalledWith('p9m-a')
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('only a part'))
+  })
+  it('a sandbox with a gateway whose session covers all of it is left alone', async () => {
+    const { deps, w } = watch({ hasGateway: vi.fn(async () => true), sessions: vi.fn(async () => new Map([['p9m-a', GATED]])) })
+    await w.runOnce()
+    await w.runOnce()
+    expect(deps.prime).not.toHaveBeenCalled()
+  })
+  it('a sandbox without one is whole without it', async () => {
+    const { deps, w } = watch({ sessions: vi.fn(async () => new Map([['p9m-a', WHOLE]])) })
+    await w.runOnce()
+    await w.runOnce()
+    expect(deps.prime).not.toHaveBeenCalled()
+  })
+  it('the companions started again when stopped for long: frps, socat and the gateway (a missing one is not counted)', () => {
+    expect(companionsOf('p9m-a')).toEqual(['p9m-a-frps', 'p9m-a-socat', 'p9m-a-egress'])
   })
 })

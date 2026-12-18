@@ -74,6 +74,13 @@ jobs:
           sudo apt-get install -y -q jq "./$deb"
           docker info --format '{{json .Runtimes}}' | jq -e 'has("sysbox-runc")'
 
+      # The egress gateway's image, from this checkout, under the name Purgatorium gives its gateways (EGRESS_IMAGE)
+      - name: Build the egress gateway's image
+        run: |
+          image=$(sed -n "s/^export const EGRESS_IMAGE = '\(.*\)'$/\1/p" services/egress/image.ts)
+          [ -n "$image" ]
+          docker build -q -t "$image" images/egress
+
       - name: Start the stack (DEFAULT_RUNTIME=sysbox)
         run: |
           cat > .env <<EOF
@@ -191,6 +198,16 @@ jobs:
       - name: tests/export-app.sh (a sandbox's app restored on a plain Docker)
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'export-app.sh'
         run: bash tests/export-app.sh
+
+      # Its sandboxes go out only through their gateways; it stops and starts Purgatorium
+      - name: tests/egress.sh (a new sandbox goes out only through its egress gateway)
+        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'egress.sh'
+        timeout-minutes: 60
+        run: RUNTIMES="sysbox sysbox-vm" bash tests/egress.sh
+
+      - name: tests/isolation.sh (one sandbox's apps cannot reach another's)
+        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'isolation.sh'
+        run: bash tests/isolation.sh
 
       # It sets P9M_CLAUDE_CODE_IMAGE in .env (the image it builds), and puts .env back at the end
       - name: tests/vm-runtime.sh (a VM sandbox without Docker - SSH, a systemd service, declared ports, sleep and wake, image migration, archive)

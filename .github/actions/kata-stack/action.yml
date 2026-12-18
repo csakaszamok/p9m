@@ -52,6 +52,14 @@ runs:
         fi
         docker info --format '{{json .Runtimes}}' | jq -e 'has("kata")'
 
+    # The egress gateway's image, from this checkout, under the name Purgatorium gives its gateways (EGRESS_IMAGE)
+    - name: Build the egress gateway's image
+      shell: bash
+      run: |
+        image=$(sed -n "s/^export const EGRESS_IMAGE = '\(.*\)'$/\1/p" services/egress/image.ts)
+        [ -n "$image" ]
+        docker build -q -t "$image" images/egress
+
     - name: Start the stack (DEFAULT_RUNTIME=kata)
       shell: bash
       env:

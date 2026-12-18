@@ -106,6 +106,12 @@ export function addressesOf(name: string): { gateway: string; socat: string } | 
   return dir ? composeOf(dir)?.addresses ?? null : null
 }
 
+/** The sandbox's gateway address on egress-net, from its compose file; null when it has no gateway. */
+export function gatewayOf(name: string): string | null {
+  const dir = sandboxDir(name)
+  return dir ? composeOf(dir)?.egress ?? null : null
+}
+
 /** The first address from <EGRESS_NET>.1.0 up that no compose file holds; the caller holds sandbox.ts's subnetLock. */
 export function freeEgressIp(): string {
   const n = egressNet()

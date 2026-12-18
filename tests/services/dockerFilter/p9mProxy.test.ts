@@ -269,23 +269,21 @@ describe('p9m socket: whose container, volume, network', () => {
     expect(docker.seen).toEqual([])
   })
 
-  it('egress-net: read, and joined by a gateway only; the gateway joins nothing but it and its sandbox\'s network', async () => {
+  // Compose makes the gateway with both networks in one create and never connects it
+  it('egress-net: read only; a gateway is never connected or disconnected, nothing is connected to egress-net', async () => {
     const docker = await fakeDocker()
     const f = await filter(docker)
     // compose looks up an external network before it starts the stack
     expect((await call(f.at, 'GET', '/networks/egress-net')).status).toBe(200)
-    expect((await call(f.at, 'POST', '/networks/egress-net/connect', { Container: 'p9m-abc-egress', EndpointConfig: { IPAMConfig: { IPv4Address: '10.214.1.0' } } })).status).toBe(200)
-    expect((await call(f.at, 'POST', '/networks/p9m-abc_default/connect', { Container: 'p9m-abc-egress' })).status).toBe(200)
-    expect((await call(f.at, 'POST', '/networks/egress-net/disconnect', { Container: 'p9m-abc-egress' })).status).toBe(200)
-    expect(docker.seen.map(s => `${s.method} ${s.url} ${s.body}`)).toEqual([
-      `GET /networks/${ID('6')} `,
-      `POST /networks/${ID('6')}/connect ${JSON.stringify({ Container: ID('f'), EndpointConfig: { IPAMConfig: { IPv4Address: '10.214.1.0' } } })}`,
-      `POST /networks/${ID('9')}/connect ${JSON.stringify({ Container: ID('f') })}`,
-      `POST /networks/${ID('6')}/disconnect ${JSON.stringify({ Container: ID('f') })}`,
-    ])
+    expect(docker.seen.map(s => `${s.method} ${s.url} ${s.body}`)).toEqual([`GET /networks/${ID('6')} `])
     docker.seen.length = 0
+    expect((await call(f.at, 'POST', '/networks/egress-net/connect', { Container: 'p9m-abc-egress', EndpointConfig: { IPAMConfig: { IPv4Address: '10.214.1.0' } } })).status).toBe(403)
+    expect((await call(f.at, 'POST', '/networks/p9m-abc_default/connect', { Container: 'p9m-abc-egress' })).status).toBe(403)
+    expect((await call(f.at, 'POST', '/networks/egress-net/disconnect', { Container: 'p9m-abc-egress' })).status).toBe(403)
+    expect((await call(f.at, 'POST', '/networks/p9m-abc_default/disconnect', { Container: 'p9m-abc-egress' })).status).toBe(403)
     for (const container of ['p9m-abc', 'p9m-abc-fake', 'p9m-egress-helper', 'p9m-restic-1', 'nextcloud']) {
       expect((await call(f.at, 'POST', '/networks/egress-net/connect', { Container: container })).status, container).toBe(403)
+      expect((await call(f.at, 'POST', '/networks/egress-net/disconnect', { Container: container })).status, container).toBe(403)
     }
     expect((await call(f.at, 'POST', '/networks/traefik-net/connect', { Container: 'p9m-abc-egress' })).status).toBe(403)
     expect((await call(f.at, 'DELETE', '/networks/egress-net')).status).toBe(403)

@@ -30,12 +30,29 @@ export function parseCapabilities(raw: unknown, runtimeName: string): RuntimeCap
   return { docker, apps: apps as RuntimeCapabilities['apps'] }
 }
 
+/** A runtime file's `egress` block: the network its sandboxes are put on behind their egress gateway. */
+export interface RuntimeEgress {
+  /** macvlan: internal, no parent (no interface of the host on it); bridge: without the host's address (qemu) */
+  network: 'macvlan' | 'bridge'
+}
+
+/** A runtime file's `egress` block; undefined without one (its sandboxes get no gateway); throws on one that cannot be. */
+export function parseEgress(raw: unknown, runtimeName: string): RuntimeEgress | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`Runtime ${runtimeName}: egress must be a map`)
+  const network = (raw as { network?: unknown }).network
+  if (network !== 'macvlan' && network !== 'bridge') throw new Error(`Runtime ${runtimeName}: egress network must be macvlan or bridge`)
+  return { network }
+}
+
 /** How a sandbox runs: runtimes/<name>.yaml. */
 export interface SandboxRuntime {
   name: string
   description: string
   /** What its sandboxes provide (Docker and labels when the file has no block) */
   capabilities: RuntimeCapabilities
+  /** Its sandboxes go out through an egress gateway (when the firewall is on); none without the block */
+  egress?: RuntimeEgress
   /** The sandbox's own compose file: the DinD container, frps, socat, Traefik and Sablier labels. */
   docker_compose: Record<string, unknown>
   /** Extra dockerd settings merged into the generated daemon.json (e.g. TLS for images that run plain `dockerd`). */
@@ -47,11 +64,13 @@ const defaultDir = () => process.env.RUNTIMES_DIR ?? '/app/runtimes'
 export function loadRuntime(name: string, dir = defaultDir()): SandboxRuntime {
   const file = path.join(dir, `${name}.yaml`)
   if (!CATALOG_NAME.test(name) || !fs.existsSync(file)) throw new Error(`Runtime not found: ${name}`)
-  const r = (yaml.load(fs.readFileSync(file, 'utf8')) ?? {}) as Partial<Omit<SandboxRuntime, 'capabilities'>> & { capabilities?: unknown }
+  const r = (yaml.load(fs.readFileSync(file, 'utf8')) ?? {}) as Partial<Omit<SandboxRuntime, 'capabilities' | 'egress'>> & { capabilities?: unknown; egress?: unknown }
+  const egress = parseEgress(r.egress, name)
   return {
     name,
     description: r.description ?? name,
     capabilities: parseCapabilities(r.capabilities, name),
+    ...(egress ? { egress } : {}),
     docker_compose: r.docker_compose ?? {},
     ...(r.daemon_json ? { daemon_json: r.daemon_json } : {}),
   }

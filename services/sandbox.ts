@@ -49,12 +49,20 @@ import { markSleptByHand } from './sleptByHand'
 import { LOCK_FILE, LockedError, lockOf, markAsleepNow } from './lock'
 import { lockWatch } from './lockWatch'
 import { addAuditDetail } from './audit/context'
+import { applyMode, egressActive, egressNet, forgetGateways, freeEgressIp } from './egress/gateways'
+import { withGateway } from './egress/compose'
+import { writeState } from './egress/state'
+import { settings as egressSettings } from './egress/settings'
+import { forget as forgetSeen } from './egress/seen'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
 const HOST_KEY_FILES = ['ed25519', 'ecdsa', 'rsa'].flatMap(t => [`ssh_host_${t}_key`, `ssh_host_${t}_key.pub`])
 
 /** CoreDNS's config for a runtime with a dns service (Kata): everything to Docker's embedded DNS, briefly cached. */
 export const COREFILE = '.:53 {\n  forward . 127.0.0.11\n  cache 5\n  errors\n}\n'
+
+/** Behind the egress gateway: a refusal is not cached, so a name allowed a moment later resolves at the next try. */
+export const GATEWAY_COREFILE = '.:53 {\n  forward . 127.0.0.11\n  cache 5 {\n    disable denial\n  }\n  errors\n}\n'
 
 // One subnet allocation at a time, from reading the used subnets until the new compose file names its own: the
 // per-name create lock (markCreating) lets two different names through together, and both took the same block
@@ -343,9 +351,12 @@ export const sandboxService = {
 
     const services = (runtime.docker_compose.services ?? {}) as Record<string, unknown>
     const hasFrps = 'frps' in services
-    // Its own subnet (Kata: the dns service's fixed address). Asked here too, before anything is written, so a full
-    // pool leaves no half-made sandbox directory; the block itself is taken under the lock below
-    const needsSubnet = JSON.stringify(runtime.docker_compose).includes('${subnet}')
+    // Out through an egress gateway: the firewall is on (Purgatorium is on egress-net) and the runtime says on what
+    // network. Otherwise the sandbox is made as it was before the firewall
+    const egress = runtime.egress && egressActive() ? runtime.egress : null
+    // Its own subnet (Kata: the dns service's fixed address; the gateway's /28). Asked here too, before anything is
+    // written, so a full pool leaves no half-made sandbox directory; the block itself is taken under the lock below
+    const needsSubnet = egress !== null || JSON.stringify(runtime.docker_compose).includes('${subnet}')
     if (needsSubnet) await freeSubnet()
 
     // <raw>-docker.<domain>: where a Docker CLI reaches this dockerd through the gateway (TLS passed through)
@@ -385,7 +396,13 @@ export const sandboxService = {
     const frpToken = crypto.randomBytes(16).toString('hex')
     const frpsApiPassword = newFrpsApiPassword()
     if (hasFrps) fs.writeFileSync(`${dir}/frps.toml`, frpsToml(frpToken, frpsApiPassword))
-    if ('dns' in services) fs.writeFileSync(`${dir}/Corefile`, COREFILE)
+    if ('dns' in services) fs.writeFileSync(`${dir}/Corefile`, egress ? GATEWAY_COREFILE : COREFILE)
+    if (egress) {
+      // Its rules, then Envoy's file from them: both there before the gateway's container is made (a bind of a file
+      // that is not there would be made a directory)
+      writeState(name, { mode: egressSettings().newMode, baseList: true, gateway: true, entries: [] })
+      await applyMode(name)
+    }
 
     const vars: Record<string, string> = {
       name,
@@ -431,11 +448,17 @@ export const sandboxService = {
     const runtimeCompose = withLogLimits((await startIntervalSupported()) ? runtime.docker_compose : withoutStartInterval(runtime.docker_compose))
     // What the runtime provides goes with the sandbox (capabilitiesOf reads it from here)
     stampCapabilities(runtimeCompose, runtime.capabilities)
-    const writeCompose = () => fs.writeFileSync(`${dir}/docker-compose.yml`, applyVars(runtimeCompose, vars))
+    const writeCompose = (compose = runtimeCompose) => fs.writeFileSync(`${dir}/docker-compose.yml`, applyVars(compose, vars))
     if (needsSubnet) {
       await subnetLock(async () => {
-        Object.assign(vars, await freeSubnet())
-        writeCompose()
+        const block = await freeSubnet()
+        Object.assign(vars, block)
+        if (!egress) { writeCompose(); return }
+        // Its address on egress-net too: the first that no compose file names, taken before this one names it
+        const gated = structuredClone(runtimeCompose)
+        withGateway(gated, name, { network: egress.network, block, egressIp: freeEgressIp(), via: egressNet().via, sandboxDir: vars.sandbox_dir })
+        writeCompose(gated)
+        forgetGateways()
       })
     } else writeCompose()
     let innerText: string | undefined
@@ -743,6 +766,9 @@ async function removeLive(name: string, dir: string, volumes: string[]): Promise
   for (const volume of volumes) await removeVolume(volume)
   fs.rmSync(dir, { recursive: true, force: true })
   forgetSandboxDir(name)
+  // After its directory: a note of its gateway's arriving meanwhile would otherwise keep what it saw
+  forgetSeen(name)
+  forgetGateways()
 }
 
 /** A deleted sandbox's backups are kept for BACKUP_KEEP_DELETED; an upload ahead has to go from the storage too. */
@@ -779,5 +805,6 @@ async function removeLeftover(name: string): Promise<string> {
   await removeProjectContainers(name)
   for (const volume of volumes) await removeVolume(volume)
   removeDynamicConfig(name)
+  forgetSeen(name)
   return dest
 }

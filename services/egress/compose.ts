@@ -1,5 +1,8 @@
 import yaml from 'js-yaml'
 import { isAddress } from './addresses'
+import { EGRESS_IMAGE } from './image'
+import { COMPOSE_LOGGING } from '../logMigration'
+import type { SubnetBlock } from '../subnetPool'
 
 /** The gateway's service in a sandbox's compose file */
 export const GATEWAY_SERVICE = 'egress'
@@ -32,4 +35,141 @@ export function sandboxAddressesIn(text: string): { gateway: string; socat: stri
   if (!m || !isAddress(subnet) || Number(m[2]) % 16 !== 0) return null
   const base = Number(m[2])
   return { gateway: `${m[1]}.${base + 3}`, socat: `${m[1]}.${base + 4}` }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The gateway in a sandbox's compose file
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** A parsed compose file. */
+export type ComposeDoc = Record<string, unknown>
+
+/**
+ * Where the gateway goes. sandboxDir: the sandbox's directory as the host sees it (the host's Docker resolves the bind
+ * of its envoy.yaml).
+ */
+export interface GatewayPlace { network: 'macvlan' | 'bridge'; block: SubnetBlock; egressIp: string; via: string; sandboxDir: string }
+
+/** The gateway's MAC on the sandbox's network, the same at every start: the sandbox's ARP entry for .1 stays right. */
+export const GATEWAY_MAC = '02:70:39:6d:00:03'
+const SANDBOX_NET = 'default'
+const FORWARD = 'net.ipv4.ip_forward'
+const INHIBIT = 'com.docker.network.bridge.inhibit_ipv4'
+const ENVOY_TARGET = '/etc/p9m/envoy.yaml'
+
+type Obj = Record<string, unknown>
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+function servicesOf(doc: ComposeDoc): Record<string, Obj> {
+  const s = doc.services
+  return isObj(s) ? Object.fromEntries(Object.entries(s).filter((e): e is [string, Obj] => isObj(e[1]))) : {}
+}
+
+/** The networks a service is on: its own network when it names none. */
+function networksOf(s: Obj): string[] {
+  const n = s.networks
+  if (n === undefined || n === null) return [SANDBOX_NET]
+  return Array.isArray(n) ? n.map(String) : isObj(n) ? Object.keys(n) : []
+}
+
+/** On the sandbox's network and another one: root in the sandbox could route through it. */
+const bridging = (s: Obj): boolean => { const n = networksOf(s); return n.includes(SANDBOX_NET) && n.length > 1 }
+
+function addDependency(s: Obj, on: string): void {
+  const d = s.depends_on
+  if (isObj(d)) d[on] = { condition: 'service_started' }
+  else s.depends_on = [...(Array.isArray(d) ? d : []), on]
+}
+
+function removeDependency(s: Obj, on: string): void {
+  const d = s.depends_on
+  if (isObj(d)) { delete d[on]; if (!Object.keys(d).length) delete s.depends_on }
+  else if (Array.isArray(d)) { const rest = d.filter(x => x !== on); if (rest.length) s.depends_on = rest; else delete s.depends_on }
+}
+
+export const hasGateway = (doc: ComposeDoc): boolean => GATEWAY_SERVICE in servicesOf(doc)
+
+/**
+ * Adds the egress gateway to a sandbox's compose file, in place: the gateway (the shape the Docker filter allows it,
+ * services/dockerFilter/p9mRules.ts checkGatewayCreate); the sandbox (and its dns service) look names up at the gateway
+ * and start after it, and without Docker's route (macvlan) take .1 as theirs from EGRESS_GATEWAY; socat at .4, the
+ * address Purgatorium gives this server's own names; no forwarding in any container that is also on another network;
+ * the sandbox's own /28 as the runtime's network kind; egress-net.
+ */
+export function withGateway(doc: ComposeDoc, name: string, place: GatewayPlace): void {
+  if (hasGateway(doc)) throw new Error(`${name} already has an egress gateway`)
+  const { block, egressIp, via } = place
+  const services = servicesOf(doc)
+  for (const s of Object.values(services)) {
+    if (!bridging(s)) continue
+    s.sysctls = { ...(isObj(s.sysctls) ? s.sysctls : {}), [FORWARD]: '0' }
+  }
+  for (const key of ['sandbox', 'dns']) {
+    const s = services[key]
+    if (!s) continue
+    s.dns = [block.gateway_ip]
+    addDependency(s, GATEWAY_SERVICE)
+  }
+  if (services.sandbox && place.network === 'macvlan') {
+    services.sandbox.environment = { ...(isObj(services.sandbox.environment) ? services.sandbox.environment : {}), EGRESS_GATEWAY: block.vip }
+  }
+  const socat = services.socat
+  if (socat && isObj(socat.networks)) {
+    const own = socat.networks[SANDBOX_NET]
+    socat.networks[SANDBOX_NET] = { ...(isObj(own) ? own : {}), ipv4_address: block.socat_ip }
+  }
+  ;(doc.services as Obj)[GATEWAY_SERVICE] = {
+    image: EGRESS_IMAGE,
+    container_name: `${name}-${GATEWAY_SERVICE}`,
+    cap_drop: ['ALL'],
+    cap_add: ['NET_ADMIN', 'SETUID', 'SETGID'],
+    read_only: true,
+    security_opt: ['no-new-privileges:true'],
+    sysctls: { [FORWARD]: '0', 'net.ipv6.conf.all.disable_ipv6': '1' },
+    environment: { SB_IP: block.gateway_ip, VIP: block.vip, OUT_IP: egressIp, OUT_VIA: via },
+    // A $ in the path is compose's: written as $$
+    volumes: [`${place.sandboxDir.replace(/\$/g, '$$$$')}/envoy.yaml:${ENVOY_TARGET}:ro`],
+    networks: { [SANDBOX_NET]: { ipv4_address: block.gateway_ip, mac_address: GATEWAY_MAC }, [EGRESS_NET]: { ipv4_address: egressIp } },
+    restart: 'unless-stopped',
+    labels: { 'sablier.enable': 'true', 'sablier.group': name },
+    logging: structuredClone(COMPOSE_LOGGING),
+  }
+  const networks: Obj = isObj(doc.networks) ? doc.networks : (doc.networks = {})
+  const ipam = { config: [{ subnet: block.subnet, ip_range: block.ip_range, gateway: block.vip }] }
+  networks[SANDBOX_NET] = place.network === 'macvlan' ? { driver: 'macvlan', internal: true, ipam } : { driver_opts: { [INHIBIT]: 'true' }, ipam }
+  networks[EGRESS_NET] = { external: true }
+}
+
+/** Takes the gateway out again, in place: the exact inverse of withGateway, but the sandbox keeps its /28. */
+export function withoutGateway(doc: ComposeDoc, name: string): void {
+  if (!hasGateway(doc)) return
+  const services = servicesOf(doc)
+  delete (doc.services as Obj)[GATEWAY_SERVICE]
+  for (const key of ['sandbox', 'dns']) {
+    const s = services[key]
+    if (!s) continue
+    delete s.dns
+    removeDependency(s, GATEWAY_SERVICE)
+  }
+  const env = services.sandbox?.environment
+  if (isObj(env)) delete env.EGRESS_GATEWAY
+  const socat = services.socat
+  if (socat && isObj(socat.networks) && isObj(socat.networks[SANDBOX_NET])) {
+    const own = socat.networks[SANDBOX_NET] as Obj
+    delete own.ipv4_address
+    if (!Object.keys(own).length) socat.networks[SANDBOX_NET] = null
+  }
+  for (const [key, s] of Object.entries(services)) {
+    if (key === GATEWAY_SERVICE || !bridging(s) || !isObj(s.sysctls)) continue
+    delete s.sysctls[FORWARD]
+    if (!Object.keys(s.sysctls).length) delete s.sysctls
+  }
+  const networks = isObj(doc.networks) ? doc.networks : {}
+  delete networks[EGRESS_NET]
+  const own = networks[SANDBOX_NET]
+  if (isObj(own)) {
+    const config = isObj(own.ipam) && Array.isArray(own.ipam.config) && isObj(own.ipam.config[0]) ? own.ipam.config[0] : null
+    networks[SANDBOX_NET] = { ipam: { config: [{ subnet: config?.subnet, ip_range: config?.ip_range }] } }
+  }
+  void name
 }

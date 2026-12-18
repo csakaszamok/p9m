@@ -21,8 +21,8 @@ function expectSshMounts(name: string) {
 // The inner Docker cleans itself when the sandbox stops (prune-on-stop): time to do it, and the setting
 describe('the runtimes give the inner Docker time to clean itself when the sandbox stops', () => {
   const grace = { kata: '3m', qemu: '4m', sysbox: '3m', 'sysbox-vm': '2m' }
-  // sysbox-vm has no inner Docker, so 0.14.2 (dockerd gets 60 s to stop) changes nothing for it: moving it would only recreate every VM
-  const foxglove: Record<string, string> = { kata: '0.14.2', qemu: '0.14.2', sysbox: '0.14.2', 'sysbox-vm': '0.14.1' }
+  // 0.15.0: the default route from EGRESS_GATEWAY (the egress gateway), sysbox-vm too
+  const foxglove: Record<string, string> = { kata: '0.15.0', qemu: '0.15.0', sysbox: '0.15.0', 'sysbox-vm': '0.15.0' }
   for (const [name, want] of Object.entries(grace)) {
     it(name, () => {
       const sb = loadRuntime(name, DIR).docker_compose.services as Record<string, { stop_grace_period?: string; environment?: Record<string, string>; image?: string }>
@@ -234,5 +234,26 @@ describe('capabilities', () => {
     fs.writeFileSync(path.join(tmp, 'bad.yaml'), 'description: bad\ncapabilities: { docker: false }\ndocker_compose: {}\n')
     expect(loadRuntime('vm', tmp).capabilities.docker).toBe(false)
     expect(listRuntimes(tmp).map(r => r.name)).toEqual(['vm'])
+  })
+})
+
+describe('egress: the network a runtime puts its sandboxes on behind the gateway', () => {
+  it('the shipped runtimes: an internal macvlan network, qemu a bridge without the host address (Docker Desktop)', () => {
+    expect(Object.fromEntries(listRuntimes(DIR).map(r => [r.name, r.egress]))).toEqual({
+      kata: { network: 'macvlan' }, qemu: { network: 'bridge' }, sysbox: { network: 'macvlan' }, 'sysbox-vm': { network: 'macvlan' },
+    })
+  })
+  it("not in the sandbox's compose file", () => {
+    for (const r of listRuntimes(DIR)) expect(r.docker_compose.egress, r.name).toBeUndefined()
+  })
+  it('a runtime without the block gets no gateway; a bad block leaves the runtime out', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-egress-'))
+    fs.writeFileSync(path.join(tmp, 'plain.yaml'), 'description: plain\ndocker_compose: {}\n')
+    fs.writeFileSync(path.join(tmp, 'bad.yaml'), 'description: bad\negress: { network: host }\ndocker_compose: {}\n')
+    fs.writeFileSync(path.join(tmp, 'list.yaml'), 'description: list\negress: [macvlan]\ndocker_compose: {}\n')
+    expect(loadRuntime('plain', tmp).egress).toBeUndefined()
+    expect(() => loadRuntime('bad', tmp)).toThrow(/bad: egress network must be macvlan or bridge/)
+    expect(() => loadRuntime('list', tmp)).toThrow(/list: egress must be a map/)
+    expect(listRuntimes(tmp).map(r => r.name)).toEqual(['plain'])
   })
 })

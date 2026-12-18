@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {
   checkCreate, checkExec, checkRegistryExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf,
-  containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, type Host, type Labels,
+  containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, mayConnect, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, type Host, type Labels,
 } from '../../../services/dockerFilter/p9mRules'
 import { EGRESS_IMAGE } from '../../../services/egress/image'
 import { RESTIC_IMAGE as RESTIC_IMAGE_USED } from '../../../services/backup/restic'
@@ -444,6 +444,10 @@ describe('p9m rules: the egress gateway', () => {
     ['another file as its envoy.yaml', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/x:/etc/p9m/envoy.yaml:ro'] }), 'gateway: HostConfig.Binds'],
     ['another sandbox\'s envoy.yaml', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-Y/envoy.yaml:/etc/p9m/envoy.yaml:ro'] }), 'gateway: HostConfig.Binds'],
     ['no envoy.yaml', gateway({ Binds: null }), 'gateway: HostConfig.Binds'],
+    // The file is its project's: the working directory compose writes must be that project's own sandbox directory
+    ['another sandbox\'s working directory, and its envoy.yaml', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-Y/envoy.yaml:/etc/p9m/envoy.yaml:ro'] }, { Labels: { ...gateway().Labels, 'com.docker.compose.project.working_dir': '/opt/sandboxes/admin/p9m-Y' } }), 'gateway: HostConfig.Binds'],
+    ['a deeper working directory, and an envoy.yaml there', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/inner/envoy.yaml:/etc/p9m/envoy.yaml:ro'] }, { Labels: { ...gateway().Labels, 'com.docker.compose.project.working_dir': '/opt/sandboxes/admin/p9m-X/inner' } }), 'gateway: HostConfig.Binds'],
+    ['a working directory one level up, and an envoy.yaml there', gateway({ Binds: ['/srv/p9m/opt/sandboxes/p9m-X/envoy.yaml:/etc/p9m/envoy.yaml:ro'] }, { Labels: { ...gateway().Labels, 'com.docker.compose.project.working_dir': '/opt/sandboxes/p9m-X' } }), 'gateway: HostConfig.Binds'],
     ['an anonymous volume (filled from the image, mountable elsewhere)', gateway({}, { Volumes: { '/usr/local/bin': {} } }), 'not allowed: Volumes'],
     ['a volume over its files', gateway({ Mounts: [{ Type: 'volume', Source: `${SANDBOX}_x`, Target: '/usr/local/bin' }] }), 'not allowed: HostConfig.Mounts'],
     ['a tmpfs', gateway({ Tmpfs: { '/etc/p9m': '' } }), 'not allowed: HostConfig.Tmpfs'],
@@ -493,6 +497,15 @@ describe('p9m rules: the egress gateway', () => {
       // By its id too
       expect(await refusal(checkCreate(onNets(body, ['n4']), host)), what).toBe('network: NetworkingConfig.EndpointsConfig.n4')
     }
+  })
+
+  // Compose makes the gateway with both networks in one create and never connects it: a connect or a disconnect
+  // could only take it off its sandbox's network or put it on another; egress-net holds the gateways only
+  it('a connect or disconnect: never for a gateway, never to egress-net', () => {
+    expect(mayConnect(false, false)).toBe(true)
+    expect(mayConnect(true, false)).toBe(false)
+    expect(mayConnect(true, true)).toBe(false)
+    expect(mayConnect(false, true)).toBe(false)
   })
 
   it('an egress-net that is not Purgatorium\'s own is no egress-net', async () => {

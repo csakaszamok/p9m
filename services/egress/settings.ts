@@ -15,12 +15,13 @@ export interface EgressSettings { base: string[]; never: string[]; newMode: 'blo
  * Allowed for every sandbox in block mode, unless its owner switches it off. Claude Code's hosts are those of
  * https://code.claude.com/docs/en/network-config ("Network access requirements", 2026-12-17) that a CLI in a sandbox
  * uses: not the browser's sign-in checks, not the optional telemetry, not storage.googleapis.com (any bucket's owner
- * could receive data there).
+ * could receive data there). The shipped templates' images come through Purgatorium's caches (Docker Hub) or from
+ * ghcr.io, but for lscr.io (tcp-demo's openssh-server; its layers are ghcr.io's, on *.githubusercontent.com).
  */
 export const BASE_LIST: string[] = [
   'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org',
   'deb.debian.org', 'security.debian.org', 'archive.ubuntu.com', 'security.ubuntu.com', 'dl-cdn.alpinelinux.org',
-  'github.com', 'github.com:22', 'api.github.com', 'codeload.github.com', '*.githubusercontent.com', 'ghcr.io',
+  'github.com', 'github.com:22', 'api.github.com', 'codeload.github.com', '*.githubusercontent.com', 'ghcr.io', 'lscr.io',
   'api.anthropic.com', 'claude.ai', 'claude.com', 'platform.claude.com', 'mcp-proxy.anthropic.com', 'downloads.claude.ai', 'code.claude.com',
 ]
 
