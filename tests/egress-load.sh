@@ -117,10 +117,13 @@ median_max_s() { sort -n | awk '{ a[NR] = $1 } END { if (NR == 0) exit; m = NR %
 echo ""
 echo "=== Egress firewall load measurement ==="
 
-: "${P9M_PASSWORD:?set P9M_PASSWORD to the ADMIN_PASSWORD of the stack (the admin's browser session is needed)}"
+# (No apostrophe inside a ${...} word: in CI run 1 one opened a quote that swallowed the lines below, P9M_ID among them)
+[ -n "${P9M_PASSWORD:-}" ] || die "set P9M_PASSWORD to the ADMIN_PASSWORD of the stack (the admin needs a browser session)"
 api -o /dev/null -f "$P9M_API/sandboxes" || die "Purgatorium's API does not answer at $P9M_API"
-P9M_ID=$(docker compose ps -q p9m)
+P9M_ID=$(docker compose ps -q p9m | head -1)
 [ -n "$P9M_ID" ] || die "Purgatorium's container not found (docker compose ps p9m)"
+P9M_ID=$(docker inspect -f '{{.Id}}' "$P9M_ID" 2>/dev/null)
+[ -n "$P9M_ID" ] || die "Purgatorium's container cannot be inspected"
 [ "$(docker inspect -f '{{.State.Running}}' "$(docker compose ps -q sablier)" 2>/dev/null)" = true ] || note "Sablier does not seem to run: wakes may not be measured"
 firewall=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$P9M_ID" | sed -n 's/^EGRESS_FIREWALL=//p')
 [ "${firewall:-on}" != off ] || die "the stack runs with EGRESS_FIREWALL=off: no gateway to measure"
@@ -296,15 +299,23 @@ measure_check() {
 }
 
 # cgroup_usec: Purgatorium's container's CPU time so far (cgroup v2), empty when it cannot be read
+# Only a cgroup whose path names the container's full ID (docker-<id>.scope or docker/<id>): never the host's root one
+# (CI run 1: an empty pid read /proc//cgroup, an empty path, and /sys/fs/cgroup/cpu.stat, the whole runner's)
 cgroup_usec() {
   local pid path
+  [ -n "${P9M_ID:-}" ] || return 0
   pid=$(docker inspect -f '{{.State.Pid}}' "$P9M_ID" 2>/dev/null)
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 0
   path=$(sed -n 's/^0::\(.*\)$/\1/p' "/proc/$pid/cgroup" 2>/dev/null)
+  [[ "$path" == *"$P9M_ID"* ]] || return 0
   awk '$1 == "usage_usec" { print $2 }' "/sys/fs/cgroup$path/cpu.stat" 2>/dev/null
 }
+# cg_avg USEC0 USEC1 T0 T1: the CPU between the two readings, % of one CPU; empty when a reading is missing
+cg_avg() { [ -n "$1" ] && [ -n "$2" ] && awk -v a="$1" -v b="$2" -v x="$3" -v y="$4" 'BEGIN { printf "%.1f", (b - a) / (y - x) * 100 }'; }
 
 sampler_start() {
-  ( while :; do docker stats --no-stream --format '{{.CPUPerc}}' "$P9M_ID" 2>/dev/null | tr -d '%'; done ) >"$1" &
+  # A failed docker stats waits a second (never a tight loop of errors); the caller counts the samples
+  ( while :; do docker stats --no-stream --format '{{.CPUPerc}}' "$P9M_ID" 2>/dev/null | tr -d '%' | grep . || sleep 1; done ) >"$1" &
   SAMPLER_PID=$!
 }
 sampler_stop() { pkill -P "$SAMPLER_PID" 2>/dev/null; kill "$SAMPLER_PID" 2>/dev/null; wait "$SAMPLER_PID" 2>/dev/null; SAMPLER_PID=''; }
@@ -331,20 +342,27 @@ load_run() {
   grep -E '^[0-9]+$' "$WORK/load.$g.$rate.all" >"$WORK/load.$g.$rate"
   RUN_OK=$(wc -l <"$WORK/load.$g.$rate"); RUN_FAIL=$(grep -c '^fail$' "$WORK/load.$g.$rate.all")
   RUN_RATE=$(awk -v n="$RUN_OK" -v s="$LOAD_SECONDS" 'BEGIN { printf "%.0f", n / s }')
+  RUN_AVG=''; RUN_PEAK=''; RUN_SAMPLES=0
   read -r RUN_AVG RUN_PEAK RUN_SAMPLES <<<"$(avg_peak "$WORK/cpu.$g.$rate")"
-  RUN_CG=''
-  [ -n "$c0" ] && [ -n "$c1" ] && RUN_CG=$(awk -v a="$c0" -v b="$c1" -v x="$t0" -v y="$t1" 'BEGIN { printf "%.1f", (b - a) / (y - x) * 100 }')
+  RUN_CG=$(cg_avg "$c0" "$c1" "$t0" "$t1")
   echo "    $RUN_OK answered ($RUN_RATE a second in all, target $((rate * N))), $RUN_FAIL failed; Purgatorium: average ${RUN_AVG:-?}%, peak ${RUN_PEAK:-?}% of one CPU (${RUN_SAMPLES:-0} docker stats samples)${RUN_CG:+, cgroup average $RUN_CG%}"
   echo "    under load, connect to first answer: p50 $(pct "$WORK/load.$g.$rate" 50) ms, p95 $(pct "$WORK/load.$g.$rate" 95) ms"
 }
 
 measure_cpu() {
-  local g=$1 rate=$2 idle
+  local g=$1 rate=$2 idle c0 c1 t0 t1 cgidle
   info "[$g] Purgatorium's CPU at rest (20 s)"
+  c0=$(cgroup_usec); t0=$(date +%s%6N)
   sampler_start "$WORK/cpu.$g.idle"; sleep 20; sampler_stop
+  c1=$(cgroup_usec); t1=$(date +%s%6N)
   idle=$(avg_peak "$WORK/cpu.$g.idle")
-  printf -v "R_idle_$g" '%s' "${idle%% *}"
-  echo "    average ${idle%% *}% of one CPU"
+  cgidle=$(cg_avg "$c0" "$c1" "$t0" "$t1")
+  printf -v "R_idle_$g" '%s' "${idle%% *}"; printf -v "R_cgidle_$g" '%s' "$cgidle"
+  echo "    average ${idle%% *}% of one CPU by docker stats ($(wc -l <"$WORK/cpu.$g.idle") samples), ${cgidle:-not readable}% by its cgroup"
+  # Purgatorium at rest is far under one CPU: a cgroup that says otherwise is not its own, and is not used
+  CG_OK=yes
+  if [ -z "$cgidle" ]; then CG_OK=no; note "[$g] Purgatorium's cgroup could not be read: no cgroup cross-check"
+  elif awk -v x="$cgidle" 'BEGIN { exit !(x > 50) }'; then CG_OK=no; note "[$g] Purgatorium's cgroup says $cgidle% at rest: not trusted, no cgroup cross-check"; fi
   info "[$g] Purgatorium's CPU: $N sandboxes, $rate new connections a second each, $LOAD_SECONDS s"
   load_run "$g" "$rate"
   # The runner fell short (under 80% of the target): once more at what it reached, said
@@ -356,11 +374,14 @@ measure_cpu() {
       load_run "$g" "$rate"
     fi
   fi
-  if [ "$RUN_OK" = 0 ] || [ -z "${RUN_AVG:-}" ]; then missing "[$g] Purgatorium's CPU: no connection answered or no docker stats sample ($RUN_FAIL failed)"; return; fi
-  printf -v "R_cpu_$g" '%s' "$RUN_AVG"; printf -v "R_cpupeak_$g" '%s' "$RUN_PEAK"; printf -v "R_cg_$g" '%s' "$RUN_CG"
+  # What the load reached counts whatever the CPU sampling gave (CI run 1 lost it all with the samples)
   printf -v "R_rate_$g" '%s' "$rate"; printf -v "R_reached_$g" '%s' "$RUN_RATE"; printf -v "R_fail_$g" '%s' "$RUN_FAIL"
   printf -v "R_loadp50_$g" '%s' "$(pct "$WORK/load.$g.$rate" 50)"; printf -v "R_loadp95_$g" '%s' "$(pct "$WORK/load.$g.$rate" 95)"
   RATE_USED=$rate
+  [ "$CG_OK" = yes ] && printf -v "R_cg_$g" '%s' "$RUN_CG"
+  if [ "$RUN_OK" = 0 ]; then missing "[$g] Purgatorium's CPU: no connection answered ($RUN_FAIL failed)"; return; fi
+  if [ -z "${RUN_AVG:-}" ]; then missing "[$g] Purgatorium's CPU: no docker stats sample of its container"; return; fi
+  printf -v "R_cpu_$g" '%s' "$RUN_AVG"; printf -v "R_cpupeak_$g" '%s' "$RUN_PEAK"
 }
 
 # wake_one INDEX: sleep (POST /stop), then from the first request through its router until 200 with its answer; ms
@@ -388,7 +409,7 @@ measure_wakes() {
     ms=$(wake_one "$i")
     if [[ "$ms" =~ ^[0-9]+$ ]]; then
       echo "$ms" >>"$WORK/wakes.$g"
-      gw=$(docker inspect -f '{{.State.Status}}' "${FULLS[$i]}-egress" 2>/dev/null || echo none)
+      gw=$(docker inspect -f '{{.State.Status}}' "${FULLS[$i]}-egress" 2>/dev/null) || gw=none
       echo "    ${FULLS[$i]}: $ms ms (its gateway: $gw)"
     else
       note "[$g] wake of ${FULLS[$i]} not timed: $ms"
@@ -485,6 +506,8 @@ fi
 
 # ---------------------------------------------------------------------------------------------------------------------
 v() { local n="R_$1"; echo "${!n:-}"; }
+# say KEY [UNIT]: the value with its unit, or "not measured" (never a blank)
+say() { local x; x=$(v "$1"); if [ -n "$x" ]; then echo "$x${2:-}"; else echo "not measured"; fi; }
 cell_mem() { [ -n "$(v "mem_$1")" ] || { echo "not measured"; return; }; echo "$(v "mem_$1") MiB$([ -n "$(v "gwmem_$1")" ] && echo " (its gateway $(v "gwmem_$1") MiB)")"; }
 cell_wake() { [ -n "$(v "wake_$1")" ] && echo "$(v "wake_$1") s median, $(v "wakemax_$1") s max ($(v "waken_$1") wakes)" || echo "not measured"; }
 cell_cpu() { [ -n "$(v "cpu_$1")" ] && echo "$(v "cpu_$1")% average, $(v "cpupeak_$1")% peak ($(v "reached_$1") connections a second reached)" || echo "not measured"; }
@@ -499,13 +522,13 @@ report() {
   echo "|---|---|---|"
   echo "| Memory per sandbox | $(cell_mem B) | $(cell_mem A) |"
   echo "| Time of a wake | $(cell_wake B) | $(cell_wake A) |"
-  echo "| Purgatorium's CPU, $N_A sandboxes, $(v rate_A) connections a second each (% of one CPU) | $(cell_cpu B) | $(cell_cpu A) |"
+  echo "| Purgatorium's CPU, $N_A sandboxes, $(say rate_A) connections a second each (% of one CPU) | $(cell_cpu B) | $(cell_cpu A) |"
   echo "| A check, 95th percentile (connect to first answer) | $(cell_check B) | $(cell_check A) |"
   echo ""
-  echo "- Rates: target $LOAD_RATE new connections a second per sandbox, used $(v rate_A) with the gateway and $(v rate_B) without, for $LOAD_SECONDS s; reached in all $(v reached_A) a second with the gateway ($(v fail_A) failed), $(v reached_B) without it ($(v fail_B) failed)."
-  echo "- Purgatorium at rest: $(v idle_A)% of one CPU with the gateways, $(v idle_B)% without; under load by its cgroup: $(v cg_A)% with, $(v cg_B)% without."
-  echo "- Under load, connect to first answer: p50 $(v loadp50_A) ms / p95 $(v loadp95_A) ms with the gateway, p50 $(v loadp50_B) ms / p95 $(v loadp95_B) ms without."
-  echo "- The check: $LOAD_CHECKS connections from one sandbox at $LOAD_CHECK_RATE a second, to an HTTP server of the host's own ($(v checks_A) with the gateway; $(v checks_B) without). The decision time alone is not given directly (Envoy has no admin port, Purgatorium logs none): the difference of the two columns is what the gateway and Purgatorium's decision cost."
+  echo "- Rates: target $LOAD_RATE new connections a second per sandbox, used $(say rate_A) with the gateway and $(say rate_B) without, for $LOAD_SECONDS s; reached in all: $(say reached_A ' a second') with the gateway ($(say fail_A ' failed')), $(say reached_B ' a second') without it ($(say fail_B ' failed'))."
+  echo "- Purgatorium at rest, % of one CPU: $(say idle_A %) with the gateways, $(say idle_B %) without (by its cgroup: $(say cgidle_A %), $(say cgidle_B %)); under load by its cgroup: $(say cg_A %) with, $(say cg_B %) without."
+  echo "- Under load, connect to first answer: p50 $(say loadp50_A ' ms') / p95 $(say loadp95_A ' ms') with the gateway, p50 $(say loadp50_B ' ms') / p95 $(say loadp95_B ' ms') without."
+  echo "- The check: $LOAD_CHECKS connections from one sandbox at $LOAD_CHECK_RATE a second, to an HTTP server of the host's own ($(say checks_A) with the gateway; $(say checks_B) without). The decision time alone is not given directly (Envoy has no admin port, Purgatorium logs none): the difference of the two columns is what the gateway and Purgatorium's decision cost."
   echo "- Memory: docker stats of each sandbox's compose project (the sandbox with its inner Docker, frps, socat, the gateway), running and idle after $LOAD_SETTLE s, average of 3 samples, divided by the sandboxes. The same sandboxes in both columns: measured first with their gateways, then taken off them (\"No gateway\")."
   local n
   for n in "${NOTES[@]}"; do echo "- Note: $n"; done
