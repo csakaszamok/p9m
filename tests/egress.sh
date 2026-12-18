@@ -85,15 +85,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Sablier held stopped for a probe's window: any request through a sandbox's router (Purgatorium's session pings among
-# them) has it start every stopped container of the sandbox's group. Started again by cleanup if the script dies in it
+# Sablier held (paused) for a probe's window: any request through a sandbox's router (Purgatorium's session pings among
+# them) has it start every stopped container of the sandbox's group. Paused, not stopped: Sablier started again stops
+# every running sandbox container it finds no session for (auto-stop-on-startup; CI round 4 saw it put the test's
+# sandbox to sleep). Unpaused by cleanup if the script dies in it
 SABLIER_HELD=
-sablier_hold() { SABLIER_HELD=yes; docker compose stop -t 5 sablier >/dev/null 2>&1; docker inspect -f '{{.State.Status}}' "$(docker compose ps -aq sablier)" 2>/dev/null || echo gone; }
-sablier_back() {
-  docker compose start sablier >/dev/null 2>&1
-  for _ in $(seq 60); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q sablier)" 2>/dev/null)" = healthy ] && break; sleep 1; done
-  SABLIER_HELD=
-}
+sablier_hold() { SABLIER_HELD=yes; docker compose pause sablier >/dev/null 2>&1; docker inspect -f '{{.State.Status}}' "$(docker compose ps -aq sablier)" 2>/dev/null || echo gone; }
+sablier_back() { docker compose unpause sablier >/dev/null 2>&1; SABLIER_HELD=; }
 
 api() { curl -s -m "${API_TIMEOUT:-30}" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$@"; }
 
@@ -507,12 +505,12 @@ import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('$s
   # The gateway stopped: closed, not open. Any request through the sandbox's router (a visit, Purgatorium's own session
   # ping, primeSablierSession, which it repeats after a start) makes Sablier start every container of the sandbox's
   # group, the gateway among them: CI rounds 2 and 3 saw it back 1-20 s after the stop on sysbox-vm and kata. So Sablier
-  # is held stopped for the probe (the probe itself never goes through the router), and each try's answers count only if
+  # is held paused for the probe (the probe itself never goes through the router), and each try's answers count only if
   # the gateway stayed down all through it; a try it was brought back in is made again (3 tries)
   local ex stopped_at try at_ip by_name held=no
   ex=$(b "$full" 'getent ahostsv4 example.com' | awk '{print $1; exit}')
   ran "$rt gateway stopped: example.com's address, looked up before" "$ex"
-  expect "$rt gateway stopped: Sablier held stopped for the probe" exited "$(sablier_hold)"
+  expect "$rt gateway stopped: Sablier held paused for the probe" paused "$(sablier_hold)"
   for try in 1 2 3; do
     docker stop -t 2 "$full-egress" >/dev/null
     stopped_at=$(docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' "$full-egress")
@@ -541,6 +539,14 @@ import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('$s
   local back=exited
   for _ in $(seq 30); do back=$(docker inspect -f '{{.State.Status}}' "$full-egress"); [ "$back" = running ] && break; sleep 1; done
   expect "$rt gateway stopped: brought back by Sablier at a request through the sandbox's router" running "$back"
+  # The checks below do not depend on it: whatever is stopped is started again, and said
+  if [ "$(docker inspect -f '{{.State.Status}}' "$full" 2>/dev/null)" != running ]; then
+    note "$rt gateway back: the sandbox itself was $(docker inspect -f '{{.State.Status}}' "$full" 2>&1): started through the API"
+    docker compose logs --no-color --since 3m sablier 2>/dev/null | grep -F "$full" | grep -v healthcheck | tail -5 | sed 's/^/    /'
+    API_TIMEOUT=300 api -X POST "$P9M_API/sandboxes/$full/start" >/dev/null
+    up "$full"
+  fi
+  [ "$back" = running ] || note "$rt gateway back: started by hand ('docker start'), Sablier did not"
   docker start "$full-egress" >/dev/null 2>&1; gateway_up "$full"
   expect "$rt gateway back: an allowed name" 200 "$(get "$full" https://example.com/)"
 
@@ -608,6 +614,14 @@ templates() {
     docker_runtime "$rt" || [ "$t" = empty ] || continue
     raw=et$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
     full=$(create "$raw" "$rt" "$t")
+    # Once more before judging: a create can fail on its own (CI round 4, qemu: the VM's ssh closed in the middle of the
+    # inner compose up, its images pulled through the gateway already). One that fails both times is judged below
+    if [ -z "$full" ]; then
+      note "$rt template $t: did not come up at the first try (the error above): tried once more, as a new sandbox"
+      raw=et$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
+      full=$(create "$raw" "$rt" "$t")
+      [ -n "$full" ] && note "$rt template $t: came up at the second try: the first failure is not counted"
+    fi
     if [ -n "$full" ]; then
       expect "$rt template $t: its gateway runs" running "$(docker inspect -f '{{.State.Status}}' "$full-egress" 2>&1)"
       if docker_runtime "$rt"; then
