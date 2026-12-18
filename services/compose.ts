@@ -5,6 +5,7 @@ import { assertNotHeld, holdIn } from './hold'
 import { assertNotSealed } from './lock'
 import { hasDocker } from './capabilities'
 import { NO_DOCKER } from './noDocker'
+import { assertEnvoyFile } from './egress/envoyFile'
 
 const execAsync = promisify(exec)
 
@@ -16,11 +17,12 @@ async function run(cmd: string): Promise<void> {
 /** Starts under way, per compose file (its resolved path: the callers build it in more than one way) */
 const starts = new Map<string, Set<Promise<void>>>()
 
-/** Everything that starts a sandbox's containers goes through here: refused while it is held (HeldError), and once it is
- * locked and asleep (LockedError). */
+/** Everything that starts a sandbox's containers goes through here: refused while it is held (HeldError), once it is
+ * locked and asleep (LockedError), and when it has a gateway whose Envoy file is not a regular file (assertEnvoyFile). */
 async function startUnlessHeld(composePath: string, start: () => Promise<void>): Promise<void> {
   assertNotSealed(composePath)
   assertNotHeld(composePath)
+  assertEnvoyFile(composePath)
   const key = path.resolve(composePath)
   const underWay = starts.get(key) ?? new Set<Promise<void>>()
   starts.set(key, underWay)
@@ -54,6 +56,7 @@ export async function composeUpService(composePath: string, service: string, sta
     await exec(`docker compose -f "${composePath}" rm -s -f "${service}"`)
     await exec(`docker compose -f "${composePath}" up ${start ? '-d' : '--no-start'} --no-deps "${service}"`)
   }
+  if (!start) assertEnvoyFile(composePath)
   await (start ? startUnlessHeld(composePath, recreate) : recreate())
 }
 

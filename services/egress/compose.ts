@@ -4,8 +4,8 @@ import { EGRESS_IMAGE } from './image'
 import { COMPOSE_LOGGING } from '../logMigration'
 import type { SubnetBlock } from '../subnetPool'
 
-/** The gateway's service in a sandbox's compose file */
-export const GATEWAY_SERVICE = 'egress'
+import { GATEWAY_SERVICE } from './envoyFile'
+export { GATEWAY_SERVICE }
 const EGRESS_NET = 'egress-net'
 
 type Doc = { services?: Record<string, { networks?: unknown } | null>; networks?: Record<string, { ipam?: { config?: Array<{ subnet?: unknown }> } } | null> }

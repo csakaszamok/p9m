@@ -6,11 +6,11 @@ import { isAddress } from './addresses'
 import { carefulRanges } from './decide'
 import { GATEWAY_SERVICE, gatewayIpIn, sandboxAddressesIn } from './compose'
 import { envoyConfig } from './envoyConfig'
+import { clearEnvoyPlace, ENVOY_FILE } from './envoyFile'
 import { egressNet as readNet } from './net'
 import { policyOf } from './settings'
 
-/** Where Envoy's configuration is kept, in the sandbox's directory; the gateway mounts it read-only */
-export const ENVOY_FILE = 'envoy.yaml'
+export { ENVOY_FILE }
 
 export interface EgressNetSetting { subnet: string; via: string; purgatorium: string; warnings: string[] }
 
@@ -139,6 +139,8 @@ export async function applyMode(name: string): Promise<void> {
   // In monitor mode what decide may still refuse by its address waits for the decision (carefulRanges, beside decide)
   const text = envoyConfig({ mode: p.mode, privateOpen: p.privateOpen, careful: carefulRanges(p) }, n.purgatorium)
   if (readSandboxFileIfAny(dir, ENVOY_FILE) === text) return
+  // A directory Docker made at its place for a start without it: the rename cannot replace it
+  clearEnvoyPlace(dir)
   // Envoy runs as a plain user: readable by all, nothing secret in it
   writeSandboxFileAtomic(dir, ENVOY_FILE, text, 0o644)
   const { restartIfRunning } = await import('../docker')

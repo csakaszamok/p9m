@@ -134,4 +134,19 @@ describe('applyMode', () => {
   it('throws for a sandbox that is not there', async () => {
     await expect(g.applyMode('p9m-none')).rejects.toThrow()
   })
+  it('an empty directory at its place (Docker made it for a start without the file): replaced by the file', async () => {
+    writeState('p9m-a', { mode: 'block', baseList: true, gateway: true, entries: [] })
+    fs.mkdirSync(file())
+    await g.applyMode('p9m-a')
+    expect(fs.lstatSync(file()).isFile()).toBe(true)
+    expect(fs.readFileSync(file(), 'utf8')).toMatch(/ON_DOWNSTREAM_DATA/)
+  })
+  it('a directory with something in it: left as it is, the error names it and what to do', async () => {
+    writeState('p9m-a', { mode: 'block', baseList: true, gateway: true, entries: [] })
+    fs.mkdirSync(file())
+    fs.writeFileSync(path.join(file(), 'x'), 'x')
+    await expect(g.applyMode('p9m-a')).rejects.toThrow(/envoy\.yaml is a directory.*remove it by hand/)
+    expect(fs.readFileSync(path.join(file(), 'x'), 'utf8')).toBe('x')
+    expect(restarted).toEqual([])
+  })
 })

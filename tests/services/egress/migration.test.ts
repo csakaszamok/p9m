@@ -55,12 +55,17 @@ vi.mock('../../../services/docker', () => ({
 }))
 vi.mock('../../../services/wake', () => ({ markWoken: vi.fn(), primeSablierSession: vi.fn().mockResolvedValue(true), isCreating: vi.fn(() => false) }))
 vi.mock('../../../services/sleepPrune', async orig => ({ ...await orig<typeof import('../../../services/sleepPrune')>(), keepLastPrune: vi.fn(async (n: string) => { steps.push(`keep-prune:${n}`) }) }))
+// The real one, unless a test makes it fail
+vi.mock('../../../services/egress/gateways', async orig => {
+  const real = await orig<typeof import('../../../services/egress/gateways')>()
+  return { ...real, applyMode: vi.fn(real.applyMode) }
+})
 let sysbox: number[] | null = [0, 7, 1]
 vi.mock('../../../services/sysboxVersion', async orig => ({ ...await orig<typeof import('../../../services/sysboxVersion')>(), sysboxVersion: vi.fn(async () => sysbox) }))
 vi.mock('../../../services/kataVersion', async orig => ({ ...await orig<typeof import('../../../services/kataVersion')>(), kataVersion: vi.fn(async () => [4, 3, 1]) }))
 
 const m = await import('../../../services/egress/migration')
-const { setEgressAddress, forgetGateways } = await import('../../../services/egress/gateways')
+const { setEgressAddress, forgetGateways, applyMode } = await import('../../../services/egress/gateways')
 const { stateOf, writeState, EGRESS_FILE, MOVE_FILE } = await import('../../../services/egress/state')
 const { hasGateway } = await import('../../../services/egress/compose')
 const { EGRESS_IMAGE } = await import('../../../services/egress/image')
@@ -523,15 +528,62 @@ describe('created or deleted meanwhile: left alone', () => {
     expect(there('p9m-a', MOVE_FILE)).toBe(false)
     expect(err).toHaveBeenCalledWith(expect.stringMatching(/p9m-a: left as it is.*being created or deleted/))
   })
-  it("Envoy's file cannot be written: the heal still runs (a sandbox left open is not left so)", async () => {
+  it("Envoy's file cannot be written and is not there: no heal, nothing taken down, no directory made", async () => {
     await halfWay()
-    // A directory where its file should be (as a bind of a missing file leaves): it cannot be written
+    fs.rmSync(path.join(dirOf('p9m-a'), 'envoy.yaml'))
+    vi.mocked(applyMode).mockRejectedValueOnce(new Error('EIO'))
+    await m.migrateEgress()
+    expect(steps).toEqual([])
+    expect(there('p9m-a', 'envoy.yaml')).toBe(false)
+    expect(there('p9m-a', MOVE_FILE)).toBe(false)
+    expect(err).toHaveBeenCalledWith(expect.stringMatching(/p9m-a: its gateway's configuration could not be written/))
+    expect(err).toHaveBeenCalledWith(expect.stringMatching(/p9m-a: left as it is.*envoy\.yaml is not there/))
+  })
+  it("a directory at Envoy's file (a start without it): an empty one is replaced and the heal runs", async () => {
+    await halfWay()
+    fs.rmSync(path.join(dirOf('p9m-a'), 'envoy.yaml'))
+    fs.mkdirSync(path.join(dirOf('p9m-a'), 'envoy.yaml'))
+    await m.migrateEgress()
+    expect(fs.lstatSync(path.join(dirOf('p9m-a'), 'envoy.yaml')).isFile()).toBe(true)
+    expect(steps).toEqual(['down:p9m-a:orphans', 'up:p9m-a:gateway'])
+  })
+  it("a directory with something in it: left, its path named; no heal", async () => {
+    await halfWay()
     fs.rmSync(path.join(dirOf('p9m-a'), 'envoy.yaml'))
     fs.mkdirSync(path.join(dirOf('p9m-a'), 'envoy.yaml'))
     fs.writeFileSync(path.join(dirOf('p9m-a'), 'envoy.yaml', 'x'), 'x')
     await m.migrateEgress()
-    expect(steps).toEqual(['down:p9m-a:orphans', 'up:p9m-a:gateway'])
-    expect(err).toHaveBeenCalledWith(expect.stringMatching(/p9m-a: its gateway's configuration could not be written/))
+    expect(steps).toEqual([])
+    expect(fs.existsSync(path.join(dirOf('p9m-a'), 'envoy.yaml', 'x'))).toBe(true)
+    expect(err).toHaveBeenCalledWith(expect.stringMatching(/envoy\.yaml is a directory.*remove it by hand/))
+  })
+  it('a delete that begins between the take-down and the bringing up: nothing brought back, the note gone', async () => {
+    await halfWay()
+    let done: Promise<string> | undefined
+    let release!: () => void
+    vi.mocked(composeDown).mockImplementationOnce(async (p: string) => {
+      steps.push(`down:${nameOf(p)}:orphans`)
+      done = removeOnce('p9m-a', () => new Promise<string>(r => { release = () => r('') }))
+    })
+    await m.migrateEgress()
+    release(); await done
+    expect(steps).toEqual(['down:p9m-a:orphans'])
+    expect(there('p9m-a', MOVE_FILE)).toBe(false)
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/p9m-a: .*being deleted.*not brought back/))
+  })
+  it('a delete that begins during a move: nothing brought back, nothing put back', async () => {
+    put('p9m-a', rendered('sysbox', 'p9m-a', NEW))
+    states.set('p9m-a', state('running'))
+    let done: Promise<string> | undefined
+    let release!: () => void
+    vi.mocked(composeDown).mockImplementationOnce(async (p: string) => {
+      steps.push(`down:${nameOf(p)}:orphans`)
+      done = removeOnce('p9m-a', () => new Promise<string>(r => { release = () => r('') }))
+    })
+    expect(await m.migrateEgress()).toEqual([])
+    release(); await done
+    expect(steps).toEqual(['down:p9m-a:orphans'])
+    expect(there('p9m-a', MOVE_FILE)).toBe(false)
   })
 })
 

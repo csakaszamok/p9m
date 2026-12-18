@@ -18,6 +18,7 @@ import { allocateSubnet } from '../subnetPool'
 import { EgressError, NOT_FILTERED, serial } from './actions'
 import { GATEWAY_SERVICE, hasGateway, sandboxAddressesIn, withGateway, withoutGateway, type ComposeDoc } from './compose'
 import { applyMode, egressActive, egressNet, firewallOn, forgetGateways, freeEgressIp } from './gateways'
+import { assertEnvoyFile } from './envoyFile'
 import { EGRESS_IMAGE } from './image'
 import { EGRESS_FILE, MOVE_FILE, stateOf, writeState, type EgressState } from './state'
 
@@ -136,10 +137,6 @@ export function outOfStep(list: ProjectContainer[], gatewayInFile: boolean): boo
 }
 
 /**
- * Runs fn as the sandbox's start: a wake meanwhile waits (the waiting page) instead of starting it between its
- * take-down and its making anew; a lock taken meanwhile is seen. Refused while a start of it is under way.
- */
-/**
  * A create's or a delete's compose is half way: its containers may look out of step (socat before the gateway, the
  * gateway gone before socat), and a heal would bring back what a delete takes away.
  */
@@ -148,6 +145,15 @@ async function beingMadeOrRemoved(name: string): Promise<boolean> {
   return isCreating(name) || isRemoving(name)
 }
 
+/** A delete (or a create) that began after its containers were taken down: nothing of it is brought back up. */
+class GoneMeanwhile extends EgressError {
+  constructor(name: string) { super(409, `${name} is being deleted or created: its containers were not brought back up`) }
+}
+
+/**
+ * Runs fn as the sandbox's start: a wake meanwhile waits (the waiting page) instead of starting it between its
+ * take-down and its making anew; a lock taken meanwhile is seen. Refused while a start of it is under way.
+ */
 async function claimed<T>(name: string, dir: string, fn: () => Promise<T>): Promise<T> {
   const claim = claimStart(name)
   if (!claim) throw new EgressError(409, `${name} is being started: try again when that is done`)
@@ -179,8 +185,17 @@ async function takeDown(name: string, composePath: string, was: Was): Promise<vo
   await composeDown(composePath, { orphans: true })
 }
 
-/** As it was: started (with a Sablier session for its new containers, as after any start), made stopped, or nothing. */
+/**
+ * As it was: started (with a Sablier session for its new containers, as after any start), made stopped, or nothing.
+ * A delete takes no start claim: one that began since its take-down finds nothing brought back (GoneMeanwhile, the
+ * note gone).
+ */
 async function bringUp(name: string, composePath: string, was: Was): Promise<void> {
+  if (was === 'none') return
+  if (await beingMadeOrRemoved(name)) {
+    removeNote(path.dirname(composePath))
+    throw new GoneMeanwhile(name)
+  }
   if (was === 'running') {
     await composeUp(composePath)
     const { markWoken, primeSablierSession } = await import('../wake')
@@ -205,6 +220,7 @@ async function undo(name: string, dir: string, note: Note): Promise<boolean> {
     forgetGateways()
     putBack(dir, DAEMON, note.daemon, 0o644)
     putBack(dir, EGRESS_FILE, note.egress, 0o600)
+    if (note.was !== 'none') assertEnvoyFile(composePath)
     await takeDown(name, composePath, note.was)
     await bringUp(name, composePath, note.was)
     removeNote(dir)
@@ -247,13 +263,15 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
         writeCompose(dir, next)
         forgetGateways()
       })
-      if (gateway) await composeUpService(composePath, GATEWAY_SERVICE, RUNNING.has(gateway.state))
-      else {
+      if (gateway) {
+        if (await beingMadeOrRemoved(name)) { removeNote(dir); throw new GoneMeanwhile(name) }
+        await composeUpService(composePath, GATEWAY_SERVICE, RUNNING.has(gateway.state))
+      } else {
         await takeDown(name, composePath, was)
         await bringUp(name, composePath, was)
       }
     } catch (err) {
-      if (!noted) throw err
+      if (!noted || err instanceof GoneMeanwhile) throw err
       const back = await undo(name, dir, note)
       throw new Error(`${messageOf(err)}. ${back ? 'It is as it was' : "It could not be put back as it was: Purgatorium tries again at its next start"}`)
     }
@@ -264,6 +282,8 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
 /** Containers made from another file than its own (outOfStep): made anew from it, with a note until that is done. */
 function heal(name: string, dir: string, text: string, list: ProjectContainer[]): Promise<void> {
   return claimed(name, dir, async () => {
+    // Not taken down when it could not be brought up again
+    assertEnvoyFile(path.join(dir, COMPOSE))
     const note: Note = { was: wasOf(list), compose: text, daemon: readSandboxFileIfAny(dir, DAEMON), egress: readSandboxFileIfAny(dir, EGRESS_FILE) }
     writeNote(dir, note)
     await finish(name, dir, note)
@@ -273,6 +293,7 @@ function heal(name: string, dir: string, text: string, list: ProjectContainer[])
 /** A move a stopped Purgatorium left half done, whose file is already right: its containers as they were. */
 async function finish(name: string, dir: string, note: Note): Promise<void> {
   const composePath = path.join(dir, COMPOSE)
+  if (note.was !== 'none') assertEnvoyFile(composePath)
   await takeDown(name, composePath, note.was)
   await bringUp(name, composePath, note.was)
   removeNote(dir)
@@ -319,7 +340,8 @@ async function migrateOne(name: string, dir: string, env: Env, images: (text: st
     // Without egress-net a gateway cannot be made: its containers are left as they are until then
     if (gated && !(env.firewall && env.active)) return false
     // Envoy's file as this release and the rules make it (a copy, a restore, a new never list while it was off). One
-    // that cannot be written does not stop the heal below: containers running without their gateway are worse
+    // that cannot be written leaves the last one written, for the heal below; with none, the heal refuses
+    // (assertEnvoyFile: a gateway started without its file would leave a directory at its place)
     if (gated) await applyMode(name).catch(err => console.error(`[egress] ${name}: its gateway's configuration could not be written (${messageOf(err)})`))
     const list = await projectContainers(name)
     if (outOfStep(list, gated)) {
@@ -328,6 +350,7 @@ async function migrateOne(name: string, dir: string, env: Env, images: (text: st
     }
     return false
   } catch (err) {
+    if (err instanceof GoneMeanwhile) { console.log(`[egress] ${name}: ${err.message}`); return false }
     console.error(`[egress] ${name}: left as it is, tried again at the next start (${messageOf(err)})`)
     return false
   }
