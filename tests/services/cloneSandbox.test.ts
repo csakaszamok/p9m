@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { CLONE_IMAGE } from '../../services/dockerFilter/p9mRules'
 // @ts-expect-error a plain .mjs script
-import { unpackScript, packArgs, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, reportFailure, egressForCopy } from '../../scripts/clone-sandbox.mjs'
+import { unpackScript, packArgs, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, reportFailure, egressForCopy, copyOwner } from '../../scripts/clone-sandbox.mjs'
 import { forCopy, parseState } from '../../services/egress/state'
 
 // Running the script against a volume is covered by tests/clone-sandbox.sh (e2e)
@@ -67,13 +67,27 @@ describe('the outgoing rules of a copy', () => {
       { host: '10.0.0.5', port: 5432, by: 'boss@x', role: 'admin', at: '2026-12-01T00:00:00.000Z' },
     ],
   }
-  it("what services/egress/state.ts's forCopy gives: no admin entry, no private open, behind its gateway", () => {
-    const text = JSON.stringify(RULES)
-    expect(egressForCopy(text)).toEqual(forCopy(parseState(text)))
-    expect(egressForCopy(JSON.stringify({ ...RULES, mode: 'block', baseList: true, gateway: true }))).toEqual(forCopy(parseState(JSON.stringify({ ...RULES, mode: 'block', baseList: true, gateway: true }))))
+  it("what services/egress/state.ts's forCopy gives: no admin entry, no private open, behind its gateway; monitor only where the owner may", () => {
+    for (const owner of [{ mayMonitor: true, newMode: 'block' as const }, { mayMonitor: false, newMode: 'block' as const }, { mayMonitor: false, newMode: 'monitor' as const }]) {
+      const text = JSON.stringify(RULES)
+      expect(egressForCopy(text, owner)).toEqual(forCopy(parseState(text), owner))
+      const block = JSON.stringify({ ...RULES, mode: 'block', baseList: true, gateway: true })
+      expect(egressForCopy(block, owner)).toEqual(forCopy(parseState(block), owner))
+    }
+    expect(egressForCopy(JSON.stringify(RULES), { mayMonitor: false, newMode: 'block' })!.mode).toBe('block')
+  })
+  it('copyOwner: the admin may use monitor mode; an owner as the settings file says (none: may; unreadable: may not)', () => {
+    const file = (text: string | null) => () => { if (text === null) throw Object.assign(new Error('no file'), { code: 'ENOENT' }); return text }
+    const off = JSON.stringify({ base: [], never: [], newMode: 'monitor', ownersMayMonitor: false })
+    expect(copyOwner('admin', {}, file(off))).toEqual({ mayMonitor: true, newMode: 'monitor' })
+    expect(copyOwner('Boss@X.test', { OIDC_ADMIN_EMAILS: 'boss@x.test' }, file(off))).toEqual({ mayMonitor: true, newMode: 'monitor' })
+    expect(copyOwner('a@x.test', {}, file(off))).toEqual({ mayMonitor: false, newMode: 'monitor' })
+    expect(copyOwner('a@x.test', {}, file(JSON.stringify({ newMode: 'block', ownersMayMonitor: true })))).toEqual({ mayMonitor: true, newMode: 'block' })
+    expect(copyOwner('a@x.test', {}, file(null))).toEqual({ mayMonitor: true, newMode: 'block' })
+    expect(copyOwner('a@x.test', {}, file('{damaged'))).toEqual({ mayMonitor: false, newMode: 'block' })
   })
   it('none, or damaged: null (the copy keeps those of a new sandbox)', () => {
-    for (const t of ['', '{"mode":', 'null', '[]', '{"mode":"open","baseList":true,"entries":[]}', '{"mode":"block","entries":[]}', '{"mode":"block","baseList":true,"entries":{}}']) expect(egressForCopy(t), t).toBeNull()
+    for (const t of ['', '{"mode":', 'null', '[]', '{"mode":"open","baseList":true,"entries":[]}', '{"mode":"block","entries":[]}', '{"mode":"block","baseList":true,"entries":{}}']) expect(egressForCopy(t, { mayMonitor: true, newMode: 'block' }), t).toBeNull()
   })
 })
 

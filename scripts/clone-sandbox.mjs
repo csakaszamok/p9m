@@ -181,12 +181,31 @@ const sourceImage = name => imageIn(sourceFile(name, 'docker-compose.yml'))
  * or they cannot be read (the copy keeps those of a new sandbox). Its entries are not checked one by one (the server's
  * check is TypeScript, which this script cannot load): the server reads the file with its own check at every connection,
  * and one it cannot read closes the copy, never opens it. Envoy's file follows at the copy's first start (envoyBeforeStart).
+ * owner: whether the copy's owner may use monitor mode, and the admin's mode for new sandboxes (copyOwner).
  */
-export function egressForCopy(text) {
+export function egressForCopy(text, owner) {
   let s
   try { s = JSON.parse(text) } catch { return null }
   if (!s || typeof s !== 'object' || (s.mode !== 'block' && s.mode !== 'monitor') || typeof s.baseList !== 'boolean' || !Array.isArray(s.entries)) return null
-  return { mode: s.mode, baseList: s.baseList, gateway: true, entries: s.entries.filter(e => e?.role !== 'admin') }
+  const mode = s.mode === 'monitor' && !owner.mayMonitor ? owner.newMode : s.mode
+  return { mode, baseList: s.baseList, gateway: true, entries: s.entries.filter(e => e?.role !== 'admin') }
+}
+
+/**
+ * What the copy's owner may have (services/allowlist.ts isAdminOwner, services/egress/settings.ts): the admin (the local
+ * one, or OIDC_ADMIN_EMAILS) may use monitor mode, an owner only when the admin's settings say so. The settings file
+ * read as the server reads it: none is the defaults (owners may, block for new sandboxes); one that cannot be read
+ * gives an owner no monitor mode and new sandboxes block, as the server does with no settings it can trust.
+ */
+export function copyOwner(owner, env = process.env, read = f => fs.readFileSync(f, 'utf8')) {
+  const admins = new Set((env.OIDC_ADMIN_EMAILS ?? '').split(',').map(v => v.trim().toLowerCase()).filter(Boolean))
+  const admin = owner === 'admin' || admins.has(String(owner).trim().toLowerCase())
+  let settings
+  try { settings = JSON.parse(read(env.EGRESS_SETTINGS_FILE ?? '/app/data/egress.json')) } catch (err) {
+    settings = err?.code === 'ENOENT' ? { ownersMayMonitor: true, newMode: 'block' } : null
+  }
+  const newMode = settings?.newMode === 'monitor' ? 'monitor' : 'block'
+  return { mayMonitor: admin || settings?.ownersMayMonitor === true, newMode }
 }
 
 /** Why a copy cannot be loaded here (its image is not this server's: a qemu sandbox's copy is refused where it differs), or null */
@@ -316,7 +335,7 @@ async function unpack(id, newName, opts) {
   }
   // Its outgoing rules, without what the admin gave (forCopy at the pack); read by Purgatorium at each connection.
   // The copy is left stopped: Envoy's file for the mode is written from them when it starts (envoyBeforeStart)
-  const egress = manifest.egress ? egressForCopy(JSON.stringify(manifest.egress)) : null
+  const egress = manifest.egress ? egressForCopy(JSON.stringify(manifest.egress), copyOwner(opts.owner ?? manifest.owner ?? 'admin')) : null
   const targetDir = dirOf(target)
   if (egress && targetDir) {
     const file = path.join(targetDir, 'egress.json'), tmp = `${file}.${process.pid}.tmp`

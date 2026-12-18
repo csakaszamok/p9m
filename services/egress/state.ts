@@ -112,8 +112,10 @@ export function writeState(name: string, s: EgressState): void {
  * For a copy, or a restore as a new sandbox: what the admin gave stays behind. gateway is always true: a copy never
  * inherits the admin's No gateway (the plan's "gateway:false" meant leaving that out). Every admin entry is dropped on
  * purpose, not only those for private addresses: an admin's name entry opens the private addresses it resolves to, and
- * the host's own addresses are not all known here.
+ * the host's own addresses are not all known here. The mode is kept but for monitor where the new owner may not switch
+ * to it (not the admin, and the admin's "owners may use monitor mode" off): then the admin's mode for new sandboxes.
  */
-export function forCopy(s: EgressState): EgressState {
-  return { mode: s.mode, baseList: s.baseList, gateway: true, entries: s.entries.filter(e => e.role !== 'admin').map(e => ({ ...e })) }
+export function forCopy(s: EgressState, owner: { mayMonitor: boolean; newMode: EgressState['mode'] }): EgressState {
+  const mode = s.mode === 'monitor' && !owner.mayMonitor ? owner.newMode : s.mode
+  return { mode, baseList: s.baseList, gateway: true, entries: s.entries.filter(e => e.role !== 'admin').map(e => ({ ...e })) }
 }

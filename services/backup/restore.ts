@@ -22,6 +22,7 @@ import { cappedSleepDefault, normalizeDeepSleepAfter, normalizeIdleTimeout } fro
 import { listTemplates } from '../templateLoader'
 import { applyMode, gatewayOf } from '../egress/gateways'
 import { EGRESS_FILE, forCopy, parseState, writeState, type EgressState } from '../egress/state'
+import { settings as egressSettings } from '../egress/settings'
 import { findBackup, sourceOf, type FoundBackup } from './access'
 import { GRACE_MS, orAbort, within } from './limit'
 import { asJob, backUpStopped, bringBack, cancel, stillUsing, textOf, tries, upload, withDefaults, type Job, type RunDeps } from './run'
@@ -299,11 +300,13 @@ async function asNew(found: FoundBackup, raw: string, name: string, owner: strin
   const ports = declared ? portsOfText(await orAbort(d.restic.readConfig(found.entry.id, 'ports.json', signal), signal, 0)).ports : []
   // Its outgoing rules, without what the admin gave (forCopy); none, or damaged: the new sandbox keeps its own
   const rulesText = await orAbort(d.restic.readConfig(found.entry.id, EGRESS_FILE, signal), signal, 0)
+  const role = isAdminOwner(owner) ? 'admin' : 'user'
+  // Monitor mode only where its new owner may switch to it
+  const admin = egressSettings()
   let rules: EgressState | null = null
-  try { rules = rulesText === null ? null : forCopy(parseState(rulesText)) } catch (err) {
+  try { rules = rulesText === null ? null : forCopy(parseState(rulesText), { mayMonitor: role === 'admin' || admin.ownersMayMonitor, newMode: admin.newMode }) } catch (err) {
     console.error(`[backup] ${name}: the outgoing rules in its backup cannot be read (${textOf(err)}): it has those of a new sandbox`)
   }
-  const role = isAdminOwner(owner) ? 'admin' : 'user'
   const body = { name: raw, create_inner_stack: false, ...settingsFor(backup.manifest, owner, await orAbort(d.host(), signal, 0)) }
   signal.throwIfAborted()
   const halfMade = `The name ${name} may be taken now: if that sandbox is there, delete it`

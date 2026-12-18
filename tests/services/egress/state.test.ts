@@ -99,7 +99,15 @@ describe('stateOf and writeState', () => {
 describe('forCopy', () => {
   it('leaves out private open, the admin\'s entries and No gateway', () => {
     const s = { mode: 'monitor' as const, privateOpen: true as const, baseList: false, gateway: false, entries: [user('example.com'), admin('10.0.0.5'), admin('db.corp.example')] }
-    expect(forCopy(s)).toEqual({ mode: 'monitor', baseList: false, gateway: true, entries: [user('example.com')] })
+    expect(forCopy(s, { mayMonitor: true, newMode: 'block' })).toEqual({ mode: 'monitor', baseList: false, gateway: true, entries: [user('example.com')] })
     expect(s.entries).toHaveLength(3)
+  })
+  // M1 (ruling 27): an owner the admin keeps out of monitor mode does not get it through a copy or a restore as new
+  it("monitor only where the new owner may use it; else the admin's mode for new sandboxes", () => {
+    const s = { mode: 'monitor' as const, baseList: true, gateway: true, entries: [] }
+    expect(forCopy(s, { mayMonitor: false, newMode: 'block' }).mode).toBe('block')
+    expect(forCopy(s, { mayMonitor: false, newMode: 'monitor' }).mode).toBe('monitor')
+    expect(forCopy(s, { mayMonitor: true, newMode: 'block' }).mode).toBe('monitor')
+    expect(forCopy({ ...s, mode: 'block' }, { mayMonitor: true, newMode: 'monitor' }).mode).toBe('block')
   })
 })

@@ -776,6 +776,19 @@ describe('as a new sandbox', () => {
       mode: 'monitor', baseList: false, gateway: true, entries: [{ host: 'example.org', by: OWNER, role: 'user', at: AT }],
     })
   })
+  // M1 (ruling 27): an owner the admin keeps out of monitor mode does not get it back from a backup
+  it("monitor mode only where its new owner may use it: else the admin's mode for new sandboxes", async () => {
+    const { writeSettings } = await import('../../../services/egress/settings')
+    vi.stubEnv('EGRESS_SETTINGS_FILE', path.join(root, 'egress-settings.json'))
+    try {
+      writeSettings({ base: [], never: [], newMode: 'block', ownersMayMonitor: false })
+      d.restic.readConfig.mockImplementation(async (_s, f) => f === 'egress.json' ? JSON.stringify(RULES) : JSON.stringify(manifest))
+      await asNew()
+      expect(JSON.parse(fs.readFileSync(path.join(sandboxDir(NEW)!, 'egress.json'), 'utf8')).mode).toBe('block')
+      await asNew('new3', 'admin')
+      expect(JSON.parse(fs.readFileSync(path.join(sandboxDir('p9m-new3')!, 'egress.json'), 'utf8')).mode).toBe('monitor')
+    } finally { writeSettings({ base: [], never: [], newMode: 'block', ownersMayMonitor: true }); vi.stubEnv('EGRESS_SETTINGS_FILE', '') }
+  })
   it("behind a gateway: Envoy's file follows the rules, before it is first started; without one, nothing to write", async () => {
     d.restic.readConfig.mockImplementation(async (_s, f) => f === 'egress.json' ? JSON.stringify(RULES) : JSON.stringify(manifest))
     gw.applyMode.mockClear()
