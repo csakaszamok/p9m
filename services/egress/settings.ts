@@ -58,6 +58,19 @@ interface Current { key: string; settings: EgressSettings; base: Target[]; damag
 let cache: Current | null = null
 /** The settings this process last read whole: they stay in force while the file is damaged */
 let lastGood: EgressSettings | null = null
+/** This process has seen the file (good or damaged): its going away later is no fresh install */
+let seenFile = false
+/** The state last logged: a line only when it changes */
+let logged: string | null = null
+
+function say(state: string, line: string): void {
+  if (logged === state) return
+  logged = state
+  console.error(line)
+}
+
+const MISSING = 'the file is missing'
+const MISSING_CLOSED = 'the file is missing, and was damaged before'
 
 /** In force while the file is damaged and nothing good was read before: no list, no owner's monitor (and policyOf: CLOSED) */
 const closedSettings = (): EgressSettings => ({ base: [], never: [], newMode: 'block', ownersMayMonitor: false })
@@ -76,21 +89,27 @@ function current(): Current {
   if (cache?.key === key) return cache
   let s: EgressSettings, damaged: string | null = null
   if (!st && lastGood) {
-    damaged = 'the file is missing'
-    if (cache?.damaged !== damaged) console.error(`[egress] ${file()} is missing: the settings read last stay in force until it is saved again (Settings → Outgoing traffic)`)
+    damaged = MISSING
+    say(damaged, `[egress] ${file()} is missing: the settings read last stay in force until it is saved again (Settings → Outgoing traffic)`)
     s = lastGood
+  } else if (!st && seenFile) {
+    // Closed before it went: it stays closed, never the defaults
+    damaged = MISSING_CLOSED
+    say(damaged, `[egress] ${file()} is missing, and was damaged before: every connection of every sandbox is refused until it is saved again (Settings → Outgoing traffic)`)
+    s = closedSettings()
   } else if (!st) s = defaults()
   else {
+    seenFile = true
     try {
       if (!st.isFile() || st.size > MAX_FILE) throw new Error(`not a file of at most ${MAX_FILE} bytes`)
       s = checked(JSON.parse(fs.readFileSync(file(), 'utf8')))
     } catch (err) {
       damaged = err instanceof Error ? err.message : String(err)
-      console.error(`[egress] ${file()} is damaged (${damaged}): ${lastGood ? 'the settings read last stay in force' : 'every connection of every sandbox is refused'} until it is saved again (Settings → Outgoing traffic)`)
+      say(lastGood ? 'damaged' : 'closed', `[egress] ${file()} is damaged (${damaged}): ${lastGood ? 'the settings read last stay in force' : 'every connection of every sandbox is refused'} until it is saved again (Settings → Outgoing traffic)`)
       s = lastGood ?? closedSettings()
     }
   }
-  if (!damaged) lastGood = s
+  if (!damaged) { lastGood = s; logged = null }
   // Shared by every policyOf: frozen, so that no caller can change what the next one gets
   cache = { key, settings: s, base: Object.freeze(s.base.map(b => Object.freeze(parseTarget(b)!))) as Target[], damaged, closed: damaged !== null && s !== lastGood }
   return cache
@@ -106,7 +125,7 @@ export function settings(): EgressSettings & { damaged?: true } {
 export function settingsProblem(): string | null {
   const c = current()
   if (!c.damaged) return null
-  return `The outgoing traffic settings (${file()}) are ${c.damaged === 'the file is missing' ? 'missing' : `damaged (${c.damaged})`}: ${c.closed ? 'every connection of every sandbox is refused' : 'the settings read last are in force'} until they are saved again in Settings → Outgoing traffic. No rule can be changed meanwhile.`
+  return `The outgoing traffic settings (${file()}) are ${c.damaged === MISSING ? 'missing' : c.damaged === MISSING_CLOSED ? 'missing, after having been damaged' : `damaged (${c.damaged})`}: ${c.closed ? 'every connection of every sandbox is refused' : 'the settings read last are in force'} until they are saved again in Settings → Outgoing traffic. No rule can be changed meanwhile.`
 }
 
 /** Throws, naming the entry, for anything decide could not read. */
@@ -213,5 +232,7 @@ export function policyOf(name: string, hostRanges: string[] = []): Policy {
 /** Tests: as a fresh process, nothing read before. */
 export function _resetSettingsForTests(): void {
   lastGood = null
+  seenFile = false
+  logged = null
   cache = null
 }

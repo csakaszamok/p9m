@@ -64,12 +64,13 @@ describe('settings', () => {
       JSON.stringify({ ...valid, never: [], ownersMayMonitor: true })]
     for (const [i, text] of texts.slice(0, -1).entries()) {
       fs.writeFileSync(file, text + ' '.repeat(i)) // a new size each time: never the one read before
-      log.mockClear()
       expect(settings(), text).toEqual({ ...valid, ownersMayMonitor: false, damaged: true })
       expect(settingsProblem(), text).toMatch(/damaged.*the settings read last are in force/)
       expect(policyOf('p9m-a').never, text).toContain('evil.com')
-      expect(log, text).toHaveBeenCalledWith(expect.stringContaining('egress.json'))
     }
+    // Said once: it stayed damaged all along
+    expect(log).toHaveBeenCalledTimes(1)
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('egress.json'))
     log.mockRestore()
     writeSettings(valid)
     expect(settings()).toEqual(valid)
@@ -88,6 +89,65 @@ describe('settings', () => {
     _resetSettingsForTests()
     expect(settings()).toEqual({ base: BASE_LIST, never: [], newMode: 'block', ownersMayMonitor: true })
     expect(settingsProblem()).toBeNull()
+  })
+  describe('a file that goes away', () => {
+    const quiet = () => vi.spyOn(console, 'error').mockImplementation(() => {})
+    const damage = () => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, 'not json') }
+    const closed = { base: [], never: [], newMode: 'block', ownersMayMonitor: false, damaged: true }
+    it('damaged when first read, then deleted: it stays closed, never the defaults; a valid save opens it', () => {
+      const log = quiet()
+      damage()
+      expect(settings()).toEqual(closed)
+      fs.rmSync(file)
+      expect(settings()).toEqual(closed)
+      expect(settingsProblem()).toMatch(/missing, after having been damaged.*every connection of every sandbox is refused/)
+      expect(policyOf('p9m-a').never).toEqual(['0.0.0.0/0'])
+      log.mockRestore()
+      writeSettings(valid)
+      expect(settings()).toEqual(valid)
+      expect(settingsProblem()).toBeNull()
+    })
+    it('no file, then saved, then deleted: what was saved stays, said missing', () => {
+      const log = quiet()
+      expect(settings()).toEqual({ base: BASE_LIST, never: [], newMode: 'block', ownersMayMonitor: true })
+      writeSettings(valid)
+      fs.rmSync(file)
+      expect(settings()).toEqual({ ...valid, damaged: true })
+      expect(settingsProblem()).toMatch(/are missing: the settings read last are in force/)
+      log.mockRestore()
+    })
+    it('damaged after a good read, then deleted: what was read stays', () => {
+      const log = quiet()
+      writeSettings(valid)
+      expect(settings()).toEqual(valid)
+      damage()
+      expect(settings()).toEqual({ ...valid, damaged: true })
+      fs.rmSync(file)
+      expect(settings()).toEqual({ ...valid, damaged: true })
+      expect(policyOf('p9m-a').never).toContain('evil.com')
+      log.mockRestore()
+    })
+    it('a fresh install (no file, none seen): the defaults, no problem', () => {
+      expect(settings()).toEqual({ base: BASE_LIST, never: [], newMode: 'block', ownersMayMonitor: true })
+      expect(settingsProblem()).toBeNull()
+    })
+    it('a line in the log once per change of state, also when it goes back and forth', () => {
+      writeSettings(valid)
+      expect(settings()).toEqual(valid)
+      const log = quiet()
+      for (let i = 0; i < 3; i++) {
+        fs.rmSync(file, { force: true })
+        settings()
+        fs.writeFileSync(file, 'not json' + ' '.repeat(i))
+        settings()
+      }
+      // missing, damaged, missing, damaged...: each a change of state
+      expect(log).toHaveBeenCalledTimes(6)
+      log.mockClear()
+      for (let i = 0; i < 3; i++) { fs.writeFileSync(file, 'not json' + ' '.repeat(i + 5)); settings() }
+      expect(log).not.toHaveBeenCalled()
+      log.mockRestore()
+    })
   })
   it('a start with a damaged file: every sandbox is refused everything until it is saved', async () => {
     fs.mkdirSync(path.dirname(file), { recursive: true })
