@@ -21,3 +21,16 @@ A client that can only start a local process (stdio) can use `scripts/mcp-stdio.
 Under the hood it is JSON-RPC over HTTP: one `POST /mcp` per call, no session to open first, so even `curl` can call a tool (`tools/list`, then `tools/call` with the tool's `name` and `arguments`):
 
 <video controls preload="none" playsinline poster="../media/mcp-rpc-poster.webp" src="../media/mcp-rpc.mp4" aria-label="The MCP server called with curl: tools/list, then create_sandbox, in real time" style="width:100%;max-width:960px;border-radius:8px"></video>
+
+## When an outgoing connection fails
+
+A sandbox's outgoing connections are filtered. In block mode (the default) only what is allowed gets out; in monitor mode everything but private addresses does, and is recorded. A refused connection fails at once: "could not resolve host", or the connection is closed. Nothing is held open.
+
+When that happens:
+
+- Look at `http://egress.p9m` (it works only inside a sandbox): what was refused lately, and how to ask. Outside a sandbox, use the MCP tool `get_sandbox_egress` (`GET /sandboxes/:name/egress`).
+- Ask once for what you need, with host, port and a reason: `POST http://egress.p9m/requests` with `{"host": "registry.npmjs.org", "port": 443, "reason": "npm install"}`, or the MCP tool `request_sandbox_egress` (`POST /sandboxes/:name/egress/requests`).
+- Tell the user what you asked for and why. The request waits for them in Purgatorium → the sandbox → **Outgoing**. Go on with other work.
+- Do not retry a refused connection in a loop: it fails until the user allows it. Asking is limited too: 20 requests can wait at a time.
+- Private addresses, the host's own addresses and anything the admin put on the never list: only an admin can allow the first two, and nobody the last. Tell the user so; do not ask again.
+- Never look for a way round: no other DNS server, tunnel or proxy, no IP address in place of a name. Do not ask the user to turn the firewall off.
