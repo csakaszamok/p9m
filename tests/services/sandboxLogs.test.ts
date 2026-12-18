@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { PassThrough } from 'stream'
-import { followLogs, acquireViewer, innerLogSource, type LogContainer, type LogEvent } from '../../services/sandboxLogs'
+import { followLogs, acquireViewer, innerLogSource, sseLogStream, type LogContainer, type LogEvent } from '../../services/sandboxLogs'
 
 const frame = (stream: 1 | 2, s: string) => {
   const b = Buffer.from(s); const h = Buffer.alloc(8); h[0] = stream; h.writeUInt32BE(b.length, 4)
@@ -108,6 +108,36 @@ describe('followLogs', () => {
     await wait(5)
     expect(f.streams.get('c1')!.destroyed).toBe(true)
     expect(events.length).toBe(n)
+  })
+})
+
+describe('sseLogStream, a viewer slower than the apps', () => {
+  it('leaves lines out instead of keeping them all in memory, says how many, and goes on', async () => {
+    const f = fake([web])
+    const body = sseLogStream({ running: true, source: () => f.source, release: () => {}, maxQueued: 100_000 })
+    await wait(600) // the first lines are held for half a second
+    const s = f.streams.get('c1')!
+    for (let i = 0; i < 2000; i++) s.write(frame(1, `2026-10-02T09:00:00Z ${i} ${'x'.repeat(1000)}\n`))
+    await wait(20)
+    const reader = body.getReader(), dec = new TextDecoder()
+    let text = '', next = reader.read()
+    const read = async () => { for (;;) { const r = await Promise.race([next, wait(50).then(() => null)]); if (!r || r.done) return; text += dec.decode(r.value); next = reader.read() } }
+    await read()
+    expect(text.length).toBeLessThan(150_000)
+    s.write(frame(1, '2026-10-02T09:00:09Z and on\n'))
+    await read()
+    expect(text).toMatch(/[0-9]+ lines left out/)
+    expect(text).toContain('and on')
+    await reader.cancel()
+  })
+  it('a flood in the first half second is not held, either', async () => {
+    const f = fake([web])
+    const { h, lines } = run(f, 60_000)
+    await h.ready
+    for (let i = 0; i < 6000; i++) f.streams.get('c1')!.write(frame(1, `2026-10-02T09:00:00Z ${'x'.repeat(1000)}\n`))
+    await wait(50)
+    expect(lines().length).toBeGreaterThan(3000)
+    h.stop()
   })
 })
 

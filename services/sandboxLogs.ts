@@ -17,6 +17,8 @@ export type LogEvent =
   | { type: 'stopped'; service: string }
 
 const TAIL = 100
+/** Log text kept in memory for one viewer, in bytes: what it has not read yet. */
+const MAX_QUEUED = 4 * 1024 * 1024
 
 /** Docker's `since` (Unix seconds) just after a line's time: a reopened stream goes on, not from the start. */
 const sinceAfter = (t: string) => Date.parse(t.replace(/(\.\d{3})\d+/, '$1')) / 1000 + 0.001
@@ -47,10 +49,23 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, opts:
   let settleTimer: NodeJS.Timeout | undefined
   // The first lines of all containers arrive together: held briefly, then given in time order
   let settling: LogLine[] | null = []
+  let settlingSize = 0
   let resolveDone!: () => void
   const done = new Promise<void>(r => { resolveDone = r })
   const out = (e: LogEvent) => { if (!stopped) emit(e) }
-  const line = (l: LogLine) => { if (settling) settling.push(l); else out({ type: 'line', line: l }) }
+  const line = (l: LogLine) => {
+    if (!settling) { out({ type: 'line', line: l }); return }
+    settling.push(l)
+    settlingSize += l.line.length
+    if (settlingSize > MAX_QUEUED) settle()
+  }
+  function settle(): void {
+    clearTimeout(settleTimer)
+    const first = settling ?? []
+    settling = null
+    first.sort((a, b) => (timeKey(a.t) < timeKey(b.t) ? -1 : timeKey(a.t) > timeKey(b.t) ? 1 : 0))
+    for (const l of first) out({ type: 'line', line: l })
+  }
 
   async function open(id: string, k: Known) {
     k.opening = true
@@ -120,12 +135,7 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, opts:
   const ready = (async () => {
     await relist(true)
     if (stopped) return
-    settleTimer = setTimeout(() => {
-      const first = settling ?? []
-      settling = null
-      first.sort((a, b) => (timeKey(a.t) < timeKey(b.t) ? -1 : timeKey(a.t) > timeKey(b.t) ? 1 : 0))
-      for (const l of first) out({ type: 'line', line: l })
-    }, settleMs)
+    if (settling) settleTimer = setTimeout(settle, settleMs)
     timer = setInterval(() => { void relist() }, relistMs)
   })()
 
@@ -166,12 +176,14 @@ export function innerLogSource(name: string, usersDir = sandboxParent(name), mak
   }
 }
 
-/** A sandbox's logs as Server-Sent Events; a sandbox that is not running gets "asleep" (never woken). */
-export function sseLogStream(o: { running: boolean; source: () => LogSource; release: () => void; keepaliveMs?: number }): ReadableStream<Uint8Array> {
+/** A sandbox's logs as Server-Sent Events; a sandbox that is not running gets "asleep" (never woken).
+ *  Lines that come faster than the viewer reads them are left out past maxQueued bytes, and their number is said. */
+export function sseLogStream(o: { running: boolean; source: () => LogSource; release: () => void; keepaliveMs?: number; maxQueued?: number }): ReadableStream<Uint8Array> {
   const enc = new TextEncoder()
   let follow: ReturnType<typeof followLogs> | undefined
   let keepalive: NodeJS.Timeout | undefined
   let finished = false
+  let skipped = 0
   const finish = () => {
     if (finished) return
     finished = true
@@ -190,12 +202,17 @@ export function sseLogStream(o: { running: boolean; source: () => LogSource; rel
       }
       keepalive = setInterval(() => { if (!finished) controller.enqueue(enc.encode(': keepalive\n\n')) }, o.keepaliveMs ?? 15_000)
       follow = followLogs(source, e => {
-        if (e.type === 'line') send('line', e.line)
+        if (e.type === 'line') {
+          if ((controller.desiredSize ?? 1) <= 0) { skipped++; return }
+          if (skipped) send('line', { ...e.line, stream: 'err', line: `… ${skipped} lines left out: they came faster than this view could show them` })
+          skipped = 0
+          send('line', e.line)
+        }
         else if (e.type === 'stopped') send('stopped', { service: e.service })
         else send('status', { status: e.status, text: e.text })
       })
       void follow.done.then(close)
     },
     cancel() { finish() },
-  })
+  }, new ByteLengthQueuingStrategy({ highWaterMark: o.maxQueued ?? MAX_QUEUED }))
 }
