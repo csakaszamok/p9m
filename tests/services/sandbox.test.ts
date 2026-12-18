@@ -721,6 +721,67 @@ describe('sandbox service', () => {
         vi.mocked(dockerSubnets).mockResolvedValue([])
       }
     }, 60000)
+
+    it('a full egress-net: refused before anything is written', async () => {
+      vi.mocked(egressActive).mockReturnValue(true)
+      vi.mocked(freeEgressIp).mockImplementationOnce(() => { throw new Error('No free gateway address on egress-net') })
+      vi.mocked(fs.writeFileSync).mockClear(); vi.mocked(fs.mkdirSync).mockClear()
+      await expect(sandboxService.createSandbox('egn1', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow('No free gateway address on egress-net')
+      expect(writes('p9m-egn1')).toEqual([])
+      expect(vi.mocked(fs.mkdirSync).mock.calls.filter(c => String(c[0]).includes('p9m-egn1'))).toEqual([])
+      expect(writeState).not.toHaveBeenCalled()
+    }, 60000)
+
+    it("a custom runtime whose file the gateway cannot make safe: refused before anything is written", async () => {
+      const real = await vi.importActual<typeof import('fs')>('fs')
+      const dir = real.mkdtempSync(require('path').join(require('os').tmpdir(), 'p9m-runtimes-'))
+      const custom = yaml.load(real.readFileSync('./runtimes/sysbox.yaml', 'utf8')) as { docker_compose: { services: Record<string, Record<string, unknown>> } }
+      custom.docker_compose.services.sandbox.networks = ['default', 'traefik-net']
+      real.writeFileSync(`${dir}/custom.yaml`, yaml.dump(custom))
+      vi.stubEnv('RUNTIMES_DIR', dir)
+      vi.mocked(egressActive).mockReturnValue(true)
+      try {
+        vi.mocked(fs.writeFileSync).mockClear(); vi.mocked(fs.mkdirSync).mockClear()
+        await expect(sandboxService.createSandbox('egs1', false, undefined, undefined, 'admin', 'starter', 'custom')).rejects.toThrow(/sandbox service is also on another network/)
+        expect(writes('p9m-egs1')).toEqual([])
+        expect(vi.mocked(fs.mkdirSync).mock.calls.filter(c => String(c[0]).includes('p9m-egs1'))).toEqual([])
+        expect(writeState).not.toHaveBeenCalled()
+      } finally { vi.stubEnv('RUNTIMES_DIR', './runtimes') }
+    }, 60000)
+
+    it('a failure while its gateway is being set up takes the half-made directory away, so the name is free again', async () => {
+      vi.mocked(egressActive).mockReturnValue(true)
+      vi.mocked(applyMode).mockRejectedValueOnce(new Error('envoy.yaml not written'))
+      vi.mocked(fs.rmSync).mockClear()
+      await expect(sandboxService.createSandbox('egr1', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow('envoy.yaml not written')
+      expect(vi.mocked(fs.rmSync).mock.calls.map(c => String(c[0]).replace(/\\/g, '/'))).toContain('/opt/sandboxes/admin/p9m-egr1')
+      expect(composeUp).not.toHaveBeenCalledWith(expect.stringContaining('p9m-egr1'))
+    }, 60000)
+
+    it("its egress-net address is taken under the subnet lock: two creates at once get two addresses", async () => {
+      vi.mocked(egressActive).mockReturnValue(true)
+      vi.mocked(fs.writeFileSync).mockClear()
+      // As the real one does: the first address no compose file written so far names
+      vi.mocked(freeEgressIp).mockImplementation(() => {
+        const used = vi.mocked(fs.writeFileSync).mock.calls.filter(c => String(c[0]).endsWith('/docker-compose.yml')).map(c => /OUT_IP: (\S+)/.exec(String(c[1]))?.[1])
+        for (let d = 0; ; d++) if (!used.includes(`10.214.1.${d}`)) return `10.214.1.${d}`
+      })
+      try {
+        await Promise.all(['egl1', 'egl2'].map(n => sandboxService.createSandbox(n, false, undefined, undefined, 'admin', 'starter', 'sysbox')))
+        const out = ['egl1', 'egl2'].map(n => (yaml.load(written(`p9m-${n}`, 'docker-compose.yml')!) as Doc).services.egress.environment!.OUT_IP)
+        expect(new Set(out).size).toBe(2)
+      } finally { vi.mocked(freeEgressIp).mockImplementation(() => '10.214.1.0') }
+    }, 60000)
+
+    it('the index of gateway addresses is read again after the compose file names its address, not before', async () => {
+      vi.mocked(egressActive).mockReturnValue(true)
+      vi.mocked(fs.writeFileSync).mockClear()
+      await sandboxService.createSandbox('egi1', false, undefined, undefined, 'admin', 'starter', 'sysbox')
+      const calls = vi.mocked(fs.writeFileSync).mock
+      const at = calls.calls.findIndex(c => String(c[0]).replace(/\\/g, '/').endsWith('/p9m-egi1/docker-compose.yml'))
+      expect(at).toBeGreaterThanOrEqual(0)
+      expect(vi.mocked(forgetGateways).mock.invocationCallOrder.some(o => o > calls.invocationCallOrder[at])).toBe(true)
+    }, 60000)
   })
 
   it('subnet pool exhausted: a kata create is refused before anything is written', async () => {

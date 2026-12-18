@@ -180,6 +180,26 @@ describe('withGateway: walking the services, not their names', () => {
     expect(doc).toEqual(before)
   })
 
+  // A custom runtime with egress: shapes that would defeat the gateway, or lose entries, are refused, the file untouched
+  it.each([
+    ['the sandbox on another network too', (d: Doc) => { d.services.sandbox.networks = ['default', 'traefik-net'] }, /sandbox service is also on another network/],
+    ["the sandbox's environment as a list", (d: Doc) => { (d.services.sandbox as Record<string, unknown>).environment = ['A=1'] }, /sandbox service's environment must be a map/],
+    ['sysctls as a list on a container on both networks', (d: Doc) => { (d.services.frps as Record<string, unknown>).sysctls = ['net.core.somaxconn=1024'] }, /frps service's sysctls must be a map/],
+    ["socat's networks as a list", (d: Doc) => { d.services.socat.networks = ['default', 'traefik-net'] }, /socat service's networks must be a map/],
+  ])('refused: %s', (_, change, message) => {
+    const doc = fresh('sysbox')
+    change(doc)
+    const before = structuredClone(doc)
+    expect(() => withGateway(doc as unknown as ComposeDoc, NAME, place('sysbox'))).toThrow(message)
+    expect(doc).toEqual(before)
+  })
+
+  it("qemu: the sandbox's environment is not touched, so a list there is no matter", () => {
+    const doc = fresh('qemu')
+    ;(doc.services.sandbox as Record<string, unknown>).environment = ['A=1']
+    expect(() => withGateway(doc as unknown as ComposeDoc, NAME, place('qemu'))).not.toThrow()
+  })
+
   it('a $ in the host path stays a $ for compose', () => {
     const doc = fresh('sysbox')
     withGateway(doc as unknown as ComposeDoc, NAME, place('sysbox', { sandboxDir: '/srv/a$b/p9m-X' }))
@@ -266,7 +286,7 @@ function createBody(service: string, s: Service): Record<string, unknown> {
 function networkBody(n: Record<string, unknown>): Record<string, unknown> {
   const config = ((n.ipam as { config: Record<string, string>[] }).config).map(c => ({ Subnet: c.subnet, IPRange: c.ip_range, Gateway: c.gateway }))
   return {
-    Name: `${NAME}_default`, Driver: n.driver ?? '', Scope: '', IPAM: { Driver: '', Options: null, Config: config }, Internal: n.internal === true,
+    Name: `${NAME}_default`, Driver: n.driver ?? '', Scope: '', EnableIPv6: false, IPAM: { Driver: '', Options: null, Config: config }, Internal: n.internal === true,
     Attachable: false, Ingress: false, ConfigOnly: false, ConfigFrom: null, Options: n.driver_opts ?? null,
     Labels: { 'com.docker.compose.project': NAME, 'com.docker.compose.network': 'default' },
   }

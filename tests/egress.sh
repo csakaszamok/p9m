@@ -48,6 +48,8 @@ info() { echo -e "${YELLOW}----${RESET} $*"; }
 note() { echo "  note: $*"; }
 # expect WHAT WANTED GOT
 expect() { if [ "$2" = "$3" ]; then pass "$1 ($3)"; else bad "$1: expected '$2', got '$3'"; fi; }
+# ran WHAT VALUE: a probe's setup worked (VALUE not empty, not 0); otherwise a failure, and false (its checks are skipped)
+ran() { if [ -n "$2" ] && [ "$2" != 0 ]; then return 0; fi; bad "$1: the probe could not be set up (got '$2'), so it proves nothing"; return 1; }
 
 START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 WORK=$(mktemp -d); chmod 700 "$WORK"
@@ -188,9 +190,17 @@ run_runtime() {
   T=300 b "$full" 'if command -v apk >/dev/null; then apk add -q curl python3 iproute2 openssh-client; else apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl python3 iproute2 openssh-client >/dev/null; fi' | tail -3
   expect "$rt block: packages install from the base list" yes "$(b "$full" 'command -v curl >/dev/null && command -v python3 >/dev/null && echo yes || echo no' | tail -1)"
   expect "$rt block: a name on the base list" answered "$(answered "$(get "$full" https://github.com/)")"
+  # Control for every "closed" below: a port that answers is seen as open
+  expect "$rt block: control: GitHub's SSH port on the base list is open" open "$(tcp "$full" github.com 22)"
   expect "$rt block: an unlisted name" 000 "$(get "$full" https://www.iana.org/)"
   expect "$rt block: the inside page lists the sandbox's own refusal" yes "$(b "$full" 'curl -s -m 10 http://egress.p9m/' | grep -q '"host":"www.iana.org"' && echo yes || echo no)"
-  [ -n "$full2" ] && expect "$rt block: another sandbox's refusals are not on it" no "$(b "$full2" 'curl -s -m 10 http://egress.p9m/' | grep -q 'www.iana.org' && echo yes || echo no)"
+  if [ -n "$full2" ]; then
+    local page2
+    page2=$(b "$full2" 'curl -s -m 10 http://egress.p9m/')
+    if ran "$rt block: the other sandbox's inside page" "$(grep -c howToAsk <<<"$page2")"; then
+      expect "$rt block: another sandbox's refusals are not on it" no "$(grep -q 'www.iana.org' <<<"$page2" && echo yes || echo no)"
+    fi
+  fi
   rules "$full" block example.com cdn.jsdelivr.net
   expect "$rt block: allowed on the fly, at the next try" 200 "$(get "$full" https://example.com/)"
   expect "$rt block: an address without a name" 000 "$(get "$full" -k https://1.1.1.1/)"
@@ -228,38 +238,55 @@ P")
   done
   b "$full" "getent hosts $m.example.org" >/dev/null
   expect "$rt DNS: the refused name never reached a server outside" none "$(seen "$m")"
+  # Control: an allowed name (under *.githubusercontent.com, on the base list) is asked upstream, and the capture sees it
+  local ok=allowed$RANDOM$RANDOM
+  b "$full" "getent hosts $ok.githubusercontent.com" >/dev/null
+  expect "$rt DNS: control: an allowed name is seen asked on the uplink" seen "$(seen "$ok.githubusercontent")"
 
   # Going round it, as root
   b "$full" 'echo x > /dev/udp/198.51.100.2/9999' >/dev/null
   expect "$rt round: plain UDP" none "$(seen 198.51.100.2.9999)"
   local net_id br mac free l2 routed
   net_id=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{if ne $k "egress-net"}}{{slice $v.NetworkID 0 12}}{{end}}{{end}}' "$full-egress")
+  # The host's side of the sandbox's network: br-<id> (bridge) or dm-<id> (macvlan's dummy parent)
   br=$(ip -o link | awk -F': ' -v id="$net_id" '$2 ~ id {sub(/@.*/, "", $2); print $2; exit}')
-  mac=$(cat "/sys/class/net/$br/address" 2>/dev/null || echo 02:00:00:00:00:99)
+  ran "$rt round: the host's side of the sandbox's network (network $net_id)" "$br"
+  mac=$(cat "/sys/class/net/$br/address" 2>/dev/null)
+  ran "$rt round: the MAC address of $br" "$mac"
   free=${sb_ip%.*}.$(( ${sb_ip##*.} + 4 ))
   l2='D=$(ip -o -4 route show default | sed "s/.* dev \([^ ]*\).*/\1/"); [ -n "$D" ] || D=$(ip -o -4 addr | awk "\$2 != \"lo\" {print \$2; exit}"); ip neigh replace '$free' lladdr '$mac' dev $D && '
   routed=$(b "$full" "$l2 ip route replace 198.51.100.3/32 via $free dev \$D onlink && echo set; echo x > /dev/udp/198.51.100.3/9999; timeout 4 bash -c 'echo x > /dev/tcp/198.51.100.3/443'" | grep -c '^set')
-  expect "$rt round: frames to the host's side of the network (route set: $routed), UDP" none "$(seen 198.51.100.3.9999)"
-  expect "$rt round: the same, TCP" none "$(seen 198.51.100.3.443)"
-  b "$full" "$l2 ip route replace $HOSTIP/32 via $free dev \$D onlink" >/dev/null
-  expect "$rt round: the same, the host's SSH port" closed "$(tcp "$full" "$HOSTIP" 22)"
+  if ran "$rt round: the route to the host's side of the network" "$routed"; then
+    expect "$rt round: frames to the host's side of the network, UDP" none "$(seen 198.51.100.3.9999)"
+    expect "$rt round: the same, TCP" none "$(seen 198.51.100.3.443)"
+  fi
+  routed=$(b "$full" "$l2 ip route replace $HOSTIP/32 via $free dev \$D onlink && echo set" | grep -c '^set')
+  ran "$rt round: the route to the host's address through its side of the network" "$routed" &&
+    expect "$rt round: the same, the host's SSH port" closed "$(tcp "$full" "$HOSTIP" 22)"
   b "$full" "ip route del $HOSTIP/32" >/dev/null
   # 127/8 sent to the gateway: its own loopback is no destination
   routed=$(b "$full" "D=\$(ip -o -4 route show default | sed 's/.* dev \([^ ]*\).*/\1/'); sysctl -qw net.ipv4.conf.all.route_localnet=1 net.ipv4.conf.\$D.route_localnet=1; ip route del local 127.0.0.0/8 dev lo table local; ip route replace 127.0.0.2/32 via $vip dev \$D onlink && echo set" | grep -c '^set')
-  expect "$rt round: 127.0.0.2 routed to the gateway (route set: $routed), its Envoy port" closed "$(tcp "$full" 127.0.0.2 15001)"
-  expect "$rt round: the same, its DNS port" closed "$(tcp "$full" 127.0.0.2 15053)"
+  if ran "$rt round: the route of 127.0.0.2 to the gateway" "$routed"; then
+    expect "$rt round: 127.0.0.2 routed to the gateway, its Envoy port" closed "$(tcp "$full" 127.0.0.2 15001)"
+    expect "$rt round: the same, its DNS port" closed "$(tcp "$full" 127.0.0.2 15053)"
+  fi
   b "$full" 'ip route del 127.0.0.2/32; ip route add local 127.0.0.0/8 dev lo table local; sysctl -qw net.ipv4.conf.all.route_localnet=0' >/dev/null
   local ll
   ll=$(ip -6 -o addr show dev "$br" scope link 2>/dev/null | awk '{split($4, a, "/"); print a[1]; exit}')
-  note "the host's side of the network has an IPv6 link-local address: ${ll:-none}"
-  note "IPv6 switched on inside by its root: $(b "$full" 'for f in /proc/sys/net/ipv6/conf/*/disable_ipv6; do echo 0 > $f; done 2>/dev/null; sleep 3; ip -6 addr' | grep -ci fe80) link-local address(es)"
-  [ -n "$ll" ] && expect "$rt round: the host's SSH port over IPv6 link-local" closed "$(b "$full" "python3 -c \"
+  local ll6
+  ll6=$(b "$full" 'for f in /proc/sys/net/ipv6/conf/*/disable_ipv6; do echo 0 > $f; done 2>/dev/null; sleep 3; ip -6 addr' | grep -ci fe80)
+  note "IPv6 switched on inside by its root: $ll6 link-local address(es)"
+  if [ -z "$ll" ]; then
+    # Nothing to reach: the host's side has no IPv6 address at all (IPv6 off on $br)
+    note "$rt round: IPv6 link-local skipped: $br has no IPv6 link-local address ($(cat "/proc/sys/net/ipv6/conf/$br/disable_ipv6" 2>/dev/null | sed 's/1/IPv6 off there/;s/0/IPv6 on there, no address/'))"
+  else ran "$rt round: an IPv6 link-local address inside the sandbox" "$ll6" && expect "$rt round: the host's SSH port over IPv6 link-local" closed "$(b "$full" "python3 -c \"
 import socket
 for n in socket.if_nameindex():
     try:
         s = socket.create_connection(('$ll%' + n[1], 22), 3); print(s.recv(4))
     except Exception as e:
         print(n[1], e)\"" | grep -q SSH && echo open || echo closed)"
+  fi
 
   # Through frps and socat: with their forwarding on (control) the sandbox's packets get out; as made, nothing
   local src n ip c
@@ -317,15 +344,19 @@ import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('$s
 
   # Purgatorium stopped: no answer, so nothing new gets out; started again, an allowed CDN site at the first try
   expect "$rt: an allowed CDN site" answered "$(answered "$(get "$full" https://cdn.jsdelivr.net/npm/)")"
-  local addr since
+  local addr cdn since
   addr=$(b "$full" 'getent ahostsv4 example.com' | awk '{print $1; exit}')
+  # The address a program looked up before the restart, and goes on using after it
+  cdn=$(b "$full" 'getent ahostsv4 cdn.jsdelivr.net' | awk '{print $1; exit}')
+  ran "$rt: example.com's address, looked up through the gateway" "$addr"
+  ran "$rt: cdn.jsdelivr.net's address, looked up through the gateway" "$cdn"
   docker compose stop p9m >/dev/null 2>&1
   expect "$rt Purgatorium stopped: an allowed name" 000 "$(get "$full" https://example.com/)"
   [ -n "$addr" ] && expect "$rt Purgatorium stopped: the same at its address" 000 "$(get "$full" --resolve "example.com:443:$addr" https://example.com/)"
   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   docker compose start p9m >/dev/null 2>&1
   for _ in $(seq 90); do docker compose logs --since "$since" p9m 2>/dev/null | grep -q '\[egress\] answering the gateways' && break; sleep 1; done
-  expect "$rt Purgatorium started: an allowed CDN site answers at the first try" answered "$(answered "$(get "$full" https://cdn.jsdelivr.net/npm/)")"
+  [ -n "$cdn" ] && expect "$rt Purgatorium started: an allowed CDN site answers at the first try, at the address looked up before" answered "$(answered "$(get "$full" --resolve "cdn.jsdelivr.net:443:$cdn" https://cdn.jsdelivr.net/npm/)")"
 
   for n in "$full" "$full2"; do [ -n "$n" ] && API_TIMEOUT=600 api -X DELETE "$P9M_API/sandboxes/$n" >/dev/null; done
 
@@ -336,6 +367,12 @@ import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('$s
 # out (the way round is real); made again from the file as it was, they do not
 control_forwarding() {
   local rt=$1 full=$2 src=$3 file
+  if is_vm "$full"; then
+    # The VM guest is not on the sandbox's network at L2 (QEMU's user network sits between): the spike saw nothing get
+    # out through frps or socat on qemu even with their forwarding on, so there is no way round here to prove real
+    note "$rt control: frps and socat with forwarding on skipped: a VM guest cannot route through them (spike, qemu)"
+    return
+  fi
   file=$(p9m_ts "const { sandboxDir } = await import('./services/sandboxPaths'); console.log(sandboxDir('$full') + '/docker-compose.yml')")
   [ -n "$file" ] || { bad "$rt control: the compose file of $full was not found"; return; }
   p9m_ts "const fs = await import('fs'); const yaml = (await import('js-yaml')).default; const f = '$file';
@@ -365,7 +402,18 @@ templates() {
     raw=et$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
     full=$(create "$raw" "$rt" "$t")
     if [ -n "$full" ]; then
-      pass "$rt template $t: comes up in block mode with only the base list"
+      expect "$rt template $t: its gateway runs" running "$(docker inspect -f '{{.State.Status}}' "$full-egress" 2>&1)"
+      if docker_runtime "$rt"; then
+        # Every inner container running (or done with exit 0), its images pulled through the gateway in block mode
+        local states=""
+        for _ in $(seq 40); do
+          states=$(b "$full" "docker ps -a --format '{{.Names}}={{.State}}:{{.Status}}'" | grep -v -E '=running:|=exited:Exited \(0\)' | tr '\n' ' ')
+          [ -z "$states" ] && break
+          sleep 3
+        done
+        [ "$t" = empty ] || ran "$rt template $t: inner containers" "$(b "$full" 'docker ps -aq' | grep -c .)"
+        expect "$rt template $t: every inner container up in block mode with only the base list" "" "$states"
+      fi
       API_TIMEOUT=600 api -X DELETE "$P9M_API/sandboxes/$full" >/dev/null
     else
       bad "$rt template $t: did not come up in block mode with only the base list (expected a sandbox, got the error above)"

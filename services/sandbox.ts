@@ -357,7 +357,9 @@ export const sandboxService = {
     // Its own subnet (Kata: the dns service's fixed address; the gateway's /28). Asked here too, before anything is
     // written, so a full pool leaves no half-made sandbox directory; the block itself is taken under the lock below
     const needsSubnet = egress !== null || JSON.stringify(runtime.docker_compose).includes('${subnet}')
-    if (needsSubnet) await freeSubnet()
+    const likely = needsSubnet ? await freeSubnet() : null
+    // A full egress-net, or a runtime file the gateway cannot make safe (withGateway refuses it): refused here too
+    if (egress) withGateway(structuredClone(runtime.docker_compose), name, { network: egress.network, block: likely!, egressIp: freeEgressIp(), via: egressNet().via, sandboxDir: '' })
 
     // <raw>-docker.<domain>: where a Docker CLI reaches this dockerd through the gateway (TLS passed through)
     timer.lap('checks')
@@ -397,11 +399,22 @@ export const sandboxService = {
     const frpsApiPassword = newFrpsApiPassword()
     if (hasFrps) fs.writeFileSync(`${dir}/frps.toml`, frpsToml(frpToken, frpsApiPassword))
     if ('dns' in services) fs.writeFileSync(`${dir}/Corefile`, egress ? GATEWAY_COREFILE : COREFILE)
+    // Its gateway could not be set up (the files, the address taken meanwhile): the half-made directory goes, or it
+    // would hold the name
+    const dropHalfMade = (err: unknown): never => {
+      fs.rmSync(dir, { recursive: true, force: true })
+      forgetSandboxDir(name)
+      removeEmptyOwnerDir(dir)
+      forgetGateways()
+      throw err
+    }
     if (egress) {
       // Its rules, then Envoy's file from them: both there before the gateway's container is made (a bind of a file
       // that is not there would be made a directory)
-      writeState(name, { mode: egressSettings().newMode, baseList: true, gateway: true, entries: [] })
-      await applyMode(name)
+      try {
+        writeState(name, { mode: egressSettings().newMode, baseList: true, gateway: true, entries: [] })
+        await applyMode(name)
+      } catch (err) { dropHalfMade(err) }
     }
 
     const vars: Record<string, string> = {
@@ -459,7 +472,7 @@ export const sandboxService = {
         withGateway(gated, name, { network: egress.network, block, egressIp: freeEgressIp(), via: egressNet().via, sandboxDir: vars.sandbox_dir })
         writeCompose(gated)
         forgetGateways()
-      })
+      }).catch(err => egress ? dropHalfMade(err) : Promise.reject(err))
     } else writeCompose()
     let innerText: string | undefined
     if (createInnerStack) {

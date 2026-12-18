@@ -90,6 +90,22 @@ function removeDependency(s: Obj, on: string): void {
 export const hasGateway = (doc: ComposeDoc): boolean => GATEWAY_SERVICE in servicesOf(doc)
 
 /**
+ * What withGateway cannot make safe, or would rewrite and lose entries of (a custom runtime's file): refused, before
+ * anything is changed. The sandbox on another network too could route around its gateway.
+ */
+function checkShapes(services: Record<string, Obj>, place: GatewayPlace): void {
+  const sandbox = services.sandbox
+  if (sandbox && bridging(sandbox)) throw new Error('Egress gateway: the sandbox service is also on another network, where it could go out around its gateway')
+  if (sandbox && place.network === 'macvlan' && sandbox.environment !== undefined && !isObj(sandbox.environment)) {
+    throw new Error("Egress gateway: the sandbox service's environment must be a map (KEY: value), not a list")
+  }
+  for (const [key, s] of Object.entries(services)) {
+    if (bridging(s) && s.sysctls !== undefined && !isObj(s.sysctls)) throw new Error(`Egress gateway: the ${key} service's sysctls must be a map, not a list`)
+  }
+  if (services.socat && !isObj(services.socat.networks)) throw new Error("Egress gateway: the socat service's networks must be a map, so it can be given its address")
+}
+
+/**
  * Adds the egress gateway to a sandbox's compose file, in place: the gateway (the shape the Docker filter allows it,
  * services/dockerFilter/p9mRules.ts checkGatewayCreate); the sandbox (and its dns service) look names up at the gateway
  * and start after it, and without Docker's route (macvlan) take .1 as theirs from EGRESS_GATEWAY; socat at .4, the
@@ -100,6 +116,7 @@ export function withGateway(doc: ComposeDoc, name: string, place: GatewayPlace):
   if (hasGateway(doc)) throw new Error(`${name} already has an egress gateway`)
   const { block, egressIp, via } = place
   const services = servicesOf(doc)
+  checkShapes(services, place)
   for (const s of Object.values(services)) {
     if (!bridging(s)) continue
     s.sysctls = { ...(isObj(s.sysctls) ? s.sysctls : {}), [FORWARD]: '0' }
@@ -171,5 +188,6 @@ export function withoutGateway(doc: ComposeDoc, name: string): void {
     const config = isObj(own.ipam) && Array.isArray(own.ipam.config) && isObj(own.ipam.config[0]) ? own.ipam.config[0] : null
     networks[SANDBOX_NET] = { ipam: { config: [{ subnet: config?.subnet, ip_range: config?.ip_range }] } }
   }
+  // The name is not needed to take the gateway out; kept so that both directions are called alike
   void name
 }
