@@ -11,6 +11,13 @@ vi.stubEnv('EGRESS_SEEN_DIR', seenDir)
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 const blocked = vi.hoisted(() => ({ noteBlocked: vi.fn(), forgetBlocked: vi.fn() }))
 vi.mock('../../../services/egress/audit', () => blocked)
+// The machine's own networks are on the never list (Purgatorium's own): a CI runner's 10.1.0.0/16 holds the
+// private address the tests use, which is then refused for an admin's entry too. None here.
+vi.mock('node:os', async orig => {
+  const real = await orig<typeof import('node:os')>()
+  const ifaces = () => ({})
+  return { ...real, default: { ...real, networkInterfaces: ifaces }, networkInterfaces: ifaces }
+})
 
 type Seen = typeof import('../../../services/egress/seen')
 let seen: Seen
