@@ -2,8 +2,8 @@ import fs from 'fs'
 import path from 'path'
 import { writeSandboxFileAtomic } from '../sandboxFs'
 import { SANDBOX_NAME, sandboxDir } from '../sandboxPaths'
-import { METADATA_RANGE, PRIVATE_RANGES, inRanges, isAddress, nameMatches, normalName, parseTarget, type Target } from './addresses'
-import type { Policy, Reason } from './decide'
+import { PRIVATE_RANGES, inRanges, isAddress, normalName, parseTarget, type Target } from './addresses'
+import { onNeverList, privateTarget, targetAllowed, type Known, type Policy, type Reason } from './decide'
 import { forgetBlocked, noteBlocked } from './audit'
 import { policyOf } from './settings'
 
@@ -337,50 +337,40 @@ export function noteConnection(name: string, t: { host: string; port: number; se
   dirty.add(name)
 }
 
-/** An address or range that overlaps one of `ranges`. */
-function overlaps(t: Target, ranges: readonly string[]): boolean {
-  if (!isAddress(t.host)) return false
-  const base = t.host.split('/')[0]
-  return ranges.some(r => isAddress(r) && (inRanges(base, [r]) || inRanges(r.split('/')[0], [t.host])))
-}
-
-/** A private address or one of the host's, or a range that holds one: only an admin allows it. */
-const isPrivate = (t: Target, p: Policy) => overlaps(t, PRIVATE_RANGES) || overlaps(t, p.hostRanges)
-
-/** On the never list (or the metadata range, which decide refuses by itself): nothing opens it. */
-export function onNeverList(t: Target, p: Policy): boolean {
-  if (isAddress(t.host)) return overlaps(t, [METADATA_RANGE, ...p.never])
-  const name = t.host.startsWith('*.') ? 'x' + t.host.slice(1) : t.host
-  return p.never.some(n => !isAddress(n) && nameMatches(n, name))
-}
+export { onNeverList }
 
 /**
  * What only an admin may allow, and what the waiting list marks so: a private address or one of the host's, a range
  * that holds one, or anything on the never list (which nobody opens). The one judgement the API and the list share.
  */
-export const needsAdmin = (t: Target, p: Policy): boolean => isPrivate(t, p) || onNeverList(t, p)
+export const needsAdmin = (t: Target, p: Policy): boolean => privateTarget(t, p) || onNeverList(t, p)
 
-/** An entry that allows all of t: its host (name, pattern or the whole range) and its port. */
-function covers(e: Target, t: Target): boolean {
-  const portOk = e.port === undefined ? t.port === undefined || t.port === 80 || t.port === 443 : e.port === t.port
-  if (!portOk || typeof e.host !== 'string') return false
-  if (isAddress(t.host)) {
-    if (!isAddress(e.host)) return false
-    const [base, bits = '32'] = t.host.split('/')
-    return Number(e.host.split('/')[1] ?? '32') <= Number(bits) && inRanges(base, [e.host])
-  }
-  if (isAddress(e.host)) return false
-  if (t.host.startsWith('*.')) return e.host.startsWith('*.') && nameMatches(e.host, 'x' + t.host.slice(1))
-  return nameMatches(e.host, t.host)
+/** The addresses the sandbox's lookups of a name gave, still remembered (what decide gets as names); none for others. */
+function addressesOfName(r: Seen, host: string, now: number): string[] {
+  const id = r.ids.get(host)
+  if (id === undefined) return []
+  const since = now - NAME_MS
+  const out: string[] = []
+  for (const [ip, ids] of r.byIp) if (ids.has(id) && (r.pairs.get(`${ip} ${id}`) ?? 0) > since) out.push(ip)
+  return out
 }
 
-function allowed(p: Policy, t: Target, now: number): boolean {
-  if (onNeverList(t, p)) return false
-  const priv = isPrivate(t, p)
-  if (p.mode === 'monitor' && (!priv || p.privateOpen)) return true
-  const live = p.entries.filter(e => e.until === undefined || Date.parse(e.until) > now)
-  if (live.some(e => (!priv || e.role === 'admin') && covers(e, t))) return true
-  return !priv && p.base.some(b => covers(b, t))
+/** What decide knows of t in this sandbox: its remembered addresses, and whether its line was refused as private. */
+function knownOf(r: Seen, t: Target, now: number): Known {
+  return { addresses: isAddress(t.host) ? [] : addressesOfName(r, t.host, now), private: r.waiting.get(keyOf(t))?.needs === 'admin' }
+}
+
+/**
+ * needsAdmin in this sandbox: also a name that resolved to a private address or one of the host's, or whose line was
+ * refused as private (an owner's entry for it would open nothing: decide refuses it as private).
+ */
+export function needsAdminIn(name: string, t: Target, p: Policy): boolean {
+  if (needsAdmin(t, p)) return true
+  const r = recordOf(name)
+  const tt = target(t)
+  if (!r || !tt) return false
+  const k = knownOf(r, tt, Date.now())
+  return k.private === true || (k.addresses ?? []).some(a => inRanges(a, PRIVATE_RANGES) || inRanges(a, p.hostRanges))
 }
 
 /**
@@ -396,7 +386,9 @@ export function ask(name: string, t: Target, reason: string, by: 'inside' | 'api
   if (!tt) throw new Error('Not a host, address or range')
   const now = Date.now()
   const policy = policyOf(name)
-  if (allowed(policy, tt, now)) return 'allowed'
+  // As decide judges it, a name's remembered addresses included: one that resolves to a private address is not allowed
+  // by an owner's entry, nor in monitor mode without private open
+  if (targetAllowed(tt, policy, new Date(now), knownOf(r, tt, now))) return 'allowed'
   const key = keyOf(tt)
   const line = r.waiting.get(key)
   if (!line?.asked && [...r.waiting.values()].filter(w => w.asked).length >= OPEN_REQUESTS) return 'limit'
@@ -405,7 +397,7 @@ export function ask(name: string, t: Target, reason: string, by: 'inside' | 'api
   dropLine(r, key)
   const w: Waiting = line ?? { host: tt.host, ...(tt.port !== undefined ? { port: tt.port } : {}), count: 0, first: at, last: at, needs: 'owner' }
   // Only an admin can open it, or (the never list) see that it was asked for
-  if (needsAdmin(tt, policy)) w.needs = 'admin'
+  if (needsAdminIn(name, tt, policy)) w.needs = 'admin'
   w.asked = { reason: cleanReason(reason), by: by === 'inside' ? 'inside' : 'api', at }
   r.hidden.delete(key)
   putLine(r, key, w)
@@ -434,7 +426,8 @@ export function dropAllowed(name: string): void {
   const now = Date.now()
   let dropped = false
   for (const [k, w] of [...r.waiting]) {
-    if (allowed(policy, { host: w.host, ...(w.port !== undefined ? { port: w.port } : {}) }, now)) { dropLine(r, k); dropped = true }
+    const t: Target = { host: w.host, ...(w.port !== undefined ? { port: w.port } : {}) }
+    if (targetAllowed(t, policy, new Date(now), knownOf(r, t, now))) { dropLine(r, k); dropped = true }
   }
   if (dropped) dirty.add(name)
 }

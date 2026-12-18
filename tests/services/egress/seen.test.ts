@@ -199,6 +199,47 @@ describe('ask', () => {
   })
 })
 
+// I3: a name that resolves to a private address, judged as decide judges it (targetAllowed, with its remembered addresses)
+describe('a name that resolves to a private address', () => {
+  const db = { host: 'db.corp.example', port: 5432 }
+  const by = (role: 'user' | 'admin') => [{ host: 'db.corp.example', port: 5432, by: 'a', role, at: '2026-12-01T00:00:00Z' }]
+  it('monitor mode without private open: asked, for an admin; never "allowed already"', () => {
+    writeState(S, { mode: 'monitor', baseList: false, gateway: true, entries: [] })
+    seen.rememberNames(S, db.host, ['10.1.2.3'])
+    expect(seen.ask(S, db, 'the database', 'inside')).toBe('asked')
+    expect(seen.waitingOf(S)[0]).toMatchObject({ host: db.host, port: 5432, needs: 'admin' })
+    expect(seen.ask(S, db, 'still', 'inside')).toBe('again')
+  })
+  it("an owner's entry for it leaves the line: decide still refuses it; an admin's takes it off", () => {
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [] })
+    seen.rememberNames(S, db.host, ['10.1.2.3'])
+    seen.noteRefused(S, db, 'private')
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: by('user') })
+    seen.dropAllowed(S)
+    expect(hosts()).toEqual(['db.corp.example:5432'])
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: by('admin') })
+    seen.dropAllowed(S)
+    expect(hosts()).toEqual([])
+  })
+  it('its addresses forgotten, a line refused as private still is not allowed by monitor mode', () => {
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [] })
+    seen.noteRefused(S, db, 'private')
+    writeState(S, { mode: 'monitor', baseList: false, gateway: true, entries: [] })
+    seen.dropAllowed(S)
+    expect(hosts()).toEqual(['db.corp.example:5432'])
+    expect(seen.ask(S, db, 'r', 'api')).toBe('asked')
+  })
+  it('needs an admin in this sandbox (an owner allowing it would open nothing); a public one does not', () => {
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [] })
+    const p = { mode: 'block' as const, privateOpen: false, entries: [], base: [], never: [], hostRanges: [] }
+    expect(seen.needsAdminIn(S, db, p)).toBe(false)
+    seen.rememberNames(S, db.host, ['10.1.2.3'])
+    expect(seen.needsAdminIn(S, db, p)).toBe(true)
+    seen.rememberNames(S, 'example.org', ['93.184.216.34'])
+    expect(seen.needsAdminIn(S, { host: 'example.org', port: 443 }, p)).toBe(false)
+  })
+})
+
 describe('destinations', () => {
   it('counts connections and bytes per host and port', () => {
     seen.noteConnection(S, { host: 'github.com', port: 443, sent: 100, received: 2000 })

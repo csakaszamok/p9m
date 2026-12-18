@@ -3,7 +3,7 @@ import { listSandboxDirs } from '../sandboxPaths'
 import { parseTarget, type Target } from './addresses'
 import { neverBroken, type Entry } from './decide'
 import { applyMode, gatewayOf } from './gateways'
-import { ask, cleanReason, dropAllowed, hide, needsAdmin, onNeverList, waitingOf, type Waiting } from './seen'
+import { ask, cleanReason, dropAllowed, hide, needsAdminIn, onNeverList, waitingOf, type Waiting } from './seen'
 import { requestAllowance } from './audit'
 import { fixedNever, policyOf, settings, settingsProblem, writeSettings } from './settings'
 import { stateOf, writeState, type EgressState } from './state'
@@ -104,7 +104,8 @@ export async function allow(name: string, who: Who, body: Record<string, unknown
     const p = readablePolicy(name)
     for (const t of targets) {
       const where = { host: t.host, ...(t.port !== undefined ? { port: t.port } : {}) }
-      if (role !== 'admin' && needsAdmin(t, p)) throw new EgressError(403, 'An admin must allow this', where)
+      // A name too that resolved to a private address here: an owner's entry would open nothing (decide refuses it)
+      if (role !== 'admin' && needsAdminIn(name, t, p)) throw new EgressError(403, 'An admin must allow this', where)
       if (onNeverList(t, p)) throw new EgressError(400, 'On the never list: nothing opens it (take it off the never list first)', where)
     }
     const now = Date.now(), at = new Date(now).toISOString()

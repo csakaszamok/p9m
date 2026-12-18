@@ -286,6 +286,16 @@ describe('allowing', () => {
     expect(stateOf('p9m-a')!.entries).toEqual([expect.objectContaining({ host: 'intranet.example.org', role: 'user', by: 'alice@example.com' })])
     expect(decide({ ip: '10.1.2.3', port: 443, sni: 'intranet.example.org', names: ['intranet.example.org'] }, policyOf('p9m-a'), new Date())).toEqual({ pass: false, reason: 'private' })
   })
+  // I3: once this sandbox has seen the name resolve to a private address, an owner's entry would open nothing
+  it("a name this sandbox saw resolve to a private address: the admin's (403 for an owner), as its waiting line says", async () => {
+    seen.rememberNames('p9m-a', 'db.corp.example', ['10.1.2.3'])
+    const before = written()
+    const res = await add(ALICE, { entries: [{ host: 'db.corp.example', port: 5432 }] })
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ error: 'An admin must allow this', host: 'db.corp.example', port: 5432 })
+    expect(written()).toEqual(before)
+    expect((await add(ADMIN, { entries: [{ host: 'db.corp.example', port: 5432 }] })).status).toBe(200)
+  })
   it('entries are normalised and de-duplicated; again later, the newer one; for only 1h', async () => {
     expect((await add(ALICE, { entries: [{ host: 'Example.ORG.' }, { host: 'example.org' }, { host: 'example.org', port: 22 }] })).status).toBe(200)
     expect(stateOf('p9m-a')!.entries.map(e => [e.host, e.port])).toEqual([['example.org', undefined], ['example.org', 22]])

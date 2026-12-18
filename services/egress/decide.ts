@@ -126,6 +126,63 @@ export function carefulRanges(p: Policy): string[] {
   return [...new Set([METADATA_RANGE, LOOPBACK, ...p.never.filter(n => isAddress(n)), ...closed])]
 }
 
+/** An address or range that overlaps one of `ranges`. */
+function overlaps(t: Target, ranges: readonly string[]): boolean {
+  if (!isAddress(t.host)) return false
+  const base = t.host.split('/')[0]
+  return ranges.some(r => isAddress(r) && (inRanges(base, [r]) || inRanges(r.split('/')[0], [t.host])))
+}
+
+/** A private address or one of the host's, or a range that holds one: only an admin allows it. */
+export const privateTarget = (t: Target, p: Policy): boolean => overlaps(t, PRIVATE_RANGES) || overlaps(t, p.hostRanges ?? [])
+
+/** On the never list (or the metadata range, which decide refuses by itself): nothing opens it. */
+export function onNeverList(t: Target, p: Policy): boolean {
+  if (isAddress(t.host)) return overlaps(t, [METADATA_RANGE, ...p.never])
+  const name = t.host.startsWith('*.') ? 'x' + t.host.slice(1) : t.host
+  return p.never.some(n => !isAddress(n) && nameMatches(n, name))
+}
+
+/** An entry that allows all of t: its host (name, pattern or the whole range) and its port. */
+function covers(e: { host: unknown; port?: number }, t: Target): boolean {
+  const portOk = e.port === undefined ? t.port === undefined || t.port === 80 || t.port === 443 : e.port === t.port
+  if (!portOk || typeof e.host !== 'string') return false
+  if (isAddress(t.host)) {
+    if (!isAddress(e.host)) return false
+    const [base, bits = '32'] = t.host.split('/')
+    return Number(e.host.split('/')[1] ?? '32') <= Number(bits) && inRanges(base, [e.host])
+  }
+  if (isAddress(e.host)) return false
+  if (t.host.startsWith('*.')) return e.host.startsWith('*.') && nameMatches(e.host, 'x' + t.host.slice(1))
+  return nameMatches(e.host, t.host)
+}
+
+/** What decide knows of a target beyond the policy: the addresses a name resolved to, and that it was refused as private. */
+export interface Known { addresses?: string[]; private?: boolean }
+
+/**
+ * Would a connection to t pass now, as decide judges it? t as the waiting list and a request name it: a name, a
+ * pattern, an address or a range, with a port or without (80 and 443). known.addresses: what the sandbox's lookups of
+ * the name gave (remembered, the same that decide gets as a connection's names); known.private: it was refused as
+ * private before (its addresses may be forgotten since). A name that resolves to a private address or one of the
+ * host's passes only as decide lets such an address pass: an admin's entry, or private open in monitor mode; one
+ * that resolves into the never list never. Where it cannot tell (decide passes an address entry for every address a
+ * name has), it says no: the line then stays, which only asks an owner or admin once more.
+ */
+export function targetAllowed(t: Target, p: Policy, now: Date, known: Known = {}): boolean {
+  try {
+    if (neverBroken(p.never) || onNeverList(t, p)) return false
+    const addresses = (Array.isArray(known.addresses) ? known.addresses : []).filter(validIp)
+    const neverRanges = [METADATA_RANGE, ...p.never.filter(n => isAddress(n))]
+    if (addresses.some(a => inRanges(a, neverRanges))) return false
+    const priv = known.private === true || privateTarget(t, p) || addresses.some(a => inRanges(a, PRIVATE_RANGES) || inRanges(a, p.hostRanges ?? []))
+    if (p.mode === 'monitor' && (!priv || p.privateOpen === true)) return true
+    return live(p, now).some(e => (!priv || e.admin) && covers(e, t))
+  } catch {
+    return false
+  }
+}
+
 /** May this name be resolved? A never name never; monitor mode any other; block mode when an entry or the base list names it, on any port. */
 export function decideName(name: string, p: Policy, now: Date): boolean {
   try {

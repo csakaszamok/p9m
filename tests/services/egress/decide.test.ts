@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { decide, decideName, carefulRanges, type Policy, type Entry, type Connection } from '../../../services/egress/decide'
-import { inRanges } from '../../../services/egress/addresses'
+import { decide, decideName, carefulRanges, targetAllowed, type Policy, type Entry, type Connection } from '../../../services/egress/decide'
+import { TARGET_CASES, NOW as CASE_NOW } from './targetCases'
+import { inRanges, isAddress } from '../../../services/egress/addresses'
 
 const now = new Date('2026-12-17T12:00:00Z')
 const entry = (host: string, over: Partial<Entry> = {}): Entry => ({ host, by: 'u', role: 'user', at: '2026-12-01T00:00:00Z', ...over })
@@ -331,5 +332,30 @@ describe('carefulRanges: where decide may refuse in monitor mode', () => {
   })
   it('a broken never list: everything waits, as decide refuses everything', () => {
     expect(carefulRanges(policy({ mode: 'monitor', never: ['a:1'] }))).toEqual(['0.0.0.0/0'])
+  })
+})
+
+// I3: the waiting list's "allowed" (seen.ts) is targetAllowed, beside decide: the same cases, both functions, same answers
+describe('targetAllowed agrees with decide', () => {
+  const full = (p: Partial<Policy>): Policy => policy(p)
+  it.each(TARGET_CASES)('$why', c => {
+    const p = full(c.policy)
+    const name = !isAddress(c.target.host)
+    const ips = name ? c.addresses : [c.target.host]
+    const port = c.target.port!
+    const verdicts = ips.map(ip => decide({ ip, port, names: name ? [c.target.host] : [] }, p, CASE_NOW))
+    expect(verdicts.length).toBeGreaterThan(0)
+    expect(verdicts.every(v => 'pass' in v && v.pass), JSON.stringify(verdicts)).toBe(c.pass)
+    expect(targetAllowed(c.target, p, CASE_NOW, { addresses: c.addresses })).toBe(c.pass)
+  })
+  it('a line refused as private before, its addresses forgotten: only what opens a private address allows it', () => {
+    const t = { host: 'db.corp.example', port: 5432 }
+    expect(targetAllowed(t, policy({ mode: 'monitor' }), now, { private: true })).toBe(false)
+    expect(targetAllowed(t, policy({ entries: [entry('db.corp.example', { port: 5432 })] }), now, { private: true })).toBe(false)
+    expect(targetAllowed(t, policy({ mode: 'monitor', privateOpen: true }), now, { private: true })).toBe(true)
+    expect(targetAllowed(t, policy({ entries: [admin('db.corp.example', { port: 5432 })] }), now, { private: true })).toBe(true)
+  })
+  it('a broken never list: nothing', () => {
+    expect(targetAllowed({ host: 'example.org' }, policy({ mode: 'monitor', never: ['a:1'] }), now)).toBe(false)
   })
 })
