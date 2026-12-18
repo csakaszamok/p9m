@@ -158,15 +158,59 @@ function sha256(file) {
   })
 }
 
-function sourceCompose(name) {
+/** A sandbox's directory, under its owner's; null when there is none */
+function dirOf(name) {
   for (const owner of fs.readdirSync(SANDBOXES)) {
-    const file = path.join(SANDBOXES, owner, name, 'docker-compose.yml')
-    if (fs.existsSync(file)) return fs.readFileSync(file, 'utf8')
+    const dir = path.join(SANDBOXES, owner, name)
+    if (fs.existsSync(path.join(dir, 'docker-compose.yml'))) return dir
   }
-  return ''
+  return null
 }
 
-const sourceImage = name => imageIn(sourceCompose(name))
+/** A file of a sandbox's directory, as text; '' when there is none */
+function sourceFile(name, file) {
+  const dir = dirOf(name)
+  return dir && fs.existsSync(path.join(dir, file)) ? fs.readFileSync(path.join(dir, file), 'utf8') : ''
+}
+
+const sourceImage = name => imageIn(sourceFile(name, 'docker-compose.yml'))
+
+/**
+ * A sandbox's outgoing rules (egress.json) as its copy gets them: services/egress/state.ts's forCopy, which this script
+ * cannot load. Without what an admin gave (their entries, private open), behind its gateway; null when there are none
+ * or they cannot be read (the copy keeps those of a new sandbox). Its entries are not checked one by one (the server's
+ * check is TypeScript, which this script cannot load): the server reads the file with its own check at every connection,
+ * and one it cannot read closes the copy, never opens it. Envoy's file follows at the copy's first start (envoyBeforeStart).
+ * owner: whether the copy's owner may use monitor mode, and the admin's mode for new sandboxes (copyOwner); null at the
+ * pack (egressForPack), where the copy's owner is not known yet: the mode stays as it is, and the unpack applies the rule.
+ */
+export function egressForCopy(text, owner) {
+  let s
+  try { s = JSON.parse(text) } catch { return null }
+  if (!s || typeof s !== 'object' || (s.mode !== 'block' && s.mode !== 'monitor') || typeof s.baseList !== 'boolean' || !Array.isArray(s.entries)) return null
+  const mode = s.mode === 'monitor' && owner && !owner.mayMonitor ? owner.newMode : s.mode
+  return { mode, baseList: s.baseList, gateway: true, entries: s.entries.filter(e => e?.role !== 'admin') }
+}
+
+/** The rules the pack puts in the copy's manifest: the mode as it is (the unpack knows the new owner, and decides there) */
+export const egressForPack = text => egressForCopy(text, null)
+
+/**
+ * What the copy's owner may have (services/allowlist.ts isAdminOwner, services/egress/settings.ts): the admin (the local
+ * one, or OIDC_ADMIN_EMAILS) may use monitor mode, an owner only when the admin's settings say so. The settings file
+ * read as the server reads it: none is the defaults (owners may, block for new sandboxes); one that cannot be read
+ * gives an owner no monitor mode and new sandboxes block, as the server does with no settings it can trust.
+ */
+export function copyOwner(owner, env = process.env, read = f => fs.readFileSync(f, 'utf8')) {
+  const admins = new Set((env.OIDC_ADMIN_EMAILS ?? '').split(',').map(v => v.trim().toLowerCase()).filter(Boolean))
+  const admin = owner === 'admin' || admins.has(String(owner).trim().toLowerCase())
+  let settings
+  try { settings = JSON.parse(read(env.EGRESS_SETTINGS_FILE ?? '/app/data/egress.json')) } catch (err) {
+    settings = err?.code === 'ENOENT' ? { ownersMayMonitor: true, newMode: 'block' } : null
+  }
+  const newMode = settings?.newMode === 'monitor' ? 'monitor' : 'block'
+  return { mayMonitor: admin || settings?.ownersMayMonitor === true, newMode }
+}
 
 /** Why a copy cannot be loaded here (its image is not this server's: a qemu sandbox's copy is refused where it differs), or null */
 export function imageProblem(copyImage, serverImage) {
@@ -190,6 +234,7 @@ async function pack(name, opts) {
   if (locked) die(locked)
   // A VM sandbox's apps are its declared ports, kept in its folder, not in its volumes
   const ports = info.app_source === 'declared' ? (await apiOk('GET', `${sandbox(name)}/ports`)).ports : null
+  const egress = egressForPack(sourceFile(name, 'egress.json'))
   const { stdout } = await run('docker', ['volume', 'ls', '-q', '--filter', `label=com.docker.compose.project=${name}`])
   const volumes = stdout.split('\n').map(v => v.trim()).filter(Boolean)
   if (!volumes.length) die(`${name} has no volumes`)
@@ -231,7 +276,7 @@ async function pack(name, opts) {
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
       format: 1, source: name, owner: info.owner, runtime: info.runtime, template: info.template, image: sourceImage(name),
       limits: info.limits ?? null, idle_timeout: info.idle_timeout ?? null, deep_sleep_after: info.deep_sleep_after ?? null,
-      copied_at: new Date().toISOString(), via: claim.json.via, secrets_excluded: true, files, ...(ports ? { ports } : {}),
+      copied_at: new Date().toISOString(), via: claim.json.via, secrets_excluded: true, files, ...(ports ? { ports } : {}), ...(egress ? { egress } : {}),
     }, null, 2), { mode: 0o600 })
   } finally {
     if (wasRunning) {
@@ -291,6 +336,16 @@ async function unpack(id, newName, opts) {
     const { status, json } = await api('PUT', `${sandbox(target)}/ports`, { ports })
     if (status >= 300) console.error(`clone-sandbox: the declared ports of ${manifest.source} were not set on ${target}: ${json.error ?? status}. Set them in its App ports tab.`)
     else console.log(`Its declared ports: ${ports.map(p => `${p.name} (${p.port})`).join(', ')}`)
+  }
+  // Its outgoing rules, without what the admin gave (forCopy at the pack); read by Purgatorium at each connection.
+  // The copy is left stopped: Envoy's file for the mode is written from them when it starts (envoyBeforeStart)
+  const egress = manifest.egress ? egressForCopy(JSON.stringify(manifest.egress), copyOwner(opts.owner ?? manifest.owner ?? 'admin')) : null
+  const targetDir = dirOf(target)
+  if (egress && targetDir) {
+    const file = path.join(targetDir, 'egress.json'), tmp = `${file}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(egress, null, 2), { mode: 0o600 })
+    fs.renameSync(tmp, file)
+    console.log(`Its outgoing rules: ${egress.mode}, ${egress.entries.length} allowed entr${egress.entries.length === 1 ? 'y' : 'ies'} (an admin's are not copied)`)
   }
   await postAuditEvent({ action: 'sandbox.copy.unpack', outcome: 'ok', target: { kind: 'sandbox', name: target }, detail: { copy: id, source: String(manifest.source) } })
   console.log(`\n${target} holds the copy and is stopped. Before it runs, check its apps' settings: they are the source's, and may point at its database or send mail.\nIt starts with the Start button, or when someone opens one of its addresses.`)

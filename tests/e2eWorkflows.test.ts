@@ -46,12 +46,19 @@ describe.each(['sysbox.yml', 'kata.yml', 'qemu.yml'])('%s', file => {
       const script = scriptOf(step)
       if (!script) continue
       expect(seen.has(script), `${script} twice`).toBe(false)
+      // Only by name, never in a shard (a measurement, as egress-load.sh)
+      const alone = step.if?.match(/^inputs\.only == '([a-z0-9-]+\.sh)'$/)
+      if (alone) {
+        expect(alone[1]).toBe(script)
+        seen.set(script, 0)
+        continue
+      }
       const m = step.if?.match(/^\(inputs\.only == '' && matrix\.shard == ([1-4])\) \|\| inputs\.only == '([a-z0-9-]+\.sh)'$/)
       expect(m, `${script}: ${step.if}`).not.toBeNull()
       expect(m![2]).toBe(script)
       seen.set(script, Number(m![1]))
     }
-    expect(new Set(seen.values())).toEqual(new Set([1, 2, 3, 4]))
+    expect(new Set([...seen.values()].filter(n => n > 0))).toEqual(new Set([1, 2, 3, 4]))
     expect(seen.get('claude-code-container.sh')).not.toBe(seen.get('backup.sh'))
     // The scripts that change .env for the stack (and put it back) run last in their shard
     for (const last of ['backup.sh', 'claude-code-container.sh']) {

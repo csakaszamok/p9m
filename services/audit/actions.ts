@@ -32,6 +32,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'GET settings/ssh-keys': off(PAGE),
   'GET settings/tokens': off(PAGE),
   'GET settings/audit': off('a page; its data comes from GET /audit'),
+  'GET settings/egress': off('a page; its data comes from GET egress/settings and egress/waiting'),
   'GET assets/[file]': off('static files of the web UI'),
   'GET traefik/access': off("internal: Traefik's configuration poll on the internal network"),
   'GET wake': off("polled by the waiting page: the wake itself is recorded as sandbox.wake, once per wake that starts"),
@@ -153,6 +154,28 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'GET sandboxes/[name]/audit': { action: 'sandbox.audit.read', target: sandbox, detail: ['filter'], only: (_status, url) => !url.searchParams.has('before') },
   'POST audit/events': off('writes the event it is given: a script of the admin\'s reports its work (channel script)'),
 
+  // Outgoing traffic (the egress firewall); egress.blocked is written by the gateway's refusals (OTHER_ACTIONS)
+  'GET sandboxes/[name]/egress': off("a sandbox's outgoing rules, what was refused and where it talked to: names and counts, no secret"),
+  // entries: their count first, then the list (cut at 512 characters)
+  'POST sandboxes/[name]/egress/entries': { action: 'egress.allow', target: sandbox, detail: ['entries', 'for'] },
+  'DELETE sandboxes/[name]/egress/entries': { action: 'egress.remove', target: sandbox, detail: ['host'] },
+  'POST sandboxes/[name]/egress/refuse': { action: 'egress.refuse', target: sandbox, detail: ['host'] },
+  // Its {gateway} body (No gateway, set by an admin) is an act of its own: egress.gateway (OTHER_ACTIONS)
+  'PATCH sandboxes/[name]/egress': { action: 'egress.mode', target: sandbox, detail: ['mode', 'base_list', 'private_open', 'gateway'] },
+  // Only a new request (the handler skips the rest), at most 50 a day for a sandbox; reason: as the waiting list keeps
+  // it (cleaned, at most 200 characters), never read as anything but text. Asks from inside are written by audit.ts
+  'POST sandboxes/[name]/egress/requests': { action: 'egress.request', target: sandbox, detail: ['host', 'reason', 'by'] },
+  'GET egress/settings': off("the admin's limits for outgoing traffic: lists of names and ranges, no secret"),
+  // never: the admin's own list as it is now, its count first (a detail is cut at 512 characters); base: how many
+  'PUT egress/settings': { action: 'egress.settings', detail: ['base', 'never', 'new_mode', 'owners_may_monitor'] },
+  'GET egress/waiting': off("a poll: what waits for an admin's decision, names and counts, no secret"),
+  // The owner's page (no web UI): the same acts as the panel's, by the owner's browser session (actor: the handler's)
+  'GET sandboxes/[name]/egress-page': off("a page for the sandbox's owner: its outgoing rules, names and counts; what it changes is POST egress-page/…"),
+  'POST sandboxes/[name]/egress-page/allow': { action: 'egress.allow', target: sandbox, detail: ['entries', 'for'], actor: 'handler' },
+  'POST sandboxes/[name]/egress-page/remove': { action: 'egress.remove', target: sandbox, detail: ['host'], actor: 'handler' },
+  'POST sandboxes/[name]/egress-page/refuse': { action: 'egress.refuse', target: sandbox, detail: ['host'], actor: 'handler' },
+  'POST sandboxes/[name]/egress-page/mode': { action: 'egress.mode', target: sandbox, detail: ['mode', 'base_list'], actor: 'handler' },
+
   // The Hub
   'POST hub/feed-key': { action: 'hub.feed_key.create' },
 }
@@ -168,6 +191,10 @@ export const OTHER_ACTIONS: string[] = [
   'sandbox.wake',
   // A locked, sleeping sandbox that something started past Purgatorium was taken down again
   'sandbox.lock.enforced',
+  // A sandbox's gateway refused a destination: the first time a day, at most 50 a day per sandbox
+  'egress.blocked',
+  // An admin took a sandbox off its gateway or put it back: PATCH sandboxes/[name]/egress with {gateway} (setAuditAction)
+  'egress.gateway',
   // Reported by the scripts through POST audit/events (backup.restore is also a route's: the same act)
   'server.restore.started', 'server.restore.finished', 'sandbox.copy.pack', 'sandbox.copy.unpack',
 ]

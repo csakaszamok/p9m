@@ -54,11 +54,11 @@ export async function startResponse(req: Request, deps: Partial<StartDeps> = {})
 }
 
 // The /p9m:init approval page sends the visitor through sign-in too, the Claude desktop session chooser, the Backups
-// page, and a sandbox's pages: its terminal (/p9m:teleport's link), its lock, the permission to copy it
+// page, and a sandbox's pages: its terminal (/p9m:teleport's link), its lock, its outgoing traffic, the permission to copy it
 const ACTIVATE = '/activate?'
 const CHOOSE = '/desktop/choose?'
 const BACKUPS = '/backups'
-const SANDBOX_PAGE = /^\/sandboxes\/[A-Za-z0-9_.-]+\/(terminal|lock-page|copy-consent)(\?|$)/
+const SANDBOX_PAGE = /^\/sandboxes\/[A-Za-z0-9_.-]+\/(terminal|lock-page|egress-page|copy-consent)(\?|$)/
 
 /** Where to go after signing in: only back to /auth/app/start, /activate, /desktop/choose, the Backups page or one of those pages of a sandbox, from the signed cookie they set, nowhere else. */
 export function nextAfterSignIn(req: Request): string | null {

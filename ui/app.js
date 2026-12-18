@@ -17,7 +17,7 @@ async function api(path, options = {}) {
   if (res.status === 401) { location.href = '/login'; throw new Error('signed out') }
   const body = await res.json().catch(() => ({}))
   // The body travels with the error: a refused wake names the running sandboxes to choose from
-  if (!res.ok) { const err = new Error(body.error || `HTTP ${res.status}`); err.body = body; throw err }
+  if (!res.ok) { const err = new Error(body.error || `HTTP ${res.status}`); err.body = body; err.status = res.status; throw err }
   return body
 }
 
@@ -117,7 +117,7 @@ function drawRows() {
       <td>${busy.has(s.name)
         ? `<span class="status starting">${esc(ACTIONS[busy.get(s.name)].row)}</span>`
         : `<span class="status ${esc(statusClass(s))}">${esc(s.start_error ? 'failed to start' : statusLabel(s.status))}</span>${pending.has(s.name) ? ` ${P9mPanel.stopwatch(pending.get(s.name))}` : ''}`}${s.apps_stale ? (s.starting ? ` <span class="muted" title="${esc(P9mPanel.STARTING_APPS)}">⏳</span><span class="sr-only">${esc(P9mPanel.STARTING_APPS)}</span>`
-          : ` <span class="warn" title="${esc(P9mPanel.STALE_APPS)}">⚠</span><span class="sr-only">${esc(P9mPanel.STALE_APPS)}</span>`) : ''}${s.locked ? ` ${P9mPanel.lockMark(s)}` : ''}${P9mPanel.backupMark(s)}</td>
+          : ` <span class="warn" title="${esc(P9mPanel.STALE_APPS)}">⚠</span><span class="sr-only">${esc(P9mPanel.STALE_APPS)}</span>`) : ''}${s.locked ? ` ${P9mPanel.lockMark(s)}` : ''}${P9mPanel.backupMark(s)}${P9mEgress.waitingMark(s)}</td>
       <td>${sleepCell(s)}</td>
       <td class="adv side">${deepSleepCell(s)}</td>
       <td class="adv side">${usageCell(s)}</td>
@@ -195,6 +195,7 @@ function initHubFeed() {
 async function loadList() {
   try {
     sandboxes = (await api('/sandboxes')).map(onLocalClock)
+    void egressNotices(sandboxes)
     // Listed while still being created (creating): its stopwatch runs on until the create answers
     for (const s of sandboxes) if (s.status !== 'creating') pending.delete(s.name)
     renderRows()
@@ -241,6 +242,7 @@ function selectTab(tab, focus = false) {
   if (tab === 'containers' && selected) void loadContainers(selected)
   if (tab === 'files' && selected) void loadFiles(selected)
   if (tab === 'settings' && selected) { void loadBackups(selected); void loadActivity(selected) }
+  if (tab === 'egress' && selected) void loadEgress(selected)
 }
 
 // Just woken, the sandbox's own Docker does not answer for a few seconds: say so and ask again, while the box is shown
@@ -706,6 +708,7 @@ async function showPanel(name) {
     const cell = panel.querySelector('[data-resources]') // only the use changed: update just its meters
     if (cell) cell.innerHTML = P9mPanel.resourcesTable(s)
     if (panelTab === 'settings') void loadBackups(name)
+    if (panelTab === 'egress') void loadEgress(name)
     return
   }
   renderedName = name
@@ -716,6 +719,7 @@ async function showPanel(name) {
   if (panelTab === 'containers') void loadContainers(name)
   if (panelTab === 'files') void loadFiles(name)
   if (panelTab === 'settings') { void loadBackups(name); void loadActivity(name) }
+  if (panelTab === 'egress') void loadEgress(name)
   if (busy.has(name)) markBusy(panel, busy.get(name))
 }
 
@@ -729,6 +733,9 @@ const ACTIONS = {
   lock: { label: 'Lock…', busy: 'Locking…', status: 'locking…', row: 'locking…' },
   unlock: { label: 'Unlock', busy: 'Unlocking…', status: 'unlocking…', row: 'unlocking…' },
   'remove-claude-login': { label: 'Remove…', busy: 'Removing…', status: 'removing the Claude login…', row: 'removing the Claude login…' },
+  // The Outgoing tab's, an admin's: its containers are made anew
+  'gateway-off': { label: 'No gateway', busy: 'Taking it off its gateway…', status: 'taking it off its gateway… (its containers are made anew)', row: 'off its gateway…' },
+  'gateway-on': { label: 'Put behind a gateway', busy: 'Putting it behind a gateway…', status: 'putting it behind a gateway… (its containers are made anew)', row: 'behind a gateway…' },
 }
 
 // Resolves true for OK, false for Cancel, Esc or a click outside the buttons
@@ -1203,6 +1210,7 @@ function initSandboxes() {
       const mask = b.parentElement.querySelector('[data-secret-mask]'); if (mask) mask.hidden = !s.hidden
     }
     if (b.dataset.connect) { if ($('[data-connect-dialog]')) openConnectDialog(b.dataset.connect, { port: Number(b.dataset.port), user: b.dataset.user, demoPassword: b.dataset.demoPassword, keyFile: b.dataset.keyFile }); else location.reload(); return }
+    if (b.dataset.egressAct) return void egressAct(b, selected)
     if (b.dataset.act) act(b.dataset.act)
   })
   // The Files tab: a new folder, files picked or dropped
@@ -1221,6 +1229,9 @@ function initSandboxes() {
     portsChanged(form)
   })
   $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-backup-on], [data-backup-off], [data-backup-restore]')) { e.preventDefault(); void submitBackups(e.target) } })
+  // The Outgoing tab's Private addresses open too (the admin's): a checkbox
+  $('[data-panel]').addEventListener('change', e => { if (e.target.matches('input[data-egress-act]')) void egressAct(e.target, selected) })
+  initEgressNotice()
   $('[data-panel]').addEventListener('input', e => {
     if (!e.target.matches('[data-mount-form] [name=host]')) return
     const last = e.target.value.trim().replace(/\/+$/, '').split('/').pop()
@@ -1394,6 +1405,250 @@ function initTokens() {
   loadTokens()
 }
 
+// ---------- outgoing traffic: the Outgoing tab, the notice, the admin's page (ui/egress.js builds the HTML) ----------
+const egressPath = name => `/sandboxes/${encodeURIComponent(name)}/egress`
+// The view last drawn in the tab: its shape (what a poll does not change in place), and the view for Make these the
+// allow list. The last action's message stays over the polls until the next action or Dismiss.
+let egressShown = { name: null, shape: null, view: null }
+let egressSaid = {}
+const egressDialogOpen = () => !!($('[data-egress-dialog]')?.open || $('[data-confirm-dialog]')?.open)
+/** Draws the tab anew, keeping the focused control (by its key), the open base list and where the drawer was scrolled */
+function drawEgress(box, html) {
+  const focused = box.contains(document.activeElement) && document.activeElement.dataset.egressAct ? P9mEgress.controlKey(document.activeElement.dataset) : null
+  const open = new Set([...box.querySelectorAll('details[open][data-egress-keep]')].map(d => d.dataset.egressKeep))
+  const scrollers = [box.closest('[data-drawer]'), box.closest('[data-panel]')].filter(Boolean).map(el => [el, el.scrollTop])
+  box.innerHTML = html
+  for (const d of box.querySelectorAll('details[data-egress-keep]')) if (open.has(d.dataset.egressKeep)) d.open = true
+  if (focused) [...box.querySelectorAll('[data-egress-act]')].find(el => P9mEgress.controlKey(el.dataset) === focused)?.focus({ preventScroll: true })
+  for (const [el, top] of scrollers) el.scrollTop = top
+}
+/** Only the numbers of a drawing of the same shape: counts, times, sizes, each in its keyed cell */
+function updateEgressNumbers(box, html) {
+  const t = document.createElement('template')
+  t.innerHTML = html
+  const next = new Map([...t.content.querySelectorAll('[data-egress-live]')].map(el => [el.dataset.egressLive, el.textContent]))
+  for (const el of box.querySelectorAll('[data-egress-live]')) {
+    const v = next.get(el.dataset.egressLive)
+    if (v !== undefined && el.textContent !== v) el.textContent = v
+  }
+}
+/** said: an action's outcome ({} for none), which replaces the message; left out by a poll, which keeps it */
+async function loadEgress(name, said) {
+  const box = $('[data-panel] [data-egress]')
+  if (!box) return
+  try {
+    const v = await api(egressPath(name))
+    if (selected !== name || !box.isConnected) return
+    if (egressShown.name !== name) egressSaid = {}
+    if (said !== undefined) egressSaid = said
+    egressSeen.see(name, v.waiting)
+    const shape = P9mEgress.shapeOf(v)
+    const html = P9mEgress.egressTab(v, { now: Date.now(), busy: busy.get(name), ...egressSaid })
+    const drawn = egressShown.name === name && box.dataset.drawn
+    egressShown = { ...egressShown, name, view: v }
+    if (drawn && said === undefined) {
+      if (shape === egressShown.shape) return void updateEgressNumbers(box, html)
+      // A new line or entry waits while a dialog is open: the next poll draws it
+      if (egressDialogOpen()) return
+    }
+    drawEgress(box, html)
+    egressShown.shape = shape
+    box.dataset.drawn = '1'
+  } catch (e) { if (selected === name && box.isConnected) box.innerHTML = `<p class="error">${esc(e.message)}</p>` }
+}
+
+/** The Allow dialog and the list's: its fields to submit(fields), which answers what is wrong or nothing (closes). */
+function egressDialog(body, okLabel, submit) {
+  const dlg = $('[data-egress-dialog]')
+  if (!dlg) return void location.reload()
+  const form = dlg.querySelector('form'), err = dlg.querySelector('[data-egress-dialog-error]')
+  dlg.querySelector('[data-egress-dialog-body]').innerHTML = body
+  dlg.querySelector('[data-egress-dialog-ok]').textContent = okLabel
+  err.hidden = true
+  form.onsubmit = async ev => {
+    if (ev.submitter?.value !== 'ok') return
+    ev.preventDefault()
+    const btn = ev.submitter
+    btn.disabled = true
+    try {
+      const problem = await submit(Object.fromEntries(new FormData(form)))
+      if (problem) { err.textContent = problem; err.hidden = false } else dlg.close()
+    } catch (e) { err.textContent = e.message; err.hidden = false } finally { btn.disabled = false }
+  }
+  dlg.showModal()
+  dlg.querySelector('input:not([type=hidden])')?.focus()
+}
+
+/**
+ * A button (or the checkbox) of the Outgoing tab or of the admin's page. name: the sandbox; on the admin's page each
+ * line's own (data-sandbox). The answer is drawn again with what the server said: an error (a damaged settings file:
+ * 503 and its words), a warning.
+ */
+async function egressAct(b, name) {
+  name = b.dataset.sandbox || name
+  if (!name) return
+  const onPage = view === 'egress'
+  const redraw = said => onPage ? loadEgressSettings(said) : loadEgress(name, said)
+  const t = b.dataset.host === undefined ? null : { host: b.dataset.host, ...(b.dataset.port ? { port: Number(b.dataset.port) } : {}) }
+  const call = async (method, path, body) => {
+    try {
+      const r = await api(`${egressPath(name)}${path}`, { method, body: JSON.stringify(body) })
+      await redraw(r.warning ? { warning: r.warning } : {})
+    } catch (e) { await redraw({ error: e.message }) }
+  }
+  const allowing = (body, hour, privateName = false) => egressDialog(P9mEgress.allowDialog(body, { hour, privateName }), 'Allow', async f => {
+    const out = P9mEgress.allowBody(f)
+    if (out.error) return out.error
+    await api(`${egressPath(name)}/entries`, { method: 'POST', body: JSON.stringify(out) })
+    await redraw({ note: `Allowed: ${out.entries.map(P9mEgress.target).join(', ')}` })
+  })
+  switch (b.dataset.egressAct) {
+    case 'allow': case 'hour': {
+      const hour = b.dataset.egressAct === 'hour'
+      // A line with a port opens exactly that; a name asks for the port (empty: 80 and 443). A name refused as private,
+      // allowed by an admin: through the dialog, which says that the entry opens what the name resolves to
+      const privateName = b.dataset.confirm === 'name'
+      if (t.port !== undefined && !privateName) return call('POST', '/entries', { entries: [t], ...(hour ? { for: '1h' } : {}) })
+      return allowing(t, hour, privateName)
+    }
+    case 'add': return allowing(null, false)
+    case 'refuse': return call('POST', '/refuse', t)
+    case 'remove': return call('DELETE', '/entries', t)
+    case 'ask': return redraw({ note: P9mEgress.ASK_TEXT })
+    case 'base': return call('PATCH', '', { base_list: b.dataset.on === 'true' })
+    case 'private': return call('PATCH', '', { private_open: b.checked })
+    case 'mode': {
+      const mode = b.dataset.mode
+      if (b.getAttribute('aria-pressed') === 'true') return
+      if (!await confirmDialog(`Switch ${shortName(name)} to ${mode} mode? Its gateway restarts: open connections are cut.`, `Switch to ${mode}`)) return
+      return call('PATCH', '', { mode })
+    }
+    case 'gateway': {
+      // An admin's: No gateway, or back behind one. Its containers are made anew, which takes as long as a restart: the
+      // request waits for it (as Wake does), the panel and the list say it is under way meanwhile
+      const on = b.dataset.on === 'true'
+      const q = P9mEgress.gatewayConfirm(shortName(name), on)
+      if (!await confirmDialog(q.text, q.ok)) return
+      if (busy.has(name)) return // another action began while the question was open
+      const action = on ? 'gateway-on' : 'gateway-off'
+      busy.set(name, action)
+      markBusy($('[data-panel]'), action)
+      renderRows()
+      await redraw({}) // drawn whole: its button says it is under way
+      let said
+      try {
+        await api(egressPath(name), { method: 'PATCH', body: JSON.stringify({ gateway: on }) })
+        said = { note: q.done }
+      } catch (e) { said = { error: e.message } }
+      busy.delete(name)
+      renderRows()
+      if (selected === name) { renderedJSON = null; await showPanel(name) }
+      return void await redraw(said)
+    }
+    case 'dismiss': return redraw({})
+    case 'make-list': {
+      const v = egressShown.name === name ? egressShown.view : null
+      if (!v) return
+      const plan = P9mEgress.listPlan(v)
+      return egressDialog(P9mEgress.listDialog(plan), 'Allow these and switch to block', async () => {
+        const save = batch => api(`${egressPath(name)}/entries`, { method: 'POST', body: JSON.stringify({ entries: batch }) })
+        const r = await P9mEgress.saveList(plan.allow, save)
+        // The mode changes only once every entry listed is saved
+        if (!P9mEgress.listSaved(r)) return void await redraw({ error: P9mEgress.listNote(r) })
+        const done = await api(egressPath(name), { method: 'PATCH', body: JSON.stringify({ mode: 'block' }) })
+        await redraw({ note: `Allowed ${r.saved.length} and switched to block mode.`, ...(done.warning ? { warning: done.warning } : {}) })
+      })
+    }
+  }
+}
+
+// The notice: when a sandbox of mine has more addresses waiting (the list's poll), once per destination, at most one a minute
+const egressSeen = P9mEgress.noticeKeeper(60_000)
+let egressCounts = null
+async function egressNotices(list) {
+  const box = $('[data-egress-notice]')
+  if (!box) return
+  // A few at a time, each a request; the rest at the next poll
+  const plan = P9mEgress.noticePlan(egressCounts, list, me)
+  egressCounts = plan.counts
+  for (const name of plan.fetch) {
+    try { egressSeen.offer(name, shortName(name), (await api(egressPath(name))).waiting) } catch { /* the next growth */ }
+  }
+  const items = egressSeen.take(Date.now())
+  if (!items) return
+  box.innerHTML = P9mEgress.noticeHtml(items)
+  box.hidden = false
+}
+function initEgressNotice() {
+  const box = $('[data-egress-notice]')
+  if (!box) return
+  box.addEventListener('click', async e => {
+    const b = e.target.closest('button'); if (!b) return
+    box.hidden = true
+    if (b.dataset.egressOpen && sandboxes.some(s => s.name === b.dataset.egressOpen)) {
+      await showPanel(b.dataset.egressOpen)
+      selectTab('egress', true)
+    }
+  })
+}
+
+// The admin's mark in the menu: how many lines wait for an admin, in words
+async function loadAdminWaiting(w) {
+  const mark = $('[data-egress-admin-mark]')
+  if (!mark) return
+  try {
+    w ??= await api('/egress/waiting')
+    const n = w.waiting.length
+    mark.hidden = n === 0
+    mark.textContent = `${n}${w.more ? '+' : ''} waiting`
+    // Shown in Simple too while something waits (style.css)
+    mark.closest('.rail-item')?.classList.toggle('has-mark', n > 0)
+  } catch { /* the next poll */ }
+}
+
+// The admin's Settings → Outgoing traffic: what waits for an admin (polled; drawn alone so typing in the form is kept), the limits
+let egressWaitingJSON = null
+// The last action's message on the admin's page: kept over the polls until the next action
+let adminSaid = {}
+async function loadEgressSettings(said) {
+  const box = $('[data-egress-settings]')
+  if (said !== undefined) adminSaid = said
+  try {
+    const [s, w] = await Promise.all([api('/egress/settings'), api('/egress/waiting')])
+    // The menu's mark from the same answer: this page's poll is the only one here
+    void loadAdminWaiting(w)
+    const ctx = { shortName, now: Date.now() }
+    const note = adminSaid.error ? `<p class="error" role="alert">⚠ ${esc(adminSaid.error)}</p>` : adminSaid.warning ? `<p class="warn" role="status">⚠ ${esc(adminSaid.warning)}</p>` : adminSaid.note ? `<p class="muted" role="status">${esc(adminSaid.note)}</p>` : ''
+    const part = box.querySelector('[data-egress-waiting]')
+    const json = JSON.stringify([w, adminSaid])
+    if (!part) box.innerHTML = P9mEgress.settingsForm(s, w, ctx)
+    else if (json === egressWaitingJSON) return
+    else part.innerHTML = P9mEgress.adminWaiting(w, ctx)
+    egressWaitingJSON = json
+    if (note) box.querySelector('[data-egress-waiting]').insertAdjacentHTML('afterbegin', note)
+  } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>` }
+}
+function initEgressSettings() {
+  const box = $('[data-egress-settings]')
+  box.addEventListener('click', e => { const b = e.target.closest('button[data-egress-act]'); if (b) void egressAct(b, null) })
+  box.addEventListener('submit', async e => {
+    if (!e.target.matches('[data-egress-settings-form]')) return
+    e.preventDefault()
+    const form = e.target, err = form.querySelector('[data-egress-settings-error]'), status = form.querySelector('[data-egress-settings-status]')
+    const btn = form.querySelector('button.primary')
+    err.hidden = true; status.hidden = true; btn.disabled = true
+    const f = Object.fromEntries(new FormData(form))
+    try {
+      const r = await api('/egress/settings', { method: 'PUT', body: JSON.stringify(P9mEgress.settingsBody(f)) })
+      box.innerHTML = P9mEgress.settingsForm(r, await api('/egress/waiting'), { shortName, now: Date.now() })
+      const said = box.querySelector('[data-egress-settings-status]')
+      said.textContent = P9mEgress.savedNote(r.failed || []); said.hidden = false
+    } catch (x) { err.textContent = x.message; err.hidden = false } finally { btn.disabled = false }
+  })
+  void loadEgressSettings()
+  setInterval(() => { if (!document.hidden) void loadEgressSettings() }, 30_000)
+}
+
 // ---------- topbar: the server's places, on every page ----------
 async function loadPlaces() {
   try {
@@ -1411,3 +1666,6 @@ if (view === 'overview') initOverview()
 if (view === 'tokens') initTokens()
 if (view === 'ssh-keys') initSshKeys()
 if (view === 'audit') P9mAudit.initPage(document, { api, win: window })
+if (view === 'egress') initEgressSettings()
+// Settings → Outgoing traffic polls it itself (loadEgressSettings): once every 30 s there too
+if (isAdmin && view !== 'egress') { loadAdminWaiting(); setInterval(() => { if (!document.hidden) loadAdminWaiting() }, 30_000) }

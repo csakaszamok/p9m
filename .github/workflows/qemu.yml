@@ -71,6 +71,13 @@ jobs:
           ls -l /dev/kvm
           docker run --rm --device /dev/kvm ghcr.io/csakaszamok/alpine:3.22 test -w /dev/kvm
 
+      # The egress gateway's image, from this checkout, under the name Purgatorium gives its gateways (EGRESS_IMAGE)
+      - name: Build the egress gateway's image
+        run: |
+          image=$(sed -n "s/^export const EGRESS_IMAGE = '\(.*\)'$/\1/p" services/egress/image.ts)
+          [ -n "$image" ]
+          docker build -q -t "$image" images/egress
+
       - name: Start the stack (DEFAULT_RUNTIME=qemu)
         run: |
           cat > .env <<EOF
@@ -164,6 +171,12 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'sleep-prune.sh'
         timeout-minutes: 30
         run: bash tests/sleep-prune.sh
+
+      # Its sandboxes go out only through their gateways; it stops and starts Purgatorium
+      - name: tests/egress.sh (a new sandbox goes out only through its egress gateway)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'egress.sh'
+        timeout-minutes: 60
+        run: bash tests/egress.sh
 
       - name: tests/isolation.sh (one sandbox's apps cannot reach another's)
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'isolation.sh'

@@ -2,7 +2,7 @@
 // module.exports in Node for the tests. ui/app.js renders it and handles the clicks.
 ;(function (root) {
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
-  const TABS = [['apps', 'App ports'], ['containers', 'Containers'], ['access', 'Access'], ['files', 'Files'], ['resources', 'Resources'], ['registry', 'Registry'], ['settings', 'Details']]
+  const TABS = [['apps', 'App ports'], ['containers', 'Containers'], ['access', 'Access'], ['egress', 'Outgoing'], ['files', 'Files'], ['resources', 'Resources'], ['registry', 'Registry'], ['settings', 'Details']]
 
   const statusLabel = s => ({ exited: 'asleep', created: 'asleep', deep_sleep: 'deep sleep', starting: 'creating…', creating: 'creating…' }[s] || s)
   // A stopped sandbox whose last start failed is not asleep; "created" (recreated, never started) is asleep
@@ -726,8 +726,8 @@
       <p class="muted" data-files-status hidden></p>`
   }
 
-  /** The tabs shown: Simple has only Apps and Details; a VM sandbox (no Docker) has no Containers */
-  const SIMPLE_TABS = ['apps', 'settings']
+  /** The tabs shown: Simple has only Apps, Outgoing and Details; a VM sandbox (no Docker) has no Containers */
+  const SIMPLE_TABS = ['apps', 'egress', 'settings']
   const tabsOf = ctx => (ctx.simple ? TABS.filter(([id]) => SIMPLE_TABS.includes(id)) : TABS).filter(([id]) => !(id === 'containers' && ctx.docker === false))
 
   /** Right after a click, from the list's row: the new sandbox's name and status at once, never the previous one's
@@ -748,6 +748,8 @@
       access: accessTab(s, ctx),
       resources: `<div data-resources>${resourcesTable(s)}</div><div class="actions"><button data-act="resources">Change limits…</button></div>${mountsSection(s, ctx)}`,
       registry: '<div data-registry><p class="muted">Loading…</p></div>',
+      // GET /sandboxes/:name/egress, through ui/egress.js
+      egress: '<div data-egress><p class="muted">Loading…</p></div>',
       containers: s.status === 'running' ? '<div data-containers><p class="muted">Loading…</p></div>'
         : notRunning('containers'),
       files: s.status === 'running' ? '<div data-files><p class="muted">Loading…</p></div>'

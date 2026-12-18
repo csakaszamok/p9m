@@ -15,6 +15,7 @@ import { lockOf } from './lock'
 import { listSandboxDirs, sandboxParent } from './sandboxPaths'
 import { clearSleptByHand } from './sleptByHand'
 import { claimStart, startFrom, startInProgress } from './startClaim'
+import { envoyBeforeStart } from './egress/beforeStart'
 
 
 /** Whether a deep-sleep wake (compose up) of this sandbox is running right now. */
@@ -243,7 +244,8 @@ export async function wakeByHost(host: string, opts: { onStart?: (ok: boolean, n
     }
     // Asleep: the log still ends with the stop's prune line; keep it before the container runs again (or is made anew
     // for a SLEEP_PRUNE changed while it ran)
-    ;(live ? keepLastPrune(name).then(() => recreateIfSleepPruneChanged(name, composePath)).then(() => composeStart(composePath)) : composeUp(composePath))
+    // Its gateway's Envoy file as its rules say now, before any of its containers starts
+    ;envoyBeforeStart(name).then(() => live ? keepLastPrune(name).then(() => recreateIfSleepPruneChanged(name, composePath)).then(() => composeStart(composePath)) : composeUp(composePath))
       .then(async () => {
         tell(true)
         // Its containers run now and count as running: the reservation is not needed while the session opens

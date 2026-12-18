@@ -14,7 +14,8 @@ import net from 'node:net'
 import type { Duplex } from 'node:stream'
 import {
   Refused, routeOf, checkCreate, checkExec, checkRegistryExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin,
-  containerIsOurs, inOwnStack, volumeIsOurs, networkIsOurs, RESTIC_CACHE, TRAEFIK_NET, REGISTRY_GC, type Host, type Labels, type Route,
+  containerIsOurs, inOwnStack, volumeIsOurs, networkIsOurs, isEgressNet, isGateway, mayConnect, RESTIC_CACHE, TRAEFIK_NET, REGISTRY_GC,
+  type Host, type Labels, type Route,
 } from './p9mRules'
 import { dockerGet, type DockerAnswer } from './p9mHost'
 
@@ -48,12 +49,13 @@ function parse(raw: Buffer): unknown {
   try { return JSON.parse(raw.toString('utf8')) } catch { throw new Refused('shape', 'body') }
 }
 
-/** A container by name or id: Docker's own answer when it is not there; its full id and labels when it is. */
-async function container(o: P9mOptions, idOrName: string): Promise<{ answer: DockerAnswer } | { id: string; labels: Labels }> {
+/** A container by name or id: Docker's own answer when it is not there; its full id, labels and image when it is. */
+async function container(o: P9mOptions, idOrName: string): Promise<{ answer: DockerAnswer } | { id: string; labels: Labels; image: unknown }> {
   const answer = await dockerGet(o.upstream, `/containers/${idOrName}/json`)
   if (answer.status === 404) return { answer }
   if (answer.status !== 200 || !isObj(answer.body) || typeof answer.body.Id !== 'string') throw new Error('unexpected answer from docker')
-  return { id: answer.body.Id, labels: labelsOf(isObj(answer.body.Config) ? answer.body.Config.Labels : null) }
+  const config = isObj(answer.body.Config) ? answer.body.Config : {}
+  return { id: answer.body.Id, labels: labelsOf(config.Labels), image: config.Image }
 }
 
 /** Purgatorium's own container, or (for the calls that allow it) one of its own stack. Returns whether it is the latter. */
@@ -73,11 +75,15 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
   const to = (path: string) => `${version}${path}${q ? `?${q}` : ''}`
   let path = (url.indexOf('?') < 0 ? url : url.slice(0, url.indexOf('?'))).replace(VERSION_PREFIX, '')
   let ownStack = false
+  let network: { labels: Labels; egress: boolean } | null = null
 
   if (route.target === 'container') {
     const found = await container(o, route.id!)
     if ('answer' in found) return found
     ownStack = await allowedContainer(o, found.labels, route)
+    // A command in the gateway would run with its capabilities; and nothing attaches to it (exec and attach are the
+    // container calls that carry a body or turn into a stream)
+    if ((route.body === 'exec' || route.upgrade) && isGateway(found.labels, found.image)) throw new Refused('gateway', 'container')
     path = `/containers/${found.id}${route.rest}`
   } else if (route.target === 'exec') {
     const answer = await dockerGet(o.upstream, `/exec/${route.id!}/json`)
@@ -100,11 +106,14 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     // The backups' cache is used, never removed
     if (route.removes && route.id === RESTIC_CACHE) throw new Refused('whose', 'volume')
   } else if (route.target === 'network') {
-    const network = await o.host.network(route.id!)
-    if (!network) return { answer: await dockerGet(o.upstream, `/networks/${route.id!}`) }
-    const traefik = network.name === TRAEFIK_NET && !route.removes
-    if (!traefik && !await networkIsOurs(network.labels, o.host)) throw new Refused('whose', 'network')
-    path = `/networks/${network.id}${route.rest}`
+    const found = await o.host.network(route.id!)
+    if (!found) return { answer: await dockerGet(o.upstream, `/networks/${route.id!}`) }
+    const traefik = found.name === TRAEFIK_NET && !route.removes
+    // Read (compose looks an external network up) and joined by the gateways; never removed
+    const egress = !route.removes && await isEgressNet(found, o.host)
+    if (!traefik && !egress && !await networkIsOurs(found.labels, o.host)) throw new Refused('whose', 'network')
+    network = { labels: found.labels, egress }
+    path = `/networks/${found.id}${route.rest}`
   }
 
   if (route.body === 'none') return { url: to(path), name: route.name }
@@ -122,6 +131,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     const joining = await container(o, kept.Container)
     if ('answer' in joining) return joining
     if (!await containerIsOurs(joining.labels, o.host)) throw new Refused('whose', 'Container')
+    if (!network || !mayConnect(isGateway(joining.labels, joining.image), network.egress)) throw new Refused('network', 'Container')
     kept.Container = joining.id
   }
   return { url: to(path), body: Buffer.from(JSON.stringify(kept)), name: route.name }

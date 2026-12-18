@@ -49,6 +49,11 @@ const SHARED_ACTIONS: Record<string, string[]> = {
   // In the panel (the admin) and on the owner's page
   'sandbox.lock': ['POST sandboxes/[name]/lock', 'POST sandboxes/[name]/lock-page'],
   'sandbox.unlock': ['DELETE sandboxes/[name]/lock', 'POST sandboxes/[name]/unlock-page'],
+  // In the panel (the API) and on the owner's page
+  'egress.allow': ['POST sandboxes/[name]/egress/entries', 'POST sandboxes/[name]/egress-page/allow'],
+  'egress.remove': ['DELETE sandboxes/[name]/egress/entries', 'POST sandboxes/[name]/egress-page/remove'],
+  'egress.refuse': ['POST sandboxes/[name]/egress/refuse', 'POST sandboxes/[name]/egress-page/refuse'],
+  'egress.mode': ['PATCH sandboxes/[name]/egress', 'POST sandboxes/[name]/egress-page/mode'],
 }
 
 interface RouteFile { key: string; file: string; method: string; dir: string }

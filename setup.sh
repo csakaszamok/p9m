@@ -84,6 +84,18 @@ if [ "$(get HOST_ADDRESS)" = "192.168.1.100" ]; then
   set_value HOST_ADDRESS "${address:-localhost}"
 fi
 
+# HOST_ADDRESSES: the host's own addresses, which only an admin lets a sandbox reach (the egress firewall). Every global
+# IPv4 address of its interfaces, a public one only when an interface has it: no outside service is asked. Docker's own
+# bridges are left out (private, so only an admin's anyway, and they come and go). One of your own stays.
+if [ -z "$(get HOST_ADDRESSES)" ] && command -v ip >/dev/null; then
+  addresses=$(ip -4 -o addr show scope global 2>/dev/null \
+    | awk '$2 != "docker0" && $2 !~ /^(br-|veth)/ { split($4, a, "/"); print a[1] }' | sort -u | tr '\n' ',' | sed 's/,$//' || true)
+  if [ -n "$addresses" ]; then
+    set_value HOST_ADDRESSES "$addresses"
+    echo "HOST_ADDRESSES=$addresses: this host's own addresses, which only an admin lets a sandbox reach"
+  fi
+fi
+
 # SANDBOX_MAX_TOTAL: the example's 200 becomes the number suggested for this host; one of your own stays.
 # P9M_HOST_*: the host's size, for the tests.
 case "$(get SANDBOX_MAX_TOTAL)" in

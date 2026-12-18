@@ -1,13 +1,13 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { auditDir } from '../../../../services/audit/index'
-import { AUDIT_PARAMETERS as P, MCP_LIMIT, filterText, parseFilter, parsePage, readAudit } from '../../../../services/audit/read'
+import { AUDIT_PARAMETERS as P, MCP_LIMIT, filterText, parseFilter, parsePage, readAudit, shownTo, unnamedFor } from '../../../../services/audit/read'
 import { audited } from '../../../../services/audit/audited'
 import { addAuditDetail, auditContext } from '../../../../services/audit/context'
 
 export const openapi = {
   mcp: { name: 'get_sandbox_audit' },
   summary: "A sandbox's audit events, newest first: who did what to it (its owner: only the events of the time they owned the name)",
-  description: "Not for a token limited to one sandbox. The admin sees every event of the name; a user the ones recorded while the sandbox was theirs, also after it was deleted, and other people's without their address. Filters and paging as GET /audit (from, to, actor, action, outcome, match, views, before, limit; ip: the admin only).",
+  description: "Not for a token limited to one sandbox. The admin sees every event of the name; a user the ones recorded while the sandbox was theirs, also after it was deleted, and other people's without their address; an admin's lock, unlock and outgoing rules (egress.*) as actor { role: admin } only. Filters and paging as GET /audit (from, to, actor, action, outcome, match, views, before, limit; ip: the admin only).",
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   parameters: [
@@ -50,6 +50,8 @@ export default audited('GET sandboxes/[name]/audit', async (req: Request): Promi
     const { events, next_before } = await readAudit(auditDir(), scoped, page)
     const me = p.sub.toLowerCase()
     const shown = admin ? events : events.map(e => {
+      // An admin's lock and outgoing rules: only that an admin did it (shownTo)
+      if (unnamedFor(e, me)) return shownTo(e, me)
       if (e.actor.sub.toLowerCase() === me || e.ip === undefined) return e
       const { ip: _ip, ...rest } = e
       return rest

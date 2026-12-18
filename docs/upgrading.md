@@ -9,6 +9,49 @@ docker compose pull && docker compose up -d
 
 If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in the [changelog](https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md).
 
+## To 0.23.0: outgoing traffic through a gateway
+
+**Read this before you upgrade.** From 0.23.0 everything a sandbox sends out goes through a gateway beside it, and is let out only as its rules say ([Outgoing traffic](egress.md)).
+
+- **Docker Engine 25.0 or newer is required: update Docker first, or the firewall stays off (a warning says so).** On an older engine Purgatorium starts without it: no sandbox gets a gateway and nothing is moved, and the warning in its log at each start names the version it found.
+- **Every sandbox is made anew once**, at Purgatorium's first start of 0.23.0, as earlier network changes were: running programs stop and a running sandbox starts again at once (the containers in it start again only if they have a restart policy), a sleeping one stays asleep, a deep-sleeping one only gets its files rewritten. Volumes and files are kept. **Each sandbox now takes its own `/28` from `SANDBOX_SUBNET_POOL`** (default `10.213.0.0/16`; until now only Kata sandboxes did): that range must not overlap Docker's address pools (`default-address-pools`, `10.64.0.0/12` as the install guide sets them), which `check-host.sh` checks. A sandbox whose image is older than foxglove 0.15.0 moves to its runtime's foxglove 0.15.0 image (`ghcr.io/csakaszamok/foxglove:0.15.0-sysbox`, `-sysbox-vm`, `-kata`, `-qemu`), which takes its route from the gateway. If it fails, the sandbox is put back as it was, and it is tried again at the next start.
+- **Existing sandboxes go to monitor mode, with private addresses open:** what works today goes on working, but for the never list, UDP other than DNS, and ping. Their **Outgoing** tab shows where each talks to; switching one to block mode ends the open private addresses.
+- **New sandboxes start in block mode:** only the base list gets out until the owner allows more. The admin can change the mode for new sandboxes on **Settings → Outgoing traffic**.
+- **UDP (other than DNS) and ping stop working** in every sandbox behind a gateway. For a sandbox that needs them, an admin opens its **Outgoing** tab and clicks **No gateway**: nothing it sends out is then filtered (its containers are made anew once more). **Put behind a gateway** brings it back.
+- **To keep everything as it was**, set `EGRESS_FIREWALL=off` in `.env` before the upgrade: no sandbox gets a gateway. Set later, at the next start every gateway is taken out again (the rules are kept for when it is turned back on).
+- **What the upgrade leaves out:** a sandbox on a custom runtime (unless its compose file has a gateway), one left from the removed `dind` runtime, and one whose image cannot move to foxglove 0.15.0 on this host get no gateway; their panel says they are not filtered, and everything they send gets out. A held sandbox (a backup or a copy under way) is moved at the next start, a locked one once it is unlocked, one being created or deleted at the next start.
+- **Every gateway's configuration is written again at each start** of Purgatorium; a gateway whose configuration changed is restarted, which cuts its open connections.
+- **The new `docker-compose.yml` is needed.** It adds the network `egress-net` and three settings. With the old file Purgatorium works as before, without the firewall, and says so in its log at each start. If you edit your own `docker-compose.yml`, add these lines to the `p9m` service's existing `environment:`:
+
+    ```yaml
+          EGRESS_FIREWALL: ${EGRESS_FIREWALL:-on}
+          EGRESS_NET: ${EGRESS_NET:-10.214}
+          HOST_ADDRESSES: ${HOST_ADDRESSES:-}
+    ```
+
+    and these under its existing `networks:`, beside the ones it has (`default`, `traefik-net`, `sablier-net` stay):
+
+    ```yaml
+          egress-net:
+            ipv4_address: ${EGRESS_NET:-10.214}.0.2
+    ```
+
+    and to the file's `networks`:
+
+    ```yaml
+      egress-net:
+        name: egress-net
+        ipam:
+          config:
+            - subnet: ${EGRESS_NET:-10.214}.0.0/16
+              gateway: ${EGRESS_NET:-10.214}.0.1
+    ```
+
+- **Set `HOST_ADDRESSES`**: the host's own addresses, which only an admin lets a sandbox reach. Purgatorium learns them only from this setting: without it, an owner can allow the host's public address like any other. `bash setup.sh` in the install directory fills it in from the host's interfaces (it keeps every value you set); add a public address that no interface has (behind NAT) by hand. While it is empty, Purgatorium warns at each start.
+- **Run `./check-host.sh`** in the install directory before and after: the gateways need Docker Engine 25.0 or newer; it checks that `egress-net`'s range (`EGRESS_NET`, default `10.214.0.0/16`) is free on this host, that the host can make the sandboxes' `macvlan` networks, and `HOST_ADDRESSES`. If `10.214` is taken (a VPN, a LAN), set `EGRESS_NET` to a free `10.x` in `.env` before the upgrade. **Set it before Purgatorium's first start of 0.23.0; changing it later is not supported** (every gateway's address is fixed in its sandbox's compose file); Purgatorium warns at start when a gateway's address is outside it.
+- **If Docker does not answer at Purgatorium's start**, the firewall is not taken as off: no sandbox is made (`503`) until Purgatorium is restarted once Docker answers, and its log says so ([the three states](egress.md#settings)).
+- **To go back to 0.22**, set `EGRESS_FIREWALL=off` and run `docker compose up -d` once first, so that every gateway is taken out: 0.22's Docker filter has no rule for them.
+
 ## To Purgatorium without the Docker socket
 
 Until now the Purgatorium container mounted the host's Docker socket, so a break-in into it was root on the host. From this release it reaches Docker through `docker-filter`, as Traefik and Sablier already do, and the filter reads what it asks for: no privileged container, no host folder but the listed ones, nothing done to containers that are not a sandbox's (see [Security](security.md) for the rules and for what they do not cover).

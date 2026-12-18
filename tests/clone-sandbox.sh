@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Integration test: scripts/clone-sandbox.mjs copies a sandbox to a new one under another name. The copy has the
 # app's data, its volumes' attributes and its own address; the source goes on running; another user's sandbox is not
-# copied without its owner's permission.
+# copied without its owner's permission. Its outgoing rules come without what an admin gave (services/egress/state.ts
+# forCopy): no admin entry, private addresses not open, behind its gateway.
 #
 # Usage: bash tests/clone-sandbox.sh   (from the root of the checkout the stack runs from)
 #
@@ -55,6 +56,12 @@ docker run --rm --cap-add SYS_ADMIN -v "${SRC}_sandbox_srv:/d" ghcr.io/csakaszam
 # A real device node, an overlay whiteout (0:0) and a setuid file: only the device must not come back
 docker run --rm -v "${SRC}_sandbox_srv:/d" ghcr.io/csakaszamok/alpine:3.22 sh -c 'mknod /d/blk b 8 0 && mknod /d/wh c 0 0 && cp /bin/busybox /d/suid && chmod 4755 /d/suid' || fail "mknod"
 wait_app "$SRC_RAW-web-port8080.$HOST_DOMAIN" "$MARKER" || fail "the source's app never answered"
+# Its outgoing rules: an owner's entry and an admin's, private addresses open (written with Purgatorium's own code)
+docker compose exec -T p9m node_modules/.bin/tsx -e "(async () => {
+  const s = await import('./services/egress/state'), at = new Date().toISOString()
+  s.writeState('$SRC', { mode: 'monitor', privateOpen: true, baseList: false, gateway: true, entries: [
+    { host: 'example.org', by: 'tests/clone-sandbox.sh', role: 'user', at }, { host: '10.0.0.5', port: 5432, by: 'admin', role: 'admin', at }] })
+})().catch(e => { console.error(e instanceof Error ? e.message : e); process.exit(1) })" || fail "the source's outgoing rules"
 pass "Source ready"
 
 info "Copying someone else's sandbox..."
@@ -83,11 +90,15 @@ DST=$(echo "$OUT" | sed -n 's/^Made \([^.]*\)\. .*/\1/p'); [ -n "$DST" ] || fail
 [ "$(status "$DST")" != running ] && pass "The copy is left stopped" || fail "the copy runs"
 NODES=$(docker run --rm -v "${DST}_sandbox_srv:/d" ghcr.io/csakaszamok/alpine:3.22 sh -c 'test -e /d/blk && echo blk; test -c /d/wh && echo wh; stat -c %a /d/suid' | tr '\n' ' ')
 [ "$NODES" = "wh 4755 " ] && pass "The block device was dropped; the whiteout and the setuid file's mode came" || fail "srv after unpack: $NODES"
+RULES=$(docker compose exec -T p9m sh -c "cat \$(ls -d /opt/sandboxes/*/$DST)/egress.json" | jq -c '{mode, privateOpen, baseList, gateway, hosts: [.entries[].host]}')
+[ "$RULES" = '{"mode":"monitor","privateOpen":null,"baseList":false,"gateway":true,"hosts":["example.org"]}' ] \
+  && pass "Its outgoing rules came without the admin's entry and private open" || fail "the copy's egress.json: $RULES"
 set +e; OUT=$(clone unpack "$COPY" "$DST_RAW" 2>&1); CODE=$?; set -e
 [ "$CODE" != 0 ] && pass "A name that exists is not overwritten" || fail "unpacked over an existing sandbox"
 
 curl -sf -X POST -H "$A" "$P9M_API/sandboxes/$DST/start" >/dev/null || fail "start"
 wait_docker "$DST"
+[ "$(docker inspect -f '{{.State.Status}}' "$DST-egress" 2>&1)" = running ] && pass "The copy runs behind its own gateway" || fail "the copy's gateway: $(docker inspect -f '{{.State.Status}}' "$DST-egress" 2>&1)"
 wait_app "$DST_RAW-web-port8080.$HOST_DOMAIN" "$MARKER" && pass "The app answers at the copy's own address, with its data" || fail "the copy's app never answered: $(fetch "$DST_RAW-web-port8080.$HOST_DOMAIN" | head -c 200)"
 [ "$(sbx "$DST" cat /root/marker)" = "$MARKER" ] && pass "The sandbox's files came too" || fail "/root/marker"
 LS=$(sbx "$DST" docker run --rm layered ls /o); [ "$LS" = new ] && pass "An image built in layers still runs" || fail "/o holds: $LS"

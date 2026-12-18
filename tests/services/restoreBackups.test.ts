@@ -29,6 +29,10 @@ vi.mock('../../services/backup/state', async orig => {
   }
 })
 
+// Once let go, its compose file follows its rules (No gateway): tests/services/egress/migration.test.ts
+const egress = vi.hoisted(() => ({ migrateEgressOf: vi.fn(async (_name: string) => { log.push('egress'); return false }) }))
+vi.mock('../../services/egress/migration', () => egress)
+
 import { confirmOldServerGone, listServerBackups, restoreServerBackups, type ServerRestoreDeps } from '../../services/backup/serverRestore'
 import { backupState, deletedSandboxes, recordDeleted, MANIFEST_FILE, STATE_FILE } from '../../services/backup/state'
 import { expired, tidyDue } from '../../services/backup/upkeep'
@@ -243,7 +247,7 @@ describe('restore', () => {
   it('holds it, and writes its backup.json, before anything is loaded; leaves it stopped', async () => {
     backedUp(1)
     await restore(['p9m-shop'])
-    expect(log).toEqual(['create p9m-shop', 'hold restore', 'backup.json (held)', 'down p9m-shop', 'load p9m-shop_docker_data from 1', 'load p9m-shop_sandbox_srv from 1', 'release'])
+    expect(log).toEqual(['create p9m-shop', 'hold restore', 'backup.json (held)', 'down p9m-shop', 'load p9m-shop_docker_data from 1', 'load p9m-shop_sandbox_srv from 1', 'release', 'egress'])
     expect(holdOf('p9m-shop')).toBeNull()
     expect(fs.existsSync(path.join(dirOf('p9m-shop'), 'hold.json'))).toBe(false) // nothing left to start it
     expect(d.restic.cleanUp).not.toHaveBeenCalled() // the server's own restic containers are not this script's
@@ -274,6 +278,27 @@ describe('restore', () => {
     expect(JSON.parse(read('p9m-shop', 'ports.json'))).toEqual([{ port: 8080, name: 'web', type: 'http', access: 'public' }])
     expect(read('p9m-shop', 'ports/p9m.toml')).toMatch(/name = "shop-web"/)
     expect(r.notes.join('\n')).toMatch(/1 of its declared ports.*left out/)
+  })
+
+  it('keeps its outgoing rules as they were, what the admin gave too, and lets its compose file follow them once let go', async () => {
+    const rules = {
+      mode: 'monitor', privateOpen: true, baseList: false, gateway: false,
+      entries: [{ host: '10.0.0.5', port: 5432, by: 'boss@x', role: 'admin', at: '2026-12-01T00:00:00.000Z' }],
+    }
+    backedUp(1, { files: { 'egress.json': JSON.stringify(rules) } })
+    const [r] = await restore(['p9m-shop'])
+    expect(r.ok).toBe(true)
+    expect(JSON.parse(read('p9m-shop', 'egress.json'))).toEqual(rules)
+    if (process.platform !== 'win32') expect(fs.statSync(path.join(dirOf('p9m-shop'), 'egress.json')).mode & 0o077).toBe(0)
+    expect(log.slice(log.indexOf('release'))).toEqual(['release', 'egress'])
+    expect(egress.migrateEgressOf).toHaveBeenCalledWith('p9m-shop')
+  })
+  it('damaged outgoing rules are left out, with a note: it has those of a new sandbox', async () => {
+    backedUp(1, { files: { 'egress.json': '{"mode":' } })
+    const [r] = await restore(['p9m-shop'])
+    expect(r.ok).toBe(true)
+    expect(fs.existsSync(path.join(dirOf('p9m-shop'), 'egress.json'))).toBe(false)
+    expect(r.notes.join('\n')).toMatch(/outgoing rules.*could not be read.*a new sandbox/)
   })
 
   it('writes its files before its volumes are loaded', async () => {

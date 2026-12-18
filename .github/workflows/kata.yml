@@ -220,6 +220,12 @@ jobs:
         timeout-minutes: 30
         run: bash tests/sleep-prune.sh
 
+      # Its sandboxes go out only through their gateways; it stops and starts Purgatorium
+      - name: tests/egress.sh (a new sandbox goes out only through its egress gateway)
+        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'egress.sh'
+        timeout-minutes: 60
+        run: bash tests/egress.sh
+
       - name: tests/isolation.sh (one sandbox's apps cannot reach another's)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'isolation.sh'
         run: bash tests/isolation.sh

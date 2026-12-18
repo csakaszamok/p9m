@@ -1,0 +1,59 @@
+import type { Principal } from '../principal'
+import { loadRuntime } from '../runtimeLoader'
+import { egressStatus, gatewayOf } from './gateways'
+import { destinationsOf, waitingCount, waitingOf, type Destination, type Waiting } from './seen'
+import { settings } from './settings'
+import { cachedState, stateOf } from './state'
+
+/**
+ * A sandbox's outgoing traffic as its panel, a token and MCP see it. filtered: 'yes'; 'no-gateway' (the admin took it
+ * off); 'off' (the firewall is off for this run: egressStatus); 'not-yet' (made before the firewall, the upgrade has not
+ * reached it, also while the firewall is wanted but not ready); 'runtime' (a custom runtime without the gateway). Who made an entry is never told: by_admin only.
+ */
+export interface EgressView {
+  filtered: 'yes' | 'no-gateway' | 'off' | 'not-yet' | 'runtime'
+  mode: 'block' | 'monitor'; private_open: boolean; base_list: { on: boolean; entries: string[] }
+  entries: { host: string; port?: number; until?: string; by_admin: boolean }[]
+  waiting: Waiting[]; destinations: Destination[]; may: { change: boolean; monitor: boolean; admin: boolean }
+}
+
+/** Whether a sandbox of this runtime gets the gateway: one made before runtimes existed ("") does, after the upgrade. */
+function runtimeFiltered(runtime: string): boolean {
+  if (runtime === '') return true
+  try { return loadRuntime(runtime).egress !== undefined } catch { return false }
+}
+
+function filteredOf(name: string, runtime: string, hasState: boolean, gatewayOn: boolean): EgressView['filtered'] {
+  // Wanted but not ready (pending) is not off: what has a gateway is closed meanwhile, what has none waits for it
+  const on = egressStatus() !== 'off'
+  if (!hasState) return !runtimeFiltered(runtime) ? 'runtime' : on ? 'not-yet' : 'off'
+  if (gatewayOf(name)) return 'yes'
+  return !gatewayOn ? 'no-gateway' : on ? 'not-yet' : 'off'
+}
+
+export function egressView(name: string, runtime: string, p: Principal): EgressView {
+  const state = stateOf(name)
+  const filtered = filteredOf(name, runtime, state !== null, state?.gateway !== false)
+  const change = p.via === 'session' && state !== null
+  const may = { change, monitor: change && (p.role === 'admin' || settings().ownersMayMonitor), admin: change && p.role === 'admin' }
+  // Without rules nothing is in force: the internet is as open as it was, nothing waits, nothing was seen
+  if (!state) return { filtered, mode: 'monitor', private_open: false, base_list: { on: false, entries: [] }, entries: [], waiting: [], destinations: [], may }
+  const now = Date.now()
+  return {
+    filtered,
+    mode: state.mode,
+    private_open: state.privateOpen === true,
+    base_list: { on: state.baseList, entries: settings().base },
+    entries: state.entries.filter(e => e.until === undefined || Date.parse(e.until) > now)
+      .map(e => ({ host: e.host, ...(e.port !== undefined ? { port: e.port } : {}), ...(e.until !== undefined ? { until: e.until } : {}), by_admin: e.role === 'admin' })),
+    waiting: waitingOf(name),
+    destinations: destinationsOf(name),
+    may,
+  }
+}
+
+/** For the sandbox list: its mode and how many lines wait; undefined for a sandbox without rules. */
+export function egressBrief(name: string): { mode: 'block' | 'monitor'; waiting: number } | undefined {
+  const s = cachedState(name)
+  return s ? { mode: s.mode, waiting: waitingCount(name) } : undefined
+}

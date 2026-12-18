@@ -5,10 +5,14 @@ description: "VM (no Docker): a Debian machine with systemd, its system and home
 
 capabilities: { docker: false, apps: declared }
 
+# Behind the egress gateway (services/egress/compose.ts) when the firewall is on: the sandbox's own /28 is an internal
+# macvlan network without a parent, so the host has no address or interface on it that the sandbox could reach
+egress: { network: macvlan }
+
 docker_compose:
   services:
     sandbox:
-      image: ghcr.io/csakaszamok/foxglove:0.14.1-sysbox-vm
+      image: ghcr.io/csakaszamok/foxglove:0.15.0-sysbox-vm
       container_name: ${name}
       runtime: sysbox-runc
       # systemd's own signal to shut down: it stops the machine's services, then exits. More than systemd's own 90 s a

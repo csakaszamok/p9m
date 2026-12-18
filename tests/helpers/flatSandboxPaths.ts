@@ -13,5 +13,7 @@ export async function flatSandboxPaths(orig: () => Promise<unknown>): Promise<ty
     .filter(n => real.SANDBOX_NAME.test(n)).map(n => ({ name: n, owner: 'admin', dir: `/opt/sandboxes/admin/${n}` }))
   // A mock, so that a test can make a sandbox unknown while a path for it exists
   const sandboxDir = vi.fn((n: string) => real.SANDBOX_NAME.test(n) && fs.existsSync(`/opt/sandboxes/admin/${n}`) ? `/opt/sandboxes/admin/${n}` : null)
-  return { ...real, listSandboxDirs, entriesIn: (d?: string) => d === undefined ? listSandboxDirs() : real.entriesIn(d), sandboxDir, sandboxParent: () => '/opt/sandboxes/admin' }
+  // The real one, watched: a test can see that a sandbox's directory was forgotten
+  const forgetSandboxDir = vi.fn(real.forgetSandboxDir)
+  return { ...real, listSandboxDirs, entriesIn: (d?: string) => d === undefined ? listSandboxDirs() : real.entriesIn(d), sandboxDir, sandboxParent: () => '/opt/sandboxes/admin', forgetSandboxDir }
 }

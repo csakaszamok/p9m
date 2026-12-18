@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Integration test: a running sandbox on an older foxglove image moves to the runtime's image at Purgatorium's start,
-# and its app comes back (on sysbox: the sandbox's dockerd and its data move to a new Docker).
+# and its app comes back (on sysbox: the sandbox's dockerd and its data move to a new Docker). Made as before the
+# egress firewall (no gateway, no egress.json), it is put behind its gateway in the same step, in monitor mode with
+# private addresses open (services/egress/migration.ts).
 #
 # Usage: bash tests/image-migration.sh
 #
@@ -52,9 +54,19 @@ FULL=$(curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: B
 NEW_IMAGE=$(image)
 wait_for "the app answers on $NEW_IMAGE" app_answers
 
-# As a sandbox made by an older Purgatorium: the same files, the older image, no stop grace period, no SLEEP_PRUNE
+# As a sandbox made by an older Purgatorium: no egress gateway and no egress.json (taken off with Purgatorium's own
+# code), the older image, no stop grace period, no SLEEP_PRUNE. Taken down first, as the migration does: its network
+# goes from the gateway's internal macvlan back to a bridge, which compose does not change in place
+docker compose exec -T p9m node_modules/.bin/tsx -e "(async () => {
+  const fs = await import('node:fs'), yaml = (await import('js-yaml')).default
+  const { sandboxDir } = await import('./services/sandboxPaths'), { withoutGateway } = await import('./services/egress/compose')
+  const dir = sandboxDir('$FULL'), f = dir + '/docker-compose.yml', doc = yaml.load(fs.readFileSync(f, 'utf8'))
+  withoutGateway(doc, '$FULL'); fs.writeFileSync(f, yaml.dump(doc, { lineWidth: -1 })); fs.rmSync(dir + '/egress.json', { force: true })
+})().catch(e => { console.error(e instanceof Error ? e.message : e); process.exit(1) })" || fail "taking its gateway off"
 docker compose exec -T p9m sh -c "f=\$(ls -d /opt/sandboxes/*/$FULL)/docker-compose.yml
-  sed -i -E 's|(/foxglove:)[0-9.]+-|\1$OLD_TAG-|; /^ *stop_grace_period:/d; /^ *SLEEP_PRUNE:/d' \"\$f\" && docker compose -f \"\$f\" up -d --pull missing"
+  sed -i -E 's|(/foxglove:)[0-9.]+-|\1$OLD_TAG-|; /^ *stop_grace_period:/d; /^ *SLEEP_PRUNE:/d' \"\$f\" && docker compose -f \"\$f\" down --remove-orphans && docker compose -f \"\$f\" up -d --pull missing"
+[ -z "$(docker ps -aq --filter "name=^$FULL-egress\$")" ] || fail "its gateway container is still there"
+pass "made as before the egress firewall: no gateway, no egress.json"
 wait_for "the sandbox runs the older image" on_old_image
 wait_for "the app answers on the older image" app_answers
 
@@ -72,4 +84,11 @@ PRUNE_ENV=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$FULL
 pass "stop timeout ${GRACE}s and $PRUNE_ENV after the move"
 docker exec "$FULL" docker ps --format '{{.Names}} {{.Status}}'
 docker exec "$FULL" runc --version | head -1
+# Behind its gateway, in the same step: the rules of a sandbox moved, so that nothing it reached before stops working
+[ "$(docker inspect -f '{{.State.Status}}' "$FULL-egress" 2>&1)" = running ] || fail "no running gateway after the move: $(docker inspect -f '{{.State.Status}}' "$FULL-egress" 2>&1)"
+RULES=$(docker compose exec -T p9m sh -c "cat \$(ls -d /opt/sandboxes/*/$FULL)/egress.json" | jq -c '{mode, privateOpen, baseList, gateway}')
+[ "$RULES" = '{"mode":"monitor","privateOpen":true,"baseList":true,"gateway":true}' ] || fail "egress.json after the move: $RULES"
+FILTERED=$(curl -sf -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL/egress" | jq -r .filtered)
+[ "$FILTERED" = yes ] || fail "GET egress says filtered: $FILTERED"
+pass "behind its gateway, in monitor mode with private addresses open"
 pass "moved from $OLD_TAG to $NEW_IMAGE"

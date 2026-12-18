@@ -112,6 +112,28 @@ jobs:
           push: true
           tags: ${{ steps.meta-ecc.outputs.tags }}
           labels: ${{ steps.meta-ecc.outputs.labels }}
+      # The egress gateway's image goes by its own version (images/egress/VERSION, named in services/egress/image.ts):
+      # pushed once, when that tag is new, so a sandbox's gateway never changes under it
+      - id: egress
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/p9m-egress
+        run: |
+          v=$(cat images/egress/VERSION)
+          echo "tag=$IMAGE:$v" >> "$GITHUB_OUTPUT"
+          if out=$(docker buildx imagetools inspect "$IMAGE:$v" 2>&1); then
+            echo "push=false" >> "$GITHUB_OUTPUT"
+          # ghcr.io may say "denied" for a package that is not there yet; without the right to push, the push fails too
+          elif echo "$out" | grep -Eqi 'not found|unknown|denied|403'; then
+            echo "push=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "$out"; exit 1
+          fi
+      - if: steps.egress.outputs.push == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/egress
+          push: true
+          tags: ${{ steps.egress.outputs.tag }}
 
       - name: GitHub release from CHANGELOG.md
         env:

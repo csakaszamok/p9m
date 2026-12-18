@@ -1,0 +1,54 @@
+// The part of Envoy's access log service (v1.40.2: api/envoy/service/accesslog/v3/als.proto,
+// api/envoy/data/accesslog/v3/accesslog.proto, api/envoy/config/core/v3/address.proto) that Purgatorium reads: the TCP
+// entries' addresses and byte counts, with Envoy's field numbers. Messages of other packages are copied in here under
+// their own names: on the wire only the numbers count; the service's full name must stay Envoy's. Fields left out
+// (the identifier, HTTP entries, times, TLS) are skipped when read.
+syntax = "proto3";
+
+package envoy.service.accesslog.v3;
+
+// envoy.config.core.v3.SocketAddress
+message SocketAddress {
+  string address = 2;
+  uint32 port_value = 3;
+}
+
+// envoy.config.core.v3.Address
+message Address {
+  SocketAddress socket_address = 1;
+}
+
+// envoy.data.accesslog.v3.AccessLogCommon
+message AccessLogCommon {
+  Address downstream_remote_address = 2;
+  Address downstream_local_address = 3;
+  Address upstream_remote_address = 13;
+}
+
+// envoy.data.accesslog.v3.ConnectionProperties: received from the sandbox, sent to it
+message ConnectionProperties {
+  uint64 received_bytes = 1;
+  uint64 sent_bytes = 2;
+}
+
+// envoy.data.accesslog.v3.TCPAccessLogEntry
+message TCPAccessLogEntry {
+  AccessLogCommon common_properties = 1;
+  ConnectionProperties connection_properties = 2;
+}
+
+message StreamAccessLogsMessage {
+  message TCPAccessLogEntries {
+    repeated TCPAccessLogEntry log_entry = 1;
+  }
+  oneof log_entries {
+    TCPAccessLogEntries tcp_logs = 3;
+  }
+}
+
+message StreamAccessLogsResponse {
+}
+
+service AccessLogService {
+  rpc StreamAccessLogs(stream StreamAccessLogsMessage) returns (StreamAccessLogsResponse);
+}

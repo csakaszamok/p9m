@@ -11,6 +11,7 @@ const ASSETS: Record<string, string> = {
   'activate.js': 'text/javascript; charset=utf-8',
   'backups.js': 'text/javascript; charset=utf-8',
   'audit.js': 'text/javascript; charset=utf-8',
+  'egress.js': 'text/javascript; charset=utf-8',
   'style.css': 'text/css; charset=utf-8',
   'logo.svg': 'image/svg+xml',
   'terminal.js': 'text/javascript; charset=utf-8',

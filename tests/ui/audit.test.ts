@@ -44,6 +44,8 @@ describe('who did it', () => {
     expect(A.whoText({ sub: 'system' })).toBe('system')
     expect(A.whoText({ sub: 'anonymous' })).toBe('anonymous')
     expect(A.whoText(undefined)).toBe('—')
+    // An admin a sandbox's owner is not told the name of (the lock, the outgoing rules)
+    expect(A.whoText({ role: 'admin' })).toBe('an admin')
   })
   it('a via it does not know is shown as it is', () => {
     expect(A.whoText({ sub: 'x', via: 'carrier-pigeon' })).toBe('x (carrier-pigeon)')

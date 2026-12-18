@@ -176,7 +176,7 @@ export function dockerHost(o: HostOptions): Host {
       // Docker's filter also takes a mount's path in the container: only those that hold the volume by its name
       return answer.body.filter(isObj)
         .filter(c => Array.isArray(c.Mounts) && c.Mounts.some(m => isObj(m) && m.Type === 'volume' && m.Name === name))
-        .map(c => labelsOf(c.Labels))
+        .map(c => ({ labels: labelsOf(c.Labels), image: c.Image }))
     },
     async network(nameOrId) {
       const answer = await get(`/networks/${encodeURIComponent(nameOrId)}`)

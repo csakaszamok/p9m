@@ -128,11 +128,7 @@ export async function migrateSandboxImage(flatDir?: string, allImages: Record<st
     let original: string
     try { original = fs.readFileSync(composePath, 'utf8') } catch { continue }
     let next: string | null
-    try {
-      next = withCurrentImage(original, images)
-      // in the same write: the recreate that follows applies the image, the grace period and the setting together
-      if (next !== null) next = withSleepPrune(next, sleepPruneSetting())
-    } catch { continue }
+    try { next = movedImage(original, images) } catch { continue }
     let daemon: string | null = null
     try { daemon = fs.readFileSync(daemonPath, 'utf8') } catch { /* none */ }
     const rotated = daemon === null ? null : withLogRotation(daemon)
@@ -166,6 +162,15 @@ export async function migrateSandboxImage(flatDir?: string, allImages: Record<st
     }
   }
   return migrated
+}
+
+/**
+ * withCurrentImage, and in the same write what its runtime's sandboxes now have for stopping (withSleepPrune): the
+ * recreate that follows applies the image, the grace period and the setting together. Null: no newer image to move to.
+ */
+export function movedImage(text: string, images: Record<string, string>): string | null {
+  const next = withCurrentImage(text, images)
+  return next === null ? null : withSleepPrune(next, sleepPruneSetting())
 }
 
 /** Purgatorium's SLEEP_PRUNE as written into compose files. */

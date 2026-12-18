@@ -25,7 +25,7 @@ import { sshKeysOf } from './sshKeys'
 import { resourceDefaults, memoryForCompose, type Limits } from './resources'
 import { sandboxName, rawNameOf, readLabel } from './naming'
 import { sessionDurationOf, cappedSleepDefault } from './sleepSettings'
-import { listManagedContainers, resolveHostSandboxesDir, execRun, justStarted, dockerSubnets, type SandboxMeta } from './docker'
+import { listManagedContainers, resolveHostSandboxesDir, execRun, justStarted, type SandboxMeta } from './docker'
 import { sandboxDir, sandboxParent, listSandboxDirs, newSandboxDir, archiveRoot, ownerDirName, ownerOfCompose, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from './sandboxPaths'
 import { keepLastPrune, recreateIfSleepPruneChanged } from './sleepPrune'
 import { composeUp, composeStop, composeStart, composeDown, composeUpInner, startUnderWay } from './compose'
@@ -41,7 +41,7 @@ import { hashPassword } from './registryAuth'
 import { ownHostTaken, uiHost } from './uiHost'
 import { userHost } from './userHost'
 import { listProjectVolumes, exportVolume, volumeExcludes, removeVolume, stopProjectContainers, removeProjectContainers } from './project'
-import { allocateSubnet, subnetsInCompose, subnetPool, type SubnetBlock } from './subnetPool'
+import { freeSubnet, subnetLock } from './sandboxSubnet'
 import { LOG_ROTATION, withLogLimits } from './logMigration'
 import { defaultTemplateName } from './defaultTemplate'
 import { forgetSandbox } from './tokens'
@@ -49,6 +49,12 @@ import { markSleptByHand } from './sleptByHand'
 import { LOCK_FILE, LockedError, lockOf, markAsleepNow } from './lock'
 import { lockWatch } from './lockWatch'
 import { addAuditDetail } from './audit/context'
+import { applyMode, egressNet, egressPendingWhy, egressStatusSettled, forgetGateways, freeEgressIp } from './egress/gateways'
+import { withGateway } from './egress/compose'
+import { MOVE_FILE, writeState } from './egress/state'
+import { settings as egressSettings } from './egress/settings'
+import { forget as forgetSeen } from './egress/seen'
+import { envoyBeforeStart } from './egress/beforeStart'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
 const HOST_KEY_FILES = ['ed25519', 'ecdsa', 'rsa'].flatMap(t => [`ssh_host_${t}_key`, `ssh_host_${t}_key.pub`])
@@ -56,20 +62,8 @@ const HOST_KEY_FILES = ['ed25519', 'ecdsa', 'rsa'].flatMap(t => [`ssh_host_${t}_
 /** CoreDNS's config for a runtime with a dns service (Kata): everything to Docker's embedded DNS, briefly cached. */
 export const COREFILE = '.:53 {\n  forward . 127.0.0.11\n  cache 5\n  errors\n}\n'
 
-// One subnet allocation at a time, from reading the used subnets until the new compose file names its own: the
-// per-name create lock (markCreating) lets two different names through together, and both took the same block
-const subnetLock = concurrency(1)
-
-/** The first free /28 of SANDBOX_SUBNET_POOL: in no sandbox's compose file and overlapping no Docker network. */
-async function freeSubnet(): Promise<SubnetBlock> {
-  const used = listSandboxDirs().flatMap(e => {
-    try { return subnetsInCompose(fs.readFileSync(`${e.dir}/docker-compose.yml`, 'utf8')) } catch { return [] }
-  })
-  used.push(...await dockerSubnets())
-  const block = allocateSubnet(subnetPool().pool, used)
-  if (!block) throw new Error('No free subnet in SANDBOX_SUBNET_POOL')
-  return block
-}
+/** Behind the egress gateway: a refusal is not cached, so a name allowed a moment later resolves at the next try. */
+export const GATEWAY_COREFILE = '.:53 {\n  forward . 127.0.0.11\n  cache 5 {\n    disable denial\n  }\n  errors\n}\n'
 
 /** The sandbox's directory; for an unknown one a path that does not exist (reads then fail as before). */
 const dirOf = (name: string) => sandboxDir(name) ?? `${sandboxParent(name)}/${name}`
@@ -170,6 +164,8 @@ async function startContainers(name: string, status: string): Promise<void> {
   const composePath = `${dirOf(name)}/docker-compose.yml`
   // Its address reaches p9m until the router is back: a waiting page, not "does not reach the sandbox"
   markWoken(name)
+  // Its gateway's Envoy file as its rules say now (they may have been changed behind Purgatorium's back)
+  await envoyBeforeStart(name)
   // Deep sleep removed the containers: recreate them instead of starting
   if (status === 'deep_sleep') await composeUp(composePath)
   // A SLEEP_PRUNE changed while it ran: its container is made anew from the file first (data in volumes)
@@ -261,6 +257,7 @@ async function restartWithClaim(name: string, own: StartClaim | null): Promise<v
   try { await composeStop(`${dirOf(name)}/docker-compose.yml`) } finally { sablierStopDone(name) }
   await keepLastPrune(name)
   await recreateIfSleepPruneChanged(name, `${dirOf(name)}/docker-compose.yml`)
+  await envoyBeforeStart(name)
   try { await composeStart(`${dirOf(name)}/docker-compose.yml`) } catch (err) {
     if (err instanceof HeldError) wakeAfterHold(name) // held since the stop: started afterwards
     throw err
@@ -343,10 +340,21 @@ export const sandboxService = {
 
     const services = (runtime.docker_compose.services ?? {}) as Record<string, unknown>
     const hasFrps = 'frps' in services
-    // Its own subnet (Kata: the dns service's fixed address). Asked here too, before anything is written, so a full
-    // pool leaves no half-made sandbox directory; the block itself is taken under the lock below
-    const needsSubnet = JSON.stringify(runtime.docker_compose).includes('${subnet}')
-    if (needsSubnet) await freeSubnet()
+    // Out through an egress gateway: the firewall is on (Purgatorium is on egress-net) and the runtime says on what
+    // network. Otherwise the sandbox is made as it was before the firewall. Wanted but not ready (Purgatorium's start
+    // has no answer yet, or got none): waited for a while, then refused; never made without its gateway
+    let egress: typeof runtime.egress | null = null
+    if (runtime.egress) {
+      const status = await egressStatusSettled()
+      if (status === 'pending') throw new Error(egressPendingWhy())
+      if (status === 'active') egress = runtime.egress
+    }
+    // Its own subnet (Kata: the dns service's fixed address; the gateway's /28). Asked here too, before anything is
+    // written, so a full pool leaves no half-made sandbox directory; the block itself is taken under the lock below
+    const needsSubnet = egress !== null || JSON.stringify(runtime.docker_compose).includes('${subnet}')
+    const likely = needsSubnet ? await freeSubnet() : null
+    // A full egress-net, or a runtime file the gateway cannot make safe (withGateway refuses it): refused here too
+    if (egress) withGateway(structuredClone(runtime.docker_compose), name, { network: egress.network, block: likely!, egressIp: freeEgressIp(), via: egressNet().via, sandboxDir: '' })
 
     // <raw>-docker.<domain>: where a Docker CLI reaches this dockerd through the gateway (TLS passed through)
     timer.lap('checks')
@@ -385,7 +393,24 @@ export const sandboxService = {
     const frpToken = crypto.randomBytes(16).toString('hex')
     const frpsApiPassword = newFrpsApiPassword()
     if (hasFrps) fs.writeFileSync(`${dir}/frps.toml`, frpsToml(frpToken, frpsApiPassword))
-    if ('dns' in services) fs.writeFileSync(`${dir}/Corefile`, COREFILE)
+    if ('dns' in services) fs.writeFileSync(`${dir}/Corefile`, egress ? GATEWAY_COREFILE : COREFILE)
+    // Its gateway could not be set up (the files, the address taken meanwhile): the half-made directory goes, or it
+    // would hold the name
+    const dropHalfMade = (err: unknown): never => {
+      fs.rmSync(dir, { recursive: true, force: true })
+      forgetSandboxDir(name)
+      removeEmptyOwnerDir(dir)
+      forgetGateways()
+      throw err
+    }
+    if (egress) {
+      // Its rules, then Envoy's file from them: both there before the gateway's container is made (a bind of a file
+      // that is not there would be made a directory)
+      try {
+        writeState(name, { mode: egressSettings().newMode, baseList: true, gateway: true, entries: [] })
+        await applyMode(name)
+      } catch (err) { dropHalfMade(err) }
+    }
 
     const vars: Record<string, string> = {
       name,
@@ -431,12 +456,18 @@ export const sandboxService = {
     const runtimeCompose = withLogLimits((await startIntervalSupported()) ? runtime.docker_compose : withoutStartInterval(runtime.docker_compose))
     // What the runtime provides goes with the sandbox (capabilitiesOf reads it from here)
     stampCapabilities(runtimeCompose, runtime.capabilities)
-    const writeCompose = () => fs.writeFileSync(`${dir}/docker-compose.yml`, applyVars(runtimeCompose, vars))
+    const writeCompose = (compose = runtimeCompose) => fs.writeFileSync(`${dir}/docker-compose.yml`, applyVars(compose, vars))
     if (needsSubnet) {
       await subnetLock(async () => {
-        Object.assign(vars, await freeSubnet())
-        writeCompose()
-      })
+        const block = await freeSubnet()
+        Object.assign(vars, block)
+        if (!egress) { writeCompose(); return }
+        // Its address on egress-net too: the first that no compose file names, taken before this one names it
+        const gated = structuredClone(runtimeCompose)
+        withGateway(gated, name, { network: egress.network, block, egressIp: freeEgressIp(), via: egressNet().via, sandboxDir: vars.sandbox_dir })
+        writeCompose(gated)
+        forgetGateways()
+      }).catch(err => egress ? dropHalfMade(err) : Promise.reject(err))
     } else writeCompose()
     let innerText: string | undefined
     if (createInnerStack) {
@@ -587,7 +618,8 @@ export const sandboxService = {
       const back = lock && !lock.asleep && (holdOf(name)?.wasRunning || startUnderWay(composePath) || (!own && !opts.claim))
       if (lock && !back) throw new LockedError(name, lock)
       assertNotHeld(composePath)
-      if (sandbox.status === 'running') { await composeStart(composePath); openSleepSession(name); return 'running' }
+      // Running: a stopped one of its containers (its gateway too) starts, with Envoy's file as its rules say now
+      if (sandbox.status === 'running') { await envoyBeforeStart(name); await composeStart(composePath); openSleepSession(name); return 'running' }
       own?.setFrom(sandbox.status === 'deep_sleep' ? 'deep_sleep' : 'asleep')
       if (opts.sleep) {
         const other = opts.sleep === name ? null : await this.getSandbox(opts.sleep).catch(() => null)
@@ -704,10 +736,11 @@ async function archive(name: string): Promise<string> {
   // A project teleported into the sandbox keeps its secrets in the inner Docker's claude_secrets volume: never archived
   for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volumeExcludes(volume))
   // Regular files only, nothing the sandbox could have planted (setuid files, devices, links). Nor what would not fit a
-  // sandbox put back by hand: a hold or a lock (it could not start), and its backups, which go once they were kept long enough
+  // sandbox put back by hand: a hold or a lock (it could not start), a half-done move behind its egress gateway (it would
+  // be started), and its backups, which go once they were kept long enough
   // after the delete; nor the claude-code container's authorized_keys: deleting took the sandbox off every token's list,
   // and the container would let those keys in until a connection made the file again from claude-code-keys.json
-  copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', HOLD_FILE, LOCK_FILE, STATE_FILE, MANIFEST_FILE, 'inner/claude-code/authorized_keys'])
+  copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', HOLD_FILE, LOCK_FILE, STATE_FILE, MANIFEST_FILE, MOVE_FILE, 'inner/claude-code/authorized_keys'])
   // Its SSH host keys, so one put back by hand is the same machine to the SSH clients that knew it (their known_hosts):
   // the sandbox writes that folder, so only the key files by name, and only regular ones
   copySandboxFiles(`${dir}/ssh-host-keys`, `${dest}/config/ssh-host-keys`, HOST_KEY_FILES)
@@ -743,6 +776,9 @@ async function removeLive(name: string, dir: string, volumes: string[]): Promise
   for (const volume of volumes) await removeVolume(volume)
   fs.rmSync(dir, { recursive: true, force: true })
   forgetSandboxDir(name)
+  // After its directory: a note of its gateway's arriving meanwhile would otherwise keep what it saw
+  forgetSeen(name)
+  forgetGateways()
 }
 
 /** A deleted sandbox's backups are kept for BACKUP_KEEP_DELETED; an upload ahead has to go from the storage too. */
@@ -779,5 +815,6 @@ async function removeLeftover(name: string): Promise<string> {
   await removeProjectContainers(name)
   for (const volume of volumes) await removeVolume(volume)
   removeDynamicConfig(name)
+  forgetSeen(name)
   return dest
 }
