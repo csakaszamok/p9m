@@ -9,6 +9,7 @@ import { decide, type Connection } from './decide'
 import { MAX_QUERY, answer, refused, truncated, udpLimit } from './dns'
 import { PORTS } from './envoyConfig'
 import { egressNet, firewallOn, sandboxAt, setEgressAddress } from './gateways'
+import { egressEngineWarning } from '../configWarnings'
 import { insideServer } from './inside'
 import { namesFor, noteConnection, noteRefused, rememberNames } from './seen'
 import { policyOf } from './settings'
@@ -354,12 +355,18 @@ async function egressAddress(inspect?: SelfInspect): Promise<string | null> {
  * not in Docker), a bad EGRESS_NET or EGRESS_FIREWALL=off: nothing listens and egressActive() is false, so no sandbox
  * gets a gateway.
  */
-export async function startEgressServer(opts: { inspect?: SelfInspect; serve?: (address: string) => Promise<EgressServers> } = {}): Promise<void> {
+export async function startEgressServer(opts: { inspect?: SelfInspect; serve?: (address: string) => Promise<EgressServers>; apiVersion?: () => Promise<string> } = {}): Promise<void> {
   setEgressAddress(null)
   if (!firewallOn()) { console.log('[egress] EGRESS_FIREWALL=off: no sandbox gets an egress gateway'); return }
   // configWarnings says why
   const n = egressNet()
   if (n.warnings.length) return
+  // Docker Engine older than 25.0: no gateway can be made (compose connects its second network after create, which the
+  // filter refuses), and the migration would take every sandbox down for nothing. Off for this run: nothing is moved,
+  // made or taken down. An engine that cannot be asked is not taken for an old one: off would leave new sandboxes open
+  const version = await (opts.apiVersion ?? (async () => (await import('../docker')).engineApiVersion()))().catch(() => '')
+  const old = egressEngineWarning(version)
+  if (old) { console.warn(`[egress] ${old}`); return }
   const address = await egressAddress(opts.inspect)
   if (address !== n.purgatorium) {
     console.warn(`[egress] WARNING: ${address ? `on ${EGRESS_NETWORK} at ${address}, not ${n.purgatorium} (EGRESS_NET)` : `not on the ${EGRESS_NETWORK} network`}: no sandbox gets an egress gateway, nothing the sandboxes send out is filtered. Use the docker-compose.yml of this release.`)

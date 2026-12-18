@@ -113,6 +113,11 @@ export function gatewayOf(name: string): string | null {
   return dir ? composeOf(dir)?.egress ?? null : null
 }
 
+/** Every sandbox that has a gateway, and its address on egress-net, from the compose files */
+export function gatewayAddresses(): Array<{ name: string; ip: string }> {
+  return listSandboxDirs().flatMap(e => { const ip = composeOf(e.dir)?.egress; return ip ? [{ name: e.name, ip }] : [] })
+}
+
 /** The first address from <EGRESS_NET>.1.0 up that no compose file holds; the caller holds sandbox.ts's subnetLock. */
 export function freeEgressIp(): string {
   const n = egressNet()

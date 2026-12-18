@@ -116,6 +116,35 @@ export function egressWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
   return warnings
 }
 
+/** Docker Engine 25.0 (API 1.44): compose then gives a container all its networks at its create, which the gateway needs */
+const ENGINE_API = [1, 44]
+
+/**
+ * The engine's API version below 1.44: the firewall is off for this run (startEgressServer), and this says so. A version
+ * that cannot be read (no answer from Docker) is not an old engine: null.
+ */
+export function egressEngineWarning(apiVersion: string): string | null {
+  const m = /^(\d+)\.(\d+)$/.exec(apiVersion.trim())
+  if (!m) return null
+  const [major, minor] = [Number(m[1]), Number(m[2])]
+  if (major > ENGINE_API[0] || (major === ENGINE_API[0] && minor >= ENGINE_API[1])) return null
+  return `WARNING: Docker's API ${apiVersion.trim()} is older than Docker Engine 25.0 (API 1.44), which the egress gateways need: the egress firewall is off for this run, no sandbox gets a gateway, nothing the sandboxes send out is filtered (those that have a gateway are left as they are, and cannot start). Update Docker Engine, then docker compose up -d.`
+}
+
+/**
+ * Gateways whose address on egress-net is outside EGRESS_NET: it was changed after they were made. Their address is
+ * fixed in their compose file; Purgatorium does not move them, and nothing of theirs is answered. A bad EGRESS_NET is
+ * egressWarnings'.
+ */
+export function egressNetMovedWarnings(env: NodeJS.ProcessEnv, gateways: Array<{ name: string; ip: string }>): string[] {
+  const n = egressNet(env)
+  if (n.warnings.length) return []
+  const two = n.via.split('.').slice(0, 2).join('.') + '.'
+  const out = gateways.filter(g => !g.ip.startsWith(two)).map(g => g.name).sort()
+  if (!out.length) return []
+  return [`WARNING: EGRESS_NET is ${two}0.0/16, but the gateways of ${out.length} sandbox(es) have their address elsewhere (${out.slice(0, 20).join(', ')}${out.length > 20 ? ', …' : ''}): it was changed after they were made, which is not supported. Their outgoing traffic is refused, or they cannot start. Set EGRESS_NET back to what it was, then docker compose up -d.`]
+}
+
 /** data/egress.json that cannot be read: what is in force meanwhile, and that nothing can be changed until it is saved. */
 export function egressSettingsWarnings(): string[] {
   const problem = settingsProblem()

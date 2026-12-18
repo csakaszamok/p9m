@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings } from '../../services/configWarnings'
+import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings, egressEngineWarning, egressNetMovedWarnings } from '../../services/configWarnings'
 
 describe('backups', () => {
   it('warns when a repository has no password', () => {
@@ -212,6 +212,40 @@ describe('egressWarnings', () => {
     expect(w[0]).toMatch(/HOST_ADDRESSES/)
     for (const bad of ['host.example.com', '1.2.3.4:22', '300.1.1.1', '0.0.0.0/0']) expect(w[0]).toContain(bad)
     expect(w[0]).not.toContain('203.0.113.7')
+  })
+})
+
+describe('egressEngineWarning', () => {
+  it('none from API 1.44 (Docker Engine 25.0) on', () => {
+    for (const v of ['1.44', '1.45', '1.51', '2.0']) expect(egressEngineWarning(v), v).toBeNull()
+  })
+  it('below 1.44: says the version, that nothing is filtered, and what to do', () => {
+    for (const v of ['1.43', '1.41', '0.99']) {
+      const w = egressEngineWarning(v)
+      expect(w, v).toMatch(new RegExp(`^WARNING: Docker's API ${v.replace('.', '\\.')} .*25\\.0.*nothing the sandboxes send out is filtered.*Update Docker`))
+    }
+  })
+  it('a version it cannot read: none (no daemon answer is not an old engine)', () => {
+    expect(egressEngineWarning('')).toBeNull()
+    expect(egressEngineWarning('x')).toBeNull()
+  })
+})
+
+describe('egressNetMovedWarnings', () => {
+  it('none while every gateway is in EGRESS_NET', () => {
+    expect(egressNetMovedWarnings({}, [{ name: 'p9m-a', ip: '10.214.1.0' }])).toEqual([])
+    expect(egressNetMovedWarnings({ EGRESS_NET: '10.99' }, [{ name: 'p9m-a', ip: '10.99.1.3' }])).toEqual([])
+  })
+  it('a gateway outside EGRESS_NET: one warning naming them, that changing it later is not supported', () => {
+    const w = egressNetMovedWarnings({ EGRESS_NET: '10.99' }, [{ name: 'p9m-a', ip: '10.214.1.0' }, { name: 'p9m-b', ip: '10.99.1.1' }, { name: 'p9m-c', ip: '10.214.1.1' }])
+    expect(w).toHaveLength(1)
+    expect(w[0]).toMatch(/EGRESS_NET/)
+    expect(w[0]).toContain('p9m-a')
+    expect(w[0]).toContain('p9m-c')
+    expect(w[0]).not.toContain('p9m-b')
+  })
+  it('a bad EGRESS_NET: nothing more (egressWarnings says it)', () => {
+    expect(egressNetMovedWarnings({ EGRESS_NET: '192.168' }, [{ name: 'p9m-a', ip: '10.214.1.0' }])).toEqual([])
   })
 })
 

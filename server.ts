@@ -12,7 +12,8 @@ import { startLockWatch } from "./services/lockWatch";
 import { startTrafficKeepAlive } from "./services/trafficKeepAlive";
 import { openSignInWarning } from "./services/allowlist";
 import { requestPath } from "./services/requestPath";
-import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings } from "./services/configWarnings";
+import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings, egressNetMovedWarnings } from "./services/configWarnings";
+import { gatewayAddresses } from "./services/egress/gateways";
 import { startEgressServer } from "./services/egress/server";
 import { flushSeen } from "./services/egress/seen";
 import { leftoverDindSandboxes } from "./services/leftoverDind";
@@ -413,7 +414,7 @@ void resumeScans().catch(err => console.error("[registry] resuming scans:", err)
 raiseConnectTimeout();
 for (const w of resourceDefaults().warnings) console.warn(`[resources] ${w}`);
 for (const w of subnetPool().warnings) console.warn(`[subnets] ${w}`);
-for (const w of [...egressWarnings(process.env), ...egressSettingsWarnings()]) console.warn(`[egress] ${w}`);
+for (const w of [...egressWarnings(process.env), ...egressSettingsWarnings(), ...egressNetMovedWarnings(process.env, gatewayAddresses())]) console.warn(`[egress] ${w}`);
 // The gateways' questions on egress-net, before the migrations (which give sandboxes their gateway only when active)
 const egressReady = startEgressServer().catch(err => console.error("[egress] failed to start:", err));
 // What the gateways saw (data/egress/<sandbox>.json): written every minute, and when Purgatorium is stopped

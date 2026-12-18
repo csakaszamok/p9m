@@ -212,12 +212,13 @@ describe('the inside page is served', () => {
 })
 
 describe('startEgressServer', () => {
+  const v144 = async () => '1.44'
   const inspect = (ip?: string) => async (): Promise<{ NetworkSettings?: { Networks?: Record<string, { IPAddress?: string }> } }> => ({ NetworkSettings: { Networks: ip ? { 'egress-net': { IPAddress: ip } } : { 'traefik-net': { IPAddress: '172.18.0.5' } } } })
 
   it('not on egress-net: inactive, one warning, nothing listens', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const serve = vi.fn()
-    await startEgressServer({ inspect: inspect(), serve })
+    await startEgressServer({ apiVersion: v144, inspect: inspect(), serve })
     expect(egressActive()).toBe(false)
     expect(warn).toHaveBeenCalledTimes(1)
     expect(serve).not.toHaveBeenCalled()
@@ -225,7 +226,7 @@ describe('startEgressServer', () => {
   it('on egress-net at another address than EGRESS_NET gives us: the same', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const serve = vi.fn()
-    await startEgressServer({ inspect: inspect('10.214.0.9'), serve })
+    await startEgressServer({ apiVersion: v144, inspect: inspect('10.214.0.9'), serve })
     expect(egressActive()).toBe(false)
     expect(warn).toHaveBeenCalledTimes(1)
     expect(serve).not.toHaveBeenCalled()
@@ -234,21 +235,37 @@ describe('startEgressServer', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     vi.stubEnv('EGRESS_FIREWALL', 'off')
     const serve = vi.fn()
-    try { await startEgressServer({ inspect: inspect('10.214.0.2'), serve }) } finally { vi.stubEnv('EGRESS_FIREWALL', '') }
+    try { await startEgressServer({ apiVersion: v144, inspect: inspect('10.214.0.2'), serve }) } finally { vi.stubEnv('EGRESS_FIREWALL', '') }
     expect(egressActive()).toBe(false)
     expect(serve).not.toHaveBeenCalled()
   })
   it('a bad EGRESS_NET: inactive, nothing listens (its warning comes from configWarnings)', async () => {
     vi.stubEnv('EGRESS_NET', '192.168')
     const serve = vi.fn()
-    try { await startEgressServer({ inspect: inspect('192.168.0.2'), serve }) } finally { vi.stubEnv('EGRESS_NET', '') }
+    try { await startEgressServer({ apiVersion: v144, inspect: inspect('192.168.0.2'), serve }) } finally { vi.stubEnv('EGRESS_NET', '') }
     expect(egressActive()).toBe(false)
     expect(serve).not.toHaveBeenCalled()
+  })
+  it('Docker Engine older than 25.0 (API 1.43): inactive, nothing listens, a warning naming the version', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const serve = vi.fn()
+    await startEgressServer({ apiVersion: async () => '1.43', inspect: inspect('10.214.0.2'), serve })
+    expect(egressActive()).toBe(false)
+    expect(serve).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0][0])).toMatch(/API 1\.43.*25\.0.*nothing the sandboxes send out is filtered/)
+  })
+  it('an engine that cannot be asked: goes on as if new enough (a gateway that cannot start fails loudly; off would open it)', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const serve = vi.fn(async () => ({ ports: { authz: 1, log: 2, inside: 3, dns: 4 }, close: async () => {} }))
+    await startEgressServer({ apiVersion: async () => { throw new Error('no daemon') }, inspect: inspect('10.214.0.2'), serve })
+    expect(egressActive()).toBe(true)
   })
   it('on egress-net: listens on that address only, and is active', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const serve = vi.fn(async () => ({ ports: { authz: 1, log: 2, inside: 3, dns: 4 }, close: async () => {} }))
-    await startEgressServer({ inspect: inspect('10.214.0.2'), serve })
+    await startEgressServer({ apiVersion: v144, inspect: inspect('10.214.0.2'), serve })
     expect(serve).toHaveBeenCalledWith('10.214.0.2')
     expect(egressActive()).toBe(true)
   })

@@ -86,6 +86,16 @@ describe('addressesOf', () => {
   })
 })
 
+describe('gatewayAddresses', () => {
+  it('every sandbox with a gateway and its address on egress-net; none for one without', () => {
+    put('p9m-a', compose('10.214.1.0'))
+    put('p9m-b', 'services:\n  sandbox: {}\n')
+    put('p9m-c', compose('10.99.1.4'))
+    forgetSandboxDir()
+    expect(g.gatewayAddresses().sort((x, y) => x.name.localeCompare(y.name))).toEqual([{ name: 'p9m-a', ip: '10.214.1.0' }, { name: 'p9m-c', ip: '10.99.1.4' }])
+  })
+})
+
 describe('freeEgressIp', () => {
   it('the first address from .1.0 up that no compose file holds', () => {
     expect(g.freeEgressIp()).toBe('10.214.1.0')
