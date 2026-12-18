@@ -98,6 +98,15 @@ function nameLength(b: Buffer, at: number): number {
   return -1
 }
 
+/** Whether the uncompressed names at `a[at]` and `b[bt]` are split into labels of the same lengths, one by one */
+function sameLabels(a: Buffer, at: number, b: Buffer, bt: number): boolean {
+  for (;;) {
+    if (at >= a.length || bt >= b.length || a[at] !== b[bt]) return false
+    if (a[at] === 0) return true
+    at += 1 + a[at]; bt += 1 + b[bt]
+  }
+}
+
 /** The address of a reverse name (d.c.b.a.in-addr.arpa); null for anything else under in-addr.arpa */
 function reverseOf(host: string): string | null {
   const parts = host.split('.').slice(0, -2)
@@ -184,9 +193,11 @@ export async function answer(name: string, query: Buffer, resolve: (q: Buffer) =
     const ips = answers.flatMap(a => a.type === 'A' && typeof a.data === 'string' && chain.has(normalName(a.name) ?? '') ? [a.data] : [])
     if (ips.length) rememberNames(name, host, ips)
     // The sandbox's own question goes back as it sent it (a client that varies the letter case checks it): in place
-    // when its name is as long on the wire, else the answer is written anew around it
+    // when its name is split into labels of the same lengths (an international name and its punycode may be as
+    // long in all but not label by label: the answer's pointers would then read a garbled name), else the answer
+    // is written anew around it
     const own = nameLength(query, 12), theirs = nameLength(up, 12)
-    if (own > 0 && own === theirs) {
+    if (own > 0 && own === theirs && sameLabels(query, 12, up, 12)) {
       const back = Buffer.from(up)
       back.writeUInt16BE(q.id ?? 0, 0)
       query.copy(back, 12, 12, 12 + own)

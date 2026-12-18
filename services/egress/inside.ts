@@ -4,6 +4,7 @@ import { parseTarget } from './addresses'
 import { sandboxAt } from './gateways'
 import { noteInsideRequest } from './audit'
 import { ask, cleanReason, waitingOf } from './seen'
+import { settingsProblem } from './settings'
 
 /**
  * http://egress.p9m, as a sandbox sees it through its gateway: what it was refused lately and how to ask. Who asks is
@@ -64,6 +65,9 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   if (body === null) return send(res, 413, { error: `The body is over ${MAX_BODY} bytes` })
   const r = requestOf(body)
   if (!r) return send(res, 400, { error: 'Send JSON {"host": "...", "port": 443, "reason": "..."}: a host name, address or range, an optional port, a reason' })
+  // As the API: while data/egress.json is damaged nothing can be allowed, so asking would lead nowhere; say why
+  const problem = settingsProblem()
+  if (problem) return send(res, 503, { error: problem })
   const out = ask(name, r.target, r.reason, 'inside')
   if (out === 'limit') return send(res, 429, { error: 'Too many requests are open: wait for the owner to answer them' })
   if (out === 'asked') noteInsideRequest(name, r.target, cleanReason(r.reason))

@@ -18,6 +18,7 @@ const seen = await import('../../../services/egress/seen')
 const { writeState } = await import('../../../services/egress/state')
 const { forgetGateways } = await import('../../../services/egress/gateways')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
+const { settingsProblem, _resetSettingsForTests } = await import('../../../services/egress/settings')
 
 const S = 'p9m-a', T = 'p9m-b'
 const put = (name: string, ip: string) => {
@@ -108,6 +109,22 @@ describe('POST /requests', () => {
       expect((await post(body)).status, body).toBe(400)
     }
     expect(seen.waitingOf(S)).toEqual([])
+  })
+  it("503 while the settings file is damaged, with the API's plain message; nothing waits", async () => {
+    fs.writeFileSync(path.join(root, 'egress.json'), 'not json')
+    try {
+      const res = await post(JSON.stringify({ host: 'pkg.example.org', reason: 'build needs it' }))
+      expect(res.status).toBe(503)
+      const problem = settingsProblem()
+      expect(problem).toMatch(/damaged/)
+      expect((await res.json()).error).toBe(problem)
+      expect(seen.waitingOf(S)).toEqual([])
+      // the page itself still answers
+      expect((await fetch(base + '/')).status).toBe(200)
+    } finally {
+      fs.rmSync(path.join(root, 'egress.json'), { force: true })
+      _resetSettingsForTests()
+    }
   })
   it('413 over 4 KB', async () => {
     const res = await post(JSON.stringify({ host: 'x.example.org', reason: 'r'.repeat(5000) }))

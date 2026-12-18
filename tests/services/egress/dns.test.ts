@@ -208,6 +208,28 @@ describe('answer', () => {
     expect(p.answers).toEqual([expect.objectContaining({ type: 'A', data: '93.184.216.34' })])
     expect(up.asked[0].questions![0].name).toBe('xn--bcher-kva.example')
   })
+  it('an international name as long on the wire as its punycode, but split otherwise: an answer that reads whole', async () => {
+    // 中中中中中中.üa.example and xn--fiqaaaaa.xn--a-dha.example both take 32 bytes, in labels of 18+3 and 12+9
+    const puny = 'xn--fiqaaaaa.xn--a-dha.example'
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [user(puny)] })
+    // A real resolver compresses: the CNAME's target and the A record's name point into the question's name,
+    // at 'xn--a-dha.example' (offset 25), which in the sandbox's split falls inside its first label
+    const resolve = vi.fn(async (q: Buffer) => {
+      const p = packet.decode(q)
+      const head = packet.encode({ type: 'response', id: p.id, flags: packet.RECURSION_DESIRED | packet.RECURSION_AVAILABLE, questions: p.questions })
+      head.writeUInt16BE(2, 6)
+      const cname = Buffer.from([0xc0, 12, 0, 5, 0, 1, 0, 0, 0, 60, 0, 2, 0xc0, 25])
+      const a = Buffer.from([0xc0, 25, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 93, 184, 216, 34])
+      return Buffer.concat([head, cname, a])
+    })
+    const p = read(await answer(S, query('中中中中中中.üa.example'), resolve))
+    expect(p.rcode).toBe('NOERROR')
+    expect(p.questions![0].name).toBe('中中中中中中.üa.example')
+    expect(p.answers).toEqual([
+      expect.objectContaining({ type: 'CNAME', data: 'xn--a-dha.example' }),
+      expect.objectContaining({ name: 'xn--a-dha.example', type: 'A', data: '93.184.216.34' }),
+    ])
+  })
   it("a single label (Purgatorium's neighbours on Docker's resolver): REFUSED, never asked, also in monitor mode", async () => {
     writeState(S, { mode: 'monitor', baseList: false, gateway: true, entries: [] })
     const up = upstream()
