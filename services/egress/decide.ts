@@ -111,6 +111,21 @@ export function decide(c: Connection, p: Policy, now: Date): Verdict {
   }
 }
 
+/** Waits for the decision in monitor mode whatever the policy: the gateway's own loopback. */
+const LOOPBACK = '127.0.0.0/8'
+
+/**
+ * Where decide may refuse a connection in monitor mode by its address alone (steps 1 and 2: the metadata range, the
+ * never list's addresses, the private ranges and the host's unless private open): there the gateway waits for the
+ * decision before it connects (gateways.ts); everywhere else it connects at once, so a server that speaks first is
+ * heard. A broken never list: everything waits, as decide refuses everything. Kept beside decide, whose steps it follows.
+ */
+export function carefulRanges(p: Policy): string[] {
+  if (neverBroken(p.never)) return ['0.0.0.0/0']
+  const closed = p.privateOpen === true ? [] : [...PRIVATE_RANGES, ...(p.hostRanges ?? [])]
+  return [...new Set([METADATA_RANGE, LOOPBACK, ...p.never.filter(n => isAddress(n)), ...closed])]
+}
+
 /** May this name be resolved? A never name never; monitor mode any other; block mode when an entry or the base list names it, on any port. */
 export function decideName(name: string, p: Policy, now: Date): boolean {
   try {

@@ -2,7 +2,8 @@ import fs from 'fs'
 import path from 'path'
 import { listSandboxDirs, sandboxDir } from '../sandboxPaths'
 import { readSandboxFileIfAny, writeSandboxFileAtomic } from '../sandboxFs'
-import { PRIVATE_RANGES, isAddress } from './addresses'
+import { isAddress } from './addresses'
+import { carefulRanges } from './decide'
 import { GATEWAY_SERVICE, gatewayIpIn, sandboxAddressesIn } from './compose'
 import { envoyConfig } from './envoyConfig'
 import { egressNet as readNet } from './net'
@@ -135,10 +136,8 @@ export async function applyMode(name: string): Promise<void> {
   const n = egressNet()
   if (n.warnings.length) throw new Error(n.warnings[0])
   const p = policyOf(name)
-  // In monitor mode what may still be refused waits for the decision: private ranges (unless private open), the
-  // host's addresses, the never list's ranges
-  const careful = [...new Set([...(p.privateOpen ? [] : PRIVATE_RANGES), ...p.hostRanges, ...p.never.filter(r => isAddress(r))])]
-  const text = envoyConfig({ mode: p.mode, privateOpen: p.privateOpen, careful }, n.purgatorium)
+  // In monitor mode what decide may still refuse by its address waits for the decision (carefulRanges, beside decide)
+  const text = envoyConfig({ mode: p.mode, privateOpen: p.privateOpen, careful: carefulRanges(p) }, n.purgatorium)
   if (readSandboxFileIfAny(dir, ENVOY_FILE) === text) return
   // Envoy runs as a plain user: readable by all, nothing secret in it
   writeSandboxFileAtomic(dir, ENVOY_FILE, text, 0o644)

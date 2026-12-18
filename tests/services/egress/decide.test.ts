@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { decide, decideName, type Policy, type Entry, type Connection } from '../../../services/egress/decide'
+import { decide, decideName, carefulRanges, type Policy, type Entry, type Connection } from '../../../services/egress/decide'
+import { inRanges } from '../../../services/egress/addresses'
 
 const now = new Date('2026-12-17T12:00:00Z')
 const entry = (host: string, over: Partial<Entry> = {}): Entry => ({ host, by: 'u', role: 'user', at: '2026-12-01T00:00:00Z', ...over })
@@ -300,5 +301,35 @@ describe('small things', () => {
   it('a sni that is not a string is refused', () => {
     expect(d({ sni: 5 as any, names: ['example.com'] }, { entries: [entry('example.com')] })).toEqual({ pass: false, reason: 'not-allowed' })
     expect(d({ sni: null as any }, { mode: 'monitor' })).toEqual({ pass: false, reason: 'not-allowed' })
+  })
+})
+
+// Ruling 24: in monitor mode Envoy waits for the decision only where decide may refuse by the address alone; anywhere
+// else it connects at once, so that a server that speaks first (SSH, SMTP, MySQL) is heard
+describe('carefulRanges: where decide may refuse in monitor mode', () => {
+  const never = ['169.254.0.0/16', '10.213.0.0/16', '10.214.0.0/16', '198.51.100.0/24', 'tracker.example']
+  const classes: Array<[string, string]> = [
+    ['the metadata address', '169.254.169.254'], ['the sandbox pool (never)', '10.213.0.5'], ['egress-net (never)', '10.214.1.1'],
+    ['a never range', '198.51.100.7'], ['a private address', '10.1.2.3'], ['another private range', '192.168.1.1'],
+    ['the host (HOST_ADDRESSES)', '203.0.113.9'], ['the loopback', '127.0.0.1'], ['a public address', '93.184.216.34'],
+  ]
+  for (const privateOpen of [false, true]) {
+    it(`private open ${privateOpen}: careful holds exactly what decide refuses, and the loopback always`, () => {
+      const p = policy({ mode: 'monitor', privateOpen, never, hostRanges: ['203.0.113.0/24'] })
+      const careful = carefulRanges(p)
+      for (const [what, ip] of classes) {
+        const refused = 'pass' in d({ ip, port: 3306 }, p) && !(d({ ip, port: 3306 }, p) as { pass: boolean }).pass
+        const waits = inRanges(ip, careful)
+        expect(waits, `${what} (${ip}): refused ${refused}`).toBe(refused || ip.startsWith('127.'))
+      }
+    })
+  }
+  it('private open: the host\'s addresses connect at once, as decide lets them pass (no wait for a greeting)', () => {
+    const careful = carefulRanges(policy({ mode: 'monitor', privateOpen: true, never, hostRanges: ['203.0.113.0/24'] }))
+    expect(inRanges('203.0.113.9', careful)).toBe(false)
+    expect(inRanges('10.1.2.3', careful)).toBe(false)
+  })
+  it('a broken never list: everything waits, as decide refuses everything', () => {
+    expect(carefulRanges(policy({ mode: 'monitor', never: ['a:1'] }))).toEqual(['0.0.0.0/0'])
   })
 })
