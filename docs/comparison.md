@@ -73,7 +73,7 @@ These come up in the same searches ("sandbox", "dev environment", "AI agent"), b
 1. **Isolation against hostile code needs the `kata` runtime and a KVM host.** The `sysbox` runtime runs no privileged container and is used in production, but still shares the host's kernel: that is fine for colleagues and their own agents, not for strangers. The **`kata`** runtime puts each sandbox in a lightweight VM with its own kernel, but needs a host with KVM (not a plain VPS), is x86_64 only, and leaves a residual risk on the host ([Security](security.md#the-kata-runtime-a-vm-per-sandbox)).
 2. **One host for now.** No multi-host scheduling and no warm pool; a new sandbox takes about 10 seconds once its images are pulled (the first one on a new server a minute or two), a wake from deep sleep about 30. **Several servers** under one Purgatorium are a goal on the [roadmap](roadmap.md).
 3. **Sleep stops the containers.** On wake the stack restarts by its restart policies; what was only in memory is gone.
-4. **Missing pieces:** no teams yet (a sandbox has one owner), no hard disk quota (only a warning above a disk limit; CPU and memory limits exist), no egress rules, no SDK (a REST API with an [OpenAPI document](api.md#openapi-and-clients) to generate a client from, the Docker CLI and [agent-guide.md](agent-guide.md)).
+4. **Missing pieces:** no teams yet (a sandbox has one owner), no hard disk quota (only a warning above a disk limit; CPU and memory limits exist), no SDK (a REST API with an [OpenAPI document](api.md#openapi-and-clients) to generate a client from, the Docker CLI and [agent-guide.md](agent-guide.md)).
 5. **A young, small project:** no community yet, no external security audit.
 
 ## When to choose something else
