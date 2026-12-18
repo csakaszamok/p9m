@@ -310,6 +310,13 @@ if $docker_ok; then
       ok "address pools allow $total networks ($used in use)"
     fi
   fi
+  # Every sandbox behind a gateway takes a /28 of SANDBOX_SUBNET_POOL: Docker must not hand out the same addresses
+  sandbox_pool="$(env_get SANDBOX_SUBNET_POOL)"; sandbox_pool=${sandbox_pool:-10.213.0.0/16}
+  pool_clash=$(echo "${pools:-}" | while read -r base _; do [ -n "$base" ] && cidr_overlap "$base" "$sandbox_pool" && echo "$base"; done | paste -sd' ' -)
+  if [ -n "$pool_clash" ]; then
+    fail "SANDBOX_SUBNET_POOL $sandbox_pool overlaps Docker's address pools ($pool_clash): Docker could give another network a sandbox's addresses" \
+         "set SANDBOX_SUBNET_POOL in .env to a range outside Docker's pools (the default 10.213.0.0/16 is outside 10.64.0.0/12), then docker compose up -d"
+  elif [ -n "${pools:-}" ]; then ok "SANDBOX_SUBNET_POOL $sandbox_pool is outside Docker's address pools"; fi
 
   section "Disk"
   root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)
@@ -350,7 +357,7 @@ if has ip; then
       for (i = 1; i < NF; i++) if ($i == "dev" && $(i + 1) == own) next
       print r }' | while read -r r; do cidr_overlap "$r" "$egress_range" && echo "$r"; done | paste -sd' ' -)
   if [ -n "$clash" ]; then
-    warn "egress-net's range $egress_range overlaps a route of this host ($clash): the sandboxes' gateways could not reach Purgatorium, or the host could not reach that network" "set EGRESS_NET in .env to a free 10.x (and the same in docker-compose.yml's egress-net), then docker compose up -d"
+    warn "egress-net's range $egress_range overlaps a route of this host ($clash): the sandboxes' gateways could not reach Purgatorium, or the host could not reach that network" "set EGRESS_NET in .env to a free 10.x before Purgatorium first starts with the egress firewall (changing it later is not supported: every gateway's address is fixed in its sandbox's compose file), then docker compose up -d"
   else ok "egress-net's range $egress_range is free on this host"; fi
 fi
 if [ -f .env ]; then
