@@ -86,6 +86,18 @@ export function truncated(query: Buffer): Buffer {
   } catch { return bareRefused(query) }
 }
 
+/** How many bytes the uncompressed name at `at` takes, its closing zero included; -1 for anything else */
+function nameLength(b: Buffer, at: number): number {
+  let i = at
+  while (i < b.length) {
+    const len = b[i]
+    if (len === 0) return i + 1 - at
+    if (len & 0xc0) return -1
+    i += 1 + len
+  }
+  return -1
+}
+
 /** The address of a reverse name (d.c.b.a.in-addr.arpa); null for anything else under in-addr.arpa */
 function reverseOf(host: string): string | null {
   const parts = host.split('.').slice(0, -2)
@@ -171,9 +183,16 @@ export async function answer(name: string, query: Buffer, resolve: (q: Buffer) =
     const chain = chainOf(host, answers)
     const ips = answers.flatMap(a => a.type === 'A' && typeof a.data === 'string' && chain.has(normalName(a.name) ?? '') ? [a.data] : [])
     if (ips.length) rememberNames(name, host, ips)
-    const back = Buffer.from(up)
-    back.writeUInt16BE(q.id ?? 0, 0)
-    return back
+    // The sandbox's own question goes back as it sent it (a client that varies the letter case checks it): in place
+    // when its name is as long on the wire, else the answer is written anew around it
+    const own = nameLength(query, 12), theirs = nameLength(up, 12)
+    if (own > 0 && own === theirs) {
+      const back = Buffer.from(up)
+      back.writeUInt16BE(q.id ?? 0, 0)
+      query.copy(back, 12, 12, 12 + own)
+      return back
+    }
+    return packet.encode({ type: 'response', id: q.id, flags: r.flags, questions: [question], answers: r.answers, authorities: r.authorities, additionals: r.additionals })
   } catch (err) {
     console.error(`[egress] ${name}: DNS answer failed (${err instanceof Error ? err.message : err}): refused`)
     try { return reply(q, REFUSED) } catch { return bareRefused(query) }

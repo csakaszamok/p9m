@@ -42,12 +42,14 @@ export interface EgressLimits {
   insideConnections: number; insidePerPeer: number
   /** ext_authz lookups in progress per sandbox; how long an answer, a failure included, is kept; how many are kept */
   lookupsPerSandbox: number; lookupTtlMs: number; lookupCache: number
+  /** How long a failed lookup is kept: briefly, so that one sandbox's timeout holds nobody's lookups back for long */
+  lookupFailMs: number
 }
 export const LIMITS: EgressLimits = {
   dnsInFlight: 1000, dnsPerPeer: 50,
   tcpConnections: 256, tcpPerPeer: 8, tcpIdleMs: 10_000, tcpLifetimeMs: 60_000, tcpWaiting: 4, tcpUnread: 128 * 1024,
   insideConnections: 256, insidePerPeer: 4,
-  lookupsPerSandbox: 8, lookupTtlMs: 30_000, lookupCache: 10_000,
+  lookupsPerSandbox: 8, lookupTtlMs: 30_000, lookupCache: 10_000, lookupFailMs: 3000,
 }
 export interface EgressServers { ports: EgressPorts; close(): Promise<void> }
 type SelfInspect = () => Promise<{ NetworkSettings?: { Networks?: Record<string, { IPAddress?: string }> } }>
@@ -96,28 +98,28 @@ type NameLookup = (sandbox: string, host: string) => Promise<string[] | null>
  * failure as an empty one, at most lookupsPerSandbox in progress per sandbox. null: over that, refused.
  */
 function lookups(lookup: (host: string) => Promise<string[]>, l: EgressLimits): NameLookup {
-  const cache = new Map<string, { at: number; ips: string[] }>()
-  const pending = new Map<string, Promise<string[]>>()
+  const cache = new Map<string, { at: number; ips: string[]; failed: boolean }>()
+  const pending = new Map<string, Promise<{ ips: string[]; failed: boolean }>>()
   const running = perKey(l.lookupsPerSandbox)
   return async (sandbox, host) => {
     const now = Date.now()
     const hit = cache.get(host)
-    if (hit && now - hit.at < l.lookupTtlMs && now >= hit.at) return hit.ips
+    if (hit && now - hit.at < (hit.failed ? l.lookupFailMs : l.lookupTtlMs) && now >= hit.at) return hit.ips
     const on = pending.get(host)
-    if (on) return on
+    if (on) return (await on).ips
     if (!running.take(sandbox)) return null
     const asked = (async () => {
       try {
         const ips = await lookup(host)
-        return Array.isArray(ips) ? ips.filter((ip): ip is string => typeof ip === 'string').slice(0, 64) : []
-      } catch { return [] }
+        return { ips: Array.isArray(ips) ? ips.filter((ip): ip is string => typeof ip === 'string').slice(0, 64) : [], failed: false }
+      } catch { return { ips: [] as string[], failed: true } }
     })()
     pending.set(host, asked)
     try {
-      const ips = await asked
+      const { ips, failed } = await asked
       cache.delete(host)
       if (cache.size >= l.lookupCache) cache.delete(cache.keys().next().value!)
-      cache.set(host, { at: Date.now(), ips })
+      cache.set(host, { at: Date.now(), ips, failed })
       return ips
     } finally {
       pending.delete(host)
@@ -170,10 +172,15 @@ function logged(name: string, e: unknown): void {
   })
 }
 
-/** How many questions, whole or begun, a TCP buffer holds */
+/** How many questions, whole or begun, a TCP buffer holds; Infinity when one says it is longer than a question may be */
 function waiting(buf: Buffer): number {
   let n = 0
-  for (let at = 0; at < buf.length; at += 2 + (at + 1 < buf.length ? buf.readUInt16BE(at) : 0)) n++
+  for (let at = 0; at < buf.length; n++) {
+    if (at + 1 >= buf.length) return n + 1
+    const len = buf.readUInt16BE(at)
+    if (len > MAX_QUERY) return Infinity
+    at += 2 + len
+  }
   return n
 }
 
@@ -298,7 +305,7 @@ export async function serveEgress(address: string, ports: EgressPorts = PORTS, d
       sock.on('data', (d: Buffer) => {
         buf = Buffer.concat([buf, d])
         void pump()
-        // A few questions may wait for the one being answered; more is no DNS client
+        // A few questions may wait for the one being answered; more, or one longer than a question, is no DNS client
         if (waiting(buf) > l.tcpWaiting) sock.destroy()
       })
     })

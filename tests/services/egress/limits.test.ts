@@ -135,6 +135,18 @@ describe('DNS over TCP: limits', () => {
       expect(await closed).not.toBeNull()
     })
   })
+  it('a frame over 512 bytes while another question is being answered: closed at once', async () => {
+    const resolve = vi.fn(() => new Promise<Buffer>(() => {}))
+    await withServer({ resolve }, async ({ dns }) => {
+      const c = await connect(dns)
+      const closed = closedWithin(c, 1000)
+      c.write(framed(query('a.cdn.example.net')))
+      await vi.waitFor(() => expect(resolve).toHaveBeenCalledTimes(1))
+      const len = Buffer.alloc(2); len.writeUInt16BE(0xffff)
+      c.write(Buffer.concat([len, Buffer.alloc(1000)]))
+      expect(await closed).not.toBeNull()
+    })
+  })
   it('more questions waiting than a client needs: closed', async () => {
     const resolve = vi.fn(() => new Promise<Buffer>(() => {}))
     await withServer({ resolve, limits: { tcpWaiting: 2 } }, async ({ dns }) => {
@@ -219,6 +231,19 @@ describe('ext_authz lookups', () => {
       for (let i = 0; i < 3; i++) expect(await c.check('93.184.216.34', 'fail.cdn.example.net')).toBe(7)
       for (let i = 0; i < 3; i++) expect(await c.check('93.184.216.34', 'other.cdn.example.net')).toBe(7)
       expect(lookup).toHaveBeenCalledTimes(2)
+      c.close()
+    })
+  })
+  it('a failure is kept only a short while; an answer longer', async () => {
+    const lookup = vi.fn(async (host: string) => { if (host.startsWith('fail')) throw new Error('timeout'); return ['1.2.3.4'] })
+    await withServer({ lookup, limits: { lookupFailMs: 200, lookupTtlMs: 60_000 } }, async ({ authz }) => {
+      const c = checker(authz)
+      expect(await c.check('93.184.216.34', 'fail.cdn.example.net')).toBe(7)
+      expect(await c.check('93.184.216.34', 'other.cdn.example.net')).toBe(7)
+      await new Promise(r => setTimeout(r, 400))
+      expect(await c.check('93.184.216.34', 'fail.cdn.example.net')).toBe(7)
+      expect(await c.check('93.184.216.34', 'other.cdn.example.net')).toBe(7)
+      expect(lookup.mock.calls.map(([h]) => h)).toEqual(['fail.cdn.example.net', 'other.cdn.example.net', 'fail.cdn.example.net'])
       c.close()
     })
   })

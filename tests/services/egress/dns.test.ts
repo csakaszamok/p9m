@@ -181,6 +181,22 @@ describe('answer', () => {
     expect(read(out).rcode).toBe('NOERROR')
     expect(up.asked[0].questions![0].name).toBe('allowed.example.com')
   })
+  it('the sandbox gets its own question back, letter case and all (0x20), the upstream the normalised name', async () => {
+    const up = upstream()
+    const p = read(await answer(S, query('AlLoWeD.eXaMpLe.CoM'), up.resolve))
+    expect(p.questions![0].name).toBe('AlLoWeD.eXaMpLe.CoM')
+    expect(p.answers).toEqual([expect.objectContaining({ type: 'A', data: '93.184.216.34' })])
+    expect(up.asked[0].questions![0].name).toBe('allowed.example.com')
+  })
+  it('an international name: its own question back, the upstream the punycode', async () => {
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [user('xn--bcher-kva.example')] })
+    const up = upstream()
+    const p = read(await answer(S, query('Bücher.example'), up.resolve))
+    expect(p.rcode).toBe('NOERROR')
+    expect(p.questions![0].name).toBe('Bücher.example')
+    expect(p.answers).toEqual([expect.objectContaining({ type: 'A', data: '93.184.216.34' })])
+    expect(up.asked[0].questions![0].name).toBe('xn--bcher-kva.example')
+  })
   it("a single label (Purgatorium's neighbours on Docker's resolver): REFUSED, never asked, also in monitor mode", async () => {
     writeState(S, { mode: 'monitor', baseList: false, gateway: true, entries: [] })
     const up = upstream()
