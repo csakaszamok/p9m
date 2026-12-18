@@ -181,15 +181,19 @@ const sourceImage = name => imageIn(sourceFile(name, 'docker-compose.yml'))
  * or they cannot be read (the copy keeps those of a new sandbox). Its entries are not checked one by one (the server's
  * check is TypeScript, which this script cannot load): the server reads the file with its own check at every connection,
  * and one it cannot read closes the copy, never opens it. Envoy's file follows at the copy's first start (envoyBeforeStart).
- * owner: whether the copy's owner may use monitor mode, and the admin's mode for new sandboxes (copyOwner).
+ * owner: whether the copy's owner may use monitor mode, and the admin's mode for new sandboxes (copyOwner); null at the
+ * pack (egressForPack), where the copy's owner is not known yet: the mode stays as it is, and the unpack applies the rule.
  */
 export function egressForCopy(text, owner) {
   let s
   try { s = JSON.parse(text) } catch { return null }
   if (!s || typeof s !== 'object' || (s.mode !== 'block' && s.mode !== 'monitor') || typeof s.baseList !== 'boolean' || !Array.isArray(s.entries)) return null
-  const mode = s.mode === 'monitor' && !owner.mayMonitor ? owner.newMode : s.mode
+  const mode = s.mode === 'monitor' && owner && !owner.mayMonitor ? owner.newMode : s.mode
   return { mode, baseList: s.baseList, gateway: true, entries: s.entries.filter(e => e?.role !== 'admin') }
 }
+
+/** The rules the pack puts in the copy's manifest: the mode as it is (the unpack knows the new owner, and decides there) */
+export const egressForPack = text => egressForCopy(text, null)
 
 /**
  * What the copy's owner may have (services/allowlist.ts isAdminOwner, services/egress/settings.ts): the admin (the local
@@ -230,7 +234,7 @@ async function pack(name, opts) {
   if (locked) die(locked)
   // A VM sandbox's apps are its declared ports, kept in its folder, not in its volumes
   const ports = info.app_source === 'declared' ? (await apiOk('GET', `${sandbox(name)}/ports`)).ports : null
-  const egress = egressForCopy(sourceFile(name, 'egress.json'))
+  const egress = egressForPack(sourceFile(name, 'egress.json'))
   const { stdout } = await run('docker', ['volume', 'ls', '-q', '--filter', `label=com.docker.compose.project=${name}`])
   const volumes = stdout.split('\n').map(v => v.trim()).filter(Boolean)
   if (!volumes.length) die(`${name} has no volumes`)

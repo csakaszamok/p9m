@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { CLONE_IMAGE } from '../../services/dockerFilter/p9mRules'
 // @ts-expect-error a plain .mjs script
-import { unpackScript, packArgs, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, reportFailure, egressForCopy, copyOwner } from '../../scripts/clone-sandbox.mjs'
+import { unpackScript, packArgs, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, reportFailure, egressForCopy, egressForPack, copyOwner } from '../../scripts/clone-sandbox.mjs'
 import { forCopy, parseState } from '../../services/egress/state'
 
 // Running the script against a volume is covered by tests/clone-sandbox.sh (e2e)
@@ -75,6 +75,12 @@ describe('the outgoing rules of a copy', () => {
       expect(egressForCopy(block, owner)).toEqual(forCopy(parseState(block), owner))
     }
     expect(egressForCopy(JSON.stringify(RULES), { mayMonitor: false, newMode: 'block' })!.mode).toBe('block')
+  })
+  it('at the pack (no owner known yet): a monitor-mode source keeps monitor, without what the admin gave; the unpack decides', () => {
+    const packed = egressForPack(JSON.stringify(RULES))
+    expect(packed).toEqual({ ...forCopy(parseState(JSON.stringify(RULES)), { mayMonitor: true, newMode: 'block' }), mode: 'monitor' })
+    expect(egressForCopy(JSON.stringify(packed), { mayMonitor: false, newMode: 'block' })!.mode).toBe('block')
+    expect(egressForPack('')).toBeNull()
   })
   it('copyOwner: the admin may use monitor mode; an owner as the settings file says (none: may; unreadable: may not)', () => {
     const file = (text: string | null) => () => { if (text === null) throw Object.assign(new Error('no file'), { code: 'ENOENT' }); return text }
