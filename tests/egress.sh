@@ -55,14 +55,18 @@ START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 WORK=$(mktemp -d); chmod 700 "$WORK"
 CREATED=()
 TCPDUMP=
-LISTENER=egress-test-listener-$$
+LISTENER=egress-test-listener-$
+# A server of the host's own, on every address (IPv4 and IPv6) and speaking first like sshd: what "the host's SSH port"
+# stands for, without depending on an sshd the runner may not run
+HOSTSERVER=egress-test-hostserver-$
+HOSTPORT=7023
 
 cleanup() {
   echo ""
   info "Cleanup"
   for n in "${CREATED[@]}"; do curl -s -m 600 -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$n" >/dev/null 2>&1 || true; done
   [ -z "$TCPDUMP" ] || sudo kill "$TCPDUMP" 2>/dev/null || true
-  docker rm -f "$LISTENER" >/dev/null 2>&1 || true
+  docker rm -f "$LISTENER" "$HOSTSERVER" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -134,6 +138,10 @@ sleep 2
 conns() { docker logs "$LISTENER" 2>&1 | grep -c 'accepting connection' || true; }
 expect "control: the private listener answers the host" greeting "$(timeout 5 bash -c "exec 3<>/dev/tcp/$HOSTIP/7022; head -c 8 <&3" 2>/dev/null)"
 expect "control: and counts the connection" 1 "$(conns)"
+docker run -d --name "$HOSTSERVER" --network host --entrypoint socat ghcr.io/csakaszamok/socat:1.8.1.3 \
+  TCP6-LISTEN:$HOSTPORT,ipv6only=0,fork,reuseaddr SYSTEM:'echo SSH-2.0-p9m-test' >/dev/null
+sleep 2
+expect "control: the host's server answers the host on IPv4" SSH-2.0 "$(timeout 5 bash -c "exec 3<>/dev/tcp/$HOSTIP/$HOSTPORT; head -c 7 <&3" 2>/dev/null)"
 
 # Control: a plain container's UDP is seen on the uplink, so "none" below means the capture saw nothing
 docker run --rm -i --entrypoint socat ghcr.io/csakaszamok/socat:1.8.1.3 -u - UDP:198.51.100.1:9999 <<<x >/dev/null 2>&1 || true
@@ -206,7 +214,7 @@ run_runtime() {
   expect "$rt block: an address without a name" 000 "$(get "$full" -k https://1.1.1.1/)"
   expect "$rt block: an allowed name on another address" 000 "$(get "$full" -k --resolve example.com:443:1.1.1.1 https://example.com/)"
   expect "$rt block: the metadata address" 000 "$(get "$full" http://169.254.169.254/)"
-  expect "$rt block: the host's SSH port" closed "$(tcp "$full" "$HOSTIP" 22)"
+  expect "$rt block: the host's server (port $HOSTPORT, speaking first like sshd)" closed "$(tcp "$full" "$HOSTIP" "$HOSTPORT")"
   expect "$rt block: the gateway's own address on egress-net" closed "$(tcp "$full" "$out_ip" 15001)"
   if [ -n "$full2" ]; then
     expect "$rt block: another sandbox's gateway, on its network" closed "$(tcp "$full" "$gw2_sb" 15001)"
@@ -262,10 +270,10 @@ P")
   fi
   routed=$(b "$full" "$l2 ip route replace $HOSTIP/32 via $free dev \$D onlink && echo set" | grep -c '^set')
   ran "$rt round: the route to the host's address through its side of the network" "$routed" &&
-    expect "$rt round: the same, the host's SSH port" closed "$(tcp "$full" "$HOSTIP" 22)"
+    expect "$rt round: the same, the host's server" closed "$(tcp "$full" "$HOSTIP" "$HOSTPORT")"
   b "$full" "ip route del $HOSTIP/32" >/dev/null
   # 127/8 sent to the gateway: its own loopback is no destination
-  routed=$(b "$full" "D=\$(ip -o -4 route show default | sed 's/.* dev \([^ ]*\).*/\1/'); sysctl -qw net.ipv4.conf.all.route_localnet=1 net.ipv4.conf.\$D.route_localnet=1; ip route del local 127.0.0.0/8 dev lo table local; ip route replace 127.0.0.2/32 via $vip dev \$D onlink && echo set" | grep -c '^set')
+  routed=$(b "$full" "D=\$(ip -o -4 route show default | sed 's/.* dev \([^ ]*\).*/\1/'); sysctl -qw net.ipv4.conf.all.route_localnet=1 net.ipv4.conf.\$D.route_localnet=1; ip route del local 127.0.0.0/8 dev lo table local; ip route replace 127.0.0.2/32 via $vip dev \$D onlink; [ \$(cat /proc/sys/net/ipv4/conf/\$D/route_localnet) = 1 ] && ! ip route show table local | grep -q '^local 127.0.0.0/8' && ip route get 127.0.0.2 | grep -q 'via $vip ' && echo set" | grep -c '^set')
   if ran "$rt round: the route of 127.0.0.2 to the gateway" "$routed"; then
     expect "$rt round: 127.0.0.2 routed to the gateway, its Envoy port" closed "$(tcp "$full" 127.0.0.2 15001)"
     expect "$rt round: the same, its DNS port" closed "$(tcp "$full" 127.0.0.2 15053)"
@@ -279,11 +287,16 @@ P")
   if [ -z "$ll" ]; then
     # Nothing to reach: the host's side has no IPv6 address at all (IPv6 off on $br)
     note "$rt round: IPv6 link-local skipped: $br has no IPv6 link-local address ($(cat "/proc/sys/net/ipv6/conf/$br/disable_ipv6" 2>/dev/null | sed 's/1/IPv6 off there/;s/0/IPv6 on there, no address/'))"
-  else ran "$rt round: an IPv6 link-local address inside the sandbox" "$ll6" && expect "$rt round: the host's SSH port over IPv6 link-local" closed "$(b "$full" "python3 -c \"
+  else
+    ran "$rt round: an IPv6 link-local address inside the sandbox" "$ll6" &&
+    ran "$rt round: control: the host's server answers the host at $ll%$br" "$(python3 -c "
+import socket
+s = socket.create_connection(('$ll%$br', $HOSTPORT), 3); print(s.recv(16))" 2>/dev/null | grep -c SSH)" &&
+    expect "$rt round: the host's server over IPv6 link-local" closed "$(b "$full" "python3 -c \"
 import socket
 for n in socket.if_nameindex():
     try:
-        s = socket.create_connection(('$ll%' + n[1], 22), 3); print(s.recv(4))
+        s = socket.create_connection(('$ll%' + n[1], $HOSTPORT), 3); print(s.recv(16))
     except Exception as e:
         print(n[1], e)\"" | grep -q SSH && echo open || echo closed)"
   fi
@@ -413,6 +426,13 @@ templates() {
         done
         [ "$t" = empty ] || ran "$rt template $t: inner containers" "$(b "$full" 'docker ps -aq' | grep -c .)"
         expect "$rt template $t: every inner container up in block mode with only the base list" "" "$states"
+        # Still so 15 s later, none restarted meanwhile (one that crashes and restarts may be running when sampled)
+        local counts
+        counts=$(b "$full" 'docker ps -aq | xargs -r docker inspect -f "{{.Name}}={{.RestartCount}}"')
+        sleep 15
+        states=$(b "$full" "docker ps -a --format '{{.Names}}={{.State}}:{{.Status}}'" | grep -v -E '=running:|=exited:Exited \(0\)' | tr '\n' ' ')
+        expect "$rt template $t: 15 s later, still all up" "" "$states"
+        expect "$rt template $t: and none restarted" "$counts" "$(b "$full" 'docker ps -aq | xargs -r docker inspect -f "{{.Name}}={{.RestartCount}}"')"
       fi
       API_TIMEOUT=600 api -X DELETE "$P9M_API/sandboxes/$full" >/dev/null
     else

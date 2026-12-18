@@ -119,7 +119,7 @@ import { composeUp, composeUpInner, composeDown, composeStart, composeStop } fro
 import { listProjectVolumes, exportVolume, removeVolume, stopProjectContainers, removeProjectContainers } from '../../services/project'
 import fs from 'fs'
 import yaml from 'js-yaml'
-import { ownerDirName, sandboxDir } from '../../services/sandboxPaths'
+import { ownerDirName, sandboxDir, forgetSandboxDir } from '../../services/sandboxPaths'
 import { copySandboxDir, copySandboxFiles } from '../../services/sandboxFs'
 import { runAuditCall } from '../../services/audit/context'
 import { egressActive, freeEgressIp, applyMode, forgetGateways } from '../../services/egress/gateways'
@@ -752,10 +752,27 @@ describe('sandbox service', () => {
     it('a failure while its gateway is being set up takes the half-made directory away, so the name is free again', async () => {
       vi.mocked(egressActive).mockReturnValue(true)
       vi.mocked(applyMode).mockRejectedValueOnce(new Error('envoy.yaml not written'))
-      vi.mocked(fs.rmSync).mockClear()
+      vi.mocked(fs.rmSync).mockClear(); vi.mocked(forgetSandboxDir).mockClear()
       await expect(sandboxService.createSandbox('egr1', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow('envoy.yaml not written')
       expect(vi.mocked(fs.rmSync).mock.calls.map(c => String(c[0]).replace(/\\/g, '/'))).toContain('/opt/sandboxes/admin/p9m-egr1')
+      expect(forgetSandboxDir).toHaveBeenCalledWith('p9m-egr1')
+      expect(forgetGateways).toHaveBeenCalled()
       expect(composeUp).not.toHaveBeenCalledWith(expect.stringContaining('p9m-egr1'))
+    }, 60000)
+
+    it('a failure under the subnet lock (its egress-net address taken meanwhile) also takes the half-made directory away', async () => {
+      vi.mocked(egressActive).mockReturnValue(true)
+      // Free when asked before anything is written, gone when taken under the lock
+      vi.mocked(freeEgressIp).mockImplementationOnce(() => '10.214.1.0').mockImplementationOnce(() => { throw new Error('No free gateway address on egress-net') })
+      vi.mocked(fs.rmSync).mockClear(); vi.mocked(forgetSandboxDir).mockClear(); vi.mocked(fs.writeFileSync).mockClear()
+      await expect(sandboxService.createSandbox('egr2', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow('No free gateway address on egress-net')
+      expect(freeEgressIp).toHaveBeenCalledTimes(2)
+      expect(writeState).toHaveBeenCalled()
+      expect(written('p9m-egr2', 'docker-compose.yml')).toBeUndefined()
+      expect(vi.mocked(fs.rmSync).mock.calls.map(c => String(c[0]).replace(/\\/g, '/'))).toContain('/opt/sandboxes/admin/p9m-egr2')
+      expect(forgetSandboxDir).toHaveBeenCalledWith('p9m-egr2')
+      expect(forgetGateways).toHaveBeenCalled()
+      expect(composeUp).not.toHaveBeenCalledWith(expect.stringContaining('p9m-egr2'))
     }, 60000)
 
     it("its egress-net address is taken under the subnet lock: two creates at once get two addresses", async () => {

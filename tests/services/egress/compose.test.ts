@@ -133,8 +133,8 @@ describe.each(runtimes.map(r => r.name))('withGateway: %s', rt => {
     const doc = gatewayed(rt)
     const ipam = { config: [{ subnet: BLOCK.subnet, ip_range: BLOCK.ip_range, gateway: '10.213.0.17' }] }
     expect(doc.networks.default).toEqual(bridge
-      ? { driver_opts: { 'com.docker.network.bridge.inhibit_ipv4': 'true' }, ipam }
-      : { driver: 'macvlan', internal: true, ipam })
+      ? { driver_opts: { 'com.docker.network.bridge.inhibit_ipv4': 'true' }, enable_ipv6: false, ipam }
+      : { driver: 'macvlan', internal: true, enable_ipv6: false, ipam })
     expect(doc.networks['egress-net']).toEqual({ external: true })
     expect(doc.networks['traefik-net']).toEqual({ external: true })
   })
@@ -185,6 +185,10 @@ describe('withGateway: walking the services, not their names', () => {
     ['the sandbox on another network too', (d: Doc) => { d.services.sandbox.networks = ['default', 'traefik-net'] }, /sandbox service is also on another network/],
     ["the sandbox's environment as a list", (d: Doc) => { (d.services.sandbox as Record<string, unknown>).environment = ['A=1'] }, /sandbox service's environment must be a map/],
     ['sysctls as a list on a container on both networks', (d: Doc) => { (d.services.frps as Record<string, unknown>).sysctls = ['net.core.somaxconn=1024'] }, /frps service's sysctls must be a map/],
+    ['the sandbox on another network only', (d: Doc) => { d.services.sandbox.networks = ['traefik-net'] }, /sandbox service must be on its own network only/],
+    ['the sandbox on another network only, as a map', (d: Doc) => { d.services.sandbox.networks = { 'traefik-net': null } }, /sandbox service must be on its own network only/],
+    ["the sandbox on the host's network", (d: Doc) => { (d.services.sandbox as Record<string, unknown>).network_mode = 'host' }, /sandbox service must have no network_mode/],
+    ["the sandbox in another container's network", (d: Doc) => { (d.services.sandbox as Record<string, unknown>).network_mode = 'service:frps' }, /sandbox service must have no network_mode/],
     ["socat's networks as a list", (d: Doc) => { d.services.socat.networks = ['default', 'traefik-net'] }, /socat service's networks must be a map/],
   ])('refused: %s', (_, change, message) => {
     const doc = fresh('sysbox')

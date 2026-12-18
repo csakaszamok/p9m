@@ -91,11 +91,14 @@ export const hasGateway = (doc: ComposeDoc): boolean => GATEWAY_SERVICE in servi
 
 /**
  * What withGateway cannot make safe, or would rewrite and lose entries of (a custom runtime's file): refused, before
- * anything is changed. The sandbox on another network too could route around its gateway.
+ * anything is changed. The sandbox anywhere but on its own network alone (another network too or instead, the host's or
+ * another container's network) would go out with no gateway in the path.
  */
 function checkShapes(services: Record<string, Obj>, place: GatewayPlace): void {
   const sandbox = services.sandbox
+  if (sandbox && sandbox.network_mode !== undefined) throw new Error('Egress gateway: the sandbox service must have no network_mode, or it would go out around its gateway')
   if (sandbox && bridging(sandbox)) throw new Error('Egress gateway: the sandbox service is also on another network, where it could go out around its gateway')
+  if (sandbox && networksOf(sandbox).join() !== SANDBOX_NET) throw new Error('Egress gateway: the sandbox service must be on its own network only, behind its gateway')
   if (sandbox && place.network === 'macvlan' && sandbox.environment !== undefined && !isObj(sandbox.environment)) {
     throw new Error("Egress gateway: the sandbox service's environment must be a map (KEY: value), not a list")
   }
@@ -153,7 +156,11 @@ export function withGateway(doc: ComposeDoc, name: string, place: GatewayPlace):
   }
   const networks: Obj = isObj(doc.networks) ? doc.networks : (doc.networks = {})
   const ipam = { config: [{ subnet: block.subnet, ip_range: block.ip_range, gateway: block.vip }] }
-  networks[SANDBOX_NET] = place.network === 'macvlan' ? { driver: 'macvlan', internal: true, ipam } : { driver_opts: { [INHIBIT]: 'true' }, ipam }
+  // No IPv6 on it, whatever the daemon's default-network-opts say: the gateway passes IPv4 only, and an IPv6 route
+  // through the host would go around it (the Docker filter refuses an explicit true, not a default)
+  networks[SANDBOX_NET] = place.network === 'macvlan'
+    ? { driver: 'macvlan', internal: true, enable_ipv6: false, ipam }
+    : { driver_opts: { [INHIBIT]: 'true' }, enable_ipv6: false, ipam }
   networks[EGRESS_NET] = { external: true }
 }
 
