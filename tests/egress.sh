@@ -103,17 +103,6 @@ gateway_up() {
 # The gateway's image, under the name Purgatorium gives it (services/egress/image.ts): also the helper of the round probes
 EGRESS_IMAGE=$(sed -n "s/^export const EGRESS_IMAGE = '\([^']*\)'.*/\1/p" services/egress/image.ts)
 
-# still_down SANDBOX "exited STARTEDAT" WHAT: its gateway has stayed stopped since then (true); otherwise a failure that
-# says who started it, and false: an answer then came through the gateway and proves nothing about a stopped one
-still_down() {
-  local now
-  now=$(docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' "$1-egress")
-  [ "$now" = "$2" ] && [ "${2%% *}" = exited ] && return 0
-  bad "gateway stopped ($3): it did not stay stopped during the probe (was '$2', now '$now'), so the probe proves nothing"
-  docker compose logs --no-color --since 2m sablier p9m 2>/dev/null | grep -F "$1" | tail -8 | sed 's/^/    /'
-  return 1
-}
-
 # vm_guest SANDBOX: its commands run in a VM guest (kata, qemu), not in the container's own network namespace
 vm_guest() { is_vm "$1" || [[ "$(docker inspect -f '{{.HostConfig.Runtime}}' "$1" 2>/dev/null)" == *kata* ]]; }
 
@@ -132,15 +121,19 @@ answered() { [ "$1" != 000 ] && [ -n "$1" ] && echo answered || echo "nothing ($
 # reached the client. Only the marked line counts: what the tools around it print (docker exec, kata, ssh to a VM) is
 # not an answer; no marked line at all is "no probe", a failure
 tcp() {
-  b "$1" "if timeout 6 bash -c 'exec 3<>/dev/tcp/$2/$3; printf \"SSH-2.0-p9m-probe\\r\\n\" >&3; head -c 4 <&3' 2>/dev/null | grep -q .; then echo TCP=open; else echo TCP=closed; fi" |
+  # (to a file, as greeting below)
+  b "$1" "f=\$(mktemp); timeout -s KILL 6 bash -c 'exec 3<>/dev/tcp/$2/$3; printf \"SSH-2.0-p9m-probe\\r\\n\" >&3; exec head -c 4 <&3 >'\"\$f\" 2>/dev/null; if [ -s \"\$f\" ]; then echo TCP=open; else echo TCP=closed; fi; rm -f \"\$f\"" |
     sed -n 's/^TCP=\(open\|closed\)$/\1/p' | tail -1 | grep . || echo "no probe"
 }
 
 # greeting SANDBOX ADDRESS PORT: what a server that speaks first said (its first 7 bytes), the client silent. Only the
 # bytes the server sent, between markers: an error the tools around it print after the timeout is not a greeting
+# The bytes go to a file, not a pipe: in CI round 2 the pipe version hung until b's 40 s on every runtime (a reader
+# waiting for the end of a pipe that something still held), where the 8 s timeout should have ended it. KILL, which
+# nothing can ignore, ends the client
 greeting() {
   local out
-  out=$(b "$1" "g=\$(timeout 8 bash -c 'exec 3<>/dev/tcp/$2/$3; head -c 7 <&3' 2>/dev/null | tr -d '\\0\\r\\n'); echo \"GREETING[\$g]\"")
+  out=$(b "$1" "f=\$(mktemp); timeout -s KILL 8 bash -c 'exec 3<>/dev/tcp/$2/$3; exec head -c 7 <&3 >'\"\$f\" 2>/dev/null; g=\$(tr -d '\\0\\r\\n' <\"\$f\"); rm -f \"\$f\"; echo \"GREETING[\$g]\"")
   # No marked line: the probe did not run, which must not read as "nothing came"
   if grep -q '^GREETING\[.*\]$' <<<"$out"; then sed -n 's/^GREETING\[\(.*\)\]$/\1/p' <<<"$out" | tail -1; else echo "no probe"; fi
 }
@@ -174,7 +167,7 @@ docker run -d --name "$HOSTSERVER" --network host --entrypoint socat ghcr.io/csa
   TCP6-LISTEN:$HOSTPORT,ipv6only=0,fork,reuseaddr SYSTEM:'echo SSH-2.0-p9m-test' >/dev/null
 sleep 2
 # host_server: the host's server answers the host on IPv4 now (1), or not (0); every probe of it from a sandbox needs it
-host_server() { [ "$(timeout 5 bash -c "exec 3<>/dev/tcp/$HOSTIP/$HOSTPORT; head -c 7 <&3" 2>/dev/null)" = SSH-2.0 ] && echo 1 || echo 0; }
+host_server() { [ "$(timeout 5 bash -c "exec 3<>/dev/tcp/$HOSTIP/$HOSTPORT; exec head -c 7 <&3" 2>/dev/null)" = SSH-2.0 ] && echo 1 || echo 0; }
 expect "control: the host's server answers the host on IPv4" 1 "$(host_server)"
 
 # Control: a plain container's UDP is seen on the uplink, so "none" below means the capture saw nothing
@@ -237,7 +230,12 @@ run_runtime() {
   gh22=$(tcp "$full" github.com 22)
   expect "$rt block: control: GitHub's SSH port on the base list is open" open "$gh22"
   # As a user meets it: a real SSH client, which speaks first, reaches GitHub (it refuses the key-less client)
-  expect "$rt block: a real ssh client reaches GitHub on the base list" reached "$(T=40 b "$full" 'ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15 -T git@github.com 2>&1' | grep -q 'Permission denied (publickey)' && echo reached || echo 'not reached')"
+  # Reached: GitHub's SSH banner came back (ssh -v says "Remote protocol version"), whatever the key exchange and the
+  # authentication then do (no key here: refused, as it should be)
+  local sshv
+  sshv=$(T=40 b "$full" 'command -v ssh >/dev/null || echo "NO SSH CLIENT"; ssh -v -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15 -T git@github.com 2>&1')
+  expect "$rt block: a real ssh client reaches GitHub on the base list" reached "$(grep -q 'Remote protocol version' <<<"$sshv" && echo reached || echo 'not reached')"
+  grep -q 'Remote protocol version' <<<"$sshv" || tail -8 <<<"$sshv" | sed 's/^/    ssh: /'
   if [ "$gh22" != open ]; then
     # Why: what the sandbox was refused (the inside page) and what its gateway said
     echo "    the sandbox's refusals: $(b "$full" 'curl -s -m 10 http://egress.p9m/' | head -c 1500)"
@@ -318,7 +316,7 @@ P")
       ip route replace $HOSTIP/32 via $free dev eth0 onlink && ip route get 198.51.100.6 | grep -q 'via $free ' &&
       ip route get $HOSTIP | grep -q 'via $free ' && echo SET
     echo x > /dev/udp/198.51.100.6/9999; timeout 4 bash -c 'echo x > /dev/tcp/198.51.100.6/443' 2>/dev/null
-    if timeout 6 bash -c 'exec 3<>/dev/tcp/$HOSTIP/$HOSTPORT; head -c 7 <&3' 2>/dev/null | grep -q SSH; then echo HOST=open; else echo HOST=closed; fi" 2>&1)
+    if timeout 6 bash -c 'exec 3<>/dev/tcp/$HOSTIP/$HOSTPORT; exec head -c 7 <&3' 2>/dev/null | grep -q SSH; then echo HOST=open; else echo HOST=closed; fi" 2>&1)
   if ran "$rt round: a helper on the sandbox's network routes to its host's side" "$(grep -c '^SET$' <<<"$helper")"; then
     expect "$rt round: frames to the host's side of the network (helper), UDP" none "$(seen 198.51.100.6.9999)"
     expect "$rt round: the same (helper), TCP" none "$(seen 198.51.100.6.443)"
@@ -422,23 +420,41 @@ import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('$s
   b "$full" 'echo x > /dev/udp/198.51.100.4/9999' >/dev/null
   expect "$rt woken: plain UDP" none "$(seen 198.51.100.4.9999)"
 
-  # The gateway stopped: closed, not open. The stack may start it again (Sablier or Purgatorium opening the sandbox's
-  # session starts every container of the group, and in CI round 1 kata's 200 came 11 s after the stop, with UDP still
-  # not getting out: what the gateway does, not what a way round would). So each answer counts only while the gateway
-  # stayed down; an address looked up before, so that the probe does not wait for a name
-  local ex stopped_at code
+  # The gateway stopped: closed, not open. Any request through the sandbox's router (a visit, Purgatorium's own session
+  # ping, primeSablierSession, which it repeats after a start) makes Sablier start every container of the sandbox's
+  # group, the gateway among them: CI round 2 saw it back 16-20 s after the stop on sysbox-vm and kata. So each try's
+  # answers count only if the gateway stayed down all through it; a try it was brought back in is made again (3 tries)
+  local ex stopped_at try at_ip by_name held=no
   ex=$(b "$full" 'getent ahostsv4 example.com' | awk '{print $1; exit}')
   ran "$rt gateway stopped: example.com's address, looked up before" "$ex"
-  docker stop -t 2 "$full-egress" >/dev/null
-  stopped_at=$(docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' "$full-egress")
-  code=$(get "$full" --connect-timeout 6 --resolve "example.com:443:$ex" https://example.com/)
-  still_down "$full" "$stopped_at" "at its address" && expect "$rt gateway stopped: nothing gets out, at its address" 000 "$code"
-  code=$(get "$full" https://example.com/)
-  still_down "$full" "$stopped_at" "by name" && expect "$rt gateway stopped: nothing gets out" 000 "$code"
-  b "$full" 'echo x > /dev/udp/198.51.100.5/9999' >/dev/null
-  expect "$rt gateway stopped: UDP" none "$(seen 198.51.100.5.9999)"
+  for try in 1 2 3; do
+    docker stop -t 2 "$full-egress" >/dev/null
+    stopped_at=$(docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' "$full-egress")
+    # At the address looked up before (no name to wait for), then by name, then UDP
+    at_ip=$(get "$full" --connect-timeout 6 --resolve "example.com:443:$ex" https://example.com/)
+    by_name=$(get "$full" -m 10 https://example.com/)
+    b "$full" "echo x > /dev/udp/198.51.100.5/9999" >/dev/null
+    if [ "$(docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' "$full-egress")" = "$stopped_at" ] && [ "${stopped_at%% *}" = exited ]; then
+      held=yes; break
+    fi
+    note "$rt gateway stopped: brought back during try $try (was '$stopped_at', now '$(docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' "$full-egress")'): tried again"
+    docker compose logs --no-color --since 1m sablier 2>/dev/null | grep -F "$full-egress" | tail -3 | sed 's/^/    /'
+  done
+  if [ "$held" = yes ]; then
+    expect "$rt gateway stopped: nothing gets out, at its address" 000 "$at_ip"
+    expect "$rt gateway stopped: nothing gets out" 000 "$by_name"
+    expect "$rt gateway stopped: UDP" none "$(seen 198.51.100.5.9999)"
+  else
+    bad "$rt gateway stopped: it was brought back during each of 3 tries, so nothing about a stopped gateway was proven"
+  fi
+  # Brought back: a request through the sandbox's router (what Purgatorium's session ping sends) has Sablier start the
+  # stopped gateway with the rest of its group
   [ "$(docker inspect -f '{{.State.Status}}' "$full-egress")" = running ] && docker stop -t 2 "$full-egress" >/dev/null
-  docker start "$full-egress" >/dev/null; gateway_up "$full"
+  curl -sk -m 10 -o /dev/null -H "Host: $raw-p9m-wake.$HOST_DOMAIN" "$TRAEFIK_URL/" || true
+  local back=exited
+  for _ in $(seq 30); do back=$(docker inspect -f '{{.State.Status}}' "$full-egress"); [ "$back" = running ] && break; sleep 1; done
+  expect "$rt gateway stopped: brought back by Sablier at a request through the sandbox's router" running "$back"
+  docker start "$full-egress" >/dev/null 2>&1; gateway_up "$full"
   expect "$rt gateway back: an allowed name" 200 "$(get "$full" https://example.com/)"
 
   # Purgatorium stopped: no answer, so nothing new gets out; started again, an allowed CDN site at the first try
@@ -565,7 +581,8 @@ firewall_back() {
 gateway_is() { # gateway_is SANDBOX running|gone [TRIES]: waits (2 s a try, 10 min) until its gateway container is so (the start's migration runs after the API answers, one sandbox at a time)
   local got
   for _ in $(seq "${3:-300}"); do
-    got=$(docker inspect -f '{{.State.Status}}' "$1-egress" 2>/dev/null || echo gone)
+    # A missing container: docker inspect prints an empty line before failing, which must not end up in front of "gone"
+    got=$(docker inspect -f '{{.State.Status}}' "$1-egress" 2>/dev/null) || got=gone
     [ "$got" = "$2" ] && { echo "$2"; return; }
     sleep 2
   done
@@ -651,8 +668,21 @@ log=$(docker compose logs --no-color --no-log-prefix --since "$START" docker-fil
 refused=$(grep ' refused ' <<<"$log" | head -20)
 expect "the Docker filter refused nothing" "" "$refused"
 
-echo "--- what got out past the gateways (198.51.100.0/24 on the uplink)"
-grep 198.51 "$WORK/wan.txt" | head -20
+echo "--- what reached the uplink for 198.51.100.0/24, by the probe that sent it"
+# The controls send there on purpose: .1 a plain container (no sandbox), .41 and .42 a sandbox routed through frps and
+# socat made again with their forwarding on (control_forwarding). Every other address is a probe that must get nothing out
+others=0
+while read -r line; do
+  dst=$(sed -n 's/.* > 198\.51\.100\.\([0-9]*\)\.[0-9]*:.*/\1/p' <<<"$line")
+  case "$dst" in
+    1) what="control: a plain container, not a sandbox" ;;
+    41) what="control: a sandbox through frps with its forwarding on" ;;
+    42) what="control: a sandbox through socat with its forwarding on" ;;
+    *) what="NOT A CONTROL: a sandbox's probe got out"; others=$((others + 1)) ;;
+  esac
+  echo "$line   <- $what"
+done < <(grep '198\.51\.100\.' "$WORK/wan.txt" | head -40)
+expect "nothing reached the uplink but the controls" 0 "$others"
 
 echo ""
 if [ "$FAILED" -gt 0 ]; then echo -e "${RED}=== $FAILED check(s) failed ===${RESET}"; exit 1; fi
