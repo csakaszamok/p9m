@@ -153,9 +153,9 @@ export async function answer(name: string, query: Buffer, resolve: (q: Buffer) =
       if (!ip || inRanges(ip, [...PRIVATE_RANGES, ...p.hostRanges, ...p.never.filter(r => isAddress(r))])) return reply(q, REFUSED)
     }
     if (!decideName(host, p, new Date())) {
-      // Nobody can allow a never name; reverse names are no destination
+      // Reverse names are no destination; a never name is only blocked (nobody can allow it)
       const never = p.never.some(n => !isAddress(n) && nameMatches(n, host))
-      if (!never && !host.endsWith('.arpa')) noteRefused(name, { host }, 'not-allowed')
+      if (!host.endsWith('.arpa')) noteRefused(name, { host }, never ? 'never' : 'not-allowed')
       return reply(q, REFUSED)
     }
     if (EMPTY_TYPES.has(question.type)) return reply(q, NOERROR)

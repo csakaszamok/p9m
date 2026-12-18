@@ -40,7 +40,7 @@ function addressAllowed(t: Target, ip: string, port: number): boolean {
 }
 
 /** A never entry is an address, a range, a name or '*.name', without a port. One that is not is a broken list: nothing passes. */
-function neverBroken(never: unknown): boolean {
+export function neverBroken(never: unknown): boolean {
   if (!Array.isArray(never)) return true
   return never.some(n => typeof n !== 'string' || n.includes(':') || parseTarget(n) === null)
 }

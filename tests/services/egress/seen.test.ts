@@ -9,6 +9,8 @@ vi.stubEnv('SANDBOXES_DIR', path.join(root, 'sandboxes'))
 vi.stubEnv('EGRESS_SETTINGS_FILE', path.join(root, 'egress.json'))
 vi.stubEnv('EGRESS_SEEN_DIR', seenDir)
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+const blocked = vi.hoisted(() => ({ noteBlocked: vi.fn(), forgetBlocked: vi.fn() }))
+vi.mock('../../../services/egress/blocked', () => blocked)
 
 type Seen = typeof import('../../../services/egress/seen')
 let seen: Seen
@@ -305,6 +307,21 @@ describe('a file read back', () => {
     expect(seen.waitingOf(S)).toHaveLength(1) // still hidden
     vi.useFakeTimers({ now: Date.now() + 25 * HOUR })
     expect(seen.namesFor(S, '140.82.121.4')).toEqual([]) // its 24 h count from now, not from 2099
+  })
+})
+
+describe('the audit log', () => {
+  it('every refusal of a sandbox is offered as blocked, the never ones too; none of a name that is no sandbox', () => {
+    blocked.noteBlocked.mockClear()
+    seen.noteRefused(S, { host: 'A.example.com', port: 8443 }, 'not-allowed')
+    seen.noteRefused(S, { host: 'evil.example.com' }, 'never')
+    seen.noteRefused('p9m-nosuch', { host: 'a.example.com' }, 'not-allowed')
+    seen.noteRefused(S, { host: 'not a name' }, 'not-allowed')
+    expect(blocked.noteBlocked.mock.calls).toEqual([[S, { host: 'a.example.com', port: 8443 }, 'not-allowed'], [S, { host: 'evil.example.com' }, 'never']])
+  })
+  it('forget forgets its count too', () => {
+    seen.forget(S)
+    expect(blocked.forgetBlocked).toHaveBeenCalledWith(S)
   })
 })
 

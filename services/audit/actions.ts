@@ -153,6 +153,19 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'GET sandboxes/[name]/audit': { action: 'sandbox.audit.read', target: sandbox, detail: ['filter'], only: (_status, url) => !url.searchParams.has('before') },
   'POST audit/events': off('writes the event it is given: a script of the admin\'s reports its work (channel script)'),
 
+  // Outgoing traffic (the egress firewall); egress.blocked is written by the gateway's refusals (OTHER_ACTIONS)
+  'GET sandboxes/[name]/egress': off("a sandbox's outgoing rules, what was refused and where it talked to: names and counts, no secret"),
+  'POST sandboxes/[name]/egress/entries': { action: 'egress.allow', target: sandbox, detail: ['entries', 'for'] },
+  'DELETE sandboxes/[name]/egress/entries': { action: 'egress.remove', target: sandbox, detail: ['host'] },
+  'POST sandboxes/[name]/egress/refuse': { action: 'egress.refuse', target: sandbox, detail: ['host'] },
+  'PATCH sandboxes/[name]/egress': { action: 'egress.mode', target: sandbox, detail: ['mode', 'base_list', 'private_open'] },
+  // reason: as the waiting list keeps it (cleaned, at most 200 characters), never read as anything but text
+  'POST sandboxes/[name]/egress/requests': { action: 'egress.request', target: sandbox, detail: ['host', 'reason'] },
+  'GET egress/settings': off("the admin's limits for outgoing traffic: lists of names and ranges, no secret"),
+  // never: the admin's own list as it is now; base: how many
+  'PUT egress/settings': { action: 'egress.settings', detail: ['base', 'never', 'new_mode', 'owners_may_monitor'] },
+  'GET egress/waiting': off("a poll: what waits for an admin's decision, names and counts, no secret"),
+
   // The Hub
   'POST hub/feed-key': { action: 'hub.feed_key.create' },
 }
@@ -168,6 +181,8 @@ export const OTHER_ACTIONS: string[] = [
   'sandbox.wake',
   // A locked, sleeping sandbox that something started past Purgatorium was taken down again
   'sandbox.lock.enforced',
+  // A sandbox's gateway refused a destination: the first time a day, at most 50 a day per sandbox
+  'egress.blocked',
   // Reported by the scripts through POST audit/events (backup.restore is also a route's: the same act)
   'server.restore.started', 'server.restore.finished', 'sandbox.copy.pack', 'sandbox.copy.unpack',
 ]

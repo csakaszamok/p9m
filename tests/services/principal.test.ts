@@ -195,6 +195,8 @@ describe('scoped-token allowlist against the real routes', () => {
       'sandboxes/[name]/compose/GET.ts',
       'sandboxes/[name]/containers/GET.ts',
       'sandboxes/[name]/deep-sleep/POST.ts',
+      'sandboxes/[name]/egress/GET.ts',
+      'sandboxes/[name]/egress/requests/POST.ts',
       'sandboxes/[name]/files/DELETE.ts',
       'sandboxes/[name]/files/GET.ts',
       'sandboxes/[name]/files/content/GET.ts',
@@ -260,6 +262,7 @@ describe('creator tokens', () => {
       ['DELETE', '/tokens/abc'], ['GET', '/sandboxes/summary'], ['POST', '/sandboxes/x/project-link'], ['GET', '/templates'],
       ['GET', '/desktop/sessions'], ['DELETE', '/desktop/sessions/abc'], ['GET', '/desktop/choose'], ['POST', '/desktop/choose'],
       ['GET', '/sandboxes/x/claude-code'], ['POST', '/sandboxes/summary/claude-code'],
+      ['GET', '/sandboxes/p9m-mine/egress'], ['POST', '/sandboxes/p9m-mine/egress/requests'], ['POST', '/sandboxes/p9m-mine/egress/entries'],
     ]
     for (const [m, p] of allowed) expect(creatorTokenAllows(m, p, new Set(['summary'])), `${m} ${p}`).toBe(true)
     for (const [m, p] of denied) expect(creatorTokenAllows(m, p, new Set(['summary'])), `${m} ${p}`).toBe(false)

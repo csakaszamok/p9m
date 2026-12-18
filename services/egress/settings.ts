@@ -138,6 +138,14 @@ function hostAddresses(): string[] {
   return ranges
 }
 
+/**
+ * The never ranges that are always there, whatever the admin's list says: the metadata range, the sandbox subnet pool,
+ * egress-net and Purgatorium's own networks. Throws when the pool or EGRESS_NET cannot be read.
+ */
+export function fixedNever(): string[] {
+  return [...new Set([METADATA_RANGE, subnetPool().pool, egressNet().cidr, ...ownNetworks()])]
+}
+
 /** decide refuses everything for a never list it cannot read (a /0 is never a target). */
 const CLOSED: Policy = Object.freeze({ mode: 'block', privateOpen: false, entries: Object.freeze([]), base: Object.freeze([]), never: Object.freeze(['0.0.0.0/0']), hostRanges: Object.freeze([]) }) as unknown as Policy
 const unreadable = new Set<string>()
@@ -151,7 +159,7 @@ export function policyOf(name: string, hostRanges: string[] = []): Policy {
   try {
     const { settings: s, base } = current()
     const state = cachedState(name)
-    const never = [...new Set([METADATA_RANGE, subnetPool().pool, egressNet().cidr, ...ownNetworks(), ...s.never])]
+    const never = [...new Set([...fixedNever(), ...s.never])]
     return {
       mode: state?.mode ?? 'block',
       privateOpen: state?.privateOpen === true,

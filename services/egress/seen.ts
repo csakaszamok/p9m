@@ -4,6 +4,7 @@ import { writeSandboxFileAtomic } from '../sandboxFs'
 import { SANDBOX_NAME, sandboxDir } from '../sandboxPaths'
 import { METADATA_RANGE, PRIVATE_RANGES, inRanges, isAddress, nameMatches, normalName, parseTarget, type Target } from './addresses'
 import type { Policy, Reason } from './decide'
+import { forgetBlocked, noteBlocked } from './blocked'
 import { policyOf } from './settings'
 
 /**
@@ -83,7 +84,7 @@ function target(t: unknown): Target | null {
 const UNSHOWN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g
 
 /** Written by a program: nothing unshown, at most 200 characters, never half a pair at the cut. */
-function cleanReason(s: unknown): string {
+export function cleanReason(s: unknown): string {
   const text = (typeof s === 'string' ? s : '').replace(UNSHOWN, '').slice(0, REASON)
   return /[\ud800-\udbff]$/.test(text) ? text.slice(0, -1) : text
 }
@@ -307,12 +308,13 @@ function note(r: Seen, t: Target, needs: Waiting['needs'], now: number): void {
   trimWaiting(r)
 }
 
-/** A refusal, for the waiting list. One on the never list is not there: nobody can allow it. */
+/** A refusal, for the audit log and the waiting list. One on the never list is not waiting: nobody can allow it. */
 export function noteRefused(name: string, t: Target, reason: Reason): void {
-  if (reason !== 'not-allowed' && reason !== 'private') return
   const r = recordOf(name)
   const tt = target(t)
   if (!r || !tt) return
+  noteBlocked(name, tt, reason)
+  if (reason !== 'not-allowed' && reason !== 'private') return
   note(r, tt, reason === 'private' ? 'admin' : 'owner', Date.now())
   dirty.add(name)
 }
@@ -346,11 +348,17 @@ function overlaps(t: Target, ranges: readonly string[]): boolean {
 const isPrivate = (t: Target, p: Policy) => overlaps(t, PRIVATE_RANGES) || overlaps(t, p.hostRanges)
 
 /** On the never list (or the metadata range, which decide refuses by itself): nothing opens it. */
-function isNever(t: Target, p: Policy): boolean {
+export function onNeverList(t: Target, p: Policy): boolean {
   if (isAddress(t.host)) return overlaps(t, [METADATA_RANGE, ...p.never])
   const name = t.host.startsWith('*.') ? 'x' + t.host.slice(1) : t.host
   return p.never.some(n => !isAddress(n) && nameMatches(n, name))
 }
+
+/**
+ * What only an admin may allow, and what the waiting list marks so: a private address or one of the host's, a range
+ * that holds one, or anything on the never list (which nobody opens). The one judgement the API and the list share.
+ */
+export const needsAdmin = (t: Target, p: Policy): boolean => isPrivate(t, p) || onNeverList(t, p)
 
 /** An entry that allows all of t: its host (name, pattern or the whole range) and its port. */
 function covers(e: Target, t: Target): boolean {
@@ -367,7 +375,7 @@ function covers(e: Target, t: Target): boolean {
 }
 
 function allowed(p: Policy, t: Target, now: number): boolean {
-  if (isNever(t, p)) return false
+  if (onNeverList(t, p)) return false
   const priv = isPrivate(t, p)
   if (p.mode === 'monitor' && (!priv || p.privateOpen)) return true
   const live = p.entries.filter(e => e.until === undefined || Date.parse(e.until) > now)
@@ -394,7 +402,7 @@ export function ask(name: string, t: Target, reason: string, by: 'inside' | 'api
   dropLine(r, key)
   const w: Waiting = line ?? { host: tt.host, ...(tt.port !== undefined ? { port: tt.port } : {}), count: 0, first: at, last: at, needs: 'owner' }
   // Only an admin can open it, or (the never list) see that it was asked for
-  if (isPrivate(tt, policy) || isNever(tt, policy)) w.needs = 'admin'
+  if (needsAdmin(tt, policy)) w.needs = 'admin'
   w.asked = { reason: cleanReason(reason), by: by === 'inside' ? 'inside' : 'api', at }
   r.hidden.delete(key)
   putLine(r, key, w)
@@ -413,6 +421,24 @@ export function hide(name: string, t: Target): void {
   touch(r.hidden, key, iso(Date.now()))
   trimHidden(r)
   dirty.add(name)
+}
+
+/** After a change of the rules: the lines they now allow leave the list (a folded line, only when its pattern is allowed). */
+export function dropAllowed(name: string): void {
+  const r = recordOf(name)
+  if (!r) return
+  const policy = policyOf(name)
+  const now = Date.now()
+  let dropped = false
+  for (const [k, w] of [...r.waiting]) {
+    if (allowed(policy, { host: w.host, ...(w.port !== undefined ? { port: w.port } : {}) }, now)) { dropLine(r, k); dropped = true }
+  }
+  if (dropped) dirty.add(name)
+}
+
+/** How many lines wait, without copying them (the sandbox list asks for every sandbox). */
+export function waitingCount(name: string): number {
+  return recordOf(name)?.waiting.size ?? 0
 }
 
 /** The newest first. */
@@ -453,6 +479,7 @@ export function forget(name: string): void {
   if (typeof name !== 'string' || !SANDBOX_NAME.test(name)) return
   records.delete(name)
   dirty.delete(name)
+  forgetBlocked(name)
   try { fs.rmSync(fileOf(name), { force: true }) } catch (err) {
     console.error(`[egress] ${name}: could not remove ${fileOf(name)} (${err instanceof Error ? err.message : err})`)
   }
