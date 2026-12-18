@@ -118,11 +118,4 @@ At its start Purgatorium asks Docker about its own container, to learn its addre
 
 ## Load
 
-Measured before the release, on one host, with and without the gateway.
-
-| | Without the gateway | With the gateway |
-|---|---|---|
-| Memory per sandbox | measured before the release | measured before the release |
-| Time of a wake | measured before the release | measured before the release |
-| Purgatorium's CPU, 50 sandboxes, 20 connections a second each | measured before the release | measured before the release |
-| A check, 95th percentile | | measured before the release |
+Not measured yet: the numbers (memory per sandbox, the time of a wake, Purgatorium's CPU with many sandboxes, the time of a check) come in a later release ([Roadmap](roadmap.md)). What the gateway adds: one more container per sandbox (Envoy), started and stopped with it; and at every new outgoing connection, a question to Purgatorium. If it weighs too much on a host, `EGRESS_FIREWALL=off` in `.env` and a restart put every sandbox back without its gateway (each is made anew once, as at the upgrade; its files, volumes and rules are kept).

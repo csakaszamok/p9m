@@ -48,6 +48,7 @@ For a team that outgrows one server. It builds on [backups](backups.md): moving 
   - secrets outside the sandbox: a sidecar beside its [egress gateway](egress.md) that adds the model's key (`ANTHROPIC_BASE_URL` pointing at the sidecar) and a GitHub token (`url.<sidecar>.insteadOf`), so the agent never sees them; a per-user secret store in Purgatorium to fill them from (the rest of its traffic is already filtered by the gateway);
   - starting and following a session from the UI: a web terminal, or Claude Code's remote control.
 - **Outgoing traffic, next steps.** The [egress firewall](egress.md) is done: a gateway per sandbox, block and monitor modes, allowing on the fly. Left open by its first release:
+  - its load, measured on one host with and without the gateway (memory per sandbox, the time of a wake, Purgatorium's CPU with 50 sandboxes, the time of a check), into [Load](egress.md#load);
   - the gateway's image (`p9m-egress`) named by its digest, not only its tag;
   - a CI check that a change under `images/egress` comes with a new `images/egress/VERSION`;
   - the owner's own page (`egress-page`, for owners without the web UI) offering all that the **Outgoing** tab offers: today it has no **Make these the allow list**, no bytes and no base list entries;
