@@ -55,7 +55,8 @@ NEW_IMAGE=$(image)
 wait_for "the app answers on $NEW_IMAGE" app_answers
 
 # As a sandbox made by an older Purgatorium: no egress gateway and no egress.json (taken off with Purgatorium's own
-# code), the older image, no stop grace period, no SLEEP_PRUNE
+# code), the older image, no stop grace period, no SLEEP_PRUNE. Taken down first, as the migration does: its network
+# goes from the gateway's internal macvlan back to a bridge, which compose does not change in place
 docker compose exec -T p9m node_modules/.bin/tsx -e "(async () => {
   const fs = await import('node:fs'), yaml = (await import('js-yaml')).default
   const { sandboxDir } = await import('./services/sandboxPaths'), { withoutGateway } = await import('./services/egress/compose')
@@ -63,7 +64,7 @@ docker compose exec -T p9m node_modules/.bin/tsx -e "(async () => {
   withoutGateway(doc, '$FULL'); fs.writeFileSync(f, yaml.dump(doc, { lineWidth: -1 })); fs.rmSync(dir + '/egress.json', { force: true })
 })().catch(e => { console.error(e instanceof Error ? e.message : e); process.exit(1) })" || fail "taking its gateway off"
 docker compose exec -T p9m sh -c "f=\$(ls -d /opt/sandboxes/*/$FULL)/docker-compose.yml
-  sed -i -E 's|(/foxglove:)[0-9.]+-|\1$OLD_TAG-|; /^ *stop_grace_period:/d; /^ *SLEEP_PRUNE:/d' \"\$f\" && docker compose -f \"\$f\" up -d --pull missing --remove-orphans"
+  sed -i -E 's|(/foxglove:)[0-9.]+-|\1$OLD_TAG-|; /^ *stop_grace_period:/d; /^ *SLEEP_PRUNE:/d' \"\$f\" && docker compose -f \"\$f\" down --remove-orphans && docker compose -f \"\$f\" up -d --pull missing"
 [ -z "$(docker ps -aq --filter "name=^$FULL-egress\$")" ] || fail "its gateway container is still there"
 pass "made as before the egress firewall: no gateway, no egress.json"
 wait_for "the sandbox runs the older image" on_old_image

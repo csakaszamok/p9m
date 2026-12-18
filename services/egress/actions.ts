@@ -201,9 +201,9 @@ export function request(name: string, body: Record<string, unknown>): ReturnType
  * every token, as for private open); the body nothing else.
  */
 export async function changeGateway(name: string, who: Who, body: Record<string, unknown>): Promise<void> {
+  if (who.role !== 'admin') throw new EgressError(403, 'Only an admin takes a sandbox off its gateway or puts it back')
   only(body, ['gateway'], '{"gateway": true | false} alone')
   if (typeof body.gateway !== 'boolean') throw new EgressError(400, 'gateway is true or false')
-  if (who.role !== 'admin') throw new EgressError(403, 'Only an admin takes a sandbox off its gateway or puts it back')
   addAuditDetail({ gateway: body.gateway })
   // Imported here: migration.ts uses this module's queue
   const { setGateway } = await import('./migration')

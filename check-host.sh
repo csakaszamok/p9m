@@ -338,9 +338,13 @@ if $docker_ok; then
 fi
 if has ip; then
   # egress-net's range must not be one the host already reaches some other way (a VPN, a LAN): its own route is fine
+  # Its own route goes through its bridge: named by the network's option when it has one, else br-<the id's first 12>
   own=""
-  if $docker_ok; then own=$(docker network inspect egress-net -f '{{.Id}}' 2>/dev/null | cut -c1-12); fi
-  clash=$(ip -4 route show 2>/dev/null | awk -v own="br-$own" '
+  if $docker_ok; then
+    own=$(docker network inspect egress-net -f '{{.Id}} {{index .Options "com.docker.network.bridge.name"}}' 2>/dev/null \
+      | awk '{ print ($2 != "" && $2 !~ /^</) ? $2 : "br-" substr($1, 1, 12) }')
+  fi
+  clash=$(ip -4 route show 2>/dev/null | awk -v own="${own:-none}" '
     { r = $1; if (r ~ /^(blackhole|unreachable|prohibit|throw|local|broadcast|multicast)$/) r = $2
       if (r == "default") next
       for (i = 1; i < NF; i++) if ($i == "dev" && $(i + 1) == own) next
@@ -383,7 +387,8 @@ if [ -f .env ]; then
 fi
 if $docker_ok; then
   # The sandboxes' own networks are internal macvlan networks without a parent: one made and removed, on a /28
-  # that no route of the host and no Docker network has (nothing in 192.168)
+  # that no route of the host and no Docker network has (nothing in 192.168). Docker adds a dummy link to the host for
+  # it while it exists (a moment here), and removes it with the network
   macvlan_test="p9m-check-macvlan-$$-$RANDOM"
   trap 'docker network rm "$macvlan_test" >/dev/null 2>&1 || true' EXIT
   taken=$( { has ip && ip -4 route show 2>/dev/null | awk '$1 != "default" {print $1}'

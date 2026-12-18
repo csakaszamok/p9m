@@ -54,6 +54,7 @@ import { withGateway } from './egress/compose'
 import { MOVE_FILE, writeState } from './egress/state'
 import { settings as egressSettings } from './egress/settings'
 import { forget as forgetSeen } from './egress/seen'
+import { envoyBeforeStart } from './egress/beforeStart'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
 const HOST_KEY_FILES = ['ed25519', 'ecdsa', 'rsa'].flatMap(t => [`ssh_host_${t}_key`, `ssh_host_${t}_key.pub`])
@@ -163,6 +164,8 @@ async function startContainers(name: string, status: string): Promise<void> {
   const composePath = `${dirOf(name)}/docker-compose.yml`
   // Its address reaches p9m until the router is back: a waiting page, not "does not reach the sandbox"
   markWoken(name)
+  // Its gateway's Envoy file as its rules say now (they may have been changed behind Purgatorium's back)
+  await envoyBeforeStart(name)
   // Deep sleep removed the containers: recreate them instead of starting
   if (status === 'deep_sleep') await composeUp(composePath)
   // A SLEEP_PRUNE changed while it ran: its container is made anew from the file first (data in volumes)
@@ -254,6 +257,7 @@ async function restartWithClaim(name: string, own: StartClaim | null): Promise<v
   try { await composeStop(`${dirOf(name)}/docker-compose.yml`) } finally { sablierStopDone(name) }
   await keepLastPrune(name)
   await recreateIfSleepPruneChanged(name, `${dirOf(name)}/docker-compose.yml`)
+  await envoyBeforeStart(name)
   try { await composeStart(`${dirOf(name)}/docker-compose.yml`) } catch (err) {
     if (err instanceof HeldError) wakeAfterHold(name) // held since the stop: started afterwards
     throw err

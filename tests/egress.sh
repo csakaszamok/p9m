@@ -461,15 +461,26 @@ for rt in $RUNTIMES; do run_runtime "$rt"; done
 # ---- The way there and back (services/egress/migration.ts): a sandbox made with EGRESS_FIREWALL=off, then the stack
 # switched on: it is put behind a gateway at Purgatorium's start, in monitor mode with private addresses open, its app
 # answers, its volumes are kept, it reaches a private address and a server that speaks first. Then off again: its
-# gateway is taken away and its egress.json kept. The stack is left on, as it was found (also when this part fails).
+# gateway is taken away and its egress.json kept. The stack is left with the EGRESS_FIREWALL it had (also when this part
+# fails). Every sandbox on the server is moved each time: the earlier rounds' are deleted first, and the server should
+# hold no others.
+FIREWALL_FOUND=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(docker compose ps -q p9m)" | sed -n 's/^EGRESS_FIREWALL=//p')
 firewall() { # firewall on|off: Purgatorium recreated with it, the rest of the stack as it is
-  EGRESS_FIREWALL=$1 timeout 300 docker compose up -d --wait p9m >/dev/null 2>&1 || bad "Purgatorium did not come back with EGRESS_FIREWALL=$1"
+  EGRESS_FIREWALL=$1 timeout 300 docker compose up -d --wait p9m >/dev/null 2>&1 || { bad "Purgatorium did not come back with EGRESS_FIREWALL=$1"; return 1; }
   for _ in $(seq 60); do api -o /dev/null -f "$P9M_API/sandboxes" && return 0; sleep 2; done
-  bad "Purgatorium's API did not answer with EGRESS_FIREWALL=$1"
+  bad "Purgatorium's API did not answer with EGRESS_FIREWALL=$1"; return 1
 }
-gateway_is() { # gateway_is SANDBOX running|gone [SECONDS]: waits until its gateway container is so (the start's migration runs after the API answers)
+# As it was found: said loudly when that fails, the stack would be left with the firewall off
+firewall_back() {
+  firewall "${FIREWALL_FOUND:-on}" && return 0
+  echo -e "${RED}"
+  echo "!!! Purgatorium could not be put back to EGRESS_FIREWALL=${FIREWALL_FOUND:-on}: it may run with the firewall OFF."
+  echo "!!! Run: EGRESS_FIREWALL=${FIREWALL_FOUND:-on} docker compose up -d p9m"
+  echo -e "${RESET}"
+}
+gateway_is() { # gateway_is SANDBOX running|gone [TRIES]: waits (2 s a try, 10 min) until its gateway container is so (the start's migration runs after the API answers, one sandbox at a time)
   local got
-  for _ in $(seq "${3:-150}"); do
+  for _ in $(seq "${3:-300}"); do
     got=$(docker inspect -f '{{.State.Status}}' "$1-egress" 2>/dev/null || echo gone)
     [ "$got" = "$2" ] && { echo "$2"; return; }
     sleep 2
@@ -484,12 +495,15 @@ run_way_back() {
   docker_runtime "$rt" || tpl=empty
   echo ""
   info "=== $rt: EGRESS_FIREWALL=off, then on, then off ==="
-  trap 'firewall on; cleanup' EXIT
+  # The earlier rounds' sandboxes would be moved at every switch too
+  for n in "${CREATED[@]}"; do API_TIMEOUT=600 api -X DELETE "$P9M_API/sandboxes/$n" >/dev/null 2>&1 || true; done
+  CREATED=()
+  trap 'firewall_back; cleanup' EXIT
   firewall off
   raw=ew$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
   full=$(create "$raw" "$rt" "$tpl")
-  [ -n "$full" ] || { bad "off: the sandbox was not created"; firewall on; trap cleanup EXIT; return; }
-  up "$full" || { firewall on; trap cleanup EXIT; return; }
+  [ -n "$full" ] || { bad "off: the sandbox was not created"; firewall_back; trap cleanup EXIT; return; }
+  up "$full" || { firewall_back; trap cleanup EXIT; return; }
   expect "off: no gateway" gone "$(gateway_is "$full" gone 1)"
   expect "off: not filtered" off "$(filtered "$full")"
   expect "off: no egress.json" "" "$(egress_file "$full")"
@@ -503,7 +517,7 @@ run_way_back() {
   expect "on: filtered" yes "$(filtered "$full")"
   expect "on: monitor mode, private addresses open, as nothing it reached before stops working" \
     '{"mode":"monitor","privateOpen":true,"baseList":true,"gateway":true}' "$(egress_file "$full" | jq -c '{mode, privateOpen, baseList, gateway}' 2>/dev/null)"
-  up "$full" || { firewall on; trap cleanup EXIT; return; }
+  up "$full" || { firewall_back; trap cleanup EXIT; return; }
   expect "on: its volumes are kept" "$marker" "$(b "$full" 'cat /root/way-back-marker' | tail -1)"
   [ "$tpl" = starter ] && expect "on: the app answers through its tunnel" yes "$(app_of "$raw")"
   T=300 b "$full" 'command -v curl >/dev/null || { if command -v apk >/dev/null; then apk add -q curl; else apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl >/dev/null; fi; }' | tail -3
@@ -523,6 +537,7 @@ run_way_back() {
 
   firewall on
   expect "on again: behind its gateway, with the rules it kept" running "$(gateway_is "$full" running)"
+  [ "${FIREWALL_FOUND:-on}" = on ] || firewall_back
   trap cleanup EXIT
 }
 run_way_back

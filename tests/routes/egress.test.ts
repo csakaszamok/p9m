@@ -655,9 +655,14 @@ describe('No gateway (PATCH {gateway})', () => {
     await vi.waitFor(() => expect(events.filter(e => e.action === 'egress.gateway').map(e => [e.outcome, e.detail])).toEqual([['ok', { gateway: false }], ['ok', { gateway: true }]]))
     expect(events.filter(e => e.action === 'egress.mode')).toEqual([])
   })
-  it("an owner's refusal is recorded as egress.gateway too", async () => {
+  it("an owner's refusal and a token's are recorded as egress.gateway too", async () => {
     await set(ALICE, { gateway: false })
-    await vi.waitFor(() => expect(events.map(e => [e.action, e.outcome])).toEqual([['egress.gateway', 'denied']]))
+    await set(bearer(TOKENS[0]), { gateway: true })
+    await vi.waitFor(() => expect(events.map(e => [e.action, e.outcome])).toEqual([['egress.gateway', 'denied'], ['egress.gateway', 'denied']]))
+  })
+  it('an owner is refused before the body is looked at: 403 for a bad one too', async () => {
+    expect((await set(ALICE, { gateway: 'no' })).status).toBe(403)
+    expect((await set(ALICE, { gateway: false, mode: 'block' })).status).toBe(403)
   })
   it('what cannot be done now: the status setGateway gives', async () => {
     const { EgressError } = await import('../../services/egress/actions')

@@ -58,6 +58,23 @@ export async function restartIfRunning(name: string): Promise<void> {
   await c.restart()
 }
 
+/** A container of a compose project: its service, its state (running, exited, created...) and why its start failed. */
+export interface ProjectContainer { service: string; state: string; error: string }
+
+/**
+ * Every container of a sandbox's compose project (by compose's project label), whatever the file names now: []
+ * when it has none (deep sleep). Throws when Docker cannot be asked: "none" is never a guess.
+ */
+export async function projectContainers(name: string): Promise<ProjectContainer[]> {
+  const list = await docker.listContainers({ all: true, filters: { label: [`com.docker.compose.project=${name}`] } })
+  return Promise.all(list.map(async c => {
+    const service = c.Labels?.['com.docker.compose.service'] ?? ''
+    // A failed start leaves the sandbox exited with State.Error: the list does not have it
+    const error = service === 'sandbox' && c.State !== 'running' ? (await docker.getContainer(c.Id).inspect()).State.Error ?? '' : ''
+    return { service, state: c.State, error }
+  }))
+}
+
 /** A container's environment (KEY=value) and whether it runs; null when there is no such container. */
 export async function containerEnv(name: string): Promise<{ running: boolean; env: string[] } | null> {
   try {

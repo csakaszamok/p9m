@@ -28,6 +28,7 @@ const fileOf = (p: string) => fs.readFileSync(p, 'utf8')
 const gated = (p: string) => (yaml.load(fileOf(p)) as { services: Record<string, unknown> }).services.egress ? 'gateway' : 'plain'
 const nameOf = (p: string) => path.basename(path.dirname(p))
 vi.mock('../../../services/compose', () => ({
+  composeUpService: vi.fn(async (p: string, service: string, start: boolean) => { steps.push(`up-service:${nameOf(p)}:${service}:${start ? 'start' : 'no-start'}`) }),
   composeUp: vi.fn(async (p: string) => { steps.push(`up:${nameOf(p)}:${gated(p)}`) }),
   composeCreate: vi.fn(async (p: string) => { steps.push(`create:${nameOf(p)}:${gated(p)}`) }),
   composeDown: vi.fn(async (p: string, o?: { orphans?: boolean }) => { steps.push(`down:${nameOf(p)}${o?.orphans ? ':orphans' : ''}`) }),
@@ -35,8 +36,19 @@ vi.mock('../../../services/compose', () => ({
 const states = new Map<string, { name: string; status: string; finishedAt: string; deepSleepAfter: string; staleNetwork: boolean; error: string }>()
 const state = (status: string, error = '') => ({ name: 'x', status, finishedAt: '', deepSleepAfter: '7d', staleNetwork: false, error })
 const restarted: string[] = []
+const projects = new Map<string, Array<{ service: string; state: string; error: string }>>()
 vi.mock('../../../services/docker', () => ({
-  getSandboxState: vi.fn(async (name: string) => states.get(name) ?? null),
+  // Its project's containers: its sandbox as states has it, and a gateway when its file has one (made from its file),
+  // unless a test gives the list itself (projects)
+  projectContainers: vi.fn(async (name: string) => {
+    if (projects.has(name)) return projects.get(name)!
+    const s = states.get(name)
+    if (!s) return []
+    const file = path.join(sandboxes, 'admin', name, 'docker-compose.yml')
+    const gate = fs.existsSync(file) && (yaml.load(fs.readFileSync(file, 'utf8')) as { services: Record<string, unknown> }).services.egress
+    const st = s.status === 'running' ? 'running' : 'exited'
+    return [{ service: 'sandbox', state: st, error: s.error }, ...(gate ? [{ service: 'egress', state: st, error: '' }] : [])]
+  }),
   resolveHostSandboxesDir: vi.fn(async () => '/opt/p9m/opt/sandboxes'),
   restartIfRunning: vi.fn(async (n: string) => { restarted.push(n) }),
   dockerSubnets: vi.fn(async () => []),
@@ -57,7 +69,10 @@ const { EgressError } = await import('../../../services/egress/actions')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 const { subnetLock, freeSubnet } = await import('../../../services/sandboxSubnet')
 const { subnetsInCompose } = await import('../../../services/subnetPool')
-const { composeUp } = await import('../../../services/compose')
+const { composeUp, composeDown } = await import('../../../services/compose')
+const { projectContainers } = await import('../../../services/docker')
+const { claimStart, startInProgress } = await import('../../../services/startClaim')
+const { setLock } = await import('../../../services/lock')
 const { dockerSubnets } = await import('../../../services/docker')
 const { markWoken } = await import('../../../services/wake')
 
@@ -102,6 +117,7 @@ beforeEach(() => {
   steps.length = 0
   restarted.length = 0
   states.clear()
+  projects.clear()
   sysbox = [0, 7, 1]
   vi.stubEnv('EGRESS_FIREWALL', '')
   setEgressAddress('10.214.0.2')
@@ -235,7 +251,7 @@ describe('migrateEgress', () => {
     expect(there('p9m-a', EGRESS_FILE)).toBe(false)
     expect(there('p9m-a', MOVE_FILE)).toBe(false)
     expect(steps).toEqual(['down:p9m-a:orphans', 'up:p9m-a:gateway', 'down:p9m-a:orphans', 'up:p9m-a:plain'])
-    expect(err).toHaveBeenCalledWith(expect.stringMatching(/p9m-a failed, tried again at the next start: docker says no\. It is as it was/))
+    expect(err).toHaveBeenCalledWith(expect.stringMatching(/p9m-a: left as it is, tried again at the next start \(docker says no\. It is as it was\)/))
     steps.length = 0
     expect(await m.migrateEgress()).toEqual(['p9m-a'])
     expect(has('p9m-a')).toBe(true)
@@ -334,7 +350,20 @@ describe('migrateEgress', () => {
     steps.length = 0
     expect(await m.migrateEgress()).toEqual(['p9m-a'])
     expect(docOf('p9m-a').services.egress.image).toBe(EGRESS_IMAGE)
-    expect(steps).toEqual(['down:p9m-a:orphans', 'up:p9m-a:gateway'])
+    // Only the gateway's container is made anew: the sandbox runs on
+    expect(steps).toEqual(['up-service:p9m-a:egress:start'])
+    // Asleep: made anew stopped; in deep sleep (no containers): only the file
+    fs.writeFileSync(composeOf('p9m-a'), fileOf(composeOf('p9m-a')).split(EGRESS_IMAGE).join('ghcr.io/csakaszamok/p9m-egress:0.9.0'))
+    states.set('p9m-a', state('exited'))
+    steps.length = 0
+    await m.migrateEgress()
+    expect(steps).toEqual(['up-service:p9m-a:egress:no-start'])
+    fs.writeFileSync(composeOf('p9m-a'), fileOf(composeOf('p9m-a')).split(EGRESS_IMAGE).join('ghcr.io/csakaszamok/p9m-egress:0.9.0'))
+    states.clear()
+    steps.length = 0
+    await m.migrateEgress()
+    expect(steps).toEqual([])
+    expect(docOf('p9m-a').services.egress.image).toBe(EGRESS_IMAGE)
   })
 
   it("a sandbox already behind its gateway: its Envoy file written again as the rules make it, nothing else", async () => {
@@ -389,6 +418,130 @@ describe('migrateEgress', () => {
       const ips = all.map(n => docOf(n).services.egress.networks!['egress-net'].ipv4_address)
       expect(new Set(ips).size).toBe(all.length)
     })
+  })
+})
+
+describe('what Docker says it runs (C1)', () => {
+  it('Docker cannot be asked: nothing written, logged, moved at the next start', async () => {
+    const old = rendered('sysbox', 'p9m-a', NEW)
+    put('p9m-a', old)
+    states.set('p9m-a', state('running'))
+    vi.mocked(projectContainers).mockRejectedValueOnce(new Error('connect ENOENT /var/run/docker.sock'))
+    expect(await m.migrateEgress()).toEqual([])
+    expect(fileOf(composeOf('p9m-a'))).toBe(old)
+    expect(there('p9m-a', EGRESS_FILE)).toBe(false)
+    expect(there('p9m-a', MOVE_FILE)).toBe(false)
+    expect(steps).toEqual([])
+    expect(err).toHaveBeenCalledWith(expect.stringMatching(/p9m-a: left as it is, tried again at the next start \(connect ENOENT/))
+    expect(await m.migrateEgress()).toEqual(['p9m-a'])
+    expect(steps).toEqual(['down:p9m-a:orphans', 'up:p9m-a:gateway'])
+  })
+  it('a project running without its sandbox container (socat only): running, taken down and brought up', async () => {
+    put('p9m-a', rendered('sysbox', 'p9m-a', NEW))
+    projects.set('p9m-a', [{ service: 'socat', state: 'running', error: '' }])
+    expect(await m.migrateEgress()).toEqual(['p9m-a'])
+    expect(steps).toEqual(['down:p9m-a:orphans', 'up:p9m-a:gateway'])
+  })
+  it("left by the earlier code with a gateway in its file but none among its running containers: made anew at the next start", async () => {
+    // Its move went as for one in deep sleep: the file and the rules, no containers made
+    put('p9m-a', rendered('sysbox', 'p9m-a', NEW))
+    await m.migrateEgress()
+    expect(has('p9m-a')).toBe(true)
+    expect(steps).toEqual([])
+    projects.set('p9m-a', [{ service: 'sandbox', state: 'running', error: '' }, { service: 'socat', state: 'running', error: '' }])
+    expect(await m.migrateEgress()).toEqual([])
+    expect(steps).toEqual(['down:p9m-a:orphans', 'up:p9m-a:gateway'])
+    expect(there('p9m-a', MOVE_FILE)).toBe(false)
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/p9m-a: its containers were not made from its file \(no gateway among them\): made anew from it/))
+    // In step now: nothing more
+    projects.delete('p9m-a'); states.set('p9m-a', state('running')); steps.length = 0
+    await m.migrateEgress()
+    expect(steps).toEqual([])
+  })
+  it('asleep in that state: made anew stopped', async () => {
+    put('p9m-a', rendered('sysbox', 'p9m-a', NEW))
+    await m.migrateEgress()
+    projects.set('p9m-a', [{ service: 'sandbox', state: 'exited', error: '' }])
+    await m.migrateEgress()
+    expect(steps).toEqual(['keep-prune:p9m-a', 'down:p9m-a:orphans', 'create:p9m-a:gateway'])
+  })
+  it('a gateway container its file no longer names (the way back cut short): taken away', async () => {
+    put('p9m-a', rendered('sysbox', 'p9m-a', NEW))
+    states.set('p9m-a', state('running'))
+    await m.migrateEgress()
+    vi.stubEnv('EGRESS_FIREWALL', 'off')
+    states.clear()
+    await m.migrateEgress() // as in deep sleep: only the file
+    expect(has('p9m-a')).toBe(false)
+    projects.set('p9m-a', [{ service: 'sandbox', state: 'running', error: '' }, { service: 'egress', state: 'running', error: '' }])
+    steps.length = 0
+    await m.migrateEgress()
+    expect(steps).toEqual(['down:p9m-a:orphans', 'up:p9m-a:plain'])
+  })
+  it('a heal that fails keeps its note: the next start finishes it', async () => {
+    put('p9m-a', rendered('sysbox', 'p9m-a', NEW))
+    await m.migrateEgress()
+    projects.set('p9m-a', [{ service: 'sandbox', state: 'running', error: '' }])
+    vi.mocked(composeUp).mockRejectedValueOnce(new Error('no'))
+    await m.migrateEgress()
+    expect(there('p9m-a', MOVE_FILE)).toBe(true)
+    steps.length = 0
+    await m.migrateEgress()
+    expect(steps).toEqual(['down:p9m-a:orphans', 'up:p9m-a:gateway'])
+    expect(there('p9m-a', MOVE_FILE)).toBe(false)
+  })
+})
+
+describe('one sandbox never stops the others (I1)', () => {
+  it('a compose file that is not YAML: logged and left; the next one is moved; half-done moves after it finished', async () => {
+    put('p9m-a', 'services: [unclosed\n  sandbox: {')
+    put('p9m-b', rendered('sysbox', 'p9m-b', NEW))
+    put('p9m-c', rendered('sysbox', 'p9m-c', NEW))
+    states.set('p9m-b', state('running'))
+    // c: a move cut short: its file already right, its note says it ran
+    await m.migrateEgress()
+    fs.writeFileSync(path.join(dirOf('p9m-c'), MOVE_FILE), JSON.stringify({ was: 'running', compose: fileOf(composeOf('p9m-c')), daemon: null, egress: null }))
+    steps.length = 0
+    put('p9m-b', rendered('sysbox', 'p9m-b', NEW))
+    fs.rmSync(path.join(dirOf('p9m-b'), EGRESS_FILE))
+    expect(await m.migrateEgress()).toEqual(['p9m-b'])
+    expect(err).toHaveBeenCalledWith(expect.stringMatching(/p9m-a: left as it is, tried again at the next start/))
+    expect(steps).toContain('up:p9m-c:gateway')
+    expect(there('p9m-c', MOVE_FILE)).toBe(false)
+  })
+})
+
+describe('a move is the sandbox\'s start', () => {
+  it('claimed while its containers are made anew: a wake meanwhile waits for it', async () => {
+    put('p9m-a', rendered('sysbox', 'p9m-a', NEW))
+    states.set('p9m-a', state('running'))
+    let during: boolean | undefined
+    vi.mocked(composeDown).mockImplementationOnce(async (p: string) => { during = startInProgress('p9m-a'); steps.push(`down:${nameOf(p)}:orphans`) })
+    await m.migrateEgress()
+    expect(during).toBe(true)
+    expect(startInProgress('p9m-a')).toBe(false)
+  })
+  it('a start under way: not moved now, nothing written, tried again', async () => {
+    const old = rendered('sysbox', 'p9m-a', NEW)
+    put('p9m-a', old)
+    states.set('p9m-a', state('running'))
+    const claim = claimStart('p9m-a')!
+    try { expect(await m.migrateEgress()).toEqual([]) } finally { claim.release() }
+    expect(fileOf(composeOf('p9m-a'))).toBe(old)
+    expect(steps).toEqual([])
+    expect(await m.migrateEgress()).toEqual(['p9m-a'])
+  })
+  it('locked between the first look and the claim: left for when it is unlocked, nothing written', async () => {
+    const old = rendered('sysbox', 'p9m-a', OLD)
+    put('p9m-a', old)
+    states.set('p9m-a', state('running'))
+    // The lock comes while the runtimes' images are asked for (its image is too old), after the first look
+    const { sysboxVersion } = await import('../../../services/sysboxVersion')
+    vi.mocked(sysboxVersion).mockImplementationOnce(async () => { setLock('p9m-a', 'admin', 'admin'); return [0, 7, 1] })
+    expect(await m.migrateEgress()).toEqual([])
+    expect(fileOf(composeOf('p9m-a'))).toBe(old)
+    expect(steps).toEqual([])
+    expect(err).toHaveBeenCalledWith(expect.stringMatching(/p9m-a: left as it is.*is locked: unlock it first/))
   })
 })
 

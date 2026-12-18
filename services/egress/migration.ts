@@ -1,8 +1,8 @@
 import fs from 'fs'
 import path from 'path'
 import yaml from 'js-yaml'
-import { composeCreate, composeDown, composeUp } from '../compose'
-import { getSandboxState, resolveHostSandboxesDir, type SandboxState } from '../docker'
+import { composeCreate, composeDown, composeUp, composeUpService } from '../compose'
+import { projectContainers, resolveHostSandboxesDir, type ProjectContainer } from '../docker'
 import { HeldError, holdIn, skipHeld } from '../hold'
 import { foxgloveVersion, imagesThisHostRuns, movedImage, older, withLogRotation } from '../imageMigration'
 import { lockIn } from '../lock'
@@ -13,7 +13,7 @@ import { readSandboxFileIfAny, writeSandboxFileAtomic } from '../sandboxFs'
 import { listSandboxDirs, sandboxDir, sandboxesDir } from '../sandboxPaths'
 import { freeSubnet, subnetLock } from '../sandboxSubnet'
 import { keepLastPrune } from '../sleepPrune'
-import { startInProgress } from '../startClaim'
+import { claimStart } from '../startClaim'
 import { allocateSubnet } from '../subnetPool'
 import { EgressError, NOT_FILTERED, serial } from './actions'
 import { GATEWAY_SERVICE, hasGateway, sandboxAddressesIn, withGateway, withoutGateway, type ComposeDoc } from './compose'
@@ -119,7 +119,34 @@ type Was = 'running' | 'stopped' | 'none'
 /** What it was before it was moved: compose file, daemon.json and egress.json as they were (null: none) */
 interface Note { was: Was; compose: string; daemon: string | null; egress: string | null }
 
-const wasOf = (s: SandboxState | null): Was => !s ? 'none' : s.status === 'running' || s.error ? 'running' : 'stopped'
+const RUNNING = new Set(['running', 'restarting', 'paused'])
+/** What its project was, from every container of it: none (deep sleep), running (one runs, or its last start failed), stopped. */
+export function wasOf(list: ProjectContainer[]): Was {
+  if (!list.length) return 'none'
+  return list.some(c => RUNNING.has(c.state) || c.error) ? 'running' : 'stopped'
+}
+
+/**
+ * Its containers were made from another file than the one it has: a gateway the file names that none of them is, or a
+ * gateway container the file no longer names (an earlier move cut short, a take-down that failed). They are made
+ * anew from the file: until then the sandbox could run open while its file and its view say it is filtered.
+ */
+export function outOfStep(list: ProjectContainer[], gatewayInFile: boolean): boolean {
+  return list.length > 0 && gatewayInFile !== list.some(c => c.service === GATEWAY_SERVICE)
+}
+
+/**
+ * Runs fn as the sandbox's start: a wake meanwhile waits (the waiting page) instead of starting it between its
+ * take-down and its making anew; a lock taken meanwhile is seen. Refused while a start of it is under way.
+ */
+async function claimed<T>(name: string, dir: string, fn: () => Promise<T>): Promise<T> {
+  const claim = claimStart(name)
+  if (!claim) throw new EgressError(409, `${name} is being started: try again when that is done`)
+  try {
+    if (lockIn(dir)) throw new EgressError(409, `${name} is locked: unlock it first`)
+    return await fn()
+  } finally { claim.release() }
+}
 
 /** null: no note; throws for one that cannot be read (nothing tells what the sandbox was: it is left alone) */
 function readNote(dir: string): Note | null {
@@ -152,6 +179,9 @@ async function bringUp(name: string, composePath: string, was: Was): Promise<voi
   } else if (was === 'stopped') await composeCreate(composePath)
 }
 
+/** Its compose file, whole or not at all (a stop half way must not leave half a file) */
+const writeCompose = (dir: string, text: string) => writeSandboxFileAtomic(dir, COMPOSE, text, 0o644)
+
 function putBack(dir: string, file: string, text: string | null, mode: number): void {
   if (text === null) fs.rmSync(path.join(dir, file), { force: true })
   else writeSandboxFileAtomic(dir, file, text, mode)
@@ -161,7 +191,7 @@ function putBack(dir: string, file: string, text: string | null, mode: number): 
 async function undo(name: string, dir: string, note: Note): Promise<boolean> {
   const composePath = path.join(dir, COMPOSE)
   try {
-    fs.writeFileSync(composePath, note.compose)
+    writeCompose(dir, note.compose)
     forgetGateways()
     putBack(dir, DAEMON, note.daemon, 0o644)
     putBack(dir, EGRESS_FILE, note.egress, 0o600)
@@ -176,39 +206,58 @@ async function undo(name: string, dir: string, note: Note): Promise<boolean> {
 }
 
 /**
- * Moves one sandbox as the plan says. wanted: its new rules (setGateway), written with the new file. Throws when it
- * could not, after putting it back as it was.
+ * Moves one sandbox as the plan says, as its start (claimed). wanted: its new rules (setGateway), written with the new
+ * file. Throws when it could not, after putting it back as it was; when Docker could not be asked what it runs,
+ * before anything is written.
  */
-async function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 'skip' }>, wanted?: EgressState): Promise<void> {
-  const composePath = path.join(dir, COMPOSE)
-  const prior = readNote(dir)
-  const was = prior?.was ?? wasOf(await getSandboxState(name))
-  const note: Note = prior ?? { was, compose: fs.readFileSync(composePath, 'utf8'), daemon: readSandboxFileIfAny(dir, DAEMON), egress: readSandboxFileIfAny(dir, EGRESS_FILE) }
-  const hostDir = plan.kind === 'add' ? `${await resolveHostSandboxesDir()}${dir.slice(sandboxesDir().length)}` : ''
-  let noted = false
-  try {
-    await subnetLock(async () => {
-      const next = await build(plan, name, hostDir) // a throw here has changed nothing
-      writeNote(dir, note)
-      noted = true
-      if (wanted) writeState(name, wanted)
-      else if (plan.kind === 'add' && !stateOf(name)) writeState(name, MOVED_STATE)
-      // Envoy's file before the gateway's container is made (a bind of a file not there would be made a directory)
-      if (plan.kind !== 'remove') await applyMode(name)
-      // dockerd reads it when the sandbox starts: with the new image, log rotation (as the image migration gives it)
-      const rotated = plan.kind === 'add' && note.daemon !== null ? withLogRotation(note.daemon) : null
-      if (rotated !== null) fs.writeFileSync(path.join(dir, DAEMON), rotated)
-      fs.writeFileSync(composePath, next)
-      forgetGateways()
-    })
-    await takeDown(name, composePath, was)
-    await bringUp(name, composePath, was)
-  } catch (err) {
-    if (!noted) throw err
-    const back = await undo(name, dir, note)
-    throw new Error(`${messageOf(err)}. ${back ? 'It is as it was' : "It could not be put back as it was: Purgatorium tries again at its next start"}`)
-  }
-  removeNote(dir)
+function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 'skip' }>, wanted?: EgressState): Promise<void> {
+  return claimed(name, dir, async () => {
+    const composePath = path.join(dir, COMPOSE)
+    const prior = readNote(dir)
+    const list = prior ? null : await projectContainers(name)
+    const was = prior?.was ?? wasOf(list!)
+    const note: Note = prior ?? { was, compose: fs.readFileSync(composePath, 'utf8'), daemon: readSandboxFileIfAny(dir, DAEMON), egress: readSandboxFileIfAny(dir, EGRESS_FILE) }
+    const hostDir = plan.kind === 'add' ? `${await resolveHostSandboxesDir()}${dir.slice(sandboxesDir().length)}` : ''
+    // A new gateway image: only the gateway's container is made anew (its address is fixed in the file, the sandbox's
+    // route goes on to it); the sandbox runs on
+    const gateway = plan.kind === 'image' ? list?.find(c => c.service === GATEWAY_SERVICE) : undefined
+    let noted = false
+    try {
+      await subnetLock(async () => {
+        const next = await build(plan, name, hostDir) // a throw here has changed nothing
+        writeNote(dir, note)
+        noted = true
+        if (wanted) writeState(name, wanted)
+        else if (plan.kind === 'add' && !stateOf(name)) writeState(name, MOVED_STATE)
+        // Envoy's file before the gateway's container is made (a bind of a file not there would be made a directory)
+        if (plan.kind !== 'remove') await applyMode(name)
+        // dockerd reads it when the sandbox starts: with the new image, log rotation (as the image migration gives it)
+        const rotated = plan.kind === 'add' && note.daemon !== null ? withLogRotation(note.daemon) : null
+        if (rotated !== null) writeSandboxFileAtomic(dir, DAEMON, rotated, 0o644)
+        writeCompose(dir, next)
+        forgetGateways()
+      })
+      if (gateway) await composeUpService(composePath, GATEWAY_SERVICE, RUNNING.has(gateway.state))
+      else {
+        await takeDown(name, composePath, was)
+        await bringUp(name, composePath, was)
+      }
+    } catch (err) {
+      if (!noted) throw err
+      const back = await undo(name, dir, note)
+      throw new Error(`${messageOf(err)}. ${back ? 'It is as it was' : "It could not be put back as it was: Purgatorium tries again at its next start"}`)
+    }
+    removeNote(dir)
+  })
+}
+
+/** Containers made from another file than its own (outOfStep): made anew from it, with a note until that is done. */
+function heal(name: string, dir: string, text: string, list: ProjectContainer[]): Promise<void> {
+  return claimed(name, dir, async () => {
+    const note: Note = { was: wasOf(list), compose: text, daemon: readSandboxFileIfAny(dir, DAEMON), egress: readSandboxFileIfAny(dir, EGRESS_FILE) }
+    writeNote(dir, note)
+    await finish(name, dir, note)
+  })
 }
 
 /** A move a stopped Purgatorium left half done, whose file is already right: its containers as they were. */
@@ -233,37 +282,41 @@ function imagesOnce(): (text: string) => Promise<Record<string, string>> {
   return text => needsNewImage(text) ? (images ??= imagesThisHostRuns(runtimeImages())) : Promise.resolve({})
 }
 
-/** One sandbox at the start (or once unlocked): moved, finished, or left for later. true: it was moved. */
+/**
+ * One sandbox at the start (or once unlocked): moved, finished, healed, or left for later. true: it was moved. Never
+ * throws: whatever goes wrong with one sandbox is logged, it is left as it is, and the next start tries again.
+ */
 async function migrateOne(name: string, dir: string, env: Env, images: (text: string) => Promise<Record<string, string>>): Promise<boolean> {
-  if (skipHeld('egress', name, dir)) return false
-  if (lockIn(dir)) { console.log(`[egress] ${name}: locked, left for when it is unlocked`); return false }
-  let note: Note | null, text: string
   try {
-    note = readNote(dir)
-    text = fs.readFileSync(path.join(dir, COMPOSE), 'utf8')
-  } catch (err) {
-    console.error(`[egress] ${name}: left as it is (${messageOf(err)})`)
-    return false
-  }
-  const plan = planOf(text, stateOf(name), env, await images(text))
-  if (plan.kind === 'none' || plan.kind === 'skip') {
+    if (skipHeld('egress', name, dir)) return false
+    if (lockIn(dir)) { console.log(`[egress] ${name}: locked, left for when it is unlocked`); return false }
+    const note = readNote(dir)
+    const text = fs.readFileSync(path.join(dir, COMPOSE), 'utf8')
+    const plan = planOf(text, stateOf(name), env, await images(text))
+    if (plan.kind !== 'none' && plan.kind !== 'skip') {
+      await move(name, dir, plan)
+      console.log(`[egress] ${name}: ${DONE[plan.kind]}`)
+      return true
+    }
     if (plan.kind === 'skip') console.log(`[egress] ${name}: no gateway, ${plan.why}`)
     if (note) {
-      try { await finish(name, dir, note); console.log(`[egress] ${name}: what an earlier start left half done is finished`) } catch (err) {
-        console.error(`[egress] ${name}: what an earlier start left half done could not be finished (${messageOf(err)}): tried again at the next start`)
-      }
-    } else if (plan.kind === 'none' && env.firewall && env.active && hasGateway(load(text))) {
-      // Envoy's file as this release and the rules make it (a copy, a restore, a new never list while it was off)
-      try { await applyMode(name) } catch (err) { console.error(`[egress] ${name}: its gateway's configuration could not be written (${messageOf(err)})`) }
+      await claimed(name, dir, () => finish(name, dir, note))
+      console.log(`[egress] ${name}: what an earlier start left half done is finished`)
+      return false
+    }
+    const gated = hasGateway(load(text))
+    // Without egress-net a gateway cannot be made: its containers are left as they are until then
+    if (gated && !(env.firewall && env.active)) return false
+    // Envoy's file as this release and the rules make it (a copy, a restore, a new never list while it was off)
+    if (gated) await applyMode(name)
+    const list = await projectContainers(name)
+    if (outOfStep(list, gated)) {
+      await heal(name, dir, text, list)
+      console.log(`[egress] ${name}: its containers were not made from its file (${gated ? 'no gateway among them' : 'a gateway it no longer has'}): made anew from it`)
     }
     return false
-  }
-  try {
-    await move(name, dir, plan)
-    console.log(`[egress] ${name}: ${DONE[plan.kind]}`)
-    return true
   } catch (err) {
-    console.error(`[egress] ${name} failed, tried again at the next start: ${messageOf(err)}`)
+    console.error(`[egress] ${name}: left as it is, tried again at the next start (${messageOf(err)})`)
     return false
   }
 }
@@ -306,7 +359,7 @@ export function setGateway(name: string, on: boolean): Promise<void> {
     if (hold) throw new EgressError(409, new HeldError(name, hold).message)
     if (lockIn(dir)) throw new EgressError(409, `${name} is locked: unlock it first`)
     const { isCreating } = await import('../wake')
-    if (isCreating(name) || isRemoving(name) || startInProgress(name)) throw new EgressError(409, `${name} is being created, started or deleted: try again when that is done`)
+    if (isCreating(name) || isRemoving(name)) throw new EgressError(409, `${name} is being created or deleted: try again when that is done`)
     if (readNote(dir)) throw new EgressError(409, `${name} is still being moved: try again after Purgatorium's next start`)
     const wanted = { ...state, gateway: on }
     const text = fs.readFileSync(path.join(dir, COMPOSE), 'utf8')

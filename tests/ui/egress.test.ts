@@ -214,6 +214,16 @@ describe('the Outgoing tab, as the spec sketches it', () => {
       expect(gatewayButton(tab(view({ filtered: 'no-gateway' })))).toBeNull()
       for (const f of ['off', 'not-yet', 'runtime']) expect(gatewayButton(tab(view({ filtered: f, may: ADMIN }))), f).toBeNull()
     })
+    it('while it is under way (it takes as long as a restart): the button says so and cannot be pressed again', () => {
+      const off = gatewayButton(tab(view({ may: ADMIN }), { busy: 'gateway-off' }))
+      expect(off).toMatch(/disabled[^>]*>Taking it off its gateway…</)
+      const on = gatewayButton(tab(view({ filtered: 'no-gateway', may: ADMIN }), { busy: 'gateway-on' }))
+      expect(on).toMatch(/disabled[^>]*>Putting it behind a gateway…</)
+      expect(E.gatewayConfirm('demo', false).busy).toBe('Taking it off its gateway…')
+      expect(E.gatewayConfirm('demo', true).busy).toBe('Putting it behind a gateway…')
+      // Another action under way (a start): not this button's
+      expect(gatewayButton(tab(view({ may: ADMIN }), { busy: 'start' }))).not.toMatch(/disabled/)
+    })
     it('the confirmation names what is lost, and that its containers are made anew', () => {
       const off = E.gatewayConfirm('demo', false)
       expect(off.ok).toBe('No gateway')

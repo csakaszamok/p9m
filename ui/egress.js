@@ -122,18 +122,23 @@
   }
 
   /** No gateway, and back: an admin's alone (may.admin), on a filtered sandbox or one an admin took off its gateway */
-  function gatewaySection(v) {
+  function gatewaySection(v, ctx) {
     if (!v.may.admin) return ''
-    if (v.filtered === 'yes') return `<h3>Gateway</h3><p class="muted">For what needs UDP or ping: without its gateway nothing it sends out is filtered.</p><div class="actions"><button type="button" class="danger" data-egress-act="gateway" data-on="false">No gateway</button></div>`
-    if (v.filtered === 'no-gateway') return `<div class="actions"><button type="button" data-egress-act="gateway" data-on="true">Put behind a gateway</button></div>`
-    return ''
+    const on = v.filtered === 'no-gateway'
+    if (!on && v.filtered !== 'yes') return ''
+    // Under way (ctx.busy, the panel's action): it takes as long as a restart
+    const busy = ctx.busy === (on ? 'gateway-on' : 'gateway-off')
+    const label = busy ? gatewayConfirm('', on).busy : on ? 'Put behind a gateway' : 'No gateway'
+    const button = `<button type="button"${on ? '' : ' class="danger"'} data-egress-act="gateway" data-on="${on}"${busy ? ' disabled' : ''}>${esc(label)}</button>`
+    return on ? `<div class="actions">${button}</div>`
+      : `<h3>Gateway</h3><p class="muted">For what needs UDP or ping: without its gateway nothing it sends out is filtered.</p><div class="actions">${button}</div>`
   }
   /** The confirmation before No gateway (on: false) or Put behind a gateway (on: true): what is lost, what restarts */
   function gatewayConfirm(short, on) {
     const anew = 'Its containers are made anew: running programs stop, and a running sandbox starts again at once.'
     return on
-      ? { text: `Put ${short} behind a gateway? Its saved rules are in force again from then on. ${anew}`, ok: 'Put behind a gateway', done: 'Behind its gateway again: its rules are in force.' }
-      : { text: `Take ${short} off its gateway? Its outgoing traffic is not filtered any more: every address gets out, its rules stay saved but are not in force, where it talked to is no longer counted, and what waits here means nothing until it is behind a gateway again. ${anew}`, ok: 'No gateway', done: 'Off its gateway: nothing it sends out is filtered.' }
+      ? { text: `Put ${short} behind a gateway? Its saved rules are in force again from then on. ${anew}`, ok: 'Put behind a gateway', busy: 'Putting it behind a gateway…', done: 'Behind its gateway again: its rules are in force.' }
+      : { text: `Take ${short} off its gateway? Its outgoing traffic is not filtered any more: every address gets out, its rules stay saved but are not in force, where it talked to is no longer counted, and what waits here means nothing until it is behind a gateway again. ${anew}`, ok: 'No gateway', busy: 'Taking it off its gateway…', done: 'Off its gateway: nothing it sends out is filtered.' }
   }
 
   /**
@@ -148,9 +153,9 @@
     const said = lines ? `<div class="egress-said">${lines}<button type="button" class="link" data-egress-act="dismiss" aria-label="Dismiss the message">Dismiss</button></div>` : ''
     if (v.filtered !== 'yes') {
       const kept = v.entries.length ? `<h3>Saved, not in force now</h3><ul class="egress-kept">${v.entries.map(e => `<li><code>${hostHtml(target(e))}</code></li>`).join('')}</ul>` : ''
-      return `<div class="egress">${said}<p class="egress-off">${esc(FILTERED[v.filtered] ?? FILTERED.off)}</p>${kept}${gatewaySection(v)}</div>`
+      return `<div class="egress">${said}<p class="egress-off">${esc(FILTERED[v.filtered] ?? FILTERED.off)}</p>${kept}${gatewaySection(v, ctx)}</div>`
     }
-    return `<div class="egress">${said}${modeSection(v)}${waitingSection(v, ctx)}${entriesSection(v, ctx)}${destinationsSection(v)}${gatewaySection(v)}</div>`
+    return `<div class="egress">${said}${modeSection(v)}${waitingSection(v, ctx)}${entriesSection(v, ctx)}${destinationsSection(v)}${gatewaySection(v, ctx)}</div>`
   }
 
   /**

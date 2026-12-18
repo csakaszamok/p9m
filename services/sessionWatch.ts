@@ -84,6 +84,8 @@ async function heal(name: string): Promise<void> {
   const dir = sandboxDir(name)
   if (!dir) return
   markWoken(name)
+  // A stopped gateway among them starts with its Envoy file as the rules say now
+  await (await import('./egress/beforeStart')).envoyBeforeStart(name)
   await composeStart(`${dir}/docker-compose.yml`)
   // Up to 2.5 min: the router appears once socat is healthy
   primeSablierSession(name, 150).catch(() => {})

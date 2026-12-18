@@ -22,14 +22,18 @@ export const openapi = {
   },
 }
 
-export default audited('PATCH sandboxes/[name]/egress', async (req: Request): Promise<Response> =>
-  egressRoute(req, 'session', async (name, p, runtime) => {
+export default audited('PATCH sandboxes/[name]/egress', async (req: Request): Promise<Response> => {
+  // {gateway} is an event of its own, refused ones too (a token is refused before the body is read below)
+  const asked = await bodyOf(req.clone()).catch(() => null)
+  const gateway = asked !== null && Object.hasOwn(asked, 'gateway')
+  if (gateway) setAuditAction('egress.gateway')
+  return egressRoute(req, 'session', async (name, p, runtime) => {
     const body = await bodyOf(req)
-    if (Object.hasOwn(body, 'gateway')) {
-      setAuditAction('egress.gateway')
+    if (gateway) {
       await changeGateway(name, p, body)
       return Response.json(egressView(name, runtime, p))
     }
     const warning = await setMode(name, p, body)
     return Response.json({ ...egressView(name, runtime, p), ...(warning ? { warning } : {}) })
-  }))
+  })
+})

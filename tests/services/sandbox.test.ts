@@ -97,6 +97,7 @@ vi.mock('../../services/egress/gateways', async orig => ({
 vi.mock('../../services/egress/state', async orig => ({ ...(await orig<typeof import('../../services/egress/state')>()), writeState: vi.fn() }))
 vi.mock('../../services/egress/settings', async orig => ({ ...(await orig<typeof import('../../services/egress/settings')>()), settings: vi.fn(() => ({ base: [], never: [], newMode: 'block', ownersMayMonitor: true })) }))
 vi.mock('../../services/egress/seen', () => ({ forget: vi.fn() }))
+vi.mock('../../services/egress/beforeStart', () => ({ envoyBeforeStart: vi.fn(async () => {}) }))
 
 vi.mock('../../services/tokens', () => ({ forgetSandbox: vi.fn() }))
 vi.mock('../../services/sleptByHand', () => ({ markSleptByHand: vi.fn() }))
@@ -1439,6 +1440,25 @@ describe('startSandbox and the limits', () => {
     spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
     await sandboxService.startSandbox('p9m-x')
     expect(reserveWake).not.toHaveBeenCalled()
+    spy.mockRestore()
+  })
+
+  it("its gateway's Envoy file from its rules before its containers start; refused when that cannot be written", async () => {
+    const { envoyBeforeStart } = await import('../../services/egress/beforeStart')
+    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    for (const status of ['exited', 'deep_sleep']) {
+      vi.mocked(envoyBeforeStart).mockClear(); vi.mocked(composeStart).mockClear(); vi.mocked(composeUp).mockClear()
+      spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status } as never)
+      await sandboxService.startSandbox('p9m-x')
+      const started = status === 'deep_sleep' ? composeUp : composeStart
+      expect(envoyBeforeStart).toHaveBeenCalledWith('p9m-x')
+      expect(vi.mocked(envoyBeforeStart).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(started).mock.invocationCallOrder[0])
+    }
+    vi.mocked(composeStart).mockClear()
+    vi.mocked(envoyBeforeStart).mockRejectedValueOnce(new Error('EROFS'))
+    spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status: 'exited' } as never)
+    await expect(sandboxService.startSandbox('p9m-x')).rejects.toThrow('EROFS')
+    expect(composeStart).not.toHaveBeenCalled()
     spy.mockRestore()
   })
 

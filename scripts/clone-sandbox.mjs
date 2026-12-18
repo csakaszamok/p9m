@@ -178,7 +178,9 @@ const sourceImage = name => imageIn(sourceFile(name, 'docker-compose.yml'))
 /**
  * A sandbox's outgoing rules (egress.json) as its copy gets them: services/egress/state.ts's forCopy, which this script
  * cannot load. Without what an admin gave (their entries, private open), behind its gateway; null when there are none
- * or they cannot be read (the copy keeps those of a new sandbox).
+ * or they cannot be read (the copy keeps those of a new sandbox). Its entries are not checked one by one (the server's
+ * check is TypeScript, which this script cannot load): the server reads the file with its own check at every connection,
+ * and one it cannot read closes the copy, never opens it. Envoy's file follows at the copy's first start (envoyBeforeStart).
  */
 export function egressForCopy(text) {
   let s
@@ -313,7 +315,7 @@ async function unpack(id, newName, opts) {
     else console.log(`Its declared ports: ${ports.map(p => `${p.name} (${p.port})`).join(', ')}`)
   }
   // Its outgoing rules, without what the admin gave (forCopy at the pack); read by Purgatorium at each connection.
-  // Envoy's file for the mode follows at Purgatorium's next start
+  // The copy is left stopped: Envoy's file for the mode is written from them when it starts (envoyBeforeStart)
   const egress = manifest.egress ? egressForCopy(JSON.stringify(manifest.egress)) : null
   const targetDir = dirOf(target)
   if (egress && targetDir) {

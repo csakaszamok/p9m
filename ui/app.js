@@ -733,6 +733,9 @@ const ACTIONS = {
   lock: { label: 'Lock…', busy: 'Locking…', status: 'locking…', row: 'locking…' },
   unlock: { label: 'Unlock', busy: 'Unlocking…', status: 'unlocking…', row: 'unlocking…' },
   'remove-claude-login': { label: 'Remove…', busy: 'Removing…', status: 'removing the Claude login…', row: 'removing the Claude login…' },
+  // The Outgoing tab's, an admin's: its containers are made anew
+  'gateway-off': { label: 'No gateway', busy: 'Taking it off its gateway…', status: 'taking it off its gateway… (its containers are made anew)', row: 'off its gateway…' },
+  'gateway-on': { label: 'Put behind a gateway', busy: 'Putting it behind a gateway…', status: 'putting it behind a gateway… (its containers are made anew)', row: 'behind a gateway…' },
 }
 
 // Resolves true for OK, false for Cancel, Esc or a click outside the buttons
@@ -1440,7 +1443,7 @@ async function loadEgress(name, said) {
     if (said !== undefined) egressSaid = said
     egressSeen.see(name, v.waiting)
     const shape = P9mEgress.shapeOf(v)
-    const html = P9mEgress.egressTab(v, { now: Date.now(), ...egressSaid })
+    const html = P9mEgress.egressTab(v, { now: Date.now(), busy: busy.get(name), ...egressSaid })
     const drawn = egressShown.name === name && box.dataset.drawn
     egressShown = { ...egressShown, name, view: v }
     if (drawn && said === undefined) {
@@ -1519,14 +1522,26 @@ async function egressAct(b, name) {
       return call('PATCH', '', { mode })
     }
     case 'gateway': {
-      // An admin's: No gateway, or back behind one. Its containers are made anew, which takes as long as a restart
-      const q = P9mEgress.gatewayConfirm(shortName(name), b.dataset.on === 'true')
+      // An admin's: No gateway, or back behind one. Its containers are made anew, which takes as long as a restart: the
+      // request waits for it (as Wake does), the panel and the list say it is under way meanwhile
+      const on = b.dataset.on === 'true'
+      const q = P9mEgress.gatewayConfirm(shortName(name), on)
       if (!await confirmDialog(q.text, q.ok)) return
-      b.disabled = true
+      if (busy.has(name)) return // another action began while the question was open
+      const action = on ? 'gateway-on' : 'gateway-off'
+      busy.set(name, action)
+      markBusy($('[data-panel]'), action)
+      renderRows()
+      await redraw({}) // drawn whole: its button says it is under way
+      let said
       try {
-        await api(egressPath(name), { method: 'PATCH', body: JSON.stringify({ gateway: b.dataset.on === 'true' }) })
-        return void await redraw({ note: q.done })
-      } catch (e) { return void await redraw({ error: e.message }) }
+        await api(egressPath(name), { method: 'PATCH', body: JSON.stringify({ gateway: on }) })
+        said = { note: q.done }
+      } catch (e) { said = { error: e.message } }
+      busy.delete(name)
+      renderRows()
+      if (selected === name) { renderedJSON = null; await showPanel(name) }
+      return void await redraw(said)
     }
     case 'dismiss': return redraw({})
     case 'make-list': {
