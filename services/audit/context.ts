@@ -4,7 +4,7 @@ import { requestAddress } from '../clientIp'
 
 export interface AuditRequestContext { ip: string | null; channel: 'api' | 'mcp' }
 /** What one audited call's handler adds to its event. */
-export interface AuditScratch { detail: Record<string, unknown>; actor?: Actor; target?: Target }
+export interface AuditScratch { detail: Record<string, unknown>; actor?: Actor; target?: Target; skip?: true }
 
 // Two stores: the request (set once by the server or the MCP endpoint) and each audited call within it
 const requests = new AsyncLocalStorage<AuditRequestContext>()
@@ -45,4 +45,10 @@ export function setAuditActor(actor: Actor): void {
 export function setAuditTarget(target: Target): void {
   const s = calls.getStore()
   if (s) s.target = target
+}
+
+/** For a call that changed nothing worth an event (a repeated request); a thrown error is recorded all the same. */
+export function skipAuditEvent(): void {
+  const s = calls.getStore()
+  if (s) s.skip = true
 }

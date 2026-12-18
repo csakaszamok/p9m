@@ -16,7 +16,7 @@ export const openapi = {
     403: { description: 'Not from a browser session, or an admin must allow it' },
     404: { description: 'Sandbox not found' },
     409: { description: "The sandbox's outgoing traffic is not filtered" },
-    503: { description: 'The never list cannot be read: nothing can be allowed now' },
+    503: { description: 'The never list or the outgoing traffic settings cannot be read: nothing can be allowed now' },
   },
 }
 

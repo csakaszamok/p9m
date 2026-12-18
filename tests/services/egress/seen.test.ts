@@ -10,7 +10,7 @@ vi.stubEnv('EGRESS_SETTINGS_FILE', path.join(root, 'egress.json'))
 vi.stubEnv('EGRESS_SEEN_DIR', seenDir)
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 const blocked = vi.hoisted(() => ({ noteBlocked: vi.fn(), forgetBlocked: vi.fn() }))
-vi.mock('../../../services/egress/blocked', () => blocked)
+vi.mock('../../../services/egress/audit', () => blocked)
 
 type Seen = typeof import('../../../services/egress/seen')
 let seen: Seen
@@ -183,7 +183,7 @@ describe('ask', () => {
   it('at most 20 open requests per sandbox', () => {
     for (let i = 0; i < 20; i++) expect(seen.ask(S, { host: `h${i}.com` }, 'r', 'api')).toBe('asked')
     expect(seen.ask(S, { host: 'h20.com' }, 'r', 'api')).toBe('limit')
-    expect(seen.ask(S, { host: 'h0.com' }, 'asked again', 'api')).toBe('asked') // one already open
+    expect(seen.ask(S, { host: 'h0.com' }, 'asked again', 'api')).toBe('again') // one already open: no new request
     expect(seen.waitingOf(S)).toHaveLength(20)
   })
   it('already allowed', () => {

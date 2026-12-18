@@ -4,7 +4,7 @@ const events = vi.hoisted(() => [] as Array<{ action: string; outcome: string; c
 vi.mock('../../../services/audit/index', () => ({ recordEvent: vi.fn(async (e: (typeof events)[number]) => { events.push(e); return null }) }))
 vi.mock('../../../services/audit/owner', () => ({ sandboxOwner: (name: string) => name === 'p9m-a' ? 'alice@example.com' : undefined }))
 
-const { noteBlocked, forgetBlocked } = await import('../../../services/egress/blocked')
+const { noteBlocked, forgetBlocked } = await import('../../../services/egress/audit')
 
 beforeEach(() => { events.length = 0; forgetBlocked('p9m-a'); forgetBlocked('p9m-b') })
 afterEach(() => vi.useRealTimers())

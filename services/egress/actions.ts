@@ -1,10 +1,11 @@
-import { addAuditDetail } from '../audit/context'
+import { addAuditDetail, skipAuditEvent } from '../audit/context'
 import { listSandboxDirs } from '../sandboxPaths'
 import { parseTarget, type Target } from './addresses'
 import { neverBroken, type Entry } from './decide'
 import { applyMode, gatewayOf } from './gateways'
 import { ask, cleanReason, dropAllowed, hide, needsAdmin, onNeverList, waitingOf, type Waiting } from './seen'
-import { fixedNever, policyOf, settings, writeSettings } from './settings'
+import { requestAllowance } from './audit'
+import { fixedNever, policyOf, settings, settingsProblem, writeSettings } from './settings'
 import { stateOf, writeState, type EgressState } from './state'
 
 /**
@@ -65,6 +66,15 @@ function filteredState(name: string): EgressState {
   return s
 }
 
+/** 503 while data/egress.json is damaged: what is in force then is not what the admin's file says, so nothing changes. */
+function settingsReadable(): void {
+  const problem = settingsProblem()
+  if (problem) throw new EgressError(503, problem)
+}
+
+/** For the audit log: the count first, as a detail is cut at 512 characters (the list may be cut, the count never). */
+const counted = (list: string[]) => `${list.length}: ${list.join(', ')}`
+
 /** The policy, to judge what needs an admin; 503 when its never list cannot be read (decide refuses everything then). */
 function readablePolicy(name: string) {
   const p = policyOf(name)
@@ -82,6 +92,7 @@ export async function allow(name: string, who: Who, body: Record<string, unknown
   const targets = [...new Map(body.entries.map(targetOf).map(t => [text(t), t])).values()]
   const role: Entry['role'] = who.role === 'admin' ? 'admin' : 'user'
   await serial(name, () => {
+    settingsReadable()
     const state = filteredState(name)
     const p = readablePolicy(name)
     for (const t of targets) {
@@ -96,7 +107,7 @@ export async function allow(name: string, who: Who, body: Record<string, unknown
     if (entries.length > PER_SANDBOX) throw new EgressError(400, `At most ${PER_SANDBOX} entries in a sandbox: remove some first`)
     writeState(name, { ...state, entries })
     dropAllowed(name)
-    addAuditDetail({ entries: targets.map(text).join(', '), ...(until ? { for: '1h' } : {}) })
+    addAuditDetail({ entries: counted(targets.map(text)), ...(until ? { for: '1h' } : {}) })
   })
 }
 
@@ -104,6 +115,7 @@ export async function allow(name: string, who: Who, body: Record<string, unknown
 export async function remove(name: string, who: Who, body: Record<string, unknown>): Promise<void> {
   const t = targetOf(body)
   await serial(name, () => {
+    settingsReadable()
     const state = filteredState(name)
     const same = state.entries.filter(e => e.host === t.host && e.port === t.port)
     if (!same.length) throw new EgressError(404, `No such entry: ${text(t)}`)
@@ -114,10 +126,14 @@ export async function remove(name: string, who: Who, body: Record<string, unknow
   })
 }
 
-/** POST refuse: {host, port?}: off the waiting list until it is asked for again. */
+/**
+ * POST refuse: {host, port?}: off the waiting list until it is asked for again. The owner may also refuse a line only
+ * an admin could open: it is their sandbox, and they may not want it; it then leaves the admin's list too.
+ */
 export async function refuse(name: string, body: Record<string, unknown>): Promise<void> {
   const t = targetOf(body)
   await serial(name, () => {
+    settingsReadable()
     filteredState(name)
     hide(name, t)
     addAuditDetail({ host: text(t) })
@@ -126,16 +142,18 @@ export async function refuse(name: string, body: Record<string, unknown>): Promi
 
 /**
  * PATCH: {mode?, base_list?, private_open?}. Private open only by an admin and only in monitor mode; switching to block
- * ends it. Monitor by an owner only while the admin lets owners. The gateway is told of a new mode or private open.
+ * ends it. Monitor by an owner only while the admin lets owners. The gateway is told of a new mode or private open;
+ * when that fails the change stays (decide reads it) and the warning returned says so.
  */
-export async function setMode(name: string, who: Who, body: Record<string, unknown>): Promise<void> {
+export async function setMode(name: string, who: Who, body: Record<string, unknown>): Promise<string | undefined> {
   only(body, ['mode', 'base_list', 'private_open'], '{"mode": "block" | "monitor", "base_list": true | false, "private_open": true | false}, each optional')
   if (!Object.keys(body).length) throw new EgressError(400, 'Nothing to change: send mode, base_list or private_open')
   if (body.mode !== undefined && body.mode !== 'block' && body.mode !== 'monitor') throw new EgressError(400, 'mode is block or monitor')
   if (body.base_list !== undefined && typeof body.base_list !== 'boolean') throw new EgressError(400, 'base_list is true or false')
   if (body.private_open !== undefined && typeof body.private_open !== 'boolean') throw new EgressError(400, 'private_open is true or false')
   if (body.private_open !== undefined && who.role !== 'admin') throw new EgressError(403, 'Only an admin sets private open')
-  await serial(name, async () => {
+  return serial(name, async () => {
+    settingsReadable()
     const state = filteredState(name)
     const mode = (body.mode as EgressState['mode'] | undefined) ?? state.mode
     if (mode === 'monitor' && state.mode !== 'monitor' && who.role !== 'admin' && !settings().ownersMayMonitor) throw new EgressError(403, 'Only an admin switches this sandbox to monitor mode')
@@ -145,22 +163,37 @@ export async function setMode(name: string, who: Who, body: Record<string, unkno
     const { privateOpen: _, ...rest } = state
     writeState(name, { ...rest, mode, baseList: (body.base_list as boolean | undefined) ?? state.baseList, ...(open ? { privateOpen: true as const } : {}) })
     addAuditDetail({ ...body, ...(was && !open ? { private_open: false } : {}) })
-    if ((mode === state.mode && open === was) || !gatewayOf(name)) return
+    if ((mode === state.mode && open === was) || !gatewayOf(name)) return undefined
     try { await applyMode(name) } catch (err) {
       console.error(`[egress] ${name}: the gateway could not be told of its new mode (${messageOf(err)})`)
-      throw new EgressError(500, `The rules are saved, but the gateway could not be told: ${messageOf(err)}`)
+      return `The rules are saved and decide every connection, but the gateway could not be told (${messageOf(err)}): it takes the mode at its next start`
     }
+    return undefined
   })
 }
 
-/** POST requests: {host, port?, reason}. Opens nothing: the line waits for the owner (or an admin). */
+/**
+ * POST requests: {host, port?, reason}. Opens nothing: the line waits for the owner (or an admin). Its event is written
+ * only for a new request, and at most 50 a day for a sandbox (audit.ts): an agent may ask in a loop.
+ */
 export function request(name: string, body: Record<string, unknown>): ReturnType<typeof ask> {
-  only(body, ['host', 'port', 'reason'], '{"host": "...", "port": 443, "reason": "..."}, the port optional')
-  if (typeof body.reason !== 'string' || body.reason.length > MAX_REASON) throw new EgressError(400, `reason: why it is needed, at most ${MAX_REASON} characters`)
-  const t = targetOf({ host: body.host, ...(body.port !== undefined ? { port: body.port } : {}) })
-  filteredState(name)
-  addAuditDetail({ host: text(t), reason: cleanReason(body.reason) })
-  return ask(name, t, body.reason, 'api')
+  let written = false
+  try {
+    only(body, ['host', 'port', 'reason'], '{"host": "...", "port": 443, "reason": "..."}, the port optional')
+    if (typeof body.reason !== 'string' || body.reason.length > MAX_REASON) throw new EgressError(400, `reason: why it is needed, at most ${MAX_REASON} characters`)
+    const t = targetOf({ host: body.host, ...(body.port !== undefined ? { port: body.port } : {}) })
+    settingsReadable()
+    filteredState(name)
+    const out = ask(name, t, body.reason, 'api')
+    if (out === 'asked' && requestAllowance(name)) {
+      written = true
+      addAuditDetail({ host: text(t), reason: cleanReason(body.reason), by: 'api' })
+    }
+    return out
+  } finally {
+    // A call that asks nothing new writes no event, a refused body included: an agent may ask in a loop
+    if (!written) skipAuditEvent()
+  }
 }
 
 export interface SettingsView { base: string[]; never: string[]; fixed_never: string[]; new_mode: 'block' | 'monitor'; owners_may_monitor: boolean; problem?: string }
@@ -168,8 +201,9 @@ export interface SettingsView { base: string[]; never: string[]; fixed_never: st
 /** The admin's settings; the fixed never ranges apart from the admin's own. */
 export function settingsView(): SettingsView {
   const s = settings()
-  let fixed: string[] = [], problem: string | undefined
-  try { fixed = fixedNever() } catch (err) { problem = `The never list cannot be read (${messageOf(err)}): every connection of every sandbox is refused until it is fixed` }
+  // What is shown is what is in force: while the file is damaged, the settings read last (or nothing open at all)
+  let fixed: string[] = [], problem = settingsProblem() ?? undefined
+  try { fixed = fixedNever() } catch (err) { problem ??= `The never list cannot be read (${messageOf(err)}): every connection of every sandbox is refused until it is fixed` }
   return { base: s.base, never: s.never, fixed_never: fixed, new_mode: s.newMode, owners_may_monitor: s.ownersMayMonitor, ...(problem ? { problem } : {}) }
 }
 
@@ -211,14 +245,17 @@ export async function saveSettings(body: Record<string, unknown>): Promise<Array
       throw new EgressError(400, messageOf(err))
     }
     const after = settings()
-    addAuditDetail({ base: after.base.length, never: after.never.join(', ') || 'none', new_mode: after.newMode, owners_may_monitor: after.ownersMayMonitor })
+    addAuditDetail({ base: after.base.length, never: counted(after.never), new_mode: after.newMode, owners_may_monitor: after.ownersMayMonitor })
     return JSON.stringify(before) === JSON.stringify(after.never) ? [] : applyAll()
   })
 }
 
-/** What only an admin can open, from every sandbox: the newest first. */
-export function waitingForAdmin(): Array<Waiting & { sandbox: string; owner: string }> {
-  return listSandboxDirs()
+const WAITING_SHOWN = 1000
+
+/** What only an admin can open, from every sandbox: the newest 1000; more: there are others. */
+export function waitingForAdmin(): { waiting: Array<Waiting & { sandbox: string; owner: string }>; more: boolean } {
+  const all = listSandboxDirs()
     .flatMap(e => waitingOf(e.name).filter(w => w.needs === 'admin').map(w => ({ sandbox: e.name, owner: e.owner, ...w })))
     .sort((a, b) => b.last.localeCompare(a.last))
+  return { waiting: all.slice(0, WAITING_SHOWN), more: all.length > WAITING_SHOWN }
 }

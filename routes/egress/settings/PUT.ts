@@ -5,7 +5,7 @@ import { audited } from '../../../services/audit/audited'
 export const openapi = {
   mcp: false,
   summary: "Set the admin's limits for outgoing traffic (the admin, signed in in the web UI)",
-  description: 'Body: all of {base, never, new_mode, owners_may_monitor}. A line that is not a host, *.name, address or range (a never line has no port): 400 naming it. The fixed never ranges stay whatever is sent. A new never list is given to every gateway; failed lists those that could not be told.',
+  description: 'Body: all of {base, never, new_mode, owners_may_monitor}. A line that is not a host, *.name, address or range (a never line has no port): 400 naming it. The fixed never ranges stay whatever is sent. While the settings file is damaged this is the way to repair it. A new never list is given to every gateway; failed lists those that could not be told.',
   tags: ['settings'],
   security: [{ bearerAuth: [] }],
   responses: {

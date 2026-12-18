@@ -4,7 +4,7 @@ import { writeSandboxFileAtomic } from '../sandboxFs'
 import { SANDBOX_NAME, sandboxDir } from '../sandboxPaths'
 import { METADATA_RANGE, PRIVATE_RANGES, inRanges, isAddress, nameMatches, normalName, parseTarget, type Target } from './addresses'
 import type { Policy, Reason } from './decide'
-import { forgetBlocked, noteBlocked } from './blocked'
+import { forgetBlocked, noteBlocked } from './audit'
 import { policyOf } from './settings'
 
 /**
@@ -384,10 +384,12 @@ function allowed(p: Policy, t: Target, now: number): boolean {
 }
 
 /**
- * A request for an address, from inside the sandbox or over the API. 'allowed': it already is; 'limit': 20 requests
- * are open already. Throws for a name that is not a sandbox's or a target that is not one.
+ * A request for an address, from inside the sandbox or over the API. 'asked': a new request (the line was not asked
+ * for, or the owner or an admin dealt with the last one); 'again': it was asked for already, its reason now this one;
+ * 'allowed': it already is; 'limit': 20 requests are open already. Only 'asked' goes into the audit log. Throws for a
+ * name that is not a sandbox's or a target that is not one.
  */
-export function ask(name: string, t: Target, reason: string, by: 'inside' | 'api'): 'asked' | 'allowed' | 'limit' {
+export function ask(name: string, t: Target, reason: string, by: 'inside' | 'api'): 'asked' | 'again' | 'allowed' | 'limit' {
   const r = recordOf(name)
   const tt = target(t)
   if (!r) throw new Error(`Not a sandbox name: ${name}`)
@@ -398,6 +400,7 @@ export function ask(name: string, t: Target, reason: string, by: 'inside' | 'api
   const key = keyOf(tt)
   const line = r.waiting.get(key)
   if (!line?.asked && [...r.waiting.values()].filter(w => w.asked).length >= OPEN_REQUESTS) return 'limit'
+  const again = line?.asked !== undefined
   const at = iso(now)
   dropLine(r, key)
   const w: Waiting = line ?? { host: tt.host, ...(tt.port !== undefined ? { port: tt.port } : {}), count: 0, first: at, last: at, needs: 'owner' }
@@ -408,7 +411,7 @@ export function ask(name: string, t: Target, reason: string, by: 'inside' | 'api
   putLine(r, key, w)
   trimWaiting(r)
   dirty.add(name)
-  return 'asked'
+  return again ? 'again' : 'asked'
 }
 
 /** The Refuse button: off the list, and kept off until it is asked for again. */

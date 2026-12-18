@@ -2,7 +2,8 @@ import http from 'node:http'
 import type { Socket } from 'node:net'
 import { parseTarget } from './addresses'
 import { sandboxAt } from './gateways'
-import { ask, waitingOf } from './seen'
+import { noteInsideRequest } from './audit'
+import { ask, cleanReason, waitingOf } from './seen'
 
 /**
  * http://egress.p9m, as a sandbox sees it through its gateway: what it was refused lately and how to ask. Who asks is
@@ -65,6 +66,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   if (!r) return send(res, 400, { error: 'Send JSON {"host": "...", "port": 443, "reason": "..."}: a host name, address or range, an optional port, a reason' })
   const out = ask(name, r.target, r.reason, 'inside')
   if (out === 'limit') return send(res, 429, { error: 'Too many requests are open: wait for the owner to answer them' })
+  if (out === 'asked') noteInsideRequest(name, r.target, cleanReason(r.reason))
   return send(res, 201, out === 'allowed'
     ? { status: 'allowed', message: 'It is allowed already: try again.' }
     : { status: 'asked', message: "Asked: the sandbox's owner decides. Tell the user what you asked for and why." })

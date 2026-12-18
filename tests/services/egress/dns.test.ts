@@ -15,7 +15,7 @@ vi.stubEnv('USER_HOST', '')
 vi.stubEnv('HUB_HOST', '')
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 const blocked = vi.hoisted(() => ({ noteBlocked: vi.fn(), forgetBlocked: vi.fn() }))
-vi.mock('../../../services/egress/blocked', () => blocked)
+vi.mock('../../../services/egress/audit', () => blocked)
 
 const { answer, ownAddress, udpLimit } = await import('../../../services/egress/dns')
 const { writeSettings, BASE_LIST } = await import('../../../services/egress/settings')

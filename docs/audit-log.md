@@ -46,12 +46,12 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `sandbox.lock` | It is locked, in the panel or on its owner's page: once it sleeps, nothing wakes it |
 | `sandbox.unlock` | It is unlocked |
 | `sandbox.lock.enforced` | A locked, sleeping sandbox was started by something other than Purgatorium, and was taken down again (recorded as `system`) |
-| `egress.allow` | Outgoing addresses are allowed for a sandbox, in the web UI (`entries`, `for`: `1h` for an hour) |
+| `egress.allow` | Outgoing addresses are allowed for a sandbox, in the web UI (`entries`: how many, then the list, cut at 512 characters; `for`: `1h` for an hour). An admin's egress events, and their `sandbox.lock` and `sandbox.unlock`, show the sandbox's owner only that an admin did it (`actor` `{ role: admin }`, no address) |
 | `egress.remove` | An allowed address is removed (`host`) |
-| `egress.refuse` | A waiting address is refused (`host`) |
+| `egress.refuse` | A waiting address is refused (`host`). The owner may refuse a line only an admin could open: it then leaves the admin's list too |
 | `egress.mode` | Its outgoing mode, base list or private open is changed (`mode`, `base_list`, `private_open`) |
-| `egress.request` | An address is asked for over the API or MCP (`host`, `reason`: as the waiting list keeps it, at most 200 characters) |
-| `egress.settings` | The admin saves Settings → Outgoing traffic (`base`: how many, `never`: the list, `new_mode`, `owners_may_monitor`) |
+| `egress.request` | An address is asked for, over the API or MCP (`by`: `api`) or from inside the sandbox (`by`: `inside`, recorded as `system`): only a new request, not one asked again before anyone acted on it, at most 50 a day per sandbox (`host`, `reason`: as the waiting list keeps it, at most 200 characters) |
+| `egress.settings` | The admin saves Settings → Outgoing traffic (`base`: how many; `never`: how many, then the list, cut at 512 characters; `new_mode`, `owners_may_monitor`) |
 | `egress.blocked` | A sandbox's gateway refused a destination (`host`, `port`, `reason`), recorded as `system`: the first refusal of a destination a day, at most 50 a day per sandbox |
 | `sandbox.app_names.update` | The admin grants or changes its app names (`names`) |
 | `sandbox.ports.update` | A VM sandbox's declared ports are replaced (`ports`: how many at each level, then each as `name:port/type` and who may open it, `public`, `domain`, `owner` or `invited(n)` with the number invited, the most open first, e.g. `1 public, 2 owner: web:8080/http public, …`; `none` for an empty list) |

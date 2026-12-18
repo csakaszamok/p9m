@@ -16,6 +16,7 @@ export const openapi = {
     403: { description: 'Not from a browser session' },
     404: { description: 'Sandbox not found' },
     409: { description: "The sandbox's outgoing traffic is not filtered" },
+    503: { description: 'The outgoing traffic settings are damaged: nothing can be changed until the admin saves them' },
   },
 }
 

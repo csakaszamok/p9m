@@ -1,5 +1,8 @@
-import { describe, it, expect } from 'vitest'
-import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings } from '../../services/configWarnings'
+import { describe, it, expect, vi } from 'vitest'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings } from '../../services/configWarnings'
 
 describe('backups', () => {
   it('warns when a repository has no password', () => {
@@ -209,5 +212,26 @@ describe('egressWarnings', () => {
     expect(w[0]).toMatch(/HOST_ADDRESSES/)
     for (const bad of ['host.example.com', '1.2.3.4:22', '300.1.1.1', '0.0.0.0/0']) expect(w[0]).toContain(bad)
     expect(w[0]).not.toContain('203.0.113.7')
+  })
+})
+
+describe('egressSettingsWarnings', () => {
+  it('none while data/egress.json reads; a damaged one says what is in force', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-egress-warn-'))
+    const file = path.join(dir, 'egress.json')
+    const old = process.env.EGRESS_SETTINGS_FILE
+    process.env.EGRESS_SETTINGS_FILE = file
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(egressSettingsWarnings()).toEqual([])
+      fs.writeFileSync(file, 'not json')
+      const w = egressSettingsWarnings()
+      expect(w).toHaveLength(1)
+      expect(w[0]).toMatch(/^WARNING: .*damaged/)
+    } finally {
+      log.mockRestore()
+      if (old === undefined) delete process.env.EGRESS_SETTINGS_FILE; else process.env.EGRESS_SETTINGS_FILE = old
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

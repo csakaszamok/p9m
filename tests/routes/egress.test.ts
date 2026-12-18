@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 
@@ -184,7 +184,7 @@ describe('who may read and ask: sessions, tokens, MCP', () => {
     expect(await res.json()).toMatchObject({ status: 'asked' })
     expect(stateOf('p9m-a')!.entries).toEqual([])
     expect(seen.waitingOf('p9m-a')).toEqual([expect.objectContaining({ host: 'api.example.org', port: 8443, needs: 'owner', asked: expect.objectContaining({ reason: 'needed for npm', by: 'api' }) })])
-    expect(events.find(e => e.action === 'egress.request')?.detail).toEqual({ host: 'api.example.org:8443', reason: 'needed for npm' })
+    expect(events.find(e => e.action === 'egress.request')?.detail).toEqual({ host: 'api.example.org:8443', reason: 'needed for npm', by: 'api' })
   })
   it('a private address is asked of an admin; one allowed already says so', async () => {
     await ask(ALICE, { host: '10.0.0.5', port: 5432, reason: 'db' })
@@ -332,7 +332,14 @@ describe('allowing', () => {
   })
   it('the audit log: egress.allow with the entries', async () => {
     await add(ALICE, { entries: [{ host: 'example.org' }, { host: 'example.net', port: 22 }], for: '1h' })
-    await vi.waitFor(() => expect(events.find(e => e.action === 'egress.allow')).toMatchObject({ outcome: 'ok', detail: { entries: 'example.org, example.net:22', for: '1h' }, target: { name: 'p9m-a' } }))
+    await vi.waitFor(() => expect(events.find(e => e.action === 'egress.allow')).toMatchObject({ outcome: 'ok', detail: { entries: '2: example.org, example.net:22', for: '1h' }, target: { name: 'p9m-a' } }))
+  })
+  it('the audit detail of many entries: the count first, the list cut', async () => {
+    await add(ALICE, { entries: Array.from({ length: 200 }, (_, i) => ({ host: `host-number-${i}.example.org` })) })
+    await vi.waitFor(() => expect(events.find(e => e.action === 'egress.allow')).toBeDefined())
+    const text = String(events.find(e => e.action === 'egress.allow')!.detail!.entries)
+    expect(text).toMatch(/^200: host-number-0\.example\.org, /)
+    expect(text.endsWith('…')).toBe(true)
   })
 })
 
@@ -410,15 +417,45 @@ describe('the mode', () => {
     for (const b of [{}, { mode: 'open' }, { base_list: 'yes' }, { private_open: 1 }, { gateway: false }, { mode: 'block', x: 1 }, []])
       expect((await set(ADMIN, b)).status, JSON.stringify(b)).toBe(400)
   })
-  it('the gateway cannot be told: 500 saying the rules are saved', async () => {
+  it('the gateway cannot be told: 200 with a warning, the rules saved (decide reads them)', async () => {
     gw.applyMode.mockRejectedValueOnce(new Error('docker is gone'))
     const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     const res = await set(ALICE, { mode: 'monitor' })
     expect(said).toHaveBeenCalledWith(expect.stringContaining('docker is gone'))
     said.mockRestore()
-    expect(res.status).toBe(500)
-    expect((await res.json()).error).toMatch(/saved.*docker is gone/)
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.warning).toMatch(/saved.*docker is gone/)
+    expect(body.mode).toBe('monitor')
     expect(stateOf('p9m-a')!.mode).toBe('monitor')
+  })
+  it('two changes of one sandbox at once: both land', async () => {
+    const [a, b] = await Promise.all([
+      call(addEntries, 'POST', '/sandboxes/p9m-a/egress/entries', ALICE, { entries: [{ host: 'one.example.org' }] }),
+      call(addEntries, 'POST', '/sandboxes/p9m-a/egress/entries', ALICE, { entries: [{ host: 'two.example.org' }] }),
+      set(ALICE, { base_list: false }),
+    ])
+    expect([a.status, b.status]).toEqual([200, 200])
+    expect(stateOf('p9m-a')!.entries.map(e => e.host).sort()).toEqual(['one.example.org', 'two.example.org'])
+    expect(stateOf('p9m-a')!.baseList).toBe(false)
+  })
+  it("a new never list waits for a sandbox's change under way before it tells that gateway", async () => {
+    const order: string[] = []
+    let go!: () => void
+    gw.applyMode.mockImplementation(async (n: string) => {
+      order.push(`start ${n}`)
+      if (n === 'p9m-a' && !go) await new Promise<void>(r => { go = r })
+      order.push(`end ${n}`)
+    })
+    const patching = set(ALICE, { mode: 'monitor' })
+    await vi.waitFor(() => expect(order).toEqual(['start p9m-a']))
+    const putting = call(putSettings, 'PUT', '/egress/settings', ADMIN, { base: [], never: ['evil.example'], new_mode: 'block', owners_may_monitor: true })
+    await vi.waitFor(() => expect(order).toContain('end p9m-b'))
+    expect(order.filter(o => o.endsWith('p9m-a'))).toEqual(['start p9m-a'])
+    go()
+    expect((await patching).status).toBe(200)
+    expect((await putting).status).toBe(200)
+    expect(order.filter(o => o.endsWith('p9m-a'))).toEqual(['start p9m-a', 'end p9m-a', 'start p9m-a', 'end p9m-a'])
   })
 })
 
@@ -467,17 +504,104 @@ describe("the admin's settings and waiting list", () => {
     expect((await put(ADMIN, { ...good, base: [] })).status).toBe(200)
     expect(gw.applyMode).not.toHaveBeenCalled()
     await vi.waitFor(() => expect(events.filter(e => e.action === 'egress.settings')).toHaveLength(2))
+    expect(events.find(e => e.action === 'egress.settings')!.detail).toEqual({ base: 1, never: '1: evil.example', new_mode: 'block', owners_may_monitor: true })
   })
   it('the waiting list: the lines only an admin can open, of every sandbox', async () => {
     seen.noteRefused('p9m-a', { host: '10.0.0.5', port: 5432 }, 'private')
     seen.noteRefused('p9m-a', { host: 'example.org' }, 'not-allowed')
     seen.noteRefused('p9m-b', { host: '192.168.1.9', port: 22 }, 'private')
-    const list = await json(call(waiting, 'GET', '/egress/waiting', ADMIN))
+    const { waiting: list, more } = await json(call(waiting, 'GET', '/egress/waiting', ADMIN))
+    expect(more).toBe(false)
     expect(list).toEqual(expect.arrayContaining([
       expect.objectContaining({ sandbox: 'p9m-a', owner: 'alice@example.com', host: '10.0.0.5', port: 5432, needs: 'admin' }),
       expect.objectContaining({ sandbox: 'p9m-b', owner: 'bob@example.com', host: '192.168.1.9', port: 22 }),
     ]))
     expect(list).toHaveLength(2)
+  })
+  it('the waiting list: at most 1000 lines, the newest first, with more', async () => {
+    vi.useFakeTimers({ now: Date.now(), toFake: ['Date'] })
+    try {
+      for (let b = 0; b < 6; b++) {
+        makeSandbox(`p9m-w${b}`, 'alice@example.com')
+        for (let i = 0; i < 200; i++) { vi.advanceTimersByTime(1); seen.noteRefused(`p9m-w${b}`, { host: `10.${b}.${i}.1`, port: 22 }, 'private') }
+      }
+      const { waiting: list, more } = await json(call(waiting, 'GET', '/egress/waiting', ADMIN))
+      expect(list).toHaveLength(1000)
+      expect(more).toBe(true)
+      expect(list[0]).toMatchObject({ sandbox: 'p9m-w5', host: '10.5.199.1' })
+      expect(list.at(-1)).toMatchObject({ sandbox: 'p9m-w1', host: '10.1.0.1' })
+    } finally {
+      vi.useRealTimers()
+      for (let b = 0; b < 6; b++) seen.forget(`p9m-w${b}`)
+    }
+  })
+})
+
+describe('a damaged settings file', () => {
+  const damage = () => { fs.mkdirSync(`${root}/data`, { recursive: true }); fs.writeFileSync(`${root}/data/egress.json`, 'not json') }
+  let said: ReturnType<typeof vi.spyOn>
+  beforeEach(() => { said = vi.spyOn(console, 'error').mockImplementation(() => {}) })
+  afterEach(() => said.mockRestore())
+
+  it("the owner's two attempts, a name on the admin's never list and monitor the admin turned off: 503, nothing written; both still hold", async () => {
+    writeSettings({ ...settings(), never: ['evil.example'], ownersMayMonitor: false })
+    expect(settings().never).toEqual(['evil.example'])
+    damage()
+    const before = written()
+    const a = await call(addEntries, 'POST', '/sandboxes/p9m-a/egress/entries', ALICE, { entries: [{ host: 'evil.example' }] })
+    expect(a.status).toBe(503)
+    expect((await a.json()).error).toMatch(/damaged/)
+    expect((await call(patch, 'PATCH', '/sandboxes/p9m-a/egress', ALICE, { mode: 'monitor' })).status).toBe(503)
+    expect(written()).toEqual(before)
+    expect(policyOf('p9m-a').never).toContain('evil.example')
+    expect(settings()).toMatchObject({ ownersMayMonitor: false, damaged: true })
+    expect((await json(call(view, 'GET', '/sandboxes/p9m-a/egress', ALICE))).may.monitor).toBe(false)
+  })
+  it('every writing sandbox route answers 503 meanwhile, for the admin too; reading still works', async () => {
+    writeState('p9m-a', { mode: 'block', baseList: true, gateway: true, entries: [{ host: 'kept.example.org', by: 'alice@example.com', role: 'user', at: new Date().toISOString() }] })
+    seen.noteRefused('p9m-a', { host: 'waiting.example.org' }, 'not-allowed')
+    damage()
+    const before = written()
+    for (const [what, h, method, p, body] of [...WRITES, ['POST requests', requests, 'POST', '/sandboxes/p9m-a/egress/requests', { host: 'x.example.org', reason: 'r' }] as const]) {
+      const res = await call(h, method, p, ADMIN, body)
+      expect(res.status, what).toBe(503)
+    }
+    expect(written()).toEqual(before)
+    expect((await call(view, 'GET', '/sandboxes/p9m-a/egress', ALICE)).status).toBe(200)
+  })
+  it('GET settings shows the problem and what is in force; a valid PUT repairs it, the only write then', async () => {
+    writeSettings({ ...settings(), never: ['evil.example'] })
+    damage()
+    const s = await json(call(getSettings, 'GET', '/egress/settings', ADMIN))
+    expect(s).toMatchObject({ never: ['evil.example'], problem: expect.stringMatching(/damaged.*read last are in force/) })
+    expect((await call(putSettings, 'PUT', '/egress/settings', ADMIN, { base: [], never: ['evil.example', 'bad.example'], new_mode: 'block', owners_may_monitor: true })).status).toBe(200)
+    const after = await json(call(getSettings, 'GET', '/egress/settings', ADMIN))
+    expect(after).not.toHaveProperty('problem')
+    expect(after.never).toEqual(['evil.example', 'bad.example'])
+    expect((await call(addEntries, 'POST', '/sandboxes/p9m-a/egress/entries', ALICE, { entries: [{ host: 'example.org' }] })).status).toBe(200)
+  })
+})
+
+describe('egress.request in the audit log: only when what was asked changes', () => {
+  const ask = (headers: Record<string, string>, host: string, reason = 'r') => call(requests, 'POST', '/sandboxes/p9m-a/egress/requests', headers, { host, reason })
+  const asked = () => events.filter(e => e.action === 'egress.request')
+  it('1000 identical asks write one event; an allowed one, a 429 and a bad body none', async () => {
+    for (let i = 0; i < 1000; i++) expect((await ask(bearer('p9m_scoped'), 'api.example.org', `try ${i}`)).status).toBe(201)
+    await call(addEntries, 'POST', '/sandboxes/p9m-a/egress/entries', ALICE, { entries: [{ host: 'open.example.org' }] })
+    expect(await json(ask(bearer('p9m_scoped'), 'open.example.org'))).toMatchObject({ status: 'allowed' })
+    for (let i = 0; i < 25; i++) await ask(bearer('p9m_scoped'), `h${i}.example.org`)
+    expect((await ask(bearer('p9m_scoped'), 'h99.example.org')).status).toBe(429)
+    expect((await ask(bearer('p9m_scoped'), 'a b')).status).toBe(400)
+    await vi.waitFor(() => expect(asked()).toHaveLength(20))
+    expect(asked()[0]).toMatchObject({ outcome: 'ok', detail: { host: 'api.example.org', reason: 'try 0', by: 'api' } })
+  }, 60_000)
+  it('asked again after the owner refused it: a new event; at most 50 a day for a sandbox', async () => {
+    for (let i = 0; i < 60; i++) {
+      expect((await ask(bearer('p9m_scoped'), 'again.example.org', `reason ${i}`)).status).toBe(201)
+      await call(refuse, 'POST', '/sandboxes/p9m-a/egress/refuse', ALICE, { host: 'again.example.org' })
+    }
+    await vi.waitFor(() => expect(events.filter(e => e.action === 'egress.refuse')).toHaveLength(60))
+    expect(asked()).toHaveLength(50)
   })
 })
 

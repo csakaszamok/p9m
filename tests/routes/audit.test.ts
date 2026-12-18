@@ -168,6 +168,34 @@ describe('GET /sandboxes/[name]/audit', () => {
     expect((await (await get(sandboxLog, '/sandboxes/p9m-a/audit?ip=ip-of-admin', admin)).json()).events.map((e: AuditEvent) => e.seq)).toEqual([2])
   })
 
+  it("an admin's egress and lock events: to the owner only that an admin did it, no name, no address, not found by the name", async () => {
+    vi.stubEnv('USER_CONSOLE', 'true')
+    const boss = (action: string): EventInput => ({ ...sandboxEvent('p9m-a', 'a@x.test', 'boss@x.test', action), actor: { sub: 'boss@x.test', role: 'admin', via: 'session' } })
+    await record([boss('egress.allow'), boss('egress.remove'), boss('sandbox.lock'), boss('sandbox.unlock'), boss('sandbox.stop'), sandboxEvent('p9m-a', 'a@x.test', 'a@x.test', 'egress.allow')])
+    const token = userToken('a@x.test')
+    const shown = async (q = '') => ((await (await get(sandboxLog, `/sandboxes/p9m-a/audit${q}`, token)).json()) as { events: AuditEvent[] }).events
+    const all = await shown()
+    expect(JSON.stringify(all.filter(e => e.action !== 'sandbox.stop'))).not.toContain('boss@x.test')
+    // Other admin actions are as before: who, without the address
+    expect(all.map(e => [e.action, e.actor, e.ip])).toEqual([
+      ['egress.allow', { sub: 'a@x.test', role: 'user', via: 'token' }, 'ip-of-a@x.test'],
+      ['sandbox.stop', { sub: 'boss@x.test', role: 'admin', via: 'session' }, undefined],
+      ['sandbox.unlock', { role: 'admin' }, undefined],
+      ['sandbox.lock', { role: 'admin' }, undefined],
+      ['egress.remove', { role: 'admin' }, undefined],
+      ['egress.allow', { role: 'admin' }, undefined],
+    ])
+    // Nor found by the name
+    expect((await shown('?actor=boss@x.test')).map(e => e.action)).toEqual(['sandbox.stop'])
+    expect((await shown('?actor=boss&match=contains')).map(e => e.action)).toEqual(['sandbox.stop'])
+    // The admin sees who
+    const adminView = ((await (await get(sandboxLog, '/sandboxes/p9m-a/audit', admin)).json()) as { events: AuditEvent[] }).events
+    expect(adminView.filter(e => e.actor.sub === 'boss@x.test')).toHaveLength(5)
+    // The owner's browser session does not reach this route at all
+    expect((await get(sandboxLog, '/sandboxes/p9m-a/audit', session('a@x.test', 'user'))).status).toBe(403)
+    vi.stubEnv('USER_CONSOLE', '')
+  })
+
   it('after the name went to another owner, each sees only their own time; the admin sees all', async () => {
     await record([
       sandboxEvent('p9m-a', 'a@x.test', 'a@x.test'),

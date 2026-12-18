@@ -13,6 +13,24 @@ export interface AuditFilter {
   scope?: { kind: string; name: string; owner?: string }
 }
 
+/**
+ * What an admin did that a sandbox's owner is told only as "an admin": the lock and the outgoing rules (an owner sees
+ * by_admin there, never who). Other admin acts show who, as before.
+ */
+const ADMIN_UNNAMED = (action: string) => action.startsWith('egress.') || action === 'sandbox.lock' || action === 'sandbox.unlock'
+
+/** Whether this event's actor is hidden from `viewer`, a sandbox's owner who is not the admin. */
+export function unnamedFor(e: AuditEvent, viewer: string): boolean {
+  return e.actor.role === 'admin' && e.actor.sub.toLowerCase() !== viewer.toLowerCase() && ADMIN_UNNAMED(e.action)
+}
+
+/** The event as `viewer` sees it: an unnamed admin as the role only, without the address. */
+export function shownTo(e: AuditEvent, viewer: string): AuditEvent {
+  if (!unnamedFor(e, viewer)) return e
+  const { ip: _ip, ...rest } = e
+  return { ...rest, actor: { role: 'admin' } as AuditEvent['actor'] }
+}
+
 /** Looks at the log, which views=hide leaves out; an export is not one: the events leave the server */
 const VIEWS = ['audit.read', 'audit.verify', 'sandbox.audit.read']
 
@@ -127,6 +145,8 @@ export function matches(e: AuditEvent, f: AuditFilter): boolean {
   if (f.to && e.at > f.to) return false
   if (f.outcome && e.outcome !== f.outcome) return false
   if (f.views === 'hide' && e.outcome === 'ok' && VIEWS.includes(e.action) && !f.action?.toLowerCase().includes('audit')) return false
+  // An admin the owner is not told of is not found by who it was either
+  if (f.actor && f.scope?.owner !== undefined && unnamedFor(e, f.scope.owner)) return false
   if (f.match === 'contains') {
     return (!f.actor || contains(e.actor.sub, f.actor)) && (!f.action || contains(e.action, f.action)) &&
       (!f.ip || contains(e.ip, f.ip)) && (!f.target || contains(e.target?.name, f.target)) && (!f.owner || contains(e.target?.owner, f.owner))

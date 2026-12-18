@@ -21,7 +21,7 @@ vi.spyOn(os, 'networkInterfaces').mockReturnValue({
   eth1: [{ address: '10.214.0.2', netmask: '255.255.0.0', family: 'IPv4', mac: '02:42:0a:d6:00:02', internal: false, cidr: '10.214.0.2/16' }],
 })
 
-const { settings, writeSettings, policyOf, BASE_LIST } = await import('../../../services/egress/settings')
+const { settings, settingsProblem, writeSettings, policyOf, BASE_LIST } = await import('../../../services/egress/settings')
 const { writeState } = await import('../../../services/egress/state')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 const { METADATA_RANGE, parseTarget } = await import('../../../services/egress/addresses')
@@ -54,18 +54,42 @@ describe('settings', () => {
     writeSettings(valid)
     expect(settings()).toEqual(valid)
   })
-  it('a damaged file → the defaults with an empty base, and a log line', () => {
+  it('a damaged file: the settings read last stay in force, marked damaged, with a log line; saving repairs it', () => {
+    writeSettings({ ...valid, ownersMayMonitor: false })
+    expect(settings()).toEqual({ ...valid, ownersMayMonitor: false })
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const texts = ['not json', JSON.stringify({ ...valid, newMode: 'open' }), JSON.stringify({ ...valid, never: ['2001:db8::1'] }),
-      JSON.stringify({ ...valid, never: ['evil.com:443'] }), JSON.stringify({ ...valid, base: ['a b'] }), JSON.stringify({ ...valid, base: 'x' })]
-    for (const [i, text] of texts.entries()) {
-      fs.mkdirSync(path.dirname(file), { recursive: true })
+      JSON.stringify({ ...valid, never: ['evil.com:443'] }), JSON.stringify({ ...valid, base: ['a b'] }), JSON.stringify({ ...valid, base: 'x' }),
+      JSON.stringify({ ...valid, never: [], ownersMayMonitor: true })]
+    for (const [i, text] of texts.slice(0, -1).entries()) {
       fs.writeFileSync(file, text + ' '.repeat(i)) // a new size each time: never the one read before
       log.mockClear()
-      expect(settings(), text).toEqual({ base: [], never: [], newMode: 'block', ownersMayMonitor: true })
+      expect(settings(), text).toEqual({ ...valid, ownersMayMonitor: false, damaged: true })
+      expect(settingsProblem(), text).toMatch(/damaged.*the settings read last are in force/)
+      expect(policyOf('p9m-a').never, text).toContain('evil.com')
       expect(log, text).toHaveBeenCalledWith(expect.stringContaining('egress.json'))
     }
     log.mockRestore()
+    writeSettings(valid)
+    expect(settings()).toEqual(valid)
+    expect(settingsProblem()).toBeNull()
+  })
+  it('a start with a damaged file: every sandbox is refused everything until it is saved', async () => {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, 'not json')
+    vi.resetModules()
+    const fresh = await import('../../../services/egress/settings')
+    const { decide: decideFresh, neverBroken } = await import('../../../services/egress/decide')
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    writeState('p9m-a', { mode: 'monitor', baseList: true, gateway: true, entries: [] })
+    expect(fresh.settings()).toEqual({ base: [], never: [], newMode: 'block', ownersMayMonitor: false, damaged: true })
+    expect(fresh.settingsProblem()).toMatch(/every connection of every sandbox is refused/)
+    expect(neverBroken(fresh.policyOf('p9m-a').never)).toBe(true)
+    expect(decideFresh({ ip: '93.184.216.34', port: 443, names: [] }, fresh.policyOf('p9m-a'), new Date())).toMatchObject({ pass: false })
+    log.mockRestore()
+    fresh.writeSettings(valid)
+    expect(fresh.settingsProblem()).toBeNull()
+    expect(fresh.policyOf('p9m-a').mode).toBe('monitor')
   })
   it('refuses to write a never or base entry that is not one, naming it', () => {
     expect(() => writeSettings({ ...valid, never: ['2001:db8::1'] })).toThrow(/2001:db8::1/)

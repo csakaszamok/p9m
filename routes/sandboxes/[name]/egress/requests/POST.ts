@@ -18,6 +18,7 @@ export const openapi = {
     401: { description: 'Unauthorized' },
     404: { description: 'Sandbox not found' },
     409: { description: "The sandbox's outgoing traffic is not filtered" },
+    503: { description: 'The outgoing traffic settings are damaged: nothing can be changed until the admin saves them' },
     429: { description: 'Too many requests are open: wait for the owner to answer them' },
   },
 }

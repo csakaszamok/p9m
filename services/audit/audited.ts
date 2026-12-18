@@ -45,7 +45,7 @@ export function audited<H extends Handler>(route: string, handler: H): (req: Req
     const scratch: AuditScratch = { detail: {} }
     // A thrown error (no status) is always recorded; a status only when the entry's only() wants it
     const done = (status?: number): void => {
-      if (status === undefined || wanted(entry, status, req)) write(entry, req, scratch, actor, status, target())
+      if (status === undefined || (!scratch.skip && wanted(entry, status, req))) write(entry, req, scratch, actor, status, target())
     }
     let out: Response | Promise<Response>
     try {

@@ -9,7 +9,7 @@ export const openapi = {
   tags: ['settings'],
   security: [{ bearerAuth: [] }],
   responses: {
-    200: { description: 'Array of { sandbox, owner, host, port?, count, first, last, needs, asked?, folded? }' },
+    200: { description: '{ waiting: the newest 1000 of { sandbox, owner, host, port?, count, first, last, needs, asked?, folded? }, more: whether there are others }' },
     401: { description: 'Unauthorized' },
     403: { description: "Not the admin's browser session" },
   },

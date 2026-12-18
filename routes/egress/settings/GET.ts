@@ -5,7 +5,7 @@ import { audited } from '../../../services/audit/audited'
 export const openapi = {
   mcp: false,
   summary: "The admin's limits for outgoing traffic (the admin, signed in in the web UI)",
-  description: 'base: allowed for every sandbox in block mode; never: what nobody can allow (the admin\'s own); fixed_never: the ranges always on it (the metadata range, the sandboxes\' and Purgatorium\'s networks); new_mode: the mode of a new sandbox; owners_may_monitor. problem: only when the never list cannot be read.',
+  description: 'base: allowed for every sandbox in block mode; never: what nobody can allow (the admin\'s own); fixed_never: the ranges always on it (the metadata range, the sandboxes\' and Purgatorium\'s networks); new_mode: the mode of a new sandbox; owners_may_monitor. problem: only when the settings file is damaged (what is shown is what is in force meanwhile: the settings read last, or nothing open at all) or the never list cannot be read.',
   tags: ['settings'],
   security: [{ bearerAuth: [] }],
   responses: {

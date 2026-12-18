@@ -155,14 +155,16 @@ export const ACTIONS: Record<string, ActionEntry> = {
 
   // Outgoing traffic (the egress firewall); egress.blocked is written by the gateway's refusals (OTHER_ACTIONS)
   'GET sandboxes/[name]/egress': off("a sandbox's outgoing rules, what was refused and where it talked to: names and counts, no secret"),
+  // entries: their count first, then the list (cut at 512 characters)
   'POST sandboxes/[name]/egress/entries': { action: 'egress.allow', target: sandbox, detail: ['entries', 'for'] },
   'DELETE sandboxes/[name]/egress/entries': { action: 'egress.remove', target: sandbox, detail: ['host'] },
   'POST sandboxes/[name]/egress/refuse': { action: 'egress.refuse', target: sandbox, detail: ['host'] },
   'PATCH sandboxes/[name]/egress': { action: 'egress.mode', target: sandbox, detail: ['mode', 'base_list', 'private_open'] },
-  // reason: as the waiting list keeps it (cleaned, at most 200 characters), never read as anything but text
-  'POST sandboxes/[name]/egress/requests': { action: 'egress.request', target: sandbox, detail: ['host', 'reason'] },
+  // Only a new request (the handler skips the rest), at most 50 a day for a sandbox; reason: as the waiting list keeps
+  // it (cleaned, at most 200 characters), never read as anything but text. Asks from inside are written by audit.ts
+  'POST sandboxes/[name]/egress/requests': { action: 'egress.request', target: sandbox, detail: ['host', 'reason', 'by'] },
   'GET egress/settings': off("the admin's limits for outgoing traffic: lists of names and ranges, no secret"),
-  // never: the admin's own list as it is now; base: how many
+  // never: the admin's own list as it is now, its count first (a detail is cut at 512 characters); base: how many
   'PUT egress/settings': { action: 'egress.settings', detail: ['base', 'never', 'new_mode', 'owners_may_monitor'] },
   'GET egress/waiting': off("a poll: what waits for an admin's decision, names and counts, no secret"),
 

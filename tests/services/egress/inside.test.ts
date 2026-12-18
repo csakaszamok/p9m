@@ -10,6 +10,8 @@ vi.stubEnv('SANDBOXES_DIR', path.join(root, 'sandboxes'))
 vi.stubEnv('EGRESS_SETTINGS_FILE', path.join(root, 'egress.json'))
 vi.stubEnv('EGRESS_SEEN_DIR', path.join(root, 'seen'))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+const events = vi.hoisted(() => [] as Array<{ action: string; channel: string; actor: { sub: string }; target?: { name: string }; detail?: Record<string, unknown> }>)
+vi.mock('../../../services/audit/index', () => ({ recordEvent: vi.fn(async (e: (typeof events)[number]) => { events.push(e); return null }) }))
 
 const { insideServer } = await import('../../../services/egress/inside')
 const seen = await import('../../../services/egress/seen')
@@ -45,6 +47,18 @@ beforeEach(() => {
 })
 
 const post = (body: string) => fetch(`${base}/requests`, { method: 'POST', body, headers: { 'content-type': 'application/json' } })
+
+describe('egress.request from inside', () => {
+  it('written once for a new request, as the system with by: inside; not for a repeat, an allowed one or a 429', async () => {
+    events.length = 0
+    for (let i = 0; i < 100; i++) expect((await post(JSON.stringify({ host: 'npm.example.org', reason: `try ${i}` }))).status).toBe(201)
+    await post(JSON.stringify({ host: 'secret-rule.example.com', reason: 'x' }))
+    for (let i = 0; i < 30; i++) await post(JSON.stringify({ host: `h${i}.example.org`, reason: 'x' }))
+    const asked = events.filter(e => e.action === 'egress.request')
+    expect(asked).toHaveLength(20)
+    expect(asked[0]).toMatchObject({ channel: 'system', actor: { sub: 'system' }, target: { name: S }, detail: { host: 'npm.example.org', reason: 'try 0', by: 'inside' } })
+  })
+})
 
 describe('GET / and /requests', () => {
   it("the last 50 refusals of this sandbox only, and how to ask; nothing about rules", async () => {

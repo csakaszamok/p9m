@@ -52,33 +52,56 @@ function checked(s: unknown): EgressSettings {
   return { base: listOf('base', x.base), never: listOf('never', x.never), newMode: x.newMode, ownersMayMonitor: x.ownersMayMonitor }
 }
 
-// Read again only when the file changed; with the base list as targets, for policyOf
-let cache: { key: string; settings: EgressSettings; base: Target[] } | null = null
+// Read again only when the file changed; with the base list as targets, for policyOf. damaged: why the file could not
+// be read; closed: nothing good was read before it, so every sandbox is refused everything
+interface Current { key: string; settings: EgressSettings; base: Target[]; damaged: string | null; closed: boolean }
+let cache: Current | null = null
+/** The settings this process last read whole: they stay in force while the file is damaged */
+let lastGood: EgressSettings | null = null
 
-function current(): { settings: EgressSettings; base: Target[] } {
+/** In force while the file is damaged and nothing good was read before: no list, no owner's monitor (and policyOf: CLOSED) */
+const closedSettings = (): EgressSettings => ({ base: [], never: [], newMode: 'block', ownersMayMonitor: false })
+
+/**
+ * A damaged file (not JSON, not the shape, an entry writeSettings would refuse) opens nothing the admin closed: the
+ * settings read last stay in force; without any (a start with a damaged file) every sandbox is refused everything. It
+ * is not the defaults, as the plan once said: their empty never list and owners' monitor would open what the admin
+ * closed. Saving the settings again repairs it.
+ */
+function current(): Current {
   let st: fs.Stats | null = null
   try { st = fs.statSync(file()) } catch { /* no file: the defaults */ }
   const key = st ? `${file()}:${st.ino}:${st.size}:${st.mtimeMs}` : `${file()}:none`
   if (cache?.key === key) return cache
-  let s: EgressSettings
+  let s: EgressSettings, damaged: string | null = null
   if (!st) s = defaults()
   else {
     try {
       if (!st.isFile() || st.size > MAX_FILE) throw new Error(`not a file of at most ${MAX_FILE} bytes`)
       s = checked(JSON.parse(fs.readFileSync(file(), 'utf8')))
     } catch (err) {
-      // A damaged file opens nothing: the defaults, without the base list
-      console.error(`[egress] ${file()} is damaged (${err instanceof Error ? err.message : err}): using the defaults with an empty base list until it is saved again`)
-      s = { ...defaults(), base: [] }
+      damaged = err instanceof Error ? err.message : String(err)
+      console.error(`[egress] ${file()} is damaged (${damaged}): ${lastGood ? 'the settings read last stay in force' : 'every connection of every sandbox is refused'} until it is saved again (Settings → Outgoing traffic)`)
+      s = lastGood ?? closedSettings()
     }
   }
+  if (!damaged) lastGood = s
   // Shared by every policyOf: frozen, so that no caller can change what the next one gets
-  cache = { key, settings: s, base: Object.freeze(s.base.map(b => Object.freeze(parseTarget(b)!))) as Target[] }
+  cache = { key, settings: s, base: Object.freeze(s.base.map(b => Object.freeze(parseTarget(b)!))) as Target[], damaged, closed: damaged !== null && s !== lastGood }
   return cache
 }
 
-export function settings(): EgressSettings {
-  return structuredClone(current().settings)
+/** What is in force; damaged: true while data/egress.json cannot be read (see settingsProblem). */
+export function settings(): EgressSettings & { damaged?: true } {
+  const c = current()
+  return { ...structuredClone(c.settings), ...(c.damaged ? { damaged: true as const } : {}) }
+}
+
+/** null, or what is wrong with data/egress.json and what is in force meanwhile, in plain words. */
+export function settingsProblem(): string | null {
+  const c = current()
+  if (!c.damaged) return null
+  return `The outgoing traffic settings (${file()}) are damaged (${c.damaged}): ${c.closed ? 'every connection of every sandbox is refused' : 'the settings read last are in force'} until they are saved again in Settings → Outgoing traffic. No rule can be changed meanwhile.`
 }
 
 /** Throws, naming the entry, for anything decide could not read. */
@@ -87,6 +110,8 @@ export function writeSettings(s: EgressSettings): void {
   // Where the sandboxes may talk to: for Purgatorium only
   fs.mkdirSync(path.dirname(file()), { recursive: true, mode: 0o700 })
   writeSandboxFileAtomic(path.dirname(file()), path.basename(file()), JSON.stringify(settings, null, 2), 0o600)
+  // What was written is good: it stays in force should the file be damaged before it is read again
+  lastGood = settings
   cache = null
 }
 
@@ -157,7 +182,8 @@ const unreadable = new Set<string>()
  */
 export function policyOf(name: string, hostRanges: string[] = []): Policy {
   try {
-    const { settings: s, base } = current()
+    const { settings: s, base, closed } = current()
+    if (closed) return CLOSED
     const state = cachedState(name)
     const never = [...new Set([...fixedNever(), ...s.never])]
     return {

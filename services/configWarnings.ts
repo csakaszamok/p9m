@@ -8,6 +8,7 @@ import { parseSyslogUrl } from './audit/syslog'
 import { modeOf } from './dockerFilter/p9mProxy'
 import { isAddress, parseTarget } from './egress/addresses'
 import { egressNet } from './egress/gateways'
+import { settingsProblem } from './egress/settings'
 
 /**
  * Local-dev defaults that must not survive into a publicly reachable
@@ -113,4 +114,10 @@ export function egressWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
   })
   if (bad.length) warnings.push(`WARNING: HOST_ADDRESSES: left out, not an IPv4 address or range without a port: ${bad.join(', ')}. They are not kept for the admin: an owner could allow such an address of the host like any other.`)
   return warnings
+}
+
+/** data/egress.json that cannot be read: what is in force meanwhile, and that nothing can be changed until it is saved. */
+export function egressSettingsWarnings(): string[] {
+  const problem = settingsProblem()
+  return problem ? [`WARNING: ${problem}`] : []
 }
