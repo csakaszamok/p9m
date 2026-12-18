@@ -1,6 +1,8 @@
 // The page where a sandbox's owner, who has no panel, sees and changes its outgoing traffic (GET
 // /sandboxes/:name/egress-page, and its four forms: POST …/egress-page/allow, remove, refuse, mode). As lock-page: the
 // owner's browser session only, from this site. Every host and reason on it comes from the sandbox: escaped.
+import path from 'node:path'
+import { createRequire } from 'node:module'
 import { escapeHtml, pageSession } from './layout'
 import { activatePage } from './activatePage'
 import { crossSite, ownedBy } from './copyConsentPage'
@@ -15,13 +17,10 @@ const HEADING = 'Outgoing traffic'
 const REASON = 200
 const BODY_MAX = 16 * 1024
 
-/** What is and is not in force when the sandbox is not filtered (ui/egress.js says the same: a test holds them together) */
-export const FILTERED: Record<Exclude<EgressView['filtered'], 'yes'>, string> = {
-  'no-gateway': 'An admin took this sandbox off the gateway: its outgoing traffic is not filtered at all, everything gets out, and nothing here is in force.',
-  off: 'Outgoing traffic is not filtered on this server: everything gets out, and nothing here is in force.',
-  'not-yet': 'This sandbox was made before outgoing traffic was filtered, and has not been moved over yet: everything gets out for now.',
-  runtime: "This sandbox's runtime has no gateway: its outgoing traffic is not filtered, and everything gets out.",
-}
+/** The tab's words (ui/egress.js), one source for both: why it is not filtered, and what to do about a needs-an-admin line */
+interface TabWords { FILTERED: Record<Exclude<EgressView['filtered'], 'yes'>, string>; ASK_TEXT: string }
+const words = createRequire(path.join(process.cwd(), 'ui', 'egress.js'))('./egress.js') as TabWords
+export const { FILTERED, ASK_TEXT } = words
 
 // Not 404: Traefik puts its own not-found page in place of every 404
 export const notOwner = () => activatePage('<p class="error">Only the owner of this sandbox can see and change its outgoing traffic here.</p>', 403, HEADING)
@@ -38,7 +37,7 @@ function ago(iso: string): string {
 /** The page's forms post to the sandbox's own address: its name as the router gave it, encoded */
 function forms(name: string) {
   const to = (act: string) => `/sandboxes/${encodeURIComponent(name)}/egress-page/${act}`
-  const hidden = (t: Target) => `<input type="hidden" name="host" value="${escapeHtml(t.host)}">${t.port === undefined ? '' : `<input type="hidden" name="port" value="${t.port}">`}`
+  const hidden = (t: Target) => `<input type="hidden" name="host" value="${escapeHtml(t.host)}">${t.port === undefined ? '' : `<input type="hidden" name="port" value="${escapeHtml(String(Number(t.port)))}">`}`
   const port = '<input name="port" type="number" min="1" max="65535" placeholder="80 and 443" aria-label="Port (empty: 80 and 443)">'
   return {
     allow: (t: Target) => `<form method="post" action="${to('allow')}">${hidden(t)}${t.port === undefined ? port : ''}<button>Allow</button> <button name="for" value="1h">1 hour</button></form>`,
@@ -51,11 +50,11 @@ function forms(name: string) {
 
 function waitingLine(w: Waiting, v: EgressView, f: ReturnType<typeof forms>): string {
   const asked = w.asked ? `<br><span class="muted">${w.asked.by === 'api' ? 'asked over the API' : 'asked from inside the sandbox'}: “${escapeHtml(cut(w.asked.reason))}”</span>` : ''
-  const folded = w.folded !== undefined ? ` <span class="muted">${w.folded} names under it</span>` : ''
+  const folded = w.folded !== undefined ? ` <span class="muted">${escapeHtml(String(Number(w.folded)))} names under it</span>` : ''
   const open = w.needs === 'admin' && !v.may.admin
-    ? '<p><span class="egress-needs">needs an admin</span> <span class="muted">Ask your admin: only an admin can allow it.</span></p>'
+    ? `<p><span class="egress-needs">needs an admin</span> <span class="muted">${escapeHtml(ASK_TEXT)}</span></p>`
     : w.folded === undefined ? f.allow(w) : ''
-  return `<li><code>${escapeHtml(text(w))}</code> ${w.count}× · ${ago(w.last)}${folded}${asked}${open}${f.refuse(w)}</li>`
+  return `<li><code>${escapeHtml(text(w))}</code> ${escapeHtml(String(Number(w.count)))}× · ${ago(w.last)}${folded}${asked}${open}${f.refuse(w)}</li>`
 }
 
 /** The page: the rules of a sandbox its owner (the session) sees; a note (what was done) or an error above them. */
@@ -76,7 +75,7 @@ export function egressPageBody(name: string, v: EgressView, said: { note?: strin
   const left = (until: string) => `${Math.max(1, Math.ceil((Date.parse(until) - Date.now()) / 60000))} minutes left`
   const entries = v.entries.map(e => `<li><code>${escapeHtml(text(e))}</code> <span class="muted">${e.until ? left(e.until) : 'until removed'}${e.by_admin ? ' · by an admin' : ''}</span>${!e.by_admin || v.may.admin ? f.remove(e) : ''}</li>`)
   const base = `<p>Base list (${v.base_list.entries.length}): ${v.base_list.on ? 'on' : 'off'} <span class="muted">(allowed for every sandbox in block mode, set by the admin)</span></p>${f.mode('base_list', v.base_list.on ? 'off' : 'on', v.base_list.on ? 'Turn the base list off' : 'Turn the base list on')}`
-  const where = v.destinations.length ? `<ul class="egress-list">${v.destinations.map(d => `<li><code>${escapeHtml(text(d))}</code> <span class="muted">${d.connections} connections</span></li>`).join('')}</ul>` : '<p class="muted">Nothing yet.</p>'
+  const where = v.destinations.length ? `<ul class="egress-list">${v.destinations.map(d => `<li><code>${escapeHtml(text(d))}</code> <span class="muted">${escapeHtml(String(Number(d.connections)))} connections</span></li>`).join('')}</ul>` : '<p class="muted">Nothing yet.</p>'
   return `${top}${mode}
   <h2>Waiting (${v.waiting.length})</h2>${waiting}
   <h2>Allowed here</h2>${entries.length ? `<ul class="egress-list">${entries.join('')}</ul>` : '<p class="muted">Nothing allowed here yet.</p>'}${base}

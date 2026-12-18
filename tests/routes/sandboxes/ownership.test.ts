@@ -103,6 +103,11 @@ describe('sandbox ownership', () => {
     expect(sleepTimes).not.toHaveBeenCalled()
   })
 
+  it("links the owner's own pages: its lock and its outgoing traffic, on the users' address", async () => {
+    const body = await (await get(r('/sandboxes/p9m-a1'))).json()
+    expect(body.lock_page).toMatch(/\/sandboxes\/p9m-a1\/lock-page$/)
+    expect(body.egress_page).toBe(body.lock_page.replace(/lock-page$/, 'egress-page'))
+  })
   it('lists the TLS TCP addresses of a running sandbox', async () => {
     const body = await (await get(r('/sandboxes/p9m-a1'))).json()
     expect(body.tcp_urls).toEqual(['p9m-a1-db-port5432-tcp.lvh.me:443'])

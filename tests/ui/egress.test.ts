@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { createRequire } from 'module'
+import fs from 'node:fs'
+import path from 'node:path'
 import { PRIVATE_RANGES } from '../../services/egress/addresses'
 const E = createRequire(import.meta.url)('../../ui/egress.js')
 const P = createRequire(import.meta.url)('../../ui/panel.js')
@@ -32,7 +34,9 @@ const view = (over: Record<string, unknown> = {}) => ({
   may: OWNER,
   ...over,
 })
-const tab = (v: Record<string, unknown>, ctx: Record<string, unknown> = {}) => E.egressTab(v, { ...owner, ...ctx })
+/** The HTML without its break points (<wbr> after a host's dots and hyphens), to read it as text */
+const plain = (html: string) => html.replace(/<wbr>/g, '')
+const tab = (v: Record<string, unknown>, ctx: Record<string, unknown> = {}) => plain(E.egressTab(v, { ...owner, ...ctx }))
 /** The waiting line of one host, as HTML */
 const lineOf = (html: string, host: string) => {
   const m = new RegExp(`<tr[^>]*data-egress-line[^>]*>(?:(?!</tr>)[\\s\\S])*?${host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s\\S]*?</tr>`).exec(html)
@@ -116,7 +120,7 @@ describe('the Outgoing tab, as the spec sketches it', () => {
       for (const m of html.matchAll(/data-host="([^"]*)"/g)) expect(m[1]).toBe('a&quot;b&#39;c&lt;d&gt;.test')
     }
     expect(E.allowDialog({ host: HOSTILE_HOST })).not.toContain(HOSTILE_HOST)
-    expect(E.listDialog([{ host: HOSTILE_HOST, port: 443 }])).not.toContain(HOSTILE_HOST)
+    expect(plain(E.listDialog({ allow: [{ host: HOSTILE_HOST, port: 443 }], admin: [{ host: HOSTILE_HOST }] }))).not.toContain(HOSTILE_HOST)
   })
   it('a reason is cut at 200 characters', () => {
     const long = 'x'.repeat(500)
@@ -157,15 +161,17 @@ describe('the Outgoing tab, as the spec sketches it', () => {
     expect(['10.1.2.3', '172.31.255.255', '192.168.0.0/24', '100.64.0.1', '127.0.0.1', '169.254.169.254'].filter(E.isPrivate)).toHaveLength(6)
     expect(['172.32.0.1', '8.8.8.8', 'github.com', '100.128.0.1', '300.1.1.1'].filter(E.isPrivate)).toEqual([])
   })
-  it('Make these the allow list lists the entries before it saves: an owner\'s without the private ones', () => {
-    const v = view({ mode: 'monitor' })
-    expect(E.listEntries(v)).toEqual([{ host: 'github.com', port: 443 }, { host: 'api.anthropic.com', port: 443 }])
-    expect(E.listEntries({ ...v, may: ADMIN })).toEqual([{ host: 'github.com', port: 443 }, { host: '192.168.5.5', port: 5432 }, { host: 'api.anthropic.com', port: 443 }])
-    const dlg = E.listDialog(E.listEntries(v))
-    expect(dlg).toContain('github.com:443')
-    expect(dlg).toContain('api.anthropic.com:443')
-    expect(dlg).not.toContain('192.168.5.5')
-    expect(dlg).toMatch(/switch(es)? to block/i)
+  it('Make these the allow list lists the entries before it saves; for an owner what needs an admin apart', () => {
+    // 203.0.113.9:5432 is public, but the waiting list says only an admin can open it (the host's own address)
+    const v = view({ mode: 'monitor', waiting: [{ host: '203.0.113.9', port: 5432, count: 1, first: at(1), last: at(1), needs: 'admin' }],
+      destinations: [...view().destinations, { host: '203.0.113.9', port: 5432, first: at(1), last: at(1), connections: 1, sent: 1, received: 1 }] })
+    expect(E.listPlan(v)).toEqual({ allow: [{ host: 'github.com', port: 443 }, { host: 'api.anthropic.com', port: 443 }], admin: [{ host: '192.168.5.5', port: 5432 }, { host: '203.0.113.9', port: 5432 }] })
+    expect(E.listPlan({ ...v, may: ADMIN }).admin).toEqual([])
+    expect(E.listPlan({ ...v, may: ADMIN }).allow).toHaveLength(4)
+    const dlg = plain(E.listDialog(E.listPlan(v)))
+    expect(dlg).toMatch(/will be allowed[\s\S]*github\.com:443[\s\S]*api\.anthropic\.com:443[\s\S]*needs an admin[\s\S]*192\.168\.5\.5:5432[\s\S]*203\.0\.113\.9:5432/)
+    expect(dlg).toMatch(/switches to block/i)
+    expect(dlg).toContain('the mode stays')
   })
   it('the mode: a switch with words, Monitor only where it may be chosen', () => {
     const html = tab(view())
@@ -291,7 +297,7 @@ describe('the notice when more addresses wait', () => {
 describe("the admin's page", () => {
   const settings = { base: ['registry.npmjs.org', 'github.com:22'], never: ['evil.test'], fixed_never: ['169.254.0.0/16', '10.214.0.0/16'], new_mode: 'block', owners_may_monitor: true }
   const waiting = { waiting: [{ sandbox: 'p9m-shop', owner: 'ann@x.test', ...db, asked: { reason: HOSTILE_REASON, by: 'inside', at: at(1) } }, { sandbox: 'p9m-web', owner: 'bo@x.test', ...npm, host: HOSTILE_HOST, needs: 'admin' }], more: false }
-  const page = (s: Record<string, unknown> = settings, w: Record<string, unknown> = waiting) => E.settingsForm(s, w, owner)
+  const page = (s: Record<string, unknown> = settings, w: Record<string, unknown> = waiting) => plain(E.settingsForm(s, w, owner))
   it('what waits for an admin, from every sandbox, with the sandbox\'s name and Allow', () => {
     const html = page()
     expect(html).toContain('Waiting for an admin (2)')
@@ -349,5 +355,127 @@ describe('the panel', () => {
     expect(P.TABS).toContainEqual(['egress', 'Outgoing'])
     expect(P.tabsOf({ simple: true }).map(([id]: string[]) => id)).toEqual(['apps', 'egress', 'settings'])
     expect(P.renderPanel(s, ctx)).toMatch(/data-tabpanel="egress"[^>]*><div data-egress><p class="muted">Loading…<\/p><\/div>/)
+  })
+})
+
+describe('Make these the allow list: saving', () => {
+  /** A server as POST entries is: a whole batch refused at its first bad entry, named as the server writes it */
+  function server(bad: (h: string) => boolean, opts: { rename?: (h: string) => string; failAt?: number } = {}) {
+    const kept: string[] = [], calls: number[] = []
+    const save = async (batch: Array<{ host: string; port?: number }>) => {
+      calls.push(batch.length)
+      if (opts.failAt !== undefined && calls.length === opts.failAt) throw Object.assign(new Error('The outgoing traffic settings are damaged'), { status: 503, body: {} })
+      const b = batch.find(x => bad(x.host))
+      if (b) throw Object.assign(new Error('An admin must allow this'), { status: 403, body: { host: opts.rename ? opts.rename(b.host) : b.host, port: b.port } })
+      kept.push(...batch.map(x => x.host))
+    }
+    return { save, kept, calls }
+  }
+  const sixty = Array.from({ length: 60 }, (_, i) => ({ host: `h${i}.example`, port: 443 }))
+  it('25 refused among 60: the other 35 are saved, the 25 named with why, the mode not switched, the calls bounded', async () => {
+    const bad = new Set(sixty.filter((_, i) => i % 12 < 5).map(x => x.host))
+    expect(bad.size).toBe(25)
+    const s = server(h => bad.has(h))
+    const r = await E.saveList(sixty, s.save)
+    expect(r.saved.map((x: { host: string }) => x.host).sort()).toEqual(sixty.map(x => x.host).filter(h => !bad.has(h)).sort())
+    expect(r.failed.map((f: { entry: { host: string } }) => f.entry.host).sort()).toEqual([...bad].sort())
+    expect(r.failed[0].reason).toBe('An admin must allow this')
+    expect(E.listSaved(r)).toBe(false)
+    expect(s.calls.length).toBeLessThan(80)
+    expect(E.listNote(r)).toMatch(/^Still in monitor mode: not all could be allowed\. Refused: h0\.example:443 \(An admin must allow this\)/)
+  })
+  it('a host the server names otherwise (normalised): one at a time, nothing lost', async () => {
+    const entries = [{ host: 'Ok.Example.', port: 443 }, { host: 'bücher.example', port: 443 }, { host: 'fine.example', port: 443 }]
+    const s = server(h => h.startsWith('bü'), { rename: () => 'xn--bcher-kva.example' })
+    const r = await E.saveList(entries, s.save)
+    expect(r.saved).toEqual([entries[0], entries[2]])
+    expect(r.failed).toEqual([{ entry: entries[1], reason: 'An admin must allow this' }])
+    // Case and a trailing dot are the same host: it is matched and taken out at once
+    const t = server(h => h === 'Bad.Example.', { rename: () => 'bad.example' })
+    const r2 = await E.saveList([{ host: 'Bad.Example.', port: 443 }, { host: 'ok.example', port: 443 }], t.save)
+    expect(r2.failed.map((f: { entry: { host: string } }) => f.entry.host)).toEqual(['Bad.Example.'])
+    expect(t.calls).toEqual([2, 1])
+  })
+  it('a 503 midway stops it: error said, the mode not switched', async () => {
+    const s = server(h => h === 'h3.example', { failAt: 2 })
+    const r = await E.saveList(sixty, s.save)
+    expect(r.error).toBe('The outgoing traffic settings are damaged')
+    expect(E.listSaved(r)).toBe(false)
+    expect(E.listNote(r)).toMatch(/^Still in monitor mode: saving stopped \(The outgoing traffic settings are damaged\)/)
+  })
+  it('all saved, in batches of 200: then the mode may switch', async () => {
+    const many = Array.from({ length: 450 }, (_, i) => ({ host: `n${i}.example`, port: 443 }))
+    const s = server(() => false)
+    const r = await E.saveList(many, s.save)
+    expect(s.calls).toEqual([200, 200, 50])
+    expect(E.listSaved(r)).toBe(true)
+  })
+})
+
+describe('a poll keeps the tab as it is', () => {
+  it('numbers changing is not a new shape; a line, an entry, the mode, a reason are', () => {
+    const v = view()
+    const busier = { ...v, waiting: v.waiting.map(w => ({ ...w, count: w.count + 5, last: at(0) })), destinations: v.destinations.map(d => ({ ...d, connections: d.connections + 1, received: d.received + 9e6 })) }
+    expect(E.shapeOf(busier)).toBe(E.shapeOf(v))
+    expect(E.shapeOf({ ...v, waiting: [...v.waiting, folded] })).not.toBe(E.shapeOf(v))
+    expect(E.shapeOf({ ...v, entries: [] })).not.toBe(E.shapeOf(v))
+    expect(E.shapeOf({ ...v, mode: 'monitor' })).not.toBe(E.shapeOf(v))
+    expect(E.shapeOf({ ...v, waiting: [{ ...npm, asked: { ...npm.asked, reason: 'other' } }, db] })).not.toBe(E.shapeOf(v))
+  })
+  it('the numbers a poll changes are keyed cells, the same in both drawings', () => {
+    const keys = (h: string) => [...h.matchAll(/data-egress-live="([^"]*)"/g)].map(m => m[1])
+    const a = E.egressTab(view(), owner), b = E.egressTab({ ...view(), waiting: view().waiting.map(w => ({ ...w, count: 99 })) }, owner)
+    expect(keys(a)).toEqual(keys(b))
+    expect(keys(a)).toContain('w|registry.example.org||count')
+    expect(keys(a)).toContain('d|github.com|443|connections')
+    expect(b).toMatch(/data-egress-live="w\|registry\.example\.org\|\|count">99×</)
+  })
+  it('a control has the same key in every drawing, and its own', () => {
+    const datasets = (h: string) => [...h.matchAll(/<(?:button|input)[^>]*data-egress-act[^>]*>/g)].map(m => ({
+      egressAct: /data-egress-act="([^"]*)"/.exec(m[0])![1], host: /data-host="([^"]*)"/.exec(m[0])?.[1], port: /data-port="([^"]*)"/.exec(m[0])?.[1], mode: /data-mode="([^"]*)"/.exec(m[0])?.[1] }))
+    const ks = datasets(E.egressTab(view(), owner)).map(E.controlKey)
+    expect(new Set(ks).size).toBe(ks.length)
+    expect(datasets(E.egressTab({ ...view(), waiting: view().waiting.map(w => ({ ...w, count: 7 })) }, owner)).map(E.controlKey)).toEqual(ks)
+    expect(E.controlKey({ egressAct: 'allow', host: 'a.test' })).not.toBe(E.controlKey({ egressAct: 'allow', host: 'a.test', port: '8443' }))
+  })
+  it('the base list keeps its open state over a redraw (a key), and a message has a Dismiss', () => {
+    expect(E.egressTab(view(), owner)).toContain('<details class="egress-base" data-egress-keep="base">')
+    expect(E.egressTab(view(), { ...owner, error: 'x' })).toMatch(/data-egress-act="dismiss"/)
+    expect(E.egressTab(view(), owner)).not.toMatch(/data-egress-act="dismiss"/)
+  })
+  it('a host breaks only after its dots and hyphens', () => {
+    const html = E.egressTab(view({ waiting: [{ ...npm, host: 'a-very-long-name.example.org' }] }), owner)
+    expect(html).toContain('<code>a-<wbr>very-<wbr>long-<wbr>name.<wbr>example.<wbr>org</code>')
+  })
+})
+
+describe('the notice: what it remembers, and each poll', () => {
+  const lines = (...hosts: string[]) => hosts.map(h => ({ host: h, count: 1, first: at(1), last: at(1), needs: 'owner' }))
+  it('remembers only the lines still on the lists', () => {
+    const k = E.noticeKeeper(0)
+    k.offer('p9m-a', 'a', lines(...Array.from({ length: 200 }, (_, i) => `x${i}.test`)))
+    k.offer('p9m-a', 'a', lines('y.test'))
+    expect(k.size()).toBe(1)
+    for (let i = 0; i < 600; i++) k.see(`p9m-s${i}`, lines('z.test'))
+    expect(k.size()).toBeLessThanOrEqual(501)
+  })
+  it('the first poll is the baseline; at most five sandboxes asked a poll, the rest at the next', () => {
+    const list = Array.from({ length: 7 }, (_, i) => ({ name: `p9m-${i}`, owner: 'me', egress: { mode: 'block', waiting: 3 } }))
+    const first = E.noticePlan(null, list, 'me')
+    expect(first.fetch).toEqual([])
+    const grownList = list.map(s => ({ ...s, egress: { mode: 'block', waiting: 4 } }))
+    const second = E.noticePlan(first.counts, grownList, 'me')
+    expect(second.fetch).toEqual(['p9m-0', 'p9m-1', 'p9m-2', 'p9m-3', 'p9m-4'])
+    expect(E.noticePlan(second.counts, grownList, 'me').fetch).toEqual(['p9m-5', 'p9m-6'])
+  })
+})
+
+describe('style', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', '..', 'ui', 'style.css'), 'utf8')
+  it("the admin's waiting mark shows in Simple too, though the settings item is Advanced", () => {
+    expect(css).toMatch(/body\[data-mode="simple"\] \.rail \.rail-item\.adv\.has-mark \{[^}]*display: flex !important/)
+  })
+  it('a host breaks at its break points, not anywhere', () => {
+    expect(css).not.toMatch(/\.egress-host code \{[^}]*overflow-wrap: anywhere/)
   })
 })

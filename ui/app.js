@@ -17,7 +17,7 @@ async function api(path, options = {}) {
   if (res.status === 401) { location.href = '/login'; throw new Error('signed out') }
   const body = await res.json().catch(() => ({}))
   // The body travels with the error: a refused wake names the running sandboxes to choose from
-  if (!res.ok) { const err = new Error(body.error || `HTTP ${res.status}`); err.body = body; throw err }
+  if (!res.ok) { const err = new Error(body.error || `HTTP ${res.status}`); err.body = body; err.status = res.status; throw err }
   return body
 }
 
@@ -1404,20 +1404,52 @@ function initTokens() {
 
 // ---------- outgoing traffic: the Outgoing tab, the notice, the admin's page (ui/egress.js builds the HTML) ----------
 const egressPath = name => `/sandboxes/${encodeURIComponent(name)}/egress`
-// The view last drawn in the tab: what Make these the allow list allows, and whether a poll changed anything
-let egressShown = { name: null, json: null, view: null }
-async function loadEgress(name, said = {}) {
+// The view last drawn in the tab: its shape (what a poll does not change in place), and the view for Make these the
+// allow list. The last action's message stays over the polls until the next action or Dismiss.
+let egressShown = { name: null, shape: null, view: null }
+let egressSaid = {}
+const egressDialogOpen = () => !!($('[data-egress-dialog]')?.open || $('[data-confirm-dialog]')?.open)
+/** Draws the tab anew, keeping the focused control (by its key), the open base list and where the drawer was scrolled */
+function drawEgress(box, html) {
+  const focused = box.contains(document.activeElement) && document.activeElement.dataset.egressAct ? P9mEgress.controlKey(document.activeElement.dataset) : null
+  const open = new Set([...box.querySelectorAll('details[open][data-egress-keep]')].map(d => d.dataset.egressKeep))
+  const scrollers = [box.closest('[data-drawer]'), box.closest('[data-panel]')].filter(Boolean).map(el => [el, el.scrollTop])
+  box.innerHTML = html
+  for (const d of box.querySelectorAll('details[data-egress-keep]')) if (open.has(d.dataset.egressKeep)) d.open = true
+  if (focused) [...box.querySelectorAll('[data-egress-act]')].find(el => P9mEgress.controlKey(el.dataset) === focused)?.focus({ preventScroll: true })
+  for (const [el, top] of scrollers) el.scrollTop = top
+}
+/** Only the numbers of a drawing of the same shape: counts, times, sizes, each in its keyed cell */
+function updateEgressNumbers(box, html) {
+  const t = document.createElement('template')
+  t.innerHTML = html
+  const next = new Map([...t.content.querySelectorAll('[data-egress-live]')].map(el => [el.dataset.egressLive, el.textContent]))
+  for (const el of box.querySelectorAll('[data-egress-live]')) {
+    const v = next.get(el.dataset.egressLive)
+    if (v !== undefined && el.textContent !== v) el.textContent = v
+  }
+}
+/** said: an action's outcome ({} for none), which replaces the message; left out by a poll, which keeps it */
+async function loadEgress(name, said) {
   const box = $('[data-panel] [data-egress]')
   if (!box) return
   try {
     const v = await api(egressPath(name))
     if (selected !== name || !box.isConnected) return
+    if (egressShown.name !== name) egressSaid = {}
+    if (said !== undefined) egressSaid = said
     egressSeen.see(name, v.waiting)
-    const json = JSON.stringify(v)
-    // A poll that changed nothing leaves the tab alone (the focus, an open dialog)
-    if (!Object.keys(said).length && egressShown.name === name && egressShown.json === json && box.dataset.drawn) return
-    egressShown = { name, json, view: v }
-    box.innerHTML = P9mEgress.egressTab(v, { now: Date.now(), ...said })
+    const shape = P9mEgress.shapeOf(v)
+    const html = P9mEgress.egressTab(v, { now: Date.now(), ...egressSaid })
+    const drawn = egressShown.name === name && box.dataset.drawn
+    egressShown = { ...egressShown, name, view: v }
+    if (drawn && said === undefined) {
+      if (shape === egressShown.shape) return void updateEgressNumbers(box, html)
+      // A new line or entry waits while a dialog is open: the next poll draws it
+      if (egressDialogOpen()) return
+    }
+    drawEgress(box, html)
+    egressShown.shape = shape
     box.dataset.drawn = '1'
   } catch (e) { if (selected === name && box.isConnected) box.innerHTML = `<p class="error">${esc(e.message)}</p>` }
 }
@@ -1486,27 +1518,18 @@ async function egressAct(b, name) {
       if (!await confirmDialog(`Switch ${shortName(name)} to ${mode} mode? Its gateway restarts: open connections are cut.`, `Switch to ${mode}`)) return
       return call('PATCH', '', { mode })
     }
+    case 'dismiss': return redraw({})
     case 'make-list': {
       const v = egressShown.name === name ? egressShown.view : null
       if (!v) return
-      const entries = P9mEgress.listEntries(v)
-      return egressDialog(P9mEgress.listDialog(entries), 'Allow these and switch to block', async () => {
-        // What the server keeps for an admin (a name that resolves to a private address, the host's own) or refuses for
-        // everyone (the never list) names itself in the error: left out, and the rest sent again
-        const left = []
-        let rest = entries
-        for (let i = 0; rest.length && i < 20; i++) {
-          try {
-            for (let at = 0; at < rest.length; at += 200) await api(`${egressPath(name)}/entries`, { method: 'POST', body: JSON.stringify({ entries: rest.slice(at, at + 200) }) })
-            rest = []
-          } catch (e) {
-            if (e.body?.host === undefined) throw e
-            left.push(P9mEgress.target(e.body))
-            rest = rest.filter(x => !(x.host === e.body.host && x.port === e.body.port))
-          }
-        }
-        const r = await api(egressPath(name), { method: 'PATCH', body: JSON.stringify({ mode: 'block' }) })
-        await redraw({ note: left.length ? `Switched to block mode. Left out (only an admin can allow them, or nobody can: the never list): ${left.join(', ')}` : 'Switched to block mode.', ...(r.warning ? { warning: r.warning } : {}) })
+      const plan = P9mEgress.listPlan(v)
+      return egressDialog(P9mEgress.listDialog(plan), 'Allow these and switch to block', async () => {
+        const save = batch => api(`${egressPath(name)}/entries`, { method: 'POST', body: JSON.stringify({ entries: batch }) })
+        const r = await P9mEgress.saveList(plan.allow, save)
+        // The mode changes only once every entry listed is saved
+        if (!P9mEgress.listSaved(r)) return void await redraw({ error: P9mEgress.listNote(r) })
+        const done = await api(egressPath(name), { method: 'PATCH', body: JSON.stringify({ mode: 'block' }) })
+        await redraw({ note: `Allowed ${r.saved.length} and switched to block mode.`, ...(done.warning ? { warning: done.warning } : {}) })
       })
     }
   }
@@ -1516,12 +1539,12 @@ async function egressAct(b, name) {
 const egressSeen = P9mEgress.noticeKeeper(60_000)
 let egressCounts = null
 async function egressNotices(list) {
-  const grown = P9mEgress.grown(egressCounts, list, me)
-  egressCounts = P9mEgress.counts(list)
   const box = $('[data-egress-notice]')
   if (!box) return
-  // A few at a time: each is a request
-  for (const name of grown.slice(0, 5)) {
+  // A few at a time, each a request; the rest at the next poll
+  const plan = P9mEgress.noticePlan(egressCounts, list, me)
+  egressCounts = plan.counts
+  for (const name of plan.fetch) {
     try { egressSeen.offer(name, shortName(name), (await api(egressPath(name))).waiting) } catch { /* the next growth */ }
   }
   const items = egressSeen.take(Date.now())
@@ -1551,22 +1574,30 @@ async function loadAdminWaiting(w) {
     const n = w.waiting.length
     mark.hidden = n === 0
     mark.textContent = `${n}${w.more ? '+' : ''} waiting`
+    // Shown in Simple too while something waits (style.css)
+    mark.closest('.rail-item')?.classList.toggle('has-mark', n > 0)
   } catch { /* the next poll */ }
 }
 
 // The admin's Settings → Outgoing traffic: what waits for an admin (polled; drawn alone so typing in the form is kept), the limits
 let egressWaitingJSON = null
-async function loadEgressSettings(said = {}) {
+// The last action's message on the admin's page: kept over the polls until the next action
+let adminSaid = {}
+async function loadEgressSettings(said) {
   const box = $('[data-egress-settings]')
+  if (said !== undefined) adminSaid = said
   try {
     const [s, w] = await Promise.all([api('/egress/settings'), api('/egress/waiting')])
+    // The menu's mark from the same answer: this page's poll is the only one here
     void loadAdminWaiting(w)
     const ctx = { shortName, now: Date.now() }
+    const note = adminSaid.error ? `<p class="error" role="alert">⚠ ${esc(adminSaid.error)}</p>` : adminSaid.warning ? `<p class="warn" role="status">⚠ ${esc(adminSaid.warning)}</p>` : adminSaid.note ? `<p class="muted" role="status">${esc(adminSaid.note)}</p>` : ''
     const part = box.querySelector('[data-egress-waiting]')
-    const note = said.error ? `<p class="error" role="alert">⚠ ${esc(said.error)}</p>` : said.warning ? `<p class="warn" role="status">⚠ ${esc(said.warning)}</p>` : said.note ? `<p class="muted" role="status">${esc(said.note)}</p>` : ''
+    const json = JSON.stringify([w, adminSaid])
     if (!part) box.innerHTML = P9mEgress.settingsForm(s, w, ctx)
-    else if (note || JSON.stringify(w) !== egressWaitingJSON) box.querySelector('[data-egress-waiting]').innerHTML = P9mEgress.adminWaiting(w, ctx)
-    egressWaitingJSON = JSON.stringify(w)
+    else if (json === egressWaitingJSON) return
+    else part.innerHTML = P9mEgress.adminWaiting(w, ctx)
+    egressWaitingJSON = json
     if (note) box.querySelector('[data-egress-waiting]').insertAdjacentHTML('afterbegin', note)
   } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>` }
 }
@@ -1609,4 +1640,5 @@ if (view === 'tokens') initTokens()
 if (view === 'ssh-keys') initSshKeys()
 if (view === 'audit') P9mAudit.initPage(document, { api, win: window })
 if (view === 'egress') initEgressSettings()
-if (isAdmin) { loadAdminWaiting(); setInterval(() => { if (!document.hidden) loadAdminWaiting() }, 30_000) }
+// Settings → Outgoing traffic polls it itself (loadEgressSettings): once every 30 s there too
+if (isAdmin && view !== 'egress') { loadAdminWaiting(); setInterval(() => { if (!document.hidden) loadAdminWaiting() }, 30_000) }

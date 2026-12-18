@@ -54,7 +54,7 @@ vi.mock('../../services/audit/index', async orig => ({
 }))
 
 const { stateOf, writeState } = await import('../../services/egress/state')
-const { _resetSettingsForTests } = await import('../../services/egress/settings')
+const { _resetSettingsForTests, settings, writeSettings } = await import('../../services/egress/settings')
 const seen = await import('../../services/egress/seen')
 const { forgetSandboxDir } = await import('../../services/sandboxPaths')
 const { createSession, SESSION_COOKIE } = await import('../../services/session')
@@ -66,7 +66,7 @@ const refuse = (await import('../../routes/sandboxes/[name]/egress-page/refuse/P
 const mode = (await import('../../routes/sandboxes/[name]/egress-page/mode/POST')).default
 const settingsPage = (await import('../../routes/settings/egress/GET')).default
 const asset = (await import('../../routes/assets/[file]/GET')).default
-const { FILTERED } = await import('../../services/ui/egressPage')
+const { FILTERED, ASK_TEXT, egressPageBody } = await import('../../services/ui/egressPage')
 
 const ORIGIN = 'http://p9m.lvh.me'
 const cookie = (sub: string, role: 'user' | 'admin' = 'user') => ({ cookie: `${SESSION_COOKIE}=${createSession(sub, role)}` })
@@ -178,8 +178,21 @@ describe("the owner's page: what it shows", () => {
     expect(html).not.toContain('<img src=x')
     expect(html).toContain('asked from inside the sandbox: “&lt;img src=x onerror=alert(1)&gt;”')
   })
-  it("says what the tab says when it is not filtered", () => {
-    expect(createRequire(import.meta.url)('../../ui/egress.js').FILTERED).toEqual(FILTERED)
+  it("says what the tab says: why it is not filtered, and to ask the admin (one source)", async () => {
+    const tab = createRequire(import.meta.url)('../../ui/egress.js')
+    expect(FILTERED).toBe(tab.FILTERED)
+    expect(ASK_TEXT).toBe(tab.ASK_TEXT)
+    seen.noteRefused('p9m-a', { host: '10.2.0.15', port: 5432 }, 'private')
+    expect(await (await get(ALICE)).text()).toContain(ASK_TEXT.replace(/'/g, '&#39;'))
+  })
+  it('numbers from the view go in as numbers, escaped', () => {
+    const v = { filtered: 'yes', mode: 'block', private_open: false, base_list: { on: true, entries: [] }, may: { change: true, monitor: true, admin: false },
+      entries: [{ host: 'e.test', port: '<i>' as unknown as number, by_admin: false }],
+      waiting: [{ host: 'w.test', count: '<b>' as unknown as number, first: '', last: '', needs: 'owner' as const, folded: '<u>' as unknown as number }],
+      destinations: [{ host: 'd.test', port: 443, first: '', last: '', connections: '<s>' as unknown as number, sent: 0, received: 0 }] }
+    const html = egressPageBody('p9m-a', v as never)
+    expect(html).not.toMatch(/<b>|<u>|<s>|<i>/)
+    expect(html).toContain('NaN×')
   })
   it('a sandbox that is not filtered says why, and has no forms', async () => {
     fs.rmSync(`${root}/sandboxes/alice@example.com/p9m-a/egress.json`, { force: true })
@@ -236,6 +249,15 @@ describe("the owner's page: the four forms", () => {
     expect(stateOf('p9m-a')!.baseList).toBe(false)
     expect((await post(mode, 'mode', ALICE, { private_open: 'on' })).status).toBe(400)
     expect(events.map(e => [e.action, e.detail])).toEqual([['egress.mode', { mode: 'monitor' }], ['egress.mode', { base_list: false }], ['egress.mode', undefined]])
+  })
+  it('monitor while the admin lets no owner switch to it: refused, nothing written', async () => {
+    writeSettings({ ...settings(), ownersMayMonitor: false })
+    const before = written()
+    const res = await post(mode, 'mode', ALICE, { mode: 'monitor' })
+    expect(res.status).toBe(403)
+    expect(await res.text()).toContain('Only an admin switches this sandbox to monitor mode')
+    expect(written()).toEqual(before)
+    expect(await (await get(ALICE)).text()).not.toContain('value="monitor"')
   })
   it('a damaged settings file: 503 with its plain message, nothing written', async () => {
     const said = vi.spyOn(console, 'error').mockImplementation(() => {})

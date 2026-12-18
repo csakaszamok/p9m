@@ -54,15 +54,20 @@
   const size = b => b >= 1e9 ? `${Number((b / 1e9).toFixed(1))} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : `${Math.max(1, Math.round(b / 1e3))} kB`
   const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
   const cut = s => { const t = String(s ?? ''); return t.length > REASON ? `${t.slice(0, REASON)}…` : t }
+  /** A host as text: escaped, and breakable only after its dots and hyphens (never mid-label in a narrow panel) */
+  const hostHtml = text => esc(text).replace(/([.-])/g, '$1<wbr>')
+  /** A number that a poll changes in place (ui/app.js): its cell keyed by the line and the field */
+  const live = (key, text) => `<span data-egress-live="${esc(key)}">${esc(text)}</span>`
   const attrs = t => `data-host="${esc(t.host)}"${t.port === undefined || t.port === null ? '' : ` data-port="${esc(t.port)}"`}`
   /** sandbox: on the admin's page, the line's (a name SANDBOX matched); in a panel, the one shown */
   const button = (act, t, label, cls = 'link', sandbox = null) => `<button type="button" class="${cls}"${sandbox ? ` data-sandbox="${esc(sandbox)}"` : ''} data-egress-act="${act}"${t ? ` ${attrs(t)}` : ''}>${label}</button>`
 
   /** A waiting line's address, count, when, and the reason it was asked for with, as text */
   function lineText(w, now) {
-    const where = w.folded !== undefined ? ` <span class="muted">${plural(Number(w.folded), 'name')} under it</span>` : ''
+    const k = `w|${keyOf(w)}|`
+    const where = w.folded !== undefined ? ` <span class="muted">${live(`${k}folded`, plural(Number(w.folded), 'name'))} under it</span>` : ''
     const asked = w.asked ? `<div class="egress-reason muted">${w.asked.by === 'api' ? 'asked over the API' : 'asked from inside the sandbox'}: “${esc(cut(w.asked.reason))}”</div>` : ''
-    return `<td class="egress-host"><code>${esc(target(w))}</code>${where}${asked}</td><td class="num">${esc(Number(w.count))}×</td><td class="muted">${esc(ago(w.last, now))}</td>`
+    return `<td class="egress-host"><code>${hostHtml(target(w))}</code>${where}${asked}</td><td class="num">${live(`${k}count`, `${Number(w.count)}×`)}</td><td class="muted">${live(`${k}last`, ago(w.last, now))}</td>`
   }
   /** What can be done with a waiting line. may.admin: the caller may open what only an admin can. */
   function lineActions(w, may, sandbox = null) {
@@ -86,11 +91,11 @@
       const min = Math.max(1, Math.ceil((Date.parse(until) - (ctx.now ?? Date.now())) / 60000))
       return min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min left` : `${plural(min, 'minute')} left`
     }
-    const rows = v.entries.map(e => `<tr><td class="egress-host"><code>${esc(target(e))}</code>${e.port === undefined ? ' <span class="muted">ports 80 and 443</span>' : ''}</td>
-      <td class="muted">${e.until ? esc(left(e.until)) : 'until removed'}${e.by_admin ? ' · by an admin' : ''}</td>
+    const rows = v.entries.map(e => `<tr><td class="egress-host"><code>${hostHtml(target(e))}</code>${e.port === undefined ? ' <span class="muted">ports 80 and 443</span>' : ''}</td>
+      <td class="muted">${e.until ? live(`e|${keyOf(e)}|${e.by_admin ? 'admin' : 'own'}|left`, left(e.until)) : 'until removed'}${e.by_admin ? ' · by an admin' : ''}</td>
       <td class="egress-acts">${v.may.change && (!e.by_admin || v.may.admin) ? button('remove', e, 'Remove', 'link danger-link') : ''}</td></tr>`)
     const base = v.base_list
-    const baseRow = `<tr><td><details class="egress-base"><summary>Base list (${base.entries.length})</summary><p class="muted">Allowed for every sandbox in block mode, set by the admin.</p><ul>${base.entries.map(b => `<li><code>${esc(b)}</code></li>`).join('')}</ul></details></td>
+    const baseRow = `<tr><td><details class="egress-base" data-egress-keep="base"><summary>Base list (${base.entries.length})</summary><p class="muted">Allowed for every sandbox in block mode, set by the admin.</p><ul>${base.entries.map(b => `<li><code>${esc(b)}</code></li>`).join('')}</ul></details></td>
       <td>${base.on ? '<span class="ok">✓ on</span>' : '<span class="muted">off</span>'}</td>
       <td class="egress-acts">${v.may.change ? `<button type="button" class="link" data-egress-act="base" data-on="${base.on ? 'false' : 'true'}">${base.on ? 'Turn off' : 'Turn on'}</button>` : ''}</td></tr>`
     const add = v.may.change ? ` ${button('add', null, '+ Add')}` : ''
@@ -98,7 +103,7 @@
   }
 
   function destinationsSection(v) {
-    const rows = v.destinations.map(d => `<tr><td class="egress-host"><code>${esc(target(d))}</code></td><td class="num">${esc(plural(Number(d.connections), 'connection'))}</td><td class="num">${esc(size(Number(d.sent) + Number(d.received)))}</td></tr>`)
+    const rows = v.destinations.map(d => `<tr><td class="egress-host"><code>${hostHtml(target(d))}</code></td><td class="num">${live(`d|${keyOf(d)}|connections`, plural(Number(d.connections), 'connection'))}</td><td class="num">${live(`d|${keyOf(d)}|size`, size(Number(d.sent) + Number(d.received)))}</td></tr>`)
     const make = v.mode === 'monitor' && v.may.change && v.destinations.length
       ? `<div class="actions">${button('make-list', null, 'Make these the allow list', '')}</div><p class="muted">Allows each of these on its port and switches to block mode: from then on only they get out.</p>` : ''
     return `<h3>Where it talked to, 30 days</h3>${rows.length ? `<table class="panel-table egress-table"><tbody>${rows.join('')}</tbody></table>` : '<p class="muted">Nothing yet.</p>'}${make}`
@@ -121,21 +126,82 @@
    * damaged settings' 503), warning (a saved change the gateway was not told of) }.
    */
   function egressTab(v, ctx = {}) {
-    const said = (ctx.error ? `<p class="error" data-egress-error role="alert">⚠ ${esc(ctx.error)}</p>` : '')
+    const lines = (ctx.error ? `<p class="error" data-egress-error role="alert">⚠ ${esc(ctx.error)}</p>` : '')
       + (ctx.warning ? `<p class="warn" role="status">⚠ ${esc(ctx.warning)}</p>` : '')
       + (ctx.note ? `<p class="muted" role="status">${esc(ctx.note)}</p>` : '')
+    // Kept over the polls until the next action, or until it is dismissed
+    const said = lines ? `<div class="egress-said">${lines}<button type="button" class="link" data-egress-act="dismiss" aria-label="Dismiss the message">Dismiss</button></div>` : ''
     if (v.filtered !== 'yes') {
-      const kept = v.entries.length ? `<h3>Saved, not in force now</h3><ul class="egress-kept">${v.entries.map(e => `<li><code>${esc(target(e))}</code></li>`).join('')}</ul>` : ''
+      const kept = v.entries.length ? `<h3>Saved, not in force now</h3><ul class="egress-kept">${v.entries.map(e => `<li><code>${hostHtml(target(e))}</code></li>`).join('')}</ul>` : ''
       return `<div class="egress">${said}<p class="egress-off">${esc(FILTERED[v.filtered] ?? FILTERED.off)}</p>${kept}</div>`
     }
     return `<div class="egress">${said}${modeSection(v)}${waitingSection(v, ctx)}${entriesSection(v, ctx)}${destinationsSection(v)}</div>`
   }
 
-  /** What Make these the allow list allows: each destination on its port; an owner's without the private ones. */
-  function listEntries(v) {
-    const seen = new Set()
-    return v.destinations.filter(d => (v.may.admin || !isPrivate(d.host)) && !seen.has(keyOf(d)) && seen.add(keyOf(d)))
-      .map(d => ({ host: d.host, port: d.port }))
+  /**
+   * What a poll may change in place: counts, times, sizes. Anything else (a line, an entry, the mode, what may be done)
+   * is the tab's shape: a new one is drawn anew.
+   */
+  function shapeOf(v) {
+    const line = w => [keyOf(w), w.needs, w.folded !== undefined, w.asked ? [w.asked.by, w.asked.reason] : null]
+    return JSON.stringify([v.filtered, v.mode, v.private_open, v.may, v.base_list,
+      v.entries.map(e => [keyOf(e), e.until ?? null, e.by_admin]), v.waiting.map(line), v.destinations.map(keyOf)])
+  }
+  /** A control of the tab, the same over a redraw: its act and what it acts on (a dataset) */
+  const controlKey = d => [d.egressAct, d.sandbox, d.host, d.port, d.mode].map(x => x ?? '').join('|')
+
+  /**
+   * Make these the allow list: each destination on its port. allow: what will be allowed; admin: what only an admin
+   * can (a private address, or what the waiting list already marks so), shown apart and left out for an owner.
+   */
+  function listPlan(v) {
+    const seen = new Set(), allow = [], admin = []
+    const needsAdmin = new Set(v.waiting.filter(w => w.needs === 'admin').map(keyOf))
+    for (const d of v.destinations) {
+      if (seen.has(keyOf(d))) continue
+      seen.add(keyOf(d))
+      const t = { host: d.host, port: d.port }
+      ;(!v.may.admin && (isPrivate(d.host) || needsAdmin.has(keyOf(d))) ? admin : allow).push(t)
+    }
+    return { allow, admin }
+  }
+  const normal = h => String(h ?? '').toLowerCase().replace(/\.$/, '')
+  const same = (a, b) => normal(a.host) === normal(b.host) && (a.port ?? null) === (b.port ?? null)
+  // The server refused an entry (400, 403); anything else (503, the network) stops the whole
+  const refusal = e => e && (e.status === 400 || e.status === 403)
+  /**
+   * Saves the entries through save(batch) (POST entries, which refuses a whole batch at its first bad entry, naming
+   * it). A named entry is taken out and the rest sent again; when the name is not one of ours (the server wrote it
+   * otherwise) or that goes on too long, one at a time. Returns { saved, failed: [{entry, reason}], error? }: error
+   * when something else than a refusal stopped it (what was not tried yet is neither saved nor failed).
+   */
+  async function saveList(entries, save, { batch = 200, tries = 10 } = {}) {
+    const saved = [], failed = []
+    const one = async x => {
+      try { await save([x]); saved.push(x) } catch (e) { if (!refusal(e)) throw e; failed.push({ entry: x, reason: e.message }) }
+    }
+    try {
+      for (let at = 0; at < entries.length; at += batch) {
+        let chunk = entries.slice(at, at + batch)
+        for (let n = 0; chunk.length; n++) {
+          try { await save(chunk); saved.push(...chunk); break } catch (e) {
+            if (!refusal(e)) throw e
+            const i = n < tries && e.body && e.body.host !== undefined ? chunk.findIndex(x => same(x, e.body)) : -1
+            if (i < 0) { for (const x of chunk) await one(x); break }
+            failed.push({ entry: chunk[i], reason: e.message })
+            chunk = chunk.filter((_, j) => j !== i)
+          }
+        }
+      }
+    } catch (e) { return { saved, failed, error: e.message } }
+    return { saved, failed }
+  }
+  /** Whether every entry the dialog listed was saved: only then does the mode change */
+  const listSaved = r => !r.error && !r.failed.length
+  /** What the user reads when it was not */
+  function listNote(r) {
+    const why = r.failed.map(f => `${target(f.entry)} (${f.reason})`).join('; ')
+    return `Still in monitor mode: ${r.error ? `saving stopped (${r.error})` : 'not all could be allowed'}.${why ? ` Refused: ${why}.` : ''}${r.saved.length ? ` Allowed meanwhile: ${r.saved.length}.` : ''}`
   }
 
   const radio = (value, label, on) => `<label class="check"><input type="radio" name="for" value="${value}"${on ? ' checked' : ''}> ${label}</label>`
@@ -156,11 +222,13 @@
     if (p && !(/^\d{1,5}$/.test(p) && Number(p) >= 1 && Number(p) <= 65535)) return { error: 'The port is a number from 1 to 65535, or empty for 80 and 443' }
     return { entries: [{ host, ...(p ? { port: Number(p) } : {}) }], ...(f.for === '1h' ? { for: '1h' } : {}) }
   }
-  /** Make these the allow list: what will be allowed, before it is. */
-  function listDialog(entries) {
+  /** Make these the allow list: what will be allowed, and what only an admin can, before anything is saved. */
+  function listDialog(plan) {
+    const list = l => `<ul class="egress-confirm">${l.map(e => `<li><code>${hostHtml(target(e))}</code></li>`).join('')}</ul>`
+    const admin = plan.admin.length ? `<p><span class="egress-needs">needs an admin</span> Only an admin can allow ${plan.admin.length === 1 ? 'this one: it is' : `these ${plan.admin.length}: they are`} left out, and refused in block mode. Ask your admin: they see ${plan.admin.length === 1 ? 'it' : 'them'} in their list of what waits for an admin.</p>${list(plan.admin)}` : ''
     return `<h2>Make these the allow list</h2>
-      <p>${entries.length ? `These ${plural(entries.length, 'address', 'addresses')} are allowed, each on its port, and the sandbox switches to block mode: anything else is refused from then on.` : 'Nothing to allow: the sandbox switches to block mode, and only the base list gets out.'}</p>
-      ${entries.length ? `<ul class="egress-confirm">${entries.map(e => `<li><code>${esc(target(e))}</code></li>`).join('')}</ul>` : ''}`
+      <p>${plan.allow.length ? `These ${plural(plan.allow.length, 'address', 'addresses')} will be allowed, each on its port, and then the sandbox switches to block mode: anything else is refused from then on. If one cannot be allowed, the mode stays.` : 'Nothing to allow: the sandbox switches to block mode, and only the base list gets out.'}</p>
+      ${plan.allow.length ? list(plan.allow) : ''}${admin}`
   }
 
   /** The sandbox list's mark: how many addresses wait, in words beside the icon. */
@@ -177,11 +245,31 @@
   const counts = list => new Map(list.map(s => [s.name, Number(s.egress?.waiting) || 0]))
   /** The sandboxes of `me` whose count went up since the last poll (none at the first: that is the baseline) */
   const grown = (before, list, me) => before ? list.filter(s => (s.owner || 'admin') === me && (Number(s.egress?.waiting) || 0) > (before.get(s.name) ?? 0)).map(s => s.name) : []
+  /**
+   * One poll of the list: which sandboxes to ask for their lines (at most `cap`, each a request), and the counts to
+   * compare the next poll with: one grown but not asked keeps its old count, so the next poll asks for it.
+   */
+  function noticePlan(before, list, me, cap = 5) {
+    const all = grown(before, list, me), fetch = all.slice(0, cap)
+    const next = counts(list)
+    for (const name of all.slice(cap)) next.set(name, before.get(name) ?? 0)
+    return { fetch, counts: next }
+  }
+  const SEEN_SANDBOXES = 500
   function noticeKeeper(gap = 60_000) {
-    const seen = new Set(), pending = new Map()
+    // Per sandbox, the lines it has now: what left its list is forgotten (it is noticed again if it comes back)
+    const seen = new Map(), pending = new Map()
     let last = -Infinity
-    const mark = (name, lines) => lines.filter(w => { const k = `${name}|${keyOf(w)}`; return !seen.has(k) && seen.add(k) })
+    const mark = (name, lines) => {
+      const before = seen.get(name) ?? new Set()
+      seen.delete(name)
+      seen.set(name, new Set(lines.map(keyOf)))
+      if (seen.size > SEEN_SANDBOXES) seen.delete(seen.keys().next().value)
+      return lines.filter(w => !before.has(keyOf(w)))
+    }
     return {
+      /** How many lines it remembers (for the tests: it never grows past the lists it was given) */
+      size: () => [...seen.values()].reduce((n, set) => n + set.size, 0),
       /** Lines of a sandbox: those not noticed before wait for the next notice */
       offer(name, short, lines) {
         const fresh = mark(name, lines)
@@ -252,7 +340,7 @@
   const settingsBody = f => ({ base: listOf(f.base), never: listOf(f.never), new_mode: f.new_mode === 'monitor' ? 'monitor' : 'block', owners_may_monitor: f.owners_may_monitor === 'on' || f.owners_may_monitor === true })
   const savedNote = failed => failed.length ? `Saved. These gateways could not be told yet: ${failed.map(f => `${f.sandbox} (${f.error})`).join(', ')}` : 'Saved.'
 
-  const api = { FILTERED, MODE_TEXT, PRIVATE_RANGES, ASK_TEXT, SANDBOX, isPrivate, target, egressTab, listEntries, allowDialog, allowBody, listDialog, waitingMark, counts, grown, noticeKeeper, noticeHtml, adminWaiting, settingsForm, settingsBody, savedNote }
+  const api = { FILTERED, MODE_TEXT, PRIVATE_RANGES, shapeOf, controlKey, listPlan, saveList, listSaved, listNote, noticePlan, ASK_TEXT, SANDBOX, isPrivate, target, egressTab, allowDialog, allowBody, listDialog, waitingMark, counts, grown, noticeKeeper, noticeHtml, adminWaiting, settingsForm, settingsBody, savedNote }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mEgress = api
 })(typeof window !== 'undefined' ? window : globalThis)
