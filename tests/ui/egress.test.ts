@@ -1,0 +1,353 @@
+import { describe, it, expect } from 'vitest'
+import { createRequire } from 'module'
+import { PRIVATE_RANGES } from '../../services/egress/addresses'
+const E = createRequire(import.meta.url)('../../ui/egress.js')
+const P = createRequire(import.meta.url)('../../ui/panel.js')
+
+const NOW = Date.parse('2026-12-18T12:00:00Z')
+const at = (msAgo: number) => new Date(NOW - msAgo).toISOString()
+const owner = { name: 'p9m-demo', shortName: (n: string) => n.replace(/^p9m-/, ''), now: NOW }
+const OWNER = { change: true, monitor: true, admin: false }
+const ADMIN = { change: true, monitor: true, admin: true }
+const HOSTILE_REASON = '<img src=x onerror=alert(1)>'
+const HOSTILE_HOST = `a"b'c<d>.test`
+
+const npm = { host: 'registry.example.org', count: 12, first: at(60_000), last: at(10_000), needs: 'owner', asked: { reason: 'needed for npm install', by: 'inside', at: at(10_000) } }
+const db = { host: '10.2.0.15', port: 5432, count: 3, first: at(300_000), last: at(120_000), needs: 'admin' }
+const folded = { host: '*.tracker.test', count: 40, first: at(600_000), last: at(30_000), needs: 'owner', folded: 25 }
+const view = (over: Record<string, unknown> = {}) => ({
+  filtered: 'yes', mode: 'block', private_open: false,
+  base_list: { on: true, entries: ['registry.npmjs.org', 'pypi.org', 'github.com:22'] },
+  entries: [
+    { host: 'api.stripe.com', port: 443, by_admin: false },
+    { host: 'files.example.net', port: 443, until: new Date(NOW + 42 * 60_000).toISOString(), by_admin: false },
+    { host: '10.9.9.9', by_admin: true },
+  ],
+  waiting: [npm, db],
+  destinations: [
+    { host: 'github.com', port: 443, first: at(9e6), last: at(60_000), connections: 310, sent: 8e6, received: 40e6 },
+    { host: '192.168.5.5', port: 5432, first: at(9e6), last: at(60_000), connections: 4, sent: 1000, received: 2000 },
+    { host: 'api.anthropic.com', port: 443, first: at(9e6), last: at(60_000), connections: 95, sent: 2e6, received: 10e6 },
+  ],
+  may: OWNER,
+  ...over,
+})
+const tab = (v: Record<string, unknown>, ctx: Record<string, unknown> = {}) => E.egressTab(v, { ...owner, ...ctx })
+/** The waiting line of one host, as HTML */
+const lineOf = (html: string, host: string) => {
+  const m = new RegExp(`<tr[^>]*data-egress-line[^>]*>(?:(?!</tr>)[\\s\\S])*?${host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s\\S]*?</tr>`).exec(html)
+  if (!m) throw new Error(`no line for ${host}`)
+  return m[0]
+}
+const acts = (html: string) => [...html.matchAll(/data-egress-act="([a-z-]+)"/g)].map(m => m[1])
+
+describe('the Outgoing tab, as the spec sketches it', () => {
+  it('a waiting line: its count, when, Allow, 1 hour and Refuse, and the reason with where it was asked', () => {
+    const html = tab(view())
+    const line = lineOf(html, 'registry.example.org')
+    expect(line).toContain('12×')
+    expect(line).toContain('just now')
+    expect(acts(line)).toEqual(['allow', 'hour', 'refuse'])
+    expect(line).toMatch(/>Allow</)
+    expect(line).toMatch(/>1 hour</)
+    expect(line).toMatch(/>Refuse</)
+    expect(line).toContain('asked from inside the sandbox: “needed for npm install”')
+    expect(html).toContain('Waiting (2)')
+    expect(lineOf(html, '10.2.0.15')).toContain('2 min ago')
+  })
+  it('asked over the API says so', () => {
+    const html = tab(view({ waiting: [{ ...npm, asked: { ...npm.asked, by: 'api' } }] }))
+    expect(html).toContain('asked over the API: “needed for npm install”')
+  })
+  it("needs: 'admin': an owner reads \"needs an admin\" and gets Ask, never Allow; an admin gets Allow", () => {
+    const own = lineOf(tab(view()), '10.2.0.15')
+    expect(own).toContain('needs an admin')
+    expect(acts(own)).toEqual(['ask', 'refuse'])
+    expect(own).toMatch(/>Ask</)
+    const adm = lineOf(tab(view({ may: ADMIN })), '10.2.0.15')
+    expect(adm).not.toContain('needs an admin')
+    expect(acts(adm)).toEqual(['allow', 'hour', 'refuse'])
+  })
+  it('Ask opens nothing: it tells the owner to ask their admin', () => {
+    expect(E.ASK_TEXT).toMatch(/Only an admin can allow this address/)
+    expect(E.ASK_TEXT).toMatch(/[Aa]sk your admin/)
+  })
+  it('a name without a port shows none; one with a port shows it', () => {
+    const html = tab(view())
+    expect(lineOf(html, 'registry.example.org')).not.toMatch(/registry\.example\.org:/)
+    expect(lineOf(html, 'registry.example.org')).not.toContain('undefined')
+    expect(lineOf(html, '10.2.0.15')).toContain('10.2.0.15:5432')
+  })
+  it("Allow on a name without a port: the dialog has a port field, empty for 80 and 443; with a port: none to fill", () => {
+    const free = E.allowDialog({ host: 'registry.example.org' })
+    expect(free).toMatch(/<input[^>]*name="port"[^>]*placeholder="80 and 443"/)
+    expect(free).toMatch(/<input[^>]*name="port"[^>]*value=""/)
+    expect(free).toContain('registry.example.org')
+    const fixed = E.allowDialog({ host: '10.2.0.15', port: 5432 })
+    expect(fixed).not.toMatch(/name="port"[^>]*type="number"|type="number"[^>]*name="port"/)
+    expect(fixed).toContain('10.2.0.15:5432')
+    // 1 hour opens the same dialog with that chosen
+    expect(E.allowDialog({ host: 'a.test' }, { hour: true })).toMatch(/value="1h" checked/)
+    expect(E.allowDialog({ host: 'a.test' })).toMatch(/value="" checked/)
+    // + Add: the host to type
+    expect(E.allowDialog(null)).toMatch(/<input[^>]*name="host"[^>]*required/)
+  })
+  it('the dialog\'s fields read back as the entry POST sends', () => {
+    expect(E.allowBody({ host: 'registry.example.org', port: '', for: '' })).toEqual({ entries: [{ host: 'registry.example.org' }] })
+    expect(E.allowBody({ host: ' a.test ', port: '8443', for: '1h' })).toEqual({ entries: [{ host: 'a.test', port: 8443 }], for: '1h' })
+    expect(E.allowBody({ host: 'a.test', port: 'x' })).toEqual({ error: 'The port is a number from 1 to 65535, or empty for 80 and 443' })
+    expect(E.allowBody({ host: '  ', port: '' })).toEqual({ error: 'Give a name, an address or a range' })
+  })
+  it('a folded line shows its count and how many names, and no Allow', () => {
+    const line = lineOf(tab(view({ waiting: [folded] })), '*.tracker.test')
+    expect(line).toContain('40×')
+    expect(line).toContain('25 names')
+    expect(acts(line)).toEqual(['refuse'])
+  })
+  it('a hostile reason and a host with quotes come out escaped, in text and in attributes', () => {
+    const line = { ...npm, host: HOSTILE_HOST, asked: { reason: HOSTILE_REASON, by: 'api', at: at(1000) } }
+    for (const may of [OWNER, ADMIN]) {
+      const html = tab(view({ waiting: [line], entries: [{ host: HOSTILE_HOST, by_admin: false }], destinations: [{ host: HOSTILE_HOST, port: 443, first: at(1), last: at(1), connections: 1, sent: 1, received: 1 }], mode: 'monitor', may }))
+      expect(html).not.toContain('<img')
+      expect(html).not.toContain(HOSTILE_HOST)
+      expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
+      expect(html).toContain('a&quot;b&#39;c&lt;d&gt;.test')
+      // Every attribute value is closed where it should be: no quote from the sandbox ends one early
+      for (const m of html.matchAll(/data-host="([^"]*)"/g)) expect(m[1]).toBe('a&quot;b&#39;c&lt;d&gt;.test')
+    }
+    expect(E.allowDialog({ host: HOSTILE_HOST })).not.toContain(HOSTILE_HOST)
+    expect(E.listDialog([{ host: HOSTILE_HOST, port: 443 }])).not.toContain(HOSTILE_HOST)
+  })
+  it('a reason is cut at 200 characters', () => {
+    const long = 'x'.repeat(500)
+    const html = tab(view({ waiting: [{ ...npm, asked: { reason: long, by: 'inside', at: at(1) } }] }))
+    expect(html).toContain(`“${'x'.repeat(200)}…”`)
+    expect(html).not.toContain('x'.repeat(201))
+  })
+  it('the allowed entries: until removed, minutes left, and an admin\'s only as "by an admin", removed only by an admin', () => {
+    const html = tab(view())
+    expect(html).toMatch(/api\.stripe\.com:443[\s\S]*?until removed/)
+    expect(html).toMatch(/files\.example\.net:443[\s\S]*?42 minutes left/)
+    expect(html).toMatch(/10\.9\.9\.9[\s\S]*?by an admin/)
+    const removes = (h: string) => [...h.matchAll(/data-egress-act="remove" data-host="([^"]*)"/g)].map(m => m[1])
+    expect(removes(html)).toEqual(['api.stripe.com', 'files.example.net'])
+    expect(removes(tab(view({ may: ADMIN })))).toEqual(['api.stripe.com', 'files.example.net', '10.9.9.9'])
+  })
+  it('the base list: its size, on or off, the entries to show, a switch', () => {
+    const html = tab(view())
+    expect(html).toContain('Base list (3)')
+    expect(html).toMatch(/Base list \(3\)[\s\S]*?\bon\b/)
+    expect(html).toContain('github.com:22')
+    expect(acts(html)).toContain('base')
+    expect(tab(view({ base_list: { on: false, entries: ['pypi.org'] } }))).toMatch(/Base list \(1\)[\s\S]*?\boff\b/)
+  })
+  it('where it talked to: connections and data', () => {
+    const html = tab(view())
+    expect(html).toMatch(/github\.com:443[\s\S]*?310 connections[\s\S]*?48 MB/)
+  })
+  it('block mode hides Make these the allow list; monitor mode shows it', () => {
+    expect(tab(view())).not.toContain('Make these the allow list')
+    expect(acts(tab(view()))).not.toContain('make-list')
+    const html = tab(view({ mode: 'monitor' }))
+    expect(html).toContain('Make these the allow list')
+    expect(acts(html)).toContain('make-list')
+  })
+  it("the browser's private ranges are the server's", () => {
+    expect(E.PRIVATE_RANGES).toEqual(PRIVATE_RANGES)
+    expect(['10.1.2.3', '172.31.255.255', '192.168.0.0/24', '100.64.0.1', '127.0.0.1', '169.254.169.254'].filter(E.isPrivate)).toHaveLength(6)
+    expect(['172.32.0.1', '8.8.8.8', 'github.com', '100.128.0.1', '300.1.1.1'].filter(E.isPrivate)).toEqual([])
+  })
+  it('Make these the allow list lists the entries before it saves: an owner\'s without the private ones', () => {
+    const v = view({ mode: 'monitor' })
+    expect(E.listEntries(v)).toEqual([{ host: 'github.com', port: 443 }, { host: 'api.anthropic.com', port: 443 }])
+    expect(E.listEntries({ ...v, may: ADMIN })).toEqual([{ host: 'github.com', port: 443 }, { host: '192.168.5.5', port: 5432 }, { host: 'api.anthropic.com', port: 443 }])
+    const dlg = E.listDialog(E.listEntries(v))
+    expect(dlg).toContain('github.com:443')
+    expect(dlg).toContain('api.anthropic.com:443')
+    expect(dlg).not.toContain('192.168.5.5')
+    expect(dlg).toMatch(/switch(es)? to block/i)
+  })
+  it('the mode: a switch with words, Monitor only where it may be chosen', () => {
+    const html = tab(view())
+    expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*data-mode="block"[^>]*>Block<\/button>/)
+    expect(html).toMatch(/<button[^>]*aria-pressed="false"[^>]*data-mode="monitor"[^>]*>Monitor<\/button>/)
+    expect(html).toContain('only what is allowed gets out')
+    const no = tab(view({ may: { ...OWNER, monitor: false } }))
+    expect(no).toMatch(/<button[^>]*data-mode="monitor"[^>]*disabled/)
+    expect(no).toContain('Only an admin can switch it to monitor mode')
+    expect(tab(view({ mode: 'monitor' }))).toContain('everything gets out but private addresses')
+  })
+  it('private open: the admin switches it, an owner reads it', () => {
+    const v = view({ mode: 'monitor', private_open: true })
+    expect(acts(tab(v))).not.toContain('private')
+    expect(tab(v)).toContain('Private addresses are open too (set by an admin)')
+    expect(acts(tab({ ...v, may: ADMIN }))).toContain('private')
+    expect(acts(tab(view({ may: ADMIN })))).not.toContain('private')
+  })
+  it('read only (no right to change): no buttons at all', () => {
+    expect(acts(tab(view({ mode: 'monitor', may: { change: false, monitor: false, admin: false } })))).toEqual([])
+  })
+  for (const f of ['no-gateway', 'off', 'not-yet', 'runtime']) {
+    it(`filtered: ${f} says why in a sentence, and nothing suggests filtering`, () => {
+      const html = tab(view({ filtered: f, mode: 'monitor' }))
+      expect(E.FILTERED[f]).toMatch(/not filtered|everything gets out/i)
+      expect(html).toContain(P.esc(E.FILTERED[f]))
+      expect(html).not.toMatch(/data-mode=|Waiting \(|Make these the allow list|Where it talked to/)
+      expect(acts(html)).toEqual([])
+    })
+  }
+  it('every filtered value has its own sentence', () => {
+    expect(Object.keys(E.FILTERED).sort()).toEqual(['no-gateway', 'not-yet', 'off', 'runtime'])
+    expect(new Set(Object.values(E.FILTERED)).size).toBe(4)
+  })
+  it('an error (the damaged settings\' 503) and a warning are shown as text, escaped', () => {
+    const html = tab(view(), { error: 'The outgoing traffic settings are damaged <b>x</b>', warning: 'saved, the gateway <i>later</i>' })
+    expect(html).toMatch(/<p class="error"[^>]*role="alert"[^>]*>⚠ The outgoing traffic settings are damaged &lt;b&gt;x&lt;\/b&gt;<\/p>/)
+    expect(html).toContain('saved, the gateway &lt;i&gt;later&lt;/i&gt;')
+  })
+  it('nothing waits, nothing allowed: plain words', () => {
+    const html = tab(view({ waiting: [], entries: [], destinations: [] }))
+    expect(html).toContain('Nothing waits')
+    expect(html).toContain('Nothing allowed here yet')
+  })
+})
+
+describe('no color-only marks', () => {
+  it('the list mark: an icon with its words, and none without anything waiting', () => {
+    const mark = E.waitingMark({ egress: { mode: 'block', waiting: 3 } })
+    expect(mark).toContain('3 waiting')
+    expect(mark).toMatch(/<svg[^>]*aria-hidden="true"/)
+    expect(mark).toMatch(/title="3 addresses wait for a decision on the Outgoing tab"/)
+    expect(E.waitingMark({ egress: { mode: 'block', waiting: 1 } })).toContain('title="1 address waits')
+    expect(E.waitingMark({ egress: { mode: 'block', waiting: 0 } })).toBe('')
+    expect(E.waitingMark({})).toBe('')
+  })
+  it('every mark in the tab carries words: the warn and ok spans hold text', () => {
+    const html = tab(view({ may: ADMIN, mode: 'monitor', private_open: true }))
+    for (const m of html.matchAll(/<span class="(?:warn|ok)[^"]*"[^>]*>([\s\S]*?)<\/span>/g)) expect(m[1].replace(/<[^>]+>|[⚠✓]/g, '').trim()).not.toBe('')
+  })
+})
+
+describe('the notice when more addresses wait', () => {
+  const lines = (...hosts: string[]) => hosts.map(h => ({ host: h, count: 1, first: at(1), last: at(1), needs: 'owner' }))
+  it('once per destination, not per poll', () => {
+    const k = E.noticeKeeper(30_000)
+    k.offer('p9m-demo', 'demo', lines('a.test', 'b.test'))
+    expect(k.take(NOW)).toEqual([{ name: 'p9m-demo', short: 'demo', hosts: ['a.test', 'b.test'] }])
+    k.offer('p9m-demo', 'demo', lines('a.test', 'b.test'))
+    expect(k.take(NOW + 60_000)).toBeNull()
+  })
+  it('at most one notice in the gap; what came meanwhile comes in the next', () => {
+    const k = E.noticeKeeper(30_000)
+    k.offer('p9m-demo', 'demo', lines('a.test'))
+    expect(k.take(NOW)).not.toBeNull()
+    k.offer('p9m-demo', 'demo', lines('c.test'))
+    expect(k.take(NOW + 10_000)).toBeNull()
+    expect(k.take(NOW + 30_000)).toEqual([{ name: 'p9m-demo', short: 'demo', hosts: ['c.test'] }])
+  })
+  it('lines seen on the tab are not noticed', () => {
+    const k = E.noticeKeeper(30_000)
+    k.see('p9m-demo', lines('a.test'))
+    k.offer('p9m-demo', 'demo', lines('a.test'))
+    expect(k.take(NOW)).toBeNull()
+  })
+  it('a port makes a destination of its own', () => {
+    const k = E.noticeKeeper(0)
+    k.offer('p9m-demo', 'demo', [{ host: 'a.test', count: 1, first: at(1), last: at(1), needs: 'owner' }])
+    k.take(NOW)
+    k.offer('p9m-demo', 'demo', [{ host: 'a.test', port: 8443, count: 1, first: at(1), last: at(1), needs: 'owner' }])
+    expect(k.take(NOW)).toEqual([{ name: 'p9m-demo', short: 'demo', hosts: ['a.test:8443'] }])
+  })
+  it('its text: the sandbox and the hosts, escaped, at most three named, no reason, a way to the tab', () => {
+    const html = E.noticeHtml([{ name: 'p9m-demo', short: 'demo', hosts: [HOSTILE_HOST, 'b.test', 'c.test', 'd.test', 'e.test'] }])
+    expect(html).not.toContain(HOSTILE_HOST)
+    expect(html).toContain('a&quot;b&#39;c&lt;d&gt;.test')
+    expect(html).toContain('and 2 more')
+    expect(html).not.toContain('d.test')
+    expect(html).toMatch(/<button[^>]*data-egress-open="p9m-demo"[^>]*>Open its Outgoing tab<\/button>/)
+    expect(html).toMatch(/data-egress-notice-close/)
+  })
+  it('a sandbox name that is not one opens nothing', () => {
+    const html = E.noticeHtml([{ name: 'p9m-demo" onclick="x', short: 'demo', hosts: ['a.test'] }])
+    expect(html).not.toContain('data-egress-open')
+    expect(html).not.toContain('onclick')
+  })
+  it('which sandboxes grew: only their own, only up', () => {
+    const before = new Map([['p9m-a', 1], ['p9m-b', 2]])
+    const list = [
+      { name: 'p9m-a', owner: 'me', egress: { mode: 'block', waiting: 2 } },
+      { name: 'p9m-b', owner: 'me', egress: { mode: 'block', waiting: 1 } },
+      { name: 'p9m-c', owner: 'other', egress: { mode: 'block', waiting: 5 } },
+      { name: 'p9m-d', owner: 'me', egress: { mode: 'block', waiting: 4 } },
+      { name: 'p9m-e', owner: 'me' },
+    ]
+    expect(E.grown(before, list, 'me')).toEqual(['p9m-a', 'p9m-d'])
+    // The first poll is the baseline: nothing has grown yet
+    expect(E.grown(null, list, 'me')).toEqual([])
+    expect(E.counts(list)).toEqual(new Map([['p9m-a', 2], ['p9m-b', 1], ['p9m-c', 5], ['p9m-d', 4], ['p9m-e', 0]]))
+  })
+})
+
+describe("the admin's page", () => {
+  const settings = { base: ['registry.npmjs.org', 'github.com:22'], never: ['evil.test'], fixed_never: ['169.254.0.0/16', '10.214.0.0/16'], new_mode: 'block', owners_may_monitor: true }
+  const waiting = { waiting: [{ sandbox: 'p9m-shop', owner: 'ann@x.test', ...db, asked: { reason: HOSTILE_REASON, by: 'inside', at: at(1) } }, { sandbox: 'p9m-web', owner: 'bo@x.test', ...npm, host: HOSTILE_HOST, needs: 'admin' }], more: false }
+  const page = (s: Record<string, unknown> = settings, w: Record<string, unknown> = waiting) => E.settingsForm(s, w, owner)
+  it('what waits for an admin, from every sandbox, with the sandbox\'s name and Allow', () => {
+    const html = page()
+    expect(html).toContain('Waiting for an admin (2)')
+    expect(lineOf(html, '10.2.0.15')).toContain('shop')
+    expect(lineOf(html, '10.2.0.15')).toContain('10.2.0.15:5432')
+    expect(lineOf(html, '10.2.0.15')).toContain('data-sandbox="p9m-shop"')
+    expect(acts(lineOf(html, '10.2.0.15'))).toEqual(['allow', 'hour', 'refuse'])
+    expect(html).not.toContain('needs an admin')
+  })
+  it('cut at 1000: a note says so', () => {
+    expect(page()).not.toContain('Only the newest 1000')
+    expect(page(settings, { ...waiting, more: true })).toContain('Only the newest 1000 are shown')
+  })
+  it('nothing waiting: plain words', () => {
+    expect(page(settings, { waiting: [], more: false })).toContain('Nothing waits for an admin')
+  })
+  it('a hostile reason and host come out escaped', () => {
+    const html = page()
+    expect(html).not.toContain('<img')
+    expect(html).not.toContain(HOSTILE_HOST)
+    expect(html).toContain('a&quot;b&#39;c&lt;d&gt;.test')
+  })
+  it('a sandbox name that is not one gets no buttons', () => {
+    const html = page(settings, { waiting: [{ sandbox: 'p9m-x"><b>', owner: 'a', ...db }], more: false })
+    expect(html).not.toContain('<b>')
+    expect(acts(html)).toEqual([])
+  })
+  it('the lists, the fixed never ranges apart, the mode for new sandboxes and whether owners may monitor', () => {
+    const html = page()
+    expect(html).toMatch(/<textarea[^>]*name="base"[^>]*>registry\.npmjs\.org\ngithub\.com:22<\/textarea>/)
+    expect(html).toMatch(/<textarea[^>]*name="never"[^>]*>evil\.test<\/textarea>/)
+    expect(html).toContain('169.254.0.0/16')
+    expect(html).not.toMatch(/name="never"[^>]*>[^<]*169\.254/)
+    expect(html).toMatch(/<option value="block" selected>/)
+    expect(html).toMatch(/<input type="checkbox" name="owners_may_monitor" checked>/)
+  })
+  it('the form reads back as PUT sends it', () => {
+    expect(E.settingsBody({ base: 'a.test\n\n b.test:22 \r\n', never: '', new_mode: 'monitor', owners_may_monitor: null }))
+      .toEqual({ base: ['a.test', 'b.test:22'], never: [], new_mode: 'monitor', owners_may_monitor: false })
+  })
+  it('the damaged file: its problem on top, escaped', () => {
+    const html = page({ ...settings, problem: 'damaged <x>' })
+    expect(html).toMatch(/<p class="error"[^>]*role="alert"[^>]*>⚠ damaged &lt;x&gt;<\/p>/)
+  })
+  it('gateways that could not be told are named', () => {
+    expect(E.savedNote([])).toBe('Saved.')
+    expect(E.savedNote([{ sandbox: 'p9m-a', error: 'down' }])).toBe('Saved. These gateways could not be told yet: p9m-a (down)')
+  })
+})
+
+describe('the panel', () => {
+  const s = { name: 'p9m-shop', owner: 'admin', status: 'running', runtime: 'sysbox', template: 'starter', created_at: '', tunnel_urls: [] }
+  const ctx = { isAdmin: true, me: 'admin', shortName: (n: string) => n, tab: 'egress', protocol: 'https:' }
+  it('has an Outgoing tab, in Simple too, filled when shown', () => {
+    expect(P.TABS).toContainEqual(['egress', 'Outgoing'])
+    expect(P.tabsOf({ simple: true }).map(([id]: string[]) => id)).toEqual(['apps', 'egress', 'settings'])
+    expect(P.renderPanel(s, ctx)).toMatch(/data-tabpanel="egress"[^>]*><div data-egress><p class="muted">Loading…<\/p><\/div>/)
+  })
+})

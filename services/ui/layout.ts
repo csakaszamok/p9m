@@ -66,7 +66,7 @@ export function updateNotice(info: RepoInfo): string {
   return `<a class="update-notice${later ? ' later' : ''}" href="${info.url}/releases/tag/v${escapeHtml(v)}" target="_blank" rel="noopener" title="${title}">v${escapeHtml(v)} ${later ? 'out' : 'available'}</a>`
 }
 
-export type View = 'overview' | 'mine' | 'all' | 'tokens' | 'ssh-keys' | 'audit'
+export type View = 'overview' | 'mine' | 'all' | 'tokens' | 'ssh-keys' | 'audit' | 'egress'
 
 // The rail's icons: 20 px strokes in the text colour
 const icon = (d: string) => `<svg class="rail-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`
@@ -77,6 +77,7 @@ const RAIL_ICONS = {
   tokens: icon('<circle cx="6.5" cy="13.5" r="3.5"/><path d="m9 11 8-8M14 6l2 2M12 8l1.5 1.5"/>'),
   'ssh-keys': icon('<rect x="2.5" y="3.5" width="15" height="13" rx="1.5"/><path d="m6 8 2.5 2L6 12M10.5 12.5H14"/>'),
   audit: icon('<path d="M5 2.5h7l3 3v12H5Z"/><path d="M12 2.5v3h3M7.5 9.5h5M7.5 12.5h5M7.5 15.5h3"/>'),
+  egress: icon('<path d="M10 17.5V6M5.5 10.5 10 6l4.5 4.5"/><path d="M3.5 2.5h13"/>'),
 }
 const MENU_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 5.5h14M3 10h14M3 14.5h14"/></svg>'
 
@@ -89,10 +90,10 @@ export function initials(sub: string): string {
 
 /** The left rail: what Simple hides is marked adv. A user (USER_CONSOLE) has the sandboxes only. */
 export function railNav(view: View, role: 'admin' | 'user'): string {
-  const item = (href: string, label: string, v: View, adv = false) => {
+  const item = (href: string, label: string, v: View, adv = false, mark = '') => {
     const on = v === view
     const cls = ['rail-item', adv ? 'adv' : '', on ? 'active' : ''].filter(Boolean).join(' ')
-    return `<a class="${cls}" href="${href}"${on ? ' aria-current="page"' : ''} title="${label}">${RAIL_ICONS[v]}<span>${label}</span></a>`
+    return `<a class="${cls}" href="${href}"${on ? ' aria-current="page"' : ''} title="${label}">${RAIL_ICONS[v]}<span>${label}${mark}</span></a>`
   }
   if (role !== 'admin') return `<nav class="rail" data-rail aria-label="Main">
     ${item('/', 'Sandboxes', 'mine')}
@@ -105,6 +106,7 @@ export function railNav(view: View, role: 'admin' | 'user'): string {
     ${item('/settings/tokens', 'Access tokens', 'tokens', true)}
     ${item('/settings/ssh-keys', 'SSH keys', 'ssh-keys', true)}
     ${item('/settings/audit', 'Audit log', 'audit', true)}
+    ${item('/settings/egress', 'Outgoing traffic', 'egress', true, ' <span class="rail-mark" data-egress-admin-mark hidden></span>')}
   </nav>`
 }
 
@@ -117,6 +119,7 @@ export function breadcrumb(view: View): string {
     tokens: '<span>Settings</span> › <span>Access tokens</span>',
     'ssh-keys': '<span>Settings</span> › <span>SSH keys</span>',
     audit: '<span>Settings</span> › <span>Audit log</span>',
+    egress: '<span>Settings</span> › <span>Outgoing traffic</span>',
   }[view]
   return `<nav class="crumbs" data-crumbs aria-label="Breadcrumb">${parts}</nav>`
 }
@@ -170,6 +173,7 @@ ${railNav(view, session.role)}
 </div>
 <script src="/assets/panel.js" defer></script>
 <script src="/assets/audit.js" defer></script>
+<script src="/assets/egress.js" defer></script>
 <script src="/assets/shell.js" defer></script>
 <script src="/assets/app.js" defer></script>
 <script src="/assets/idle.js" defer></script>
@@ -260,6 +264,17 @@ const SWAP_DIALOG = `
   </form>
 </dialog>`
 
+// Allow on the Outgoing tab and the admin's page (ui/egress.js fills it: a port for a name, until removed or 1 hour), and
+// Make these the allow list (the entries, before they are saved)
+const EGRESS_DIALOG = `
+<dialog data-egress-dialog>
+  <form method="dialog" data-egress-form>
+    <div data-egress-dialog-body></div>
+    <p class="error" data-egress-dialog-error role="alert" hidden></p>
+    <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="ok" data-egress-dialog-ok>Allow</button></div>
+  </form>
+</dialog>`
+
 const CONFIRM_DIALOG = `
 <dialog data-confirm-dialog>
   <form method="dialog">
@@ -289,6 +304,7 @@ export const SANDBOX_VIEW_BODY = `
   </div>
   <aside class="drawer" data-drawer hidden aria-label="Sandbox details"><button type="button" class="drawer-close" data-drawer-close aria-label="Close details">✕</button><div class="panel" data-panel></div></aside>
 </section>
+<div class="egress-notice" data-egress-notice role="status" aria-live="polite" hidden></div>
 <dialog data-new-dialog class="wide">
   <form method="dialog" data-new-form>
     <h2>New sandbox</h2>
@@ -360,7 +376,7 @@ export const SANDBOX_VIEW_BODY = `
   <pre class="code" data-compose-text>Loading…</pre>
   <p class="muted small">Secrets are masked (•••).</p>
   <div class="actions"><button data-compose-copy>Copy</button><form method="dialog"><button class="primary">Close</button></form></div>
-</dialog>${TOKEN_DIALOG}${EXPORT_DIALOG}${CONFIRM_DIALOG}${SWAP_DIALOG}`
+</dialog>${TOKEN_DIALOG}${EXPORT_DIALOG}${CONFIRM_DIALOG}${SWAP_DIALOG}${EGRESS_DIALOG}`
 
 export const SSH_KEYS_VIEW_BODY = `
 <section class="tokens">
@@ -415,3 +431,11 @@ export const AUDIT_VIEW_BODY = `
   </div>
   <div class="actions audit-more"><button type="button" data-audit-older hidden>Older ▸</button></div>
 </section>`
+
+// The admin's Settings → Outgoing traffic (ui/egress.js, from GET /egress/settings and /egress/waiting)
+export const EGRESS_VIEW_BODY = `
+<section class="egress-page">
+  <div class="list-head"><h1>Outgoing traffic</h1></div>
+  <p class="muted">What every sandbox may reach outside, and what only an admin can allow. A sandbox's own rules are on the Outgoing tab of its panel.</p>
+  <div data-egress-settings><p class="muted">Loading…</p></div>
+</section>${EGRESS_DIALOG}${CONFIRM_DIALOG}`
