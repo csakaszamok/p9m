@@ -127,6 +127,18 @@ describe('settings', () => {
       expect(policyOf('p9m-a').never).toContain('evil.com')
       log.mockRestore()
     })
+    it('a file that cannot be looked at (EACCES, EIO) at the first read: closed, never the defaults', () => {
+      const log = quiet()
+      const stat = fs.statSync
+      const spy = vi.spyOn(fs, 'statSync').mockImplementation(((p: fs.PathLike, o?: fs.StatSyncOptions) => {
+        if (String(p) === file) throw Object.assign(new Error(`EACCES: permission denied, stat '${file}'`), { code: 'EACCES' })
+        return stat(p, o)
+      }) as typeof fs.statSync)
+      try {
+        expect(settings()).toEqual(closed)
+        expect(settingsProblem()).toMatch(/damaged \(EACCES.*every connection of every sandbox is refused/)
+      } finally { spy.mockRestore(); log.mockRestore() }
+    })
     it('a fresh install (no file, none seen): the defaults, no problem', () => {
       expect(settings()).toEqual({ base: BASE_LIST, never: [], newMode: 'block', ownersMayMonitor: true })
       expect(settingsProblem()).toBeNull()

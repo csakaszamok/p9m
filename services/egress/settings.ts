@@ -84,23 +84,29 @@ const closedSettings = (): EgressSettings => ({ base: [], never: [], newMode: 'b
  */
 function current(): Current {
   let st: fs.Stats | null = null
-  try { st = fs.statSync(file()) } catch { /* no file: the defaults */ }
-  const key = st ? `${file()}:${st.ino}:${st.size}:${st.mtimeMs}` : `${file()}:none`
+  // Only ENOENT is no file (the defaults on a fresh install); any other error (EACCES, EIO) is a file that is there,
+  // maybe, but cannot be read: damaged
+  let unreadable: string | null = null
+  try { st = fs.statSync(file()) } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') unreadable = err instanceof Error ? err.message : String(err)
+  }
+  const key = st ? `${file()}:${st.ino}:${st.size}:${st.mtimeMs}` : unreadable ? `${file()}:unreadable:${unreadable}` : `${file()}:none`
   if (cache?.key === key) return cache
   let s: EgressSettings, damaged: string | null = null
-  if (!st && lastGood) {
+  if (!st && !unreadable && lastGood) {
     damaged = MISSING
     say(damaged, `[egress] ${file()} is missing: the settings read last stay in force until it is saved again (Settings → Outgoing traffic)`)
     s = lastGood
-  } else if (!st && seenFile) {
+  } else if (!st && !unreadable && seenFile) {
     // Closed before it went: it stays closed, never the defaults
     damaged = MISSING_CLOSED
     say(damaged, `[egress] ${file()} is missing, and was damaged before: every connection of every sandbox is refused until it is saved again (Settings → Outgoing traffic)`)
     s = closedSettings()
-  } else if (!st) s = defaults()
+  } else if (!st && !unreadable) s = defaults()
   else {
     seenFile = true
     try {
+      if (!st) throw new Error(unreadable!)
       if (!st.isFile() || st.size > MAX_FILE) throw new Error(`not a file of at most ${MAX_FILE} bytes`)
       s = checked(JSON.parse(fs.readFileSync(file(), 'utf8')))
     } catch (err) {
