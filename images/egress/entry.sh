@@ -16,6 +16,9 @@ SB=$(iface "$SB_IP"); OUT=$(iface "$OUT_IP")
 [ -n "$OUT" ] || { echo "p9m-egress: no interface has $OUT_IP" >&2; exit 1; }
 OUT_NET=$(ip -o -4 route show dev "$OUT" scope link proto kernel | awk '{ print $1; exit }')
 [ -n "$OUT_NET" ] || { echo "p9m-egress: no subnet on $OUT" >&2; exit 1; }
+# The sandbox's own subnet (its /28: the sandbox, Kata's dns service, socat, the gateway): the only sources it takes
+SB_NET=$(ip -o -4 route show dev "$SB" scope link proto kernel | awk '{ print $1; exit }')
+[ -n "$SB_NET" ] || { echo "p9m-egress: no subnet on $SB" >&2; exit 1; }
 
 ip addr replace "$VIP/32" dev "$SB"
 # Docker gives the default route to either network, whichever it attached first
@@ -29,6 +32,12 @@ table inet egress {
   chain early {
     type filter hook prerouting priority mangle; policy accept;
     iifname != "$SB" accept
+    # Only from the sandbox's own subnet, and never as the gateway itself: root in the sandbox can write any source,
+    # and what the gateway answers (DNS, the refusal of other UDP) goes back to it, which would carry what the
+    # sandbox chose to a host it chose
+    meta nfproto != ipv4 counter drop
+    ip saddr != $SB_NET counter drop
+    ip saddr { $SB_IP, $VIP } counter drop
     # The gateway's own addresses (egress-net's, loopback) are no destination, whatever Purgatorium says: Envoy
     # would connect to itself
     ip daddr 127.0.0.0/8 counter drop
@@ -64,6 +73,11 @@ table inet egress {
     # The cloud's metadata service, whatever Purgatorium says
     ip daddr 169.254.0.0/16 counter drop
     oif lo accept
+    meta nfproto != ipv4 counter drop
+    # Out on egress-net only as itself (Envoy's connections, the DNS path's questions to Purgatorium); towards the
+    # sandbox only to its subnet: nothing it answers goes anywhere else, whatever source a packet came with
+    oifname "$OUT" ip saddr != $OUT_IP counter drop
+    oifname "$SB" ip daddr != $SB_NET counter drop
     # The host's side of egress-net, and on egress-net only Purgatorium's ports (gateways take nothing new from it)
     ip daddr $OUT_VIA counter drop
     ip daddr $OUT_NET ct state new meta l4proto { tcp, udp } th dport { 53, 9001, 9002, 9003 } accept
@@ -71,7 +85,7 @@ table inet egress {
   }
 }
 N
-echo "p9m-egress: sandbox side $SB, out $OUT ($OUT_NET) via $OUT_VIA"
+echo "p9m-egress: sandbox side $SB ($SB_NET), out $OUT ($OUT_NET) via $OUT_VIA"
 
 exec setpriv --reuid=envoy --regid=envoy --clear-groups --inh-caps=-all \
   envoy -c /etc/p9m/envoy.yaml --disable-hot-restart --concurrency 1 --log-level warn

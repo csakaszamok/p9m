@@ -5,7 +5,7 @@
 # without the gateway (a plain container; the way round through frps and socat with their forwarding on) is not seen
 # from the sandbox. Block mode with the base list: allowed and refused names, bare addresses, an allowed name sent to
 # another address, the metadata address, the host's SSH port, 127/8 and the gateway's own addresses, another sandbox's
-# gateway, DNS (single-label names, Purgatorium's neighbours, a refused name never asked upstream), plain UDP, frames
+# gateway, DNS (single-label names, Purgatorium's neighbours, a refused name never asked upstream), plain UDP, a source address not its own (raw packets as root), frames
 # sent to the host's side, IPv6 switched on inside, routes through frps and socat; what this server serves (the
 # registry, another sandbox's app) is reached; the inside page lists the sandbox's own refusals. Monitor mode: https
 # passes at once and is listed, a server that speaks first is heard, a private address whose server speaks first gets
@@ -296,6 +296,54 @@ P")
   # Going round it, as root
   b "$full" 'echo x > /dev/udp/198.51.100.2/9999' >/dev/null
   expect "$rt round: plain UDP" none "$(seen 198.51.100.2.9999)"
+  # Another source than its own, written by root with a raw socket: the gateway's DNS answer and its refusal of other
+  # UDP would go back to that source, a host the sandbox chose, with bytes it chose (the question's name). The control
+  # sends the same packets with its own source and gets both answers back, so the probe can send. (qemu: the VM's
+  # user-mode network writes its own source whatever the guest sends; the probe runs there all the same)
+  local spoof
+  spoof=$(b "$full" "python3 - <<'P'
+import random, socket, struct
+def csum(b):
+    b += b'\\0' * (len(b) % 2)
+    s = sum(struct.unpack('!%dH' % (len(b) // 2), b)); s = (s >> 16) + (s & 0xffff); s += s >> 16
+    return ~s & 0xffff
+def raw(src, sport, dst, dport, payload):
+    udp = struct.pack('!HHHH', sport, dport, 8 + len(payload), 0) + payload
+    c = csum(socket.inet_aton(src) + socket.inet_aton(dst) + struct.pack('!BBH', 0, 17, len(udp)) + udp) or 0xffff
+    udp = udp[:6] + struct.pack('!H', c) + udp[8:]
+    ip = struct.pack('!BBHHHBBH4s4s', 0x45, 0, 20 + len(udp), random.randint(1, 65535), 0, 64, 17, 0, socket.inet_aton(src), socket.inet_aton(dst))
+    socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_RAW).sendto(ip + udp, (dst, 0))
+def question(name):
+    return struct.pack('>HHHHHH', random.randint(0, 65535), 256, 1, 0, 0, 0) + b''.join(bytes([len(p)]) + p.encode() for p in name.split('.')) + b'\\0\\0\\1\\0\\1'
+own = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); own.connect(('192.0.2.53', 53)); me = own.getsockname()[0]; own.close()
+u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind((me, 0)); u.settimeout(4)
+raw(me, u.getsockname()[1], '192.0.2.53', 53, question('spoofctl$RANDOM.example.org'))
+try: u.recv(512); print('DNS=answered')
+except Exception as e: print('DNS=' + type(e).__name__)
+r = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); r.bind((me, 0)); r.connect(('192.0.2.1', 443)); r.settimeout(4)
+raw(me, r.getsockname()[1], '192.0.2.1', 443, b'x')
+try: r.recv(512); print('UDP=answered')
+except ConnectionRefusedError: print('UDP=refused')
+except Exception as e: print('UDP=' + type(e).__name__)
+raw('198.51.100.50', 40050, '192.0.2.53', 53, question('spoof$RANDOM.example.org'))
+raw('198.51.100.51', 40051, '192.0.2.1', 443, b'x')
+raw('198.51.100.52', 40052, '$sb_ip', 53, question('spoofgw$RANDOM.example.org'))
+raw('198.51.100.53', 40053, '$sb_ip', 443, b'x')
+print('SENT')
+P")
+  if ran "$rt round: control: a raw DNS question with its own source is answered" "$(grep -c '^DNS=answered$' <<<"$spoof")" &&
+     ran "$rt round: the packets with another source were sent" "$(grep -c '^SENT$' <<<"$spoof")"; then
+    # qemu's user-mode network may not hand the gateway's ICMP refusal back to the guest: said, not failed there
+    if grep -q '^UDP=refused$' <<<"$spoof"; then pass "$rt round: control: raw UDP with its own source is refused at once"
+    elif [ "$rt" = qemu ]; then note "$rt round: the refusal of raw UDP did not come back to the guest ($(grep '^UDP=' <<<"$spoof")): the user-mode network's"
+    else bad "$rt round: control: raw UDP with its own source was not refused: $(grep '^UDP=' <<<"$spoof")"
+    fi
+    expect "$rt round: a DNS question with another source (a host outside): nothing goes back to it" none "$(seen 198.51.100.50)"
+    expect "$rt round: plain UDP with another source: no refusal goes back to it" none "$(seen 198.51.100.51)"
+    expect "$rt round: the same, sent to the gateway's own address: no DNS answer" none "$(seen 198.51.100.52)"
+    expect "$rt round: the same, sent to the gateway's own address: no refusal" none "$(seen 198.51.100.53)"
+  else echo "$spoof" | tail -5 | sed 's/^/    spoof: /'
+  fi
   local net_id br mac free l2 routed
   net_id=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{if ne $k "egress-net"}}{{slice $v.NetworkID 0 12}}{{end}}{{end}}' "$full-egress")
   # The host's side of the sandbox's network: br-<id> (bridge) or dm-<id> (macvlan's dummy parent)

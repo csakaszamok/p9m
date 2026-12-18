@@ -2,7 +2,7 @@
 # The gateway image (images/egress) on plain Docker, run with exactly the flags the Docker filter allows it, a small
 # node server standing in for Purgatorium. Block mode: Envoy runs as a plain user without capabilities; a connection
 # passes only when the stand-in says so, and none while it is down or silent; DNS and egress.p9m reach the stand-in;
-# other UDP is refused at once; the metadata address is dropped on the way out whatever the stand-in says; nothing on
+# other UDP is refused at once; a source outside the sandbox's subnet gets no answer to anywhere; the metadata address is dropped on the way out whatever the stand-in says; nothing on
 # egress-net reaches the gateway's ports. Monitor mode, the stand-in allowing everything: https and a server that
 # speaks first work; the gateway's own addresses, egress-net's bridge and other containers on egress-net stay out of
 # reach; a careful range waits for the decision, so a refused server never sees the connection.
@@ -20,6 +20,9 @@ n=p9m-egress-test-$$
 SB=10.213.240 OUT=10.214.240
 VIP=$SB.1 SB_IP=$SB.3 CLIENT=$SB.8
 PURG=$OUT.2 ROUTER=$OUT.4 LAN=$OUT.5 OUT_IP=$OUT.10 WEB=$OUT.130 ROUTER_FAR=$OUT.132
+# Sources a sandbox's root could write: another address of its own subnet, and two outside every network here (the
+# router counts what the gateway sends there; a source inside another Docker network of the host is dropped by the host)
+OTHER=$SB.9 SPOOF_DNS=198.51.100.200 SPOOF_UDP=198.51.100.201
 OUT_VIA=$ROUTER
 work=$(mktemp -d)
 built=
@@ -90,16 +93,17 @@ if (process.argv[2] === 'web') {
 }
 EOF
 cat > "$work/probe.js" <<'EOF'
-// probe.js tcp|listen|connect|udp|https HOST PORT [SECONDS]: the first line that came back, or connected, closed,
-// refused, timeout. tcp writes a line first; listen only waits for the server.
-const [kind, host, port, secs = '5'] = process.argv.slice(2)
+// probe.js tcp|listen|connect|udp|https HOST PORT [SECONDS] [FROM]: the first line that came back, or connected, closed,
+// refused, timeout. tcp writes a line first; listen only waits for the server; udp sends from FROM when given.
+const [kind, host, port, secs = '5', from] = process.argv.slice(2)
 const done = s => { console.log(s); process.exit(0) }
 setTimeout(() => done('timeout'), secs * 1000)
 const fails = e => done(e.code === 'ECONNREFUSED' ? 'refused' : 'closed')
 if (kind === 'udp') {
   const s = require('dgram').createSocket('udp4')
   s.on('message', m => done(String(m).split('\n')[0])).on('error', fails)
-  s.connect(+port, host, () => s.send('hi\n'))
+  const send = () => s.connect(+port, host, () => s.send('hi\n'))
+  from ? s.bind({ address: from }, send) : send()
 } else if (kind === 'https') {
   require('https').get({ host, port: +port, servername: 'allowed.test', rejectUnauthorized: false }, r => {
     let got = ''; r.on('data', d => { got += d }).on('end', () => done(got.split('\n')[0]))
@@ -125,6 +129,7 @@ docker create --name "$n-router" --network "$n-out" --ip "$ROUTER" --cap-add NET
   -e RULES="table ip r {
     chain pre { type nat hook prerouting priority dstnat; ip daddr $ROUTER tcp dport 7000 dnat to $WEB:7000; }
     chain post { type nat hook postrouting priority srcnat; ip daddr $OUT.128/25 masquerade; }
+    chain counted { type filter hook forward priority filter; ip daddr $SPOOF_DNS counter; ip daddr $SPOOF_UDP counter; }
   }" --entrypoint sh "$image" -c 'echo "$RULES" | nft -f - && exec sleep infinity' >/dev/null
 docker network connect --ip "$ROUTER_FAR" "$n-far" "$n-router"
 docker start "$n-router" >/dev/null
@@ -187,6 +192,27 @@ t=$SECONDS
 [ "$(probe udp 192.0.2.1 443 3)" = refused ] || fail "UDP 443 was not refused"
 [ $((SECONDS - t)) -le 2 ] || fail "UDP 443 was refused only after $((SECONDS - t)) s"
 ok "UDP 443 is refused at once"
+
+# Another source than its own, as root in a sandbox can write it: the client takes the addresses (a helper in its
+# network namespace). From its own subnet the gateway answers (the control: the probe can send from such an address);
+# from outside it nothing is answered, so nothing the sandbox chose goes to a host it chose
+docker run --rm --network "container:$n-client" --cap-add NET_ADMIN --entrypoint sh "$image" -c \
+  "ip addr add $OTHER/32 dev eth0 && ip addr add $SPOOF_DNS/32 dev eth0 && ip addr add $SPOOF_UDP/32 dev eth0" \
+  || fail "the client could not take the addresses to send from"
+[ "$(probe udp 192.0.2.53 53 3 "$OTHER")" = "dns udp" ] || fail "a DNS question from another address of the sandbox's subnet was not answered"
+[ "$(probe udp 192.0.2.1 443 3 "$OTHER")" = refused ] || fail "UDP 443 from another address of the sandbox's subnet was not refused"
+ok "control: from another address of the sandbox's own subnet DNS is answered and other UDP refused"
+probe udp 192.0.2.53 53 3 "$SPOOF_DNS" >/dev/null
+probe udp 192.0.2.1 443 3 "$SPOOF_UDP" >/dev/null
+sleep 1
+fwd=$(docker exec "$n-router" nft list chain ip r counted)
+grep -Eq "$SPOOF_DNS counter packets 0 " <<<"$fwd" || fail "the answer to a DNS question with a source outside the sandbox's subnet left the gateway: $(grep "$SPOOF_DNS" <<<"$fwd")"
+grep -Eq "$SPOOF_UDP counter packets 0 " <<<"$fwd" || fail "the refusal of UDP with a source outside the sandbox's subnet left the gateway: $(grep "$SPOOF_UDP" <<<"$fwd")"
+grep -Eq "saddr != $SB.0/28 counter packets [1-9]" <<<"$(docker exec "$n-gw" nft list chain inet egress early)" \
+  || fail "the gateway's source rule dropped nothing: the probes from outside the subnet did not reach it"
+docker run --rm --network "container:$n-client" --cap-add NET_ADMIN --entrypoint sh "$image" -c \
+  "ip addr del $OTHER/32 dev eth0; ip addr del $SPOOF_DNS/32 dev eth0; ip addr del $SPOOF_UDP/32 dev eth0" || true
+ok "a source outside the sandbox's subnet: dropped, nothing answered on the out side"
 
 r=$(probe tcp 169.254.169.254 80 15)
 asked "check 169.254.169.254:80 sni= allow" || fail "the stand-in was not asked about the metadata address"
