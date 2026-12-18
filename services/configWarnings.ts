@@ -116,6 +116,19 @@ export function egressWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
   return warnings
 }
 
+/**
+ * The firewall works and HOST_ADDRESSES holds no address (empty, or none of its entries is one): the host's own public
+ * addresses are not known, so they are treated as any address outside. Said at the start (startEgressServer) when the
+ * firewall is active; null otherwise.
+ */
+export function hostAddressesWarning(env: NodeJS.ProcessEnv = process.env): string | null {
+  const good = (env.HOST_ADDRESSES ?? '').split(',').map(e => e.trim()).filter(Boolean).some(e => {
+    const t = parseTarget(e)
+    return !!t && t.port === undefined && isAddress(t.host)
+  })
+  return good ? null : "WARNING: HOST_ADDRESSES is empty: the host's own public addresses are not known, and are treated as ordinary addresses outside (an owner can allow them, and monitor mode lets a sandbox reach them); only its private ones are kept for the admin. This is a best effort: run setup.sh again, or set HOST_ADDRESSES in .env to the host's addresses (comma-separated), then docker compose up -d."
+}
+
 /** Docker Engine 25.0 (API 1.44): compose then gives a container all its networks at its create, which the gateway needs */
 const ENGINE_API = [1, 44]
 

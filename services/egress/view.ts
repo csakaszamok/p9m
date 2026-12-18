@@ -1,14 +1,14 @@
 import type { Principal } from '../principal'
 import { loadRuntime } from '../runtimeLoader'
-import { egressActive, firewallOn, gatewayOf } from './gateways'
+import { egressStatus, gatewayOf } from './gateways'
 import { destinationsOf, waitingCount, waitingOf, type Destination, type Waiting } from './seen'
 import { settings } from './settings'
 import { cachedState, stateOf } from './state'
 
 /**
  * A sandbox's outgoing traffic as its panel, a token and MCP see it. filtered: 'yes'; 'no-gateway' (the admin took it
- * off); 'off' (EGRESS_FIREWALL=off, or Purgatorium not on egress-net); 'not-yet' (made before the firewall, the upgrade
- * has not reached it); 'runtime' (a custom runtime without the gateway). Who made an entry is never told: by_admin only.
+ * off); 'off' (the firewall is off for this run: egressStatus); 'not-yet' (made before the firewall, the upgrade has not
+ * reached it, also while the firewall is wanted but not ready); 'runtime' (a custom runtime without the gateway). Who made an entry is never told: by_admin only.
  */
 export interface EgressView {
   filtered: 'yes' | 'no-gateway' | 'off' | 'not-yet' | 'runtime'
@@ -24,7 +24,8 @@ function runtimeFiltered(runtime: string): boolean {
 }
 
 function filteredOf(name: string, runtime: string, hasState: boolean, gatewayOn: boolean): EgressView['filtered'] {
-  const on = firewallOn() && egressActive()
+  // Wanted but not ready (pending) is not off: what has a gateway is closed meanwhile, what has none waits for it
+  const on = egressStatus() !== 'off'
   if (!hasState) return !runtimeFiltered(runtime) ? 'runtime' : on ? 'not-yet' : 'off'
   if (gatewayOf(name)) return 'yes'
   return !gatewayOn ? 'no-gateway' : on ? 'not-yet' : 'off'

@@ -49,7 +49,7 @@ import { markSleptByHand } from './sleptByHand'
 import { LOCK_FILE, LockedError, lockOf, markAsleepNow } from './lock'
 import { lockWatch } from './lockWatch'
 import { addAuditDetail } from './audit/context'
-import { applyMode, egressActive, egressNet, forgetGateways, freeEgressIp } from './egress/gateways'
+import { applyMode, egressNet, egressPendingWhy, egressStatusSettled, forgetGateways, freeEgressIp } from './egress/gateways'
 import { withGateway } from './egress/compose'
 import { MOVE_FILE, writeState } from './egress/state'
 import { settings as egressSettings } from './egress/settings'
@@ -341,8 +341,14 @@ export const sandboxService = {
     const services = (runtime.docker_compose.services ?? {}) as Record<string, unknown>
     const hasFrps = 'frps' in services
     // Out through an egress gateway: the firewall is on (Purgatorium is on egress-net) and the runtime says on what
-    // network. Otherwise the sandbox is made as it was before the firewall
-    const egress = runtime.egress && egressActive() ? runtime.egress : null
+    // network. Otherwise the sandbox is made as it was before the firewall. Wanted but not ready (Purgatorium's start
+    // has no answer yet, or got none): waited for a while, then refused; never made without its gateway
+    let egress: typeof runtime.egress | null = null
+    if (runtime.egress) {
+      const status = await egressStatusSettled()
+      if (status === 'pending') throw new Error(egressPendingWhy())
+      if (status === 'active') egress = runtime.egress
+    }
     // Its own subnet (Kata: the dns service's fixed address; the gateway's /28). Asked here too, before anything is
     // written, so a full pool leaves no half-made sandbox directory; the block itself is taken under the lock below
     const needsSubnet = egress !== null || JSON.stringify(runtime.docker_compose).includes('${subnet}')

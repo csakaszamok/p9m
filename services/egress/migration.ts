@@ -17,7 +17,7 @@ import { claimStart } from '../startClaim'
 import { allocateSubnet } from '../subnetPool'
 import { EgressError, NOT_FILTERED, serial } from './actions'
 import { GATEWAY_SERVICE, hasGateway, sandboxAddressesIn, withGateway, withoutGateway, type ComposeDoc } from './compose'
-import { applyMode, egressActive, egressNet, firewallOn, forgetGateways, freeEgressIp } from './gateways'
+import { applyMode, egressNet, egressPendingWhy, egressStatus, firewallOn, forgetGateways, freeEgressIp } from './gateways'
 import { assertEnvoyFile } from './envoyFile'
 import { EGRESS_IMAGE } from './image'
 import { EGRESS_FILE, MOVE_FILE, stateOf, writeState, type EgressState } from './state'
@@ -305,7 +305,8 @@ const DONE: Record<Exclude<Plan, { kind: 'none' | 'skip' }>['kind'], string> = {
   image: `its gateway on ${EGRESS_IMAGE}`,
 }
 
-const envNow = (): Env => ({ firewall: firewallOn(), active: egressActive() })
+// From the same three-state value as a create and the view: pending (wanted, not ready) moves nothing either way
+const envNow = (): Env => ({ firewall: firewallOn(), active: egressStatus() === 'active' })
 
 /** The runtimes' images this host runs, asked for once per run and only when a sandbox's own is too old. */
 function imagesOnce(): (text: string) => Promise<Record<string, string>> {
@@ -362,7 +363,11 @@ async function migrateOne(name: string, dir: string, env: Env, images: (text: st
  */
 export async function migrateEgress(): Promise<string[]> {
   const env = envNow()
-  if (env.firewall && !env.active) console.log("[egress] Purgatorium is not on egress-net: no sandbox is moved behind a gateway (see check-host.sh)")
+  if (env.firewall && !env.active) {
+    console.log(egressStatus() === 'pending'
+      ? `[egress] ${egressPendingWhy()}: no sandbox is moved onto or off its gateway`
+      : "[egress] Purgatorium is not on egress-net: no sandbox is moved behind a gateway (see check-host.sh)")
+  }
   const images = imagesOnce()
   const moved: string[] = []
   for (const { name, dir } of listSandboxDirs()) {
@@ -389,6 +394,7 @@ export function setGateway(name: string, on: boolean): Promise<void> {
     const state = stateOf(name)
     if (!state) throw new EgressError(409, NOT_FILTERED)
     const env = envNow()
+    if (env.firewall && egressStatus() === 'pending') throw new EgressError(503, egressPendingWhy())
     if (!env.firewall || !env.active) throw new EgressError(409, OFF_HERE)
     const hold = holdIn(dir)
     if (hold) throw new EgressError(409, new HeldError(name, hold).message)

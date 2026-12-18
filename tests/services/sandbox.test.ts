@@ -89,6 +89,8 @@ vi.stubEnv('ARCHIVE_DIR', '/opt/archive')
 vi.mock('../../services/egress/gateways', async orig => ({
   ...(await orig<typeof import('../../services/egress/gateways')>()),
   egressActive: vi.fn(() => false),
+  // As egressActive says, unless a test says pending (wanted, not ready)
+  egressStatusSettled: vi.fn(async () => (await import('../../services/egress/gateways')).egressActive() ? 'active' : 'off'),
   egressNet: vi.fn(() => ({ subnet: '10.214.0.0/16', via: '10.214.0.1', purgatorium: '10.214.0.2', warnings: [] })),
   freeEgressIp: vi.fn(() => '10.214.1.0'),
   applyMode: vi.fn(async () => {}),
@@ -123,7 +125,7 @@ import yaml from 'js-yaml'
 import { ownerDirName, sandboxDir, forgetSandboxDir } from '../../services/sandboxPaths'
 import { copySandboxDir, copySandboxFiles } from '../../services/sandboxFs'
 import { runAuditCall } from '../../services/audit/context'
-import { egressActive, freeEgressIp, applyMode, forgetGateways } from '../../services/egress/gateways'
+import { egressActive, egressStatusSettled, freeEgressIp, applyMode, forgetGateways } from '../../services/egress/gateways'
 import { writeState } from '../../services/egress/state'
 import { settings as egressSettings } from '../../services/egress/settings'
 import { forget as forgetSeen } from '../../services/egress/seen'
@@ -674,6 +676,19 @@ describe('sandbox service', () => {
       expect(doc.services.sandbox.environment!.EGRESS_GATEWAY).toBe('10.213.0.1')
       expect(doc.networks.default).toMatchObject({ driver: 'macvlan', internal: true })
       vi.mocked(egressSettings).mockClear()
+    }, 60000)
+
+    // I2: the firewall wanted but not ready (the start's window, or a start Docker did not answer): refused, never made
+    // without its gateway, nothing of it written
+    it('the firewall wanted but not ready: refused with why, nothing written, no gateway-less sandbox', async () => {
+      vi.mocked(egressStatusSettled).mockResolvedValueOnce('pending')
+      vi.mocked(fs.writeFileSync).mockClear()
+      vi.mocked(fs.mkdirSync).mockClear()
+      await expect(sandboxService.createSandbox('egp1', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow(/^Purgatorium's egress firewall is /)
+      expect(writes('p9m-egp1')).toEqual([])
+      expect(vi.mocked(fs.mkdirSync).mock.calls.filter(c => String(c[0]).replace(/\\/g, '/').includes('/p9m-egp1'))).toEqual([])
+      expect(writeState).not.toHaveBeenCalled()
+      expect(vi.mocked(composeUp).mock.calls.filter(c => JSON.stringify(c).includes('p9m-egp1'))).toEqual([])
     }, 60000)
 
     it('qemu: a bridge without the host address; its route comes from Docker', async () => {

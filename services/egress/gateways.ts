@@ -27,17 +27,68 @@ export function egressNet(env: NodeJS.ProcessEnv = process.env): EgressNetSettin
 
 export const firewallOn = (env: NodeJS.ProcessEnv = process.env) => (env.EGRESS_FIREWALL ?? '').trim().toLowerCase() !== 'off'
 
-// Purgatorium's address on egress-net, once startEgressServer found it there
-let onEgressNet: string | null = null
+/**
+ * The firewall this run: 'off' (EGRESS_FIREWALL=off, a bad EGRESS_NET, or the start found it cannot work here: an old
+ * docker-compose.yml, an old engine); 'active' (Purgatorium answers the gateways on egress-net); 'pending': wanted but
+ * not usable, while the start has no answer yet or because it could not get one (Docker did not answer about
+ * Purgatorium's own container). Pending is never off: no sandbox is made without its gateway, none is moved off it.
+ */
+export type EgressStatus = 'off' | 'pending' | 'active'
 
-/** Only for startEgressServer: where it listens, or null when it does not. */
+// Purgatorium's address on egress-net, once startEgressServer found it there; whether the start found the firewall
+// cannot work this run; whether the start has its answer (else a create waits for it)
+let onEgressNet: string | null = null
+let offThisRun = false
+let settled = false
+const waiting = new Set<() => void>()
+
+/** Only for startEgressServer: its start begins, nothing is known yet (pending). */
+export function egressStartBegins(): void {
+  onEgressNet = null
+  offThisRun = false
+  settled = false
+}
+
+/** Only for startEgressServer: its answer, an address it listens on, 'off' for this run, or 'pending' (no answer). */
+export function egressStartEnds(r: { address: string } | 'off' | 'pending'): void {
+  onEgressNet = typeof r === 'object' ? r.address : null
+  offThisRun = r === 'off'
+  settled = true
+  for (const wake of [...waiting]) wake()
+}
+
+/** For tests: active at this address, or off for this run (null). */
 export function setEgressAddress(address: string | null): void {
-  onEgressNet = address
+  egressStartEnds(address === null ? 'off' : { address })
+}
+
+export function egressStatus(): EgressStatus {
+  if (!firewallOn() || egressNet().warnings.length) return 'off'
+  if (onEgressNet !== null) return 'active'
+  return offThisRun ? 'off' : 'pending'
 }
 
 /** EGRESS_FIREWALL is not off, EGRESS_NET is good, and this container is on egress-net at its address. */
 export function egressActive(): boolean {
-  return firewallOn() && egressNet().warnings.length === 0 && onEgressNet !== null
+  return egressStatus() === 'active'
+}
+
+/** The status once the start has its answer, waited for at most ms (a create in the start's window). */
+export async function egressStatusSettled(ms = 40_000): Promise<EgressStatus> {
+  if (settled || egressStatus() !== 'pending') return egressStatus()
+  await new Promise<void>(resolve => {
+    const wake = () => { clearTimeout(timer); waiting.delete(wake); resolve() }
+    const timer = setTimeout(wake, ms)
+    waiting.add(wake)
+  })
+  return egressStatus()
+}
+
+/** Why nothing is made or moved while the status is pending: the start has no answer yet, or got none. */
+export function egressPendingWhy(): string {
+  return settled
+    ? "Purgatorium's egress firewall is not ready: at its start Docker did not answer about Purgatorium's own container (its log says why). No sandbox is made without its gateway: restart Purgatorium once Docker answers"
+    : "Purgatorium's egress firewall is still starting: try again in a minute"
 }
 
 const plainIp = (v: unknown): v is string => typeof v === 'string' && !v.includes('/') && isAddress(v)

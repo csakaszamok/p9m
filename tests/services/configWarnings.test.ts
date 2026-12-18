@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings, egressEngineWarning, egressNetMovedWarnings } from '../../services/configWarnings'
+import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings, egressEngineWarning, egressNetMovedWarnings, hostAddressesWarning } from '../../services/configWarnings'
 
 describe('backups', () => {
   it('warns when a repository has no password', () => {
@@ -267,5 +267,19 @@ describe('egressSettingsWarnings', () => {
       if (old === undefined) delete process.env.EGRESS_SETTINGS_FILE; else process.env.EGRESS_SETTINGS_FILE = old
       fs.rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+// I4: with the firewall on, an empty HOST_ADDRESSES leaves the host's public addresses ordinary ones outside
+describe('hostAddressesWarning', () => {
+  it('empty, or nothing usable in it: a warning that says what it means and how to fill it in', () => {
+    for (const v of [undefined, '', ' , ', 'not-an-address', '203.0.113.7:22']) {
+      const w = hostAddressesWarning({ HOST_ADDRESSES: v })
+      expect(w, String(v)).toMatch(/^WARNING: HOST_ADDRESSES is empty: .*setup\.sh.*HOST_ADDRESSES in \.env/)
+    }
+  })
+  it('one address or range is enough', () => {
+    expect(hostAddressesWarning({ HOST_ADDRESSES: '203.0.113.7' })).toBeNull()
+    expect(hostAddressesWarning({ HOST_ADDRESSES: 'junk, 10.0.0.0/8' })).toBeNull()
   })
 })

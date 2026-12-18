@@ -8,8 +8,8 @@ import { normalName } from './addresses'
 import { decide, type Connection } from './decide'
 import { MAX_QUERY, answer, refused, truncated, udpLimit } from './dns'
 import { PORTS } from './envoyConfig'
-import { egressNet, firewallOn, sandboxAt, setEgressAddress } from './gateways'
-import { egressEngineWarning } from '../configWarnings'
+import { egressNet, egressStartBegins, egressStartEnds, firewallOn, sandboxAt } from './gateways'
+import { egressEngineWarning, hostAddressesWarning } from '../configWarnings'
 import { insideServer } from './inside'
 import { namesFor, noteConnection, noteRefused, rememberNames } from './seen'
 import { policyOf } from './settings'
@@ -339,45 +339,92 @@ export async function serveEgress(address: string, ports: EgressPorts = PORTS, d
   }
 }
 
-/** Purgatorium's address on egress-net (as internalListenAddress finds its own); null when it is not there. */
-async function egressAddress(inspect?: SelfInspect): Promise<string | null> {
-  try {
-    const self = await (inspect ?? (async () => {
-      const [{ default: Dockerode }, { selfContainerId }] = await Promise.all([import('dockerode'), import('../selfContainer')])
-      return new Dockerode({ socketPath: '/var/run/docker.sock' }).getContainer(selfContainerId()).inspect()
-    }))()
-    return self.NetworkSettings?.Networks?.[EGRESS_NETWORK]?.IPAddress || null
-  } catch { return null }
+/** How the start asks Docker: each question at most timeoutMs; the self-inspect tries times, pauseMs apart. */
+export interface StartAsking { timeoutMs: number; tries: number; pauseMs: number }
+const ASKING: StartAsking = { timeoutMs: 5000, tries: 4, pauseMs: 2000 }
+
+/** p, or an error after ms: a Docker that hangs holds nothing up for longer (the migrations wait for the start). */
+function within<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms) })
+  return Promise.race([p, late]).finally(() => clearTimeout(timer))
+}
+
+/** Docker's "no such container": Purgatorium is not a container this Docker knows (not run in Docker). */
+const noSuchContainer = (err: unknown) => (err as { statusCode?: unknown } | null)?.statusCode === 404
+
+/**
+ * Purgatorium's address on egress-net (as internalListenAddress finds its own): a string, null when Docker says it is
+ * not there (or does not know this container), 'unknown' when Docker gave no answer after every try.
+ */
+async function egressAddress(inspect: SelfInspect | undefined, ask: StartAsking): Promise<string | null | 'unknown'> {
+  const self = inspect ?? (async () => {
+    const [{ default: Dockerode }, { selfContainerId }] = await Promise.all([import('dockerode'), import('../selfContainer')])
+    return new Dockerode({ socketPath: '/var/run/docker.sock' }).getContainer(selfContainerId()).inspect()
+  })
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const me = await within(self(), ask.timeoutMs)
+      return me.NetworkSettings?.Networks?.[EGRESS_NETWORK]?.IPAddress || null
+    } catch (err) {
+      if (noSuchContainer(err)) return null
+      const why = err instanceof Error ? err.message : String(err)
+      if (attempt >= ask.tries) {
+        console.error(`[egress] Docker did not answer about Purgatorium's own container (${why}), ${attempt} tries`)
+        return 'unknown'
+      }
+      await new Promise(r => setTimeout(r, ask.pauseMs))
+    }
+  }
 }
 
 /**
- * Listens on Purgatorium's address on egress-net, the one EGRESS_NET gives it. Not there (an old docker-compose.yml,
- * not in Docker), a bad EGRESS_NET or EGRESS_FIREWALL=off: nothing listens and egressActive() is false, so no sandbox
- * gets a gateway.
+ * Listens on Purgatorium's address on egress-net, the one EGRESS_NET gives it. Off for this run (egressStatus): a bad
+ * EGRESS_NET, EGRESS_FIREWALL=off, an old engine, or Docker saying Purgatorium is not there (an old
+ * docker-compose.yml, not in Docker): nothing listens, no sandbox gets a gateway. Docker not answering is no such
+ * answer: the status stays pending (nothing listens, no sandbox is made, none is moved), never off.
  */
-export async function startEgressServer(opts: { inspect?: SelfInspect; serve?: (address: string) => Promise<EgressServers>; apiVersion?: () => Promise<string> } = {}): Promise<void> {
-  setEgressAddress(null)
-  if (!firewallOn()) { console.log('[egress] EGRESS_FIREWALL=off: no sandbox gets an egress gateway'); return }
-  // configWarnings says why
-  const n = egressNet()
-  if (n.warnings.length) return
-  // Docker Engine older than 25.0: no gateway can be made (compose connects its second network after create, which the
-  // filter refuses), and the migration would take every sandbox down for nothing. Off for this run: nothing is moved,
-  // made or taken down. An engine that cannot be asked is not taken for an old one: off would leave new sandboxes open
-  const version = await (opts.apiVersion ?? (async () => (await import('../docker')).engineApiVersion()))().catch(() => '')
-  const old = egressEngineWarning(version)
-  if (old) { console.warn(`[egress] ${old}`); return }
-  const address = await egressAddress(opts.inspect)
-  if (address !== n.purgatorium) {
-    console.warn(`[egress] WARNING: ${address ? `on ${EGRESS_NETWORK} at ${address}, not ${n.purgatorium} (EGRESS_NET)` : `not on the ${EGRESS_NETWORK} network`}: no sandbox gets an egress gateway, nothing the sandboxes send out is filtered. Use the docker-compose.yml of this release.`)
-    return
-  }
-  setEgressAddress(address)
+export async function startEgressServer(opts: { inspect?: SelfInspect; serve?: (address: string) => Promise<EgressServers>; apiVersion?: () => Promise<string>; asking?: Partial<StartAsking> } = {}): Promise<void> {
+  egressStartBegins()
+  let end: Parameters<typeof egressStartEnds>[0] = 'off'
   try {
-    await (opts.serve ?? (a => serveEgress(a)))(address)
-    console.log(`[egress] answering the gateways on ${address}`)
+    if (!firewallOn()) { console.log('[egress] EGRESS_FIREWALL=off: no sandbox gets an egress gateway'); return }
+    // configWarnings says why
+    const n = egressNet()
+    if (n.warnings.length) return
+    const ask = { ...ASKING, ...opts.asking }
+    // Docker Engine older than 25.0: no gateway can be made (compose connects its second network after create, which
+    // the filter refuses), and the migration would take every sandbox down for nothing. Off for this run: nothing is
+    // moved, made or taken down. An engine that cannot be asked is not taken for an old one: off would leave new
+    // sandboxes open
+    const version = await within((opts.apiVersion ?? (async () => (await import('../docker')).engineApiVersion()))(), ask.timeoutMs).catch(() => '')
+    const old = egressEngineWarning(version)
+    if (old) { console.warn(`[egress] ${old}`); return }
+    const address = await egressAddress(opts.inspect, ask)
+    if (address === 'unknown') {
+      end = 'pending'
+      console.error(`[egress] the egress firewall is not ready: nothing answers the gateways (they let nothing out), no sandbox is made and none is moved until Purgatorium is restarted with Docker answering`)
+      return
+    }
+    if (address !== n.purgatorium) {
+      console.warn(`[egress] WARNING: ${address ? `on ${EGRESS_NETWORK} at ${address}, not ${n.purgatorium} (EGRESS_NET)` : `not on the ${EGRESS_NETWORK} network`}: no sandbox gets an egress gateway, nothing the sandboxes send out is filtered. Use the docker-compose.yml of this release.`)
+      return
+    }
+    end = { address }
+    const host = hostAddressesWarning(process.env)
+    if (host) console.warn(`[egress] ${host}`)
+    try {
+      await (opts.serve ?? (a => serveEgress(a)))(address)
+      console.log(`[egress] answering the gateways on ${address}`)
+    } catch (err) {
+      // Active all the same: the gateways get no answer, so nothing new gets out
+      console.error(`[egress] could not listen on ${address} (${err instanceof Error ? err.message : err}): no sandbox can open a connection`)
+    }
   } catch (err) {
-    // Active all the same: the gateways get no answer, so nothing new gets out
-    console.error(`[egress] could not listen on ${address} (${err instanceof Error ? err.message : err}): no sandbox can open a connection`)
+    // Whatever else failed: not known to be off
+    end = 'pending'
+    throw err
+  } finally {
+    egressStartEnds(end)
   }
 }
