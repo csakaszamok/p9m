@@ -236,17 +236,49 @@ describe('answer', () => {
     for (const name of ['docker-filter', 'traefik', 'p9m', 'localhost']) expect(rcode(await answer(S, query(name), up.resolve)), name).toBe('REFUSED')
     expect(up.resolve).not.toHaveBeenCalled()
   })
-  it('an upstream answer with an address on the never ranges: REFUSED, nothing remembered', async () => {
+  // M3: answered as a name that is not there, so that a sandbox cannot tell a container or sandbox name on
+  // Purgatorium's networks (which resolves into them) from one that does not exist
+  it('an upstream answer with an address on the never ranges: as a name that does not exist, byte for byte; nothing remembered', async () => {
     writeState(S, { mode: 'monitor', baseList: false, gateway: true, entries: [] })
+    const nx = vi.fn(async (q: Buffer) => {
+      const p = packet.decode(q)
+      return packet.encode({ type: 'response', id: p.id, flags: packet.RECURSION_DESIRED | packet.RECURSION_AVAILABLE | 3, questions: p.questions,
+        authorities: [{ name: 'org', type: 'SOA', ttl: 900, data: { mname: 'a0.org', rname: 'noc.org', serial: 1, refresh: 1, retry: 1, expire: 1, minimum: 1 } }] })
+    })
+    const q = query('gone.example.org')
+    const none = await answer(S, q, nx)
+    expect(rcode(none)).toBe('NXDOMAIN')
     for (const bad of ['10.214.0.5', '10.213.0.17', '169.254.169.254']) {
       const up = upstream(q => [{ name: q.name, type: 'A', ttl: 60, data: '203.0.113.77' }, { name: q.name, type: 'A', ttl: 60, data: bad }])
-      expect(rcode(await answer(S, query('rebind.example.org'), up.resolve)), bad).toBe('REFUSED')
+      const out = await answer(S, q, up.resolve)
+      expect(rcode(out), bad).toBe('NXDOMAIN')
+      expect(out.equals(none), bad).toBe(true)
     }
     expect(seen.namesFor(S, '203.0.113.77')).toEqual([])
     // a private address not on the never list passes (an admin may have opened it)
     const up = upstream(q => [{ name: q.name, type: 'A', ttl: 60, data: '198.18.0.5' }])
     expect(rcode(await answer(S, query('lab.example.org'), up.resolve))).toBe('NOERROR')
     expect(seen.namesFor(S, '198.18.0.5')).toEqual(['lab.example.org'])
+  })
+  // M4: a never name reached through a CNAME chain is refused as the never name itself is
+  it('a CNAME chain that leads to a never name: REFUSED, noted as never, nothing remembered', async () => {
+    writeSettings({ base: [...BASE_LIST], never: ['*.never.example.org'], newMode: 'block', ownersMayMonitor: true })
+    writeState(S, { mode: 'monitor', baseList: false, gateway: true, entries: [] })
+    blocked.noteBlocked.mockClear()
+    const up = upstream(q => [
+      { name: q.name, type: 'CNAME', ttl: 60, data: 'hop.cdn.example.net' },
+      { name: 'hop.cdn.example.net', type: 'CNAME', ttl: 60, data: 'x.never.example.org' },
+      { name: 'x.never.example.org', type: 'A', ttl: 60, data: '203.0.113.88' },
+    ])
+    expect(rcode(await answer(S, query('alias.example.com'), up.resolve))).toBe('REFUSED')
+    expect(seen.namesFor(S, '203.0.113.88')).toEqual([])
+    expect(blocked.noteBlocked.mock.calls).toEqual([[S, { host: 'alias.example.com' }, 'never']])
+    // A CNAME record outside the asked name's chain does not count
+    const other = upstream(q => [
+      { name: q.name, type: 'A', ttl: 60, data: '203.0.113.89' },
+      { name: 'unrelated.example.com', type: 'CNAME', ttl: 60, data: 'x.never.example.org' },
+    ])
+    expect(rcode(await answer(S, query('plain.example.com'), other.resolve))).toBe('NOERROR')
   })
   it("an own name wins over a never entry", async () => {
     writeSettings({ base: [...BASE_LIST], never: ['registry.example.test', '*.example.test'], newMode: 'block', ownersMayMonitor: true })

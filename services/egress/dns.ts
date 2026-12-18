@@ -25,7 +25,7 @@ const UPSTREAM_MS = 2000
 const MAX_ANSWER = 65535
 const EMPTY = Buffer.alloc(0)
 const MAX_UDP = 1232
-const NOERROR = 0, SERVFAIL = 2, REFUSED = 5
+const NOERROR = 0, SERVFAIL = 2, NXDOMAIN = 3, REFUSED = 5
 /** Not asked of anyone: the sandbox has no IPv6, and HTTPS / SVCB records would hide the name inside TLS */
 const EMPTY_TYPES = new Set(['AAAA', 'UNKNOWN_64', 'UNKNOWN_65'])
 
@@ -184,12 +184,19 @@ export async function answer(name: string, query: Buffer, resolve: (q: Buffer) =
       return reply(q, SERVFAIL)
     }
     const answers = r.answers ?? []
-    // A name that resolves into Purgatorium's own networks, the sandboxes', egress-net or the metadata range is
-    // passed on to nobody (a name of the sandbox's own pointing inside)
+    // A name that is not there, and one that resolves into Purgatorium's own networks, the sandboxes', egress-net or
+    // the metadata range (a name of the sandbox's own pointing inside, a container's or another sandbox's name on
+    // Purgatorium's networks), get the same answer, byte for byte: a sandbox cannot tell which names exist there
+    if (((r.flags ?? 0) & 0xf) === NXDOMAIN) return reply(q, NXDOMAIN)
     const never = p.never.filter(n => isAddress(n))
     const all = [...answers, ...(r.authorities ?? []), ...(r.additionals ?? [])]
-    if (all.some(a => a.type === 'A' && typeof a.data === 'string' && inRanges(a.data, never))) return reply(q, REFUSED)
+    if (all.some(a => a.type === 'A' && typeof a.data === 'string' && inRanges(a.data, never))) return reply(q, NXDOMAIN)
     const chain = chainOf(host, answers)
+    // A never name reached through the asked name's CNAME chain is refused as that name would be
+    if ([...chain].some(n => n !== host && p.never.some(x => !isAddress(x) && nameMatches(x, n)))) {
+      noteRefused(name, { host }, 'never')
+      return reply(q, REFUSED)
+    }
     const ips = answers.flatMap(a => a.type === 'A' && typeof a.data === 'string' && chain.has(normalName(a.name) ?? '') ? [a.data] : [])
     if (ips.length) rememberNames(name, host, ips)
     // The sandbox's own question goes back as it sent it (a client that varies the letter case checks it): in place
