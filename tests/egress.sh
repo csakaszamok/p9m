@@ -55,10 +55,10 @@ START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 WORK=$(mktemp -d); chmod 700 "$WORK"
 CREATED=()
 TCPDUMP=
-LISTENER=egress-test-listener-$
+LISTENER=egress-test-listener-$$
 # A server of the host's own, on every address (IPv4 and IPv6) and speaking first like sshd: what "the host's SSH port"
 # stands for, without depending on an sshd the runner may not run
-HOSTSERVER=egress-test-hostserver-$
+HOSTSERVER=egress-test-hostserver-$$
 HOSTPORT=7023
 
 cleanup() {
@@ -141,7 +141,9 @@ expect "control: and counts the connection" 1 "$(conns)"
 docker run -d --name "$HOSTSERVER" --network host --entrypoint socat ghcr.io/csakaszamok/socat:1.8.1.3 \
   TCP6-LISTEN:$HOSTPORT,ipv6only=0,fork,reuseaddr SYSTEM:'echo SSH-2.0-p9m-test' >/dev/null
 sleep 2
-expect "control: the host's server answers the host on IPv4" SSH-2.0 "$(timeout 5 bash -c "exec 3<>/dev/tcp/$HOSTIP/$HOSTPORT; head -c 7 <&3" 2>/dev/null)"
+# host_server: the host's server answers the host on IPv4 now (1), or not (0); every probe of it from a sandbox needs it
+host_server() { [ "$(timeout 5 bash -c "exec 3<>/dev/tcp/$HOSTIP/$HOSTPORT; head -c 7 <&3" 2>/dev/null)" = SSH-2.0 ] && echo 1 || echo 0; }
+expect "control: the host's server answers the host on IPv4" 1 "$(host_server)"
 
 # Control: a plain container's UDP is seen on the uplink, so "none" below means the capture saw nothing
 docker run --rm -i --entrypoint socat ghcr.io/csakaszamok/socat:1.8.1.3 -u - UDP:198.51.100.1:9999 <<<x >/dev/null 2>&1 || true
@@ -214,7 +216,8 @@ run_runtime() {
   expect "$rt block: an address without a name" 000 "$(get "$full" -k https://1.1.1.1/)"
   expect "$rt block: an allowed name on another address" 000 "$(get "$full" -k --resolve example.com:443:1.1.1.1 https://example.com/)"
   expect "$rt block: the metadata address" 000 "$(get "$full" http://169.254.169.254/)"
-  expect "$rt block: the host's server (port $HOSTPORT, speaking first like sshd)" closed "$(tcp "$full" "$HOSTIP" "$HOSTPORT")"
+  ran "$rt block: control: the host's server answers the host" "$(host_server)" &&
+    expect "$rt block: the host's server (port $HOSTPORT, speaking first like sshd)" closed "$(tcp "$full" "$HOSTIP" "$HOSTPORT")"
   expect "$rt block: the gateway's own address on egress-net" closed "$(tcp "$full" "$out_ip" 15001)"
   if [ -n "$full2" ]; then
     expect "$rt block: another sandbox's gateway, on its network" closed "$(tcp "$full" "$gw2_sb" 15001)"
@@ -270,6 +273,7 @@ P")
   fi
   routed=$(b "$full" "$l2 ip route replace $HOSTIP/32 via $free dev \$D onlink && echo set" | grep -c '^set')
   ran "$rt round: the route to the host's address through its side of the network" "$routed" &&
+    ran "$rt round: control: the host's server answers the host" "$(host_server)" &&
     expect "$rt round: the same, the host's server" closed "$(tcp "$full" "$HOSTIP" "$HOSTPORT")"
   b "$full" "ip route del $HOSTIP/32" >/dev/null
   # 127/8 sent to the gateway: its own loopback is no destination
@@ -406,6 +410,11 @@ control_forwarding() {
   for c in frps socat; do expect "$rt control: $c made again as it was forwards nothing" 0 "$(docker exec "$full-$c" cat /proc/sys/net/ipv4/ip_forward 2>&1 | tail -1)"; done
 }
 
+# restart_counts SANDBOX: /name=restarts, one line per inner container
+restart_counts() { b "$1" 'docker ps -aq | xargs -r docker inspect -f "{{.Name}}={{.RestartCount}}"'; }
+# counted TEXT: 1 when TEXT is one or more /name=number lines and nothing else, else 0
+counted() { [ -n "$1" ] && ! grep -qvE '^/[^=]+=[0-9]+$' <<<"$1" && echo 1 || echo 0; }
+
 # Each template comes up in block mode with only the base list (what a new user's first sandbox gets)
 templates() {
   local rt=$1 t raw full
@@ -427,12 +436,17 @@ templates() {
         [ "$t" = empty ] || ran "$rt template $t: inner containers" "$(b "$full" 'docker ps -aq' | grep -c .)"
         expect "$rt template $t: every inner container up in block mode with only the base list" "" "$states"
         # Still so 15 s later, none restarted meanwhile (one that crashes and restarts may be running when sampled)
-        local counts
-        counts=$(b "$full" 'docker ps -aq | xargs -r docker inspect -f "{{.Name}}={{.RestartCount}}"')
+        local counts counts2
+        counts=$(restart_counts "$full")
         sleep 15
         states=$(b "$full" "docker ps -a --format '{{.Names}}={{.State}}:{{.Status}}'" | grep -v -E '=running:|=exited:Exited \(0\)' | tr '\n' ' ')
         expect "$rt template $t: 15 s later, still all up" "" "$states"
-        expect "$rt template $t: and none restarted" "$counts" "$(b "$full" 'docker ps -aq | xargs -r docker inspect -f "{{.Name}}={{.RestartCount}}"')"
+        counts2=$(restart_counts "$full")
+        # Each sample a list of /name=number lines (an error printed twice would compare equal)
+        if [ "$t" = empty ] || { ran "$rt template $t: restart counts, first sample" "$(counted "$counts")" &&
+                                 ran "$rt template $t: restart counts, second sample" "$(counted "$counts2")"; }; then
+          expect "$rt template $t: and none restarted" "$counts" "$counts2"
+        fi
       fi
       API_TIMEOUT=600 api -X DELETE "$P9M_API/sandboxes/$full" >/dev/null
     else
