@@ -118,4 +118,13 @@ At its start Purgatorium asks Docker about its own container, to learn its addre
 
 ## Load
 
-Not measured yet: the numbers (memory per sandbox, the time of a wake, Purgatorium's CPU with many sandboxes, the time of a check) come in a later release ([Roadmap](roadmap.md)). What the gateway adds: one more container per sandbox (Envoy), started and stopped with it; and at every new outgoing connection, a question to Purgatorium. If it weighs too much on a host, `EGRESS_FIREWALL=off` in `.env` and a restart put every sandbox back without its gateway (each is made anew once, as at the upgrade; its files, volumes and rules are kept).
+Measured on a GitHub runner (4 CPUs, 16 GB, `sysbox`, the `starter` template), 20 sandboxes, the same ones first with their gateways (block mode) and then with **No gateway**: `tests/egress-load.sh`, run by the Sysbox workflow with `only: egress-load.sh`. A server of your own will give other numbers; the difference between the columns is what the gateway costs.
+
+| | Without the gateway | With the gateway |
+|---|---|---|
+| Memory per sandbox | 91 MiB | 114 MiB (the gateway itself 15 MiB) |
+| Time of a wake (median, max of 5) | 4.3 s, 4.5 s | 4.5 s, 4.6 s |
+| Purgatorium's CPU, 20 sandboxes, 20 new connections a second each (% of one CPU) | 1.2% average, 6.6% peak | 23.5% average, 47.4% peak |
+| A new connection, connect to first answer (p50, p95) | 0.6 ms, 0.7 ms | 2.5 ms, 2.9 ms |
+
+All 400 connections a second were answered in both columns. At rest Purgatorium used 3.1% of one CPU with the gateways and 0.3% without. If the firewall weighs too much on a host, `EGRESS_FIREWALL=off` in `.env` and a restart put every sandbox back without its gateway (each is made anew once, as at the upgrade; its files, volumes and rules are kept).
