@@ -26,7 +26,7 @@ export default audited('POST desktop/choose', async (req: Request): Promise<Resp
   const s = id ? sessionById(id) : null
   if (!s || s.status === 'expired') return chooseExpired()
   // Only the owner of the token that asked; the admin's click counts for no one else's request
-  if (s.owner !== session.sub) return chooseNotYours()
+  if (s.owner !== session.sub) return chooseNotYours(session.sub, id)
   if (s.status !== 'pending') return chooseDone(s.status, s.error)
   // The menu item's token revoked or expired since it asked: its poll can never get the answer
   if (!tokenIsLive(s.tokenId)) return chooseExpired()

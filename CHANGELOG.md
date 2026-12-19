@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Claude desktop app's sandbox page says when you are signed in with another account:** it was a bare 404 (Traefik's not-found page took the place of its own text). Now it names the account you are signed in with and has a **Sign out** that brings you back to it after you sign in with the account the app is set up with. Nothing of the request is shown, not whose it is.
+
 ## [0.23.3] - 2026-12-19
 
 Upgrading from 0.23.2: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.3/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.3`), then `docker compose pull && docker compose up -d`. At the first start every gateway is made anew once on `p9m-egress:0.2.0` with a new Envoy configuration: open outgoing connections drop, the sandboxes run on ([Upgrading](docs/upgrading.md#to-0233-the-gateway-image-p9m-egress020)). From 0.23.0 or 0.23.1: read 0.23.2's note too; from 0.22.x: read 0.23.0's note first.

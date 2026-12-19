@@ -186,15 +186,18 @@ describe('GET /desktop/choose', () => {
     } finally { noDocker.clear() }
   })
 
-  it('another signed-in user, the admin too: a 404 page naming none of the owner\'s sandboxes', async () => {
+  it('another signed-in user, the admin too: a 403 page saying who is signed in, with Sign out back here; none of the owner\'s', async () => {
     const s = await started()
-    for (const c of [cookie('bob@example.com'), cookie('admin', 'admin')]) {
+    for (const [c, who] of [[cookie('bob@example.com'), 'bob@example.com'], [cookie('admin', 'admin'), 'admin']] as const) {
       const res = await page(s.id, c)
-      expect(res.status).toBe(404)
+      expect(res.status).toBe(403)
       const html = await res.text()
       expect(html).not.toContain('shop')
       expect(html).not.toContain('alice')
-      expect(html).not.toContain('<form')
+      expect(html).toContain(`not ${who}, the one you are signed in with`)
+      expect(html).toContain('action="/logout"')
+      expect(html).toContain(`name="next" value="/desktop/choose?id=${s.id}"`)
+      expect(html).not.toContain('action="/desktop/choose"')
     }
     expect(sessionById(s.id)?.status).toBe('pending')
   })
@@ -237,15 +240,15 @@ describe('POST /desktop/choose', () => {
     expect(sessionById(s.id)?.status).toBe('pending')
   })
 
-  it('another user, the admin too: 404, the request stays pending for its owner, nothing added', async () => {
+  it('another user, the admin too: 403, the request stays pending for its owner, nothing added', async () => {
     const s = await started()
     for (const c of [cookie('bob@example.com'), cookie('admin', 'admin')]) {
       const res = await choose({ id: s.id, sandbox: 'p9m-shop' }, c)
-      expect(res.status).toBe(404)
+      expect(res.status).toBe(403)
       expect(await res.text()).not.toContain('shop')
     }
     const res = await choose({ id: s.id, new: '1' }, cookie('bob@example.com'))
-    expect(res.status).toBe(404)
+    expect(res.status).toBe(403)
     expect(createSandboxRequest).not.toHaveBeenCalled()
     expect(sessionById(s.id)?.status).toBe('pending')
     expect(resolveToken(s.token)!.creator).toEqual([])

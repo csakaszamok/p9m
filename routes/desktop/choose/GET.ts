@@ -28,7 +28,7 @@ export default audited('GET desktop/choose', async (req: Request): Promise<Respo
   const s = id ? sessionById(id) : null
   if (!s || s.status === 'expired') return chooseExpired()
   // The admin too: a request is only ever its owner's to pick for
-  if (s.owner !== session.sub) return chooseNotYours()
+  if (s.owner !== session.sub) return chooseNotYours(session.sub, id)
   if (s.status !== 'pending') return chooseDone(s.status, s.error)
 
   // Their own sandboxes only (as a user, also for the admin): the owner check the approve step makes again
