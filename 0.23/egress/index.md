@@ -8,6 +8,8 @@ It does not look inside TLS, and it has no rules for URLs, methods, single conta
 
 Each sandbox has its own gateway, the container `<sandbox>-egress`, made from Purgatorium's `p9m-egress` image (Envoy, with firewall rules set at its start). It sleeps and wakes with the sandbox.
 
+The image has a version of its own, apart from Purgatorium's (`images/egress/VERSION`, now `0.1.0`; the release pushes `ghcr.io/csakaszamok/p9m-egress:<version>` once, when that tag is new, so a gateway's image never changes under it). A release that names a new one makes every gateway anew on it at Purgatorium's first start: only the gateway, whose open connections drop; the sandbox runs on. A sleeping sandbox's gateway is made anew stopped, a deep-sleeping one only gets its compose file rewritten. A held or locked sandbox is left for later (as in [Upgrading](https://csakaszamok.github.io/p9m/0.23/upgrading/index.md)); if it is started before that, its gateway is made on the new image at that start when it has no gateway container yet.
+
 - The sandbox, its `frps` and its `socat` are on a network of their own (a `/28` from `SANDBOX_SUBNET_POOL`). The host has no address on it: on `sysbox`, `sysbox-vm` and `kata` it is an internal `macvlan` network, on `qemu` a bridge without an address of the host. The sandbox's only way out is the gateway.
 - The gateway passes TCP to Envoy, and DNS (port 53, whatever server is asked) to Purgatorium. Other UDP is refused at once (so QUIC falls back to TCP); ping and every other protocol are dropped. A packet from the sandbox side with a source outside the sandbox's own network (or with the gateway's own address) is dropped, so root in the sandbox cannot have an answer, or a refusal, sent to another host; and the gateway sends nothing out on `egress-net` with a source other than its own address there. The cloud's metadata range (`169.254.0.0/16`) is dropped whatever Purgatorium says.
 - IPv6 is off on the sandbox's network and in the gateway.
@@ -53,7 +55,7 @@ Only an admin allows a private address, an address of the host's own, or a range
 
 A change to the never list holds from the next connection. When its addresses or ranges change, every running gateway of a sandbox in monitor mode is restarted with the new list (open connections are cut); block mode needs no restart.
 
-**No gateway.** For a sandbox that needs UDP or ping, an admin can take it off its gateway: **No gateway** on its **Outgoing** tab (`PATCH /sandboxes/:name/egress` with `{"gateway": false}`). Nothing it sends out is then filtered, and its tab says so. **Put behind a gateway** brings it back, with the rules it had. Either way its containers are made anew: running programs stop, and a running sandbox starts again at once. Not while it is locked, held or being created or deleted.
+**Firewall off.** For a sandbox that needs UDP or ping, an admin can take it off its gateway: **Firewall off** on its **Outgoing** tab (`PATCH /sandboxes/:name/egress` with `{"gateway": false}`). Nothing it sends out is then filtered, and its tab says so. **Firewall on** brings it back, with the rules it had. Either way its containers are made anew: running programs stop, and a running sandbox starts again at once. Not while it is locked, held or being created or deleted.
 
 ## Allowing an address: the owner
 
@@ -76,12 +78,12 @@ Asking opens nothing: the request waits on the **Outgoing** tab, with its reason
 
 ## What is kept, and what is recorded
 
-- `egress.json` in the sandbox's folder: its mode, its entries, who made each and when. It goes into backups, archives and copies. A copy, or a restore as a new sandbox, leaves out what an admin gave: the admin's entries, **private addresses open** and **No gateway**; and monitor mode, when its new owner is not an admin and **Owners may use monitor mode** is off (it gets the mode for new sandboxes). A file that cannot be read closes that sandbox: block mode, nothing allowed, until it is written again.
+- `egress.json` in the sandbox's folder: its mode, its entries, who made each and when. It goes into backups, archives and copies. A copy, or a restore as a new sandbox, leaves out what an admin gave: the admin's entries, **private addresses open** and **Firewall off**; and monitor mode, when its new owner is not an admin and **Owners may use monitor mode** is off (it gets the mode for new sandboxes). A file that cannot be read closes that sandbox: block mode, nothing allowed, until it is written again.
 - `data/egress/<sandbox>.json`: per name and port, the first and last time, connections and bytes; at most 1000 places, for 30 days. No single connections, no URLs. The waiting list holds at most 200 lines; when more than 20 names under one domain wait, they fold into one line (`*.example.com`), so a program cannot flood it.
 - `data/egress.json`: the admin's settings.
 - The [audit log](https://csakaszamok.github.io/p9m/0.23/audit-log/index.md): `egress.allow`, `egress.remove`, `egress.refuse`, `egress.mode`, `egress.gateway`, `egress.request` (a new request only, at most 50 a day per sandbox), `egress.settings`, and `egress.blocked` (the first refusal of a place a day, at most 50 a day per sandbox).
 
-**A damaged settings file.** While `data/egress.json` cannot be read, the settings read last stay in force, and the sandboxes' rules cannot be changed (allowing, removing, refusing, the mode and asking answer `503`) until an admin saves the settings again, which repairs the file. Only an admin's browser session is told what is wrong with the file; an owner, a token and an agent in the sandbox get a plain text that names no file. **No gateway** and **Put behind a gateway** still work meanwhile. If Purgatorium starts with a damaged file, there are no settings read before: every connection of every sandbox is refused until an admin saves them. A file that is missing after it was read counts as damaged; but if Purgatorium restarts with the file deleted, that is a fresh install, with the default settings.
+**A damaged settings file.** While `data/egress.json` cannot be read, the settings read last stay in force, and the sandboxes' rules cannot be changed (allowing, removing, refusing, the mode and asking answer `503`) until an admin saves the settings again, which repairs the file. Only an admin's browser session is told what is wrong with the file; an owner, a token and an agent in the sandbox get a plain text that names no file. **Firewall off** and **Firewall on** still work meanwhile. If Purgatorium starts with a damaged file, there are no settings read before: every connection of every sandbox is refused until an admin saves them. A file that is missing after it was read counts as damaged; but if Purgatorium restarts with the file deleted, that is a fresh install, with the default settings.
 
 ## Settings
 
@@ -97,7 +99,7 @@ At its start Purgatorium asks Docker about its own container, to learn its addre
 
 - **Off**: `EGRESS_FIREWALL=off`, an older Docker, no `egress-net`, or Purgatorium not in a container (Docker says it has no such container). New sandboxes are made without a gateway.
 - **Starting**: until Docker has answered. A sandbox made meanwhile waits for the answer (at most 40 seconds), then is made with its gateway, or refused with `503`.
-- **Wanted but not ready**: Docker did not answer at all. The firewall is not taken as off: no sandbox is made (`503`), and **No gateway** and **Put behind a gateway** answer `503`, until Purgatorium is restarted once Docker answers. Its log says why.
+- **Wanted but not ready**: Docker did not answer at all. The firewall is not taken as off: no sandbox is made (`503`), and **Firewall off** and **Firewall on** answer `503`, until Purgatorium is restarted once Docker answers. Its log says why.
 - **On**: everything above.
 
 ## Limits
@@ -113,12 +115,12 @@ At its start Purgatorium asks Docker about its own container, to learn its addre
 - **In block mode a server that speaks first is heard only after the client's first bytes**: the gateway connects only once it has decided, and it decides on the client's first bytes. A protocol where the server speaks first (MySQL, SMTP, FTP) hangs, even when allowed. SSH, PostgreSQL, Redis and HTTP speak first from the client and work. Such a sandbox needs monitor mode.
 - In monitor mode the gateway connects at once, so a server's greeting comes through before the decision. Where the decision could still be a refusal (private addresses and the host's own, unless private addresses are open; the never list's ranges; the metadata range), it waits for the decision as in block mode. Those ranges are addresses only: a connection whose TLS name is on the never list is refused only after the gateway has opened its TCP connection to the server.
 - What the gateway drops by its own rules (ping and other protocols, UDP other than DNS, its own addresses) never reaches Purgatorium's check, in monitor mode too: it is not listed as refused, nor as a place the sandbox talked to.
-- UDP other than DNS, and ping, do not pass. Give a sandbox that needs them **No gateway**.
+- UDP other than DNS, and ping, do not pass. Give a sandbox that needs them **Firewall off**.
 - IPv6 is off on the sandbox's network.
 
 ## Load
 
-Measured on a GitHub runner (4 CPUs, 16 GB, `sysbox`, the `starter` template), 20 sandboxes, the same ones first with their gateways (block mode) and then with **No gateway**: `tests/egress-load.sh`, run by the Sysbox workflow with `only: egress-load.sh`. A server of your own will give other numbers; the difference between the columns is what the gateway costs.
+Measured on a GitHub runner (4 CPUs, 16 GB, `sysbox`, the `starter` template), 20 sandboxes, the same ones first with their gateways (block mode) and then with **Firewall off**: `tests/egress-load.sh`, run by the Sysbox workflow with `only: egress-load.sh`. A server of your own will give other numbers; the difference between the columns is what the gateway costs.
 
 |                                                                                  | Without the gateway     | With the gateway                    |
 | -------------------------------------------------------------------------------- | ----------------------- | ----------------------------------- |

@@ -1878,7 +1878,7 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/sandboxes</code></td>
-<td>List all sandboxes; each has <code>docker</code> (false: a <a href="../runtimes-templates/#the-sysbox-vm-runtime-vm-no-docker">VM sandbox</a>) and <code>app_source</code> (<code>labels</code>, or <code>declared</code> for one whose apps are its <a href="../networking/#declared-ports-vm-sandboxes">declared ports</a>); while <a href="../backups/">backups</a> are set up on the server each has <code>backup</code>: <code>enabled</code>, <code>last_success</code>, <code>problem</code></td>
+<td>List all sandboxes; each has <code>docker</code> (false: a <a href="../runtimes-templates/#the-sysbox-vm-runtime-vm-no-docker">VM sandbox</a>) and <code>app_source</code> (<code>labels</code>, or <code>declared</code> for one whose apps are its <a href="../networking/#declared-ports-vm-sandboxes">declared ports</a>); while <a href="../backups/">backups</a> are set up on the server each has <code>backup</code>: <code>enabled</code>, <code>last_success</code>, <code>problem</code>; <code>wake_s</code> once a wake was measured: <code>sleep</code> and <code>deep_sleep</code>, how long its last wakes (up to 5) from each took on average, in seconds</td>
 </tr>
 <tr>
 <td><code>GET</code></td>
@@ -1888,7 +1888,7 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/sandboxes/:name</code></td>
-<td>Get sandbox details (with <code>docker</code> and <code>app_source</code>, as in the list); the Docker client certificates and key (<code>ca_cert</code>, <code>client_cert</code>, <code>client_key</code>) only with <code>?include_keys=true</code>; <code>claude_code</code>: the SSH <code>address</code> (<code>&lt;raw&gt;-claude-code-tcp.&lt;domain&gt;:443</code>), <code>user</code> (<code>agent</code>) and <code>host_keys</code> of its <a href="../claude-desktop/#the-claude-code-container">claude-code container</a>, or null before the Claude desktop app opened it; <code>locked</code> while it is (<code>role</code>, <code>at</code>, <code>by</code>), and <code>lock_page</code>, where its owner locks and unlocks it</td>
+<td>Get sandbox details (with <code>docker</code> and <code>app_source</code>, as in the list); the Docker client certificates and key (<code>ca_cert</code>, <code>client_cert</code>, <code>client_key</code>) only with <code>?include_keys=true</code>; <code>claude_code</code>: the SSH <code>address</code> (<code>&lt;raw&gt;-claude-code-tcp.&lt;domain&gt;:443</code>), <code>user</code> (<code>agent</code>) and <code>host_keys</code> of its <a href="../claude-desktop/#the-claude-code-container">claude-code container</a>, or null before the Claude desktop app opened it; <code>locked</code> while it is (<code>role</code>, <code>at</code>, <code>by</code>), and <code>lock_page</code>, where its owner locks and unlocks it; <code>wake_s</code> as in the list (a wake is timed until its containers run: its apps may take a little longer)</td>
 </tr>
 <tr>
 <td><code>GET</code></td>

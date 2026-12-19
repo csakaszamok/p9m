@@ -1941,7 +1941,7 @@
 <li><strong>Shared addresses.</strong> Sites behind the same CDN share addresses, and inside TLS a program can name another site than in its greeting. Without TLS the name is known only from the lookup before.</li>
 <li><strong>Another sandbox</strong> in monitor mode that the same agent has the keys of.</li>
 </ul>
-<p>A sandbox an admin gave <strong>No gateway</strong>, one on a custom runtime, one left from the removed <code>dind</code> runtime, and every sandbox while <code>EGRESS_FIREWALL=off</code> is not filtered at all: its panel says so.</p>
+<p>A sandbox an admin turned the firewall off for (<strong>Firewall off</strong>), one on a custom runtime, one left from the removed <code>dind</code> runtime, and every sandbox while <code>EGRESS_FIREWALL=off</code> is not filtered at all: its panel says so.</p>
 <h2 id="docker-desktop-on-windows-qemu">Docker Desktop on Windows: <code>qemu</code><a class="headerlink" href="#docker-desktop-on-windows-qemu" title="Permanent link">&para;</a></h2>
 <p>On Docker Desktop, sysbox cannot run and Kata cannot be installed. A privileged container there would be root in Docker Desktop's VM, one step from every other container's data and the Windows drives Docker Desktop shares into its VM (<code>/run/desktop/mnt/host/c</code>), which is why the <code>dind</code> runtime was removed.</p>
 <p>The <a href="../runtimes-templates/#the-qemu-runtime"><code>qemu</code> runtime</a> runs the sandbox on a kernel of its own, in a VM. To touch anything outside, code in it has to break, in order:</p>
