@@ -1,6 +1,7 @@
 import type { Principal } from '../principal'
 import { loadRuntime } from '../runtimeLoader'
 import { egressOffWhy, egressStatus, gatewayOf } from './gateways'
+import { droppedOf, type Dropped } from './dropped'
 import { destinationsOf, waitingCount, waitingOf, type Destination, type Waiting } from './seen'
 import { settings } from './settings'
 import { cachedState, stateOf } from './state'
@@ -17,6 +18,8 @@ export interface EgressView {
   mode: 'block' | 'monitor'; private_open: boolean; base_list: { on: boolean; entries: string[] }
   entries: { host: string; port?: number; until?: string; by_admin: boolean }[]
   waiting: Waiting[]; destinations: Destination[]; may: { change: boolean; monitor: boolean; admin: boolean }
+  /** What the gateway dropped by its own rules (dropped.ts): in GET's view only (egressViewRead), left out when it cannot be read */
+  dropped?: Dropped[]
 }
 
 /** Whether a sandbox of this runtime gets the gateway: one made before runtimes existed ("") does, after the upgrade. */
@@ -55,6 +58,14 @@ export function egressView(name: string, runtime: string, p: Principal): EgressV
     destinations: destinationsOf(name),
     may,
   }
+}
+
+/** GET's view: egressView, and what a filtered sandbox's gateway dropped when it can be read (dropped.ts). */
+export async function egressViewRead(name: string, runtime: string, p: Principal): Promise<EgressView> {
+  const v = egressView(name, runtime, p)
+  if (v.filtered !== 'yes') return v
+  const dropped = await droppedOf(name)
+  return dropped ? { ...v, dropped } : v
 }
 
 /** For the sandbox list: its mode and how many lines wait; undefined for a sandbox without rules. */

@@ -66,6 +66,20 @@ describe('the Simple / Advanced view', () => {
     expect(await (await me(req('p9m_u'))).json()).toMatchObject({ view: 'simple', view_switch: false })
     expect(await (await me(req('admin-secret'))).json()).toMatchObject({ view: 'advanced', view_switch: true })
   })
+  it('USER_CONSOLE=advanced: a user may switch, starting in Simple', async () => {
+    const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path')
+    vi.stubEnv('USER_PREFS_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'prefs-')), 'p.json'))
+    vi.stubEnv('USER_CONSOLE', 'advanced')
+    try {
+      const { default: put } = await import('../../routes/me/view/PUT')
+      expect(await (await me(req('p9m_u'))).json()).toMatchObject({ view: 'simple', view_switch: true })
+      const set = await put(new Request('http://localhost/me/view', { method: 'PUT', headers: { Authorization: 'Bearer p9m_u', 'Content-Type': 'application/json' }, body: '{"view":"advanced"}' }))
+      expect(set.status).toBe(200)
+      expect(await (await me(req('p9m_u'))).json()).toMatchObject({ view: 'advanced', view_switch: true })
+      vi.stubEnv('USER_CONSOLE', 'true')
+      expect(await (await me(req('p9m_u'))).json()).toMatchObject({ view: 'simple', view_switch: false })
+    } finally { vi.stubEnv('USER_CONSOLE', '') }
+  })
 })
 
 describe('GET /me: the address', () => {

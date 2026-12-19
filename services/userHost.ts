@@ -30,14 +30,28 @@ export function requestUrl(req: Request, env: NodeJS.ProcessEnv = process.env): 
   return isUserHost(req.headers.get('host'), env) ? userUrl(env) : adminUrl(env)
 }
 
-/** USER_CONSOLE=true: users may sign in on UI_HOST too, and see the web UI's Simple view of their own sandboxes. */
+/**
+ * USER_CONSOLE: true (simple): users may sign in on UI_HOST too, and see the web UI's Simple view of their own
+ * sandboxes; advanced: also its Advanced view, with what their own access token may call; anything else: off.
+ */
+export function userConsoleMode(env: NodeJS.ProcessEnv = process.env): 'off' | 'simple' | 'advanced' {
+  const v = env.USER_CONSOLE?.trim().toLowerCase()
+  return v === 'true' ? 'simple' : v === 'advanced' ? 'advanced' : 'off'
+}
+
+/** Users may sign in on UI_HOST too (USER_CONSOLE true or advanced). */
 export function userConsole(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.USER_CONSOLE?.trim().toLowerCase() === 'true'
+  return userConsoleMode(env) !== 'off'
 }
 
 /** A user's session may use the web UI on this host: USER_CONSOLE is on, and it is not the users' own address. */
 export function onUserConsole(host: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
   return userConsole(env) && !isUserHost(host, env)
+}
+
+/** As onUserConsole, with USER_CONSOLE=advanced: the Advanced view's pages too (the logs, the terminal, the settings). */
+export function onAdvancedConsole(host: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
+  return userConsoleMode(env) === 'advanced' && !isUserHost(host, env)
 }
 
 /** With USER_HOST on, this request is to the admin's address (UI_HOST), not the users'. */

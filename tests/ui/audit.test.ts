@@ -194,3 +194,17 @@ describe("the page's table on a narrow screen (each row stacked: the browser's t
   })
 })
 
+describe("a sandbox's name in the table opens its panel", () => {
+  it('a sandbox target links to All sandboxes with it open; another kind or a strange name gets no link', () => {
+    expect(A.targetHref({ kind: 'sandbox', name: 'p9m-shop' })).toBe('/admin?open=p9m-shop')
+    expect(A.targetHref({ kind: 'token', name: 'ci-2' })).toBeNull()
+    expect(A.targetHref({ kind: 'sandbox', name: '"><x' })).toBeNull()
+    expect(A.targetHref(undefined)).toBeNull()
+  })
+  it('the row has the link, its text the name and owner', () => {
+    const tr = A.eventRow(fakeDoc, { seq: 4, at: '2026-12-15T10:00:00.000Z', action: 'sandbox.start', outcome: 'ok', target: { kind: 'sandbox', name: 'p9m-a', owner: 'a@x.test' } }) as Node
+    const a = tr.kids[4].kids[0]
+    expect(a).toMatchObject({ tag: 'a', textContent: 'p9m-a (a@x.test)' })
+    expect(a.attrs.href).toBe('/admin?open=p9m-a')
+  })
+})

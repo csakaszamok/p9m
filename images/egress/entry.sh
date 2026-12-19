@@ -29,6 +29,17 @@ nft -f - <<N
 table inet egress
 delete table inet egress
 table inet egress {
+  # What the rules below drop for good (other protocols than TCP and UDP, ping among them; UDP other than DNS), per
+  # destination: its address, protocol and UDP port (0 for the rest), with a count. An element goes 24 hours after its
+  # last packet; at 100 nothing new is added (the packets are dropped all the same) until one goes. Purgatorium reads it
+  # with nft -j list set inet egress dropped (services/egress/dropped.ts), and lists it on the sandbox's Outgoing tab
+  set dropped {
+    type ipv4_addr . inet_proto . inet_service
+    size 100
+    flags dynamic,timeout
+    timeout 24h
+    counter
+  }
   chain early {
     type filter hook prerouting priority mangle; policy accept;
     iifname != "$SB" accept
@@ -42,8 +53,11 @@ table inet egress {
     # would connect to itself
     ip daddr 127.0.0.0/8 counter drop
     fib daddr type local ip daddr != { $SB_IP, $VIP } counter drop
+    # Noted in a rule of its own: when the set is full the update fails, and only this rule ends, never the drop
+    meta l4proto != { tcp, udp } update @dropped { ip daddr . meta l4proto . 0 }
     meta l4proto != { tcp, udp } counter drop
     udp dport 53 accept
+    meta l4proto udp update @dropped { ip daddr . meta l4proto . udp dport }
     # Refused at once, so that QUIC falls back to TCP
     meta l4proto udp counter reject
     tcp dport 53 accept

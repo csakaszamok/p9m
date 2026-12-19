@@ -10,7 +10,7 @@ import { startFilter } from '../../../services/dockerFilter/proxy'
 import { dockerHost, mountRootsOf, backupFolderOf, selfId } from '../../../services/dockerFilter/p9mHost'
 import { modeOf, decide, type Mode } from '../../../services/dockerFilter/p9mProxy'
 import { REGISTRY_GC, type Host } from '../../../services/dockerFilter/p9mRules'
-import { EGRESS_IMAGE } from '../../../services/egress/image'
+import { DROPPED_READ, EGRESS_IMAGE } from '../../../services/egress/image'
 
 const WIN = process.platform === 'win32'
 const sock = (name: string) => {
@@ -42,6 +42,8 @@ const EXECS: Record<string, unknown> = {
   foreign: { ID: ID('2'), ContainerID: ID('b'), ProcessConfig: { entrypoint: 'sh', arguments: [] } },
   gc: { ID: ID('3'), ContainerID: ID('d'), ProcessConfig: { entrypoint: REGISTRY_GC[0], arguments: REGISTRY_GC.slice(1) } },
   'registry-shell': { ID: ID('4'), ContainerID: ID('d'), ProcessConfig: { entrypoint: 'sh', arguments: [] } },
+  read: { ID: ID('7'), ContainerID: ID('f'), ProcessConfig: { entrypoint: DROPPED_READ[0], arguments: DROPPED_READ.slice(1) } },
+  'gateway-shell': { ID: ID('8'), ContainerID: ID('f'), ProcessConfig: { entrypoint: 'sh', arguments: [] } },
 }
 for (const c of Object.values({ ...CONTAINERS })) CONTAINERS[c.Id] ??= c
 for (const e of Object.values({ ...EXECS })) EXECS[(e as { ID: string }).ID] ??= e
@@ -290,12 +292,33 @@ describe('p9m socket: whose container, volume, network', () => {
     expect(docker.seen).toEqual([])
   })
 
-  it('no command runs in the gateway: it holds capabilities', async () => {
+  it('no command runs in the gateway, it holds capabilities: only the reading of what it dropped, word for word', async () => {
     const docker = await fakeDocker()
     const f = await filter(docker)
     const res = await call(f.at, 'POST', '/containers/p9m-abc-egress/exec', { Cmd: ['sh'] })
     expect(res.status).toBe(403)
-    expect(JSON.parse(res.body).message).toBe('docker-filter: refused: container (rule: gateway)')
+    expect(JSON.parse(res.body).message).toBe('docker-filter: refused: Cmd (rule: gateway)')
+    for (const body of [
+      { Cmd: [...DROPPED_READ, 'x'] }, { Cmd: DROPPED_READ.slice(0, -1) }, { Cmd: ['nft', '-f', '-'] }, { Cmd: DROPPED_READ.join(' ') },
+      { Cmd: DROPPED_READ, Env: ['A=b'] }, { Cmd: DROPPED_READ, User: '0' }, { Cmd: DROPPED_READ, WorkingDir: '/tmp' },
+      { Cmd: DROPPED_READ, AttachStdin: true }, { Cmd: DROPPED_READ, Tty: true }, { Cmd: DROPPED_READ, Privileged: true }, {},
+    ]) expect((await call(f.at, 'POST', '/containers/p9m-abc-egress/exec', body)).status, JSON.stringify(body)).toBe(403)
+    expect(docker.seen).toEqual([])
+    const read = { Cmd: DROPPED_READ, AttachStdout: true, AttachStderr: true }
+    expect((await call(f.at, 'POST', '/containers/p9m-abc-egress/exec', read)).status).toBe(200)
+    expect(docker.seen.map(s => `${s.method} ${s.url} ${s.body}`)).toEqual([`POST /containers/${ID('f')}/exec ${JSON.stringify(read)}`])
+    docker.seen.length = 0
+    // Its exec started and read; any other exec in a gateway (made some other way) neither
+    expect((await call(f.at, 'POST', '/exec/read/start', { Detach: true })).status).toBe(200)
+    expect((await call(f.at, 'GET', '/exec/read/json')).status).toBe(200)
+    expect((await call(f.at, 'POST', '/exec/gateway-shell/start', { Detach: true })).status).toBe(403)
+    expect((await call(f.at, 'POST', '/exec/gateway-shell/resize?h=1&w=1')).status).toBe(403)
+    expect((await call(f.at, 'GET', '/exec/gateway-shell/json')).status).toBe(403)
+    expect(docker.seen.map(s => `${s.method} ${s.url}`)).toEqual([`POST /exec/${ID('7')}/start`])
+    docker.seen.length = 0
+    // A container on the image under another tag is no gateway: an ordinary sandbox container, any command
+    expect((await call(f.at, 'POST', '/containers/p9m-abc-fake/exec', { Cmd: ['sh'] })).status).toBe(200)
+    docker.seen.length = 0
     // Nor is anything attached to it
     const attach = await decide({ upstream: docker.at, host: fakeHost(), mode: 'enforce', log: () => {} }, 'POST', '/containers/p9m-abc-egress/attach?stream=1&stdin=1', null).catch((err: Error) => err.message)
     expect(attach).toBe('refused: container (rule: gateway)')

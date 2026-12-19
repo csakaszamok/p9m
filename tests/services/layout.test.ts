@@ -39,7 +39,7 @@ describe('renderPage: Simple / Advanced', () => {
     expect(page(admin)).toContain('data-mode="advanced"')
   })
   it('follows the choice saved for the account', () => {
-    setView(admin.sub, 'simple')
+    setView(admin.sub, 'simple', 'admin')
     expect(page(admin)).toContain('data-mode="simple"')
   })
   it('has the switch in the topbar, the current one pressed', () => {
@@ -48,7 +48,7 @@ describe('renderPage: Simple / Advanced', () => {
     expect(html).toMatch(/<button[^>]*data-mode-set="advanced"[^>]*aria-pressed="true"/)
   })
   it('a user is in Simple with no switch, whatever they chose; the admin keeps it', () => {
-    setView('anna', 'advanced')
+    setView('anna', 'advanced', 'user')
     const html = page(user)
     expect(html).toContain('data-mode="simple"')
     expect(html).not.toContain('data-mode-set')
@@ -59,6 +59,18 @@ describe('renderPage: Simple / Advanced', () => {
     const rail = /<nav class="rail"[\s\S]*?<\/nav>/.exec(page(user))![0]
     expect([...rail.matchAll(/href="([^"]+)"/g)].map(m => m[1])).toEqual(['/'])
     expect(rail).not.toContain('Settings')
+  })
+  it('USER_CONSOLE=advanced: a user has the switch, and in the rail Overview, tokens and SSH keys (what Simple hides)', () => {
+    vi.stubEnv('USER_CONSOLE', 'advanced')
+    expect(page(user)).toContain('data-mode="simple"')
+    setView('anna', 'advanced', 'user')
+    const html = page(user)
+    expect(html).toContain('data-mode="advanced"')
+    expect(html).toMatch(/<button[^>]*data-mode-set="advanced"[^>]*aria-pressed="true"/)
+    const rail = /<nav class="rail"[\s\S]*?<\/nav>/.exec(html)![0]
+    expect([...rail.matchAll(/href="([^"]+)"/g)].map(m => m[1])).toEqual(['/overview', '/', '/settings/tokens', '/settings/ssh-keys'])
+    expect(rail).toMatch(/<a class="rail-item adv" href="\/settings\/tokens"/)
+    expect(rail).toMatch(/<div class="rail-sec adv">Settings<\/div>/)
   })
   it("the address /p9m:init gets: the users' for a user, the console's for the admin", () => {
     vi.stubEnv('PUBLIC_URL', 'https://console.p9m.dev')

@@ -278,6 +278,15 @@ describe('destinations', () => {
     ]))
     expect(seen.destinationsOf(S)).toHaveLength(2)
   })
+  it('more bytes of a connection already counted: the bytes and the time, not another connection', () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-01T10:00:00Z') })
+    try {
+      seen.noteConnection(S, { host: 'api.anthropic.com', port: 443, sent: 10, received: 20 })
+      vi.setSystemTime(Date.parse('2026-12-01T10:01:00Z'))
+      seen.noteConnection(S, { host: 'api.anthropic.com', port: 443, sent: 5, received: 7, opened: false })
+      expect(seen.destinationsOf(S)).toEqual([{ host: 'api.anthropic.com', port: 443, first: '2026-12-01T10:00:00.000Z', last: '2026-12-01T10:01:00.000Z', connections: 1, sent: 15, received: 27 }])
+    } finally { vi.useRealTimers() }
+  })
   it('1000 at most, the oldest go', () => {
     for (let i = 0; i < 1001; i++) seen.noteConnection(S, { host: `d${i}.com`, port: 443, sent: 1, received: 1 })
     const d = seen.destinationsOf(S).map(x => x.host)

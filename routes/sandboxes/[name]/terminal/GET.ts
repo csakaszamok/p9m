@@ -3,7 +3,7 @@ import { guiSession } from '../../../../services/ui/headlessPage'
 import { cookieHeader } from '../../../../services/session'
 import { NEXT_COOKIE } from '../../../../services/appAccess/start'
 import { signNext } from '../../../../services/appAccess/sign'
-import { onAdminHost, userUrl } from '../../../../services/userHost'
+import { onAdminHost, onAdvancedConsole, userUrl } from '../../../../services/userHost'
 import { terminalResume } from '../../../../services/terminalResume'
 import { getOwnedSandbox } from '../../../../services/access'
 import { rawNameOf } from '../../../../services/naming'
@@ -16,13 +16,15 @@ const goTo = (location: string, cookie?: string) => new Response(null, { status:
 /** The browser terminal page (?container=: in that container of the sandbox's own Docker; &resume=&dir=: continuing a
  *  teleported conversation there, see terminalResume.ts); the websocket on this same path is handled in server.ts
  *  (upgrade). The admin's page, and the one page users have besides /activate: their own sandboxes' terminals, the
- *  link /p9m:teleport gives them. */
+ *  link /p9m:teleport gives them (and, with USER_CONSOLE=advanced, the console's Terminal buttons). */
 export default audited('GET sandboxes/[name]/terminal', async (req: Request): Promise<Response> => {
   const url = new URL(req.url)
   const here = `${url.pathname}${url.search}`
   const signedIn = pageSession(req)
-  // Users on their own address (USER_HOST): a link with UI_HOST goes there, signed in or not
-  if (signedIn?.role !== 'admin' && onAdminHost(req)) return goTo(`${userUrl()}${here}`)
+  // Users on their own address (USER_HOST): a link with UI_HOST goes there, signed in or not; in the console with
+  // USER_CONSOLE=advanced a signed-in user stays (the Terminal buttons of its Advanced view)
+  const inConsole = signedIn?.role === 'user' && onAdvancedConsole(req.headers.get('host'))
+  if (signedIn?.role !== 'admin' && !inConsole && onAdminHost(req)) return goTo(`${userUrl()}${here}`)
   // Not signed in: back here after sign-in, as /activate does
   if (!signedIn) return goTo('/login', cookieHeader(NEXT_COOKIE, signNext(here), 600))
   const session = signedIn.role === 'admin' ? guiSession(req) : signedIn

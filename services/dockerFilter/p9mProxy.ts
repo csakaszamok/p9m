@@ -13,7 +13,7 @@ import http from 'node:http'
 import net from 'node:net'
 import type { Duplex } from 'node:stream'
 import {
-  Refused, routeOf, checkCreate, checkExec, checkRegistryExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin,
+  Refused, routeOf, checkCreate, checkExec, checkRegistryExec, checkGatewayExec, sameWords, DROPPED_READ, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin,
   containerIsOurs, inOwnStack, volumeIsOurs, networkIsOurs, isEgressNet, isGateway, mayConnect, RESTIC_CACHE, TRAEFIK_NET, REGISTRY_GC,
   type Host, type Labels, type Route,
 } from './p9mRules'
@@ -75,15 +75,17 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
   const to = (path: string) => `${version}${path}${q ? `?${q}` : ''}`
   let path = (url.indexOf('?') < 0 ? url : url.slice(0, url.indexOf('?'))).replace(VERSION_PREFIX, '')
   let ownStack = false
+  let gateway = false
   let network: { labels: Labels; egress: boolean } | null = null
 
   if (route.target === 'container') {
     const found = await container(o, route.id!)
     if ('answer' in found) return found
     ownStack = await allowedContainer(o, found.labels, route)
-    // A command in the gateway would run with its capabilities; and nothing attaches to it (exec and attach are the
-    // container calls that carry a body or turn into a stream)
-    if ((route.body === 'exec' || route.upgrade) && isGateway(found.labels, found.image)) throw new Refused('gateway', 'container')
+    // A command in the gateway would run with its capabilities: only the reading of what it dropped (checkGatewayExec);
+    // and nothing attaches to it (attach is the container call that turns into a stream)
+    gateway = isGateway(found.labels, found.image)
+    if (gateway && route.upgrade) throw new Refused('gateway', 'container')
     path = `/containers/${found.id}${route.rest}`
   } else if (route.target === 'exec') {
     const answer = await dockerGet(o.upstream, `/exec/${route.id!}/json`)
@@ -91,12 +93,11 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     if (answer.status !== 200 || !isObj(answer.body) || typeof answer.body.ID !== 'string' || typeof answer.body.ContainerID !== 'string') throw new Error('unexpected answer from docker')
     const found = await container(o, answer.body.ContainerID)
     if ('answer' in found) return found
-    if (await allowedContainer(o, found.labels, route)) {
-      // In the own stack: only the exec the registry rule let be made
-      const process = isObj(answer.body.ProcessConfig) ? answer.body.ProcessConfig : {}
-      const words = [process.entrypoint, ...(Array.isArray(process.arguments) ? process.arguments : [])]
-      if (words.length !== REGISTRY_GC.length || words.some((word, i) => word !== REGISTRY_GC[i])) throw new Refused('own stack', 'exec')
-    }
+    const process = isObj(answer.body.ProcessConfig) ? answer.body.ProcessConfig : {}
+    const words = [process.entrypoint, ...(Array.isArray(process.arguments) ? process.arguments : [])]
+    // In the own stack: only the exec the registry rule let be made; in a gateway, only the one its rule let be made
+    if (await allowedContainer(o, found.labels, route) && !sameWords(words, REGISTRY_GC)) throw new Refused('own stack', 'exec')
+    if (isGateway(found.labels, found.image) && !sameWords(words, DROPPED_READ)) throw new Refused('gateway', 'exec')
     path = `/exec/${answer.body.ID}${route.rest}`
   } else if (route.target === 'volume') {
     const answer = await dockerGet(o.upstream, `/volumes/${route.id!}`)
@@ -121,7 +122,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
   const given = parse(rawBody)
   let kept: Obj
   if (route.body === 'create') kept = await checkCreate(given, o.host)
-  else if (route.body === 'exec') kept = ownStack ? await checkRegistryExec(given) : await checkExec(given)
+  else if (route.body === 'exec') kept = ownStack ? await checkRegistryExec(given) : gateway ? await checkGatewayExec(given) : await checkExec(given)
   else if (route.body === 'update') kept = await checkUpdate(given)
   else if (route.body === 'volume') kept = await checkVolumeCreate(given, o.host)
   else if (route.body === 'network') kept = await checkNetworkCreate(given, o.host)

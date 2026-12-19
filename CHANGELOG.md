@@ -2,6 +2,28 @@
 
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may change behaviour.
 
+## [Unreleased]
+
+### Added
+
+- **A sandbox's name in the Audit log is a link:** it opens All sandboxes with that sandbox's panel (`/admin?open=<name>`; a sandbox list also opens one from `?open=`).
+- **A sandbox's Outgoing tab lists what the firewall dropped.** Ping and other protocols, and UDP other than DNS, never pass the gateway; until now nothing said where they went. A section **Dropped by the firewall (24 hours)** after where it talked to shows one line per destination, such as `ping → prog.hu (94.199.48.135) · 12× · 3 min ago`, with the names the sandbox looked up for the address. There is no **Allow**: these never pass, in either mode; an admin's tab points at **Firewall off** for a sandbox that needs them. At most 100 destinations, each for 24 hours after its last packet, since the gateway's last start. `GET /sandboxes/:name/egress` (MCP `get_sandbox_egress`) has `dropped: [{ protocol, address, port?, names?, count, last }]`, left out when the gateway cannot be read. Purgatorium reads it from the gateway (`nft -j list set inet egress dropped`) at most every 10 seconds; the Docker filter lets that one command run in a gateway, word for word, and nothing else.
+- **The Advanced view for users:** `USER_CONSOLE=advanced` signs users in on `UI_HOST` as `true` does, in the Simple view, and lets them switch to Advanced in the account menu. There their browser session may call what their own access token may, on their own sandboxes only: the terminal and logs, Files, Containers, Registry, the Overview, their access tokens and SSH keys. The admin's parts stay the admin's; `true` and unset are as before ([The console for users](docs/web-ui.md#the-console-for-users)).
+
+### Changed
+
+- **The egress gateway's image is now `ghcr.io/csakaszamok/p9m-egress:0.2.0`:** it notes what its rules drop; what it lets through is the same. At the first start after the upgrade every sandbox's gateway is made anew once on it: its open outgoing connections drop; the sandboxes themselves are not made anew ([Upgrading](docs/upgrading.md#to-0233-the-gateway-image-p9m-egress020)).
+- **A waiting name without a port says it is a refused name lookup:** allowing it lets connections to that name on ports 80 and 443 out, not ping. A ping's lookup waited as the name alone, and allowing it seemed to do nothing.
+- **Disk now counts everything a sandbox keeps on the host:** besides every volume of its compose project (the inner Docker's `docker_data`, and `/opt`, `/root`, `/home`, `/srv`, on `sysbox-vm` also `/etc`, `/usr`, `/var`), which it counted before as one number, also the writable layers of its containers (`/tmp`, installed packages); not the shared base images. The list's Disk column and the Resources tab show the total; their hover says what it is made of (*1.2 GB: inner Docker 143 MB, /root 900 MB, /home 150 MB, containers 10 MB*). `disk.used` in the API is the total; the new `disk.parts` gives the parts (`disk.paths` where the sandbox sees each volume). The disk limit applies to the total, so after the upgrade some sandboxes may go over theirs: it only warns; the admin raises it with **Change limits…**. Each sandbox is measured again in the first minutes after the upgrade, an asleep one too.
+
+### Fixed
+
+- **A connection that stays open is listed under where the sandbox talked to while it is open.** The gateway logged a connection only when it closed: one open for hours, such as Claude Code's to `api.anthropic.com`, was not listed for hours, and its bytes came at the end. Now it is listed when it connects, and its bytes are added every minute; the totals are the same. Purgatorium writes each gateway's Envoy configuration anew at its first start after the upgrade, as the gateways are made anew on their new image (above); nothing else is to be done.
+
+### Security
+
+- **A browser sign-in reaches the API only from Purgatorium's own pages:** a request the browser marks as coming from another site (`Sec-Fetch-Site` other than `same-origin` or `none`) is refused with 403, reads included, for the admin's sign-in as for a user's. A sandbox's app on a sibling `*.<domain>` address is same-site, so its requests carried the session cookie: it could start downloads, log streams and Docker calls in the signed-in person's name, and a link from anywhere could open a download on the console's address. Tokens, and browsers that do not send the header, are not affected.
+
 ## [0.23.2] - 2026-12-19
 
 Upgrading from 0.23.0 or 0.23.1: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.2/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.2`), then `docker compose pull && docker compose up -d`. At the first start every gateway is made anew once on `p9m-egress:0.1.0`: open outgoing connections drop, the sandboxes run on ([Upgrading](docs/upgrading.md#to-0232-the-gateway-image-p9m-egress010)). From 0.22.x: read 0.23.0's note first.

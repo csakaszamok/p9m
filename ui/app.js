@@ -2,7 +2,8 @@
 const view = document.body.dataset.view
 const isAdmin = document.body.dataset.role === 'admin'
 const me = document.body.dataset.sub
-// Simple or Advanced (body data-mode): Simple only hides things; a user, always in it, may call no more than it needs
+// Simple or Advanced (body data-mode): Simple only hides things. A user is in it and may call no more than it needs,
+// unless USER_CONSOLE=advanced: then they switch as the admin, and may call what their own token may (isAdmin hides the rest)
 const simpleView = () => document.body.dataset.mode === 'simple'
 const $ = sel => document.querySelector(sel)
 // Shared with the details panel (ui/panel.js, loaded first)
@@ -1274,7 +1275,7 @@ function initSandboxes() {
   $('[data-new-form] input[name=name]').addEventListener('input', showNameHint)
   $('[data-new-name]').addEventListener('click', suggestName)
   initSwapDialog()
-  loadList().then(() => { if (view === 'mine') wakeFromLink() })
+  loadList().then(() => { openFromLink(); if (view === 'mine') wakeFromLink() })
   setInterval(async () => {
     await loadList()
     // Archived elsewhere: say so once, as after Archive here, instead of asking for it (404) every 5 s
@@ -1312,6 +1313,15 @@ function initSwapDialog() {
   })
 }
 // From the limit page of an asleep app: /?wake=<name>
+/** ?open=<name> (the Audit log's links): that sandbox's panel, when it is in this list; the address loses the query. */
+function openFromLink() {
+  const name = new URLSearchParams(location.search).get('open')
+  if (!name) return
+  history.replaceState(null, '', location.pathname)
+  if (sandboxes.some(s => s.name === name)) void showPanel(name)
+  else alert(`${name} is not in this list: it may be archived.`)
+}
+
 async function wakeFromLink() {
   const name = new URLSearchParams(location.search).get('wake')
   if (!name) return
@@ -1561,6 +1571,12 @@ async function egressAct(b, name) {
       return void await redraw(said)
     }
     case 'dismiss': return redraw({})
+    case 'to-firewall': {
+      // From the dropped list to the Firewall section's button, which asks before it does anything
+      const off = b.closest('[data-egress]')?.querySelector('[data-egress-act="gateway"]')
+      off?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      return void off?.focus({ preventScroll: true })
+    }
     case 'make-list': {
       const v = egressShown.name === name ? egressShown.view : null
       if (!v) return

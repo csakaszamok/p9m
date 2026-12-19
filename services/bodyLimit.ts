@@ -1,4 +1,5 @@
 import { getPrincipal } from './principal'
+import { userConsoleMode } from './userHost'
 import { filesMaxUpload } from './sandboxFiles'
 
 /** Every route's body is read into memory before it runs: this much at most, but for the Files upload */
@@ -10,8 +11,8 @@ const defaults: Deps = {
   // From the headers alone, before the body is read: a session cookie or a token the routes would take
   signedIn: (headers, path) => {
     const p = getPrincipal(new Request(`http://localhost${path}`, { headers }))
-    // A user's session in the console has no Files
-    return p !== null && (p.via !== 'session' || p.role === 'admin')
+    // A user's session in the console has Files only in the Advanced one (USER_CONSOLE=advanced)
+    return p !== null && (p.via !== 'session' || p.role === 'admin' || userConsoleMode() === 'advanced')
   },
   filesMax: filesMaxUpload,
 }

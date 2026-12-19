@@ -31,7 +31,7 @@ export const openapi = {
     }
   },
   responses: {
-    200: { description: 'The sandbox\'s sleep settings after the change' },
+    200: { description: 'The sandbox\'s sleep settings after the change; with disk given also disk, as in GET /sandboxes (used: the total it keeps on the host, parts: what it is made of)' },
     400: { description: 'Invalid value' },
     401: { description: 'Unauthorized' },
     404: { description: 'Sandbox not found' },

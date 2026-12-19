@@ -5,7 +5,8 @@
 # without the gateway (a plain container; the way round through frps and socat with their forwarding on) is not seen
 # from the sandbox. Block mode with the base list: allowed and refused names, bare addresses, an allowed name sent to
 # another address, the metadata address, the host's SSH port, 127/8 and the gateway's own addresses, another sandbox's
-# gateway, DNS (single-label names, Purgatorium's neighbours, a refused name never asked upstream), plain UDP, a source address not its own (raw packets as root), frames
+# gateway, DNS (single-label names, Purgatorium's neighbours, a refused name never asked upstream), plain UDP and ping (both listed
+# as dropped by the firewall in GET /sandboxes/:name/egress), a source address not its own (raw packets as root), frames
 # sent to the host's side, IPv6 switched on inside, routes through frps and socat; what this server serves (the
 # registry, another sandbox's app) is reached; the inside page lists the sandbox's own refusals. Monitor mode: https
 # passes at once and is listed, a server that speaks first is heard, a private address whose server speaks first gets
@@ -125,6 +126,19 @@ EGRESS_IMAGE=$(sed -n "s/^export const EGRESS_IMAGE = '\([^']*\)'.*/\1/p" servic
 
 # early_drops SANDBOX: packets its gateway dropped for a source outside the sandbox's subnet (chain early's counter)
 early_drops() { docker exec "$1-egress" nft list chain inet egress early 2>/dev/null | awk '/ip saddr != / && / counter packets / { for (i = 1; i < NF; i++) if ($i == "packets") { print $(i + 1); exit } }'; }
+# dropped SANDBOX PROTOCOL ADDRESS [PORT]: the count GET /sandboxes/:name/egress lists under dropped for that destination,
+# waited for up to about 30 s (Purgatorium reads the gateway at most every 10 s); "none" when it is not there, "no list"
+# when the view has no dropped at all (the gateway could not be read)
+dropped() {
+  local v n=
+  for _ in $(seq 10); do
+    v=$(api "$P9M_API/sandboxes/$1/egress")
+    n=$(jq -r --arg p "$2" --arg a "$3" --arg port "${4:-}" \
+      'if .dropped == null then "no list" else ([.dropped[] | select(.protocol == $p and .address == $a and ((.port // "") | tostring) == $port) | .count] | first // "none") end' <<<"$v" 2>/dev/null)
+    case "$n" in '' | none | 'no list') sleep 3 ;; *) echo "$n"; return ;; esac
+  done
+  echo "${n:-no answer}"
+}
 # vm_guest SANDBOX: its commands run in a VM guest (kata, qemu), not in the container's own network namespace
 vm_guest() { is_vm "$1" || [[ "$(docker inspect -f '{{.HostConfig.Runtime}}' "$1" 2>/dev/null)" == *kata* ]]; }
 
@@ -318,6 +332,37 @@ P")
   # Going round it, as root
   b "$full" 'echo x > /dev/udp/198.51.100.2/9999' >/dev/null
   expect "$rt round: plain UDP" none "$(seen 198.51.100.2.9999)"
+  # Ping, as root with a raw socket (no ping client needed): no answer, nothing on the uplink
+  local pinged dn
+  pinged=$(b "$full" "python3 - <<'P'
+import socket, struct
+def csum(b):
+    b += b'\\0' * (len(b) % 2)
+    s = sum(struct.unpack('!%dH' % (len(b) // 2), b)); s = (s >> 16) + (s & 0xffff); s += s >> 16
+    return ~s & 0xffff
+s = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP); s.settimeout(3)
+p = struct.pack('!BBHHH', 8, 0, 0, 0x7039, 1) + b'p9m-dropped'
+p = p[:2] + struct.pack('!H', csum(p)) + p[4:]
+for _ in range(2): s.sendto(p, ('198.51.100.7', 0))
+print('PING=sent')
+try:
+    while True:
+        d = s.recv(512)
+        if d[(d[0] & 15) * 4] == 0: print('PING=answered'); break
+except Exception as e: print('PING=' + type(e).__name__)
+P")
+  if ran "$rt round: the ping was sent" "$(grep -c '^PING=sent$' <<<"$pinged")"; then
+    expect "$rt round: ping gets no answer" none "$(grep -q '^PING=answered$' <<<"$pinged" && echo answered || echo none)"
+    expect "$rt round: ping" none "$(seen '198.51.100.7:')"
+  fi
+  # Both are listed as dropped by the firewall (GET /sandboxes/:name/egress), each with its destination and a count
+  dn=$(dropped "$full" udp 198.51.100.2 9999)
+  if [[ "$dn" =~ ^[0-9]+$ ]] && [ "$dn" -ge 1 ]; then pass "$rt dropped: the UDP packet is listed ($dn×)"; else bad "$rt dropped: the UDP packet to 198.51.100.2:9999 is not listed: $dn"; fi
+  dn=$(dropped "$full" icmp 198.51.100.7)
+  if [[ "$dn" =~ ^[0-9]+$ ]] && [ "$dn" -ge 1 ]; then pass "$rt dropped: the ping is listed ($dn×)"
+  # qemu's user-mode network may send the guest's ping on only where the container may open ICMP sockets
+  elif [ "$rt" = qemu ] && [ "$dn" = none ]; then note "$rt dropped: the ping did not reach the gateway (the user-mode network's)"
+  else bad "$rt dropped: the ping to 198.51.100.7 is not listed: $dn"; fi
   # Another source than its own, written by root with a raw socket: the gateway's DNS answer and its refusal of other
   # UDP would go back to that source, a host the sandbox chose, with bytes it chose (the question's name). The control
   # sends the same packets with its own source and gets both answers back, so the probe can send. (qemu: the VM's

@@ -281,3 +281,29 @@ describe('creator tokens', () => {
     expect(canAccess(creator, 'bob@example.com', 'p9m-mine')).toBe(false)
   })
 })
+
+// A sandbox app on a sibling *.<domain> is same-site: SameSite=Lax sends the session cookie with its GETs (and a
+// top-level navigation from anywhere carries it too). The browser says where a request came from: only our own pages.
+describe('requirePrincipal: Sec-Fetch-Site', () => {
+  const admin = { cookie: `p9m_session=${createSession('admin', 'admin')}` }
+  const status = (r: unknown) => r instanceof Response ? r.status : 200
+  it("a session: refused from another site or a sibling host, GET included; our own pages and a typed address pass", async () => {
+    for (const method of ['GET', 'POST']) {
+      for (const site of ['same-site', 'cross-site', 'Cross-Site', 'other']) {
+        const res = requirePrincipal(req({ ...admin, origin: 'http://p9m.lvh.me', 'sec-fetch-site': site }, method))
+        expect(status(res), `${method} ${site}`).toBe(403)
+        expect(await (res as Response).json()).toEqual({ error: "Cross-site request rejected: only Purgatorium's own pages may use your sign-in" })
+      }
+      expect(status(requirePrincipal(req({ ...admin, origin: 'http://p9m.lvh.me', 'sec-fetch-site': 'same-origin' }, method))), method).toBe(200)
+      // No header (an older browser, curl with a cookie): as before
+      expect(status(requirePrincipal(req({ ...admin, origin: 'http://p9m.lvh.me' }, method))), method).toBe(200)
+    }
+    expect(status(requirePrincipal(req({ ...admin, 'sec-fetch-site': 'none' })))).toBe(200)
+  })
+  it('a token is not affected: it is sent on purpose', () => {
+    for (const site of ['same-site', 'cross-site']) {
+      expect(status(requirePrincipal(req({ authorization: 'Bearer admin-secret', 'sec-fetch-site': site }, 'POST')))).toBe(200)
+      expect(status(requirePrincipal(req({ authorization: 'Bearer ldr_good', 'sec-fetch-site': site })))).toBe(200)
+    }
+  })
+})
