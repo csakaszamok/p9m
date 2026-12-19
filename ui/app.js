@@ -1620,8 +1620,11 @@ async function loadEgressSettings(said) {
     const ctx = { shortName, now: Date.now() }
     const note = adminSaid.error ? `<p class="error" role="alert">⚠ ${esc(adminSaid.error)}</p>` : adminSaid.warning ? `<p class="warn" role="status">⚠ ${esc(adminSaid.warning)}</p>` : adminSaid.note ? `<p class="muted" role="status">${esc(adminSaid.note)}</p>` : ''
     const part = box.querySelector('[data-egress-waiting]')
+    // The firewall's word follows every poll (pending turns active, or off); redrawn only when it changed (role="alert")
+    const fw = box.querySelector('[data-egress-firewall]'), fwKey = JSON.stringify(s.firewall ?? null)
+    if (part && fw && fw.dataset.key !== fwKey) { fw.innerHTML = P9mEgress.firewallNote(s.firewall); fw.dataset.key = fwKey }
     const json = JSON.stringify([w, adminSaid])
-    if (!part) box.innerHTML = P9mEgress.settingsForm(s, w, ctx)
+    if (!part) { box.innerHTML = P9mEgress.settingsForm(s, w, ctx); box.querySelector('[data-egress-firewall]').dataset.key = fwKey }
     else if (json === egressWaitingJSON) return
     else part.innerHTML = P9mEgress.adminWaiting(w, ctx)
     egressWaitingJSON = json
@@ -1641,6 +1644,7 @@ function initEgressSettings() {
     try {
       const r = await api('/egress/settings', { method: 'PUT', body: JSON.stringify(P9mEgress.settingsBody(f)) })
       box.innerHTML = P9mEgress.settingsForm(r, await api('/egress/waiting'), { shortName, now: Date.now() })
+      box.querySelector('[data-egress-firewall]').dataset.key = JSON.stringify(r.firewall ?? null)
       const said = box.querySelector('[data-egress-settings-status]')
       said.textContent = P9mEgress.savedNote(r.failed || []); said.hidden = false
     } catch (x) { err.textContent = x.message; err.hidden = false } finally { btn.disabled = false }
