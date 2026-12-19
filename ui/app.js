@@ -1275,7 +1275,7 @@ function initSandboxes() {
   $('[data-new-form] input[name=name]').addEventListener('input', showNameHint)
   $('[data-new-name]').addEventListener('click', suggestName)
   initSwapDialog()
-  loadList().then(() => { if (view === 'mine') wakeFromLink() })
+  loadList().then(() => { openFromLink(); if (view === 'mine') wakeFromLink() })
   setInterval(async () => {
     await loadList()
     // Archived elsewhere: say so once, as after Archive here, instead of asking for it (404) every 5 s
@@ -1313,6 +1313,15 @@ function initSwapDialog() {
   })
 }
 // From the limit page of an asleep app: /?wake=<name>
+/** ?open=<name> (the Audit log's links): that sandbox's panel, when it is in this list; the address loses the query. */
+function openFromLink() {
+  const name = new URLSearchParams(location.search).get('open')
+  if (!name) return
+  history.replaceState(null, '', location.pathname)
+  if (sandboxes.some(s => s.name === name)) void showPanel(name)
+  else alert(`${name} is not in this list: it may be archived.`)
+}
+
 async function wakeFromLink() {
   const name = new URLSearchParams(location.search).get('wake')
   if (!name) return

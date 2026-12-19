@@ -74,6 +74,10 @@
   }
 
   const targetText = t => !t || !t.name ? '—' : t.owner ? `${t.name} (${t.owner})` : t.name
+  // A full sandbox name as the server makes them: anything else gets no link
+  const SANDBOX = /^[a-z0-9][a-z0-9_-]{0,127}$/
+  /** Where a sandbox target opens: All sandboxes with its panel open (app.js openFromLink); null for anything else. */
+  const targetHref = t => t && t.kind === 'sandbox' && typeof t.name === 'string' && SANDBOX.test(t.name) ? `/admin?open=${encodeURIComponent(t.name)}` : null
 
   const p2 = n => String(n).padStart(2, '0')
   /** In the browser's time zone; the UTC time for the title. */
@@ -143,6 +147,13 @@
     return td
   }
 
+  /** The target: a sandbox's name is a link to its panel. */
+  function targetCell(doc, t) {
+    const href = targetHref(t)
+    if (!href) return el(doc, 'td', { ...CELL, cls: 'audit-target', text: targetText(t) })
+    return el(doc, 'td', { ...CELL, cls: 'audit-target' }, el(doc, 'a', { href, title: 'Open this sandbox', text: targetText(t) }))
+  }
+
   /** A row of the page's table; its time is the button that opens the whole event. */
   function eventRow(doc, e) {
     const t = timeOf(e.at)
@@ -153,7 +164,7 @@
       el(doc, 'td', { ...CELL, cls: 'audit-time' }, open),
       whoCell(doc, e),
       el(doc, 'td', { ...CELL, cls: 'audit-action', text: e.action ?? '' }),
-      el(doc, 'td', { ...CELL, cls: 'audit-target', text: targetText(e.target) }),
+      targetCell(doc, e.target),
       el(doc, 'td', CELL, outcomeSpan(doc, e.outcome)))
     tr.auditEvent = e
     return tr
@@ -298,7 +309,7 @@
     void apply(filterOf(win.location.search), false).then(check)
   }
 
-  const api = { FILTER_KEYS, queryOf, apiQuery, filterOf, whoText, outcomeOf, chainLine, logState, targetText, timeOf, fieldsOf, activityOf, activityEmpty, activityStep, pageLink, fillActivity, activityError, initPage, eventRow, detailRow, messageRow }
+  const api = { FILTER_KEYS, queryOf, apiQuery, filterOf, whoText, outcomeOf, chainLine, logState, targetText, targetHref, timeOf, fieldsOf, activityOf, activityEmpty, activityStep, pageLink, fillActivity, activityError, initPage, eventRow, detailRow, messageRow }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mAudit = api
 })(typeof window !== 'undefined' ? window : globalThis)
