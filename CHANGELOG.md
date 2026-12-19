@@ -11,6 +11,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 ### Changed
 
 - **The egress gateway's image is now `ghcr.io/csakaszamok/p9m-egress:0.3.0`:** it forwards an echo request to an address in its set `ping_ok`, out as itself, and its answers back; at most 50 a second and 1500 bytes each; everything else is as before. It turns forwarding on itself, for its two network devices, only once its rules are in (`net.ipv4.ip_forward` stays `0`). The Docker filter lets Purgatorium change that set in a gateway (`nft add`/`delete element` of up to 16 addresses, `nft flush set`, word for word) besides reading what was dropped, and nothing else. At the first start after the upgrade every sandbox's gateway is made anew once on it: its open outgoing connections drop; the sandboxes themselves are not made anew ([Upgrading](docs/upgrading.md#to-0234-the-gateway-image-p9m-egress030)).
+- **`check-host.sh` hints at `net.core.devconf_inherit_init_net=2`:** without it a gateway forwards unfiltered for a few milliseconds at each start, before its rules, as since 0.23.0 ([What it does not protect from](docs/security.md#outgoing-traffic-what-it-does-not-protect-from)).
 - **The Outgoing tab says ping passes only where an admin allowed it,** in its dropped section, in monitor mode and by **Firewall off**; UDP other than DNS never.
 
 ## [0.23.3] - 2026-12-19
