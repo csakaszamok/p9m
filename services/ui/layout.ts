@@ -1,5 +1,5 @@
 import { readSession, getCookie, publicUrl, SESSION_COOKIE, type Session } from '../session'
-import { userUrl } from '../userHost'
+import { userConsoleMode, userUrl } from '../userHost'
 import { subAllowed, sessionRole } from '../allowlist'
 import { sandboxPrefix } from '../naming'
 import { repoInfo, type RepoInfo } from '../repoInfo'
@@ -88,13 +88,21 @@ export function initials(sub: string): string {
   return letters.toUpperCase() || '?'
 }
 
-/** The left rail: what Simple hides is marked adv. A user (USER_CONSOLE) has the sandboxes only. */
+/** The left rail: what Simple hides is marked adv. A user (USER_CONSOLE) has the sandboxes only; with advanced also
+ *  the Overview of theirs, their tokens and SSH keys (All sandboxes, the Audit log, Outgoing traffic are the admin's). */
 export function railNav(view: View, role: 'admin' | 'user'): string {
   const item = (href: string, label: string, v: View, adv = false, mark = '') => {
     const on = v === view
     const cls = ['rail-item', adv ? 'adv' : '', on ? 'active' : ''].filter(Boolean).join(' ')
     return `<a class="${cls}" href="${href}"${on ? ' aria-current="page"' : ''} title="${label}">${RAIL_ICONS[v]}<span>${label}${mark}</span></a>`
   }
+  if (role !== 'admin' && userConsoleMode() === 'advanced') return `<nav class="rail" data-rail aria-label="Main">
+    ${item('/overview', 'Overview', 'overview', true)}
+    ${item('/', 'Sandboxes', 'mine')}
+    <div class="rail-sec adv">Settings</div>
+    ${item('/settings/tokens', 'Access tokens', 'tokens', true)}
+    ${item('/settings/ssh-keys', 'SSH keys', 'ssh-keys', true)}
+  </nav>`
   if (role !== 'admin') return `<nav class="rail" data-rail aria-label="Main">
     ${item('/', 'Sandboxes', 'mine')}
   </nav>`
@@ -142,7 +150,8 @@ export function accountMenu(session: Session, mode: 'simple' | 'advanced'): stri
 export function renderPage(opts: { title: string; view: View; session: Session; body: string }): string {
   const { title, view, session, body } = opts
   recordSeen(session.sub)
-  // For the admin Simple only hides (class adv): the API stays the same. A user's session is held to it (principal.ts)
+  // For the admin Simple only hides (class adv): the API stays the same. A user's session is held to it (principal.ts),
+  // unless USER_CONSOLE=advanced: then, in either view, to what their token may call
   const mode = viewOf(session.sub, session.role)
   const name = brandTitle()
   const brand = name || logoImg(20) ? `<span class="brand">${logoImg(20)}${name ? escapeHtml(name) : ''}</span>` : ''

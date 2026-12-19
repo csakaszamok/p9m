@@ -2,7 +2,8 @@
 const view = document.body.dataset.view
 const isAdmin = document.body.dataset.role === 'admin'
 const me = document.body.dataset.sub
-// Simple or Advanced (body data-mode): Simple only hides things; a user, always in it, may call no more than it needs
+// Simple or Advanced (body data-mode): Simple only hides things. A user is in it and may call no more than it needs,
+// unless USER_CONSOLE=advanced: then they switch as the admin, and may call what their own token may (isAdmin hides the rest)
 const simpleView = () => document.body.dataset.mode === 'simple'
 const $ = sel => document.querySelector(sel)
 // Shared with the details panel (ui/panel.js, loaded first)

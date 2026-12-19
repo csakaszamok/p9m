@@ -33,6 +33,19 @@ describe('checkTerminalUpgrade', () => {
     expect(await checkTerminalUpgrade('/sandboxes/p9m-zz/terminal', h({ cookie: admin }))).toMatchObject({ ok: false, status: 404 })
   })
 
+  // USER_CONSOLE=advanced: the console's Terminal buttons open it on UI_HOST; the gate holds a user to their own the same way
+  it("a user in the console (UI_HOST beside USER_HOST): their own sandbox only", async () => {
+    vi.stubEnv('USER_HOST', 'sbx.p9m.dev'); vi.stubEnv('USER_CONSOLE', 'advanced')
+    try {
+      const at = { host: 'console.p9m.dev', origin: 'https://console.p9m.dev', cookie: cookie('alice@example.com') }
+      const own = await checkTerminalUpgrade('/sandboxes/p9m-a1/terminal', at)
+      expect(own).toMatchObject({ ok: true, name: 'p9m-a1', sub: 'alice@example.com' })
+      if (own.ok) own.release()
+      expect(await checkTerminalUpgrade('/sandboxes/p9m-b1/terminal', at)).toMatchObject({ ok: false, status: 404 })
+      expect(await checkTerminalUpgrade('/sandboxes/p9m-a1/terminal', { ...at, origin: 'https://sbx.p9m.dev' })).toMatchObject({ ok: false, status: 403 })
+    } finally { vi.stubEnv('USER_HOST', 'off'); vi.stubEnv('USER_CONSOLE', '') }
+  })
+
   it('refuses without a session, with a token instead of a session, and from another site', async () => {
     expect(await checkTerminalUpgrade('/sandboxes/p9m-a1/terminal', h({}))).toMatchObject({ ok: false, status: 401 })
     expect(await checkTerminalUpgrade('/sandboxes/p9m-a1/terminal', h({ authorization: 'Bearer p9m_x' }))).toMatchObject({ ok: false, status: 401 })

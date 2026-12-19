@@ -1,10 +1,14 @@
 import fs from 'node:fs'
 import { writeFileAtomic } from './atomicWrite'
+import { userConsoleMode } from './userHost'
 
-/** Each account's choices (by e-mail; "admin" for the local admin): the Simple or Advanced view, the light or dark theme. */
+/**
+ * Each account's choices (by e-mail; "admin" for the local admin): the Simple or Advanced view, the light or dark theme.
+ * A user's view (USER_CONSOLE=advanced) is kept apart from an admin's: a user's from before 0.13.0 stays unused.
+ */
 export type View = 'simple' | 'advanced'
 export type Theme = 'light' | 'dark'
-type Prefs = { view?: View; theme?: Theme }
+type Prefs = { view?: View; user_view?: View; theme?: Theme }
 
 const defaultFile = () => process.env.USER_PREFS_FILE ?? '/app/data/user-prefs.json'
 
@@ -19,19 +23,21 @@ function update(sub: string, change: (prefs: Prefs) => Prefs, file: string): voi
   writeFileAtomic(file, JSON.stringify(all))
 }
 
-/** Only the admin: a user's session in the console may call only what Simple needs (services/principal.ts). */
-export function canSwitchView(role: 'user' | 'admin'): boolean {
-  return role === 'admin'
+/** The admin; a user only with USER_CONSOLE=advanced: with true their session may call only what Simple needs (services/principal.ts). */
+export function canSwitchView(role: 'user' | 'admin', env: NodeJS.ProcessEnv = process.env): boolean {
+  return role === 'admin' || userConsoleMode(env) === 'advanced'
 }
 
-/** Users: Simple, whatever they chose before 0.13.0. The admin: Advanced until they choose. */
-export function viewOf(sub: string, role: 'user' | 'admin', file = defaultFile()): View {
-  if (!canSwitchView(role)) return 'simple'
-  return read(file)[sub.toLowerCase()]?.view === 'simple' ? 'simple' : 'advanced'
+/** The admin: Advanced until they choose. Users: Simple, and with USER_CONSOLE=advanced what they chose there. */
+export function viewOf(sub: string, role: 'user' | 'admin', file = defaultFile(), env: NodeJS.ProcessEnv = process.env): View {
+  if (!canSwitchView(role, env)) return 'simple'
+  const prefs = read(file)[sub.toLowerCase()]
+  if (role !== 'admin') return prefs?.user_view === 'advanced' ? 'advanced' : 'simple'
+  return prefs?.view === 'simple' ? 'simple' : 'advanced'
 }
 
-export function setView(sub: string, view: View, file = defaultFile()): void {
-  update(sub, prefs => ({ ...prefs, view }), file)
+export function setView(sub: string, view: View, role: 'user' | 'admin', file = defaultFile()): void {
+  update(sub, prefs => role === 'admin' ? { ...prefs, view } : { ...prefs, user_view: view }, file)
 }
 
 /** The theme the account chose; null until then, and the browser follows the device's setting. */
