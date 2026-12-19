@@ -1933,7 +1933,7 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/sandboxes/:name/egress</code></td>
-<td>The sandbox's <a href="../egress/">outgoing traffic</a>: <code>filtered</code> (<code>yes</code>, or why not: <code>no-gateway</code>, <code>off</code>, <code>not-yet</code>, <code>runtime</code>), <code>mode</code> (<code>block</code> or <code>monitor</code>), <code>private_open</code>, <code>base_list</code>, <code>entries</code> (what is allowed), <code>waiting</code> (what was refused, newest first; <code>needs</code>: <code>owner</code> or <code>admin</code>), <code>destinations</code> (where it talked to, 30 days), <code>may</code> (what the caller may change). Tokens too; MCP <code>get_sandbox_egress</code></td>
+<td>The sandbox's <a href="../egress/">outgoing traffic</a>: <code>filtered</code> (<code>yes</code>, or why not: <code>no-gateway</code>, <code>off</code>, <code>not-yet</code>, <code>runtime</code>; with <code>off</code> an admin also gets <code>off_why</code>), <code>mode</code> (<code>block</code> or <code>monitor</code>), <code>private_open</code>, <code>base_list</code>, <code>entries</code> (what is allowed), <code>waiting</code> (what was refused, newest first; <code>needs</code>: <code>owner</code> or <code>admin</code>), <code>destinations</code> (where it talked to, 30 days), <code>may</code> (what the caller may change). Tokens too; MCP <code>get_sandbox_egress</code></td>
 </tr>
 <tr>
 <td><code>POST</code></td>
@@ -1958,7 +1958,7 @@
 <tr>
 <td><code>GET</code>, <code>PUT</code></td>
 <td><code>/egress/settings</code></td>
-<td>The admin's limits for outgoing traffic (Settings → <strong>Outgoing traffic</strong>): <code>base</code>, <code>never</code>, <code>new_mode</code>, <code>owners_may_monitor</code>, and the <code>fixed_never</code> ranges; <code>PUT</code> takes all four. The admin's browser session only</td>
+<td>The admin's limits for outgoing traffic (Settings → <strong>Outgoing traffic</strong>): <code>base</code>, <code>never</code>, <code>new_mode</code>, <code>owners_may_monitor</code>, and the <code>fixed_never</code> ranges; <code>PUT</code> takes all four. <code>firewall</code> says whether the firewall works this run: <code>status</code> <code>active</code>, <code>off</code> (nothing is filtered, none of it is in force) or <code>pending</code>, and <code>why</code> when not active. The admin's browser session only</td>
 </tr>
 <tr>
 <td><code>GET</code></td>
