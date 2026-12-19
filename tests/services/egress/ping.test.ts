@@ -269,8 +269,26 @@ describe('the gateway started again', () => {
     await pingSyncAll()
     fail = () => false
     calls = []
+    // A failure is tried again at most once a minute for the same start of the gateway
+    now += 30_000
+    await pingSyncAll()
+    expect(calls).toEqual([])
+    now += 31_000
     await pingSyncAll()
     expect(calls).toEqual([PING_FLUSH, pingAdd('1.1.1.1')])
+    log.mockRestore()
+  })
+  it('a set that keeps failing: tried at most once a minute; a new start of the gateway at once', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    state([ping('1.1.1.1')])
+    fail = () => true
+    for (let i = 0; i < 6; i++) { await pingSyncAll(); now += 20_000 }
+    // 0, 60 s (and 120 s is past the loop's end)
+    expect(calls.filter(c => c === PING_FLUSH || c.join(' ') === PING_FLUSH.join(' '))).toHaveLength(2)
+    calls = []
+    startedAt = 'start-2'
+    await pingSyncAll()
+    expect(calls).toEqual([PING_FLUSH])
     log.mockRestore()
   })
   it('no ping entry and nothing put in before: Docker is not even asked', async () => {

@@ -116,6 +116,37 @@ describe('answer', () => {
     expect(seen.waitingOf(S).map(w => w.host)).not.toContain('www.prog.hu')
     ping._setPingForTests()
   })
+  it('a ping-only name: an answer of its own, only the chain\'s A records under the asked name; no CNAME, no A off the chain, no other section', async () => {
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [{ host: 'prog.hu', ping: true, by: 'root', role: 'admin', at: '2026-12-01T00:00:00.000Z' }] })
+    ping._setPingForTests({ run: async () => ({ code: 0, stdout: '' }), now: () => Date.now() })
+    const evil = 'secret-data-0123456789.evil.example'
+    const resolve = vi.fn(async (b: Buffer) => {
+      const p = packet.decode(b)
+      return packet.encode({
+        type: 'response', id: p.id, flags: packet.RECURSION_DESIRED | packet.RECURSION_AVAILABLE, questions: p.questions,
+        answers: [
+          { name: 'prog.hu', type: 'CNAME', ttl: 60, data: `cdn.${evil}` },
+          { name: `cdn.${evil}`, type: 'A', ttl: 30, data: '94.199.48.135' },
+          { name: 'off-chain.example', type: 'A', ttl: 60, data: '5.6.7.8' },
+          { name: `x.${evil}`, type: 'TXT', ttl: 60, data: 'leak' },
+        ],
+        authorities: [{ name: evil, type: 'NS', ttl: 60, data: `ns.${evil}` }],
+        additionals: [{ name: `ns.${evil}`, type: 'A', ttl: 60, data: '9.9.9.9' }],
+      })
+    })
+    const q = query('Prog.HU')
+    const out = await answer(S, q, resolve)
+    const r = read(out)
+    expect(r.rcode).toBe('NOERROR')
+    expect(r.id).toBe(packet.decode(q).id)
+    expect(r.questions).toEqual([{ name: 'Prog.HU', type: 'A', class: 'IN' }])
+    expect(r.answers).toEqual([expect.objectContaining({ name: 'Prog.HU', type: 'A', ttl: 30, data: '94.199.48.135' })])
+    expect(r.authorities ?? []).toEqual([])
+    expect(r.additionals ?? []).toEqual([])
+    expect(out.includes(Buffer.from('evil'))).toBe(false)
+    expect(out.includes(Buffer.from('off-chain'))).toBe(false)
+    ping._setPingForTests()
+  })
   it('a refused lookup still waits after an admin allows ping to the name: its connections are not allowed', async () => {
     await answer(S, query('prog.hu'), upstream().resolve)
     expect(seen.waitingOf(S).map(w => w.host)).toContain('prog.hu')

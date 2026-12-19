@@ -202,12 +202,16 @@ export async function answer(name: string, query: Buffer, resolve: (q: Buffer) =
       noteRefused(name, { host }, 'never')
       return reply(q, REFUSED)
     }
-    const ips = answers.flatMap(a => a.type === 'A' && typeof a.data === 'string' && chain.has(normalName(a.name) ?? '') ? [a.data] : [])
+    const onChain = answers.flatMap(a => a.type === 'A' && typeof a.data === 'string' && chain.has(normalName(a.name) ?? '') ? [{ ip: a.data, ttl: a.ttl }] : [])
+    const ips = onChain.map(a => a.ip)
     if (ips.length) {
       rememberNames(name, host, ips)
       // A name an admin allowed ping to: its addresses go to the gateway's set, without the answer waiting for it
       pingLookup(name, host, ips)
     }
+    // For ping alone: an answer of Purgatorium's own, the chain's A records under the asked name and nothing else of
+    // what came (no CNAME whose target names carry data, no record off the chain, no authority or additional section)
+    if (forPing) return reply(q, NOERROR, onChain.map(a => ({ name: question.name, type: 'A' as const, ttl: Math.min(Math.max(Number(a.ttl) || 0, 0), 3600), data: a.ip })))
     // The sandbox's own question goes back as it sent it (a client that varies the letter case checks it): in place
     // when its name is split into labels of the same lengths (an international name and its punycode may be as
     // long in all but not label by label: the answer's pointers would then read a garbled name), else the answer

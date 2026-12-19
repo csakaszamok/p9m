@@ -41,6 +41,8 @@ export const PENDING_MAX = 64
 /** The most addresses from lookups put in (or renewed) a minute, a sandbox */
 export const ADDS_PER_MINUTE = 240
 const RUN_MS = 3000
+/** A set that could not be made: tried again after this, for the same start of the gateway */
+const RETRY_MS = 60_000
 const MAX_OUTPUT = 64 * 1024
 
 export type Run = (container: string, cmd: string[], o: { maxBytes: number; timeoutMs: number }) => Promise<{ code: number; stdout: string; stderr?: string }>
@@ -67,6 +69,8 @@ interface Kept {
   started: string | null; pushed: Map<string, number>; dirty: boolean; said?: string
   pending: Map<string, { host: string; end: number }>; draining: boolean; minute: number; added: number; over?: string
   rebuilding?: Promise<void>
+  /** The gateway start a making anew failed for, and when: tried again at most once a minute for that start */
+  failedFor?: string; failedAt?: number
 }
 const kept = new Map<string, Kept>()
 const keptOf = (name: string): Kept => {
@@ -291,11 +295,17 @@ export async function pingSyncAll(): Promise<void> {
         if (!want && !k.pushed.size) kept.delete(name)
         return
       }
+      if (k.failedFor === started && deps.now() - (k.failedAt ?? 0) < RETRY_MS) return
       try {
         await rebuild(name, k)
         k.started = started
+        k.failedFor = undefined
         if (!want) kept.delete(name)
-      } catch (err) { failed(name, k, err) }
+      } catch (err) {
+        k.failedFor = started
+        k.failedAt = deps.now()
+        failed(name, k, err)
+      }
     }).catch(() => {})
   }
 }
