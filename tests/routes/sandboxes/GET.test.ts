@@ -32,6 +32,16 @@ describe('GET /sandboxes', () => {
     forgetWakeTimes('user1')
   })
 
+  // disk.used stays the total (older clients read it); disk.parts says what it is made of
+  it('disk: the total as used, and its parts', async () => {
+    const { measureOnce, _resetDiskUsage } = await import('../../../services/diskUsage')
+    _resetDiskUsage()
+    await measureOnce({ list: async () => [{ name: 'user1', status: 'running' }], measure: async () => ({ docker_data: 300, sandbox_root: 200 }), layers: async () => new Map([['user1', 50]]) })
+    const res = await handler(new Request('http://localhost/sandboxes', { headers: { Authorization: 'Bearer admin-secret' } }))
+    expect((await res.json())[0].disk).toMatchObject({ used: 550, parts: { docker_data: 300, sandbox_root: 200, containers: 50 }, over: false })
+    _resetDiskUsage()
+  })
+
   it('returns 401 without token', async () => {
     const res = await handler(new Request('http://localhost/sandboxes'))
     expect(res.status).toBe(401)

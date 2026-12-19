@@ -423,7 +423,7 @@ describe('what Purgatorium does by itself leaves a held sandbox alone', () => {
   })
   it('the disk measurement', async () => {
     const { measureOnce } = await import('../../services/diskUsage')
-    const measure = vi.fn(async () => 1)
+    const measure = vi.fn(async (_: string) => ({ docker_data: 1 }))
     holdSandbox('p9m-a', 'backup', true)
     await measureOnce({ list: async () => [container('p9m-a'), container('p9m-b')], measure })
     expect(measure.mock.calls).toEqual([['p9m-b']])
