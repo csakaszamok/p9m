@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.23.3] - 2026-12-19
+
+Upgrading from 0.23.2: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.3/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.3`), then `docker compose pull && docker compose up -d`. At the first start every gateway is made anew once on `p9m-egress:0.2.0` with a new Envoy configuration: open outgoing connections drop, the sandboxes run on ([Upgrading](docs/upgrading.md#to-0233-the-gateway-image-p9m-egress020)). From 0.23.0 or 0.23.1: read 0.23.2's note too; from 0.22.x: read 0.23.0's note first.
+
 ### Added
 
 - **A sandbox's name in the Audit log is a link:** it opens All sandboxes with that sandbox's panel (`/admin?open=<name>`; a sandbox list also opens one from `?open=`).
