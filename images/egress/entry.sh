@@ -28,7 +28,7 @@ PRIVATE="0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.
 # device, whatever the kernel gave a device attached since: nothing is forwarded until the rules below are loaded.
 # Then it is turned on for the two devices ping passes through (p9m-forward, per input device), and the rules say what
 # is forwarded: ping to ping_ok, and its answers
-p9m-forward off $(ls /sys/class/net)
+p9m-forward off --all
 
 # The table is made anew on every start (the first line makes sure there is one to delete), before the gateway takes
 # the sandbox's default gateway address and its own route out

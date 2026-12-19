@@ -35,6 +35,7 @@ cleanup() {
   docker rm -f "$n-gw" "$n-purg" "$n-web" "$n-lan" "$n-router" "$n-client" >/dev/null 2>&1 || true
   docker network rm "$n-sb" "$n-out" "$n-far" >/dev/null 2>&1 || true
   docker volume rm "$n-conf" >/dev/null 2>&1 || true
+  docker volume rm "$n-sysnet" >/dev/null 2>&1 || true
   docker rmi "$n-standin" >/dev/null 2>&1 || true
   [ -z "$built" ] || docker rmi "$image" >/dev/null 2>&1 || true
   rm -rf "$work"
@@ -238,6 +239,14 @@ pings "$PING_OK" && fail "a ping was forwarded with forwarding off on the sandbo
 docker exec "$n-gw" p9m-forward on "$SB_DEV"
 pings "$PING_OK" 2 || fail "a ping got no answer with forwarding back on"
 ok "ping: forwarding is on only for the sandbox's side and egress-net ($fwd), and without it nothing passes"
+# The start's "off" takes every device and only devices: with bonding loaded /sys/class/net also holds the file
+# bonding_masters, and a device may have no IPv4 (here: lo, the one real one, beside both)
+docker run --rm -v "$n-sysnet:/n" --entrypoint sh "$image" -c 'mkdir -p /n/lo /n/noipv4 && echo 1 > /n/lo/ifindex && echo 1 > /n/noipv4/ifindex && : > /n/bonding_masters' \
+  || fail "the stand-in for /sys/class/net could not be made"
+out=$(docker run --rm --cap-drop ALL --cap-add NET_ADMIN --sysctl net.ipv4.ip_forward=0 -v "$n-sysnet:/sys/class/net:ro" --entrypoint sh "$image" \
+  -c 'p9m-forward off --all && echo off=ok; p9m-forward on --all || echo on-all=refused; p9m-forward on nosuch || echo on-nosuch=refused' 2>/dev/null)
+[ "$out" = "$(printf 'off=ok\non-all=refused\non-nosuch=refused')" ] || fail "p9m-forward with bonding_masters and a device without IPv4: $out"
+ok "ping: the start's off takes only devices (not bonding_masters) and skips one without IPv4; on names its devices"
 # At most 1500 bytes a ping (a larger one is put together from its fragments first), at most 50 a second
 docker run --rm --network "container:$n-client" --cap-add NET_RAW ghcr.io/csakaszamok/alpine:3.22 ping -c 1 -W 2 -s 1600 "$PING_OK" >/dev/null 2>&1 \
   && fail "a ping of 1628 bytes got an answer"
