@@ -9,6 +9,7 @@ import { envoyConfig } from './envoyConfig'
 import { clearEnvoyPlace, ENVOY_FILE } from './envoyFile'
 import { egressNet as readNet } from './net'
 import { policyOf } from './settings'
+import { p9mVersion, REPO } from '../repoInfo'
 
 export { ENVOY_FILE }
 
@@ -39,6 +40,7 @@ export type EgressStatus = 'off' | 'pending' | 'active'
 // cannot work this run; whether the start has its answer (else a create waits for it)
 let onEgressNet: string | null = null
 let offThisRun = false
+let offWhy: string | null = null
 let settled = false
 const waiting = new Set<() => void>()
 
@@ -46,13 +48,18 @@ const waiting = new Set<() => void>()
 export function egressStartBegins(): void {
   onEgressNet = null
   offThisRun = false
+  offWhy = null
   settled = false
 }
 
-/** Only for startEgressServer: its answer, an address it listens on, 'off' for this run, or 'pending' (no answer). */
-export function egressStartEnds(r: { address: string } | 'off' | 'pending'): void {
+/**
+ * Only for startEgressServer: its answer, an address it listens on, 'off' for this run, or 'pending' (no answer); why:
+ * for 'off', the sentence egressOffWhy gives (offBecause).
+ */
+export function egressStartEnds(r: { address: string } | 'off' | 'pending', why?: string): void {
   onEgressNet = typeof r === 'object' ? r.address : null
   offThisRun = r === 'off'
+  offWhy = r === 'off' ? why ?? null : null
   settled = true
   for (const wake of [...waiting]) wake()
 }
@@ -89,6 +96,35 @@ export function egressPendingWhy(): string {
   return settled
     ? "Purgatorium's egress firewall is not ready: at its start Docker did not answer about Purgatorium's own container (its log says why). No sandbox is made without its gateway: restart Purgatorium once Docker answers"
     : "Purgatorium's egress firewall is still starting: try again in a minute"
+}
+
+const unwarned = (w: string) => w.replace(/^WARNING: /, '')
+
+/** Why the start found the firewall cannot work this run: one sentence each, for the admin (egressOffWhy). */
+export const offBecause = {
+  /** configWarnings.ts egressEngineWarning's text (imported there from here, so given by the caller) */
+  oldEngine: (warning: string) => unwarned(warning),
+  notOnEgressNet: () => {
+    const v = p9mVersion()
+    const url = v ? `https://github.com/${REPO}/releases/download/v${v}/docker-compose.yml` : "the docker-compose.yml of this release (on its GitHub release page)"
+    return `Purgatorium is not on the egress-net network: its docker-compose.yml is older than this release. Download ${url} next to .env, then run docker compose up -d.`
+  },
+  wrongAddress: (address: string, wanted: string) => `Purgatorium is on the egress-net network at ${address}, not at ${wanted}, which EGRESS_NET gives it: use the docker-compose.yml of this release with EGRESS_NET as it is in .env, then run docker compose up -d.`,
+  notAContainer: () => "Purgatorium does not run in a container Docker knows, so it cannot be on the egress-net network: run it with this release's docker-compose.yml (docker compose up -d).",
+}
+
+/**
+ * Why the firewall is not active this run, one sentence an admin can act on (the Outgoing pages say it); null when it
+ * is active.
+ */
+export function egressOffWhy(): string | null {
+  if (!firewallOn()) return 'EGRESS_FIREWALL=off in .env: no sandbox gets an egress gateway. Remove it (or set it to on), then run docker compose up -d.'
+  const n = egressNet()
+  if (n.warnings.length) return unwarned(n.warnings[0])
+  const status = egressStatus()
+  if (status === 'active') return null
+  if (status === 'pending') return egressPendingWhy()
+  return offWhy ?? "The egress firewall is off for this run: Purgatorium's log says why at its start."
 }
 
 const plainIp = (v: unknown): v is string => typeof v === 'string' && !v.includes('/') && isAddress(v)

@@ -250,7 +250,12 @@ describe('the view', () => {
     writeState('p9m-b', { mode: 'block', baseList: true, gateway: true, entries: [] })
     expect((await at('p9m-b')).filtered).toBe('not-yet')
     vi.stubEnv('EGRESS_FIREWALL', 'off')
-    try { expect((await at('p9m-b')).filtered).toBe('off') } finally { vi.stubEnv('EGRESS_FIREWALL', '') }
+    try {
+      expect(await at('p9m-b')).toMatchObject({ filtered: 'off', off_why: expect.stringMatching(/^EGRESS_FIREWALL=off in \.env/) })
+      // Its owner is told it is off, not the server's details
+      expect(await json(call(view, 'GET', '/sandboxes/p9m-b/egress', BOB))).not.toHaveProperty('off_why')
+    } finally { vi.stubEnv('EGRESS_FIREWALL', '') }
+    expect(await at('p9m-b')).not.toHaveProperty('off_why')
   })
   it('the sandbox list has egress: { mode, waiting } for a filtered sandbox', async () => {
     seen.noteRefused('p9m-a', { host: 'other.example.org' }, 'not-allowed')
@@ -490,11 +495,24 @@ describe("the admin's settings and waiting list", () => {
   })
   it("shows the admin's own never list apart from the fixed ranges, which a PUT does not remove", async () => {
     const s = await json(call(getSettings, 'GET', '/egress/settings', ADMIN))
-    expect(s).toEqual({ base: BASE_LIST, never: [], fixed_never: expect.arrayContaining(['169.254.0.0/16', '10.214.0.0/16']), new_mode: 'block', owners_may_monitor: true })
+    expect(s).toEqual({ base: BASE_LIST, never: [], fixed_never: expect.arrayContaining(['169.254.0.0/16', '10.214.0.0/16']), new_mode: 'block', owners_may_monitor: true, firewall: { status: 'pending', why: expect.stringMatching(/still starting/) } })
     expect((await put(ADMIN, { ...good, never: ['evil.example', '169.254.0.0/16'] })).status).toBe(200)
     expect(settings().never).toEqual(['evil.example'])
     expect(policyOf('p9m-a').never).toContain('169.254.0.0/16')
     expect(await json(call(getSettings, 'GET', '/egress/settings', ADMIN))).toMatchObject({ never: ['evil.example'], base: ['registry.npmjs.org'] })
+  })
+  it('firewall: whether the firewall works this run, and why not (what was shown as in force while nothing was filtered)', async () => {
+    const g = await import('../../services/egress/gateways')
+    const firewall = async () => (await json(call(getSettings, 'GET', '/egress/settings', ADMIN))).firewall
+    try {
+      g.egressStartBegins(); g.egressStartEnds('off', g.offBecause.notOnEgressNet())
+      expect(await firewall()).toEqual({ status: 'off', why: expect.stringMatching(/not on the egress-net network.*docker compose up -d/) })
+      vi.stubEnv('EGRESS_FIREWALL', 'off')
+      expect(await firewall()).toEqual({ status: 'off', why: expect.stringMatching(/^EGRESS_FIREWALL=off/) })
+      vi.stubEnv('EGRESS_FIREWALL', '')
+      g.egressStartBegins(); g.egressStartEnds({ address: '10.214.0.2' })
+      expect(await firewall()).toEqual({ status: 'active' })
+    } finally { vi.stubEnv('EGRESS_FIREWALL', ''); g.egressStartBegins() }
   })
   it('a line that does not parse: 400 naming it, nothing written', async () => {
     for (const [b, bad] of [[{ ...good, never: ['evil.example', 'no good'] }, 'no good'], [{ ...good, base: ['a b'] }, 'a b'], [{ ...good, never: ['x.org:22'] }, 'x.org:22']] as const) {

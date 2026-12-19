@@ -210,3 +210,54 @@ describe('egressStatus: off, pending, active', () => {
     expect(Date.now() - u).toBeLessThan(1000)
   })
 })
+
+// What the admin's Outgoing pages say when nothing is filtered: one sentence for each reason, something to do about it
+describe('egressOffWhy', () => {
+  afterEach(() => { vi.unstubAllEnvs(); vi.stubEnv('SANDBOXES_DIR', root); vi.stubEnv('EGRESS_SETTINGS_FILE', path.join(root, 'egress.json')) })
+  it('active: none', () => {
+    g.egressStartBegins(); g.egressStartEnds({ address: '10.214.0.2' })
+    expect(g.egressOffWhy()).toBeNull()
+  })
+  it('EGRESS_FIREWALL=off in .env, whatever the start said', () => {
+    g.egressStartBegins(); g.egressStartEnds({ address: '10.214.0.2' })
+    vi.stubEnv('EGRESS_FIREWALL', 'off')
+    expect(g.egressOffWhy()).toMatch(/^EGRESS_FIREWALL=off in \.env: .*docker compose up -d\.$/)
+  })
+  it('a bad EGRESS_NET: its warning, without the WARNING', () => {
+    g.egressStartBegins(); g.egressStartEnds('off')
+    vi.stubEnv('EGRESS_NET', '192.168')
+    const why = g.egressOffWhy()!
+    expect(why).toBe(g.egressNet().warnings[0].replace(/^WARNING: /, ''))
+    expect(why).toMatch(/EGRESS_NET/)
+  })
+  it('Docker Engine older than 25.0: the engine warning', async () => {
+    const { egressEngineWarning } = await import('../../../services/configWarnings')
+    g.egressStartBegins(); g.egressStartEnds('off', g.offBecause.oldEngine(egressEngineWarning('1.43')!))
+    expect(g.egressOffWhy()).toMatch(/^Docker's API 1\.43 is older than Docker Engine 25\.0.*Update Docker Engine/)
+  })
+  it("not on egress-net (an old docker-compose.yml): this release's file to download, and docker compose up -d", () => {
+    vi.stubEnv('P9M_PACKAGE_JSON', path.resolve('package.json'))
+    g.egressStartBegins(); g.egressStartEnds('off', g.offBecause.notOnEgressNet())
+    const version = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8')).version
+    expect(g.egressOffWhy()).toContain(`https://github.com/csakaszamok/p9m/releases/download/v${version}/docker-compose.yml`)
+    expect(g.egressOffWhy()).toMatch(/not on the egress-net network.*older than this release.*docker compose up -d/)
+  })
+  it('on egress-net at another address than EGRESS_NET gives', () => {
+    g.egressStartBegins(); g.egressStartEnds('off', g.offBecause.wrongAddress('10.214.0.9', '10.214.0.2'))
+    expect(g.egressOffWhy()).toMatch(/at 10\.214\.0\.9, not at 10\.214\.0\.2.*EGRESS_NET/)
+  })
+  it('not in a container', () => {
+    g.egressStartBegins(); g.egressStartEnds('off', g.offBecause.notAContainer())
+    expect(g.egressOffWhy()).toMatch(/does not run in a container/)
+  })
+  it('off without a reason given: still a sentence, pointing at the log', () => {
+    g.egressStartBegins(); g.egressStartEnds('off')
+    expect(g.egressOffWhy()).toMatch(/log says why/)
+  })
+  it('pending: the pending reason, starting or not ready', () => {
+    g.egressStartBegins()
+    expect(g.egressOffWhy()).toBe(g.egressPendingWhy())
+    g.egressStartEnds('pending')
+    expect(g.egressOffWhy()).toMatch(/not ready/)
+  })
+})
