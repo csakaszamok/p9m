@@ -5,7 +5,7 @@ import bcrypt from 'bcryptjs'
 import { readSession, getCookie, SESSION_COOKIE, publicUrl } from './session'
 import { resolveToken } from './tokens'
 import { subAllowed, sessionRole } from './allowlist'
-import { onUserConsole } from './userHost'
+import { onUserConsole, userConsoleMode } from './userHost'
 
 export interface Principal {
   sub: string
@@ -90,7 +90,8 @@ const CREATOR_ALLOWED: Array<[string, RegExp]> = [
 ]
 
 // What a user's browser session may call in the console (USER_CONSOLE=true): what the web UI's Simple view needs. Closed
-// like the lists above: no tokens, SSH keys, terminal, logs, files, containers or registry.
+// like the lists above: no tokens, SSH keys, terminal, logs, files, containers or registry. With USER_CONSOLE=advanced
+// the list is not used: the session may call what the user's own access token may (requirePrincipal).
 const USER_SESSION_ALLOWED: Array<[string, RegExp]> = [
   ['GET', /^\/me$/],
   ['PUT', /^\/me\/theme$/],
@@ -192,8 +193,11 @@ export function requirePrincipal(req: Request): Principal | Response {
   }
   if (principal.via === 'session' && principal.role !== 'admin') {
     const url = new URL(req.url)
-    // The Docker keys: in the zip only, which is asked for on purpose (POST /sandboxes leaves them out, too)
-    if (!userSessionAllows(req.method, url.pathname) || url.searchParams.has('include_keys')) {
+    // advanced: as the user's unscoped token, each route's own checks deciding (their own sandboxes, admin-only ones)
+    const listed = userConsoleMode() === 'advanced' || userSessionAllows(req.method, url.pathname)
+    // The Docker keys: never in the details, only where asked for on purpose (the zip; with advanced the project link
+    // too, as for the token); POST /sandboxes leaves them out
+    if (!listed || url.searchParams.has('include_keys')) {
       return Response.json({ error: 'Not in the console: use an access token' }, { status: 403 })
     }
   }

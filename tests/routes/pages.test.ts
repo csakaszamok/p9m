@@ -107,6 +107,34 @@ describe('pages', () => {
     expect((await terminalPage(r('/sandboxes/p9m-mine/terminal', as('bob@example.com', 'user')))).status).toBe(404)
   })
 
+  // USER_CONSOLE=advanced: in the console itself, as the logs page (guiSession); with true a user is sent to USER_HOST
+  it("USER_CONSOLE=advanced: a user's own sandbox's terminal and logs in the console, not another's", async () => {
+    const keep = Object.fromEntries(['PUBLIC_URL', 'UI_HOST', 'USER_HOST', 'USER_CONSOLE'].map(k => [k, process.env[k]]))
+    vi.stubEnv('PUBLIC_URL', 'http://console.p9m.dev')
+    vi.stubEnv('UI_HOST', 'console.p9m.dev')
+    vi.stubEnv('USER_HOST', 'sbx.p9m.dev')
+    const at = (p: string, sub: string) => r(p, { ...as(sub, 'user'), host: 'console.p9m.dev' })
+    try {
+      vi.stubEnv('USER_CONSOLE', 'true')
+      const sent = await terminalPage(at('/sandboxes/p9m-mine/terminal', 'alice@example.com'))
+      expect([sent.status, sent.headers.get('location')]).toEqual([303, 'http://sbx.p9m.dev/sandboxes/p9m-mine/terminal'])
+      expect((await logsPage(at('/sandboxes/p9m-mine/logs', 'alice@example.com'))).headers.get('location')).toBe('/')
+      vi.stubEnv('USER_CONSOLE', 'advanced')
+      for (const page of [terminalPage, logsPage]) {
+        const kind = page === terminalPage ? 'terminal' : 'logs'
+        const own = await page(at(`/sandboxes/p9m-mine/${kind}`, 'alice@example.com'))
+        expect(own.status, kind).toBe(200)
+        expect(await own.text(), kind).toContain(`data-sandbox="p9m-mine"`)
+        expect((await page(at(`/sandboxes/p9m-mine/${kind}`, 'bob@example.com'))).status, kind).toBe(404)
+      }
+      // Not signed in: to the sign-in on the users' address, as before
+      const anon = await terminalPage(r('/sandboxes/p9m-mine/terminal', { host: 'console.p9m.dev' }))
+      expect(anon.headers.get('location')).toBe('http://sbx.p9m.dev/sandboxes/p9m-mine/terminal')
+    } finally {
+      for (const [k, v] of Object.entries(keep)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+    }
+  })
+
   it('continues a teleported conversation: resume and dir on the page; an odd one is not found', async () => {
     const alice = as('alice@example.com', 'user')
     const id = '0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b'

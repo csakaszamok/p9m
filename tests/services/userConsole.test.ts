@@ -9,6 +9,7 @@ vi.stubEnv('UI_HOST', 'console.p9m.dev')
 const { createSession } = await import('../../services/session')
 const { getPrincipal, requirePrincipal, userSessionAllows } = await import('../../services/principal')
 const { mcpCaller } = await import('../../services/mcp')
+const { userConsoleMode } = await import('../../services/userHost')
 const created = vi.hoisted(() => ({ name: 'shop', ca_cert: 'CA', client_cert: 'CERT', client_key: 'KEY', registry_username: 'u', registry_password: 'PW', tunnel_urls: [] }))
 vi.mock('../../services/sandboxCreate', () => ({ createSandboxRequest: vi.fn(async () => Response.json(created, { status: 201 })) }))
 const createPost = (await import('../../routes/sandboxes/POST')).default
@@ -109,5 +110,40 @@ describe("the routes a user's browser session may call", () => {
   })
   it('a fixed route under /sandboxes is no sandbox', () => {
     expect(userSessionAllows('GET', '/sandboxes/summary')).toBe(false)
+  })
+})
+
+// USER_CONSOLE=advanced: the session gets what the user's own token gets, the route code deciding as for the token
+describe("USER_CONSOLE=advanced: a user's browser session at the API", () => {
+  beforeEach(() => vi.stubEnv('USER_CONSOLE', 'advanced'))
+  const routes = (dir: string, at = ''): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e =>
+    e.isDirectory() ? routes(path.join(dir, e.name), `${at}/${e.name.replace(/^\[(.+)\]$/, 'some-$1')}`) : /^[A-Z]+\.ts$/.test(e.name) ? [`${e.name.slice(0, -3)} ${at}`] : [])
+
+  it('true is simple, advanced (any case) advanced, anything else off', () => {
+    const mode = (v: string) => userConsoleMode({ USER_CONSOLE: v })
+    expect([mode('true'), mode('TRUE'), mode('advanced'), mode(' Advanced '), mode(''), mode('false'), mode('yes')])
+      .toEqual(['simple', 'simple', 'advanced', 'advanced', 'off', 'off', 'off'])
+  })
+  it('passes requirePrincipal on every route, as an access token does (the routes check the rest)', () => {
+    for (const r of routes(path.join(process.cwd(), 'routes'))) {
+      const [method, p] = r.split(' ')
+      expect(status(requirePrincipal(req(method, p))), r).toBe(200)
+    }
+  })
+  it("on the console's address only; changes from this page only; never the Docker keys in the details", () => {
+    expect(status(requirePrincipal(req('GET', '/tokens', { host: 'sbx.p9m.dev' })))).toBe(401)
+    expect(status(requirePrincipal(req('POST', '/tokens', { origin: 'https://evil.example' })))).toBe(403)
+    expect(status(requirePrincipal(req('POST', '/tokens', { origin: 'https://sbx.p9m.dev' })))).toBe(403)
+    expect(status(requirePrincipal(req('GET', '/sandboxes/p9m-shop?include_keys=true')))).toBe(403)
+  })
+  it('the Files upload gets its size; /mcp stays for tokens', () => {
+    vi.stubEnv('FILES_MAX_UPLOAD', '100m')
+    expect(bodyLimit('PUT', '/sandboxes/p9m-shop/files/content', new Headers({ host: 'console.p9m.dev', cookie }))).toBeGreaterThan(DEFAULT_BODY_MAX)
+    expect(bodyLimit('PUT', '/sandboxes/p9m-shop/files/content', new Headers({ host: 'sbx.p9m.dev', cookie }))).toBe(DEFAULT_BODY_MAX)
+    expect(status(mcpCaller(req('POST', '/mcp')))).toBe(401)
+  })
+  it('true still holds the session to its list', () => {
+    vi.stubEnv('USER_CONSOLE', 'true')
+    expect(status(requirePrincipal(req('GET', '/tokens')))).toBe(403)
   })
 })

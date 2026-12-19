@@ -40,4 +40,16 @@ describe('guiSession', () => {
     expect(await (at('sbx.p9m.dev', '/', 'user') as Response).text()).toContain('/p9m:init https://sbx.p9m.dev')
     expect(location(at('sbx.p9m.dev', '/', 'admin'))).toBe('https://console.p9m.dev/')
   })
+  it("USER_CONSOLE=advanced: also the Advanced view's pages a user's token reaches the API of; the admin's stay the admin's", async () => {
+    vi.stubEnv('USER_HOST', 'sbx.p9m.dev')
+    vi.stubEnv('USER_CONSOLE', 'advanced')
+    for (const p of ['/', '/overview', '/settings/tokens', '/settings/ssh-keys', '/sandboxes/p9m-shop/logs']) {
+      expect(at('console.p9m.dev', p, 'user'), p).toMatchObject({ role: 'user', sub: 'bob@example.com' })
+    }
+    for (const p of ['/admin', '/settings/audit', '/settings/egress', '/sandboxes/p9m-shop/logs/x', '/settings/tokens/x']) {
+      expect(location(at('console.p9m.dev', p, 'user')), p).toBe('/')
+    }
+    // The users' own address is as with true
+    expect(await (at('sbx.p9m.dev', '/settings/tokens', 'user') as Response).text()).toContain('/p9m:init https://sbx.p9m.dev')
+  })
 })

@@ -1,12 +1,17 @@
 // Users get and use their sandboxes from their coding agent (/p9m:init, approved in /activate), and with
-// USER_CONSOLE=true also in the web UI on UI_HOST: the sandbox list, in the Simple view. The admin keeps every page.
+// USER_CONSOLE=true also in the web UI on UI_HOST: the sandbox list, in the Simple view (advanced: the Advanced one
+// too). The admin keeps every page.
 import type { Session } from '../session'
 import { publicUrl } from '../session'
-import { isUserHost, onAdminHost, onUserConsole, userUrl } from '../userHost'
+import { isUserHost, onAdminHost, onAdvancedConsole, onUserConsole, userUrl } from '../userHost'
 import { escapeHtml, html, pageSession, redirect } from './layout'
 import { brandTitle, faviconTag, logoImg } from './brand'
 import { aboutFoot } from './aboutFoot'
 import { backupConfig } from '../backup/config'
+
+// A user's pages in the console with USER_CONSOLE=advanced, besides the list: those whose API their token reaches (the
+// logs page checks the sandbox is theirs). All sandboxes, the Audit log and Outgoing traffic stay the admin's.
+const ADVANCED_PAGES = /^\/(overview|settings\/(tokens|ssh-keys)|sandboxes\/[^/]+\/logs)$/
 
 /**
  * The session of a web UI page (the admin's); a user's sign-in gets the page that points to Claude Code, or, in the
@@ -18,6 +23,7 @@ export function guiSession(req: Request): Session | Response {
   if (!session) return redirect('/login')
   const url = new URL(req.url)
   if (session.role === 'admin') return isUserHost(req.headers.get('host')) ? redirect(`${publicUrl()}${url.pathname}${url.search}`) : session
+  if (onAdvancedConsole(req.headers.get('host')) && ADVANCED_PAGES.test(url.pathname)) return session
   if (onUserConsole(req.headers.get('host'))) return url.pathname === '/' ? session : redirect('/')
   return onAdminHost(req) ? redirect(`${userUrl()}/`) : headlessPage(session.sub)
 }
