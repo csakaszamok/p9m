@@ -5,7 +5,7 @@ import { neverBroken, pingAddressOk, type Entry } from './decide'
 import { applyMode, egressOffWhy, egressStatus, gatewayOf, type EgressStatus } from './gateways'
 import { ask, cleanReason, dropAllowed, hide, needsAdminIn, onNeverList, waitingOf, type Waiting } from './seen'
 import { requestAllowance } from './audit'
-import { pingChanged } from './ping'
+import { pingChanged, pingSettingsChanged } from './ping'
 import { fixedNever, policyOf, settings, settingsProblem, writeSettings } from './settings'
 import { stateOf, writeState, type EgressState } from './state'
 
@@ -299,7 +299,10 @@ export async function saveSettings(body: Record<string, unknown>): Promise<Array
     }
     const after = settings()
     addAuditDetail({ base: after.base.length, never: counted(after.never), new_mode: after.newMode, owners_may_monitor: after.ownersMayMonitor })
-    return !repair && JSON.stringify(before) === JSON.stringify(after.never) ? [] : applyAll()
+    if (!repair && JSON.stringify(before) === JSON.stringify(after.never)) return []
+    // Ping's sets hold no address of the never list (ping.ts): made anew, without the answer waiting for it
+    void pingSettingsChanged()
+    return applyAll()
   })
 }
 

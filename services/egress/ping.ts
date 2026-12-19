@@ -1,7 +1,7 @@
 import { listSandboxDirs, SANDBOX_NAME, sandboxDir } from '../sandboxPaths'
 import { pingAddressOk, pingUntil, type Policy } from './decide'
 import { GATEWAY_SERVICE } from './envoyFile'
-import { PING_FLUSH, PING_TIMEOUT_MAX_S, pingAdd, pingDelete } from './image'
+import { PING_BATCH, PING_FLUSH, PING_TIMEOUT_MAX_S, pingAddAll, pingDeleteAll } from './image'
 import { lookedUp } from './seen'
 import { policyOf } from './settings'
 import { cachedState } from './state'
@@ -16,7 +16,13 @@ import { cachedState } from './state'
  *   for an hour after the lookup (less when the entry ends sooner), renewed by the next lookup;
  * - an entry added or removed: the set made anew (flushed, filled from the entries and the last hour's lookups);
  * - the gateway started again (its set is then empty), by whatever started it: pingSyncAll, every 20 seconds, sees its
- *   new start time and makes the set anew.
+ *   new start time and makes the set anew;
+ * - the admin's settings saved (the never list): every set made anew (pingSettingsChanged).
+ *
+ * A sandbox's lookups steer how much is done here: they are gathered (at most PENDING_MAX addresses wait, each once),
+ * put in PING_BATCH at a time, at most ADDS_PER_MINUTE a minute, and never more than PING_MAX in the set; what is over
+ * is left out, said once in the log. A change of the entries drops what waits and goes next, so a removal is not
+ * held up behind them, and each address is checked against the entries again just before it is put in.
  *
  * Never a private address, the host's, or one on the never list (pingAddressOk; the gateway drops the private ranges
  * too). Nothing here throws to its caller: a failure is logged and the next round tries again; a DNS answer never
@@ -27,9 +33,13 @@ import { cachedState } from './state'
 export const PING_LOOKUP_MS = 3600_000
 /** A lookup renews an address that has less than this left */
 const RENEW_MS = PING_LOOKUP_MS / 2
-/** entry.sh's size of the set */
-const SET_SIZE = 1024
+/** The most addresses put in a set: entry.sh's size (1024), less room for what ran out but is not yet swept */
+export const PING_MAX = 1000
 const PER_LOOKUP = 16
+/** The most addresses from lookups waiting to be put in, a sandbox */
+export const PENDING_MAX = 64
+/** The most addresses from lookups put in (or renewed) a minute, a sandbox */
+export const ADDS_PER_MINUTE = 240
 const RUN_MS = 3000
 const MAX_OUTPUT = 64 * 1024
 
@@ -48,13 +58,28 @@ const DEFAULTS: Deps = {
 }
 let deps: Deps = DEFAULTS
 
-/** Per sandbox: the gateway start the set was made for, the addresses put in it (when each ends), a failed step */
-interface Kept { started: string | null; pushed: Map<string, number>; dirty: boolean; said?: string }
+/**
+ * Per sandbox: the gateway start the set was made for, the addresses put in it (when each ends), a failed step; the
+ * lookups' addresses waiting (each with the name looked up and when it would end), whether they are being put in, and
+ * this minute's count of them; what was said of what was left out
+ */
+interface Kept {
+  started: string | null; pushed: Map<string, number>; dirty: boolean; said?: string
+  pending: Map<string, { host: string; end: number }>; draining: boolean; minute: number; added: number; over?: string
+  rebuilding?: Promise<void>
+}
 const kept = new Map<string, Kept>()
 const keptOf = (name: string): Kept => {
   let k = kept.get(name)
-  if (!k) kept.set(name, k = { started: null, pushed: new Map(), dirty: false })
+  if (!k) kept.set(name, k = { started: null, pushed: new Map(), dirty: false, pending: new Map(), draining: false, minute: 0, added: 0 })
   return k
+}
+
+/** Something left out (too many addresses), said once until a different reason comes */
+function leftOut(name: string, k: Kept, why: string): void {
+  if (k.over === why) return
+  k.over = why
+  console.error(`[egress] ${name}: ping: ${why}; the rest is left out`)
 }
 
 // One change of a sandbox's set at a time
@@ -86,11 +111,18 @@ function failed(name: string, k: Kept, err: unknown): void {
 
 const live = (p: Policy, now: number) => (p.entries ?? []).some(e => e.ping && e.role === 'admin' && (e.until === undefined || Date.parse(e.until) > now))
 
-/** The command that puts ip in for what is left until `until` (Infinity: for good); null when nothing is left. */
-function addFor(ip: string, until: number, now: number): string[] | null {
-  if (until === Infinity) return pingAdd(ip)
+/** ip's element for what is left until `until` (Infinity: for good); null when nothing is left. */
+function elementFor(ip: string, until: number, now: number): { ip: string; timeoutS?: number } | null {
+  if (until === Infinity) return { ip }
   const s = Math.ceil((until - now) / 1000)
-  return s < 1 ? null : pingAdd(ip, Math.min(s, PING_TIMEOUT_MAX_S))
+  return s < 1 ? null : { ip, timeoutS: Math.min(s, PING_TIMEOUT_MAX_S) }
+}
+
+const batches = <T>(list: T[]): T[][] => Array.from({ length: Math.ceil(list.length / PING_BATCH) }, (_, i) => list.slice(i * PING_BATCH, (i + 1) * PING_BATCH))
+
+/** What the module remembers of the set, without what ran out */
+function prune(k: Kept, now: number): void {
+  for (const [ip, until] of k.pushed) if (until <= now) k.pushed.delete(ip)
 }
 
 /** What the set should hold now: each address and when it ends. */
@@ -107,8 +139,8 @@ function wanted(name: string, p: Policy, now: number): Map<string, number> {
     const until = pingUntil({ name: l.host }, p, at)
     if (until !== null) put(l.ip, Math.min(until, l.at + PING_LOOKUP_MS))
   }
-  // The newest ends kept when there are more than the set holds
-  return new Map([...out].sort((a, b) => b[1] - a[1]).slice(0, SET_SIZE))
+  // The latest ends kept when there are more than the set holds
+  return new Map([...out].sort((a, b) => b[1] - a[1]).slice(0, PING_MAX))
 }
 
 /** The set made anew: flushed, then filled with what it should hold. */
@@ -117,14 +149,62 @@ async function rebuild(name: string, k: Kept): Promise<void> {
   const want = wanted(name, policyOf(name), now)
   await run(name, PING_FLUSH)
   k.pushed.clear()
-  for (const [ip, until] of want) {
-    const cmd = addFor(ip, until, now)
-    if (!cmd) continue
-    await run(name, cmd)
-    k.pushed.set(ip, until)
+  const list = [...want].flatMap(([ip, until]) => { const e = elementFor(ip, until, now); return e ? [{ e, until }] : [] })
+  for (const batch of batches(list)) {
+    await run(name, pingAddAll(batch.map(b => b.e)))
+    for (const b of batch) k.pushed.set(b.e.ip, b.until)
   }
   k.dirty = false
   k.said = undefined
+}
+
+/**
+ * The lookups' waiting addresses put in, PING_BATCH at a time, until none waits (a change of the entries empties the
+ * list, which ends this at the next batch). Each is checked against the entries as they are now.
+ */
+async function drain(name: string, k: Kept): Promise<void> {
+  try {
+    while (k.pending.size) {
+      const now = deps.now()
+      const p = policyOf(name)
+      const at = new Date(now)
+      const taken = [...k.pending].slice(0, PING_BATCH)
+      for (const [ip] of taken) k.pending.delete(ip)
+      prune(k, now)
+      if (Math.floor(now / 60_000) !== k.minute) { k.minute = Math.floor(now / 60_000); k.added = 0 }
+      const adds: Array<{ ip: string; timeoutS?: number; end: number }> = []
+      const renew: string[] = []
+      for (const [ip, w] of taken) {
+        const until = pingUntil({ name: w.host }, p, at)
+        if (until === null || !pingAddressOk(ip, p)) continue
+        const end = Math.min(w.end, until)
+        const had = k.pushed.get(ip)
+        if (had !== undefined && had - now >= Math.min(RENEW_MS, end - now)) continue
+        if (had === undefined && k.pushed.size + adds.length - renew.length >= PING_MAX) { leftOut(name, k, `the set holds ${PING_MAX} addresses`); continue }
+        if (k.added >= ADDS_PER_MINUTE) { leftOut(name, k, `more than ${ADDS_PER_MINUTE} addresses a minute`); continue }
+        const e = elementFor(ip, end, now)
+        if (!e) continue
+        k.added++
+        adds.push({ ...e, end })
+        // nft's add leaves an element's timeout as it was: renewed by taking it out first (one that ran out is gone)
+        if (had !== undefined && had > now + 1000) renew.push(ip)
+      }
+      if (!adds.length) continue
+      try {
+        if (renew.length) await run(name, pingDeleteAll(renew))
+        for (const ip of renew) k.pushed.delete(ip)
+        await run(name, pingAddAll(adds.map(({ ip, timeoutS }) => ({ ip, ...(timeoutS === undefined ? {} : { timeoutS }) }))))
+        for (const a of adds) k.pushed.set(a.ip, a.end)
+      } catch (err) {
+        for (const a of adds) k.pushed.delete(a.ip)
+        k.pending.clear()
+        failed(name, k, err)
+        return
+      }
+    }
+  } finally {
+    k.draining = false
+  }
 }
 
 /**
@@ -141,37 +221,44 @@ export function pingLookup(name: string, host: string, ips: string[]): void {
     const end = Math.min(until, now + PING_LOOKUP_MS)
     const fresh = ips.slice(0, PER_LOOKUP).filter(ip => pingAddressOk(ip, p))
     if (!fresh.length) return
-    void queued(name, async () => {
-      const k = keptOf(name)
-      for (const ip of fresh) {
-        const had = k.pushed.get(ip)
-        if (had !== undefined && had - now >= Math.min(RENEW_MS, end - now)) continue
-        const cmd = addFor(ip, end, now)
-        if (!cmd) continue
-        try {
-          // nft's add leaves an element's timeout as it was: renewed by taking it out first
-          if (had !== undefined) await run(name, pingDelete(ip))
-          await run(name, cmd)
-          k.pushed.set(ip, end)
-        } catch (err) {
-          k.pushed.delete(ip)
-          failed(name, k, err)
-          return
-        }
-      }
-    })
+    const k = keptOf(name)
+    for (const ip of fresh) {
+      const had = k.pushed.get(ip)
+      if (had !== undefined && had - now >= Math.min(RENEW_MS, end - now)) continue
+      const w = k.pending.get(ip)
+      if (w) { if (end > w.end) k.pending.set(ip, { host, end }); continue }
+      if (k.pending.size >= PENDING_MAX) { leftOut(name, k, `more than ${PENDING_MAX} addresses wait to be put in`); break }
+      k.pending.set(ip, { host, end })
+    }
+    if (!k.pending.size || k.draining) return
+    k.draining = true
+    void queued(name, () => drain(name, k))
   } catch (err) {
     console.error(`[egress] ${name}: ping's addresses for ${String(host).slice(0, 100)} not looked at (${messageOf(err)})`)
   }
 }
 
-/** A ping entry was added or removed: the set made anew. Resolves when that was tried; never rejects. */
+/**
+ * A ping entry was added or removed: what waits from lookups is dropped (a removal is not held up behind it) and the
+ * set made anew, once for any number of changes before it starts. Resolves when that was tried; never rejects.
+ */
 export function pingChanged(name: string): Promise<void> {
   if (typeof name !== 'string' || !SANDBOX_NAME.test(name)) return Promise.resolve()
-  return queued(name, async () => {
-    const k = keptOf(name)
+  const k = keptOf(name)
+  k.pending.clear()
+  if (k.rebuilding) return k.rebuilding
+  const p = queued(name, async () => {
+    k.rebuilding = undefined
+    k.over = undefined
     try { await rebuild(name, k) } catch (err) { failed(name, k, err) }
   })
+  k.rebuilding = p
+  return p
+}
+
+/** The admin's settings were saved (the never list may have changed): every set filled before made anew. Never rejects. */
+export async function pingSettingsChanged(): Promise<void> {
+  await Promise.all([...kept.keys()].map(name => pingChanged(name)))
 }
 
 /**

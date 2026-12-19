@@ -10,8 +10,8 @@ vi.stubEnv('EGRESS_SEEN_DIR', path.join(root, 'seen'))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 vi.mock('../../../services/egress/audit', () => ({ noteBlocked: vi.fn(), forgetBlocked: vi.fn() }))
 
-const { pingLookup, pingChanged, pingSyncAll, _setPingForTests, _pushedForTests, PING_LOOKUP_MS } = await import('../../../services/egress/ping')
-const { PING_FLUSH, pingAdd, pingDelete } = await import('../../../services/egress/image')
+const { pingLookup, pingChanged, pingSyncAll, pingSettingsChanged, _setPingForTests, _pushedForTests, PING_LOOKUP_MS, PING_MAX, PENDING_MAX, ADDS_PER_MINUTE } = await import('../../../services/egress/ping')
+const { PING_FLUSH, PING_BATCH, pingAdd, pingAddAll, pingDelete } = await import('../../../services/egress/image')
 const { writeState } = await import('../../../services/egress/state')
 const { writeSettings } = await import('../../../services/egress/settings')
 const seen = await import('../../../services/egress/seen')
@@ -61,7 +61,8 @@ describe('a lookup of a name a ping entry matches', () => {
     pingLookup(S, 'other.com', ['1.2.3.4'])
     pingLookup(S, 'example.com', ['1.2.3.5'])
     await settle()
-    expect(calls).toEqual([pingAdd('94.199.48.135', 3600), pingAdd('93.184.216.34', 3600)])
+    // Gathered: one command for both
+    expect(calls).toEqual([pingAddAll([{ ip: '94.199.48.135', timeoutS: 3600 }, { ip: '93.184.216.34', timeoutS: 3600 }])])
   })
   it('less than an hour when the entry ends sooner', async () => {
     state([ping('prog.hu', { until: new Date(now + 600_000).toISOString() })])
@@ -114,6 +115,105 @@ describe('a lookup of a name a ping entry matches', () => {
   })
 })
 
+describe('what a sandbox\'s lookups make Purgatorium do is bounded', () => {
+  const ips = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `8.${Math.floor((i + from) / 250) + 1}.${(i + from) % 250}.1`)
+  let release: () => void = () => {}
+  /** The gateway answers only once released */
+  const slow = () => {
+    let gate = new Promise<void>(r => { release = r })
+    run.mockImplementation(async (_c: string, cmd: string[]) => { calls.push(cmd); await gate; gate = Promise.resolve(); return { code: 0, stdout: '' } })
+  }
+  const restore = () => run.mockImplementation(async (_c: string, cmd: string[]) => { calls.push(cmd); return fail(cmd) ? { code: 1, stdout: '', stderr: 'x' } : { code: 0, stdout: '' } })
+
+  it('many lookups while the gateway is slow: gathered, PING_BATCH addresses a command, at most PENDING_MAX waiting', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    state([ping('*.cdn.test')])
+    slow()
+    pingLookup(S, 'a.cdn.test', ips(1))
+    await settle()
+    for (const [i, ip] of ips(200, 1).entries()) pingLookup(S, `h${i}.cdn.test`, [ip])
+    expect(calls).toHaveLength(1)
+    release()
+    await settle()
+    restore()
+    // The first; then the waiting ones, PING_BATCH at a time, no more than PENDING_MAX of them
+    expect(calls.slice(1).map(c => c.filter(w => /^8\./.test(w)).length)).toEqual(Array(PENDING_MAX / PING_BATCH).fill(PING_BATCH))
+    expect(log.mock.calls.filter(c => String(c[0]).includes('wait to be put in'))).toHaveLength(1)
+    log.mockRestore()
+  })
+  it('at most ADDS_PER_MINUTE addresses a minute, said once; the next minute more', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    state([ping('*.cdn.test')])
+    const all = ips(ADDS_PER_MINUTE + 40)
+    now = Math.floor(now / 60_000) * 60_000
+    for (let i = 0; i < all.length; i += 16) { pingLookup(S, `h${i}.cdn.test`, all.slice(i, i + 16)); await settle() }
+    expect(_pushedForTests(S)?.size).toBe(ADDS_PER_MINUTE)
+    expect(log.mock.calls.filter(c => String(c[0]).includes('a minute'))).toHaveLength(1)
+    now += 60_000
+    pingLookup(S, 'last.cdn.test', all.slice(-16))
+    await settle()
+    expect(_pushedForTests(S)?.size).toBe(ADDS_PER_MINUTE + 16)
+    log.mockRestore()
+  })
+  it('a full set: nothing more put in, said once, and no making anew over and over', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    state([ping('*.cdn.test')])
+    const all = ips(PING_MAX + 32)
+    // A new minute every ADDS_PER_MINUTE addresses, all within the hour
+    for (let i = 0; i < all.length; i += 16) { if (i % ADDS_PER_MINUTE === 0) now += 60_000; pingLookup(S, `h${i}.cdn.test`, all.slice(i, i + 16)); await settle() }
+    expect(_pushedForTests(S)?.size).toBe(PING_MAX)
+    expect(log.mock.calls.filter(c => String(c[0]).includes(`holds ${PING_MAX}`))).toHaveLength(1)
+    await pingSyncAll()
+    calls = []
+    await pingSyncAll()
+    expect(calls).toEqual([])
+    log.mockRestore()
+  })
+  it('an entry removed while lookups wait behind a slow gateway: what waits is dropped, the set made anew next', async () => {
+    state([ping('*.cdn.test')])
+    slow()
+    pingLookup(S, 'a.cdn.test', ips(1))
+    await settle()
+    for (const [i, ip] of ips(40, 1).entries()) pingLookup(S, `h${i}.cdn.test`, [ip])
+    state([])
+    const done = pingChanged(S)
+    const again = pingChanged(S)
+    release()
+    await done
+    await again
+    restore()
+    // The add that was running, then only the making anew (once for both changes): nothing that waited
+    expect(calls.slice(1)).toEqual([PING_FLUSH])
+  })
+  it('an address waiting when its entry is gone is checked again, and left out', async () => {
+    state([ping('*.cdn.test')])
+    slow()
+    pingLookup(S, 'a.cdn.test', ips(1))
+    await settle()
+    pingLookup(S, 'b.cdn.test', ips(1, 1))
+    // Removed without pingChanged (as a run-out entry is): the waiting address is checked against the entries anyway
+    state([ping('a.cdn.test')])
+    release()
+    await settle()
+    restore()
+    expect(calls).toHaveLength(1)
+  })
+})
+
+describe('the admin\'s settings saved', () => {
+  it('every set filled before made anew: an address now on the never list leaves it', async () => {
+    seen.rememberNames(S, 'prog.hu', ['94.199.48.135'])
+    now = Date.now()
+    state([ping('prog.hu'), ping('1.1.1.1')])
+    await pingChanged(S)
+    writeSettings({ base: [], never: ['94.199.0.0/16'], newMode: 'block', ownersMayMonitor: true })
+    calls = []
+    await pingSettingsChanged()
+    expect(calls).toEqual([PING_FLUSH, pingAdd('1.1.1.1')])
+    writeSettings({ base: [], never: [], newMode: 'block', ownersMayMonitor: true })
+  })
+})
+
 describe('the set made anew', () => {
   it('from the address entries (for good, or what is left of the hour) and the last hour\'s lookups of the names', async () => {
     seen.rememberNames(S, 'prog.hu', ['94.199.48.135', '10.1.1.1'])
@@ -122,7 +222,8 @@ describe('the set made anew', () => {
     state([ping('prog.hu'), ping('1.1.1.1'), ping('9.9.9.9', { until: new Date(now + 1800_000).toISOString() }), { host: '4.4.4.4', by: 'a', role: 'user', at }])
     await pingChanged(S)
     expect(calls[0]).toEqual(PING_FLUSH)
-    expect(calls.slice(1).sort()).toEqual([pingAdd('1.1.1.1'), pingAdd('9.9.9.9', 1800), pingAdd('94.199.48.135', 3600)].sort())
+    // In one command, the latest ends first
+    expect(calls.slice(1)).toEqual([pingAddAll([{ ip: '1.1.1.1' }, { ip: '94.199.48.135', timeoutS: 3600 }, { ip: '9.9.9.9', timeoutS: 1800 }])])
   })
   it('an entry removed: flushed, its addresses gone', async () => {
     state([ping('1.1.1.1')])

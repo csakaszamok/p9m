@@ -7,7 +7,7 @@ import { sandboxDir } from '../sandboxPaths'
 import { ownHosts } from '../uiHost'
 import { findSandboxDirByHost } from '../wake'
 import { PRIVATE_RANGES, inRanges, isAddress, nameMatches, normalName } from './addresses'
-import { decideName } from './decide'
+import { decideName, pingName } from './decide'
 import { addressesOf } from './gateways'
 import { pingLookup } from './ping'
 import { noteRefused, rememberNames } from './seen'
@@ -162,13 +162,17 @@ export async function answer(name: string, query: Buffer, resolve: (q: Buffer) =
       const ip = reverseOf(host)
       if (!ip || inRanges(ip, [...PRIVATE_RANGES, ...p.hostRanges, ...p.never.filter(r => isAddress(r))])) return reply(q, REFUSED)
     }
-    if (!decideName(host, p, new Date())) {
+    const now = new Date()
+    // A name only an admin's ping entry names: its A records, ping needs the address; any other type gets an empty
+    // answer, not asked upstream, so a ping entry (a *.name one above all) carries no TXT or other records in
+    const forPing = !decideName(host, p, now) && pingName(host, p, now)
+    if (!forPing && !decideName(host, p, now)) {
       // Reverse names are no destination; a never name is only blocked (nobody can allow it)
       const never = p.never.some(n => !isAddress(n) && nameMatches(n, host))
       if (!host.endsWith('.arpa')) noteRefused(name, { host }, never ? 'never' : 'not-allowed')
       return reply(q, REFUSED)
     }
-    if (EMPTY_TYPES.has(question.type)) return reply(q, NOERROR)
+    if (EMPTY_TYPES.has(question.type) || (forPing && question.type !== 'A')) return reply(q, NOERROR)
 
     // Only the question goes out: a fresh id, no flags but RD, nothing else of the sandbox's packet
     const id = crypto.randomInt(0, 65536)

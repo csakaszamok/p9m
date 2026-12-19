@@ -102,6 +102,27 @@ describe('answer', () => {
     expect(cmds).toEqual([pingAdd('94.199.48.135', 3600)])
     ping._setPingForTests()
   })
+  it('a name only an admin\'s ping entry names: its A records only; any other type an empty answer, not asked upstream', async () => {
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [{ host: '*.prog.hu', ping: true, by: 'root', role: 'admin', at: '2026-12-01T00:00:00.000Z' }] })
+    ping._setPingForTests({ run: async () => ({ code: 0, stdout: '' }), now: () => Date.now() })
+    const up = upstream(q => q.type === 'A' ? [{ name: q.name, type: 'A', ttl: 60, data: '94.199.48.135' }] : [{ name: q.name, type: 'TXT', ttl: 60, data: 'x' }])
+    expect(read(await answer(S, query('www.prog.hu'), up.resolve)).answers).toEqual([expect.objectContaining({ type: 'A', data: '94.199.48.135' })])
+    for (const type of ['TXT', 'MX', 'CNAME', 'NS', 'SRV', 'PTR', 'ANY', 'NULL']) {
+      const out = read(await answer(S, query('data.prog.hu', type), up.resolve))
+      expect([out.rcode, out.answers], type).toEqual(['NOERROR', []])
+    }
+    expect(up.asked.map(a => a.questions![0].type)).toEqual(['A'])
+    // Resolved for ping, not waiting: nothing was refused
+    expect(seen.waitingOf(S).map(w => w.host)).not.toContain('www.prog.hu')
+    ping._setPingForTests()
+  })
+  it('a refused lookup still waits after an admin allows ping to the name: its connections are not allowed', async () => {
+    await answer(S, query('prog.hu'), upstream().resolve)
+    expect(seen.waitingOf(S).map(w => w.host)).toContain('prog.hu')
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [{ host: 'prog.hu', ping: true, by: 'root', role: 'admin', at: '2026-12-01T00:00:00.000Z' }] })
+    seen.dropAllowed(S)
+    expect(seen.waitingOf(S).map(w => w.host)).toContain('prog.hu')
+  })
   it('only what the sandbox asked goes out: a fresh id, one question, nothing else of its packet', async () => {
     const up = upstream()
     const q = query('allowed.example.com', 'A', { additionals: [{ type: 'OPT', name: '.', udpPayloadSize: 4096, options: [{ code: 65001, data: Buffer.from('smuggled') }] } as unknown as packet.Answer] })

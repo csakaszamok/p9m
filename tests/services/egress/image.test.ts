@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { DROPPED_READ, EGRESS_IMAGE, PING_FLUSH, gatewayCommand, pingAdd, pingDelete } from '../../../services/egress/image'
+import { DROPPED_READ, EGRESS_IMAGE, PING_BATCH, PING_FLUSH, gatewayCommand, pingAdd, pingAddAll, pingDelete, pingDeleteAll } from '../../../services/egress/image'
 import fs from 'fs'
 
 describe('the gateway image', () => {
@@ -15,6 +15,21 @@ describe('the commands Purgatorium runs in a gateway', () => {
     expect(pingAdd('1.2.3.4', 3600)).toEqual(['nft', 'add', 'element', 'inet', 'egress', 'ping_ok', '{', '1.2.3.4', 'timeout', '3600s', '}'])
     expect(pingDelete('1.2.3.4')).toEqual(['nft', 'delete', 'element', 'inet', 'egress', 'ping_ok', '{', '1.2.3.4', '}'])
     expect(PING_FLUSH).toEqual(['nft', 'flush', 'set', 'inet', 'egress', 'ping_ok'])
+  })
+
+  it('adds and deletes up to PING_BATCH addresses in one command; one is the same as pingAdd / pingDelete', () => {
+    expect(PING_BATCH).toBe(16)
+    expect(pingAddAll([{ ip: '1.2.3.4', timeoutS: 60 }, { ip: '5.6.7.8' }])).toEqual(['nft', 'add', 'element', 'inet', 'egress', 'ping_ok', '{', '1.2.3.4', 'timeout', '60s', ',', '5.6.7.8', '}'])
+    expect(pingDeleteAll(['1.2.3.4', '5.6.7.8'])).toEqual(['nft', 'delete', 'element', 'inet', 'egress', 'ping_ok', '{', '1.2.3.4', ',', '5.6.7.8', '}'])
+    expect(pingAddAll([{ ip: '1.2.3.4', timeoutS: 60 }])).toEqual(pingAdd('1.2.3.4', 60))
+    expect(pingDeleteAll(['1.2.3.4'])).toEqual(pingDelete('1.2.3.4'))
+    const many = Array.from({ length: 17 }, (_, i) => `10.0.0.${i}`)
+    expect(() => pingAddAll(many.map(ip => ({ ip })))).toThrow()
+    expect(() => pingDeleteAll(many)).toThrow()
+    expect(() => pingAddAll([])).toThrow()
+    expect(() => pingDeleteAll(['1.2.3.4', '1.2.3.4'])).toThrow()
+    expect(gatewayCommand(pingAddAll(many.slice(0, 16).map(ip => ({ ip, timeoutS: 3600 }))))).toBe(true)
+    expect(gatewayCommand(pingDeleteAll(many.slice(0, 16)))).toBe(true)
   })
 
   it('never builds a command from what is not one address or one timeout', () => {
@@ -40,7 +55,11 @@ describe('the commands Purgatorium runs in a gateway', () => {
       add.map((w, i) => (i === 9 ? '86401s' : w)), add.map((w, i) => (i === 9 ? '1h' : w)), add.map((w, i) => (i === 9 ? '100000s' : w)),
       add.map((w, i) => (i === 8 ? 'expires' : w)), add.map((w, i) => (i === 5 ? 'dropped' : w)), add.map((w, i) => (i === 4 ? 'filter' : w)),
       add.map((w, i) => (i === 3 ? 'ip' : w)), add.map((w, i) => (i === 1 ? 'insert' : w)), add.map((w, i) => (i === 0 ? '/usr/sbin/nft' : w)),
-      [...add.slice(0, 7), '1.2.3.4', ',', '5.6.7.8', '}'], [...add.slice(0, 7), '1.2.3.4', 'timeout', '60s', 'counter', '}'],
+      [...add.slice(0, 7), '1.2.3.4', ',', '}'], [...add.slice(0, 7), ',', '1.2.3.4', '}'], [...add.slice(0, 7), '1.2.3.4', ',', ',', '5.6.7.8', '}'],
+      [...add.slice(0, 7), '1.2.3.4', '5.6.7.8', '}'], [...add.slice(0, 7), '1.2.3.4', ',', '1.2.3.4', '}'], [...add.slice(0, 7), '}'],
+      [...add.slice(0, 7), ...Array.from({ length: 17 }, (_, i) => [`10.0.0.${i}`, ',']).flat().slice(0, -1), '}'],
+      [...add.slice(0, 7), '1.2.3.4', 'timeout', '60s', 'counter', '}'],
+      ['nft', 'delete', 'element', 'inet', 'egress', 'ping_ok', '{', '1.2.3.4', ',', '5.6.7.8', 'timeout', '60s', '}'],
       add.slice(0, -1), [...add.slice(0, 6), '{1.2.3.4}'], ['nft', 'flush', 'set', 'inet', 'egress', 'dropped'], ['nft', 'flush', 'ruleset'],
       ['nft', 'delete', 'element', 'inet', 'egress', 'ping_ok', '{', '1.2.3.4', 'timeout', '60s', '}'],
       ['nft', '-f', '-'], ['sh', '-c', PING_FLUSH.join(' ')], add.map((w, i) => (i === 7 ? 1 : w)),

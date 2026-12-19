@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { decide, decideName, carefulRanges, targetAllowed, pingUntil, pingAddressOk, type Policy, type Entry, type Connection } from '../../../services/egress/decide'
+import { decide, decideName, pingName, carefulRanges, targetAllowed, pingUntil, pingAddressOk, type Policy, type Entry, type Connection } from '../../../services/egress/decide'
 import { TARGET_CASES, NOW as CASE_NOW } from './targetCases'
 import { inRanges, isAddress } from '../../../services/egress/addresses'
 
@@ -370,13 +370,16 @@ describe('ping entries (an admin\'s, no port)', () => {
     expect(targetAllowed({ host: 'example.com' }, policy(p), now)).toBe(false)
     expect(targetAllowed({ host: '93.184.216.34', port: 443 }, policy(p), now)).toBe(false)
   })
-  it('let their names be resolved in block mode: ping needs the address', () => {
+  it('do not allow their names as a connection entry does (decideName), but pingName lets dns.ts answer their A records', () => {
     const p = policy({ entries: [ping('example.com'), ping('*.example.org')] })
-    expect(decideName('Example.com.', p, now)).toBe(true)
-    expect(decideName('a.example.org', p, now)).toBe(true)
-    expect(decideName('example.org', p, now)).toBe(false)
-    expect(decideName('example.com', policy({ entries: [ping('example.com')], never: ['example.com'] }), now)).toBe(false)
-    expect(decideName('example.com', policy({ entries: [ping('example.com', { until: '2026-12-17T11:00:00Z' })] }), now)).toBe(false)
+    expect(decideName('example.com', p, now)).toBe(false)
+    expect(decideName('a.example.org', p, now)).toBe(false)
+    expect(pingName('Example.com.', p, now)).toBe(true)
+    expect(pingName('a.example.org', p, now)).toBe(true)
+    expect(pingName('example.org', p, now)).toBe(false)
+    expect(pingName('example.com', policy({ entries: [ping('example.com')], never: ['example.com'] }), now)).toBe(false)
+    expect(pingName('example.com', policy({ entries: [ping('example.com', { until: '2026-12-17T11:00:00Z' })] }), now)).toBe(false)
+    expect(pingName('example.com', policy({ entries: [admin('example.com')] }), now)).toBe(false)
   })
   it('pingUntil: until when ping may go to what a name resolves to, or an address: the latest entry, Infinity for until removed', () => {
     const at = now.getTime()

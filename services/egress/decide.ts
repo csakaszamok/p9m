@@ -197,7 +197,20 @@ export function decideName(name: string, p: Policy, now: Date): boolean {
     if (n === null) return false
     if (neverBroken(p.never) || neverName(p.never, n)) return false
     if (p.mode === 'monitor') return true
-    return live(p, now).some(t => nameAllowed(t, n, null)) || pingUntil({ name: n }, p, now) !== null
+    return live(p, now).some(t => nameAllowed(t, n, null))
+  } catch {
+    return false
+  }
+}
+
+/**
+ * May this name be resolved for ping alone: an admin's ping entry names it (pingUntil), not a never name. dns.ts then
+ * answers only its A records (ping needs the address), nothing else of it; its connections are decided as before.
+ */
+export function pingName(name: string, p: Policy, now: Date): boolean {
+  try {
+    const n = normalName(name)
+    return n !== null && pingUntil({ name: n }, p, now) !== null
   } catch {
     return false
   }

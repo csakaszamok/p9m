@@ -61,7 +61,7 @@ vi.mock('../../services/egress/dropped', () => drop)
 const mig = vi.hoisted(() => ({ setGateway: vi.fn(async (_name: string, _on: boolean) => {}) }))
 vi.mock('../../services/egress/migration', () => ({ setGateway: mig.setGateway }))
 // Ping's set in the gateway: tests/services/egress/ping.test.ts
-const pg = vi.hoisted(() => ({ pingChanged: vi.fn(async (_name: string) => {}), pingLookup: vi.fn(), pingSyncAll: vi.fn(async () => {}) }))
+const pg = vi.hoisted(() => ({ pingChanged: vi.fn(async (_name: string) => {}), pingLookup: vi.fn(), pingSyncAll: vi.fn(async () => {}), pingSettingsChanged: vi.fn(async () => {}) }))
 vi.mock('../../services/egress/ping', () => pg)
 const events = vi.hoisted(() => [] as Array<{ action: string; outcome: string; detail?: Record<string, unknown>; target?: { name: string } }>)
 vi.mock('../../services/audit/index', async orig => ({
@@ -587,8 +587,11 @@ describe("the admin's settings and waiting list", () => {
   it("shows the admin's own never list apart from the fixed ranges, which a PUT does not remove", async () => {
     const s = await json(call(getSettings, 'GET', '/egress/settings', ADMIN))
     expect(s).toEqual({ base: BASE_LIST, never: [], fixed_never: expect.arrayContaining(['169.254.0.0/16', '10.214.0.0/16']), new_mode: 'block', owners_may_monitor: true, firewall: { status: 'pending', why: expect.stringMatching(/still starting/) } })
+    pg.pingSettingsChanged.mockClear()
     expect((await put(ADMIN, { ...good, never: ['evil.example', '169.254.0.0/16'] })).status).toBe(200)
     expect(settings().never).toEqual(['evil.example'])
+    // The ping sets made anew from the new never list
+    expect(pg.pingSettingsChanged).toHaveBeenCalledTimes(1)
     expect(policyOf('p9m-a').never).toContain('169.254.0.0/16')
     expect(await json(call(getSettings, 'GET', '/egress/settings', ADMIN))).toMatchObject({ never: ['evil.example'], base: ['registry.npmjs.org'] })
   })
