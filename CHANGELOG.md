@@ -2,6 +2,12 @@
 
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may change behaviour.
 
+## [Unreleased]
+
+### Changed
+
+- **The claude-code-minimal and claude-code-ecc templates' images are refreshed weekly, when a new Claude Code is out**, no longer with each release (by hand too, from the repository's Actions tab). Each is tagged `latest` and `cc-<Claude Code version>`; the minimal image says its version in the label `dev.p9m.claude-code.version`. Their release tags (`0.23.1`, `0.23`) stay as they are, and none is made for later releases: a pinned image goes by `cc-<version>` now. The claude-code-ssh image is still built with each release.
+
 ## [0.23.1] - 2026-12-19
 
 Upgrading from 0.23.0: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.1/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.1`), then `docker compose pull && docker compose up -d`. Purgatorium and `docker-filter` are recreated (a few seconds without the web interface, open terminals drop); sandboxes keep running, none is recreated. From 0.22.x: read 0.23.0's note first; with 0.22's `docker-compose.yml` there is no firewall, and the admin's Outgoing traffic page now says so. Nothing to do in the Claude desktop app.

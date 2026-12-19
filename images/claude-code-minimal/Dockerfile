@@ -15,7 +15,12 @@ COPY --from=docker /usr/local/libexec/docker/cli-plugins/docker-compose /usr/loc
 COPY --from=docker /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
 USER agent
 WORKDIR /home/agent/workspace
-RUN curl -fsSL https://claude.ai/install.sh | bash \
- && rm -rf /home/agent/.cache
+# The Claude Code version: the weekly workflow (.github/workflows/claude-code-images.yml) passes the exact one it
+# read, so the label says what the image has; a build by hand takes the newest
+ARG CLAUDE_CODE_VERSION=latest
+RUN curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_CODE_VERSION" \
+ && rm -rf /home/agent/.cache \
+ && { [ "$CLAUDE_CODE_VERSION" = latest ] || [ "$(/home/agent/.local/bin/claude --version | cut -d" " -f1)" = "$CLAUDE_CODE_VERSION" ]; }
+LABEL dev.p9m.claude-code.version=$CLAUDE_CODE_VERSION
 ENV PATH=/home/agent/.local/bin:$PATH
 CMD ["sleep", "infinity"]
