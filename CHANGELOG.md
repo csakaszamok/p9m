@@ -2,7 +2,9 @@
 
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may change behaviour.
 
-## [Unreleased]
+## [0.23.2] - 2026-12-19
+
+Upgrading from 0.23.0 or 0.23.1: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.2/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.2`), then `docker compose pull && docker compose up -d`. At the first start every gateway is made anew once on `p9m-egress:0.1.0`: open outgoing connections drop, the sandboxes run on ([Upgrading](docs/upgrading.md#to-0232-the-gateway-image-p9m-egress010)). From 0.22.x: read 0.23.0's note first.
 
 ### Added
 
