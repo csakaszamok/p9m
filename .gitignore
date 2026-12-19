@@ -14,6 +14,8 @@ dynamic/sandbox-*.yml
 
 # local tooling
 .claude/
+# another coding agent's scratch folder (trying things out, tests)
+.codex-temp/
 
 # superpowers scratch (brainstorm companion, SDD ledgers)
 .superpowers/

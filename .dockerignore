@@ -5,4 +5,5 @@ dynamic
 docs
 tests
 .git
+.codex-temp
 *.md
