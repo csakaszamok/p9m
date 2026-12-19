@@ -2,6 +2,12 @@
 
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may change behaviour.
 
+## [Unreleased]
+
+### Added
+
+- **Waking a sandbox from the console counts up, and says how long it usually takes:** the list and the panel show `waking… 0:07 (usually ~12 s)`, the average of its last 5 wakes from sleep, or from deep sleep, whichever it wakes from (until one was measured, the time alone). Every wake Purgatorium makes is timed (**Wake**, the terminal, a visit to its address), until its containers run; one that fails does not count. Kept in `data/wake-times.json`, over a restart. `GET /sandboxes` and `GET /sandboxes/:name` have `wake_s: { sleep, deep_sleep }` (seconds) once a wake was measured.
+
 ## [0.23.1] - 2026-12-19
 
 Upgrading from 0.23.0: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.1/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.1`), then `docker compose pull && docker compose up -d`. Purgatorium and `docker-filter` are recreated (a few seconds without the web interface, open terminals drop); sandboxes keep running, none is recreated. From 0.22.x: read 0.23.0's note first; with 0.22's `docker-compose.yml` there is no firewall, and the admin's Outgoing traffic page now says so. Nothing to do in the Claude desktop app.
