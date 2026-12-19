@@ -25,8 +25,8 @@ export const { FILTERED, ASK_TEXT } = words
 // Not 404: Traefik puts its own not-found page in place of every 404
 export const notOwner = () => activatePage('<p class="error">Only the owner of this sandbox can see and change its outgoing traffic here.</p>', 403, HEADING)
 
-type Target = { host: string; port?: number }
-const text = (t: Target) => t.port === undefined ? t.host : `${t.host}:${t.port}`
+type Target = { host: string; port?: number; ping?: true }
+const text = (t: Target) => t.ping ? `ping ${t.host}` : t.port === undefined ? t.host : `${t.host}:${t.port}`
 const cut = (s: string) => s.length > REASON ? `${s.slice(0, REASON)}…` : s
 function ago(iso: string): string {
   const min = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 60000))
@@ -37,7 +37,7 @@ function ago(iso: string): string {
 /** The page's forms post to the sandbox's own address: its name as the router gave it, encoded */
 function forms(name: string) {
   const to = (act: string) => `/sandboxes/${encodeURIComponent(name)}/egress-page/${act}`
-  const hidden = (t: Target) => `<input type="hidden" name="host" value="${escapeHtml(t.host)}">${t.port === undefined ? '' : `<input type="hidden" name="port" value="${escapeHtml(String(Number(t.port)))}">`}`
+  const hidden = (t: Target) => `<input type="hidden" name="host" value="${escapeHtml(t.host)}">${t.port === undefined ? '' : `<input type="hidden" name="port" value="${escapeHtml(String(Number(t.port)))}">`}${t.ping ? '<input type="hidden" name="ping" value="true">' : ''}`
   const port = '<input name="port" type="number" min="1" max="65535" placeholder="80 and 443" aria-label="Port (empty: 80 and 443)">'
   return {
     allow: (t: Target) => `<form method="post" action="${to('allow')}">${hidden(t)}${t.port === undefined ? port : ''}<button>Allow</button> <button name="for" value="1h">1 hour</button></form>`,
@@ -91,9 +91,11 @@ async function fieldsOf(req: Request): Promise<URLSearchParams> {
 }
 function targetIn(q: URLSearchParams): Record<string, unknown> {
   const port = (q.get('port') ?? '').trim()
-  return { host: (q.get('host') ?? '').trim(), ...(port ? { port: /^\d+$/.test(port) ? Number(port) : port } : {}) }
+  // A ping entry's Remove (an admin's own sandbox): wantOf reads it
+  const ping = q.get('ping')
+  return { host: (q.get('host') ?? '').trim(), ...(port ? { port: /^\d+$/.test(port) ? Number(port) : port } : {}), ...(ping !== null ? { ping: ping === 'true' ? true : ping } : {}) }
 }
-const said = (t: Record<string, unknown>) => t.port === undefined ? String(t.host) : `${t.host}:${t.port}`
+const said = (t: Record<string, unknown>) => t.ping === true ? `ping ${t.host}` : t.port === undefined ? String(t.host) : `${t.host}:${t.port}`
 
 /** What each form does, and what the page says after it */
 const PAGE_ACTIONS: Record<'allow' | 'remove' | 'refuse' | 'mode', (name: string, who: Who, q: URLSearchParams) => Promise<string>> = {

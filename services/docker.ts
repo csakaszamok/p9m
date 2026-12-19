@@ -340,11 +340,11 @@ export async function containerLogLines(name: string, tail: number, since?: numb
   return lines
 }
 
-/** Whether a container runs and when it last stopped; null when there is no such container. */
-export async function containerRunState(name: string): Promise<{ running: boolean; finishedAt: string } | null> {
+/** Whether a container runs, when it last started and when it last stopped; null when there is no such container. */
+export async function containerRunState(name: string): Promise<{ running: boolean; startedAt: string; finishedAt: string } | null> {
   try {
     const { State } = await docker.getContainer(name).inspect()
-    return { running: State.Running, finishedAt: State.FinishedAt }
+    return { running: State.Running, startedAt: State.StartedAt, finishedAt: State.FinishedAt }
   } catch {
     return null
   }

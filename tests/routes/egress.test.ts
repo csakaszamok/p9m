@@ -60,6 +60,9 @@ vi.mock('../../services/egress/dropped', () => drop)
 // No gateway: what it does to the containers is tests/services/egress/migration.test.ts's
 const mig = vi.hoisted(() => ({ setGateway: vi.fn(async (_name: string, _on: boolean) => {}) }))
 vi.mock('../../services/egress/migration', () => ({ setGateway: mig.setGateway }))
+// Ping's set in the gateway: tests/services/egress/ping.test.ts
+const pg = vi.hoisted(() => ({ pingChanged: vi.fn(async (_name: string) => {}), pingLookup: vi.fn(), pingSyncAll: vi.fn(async () => {}) }))
+vi.mock('../../services/egress/ping', () => pg)
 const events = vi.hoisted(() => [] as Array<{ action: string; outcome: string; detail?: Record<string, unknown>; target?: { name: string } }>)
 vi.mock('../../services/audit/index', async orig => ({
   ...await orig<Record<string, unknown>>(),
@@ -381,6 +384,74 @@ describe('allowing', () => {
     const text = String(events.find(e => e.action === 'egress.allow')!.detail!.entries)
     expect(text).toMatch(/^200: host-number-0\.example\.org, /)
     expect(text.endsWith('…')).toBe(true)
+  })
+})
+
+describe('ping (an admin\'s entry to a name or an address)', () => {
+  const add = (headers: Record<string, string>, body: unknown) => call(addEntries, 'POST', '/sandboxes/p9m-a/egress/entries', headers, body)
+  const del = (headers: Record<string, string>, body: unknown) => call(removeEntry, 'DELETE', '/sandboxes/p9m-a/egress/entries', headers, body)
+  it('only an admin adds one: an owner gets 403, nothing written, the batch with it too', async () => {
+    for (const body of [{ entries: [{ host: 'prog.hu', ping: true }] }, { entries: [{ host: 'fine.example.org' }, { host: '1.1.1.1', ping: true }] }]) {
+      const before = written()
+      const res = await add(ALICE, body)
+      expect(res.status).toBe(403)
+      expect(await res.json()).toEqual({ error: 'Only an admin allows ping' })
+      expect(written()).toEqual(before)
+    }
+    expect(pg.pingChanged).not.toHaveBeenCalled()
+  })
+  it('the admin adds one to a name, *.name or an address, for good or 1 hour; the owner sees it, by an admin; the gateway is told', async () => {
+    expect((await add(ADMIN, { entries: [{ host: 'Prog.HU', ping: true }, { host: '*.example.org', ping: true }, { host: '1.1.1.1', ping: true }], for: '1h' })).status).toBe(200)
+    expect((await add(ADMIN, { entries: [{ host: 'prog.hu', ping: true }] })).status).toBe(200)
+    expect(stateOf('p9m-a')!.entries).toEqual([
+      expect.objectContaining({ host: '*.example.org', ping: true, role: 'admin', until: expect.any(String) }),
+      expect.objectContaining({ host: '1.1.1.1', ping: true, role: 'admin' }),
+      expect.objectContaining({ host: 'prog.hu', ping: true, role: 'admin', by: 'boss@example.com' }),
+    ])
+    expect(stateOf('p9m-a')!.entries[2].until).toBeUndefined()
+    expect(pg.pingChanged).toHaveBeenCalledWith('p9m-a')
+    const v = await json(call(view, 'GET', '/sandboxes/p9m-a/egress', ALICE))
+    expect(v.entries.find((e: { host: string }) => e.host === 'prog.hu')).toEqual({ host: 'prog.hu', ping: true, by_admin: true })
+    // A connection entry to the same name is another entry: both stay, the ping opens no connection
+    expect((await add(ALICE, { entries: [{ host: 'prog.hu' }] })).status).toBe(200)
+    expect(stateOf('p9m-a')!.entries.filter(e => e.host === 'prog.hu')).toHaveLength(2)
+    expect(decide({ ip: '1.1.1.1', port: 443, names: [] }, policyOf('p9m-a'), new Date())).toEqual({ pass: false, reason: 'not-allowed' })
+  })
+  it('not one: a port, a range, ping not true: 400; a private address, the host\'s, a never name: 400 for the admin too', async () => {
+    writeSettings({ ...settings(), never: ['evil.example'] })
+    for (const e of [{ host: 'prog.hu', ping: true, port: 443 }, { host: '1.1.1.0/24', ping: true }, { host: 'prog.hu', ping: 'yes' }, { host: 'prog.hu', ping: false }, { host: 'prog.hu', ping: 1 }]) {
+      expect((await add(ADMIN, { entries: [e] })).status, JSON.stringify(e)).toBe(400)
+    }
+    for (const host of ['10.0.0.5', '192.168.1.1', '169.254.169.254', '203.0.113.7', 'evil.example']) {
+      const res = await add(ADMIN, { entries: [{ host, ping: true }] })
+      expect(res.status, host).toBe(400)
+      expect(await res.json(), host).toMatchObject({ host, ping: true })
+    }
+    expect(stateOf('p9m-a')!.entries).toEqual([])
+  })
+  it('removed only by an admin, as any admin\'s entry; {host, ping: true}, the connection entry left; the gateway told', async () => {
+    await add(ADMIN, { entries: [{ host: 'prog.hu', ping: true }] })
+    await add(ALICE, { entries: [{ host: 'prog.hu' }] })
+    pg.pingChanged.mockClear()
+    expect((await del(ALICE, { host: 'prog.hu', ping: true })).status).toBe(403)
+    expect((await del(ADMIN, { host: 'prog.hu', ping: true })).status).toBe(200)
+    expect(stateOf('p9m-a')!.entries).toEqual([expect.objectContaining({ host: 'prog.hu', role: 'user' })])
+    expect(stateOf('p9m-a')!.entries[0].ping).toBeUndefined()
+    expect(pg.pingChanged).toHaveBeenCalledWith('p9m-a')
+    expect((await del(ADMIN, { host: 'prog.hu', ping: true })).status).toBe(404)
+    expect((await del(ADMIN, { host: 'prog.hu', ping: 'yes' })).status).toBe(400)
+    // Removing the connection entry does not touch ping's set
+    pg.pingChanged.mockClear()
+    expect((await del(ALICE, { host: 'prog.hu' })).status).toBe(200)
+    expect(pg.pingChanged).not.toHaveBeenCalled()
+  })
+  it('the audit log: egress.allow and egress.remove name it ping prog.hu', async () => {
+    await add(ADMIN, { entries: [{ host: 'prog.hu', ping: true }] })
+    await del(ADMIN, { host: 'prog.hu', ping: true })
+    await vi.waitFor(() => {
+      expect(events.find(e => e.action === 'egress.allow')).toMatchObject({ outcome: 'ok', detail: { entries: '1: ping prog.hu' } })
+      expect(events.find(e => e.action === 'egress.remove')).toMatchObject({ outcome: 'ok', detail: { host: 'ping prog.hu' } })
+    })
   })
 })
 

@@ -9,6 +9,7 @@ import { findSandboxDirByHost } from '../wake'
 import { PRIVATE_RANGES, inRanges, isAddress, nameMatches, normalName } from './addresses'
 import { decideName } from './decide'
 import { addressesOf } from './gateways'
+import { pingLookup } from './ping'
 import { noteRefused, rememberNames } from './seen'
 import { policyOf } from './settings'
 
@@ -198,7 +199,11 @@ export async function answer(name: string, query: Buffer, resolve: (q: Buffer) =
       return reply(q, REFUSED)
     }
     const ips = answers.flatMap(a => a.type === 'A' && typeof a.data === 'string' && chain.has(normalName(a.name) ?? '') ? [a.data] : [])
-    if (ips.length) rememberNames(name, host, ips)
+    if (ips.length) {
+      rememberNames(name, host, ips)
+      // A name an admin allowed ping to: its addresses go to the gateway's set, without the answer waiting for it
+      pingLookup(name, host, ips)
+    }
     // The sandbox's own question goes back as it sent it (a client that varies the letter case checks it): in place
     // when its name is split into labels of the same lengths (an international name and its punycode may be as
     // long in all but not label by label: the answer's pointers would then read a garbled name), else the answer

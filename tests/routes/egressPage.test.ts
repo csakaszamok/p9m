@@ -163,6 +163,16 @@ describe("the owner's page: what it shows", () => {
     expect(html).not.toMatch(/name="host" value="10\.9\.9\.9"/)
     expect(html).toMatch(/name="host" value="kept\.example\.org"/)
   })
+  it("an admin's ping entry: ping and its host, by an admin, no Remove for the owner; an admin owner's form names it ping", async () => {
+    const st = stateOf('p9m-a')!
+    writeState('p9m-a', { ...st, entries: [...st.entries, { host: 'prog.hu', ping: true, by: 'boss@example.com', role: 'admin', at: new Date().toISOString() }] })
+    const html = await (await get(ALICE)).text()
+    expect(html).toMatch(/<code>ping prog\.hu<\/code> <span class="muted">until removed · by an admin<\/span><\/li>/)
+    expect(html).not.toMatch(/name="host" value="prog\.hu"/)
+    const v = { filtered: 'yes' as const, mode: 'block' as const, private_open: false, base_list: { on: false, entries: [] }, waiting: [], destinations: [],
+      entries: [{ host: 'prog.hu', ping: true as const, by_admin: true }], may: { change: true, monitor: true, admin: true } }
+    expect(egressPageBody('p9m-a', v)).toContain('<input type="hidden" name="host" value="prog.hu"><input type="hidden" name="ping" value="true"><button>Remove</button>')
+  })
   it("a line only an admin can open: \"needs an admin\", ask the admin, no Allow", async () => {
     seen.forget('p9m-a')
     seen.noteRefused('p9m-a', { host: '10.2.0.15', port: 5432 }, 'private')

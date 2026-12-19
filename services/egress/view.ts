@@ -16,7 +16,8 @@ export interface EgressView {
   filtered: 'yes' | 'no-gateway' | 'off' | 'not-yet' | 'runtime'
   off_why?: string
   mode: 'block' | 'monitor'; private_open: boolean; base_list: { on: boolean; entries: string[] }
-  entries: { host: string; port?: number; until?: string; by_admin: boolean }[]
+  /** ping: an admin's entry that lets ping to host through, not connections */
+  entries: { host: string; port?: number; ping?: true; until?: string; by_admin: boolean }[]
   waiting: Waiting[]; destinations: Destination[]; may: { change: boolean; monitor: boolean; admin: boolean }
   /** What the gateway dropped by its own rules (dropped.ts): in GET's view only (egressViewRead), left out when it cannot be read */
   dropped?: Dropped[]
@@ -53,7 +54,7 @@ export function egressView(name: string, runtime: string, p: Principal): EgressV
     private_open: state.privateOpen === true,
     base_list: { on: state.baseList, entries: settings().base },
     entries: state.entries.filter(e => e.until === undefined || Date.parse(e.until) > now)
-      .map(e => ({ host: e.host, ...(e.port !== undefined ? { port: e.port } : {}), ...(e.until !== undefined ? { until: e.until } : {}), by_admin: e.role === 'admin' })),
+      .map(e => ({ host: e.host, ...(e.port !== undefined ? { port: e.port } : {}), ...(e.ping ? { ping: true as const } : {}), ...(e.until !== undefined ? { until: e.until } : {}), by_admin: e.role === 'admin' })),
     waiting: waitingOf(name),
     destinations: destinationsOf(name),
     may,

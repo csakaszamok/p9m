@@ -21,6 +21,8 @@ const { answer, ownAddress, udpLimit } = await import('../../../services/egress/
 const { writeSettings, BASE_LIST } = await import('../../../services/egress/settings')
 const { writeState } = await import('../../../services/egress/state')
 const seen = await import('../../../services/egress/seen')
+const ping = await import('../../../services/egress/ping')
+const { pingAdd } = await import('../../../services/egress/image')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 
 const S = 'p9m-a'
@@ -85,6 +87,20 @@ describe('answer', () => {
     expect(p.id).toBe(packet.decode(q).id)
     expect(p.answers).toEqual([expect.objectContaining({ type: 'A', data: '93.184.216.34' })])
     expect(seen.namesFor(S, '93.184.216.34')).toEqual(['allowed.example.com'])
+  })
+  it('a name an admin allowed ping to: resolved in block mode, its addresses given to the gateway after the answer', async () => {
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [{ host: 'prog.hu', ping: true, by: 'root', role: 'admin', at: '2026-12-01T00:00:00.000Z' }] })
+    let release!: () => void
+    const gate = new Promise<void>(r => { release = r })
+    const cmds: string[][] = []
+    // The gateway slow to answer: the DNS answer does not wait for it
+    ping._setPingForTests({ run: async (_c, cmd) => { cmds.push(cmd); await gate; return { code: 0, stdout: '' } }, now: () => Date.now() })
+    const out = await answer(S, query('prog.hu'), upstream(q => [{ name: q.name, type: 'A', ttl: 60, data: '94.199.48.135' }]).resolve)
+    expect(rcode(out)).toBe('NOERROR')
+    release()
+    await new Promise(r => setTimeout(r, 20))
+    expect(cmds).toEqual([pingAdd('94.199.48.135', 3600)])
+    ping._setPingForTests()
   })
   it('only what the sandbox asked goes out: a fresh id, one question, nothing else of its packet', async () => {
     const up = upstream()

@@ -1,6 +1,11 @@
 import { PRIVATE_RANGES, METADATA_RANGE, parseTarget, isAddress, inRanges, nameMatches, normalName, type Target } from './addresses'
 
-export interface Entry { host: string; port?: number; by: string; role: 'user' | 'admin'; at: string; until?: string }
+/**
+ * An entry: connections to host (on port, else 80 and 443). ping: true is another kind, an admin's alone and without a
+ * port: ping to host (a name, *.name or one address) passes the gateway (services/egress/ping.ts); it opens no
+ * connection.
+ */
+export interface Entry { host: string; port?: number; ping?: true; by: string; role: 'user' | 'admin'; at: string; until?: string }
 export interface Policy { mode: 'block' | 'monitor'; privateOpen: boolean; entries: Entry[]; base: Target[]; never: string[]; hostRanges: string[] }
 /** names: remembered for that address; looked: asked again after a lookup. */
 export interface Connection { ip: string; port: number; sni?: string; names: string[]; looked?: true }
@@ -15,6 +20,8 @@ const NEVER: Verdict = Object.freeze({ pass: false, reason: 'never' }) as Verdic
 function live(p: Policy, now: Date): Array<Target & { admin: boolean }> {
   const out: Array<Target & { admin: boolean }> = []
   for (const e of p.entries ?? []) {
+    // Ping opens no connection
+    if (e.ping) continue
     // An until that is not a date counts as run out: the entry is not used.
     if (e.until !== undefined && !(new Date(e.until).getTime() > now.getTime())) continue
     // A /0 entry would be everything: it does not count, whoever made it.
@@ -190,7 +197,52 @@ export function decideName(name: string, p: Policy, now: Date): boolean {
     if (n === null) return false
     if (neverBroken(p.never) || neverName(p.never, n)) return false
     if (p.mode === 'monitor') return true
-    return live(p, now).some(t => nameAllowed(t, n, null))
+    return live(p, now).some(t => nameAllowed(t, n, null)) || pingUntil({ name: n }, p, now) !== null
+  } catch {
+    return false
+  }
+}
+
+/** An admin's ping entries in force, with when each ends (Infinity: until removed). */
+function livePing(p: Policy, now: Date): Array<{ host: string; until: number }> {
+  const out: Array<{ host: string; until: number }> = []
+  for (const e of p.entries ?? []) {
+    if (!e.ping || e.role !== 'admin' || typeof e.host !== 'string' || e.port !== undefined) continue
+    const until = e.until === undefined ? Infinity : new Date(e.until).getTime()
+    if (until > now.getTime()) out.push({ host: e.host, until })
+  }
+  return out
+}
+
+/**
+ * Until when ping may go to what a name resolves to ({name}, by a name or *.name entry), or to an address ({address},
+ * by its own entry): the latest of the ping entries for it, Infinity for one until removed; null for none. A name on
+ * the never list, and anything while the never list cannot be read, has none. Whether an address may be pinged at all
+ * is pingAddressOk's.
+ */
+export function pingUntil(t: { name: string } | { address: string }, p: Policy, now: Date): number | null {
+  try {
+    if (neverBroken(p.never)) return null
+    let until: number | null = null
+    if ('name' in t) {
+      const n = normalName(t.name)
+      if (n === null || neverName(p.never, n)) return null
+      for (const e of livePing(p, now)) if (!isAddress(e.host) && nameMatches(e.host, n)) until = Math.max(until ?? 0, e.until)
+    } else {
+      if (!validIp(t.address)) return null
+      for (const e of livePing(p, now)) if (e.host === t.address) until = Math.max(until ?? 0, e.until)
+    }
+    return until
+  } catch {
+    return null
+  }
+}
+
+/** May ping go to this address at all: a plain IPv4 address, not private, not the host's, not on the never list. */
+export function pingAddressOk(ip: string, p: Policy): boolean {
+  try {
+    if (!validIp(ip) || neverBroken(p.never)) return false
+    return !inRanges(ip, [...PRIVATE_RANGES, METADATA_RANGE, ...(p.hostRanges ?? []), ...p.never.filter(n => isAddress(n))])
   } catch {
     return false
   }

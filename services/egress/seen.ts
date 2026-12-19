@@ -482,6 +482,20 @@ export function namesFor(name: string, ip: string): string[] {
   return [...ids].filter(id => (r.pairs.get(`${ip} ${id}`) ?? 0) > since).map(id => r.names.get(id)!.host)
 }
 
+/** What the sandbox's lookups gave since `since` (ms): each address with the name it was given for, and when. */
+export function lookedUp(name: string, since: number): Array<{ ip: string; host: string; at: number }> {
+  const r = recordOf(name)
+  if (!r) return []
+  const out: Array<{ ip: string; host: string; at: number }> = []
+  for (const [k, at] of r.pairs) {
+    if (!(at > since)) continue
+    const [ip, id] = k.split(' ')
+    const host = r.names.get(Number(id))?.host
+    if (host) out.push({ ip, host, at })
+  }
+  return out
+}
+
 /** The sandbox was deleted: nothing of it stays for a new one of the same name. */
 export function forget(name: string): void {
   if (typeof name !== 'string' || !SANDBOX_NAME.test(name)) return
