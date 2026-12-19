@@ -9,7 +9,9 @@
  *
  * Only Node's standard library: this runs in the docker-filter container, beside the Docker socket.
  */
-import { EGRESS_IMAGE } from '../egress/image'
+import { DROPPED_READ, EGRESS_IMAGE } from '../egress/image'
+
+export { DROPPED_READ }
 
 /** A refusal: the rule that said no and the field (or call) it was about. Never holds a value. */
 export class Refused extends Error {
@@ -469,6 +471,17 @@ export async function checkRegistryExec(body: unknown): Promise<Obj> {
   if (!Array.isArray(kept.Cmd) || kept.Cmd.length !== REGISTRY_GC.length || kept.Cmd.some((word, i) => word !== REGISTRY_GC[i])) throw new Refused('own stack', 'Cmd')
   return kept
 }
+
+/** In a gateway: the reading of what its rules dropped (DROPPED_READ), word for word, and nothing with it. */
+export async function checkGatewayExec(body: unknown): Promise<Obj> {
+  const kept = await read(body, { Cmd: any, AttachStdin: empty, AttachStdout: any, AttachStderr: any, Tty: empty }, '')
+  if (!sameWords(kept.Cmd, DROPPED_READ)) throw new Refused('gateway', 'Cmd')
+  return kept
+}
+
+/** Whether words is exactly this command. */
+export const sameWords = (words: unknown, cmd: string[]): boolean =>
+  Array.isArray(words) && words.length === cmd.length && words.every((word, i) => word === cmd[i])
 
 export const checkUpdate = (body: unknown): Promise<Obj> =>
   read(body, { NanoCpus: any, CpuQuota: any, CpuPeriod: any, Memory: any, MemorySwap: any }, '')

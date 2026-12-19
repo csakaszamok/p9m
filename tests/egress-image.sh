@@ -2,7 +2,7 @@
 # The gateway image (images/egress) on plain Docker, run with exactly the flags the Docker filter allows it, a small
 # node server standing in for Purgatorium. Block mode: Envoy runs as a plain user without capabilities; a connection
 # passes only when the stand-in says so, and none while it is down or silent; DNS and egress.p9m reach the stand-in;
-# other UDP is refused at once; a source outside the sandbox's subnet gets no answer to anywhere; the metadata address is dropped on the way out whatever the stand-in says; nothing on
+# other UDP is refused at once, and it and ping are noted in the set Purgatorium reads (at most 100 destinations); a source outside the sandbox's subnet gets no answer to anywhere; the metadata address is dropped on the way out whatever the stand-in says; nothing on
 # egress-net reaches the gateway's ports. Monitor mode, the stand-in allowing everything: https and a server that
 # speaks first work; the gateway's own addresses, egress-net's bridge and other containers on egress-net stay out of
 # reach; a careful range waits for the decision, so a refused server never sees the connection.
@@ -192,6 +192,31 @@ t=$SECONDS
 [ "$(probe udp 192.0.2.1 443 3)" = refused ] || fail "UDP 443 was not refused"
 [ $((SECONDS - t)) -le 2 ] || fail "UDP 443 was refused only after $((SECONDS - t)) s"
 ok "UDP 443 is refused at once"
+
+# What the rules drop is noted per destination, read with the one command Purgatorium runs in a gateway
+# (services/egress/image.ts DROPPED_READ): address . protocol . UDP port (0 for the rest) → packets
+dropped() {
+  docker exec "$n-gw" nft -j list set inet egress dropped | node -e '
+    let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
+      const set = JSON.parse(s).nftables.find(x => x.set).set
+      for (const e of set.elem || []) { const x = e.elem || { val: e }; console.log(`${x.val.concat.join(" ")} ${x.counter ? x.counter.packets : "-"}`) }
+    })'
+}
+grep -qx "192.0.2.1 17 443 1" <<<"$(dropped)" || fail "the refused UDP packet is not in the set: $(dropped | head -5)"
+docker run --rm --network "container:$n-client" --cap-add NET_RAW ghcr.io/csakaszamok/alpine:3.22 ping -c 2 -W 1 192.0.2.7 >/dev/null 2>&1 \
+  && fail "a ping got an answer through the gateway"
+grep -qx "192.0.2.7 1 0 2" <<<"$(dropped)" || fail "the 2 pings are not in the set: $(dropped | head -5)"
+ok "a refused UDP packet and a ping are noted with their destination and count"
+# Full at 100: nothing new is added, and what comes is still refused
+rejected() { docker exec "$n-gw" nft list chain inet egress early | sed -n 's/.*meta l4proto 17 counter packets \([0-9]*\) .*reject.*/\1/p'; }
+before=$(rejected)
+docker exec "$n-client" node -e '
+  const s = require("dgram").createSocket("udp4"); let n = 0
+  for (let p = 2000; p < 2120; p++) s.send("x", p, "192.0.2.9", () => { if (++n === 120) setTimeout(() => s.close(), 500) })'
+sleep 1
+[ "$(dropped | wc -l)" = 100 ] || fail "the set holds $(dropped | wc -l) elements, not 100"
+[ $(( $(rejected) - before )) -ge 120 ] || fail "with the set full not every packet was refused: $before, then $(rejected)"
+ok "the set stops at 100; what comes after is refused all the same"
 
 # Another source than its own, as root in a sandbox can write it: the client takes the addresses (a helper in its
 # network namespace). From its own subnet the gateway answers (the control: the probe can send from such an address);
