@@ -11,6 +11,8 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Fixed
 
+- **`POST /me/active` no longer fails with 500 over https.** It read the renewed cookie's value as if it were named `p9m_session`, while over https it is `__Host-p9m_session`: the console's sign-out timer was not told the time left, and the server's log filled with `Cannot read properties of null (reading 'seen')`. The renewed cookie itself was set.
+
 - **A sandbox's panel no longer redraws itself every few seconds while the sandbox is in use.** Each request that keeps its session alive moves the time it would sleep, and the panel was drawn anew on every poll for it: an open tab lost its scroll and what was unfolded. The countdown now moves in place.
 
 - **A refused name lookup leaves the Waiting list once the name is allowed on a port.** A lookup refused in block mode waits as the name alone (`prog.hu`); allowing `prog.hu:443` (or `:80`) lets the lookup through, but the line stayed, as it was read as 80 and 443 both.
