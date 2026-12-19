@@ -916,6 +916,29 @@ describe('how long the create took', () => {
   })
 })
 
+describe('while it wakes', () => {
+  const since = Date.parse('2026-10-04T14:59:53Z') // 7 s before ctx.now
+  const asleep = { status: 'exited', wake_s: { sleep: 12, deep_sleep: 48 } }
+  it('the row: a stopwatch from the click, and how long its wakes from that state usually take', () => {
+    expect(P.wakingHtml(asleep, since, { now: ctx.now })).toBe(`waking… <span data-since="${since}">0:07</span> (usually ~12 s)`)
+    expect(P.wakingHtml({ ...asleep, status: 'created' }, since, { now: ctx.now })).toContain('(usually ~12 s)')
+    expect(P.wakingHtml({ ...asleep, status: 'deep_sleep' }, since, { now: ctx.now })).toContain('(usually ~48 s)')
+    expect(P.wakingHtml({ status: 'deep_sleep', wake_s: { deep_sleep: 65 } }, since, { now: ctx.now })).toContain('(usually ~1 min 5 s)')
+  })
+  it('not measured yet from that state: the stopwatch alone', () => {
+    expect(P.wakingHtml({ status: 'exited' }, since, { now: ctx.now })).toBe(`waking… <span data-since="${since}">0:07</span>`)
+    expect(P.wakingHtml({ status: 'deep_sleep', wake_s: { sleep: 12 } }, since, { now: ctx.now })).toBe(`waking… <span data-since="${since}">0:07</span>`)
+  })
+  it('the panel: the deep-sleep hint when there is no average', () => {
+    expect(P.wakingHtml({ status: 'deep_sleep' }, since, { now: ctx.now, panel: true })).toBe(`waking… <span data-since="${since}">0:07</span> (from deep sleep this takes up to a minute)`)
+    expect(P.wakingHtml(asleep, since, { now: ctx.now, panel: true })).toBe(`waking… <span data-since="${since}">0:07</span> (usually ~12 s)`)
+  })
+  it('a value that is not a number is not shown', () => {
+    expect(P.wakingHtml({ status: 'exited', wake_s: { sleep: '<b>9</b>' } }, since, { now: ctx.now })).not.toContain('<b>')
+    expect(P.wakingHtml({ status: 'exited', wake_s: { sleep: '<b>9</b>' } }, since, { now: ctx.now })).not.toContain('usually')
+  })
+})
+
 describe('vanished: the sandbox shown in the drawer is gone from the list (archived elsewhere)', () => {
   const list = [{ name: 'p9m-a' }]
   it('gone: not in the list, not being created', () => {

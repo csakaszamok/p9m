@@ -51,6 +51,17 @@
     return sec < 60 ? `${sec} s` : `${Math.floor(sec / 60)} min${sec % 60 ? ` ${sec % 60} s` : ''}`
   }
 
+  /**
+   * While a sandbox wakes: a stopwatch from the click, and how long its last wakes from where it wakes from (wake_s:
+   * deep sleep, or sleep) took on average. Not measured yet: in the panel, the deep-sleep hint.
+   */
+  function wakingHtml(s, since, opts = {}) {
+    const usual = s?.wake_s?.[s.status === 'deep_sleep' ? 'deep_sleep' : 'sleep']
+    const after = typeof usual === 'number' && Number.isFinite(usual) && usual > 0 ? ` (usually ~${esc(duration(usual * 1000))})`
+      : opts.panel ? ' (from deep sleep this takes up to a minute)' : ''
+    return `waking… ${stopwatch(since, opts.now)}${after}`
+  }
+
   const GB = 1024 ** 3
   // Decimal, as Docker and the cleaning's own line print sizes
   const fmtFreed = b => {
@@ -946,7 +957,7 @@
     usage: undefined, claude_login: s.claude_login?.stored })
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { clicksAway, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, TCP_WARNING, backupsSection, backupsOverview, backupMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS }
+  const api = { clicksAway, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, TCP_WARNING, backupsSection, backupsOverview, backupMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

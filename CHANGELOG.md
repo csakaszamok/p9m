@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **Waking a sandbox from the console counts up, and says how long it usually takes:** the list and the panel show `waking… 0:07 (usually ~12 s)`, the average of its last 5 wakes from sleep, or from deep sleep, whichever it wakes from (until one was measured, the time alone). Every wake Purgatorium makes is timed (**Wake**, the terminal, a visit to its address), until its containers run; one that fails does not count. Kept in `data/wake-times.json`, over a restart. `GET /sandboxes` and `GET /sandboxes/:name` have `wake_s: { sleep, deep_sleep }` (seconds) once a wake was measured.
+
 ### Changed
 
 - **The egress gateway's image is now `ghcr.io/csakaszamok/p9m-egress:0.1.0`:** it goes by a version of its own (`images/egress/VERSION`), apart from Purgatorium's. It is the same gateway; `1.0.0` stays published for 0.23.0 and 0.23.1. At the first start after the upgrade every sandbox's gateway is made anew once on the new image: its open outgoing connections drop; the sandboxes themselves are not made anew (a running one runs on, a sleeping one's gateway is made again stopped, a deep-sleeping one only gets its compose file rewritten). Held and locked sandboxes are left for later, as for any move of the firewall's.
