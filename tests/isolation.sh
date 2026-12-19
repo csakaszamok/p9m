@@ -5,8 +5,13 @@
 # inner containers, Sablier, B's frps and socat (where B's published ports, SSH
 # and Docker are) and B's sandbox container by name — all must fail, while B's
 # tunnel keeps working. Since 0.12.23 a sandbox is on its own network only.
+# Behind its egress gateway (block mode, a new sandbox's), every TCP connection of A's is taken by the gateway's Envoy,
+# which completes the handshake and decides at the first bytes: a handshake proves nothing there, so A sends something
+# and no byte may come back. Then A is taken off its gateway (No gateway, as the admin) and the handshake itself must
+# fail: the isolation of the networks, without the firewall.
 #
-# Usage: bash tests/isolation.sh   (stack running)
+# Usage: bash tests/isolation.sh   (stack running; from the checkout, whose .env has SESSION_SECRET: the admin's
+#        browser session for No gateway is signed with it, as tests/claude-code-container.sh does)
 #
 # Env vars (all optional):
 #   P9M_API    - default http://localhost:8081
@@ -70,21 +75,66 @@ echo "  B frps: $B_FRPS_IP   B socat: $B_SOCAT_IP   B http-echo (inside B): $B_E
 info "[3/3] Probing B and Sablier from an app inside $FA..."
 # A port published on 127.0.0.1 only is the sandbox's own
 sbx "$FB" docker run -d --name iso-private -p 127.0.0.1:5681:5678 hashicorp/http-echo -text=private >/dev/null
-OUT=$(sbx "$FA" docker run --rm ghcr.io/csakaszamok/alpine:3.22 sh -c "
-  sleep 2
-  for p in 5678 5681 22 2376 65075 65080; do nc -z -w3 $B_FRPS_IP \$p && echo LEAK:frps-\$p; done
-  for p in 8080 7500 5000; do nc -z -w3 $B_SOCAT_IP \$p && echo LEAK:socat-\$p; done
-  nc -z -w3 $FB 5678         && echo LEAK:by-name
-  nc -z -w3 $B_ECHO_IP 5678  && echo LEAK:inner-private-ip
-  nc -z -w3 $SABLIER_IP 10000 && echo LEAK:sablier
-  nc -z -w3 sablier 10000    && echo LEAK:sablier-by-name
-  echo probed
-" 2>&1)
-echo "$OUT" | grep -q probed || fail "probe container did not run: $OUT"
-LEAKS=$(echo "$OUT" | grep LEAK || true)
-[ -z "$LEAKS" ] || fail "reachable from $FA: $(echo "$LEAKS" | tr '
-' ' ')"
-pass "Nothing of B is reachable from $FA: its published ports, SSH, Docker, frps, socat, inner containers; nor Sablier"
+TARGETS="$(for p in 5678 5681 22 2376 65075 65080; do echo "frps-$p $B_FRPS_IP $p"; done)
+$(for p in 8080 7500 5000; do echo "socat-$p $B_SOCAT_IP $p"; done)
+by-name $FB 5678
+inner-private-ip $B_ECHO_IP 5678
+sablier $SABLIER_IP 10000
+sablier-by-name sablier 10000"
+# probe HOW: from a throwaway container in A, LEAK:<what> for each target reached. HOW=handshake: a TCP handshake
+# completes. HOW=bytes: something sent (an HTTP request; for a server that speaks first, SSH, it is its greeting that
+# would come back), and any byte back is a leak. Its control: a server of its own on loopback (never the gateway's)
+# echoes what it gets, and that byte back is seen. The input is held open 3 s: busybox nc stops reading at its end, and
+# a server that answers after it would not be heard
+probe() {
+  local how=$1
+  sbx "$FA" docker run --rm ghcr.io/csakaszamok/alpine:3.22 sh -c "
+    sleep 2
+    if [ $how = bytes ]; then
+      nc -lk -p 9999 -e cat & sleep 1
+      [ \"\$( (printf 'x\\r\\n'; sleep 3) | nc -w3 127.0.0.1 9999 | head -c1 | wc -c)\" -eq 1 ] && echo CONTROL:seen
+    fi
+    echo '$TARGETS' | while read -r what host port; do
+      if [ $how = bytes ]; then
+        [ \"\$( (printf 'GET / HTTP/1.0\\r\\nHost: x\\r\\n\\r\\n'; sleep 3) | nc -w3 \$host \$port 2>/dev/null | head -c1 | wc -c)\" -eq 0 ] || echo LEAK:\$what
+      else
+        nc -z -w3 \$host \$port 2>/dev/null && echo LEAK:\$what
+      fi
+    done
+    echo probed
+  " 2>&1
+}
+probed() { echo "$1" | grep -q probed || fail "probe container did not run: $1"; }
+leaks() { echo "$1" | grep LEAK | tr '\n' ' ' || true; } # the LEAK lines of a probe's output, on one line
+
+if docker inspect "$FA-egress" >/dev/null 2>&1; then
+  OUT=$(probe bytes); probed "$OUT"
+  echo "$OUT" | grep -q CONTROL:seen || fail "the probe does not see a byte back from its own server, so it proves nothing: $OUT"
+  LEAKS=$(leaks "$OUT")
+  [ -z "$LEAKS" ] || fail "answered from $FA, behind its gateway: $LEAKS"
+  pass "Behind its gateway (block mode): nothing of B, nor Sablier, answers $FA; the gateway refused every connection at its first bytes"
+
+  # No gateway, as the admin, from a browser session (no token may): the networks alone must keep B out of reach
+  SESSION_SECRET=$(sed -n 's/^SESSION_SECRET=//p' "$(dirname "$0")/../.env" 2>/dev/null | tail -1)
+  [ -n "$SESSION_SECRET" ] || fail "no SESSION_SECRET in .env: the admin's session for No gateway is signed with it"
+  b64url() { base64 -w0 | tr '+/' '-_' | tr -d '='; }
+  now=$(date +%s)
+  data=$(printf '{"sub":"admin","role":"admin","exp":%d,"seen":%d}' $((now + 3600)) "$now" | b64url)
+  sig=$(printf '%s' "$data" | openssl dgst -sha256 -hmac "$SESSION_SECRET" -binary | b64url)
+  code=$(curl -s -m 600 -o /dev/null -w '%{http_code}' -X PATCH -H "Cookie: p9m_session=$data.$sig; __Host-p9m_session=$data.$sig" -H "Origin: $P9M_API" \
+    -H 'Content-Type: application/json' -d '{"gateway":false}' "$P9M_API/sandboxes/$FA/egress") || code=000
+  [ "$code" = 200 ] || fail "No gateway for $FA: answered $code"
+  for _ in $(seq 1 60); do docker inspect "$FA-egress" >/dev/null 2>&1 || break; sleep 2; done
+  ! docker inspect "$FA-egress" >/dev/null 2>&1 || fail "$FA still has its gateway after No gateway"
+  for _ in $(seq 1 60); do sbx "$FA" docker info >/dev/null 2>&1 && break; sleep 2; done
+  pass "$FA taken off its gateway (No gateway)"
+else
+  echo "  note: $FA has no gateway here (the firewall is off): only the handshake is probed"
+fi
+OUT=$(probe handshake); probed "$OUT"
+LEAKS=$(leaks "$OUT")
+[ -z "$LEAKS" ] || fail "reachable from $FA, with no gateway: $LEAKS"
+pass "Without a gateway, not even a handshake: nothing of B is reachable from $FA (its published ports, SSH, Docker, frps, socat, inner containers); nor Sablier"
 
 [ "$(curl -sk -m 5 -H "Host: $ECHO_HOST" "$TRAEFIK_URL/" | head -c 5)" = "hello" ] || fail "B's tunnel stopped working"
 pass "B's tunnel still serves"
