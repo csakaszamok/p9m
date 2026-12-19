@@ -2,6 +2,16 @@
 
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may change behaviour.
 
+## [Unreleased]
+
+### Changed
+
+- **The egress gateway's image is now `ghcr.io/csakaszamok/p9m-egress:0.1.0`:** it goes by a version of its own (`images/egress/VERSION`), apart from Purgatorium's. It is the same gateway; `1.0.0` stays published for 0.23.0 and 0.23.1. At the first start after the upgrade every sandbox's gateway is made anew once on the new image: its open outgoing connections drop; the sandboxes themselves are not made anew (a running one runs on, a sleeping one's gateway is made again stopped, a deep-sleeping one only gets its compose file rewritten). Held and locked sandboxes are left for later, as for any move of the firewall's.
+
+### Fixed
+
+- **A sandbox whose compose file still names an older gateway image can start.** One the start's migration left for later (held for a restore, locked, or the firewall not ready) and that has no gateway container (deep sleep, or taken down for a restore) would have had its gateway refused by the Docker filter, which lets a gateway be made only on this release's image, until Purgatorium's next start. Its file now gets this release's image right before Purgatorium starts it.
+
 ## [0.23.1] - 2026-12-19
 
 Upgrading from 0.23.0: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.1/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.1`), then `docker compose pull && docker compose up -d`. Purgatorium and `docker-filter` are recreated (a few seconds without the web interface, open terminals drop); sandboxes keep running, none is recreated. From 0.22.x: read 0.23.0's note first; with 0.22's `docker-compose.yml` there is no firewall, and the admin's Outgoing traffic page now says so. Nothing to do in the Claude desktop app.

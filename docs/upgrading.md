@@ -9,6 +9,10 @@ docker compose pull && docker compose up -d
 
 If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in the [changelog](https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md).
 
+## To the gateway image `p9m-egress:0.1.0`
+
+From 0.23.0 or 0.23.1 nothing is to be done. The gateways' image goes by a version of its own from now on: it is `ghcr.io/csakaszamok/p9m-egress:0.1.0` (the same gateway as `1.0.0`, which stays published for 0.23.0 and 0.23.1). At Purgatorium's first start every sandbox's gateway is made anew once on it (pulled once): its open outgoing connections drop; the sandboxes themselves are not made anew, and a running one runs on. A sleeping sandbox's gateway is made anew stopped; a deep-sleeping one only gets its compose file rewritten. A held sandbox is moved at the next start, a locked one once it is unlocked; one of them started before that gets its gateway on the new image at that start.
+
 ## To 0.23.1: outgoing traffic through a gateway
 
 **Read this before you upgrade.** From 0.23.1 everything a sandbox sends out goes through a gateway beside it, and is let out only as its rules say ([Outgoing traffic](egress.md)).
