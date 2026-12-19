@@ -277,6 +277,12 @@ describe('resourcesTable: disk', () => {
     expect(html).toContain('20 GB')
     expect(html).not.toContain('Over its disk limit')
   })
+  it('the total, with its parts on hover', () => {
+    const M = 1024 ** 2
+    const html = P.resourcesTable({ ...base, disk: { limit: 20 * G, used: 1100 * M, measured_at: '2026-10-05T10:00:00Z', over: false, parts: { docker_data: 100 * M, sandbox_root: 1000 * M }, paths: { sandbox_root: '/root' } } })
+    expect(html).toContain('1.1 GB')
+    expect(html).toContain('1.1 GB: inner Docker 100 MB, /root 1000 MB')
+  })
   it('warns over the limit, also for an asleep sandbox; not measured yet is a dash', () => {
     const over = P.resourcesTable({ ...base, status: 'exited', disk: { limit: 20 * G, used: 30 * G, measured_at: '2026-10-05T10:00:00Z', over: true } })
     expect(over).toContain('Over its disk limit')
@@ -1175,6 +1181,17 @@ describe('diskCell (the list)', () => {
   })
   it('warns over the limit', () => {
     expect(P.diskCell({ status: 'running', disk: { used: 25 * GB, limit: 20 * GB, measured_at: '2026-12-12T11:59:00Z', over: true } }, now)).toContain('⚠')
+  })
+  // The total is everything it keeps on the host: the hover says what it is made of
+  it('the breakdown on hover: the inner Docker, each volume by where the sandbox sees it, its containers last', () => {
+    const MB = 1024 ** 2
+    const disk = { used: 1.2 * GB, limit: 20 * GB, measured_at: '2026-12-12T11:45:00Z', over: false,
+      parts: { containers: 10 * MB, sandbox_root: 900 * MB, docker_data: 143 * MB, sandbox_home: 150 * MB, odd: 2 * MB },
+      paths: { docker_data: '/var/lib/docker', sandbox_root: '/root', sandbox_home: '/home' } }
+    const cell = P.diskCell({ status: 'running', disk }, now)
+    expect(cell).toContain('>1.2 GB<')
+    expect(cell).toContain('1.2 GB: inner Docker 143 MB, /root 900 MB, /home 150 MB, odd 2 MB, containers 10 MB')
+    expect(P.diskBreakdown({ ...disk, parts: null })).toBe('')
   })
   // Measured in the background (du of its volumes): a new sandbox has no figure for a minute or so
   it('says it is not measured yet, and a dash while it is being created', () => {

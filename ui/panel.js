@@ -113,14 +113,25 @@
     return `${Math.floor(min / 1440)} d ago`
   }
 
-  // The list's Disk cell: the last background measurement (du of its volumes, every 15 min while it runs), never
-  // waited for. Its limit only warns.
+  // What the total is made of: "1.2 GB: inner Docker 143 MB, /root 900 MB, containers 10 MB" (a volume by where the
+  // sandbox sees it, else its name), or '' before the parts were measured
+  function diskBreakdown(d) {
+    const parts = d.parts ? Object.entries(d.parts) : []
+    if (!parts.length) return ''
+    const rank = ([n]) => n === 'docker_data' ? 0 : n === 'containers' ? 2 : 1
+    const label = n => n === 'docker_data' ? 'inner Docker' : n === 'containers' ? 'containers' : (d.paths || {})[n] || n
+    return `${fmtBytes(d.used)}: ${parts.sort((a, b) => rank(a) - rank(b)).map(([n, b]) => `${label(n)} ${fmtBytes(b)}`).join(', ')}`
+  }
+
+  // The list's Disk cell: the last background measurement (du of its volumes and its containers' writable layers,
+  // every 15 min while it runs), never waited for. Its limit only warns.
   function diskCell(s, now = Date.now()) {
     const d = s.disk
     if (!d) return '<span class="muted">—</span>'
     if (d.used === null) return '<span class="muted" title="measured in the background, within a few minutes">measuring…</span>'
     const at = d.measured_at ? parseCreated(d.measured_at) : null
-    const title = `${fmtBytes(d.used)} of ${fmtBytes(d.limit)}${at ? `, measured ${relativeAge(at, now)}` : ''}${d.over ? ': over its disk limit' : ''}`
+    const parts = diskBreakdown(d)
+    const title = `${fmtBytes(d.used)} of ${fmtBytes(d.limit)}${at ? `, measured ${relativeAge(at, now)}` : ''}${d.over ? ': over its disk limit' : ''}${parts ? `\n${parts}` : ''}`
     return `<span${d.over ? ' class="warn"' : ''} title="${esc(title)}">${d.over ? '⚠ ' : ''}${fmtBytes(d.used)}</span>`
   }
 
@@ -467,7 +478,8 @@
   function diskRow(d) {
     const now = d.used === null ? '<span class="muted">not measured yet</span>'
       : `${meter(d.used, d.limit)}${d.over ? '⚠ ' : ''}${fmtBytes(d.used)}`
-    const when = d.measured_at ? ` title="measured ${esc(new Date(d.measured_at).toLocaleString())}"` : ''
+    const title = [d.measured_at ? `measured ${new Date(d.measured_at).toLocaleString()}` : '', diskBreakdown(d)].filter(Boolean).join('\n')
+    const when = title ? ` title="${esc(title)}"` : ''
     return `<tr><td>Disk</td><td${when}>${now}</td><td>${fmtBytes(d.limit)}</td></tr>`
   }
 
@@ -957,7 +969,7 @@
     usage: undefined, claude_login: s.claude_login?.stored })
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { clicksAway, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, TCP_WARNING, backupsSection, backupsOverview, backupMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  const api = { clicksAway, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, TCP_WARNING, backupsSection, backupsOverview, backupMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

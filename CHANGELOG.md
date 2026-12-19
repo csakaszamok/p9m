@@ -2,6 +2,12 @@
 
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may change behaviour.
 
+## [Unreleased]
+
+### Changed
+
+- **Disk now counts everything a sandbox keeps on the host:** every volume of its compose project (the inner Docker's `docker_data`, and `/opt`, `/root`, `/home`, `/srv`, on `sysbox-vm` also `/etc`, `/usr`, `/var`) and the writable layers of its containers (`/tmp`, installed packages), not the shared base images. The list's Disk column and the Resources tab show the total; their hover says what it is made of (*1.2 GB: inner Docker 143 MB, /root 900 MB, /home 150 MB, containers 10 MB*). `disk.used` in the API is the total; the new `disk.parts` gives the parts (`disk.paths` where the sandbox sees each volume). The disk limit applies to the total, so after the upgrade some sandboxes may go over theirs: it only warns; the admin raises it with **Change limits…**. Each sandbox is measured again in the first minutes after the upgrade, an asleep one too.
+
 ## [0.23.2] - 2026-12-19
 
 Upgrading from 0.23.0 or 0.23.1: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.2/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.2`), then `docker compose pull && docker compose up -d`. At the first start every gateway is made anew once on `p9m-egress:0.1.0`: open outgoing connections drop, the sandboxes run on ([Upgrading](docs/upgrading.md#to-0232-the-gateway-image-p9m-egress010)). From 0.22.x: read 0.23.0's note first.
