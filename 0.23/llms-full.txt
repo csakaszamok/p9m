@@ -13,13 +13,13 @@ No git clone is needed: every file comes from a GitHub release, and the image ca
 First check the machine; it changes nothing (give it the `HOST_DOMAIN` you plan to use):
 
 ```
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.23.2/check-host.sh | bash -s -- dev.example.com
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.23.3/check-host.sh | bash -s -- dev.example.com
 ```
 
 Or download it, read it, then run it:
 
 ```
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.23.2/check-host.sh
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.23.3/check-host.sh
 less check-host.sh
 bash check-host.sh dev.example.com
 ```
@@ -28,12 +28,12 @@ Then, on a Linux host with Docker Engine, the compose plugin (Compose 2.17 or ne
 
 ```
 mkdir p9m && cd p9m
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.23.2/docker-compose.yml
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.23.2/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.23.3/docker-compose.yml
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.23.3/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
 docker compose up -d
 ```
 
-The directory must be called `p9m`: the compose project name comes from it. The commands name one release on purpose: what you run stays the same until you choose another, so a later release, or one somebody else managed to publish, does not reach your server by itself. The newest one is on the [releases page](https://github.com/csakaszamok/p9m/releases); change `v0.23.2` in each command to install another.
+The directory must be called `p9m`: the compose project name comes from it. The commands name one release on purpose: what you run stays the same until you choose another, so a later release, or one somebody else managed to publish, does not reach your server by itself. The newest one is on the [releases page](https://github.com/csakaszamok/p9m/releases); change `v0.23.3` in each command to install another.
 
 `check-host.sh` checks Docker and Docker Compose, sysbox (and, if you use it, Kata), the address pools (and that `SANDBOX_SUBNET_POOL` is outside them), ports, disk, registry access and what the [egress firewall](https://csakaszamok.github.io/p9m/0.23/egress/index.md) needs (Docker Engine 25.0 or newer, a free range for `egress-net`, a test `macvlan` network, `HOST_ADDRESSES`), and changes nothing (its sysbox check runs one throw-away `alpine` container); with the `HOST_DOMAIN` you plan to use it also checks the DNS records and, if `certs/` has one, the certificate. Lines marked ✘ must be fixed first, ⚠ are worth reading. Run it again in the `p9m` folder once Purgatorium is set up: it then also checks the security of its `.env` and of the host (the API port, the admin's password sign-in, default secrets, an open OIDC sign-in, HTTPS, other open ports, the firewall, automatic updates, SSH passwords), marks each problem with **!**, and lists them all again at the end under *NOT SECURE*.
 
@@ -104,7 +104,7 @@ For code you do not trust, the `kata` runtime puts each sandbox in its own VM ([
 - **Kata 4.3.1** with Cloud Hypervisor (or QEMU), set up for Purgatorium. Do not install Kata by hand: run the script from the release (from a clone, `sudo scripts/install-kata.sh` is the same); it changes the host:
 
 ```
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.23.2/install-kata.sh
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.23.3/install-kata.sh
 less install-kata.sh
 sudo bash install-kata.sh            # --hypervisor clh|qemu (default clh), --yes to allow stopping running containers
 ```
@@ -2534,10 +2534,10 @@ What it does not cover, for the same audit: what happens inside a sandbox, the h
 
 # Upgrading
 
-To this version, in the install directory (for another, change `v0.23.2`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
+To this version, in the install directory (for another, change `v0.23.3`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.23.2/docker-compose.yml
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.23.3/docker-compose.yml
 docker compose pull && docker compose up -d
 ```
 
