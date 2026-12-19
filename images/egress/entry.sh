@@ -24,9 +24,14 @@ SB_NET=$(ip -o -4 route show dev "$SB" scope link proto kernel | awk '{ print $1
 # none of them there either), and the gateway's own two networks
 PRIVATE="0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4"
 
+# Forwarding is off when the container starts (compose's sysctl net.ipv4.ip_forward=0), and off here again on every
+# device, whatever the kernel gave a device attached since: nothing is forwarded until the rules below are loaded.
+# Then it is turned on for the two devices ping passes through (p9m-forward, per input device), and the rules say what
+# is forwarded: ping to ping_ok, and its answers
+p9m-forward off $(ls /sys/class/net)
+
 # The table is made anew on every start (the first line makes sure there is one to delete), before the gateway takes
-# the sandbox's default gateway address and its own route out: forwarding is on from the container's start (ping),
-# and only these rules say what is forwarded
+# the sandbox's default gateway address and its own route out
 nft -f - <<N
 table inet egress
 delete table inet egress
@@ -63,8 +68,9 @@ table inet egress {
     # would connect to itself
     ip daddr 127.0.0.0/8 counter drop
     fib daddr type local ip daddr != { $SB_IP, $VIP } counter drop
-    # Ping to an address in ping_ok, never a private one nor the gateway's own networks: forwarded (the chain through)
-    icmp type echo-request ip daddr @ping_ok ip daddr != { $PRIVATE } ip daddr != { $SB_NET, $OUT_NET } accept
+    # Ping to an address in ping_ok, never a private one nor the gateway's own networks: forwarded (the chain through),
+    # at most 50 a second (bursts of 100) and 1500 bytes each; more, or larger, is dropped and noted as any other ping
+    icmp type echo-request ip length <= 1500 ip daddr @ping_ok ip daddr != { $PRIVATE } ip daddr != { $SB_NET, $OUT_NET } limit rate 50/second burst 100 packets accept
     # Noted in a rule of its own: when the set is full the update fails, and only this rule ends, never the drop
     meta l4proto != { tcp, udp } update @dropped { ip daddr . meta l4proto . 0 }
     meta l4proto != { tcp, udp } counter drop
@@ -94,7 +100,7 @@ table inet egress {
   chain through {
     type filter hook forward priority filter; policy drop;
     # Only ping out to what the early chain let through, and its answers (echo replies, the errors about it) back
-    iifname "$SB" oifname "$OUT" icmp type echo-request ip daddr @ping_ok ip daddr != { $PRIVATE } ip daddr != { $SB_NET, $OUT_NET } accept
+    iifname "$SB" oifname "$OUT" icmp type echo-request ip length <= 1500 ip daddr @ping_ok ip daddr != { $PRIVATE } ip daddr != { $SB_NET, $OUT_NET } accept
     iifname "$OUT" oifname "$SB" ct state established,related meta l4proto icmp accept
     counter
   }
@@ -123,6 +129,8 @@ N
 ip addr replace "$VIP/32" dev "$SB"
 # Docker gives the default route to either network, whichever it attached first
 ip route replace default via "$OUT_VIA" dev "$OUT"
+# The rules are in: forwarding on for what comes in from the sandbox (ping out) and on egress-net (its answers back)
+p9m-forward on "$SB" "$OUT"
 echo "p9m-egress: sandbox side $SB ($SB_NET), out $OUT ($OUT_NET) via $OUT_VIA"
 
 exec setpriv --reuid=envoy --regid=envoy --clear-groups --inh-caps=-all \

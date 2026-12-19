@@ -3,7 +3,8 @@
 # node server standing in for Purgatorium. Block mode: Envoy runs as a plain user without capabilities; a connection
 # passes only when the stand-in says so, and none while it is down or silent; DNS and egress.p9m reach the stand-in;
 # other UDP is refused at once, and it and ping are noted in the set Purgatorium reads (at most 100 destinations); ping
-# passes only to an address in the set ping_ok, never to a private one, out as the gateway, until its timeout; a
+# passes only to an address in the set ping_ok, never to a private one, out as the gateway, until its timeout, at most
+# 1500 bytes, forwarded only by the two devices the gateway turned forwarding on for (the sysctl stays 0); a
 # source outside the sandbox's subnet gets no answer to anywhere; the metadata address is dropped on the way out
 # whatever the stand-in says; nothing on egress-net reaches the gateway's ports. Monitor mode, the stand-in allowing everything: https and a server that
 # speaks first work; the gateway's own addresses, egress-net's bridge and other containers on egress-net stay out of
@@ -149,7 +150,7 @@ config "{ mode: 'block', privateOpen: false, careful: [] }"
 # The flags the Docker filter allows the gateway (Task 3), nothing more; both networks there before it starts
 docker create --name "$n-gw" --network "$n-sb" --ip "$SB_IP" \
   --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --read-only --security-opt no-new-privileges \
-  --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.disable_ipv6=1 \
+  --sysctl net.ipv4.ip_forward=0 --sysctl net.ipv6.conf.all.disable_ipv6=1 \
   -e SB_IP="$SB_IP" -e VIP="$VIP" -e OUT_IP="$OUT_IP" -e OUT_VIA="$OUT_VIA" -v "$n-conf:/etc/p9m:ro" "$image" >/dev/null
 docker network connect --ip "$OUT_IP" "$n-out" "$n-gw"
 docker start "$n-gw" >/dev/null
@@ -225,6 +226,24 @@ grep -qx "$PING_OK 1 0 1" <<<"$(dropped)" || fail "an allowed ping was noted as 
 grep -Eq "ip saddr $OUT_IP icmp type echo-request counter packets [1-9]" <<<"$(counted)" || fail "the ping did not leave as the gateway: $(counted)"
 grep -Eq "ip saddr != $OUT_IP icmp type echo-request counter packets 0 " <<<"$(counted)" || fail "a ping left the gateway with another source: $(counted)"
 ok "ping: an address in ping_ok answers, out as the gateway; before it was there the ping was dropped and noted"
+# Forwarding is the input device's (the sysctl ip_forward stays 0): on only for the two devices, after the rules; with
+# it off on the sandbox's side, the rules allowing it, nothing is forwarded
+gw_dev() { docker exec "$n-gw" sh -c "ip -o -4 addr show | awk -v a='$1/' 'index(\$4, a) == 1 { print \$2; exit }'"; }
+SB_DEV=$(gw_dev "$SB_IP"); OUT_DEV=$(gw_dev "$OUT_IP")
+fwd=$(docker exec "$n-gw" sh -c 'cd /proc/sys/net/ipv4/conf && for d in *; do echo "$d $(cat $d/forwarding)"; done' | sort | tr '\n' ' ')
+want=$(for d in all default lo "$SB_DEV" "$OUT_DEV"; do case $d in "$SB_DEV" | "$OUT_DEV") echo "$d 1" ;; *) echo "$d 0" ;; esac; done | sort | tr '\n' ' ')
+[ "$fwd" = "$want" ] || fail "forwarding is not on for exactly $SB_DEV and $OUT_DEV: $fwd"
+docker exec "$n-gw" p9m-forward off "$SB_DEV"
+pings "$PING_OK" && fail "a ping was forwarded with forwarding off on the sandbox's side"
+docker exec "$n-gw" p9m-forward on "$SB_DEV"
+pings "$PING_OK" 2 || fail "a ping got no answer with forwarding back on"
+ok "ping: forwarding is on only for the sandbox's side and egress-net ($fwd), and without it nothing passes"
+# At most 1500 bytes a ping (a larger one is put together from its fragments first), at most 50 a second
+docker run --rm --network "container:$n-client" --cap-add NET_RAW ghcr.io/csakaszamok/alpine:3.22 ping -c 1 -W 2 -s 1600 "$PING_OK" >/dev/null 2>&1 \
+  && fail "a ping of 1628 bytes got an answer"
+grep -Eq 'ip length <= 1500 .*limit rate 50/second burst 100 packets accept' <<<"$(docker exec "$n-gw" nft list chain inet egress early)" \
+  || fail "the ping rule has no limit: $(docker exec "$n-gw" nft list chain inet egress early | grep ping_ok)"
+ok "ping: one over 1500 bytes is dropped; at most 50 a second"
 pings "$PING_NOT" && fail "a ping to another address got an answer"
 grep -qx "$PING_NOT 1 0 1" <<<"$(dropped)" || fail "the ping to $PING_NOT is not noted: $(dropped | head -5)"
 ok "ping: an address not in ping_ok is still dropped and noted"
@@ -315,7 +334,7 @@ ok "monitor: a server that speaks first is heard"
 # Ping is the same in monitor mode: only to the set (made anew empty by the restart)
 pings "$PING_OK" && fail "monitor: a ping to an address not in ping_ok got an answer"
 docker exec "$n-gw" nft add element inet egress ping_ok '{' "$PING_OK" '}'
-pings "$PING_OK" 2 || fail "monitor: a ping to an address in ping_ok got no answer"
+pings "$PING_OK" 2 || fail "monitor: a ping to an address in ping_ok got no answer (the restart's forwarding: $(docker exec "$n-gw" sh -c 'grep . /proc/sys/net/ipv4/conf/*/forwarding' | tr '\n' ' '))"
 pings "$PING_NOT" && fail "monitor: a ping to another address got an answer"
 docker exec "$n-gw" nft flush set inet egress ping_ok
 ok "monitor: ping only to ping_ok, as in block mode; the set is empty after a restart"

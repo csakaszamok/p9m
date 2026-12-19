@@ -57,12 +57,6 @@ const FORWARD = 'net.ipv4.ip_forward'
 const INHIBIT = 'com.docker.network.bridge.inhibit_ipv4'
 const ENVOY_TARGET = '/etc/p9m/envoy.yaml'
 
-/**
- * The gateway's sysctls: forwarding on, as it passes ping to the addresses its set holds (images/egress/entry.sh: its
- * rules forward nothing else); IPv6 off. The Docker filter allows exactly these two.
- */
-export const GATEWAY_SYSCTLS = { [FORWARD]: '1', 'net.ipv6.conf.all.disable_ipv6': '1' }
-
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
 
@@ -151,7 +145,7 @@ export function withGateway(doc: ComposeDoc, name: string, place: GatewayPlace):
     cap_add: ['NET_ADMIN', 'SETUID', 'SETGID'],
     read_only: true,
     security_opt: ['no-new-privileges:true'],
-    sysctls: { ...GATEWAY_SYSCTLS },
+    sysctls: { [FORWARD]: '0', 'net.ipv6.conf.all.disable_ipv6': '1' },
     environment: { SB_IP: block.gateway_ip, VIP: block.vip, OUT_IP: egressIp, OUT_VIA: via },
     // A $ in the path is compose's: written as $$
     volumes: [`${place.sandboxDir.replace(/\$/g, '$$$$')}/envoy.yaml:${ENVOY_TARGET}:ro`],
@@ -168,15 +162,6 @@ export function withGateway(doc: ComposeDoc, name: string, place: GatewayPlace):
     ? { driver: 'macvlan', internal: true, enable_ipv6: false, ipam }
     : { driver_opts: { [INHIBIT]: 'true' }, enable_ipv6: false, ipam }
   networks[EGRESS_NET] = { external: true }
-}
-
-/**
- * A gateway service written by an earlier release, brought to this one's in place: its image (EGRESS_IMAGE) and its
- * sysctls (GATEWAY_SYSCTLS; before 0.23.4 forwarding was off). Nothing else of it changes.
- */
-export function gatewayToCurrent(gateway: Obj): void {
-  gateway.image = EGRESS_IMAGE
-  gateway.sysctls = { ...GATEWAY_SYSCTLS }
 }
 
 /** Takes the gateway out again, in place: the exact inverse of withGateway, but the sandbox keeps its /28. */

@@ -210,22 +210,16 @@ const GATEWAY_ENV = ['OUT_IP', 'OUT_VIA', 'SB_IP', 'VIP']
 const GATEWAY_FILE = '/etc/p9m/envoy.yaml'
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/
 
-/**
- * The gateway's: forwarding on (it passes ping to the addresses its set holds, images/egress/entry.sh; its rules
- * forward nothing else) or off (the shape before 0.23.4, which passes none), IPv6 off.
- */
-const GATEWAY_SYSCTLS: Record<string, string[]> = { 'net.ipv4.ip_forward': ['0', '1'], 'net.ipv6.conf.all.disable_ipv6': ['1'] }
-
-const sysctlsOf = (allowed: Record<string, string[]>): Field => (v, at) => {
+// The gateway's too: forwarding off. It turns forwarding on itself, for its two devices only, once its rules are in
+// (images/egress/entry.sh, p9m-forward), so that nothing is forwarded while they are not
+const sysctls: Field = (v, at) => {
   if (isEmpty(v)) return undefined
   if (!isObj(v)) throw new Refused('shape', at)
   for (const [key, value] of Object.entries(v)) {
-    if (!Object.prototype.hasOwnProperty.call(allowed, key) || typeof value !== 'string' || !allowed[key].includes(value)) throw new Refused('sysctl', `${at}.${key}`)
+    if (!Object.prototype.hasOwnProperty.call(SYSCTLS, key) || SYSCTLS[key] !== value) throw new Refused('sysctl', `${at}.${key}`)
   }
   return v
 }
-const sysctls = sysctlsOf(Object.fromEntries(Object.entries(SYSCTLS).map(([k, v]) => [k, [v]])))
-const gatewaySysctls = sysctlsOf(GATEWAY_SYSCTLS)
 
 /** A list of exactly these words (sorted), in any order, each read as Docker reads it. */
 const exactly = (words: string[], name: (w: unknown) => string, rule = 'gateway'): Field => (v, at) => {
@@ -274,7 +268,7 @@ const endpoints = (host: Host, gateway: Labels | null): Field => async (v, at) =
 
 /**
  * The egress gateway, a closed shape: what compose sends for exactly its service (cap_drop ALL; cap_add NET_ADMIN,
- * SETUID, SETGID; read_only; no-new-privileges; the two sysctls, forwarding on; its envoy.yaml bound read-only; its four addresses;
+ * SETUID, SETGID; read_only; no-new-privileges; the two sysctls; its envoy.yaml bound read-only; its four addresses;
  * restart unless-stopped; its sandbox's network and egress-net). Every other field is left out when empty and refused
  * when it holds anything: no command, user, health check, stdin, volume, tmpfs or host name of Purgatorium's choosing
  * runs or lands beside the gateway's rights.
@@ -315,8 +309,8 @@ async function checkGatewayCreate(body: Obj, labels: Labels, host: Host): Promis
       ReadonlyRootfs: oneOf(true),
       Sysctls: (v, at) => {
         if (isEmpty(v)) return undefined
-        if (!isObj(v) || Object.keys(v).sort().join() !== Object.keys(GATEWAY_SYSCTLS).sort().join()) throw new Refused('gateway', at)
-        return gatewaySysctls(v, at)
+        if (!isObj(v) || Object.keys(v).length !== Object.keys(SYSCTLS).length) throw new Refused('gateway', at)
+        return sysctls(v, at)
       },
       // Its capabilities are the host's own, not a VM's or a user namespace's
       Runtime: oneOf('runc'),

@@ -3,7 +3,7 @@ import { projectContainers } from '../docker'
 import { readSandboxFileIfAny, writeSandboxFileAtomic } from '../sandboxFs'
 import { sandboxDir } from '../sandboxPaths'
 import { serial } from './actions'
-import { GATEWAY_SERVICE, gatewayToCurrent } from './compose'
+import { GATEWAY_SERVICE } from './compose'
 import { applyMode, egressActive, gatewayOf } from './gateways'
 import { EGRESS_IMAGE } from './image'
 
@@ -31,19 +31,18 @@ export async function envoyBeforeStart(name: string): Promise<void> {
 /**
  * A compose file that still names an older gateway image (the start's migration left the sandbox for later: held for a
  * restore, locked, or the firewall pending) and no gateway container: compose would make it from that image, and the
- * Docker filter refuses a gateway on any image but EGRESS_IMAGE (isGateway). The file gets this release's image (and
- * the gateway's sysctls with it, gatewayToCurrent) first.
+ * Docker filter refuses a gateway on any image but EGRESS_IMAGE (isGateway). The file gets this release's image first.
  * A gateway container that is there is started as it is: the migration at Purgatorium's next start makes it anew.
  */
 async function gatewayImageBeforeStart(name: string): Promise<void> {
   const dir = sandboxDir(name)
   const text = dir ? readSandboxFileIfAny(dir, COMPOSE) : null
   if (text === null) return
-  const doc = yaml.load(text) as { services?: Record<string, Record<string, unknown> | null> } | null
+  const doc = yaml.load(text) as { services?: Record<string, { image?: unknown } | null> } | null
   const gateway = doc?.services?.[GATEWAY_SERVICE]
   if (!gateway || typeof gateway.image !== 'string' || gateway.image === EGRESS_IMAGE) return
   if ((await projectContainers(name)).some(c => c.service === GATEWAY_SERVICE)) return
-  gatewayToCurrent(gateway)
+  gateway.image = EGRESS_IMAGE
   writeSandboxFileAtomic(dir!, COMPOSE, yaml.dump(doc, { lineWidth: -1 }), 0o644)
   console.log(`[egress] ${name}: its gateway on ${EGRESS_IMAGE} before its start`)
 }

@@ -92,8 +92,7 @@ describe.each(runtimes.map(r => r.name))('withGateway: %s', rt => {
       cap_add: ['NET_ADMIN', 'SETUID', 'SETGID'],
       read_only: true,
       security_opt: ['no-new-privileges:true'],
-      // Forwarding on: it passes ping to the addresses its set holds, its rules nothing else
-      sysctls: { 'net.ipv4.ip_forward': '1', 'net.ipv6.conf.all.disable_ipv6': '1' },
+      sysctls: { 'net.ipv4.ip_forward': '0', 'net.ipv6.conf.all.disable_ipv6': '1' },
       environment: { SB_IP: '10.213.0.19', VIP: '10.213.0.17', OUT_IP: EGRESS_IP, OUT_VIA: VIA },
       volumes: [`${HOST_DIR}/envoy.yaml:/etc/p9m/envoy.yaml:ro`],
       networks: { default: { ipv4_address: '10.213.0.19', mac_address: GATEWAY_MAC }, 'egress-net': { ipv4_address: EGRESS_IP } },
@@ -122,12 +121,11 @@ describe.each(runtimes.map(r => r.name))('withGateway: %s', rt => {
     expect(nets.default).toEqual({ ...(fresh(rt).services.socat.networks as Record<string, Record<string, unknown>>).default, ipv4_address: '10.213.0.20' })
   })
 
-  it("every container on the sandbox's network and another one but the gateway forwards nothing (frps and socat here)", () => {
+  it("every container on the sandbox's network and another one forwards nothing (frps and socat here)", () => {
     const doc = gatewayed(rt)
     const both = Object.entries(doc.services).filter(([, s]) => netNames(s).includes('default') && netNames(s).length > 1).map(([n]) => n)
     expect(both.sort()).toEqual(['egress', 'frps', 'socat'])
-    // The gateway's rules forward ping to its set's addresses and nothing else (images/egress/entry.sh)
-    for (const n of both) expect(doc.services[n].sysctls?.['net.ipv4.ip_forward'], n).toBe(n === 'egress' ? '1' : '0')
+    for (const n of both) expect(doc.services[n].sysctls?.['net.ipv4.ip_forward'], n).toBe('0')
     for (const [n, s] of Object.entries(doc.services)) if (!both.includes(n)) expect(s.sysctls, n).toBeUndefined()
   })
 
