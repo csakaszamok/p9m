@@ -1672,10 +1672,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#to-0230-outgoing-traffic-through-a-gateway" class="md-nav__link">
+  <a href="#to-0231-outgoing-traffic-through-a-gateway" class="md-nav__link">
     <span class="md-ellipsis">
       
-        To 0.23.0: outgoing traffic through a gateway
+        To 0.23.1: outgoing traffic through a gateway
       
     </span>
   </a>
@@ -1886,10 +1886,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#to-0230-outgoing-traffic-through-a-gateway" class="md-nav__link">
+  <a href="#to-0231-outgoing-traffic-through-a-gateway" class="md-nav__link">
     <span class="md-ellipsis">
       
-        To 0.23.0: outgoing traffic through a gateway
+        To 0.23.1: outgoing traffic through a gateway
       
     </span>
   </a>
@@ -1991,16 +1991,16 @@
 
 
 <h1 id="upgrading">Upgrading<a class="headerlink" href="#upgrading" title="Permanent link">&para;</a></h1>
-<p>To this version, in the install directory (for another, change <code>v0.23.0</code>; the newest is on the <a href="https://github.com/csakaszamok/p9m/releases">releases page</a>):</p>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.23.0/docker-compose.yml
+<p>To this version, in the install directory (for another, change <code>v0.23.1</code>; the newest is on the <a href="https://github.com/csakaszamok/p9m/releases">releases page</a>):</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.23.1/docker-compose.yml
 docker<span class="w"> </span>compose<span class="w"> </span>pull<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
 </code></pre></div>
 <p>If <code>.env</code> sets <code>P9M_VERSION</code>, change or remove it. Each release's notes are in the <a href="https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md">changelog</a>.</p>
-<h2 id="to-0230-outgoing-traffic-through-a-gateway">To 0.23.0: outgoing traffic through a gateway<a class="headerlink" href="#to-0230-outgoing-traffic-through-a-gateway" title="Permanent link">&para;</a></h2>
-<p><strong>Read this before you upgrade.</strong> From 0.23.0 everything a sandbox sends out goes through a gateway beside it, and is let out only as its rules say (<a href="../egress/">Outgoing traffic</a>).</p>
+<h2 id="to-0231-outgoing-traffic-through-a-gateway">To 0.23.1: outgoing traffic through a gateway<a class="headerlink" href="#to-0231-outgoing-traffic-through-a-gateway" title="Permanent link">&para;</a></h2>
+<p><strong>Read this before you upgrade.</strong> From 0.23.1 everything a sandbox sends out goes through a gateway beside it, and is let out only as its rules say (<a href="../egress/">Outgoing traffic</a>).</p>
 <ul>
 <li><strong>Docker Engine 25.0 or newer is required: update Docker first, or the firewall stays off (a warning says so).</strong> On an older engine Purgatorium starts without it: no sandbox gets a gateway and nothing is moved, and the warning in its log at each start names the version it found.</li>
-<li><strong>Every sandbox is made anew once</strong>, at Purgatorium's first start of 0.23.0, as earlier network changes were: running programs stop and a running sandbox starts again at once (the containers in it start again only if they have a restart policy), a sleeping one stays asleep, a deep-sleeping one only gets its files rewritten. Volumes and files are kept. <strong>Each sandbox now takes its own <code>/28</code> from <code>SANDBOX_SUBNET_POOL</code></strong> (default <code>10.213.0.0/16</code>; until now only Kata sandboxes did): that range must not overlap Docker's address pools (<code>default-address-pools</code>, <code>10.64.0.0/12</code> as the install guide sets them), which <code>check-host.sh</code> checks. A sandbox whose image is older than foxglove 0.15.0 moves to its runtime's foxglove 0.15.0 image (<code>ghcr.io/csakaszamok/foxglove:0.15.0-sysbox</code>, <code>-sysbox-vm</code>, <code>-kata</code>, <code>-qemu</code>), which takes its route from the gateway. If it fails, the sandbox is put back as it was, and it is tried again at the next start.</li>
+<li><strong>Every sandbox is made anew once</strong>, at Purgatorium's first start of 0.23.1, as earlier network changes were: running programs stop and a running sandbox starts again at once (the containers in it start again only if they have a restart policy), a sleeping one stays asleep, a deep-sleeping one only gets its files rewritten. Volumes and files are kept. <strong>Each sandbox now takes its own <code>/28</code> from <code>SANDBOX_SUBNET_POOL</code></strong> (default <code>10.213.0.0/16</code>; until now only Kata sandboxes did): that range must not overlap Docker's address pools (<code>default-address-pools</code>, <code>10.64.0.0/12</code> as the install guide sets them), which <code>check-host.sh</code> checks. A sandbox whose image is older than foxglove 0.15.0 moves to its runtime's foxglove 0.15.0 image (<code>ghcr.io/csakaszamok/foxglove:0.15.0-sysbox</code>, <code>-sysbox-vm</code>, <code>-kata</code>, <code>-qemu</code>), which takes its route from the gateway. If it fails, the sandbox is put back as it was, and it is tried again at the next start.</li>
 <li><strong>Existing sandboxes go to monitor mode, with private addresses open:</strong> what works today goes on working, but for the never list, UDP other than DNS, and ping. Their <strong>Outgoing</strong> tab shows where each talks to; switching one to block mode ends the open private addresses.</li>
 <li><strong>New sandboxes start in block mode:</strong> only the base list gets out until the owner allows more. The admin can change the mode for new sandboxes on <strong>Settings → Outgoing traffic</strong>.</li>
 <li><strong>UDP (other than DNS) and ping stop working</strong> in every sandbox behind a gateway. For a sandbox that needs them, an admin opens its <strong>Outgoing</strong> tab and clicks <strong>No gateway</strong>: nothing it sends out is then filtered (its containers are made anew once more). <strong>Put behind a gateway</strong> brings it back.</li>
@@ -2029,7 +2029,7 @@ docker<span class="w"> </span>compose<span class="w"> </span>pull<span class="w"
 <li>
 <p><strong>Set <code>HOST_ADDRESSES</code></strong>: the host's own addresses, which only an admin lets a sandbox reach. Purgatorium learns them only from this setting: without it, an owner can allow the host's public address like any other. <code>bash setup.sh</code> in the install directory fills it in from the host's interfaces (it keeps every value you set); add a public address that no interface has (behind NAT) by hand. While it is empty, Purgatorium warns at each start.</p>
 </li>
-<li><strong>Run <code>./check-host.sh</code></strong> in the install directory before and after: the gateways need Docker Engine 25.0 or newer; it checks that <code>egress-net</code>'s range (<code>EGRESS_NET</code>, default <code>10.214.0.0/16</code>) is free on this host, that the host can make the sandboxes' <code>macvlan</code> networks, and <code>HOST_ADDRESSES</code>. If <code>10.214</code> is taken (a VPN, a LAN), set <code>EGRESS_NET</code> to a free <code>10.x</code> in <code>.env</code> before the upgrade. <strong>Set it before Purgatorium's first start of 0.23.0; changing it later is not supported</strong> (every gateway's address is fixed in its sandbox's compose file); Purgatorium warns at start when a gateway's address is outside it.</li>
+<li><strong>Run <code>./check-host.sh</code></strong> in the install directory before and after: the gateways need Docker Engine 25.0 or newer; it checks that <code>egress-net</code>'s range (<code>EGRESS_NET</code>, default <code>10.214.0.0/16</code>) is free on this host, that the host can make the sandboxes' <code>macvlan</code> networks, and <code>HOST_ADDRESSES</code>. If <code>10.214</code> is taken (a VPN, a LAN), set <code>EGRESS_NET</code> to a free <code>10.x</code> in <code>.env</code> before the upgrade. <strong>Set it before Purgatorium's first start of 0.23.1; changing it later is not supported</strong> (every gateway's address is fixed in its sandbox's compose file); Purgatorium warns at start when a gateway's address is outside it.</li>
 <li><strong>If Docker does not answer at Purgatorium's start</strong>, the firewall is not taken as off: no sandbox is made (<code>503</code>) until Purgatorium is restarted once Docker answers, and its log says so (<a href="../egress/#settings">the three states</a>).</li>
 <li><strong>To go back to 0.22</strong>, set <code>EGRESS_FIREWALL=off</code> and run <code>docker compose up -d</code> once first, so that every gateway is taken out: 0.22's Docker filter has no rule for them.</li>
 </ul>
