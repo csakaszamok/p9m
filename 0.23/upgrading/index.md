@@ -1,25 +1,25 @@
 # Upgrading
 
-To this version, in the install directory (for another, change `v0.23.1`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
+To this version, in the install directory (for another, change `v0.23.2`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.23.1/docker-compose.yml
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.23.2/docker-compose.yml
 docker compose pull && docker compose up -d
 ```
 
 If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in the [changelog](https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md).
 
-## To the gateway image `p9m-egress:0.1.0`
+## To 0.23.2: the gateway image `p9m-egress:0.1.0`
 
 From 0.23.0 or 0.23.1 nothing is to be done. The gateways' image goes by a version of its own from now on: it is `ghcr.io/csakaszamok/p9m-egress:0.1.0` (the same gateway as `1.0.0`, which stays published for 0.23.0 and 0.23.1). At Purgatorium's first start every sandbox's gateway is made anew once on it (pulled once): its open outgoing connections drop; the sandboxes themselves are not made anew, and a running one runs on. A sleeping sandbox's gateway is made anew stopped; a deep-sleeping one only gets its compose file rewritten. A held sandbox is moved at the next start, a locked one once it is unlocked; one of them started before that gets its gateway on the new image at that start.
 
-## To 0.23.1: outgoing traffic through a gateway
+## To 0.23.0: outgoing traffic through a gateway
 
-**Read this before you upgrade.** From 0.23.1 everything a sandbox sends out goes through a gateway beside it, and is let out only as its rules say ([Outgoing traffic](https://csakaszamok.github.io/p9m/0.23/egress/index.md)).
+**Read this before you upgrade.** From 0.23.0 everything a sandbox sends out goes through a gateway beside it, and is let out only as its rules say ([Outgoing traffic](https://csakaszamok.github.io/p9m/0.23/egress/index.md)).
 
 - **Docker Engine 25.0 or newer is required: update Docker first, or the firewall stays off (a warning says so).** On an older engine Purgatorium starts without it: no sandbox gets a gateway and nothing is moved, and the warning in its log at each start names the version it found.
 
-- **Every sandbox is made anew once**, at Purgatorium's first start of 0.23.1, as earlier network changes were: running programs stop and a running sandbox starts again at once (the containers in it start again only if they have a restart policy), a sleeping one stays asleep, a deep-sleeping one only gets its files rewritten. Volumes and files are kept. **Each sandbox now takes its own `/28` from `SANDBOX_SUBNET_POOL`** (default `10.213.0.0/16`; until now only Kata sandboxes did): that range must not overlap Docker's address pools (`default-address-pools`, `10.64.0.0/12` as the install guide sets them), which `check-host.sh` checks. A sandbox whose image is older than foxglove 0.15.0 moves to its runtime's foxglove 0.15.0 image (`ghcr.io/csakaszamok/foxglove:0.15.0-sysbox`, `-sysbox-vm`, `-kata`, `-qemu`), which takes its route from the gateway. If it fails, the sandbox is put back as it was, and it is tried again at the next start.
+- **Every sandbox is made anew once**, at Purgatorium's first start of 0.23.0, as earlier network changes were: running programs stop and a running sandbox starts again at once (the containers in it start again only if they have a restart policy), a sleeping one stays asleep, a deep-sleeping one only gets its files rewritten. Volumes and files are kept. **Each sandbox now takes its own `/28` from `SANDBOX_SUBNET_POOL`** (default `10.213.0.0/16`; until now only Kata sandboxes did): that range must not overlap Docker's address pools (`default-address-pools`, `10.64.0.0/12` as the install guide sets them), which `check-host.sh` checks. A sandbox whose image is older than foxglove 0.15.0 moves to its runtime's foxglove 0.15.0 image (`ghcr.io/csakaszamok/foxglove:0.15.0-sysbox`, `-sysbox-vm`, `-kata`, `-qemu`), which takes its route from the gateway. If it fails, the sandbox is put back as it was, and it is tried again at the next start.
 
 - **Existing sandboxes go to monitor mode, with private addresses open:** what works today goes on working, but for the never list, UDP other than DNS, and ping. Their **Outgoing** tab shows where each talks to; switching one to block mode ends the open private addresses.
 
@@ -61,7 +61,7 @@ From 0.23.0 or 0.23.1 nothing is to be done. The gateways' image goes by a versi
 
 - **Set `HOST_ADDRESSES`**: the host's own addresses, which only an admin lets a sandbox reach. Purgatorium learns them only from this setting: without it, an owner can allow the host's public address like any other. `bash setup.sh` in the install directory fills it in from the host's interfaces (it keeps every value you set); add a public address that no interface has (behind NAT) by hand. While it is empty, Purgatorium warns at each start.
 
-- **Run `./check-host.sh`** in the install directory before and after: the gateways need Docker Engine 25.0 or newer; it checks that `egress-net`'s range (`EGRESS_NET`, default `10.214.0.0/16`) is free on this host, that the host can make the sandboxes' `macvlan` networks, and `HOST_ADDRESSES`. If `10.214` is taken (a VPN, a LAN), set `EGRESS_NET` to a free `10.x` in `.env` before the upgrade. **Set it before Purgatorium's first start of 0.23.1; changing it later is not supported** (every gateway's address is fixed in its sandbox's compose file); Purgatorium warns at start when a gateway's address is outside it.
+- **Run `./check-host.sh`** in the install directory before and after: the gateways need Docker Engine 25.0 or newer; it checks that `egress-net`'s range (`EGRESS_NET`, default `10.214.0.0/16`) is free on this host, that the host can make the sandboxes' `macvlan` networks, and `HOST_ADDRESSES`. If `10.214` is taken (a VPN, a LAN), set `EGRESS_NET` to a free `10.x` in `.env` before the upgrade. **Set it before Purgatorium's first start of 0.23.0; changing it later is not supported** (every gateway's address is fixed in its sandbox's compose file); Purgatorium warns at start when a gateway's address is outside it.
 
 - **If Docker does not answer at Purgatorium's start**, the firewall is not taken as off: no sandbox is made (`503`) until Purgatorium is restarted once Docker answers, and its log says so ([the three states](https://csakaszamok.github.io/p9m/0.23/egress/#settings)).
 
