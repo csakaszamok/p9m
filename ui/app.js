@@ -1514,14 +1514,14 @@ async function egressAct(b, name) {
   if (!name) return
   const onPage = view === 'egress'
   const redraw = said => onPage ? loadEgressSettings(said) : loadEgress(name, said)
-  const t = b.dataset.host === undefined ? null : { host: b.dataset.host, ...(b.dataset.port ? { port: Number(b.dataset.port) } : {}) }
+  const t = b.dataset.host === undefined ? null : { host: b.dataset.host, ...(b.dataset.port ? { port: Number(b.dataset.port) } : {}), ...(b.dataset.ping === 'true' ? { ping: true } : {}) }
   const call = async (method, path, body) => {
     try {
       const r = await api(`${egressPath(name)}${path}`, { method, body: JSON.stringify(body) })
       await redraw(r.warning ? { warning: r.warning } : {})
     } catch (e) { await redraw({ error: e.message }) }
   }
-  const allowing = (body, hour, privateName = false) => egressDialog(P9mEgress.allowDialog(body, { hour, privateName }), 'Allow', async f => {
+  const allowing = (body, hour, privateName = false, admin = false) => egressDialog(P9mEgress.allowDialog(body, { hour, privateName, admin }), 'Allow', async f => {
     const out = P9mEgress.allowBody(f)
     if (out.error) return out.error
     await api(`${egressPath(name)}/entries`, { method: 'POST', body: JSON.stringify(out) })
@@ -1536,7 +1536,18 @@ async function egressAct(b, name) {
       if (t.port !== undefined && !privateName) return call('POST', '/entries', { entries: [t], ...(hour ? { for: '1h' } : {}) })
       return allowing(t, hour, privateName)
     }
-    case 'add': return allowing(null, false)
+    // An admin may make it a ping entry (the view's may.admin)
+    case 'add': return allowing(null, false, false, egressShown.name === name && egressShown.view?.may?.admin === true)
+    case 'ping': {
+      // An admin's Allow ping on a dropped ping line: its names, else its address; asked first, for good or 1 hour
+      const hosts = P9mEgress.pingHosts(b.dataset.names)
+      if (!hosts.length) return
+      return egressDialog(P9mEgress.pingDialog(hosts), 'Allow ping', async f => {
+        const body = P9mEgress.pingBody(f, hosts)
+        await api(`${egressPath(name)}/entries`, { method: 'POST', body: JSON.stringify(body) })
+        await redraw({ note: `Allowed: ${body.entries.map(P9mEgress.target).join(', ')}` })
+      })
+    }
     case 'refuse': return call('POST', '/refuse', t)
     case 'remove': return call('DELETE', '/entries', t)
     case 'ask': return redraw({ note: P9mEgress.ASK_TEXT })

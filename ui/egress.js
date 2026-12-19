@@ -15,7 +15,7 @@
   }
   const MODE_TEXT = {
     block: 'Block: only what is allowed gets out (the list below and the base list); the rest is refused and waits here.',
-    monitor: 'Monitor: every connection gets out but to private addresses, and is listed here. Ping and UDP (other than DNS) do not get out, in either mode.',
+    monitor: 'Monitor: every connection gets out but to private addresses, and is listed here. Ping gets out only to what an admin allowed ping to, UDP (other than DNS) never, in either mode.',
   }
   const ASK_TEXT = 'Only an admin can allow this address (a private one, or one on the never list). Ask your admin: they see it in their list of what waits for an admin.'
   const REASON = 200
@@ -26,8 +26,9 @@
   const PRIVATE_RANGES = ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12',
     '192.0.0.0/24', '192.168.0.0/16', '198.18.0.0/15', '224.0.0.0/4', '240.0.0.0/4']
 
-  const target = t => t.port === undefined || t.port === null ? String(t.host) : `${t.host}:${t.port}`
-  const keyOf = t => `${t.host}|${t.port ?? ''}`
+  /** A target as text; a ping entry (ping: true, an admin's) as ping and its host */
+  const target = t => t.ping ? `ping ${t.host}` : t.port === undefined || t.port === null ? String(t.host) : `${t.host}:${t.port}`
+  const keyOf = t => `${t.ping ? 'ping|' : ''}${t.host}|${t.port ?? ''}`
   /** An IPv4 address (a range: its first) as a number, or null */
   function ipv4(host) {
     const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/\d{1,2})?$/.exec(String(host))
@@ -58,7 +59,7 @@
   const hostHtml = text => esc(text).replace(/([.-])/g, '$1<wbr>')
   /** A number that a poll changes in place (ui/app.js): its cell keyed by the line and the field */
   const live = (key, text) => `<span data-egress-live="${esc(key)}">${esc(text)}</span>`
-  const attrs = t => `data-host="${esc(t.host)}"${t.port === undefined || t.port === null ? '' : ` data-port="${esc(t.port)}"`}`
+  const attrs = t => `data-host="${esc(t.host)}"${t.port === undefined || t.port === null ? '' : ` data-port="${esc(t.port)}"`}${t.ping ? ' data-ping="true"' : ''}`
   /** sandbox: on the admin's page, the line's (a name SANDBOX matched); in a panel, the one shown */
   const button = (act, t, label, cls = 'link', sandbox = null, extra = '') => `<button type="button" class="${cls}"${sandbox ? ` data-sandbox="${esc(sandbox)}"` : ''} data-egress-act="${act}"${t ? ` ${attrs(t)}` : ''}${extra}>${label}</button>`
 
@@ -98,7 +99,7 @@
       const min = Math.max(1, Math.ceil((Date.parse(until) - (ctx.now ?? Date.now())) / 60000))
       return min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min left` : `${plural(min, 'minute')} left`
     }
-    const rows = v.entries.map(e => `<tr><td class="egress-host"><code>${hostHtml(target(e))}</code>${e.port === undefined ? ' <span class="muted">ports 80 and 443</span>' : ''}</td>
+    const rows = v.entries.map(e => `<tr><td class="egress-host"><code>${hostHtml(target(e))}</code>${e.port === undefined && !e.ping ? ' <span class="muted">ports 80 and 443</span>' : ''}</td>
       <td class="muted">${e.until ? live(`e|${keyOf(e)}|${e.by_admin ? 'admin' : 'own'}|left`, left(e.until)) : 'until removed'}${e.by_admin ? ' · by an admin' : ''}</td>
       <td class="egress-acts">${v.may.change && (!e.by_admin || v.may.admin) ? button('remove', e, 'Remove', 'link danger-link') : ''}</td></tr>`)
     const base = v.base_list
@@ -125,14 +126,22 @@
     const named = names.length > 2 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(', ')
     return `${what} → ${named ? `${named} (${x.address})` : x.address}`
   }
-  /** What the gateway dropped by its own rules (GET's dropped): nothing allows it; empty or not read, no section */
+  /** What an admin's Allow ping on a dropped ping line allows: the names looked up for its address, else the address */
+  const pingTargets = x => Array.isArray(x.names) && x.names.length ? x.names.map(String) : [String(x.address)]
+  /** A dropped ping an admin may allow: to a public address (nothing allows ping to a private one) */
+  const pingable = (x, may) => may.admin && may.change && x.protocol === 'icmp' && ipv4(x.address) !== null && !isPrivate(x.address)
+  /**
+   * What the gateway dropped by its own rules (GET's dropped): ping passes only to what an admin allowed ping to (an
+   * admin gets Allow ping on a ping line), UDP and other protocols never; empty or not read, no section
+   */
   function droppedSection(v, ctx) {
     if (!Array.isArray(v.dropped) || !v.dropped.length) return ''
-    const rows = v.dropped.map(x => `<tr><td class="egress-host"><code>${hostHtml(droppedText(x))}</code></td><td class="num">${live(`${droppedKey(x)}|count`, `${Number(x.count)}×`)}</td><td class="muted">${live(`${droppedKey(x)}|last`, ago(x.last, ctx.now))}</td></tr>`)
+    const allowPing = x => pingable(x, v.may) ? `<button type="button" class="link" data-egress-act="ping" data-names="${esc(pingTargets(x).join(','))}">Allow ping</button>` : ''
+    const rows = v.dropped.map(x => `<tr><td class="egress-host"><code>${hostHtml(droppedText(x))}</code></td><td class="num">${live(`${droppedKey(x)}|count`, `${Number(x.count)}×`)}</td><td class="muted">${live(`${droppedKey(x)}|last`, ago(x.last, ctx.now))}</td><td class="egress-acts">${allowPing(x)}</td></tr>`)
     const off = v.may.admin
-      ? `<p class="muted">Needs ping or UDP? ${button('to-firewall', null, 'Firewall off', 'link')}, below: then nothing it sends out is filtered.</p>`
-      : '<p class="muted">Only an admin can turn the firewall off for a sandbox that needs them.</p>'
-    return `<h3>Dropped by the firewall (24 hours)</h3><p class="muted">Ping and UDP (other than DNS) never pass the firewall, in either mode: these were dropped, and allowing an address does not let them out.</p>${off}<table class="panel-table egress-table"><tbody>${rows.join('')}</tbody></table>`
+      ? `<p class="muted">Allow ping on a ping line allows ping to its names (or its address). Needs UDP? ${button('to-firewall', null, 'Firewall off', 'link')}, below: then nothing it sends out is filtered.</p>`
+      : '<p class="muted">Only an admin can allow ping, or turn the firewall off for a sandbox that needs UDP.</p>'
+    return `<h3>Dropped by the firewall (24 hours)</h3><p class="muted">Ping passes the firewall only to what an admin allowed ping to; UDP (other than DNS) and other protocols never pass, in either mode. These were dropped.</p>${off}<table class="panel-table egress-table"><tbody>${rows.join('')}</tbody></table>`
   }
 
   function modeSection(v) {
@@ -157,7 +166,7 @@
     const label = busy ? gatewayConfirm('', on).busy : on ? 'Firewall on' : 'Firewall off'
     const button = `<button type="button"${on ? '' : ' class="danger"'} data-egress-act="gateway" data-on="${on}"${busy ? ' disabled' : ''}>${esc(label)}</button>`
     return on ? `<div class="actions">${button}</div>`
-      : `<h3>Firewall</h3><p class="muted">Ping and UDP (other than DNS) never get out through the firewall. For a sandbox that needs them, turn its firewall off: then nothing it sends out is filtered or counted.</p><div class="actions">${button}</div>`
+      : `<h3>Firewall</h3><p class="muted">UDP (other than DNS) never gets out through the firewall, ping only to what an admin allowed ping to. For a sandbox that needs more, turn its firewall off: then nothing it sends out is filtered or counted.</p><div class="actions">${button}</div>`
   }
   /** The confirmation before No gateway (on: false) or Put behind a gateway (on: true): what is lost, what restarts */
   function gatewayConfirm(short, on) {
@@ -197,7 +206,7 @@
       (v.dropped ?? []).map(x => [droppedKey(x), x.names ?? []])])
   }
   /** A control of the tab, the same over a redraw: its act and what it acts on (a dataset) */
-  const controlKey = d => [d.egressAct, d.sandbox, d.host, d.port, d.mode].map(x => x ?? '').join('|')
+  const controlKey = d => [d.egressAct, d.sandbox, d.host, d.port, d.mode, d.ping, d.names].map(x => x ?? '').join('|')
 
   /**
    * Make these the allow list: each destination on its port. allow: what will be allowed; admin: what only an admin
@@ -257,23 +266,37 @@
   /**
    * The Allow dialog's fields. t: the waiting line ({host, port?}), or null for + Add (the host to type). privateName:
    * an admin allowing a name refused as private, whose entry opens what the name resolves to (decide.ts, step 2).
+   * admin: + Add by an admin, who may make it a ping entry instead.
    */
-  function allowDialog(t, { hour = false, privateName = false } = {}) {
+  function allowDialog(t, { hour = false, privateName = false, admin = false } = {}) {
     const what = t
       ? `<p><code>${esc(target(t))}</code></p><input type="hidden" name="host" value="${esc(t.host)}">${t.port === undefined || t.port === null ? '' : `<input type="hidden" name="port" value="${esc(t.port)}">`}`
       : '<label>Name, address or range<input name="host" required maxlength="300" placeholder="api.example.com, *.example.com, 203.0.113.0/24" autocomplete="off" spellcheck="false"></label>'
     const port = t && t.port !== undefined && t.port !== null ? '<p class="muted">That port only.</p>'
       : '<label>Port <small class="muted">empty: 80 and 443</small><input name="port" type="number" min="1" max="65535" value="" placeholder="80 and 443" inputmode="numeric"></label>'
     const note = t && privateName ? `<p class="muted">An admin's entry for a name opens whatever private address this name resolves to, now or later, on this port${t.port === undefined || t.port === null ? ' (80 and 443)' : ''}.</p>` : ''
-    return `<h2>${t ? 'Allow' : 'Allow an address'}</h2>${what}${port}${note}<div class="egress-for">${radio('', 'Until removed', !hour)}${radio('1h', 'For 1 hour', hour)}</div>`
+    const ping = !t && admin ? '<label class="check"><input type="checkbox" name="ping" value="true"> Ping only <small class="muted">ping to this name, *.name or address passes, no connection; no port; only an admin allows it</small></label>' : ''
+    return `<h2>${t ? 'Allow' : 'Allow an address'}</h2>${what}${port}${ping}${note}<div class="egress-for">${radio('', 'Until removed', !hour)}${radio('1h', 'For 1 hour', hour)}</div>`
   }
+  /** The hosts of an Allow ping button (data-names): names, or an address */
+  const pingHosts = names => String(names ?? '').split(',').map(h => h.trim()).filter(Boolean)
+  /** Allow ping on a dropped line: what it allows, for good or 1 hour */
+  function pingDialog(hosts, { hour = false } = {}) {
+    return `<h2>Allow ping</h2><ul class="egress-confirm">${hosts.map(h => `<li><code>${hostHtml(`ping ${h}`)}</code></li>`).join('')}</ul>
+      <p class="muted">Ping from this sandbox to ${hosts.length === 1 ? 'it' : 'them'} passes the firewall (to a name: the public addresses its lookups give); it opens no connection.</p>
+      <div class="egress-for">${radio('', 'Until removed', !hour)}${radio('1h', 'For 1 hour', hour)}</div>`
+  }
+  /** The Allow ping dialog's fields as POST /sandboxes/:name/egress/entries takes them */
+  const pingBody = (f, hosts) => ({ entries: hosts.map(host => ({ host, ping: true })), ...(f.for === '1h' ? { for: '1h' } : {}) })
   /** The dialog's fields as POST /sandboxes/:name/egress/entries takes them, or what is wrong. */
   function allowBody(f) {
     const host = String(f.host ?? '').trim()
     if (!host) return { error: 'Give a name, an address or a range' }
     const p = String(f.port ?? '').trim()
+    const forHour = f.for === '1h' ? { for: '1h' } : {}
+    if (f.ping === 'true' || f.ping === true) return p ? { error: 'Ping has no port: leave the port empty' } : { entries: [{ host, ping: true }], ...forHour }
     if (p && !(/^\d{1,5}$/.test(p) && Number(p) >= 1 && Number(p) <= 65535)) return { error: 'The port is a number from 1 to 65535, or empty for 80 and 443' }
-    return { entries: [{ host, ...(p ? { port: Number(p) } : {}) }], ...(f.for === '1h' ? { for: '1h' } : {}) }
+    return { entries: [{ host, ...(p ? { port: Number(p) } : {}) }], ...forHour }
   }
   /** Make these the allow list: what will be allowed, and what only an admin can, before anything is saved. */
   function listDialog(plan) {
@@ -400,7 +423,7 @@
   const settingsBody = f => ({ base: listOf(f.base), never: listOf(f.never), new_mode: f.new_mode === 'monitor' ? 'monitor' : 'block', owners_may_monitor: f.owners_may_monitor === 'on' || f.owners_may_monitor === true })
   const savedNote = failed => failed.length ? `Saved. These gateways could not be told yet: ${failed.map(f => `${f.sandbox} (${f.error})`).join(', ')}` : 'Saved.'
 
-  const api = { FILTERED, MODE_TEXT, gatewayConfirm, PRIVATE_RANGES, shapeOf, controlKey, listPlan, saveList, listSaved, listNote, noticePlan, ASK_TEXT, SANDBOX, isPrivate, target, egressTab, allowDialog, allowBody, listDialog, waitingMark, counts, grown, noticeKeeper, noticeHtml, adminWaiting, firewallNote, settingsForm, settingsBody, savedNote }
+  const api = { FILTERED, MODE_TEXT, gatewayConfirm, PRIVATE_RANGES, shapeOf, controlKey, listPlan, saveList, listSaved, listNote, noticePlan, ASK_TEXT, SANDBOX, isPrivate, target, egressTab, allowDialog, allowBody, pingDialog, pingBody, pingHosts, listDialog, waitingMark, counts, grown, noticeKeeper, noticeHtml, adminWaiting, firewallNote, settingsForm, settingsBody, savedNote }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mEgress = api
 })(typeof window !== 'undefined' ? window : globalThis)
