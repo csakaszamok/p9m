@@ -916,6 +916,29 @@ describe('how long the create took', () => {
   })
 })
 
+describe('while it wakes', () => {
+  const since = Date.parse('2026-10-04T14:59:53Z') // 7 s before ctx.now
+  const asleep = { status: 'exited', wake_s: { sleep: 12, deep_sleep: 48 } }
+  it('the row: a stopwatch from the click, and how long its wakes from that state usually take', () => {
+    expect(P.wakingHtml(asleep, since, { now: ctx.now })).toBe(`waking… <span data-since="${since}">0:07</span> (usually ~12 s)`)
+    expect(P.wakingHtml({ ...asleep, status: 'created' }, since, { now: ctx.now })).toContain('(usually ~12 s)')
+    expect(P.wakingHtml({ ...asleep, status: 'deep_sleep' }, since, { now: ctx.now })).toContain('(usually ~48 s)')
+    expect(P.wakingHtml({ status: 'deep_sleep', wake_s: { deep_sleep: 65 } }, since, { now: ctx.now })).toContain('(usually ~1 min 5 s)')
+  })
+  it('not measured yet from that state: the stopwatch alone', () => {
+    expect(P.wakingHtml({ status: 'exited' }, since, { now: ctx.now })).toBe(`waking… <span data-since="${since}">0:07</span>`)
+    expect(P.wakingHtml({ status: 'deep_sleep', wake_s: { sleep: 12 } }, since, { now: ctx.now })).toBe(`waking… <span data-since="${since}">0:07</span>`)
+  })
+  it('the panel: the deep-sleep hint when there is no average', () => {
+    expect(P.wakingHtml({ status: 'deep_sleep' }, since, { now: ctx.now, panel: true })).toBe(`waking… <span data-since="${since}">0:07</span> (from deep sleep this takes up to a minute)`)
+    expect(P.wakingHtml(asleep, since, { now: ctx.now, panel: true })).toBe(`waking… <span data-since="${since}">0:07</span> (usually ~12 s)`)
+  })
+  it('a value that is not a number is not shown', () => {
+    expect(P.wakingHtml({ status: 'exited', wake_s: { sleep: '<b>9</b>' } }, since, { now: ctx.now })).not.toContain('<b>')
+    expect(P.wakingHtml({ status: 'exited', wake_s: { sleep: '<b>9</b>' } }, since, { now: ctx.now })).not.toContain('usually')
+  })
+})
+
 describe('vanished: the sandbox shown in the drawer is gone from the list (archived elsewhere)', () => {
   const list = [{ name: 'p9m-a' }]
   it('gone: not in the list, not being created', () => {
@@ -1308,5 +1331,16 @@ describe('a locked sandbox', () => {
   it('the list finds it by "locked"', () => {
     expect(P.matchesFilter({ ...asleep, locked: lock }, 'locked')).toBe(true)
     expect(P.matchesFilter(asleep, 'locked')).toBe(false)
+  })
+})
+
+describe('panelKey: what the panel is drawn from', () => {
+  const base = { name: 'p9m-a', status: 'running', stops_at: '2026-12-19T18:11:33.000Z', stops_in: 1200, usage: { cpu: 1 } }
+  it('does not change when a kept-alive session moves the sleep time, or the use changes', () => {
+    expect(P.panelKey({ ...base, stops_at: '2026-12-19T18:11:53.000Z', stops_in: 1220, usage: { cpu: 9 } })).toBe(P.panelKey(base))
+  })
+  it('changes when the countdown starts or stops, and when anything else changes', () => {
+    expect(P.panelKey({ ...base, stops_at: null, stops_in: undefined })).not.toBe(P.panelKey(base))
+    expect(P.panelKey({ ...base, status: 'exited' })).not.toBe(P.panelKey(base))
   })
 })

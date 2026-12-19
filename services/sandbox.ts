@@ -55,6 +55,7 @@ import { MOVE_FILE, writeState } from './egress/state'
 import { settings as egressSettings } from './egress/settings'
 import { forget as forgetSeen } from './egress/seen'
 import { envoyBeforeStart } from './egress/beforeStart'
+import { timedWake, forgetWakeTimes } from './wakeTimes'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
 const HOST_KEY_FILES = ['ed25519', 'ecdsa', 'rsa'].flatMap(t => [`ssh_host_${t}_key`, `ssh_host_${t}_key.pub`])
@@ -634,7 +635,7 @@ export const sandboxService = {
       try {
         if (opts.sleep) await this.stopSandbox(opts.sleep)
         refuseIfRemoving(name) // a delete since
-        await startContainers(name, sandbox.status)
+        await timedWake(name, sandbox.status === 'deep_sleep' ? 'deep_sleep' : 'sleep', () => startContainers(name, sandbox.status))
       } finally { slot.release() }
       markWoken(name)
       openSleepSession(name)
@@ -778,6 +779,7 @@ async function removeLive(name: string, dir: string, volumes: string[]): Promise
   forgetSandboxDir(name)
   // After its directory: a note of its gateway's arriving meanwhile would otherwise keep what it saw
   forgetSeen(name)
+  forgetWakeTimes(name)
   forgetGateways()
 }
 

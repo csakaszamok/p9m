@@ -3,7 +3,7 @@ import path from 'path'
 import { writeSandboxFileAtomic } from '../sandboxFs'
 import { SANDBOX_NAME, sandboxDir } from '../sandboxPaths'
 import { PRIVATE_RANGES, inRanges, isAddress, normalName, parseTarget, type Target } from './addresses'
-import { onNeverList, privateTarget, targetAllowed, type Known, type Policy, type Reason } from './decide'
+import { decideName, onNeverList, privateTarget, targetAllowed, type Known, type Policy, type Reason } from './decide'
 import { forgetBlocked, noteBlocked } from './audit'
 import { policyOf } from './settings'
 
@@ -418,6 +418,15 @@ export function hide(name: string, t: Target): void {
   dirty.add(name)
 }
 
+/**
+ * A refused lookup waits as the name alone, without a port (dns.ts): it is answered once an entry names it on any
+ * port (decideName), while targetAllowed reads a line without a port as 80 and 443 both, which one entry for
+ * prog.hu:443 does not cover. A connection's line always has its port; a pattern or an address is never a lookup.
+ */
+function lookupAllowed(t: Target, policy: Policy, now: number): boolean {
+  return t.port === undefined && !isAddress(t.host) && !t.host.startsWith('*.') && decideName(t.host, policy, new Date(now))
+}
+
 /** After a change of the rules: the lines they now allow leave the list (a folded line, only when its pattern is allowed). */
 export function dropAllowed(name: string): void {
   const r = recordOf(name)
@@ -427,7 +436,7 @@ export function dropAllowed(name: string): void {
   let dropped = false
   for (const [k, w] of [...r.waiting]) {
     const t: Target = { host: w.host, ...(w.port !== undefined ? { port: w.port } : {}) }
-    if (targetAllowed(t, policy, new Date(now), knownOf(r, t, now))) { dropLine(r, k); dropped = true }
+    if (targetAllowed(t, policy, new Date(now), knownOf(r, t, now)) || lookupAllowed(t, policy, now)) { dropLine(r, k); dropped = true }
   }
   if (dropped) dirty.add(name)
 }

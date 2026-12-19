@@ -23,6 +23,15 @@ describe('GET /sandboxes', () => {
     expect(body[0].name).toBe('user1')
   })
 
+  it('wake_s: the mean of its last wakes (wakeTimes.ts), only once one was measured', async () => {
+    const { recordWake, forgetWakeTimes } = await import('../../../services/wakeTimes')
+    const list = async () => (await (await handler(new Request('http://localhost/sandboxes', { headers: { Authorization: 'Bearer admin-secret' } }))).json())[0]
+    expect((await list()).wake_s).toBeUndefined()
+    recordWake('user1', 'deep_sleep', 20000)
+    expect((await list()).wake_s).toEqual({ deep_sleep: 20 })
+    forgetWakeTimes('user1')
+  })
+
   it('returns 401 without token', async () => {
     const res = await handler(new Request('http://localhost/sandboxes'))
     expect(res.status).toBe(401)

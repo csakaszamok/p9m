@@ -372,6 +372,82 @@ describe('migrateEgress', () => {
     expect(docOf('p9m-a').services.egress.image).toBe(EGRESS_IMAGE)
   })
 
+  describe('the gateway on the image of 0.23.0/0.23.1 (p9m-egress:1.0.0)', () => {
+    const PREVIOUS = 'ghcr.io/csakaszamok/p9m-egress:1.0.0'
+    /** A sandbox behind its gateway as 0.23.1 made it: the same file, its gateway on PREVIOUS */
+    async function onPrevious(name: string, files: Record<string, string> = {}): Promise<string> {
+      put(name, rendered('sysbox', name, NEW))
+      await m.migrateEgress()
+      const text = fileOf(composeOf(name)).split(EGRESS_IMAGE).join(PREVIOUS)
+      put(name, text, files)
+      steps.length = 0
+      return text
+    }
+    /** The file as it was, but for the gateway's image */
+    const withImage = (text: string, image: string) => {
+      const doc = yaml.load(text) as { services: Record<string, { image?: string }> }
+      doc.services.egress.image = image
+      return doc
+    }
+
+    it('planOf: the image plan, from the file as it is; on EGRESS_IMAGE nothing', async () => {
+      const text = await onPrevious('p9m-a')
+      expect(m.planOf(text, stateOf('p9m-a'), ON)).toEqual({ kind: 'image', text })
+      expect(m.planOf(text.split(PREVIOUS).join(EGRESS_IMAGE), stateOf('p9m-a'), ON)).toEqual({ kind: 'none' })
+      // Off, or No gateway in its rules: taken off, whatever its image
+      expect(m.planOf(text, stateOf('p9m-a'), { firewall: false, active: true })).toMatchObject({ kind: 'remove' })
+      expect(m.planOf(text, { ...stateOf('p9m-a')!, gateway: false }, ON)).toMatchObject({ kind: 'remove' })
+      // Pending (not on egress-net): left as it is
+      expect(m.planOf(text, stateOf('p9m-a'), { firewall: true, active: false })).toEqual({ kind: 'none' })
+    })
+
+    it('running: only the gateway service\'s image changes in the file, only its container is made anew', async () => {
+      const text = await onPrevious('p9m-a')
+      const rules = fileOf(path.join(dirOf('p9m-a'), EGRESS_FILE))
+      states.set('p9m-a', state('running'))
+      vi.mocked(markWoken).mockClear()
+      expect(await m.migrateEgress()).toEqual(['p9m-a'])
+      expect(yaml.load(fileOf(composeOf('p9m-a')))).toEqual(withImage(text, EGRESS_IMAGE))
+      // Not down, not up: the sandbox's container runs on
+      expect(steps).toEqual(['up-service:p9m-a:egress:start'])
+      expect(markWoken).not.toHaveBeenCalled()
+      expect(fileOf(path.join(dirOf('p9m-a'), EGRESS_FILE))).toBe(rules)
+      expect(there('p9m-a', MOVE_FILE)).toBe(false)
+      expect(log).toHaveBeenCalledWith(`[egress] p9m-a: its gateway on ${EGRESS_IMAGE}`)
+      // Done once: the next start finds nothing to do
+      steps.length = 0
+      expect(await m.migrateEgress()).toEqual([])
+      expect(steps).toEqual([])
+    })
+
+    it('stopped: the file rewritten, its gateway made anew without being started; the sandbox stays as it is', async () => {
+      const text = await onPrevious('p9m-a')
+      states.set('p9m-a', state('exited'))
+      expect(await m.migrateEgress()).toEqual(['p9m-a'])
+      expect(yaml.load(fileOf(composeOf('p9m-a')))).toEqual(withImage(text, EGRESS_IMAGE))
+      // Not up, not create: nothing of it is started
+      expect(steps).toEqual(['up-service:p9m-a:egress:no-start'])
+    })
+
+    it('in deep sleep: only the file, its next wake makes the gateway on EGRESS_IMAGE', async () => {
+      const text = await onPrevious('p9m-a')
+      expect(await m.migrateEgress()).toEqual(['p9m-a'])
+      expect(yaml.load(fileOf(composeOf('p9m-a')))).toEqual(withImage(text, EGRESS_IMAGE))
+      expect(steps).toEqual([])
+    })
+
+    it('held for a restore, or locked: left on its image at the start; moved once unlocked', async () => {
+      const held = await onPrevious('p9m-a', { 'hold.json': JSON.stringify({ reason: 'restore', since: 'x', wasRunning: false, wakeAfter: false, failed: 'Purgatorium was stopped meanwhile' }) })
+      const locked = await onPrevious('p9m-b', { 'lock.json': JSON.stringify({ by: 'alice@example.com', role: 'user', at: '2026-12-17T00:00:00Z' }) })
+      expect(await m.migrateEgress()).toEqual([])
+      expect(fileOf(composeOf('p9m-a'))).toBe(held)
+      expect(fileOf(composeOf('p9m-b'))).toBe(locked)
+      fs.rmSync(path.join(dirOf('p9m-b'), 'lock.json'))
+      expect(await m.migrateEgressOf('p9m-b')).toBe(true)
+      expect(docOf('p9m-b').services.egress.image).toBe(EGRESS_IMAGE)
+    })
+  })
+
   it("a sandbox already behind its gateway: its Envoy file written again as the rules make it, nothing else", async () => {
     put('p9m-a', rendered('sysbox', 'p9m-a', NEW))
     await m.migrateEgress()

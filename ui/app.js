@@ -85,7 +85,7 @@ let sandboxes = []
 let selected = null
 // Being created from this page: name → when it was asked for (ms), for its stopwatch
 const pending = new Map()
-let renderedName = null, renderedJSON = null
+let renderedName = null, renderedJSON = null, renderedTimes = {}
 
 function filtered() {
   // An admin's /sandboxes response includes everyone's sandboxes; "My
@@ -115,7 +115,7 @@ function drawRows() {
       <td><strong>${esc(shortName(s.name))}</strong></td>
       ${view === 'all' ? `<td>${esc(s.owner === 'admin' ? 'admin API' : s.owner)}</td>` : ''}
       <td>${busy.has(s.name)
-        ? `<span class="status starting">${esc(ACTIONS[busy.get(s.name)].row)}</span>`
+        ? `<span class="status starting">${waking.has(s.name) ? P9mPanel.wakingHtml(waking.get(s.name).from, waking.get(s.name).since) : esc(ACTIONS[busy.get(s.name)].row)}</span>`
         : `<span class="status ${esc(statusClass(s))}">${esc(s.start_error ? 'failed to start' : statusLabel(s.status))}</span>${pending.has(s.name) ? ` ${P9mPanel.stopwatch(pending.get(s.name))}` : ''}`}${s.apps_stale ? (s.starting ? ` <span class="muted" title="${esc(P9mPanel.STARTING_APPS)}">⏳</span><span class="sr-only">${esc(P9mPanel.STARTING_APPS)}</span>`
           : ` <span class="warn" title="${esc(P9mPanel.STALE_APPS)}">⚠</span><span class="sr-only">${esc(P9mPanel.STALE_APPS)}</span>`) : ''}${s.locked ? ` ${P9mPanel.lockMark(s)}` : ''}${P9mPanel.backupMark(s)}${P9mEgress.waitingMark(s)}</td>
       <td>${sleepCell(s)}</td>
@@ -701,10 +701,17 @@ async function showPanel(name) {
   let s
   try { s = await api(`/sandboxes/${encodeURIComponent(name)}`) } catch (e) { panel.innerHTML = `<p class="error">${esc(e.message)}</p>`; renderedJSON = null; return }
   if (selected !== name) return
-  // Compare without the seconds left and the CPU/memory use, and when the Claude login was looked for, which change on every poll: re-render only when something else changed
-  const sJSON = JSON.stringify({ ...s, stops_in: undefined, deep_sleep_in: undefined, usage: undefined, claude_login: s.claude_login?.stored })
+  // Re-render only when something else changed than what changes on every poll (P9mPanel.panelKey)
+  const sJSON = P9mPanel.panelKey(s)
   s = onLocalClock(s)
+  const times = { stops_at: s.stops_at, deep_sleep_at: s.deep_sleep_at }
   if (renderedName === name && renderedJSON === sJSON) {
+    // Its countdowns move to the new times in place (the second tick counts from there)
+    for (const el of panel.querySelectorAll('[data-until]')) {
+      if (renderedTimes.stops_at && el.dataset.until === renderedTimes.stops_at) el.dataset.until = times.stops_at
+      else if (renderedTimes.deep_sleep_at && el.dataset.until === renderedTimes.deep_sleep_at) el.dataset.until = times.deep_sleep_at
+    }
+    renderedTimes = times
     const cell = panel.querySelector('[data-resources]') // only the use changed: update just its meters
     if (cell) cell.innerHTML = P9mPanel.resourcesTable(s)
     if (panelTab === 'settings') void loadBackups(name)
@@ -713,6 +720,7 @@ async function showPanel(name) {
   }
   renderedName = name
   renderedJSON = sJSON
+  renderedTimes = times
   panel.innerHTML = P9mPanel.renderPanel(s, { isAdmin, me, shortName, tab: panelTab, protocol: location.protocol, simple: simpleView(), docker: s.docker !== false, apps: s.app_source })
   if (s.app_source === 'declared') void loadPorts(name)
   if (panelTab === 'registry') void loadRegistry(name)
@@ -720,7 +728,7 @@ async function showPanel(name) {
   if (panelTab === 'files') void loadFiles(name)
   if (panelTab === 'settings') { void loadBackups(name); void loadActivity(name) }
   if (panelTab === 'egress') void loadEgress(name)
-  if (busy.has(name)) markBusy(panel, busy.get(name))
+  if (busy.has(name)) markBusy(panel, busy.get(name), name)
 }
 
 // The lifecycle actions, in the words of the lifecycle: sleep, deep sleep, wake, archive.
@@ -734,8 +742,8 @@ const ACTIONS = {
   unlock: { label: 'Unlock', busy: 'Unlocking…', status: 'unlocking…', row: 'unlocking…' },
   'remove-claude-login': { label: 'Remove…', busy: 'Removing…', status: 'removing the Claude login…', row: 'removing the Claude login…' },
   // The Outgoing tab's, an admin's: its containers are made anew
-  'gateway-off': { label: 'No gateway', busy: 'Taking it off its gateway…', status: 'taking it off its gateway… (its containers are made anew)', row: 'off its gateway…' },
-  'gateway-on': { label: 'Put behind a gateway', busy: 'Putting it behind a gateway…', status: 'putting it behind a gateway… (its containers are made anew)', row: 'behind a gateway…' },
+  'gateway-off': { label: 'Firewall off', busy: 'Turning its firewall off…', status: 'turning its firewall off… (its containers are made anew)', row: 'firewall off…' },
+  'gateway-on': { label: 'Firewall on', busy: 'Turning its firewall on…', status: 'turning its firewall on… (its containers are made anew)', row: 'firewall on…' },
 }
 
 // Resolves true for OK, false for Cancel, Esc or a click outside the buttons
@@ -753,15 +761,21 @@ function confirmDialog(text, okLabel) {
 // Sandboxes with an action running (archiving can take minutes): another sandbox can be acted on
 // meanwhile; the 5 s refresh leaves a busy sandbox's panel alone
 const busy = new Map() // sandbox name → the action running on it
+// Being woken from this page (Wake): name → { since: when it was pressed (ms), from: the sandbox then (its status and
+// wake_s) }, for the stopwatch and how long its wakes usually take
+const waking = new Map()
 
 // The panel while an action runs: buttons off, the pressed one and the status say what is happening
-function markBusy(panel, action) {
+function markBusy(panel, action, name) {
   // Every action, in every tab (some sit in table cells, not in an .actions row)
   for (const b of panel.querySelectorAll('button[data-act], button[data-connect]')) b.disabled = true
   const pressed = panel.querySelector(`[data-act="${action}"]`)
   if (pressed) { pressed.textContent = ACTIONS[action].busy; pressed.classList.add('busy') }
   const pill = panel.querySelector('.status')
-  if (pill) { pill.className = 'status starting'; pill.textContent = ACTIONS[action].status }
+  if (!pill) return
+  pill.className = 'status starting'
+  if (action === 'start' && waking.has(name)) pill.innerHTML = P9mPanel.wakingHtml(waking.get(name).from, waking.get(name).since, { panel: true })
+  else pill.textContent = ACTIONS[action].status
 }
 
 async function act(action) {
@@ -803,7 +817,8 @@ async function act(action) {
   if (busy.has(name)) return // the same action started while the question was open
   const panel = $('[data-panel]')
   busy.set(name, action)
-  markBusy(panel, action)
+  if (action === 'start') { const s = sandboxes.find(x => x.name === name); waking.set(name, { since: Date.now(), from: { status: s?.status, wake_s: s?.wake_s } }) }
+  markBusy(panel, action, name)
   renderRows()
   $('[data-act-error]').hidden = true
   let left = false
@@ -812,7 +827,7 @@ async function act(action) {
     else if (action === 'unlock') await api(`/sandboxes/${encodeURIComponent(name)}/lock`, { method: 'DELETE' })
     else if (action === 'remove-claude-login') left = (await api(`/sandboxes/${encodeURIComponent(name)}/claude-login`, { method: 'DELETE' })).claude_login?.stored === true
     else await api(`/sandboxes/${encodeURIComponent(name)}/${action}`, { method: 'POST' })
-    busy.delete(name)
+    busy.delete(name); waking.delete(name)
     // The user may have moved on to another sandbox meanwhile: its panel is not ours to change
     if (action === 'delete' && selected === name) { selected = null; panel.innerHTML = `<p class="muted">${esc(shortName(name))} is archived.</p>`; renderedName = null; renderedJSON = null; setCrumb(null) }
     await loadList()
@@ -821,8 +836,8 @@ async function act(action) {
     if (left && selected === name && err) { err.textContent = 'A Claude login is still there: a running Claude wrote it back, or its container is stopped.'; err.hidden = false }
   } catch (e) {
     // At the running limit: let the owner choose which running sandbox sleeps instead
-    if (action === 'start' && (e.body?.reason === 'running' || e.body?.reason === 'room')) { busy.delete(name); renderRows(); if (selected === name) { renderedJSON = null; await showPanel(name) } return openSwapDialog(name, e.body.running, e.body.limit) }
-    busy.delete(name)
+    if (action === 'start' && (e.body?.reason === 'running' || e.body?.reason === 'room')) { busy.delete(name); waking.delete(name); renderRows(); if (selected === name) { renderedJSON = null; await showPanel(name) } return openSwapDialog(name, e.body.running, e.body.limit) }
+    busy.delete(name); waking.delete(name)
     renderRows()
     if (selected !== name) {
       // shown in the panel the user is on now, saying which sandbox it is about

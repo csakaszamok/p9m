@@ -182,3 +182,16 @@ describe('GET /sandboxes/:name claude_login', () => {
     expect(refreshClaudeLogin).not.toHaveBeenCalled()
   })
 })
+
+describe('GET /sandboxes/:name wake_s', () => {
+  it('the mean of its last wakes, from sleep and from deep sleep apart; none before one was measured', async () => {
+    const { recordWake, forgetWakeTimes } = await import('../../../services/wakeTimes')
+    expect((await (await get(req('p9m-down'))).json()).wake_s).toBeUndefined()
+    recordWake('p9m-down', 'sleep', 6000)
+    recordWake('p9m-down', 'sleep', 8000)
+    expect((await (await get(req('p9m-down'))).json()).wake_s).toEqual({ sleep: 7 })
+    recordWake('p9m-down', 'deep_sleep', 40000)
+    expect((await (await get(req('p9m-down'))).json()).wake_s).toEqual({ sleep: 7, deep_sleep: 40 })
+    forgetWakeTimes('p9m-down')
+  })
+})

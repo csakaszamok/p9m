@@ -29,4 +29,14 @@ describe('/me/active', () => {
     expect(post(req('POST', ended)).status).toBe(401)
     expect(post(req('POST', createSession('alice@example.com', 'user'), 'https://evil.example')).status).toBe(403)
   })
+
+  it('over https (the __Host- cookie): POST renews and tells the full time', async () => {
+    vi.stubEnv('PUBLIC_URL', 'https://p9m.lvh.me')
+    try {
+      const r = post(new Request('https://p9m.lvh.me/me/active', { method: 'POST', headers: { host: 'p9m.lvh.me', origin: 'https://p9m.lvh.me', cookie: `__Host-p9m_session=${createSession('alice@example.com', 'user', Date.now() - 10 * 60_000)}` } }))
+      expect(r.status).toBe(200)
+      expect(r.headers.get('set-cookie')).toMatch(/^__Host-p9m_session=/)
+      expect(await r.json()).toMatchObject({ idle_timeout: 1800, idle_left: 1800 })
+    } finally { vi.stubEnv('PUBLIC_URL', 'http://p9m.lvh.me') }
+  })
 })

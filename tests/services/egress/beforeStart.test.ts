@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import yaml from 'js-yaml'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-egress-before-start-'))
 vi.stubEnv('SANDBOXES_DIR', root)
@@ -15,12 +16,15 @@ vi.mock('../../../services/sandboxFs', async orig => {
   const real = await orig<typeof import('../../../services/sandboxFs')>()
   return { ...real, writeSandboxFileAtomic: (...a: Parameters<typeof real.writeSandboxFileAtomic>) => { if (failWrite) throw new Error('EROFS'); return real.writeSandboxFileAtomic(...a) } }
 })
-vi.mock('../../../services/docker', () => ({ restartIfRunning: async (n: string) => { restarted.push(n) } }))
+/** Its project's containers, as Docker would list them */
+let containers: Array<{ service: string; state: string; error: string }> = []
+vi.mock('../../../services/docker', () => ({ restartIfRunning: async (n: string) => { restarted.push(n) }, projectContainers: async () => containers }))
 
 const { envoyBeforeStart } = await import('../../../services/egress/beforeStart')
 const g = await import('../../../services/egress/gateways')
 const { writeState } = await import('../../../services/egress/state')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
+const { EGRESS_IMAGE } = await import('../../../services/egress/image')
 
 const dir = path.join(root, 'admin', 'p9m-a')
 const envoy = () => fs.readFileSync(path.join(dir, 'envoy.yaml'), 'utf8')
@@ -35,6 +39,7 @@ const GATED = 'services:\n  egress:\n    networks:\n      egress-net: { ipv4_add
 beforeEach(() => {
   fs.rmSync(path.join(root, 'admin'), { recursive: true, force: true })
   restarted.length = 0
+  containers = []
   g.setEgressAddress('10.214.0.2')
   vi.stubEnv('EGRESS_FIREWALL', '')
 })
@@ -69,5 +74,29 @@ describe('envoyBeforeStart', () => {
     fs.writeFileSync(path.join(dir, 'egress.json'), JSON.stringify({ mode: 'block', baseList: true, gateway: true, entries: [] }))
     failWrite = true
     try { await expect(envoyBeforeStart('p9m-a')).rejects.toThrow('EROFS') } finally { failWrite = false }
+  })
+
+  describe("a gateway on an older image (the start's migration left it: held, locked, pending)", () => {
+    const PREVIOUS = 'ghcr.io/csakaszamok/p9m-egress:1.0.0'
+    const ON_PREVIOUS = `services:\n  sandbox:\n    image: ghcr.io/csakaszamok/foxglove:0.15.0-sysbox\n  egress:\n    image: ${PREVIOUS}\n    networks:\n      egress-net: { ipv4_address: 10.214.1.0 }\n`
+    const compose = () => fs.readFileSync(path.join(dir, 'docker-compose.yml'), 'utf8')
+    it('no gateway container (deep sleep): the file names EGRESS_IMAGE before compose makes it, nothing else changed', async () => {
+      put(ON_PREVIOUS)
+      await envoyBeforeStart('p9m-a')
+      expect(yaml.load(compose())).toEqual(yaml.load(ON_PREVIOUS.replace(PREVIOUS, EGRESS_IMAGE)))
+      expect(fs.existsSync(path.join(dir, 'envoy.yaml'))).toBe(true)
+    })
+    it('also while the firewall is pending (the Docker filter refuses the old image all the same)', async () => {
+      put(ON_PREVIOUS)
+      g.setEgressAddress(null)
+      await envoyBeforeStart('p9m-a')
+      expect(yaml.load(compose())).toEqual(yaml.load(ON_PREVIOUS.replace(PREVIOUS, EGRESS_IMAGE)))
+    })
+    it('its gateway container is there: started as it is, the file left for the migration', async () => {
+      put(ON_PREVIOUS)
+      containers = [{ service: 'sandbox', state: 'exited', error: '' }, { service: 'egress', state: 'exited', error: '' }]
+      await envoyBeforeStart('p9m-a')
+      expect(compose()).toBe(ON_PREVIOUS)
+    })
   })
 })

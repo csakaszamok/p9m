@@ -10,6 +10,7 @@ import { backupBrief, saidFor } from '../../services/backup/view'
 import { lockView } from '../../services/lock'
 import { egressBrief } from '../../services/egress/view'
 import { audited } from '../../services/audit/audited'
+import { wakeTimesOf } from '../../services/wakeTimes'
 
 export const openapi = {
   mcp: { name: 'list_sandboxes' },
@@ -17,7 +18,7 @@ export const openapi = {
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   responses: {
-    200: { description: 'Array of sandbox records; apps_stale: true on a running one that did not answer just now (a busy server): its tunnel_urls are the ones it last had; backup (only while backups are on on the server): { enabled, last_success, problem, note }; locked (only when it is): { role, at, by }: once it sleeps nothing wakes it; egress (only when its outgoing traffic has rules): { mode, waiting }: waiting counts the refused addresses waiting for a decision' },
+    200: { description: 'Array of sandbox records; apps_stale: true on a running one that did not answer just now (a busy server): its tunnel_urls are the ones it last had; backup (only while backups are on on the server): { enabled, last_success, problem, note }; locked (only when it is): { role, at, by }: once it sleeps nothing wakes it; egress (only when its outgoing traffic has rules): { mode, waiting }: waiting counts the refused addresses waiting for a decision; wake_s (only once a wake was measured): { sleep, deep_sleep }, how long its last wakes (up to 5) from sleep and from deep sleep took on average, in seconds, each only once measured' },
     401: { description: 'Unauthorized' }
   }
 }
@@ -31,5 +32,6 @@ export default audited('GET sandboxes', async (req: Request): Promise<Response> 
   const config = backupConfig(), said = config && saidFor(p, config)
   const locked = (name: string) => { const lock = lockView(name, p); return lock ? { locked: lock } : {} }
   const egress = (name: string) => { const e = egressBrief(name); return e ? { egress: e } : {} }
-  return Response.json(rows.map(s => ({ ...s, ...locked(s.name), ...egress(s.name), ...times.get(s.name), idle_timeout: sleepSettingsOf(s.name).idle_timeout ?? null, limits: limitsOf(s.name), disk: diskOf(s.name), usage: s.status === 'running' ? usageOf(s.name) : null, ...(said ? { backup: backupBrief(s.name, said) } : {}) })))
+  const wake = (name: string) => { const w = wakeTimesOf(name); return w ? { wake_s: w } : {} }
+  return Response.json(rows.map(s => ({ ...s, ...locked(s.name), ...egress(s.name), ...wake(s.name), ...times.get(s.name), idle_timeout: sleepSettingsOf(s.name).idle_timeout ?? null, limits: limitsOf(s.name), disk: diskOf(s.name), usage: s.status === 'running' ? usageOf(s.name) : null, ...(said ? { backup: backupBrief(s.name, said) } : {}) })))
 })

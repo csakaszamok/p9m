@@ -2,6 +2,28 @@
 
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may change behaviour.
 
+## [Unreleased]
+
+### Added
+
+- **Waking a sandbox from the console counts up, and says how long it usually takes:** the list and the panel show `waking… 0:07 (usually ~12 s)`, the average of its last 5 wakes from sleep, or from deep sleep, whichever it wakes from (until one was measured, the time alone). Every wake Purgatorium makes is timed (**Wake**, the terminal, a visit to its address), until its containers run; one that fails does not count. Kept in `data/wake-times.json`, over a restart. `GET /sandboxes` and `GET /sandboxes/:name` have `wake_s: { sleep, deep_sleep }` (seconds) once a wake was measured.
+
+### Changed
+
+- **The egress gateway's image is now `ghcr.io/csakaszamok/p9m-egress:0.1.0`:** it goes by a version of its own (`images/egress/VERSION`), apart from Purgatorium's. It is the same gateway; `1.0.0` stays published for 0.23.0 and 0.23.1. At the first start after the upgrade every sandbox's gateway is made anew once on the new image: its open outgoing connections drop; the sandboxes themselves are not made anew (a running one runs on, a sleeping one's gateway is made again stopped, a deep-sleeping one only gets its compose file rewritten). Held and locked sandboxes are left for later, as for any move of the firewall's.
+- **A sandbox's Outgoing tab names the firewall, and says ping and UDP do not pass.** The admin's buttons are now **Firewall off** and **Firewall on** (they were **No gateway** and **Put behind a gateway**; the API is unchanged), under a **Firewall** heading that says ping and UDP other than DNS never get out through it. Monitor mode's sentence says the same: it lets every connection out, not every packet.
+- **The claude-code-minimal and claude-code-ecc templates' images are refreshed weekly, when a new Claude Code is out**, no longer with each release (by hand too, from the repository's Actions tab). Each is tagged `latest` and `cc-<Claude Code version>`; the minimal image says its version in the label `dev.p9m.claude-code.version`. Their release tags (`0.23.1`, `0.23`) stay as they are, and none is made for later releases: a pinned image goes by `cc-<version>` now. The claude-code-ssh image is still built with each release.
+
+### Fixed
+
+- **`POST /me/active` no longer fails with 500 over https.** It read the renewed cookie's value as if it were named `p9m_session`, while over https it is `__Host-p9m_session`: the console's sign-out timer was not told the time left, and the server's log filled with `Cannot read properties of null (reading 'seen')`. The renewed cookie itself was set.
+
+- **A sandbox's panel no longer redraws itself every few seconds while the sandbox is in use.** Each request that keeps its session alive moves the time it would sleep, and the panel was drawn anew on every poll for it: an open tab lost its scroll and what was unfolded. The countdown now moves in place.
+
+- **A refused name lookup leaves the Waiting list once the name is allowed on a port.** A lookup refused in block mode waits as the name alone (`prog.hu`); allowing `prog.hu:443` (or `:80`) lets the lookup through, but the line stayed, as it was read as 80 and 443 both.
+
+- **A sandbox whose compose file still names an older gateway image can start.** One the start's migration left for later (held for a restore, locked, or the firewall not ready) and that has no gateway container (deep sleep, or taken down for a restore) would have had its gateway refused by the Docker filter, which lets a gateway be made only on this release's image, until Purgatorium's next start. Its file now gets this release's image right before Purgatorium starts it.
+
 ## [0.23.1] - 2026-12-19
 
 Upgrading from 0.23.0: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.1/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.1`), then `docker compose pull && docker compose up -d`. Purgatorium and `docker-filter` are recreated (a few seconds without the web interface, open terminals drop); sandboxes keep running, none is recreated. From 0.22.x: read 0.23.0's note first; with 0.22's `docker-compose.yml` there is no firewall, and the admin's Outgoing traffic page now says so. Nothing to do in the Claude desktop app.

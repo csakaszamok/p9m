@@ -206,6 +206,25 @@ describe('ask', () => {
   })
 })
 
+// A refused lookup waits as the name alone (no port): an entry for the name on any port lets the lookup through
+describe('a refused lookup (the name, no port)', () => {
+  const entry = (port: number) => ({ host: 'prog.hu', port, by: 'a', role: 'user' as const, at: '2026-12-01T00:00:00Z' })
+  it('leaves the list once an entry for that name on one port lets the name be looked up', () => {
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [] })
+    seen.noteRefused(S, { host: 'prog.hu' }, 'not-allowed')
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [entry(80), entry(443)] })
+    seen.dropAllowed(S)
+    expect(hosts()).toEqual([])
+  })
+  it('stays for an entry of another name', () => {
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [] })
+    seen.noteRefused(S, { host: 'prog.hu' }, 'not-allowed')
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [{ ...entry(443), host: 'other.hu' }] })
+    seen.dropAllowed(S)
+    expect(hosts()).toEqual(['prog.hu'])
+  })
+})
+
 // I3: a name that resolves to a private address, judged as decide judges it (targetAllowed, with its remembered addresses)
 describe('a name that resolves to a private address', () => {
   const db = { host: 'db.corp.example', port: 5432 }

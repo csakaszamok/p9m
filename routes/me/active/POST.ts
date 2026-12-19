@@ -15,6 +15,8 @@ export default audited('POST me/active', (req: Request): Response => {
   const value = getCookie(req, SESSION_COOKIE)
   const cookie = touchedSessionCookie(value)
   if (!cookie) return Response.json({ error: 'Unauthorized' }, { status: 401 })
-  const s = readSession(cookie.split(';')[0].slice(SESSION_COOKIE.length + 1))!
+  // The renewed cookie's value: its name is __Host-p9m_session over https (cookieName), so after the first '='
+  const pair = cookie.split(';')[0]
+  const s = readSession(pair.slice(pair.indexOf('=') + 1))!
   return Response.json({ idle_timeout: idleTimeout(), idle_left: idleLeft(s) }, { headers: { 'set-cookie': cookie } })
 })
