@@ -54,6 +54,9 @@ vi.mock('../../services/runtimeLoader', async orig => ({
     throw new Error(`Runtime not found: ${name}`)
   },
 }))
+// What the gateway dropped: read from it by services/egress/dropped.ts (tests/services/egress/dropped.test.ts)
+const drop = vi.hoisted(() => ({ droppedOf: vi.fn(async (_name: string): Promise<unknown[] | null> => null) }))
+vi.mock('../../services/egress/dropped', () => drop)
 // No gateway: what it does to the containers is tests/services/egress/migration.test.ts's
 const mig = vi.hoisted(() => ({ setGateway: vi.fn(async (_name: string, _on: boolean) => {}) }))
 vi.mock('../../services/egress/migration', () => ({ setGateway: mig.setGateway }))
@@ -119,6 +122,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   gw.applyMode.mockImplementation(async () => {})
   gw.gatewayOf.mockImplementation(name => name === 'p9m-c' ? null : '10.214.1.0')
+  drop.droppedOf.mockImplementation(async () => null)
   events.length = 0
 })
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
@@ -237,6 +241,22 @@ describe('the view', () => {
     for (const t of TOKENS.slice(0, 3)) expect((await json(call(view, 'GET', '/sandboxes/p9m-a/egress', bearer(t)))).may).toEqual({ change: false, monitor: false, admin: false })
     writeSettings({ ...settings(), ownersMayMonitor: false })
     expect((await json(call(view, 'GET', '/sandboxes/p9m-a/egress', ALICE))).may).toEqual({ change: true, monitor: false, admin: false })
+  })
+  it('dropped: what the gateway dropped, when it could be read; left out when not, and for a sandbox not filtered', async () => {
+    const line = { protocol: 'icmp', address: '94.199.48.135', names: ['prog.hu'], count: 12, last: new Date().toISOString() }
+    drop.droppedOf.mockImplementation(async () => [line])
+    for (const h of [ALICE, ADMIN, bearer('p9m_alice')]) expect((await json(call(view, 'GET', '/sandboxes/p9m-a/egress', h))).dropped).toEqual([line])
+    expect(drop.droppedOf).toHaveBeenCalledWith('p9m-a')
+    drop.droppedOf.mockImplementation(async () => [])
+    expect((await json(call(view, 'GET', '/sandboxes/p9m-a/egress', ALICE))).dropped).toEqual([])
+    drop.droppedOf.mockImplementation(async () => null)
+    expect(await json(call(view, 'GET', '/sandboxes/p9m-a/egress', ALICE))).not.toHaveProperty('dropped')
+    drop.droppedOf.mockClear()
+    drop.droppedOf.mockImplementation(async () => [line])
+    expect(await json(call(view, 'GET', '/sandboxes/p9m-c/egress', ALICE))).not.toHaveProperty('dropped')
+    gw.gatewayOf.mockImplementation(() => null)
+    expect(await json(call(view, 'GET', '/sandboxes/p9m-a/egress', ALICE))).not.toHaveProperty('dropped')
+    expect(drop.droppedOf).not.toHaveBeenCalled()
   })
   it('filtered says why it is not: a runtime without the gateway, made before it, no gateway, the firewall off', async () => {
     const at = async (name: string) => (await json(call(view, 'GET', `/sandboxes/${name}/egress`, ADMIN)))
