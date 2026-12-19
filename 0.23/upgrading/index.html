@@ -1672,6 +1672,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#to-0233-the-gateway-image-p9m-egress020" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        To 0.23.3: the gateway image p9m-egress:0.2.0
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#to-0232-the-gateway-image-p9m-egress010" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1897,6 +1908,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#to-0233-the-gateway-image-p9m-egress020" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        To 0.23.3: the gateway image p9m-egress:0.2.0
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#to-0232-the-gateway-image-p9m-egress010" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2018,6 +2040,8 @@
 docker<span class="w"> </span>compose<span class="w"> </span>pull<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
 </code></pre></div>
 <p>If <code>.env</code> sets <code>P9M_VERSION</code>, change or remove it. Each release's notes are in the <a href="https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md">changelog</a>.</p>
+<h2 id="to-0233-the-gateway-image-p9m-egress020">To 0.23.3: the gateway image <code>p9m-egress:0.2.0</code><a class="headerlink" href="#to-0233-the-gateway-image-p9m-egress020" title="Permanent link">&para;</a></h2>
+<p>From 0.23.2 nothing is to be done. The gateways' image is now <code>ghcr.io/csakaszamok/p9m-egress:0.2.0</code>: it notes what its rules drop (ping, UDP other than DNS, other protocols), which a sandbox's <strong>Outgoing</strong> tab now lists (<a href="../egress/#allowing-an-address-the-owner">Outgoing traffic</a>); what it lets through is the same. At Purgatorium's first start every sandbox's gateway is made anew once on it (pulled once): its open outgoing connections drop; the sandboxes themselves are not made anew, and a running one runs on. A sleeping sandbox's gateway is made anew stopped; a deep-sleeping one only gets its compose file rewritten. A held sandbox is moved at the next start, a locked one once it is unlocked; one of them started before that gets its gateway on the new image at that start. Until its gateway is on the new image, a sandbox's tab lists nothing dropped. Its Envoy configuration is written anew at the same time: an open connection is listed under where the sandbox talked to when it connects, not when it closes. From 0.23.0 or 0.23.1: read 0.23.2's note too.</p>
 <h2 id="to-0232-the-gateway-image-p9m-egress010">To 0.23.2: the gateway image <code>p9m-egress:0.1.0</code><a class="headerlink" href="#to-0232-the-gateway-image-p9m-egress010" title="Permanent link">&para;</a></h2>
 <p>From 0.23.0 or 0.23.1 nothing is to be done. The gateways' image goes by a version of its own from now on: it is <code>ghcr.io/csakaszamok/p9m-egress:0.1.0</code> (the same gateway as <code>1.0.0</code>, which stays published for 0.23.0 and 0.23.1). At Purgatorium's first start every sandbox's gateway is made anew once on it (pulled once): its open outgoing connections drop; the sandboxes themselves are not made anew, and a running one runs on. A sleeping sandbox's gateway is made anew stopped; a deep-sleeping one only gets its compose file rewritten. A held sandbox is moved at the next start, a locked one once it is unlocked; one of them started before that gets its gateway on the new image at that start.</p>
 <h2 id="to-0230-outgoing-traffic-through-a-gateway">To 0.23.0: outgoing traffic through a gateway<a class="headerlink" href="#to-0230-outgoing-traffic-through-a-gateway" title="Permanent link">&para;</a></h2>
