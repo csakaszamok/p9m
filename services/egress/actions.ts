@@ -2,7 +2,7 @@ import { addAuditDetail, skipAuditEvent } from '../audit/context'
 import { listSandboxDirs } from '../sandboxPaths'
 import { parseTarget, type Target } from './addresses'
 import { neverBroken, type Entry } from './decide'
-import { applyMode, gatewayOf } from './gateways'
+import { applyMode, egressOffWhy, egressStatus, gatewayOf, type EgressStatus } from './gateways'
 import { ask, cleanReason, dropAllowed, hide, needsAdminIn, onNeverList, waitingOf, type Waiting } from './seen'
 import { requestAllowance } from './audit'
 import { fixedNever, policyOf, settings, settingsProblem, writeSettings } from './settings'
@@ -218,15 +218,17 @@ export async function changeGateway(name: string, who: Who, body: Record<string,
   await setGateway(name, body.gateway)
 }
 
-export interface SettingsView { base: string[]; never: string[]; fixed_never: string[]; new_mode: 'block' | 'monitor'; owners_may_monitor: boolean; problem?: string }
+export interface SettingsView { base: string[]; never: string[]; fixed_never: string[]; new_mode: 'block' | 'monitor'; owners_may_monitor: boolean; problem?: string; firewall: { status: EgressStatus; why?: string } }
 
-/** The admin's settings; the fixed never ranges apart from the admin's own. */
+/** The admin's settings; the fixed never ranges apart from the admin's own; whether the firewall works this run, and why not. */
 export function settingsView(): SettingsView {
   const s = settings()
   // What is shown is what is in force: while the file is damaged, the settings read last (or nothing open at all)
   let fixed: string[] = [], problem = settingsProblem() ?? undefined
   try { fixed = fixedNever() } catch (err) { problem ??= `The never list cannot be read (${messageOf(err)}): every connection of every sandbox is refused until it is fixed` }
-  return { base: s.base, never: s.never, fixed_never: fixed, new_mode: s.newMode, owners_may_monitor: s.ownersMayMonitor, ...(problem ? { problem } : {}) }
+  const status = egressStatus(), why = egressOffWhy()
+  const firewall = { status, ...(status !== 'active' && why ? { why } : {}) }
+  return { base: s.base, never: s.never, fixed_never: fixed, new_mode: s.newMode, owners_may_monitor: s.ownersMayMonitor, ...(problem ? { problem } : {}), firewall }
 }
 
 /** Every sandbox with a gateway, a few at a time; one that fails does not stop the rest, and is in the list returned. */

@@ -21,7 +21,7 @@ vi.mock('../../../services/egress/seen', async orig => {
 
 const seen = await import('../../../services/egress/seen')
 const { serveEgress, startEgressServer } = await import('../../../services/egress/server')
-const { egressActive, egressStatus, egressStatusSettled, forgetGateways } = await import('../../../services/egress/gateways')
+const { egressActive, egressOffWhy, egressStatus, egressStatusSettled, forgetGateways } = await import('../../../services/egress/gateways')
 const { writeState } = await import('../../../services/egress/state')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 
@@ -222,6 +222,7 @@ describe('startEgressServer', () => {
     expect(egressActive()).toBe(false)
     expect(warn).toHaveBeenCalledTimes(1)
     expect(serve).not.toHaveBeenCalled()
+    expect(egressOffWhy()).toMatch(/not on the egress-net network.*docker-compose\.yml.*docker compose up -d/)
   })
   it('on egress-net at another address than EGRESS_NET gives us: the same', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -230,6 +231,7 @@ describe('startEgressServer', () => {
     expect(egressActive()).toBe(false)
     expect(warn).toHaveBeenCalledTimes(1)
     expect(serve).not.toHaveBeenCalled()
+    expect(egressOffWhy()).toMatch(/at 10\.214\.0\.9, not at 10\.214\.0\.2/)
   })
   it('EGRESS_FIREWALL=off: inactive, nothing listens', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -254,6 +256,7 @@ describe('startEgressServer', () => {
     expect(serve).not.toHaveBeenCalled()
     expect(warn).toHaveBeenCalledTimes(1)
     expect(String(warn.mock.calls[0][0])).toMatch(/API 1\.43.*25\.0.*nothing the sandboxes send out is filtered/)
+    expect(egressOffWhy()).toMatch(/^Docker's API 1\.43 is older than Docker Engine 25\.0/)
   })
   it('an engine that cannot be asked: goes on as if new enough (a gateway that cannot start fails loudly; off would open it)', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -275,6 +278,7 @@ describe('startEgressServer', () => {
     expect(egressActive()).toBe(false)
     expect(serve).not.toHaveBeenCalled()
     expect(warn).not.toHaveBeenCalled()
+    expect(egressOffWhy()).toMatch(/not ready: .*Docker did not answer/)
     expect(error.mock.calls.map(c => String(c[0])).join('\n')).toMatch(/not ready/)
   })
   it('a self-inspect that hangs is given up after its timeout (the migrations wait for the start): pending', async () => {
@@ -308,6 +312,7 @@ describe('startEgressServer', () => {
     expect(egressStatus()).toBe('off')
     expect(warn).toHaveBeenCalledTimes(1)
     expect(serve).not.toHaveBeenCalled()
+    expect(egressOffWhy()).toMatch(/does not run in a container/)
   })
   it('a successful inspect without egress-net (an old docker-compose.yml): off for the run', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})

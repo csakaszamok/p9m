@@ -8,7 +8,7 @@ import { normalName } from './addresses'
 import { decide, type Connection } from './decide'
 import { MAX_QUERY, answer, refused, truncated, udpLimit } from './dns'
 import { PORTS } from './envoyConfig'
-import { egressNet, egressStartBegins, egressStartEnds, firewallOn, sandboxAt } from './gateways'
+import { egressNet, egressStartBegins, egressStartEnds, firewallOn, offBecause, sandboxAt } from './gateways'
 import { egressEngineWarning, hostAddressesWarning } from '../configWarnings'
 import { insideServer } from './inside'
 import { namesFor, noteConnection, noteRefused, rememberNames } from './seen'
@@ -355,9 +355,10 @@ const noSuchContainer = (err: unknown) => (err as { statusCode?: unknown } | nul
 
 /**
  * Purgatorium's address on egress-net (as internalListenAddress finds its own): a string, null when Docker says it is
- * not there (or does not know this container), 'unknown' when Docker gave no answer after every try.
+ * not there, 'no-container' when Docker does not know this container, 'unknown' when Docker gave no answer after every
+ * try.
  */
-async function egressAddress(inspect: SelfInspect | undefined, ask: StartAsking): Promise<string | null | 'unknown'> {
+async function egressAddress(inspect: SelfInspect | undefined, ask: StartAsking): Promise<string | null | 'no-container' | 'unknown'> {
   const self = inspect ?? (async () => {
     const [{ default: Dockerode }, { selfContainerId }] = await Promise.all([import('dockerode'), import('../selfContainer')])
     return new Dockerode({ socketPath: '/var/run/docker.sock' }).getContainer(selfContainerId()).inspect()
@@ -367,7 +368,7 @@ async function egressAddress(inspect: SelfInspect | undefined, ask: StartAsking)
       const me = await within(self(), ask.timeoutMs)
       return me.NetworkSettings?.Networks?.[EGRESS_NETWORK]?.IPAddress || null
     } catch (err) {
-      if (noSuchContainer(err)) return null
+      if (noSuchContainer(err)) return 'no-container'
       const why = err instanceof Error ? err.message : String(err)
       if (attempt >= ask.tries) {
         console.error(`[egress] Docker did not answer about Purgatorium's own container (${why}), ${attempt} tries`)
@@ -387,6 +388,8 @@ async function egressAddress(inspect: SelfInspect | undefined, ask: StartAsking)
 export async function startEgressServer(opts: { inspect?: SelfInspect; serve?: (address: string) => Promise<EgressServers>; apiVersion?: () => Promise<string>; asking?: Partial<StartAsking> } = {}): Promise<void> {
   egressStartBegins()
   let end: Parameters<typeof egressStartEnds>[0] = 'off'
+  // For an off the start found: what an admin does about it (egressOffWhy; EGRESS_FIREWALL and EGRESS_NET it reads itself)
+  let why: string | undefined
   try {
     if (!firewallOn()) { console.log('[egress] EGRESS_FIREWALL=off: no sandbox gets an egress gateway'); return }
     // configWarnings says why
@@ -399,7 +402,7 @@ export async function startEgressServer(opts: { inspect?: SelfInspect; serve?: (
     // sandboxes open
     const version = await within((opts.apiVersion ?? (async () => (await import('../docker')).engineApiVersion()))(), ask.timeoutMs).catch(() => '')
     const old = egressEngineWarning(version)
-    if (old) { console.warn(`[egress] ${old}`); return }
+    if (old) { console.warn(`[egress] ${old}`); why = offBecause.oldEngine(old); return }
     const address = await egressAddress(opts.inspect, ask)
     if (address === 'unknown') {
       end = 'pending'
@@ -407,7 +410,8 @@ export async function startEgressServer(opts: { inspect?: SelfInspect; serve?: (
       return
     }
     if (address !== n.purgatorium) {
-      console.warn(`[egress] WARNING: ${address ? `on ${EGRESS_NETWORK} at ${address}, not ${n.purgatorium} (EGRESS_NET)` : `not on the ${EGRESS_NETWORK} network`}: no sandbox gets an egress gateway, nothing the sandboxes send out is filtered. Use the docker-compose.yml of this release.`)
+      why = address === 'no-container' ? offBecause.notAContainer() : address ? offBecause.wrongAddress(address, n.purgatorium) : offBecause.notOnEgressNet()
+      console.warn(`[egress] WARNING: ${address === 'no-container' ? `not a container Docker knows, so not on the ${EGRESS_NETWORK} network` : address ? `on ${EGRESS_NETWORK} at ${address}, not ${n.purgatorium} (EGRESS_NET)` : `not on the ${EGRESS_NETWORK} network`}: no sandbox gets an egress gateway, nothing the sandboxes send out is filtered. Use the docker-compose.yml of this release.`)
       return
     }
     end = { address }
@@ -425,6 +429,6 @@ export async function startEgressServer(opts: { inspect?: SelfInspect; serve?: (
     end = 'pending'
     throw err
   } finally {
-    egressStartEnds(end)
+    egressStartEnds(end, why)
   }
 }

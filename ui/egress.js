@@ -155,7 +155,9 @@
     const said = lines ? `<div class="egress-said">${lines}<button type="button" class="link" data-egress-act="dismiss" aria-label="Dismiss the message">Dismiss</button></div>` : ''
     if (v.filtered !== 'yes') {
       const kept = v.entries.length ? `<h3>Saved, not in force now</h3><ul class="egress-kept">${v.entries.map(e => `<li><code>${hostHtml(target(e))}</code></li>`).join('')}</ul>` : ''
-      return `<div class="egress">${said}<p class="egress-off">${esc(FILTERED[v.filtered] ?? FILTERED.off)}</p>${kept}${gatewaySection(v, ctx)}</div>`
+      // Why it is off: given to an admin only (off_why), an owner keeps the plain sentence
+      const why = v.filtered === 'off' && v.off_why ? ` ${esc(v.off_why)}` : ''
+      return `<div class="egress">${said}<p class="egress-off">${esc(FILTERED[v.filtered] ?? FILTERED.off)}${why}</p>${kept}${gatewaySection(v, ctx)}</div>`
     }
     return `<div class="egress">${said}${modeSection(v)}${waitingSection(v, ctx)}${entriesSection(v, ctx)}${destinationsSection(v)}${gatewaySection(v, ctx)}</div>`
   }
@@ -342,6 +344,13 @@
       ${rows.length ? `<table class="grid egress-table"><thead><tr><th>Sandbox</th><th>Address</th><th>Times</th><th>Last</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table>` : '<p class="muted">Nothing waits for an admin.</p>'}
       ${w.more ? '<p class="muted">Only the newest 1000 are shown: allow or refuse some to see the rest.</p>' : ''}`
   }
+  const OFF_TEXT = 'Outgoing traffic is not filtered on this server: nothing below is in force, nothing is caught or counted.'
+  /** The admin page's word on the firewall itself (GET /egress/settings firewall): nothing while it is active. */
+  function firewallNote(f) {
+    if (!f || f.status === 'active') return ''
+    if (f.status === 'pending') return `<p class="warn" role="alert">⚠ ${esc(f.why || 'The egress firewall is not ready yet.')}</p>`
+    return `<p class="error" role="alert">⚠ ${OFF_TEXT}${f.why ? ` ${esc(f.why)}` : ''}</p>`
+  }
   /**
    * settings: GET /egress/settings; w: GET /egress/waiting ({waiting, more}); ctx: { shortName, now }.
    * What only an admin can open, from every sandbox (ui/app.js redraws just that part), then the admin's limits as a form.
@@ -359,14 +368,14 @@
       <p class="error" data-egress-settings-error role="alert" hidden></p><p class="muted" data-egress-settings-status role="status" hidden></p>
       <div class="actions"><button class="primary">Save</button></div></form>`
     const problem = settings.problem ? `<p class="error" role="alert">⚠ ${esc(settings.problem)}</p>` : ''
-    return `${problem}${waiting}${form}`
+    return `<div data-egress-firewall>${firewallNote(settings.firewall)}</div>${problem}${waiting}${form}`
   }
   /** The form's fields as PUT /egress/settings takes them */
   const listOf = text => String(text ?? '').split(/\r?\n/).map(l => l.trim()).filter(Boolean)
   const settingsBody = f => ({ base: listOf(f.base), never: listOf(f.never), new_mode: f.new_mode === 'monitor' ? 'monitor' : 'block', owners_may_monitor: f.owners_may_monitor === 'on' || f.owners_may_monitor === true })
   const savedNote = failed => failed.length ? `Saved. These gateways could not be told yet: ${failed.map(f => `${f.sandbox} (${f.error})`).join(', ')}` : 'Saved.'
 
-  const api = { FILTERED, MODE_TEXT, gatewayConfirm, PRIVATE_RANGES, shapeOf, controlKey, listPlan, saveList, listSaved, listNote, noticePlan, ASK_TEXT, SANDBOX, isPrivate, target, egressTab, allowDialog, allowBody, listDialog, waitingMark, counts, grown, noticeKeeper, noticeHtml, adminWaiting, settingsForm, settingsBody, savedNote }
+  const api = { FILTERED, MODE_TEXT, gatewayConfirm, PRIVATE_RANGES, shapeOf, controlKey, listPlan, saveList, listSaved, listNote, noticePlan, ASK_TEXT, SANDBOX, isPrivate, target, egressTab, allowDialog, allowBody, listDialog, waitingMark, counts, grown, noticeKeeper, noticeHtml, adminWaiting, firewallNote, settingsForm, settingsBody, savedNote }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mEgress = api
 })(typeof window !== 'undefined' ? window : globalThis)

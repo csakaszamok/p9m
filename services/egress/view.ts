@@ -1,6 +1,6 @@
 import type { Principal } from '../principal'
 import { loadRuntime } from '../runtimeLoader'
-import { egressStatus, gatewayOf } from './gateways'
+import { egressOffWhy, egressStatus, gatewayOf } from './gateways'
 import { destinationsOf, waitingCount, waitingOf, type Destination, type Waiting } from './seen'
 import { settings } from './settings'
 import { cachedState, stateOf } from './state'
@@ -9,9 +9,11 @@ import { cachedState, stateOf } from './state'
  * A sandbox's outgoing traffic as its panel, a token and MCP see it. filtered: 'yes'; 'no-gateway' (the admin took it
  * off); 'off' (the firewall is off for this run: egressStatus); 'not-yet' (made before the firewall, the upgrade has not
  * reached it, also while the firewall is wanted but not ready); 'runtime' (a custom runtime without the gateway). Who made an entry is never told: by_admin only.
+ * off_why: why the firewall is off (egressOffWhy), to an admin only: an owner is not told the server's details.
  */
 export interface EgressView {
   filtered: 'yes' | 'no-gateway' | 'off' | 'not-yet' | 'runtime'
+  off_why?: string
   mode: 'block' | 'monitor'; private_open: boolean; base_list: { on: boolean; entries: string[] }
   entries: { host: string; port?: number; until?: string; by_admin: boolean }[]
   waiting: Waiting[]; destinations: Destination[]; may: { change: boolean; monitor: boolean; admin: boolean }
@@ -36,11 +38,14 @@ export function egressView(name: string, runtime: string, p: Principal): EgressV
   const filtered = filteredOf(name, runtime, state !== null, state?.gateway !== false)
   const change = p.via === 'session' && state !== null
   const may = { change, monitor: change && (p.role === 'admin' || settings().ownersMayMonitor), admin: change && p.role === 'admin' }
+  const why = filtered === 'off' && p.role === 'admin' ? egressOffWhy() : null
+  const offWhy = why ? { off_why: why } : {}
   // Without rules nothing is in force: the internet is as open as it was, nothing waits, nothing was seen
-  if (!state) return { filtered, mode: 'monitor', private_open: false, base_list: { on: false, entries: [] }, entries: [], waiting: [], destinations: [], may }
+  if (!state) return { filtered, ...offWhy, mode: 'monitor', private_open: false, base_list: { on: false, entries: [] }, entries: [], waiting: [], destinations: [], may }
   const now = Date.now()
   return {
     filtered,
+    ...offWhy,
     mode: state.mode,
     private_open: state.privateOpen === true,
     base_list: { on: state.baseList, entries: settings().base },

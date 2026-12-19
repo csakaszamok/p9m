@@ -216,6 +216,13 @@ describe('the Outgoing tab, as the spec sketches it', () => {
       expect(acts(html)).toEqual([])
     })
   }
+  it('filtered: off, for an admin: why it is off (off_why, which the server gives an admin only) after the sentence', () => {
+    const html = tab(view({ filtered: 'off', may: ADMIN, off_why: 'EGRESS_FIREWALL=off in .env <x>.' }))
+    expect(html).toContain(`<p class="egress-off">${P.esc(E.FILTERED.off)} EGRESS_FIREWALL=off in .env &lt;x&gt;.</p>`)
+  })
+  it("filtered: off, for an owner (no off_why): the plain sentence, nothing of the server's", () => {
+    expect(tab(view({ filtered: 'off' }))).toContain(`<p class="egress-off">${P.esc(E.FILTERED.off)}</p>`)
+  })
   describe('No gateway: the admin only', () => {
     const gatewayButton = (html: string) => /<button[^>]*data-egress-act="gateway"[^>]*>[^<]*<\/button>/.exec(html)?.[0] ?? null
     it('filtered: the admin gets No gateway; an owner and a read-only view do not', () => {
@@ -387,6 +394,23 @@ describe("the admin's page", () => {
   it('the damaged file: its problem on top, escaped', () => {
     const html = page({ ...settings, problem: 'damaged <x>' })
     expect(html).toMatch(/<p class="error"[^>]*role="alert"[^>]*>⚠ damaged &lt;x&gt;<\/p>/)
+  })
+  it('the firewall off for the run: a warning on top that nothing below is in force, and why', () => {
+    const html = page({ ...settings, firewall: { status: 'off', why: 'Purgatorium is not on the egress-net network <x>.' } })
+    expect(html.indexOf('role="alert"')).toBeLessThan(html.indexOf('Waiting for an admin'))
+    expect(html).toMatch(/<p class="error" role="alert">⚠ Outgoing traffic is not filtered on this server: nothing below is in force, nothing is caught or counted\. Purgatorium is not on the egress-net network &lt;x&gt;\.<\/p>/)
+  })
+  it('pending: its reason as a warning', () => {
+    const html = page({ ...settings, firewall: { status: 'pending', why: 'still starting: try again in a minute' } })
+    expect(html).toMatch(/<p class="warn" role="alert">⚠ still starting: try again in a minute<\/p>/)
+    expect(html).not.toContain('not filtered on this server')
+  })
+  it('active (or an older server without the field): nothing new', () => {
+    for (const s of [{ ...settings, firewall: { status: 'active' } }, settings]) {
+      const html = page(s)
+      expect(html).toContain('<div data-egress-firewall></div>')
+      expect(html).not.toContain('not filtered on this server')
+    }
   })
   it('gateways that could not be told are named', () => {
     expect(E.savedNote([])).toBe('Saved.')
