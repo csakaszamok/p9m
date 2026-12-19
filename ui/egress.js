@@ -8,14 +8,14 @@
 
   /** What is and is not in force when the sandbox is not filtered: one sentence each */
   const FILTERED = {
-    'no-gateway': 'An admin took this sandbox off the gateway: its outgoing traffic is not filtered at all, everything gets out, and nothing here is in force.',
+    'no-gateway': 'An admin turned the firewall off for this sandbox: its outgoing traffic is not filtered at all, everything gets out (ping and UDP too), and nothing here is in force.',
     off: 'Outgoing traffic is not filtered on this server: everything gets out, and nothing here is in force.',
     'not-yet': 'This sandbox was made before outgoing traffic was filtered, and has not been moved over yet: everything gets out for now.',
-    runtime: "This sandbox's runtime has no gateway: its outgoing traffic is not filtered, and everything gets out.",
+    runtime: "This sandbox's runtime has no firewall: its outgoing traffic is not filtered, and everything gets out.",
   }
   const MODE_TEXT = {
     block: 'Block: only what is allowed gets out (the list below and the base list); the rest is refused and waits here.',
-    monitor: 'Monitor: everything gets out but private addresses, and is listed here.',
+    monitor: 'Monitor: every connection gets out but to private addresses, and is listed here. Ping and UDP (other than DNS) do not get out, in either mode.',
   }
   const ASK_TEXT = 'Only an admin can allow this address (a private one, or one on the never list). Ask your admin: they see it in their list of what waits for an admin.'
   const REASON = 200
@@ -130,17 +130,17 @@
     if (!on && v.filtered !== 'yes') return ''
     // Under way (ctx.busy, the panel's action): it takes as long as a restart
     const busy = ctx.busy === (on ? 'gateway-on' : 'gateway-off')
-    const label = busy ? gatewayConfirm('', on).busy : on ? 'Put behind a gateway' : 'No gateway'
+    const label = busy ? gatewayConfirm('', on).busy : on ? 'Firewall on' : 'Firewall off'
     const button = `<button type="button"${on ? '' : ' class="danger"'} data-egress-act="gateway" data-on="${on}"${busy ? ' disabled' : ''}>${esc(label)}</button>`
     return on ? `<div class="actions">${button}</div>`
-      : `<h3>Gateway</h3><p class="muted">For what needs UDP or ping: without its gateway nothing it sends out is filtered.</p><div class="actions">${button}</div>`
+      : `<h3>Firewall</h3><p class="muted">Ping and UDP (other than DNS) never get out through the firewall. For a sandbox that needs them, turn its firewall off: then nothing it sends out is filtered or counted.</p><div class="actions">${button}</div>`
   }
   /** The confirmation before No gateway (on: false) or Put behind a gateway (on: true): what is lost, what restarts */
   function gatewayConfirm(short, on) {
     const anew = 'Its containers are made anew: running programs stop, and a running sandbox starts again at once.'
     return on
-      ? { text: `Put ${short} behind a gateway? Its saved rules are in force again from then on. ${anew}`, ok: 'Put behind a gateway', busy: 'Putting it behind a gateway…', done: 'Behind its gateway again: its rules are in force.' }
-      : { text: `Take ${short} off its gateway? Its outgoing traffic is not filtered any more: every address gets out, its rules stay saved but are not in force, where it talked to is no longer counted, and what waits here means nothing until it is behind a gateway again. ${anew}`, ok: 'No gateway', busy: 'Taking it off its gateway…', done: 'Off its gateway: nothing it sends out is filtered.' }
+      ? { text: `Turn the firewall on for ${short}? Its saved rules are in force again from then on. ${anew}`, ok: 'Firewall on', busy: 'Turning its firewall on…', done: 'Firewall on: its rules are in force.' }
+      : { text: `Turn the firewall off for ${short}? Its outgoing traffic is not filtered any more: every address gets out (ping and UDP too), its rules stay saved but are not in force, where it talked to is no longer counted, and what waits here means nothing until its firewall is on again. ${anew}`, ok: 'Firewall off', busy: 'Turning its firewall off…', done: 'Firewall off: nothing it sends out is filtered.' }
   }
 
   /**

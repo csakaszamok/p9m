@@ -57,7 +57,7 @@ The [gateway](egress.md) decides where a sandbox may connect to. It does not sto
 - **Shared addresses.** Sites behind the same CDN share addresses, and inside TLS a program can name another site than in its greeting. Without TLS the name is known only from the lookup before.
 - **Another sandbox** in monitor mode that the same agent has the keys of.
 
-A sandbox an admin gave **No gateway**, one on a custom runtime, one left from the removed `dind` runtime, and every sandbox while `EGRESS_FIREWALL=off` is not filtered at all: its panel says so.
+A sandbox an admin turned the firewall off for (**Firewall off**), one on a custom runtime, one left from the removed `dind` runtime, and every sandbox while `EGRESS_FIREWALL=off` is not filtered at all: its panel says so.
 
 ## Docker Desktop on Windows: `qemu`
 

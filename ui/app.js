@@ -734,8 +734,8 @@ const ACTIONS = {
   unlock: { label: 'Unlock', busy: 'Unlocking…', status: 'unlocking…', row: 'unlocking…' },
   'remove-claude-login': { label: 'Remove…', busy: 'Removing…', status: 'removing the Claude login…', row: 'removing the Claude login…' },
   // The Outgoing tab's, an admin's: its containers are made anew
-  'gateway-off': { label: 'No gateway', busy: 'Taking it off its gateway…', status: 'taking it off its gateway… (its containers are made anew)', row: 'off its gateway…' },
-  'gateway-on': { label: 'Put behind a gateway', busy: 'Putting it behind a gateway…', status: 'putting it behind a gateway… (its containers are made anew)', row: 'behind a gateway…' },
+  'gateway-off': { label: 'Firewall off', busy: 'Turning its firewall off…', status: 'turning its firewall off… (its containers are made anew)', row: 'firewall off…' },
+  'gateway-on': { label: 'Firewall on', busy: 'Turning its firewall on…', status: 'turning its firewall on… (its containers are made anew)', row: 'firewall on…' },
 }
 
 // Resolves true for OK, false for Cancel, Esc or a click outside the buttons

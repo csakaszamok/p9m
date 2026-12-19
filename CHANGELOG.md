@@ -7,6 +7,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 ### Changed
 
 - **The egress gateway's image is now `ghcr.io/csakaszamok/p9m-egress:0.1.0`:** it goes by a version of its own (`images/egress/VERSION`), apart from Purgatorium's. It is the same gateway; `1.0.0` stays published for 0.23.0 and 0.23.1. At the first start after the upgrade every sandbox's gateway is made anew once on the new image: its open outgoing connections drop; the sandboxes themselves are not made anew (a running one runs on, a sleeping one's gateway is made again stopped, a deep-sleeping one only gets its compose file rewritten). Held and locked sandboxes are left for later, as for any move of the firewall's.
+- **A sandbox's Outgoing tab names the firewall, and says ping and UDP do not pass.** The admin's buttons are now **Firewall off** and **Firewall on** (they were **No gateway** and **Put behind a gateway**; the API is unchanged), under a **Firewall** heading that says ping and UDP other than DNS never get out through it. Monitor mode's sentence says the same: it lets every connection out, not every packet.
 
 ### Fixed
 

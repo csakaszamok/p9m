@@ -195,7 +195,7 @@ describe('the Outgoing tab, as the spec sketches it', () => {
     const no = tab(view({ may: { ...OWNER, monitor: false } }))
     expect(no).toMatch(/<button[^>]*data-mode="monitor"[^>]*disabled/)
     expect(no).toContain('Only an admin can switch it to monitor mode')
-    expect(tab(view({ mode: 'monitor' }))).toContain('everything gets out but private addresses')
+    expect(tab(view({ mode: 'monitor' }))).toContain('every connection gets out but to private addresses')
   })
   it('private open: the admin switches it, an owner reads it', () => {
     const v = view({ mode: 'monitor', private_open: true })
@@ -223,35 +223,39 @@ describe('the Outgoing tab, as the spec sketches it', () => {
   it("filtered: off, for an owner (no off_why): the plain sentence, nothing of the server's", () => {
     expect(tab(view({ filtered: 'off' }))).toContain(`<p class="egress-off">${P.esc(E.FILTERED.off)}</p>`)
   })
-  describe('No gateway: the admin only', () => {
+  describe('Firewall off: the admin only', () => {
     const gatewayButton = (html: string) => /<button[^>]*data-egress-act="gateway"[^>]*>[^<]*<\/button>/.exec(html)?.[0] ?? null
-    it('filtered: the admin gets No gateway; an owner and a read-only view do not', () => {
-      expect(gatewayButton(tab(view({ may: ADMIN })))).toMatch(/data-on="false"[^>]*>No gateway</)
+    it('filtered: the admin gets Firewall off; an owner and a read-only view do not', () => {
+      expect(gatewayButton(tab(view({ may: ADMIN })))).toMatch(/data-on="false"[^>]*>Firewall off</)
       expect(gatewayButton(tab(view()))).toBeNull()
       expect(gatewayButton(tab(view({ may: { change: false, monitor: false, admin: false } })))).toBeNull()
     })
-    it("no-gateway: the admin gets Put behind a gateway; an owner does not; other unfiltered states give neither", () => {
-      expect(gatewayButton(tab(view({ filtered: 'no-gateway', may: ADMIN })))).toMatch(/data-on="true"[^>]*>Put behind a gateway</)
+    it('says, by the button and in monitor mode, that ping and UDP never get out through the firewall', () => {
+      expect(tab(view({ may: ADMIN }))).toContain('<h3>Firewall</h3><p class="muted">Ping and UDP (other than DNS) never get out through the firewall.')
+      expect(tab(view({ mode: 'monitor' }))).toContain('Ping and UDP (other than DNS) do not get out, in either mode.')
+    })
+    it("no-gateway: the admin gets Firewall on; an owner does not; other unfiltered states give neither", () => {
+      expect(gatewayButton(tab(view({ filtered: 'no-gateway', may: ADMIN })))).toMatch(/data-on="true"[^>]*>Firewall on</)
       expect(gatewayButton(tab(view({ filtered: 'no-gateway' })))).toBeNull()
       for (const f of ['off', 'not-yet', 'runtime']) expect(gatewayButton(tab(view({ filtered: f, may: ADMIN }))), f).toBeNull()
     })
     it('while it is under way (it takes as long as a restart): the button says so and cannot be pressed again', () => {
       const off = gatewayButton(tab(view({ may: ADMIN }), { busy: 'gateway-off' }))
-      expect(off).toMatch(/disabled[^>]*>Taking it off its gateway…</)
+      expect(off).toMatch(/disabled[^>]*>Turning its firewall off…</)
       const on = gatewayButton(tab(view({ filtered: 'no-gateway', may: ADMIN }), { busy: 'gateway-on' }))
-      expect(on).toMatch(/disabled[^>]*>Putting it behind a gateway…</)
-      expect(E.gatewayConfirm('demo', false).busy).toBe('Taking it off its gateway…')
-      expect(E.gatewayConfirm('demo', true).busy).toBe('Putting it behind a gateway…')
+      expect(on).toMatch(/disabled[^>]*>Turning its firewall on…</)
+      expect(E.gatewayConfirm('demo', false).busy).toBe('Turning its firewall off…')
+      expect(E.gatewayConfirm('demo', true).busy).toBe('Turning its firewall on…')
       // Another action under way (a start): not this button's
       expect(gatewayButton(tab(view({ may: ADMIN }), { busy: 'start' }))).not.toMatch(/disabled/)
     })
     it('the confirmation names what is lost, and that its containers are made anew', () => {
       const off = E.gatewayConfirm('demo', false)
-      expect(off.ok).toBe('No gateway')
+      expect(off.ok).toBe('Firewall off')
       for (const lost of [/not filtered/, /where it talked to/i, /waits?\b.*mean/i, /made anew/, /running programs stop/]) expect(off.text).toMatch(lost)
       expect(off.text).toContain('demo')
       const on = E.gatewayConfirm('demo', true)
-      expect(on.ok).toBe('Put behind a gateway')
+      expect(on.ok).toBe('Firewall on')
       for (const said of [/rules/, /made anew/, /running programs stop/]) expect(on.text).toMatch(said)
     })
   })
