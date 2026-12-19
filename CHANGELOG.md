@@ -2,6 +2,17 @@
 
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may change behaviour.
 
+## [Unreleased]
+
+### Added
+
+- **A sandbox's Outgoing tab lists what the firewall dropped.** Ping and other protocols, and UDP other than DNS, never pass the gateway; until now nothing said where they went. A section **Dropped by the firewall (24 hours)** after where it talked to shows one line per destination, such as `ping → prog.hu (94.199.48.135) · 12× · 3 min ago`, with the names the sandbox looked up for the address. There is no **Allow**: these never pass, in either mode; an admin's tab points at **Firewall off** for a sandbox that needs them. At most 100 destinations, each for 24 hours after its last packet, since the gateway's last start. `GET /sandboxes/:name/egress` (MCP `get_sandbox_egress`) has `dropped: [{ protocol, address, port?, names?, count, last }]`, left out when the gateway cannot be read. Purgatorium reads it from the gateway (`nft -j list set inet egress dropped`) at most every 10 seconds; the Docker filter lets that one command run in a gateway, word for word, and nothing else.
+
+### Changed
+
+- **The egress gateway's image is now `ghcr.io/csakaszamok/p9m-egress:0.2.0`:** it notes what its rules drop; what it lets through is the same. At the first start after the upgrade every sandbox's gateway is made anew once on it: its open outgoing connections drop; the sandboxes themselves are not made anew ([Upgrading](docs/upgrading.md#to-0233-the-gateway-image-p9m-egress020)).
+- **A waiting name without a port says it is a refused name lookup:** allowing it lets connections to that name on ports 80 and 443 out, not ping. A ping's lookup waited as the name alone, and allowing it seemed to do nothing.
+
 ## [0.23.2] - 2026-12-19
 
 Upgrading from 0.23.0 or 0.23.1: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.2/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.2`), then `docker compose pull && docker compose up -d`. At the first start every gateway is made anew once on `p9m-egress:0.1.0`: open outgoing connections drop, the sandboxes run on ([Upgrading](docs/upgrading.md#to-0232-the-gateway-image-p9m-egress010)). From 0.22.x: read 0.23.0's note first.

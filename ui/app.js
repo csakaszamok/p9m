@@ -1561,6 +1561,12 @@ async function egressAct(b, name) {
       return void await redraw(said)
     }
     case 'dismiss': return redraw({})
+    case 'to-firewall': {
+      // From the dropped list to the Firewall section's button, which asks before it does anything
+      const off = b.closest('[data-egress]')?.querySelector('[data-egress-act="gateway"]')
+      off?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      return void off?.focus({ preventScroll: true })
+    }
     case 'make-list': {
       const v = egressShown.name === name ? egressShown.view : null
       if (!v) return

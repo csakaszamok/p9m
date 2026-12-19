@@ -275,6 +275,84 @@ describe('the Outgoing tab, as the spec sketches it', () => {
   })
 })
 
+describe('a refused name lookup on the waiting list', () => {
+  it('a name without a port says what allowing it lets out: connections on 80 and 443, not ping', () => {
+    const lookup = { host: 'prog.hu', count: 4, first: at(60_000), last: at(60_000), needs: 'owner' }
+    const line = lineOf(tab(view({ waiting: [lookup, db, folded] })), 'prog.hu')
+    expect(line).toContain('name lookup refused: allowing it lets connections to prog.hu on ports 80 and 443 out')
+    expect(acts(line)).toEqual(['allow', 'hour', 'refuse'])
+  })
+  it('not on a line with a port, an address, a folded pattern', () => {
+    const html = tab(view({ waiting: [db, folded, { ...db, host: '203.0.113.5', port: undefined, needs: 'owner' }] }))
+    expect(html).not.toContain('name lookup refused')
+  })
+  it('the name comes out escaped', () => {
+    const html = tab(view({ waiting: [{ host: HOSTILE_HOST, count: 1, first: at(1), last: at(1), needs: 'owner' }] }))
+    expect(html).toContain('connections to a&quot;b&#39;c&lt;d&gt;.test on ports')
+    expect(html).not.toContain('<d>')
+  })
+})
+
+describe('what the firewall dropped', () => {
+  const ping = { protocol: 'icmp', address: '94.199.48.135', names: ['prog.hu'], count: 12, last: at(180_000) }
+  const udp = { protocol: 'udp', address: '198.51.100.2', port: 9999, count: 1, last: at(5_000) }
+  const gre = { protocol: 'other', address: '203.0.113.9', count: 3, last: at(2 * 3600_000) }
+  const section = (html: string) => {
+    const m = /<h3>Dropped by the firewall \(24 hours\)<\/h3>[\s\S]*?(?=<h3>|<\/div>$)/.exec(html)
+    if (!m) throw new Error('no section')
+    return m[0]
+  }
+  it('after Where it talked to, one line each: what, where (the names, the address), how often, when', () => {
+    const html = tab(view({ dropped: [udp, ping, gre] }))
+    expect(html.indexOf('Dropped by the firewall (24 hours)')).toBeGreaterThan(html.indexOf('Where it talked to'))
+    const s = section(html)
+    expect(s).toContain('ping → prog.hu (94.199.48.135)')
+    expect(s).toContain('12×')
+    expect(s).toContain('3 min ago')
+    expect(s).toContain('UDP port 9999 → 198.51.100.2')
+    expect(s).toContain('another protocol → 203.0.113.9')
+    expect(s).toContain('2 h ago')
+  })
+  it('says they never pass and nothing allows them: no Allow, no Refuse', () => {
+    const s = section(tab(view({ dropped: [ping, udp] })))
+    expect(s).toContain('Ping and UDP (other than DNS) never pass the firewall')
+    expect(acts(s)).toEqual([])
+    expect(acts(section(tab(view({ dropped: [ping], may: { change: false, monitor: false, admin: false } }))))).toEqual([])
+  })
+  it('an admin is pointed at Firewall off; an owner is told only an admin can', () => {
+    const adm = tab(view({ dropped: [ping], may: ADMIN }))
+    expect(section(adm)).toMatch(/Needs ping or UDP\?/)
+    expect(acts(section(adm))).toEqual(['to-firewall'])
+    expect(section(adm)).toContain('Firewall off')
+    expect(adm).toContain('<h3>Firewall</h3>')
+    const own = section(tab(view({ dropped: [ping] })))
+    expect(own).toContain('Only an admin can turn the firewall off')
+  })
+  it('more names: the first two and how many more', () => {
+    const s = section(tab(view({ dropped: [{ ...ping, names: ['a.test', 'b.test', 'c.test', 'd.test'] }] })))
+    expect(s).toContain('ping → a.test, b.test and 2 more (94.199.48.135)')
+  })
+  it('empty, or not read (left out of the view): no section', () => {
+    expect(tab(view({ dropped: [] }))).not.toContain('Dropped by the firewall')
+    expect(tab(view())).not.toContain('Dropped by the firewall')
+  })
+  it('names come out escaped', () => {
+    const s = section(tab(view({ dropped: [{ ...ping, names: [HOSTILE_HOST] }] })))
+    expect(s).toContain('a&quot;b&#39;c&lt;d&gt;.test')
+    expect(s).not.toContain('<d>')
+  })
+  it('a poll: count and when change in place; a new line is a new shape', () => {
+    const v = view({ dropped: [ping, udp] })
+    expect(E.shapeOf({ ...v, dropped: [{ ...ping, count: 40, last: at(0) }, udp] })).toBe(E.shapeOf(v))
+    expect(E.shapeOf({ ...v, dropped: [ping, udp, gre] })).not.toBe(E.shapeOf(v))
+    expect(E.shapeOf({ ...v, dropped: [{ ...ping, names: ['other.test'] }, udp] })).not.toBe(E.shapeOf(v))
+    expect(E.shapeOf(view())).not.toBe(E.shapeOf(v))
+    const keys = (h: string) => [...h.matchAll(/data-egress-live="([^"]*)"/g)].map(m => m[1])
+    expect(keys(E.egressTab(v, owner))).toContain('x|icmp|94.199.48.135||count')
+    expect(keys(E.egressTab(v, owner))).toContain('x|udp|198.51.100.2|9999|last')
+  })
+})
+
 describe('no color-only marks', () => {
   it('the list mark: an icon with its words, and none without anything waiting', () => {
     const mark = E.waitingMark({ egress: { mode: 'block', waiting: 3 } })

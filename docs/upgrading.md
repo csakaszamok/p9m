@@ -9,6 +9,10 @@ docker compose pull && docker compose up -d
 
 If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in the [changelog](https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md).
 
+## To 0.23.3: the gateway image `p9m-egress:0.2.0`
+
+From 0.23.2 nothing is to be done. The gateways' image is now `ghcr.io/csakaszamok/p9m-egress:0.2.0`: it notes what its rules drop (ping, UDP other than DNS, other protocols), which a sandbox's **Outgoing** tab now lists ([Outgoing traffic](egress.md#allowing-an-address-the-owner)); what it lets through is the same. At Purgatorium's first start every sandbox's gateway is made anew once on it (pulled once): its open outgoing connections drop; the sandboxes themselves are not made anew, and a running one runs on. A sleeping sandbox's gateway is made anew stopped; a deep-sleeping one only gets its compose file rewritten. A held sandbox is moved at the next start, a locked one once it is unlocked; one of them started before that gets its gateway on the new image at that start. Until its gateway is on the new image, a sandbox's tab lists nothing dropped. From 0.23.0 or 0.23.1: read 0.23.2's note too.
+
 ## To 0.23.2: the gateway image `p9m-egress:0.1.0`
 
 From 0.23.0 or 0.23.1 nothing is to be done. The gateways' image goes by a version of its own from now on: it is `ghcr.io/csakaszamok/p9m-egress:0.1.0` (the same gateway as `1.0.0`, which stays published for 0.23.0 and 0.23.1). At Purgatorium's first start every sandbox's gateway is made anew once on it (pulled once): its open outgoing connections drop; the sandboxes themselves are not made anew, and a running one runs on. A sleeping sandbox's gateway is made anew stopped; a deep-sleeping one only gets its compose file rewritten. A held sandbox is moved at the next start, a locked one once it is unlocked; one of them started before that gets its gateway on the new image at that start.

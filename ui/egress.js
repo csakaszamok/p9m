@@ -62,12 +62,17 @@
   /** sandbox: on the admin's page, the line's (a name SANDBOX matched); in a panel, the one shown */
   const button = (act, t, label, cls = 'link', sandbox = null, extra = '') => `<button type="button" class="${cls}"${sandbox ? ` data-sandbox="${esc(sandbox)}"` : ''} data-egress-act="${act}"${t ? ` ${attrs(t)}` : ''}${extra}>${label}</button>`
 
+  /** A waiting line of a refused name lookup: a name (no address, no pattern), no port, refused at least once */
+  const isLookup = w => (w.port === undefined || w.port === null) && w.folded === undefined && ipv4(w.host) === null
+    && !String(w.host).startsWith('*.') && Number(w.count) > 0
   /** A waiting line's address, count, when, and the reason it was asked for with, as text */
   function lineText(w, now) {
     const k = `w|${keyOf(w)}|`
     const where = w.folded !== undefined ? ` <span class="muted">${live(`${k}folded`, plural(Number(w.folded), 'name'))} under it</span>` : ''
     const asked = w.asked ? `<div class="egress-reason muted">${w.asked.by === 'api' ? 'asked over the API' : 'asked from inside the sandbox'}: “${esc(cut(w.asked.reason))}”</div>` : ''
-    return `<td class="egress-host"><code>${hostHtml(target(w))}</code>${where}${asked}</td><td class="num">${live(`${k}count`, `${Number(w.count)}×`)}</td><td class="muted">${live(`${k}last`, ago(w.last, now))}</td>`
+    // A refused lookup waits as the name alone (services/egress/dns.ts): allowing it opens connections, never ping
+    const lookup = isLookup(w) ? `<div class="egress-reason muted">name lookup refused: allowing it lets connections to ${esc(w.host)} on ports 80 and 443 out</div>` : ''
+    return `<td class="egress-host"><code>${hostHtml(target(w))}</code>${where}${lookup}${asked}</td><td class="num">${live(`${k}count`, `${Number(w.count)}×`)}</td><td class="muted">${live(`${k}last`, ago(w.last, now))}</td>`
   }
   /** What can be done with a waiting line. may.admin: the caller may open what only an admin can. */
   function lineActions(w, may, sandbox = null) {
@@ -109,6 +114,25 @@
     const make = v.mode === 'monitor' && v.may.change && v.destinations.length
       ? `<div class="actions">${button('make-list', null, 'Make these the allow list', '')}</div><p class="muted">Allows each of these on its port and switches to block mode: from then on only they get out.</p>` : ''
     return `<h3>Where it talked to, 30 days</h3>${rows.length ? `<table class="panel-table egress-table"><tbody>${rows.join('')}</tbody></table>` : '<p class="muted">Nothing yet.</p>'}${make}`
+  }
+
+  /** A dropped line's key (shapeOf, the cells a poll changes) */
+  const droppedKey = x => `x|${x.protocol}|${x.address}|${x.port ?? ''}`
+  /** What was dropped, as text: ping → prog.hu (94.199.48.135); UDP port 9999 → 198.51.100.2 */
+  function droppedText(x) {
+    const what = x.protocol === 'icmp' ? 'ping' : x.protocol === 'udp' ? (x.port ? `UDP port ${Number(x.port)}` : 'UDP') : 'another protocol'
+    const names = Array.isArray(x.names) ? x.names : []
+    const named = names.length > 2 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(', ')
+    return `${what} → ${named ? `${named} (${x.address})` : x.address}`
+  }
+  /** What the gateway dropped by its own rules (GET's dropped): nothing allows it; empty or not read, no section */
+  function droppedSection(v, ctx) {
+    if (!Array.isArray(v.dropped) || !v.dropped.length) return ''
+    const rows = v.dropped.map(x => `<tr><td class="egress-host"><code>${hostHtml(droppedText(x))}</code></td><td class="num">${live(`${droppedKey(x)}|count`, `${Number(x.count)}×`)}</td><td class="muted">${live(`${droppedKey(x)}|last`, ago(x.last, ctx.now))}</td></tr>`)
+    const off = v.may.admin
+      ? `<p class="muted">Needs ping or UDP? ${button('to-firewall', null, 'Firewall off', 'link')}, below: then nothing it sends out is filtered.</p>`
+      : '<p class="muted">Only an admin can turn the firewall off for a sandbox that needs them.</p>'
+    return `<h3>Dropped by the firewall (24 hours)</h3><p class="muted">Ping and UDP (other than DNS) never pass the firewall, in either mode: these were dropped, and allowing an address does not let them out.</p>${off}<table class="panel-table egress-table"><tbody>${rows.join('')}</tbody></table>`
   }
 
   function modeSection(v) {
@@ -159,7 +183,7 @@
       const why = v.filtered === 'off' && v.off_why ? ` ${esc(v.off_why)}` : ''
       return `<div class="egress">${said}<p class="egress-off">${esc(FILTERED[v.filtered] ?? FILTERED.off)}${why}</p>${kept}${gatewaySection(v, ctx)}</div>`
     }
-    return `<div class="egress">${said}${modeSection(v)}${waitingSection(v, ctx)}${entriesSection(v, ctx)}${destinationsSection(v)}${gatewaySection(v, ctx)}</div>`
+    return `<div class="egress">${said}${modeSection(v)}${waitingSection(v, ctx)}${entriesSection(v, ctx)}${destinationsSection(v)}${droppedSection(v, ctx)}${gatewaySection(v, ctx)}</div>`
   }
 
   /**
@@ -169,7 +193,8 @@
   function shapeOf(v) {
     const line = w => [keyOf(w), w.needs, w.folded !== undefined, w.asked ? [w.asked.by, w.asked.reason] : null]
     return JSON.stringify([v.filtered, v.mode, v.private_open, v.may, v.base_list,
-      v.entries.map(e => [keyOf(e), e.until ?? null, e.by_admin]), v.waiting.map(line), v.destinations.map(keyOf)])
+      v.entries.map(e => [keyOf(e), e.until ?? null, e.by_admin]), v.waiting.map(line), v.destinations.map(keyOf),
+      (v.dropped ?? []).map(x => [droppedKey(x), x.names ?? []])])
   }
   /** A control of the tab, the same over a redraw: its act and what it acts on (a dataset) */
   const controlKey = d => [d.egressAct, d.sandbox, d.host, d.port, d.mode].map(x => x ?? '').join('|')
