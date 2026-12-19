@@ -354,6 +354,8 @@ describe('p9m rules: the other bodies', () => {
 // ---------------------------------------------------------------------------------------------------------------------
 
 const SYSCTLS = { 'net.ipv4.ip_forward': '0', 'net.ipv6.conf.all.disable_ipv6': '1' }
+/** The gateway forwards ping to the addresses its set holds (images/egress/entry.sh): forwarding on, its rules decide */
+const GATEWAY_SYSCTLS = { 'net.ipv4.ip_forward': '1', 'net.ipv6.conf.all.disable_ipv6': '1' }
 const GATEWAY_BIND = '/srv/p9m/opt/sandboxes/admin/p9m-X/envoy.yaml:/etc/p9m/envoy.yaml:ro'
 const endpoint = (ip: string, mac: string) => ({
   IPAMConfig: { IPv4Address: ip }, Links: null, Aliases: ['p9m-X-egress-1', 'egress'], DriverOpts: null, GwPriority: 0, NetworkID: '', EndpointID: '', Gateway: '',
@@ -372,7 +374,7 @@ const gateway = (hostConfig: Record<string, unknown> = {}, more: Record<string, 
     RestartPolicy: { Name: 'unless-stopped', MaximumRetryCount: 0 }, AutoRemove: false, VolumeDriver: '', VolumesFrom: null, ConsoleSize: [0, 0],
     CapAdd: ['CAP_NET_ADMIN', 'CAP_SETGID', 'CAP_SETUID'], CapDrop: ['ALL'], CgroupnsMode: '', Dns: null, DnsOptions: null, DnsSearch: null, ExtraHosts: [],
     GroupAdd: null, IpcMode: '', Cgroup: '', Links: null, OomScoreAdj: 0, PidMode: '', Privileged: false, PublishAllPorts: false, ReadonlyRootfs: true,
-    SecurityOpt: ['no-new-privileges:true'], UTSMode: '', UsernsMode: '', ShmSize: 0, Sysctls: SYSCTLS, Isolation: '', CpuShares: 0, Memory: 0, NanoCpus: 0,
+    SecurityOpt: ['no-new-privileges:true'], UTSMode: '', UsernsMode: '', ShmSize: 0, Sysctls: GATEWAY_SYSCTLS, Isolation: '', CpuShares: 0, Memory: 0, NanoCpus: 0,
     CgroupParent: '', BlkioWeight: 0, BlkioWeightDevice: null, BlkioDeviceReadBps: null, BlkioDeviceWriteBps: null, BlkioDeviceReadIOps: null,
     BlkioDeviceWriteIOps: null, CpuPeriod: 0, CpuQuota: 0, CpuRealtimePeriod: 0, CpuRealtimeRuntime: 0, CpusetCpus: '', CpusetMems: '', Devices: null,
     DeviceCgroupRules: null, DeviceRequests: null, MemoryReservation: 0, MemorySwap: 0, MemorySwappiness: null, OomKillDisable: false, PidsLimit: null,
@@ -395,12 +397,14 @@ describe('p9m rules: the egress gateway', () => {
     const kept = await checkCreate(gateway(), host)
     expect(kept.HostConfig).toEqual({
       Binds: [GATEWAY_BIND], LogConfig: { Config: null }, NetworkMode: `${SANDBOX}_default`, RestartPolicy: { Name: 'unless-stopped', MaximumRetryCount: 0 },
-      CapAdd: ['CAP_NET_ADMIN', 'CAP_SETGID', 'CAP_SETUID'], CapDrop: ['ALL'], ReadonlyRootfs: true, SecurityOpt: ['no-new-privileges:true'], Sysctls: SYSCTLS,
+      CapAdd: ['CAP_NET_ADMIN', 'CAP_SETGID', 'CAP_SETUID'], CapDrop: ['ALL'], ReadonlyRootfs: true, SecurityOpt: ['no-new-privileges:true'], Sysctls: GATEWAY_SYSCTLS,
     })
     expect(Object.keys((kept.NetworkingConfig as { EndpointsConfig: object }).EndpointsConfig)).toEqual([EGRESS_NETWORK, `${SANDBOX}_default`])
     // Compose may name either network in NetworkMode; capabilities and no-new-privileges as Docker reads them
     await checkCreate(gateway({ NetworkMode: EGRESS_NETWORK }), host)
     await checkCreate(gateway({ CapAdd: ['net_admin', 'SETUID', 'setgid'], SecurityOpt: ['no-new-privileges'], RestartPolicy: { Name: 'unless-stopped' } }), host)
+    // Forwarding off (a gateway's file from before 0.23.4): it passes no ping, which is no harm
+    await checkCreate(gateway({ Sysctls: SYSCTLS }), host)
   })
 
   const cases: [string, unknown, string][] = [
@@ -456,8 +460,12 @@ describe('p9m rules: the egress gateway', () => {
     ['a writable root', gateway({ ReadonlyRootfs: false }), 'gateway: HostConfig.ReadonlyRootfs'],
     ['new privileges allowed', gateway({ SecurityOpt: [] }), 'gateway: HostConfig.SecurityOpt'],
     ['another security option', gateway({ SecurityOpt: ['no-new-privileges:true', 'label=disable'] }), 'gateway: HostConfig.SecurityOpt'],
-    ['IP forwarding not off', gateway({ Sysctls: { 'net.ipv6.conf.all.disable_ipv6': '1' } }), 'gateway: HostConfig.Sysctls'],
-    ['IPv6 not off', gateway({ Sysctls: { 'net.ipv4.ip_forward': '0' } }), 'gateway: HostConfig.Sysctls'],
+    ['IP forwarding not given', gateway({ Sysctls: { 'net.ipv6.conf.all.disable_ipv6': '1' } }), 'gateway: HostConfig.Sysctls'],
+    ['IP forwarding neither on nor off', gateway({ Sysctls: { ...GATEWAY_SYSCTLS, 'net.ipv4.ip_forward': '2' } }), 'sysctl: HostConfig.Sysctls.net.ipv4.ip_forward'],
+    ['IP forwarding as a number', gateway({ Sysctls: { ...GATEWAY_SYSCTLS, 'net.ipv4.ip_forward': 1 } }), 'sysctl: HostConfig.Sysctls.net.ipv4.ip_forward'],
+    ['IPv6 not off', gateway({ Sysctls: { 'net.ipv4.ip_forward': '1' } }), 'gateway: HostConfig.Sysctls'],
+    ['IPv6 on', gateway({ Sysctls: { ...GATEWAY_SYSCTLS, 'net.ipv6.conf.all.disable_ipv6': '0' } }), 'sysctl: HostConfig.Sysctls.net.ipv6.conf.all.disable_ipv6'],
+    ['a third sysctl', gateway({ Sysctls: { ...GATEWAY_SYSCTLS, 'net.ipv4.conf.all.route_localnet': '1' } }), 'gateway: HostConfig.Sysctls'],
     ['no sysctls', gateway({ Sysctls: null }), 'gateway: HostConfig.Sysctls'],
     ['another restart policy', gateway({ RestartPolicy: { Name: 'always' } }), 'gateway: HostConfig.RestartPolicy'],
     ['retries counted', gateway({ RestartPolicy: { Name: 'unless-stopped', MaximumRetryCount: 3 } }), 'gateway: HostConfig.RestartPolicy'],

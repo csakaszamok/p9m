@@ -80,17 +80,23 @@ describe('envoyBeforeStart', () => {
     const PREVIOUS = 'ghcr.io/csakaszamok/p9m-egress:1.0.0'
     const ON_PREVIOUS = `services:\n  sandbox:\n    image: ghcr.io/csakaszamok/foxglove:0.15.0-sysbox\n  egress:\n    image: ${PREVIOUS}\n    networks:\n      egress-net: { ipv4_address: 10.214.1.0 }\n`
     const compose = () => fs.readFileSync(path.join(dir, 'docker-compose.yml'), 'utf8')
+    /** ON_PREVIOUS on EGRESS_IMAGE, the gateway's forwarding on (it passes ping) */
+    const onCurrent = () => {
+      const doc = yaml.load(ON_PREVIOUS.replace(PREVIOUS, EGRESS_IMAGE)) as { services: { egress: Record<string, unknown> } }
+      doc.services.egress.sysctls = { 'net.ipv4.ip_forward': '1', 'net.ipv6.conf.all.disable_ipv6': '1' }
+      return doc
+    }
     it('no gateway container (deep sleep): the file names EGRESS_IMAGE before compose makes it, nothing else changed', async () => {
       put(ON_PREVIOUS)
       await envoyBeforeStart('p9m-a')
-      expect(yaml.load(compose())).toEqual(yaml.load(ON_PREVIOUS.replace(PREVIOUS, EGRESS_IMAGE)))
+      expect(yaml.load(compose())).toEqual(onCurrent())
       expect(fs.existsSync(path.join(dir, 'envoy.yaml'))).toBe(true)
     })
     it('also while the firewall is pending (the Docker filter refuses the old image all the same)', async () => {
       put(ON_PREVIOUS)
       g.setEgressAddress(null)
       await envoyBeforeStart('p9m-a')
-      expect(yaml.load(compose())).toEqual(yaml.load(ON_PREVIOUS.replace(PREVIOUS, EGRESS_IMAGE)))
+      expect(yaml.load(compose())).toEqual(onCurrent())
     })
     it('its gateway container is there: started as it is, the file left for the migration', async () => {
       put(ON_PREVIOUS)

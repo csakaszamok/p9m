@@ -378,15 +378,20 @@ describe('migrateEgress', () => {
     async function onPrevious(name: string, files: Record<string, string> = {}): Promise<string> {
       put(name, rendered('sysbox', name, NEW))
       await m.migrateEgress()
-      const text = fileOf(composeOf(name)).split(EGRESS_IMAGE).join(PREVIOUS)
+      // Its forwarding off, as every gateway before 0.23.4 had it
+      const doc = yaml.load(fileOf(composeOf(name))) as { services: Record<string, { image?: string; sysctls?: Record<string, string> }> }
+      doc.services.egress.image = PREVIOUS
+      doc.services.egress.sysctls = { 'net.ipv4.ip_forward': '0', 'net.ipv6.conf.all.disable_ipv6': '1' }
+      const text = yaml.dump(doc, { lineWidth: -1 })
       put(name, text, files)
       steps.length = 0
       return text
     }
-    /** The file as it was, but for the gateway's image */
+    /** The file as it was, but for the gateway's image, and its forwarding on (ping) */
     const withImage = (text: string, image: string) => {
-      const doc = yaml.load(text) as { services: Record<string, { image?: string }> }
+      const doc = yaml.load(text) as { services: Record<string, { image?: string; sysctls?: Record<string, string> }> }
       doc.services.egress.image = image
+      doc.services.egress.sysctls = { 'net.ipv4.ip_forward': '1', 'net.ipv6.conf.all.disable_ipv6': '1' }
       return doc
     }
 

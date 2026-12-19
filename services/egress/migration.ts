@@ -16,7 +16,7 @@ import { keepLastPrune } from '../sleepPrune'
 import { claimStart } from '../startClaim'
 import { allocateSubnet } from '../subnetPool'
 import { EgressError, NOT_FILTERED, serial } from './actions'
-import { GATEWAY_SERVICE, hasGateway, sandboxAddressesIn, withGateway, withoutGateway, type ComposeDoc } from './compose'
+import { GATEWAY_SERVICE, gatewayToCurrent, hasGateway, sandboxAddressesIn, withGateway, withoutGateway, type ComposeDoc } from './compose'
 import { applyMode, egressNet, egressPendingWhy, egressStatus, firewallOn, forgetGateways, freeEgressIp } from './gateways'
 import { assertEnvoyFile } from './envoyFile'
 import { EGRESS_IMAGE } from './image'
@@ -106,7 +106,7 @@ export function planOf(text: string, state: EgressState | null, env: Env, images
 async function build(plan: Exclude<Plan, { kind: 'none' | 'skip' }>, name: string, hostDir: string): Promise<string> {
   const doc = load(plan.text)
   if (plan.kind === 'remove') withoutGateway(doc, name)
-  else if (plan.kind === 'image') (doc.services![GATEWAY_SERVICE] as Service).image = EGRESS_IMAGE
+  else if (plan.kind === 'image') gatewayToCurrent(doc.services![GATEWAY_SERVICE] as Record<string, unknown>)
   else {
     const own = sandboxAddressesIn(plan.text)
     const subnet = (doc as { networks?: { default?: { ipam?: { config?: Array<{ subnet?: string }> } } } }).networks?.default?.ipam?.config?.[0]?.subnet
@@ -244,8 +244,8 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
     const was = prior?.was ?? wasOf(list!)
     const note: Note = prior ?? { was, compose: fs.readFileSync(composePath, 'utf8'), daemon: readSandboxFileIfAny(dir, DAEMON), egress: readSandboxFileIfAny(dir, EGRESS_FILE) }
     const hostDir = plan.kind === 'add' ? `${await resolveHostSandboxesDir()}${dir.slice(sandboxesDir().length)}` : ''
-    // A new gateway image: only the gateway's container is made anew (its address is fixed in the file, the sandbox's
-    // route goes on to it); the sandbox runs on
+    // A new gateway image (and its sysctls): only the gateway's container is made anew (its address is fixed in the
+    // file, the sandbox's route goes on to it); the sandbox runs on
     const gateway = plan.kind === 'image' ? list?.find(c => c.service === GATEWAY_SERVICE) : undefined
     let noted = false
     try {

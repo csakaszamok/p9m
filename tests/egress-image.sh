@@ -2,8 +2,10 @@
 # The gateway image (images/egress) on plain Docker, run with exactly the flags the Docker filter allows it, a small
 # node server standing in for Purgatorium. Block mode: Envoy runs as a plain user without capabilities; a connection
 # passes only when the stand-in says so, and none while it is down or silent; DNS and egress.p9m reach the stand-in;
-# other UDP is refused at once, and it and ping are noted in the set Purgatorium reads (at most 100 destinations); a source outside the sandbox's subnet gets no answer to anywhere; the metadata address is dropped on the way out whatever the stand-in says; nothing on
-# egress-net reaches the gateway's ports. Monitor mode, the stand-in allowing everything: https and a server that
+# other UDP is refused at once, and it and ping are noted in the set Purgatorium reads (at most 100 destinations); ping
+# passes only to an address in the set ping_ok, never to a private one, out as the gateway, until its timeout; a
+# source outside the sandbox's subnet gets no answer to anywhere; the metadata address is dropped on the way out
+# whatever the stand-in says; nothing on egress-net reaches the gateway's ports. Monitor mode, the stand-in allowing everything: https and a server that
 # speaks first work; the gateway's own addresses, egress-net's bridge and other containers on egress-net stay out of
 # reach; a careful range waits for the decision, so a refused server never sees the connection.
 # Needs docker, openssl, and node with this repository's packages (npm ci).
@@ -24,6 +26,8 @@ PURG=$OUT.2 ROUTER=$OUT.4 LAN=$OUT.5 OUT_IP=$OUT.10 WEB=$OUT.130 ROUTER_FAR=$OUT
 # router counts what the gateway sends there; a source inside another Docker network of the host is dropped by the host)
 OTHER=$SB.9 SPOOF_DNS=198.51.100.200 SPOOF_UDP=198.51.100.201
 OUT_VIA=$ROUTER
+# Public addresses the router passes on to the web server (only ICMP), as the internet would answer a ping
+PING_OK=203.0.113.10 PING_NOT=203.0.113.11 PING_SHORT=203.0.113.12
 work=$(mktemp -d)
 built=
 cleanup() {
@@ -127,9 +131,9 @@ docker run -d --name "$n-web" --network "$n-far" --ip "$WEB" "$n-standin" node s
 # connection to OUT_VIA would be heard there
 docker create --name "$n-router" --network "$n-out" --ip "$ROUTER" --cap-add NET_ADMIN --sysctl net.ipv4.ip_forward=1 \
   -e RULES="table ip r {
-    chain pre { type nat hook prerouting priority dstnat; ip daddr $ROUTER tcp dport 7000 dnat to $WEB:7000; }
+    chain pre { type nat hook prerouting priority dstnat; ip daddr $ROUTER tcp dport 7000 dnat to $WEB:7000; ip daddr { $PING_OK, $PING_NOT, $PING_SHORT } meta l4proto icmp dnat to $WEB; }
     chain post { type nat hook postrouting priority srcnat; ip daddr $OUT.128/25 masquerade; }
-    chain counted { type filter hook forward priority filter; ip daddr $SPOOF_DNS counter; ip daddr $SPOOF_UDP counter; }
+    chain counted { type filter hook forward priority filter; ip daddr $SPOOF_DNS counter; ip daddr $SPOOF_UDP counter; ip saddr $OUT_IP icmp type echo-request counter; ip saddr != $OUT_IP icmp type echo-request counter; }
   }" --entrypoint sh "$image" -c 'echo "$RULES" | nft -f - && exec sleep infinity' >/dev/null
 docker network connect --ip "$ROUTER_FAR" "$n-far" "$n-router"
 docker start "$n-router" >/dev/null
@@ -145,7 +149,7 @@ config "{ mode: 'block', privateOpen: false, careful: [] }"
 # The flags the Docker filter allows the gateway (Task 3), nothing more; both networks there before it starts
 docker create --name "$n-gw" --network "$n-sb" --ip "$SB_IP" \
   --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --read-only --security-opt no-new-privileges \
-  --sysctl net.ipv4.ip_forward=0 --sysctl net.ipv6.conf.all.disable_ipv6=1 \
+  --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.disable_ipv6=1 \
   -e SB_IP="$SB_IP" -e VIP="$VIP" -e OUT_IP="$OUT_IP" -e OUT_VIA="$OUT_VIA" -v "$n-conf:/etc/p9m:ro" "$image" >/dev/null
 docker network connect --ip "$OUT_IP" "$n-out" "$n-gw"
 docker start "$n-gw" >/dev/null
@@ -207,6 +211,43 @@ docker run --rm --network "container:$n-client" --cap-add NET_RAW ghcr.io/csakas
   && fail "a ping got an answer through the gateway"
 grep -qx "192.0.2.7 1 0 2" <<<"$(dropped)" || fail "the 2 pings are not in the set: $(dropped | head -5)"
 ok "a refused UDP packet and a ping are noted with their destination and count"
+
+# Ping to the set ping_ok, with the commands Purgatorium runs (services/egress/image.ts pingAdd, pingDelete, PING_FLUSH),
+# word for word
+ping_ok() { docker exec "$n-gw" nft "$@" inet egress ping_ok; }
+pings() { docker run --rm --network "container:$n-client" --cap-add NET_RAW ghcr.io/csakaszamok/alpine:3.22 ping -c "${2:-1}" -W 2 "$1" >/dev/null 2>&1; }
+counted() { docker exec "$n-router" nft list chain ip r counted; }
+pings "$PING_OK" && fail "a ping to an address not in ping_ok got an answer"
+grep -qx "$PING_OK 1 0 1" <<<"$(dropped)" || fail "the ping to $PING_OK is not noted: $(dropped | head -5)"
+docker exec "$n-gw" nft add element inet egress ping_ok '{' "$PING_OK" '}'
+pings "$PING_OK" 2 || fail "a ping to an address in ping_ok got no answer"
+grep -qx "$PING_OK 1 0 1" <<<"$(dropped)" || fail "an allowed ping was noted as dropped: $(dropped | head -5)"
+grep -Eq "ip saddr $OUT_IP icmp type echo-request counter packets [1-9]" <<<"$(counted)" || fail "the ping did not leave as the gateway: $(counted)"
+grep -Eq "ip saddr != $OUT_IP icmp type echo-request counter packets 0 " <<<"$(counted)" || fail "a ping left the gateway with another source: $(counted)"
+ok "ping: an address in ping_ok answers, out as the gateway; before it was there the ping was dropped and noted"
+pings "$PING_NOT" && fail "a ping to another address got an answer"
+grep -qx "$PING_NOT 1 0 1" <<<"$(dropped)" || fail "the ping to $PING_NOT is not noted: $(dropped | head -5)"
+ok "ping: an address not in ping_ok is still dropped and noted"
+docker exec "$n-gw" nft add element inet egress ping_ok '{' "$WEB" '}'
+pings "$WEB" && fail "a ping to a private address in ping_ok got an answer"
+grep -qx "$WEB 1 0 1" <<<"$(dropped)" || fail "the ping to the private $WEB is not noted: $(dropped | head -5)"
+ok "ping: a private address in ping_ok is dropped all the same, and noted"
+docker exec "$n-gw" nft add element inet egress ping_ok '{' "$PING_SHORT" timeout 3s '}'
+pings "$PING_SHORT" || fail "a ping to an address in ping_ok for 3 s got no answer"
+sleep 4
+pings "$PING_SHORT" && fail "a ping to an address whose 3 s in ping_ok are over got an answer"
+docker exec "$n-gw" nft delete element inet egress ping_ok '{' "$PING_OK" '}'
+pings "$PING_OK" && fail "a ping to an address deleted from ping_ok got an answer"
+docker exec "$n-gw" nft add element inet egress ping_ok '{' "$PING_OK" '}'
+docker exec "$n-gw" nft flush set inet egress ping_ok
+pings "$PING_OK" && fail "a ping after ping_ok was flushed got an answer"
+ok "ping: an address's timeout ends it; delete and flush end it at once"
+docker exec "$n-gw" nft add element inet egress ping_ok '{' "$PING_OK" '}'
+probe tcp "$PING_OK" 7000 3 >/dev/null
+asked "check $PING_OK:7000" || fail "TCP to an address in ping_ok did not go through Envoy"
+[ "$(probe udp "$PING_OK" 7000 3)" = refused ] || fail "UDP to an address in ping_ok was not refused"
+docker exec "$n-gw" nft flush set inet egress ping_ok
+ok "ping only: TCP to an address in ping_ok still goes through Envoy, UDP is still refused"
 # Full at 100: nothing new is added, and what comes is still refused
 rejected() { docker exec "$n-gw" nft list chain inet egress early | sed -n 's/.*meta l4proto 17 counter packets \([0-9]*\) .*reject.*/\1/p'; }
 before=$(rejected)
@@ -271,6 +312,13 @@ ready
 ok "monitor: https passes"
 [ "$(probe listen "$WEB" 7022)" = greeting ] || fail "monitor: the server that speaks first was not heard"
 ok "monitor: a server that speaks first is heard"
+# Ping is the same in monitor mode: only to the set (made anew empty by the restart)
+pings "$PING_OK" && fail "monitor: a ping to an address not in ping_ok got an answer"
+docker exec "$n-gw" nft add element inet egress ping_ok '{' "$PING_OK" '}'
+pings "$PING_OK" 2 || fail "monitor: a ping to an address in ping_ok got no answer"
+pings "$PING_NOT" && fail "monitor: a ping to another address got an answer"
+docker exec "$n-gw" nft flush set inet egress ping_ok
+ok "monitor: ping only to ping_ok, as in block mode; the set is empty after a restart"
 
 r=$(probe tcp "$OUT_IP" 15001 4)
 [ "$r" = timeout ] || fail "the gateway's own egress-net address answered the sandbox: $r"
