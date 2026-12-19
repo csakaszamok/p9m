@@ -48,6 +48,15 @@ What it does not do:
 - **A login kept in a sandbox can be read by everything in it**: the agent, the packages it installs, the containers it starts. Purgatorium shows when a long-lived Claude login is stored in one, and removes it on request ([A Claude login in a sandbox](claude-desktop.md#a-claude-login-in-a-sandbox)); that is a notice, not a protection.
 - A [host folder](web-ui.md#host-folders) the admin mounts into a sandbox (`HOST_MOUNT_ROOTS`) is the sandbox owner's, as root, and every app's and agent's in it: read-only only limits writing. Keep the roots narrow.
 
+## Where to run it
+
+**Give Purgatorium a server of its own, and pin its version.** Two reasons:
+
+- **Something in its stack is still root on the host.** No container that faces a user holds the Docker socket (above), but `docker-filter` does, and what the filter lets Purgatorium do is wide: create and remove the sandboxes' containers, run the backup helpers with `CAP_SYS_ADMIN` (on a host without AppArmor we believe that is still a way to root), write in the sandboxes folder. A break-in into Purgatorium is therefore not root on the host with one call, as it was before 0.21.27, but it is not contained either: treat the host as Purgatorium's. With `kata`, virtiofsd also runs as root on the host ([below](#the-kata-runtime-a-vm-per-sandbox)). Splitting a small executor that alone talks to Docker from the internet-facing web service is planned, not done.
+- **It is before 1.0 and changes fast.** A release can change the compose file, the gateway image or what the API answers. The install and upgrade commands name one release on purpose ([Install](install.md)): what runs stays the same until you choose another, and [Upgrading](upgrading.md) says what each step does. Read it before you move, and keep `P9M_VERSION` in `.env` unset or set to a full version (such as `0.23.3`), not to a moving tag.
+
+So: a host (or VM) that runs nothing else you care about, its other services and data not on it, its Docker not shared with anything else, and the admin's own access to it kept apart from the sandboxes' users.
+
 ## Outgoing traffic: what it does not protect from
 
 The [gateway](egress.md) decides where a sandbox may connect to. It does not stop everything that could carry data away:

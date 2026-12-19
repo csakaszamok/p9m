@@ -2,6 +2,8 @@
 
 No git clone is needed: every file comes from a GitHub release, and the image carries the rest.
 
+Put it on a server (or VM) of its own, and keep to the release you installed until you choose to upgrade: part of its stack is still root on the host, and it is before 1.0 ([Where to run it](security.md#where-to-run-it)).
+
 First check the machine; it changes nothing (give it the `HOST_DOMAIN` you plan to use):
 
 ```bash
