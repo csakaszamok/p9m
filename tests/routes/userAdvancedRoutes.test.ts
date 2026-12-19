@@ -31,6 +31,27 @@ vi.mock('../../services/tokens', async orig => {
   const real = await orig<typeof import('../../services/tokens')>()
   return { ...real, resolveToken: (t: string) => t === 'p9m_bob' ? { id: 'tb', owner: 'bob@example.com', sandbox: null } : real.resolveToken(t) }
 })
+// No Docker at all, on a machine that has one too: every call to it fails, the same for the token and the session
+const noDocker = vi.hoisted(() => {
+  const err = () => Object.assign(new Error('no Docker in this test'), { code: 'ENODOCKER' })
+  const dead = (): unknown => new Proxy(function () {}, {
+    get: (_t, k) => k === 'then' ? (_ok: unknown, no: (e: Error) => void) => no(err())
+      : k === 'catch' ? (f: (e: Error) => unknown) => Promise.reject(err()).catch(f)
+        : k === 'finally' ? (f: () => void) => Promise.reject(err()).finally(f)
+          : typeof k === 'symbol' ? undefined : dead(),
+    apply: () => dead(),
+    construct: () => dead() as object,
+  })
+  const spawn = (cmd: string) => { if (cmd === 'docker') throw err(); throw new Error(`not in this test: ${cmd}`) }
+  return { dead, spawn }
+})
+vi.mock('dockerode', () => ({ default: noDocker.dead() }))
+for (const m of ['child_process', 'node:child_process']) {
+  vi.doMock(m, async () => {
+    const real = await vi.importActual<typeof import('node:child_process')>('node:child_process')
+    return { ...real, default: { ...real, spawn: noDocker.spawn, execFile: noDocker.spawn }, spawn: noDocker.spawn, execFile: noDocker.spawn }
+  })
+}
 // No Docker here: a create Bob may make answers as if made
 vi.mock('../../services/sandboxCreate', () => ({ createSandboxRequest: vi.fn(async () => Response.json({ name: 'p9m-bob' }, { status: 201 })) }))
 
@@ -65,26 +86,29 @@ const QUERIES: Record<string, string> = { 'DELETE sandboxes/[name]/mounts': '?ta
 const cookie = `p9m_session=${createSession('bob@example.com', 'user')}`
 const host = 'console.p9m.dev'
 type Who = 'token' | 'session'
-function request(r: Route, who: Who): Request {
+function request(r: Route, who: Who, site = 'same-origin'): Request {
   const headers: Record<string, string> = { host, 'content-type': 'application/json' }
   if (who === 'token') headers.authorization = 'Bearer p9m_bob'
-  else { headers.cookie = cookie; headers.origin = `http://${host}` }
+  // From the console's own page, as its fetch() sends it
+  else { headers.cookie = cookie; headers.origin = `http://${host}`; headers['sec-fetch-site'] = site }
   const body = BODIES[r.key] ?? {}
   return new Request(`http://${host}${r.url}${QUERIES[r.key] ?? ''}`, { method: r.method, headers, ...(r.method === 'GET' ? {} : { body: JSON.stringify(body) }) })
 }
 
 const handlers = new Map<string, { api: boolean; principal: boolean; run: (req: Request) => Promise<Response> }>()
-async function call(r: Route, who: Who, console: 'advanced' | 'true'): Promise<Response> {
+async function call(r: Route, who: Who, console: 'advanced' | 'true', site?: string): Promise<Response> {
   vi.stubEnv('USER_CONSOLE', console)
   const h = handlers.get(r.key)!
   return Promise.race([
-    Promise.resolve().then(() => h.run(request(r, who))).catch(() => new Response(null, { status: 598 })),
+    Promise.resolve().then(() => h.run(request(r, who, site))).catch(() => new Response(null, { status: 598 })),
     new Promise<Response>(resolve => setTimeout(() => resolve(new Response(null, { status: 599 })), 5000)),
   ])
 }
-async function status(r: Route, who: Who, console: 'advanced' | 'true'): Promise<number> {
-  const res = await call(r, who, console)
+async function status(r: Route, who: Who, console: 'advanced' | 'true', site?: string): Promise<number> {
+  const res = await call(r, who, console, site)
   await res.body?.cancel().catch(() => {})
+  // A handler that threw, or did not answer: not an answer to compare
+  expect([598, 599], `${r.key} (${who}, ${console}): threw or hung`).not.toContain(res.status)
   return res.status
 }
 
@@ -112,6 +136,13 @@ const TOKEN_ONLY = [
   'DELETE tokens/self',
 ]
 
+// GET /me says how one called (via, and a token's id): the rest is the same
+function normalised(r: Route, text: string): unknown {
+  if (r.key !== 'GET me') return text
+  const { via: _via, tokenId: _id, ...rest } = JSON.parse(text) as Record<string, unknown>
+  return rest
+}
+
 // Refused to a user however they call: each route's own check, not a list
 const ADMIN_ONLY = [
   'GET audit', 'GET audit/export', 'GET audit/verify', 'POST audit/events',
@@ -134,17 +165,28 @@ describe("USER_CONSOLE=advanced: a user's session gets what their access token g
         expect(body.events, r.key).toEqual([])
         continue
       }
-      expect([400, 403, 404, 409], `${r.key}: token ${token}`).toContain(token)
+      // Every one of them decides on the owner first (the bodies above get them past their own checks of the request)
+      expect([403, 404], `${r.key}: token ${token}`).toContain(token)
       expect([403, 404], `${r.key}: session ${session}`).toContain(session)
     }
     expect(rows.length).toBeGreaterThan(40)
   }, 120_000)
 
-  it('every API route answers the session as the token, but where they differ on purpose', async () => {
+  // Bob's own sandbox too, every method: no Docker here (above), so what needs it fails, alike for both; asleep, its
+  // files, containers and logs say so. The token goes first, so a change the session repeats meets the same state.
+  it('every API route answers the session as the token, the same answer for a read, but where they differ on purpose', async () => {
     const differ: string[] = []
-    for (const r of [...api(), ...api(bob.name).filter(r => r.key.includes('[name]') && r.method === 'GET')]) {
-      const [token, session] = [await status(r, 'token', 'advanced'), await status(r, 'session', 'advanced')]
-      if (token !== session) differ.push(r.key)
+    for (const r of [...api(), ...api(bob.name).filter(r => r.key.includes('[name]'))]) {
+      const t = await call(r, 'token', 'advanced'), sess = await call(r, 'session', 'advanced')
+      for (const [who, res] of [['token', t], ['session', sess]] as const) expect([598, 599], `${r.key} (${who}): threw or hung`).not.toContain(res.status)
+      if (t.status !== sess.status) { differ.push(r.key); await t.body?.cancel(); await sess.body?.cancel(); continue }
+      if (r.method !== 'GET') { await t.body?.cancel(); await sess.body?.cancel(); continue }
+      // A stream that does not end (the logs): its type only
+      if (t.headers.get('content-type')?.startsWith('text/event-stream')) {
+        expect(sess.headers.get('content-type'), r.url).toBe(t.headers.get('content-type'))
+        await t.body?.cancel(); await sess.body?.cancel(); continue
+      }
+      expect(normalised(r, await sess.text()), r.url).toEqual(normalised(r, await t.text()))
     }
     expect([...new Set(differ)].sort()).toEqual([...SESSION_ONLY, ...TOKEN_ONLY].sort())
   }, 300_000)
@@ -161,6 +203,21 @@ describe("USER_CONSOLE=advanced: a user's session gets what their access token g
     BODIES[own.key] = { disk: '30g' }
     try { expect(await status(own, 'session', 'advanced')).toBe(403) } finally { BODIES[own.key] = { idle_timeout: '1h' } }
   })
+})
+
+// A sandbox's app is same-site with the console (a sibling *.<domain>): its requests carry the cookie (SameSite=Lax)
+describe("a session's request from another site or a sibling host", () => {
+  it('is refused on every API route, the admin-only ones and with true too; a token is not affected', async () => {
+    for (const r of api().filter(r => handlers.get(r.key)!.principal)) {
+      for (const site of ['same-site', 'cross-site']) {
+        expect(await status(r, 'session', 'advanced', site), `${r.key} ${site}`).toBe(403)
+        expect(await status(r, 'session', 'true', site), `${r.key} ${site}`).toBe(403)
+      }
+    }
+    const content = api(bob.name).find(r => r.key === 'GET sandboxes/[name]/files/content')!
+    expect(await status(content, 'session', 'advanced', 'none')).toBe(409) // typed in: as from its own page
+    expect(await status(content, 'token', 'advanced', 'same-site')).toBe(409)
+  }, 120_000)
 })
 
 describe("USER_CONSOLE=true: a user's session only what the Simple view needs, as before", () => {

@@ -191,6 +191,13 @@ export function requirePrincipal(req: Request): Principal | Response {
   if (principal.creator && !creatorTokenAllows(req.method, new URL(req.url).pathname)) {
     return Response.json({ error: 'This token only creates and manages its own sandboxes' }, { status: 403 })
   }
+  // A session is sent by the browser on its own: a sandbox app on a sibling *.<domain> is same-site (SameSite=Lax lets
+  // its GETs carry the cookie), and a link from anywhere navigates with it. Where the browser says where it came from,
+  // only our own pages (and an address typed in) may use it, every method; without the header (an older browser) as before
+  const site = req.headers.get('sec-fetch-site')
+  if (principal.via === 'session' && site !== null && !['same-origin', 'none'].includes(site.trim().toLowerCase())) {
+    return Response.json({ error: "Cross-site request rejected: only Purgatorium's own pages may use your sign-in" }, { status: 403 })
+  }
   if (principal.via === 'session' && principal.role !== 'admin') {
     const url = new URL(req.url)
     // advanced: as the user's unscoped token, each route's own checks deciding (their own sandboxes, admin-only ones)

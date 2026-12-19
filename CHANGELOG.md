@@ -8,6 +8,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 - **The Advanced view for users:** `USER_CONSOLE=advanced` signs users in on `UI_HOST` as `true` does, in the Simple view, and lets them switch to Advanced in the account menu. There their browser session may call what their own access token may, on their own sandboxes only: the terminal and logs, Files, Containers, Registry, the Overview, their access tokens and SSH keys. The admin's parts stay the admin's; `true` and unset are as before ([The console for users](docs/web-ui.md#the-console-for-users)).
 
+### Security
+
+- **A browser sign-in reaches the API only from Purgatorium's own pages:** a request the browser marks as coming from another site (`Sec-Fetch-Site` other than `same-origin` or `none`) is refused with 403, reads included, for the admin's sign-in as for a user's. A sandbox's app on a sibling `*.<domain>` address is same-site, so its requests carried the session cookie: it could start downloads, log streams and Docker calls in the signed-in person's name, and a link from anywhere could open a download on the console's address. Tokens, and browsers that do not send the header, are not affected.
+
 ## [0.23.2] - 2026-12-19
 
 Upgrading from 0.23.0 or 0.23.1: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.2/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.2`), then `docker compose pull && docker compose up -d`. At the first start every gateway is made anew once on `p9m-egress:0.1.0`: open outgoing connections drop, the sandboxes run on ([Upgrading](docs/upgrading.md#to-0232-the-gateway-image-p9m-egress010)). From 0.22.x: read 0.23.0's note first.
