@@ -110,6 +110,17 @@ describe('envoyConfig', () => {
     }
   })
 
+  it('logs a connection when it connects and every minute while open, not only when it closes', () => {
+    for (const g of [block, monitor]) {
+      for (const chain of chains(listener(load(g), 'out'))) {
+        expect(proxy(chain).access_log_options).toEqual({ flush_access_log_on_connected: true, access_log_flush_interval: '60s' })
+        // The deprecated fields beside access_log_options make Envoy refuse the configuration
+        expect(proxy(chain)).not.toHaveProperty('flush_access_log_on_connected')
+        expect(proxy(chain)).not.toHaveProperty('access_log_flush_interval')
+      }
+    }
+  })
+
   it('passes DNS (UDP and TCP) and egress.p9m on to Purgatorium; no admin listener', () => {
     const c = load(block)
     const ls = c.static_resources.listeners

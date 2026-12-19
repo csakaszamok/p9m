@@ -7,7 +7,7 @@ import * as loader from '@grpc/proto-loader'
 import { normalName } from './addresses'
 import { decide, type Connection } from './decide'
 import { MAX_QUERY, answer, refused, truncated, udpLimit } from './dns'
-import { PORTS } from './envoyConfig'
+import { LOG_EVERY_S, PORTS } from './envoyConfig'
 import { egressNet, egressStartBegins, egressStartEnds, firewallOn, offBecause, sandboxAt } from './gateways'
 import { egressEngineWarning, hostAddressesWarning } from '../configWarnings'
 import { insideServer } from './inside'
@@ -45,12 +45,16 @@ export interface EgressLimits {
   lookupsPerSandbox: number; lookupTtlMs: number; lookupCache: number
   /** How long a failed lookup is kept: briefly, so that one sandbox's timeout holds nobody's lookups back for long */
   lookupFailMs: number
+  /** Open connections the log follows, per sandbox and in all, and how long one not heard of is kept (connectionLog) */
+  openPerSandbox: number; openConnections: number; openStaleMs: number
 }
 export const LIMITS: EgressLimits = {
   dnsInFlight: 1000, dnsPerPeer: 50,
   tcpConnections: 256, tcpPerPeer: 8, tcpIdleMs: 10_000, tcpLifetimeMs: 60_000, tcpWaiting: 4, tcpUnread: 128 * 1024,
   insideConnections: 256, insidePerPeer: 4,
   lookupsPerSandbox: 8, lookupTtlMs: 30_000, lookupCache: 10_000, lookupFailMs: 3000,
+  // As many as a gateway holds open (envoyConfig's overload_manager); two missed minutes and a half: gone
+  openPerSandbox: 10_000, openConnections: 100_000, openStaleMs: (2 * LOG_EVERY_S + 30) * 1000,
 }
 export interface EgressServers { ports: EgressPorts; close(): Promise<void> }
 type SelfInspect = () => Promise<{ NetworkSettings?: { Networks?: Record<string, { IPAddress?: string }> } }>
@@ -158,19 +162,92 @@ async function check(peer: string, req: unknown, lookup: NameLookup): Promise<bo
   return false
 }
 
-/** One closed connection of the log: its bytes, under the name remembered for its address, or the address. */
-function logged(name: string, e: unknown): void {
-  const x = e as any
-  const up = x?.common_properties?.upstream_remote_address?.socket_address
-  // Never connected (refused, or failed): no destination
-  if (!up || typeof up.address !== 'string' || up.address === '') return
-  const names = namesFor(name, up.address)
-  noteConnection(name, {
-    host: names[names.length - 1] ?? up.address,
-    port: up.port_value,
-    sent: Number(x?.connection_properties?.received_bytes ?? 0),
-    received: Number(x?.connection_properties?.sent_bytes ?? 0),
-  })
+/** Envoy's TCP entries before a connection's end (access_log_type); any other, or none, is its end */
+const BEFORE_END = new Set(['TcpUpstreamConnected', 'TcpPeriodic', 'TcpConnectionStart'])
+/** Envoy's stream_id is a UUID; a longer one is no id */
+const MAX_ID = 64
+
+const bytes = (v: unknown) => { const n = Number(v ?? 0); return Number.isFinite(n) && n > 0 ? n : 0 }
+
+interface Open { host: string; port: number; sent: number; received: number; at: number }
+
+/**
+ * The connection log. Envoy logs a connection when it connects, every minute while it is open (with its bytes so far,
+ * not since the last entry) and when it closes, each entry with the connection's stream_id. A connection counts once,
+ * at its first entry; its bytes are added as they grow, so the sums are what its last entry says. Each destination is
+ * listed under the name it got at its first entry, or the address. Without an id (Envoy always gives one) only the end
+ * counts, with all its bytes. Followed per sandbox, at most openPerSandbox and openConnections in all: one over that
+ * counts when it ends. One not heard of for openStaleMs (its gateway gone) is forgotten; so is, after as long, an
+ * ended one's id, kept so that an entry after its end adds nothing.
+ */
+export function connectionLog(l: Pick<EgressLimits, 'openPerSandbox' | 'openConnections' | 'openStaleMs'>, now: () => number = Date.now) {
+  // sandbox → id → its state or when it ended; the least recently heard of first
+  const open = new Map<string, Map<string, Open>>()
+  const ended = new Map<string, Map<string, number>>()
+  let count = 0
+  let swept = -Infinity
+  const sweep = (t: number) => {
+    if (t - swept < l.openStaleMs / 10) return
+    swept = t
+    for (const [name, conns] of open) {
+      for (const [id, c] of conns) { if (t - c.at <= l.openStaleMs) break; conns.delete(id); count-- }
+      if (!conns.size) open.delete(name)
+    }
+    for (const [name, ids] of ended) {
+      for (const [id, at] of ids) { if (t - at <= l.openStaleMs) break; ids.delete(id) }
+      if (!ids.size) ended.delete(name)
+    }
+  }
+  const end = (name: string, id: string, t: number) => {
+    const ids = ended.get(name) ?? new Map<string, number>()
+    ended.set(name, ids)
+    ids.set(id, t)
+    if (ids.size > l.openPerSandbox) ids.delete(ids.keys().next().value!)
+  }
+
+  function logged(name: string, e: unknown): void {
+    const x = e as any
+    const common = x?.common_properties
+    const up = common?.upstream_remote_address?.socket_address
+    // Never connected (refused, failed, or not yet): no destination
+    if (!up || typeof up.address !== 'string' || up.address === '') return
+    const port = up.port_value
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return
+    const last = !(typeof common.access_log_type === 'string' && BEFORE_END.has(common.access_log_type))
+    const id = typeof common.stream_id === 'string' && common.stream_id !== '' && common.stream_id.length <= MAX_ID ? common.stream_id : null
+    const sent = bytes(x?.connection_properties?.received_bytes)
+    const received = bytes(x?.connection_properties?.sent_bytes)
+    const hostOf = () => { const names = namesFor(name, up.address); return names[names.length - 1] ?? up.address }
+    const t = now()
+    sweep(t)
+    if (id === null) {
+      if (last) noteConnection(name, { host: hostOf(), port, sent, received })
+      return
+    }
+    if (ended.get(name)?.has(id)) return
+    const conns = open.get(name)
+    const c = conns?.get(id)
+    if (conns && c) {
+      const more = { sent: Math.max(0, sent - c.sent), received: Math.max(0, received - c.received) }
+      c.sent = Math.max(c.sent, sent)
+      c.received = Math.max(c.received, received)
+      c.at = t
+      conns.delete(id)
+      if (last) { count--; end(name, id, t); if (!conns.size) open.delete(name) } else conns.set(id, c)
+      noteConnection(name, { host: c.host, port: c.port, ...more, opened: false })
+      return
+    }
+    const host = hostOf()
+    if (last) { end(name, id, t); noteConnection(name, { host, port, sent, received }); return }
+    // Too many followed: counted when it ends
+    if (count >= l.openConnections || (conns?.size ?? 0) >= l.openPerSandbox) return
+    const m = conns ?? new Map<string, Open>()
+    open.set(name, m)
+    m.set(id, { host, port, sent, received, at: t })
+    count++
+    noteConnection(name, { host, port, sent, received })
+  }
+  return { logged, open: () => count }
 }
 
 /** How many questions, whole or begun, a TCP buffer holds; Infinity when one says it is longer than a question may be */
@@ -215,6 +292,7 @@ export async function serveEgress(address: string, ports: EgressPorts = PORTS, d
     const authzPort = await bindGrpc(authz, address, ports.authz)
     closers.push(() => new Promise(r => authz.tryShutdown(() => r())))
 
+    const { logged } = connectionLog(l)
     const log = new grpc.Server({ 'grpc.max_receive_message_length': 1024 * 1024 })
     log.addService(load('als.proto').envoy.service.accesslog.v3.AccessLogService.service, {
       StreamAccessLogs: (call: grpc.ServerReadableStream<unknown, unknown>, cb: grpc.sendUnaryData<unknown>) => {

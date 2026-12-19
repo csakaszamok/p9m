@@ -6,6 +6,9 @@ export interface GatewayMode { mode: 'block' | 'monitor'; privateOpen: boolean; 
 /** Purgatorium's ports on egress-net */
 export const PORTS = { authz: 9001, log: 9002, inside: 9003, dns: 53 }
 
+/** How often the gateway logs an open connection, in seconds; it logs one also when it connects and when it closes */
+export const LOG_EVERY_S = 60
+
 /** The gateway's own ports; entry.sh's nftables rules send the sandbox's traffic to them */
 const OUT = 15001, DNS = 15053, INSIDE = 15080
 
@@ -54,6 +57,8 @@ function outChain(waiting: boolean) {
         // ext_authz asks at the client's first bytes; connecting at once (the default) would reach the server before
         // the decision
         ...(waiting ? { upstream_connect_mode: 'ON_DOWNSTREAM_DATA', max_early_data_bytes: 65536 } : {}),
+        // Without these Envoy logs a connection only when it closes: one open for hours was not seen for hours
+        access_log_options: { flush_access_log_on_connected: true, access_log_flush_interval: `${LOG_EVERY_S}s` },
         access_log: [{
           name: 'envoy.access_loggers.tcp_grpc',
           typed_config: {

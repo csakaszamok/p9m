@@ -61,6 +61,7 @@ A change to the never list holds from the next connection. When its addresses or
 
 The **Outgoing** tab of a sandbox's panel shows its mode (**Block | Monitor**), what waits, what is allowed, where it talked to in the last 30 days, with connections and bytes, and what the firewall dropped in the last 24 hours. The sandbox list shows a mark with the number of waiting addresses, and while the web UI is open a notice says when something new waits, with **Open its Outgoing tab**.
 
+- **Where it talked to (30 days)**: one line per name or address and port, with its connections and bytes. A connection is listed when it connects, and its bytes are added every minute while it is open, so one that stays open for hours (Claude Code to `api.anthropic.com`) is there from the start.
 - A waiting line has **Allow** (until removed), **1 hour**, and **Refuse**. Allowing a waiting name opens ports 80 and 443; a line with a port opens exactly that port. If the program then uses another port, that shows as a line of its own. A name without a port is a refused name lookup, and says so: allowing it lets connections to that name on ports 80 and 443 out, never ping.
 - **Dropped by the firewall (24 hours)**, after where it talked to: what the gateway dropped by its own rules, one line per destination, such as `ping → prog.hu (94.199.48.135) · 12× · 3 min ago` or `UDP port 9999 → 198.51.100.2`, with the names the sandbox itself looked up for the address. These never pass the firewall, in either mode: there is no **Allow**. An admin's tab points at **Firewall off** for a sandbox that needs them. Left out when nothing was dropped, or when the gateway could not be read (`dropped` in `GET /sandboxes/:name/egress`).
 - **+ Add** allows an address, a range or a name by hand, until removed or for 1 hour.
@@ -105,7 +106,7 @@ At its start Purgatorium asks Docker about its own container, to learn its addre
 
 ## Limits
 
-- **Connections**: at most 10000 open at once through one gateway.
+- **Connections**: at most 10000 open at once through one gateway. Purgatorium follows at most 10000 open connections a sandbox, 100000 in all, for their bytes every minute; one over that is listed when it closes. One not heard of for 2.5 minutes (its gateway gone) is no longer followed.
 - **DNS**: a question of at most 512 bytes; Purgatorium waits 2 seconds for its own resolver. At most 1000 answers in progress, 50 of them for one gateway. Over TCP: 256 connections, 8 per gateway, closed after 10 seconds idle or 60 seconds in all. `AAAA` and `HTTPS` questions get an empty answer (the sandbox has no IPv6, and `HTTPS` records would hide the name from the check). Names without a dot are refused, and so are reverse lookups of private addresses. A name whose answer points into the never list's ranges (Purgatorium's own networks, the sandboxes', `egress-net`, the metadata range) gets the same answer as a name that does not exist, so a sandbox cannot learn which names resolve there.
 - **The inside page**: 256 connections, 4 per gateway; a body of at most 4 KB.
 - **Dropped by the firewall**: at most 100 destinations a sandbox, each for 24 hours after its last packet, since its gateway's last start; when full, a new one is not noted (its packets are dropped all the same) until an old one goes.

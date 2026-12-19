@@ -20,7 +20,7 @@ vi.mock('../../../services/egress/seen', async orig => {
 })
 
 const seen = await import('../../../services/egress/seen')
-const { serveEgress, startEgressServer } = await import('../../../services/egress/server')
+const { connectionLog, serveEgress, startEgressServer } = await import('../../../services/egress/server')
 const { egressActive, egressOffWhy, egressStatus, egressStatusSettled, forgetGateways } = await import('../../../services/egress/gateways')
 const { writeState } = await import('../../../services/egress/state')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
@@ -167,6 +167,151 @@ describe('the connection log', () => {
     put(S, '10.214.1.0')
     await expect(send([entry('8.8.4.4', 443, 1, 1)])).rejects.toThrow()
     expect(seen.noteConnection).not.toHaveBeenCalled()
+  })
+  it('an open connection: listed when it connects, its bytes every minute, as they arrive over gRPC', async () => {
+    const at = (type: string, received: number, sent: number) =>
+      ({ ...entry('8.8.4.4', 443, received, sent), common_properties: { ...entry('8.8.4.4', 443, 0, 0).common_properties, stream_id: 'c1', access_log_type: type } })
+    await send([at('TcpUpstreamConnected', 0, 0)])
+    expect(seen.destinationsOf(S)).toEqual([expect.objectContaining({ host: '8.8.4.4', port: 443, connections: 1, sent: 0, received: 0 })])
+    await send([at('TcpPeriodic', 100, 2000)])
+    await send([at('TcpConnectionEnd', 150, 2500)])
+    expect(seen.destinationsOf(S)).toEqual([expect.objectContaining({ connections: 1, sent: 150, received: 2500 })])
+  })
+})
+
+describe('connectionLog: one connection over its entries', () => {
+  const STALE = 150_000
+  let now = 0
+  const make = (limits: Partial<{ openPerSandbox: number; openConnections: number }> = {}) =>
+    connectionLog({ openPerSandbox: 100, openConnections: 1000, openStaleMs: STALE, ...limits }, () => now)
+  const e = (id: string | undefined, type: string | number | undefined, received: number, sent: number, ip = '8.8.4.4', upstream = true) => ({
+    common_properties: {
+      ...(upstream ? { upstream_remote_address: { socket_address: { address: ip, port_value: 443 } } } : {}),
+      ...(id !== undefined ? { stream_id: id } : {}),
+      ...(type !== undefined ? { access_log_type: type } : {}),
+    },
+    connection_properties: { received_bytes: received, sent_bytes: sent },
+  })
+  const total = () => seen.destinationsOf(S).reduce((t, d) => ({ connections: t.connections + d.connections, sent: t.sent + d.sent, received: t.received + d.received }), { connections: 0, sent: 0, received: 0 })
+  beforeEach(() => { now = 1_000_000 })
+
+  it('counts once at connected; the periodic entries add what is new; the sums are the end totals', () => {
+    const log = make()
+    log.logged(S, e('a', 'TcpUpstreamConnected', 10, 0))
+    expect(total()).toEqual({ connections: 1, sent: 10, received: 0 })
+    log.logged(S, e('a', 'TcpPeriodic', 110, 2000))
+    log.logged(S, e('a', 'TcpPeriodic', 110, 2000))
+    log.logged(S, e('a', 'TcpPeriodic', 300, 5000))
+    log.logged(S, e('a', 'TcpConnectionEnd', 310, 5100))
+    expect(total()).toEqual({ connections: 1, sent: 310, received: 5100 })
+    expect(vi.mocked(seen.noteConnection).mock.calls.filter(([, c]) => c.opened !== false)).toHaveLength(1)
+    expect(log.open()).toBe(0)
+  })
+  it('each periodic entry moves when it was last seen', () => {
+    const log = make()
+    vi.useFakeTimers({ now: Date.parse('2026-12-01T10:00:00Z') })
+    try {
+      log.logged(S, e('a', 'TcpUpstreamConnected', 0, 0))
+      vi.setSystemTime(Date.parse('2026-12-01T11:00:00Z'))
+      log.logged(S, e('a', 'TcpPeriodic', 0, 0))
+      expect(seen.destinationsOf(S)[0]).toMatchObject({ first: '2026-12-01T10:00:00.000Z', last: '2026-12-01T11:00:00.000Z', connections: 1 })
+    } finally { vi.useRealTimers() }
+  })
+  it('an end without a connected entry counts once, with all its bytes', () => {
+    const log = make()
+    log.logged(S, e('b', 'TcpConnectionEnd', 7, 8))
+    expect(total()).toEqual({ connections: 1, sent: 7, received: 8 })
+  })
+  it('a periodic entry without a connected one before it counts the connection once', () => {
+    const log = make()
+    log.logged(S, e('b', 'TcpPeriodic', 7, 8))
+    log.logged(S, e('b', 'TcpConnectionEnd', 9, 10))
+    expect(total()).toEqual({ connections: 1, sent: 9, received: 10 })
+  })
+  it('an unknown type, or none, is taken for the end', () => {
+    const log = make()
+    log.logged(S, e('c', 'TcpUpstreamConnected', 1, 1))
+    log.logged(S, e('c', 99, 5, 6))
+    log.logged(S, e('d', undefined, 2, 3))
+    expect(total()).toEqual({ connections: 2, sent: 7, received: 9 })
+    expect(log.open()).toBe(0)
+  })
+  it('a second end, or an entry after the end, adds nothing', () => {
+    const log = make()
+    log.logged(S, e('a', 'TcpUpstreamConnected', 1, 1))
+    log.logged(S, e('a', 'TcpConnectionEnd', 5, 5))
+    log.logged(S, e('a', 'TcpConnectionEnd', 5, 5))
+    log.logged(S, e('a', 'TcpPeriodic', 9, 9))
+    log.logged(S, e('b', 'TcpConnectionEnd', 3, 3))
+    log.logged(S, e('b', 'TcpUpstreamConnected', 0, 0))
+    expect(total()).toEqual({ connections: 2, sent: 8, received: 8 })
+    expect(log.open()).toBe(0)
+  })
+  it('bytes that go back (never from Envoy) add nothing', () => {
+    const log = make()
+    log.logged(S, e('a', 'TcpPeriodic', 100, 100))
+    log.logged(S, e('a', 'TcpPeriodic', 50, 50))
+    log.logged(S, e('a', 'TcpConnectionEnd', 120, 120))
+    expect(total()).toEqual({ connections: 1, sent: 120, received: 120 })
+  })
+  it('without an id: only the end counts, as before', () => {
+    const log = make()
+    log.logged(S, e(undefined, 'TcpUpstreamConnected', 1, 1))
+    log.logged(S, e(undefined, 'TcpPeriodic', 2, 2))
+    log.logged(S, e(undefined, 'TcpConnectionEnd', 3, 3))
+    expect(total()).toEqual({ connections: 1, sent: 3, received: 3 })
+  })
+  it('keeps the name the connection was first listed under', () => {
+    const log = make()
+    seen.rememberNames(S, 'allowed.example.com', ['93.184.216.34'])
+    log.logged(S, e('a', 'TcpUpstreamConnected', 1, 1, '93.184.216.34'))
+    seen.rememberNames(S, 'other.example.com', ['93.184.216.34'])
+    log.logged(S, e('a', 'TcpConnectionEnd', 4, 4, '93.184.216.34'))
+    expect(seen.destinationsOf(S)).toEqual([expect.objectContaining({ host: 'allowed.example.com', connections: 1, sent: 4, received: 4 })])
+  })
+  it('a connection never reached the outside: nothing, and nothing kept', () => {
+    const log = make()
+    log.logged(S, e('a', 'TcpPeriodic', 5, 0, '8.8.4.4', false))
+    expect(seen.noteConnection).not.toHaveBeenCalled()
+    expect(log.open()).toBe(0)
+  })
+  it('the connections are kept per sandbox: the same id in another counts there', () => {
+    const log = make()
+    log.logged(S, e('a', 'TcpUpstreamConnected', 1, 1))
+    log.logged(T, e('a', 'TcpUpstreamConnected', 1, 1, '1.1.1.1'))
+    expect(log.open()).toBe(2)
+  })
+  it('a connection not heard of for longer than the stale time is forgotten', () => {
+    const log = make()
+    log.logged(S, e('a', 'TcpUpstreamConnected', 1, 1))
+    now += STALE / 2
+    log.logged(S, e('b', 'TcpUpstreamConnected', 1, 1))
+    expect(log.open()).toBe(2)
+    now += STALE / 2 + 1
+    log.logged(S, e('b', 'TcpPeriodic', 2, 2))
+    expect(log.open()).toBe(1)
+    now += STALE + 1
+    log.logged(T, e('x', 'TcpConnectionEnd', 1, 1, '1.1.1.1'))
+    expect(log.open()).toBe(0)
+  })
+  it('over the cap, per sandbox or in all, a connection is counted when it ends, as before', () => {
+    const log = make({ openPerSandbox: 2, openConnections: 3 })
+    for (const id of ['a', 'b', 'c']) log.logged(S, e(id, 'TcpUpstreamConnected', 1, 1))
+    expect(log.open()).toBe(2)
+    log.logged(T, e('x', 'TcpUpstreamConnected', 1, 1, '1.1.1.1'))
+    log.logged(T, e('y', 'TcpUpstreamConnected', 1, 1, '1.1.1.1'))
+    expect(log.open()).toBe(3)
+    expect(total()).toEqual({ connections: 2, sent: 2, received: 2 })
+    log.logged(S, e('c', 'TcpPeriodic', 5, 5))
+    log.logged(S, e('c', 'TcpConnectionEnd', 9, 9))
+    expect(total()).toEqual({ connections: 3, sent: 11, received: 11 })
+  })
+  it('an id longer than Envoy gives is no id: only the end counts', () => {
+    const log = make()
+    log.logged(S, e('x'.repeat(10_000), 'TcpUpstreamConnected', 1, 1))
+    expect(log.open()).toBe(0)
+    log.logged(S, e('x'.repeat(10_000), 'TcpConnectionEnd', 2, 2))
+    expect(total()).toEqual({ connections: 1, sent: 2, received: 2 })
   })
 })
 

@@ -319,8 +319,11 @@ export function noteRefused(name: string, t: Target, reason: Reason): void {
   dirty.add(name)
 }
 
-/** A connection the gateway closed: counts and bytes per host and port. */
-export function noteConnection(name: string, t: { host: string; port: number; sent: number; received: number }): void {
+/**
+ * A connection's bytes per host and port. opened (the default): a new connection, counted; false: more bytes of one
+ * counted already (the gateway logs an open connection every minute).
+ */
+export function noteConnection(name: string, t: { host: string; port: number; sent: number; received: number; opened?: boolean }): void {
   const r = recordOf(name)
   if (!r || !t || !validPort(t.port)) return
   const host = validIp(t.host) ? t.host : normalName(t.host)
@@ -328,7 +331,7 @@ export function noteConnection(name: string, t: { host: string; port: number; se
   const now = Date.now(), at = iso(now)
   const key = `${host}|${t.port}`
   const d = r.destinations.get(key) ?? { host, port: t.port, first: at, last: at, connections: 0, sent: 0, received: 0 }
-  d.connections = Math.min(d.connections + 1, Number.MAX_SAFE_INTEGER)
+  if (t.opened !== false) d.connections = Math.min(d.connections + 1, Number.MAX_SAFE_INTEGER)
   d.sent = Math.min(d.sent + byteCount(t.sent), Number.MAX_SAFE_INTEGER)
   d.received = Math.min(d.received + byteCount(t.received), Number.MAX_SAFE_INTEGER)
   d.last = at
