@@ -85,7 +85,7 @@ let sandboxes = []
 let selected = null
 // Being created from this page: name → when it was asked for (ms), for its stopwatch
 const pending = new Map()
-let renderedName = null, renderedJSON = null
+let renderedName = null, renderedJSON = null, renderedTimes = {}
 
 function filtered() {
   // An admin's /sandboxes response includes everyone's sandboxes; "My
@@ -701,10 +701,17 @@ async function showPanel(name) {
   let s
   try { s = await api(`/sandboxes/${encodeURIComponent(name)}`) } catch (e) { panel.innerHTML = `<p class="error">${esc(e.message)}</p>`; renderedJSON = null; return }
   if (selected !== name) return
-  // Compare without the seconds left and the CPU/memory use, and when the Claude login was looked for, which change on every poll: re-render only when something else changed
-  const sJSON = JSON.stringify({ ...s, stops_in: undefined, deep_sleep_in: undefined, usage: undefined, claude_login: s.claude_login?.stored })
+  // Re-render only when something else changed than what changes on every poll (P9mPanel.panelKey)
+  const sJSON = P9mPanel.panelKey(s)
   s = onLocalClock(s)
+  const times = { stops_at: s.stops_at, deep_sleep_at: s.deep_sleep_at }
   if (renderedName === name && renderedJSON === sJSON) {
+    // Its countdowns move to the new times in place (the second tick counts from there)
+    for (const el of panel.querySelectorAll('[data-until]')) {
+      if (renderedTimes.stops_at && el.dataset.until === renderedTimes.stops_at) el.dataset.until = times.stops_at
+      else if (renderedTimes.deep_sleep_at && el.dataset.until === renderedTimes.deep_sleep_at) el.dataset.until = times.deep_sleep_at
+    }
+    renderedTimes = times
     const cell = panel.querySelector('[data-resources]') // only the use changed: update just its meters
     if (cell) cell.innerHTML = P9mPanel.resourcesTable(s)
     if (panelTab === 'settings') void loadBackups(name)
@@ -713,6 +720,7 @@ async function showPanel(name) {
   }
   renderedName = name
   renderedJSON = sJSON
+  renderedTimes = times
   panel.innerHTML = P9mPanel.renderPanel(s, { isAdmin, me, shortName, tab: panelTab, protocol: location.protocol, simple: simpleView(), docker: s.docker !== false, apps: s.app_source })
   if (s.app_source === 'declared') void loadPorts(name)
   if (panelTab === 'registry') void loadRegistry(name)

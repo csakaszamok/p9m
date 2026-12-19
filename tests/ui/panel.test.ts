@@ -1310,3 +1310,14 @@ describe('a locked sandbox', () => {
     expect(P.matchesFilter(asleep, 'locked')).toBe(false)
   })
 })
+
+describe('panelKey: what the panel is drawn from', () => {
+  const base = { name: 'p9m-a', status: 'running', stops_at: '2026-12-19T18:11:33.000Z', stops_in: 1200, usage: { cpu: 1 } }
+  it('does not change when a kept-alive session moves the sleep time, or the use changes', () => {
+    expect(P.panelKey({ ...base, stops_at: '2026-12-19T18:11:53.000Z', stops_in: 1220, usage: { cpu: 9 } })).toBe(P.panelKey(base))
+  })
+  it('changes when the countdown starts or stops, and when anything else changes', () => {
+    expect(P.panelKey({ ...base, stops_at: null, stops_in: undefined })).not.toBe(P.panelKey(base))
+    expect(P.panelKey({ ...base, status: 'exited' })).not.toBe(P.panelKey(base))
+  })
+})

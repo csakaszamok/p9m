@@ -11,6 +11,8 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Fixed
 
+- **A sandbox's panel no longer redraws itself every few seconds while the sandbox is in use.** Each request that keeps its session alive moves the time it would sleep, and the panel was drawn anew on every poll for it: an open tab lost its scroll and what was unfolded. The countdown now moves in place.
+
 - **A refused name lookup leaves the Waiting list once the name is allowed on a port.** A lookup refused in block mode waits as the name alone (`prog.hu`); allowing `prog.hu:443` (or `:80`) lets the lookup through, but the line stayed, as it was read as 80 and 443 both.
 
 - **A sandbox whose compose file still names an older gateway image can start.** One the start's migration left for later (held for a restore, locked, or the firewall not ready) and that has no gateway container (deep sleep, or taken down for a restore) would have had its gateway refused by the Docker filter, which lets a gateway be made only on this release's image, until Purgatorium's next start. Its file now gets this release's image right before Purgatorium starts it.
