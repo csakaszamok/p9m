@@ -68,6 +68,35 @@ mkdir "$tmp/f" && cd "$tmp/f"
 out=$(bash "$repo/setup.sh")
 echo "$out" | grep -q 'HOST_DOMAIN is lvh.me' && pass "no domain: lvh.me warning" || fail "no lvh.me warning"
 
+# HOST_ADDRESSES: the host's global IPv4 addresses, read from its interfaces (a stand-in ip here), Docker's own bridges
+# left out; a public one only because an interface has it, nothing asked of an outside service
+mkdir -p "$tmp/bin" && cat > "$tmp/bin/ip" <<'IP'
+#!/usr/bin/env bash
+[ "$*" = "-4 -o addr show scope global" ] || exit 1
+cat <<'OUT'
+2: eth0    inet 203.0.113.7/24 brd 203.0.113.255 scope global eth0\       valid_lft forever preferred_lft forever
+3: wg0    inet 10.1.2.3/32 scope global wg0\       valid_lft forever preferred_lft forever
+4: docker0    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0\       valid_lft forever preferred_lft forever
+5: br-0a1b2c3d4e5f    inet 10.80.0.1/24 brd 10.80.0.255 scope global br-0a1b2c3d4e5f\       valid_lft forever preferred_lft forever
+6: eth1    inet 203.0.113.7/24 brd 203.0.113.255 scope global secondary eth1\       valid_lft forever preferred_lft forever
+OUT
+IP
+chmod +x "$tmp/bin/ip"
+# Whatever could ask an outside service, noted if called
+for c in curl wget dig nslookup host; do printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\nexit 1\n' "$c" "$tmp/asked" > "$tmp/bin/$c"; chmod +x "$tmp/bin/$c"; done
+mkdir "$tmp/k" && cd "$tmp/k"
+PATH="$tmp/bin:$PATH" bash "$repo/setup.sh" >/dev/null
+grep -qx 'HOST_ADDRESSES=10.1.2.3,203.0.113.7' .env && pass "HOST_ADDRESSES from the interfaces, Docker's bridges left out, once each" || fail "$(grep HOST_ADDRESSES .env || echo 'no HOST_ADDRESSES')"
+[ ! -e "$tmp/asked" ] && pass "no outside service asked for the address" || fail "it asked: $(cat "$tmp/asked")"
+sed -i 's|^HOST_ADDRESSES=.*|HOST_ADDRESSES=198.51.100.0/24|' .env
+PATH="$tmp/bin:$PATH" bash "$repo/setup.sh" >/dev/null
+grep -qx 'HOST_ADDRESSES=198.51.100.0/24' .env && pass "a HOST_ADDRESSES of your own is kept" || fail "$(grep HOST_ADDRESSES .env)"
+# No global address (or no ip): nothing written, check-host.sh says it is missing
+printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/bin/ip"
+mkdir "$tmp/l" && cd "$tmp/l"
+PATH="$tmp/bin:$PATH" bash "$repo/setup.sh" >/dev/null
+! grep -q '^HOST_ADDRESSES=.' .env && pass "no address found: HOST_ADDRESSES left empty" || fail "$(grep HOST_ADDRESSES .env)"
+
 # .env holds the secrets: only its owner may read it (Linux; Git Bash on Windows has no Unix permissions)
 if [ "$(uname -s)" = Linux ]; then
   mkdir "$tmp/g" && cd "$tmp/g" && bash "$repo/setup.sh" >/dev/null

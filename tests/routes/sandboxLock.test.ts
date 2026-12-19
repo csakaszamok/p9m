@@ -35,6 +35,9 @@ vi.mock('../../services/tokens', () => ({
       : t === 'p9m_creator' ? { owner: 'alice@example.com', sandbox: null, creator: ['p9m-a'] } : null),
 }))
 const watch = vi.hoisted(() => ({ look: vi.fn(async () => {}), settled: vi.fn(async () => {}) }))
+// What the start left for later because it was locked (its egress gateway): tests/services/egress/migration.test.ts
+const egress = vi.hoisted(() => ({ migrateEgressOf: vi.fn(async (_name: string) => false) }))
+vi.mock('../../services/egress/migration', () => egress)
 vi.mock('../../services/lockWatch', () => ({ lockWatch: watch }))
 
 const { lockOf, lockView, setLock } = await import('../../services/lock')
@@ -108,6 +111,14 @@ describe('POST and DELETE /sandboxes/:name/lock', () => {
     go()
     expect((await res).status).toBe(200)
     expect(sandboxService.startSandbox).not.toHaveBeenCalled()
+  })
+  it('unlocking moves it behind its egress gateway, as the start would have, in the background', async () => {
+    setLock('p9m-a', 'admin', 'admin')
+    egress.migrateEgressOf.mockClear()
+    egress.migrateEgressOf.mockImplementationOnce(() => new Promise(() => {}))
+    expect((await api('DELETE', ADMIN)).status).toBe(200)
+    await vi.waitFor(() => expect(egress.migrateEgressOf).toHaveBeenCalledWith('p9m-a'))
+    expect(lockOf('p9m-a')).toBeNull()
   })
   it('unlocking one that is not locked: 200, nothing changes', async () => {
     expect((await api('DELETE', ADMIN)).status).toBe(200)

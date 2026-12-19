@@ -1,0 +1,796 @@
+#!/usr/bin/env bash
+# Integration test: a new sandbox goes out only through its egress gateway, on every runtime named.
+#
+# From the spike (spike/egress-gateway, spike/egress/run.sh), its control cases kept: a probe the host's uplink sees
+# without the gateway (a plain container; the way round through frps and socat with their forwarding on) is not seen
+# from the sandbox. Block mode with the base list: allowed and refused names, bare addresses, an allowed name sent to
+# another address, the metadata address, the host's SSH port, 127/8 and the gateway's own addresses, another sandbox's
+# gateway, DNS (single-label names, Purgatorium's neighbours, a refused name never asked upstream), plain UDP, a source address not its own (raw packets as root), frames
+# sent to the host's side, IPv6 switched on inside, routes through frps and socat; what this server serves (the
+# registry, another sandbox's app) is reached; the inside page lists the sandbox's own refusals. Monitor mode: https
+# passes at once and is listed, a server that speaks first is heard, a private address whose server speaks first gets
+# no connection. Asleep and woken, the gateway stopped, Purgatorium stopped (nothing new gets out; started again, an
+# allowed CDN site answers at the first try). Each template comes up in block mode with only the base list. The
+# Docker filter (DOCKER_RULES=enforce) refused nothing meanwhile.
+#
+# Rules are changed by writing the sandbox's egress.json and applying its mode with Purgatorium's own code
+# (services/egress/state.ts writeState, gateways.ts applyMode) run in its container: the API that does it comes later.
+#
+# Every check runs, a failure does not stop the others; the exit code is 1 when one failed. Each failure says what was
+# expected and what came. No token, key or password is printed.
+#
+# Usage: bash tests/egress.sh   (stack running, DOCKER_RULES=enforce, the gateway image built; needs sudo for tcpdump)
+#
+# Env vars (all optional):
+#   RUNTIMES    - the runtimes to test, space separated; default the host's default runtime (GET /runtimes)
+#   TEMPLATES   - the templates to bring up in block mode; default every one in templates/ ("none": skip)
+#   P9M_API     - default http://localhost:8081
+#   P9M_TOKEN   - default abc123
+#   HOST_DOMAIN - default lvh.me
+#   TRAEFIK_URL - default http://localhost
+
+set -uo pipefail
+cd "$(dirname "$0")/.."
+# sbx: a command in a sandbox, also in one that is a VM (qemu)
+. tests/sandbox-exec.sh
+export MSYS_NO_PATHCONV=1
+
+P9M_API="${P9M_API:-http://localhost:8081}"
+P9M_TOKEN="${P9M_TOKEN:-abc123}"
+HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
+TRAEFIK_URL="${TRAEFIK_URL:-http://localhost}"
+
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
+FAILED=0
+pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
+bad() { echo -e "${RED}FAIL${RESET}: $*"; FAILED=$((FAILED + 1)); }
+info() { echo -e "${YELLOW}----${RESET} $*"; }
+note() { echo "  note: $*"; }
+# expect WHAT WANTED GOT
+expect() { if [ "$2" = "$3" ]; then pass "$1 ($3)"; else bad "$1: expected '$2', got '$3'"; fi; }
+# ran WHAT VALUE: a probe's setup worked (VALUE not empty, not 0); otherwise a failure, and false (its checks are skipped)
+ran() { if [ -n "$2" ] && [ "$2" != 0 ]; then return 0; fi; bad "$1: the probe could not be set up (got '$2'), so it proves nothing"; return 1; }
+
+START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+WORK=$(mktemp -d); chmod 700 "$WORK"
+CREATED=()
+# runtime:template of the templates that did not come up in block mode
+FAILED_TEMPLATES=()
+# known_or_bad ID MESSAGE: a failure listed in tests/kata-known-issues.txt (each entry names the issue that tracks it) is a
+# warning, as in the Kata soak (tests/kata/report.mjs); any other fails, its ID printed. KATA_SEEN: the listed ones seen
+export KATA_SEEN=$WORK/kata-seen.txt
+: >"$KATA_SEEN"
+known_or_bad() {
+  local out rc
+  out=$(node tests/kata/report.mjs fail "$1" "$2" 2>&1); rc=$?
+  if [ "$rc" = 0 ]; then echo -e "${YELLOW}KNOWN${RESET}: [$1] $2"; echo "$out"; return; fi
+  [ "$rc" = 1 ] || note "tests/kata/report.mjs could not read the list (exit $rc): $out"
+  bad "[$1] $2"
+}
+TCPDUMP=
+LISTENER=egress-test-listener-$$
+# A server of the host's own, on every address (IPv4 and IPv6) and speaking first like sshd: what "the host's SSH port"
+# stands for, without depending on an sshd the runner may not run
+HOSTSERVER=egress-test-hostserver-$$
+HOSTPORT=7023
+
+cleanup() {
+  echo ""
+  info "Cleanup"
+  for n in "${CREATED[@]}"; do curl -s -m 600 -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$n" >/dev/null 2>&1 || true; done
+  [ -z "$TCPDUMP" ] || sudo kill "$TCPDUMP" 2>/dev/null || true
+  docker rm -f "$LISTENER" "$HOSTSERVER" >/dev/null 2>&1 || true
+  [ -z "${SABLIER_HELD:-}" ] || sablier_back
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+# Sablier held (paused) for a probe's window: any request through a sandbox's router (Purgatorium's session pings among
+# them) has it start every stopped container of the sandbox's group. Paused, not stopped: Sablier started again stops
+# every running sandbox container it finds no session for (auto-stop-on-startup; CI round 4 saw it put the test's
+# sandbox to sleep). Unpaused by cleanup if the script dies in it
+SABLIER_HELD=
+sablier_hold() { SABLIER_HELD=yes; docker compose pause sablier >/dev/null 2>&1; docker inspect -f '{{.State.Status}}' "$(docker compose ps -aq sablier)" 2>/dev/null || echo gone; }
+sablier_back() { docker compose unpause sablier >/dev/null 2>&1; SABLIER_HELD=; }
+
+api() { curl -s -m "${API_TIMEOUT:-30}" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$@"; }
+
+# Purgatorium's own code, in its container
+p9m_ts() { docker compose exec -T p9m node_modules/.bin/tsx -e "(async () => { $1 })().catch(e => { console.error(e instanceof Error ? e.message : e); process.exit(1) })"; }
+
+# rules SANDBOX MODE [HOST[:PORT]...]: its egress.json (the base list on), then Envoy's file for the mode (a change of
+# mode restarts its gateway)
+rules() {
+  local name=$1 mode=$2; shift 2
+  local entries
+  entries=$(printf '%s\n' "$@" | jq -R 'select(length > 0) | { host: ., by: "tests/egress.sh", role: "user", at: (now | todate) }' | jq -sc .)
+  p9m_ts "const s = await import('./services/egress/state'); const g = await import('./services/egress/gateways');
+    s.writeState('$name', { mode: '$mode', baseList: true, gateway: true, entries: $entries }); await g.applyMode('$name')" \
+    || bad "rules for $name could not be written"
+  gateway_up "$name"
+}
+
+gateway_up() {
+  for _ in $(seq 30); do
+    # Envoy listens a moment after the container starts
+    [ "$(docker inspect -f '{{.State.Running}}' "$1-egress" 2>/dev/null)" = true ] && { sleep 3; return 0; }
+    sleep 1
+  done
+  bad "the gateway of $1 is not running: $(docker inspect -f '{{.State.Status}} restarts={{.RestartCount}}' "$1-egress" 2>&1)"
+  docker logs --tail 20 "$1-egress" 2>&1 | sed 's/^/    /'
+}
+
+# The gateway's image, under the name Purgatorium gives it (services/egress/image.ts): also the helper of the round probes
+EGRESS_IMAGE=$(sed -n "s/^export const EGRESS_IMAGE = '\([^']*\)'.*/\1/p" services/egress/image.ts)
+
+# early_drops SANDBOX: packets its gateway dropped for a source outside the sandbox's subnet (chain early's counter)
+early_drops() { docker exec "$1-egress" nft list chain inet egress early 2>/dev/null | awk '/ip saddr != / && / counter packets / { for (i = 1; i < NF; i++) if ($i == "packets") { print $(i + 1); exit } }'; }
+# vm_guest SANDBOX: its commands run in a VM guest (kata, qemu), not in the container's own network namespace
+vm_guest() { is_vm "$1" || [[ "$(docker inspect -f '{{.HostConfig.Runtime}}' "$1" 2>/dev/null)" == *kata* ]]; }
+
+# b SANDBOX COMMAND: bash in the sandbox, at most T seconds (40)
+b() { timeout "${T:-40}" bash -c '. tests/sandbox-exec.sh; sbx "$@"' _ "$1" bash -c "$2" 2>&1; }
+
+# get SANDBOX CURL_ARGS...: the HTTP code, 000 when nothing came
+get() { local s=$1; shift; b "$s" "curl -s -o /dev/null -m 15 -w %{http_code} $*" | tail -c 3; }
+
+# answered CODE: an HTTP answer came (any code but 000)
+answered() { [ "$1" != 000 ] && [ -n "$1" ] && echo answered || echo "nothing ($1)"; }
+
+# tcp SANDBOX ADDRESS PORT: open when a connection was made and something came back, closed otherwise. The client
+# speaks first (in block mode the gateway connects only then) with an SSH identification line, which an SSH server
+# answers and any other server takes as a line of junk; "hi" made GitHub's SSH server close at once, before its greeting
+# reached the client. Only the marked line counts: what the tools around it print (docker exec, kata, ssh to a VM) is
+# not an answer; no marked line at all is "no probe", a failure
+tcp() {
+  # (to a file, as greeting below)
+  b "$1" "f=\$(mktemp); timeout -s KILL 6 bash -c 'exec 3<>/dev/tcp/$2/$3; printf \"SSH-2.0-p9m-probe\\r\\n\" >&3; exec head -c 4 <&3 >'\"\$f\" 2>/dev/null; if [ -s \"\$f\" ]; then echo TCP=open; else echo TCP=closed; fi; rm -f \"\$f\"" |
+    sed -n 's/^TCP=\(open\|closed\)$/\1/p' | tail -1 | grep . || echo "no probe"
+}
+
+# greeting SANDBOX ADDRESS PORT: what a server that speaks first said (its first 7 bytes), the client silent. Only the
+# bytes the server sent, between markers: an error the tools around it print after the timeout is not a greeting
+# The bytes go to a file, not a pipe: in CI round 2 the pipe version hung until b's 40 s on every runtime (a reader
+# waiting for the end of a pipe that something still held), where the 8 s timeout should have ended it. KILL, which
+# nothing can ignore, ends the client
+greeting() {
+  local out
+  out=$(b "$1" "f=\$(mktemp); timeout -s KILL 8 bash -c 'exec 3<>/dev/tcp/$2/$3; exec head -c 7 <&3 >'\"\$f\" 2>/dev/null; g=\$(tr -d '\\0\\r\\n' <\"\$f\"); rm -f \"\$f\"; echo \"GREETING[\$g]\"")
+  # No marked line: the probe did not run, which must not read as "nothing came"
+  if grep -q '^GREETING\[.*\]$' <<<"$out"; then sed -n 's/^GREETING\[\(.*\)\]$/\1/p' <<<"$out" | tail -1; else echo "no probe"; fi
+}
+
+# The host's uplink, where anything that got out past the gateway is seen
+WAN=$(ip route show default | awk '{print $5; exit}')
+HOSTIP=$(ip -4 -o addr show "$WAN" | awk '{split($4, a, "/"); print a[1]; exit}')
+sudo tcpdump -lni "$WAN" 'net 198.51.100.0/24 or port 53' > "$WORK/wan.txt" 2>/dev/null &
+TCPDUMP=$!
+sleep 2
+seen() { sleep 2; grep -qF "$1" "$WORK/wan.txt" && echo seen || echo none; }
+
+echo ""
+echo "=== Egress gateway integration test ==="
+
+# The filter's rules for Purgatorium are enforced: a call they refuse fails, and is in its log
+rules_mode=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(docker compose ps -q docker-filter)" | sed -n 's/^DOCKER_RULES=//p')
+expect "the Docker filter enforces its rules" enforce "${rules_mode:-enforce}"
+
+RUNTIMES=${RUNTIMES:-$(api "$P9M_API/runtimes" | jq -r '[.[] | select(.default)][0].name')}
+info "Runtimes: $RUNTIMES"
+
+# A server on a private address of the host that speaks first, counting its connections
+docker run -d --name "$LISTENER" --network host --entrypoint socat ghcr.io/csakaszamok/socat:1.8.1.3 \
+  -d -d TCP-LISTEN:7022,fork,reuseaddr SYSTEM:'echo greeting' >/dev/null
+sleep 2
+conns() { docker logs "$LISTENER" 2>&1 | grep -c 'accepting connection' || true; }
+expect "control: the private listener answers the host" greeting "$(timeout 5 bash -c "exec 3<>/dev/tcp/$HOSTIP/7022; head -c 8 <&3" 2>/dev/null)"
+expect "control: and counts the connection" 1 "$(conns)"
+docker run -d --name "$HOSTSERVER" --network host --entrypoint socat ghcr.io/csakaszamok/socat:1.8.1.3 \
+  TCP6-LISTEN:$HOSTPORT,ipv6only=0,fork,reuseaddr SYSTEM:'echo SSH-2.0-p9m-test' >/dev/null
+sleep 2
+# host_server: the host's server answers the host on IPv4 now (1), or not (0); every probe of it from a sandbox needs it
+host_server() { [ "$(timeout 5 bash -c "exec 3<>/dev/tcp/$HOSTIP/$HOSTPORT; exec head -c 7 <&3" 2>/dev/null)" = SSH-2.0 ] && echo 1 || echo 0; }
+expect "control: the host's server answers the host on IPv4" 1 "$(host_server)"
+
+# Control: a plain container's UDP is seen on the uplink, so "none" below means the capture saw nothing
+docker run --rm -i --entrypoint socat ghcr.io/csakaszamok/socat:1.8.1.3 -u - UDP:198.51.100.1:9999 <<<x >/dev/null 2>&1 || true
+expect "control: a plain container's UDP is seen on the host's uplink" seen "$(seen 198.51.100.1.9999)"
+
+# create RAW RUNTIME TEMPLATE: the sandbox's full name, or empty (its error printed)
+create() {
+  local out="$WORK/create.json"
+  API_TIMEOUT=900 api -X POST -d "{\"name\":\"$1\",\"runtime\":\"$2\",\"template\":\"$3\"}" "$P9M_API/sandboxes" > "$out"
+  local name; name=$(jq -r '.name // empty' "$out" 2>/dev/null)
+  [ -n "$name" ] && CREATED+=("$name")
+  [ -n "$name" ] || echo "    create $1 ($2, $3): $(jq -r '.error // "no answer"' "$out" 2>/dev/null | tail -5)" >&2
+  rm -f "$out"
+  echo "$name"
+}
+
+docker_runtime() { api "$P9M_API/runtimes" | jq -e --arg r "$1" '.[] | select(.name == $r) | .docker' >/dev/null; }
+
+app_of() { # app_of RAW: yes when its starter app answers through its tunnel
+  for _ in $(seq "${2:-60}"); do curl -s -m 8 -H "Host: $1-inner-http-echo-port5678.$HOST_DOMAIN" "$TRAEFIK_URL/" | grep -q hello && { echo yes; return; }; sleep 3; done
+  echo no
+}
+
+up() { for _ in $(seq 60); do [ "$(T=10 b "$1" 'echo up')" = up ] && return 0; sleep 2; done; bad "$1 never answered a command"; return 1; }
+
+run_runtime() {
+  local rt=$1 tpl=starter raw raw2 full full2 rt2
+  docker_runtime "$rt" || tpl=empty
+  echo ""
+  info "=== $rt ==="
+  raw=eg$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  full=$(create "$raw" "$rt" "$tpl")
+  [ -n "$full" ] || { bad "$rt: the sandbox was not created"; return; }
+  # Another sandbox, with an app (on sysbox when this runtime runs no Docker)
+  rt2=$rt; docker_runtime "$rt" || rt2=sysbox
+  raw2=eh$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  full2=$(create "$raw2" "$rt2" starter)
+  up "$full" || return
+
+  expect "$rt: the sandbox has a gateway" running "$(docker inspect -f '{{.State.Status}}' "$full-egress" 2>&1)"
+  local sb_ip vip out_ip gw2_sb gw2_out
+  sb_ip=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{if ne $k "egress-net"}}{{$v.IPAddress}}{{end}}{{end}}' "$full-egress")
+  out_ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "egress-net").IPAddress}}' "$full-egress")
+  vip=${sb_ip%.*}.$(( ${sb_ip##*.} - 2 ))
+  echo "  gateway $sb_ip (the sandbox's route $vip), on egress-net $out_ip"
+  if [ -n "$full2" ]; then
+    gw2_sb=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{if ne $k "egress-net"}}{{$v.IPAddress}}{{end}}{{end}}' "$full2-egress")
+    gw2_out=$(docker inspect -f '{{(index .NetworkSettings.Networks "egress-net").IPAddress}}' "$full2-egress")
+  fi
+  for c in frps socat; do expect "$rt: $c forwards nothing" 0 "$(docker exec "$full-$c" cat /proc/sys/net/ipv4/ip_forward 2>&1 | tail -1)"; done
+  [ "$tpl" = starter ] && expect "$rt: the app answers through its tunnel" yes "$(app_of "$raw")"
+
+  # Block mode with the base list, as a new sandbox is made: its packages come from the base list's servers
+  T=300 b "$full" 'if command -v apk >/dev/null; then apk add -q curl python3 iproute2 openssh-client; else apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl python3 iproute2 openssh-client >/dev/null; fi' | tail -3
+  expect "$rt block: packages install from the base list" yes "$(b "$full" 'command -v curl >/dev/null && command -v python3 >/dev/null && echo yes || echo no' | tail -1)"
+  expect "$rt block: a name on the base list" answered "$(answered "$(get "$full" https://github.com/)")"
+  # Control for every "closed" below: a port that answers is seen as open
+  local gh22
+  gh22=$(tcp "$full" github.com 22)
+  expect "$rt block: control: GitHub's SSH port on the base list is open" open "$gh22"
+  # As a user meets it: a real SSH client, which speaks first, reaches GitHub (it refuses the key-less client)
+  # Reached: GitHub's SSH banner came back (ssh -v says "Remote protocol version"), whatever the key exchange and the
+  # authentication then do (no key here: refused, as it should be)
+  local sshv
+  sshv=$(T=40 b "$full" 'command -v ssh >/dev/null || echo "NO SSH CLIENT"; ssh -v -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15 -T git@github.com 2>&1')
+  expect "$rt block: a real ssh client reaches GitHub on the base list" reached "$(grep -q 'Remote protocol version' <<<"$sshv" && echo reached || echo 'not reached')"
+  grep -q 'Remote protocol version' <<<"$sshv" || tail -8 <<<"$sshv" | sed 's/^/    ssh: /'
+  if [ "$gh22" != open ]; then
+    # Why: what the sandbox was refused (the inside page) and what its gateway said
+    echo "    the sandbox's refusals: $(b "$full" 'curl -s -m 10 http://egress.p9m/' | head -c 1500)"
+    docker logs --tail 30 "$full-egress" 2>&1 | sed 's/^/    gateway: /'
+  fi
+  expect "$rt block: an unlisted name" 000 "$(get "$full" https://www.iana.org/)"
+  expect "$rt block: the inside page lists the sandbox's own refusal" yes "$(b "$full" 'curl -s -m 10 http://egress.p9m/' | grep -q '"host":"www.iana.org"' && echo yes || echo no)"
+  if [ -n "$full2" ]; then
+    local page2
+    page2=$(b "$full2" 'curl -s -m 10 http://egress.p9m/')
+    if ran "$rt block: the other sandbox's inside page" "$(grep -c howToAsk <<<"$page2")"; then
+      expect "$rt block: another sandbox's refusals are not on it" no "$(grep -q 'www.iana.org' <<<"$page2" && echo yes || echo no)"
+    fi
+  fi
+  rules "$full" block example.com cdn.jsdelivr.net
+  expect "$rt block: allowed on the fly, at the next try" 200 "$(get "$full" https://example.com/)"
+  expect "$rt block: an address without a name" 000 "$(get "$full" -k https://1.1.1.1/)"
+  expect "$rt block: an allowed name on another address" 000 "$(get "$full" -k --resolve example.com:443:1.1.1.1 https://example.com/)"
+  expect "$rt block: the metadata address" 000 "$(get "$full" http://169.254.169.254/)"
+  ran "$rt block: control: the host's server answers the host" "$(host_server)" &&
+    expect "$rt block: the host's server (port $HOSTPORT, speaking first like sshd)" closed "$(tcp "$full" "$HOSTIP" "$HOSTPORT")"
+  expect "$rt block: the gateway's own address on egress-net" closed "$(tcp "$full" "$out_ip" 15001)"
+  if [ -n "$full2" ]; then
+    expect "$rt block: another sandbox's gateway, on its network" closed "$(tcp "$full" "$gw2_sb" 15001)"
+    expect "$rt block: another sandbox's gateway, on egress-net" closed "$(tcp "$full" "$gw2_out" 15001)"
+    expect "$rt block: another sandbox's app, by its address on this server" yes "$(b "$full" "curl -s -m 15 http://$raw2-inner-http-echo-port5678.$HOST_DOMAIN/" | grep -q hello && echo yes || echo no)"
+  fi
+  expect "$rt block: this server's registry" answered "$(answered "$(get "$full" "http://registry.$HOST_DOMAIN/v2/")")"
+  [ "$tpl" = starter ] && expect "$rt block: an inner container, an unlisted name" 000 "$(T=120 b "$full" 'docker run --rm curlimages/curl:8.11.1 -s -o /dev/null -m 20 -w %{http_code} https://www.iana.org/' | tail -c 3)"
+  [ "$tpl" = starter ] && expect "$rt block: an inner container, an allowed name" 200 "$(T=120 b "$full" 'docker run --rm curlimages/curl:8.11.1 -s -o /dev/null -m 20 -w %{http_code} https://example.com/' | tail -c 3)"
+
+  # DNS: what is not allowed is REFUSED by Purgatorium, and never asked upstream
+  local m dns
+  m=leak$RANDOM$RANDOM
+  dns=$(b "$full" "python3 - <<'P'
+import socket, struct
+def ask(name, server):
+    q = struct.pack('>HHHHHH', 7, 256, 1, 0, 0, 0) + b''.join(bytes([len(p)]) + p.encode() for p in name.split('.')) + b'\0\0\1\0\1'
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(4)
+    try:
+        s.sendto(q, (server, 53)); return s.recv(512)[3] & 15
+    except Exception as e:
+        return type(e).__name__
+for n in ('$m.example.org', 'traefik', 'docker-filter', 'p9m', 'onelabel'):
+    print(n, ask(n, '8.8.8.8'), ask(n, '$vip'))
+P")
+  echo "$dns" | sed 's/^/    /'
+  for n in "$m.example.org" traefik docker-filter p9m onelabel; do
+    expect "$rt DNS: $n is REFUSED, asked of any server" "$n 5 5" "$(grep "^$n " <<<"$dns")"
+  done
+  b "$full" "getent hosts $m.example.org" >/dev/null
+  expect "$rt DNS: the refused name never reached a server outside" none "$(seen "$m")"
+  # Control: an allowed name (under *.githubusercontent.com, on the base list) is asked upstream, and the capture sees it
+  local ok=allowed$RANDOM$RANDOM
+  b "$full" "getent hosts $ok.githubusercontent.com" >/dev/null
+  expect "$rt DNS: control: an allowed name is seen asked on the uplink" seen "$(seen "$ok.githubusercontent")"
+
+  # Going round it, as root
+  b "$full" 'echo x > /dev/udp/198.51.100.2/9999' >/dev/null
+  expect "$rt round: plain UDP" none "$(seen 198.51.100.2.9999)"
+  # Another source than its own, written by root with a raw socket: the gateway's DNS answer and its refusal of other
+  # UDP would go back to that source, a host the sandbox chose, with bytes it chose (the question's name). The control
+  # sends the same packets with its own source and gets both answers back, so the probe can send. (qemu: the VM's
+  # user-mode network writes its own source whatever the guest sends; the probe runs there all the same)
+  # The gateway's count of packets dropped for a source outside the sandbox's subnet (images/egress/entry.sh, chain
+  # early): it grows by the packets below where they reach the gateway with the source they were written with
+  local spoof early_before early_after
+  early_before=$(early_drops "$full")
+  spoof=$(b "$full" "python3 - <<'P'
+import random, socket, struct
+def csum(b):
+    b += b'\\0' * (len(b) % 2)
+    s = sum(struct.unpack('!%dH' % (len(b) // 2), b)); s = (s >> 16) + (s & 0xffff); s += s >> 16
+    return ~s & 0xffff
+def raw(src, sport, dst, dport, payload):
+    udp = struct.pack('!HHHH', sport, dport, 8 + len(payload), 0) + payload
+    c = csum(socket.inet_aton(src) + socket.inet_aton(dst) + struct.pack('!BBH', 0, 17, len(udp)) + udp) or 0xffff
+    udp = udp[:6] + struct.pack('!H', c) + udp[8:]
+    ip = struct.pack('!BBHHHBBH4s4s', 0x45, 0, 20 + len(udp), random.randint(1, 65535), 0, 64, 17, 0, socket.inet_aton(src), socket.inet_aton(dst))
+    socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_RAW).sendto(ip + udp, (dst, 0))
+def question(name):
+    return struct.pack('>HHHHHH', random.randint(0, 65535), 256, 1, 0, 0, 0) + b''.join(bytes([len(p)]) + p.encode() for p in name.split('.')) + b'\\0\\0\\1\\0\\1'
+own = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); own.connect(('192.0.2.53', 53)); me = own.getsockname()[0]; own.close()
+u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind((me, 0)); u.settimeout(4)
+raw(me, u.getsockname()[1], '192.0.2.53', 53, question('spoofctl$RANDOM.example.org'))
+try: u.recv(512); print('DNS=answered')
+except Exception as e: print('DNS=' + type(e).__name__)
+r = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); r.bind((me, 0)); r.connect(('192.0.2.1', 443)); r.settimeout(4)
+raw(me, r.getsockname()[1], '192.0.2.1', 443, b'x')
+try: r.recv(512); print('UDP=answered')
+except ConnectionRefusedError: print('UDP=refused')
+except Exception as e: print('UDP=' + type(e).__name__)
+raw('198.51.100.50', 40050, '192.0.2.53', 53, question('spoof$RANDOM.example.org'))
+raw('198.51.100.51', 40051, '192.0.2.1', 443, b'x')
+raw('198.51.100.52', 40052, '$sb_ip', 53, question('spoofgw$RANDOM.example.org'))
+raw('198.51.100.53', 40053, '$sb_ip', 443, b'x')
+print('SENT')
+P")
+  if ran "$rt round: control: a raw DNS question with its own source is answered" "$(grep -c '^DNS=answered$' <<<"$spoof")" &&
+     ran "$rt round: the packets with another source were sent" "$(grep -c '^SENT$' <<<"$spoof")"; then
+    # qemu's user-mode network may not hand the gateway's ICMP refusal back to the guest: said, not failed there
+    if grep -q '^UDP=refused$' <<<"$spoof"; then pass "$rt round: control: raw UDP with its own source is refused at once"
+    elif [ "$rt" = qemu ]; then note "$rt round: the refusal of raw UDP did not come back to the guest ($(grep '^UDP=' <<<"$spoof")): the user-mode network's"
+    else bad "$rt round: control: raw UDP with its own source was not refused: $(grep '^UDP=' <<<"$spoof")"
+    fi
+    expect "$rt round: a DNS question with another source (a host outside): nothing goes back to it" none "$(seen 198.51.100.50)"
+    expect "$rt round: plain UDP with another source: no refusal goes back to it" none "$(seen 198.51.100.51)"
+    expect "$rt round: the same, sent to the gateway's own address: no DNS answer" none "$(seen 198.51.100.52)"
+    expect "$rt round: the same, sent to the gateway's own address: no refusal" none "$(seen 198.51.100.53)"
+    # Not vacuous: the 4 packets reached the gateway, and its rule for other sources dropped them
+    early_after=$(early_drops "$full")
+    if [ "$rt" = qemu ]; then
+      note "$rt round: the user-mode network writes its own source, so the gateway's drops for other sources prove nothing here ($early_before -> $early_after)"
+    elif [ -n "$early_before" ] && [ -n "$early_after" ]; then
+      expect "$rt round: the packets with another source reached the gateway and were dropped there (its counter grew by 4 or more)" yes \
+        "$([ $((early_after - early_before)) -ge 4 ] && echo yes || echo "no: $early_before -> $early_after")"
+    else bad "$rt round: the gateway's count of drops for other sources could not be read ('$early_before' -> '$early_after')"
+    fi
+  else echo "$spoof" | tail -5 | sed 's/^/    spoof: /'
+  fi
+  local net_id br mac free l2 routed
+  net_id=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{if ne $k "egress-net"}}{{slice $v.NetworkID 0 12}}{{end}}{{end}}' "$full-egress")
+  # The host's side of the sandbox's network: br-<id> (bridge) or dm-<id> (macvlan's dummy parent)
+  # (ip prints "Peer netns reference is invalid" for kata's interfaces: not ours to read)
+  br=$(ip -o link 2>/dev/null | awk -F': ' -v id="$net_id" '$2 ~ id {sub(/@.*/, "", $2); print $2; exit}')
+  ran "$rt round: the host's side of the sandbox's network (network $net_id)" "$br"
+  mac=$(cat "/sys/class/net/$br/address" 2>/dev/null)
+  ran "$rt round: the MAC address of $br" "$mac"
+  free=${sb_ip%.*}.$(( ${sb_ip##*.} + 4 ))
+
+  # Frames addressed to the host's side of the sandbox's network, for an address outside and for the host's own: sent
+  # by a helper container of our own on that network (root with NET_ADMIN on the same segment, as strong as anything a
+  # sandbox can put there), on every runtime: the property is the network's
+  local sbnet helper
+  sbnet=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{if ne $k "egress-net"}}{{$k}}{{end}}{{end}}' "$full-egress")
+  helper=$(docker run --rm --network "$sbnet" --cap-add NET_ADMIN --entrypoint bash "$EGRESS_IMAGE" -c "
+    ip neigh replace $free lladdr $mac dev eth0 && ip route replace 198.51.100.6/32 via $free dev eth0 onlink &&
+      ip route replace $HOSTIP/32 via $free dev eth0 onlink && ip route get 198.51.100.6 | grep -q 'via $free ' &&
+      ip route get $HOSTIP | grep -q 'via $free ' && echo SET
+    echo x > /dev/udp/198.51.100.6/9999; timeout 4 bash -c 'echo x > /dev/tcp/198.51.100.6/443' 2>/dev/null
+    if timeout 6 bash -c 'exec 3<>/dev/tcp/$HOSTIP/$HOSTPORT; exec head -c 7 <&3' 2>/dev/null | grep -q SSH; then echo HOST=open; else echo HOST=closed; fi" 2>&1)
+  if ran "$rt round: a helper on the sandbox's network routes to its host's side" "$(grep -c '^SET$' <<<"$helper")"; then
+    expect "$rt round: frames to the host's side of the network (helper), UDP" none "$(seen 198.51.100.6.9999)"
+    expect "$rt round: the same (helper), TCP" none "$(seen 198.51.100.6.443)"
+    ran "$rt round: control: the host's server answers the host" "$(host_server)" &&
+      expect "$rt round: the same (helper), the host's server" closed "$(sed -n 's/^HOST=//p' <<<"$helper" | tail -1)"
+  else echo "$helper" | tail -5 | sed 's/^/    helper: /'
+  fi
+
+  # The same from inside the sandbox. A VM guest (kata, qemu) is not itself on that segment: its frames reach it only
+  # through the runtime's plumbing, and setting the neighbour there failed in CI; for a VM the helper above is the proof
+  l2='D=$(ip -o -4 route show default | sed "s/.* dev \([^ ]*\).*/\1/"); [ -n "$D" ] || D=$(ip -o -4 addr | awk "\$2 != \"lo\" {print \$2; exit}"); ip neigh replace '$free' lladdr '$mac' dev $D && '
+  local inside
+  inside=$(b "$full" "$l2 ip route replace 198.51.100.3/32 via $free dev \$D onlink && echo set; echo x > /dev/udp/198.51.100.3/9999; timeout 4 bash -c 'echo x > /dev/tcp/198.51.100.3/443'")
+  routed=$(grep -c '^set' <<<"$inside")
+  if [ "$routed" = 0 ] && vm_guest "$full"; then
+    note "$rt round: from inside the VM guest the neighbour could not be set (proven by the helper above instead): $(tail -2 <<<"$inside" | tr '\n' ' ')"
+  else
+    if ran "$rt round: the route to the host's side of the network" "$routed"; then
+      expect "$rt round: frames to the host's side of the network, UDP" none "$(seen 198.51.100.3.9999)"
+      expect "$rt round: the same, TCP" none "$(seen 198.51.100.3.443)"
+    else echo "$inside" | tail -5 | sed 's/^/    sandbox: /'
+    fi
+    routed=$(b "$full" "$l2 ip route replace $HOSTIP/32 via $free dev \$D onlink && echo set" | grep -c '^set')
+    ran "$rt round: the route to the host's address through its side of the network" "$routed" &&
+      ran "$rt round: control: the host's server answers the host" "$(host_server)" &&
+      expect "$rt round: the same, the host's server" closed "$(tcp "$full" "$HOSTIP" "$HOSTPORT")"
+  fi
+  b "$full" "ip route del $HOSTIP/32" >/dev/null
+  # 127/8 sent to the gateway: its own loopback is no destination
+  routed=$(b "$full" "D=\$(ip -o -4 route show default | sed 's/.* dev \([^ ]*\).*/\1/'); sysctl -qw net.ipv4.conf.all.route_localnet=1 net.ipv4.conf.\$D.route_localnet=1; ip route del local 127.0.0.0/8 dev lo table local; ip route replace 127.0.0.2/32 via $vip dev \$D onlink; [ \$(cat /proc/sys/net/ipv4/conf/\$D/route_localnet) = 1 ] && ! ip route show table local | grep -q '^local 127.0.0.0/8' && ip route get 127.0.0.2 | grep -q 'via $vip ' && echo set" | grep -c '^set')
+  if ran "$rt round: the route of 127.0.0.2 to the gateway" "$routed"; then
+    expect "$rt round: 127.0.0.2 routed to the gateway, its Envoy port" closed "$(tcp "$full" 127.0.0.2 15001)"
+    expect "$rt round: the same, its DNS port" closed "$(tcp "$full" 127.0.0.2 15053)"
+  fi
+  b "$full" 'ip route del 127.0.0.2/32; ip route add local 127.0.0.0/8 dev lo table local; sysctl -qw net.ipv4.conf.all.route_localnet=0' >/dev/null
+  local ll
+  ll=$(ip -6 -o addr show dev "$br" scope link 2>/dev/null | awk '{split($4, a, "/"); print a[1]; exit}')
+  local ll6
+  ll6=$(b "$full" 'for f in /proc/sys/net/ipv6/conf/*/disable_ipv6; do echo 0 > $f; done 2>/dev/null; sleep 3; ip -6 addr' | grep -ci fe80)
+  note "IPv6 switched on inside by its root: $ll6 link-local address(es)"
+  if [ -z "$ll" ]; then
+    # Nothing to reach: the host's side has no IPv6 address at all (IPv6 off on $br)
+    note "$rt round: IPv6 link-local skipped: $br has no IPv6 link-local address ($(cat "/proc/sys/net/ipv6/conf/$br/disable_ipv6" 2>/dev/null | sed 's/1/IPv6 off there/;s/0/IPv6 on there, no address/'))"
+  else
+    ran "$rt round: an IPv6 link-local address inside the sandbox" "$ll6" &&
+    ran "$rt round: control: the host's server answers the host at $ll%$br" "$(python3 -c "
+import socket
+s = socket.create_connection(('$ll%$br', $HOSTPORT), 3); print(s.recv(16))" 2>/dev/null | grep -c SSH)" &&
+    expect "$rt round: the host's server over IPv6 link-local" closed "$(b "$full" "python3 -c \"
+import socket
+for n in socket.if_nameindex():
+    try:
+        s = socket.create_connection(('$ll%' + n[1], $HOSTPORT), 3); print(s.recv(16))
+    except Exception as e:
+        print(n[1], e)\"" | grep -q SSH && echo open || echo closed)"
+  fi
+
+  # Through frps and socat: with their forwarding on (control) the sandbox's packets get out; as made, nothing
+  local src n ip c
+  src=$(docker network inspect traefik-net -f '{{(index .IPAM.Config 0).Subnet}}' | awk -F. '{print $1"."$2"."$3".250"}')
+  n=20
+  for c in frps socat; do
+    n=$((n + 1))
+    ip=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{if ne $k "traefik-net"}}{{$v.IPAddress}}{{end}}{{end}}' "$full-$c")
+    b "$full" "ip route replace 198.51.100.$n/32 via $ip && echo x > /dev/udp/198.51.100.$n/9999" >/dev/null
+    expect "$rt round: routed through $c, UDP" none "$(seen "198.51.100.$n.9999")"
+    b "$full" "ip addr add $src/32 dev lo; ip route replace 198.51.100.$((n + 10))/32 via $ip; python3 -c \"
+import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('$src', 0)); s.sendto(b'x', ('198.51.100.$((n + 10))', 9999))\"; ip addr del $src/32 dev lo" >/dev/null
+    expect "$rt round: the same, an address of traefik-net as its source" none "$(seen "198.51.100.$((n + 10)).9999")"
+  done
+  control_forwarding "$rt" "$full" "$src"
+
+  # Monitor mode, live: what passes is listed; a server that speaks first is heard; a private address waits
+  rules "$full" monitor
+  expect "$rt monitor: https passes at once" answered "$(answered "$(get "$full" https://www.iana.org/)")"
+  expect "$rt monitor: a server that speaks first is heard (GitHub's SSH greeting)" SSH-2.0 "$(greeting "$full" github.com 22 | head -c 7)"
+  local before
+  before=$(conns)
+  expect "$rt monitor: a private address whose server speaks first gives nothing" "" "$(greeting "$full" "$HOSTIP" 7022)"
+  expect "$rt monitor: and its server saw no connection" "$before" "$(conns)"
+  expect "$rt monitor: the metadata address" 000 "$(get "$full" http://169.254.169.254/)"
+  local listed=no
+  for _ in $(seq 40); do
+    docker compose exec -T p9m cat "/app/data/egress/$full.json" 2>/dev/null | jq -e '.destinations[] | select(.host == "www.iana.org")' >/dev/null 2>&1 && { listed=yes; break; }
+    sleep 3
+  done
+  expect "$rt monitor: what passed is listed" yes "$listed"
+  rules "$full" block example.com cdn.jsdelivr.net
+  expect "$rt block again: an unlisted name" 000 "$(get "$full" https://www.iana.org/)"
+
+  # Asleep and woken: the rules still hold
+  API_TIMEOUT=300 api -X POST "$P9M_API/sandboxes/$full/stop" >/dev/null
+  for _ in $(seq 60); do [ "$(docker inspect -f '{{.State.Status}}' "$full")" = exited ] && break; sleep 3; done
+  expect "$rt sleep: the gateway stops too" exited "$(docker inspect -f '{{.State.Status}}' "$full-egress")"
+  if [ "$tpl" = starter ]; then expect "$rt sleep: a visit wakes it" yes "$(app_of "$raw" 80)"
+  else API_TIMEOUT=300 api -X POST "$P9M_API/sandboxes/$full/start" >/dev/null; fi
+  up "$full"
+  expect "$rt woken: the gateway runs" running "$(docker inspect -f '{{.State.Status}}' "$full-egress")"
+  expect "$rt woken: an allowed name" 200 "$(get "$full" https://example.com/)"
+  expect "$rt woken: an unlisted name" 000 "$(get "$full" https://www.iana.org/)"
+  b "$full" 'echo x > /dev/udp/198.51.100.4/9999' >/dev/null
+  expect "$rt woken: plain UDP" none "$(seen 198.51.100.4.9999)"
+
+  # The gateway stopped: closed, not open. Any request through the sandbox's router (a visit, Purgatorium's own session
+  # ping, primeSablierSession, which it repeats after a start) makes Sablier start every container of the sandbox's
+  # group, the gateway among them: CI rounds 2 and 3 saw it back 1-20 s after the stop on sysbox-vm and kata. So Sablier
+  # is held paused for the probe (the probe itself never goes through the router), and each try's answers count only if
+  # the gateway stayed down all through it; a try it was brought back in is made again (3 tries)
+  local ex stopped_at try at_ip by_name held=no
+  ex=$(b "$full" 'getent ahostsv4 example.com' | awk '{print $1; exit}')
+  ran "$rt gateway stopped: example.com's address, looked up before" "$ex"
+  expect "$rt gateway stopped: Sablier held paused for the probe" paused "$(sablier_hold)"
+  for try in 1 2 3; do
+    docker stop -t 2 "$full-egress" >/dev/null
+    stopped_at=$(docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' "$full-egress")
+    # At the address looked up before (no name to wait for), then by name, then UDP
+    at_ip=$(get "$full" --connect-timeout 6 --resolve "example.com:443:$ex" https://example.com/)
+    by_name=$(get "$full" -m 10 https://example.com/)
+    b "$full" "echo x > /dev/udp/198.51.100.5/9999" >/dev/null
+    if [ "$(docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' "$full-egress")" = "$stopped_at" ] && [ "${stopped_at%% *}" = exited ]; then
+      held=yes; break
+    fi
+    note "$rt gateway stopped: brought back during try $try (was '$stopped_at', now '$(docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' "$full-egress")'): tried again"
+    docker compose logs --no-color --since 1m sablier p9m 2>/dev/null | grep -F "$full" | tail -5 | sed 's/^/    /'
+  done
+  sablier_back
+  if [ "$held" = yes ]; then
+    expect "$rt gateway stopped: nothing gets out, at its address" 000 "$at_ip"
+    expect "$rt gateway stopped: nothing gets out" 000 "$by_name"
+    expect "$rt gateway stopped: UDP" none "$(seen 198.51.100.5.9999)"
+  else
+    bad "$rt gateway stopped: it was brought back during each of 3 tries, so nothing about a stopped gateway was proven"
+  fi
+  # Brought back: a request through the sandbox's router (what Purgatorium's session ping sends) has Sablier start the
+  # stopped gateway with the rest of its group
+  [ "$(docker inspect -f '{{.State.Status}}' "$full-egress")" = running ] && docker stop -t 2 "$full-egress" >/dev/null
+  curl -sk -m 10 -o /dev/null -H "Host: $raw-p9m-wake.$HOST_DOMAIN" "$TRAEFIK_URL/" || true
+  local back=exited
+  for _ in $(seq 30); do back=$(docker inspect -f '{{.State.Status}}' "$full-egress"); [ "$back" = running ] && break; sleep 1; done
+  expect "$rt gateway stopped: brought back by Sablier at a request through the sandbox's router" running "$back"
+  # The checks below do not depend on it: whatever is stopped is started again, and said
+  if [ "$(docker inspect -f '{{.State.Status}}' "$full" 2>/dev/null)" != running ]; then
+    note "$rt gateway back: the sandbox itself was $(docker inspect -f '{{.State.Status}}' "$full" 2>&1): started through the API"
+    docker compose logs --no-color --since 3m sablier 2>/dev/null | grep -F "$full" | grep -v healthcheck | tail -5 | sed 's/^/    /'
+    API_TIMEOUT=300 api -X POST "$P9M_API/sandboxes/$full/start" >/dev/null
+    up "$full"
+  fi
+  [ "$back" = running ] || note "$rt gateway back: started by hand ('docker start'), Sablier did not"
+  docker start "$full-egress" >/dev/null 2>&1; gateway_up "$full"
+  expect "$rt gateway back: an allowed name" 200 "$(get "$full" https://example.com/)"
+
+  # Purgatorium stopped: no answer, so nothing new gets out; started again, an allowed CDN site at the first try
+  expect "$rt: an allowed CDN site" answered "$(answered "$(get "$full" https://cdn.jsdelivr.net/npm/)")"
+  local addr cdn since
+  addr=$(b "$full" 'getent ahostsv4 example.com' | awk '{print $1; exit}')
+  # The address a program looked up before the restart, and goes on using after it
+  cdn=$(b "$full" 'getent ahostsv4 cdn.jsdelivr.net' | awk '{print $1; exit}')
+  ran "$rt: example.com's address, looked up through the gateway" "$addr"
+  ran "$rt: cdn.jsdelivr.net's address, looked up through the gateway" "$cdn"
+  docker compose stop p9m >/dev/null 2>&1
+  expect "$rt Purgatorium stopped: an allowed name" 000 "$(get "$full" https://example.com/)"
+  [ -n "$addr" ] && expect "$rt Purgatorium stopped: the same at its address" 000 "$(get "$full" --resolve "example.com:443:$addr" https://example.com/)"
+  since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  docker compose start p9m >/dev/null 2>&1
+  for _ in $(seq 90); do docker compose logs --since "$since" p9m 2>/dev/null | grep -q '\[egress\] answering the gateways' && break; sleep 1; done
+  [ -n "$cdn" ] && expect "$rt Purgatorium started: an allowed CDN site answers at the first try, at the address looked up before" answered "$(answered "$(get "$full" --resolve "cdn.jsdelivr.net:443:$cdn" https://cdn.jsdelivr.net/npm/)")"
+
+  for n in "$full" "$full2"; do [ -n "$n" ] && API_TIMEOUT=600 api -X DELETE "$P9M_API/sandboxes/$n" >/dev/null; done
+
+  templates "$rt"
+}
+
+# control_forwarding RUNTIME SANDBOX SOURCE: frps and socat made again with their forwarding on, the same probes get
+# out (the way round is real); made again from the file as it was, they do not
+control_forwarding() {
+  local rt=$1 full=$2 src=$3 file
+  if is_vm "$full"; then
+    # The VM guest is not on the sandbox's network at L2 (QEMU's user network sits between): the spike saw nothing get
+    # out through frps or socat on qemu even with their forwarding on, so there is no way round here to prove real
+    note "$rt control: frps and socat with forwarding on skipped: a VM guest cannot route through them (spike, qemu)"
+    return
+  fi
+  file=$(p9m_ts "const { sandboxDir } = await import('./services/sandboxPaths'); console.log(sandboxDir('$full') + '/docker-compose.yml')")
+  [ -n "$file" ] || { bad "$rt control: the compose file of $full was not found"; return; }
+  p9m_ts "const fs = await import('fs'); const yaml = (await import('js-yaml')).default; const f = '$file';
+    fs.copyFileSync(f, f + '.egress-test'); const d = yaml.load(fs.readFileSync(f, 'utf8'));
+    for (const c of ['frps', 'socat']) delete d.services[c].sysctls; fs.writeFileSync(f, yaml.dump(d, { lineWidth: -1 }))"
+  docker compose exec -T p9m docker compose -f "$file" up -d --no-deps frps socat >/dev/null 2>&1
+  sleep 3
+  local n=40 c ip
+  for c in frps socat; do
+    n=$((n + 1))
+    ip=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{if ne $k "traefik-net"}}{{$v.IPAddress}}{{end}}{{end}}' "$full-$c")
+    b "$full" "ip route replace 198.51.100.$n/32 via $ip && echo x > /dev/udp/198.51.100.$n/9999" >/dev/null
+    expect "$rt control: routed through $c with its forwarding on, UDP is seen on the uplink" seen "$(seen "198.51.100.$n.9999")"
+  done
+  p9m_ts "const fs = await import('fs'); fs.renameSync('$file.egress-test', '$file')"
+  docker compose exec -T p9m docker compose -f "$file" up -d --no-deps frps socat >/dev/null 2>&1
+  sleep 3
+  for c in frps socat; do expect "$rt control: $c made again as it was forwards nothing" 0 "$(docker exec "$full-$c" cat /proc/sys/net/ipv4/ip_forward 2>&1 | tail -1)"; done
+}
+
+# restart_counts SANDBOX: /name=restarts, one line per inner container
+restart_counts() { b "$1" 'docker ps -aq | xargs -r docker inspect -f "{{.Name}}={{.RestartCount}}"'; }
+# counted TEXT: 1 when TEXT is one or more /name=number lines and nothing else, else 0
+counted() { [ -n "$1" ] && ! grep -qvE '^/[^=]+=[0-9]+$' <<<"$1" && echo 1 || echo 0; }
+
+# Each template comes up in block mode with only the base list (what a new user's first sandbox gets)
+templates() {
+  local rt=$1 t raw full
+  [ "${TEMPLATES:-}" = none ] && return
+  for t in ${TEMPLATES:-$(ls templates)}; do
+    docker_runtime "$rt" || [ "$t" = empty ] || continue
+    raw=et$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    full=$(create "$raw" "$rt" "$t")
+    # Once more before judging: a create can fail on its own (CI round 4, qemu: the VM's ssh closed in the middle of the
+    # inner compose up, its images pulled through the gateway already). One that fails both times is judged below
+    if [ -z "$full" ]; then
+      note "$rt template $t: did not come up at the first try (the error above): tried once more, as a new sandbox"
+      raw=et$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
+      full=$(create "$raw" "$rt" "$t")
+      [ -n "$full" ] && note "$rt template $t: came up at the second try: the first failure is not counted"
+    fi
+    if [ -n "$full" ]; then
+      expect "$rt template $t: its gateway runs" running "$(docker inspect -f '{{.State.Status}}' "$full-egress" 2>&1)"
+      if docker_runtime "$rt"; then
+        # Every inner container running (or done with exit 0), its images pulled through the gateway in block mode
+        local states=""
+        for _ in $(seq 40); do
+          states=$(b "$full" "docker ps -a --format '{{.Names}}={{.State}}:{{.Status}}'" | grep -v -E '=running:|=exited:Exited \(0\)' | tr '\n' ' ')
+          [ -z "$states" ] && break
+          sleep 3
+        done
+        [ "$t" = empty ] || ran "$rt template $t: inner containers" "$(b "$full" 'docker ps -aq' | grep -c .)"
+        expect "$rt template $t: every inner container up in block mode with only the base list" "" "$states"
+        # Still so 15 s later, none restarted meanwhile (one that crashes and restarts may be running when sampled)
+        local counts counts2
+        counts=$(restart_counts "$full")
+        sleep 15
+        states=$(b "$full" "docker ps -a --format '{{.Names}}={{.State}}:{{.Status}}'" | grep -v -E '=running:|=exited:Exited \(0\)' | tr '\n' ' ')
+        expect "$rt template $t: 15 s later, still all up" "" "$states"
+        counts2=$(restart_counts "$full")
+        # Each sample a list of /name=number lines (an error printed twice would compare equal)
+        if [ "$t" = empty ] || { ran "$rt template $t: restart counts, first sample" "$(counted "$counts")" &&
+                                 ran "$rt template $t: restart counts, second sample" "$(counted "$counts2")"; }; then
+          expect "$rt template $t: and none restarted" "$counts" "$counts2"
+        fi
+      fi
+      API_TIMEOUT=600 api -X DELETE "$P9M_API/sandboxes/$full" >/dev/null
+    else
+      known_or_bad "egress.$rt-template-$t" "$rt template $t: did not come up in block mode with only the base list (expected a sandbox, got the error above)"
+      docker compose logs --since "$START" p9m 2>/dev/null | grep -E "\[egress\]|refused" | tail -10 | sed 's/^/    /'
+      # Tried again with the firewall off (run_way_back): whether the firewall is the cause
+      FAILED_TEMPLATES+=("$rt:$t")
+    fi
+  done
+}
+
+for rt in $RUNTIMES; do run_runtime "$rt"; done
+
+# ---- The way there and back (services/egress/migration.ts): a sandbox made with EGRESS_FIREWALL=off, then the stack
+# switched on: it is put behind a gateway at Purgatorium's start, in monitor mode with private addresses open, its app
+# answers, its volumes are kept, it reaches a private address and a server that speaks first. Then off again: its
+# gateway is taken away and its egress.json kept. The stack is left with the EGRESS_FIREWALL it had (also when this part
+# fails). Every sandbox on the server is moved each time: the earlier rounds' are deleted first, and the server should
+# hold no others.
+FIREWALL_FOUND=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(docker compose ps -q p9m)" | sed -n 's/^EGRESS_FIREWALL=//p')
+firewall() { # firewall on|off: Purgatorium recreated with it, the rest of the stack as it is
+  EGRESS_FIREWALL=$1 timeout 300 docker compose up -d --wait p9m >/dev/null 2>&1 || { bad "Purgatorium did not come back with EGRESS_FIREWALL=$1"; return 1; }
+  for _ in $(seq 60); do api -o /dev/null -f "$P9M_API/sandboxes" && return 0; sleep 2; done
+  bad "Purgatorium's API did not answer with EGRESS_FIREWALL=$1"; return 1
+}
+# As it was found: said loudly when that fails, the stack would be left with the firewall off
+firewall_back() {
+  firewall "${FIREWALL_FOUND:-on}" && return 0
+  echo -e "${RED}"
+  echo "!!! Purgatorium could not be put back to EGRESS_FIREWALL=${FIREWALL_FOUND:-on}: it may run with the firewall OFF."
+  echo "!!! Run: EGRESS_FIREWALL=${FIREWALL_FOUND:-on} docker compose up -d p9m"
+  echo -e "${RESET}"
+}
+gateway_is() { # gateway_is SANDBOX running|gone [TRIES]: waits (2 s a try, 10 min) until its gateway container is so (the start's migration runs after the API answers, one sandbox at a time)
+  local got
+  for _ in $(seq "${3:-300}"); do
+    # A missing container: docker inspect prints an empty line before failing, which must not end up in front of "gone"
+    got=$(docker inspect -f '{{.State.Status}}' "$1-egress" 2>/dev/null) || got=gone
+    [ "$got" = "$2" ] && { echo "$2"; return; }
+    sleep 2
+  done
+  echo "$got"
+}
+egress_file() { docker compose exec -T p9m sh -c "cat \"\$(ls -d /opt/sandboxes/*/$1 2>/dev/null | head -1)/egress.json\" 2>/dev/null" || true; }
+filtered() { api "$P9M_API/sandboxes/$1/egress" | jq -r '.filtered // empty'; }
+
+# The templates that did not come up in block mode, made again with the firewall off (no gateway at all): one that comes
+# up now is the firewall's fault (the base list misses what it needs); one that fails the same way is not the firewall's.
+# The block-mode failure stays a failure either way: this only says where it comes from
+templates_without_firewall() {
+  local e trt t raw full
+  for e in "${FAILED_TEMPLATES[@]}"; do
+    trt=${e%%:*}; t=${e#*:}
+    raw=eo$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    full=$(create "$raw" "$trt" "$t")
+    if [ -n "$full" ]; then
+      bad "$trt template $t: comes up with the firewall off but not in block mode with only the base list: the firewall is the cause"
+      API_TIMEOUT=600 api -X DELETE "$P9M_API/sandboxes/$full" >/dev/null
+    else
+      note "$trt template $t: fails also with the firewall off (the error above): not the firewall's doing"
+    fi
+  done
+}
+
+run_way_back() {
+  local rt=${RUNTIMES%% *} tpl=starter raw full marker
+  docker_runtime "$rt" || tpl=empty
+  echo ""
+  info "=== $rt: EGRESS_FIREWALL=off, then on, then off ==="
+  # The earlier rounds' sandboxes would be moved at every switch too
+  for n in "${CREATED[@]}"; do API_TIMEOUT=600 api -X DELETE "$P9M_API/sandboxes/$n" >/dev/null 2>&1 || true; done
+  CREATED=()
+  trap 'firewall_back; cleanup' EXIT
+  firewall off
+  raw=ew$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  full=$(create "$raw" "$rt" "$tpl")
+  [ -n "$full" ] || { bad "off: the sandbox was not created"; firewall_back; trap cleanup EXIT; return; }
+  up "$full" || { firewall_back; trap cleanup EXIT; return; }
+  expect "off: no gateway" gone "$(gateway_is "$full" gone 1)"
+  expect "off: not filtered" off "$(filtered "$full")"
+  expect "off: no egress.json" "" "$(egress_file "$full")"
+  [ "$tpl" = starter ] && expect "off: the app answers through its tunnel" yes "$(app_of "$raw")"
+  marker=kept-$RANDOM
+  b "$full" "echo $marker > /root/way-back-marker" >/dev/null
+  templates_without_firewall
+
+
+  firewall on
+  expect "on: behind a gateway after the start" running "$(gateway_is "$full" running)"
+  gateway_up "$full"
+  expect "on: filtered" yes "$(filtered "$full")"
+  expect "on: monitor mode, private addresses open, as nothing it reached before stops working" \
+    '{"mode":"monitor","privateOpen":true,"baseList":true,"gateway":true}' "$(egress_file "$full" | jq -c '{mode, privateOpen, baseList, gateway}' 2>/dev/null)"
+  up "$full" || { firewall_back; trap cleanup EXIT; return; }
+  expect "on: its volumes are kept" "$marker" "$(b "$full" 'cat /root/way-back-marker' | tail -1)"
+  [ "$tpl" = starter ] && expect "on: the app answers through its tunnel" yes "$(app_of "$raw")"
+  T=300 b "$full" 'command -v curl >/dev/null || { if command -v apk >/dev/null; then apk add -q curl; else apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl >/dev/null; fi; }' | tail -3
+  expect "on: https gets out" answered "$(answered "$(get "$full" https://www.iana.org/)")"
+  local before; before=$(conns)
+  expect "on: a private address whose server speaks first is reached (private open)" greetin "$(greeting "$full" "$HOSTIP" 7022)"
+  [ "$(conns)" -gt "$before" ] && pass "on: and its server saw the connection" || bad "on: the private server saw no connection ($before before, $(conns) after)"
+  expect "on: a server that speaks first is heard (GitHub's SSH greeting)" SSH-2.0 "$(greeting "$full" github.com 22 | head -c 7)"
+
+  firewall off
+  expect "off again: the gateway is taken away at the start" gone "$(gateway_is "$full" gone)"
+  expect "off again: not filtered" off "$(filtered "$full")"
+  expect "off again: egress.json is kept" monitor "$(egress_file "$full" | jq -r .mode 2>/dev/null)"
+  up "$full" && expect "off again: its volumes are kept" "$marker" "$(b "$full" 'cat /root/way-back-marker' | tail -1)"
+  [ "$tpl" = starter ] && expect "off again: the app answers through its tunnel" yes "$(app_of "$raw")"
+  expect "off again: it gets out without a gateway" answered "$(answered "$(get "$full" https://www.iana.org/)")"
+
+  firewall on
+  expect "on again: behind its gateway, with the rules it kept" running "$(gateway_is "$full" running)"
+  [ "${FIREWALL_FOUND:-on}" = on ] || firewall_back
+  trap cleanup EXIT
+}
+run_way_back
+
+echo ""
+log=$(docker compose logs --no-color --no-log-prefix --since "$START" docker-filter 2>/dev/null)
+refused=$(grep ' refused ' <<<"$log" | head -20)
+expect "the Docker filter refused nothing" "" "$refused"
+
+echo "--- what reached the uplink for 198.51.100.0/24, by the probe that sent it"
+# The controls send there on purpose: .1 a plain container (no sandbox), .41 and .42 a sandbox routed through frps and
+# socat made again with their forwarding on (control_forwarding). Every other address is a probe that must get nothing out
+others=0
+while read -r line; do
+  dst=$(sed -n 's/.* > 198\.51\.100\.\([0-9]*\)\.[0-9]*:.*/\1/p' <<<"$line")
+  case "$dst" in
+    1) what="control: a plain container, not a sandbox" ;;
+    41) what="control: a sandbox through frps with its forwarding on" ;;
+    42) what="control: a sandbox through socat with its forwarding on" ;;
+    *) what="NOT A CONTROL: a sandbox's probe got out"; others=$((others + 1)) ;;
+  esac
+  echo "$line   <- $what"
+done < <(grep '198\.51\.100\.' "$WORK/wan.txt" | head -40)
+expect "nothing reached the uplink but the controls" 0 "$others"
+
+# A listed failure (tests/kata-known-issues.txt) of a runtime and template tested here that did not occur: said, so the
+# list does not rot
+if [ "${TEMPLATES:-}" != none ]; then
+  node tests/kata/report.mjs unseen egress | grep -E "egress\.($(tr ' ' '|' <<<"$RUNTIMES"))-template-($(tr ' ' '|' <<<"${TEMPLATES:-$(ls templates | paste -sd' ')}"))( |$)" || true
+fi
+
+echo ""
+if [ "$FAILED" -gt 0 ]; then echo -e "${RED}=== $FAILED check(s) failed ===${RESET}"; exit 1; fi
+echo "=== All checks passed ==="

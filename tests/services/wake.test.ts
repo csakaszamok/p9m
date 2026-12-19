@@ -6,6 +6,7 @@ let grants: Array<{ sandbox: string; grant: string }> = []
 vi.mock('../../services/appNames', async orig => ({ ...(await orig<typeof import('../../services/appNames')>()), allGrants: () => grants, allActiveGrants: () => grants }))
 vi.mock('../../services/sleepPrune', () => ({ keepLastPrune: vi.fn().mockResolvedValue(undefined), recreateIfSleepPruneChanged: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../../services/compose', () => ({ composeUp: vi.fn(), composeStart: vi.fn() }))
+vi.mock('../../services/egress/beforeStart', () => ({ envoyBeforeStart: vi.fn(async () => {}) }))
 let refusal: unknown = null
 vi.mock('../../services/quota', () => ({ reserveWake: vi.fn(async () => (refusal ? { ok: false, refusal } : { ok: true, release: () => {} })) }))
 
@@ -181,6 +182,25 @@ describe('wakeByHost', () => {
     const recreated = vi.mocked(recreateIfSleepPruneChanged).mock.invocationCallOrder.at(-1)!
     expect(vi.mocked(keepLastPrune).mock.invocationCallOrder.at(-1)!).toBeLessThan(recreated)
     expect(recreated).toBeLessThan(vi.mocked(composeStart).mock.invocationCallOrder.at(-1)!)
+  })
+
+  it("its gateway's Envoy file from its rules before it starts; a start that cannot write it does not start", async () => {
+    const { envoyBeforeStart } = await import('../../services/egress/beforeStart')
+    dirs = ['p9m-we1']
+    vi.mocked(composeStart).mockClear()
+    vi.mocked(composeStart).mockResolvedValue(undefined)
+    vi.mocked(listManagedContainers).mockResolvedValue([sandboxMeta({ name: 'p9m-we1', template: 't', status: 'exited', container_id: 'x', created_at: '' })])
+    await wakeByHost('we1-web.lvh.me')
+    await vi.waitFor(() => expect(composeStart).toHaveBeenCalled())
+    expect(envoyBeforeStart).toHaveBeenCalledWith('p9m-we1')
+    expect(vi.mocked(envoyBeforeStart).mock.invocationCallOrder.at(-1)!).toBeLessThan(vi.mocked(composeStart).mock.invocationCallOrder.at(-1)!)
+    vi.mocked(composeStart).mockClear()
+    vi.mocked(envoyBeforeStart).mockRejectedValueOnce(new Error('EROFS'))
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await vi.waitFor(async () => expect((await wakeByHost('we1-web.lvh.me')).result).toBe('started'))
+    await vi.waitFor(() => expect(errors).toHaveBeenCalledWith(expect.stringMatching(/starting p9m-we1 failed/), 'EROFS'))
+    expect(composeStart).not.toHaveBeenCalled()
+    errors.mockRestore()
   })
 
   it('lets the next request retry after compose up failed', async () => {

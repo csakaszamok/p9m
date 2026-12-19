@@ -25,6 +25,10 @@ vi.mock('../../../services/hold', async orig => {
   }
 })
 
+// Envoy's file of a restored sandbox behind a gateway (gateways.ts writes it); a made-up sandbox here has none
+const gw = vi.hoisted(() => ({ gatewayOf: vi.fn((_name: string): string | null => null), applyMode: vi.fn(async (_name: string) => {}) }))
+vi.mock('../../../services/egress/gateways', async orig => ({ ...await orig<typeof import('../../../services/egress/gateways')>(), gatewayOf: gw.gatewayOf, applyMode: gw.applyMode }))
+
 import { imageRefusal, restoreAsNew, restoreInPlace, type RestoreDeps } from '../../../services/backup/restore'
 import { cancelBackup, jobOf, recoverHolds, stoppedBackup, uploadAhead, BusyError } from '../../../services/backup/run'
 import { backupState, deletedSandboxes, newBackupState, recordDeleted, updateBackupState, writeBackupState } from '../../../services/backup/state'
@@ -92,7 +96,8 @@ function fakes() {
     snapshots: vi.fn<Restic['snapshots']>(async () => snapshots),
     restoreVolume: vi.fn<Restic['restoreVolume']>(async o => { log.push(`load ${o.volume}`) }),
     volumesIn: vi.fn<Restic['volumesIn']>(async () => [...VOLUMES]),
-    readConfig: vi.fn<Restic['readConfig']>(async () => JSON.stringify(manifest)),
+    // Its directory has the manifest; whatever else a test gives it
+    readConfig: vi.fn<Restic['readConfig']>(async (_s, file) => file === 'backup-manifest.json' ? JSON.stringify(manifest) : null),
     forget: vi.fn<Restic['forget']>(),
     keepLast: vi.fn<Restic['keepLast']>(),
     upkeep: vi.fn<Restic['upkeep']>(),
@@ -167,7 +172,24 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+// A sandbox's outgoing rules (egress.json, in its directory and so in its backups)
+const RULES = {
+  mode: 'monitor', privateOpen: true, baseList: false, gateway: false,
+  entries: [
+    { host: 'example.org', by: OWNER, role: 'user', at: AT },
+    { host: '10.0.0.5', port: 5432, by: 'boss@x', role: 'admin', at: AT },
+  ],
+}
+
 describe('in place', () => {
+  it('its outgoing rules are left as they are: the file is not read from the backup nor written', async () => {
+    const file = path.join(dirOf(NAME), 'egress.json')
+    fs.writeFileSync(file, JSON.stringify(RULES))
+    d.restic.readConfig.mockImplementation(async (_s, f) => f === 'egress.json' ? JSON.stringify({ ...RULES, mode: 'block' }) : JSON.stringify(manifest))
+    await inPlace()
+    expect(fs.readFileSync(file, 'utf8')).toBe(JSON.stringify(RULES))
+    expect(d.restic.readConfig.mock.calls.map(c => c[1])).not.toContain('egress.json')
+  })
   it('a running sandbox: what it holds is saved first, then it is taken down, loaded and started again', async () => {
     await inPlace()
     expect(log).toEqual(['ready', 'ready', 'upload', 'ready', 'hold backup', 'stop', 'backup', 'hold restore', 'down', ...VOLUMES.map(v => `load ${NAME}_${v}`), 'release', 'resume'])
@@ -743,9 +765,48 @@ describe('as a new sandbox', () => {
     expect(d.resume).not.toHaveBeenCalled()
     expect(resumingOf(NEW)).toBeNull()
   })
-  it('of its directory only the manifest is read', async () => {
+  it('of its directory only the manifest and its outgoing rules are read', async () => {
     await asNew()
-    expect(d.restic.readConfig.mock.calls.map(c => c[1])).toEqual(['backup-manifest.json'])
+    expect(d.restic.readConfig.mock.calls.map(c => c[1])).toEqual(['backup-manifest.json', 'egress.json'])
+  })
+  it("its outgoing rules without what the admin gave: no admin entry, no private open, behind its gateway", async () => {
+    d.restic.readConfig.mockImplementation(async (_s, f) => f === 'egress.json' ? JSON.stringify(RULES) : JSON.stringify(manifest))
+    await asNew()
+    expect(JSON.parse(fs.readFileSync(path.join(sandboxDir(NEW)!, 'egress.json'), 'utf8'))).toEqual({
+      mode: 'monitor', baseList: false, gateway: true, entries: [{ host: 'example.org', by: OWNER, role: 'user', at: AT }],
+    })
+  })
+  // M1 (ruling 27): an owner the admin keeps out of monitor mode does not get it back from a backup
+  it("monitor mode only where its new owner may use it: else the admin's mode for new sandboxes", async () => {
+    const { writeSettings } = await import('../../../services/egress/settings')
+    vi.stubEnv('EGRESS_SETTINGS_FILE', path.join(root, 'egress-settings.json'))
+    try {
+      writeSettings({ base: [], never: [], newMode: 'block', ownersMayMonitor: false })
+      d.restic.readConfig.mockImplementation(async (_s, f) => f === 'egress.json' ? JSON.stringify(RULES) : JSON.stringify(manifest))
+      await asNew()
+      expect(JSON.parse(fs.readFileSync(path.join(sandboxDir(NEW)!, 'egress.json'), 'utf8')).mode).toBe('block')
+      await asNew('new3', 'admin')
+      expect(JSON.parse(fs.readFileSync(path.join(sandboxDir('p9m-new3')!, 'egress.json'), 'utf8')).mode).toBe('monitor')
+    } finally { writeSettings({ base: [], never: [], newMode: 'block', ownersMayMonitor: true }); vi.stubEnv('EGRESS_SETTINGS_FILE', '') }
+  })
+  it("behind a gateway: Envoy's file follows the rules, before it is first started; without one, nothing to write", async () => {
+    d.restic.readConfig.mockImplementation(async (_s, f) => f === 'egress.json' ? JSON.stringify(RULES) : JSON.stringify(manifest))
+    gw.applyMode.mockClear()
+    await asNew()
+    expect(gw.applyMode).not.toHaveBeenCalled()
+    gw.gatewayOf.mockImplementation(name => name === 'p9m-new2' ? '10.214.1.0' : null)
+    gw.applyMode.mockImplementationOnce(async name => { expect(JSON.parse(fs.readFileSync(path.join(sandboxDir(name)!, 'egress.json'), 'utf8')).mode).toBe('monitor') })
+    await asNew('new2')
+    expect(gw.applyMode).toHaveBeenCalledWith('p9m-new2')
+    gw.gatewayOf.mockImplementation(() => null)
+  })
+  it('a backup without them, or with damaged ones: the new sandbox keeps its own', async () => {
+    await asNew()
+    expect(fs.existsSync(path.join(sandboxDir(NEW)!, 'egress.json'))).toBe(false)
+    d.restic.readConfig.mockImplementation(async (_s, f) => f === 'egress.json' ? '{"mode":' : JSON.stringify(manifest))
+    await asNew('new2')
+    expect(fs.existsSync(path.join(sandboxDir('p9m-new2')!, 'egress.json'))).toBe(false)
+    expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/p9m-new2: the outgoing rules in its backup cannot be read/))
   })
   // A VM sandbox's apps are its declared ports, kept in its folder: the new one gets them, under its own name
   it("of a VM sandbox: its declared ports too, and nothing else of its directory", async () => {
@@ -754,7 +815,7 @@ describe('as a new sandbox', () => {
     const ports = [{ port: 8080, name: 'web', type: 'http', access: 'owner' }]
     d.restic.readConfig.mockImplementation(async (_s, file) => file === 'ports.json' ? JSON.stringify(ports) : JSON.stringify(manifest))
     expect(await asNew()).toBe(NEW)
-    expect(d.restic.readConfig.mock.calls.map(c => c[1])).toEqual(['backup-manifest.json', 'ports.json'])
+    expect(d.restic.readConfig.mock.calls.map(c => c[1])).toEqual(['backup-manifest.json', 'ports.json', 'egress.json'])
     expect(JSON.parse(fs.readFileSync(path.join(sandboxDir(NEW)!, 'ports.json'), 'utf8'))).toEqual(ports)
     expect(fs.readFileSync(path.join(sandboxDir(NEW)!, 'ports', 'p9m.toml'), 'utf8')).toContain(`name = "${NEW.replace(/^p9m-/, '')}-web"`)
   })

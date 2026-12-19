@@ -210,6 +210,13 @@ docker exec "$SB" docker run --rm -v claude_secrets:/d ghcr.io/csakaszamok/alpin
 docker exec "$SB" sh -c "echo $MARKER > /root/marker"
 [ "$(call PUT "/sandboxes/$SB/app-names" "{\"names\":[\"$GRANT\"]}")" = 200 ] || fail "app name: $(body)"
 wait_app "$(app "$SB_RAW")" "$MARKER" || fail "the app never answered"
+# Its outgoing rules: an owner's entry and an admin's, private addresses open (written with Purgatorium's own code)
+docker compose exec -T p9m node_modules/.bin/tsx -e "(async () => {
+  const s = await import('./services/egress/state'), at = new Date().toISOString()
+  s.writeState('$SB', { mode: 'monitor', privateOpen: true, baseList: false, gateway: true, entries: [
+    { host: 'example.org', by: 'tests/backup.sh', role: 'user', at }, { host: '10.0.0.5', port: 5432, by: 'admin', role: 'admin', at }] })
+})().catch(e => { console.error(e instanceof Error ? e.message : e); process.exit(1) })" || fail "its outgoing rules"
+RULES_BEFORE=$(in_dir "$SB" egress.json | jq -S -c .)
 pass "Sandbox ready"
 
 # ---- 1. A backup of a running sandbox
@@ -247,12 +254,16 @@ wait_app "$(app "$SB_RAW")" "$MARKER" && pass "The app's old data is back" || fa
 [ "$(docker exec "$SB" docker run --rm layered ls /o)" = new ] && pass "A file deleted in an image layer stays deleted" || fail "layered /o"
 bk "$SB" | jq -e '[.backups[] | select(.safety_until != null)] | length >= 1' >/dev/null && pass "What it held before is kept as a backup, for seven days" || fail "no safety backup listed"
 pulls "$SB" "Restored in place"
+[ "$(in_dir "$SB" egress.json | jq -S -c .)" = "$RULES_BEFORE" ] && pass "Its outgoing rules are as they were" || fail "egress.json after the restore in place: $(in_dir "$SB" egress.json)"
 
 info "2. Restoring as a new sandbox..."
 RESULT=$(restore "$SB" "{\"as\":\"$NEW_RAW\"}" "$FIRST"); [ "$RESULT" = ok ] || fail "restore as new: $(bk "$SB" | jq -c .last_restore)"
 NEW=$(bk "$SB" | jq -r .last_restore.as)
 [ -n "$NEW" ] && [ "$NEW" != null ] && pass "Restored as $NEW" || fail "no new sandbox named in $(bk "$SB" | jq -c .last_restore)"
 [ "$(status "$NEW")" != running ] && pass "The new sandbox is left stopped" || fail "the new one runs"
+RULES=$(in_dir "$NEW" egress.json | jq -c '{mode, privateOpen, baseList, gateway, hosts: [.entries[].host]}')
+[ "$RULES" = '{"mode":"monitor","privateOpen":null,"baseList":false,"gateway":true,"hosts":["example.org"]}' ] \
+  && pass "Its outgoing rules came without the admin's entry and private open" || fail "the new one's egress.json: $RULES"
 start "$NEW"; wait_docker "$NEW"
 wait_app "$(app "$NEW_RAW")" "$MARKER" && pass "It has the data too, at its own address" || fail "the new one's app: $(fetch "$(app "$NEW_RAW")" | head -c 200)"
 [ "$(docker exec "$NEW" cat /root/marker)" = "$MARKER" ] && pass "...and the sandbox's own files" || fail "/root/marker in the new one"
@@ -382,6 +393,7 @@ jq -e --arg id "$SB_ID" '.backupId == $id and .enabled == false and .foreign.ena
 [ "$(jq '.backups | length' <<<"$STATE")" -ge "$(jq '.backups | length' <<<"$SB_STATE")" ] && pass "It lists every backup the repository has" || fail "backups: $(jq -c .backups <<<"$STATE")"
 [ "$(in_dir "$SB" ssh-extra-keys)" = "$KEYS" ] && [ -n "$KEYS" ] && pass "The SSH key it was made with came back" || fail "ssh-extra-keys"
 in_dir "$SB" app-names.json | jq -e --arg g "$GRANT" '.names | index($g)' >/dev/null && pass "Its app name came back" || fail "app-names.json: $(in_dir "$SB" app-names.json)"
+[ "$(in_dir "$SB" egress.json | jq -S -c .)" = "$RULES_BEFORE" ] && pass "Its outgoing rules came back as they were, the admin's entry too" || fail "egress.json after restore-backups: $(in_dir "$SB" egress.json)"
 [ "$(p9m sh -c "cd \"\$(ls -d /opt/sandboxes/*/$SB)\" && find certs -type f | sort | xargs cat | sha256sum")" != "$CERTS" ] && pass "Its certificates are new" || fail "the same certificates"
 COUNT=$(restic_ snapshots --json --host "$SB_ID" | jq length)
 [ "$(call PUT "/sandboxes/$SB/backups" '{"enabled":true,"cron":"0 3 * * *","time_zone":"UTC"}')" = 403 ] && pass "Turning its backups on is refused (403)" || fail "PUT got: $(body)"

@@ -132,6 +132,14 @@ services:
       HUB_ALLOWED_DOMAINS: ${HUB_ALLOWED_DOMAINS:-}
       HUB_ALLOWED_EMAILS: ${HUB_ALLOWED_EMAILS:-}
       HUB_TITLE: ${HUB_TITLE:-Hub}
+      # The egress firewall (docs: egress.md): off gives no sandbox a gateway, and puts back those that have one
+      EGRESS_FIREWALL: ${EGRESS_FIREWALL:-on}
+      # The first two numbers of egress-net, a /16 for the gateways (below, which reads the same variable). Set it in .env
+      # before the first start of 0.23.0: changing it later is not supported (each gateway's address is in its compose file)
+      EGRESS_NET: ${EGRESS_NET:-10.214}
+      # The host's own addresses (comma list of IPv4 addresses or ranges; setup.sh fills it in): only an admin
+      # allows a sandbox to reach them
+      HOST_ADDRESSES: ${HOST_ADDRESSES:-}
     networks:
       default:
       traefik-net:
@@ -139,6 +147,10 @@ services:
       # internal port here (app access, the 404 page), which listens on this network only
       sablier-net:
         aliases: [p9m-internal]
+      # The sandboxes' egress gateways ask here (decisions, DNS, the connection log); Purgatorium listens on this
+      # address only, and a gateway's own address there says which sandbox asks
+      egress-net:
+        ipv4_address: ${EGRESS_NET:-10.214}.0.2
     # A name that does not resolve (a sandbox just removed or asleep) waits for the host's resolver: 5 s by default,
     # holding up Purgatorium's other lookups meanwhile. Give up after 1 s, once more
     dns_opt:
@@ -399,3 +411,9 @@ networks:
   sablier-net:
     name: sablier-net
     internal: true
+  egress-net:
+    name: egress-net
+    ipam:
+      config:
+        - subnet: ${EGRESS_NET:-10.214}.0.0/16
+          gateway: ${EGRESS_NET:-10.214}.0.1

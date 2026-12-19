@@ -1,0 +1,47 @@
+// The part of Envoy's ext_authz API (v1.40.2, api/envoy/service/auth/v3/) that Purgatorium reads and answers, with
+// Envoy's field numbers. Messages from other packages (config.core.v3's addresses, google.rpc.Status) are copied in
+// here under their own names: on the wire only the numbers count; the service's full name must stay Envoy's.
+syntax = "proto3";
+
+package envoy.service.auth.v3;
+
+// envoy.config.core.v3.SocketAddress
+message SocketAddress {
+  string address = 2;
+  uint32 port_value = 3;
+}
+
+// envoy.config.core.v3.Address
+message Address {
+  SocketAddress socket_address = 1;
+}
+
+message AttributeContext {
+  message Peer {
+    Address address = 1;
+  }
+  message TLSSession {
+    string sni = 1;
+  }
+  Peer source = 1;
+  Peer destination = 2;
+  TLSSession tls_session = 12;
+}
+
+message CheckRequest {
+  AttributeContext attributes = 1;
+}
+
+// google.rpc.Status: code 0 lets the connection through, 7 (PERMISSION_DENIED) closes it
+message Status {
+  int32 code = 1;
+  string message = 2;
+}
+
+message CheckResponse {
+  Status status = 1;
+}
+
+service Authorization {
+  rpc Check(CheckRequest) returns (CheckResponse);
+}

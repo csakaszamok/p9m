@@ -1,6 +1,8 @@
 import yaml from 'js-yaml'
 
-export interface SubnetBlock { subnet: string; ip_range: string; dns_ip: string }
+/** A sandbox's own /28: .1 its default gateway (vip, held by its egress gateway), .2 dns, .3 the egress gateway, .4 socat;
+ * the upper half (ip_range) Docker's. */
+export interface SubnetBlock { subnet: string; ip_range: string; vip: string; dns_ip: string; gateway_ip: string; socat_ip: string }
 
 export const DEFAULT_SUBNET_POOL = '10.213.0.0/16'
 
@@ -59,7 +61,7 @@ export function allocateSubnet(pool: string, used: string[]): SubnetBlock | null
     const base = (p.base + i * BLOCK) >>> 0
     const candidate = `${toIp(base)}/28`
     const overlaps = used.some((u) => cidrOverlaps(candidate, u))
-    if (!overlaps) return { subnet: candidate, ip_range: `${toIp(base + 8)}/29`, dns_ip: toIp(base + 2) }
+    if (!overlaps) return { subnet: candidate, ip_range: `${toIp(base + 8)}/29`, vip: toIp(base + 1), dns_ip: toIp(base + 2), gateway_ip: toIp(base + 3), socat_ip: toIp(base + 4) }
   }
   return null
 }

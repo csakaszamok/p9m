@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import yaml from 'js-yaml'
+import { passageOf } from '../helpers/passage'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-claudecode-'))
 // The sandboxes' folders as Purgatorium finds them (<SANDBOXES_DIR>/<owner>/<name>): a revoke looks a sandbox up by name
@@ -74,6 +75,13 @@ describe('claude-code container files', () => {
     expect(t).toContain('https://shop-<subdomain>.p9m.example.com')
     expect(t).toContain('-p')
     expect(t).toContain('localhost')
+  })
+
+  it('puts in CLAUDE.md the passage the docs have about refused outgoing connections', () => {
+    prepareClaudeCode('p9m-shop', users)
+    const docs = passageOf(fs.readFileSync(path.resolve('docs/agent-guide.md'), 'utf8'))
+    expect(docs).not.toBe('')
+    expect(passageOf(read('CLAUDE.md'))).toBe(docs)
   })
 
   it('adds a key per token, once by type and data, and refuses what is not one public key', () => {

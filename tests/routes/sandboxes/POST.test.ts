@@ -12,6 +12,7 @@ vi.mock('../../../services/sandbox', () => ({
       if (name === 'dupe') throw new Error('Sandbox already exists: dupe')
       if (name === 'nofree') throw new Error('No free ports available in template range')
       if (name === 'nosubnet') throw new Error('No free subnet in SANDBOX_SUBNET_POOL')
+      if (name === 'egresspending') throw new Error("Purgatorium's egress firewall is still starting: try again in a minute")
       return { name, docker_host: 'tcp://1.2.3.4:32001', ca_cert: 'ca', client_cert: 'cc', client_key: 'ck' }
     }),
     suggestName: vi.fn(async () => 'k3x9q2'),
@@ -114,6 +115,13 @@ describe('POST /sandboxes', () => {
     const res = await handler(jsonReq({ name: 'nosubnet' }))
     expect(res.status).toBe(503)
     expect((await res.json()).error).toBe('No free subnet in SANDBOX_SUBNET_POOL')
+  })
+
+  // I2: the egress firewall wanted but not ready: never made without its gateway, and not a fault
+  it('returns 503 while the egress firewall is wanted but not ready', async () => {
+    const res = await handler(jsonReq({ name: 'egresspending' }))
+    expect(res.status).toBe(503)
+    expect((await res.json()).error).toMatch(/egress firewall is still starting/)
   })
 
   it('sleep limits: a user may not create above them (the admin may)', async () => {

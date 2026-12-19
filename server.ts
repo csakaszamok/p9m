@@ -12,7 +12,10 @@ import { startLockWatch } from "./services/lockWatch";
 import { startTrafficKeepAlive } from "./services/trafficKeepAlive";
 import { openSignInWarning } from "./services/allowlist";
 import { requestPath } from "./services/requestPath";
-import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings } from "./services/configWarnings";
+import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings, egressNetMovedWarnings } from "./services/configWarnings";
+import { gatewayAddresses } from "./services/egress/gateways";
+import { startEgressServer } from "./services/egress/server";
+import { flushSeen } from "./services/egress/seen";
 import { leftoverDindSandboxes } from "./services/leftoverDind";
 import { directSocketWarning, ownSocketWarning, projectContainers } from "./services/socketMounts";
 import { syncTlsConfig } from "./services/tlsConfig";
@@ -21,6 +24,7 @@ import { migrateAppsDomain } from "./services/appsDomainMigration";
 import { migrateReadOnlyMounts } from "./services/mountMigration";
 import { migrateSandboxImage, reconcileSleepPrune } from "./services/imageMigration";
 import { migrateIsolatedNetwork } from "./services/networkMigration";
+import { migrateEgress } from "./services/egress/migration";
 import { migrateLogLimits } from "./services/logMigration";
 import { migrateVhostTimeout } from "./services/uploadTimeoutMigration";
 import { raiseConnectTimeout } from "./services/outboundNet";
@@ -410,12 +414,21 @@ void resumeScans().catch(err => console.error("[registry] resuming scans:", err)
 raiseConnectTimeout();
 for (const w of resourceDefaults().warnings) console.warn(`[resources] ${w}`);
 for (const w of subnetPool().warnings) console.warn(`[subnets] ${w}`);
+for (const w of [...egressWarnings(process.env), ...egressSettingsWarnings(), ...egressNetMovedWarnings(process.env, gatewayAddresses())]) console.warn(`[egress] ${w}`);
+// The gateways' questions on egress-net, before the migrations (which give sandboxes their gateway only when active)
+const egressReady = startEgressServer().catch(err => console.error("[egress] failed to start:", err));
+// What the gateways saw (data/egress/<sandbox>.json): written every minute, and when Purgatorium is stopped
+setInterval(flushSeen, 60_000).unref();
+for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => { try { flushSeen(); } finally { process.exit(0); } });
 // Sandboxes whose install directory was moved or renamed: point their mounts at the current directory; then those
 // made under another apps domain (APPS_DOMAIN set or changed): their apps under the current one
 const migrate = () => migrateHostPaths().catch(err => console.error("[paths] migration failed:", err))
   .then(() => migrateAppsDomain()).catch(err => console.error("[apps-domain] migration failed:", err))
   .then(() => migrateReadOnlyMounts()).catch(err => console.error("[mounts] migration failed:", err))
   .then(() => migrateIsolatedNetwork()).catch(err => console.error("[network] migration failed:", err))
+  // Behind their egress gateway (or off it: EGRESS_FIREWALL=off), their image moved with it where the gateway needs a
+  // newer one: on the networks the migrations before give them, before the image migration
+  .then(() => migrateEgress()).catch(err => console.error("[egress] migration failed:", err))
   .then(() => migrateSandboxImage()).catch(err => console.error("[image] migration failed:", err))
   // SLEEP_PRUNE changed in .env since: the sandboxes the image migration did not just move get it
   .then(() => reconcileSleepPrune()).catch(err => console.error("[sleep-prune] reconcile failed:", err))
@@ -423,7 +436,7 @@ const migrate = () => migrateHostPaths().catch(err => console.error("[paths] mig
   .then(() => migrateVhostTimeout()).catch(err => console.error("[timeout] migration failed:", err));
 // Around them: sandboxes an earlier Purgatorium had stopped for a backup are let go, and started again once migrated
 // Only then new backups: until then one could be taken for such a one
-recoverBackups(migrate).catch(err => console.error("[backup] recovery failed:", err)).then(() => startBackupScheduler());
+recoverBackups(() => egressReady.then(migrate)).catch(err => console.error("[backup] recovery failed:", err)).then(() => startBackupScheduler());
 // The audit log opens at once: it needs nothing the migrations touch
 startAudit();
 for (const warning of [...insecureConfigWarnings(process.env), ...hostMountWarnings(process.env), ...auditWarnings(process.env)]) console.warn(warning);

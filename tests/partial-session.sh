@@ -75,8 +75,12 @@ wait_log "$t" "removed from group.*instance=$FULL .*reason=removed" 10 || fail "
 api -X POST "$P9M_API/sandboxes/$FULL/start" >/dev/null || fail "could not start the sandbox"
 woken=$(date +%s)
 for _ in $(seq 1 30); do s=$(sessions); [ -n "$s" ] && break; sleep 1; done
-[ "$s" = "$FULL-frps $FULL-socat" ] || fail "expected a session for frps and socat only, got: ${s:-none}"
-pass "The session covers frps and socat only"
+# Its companions, the egress gateway among them when it has one (a member of its Sablier group, started with the
+# others): every one of them has a session, the sandbox container itself none
+want="$FULL-frps $FULL-socat"
+docker inspect "$FULL-egress" >/dev/null 2>&1 && want=$(printf '%s\n' $want "$FULL-egress" | sort | paste -sd' ')
+[ "$s" = "$want" ] || fail "expected a session for $want only (not for $FULL), got: ${s:-none}"
+pass "The session covers its companions only ($want), not the sandbox"
 
 wait_asleep "$SLEEP_DEADLINE" || fail "the sandbox still runs ${SLEEP_DEADLINE}s after its wake, with sessions for: $(sessions)"
 pass "All of it fell asleep, $(( $(date +%s) - woken ))s after the wake"

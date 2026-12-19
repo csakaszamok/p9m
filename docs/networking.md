@@ -5,8 +5,10 @@ An app in one sandbox must not reach another sandbox's apps. Today:
 
 - inner containers' private addresses are only reachable inside their own sandbox;
 - Sablier's API is on its own network (`sablier-net`) shared only with Traefik;
-- a sandbox container is on its own network only, with its frps and socat, so no other sandbox reaches it or its ports directly. Everything into it goes through its frp tunnel: its web addresses, its TLS TCP addresses, SSH and Docker access (frpc connects out of the sandbox to its frps, which is on `traefik-net` under the sandbox's name);
+- a sandbox container is on its own network only, with its frps, its socat and its egress gateway, so no other sandbox reaches it or its ports directly. Everything into it goes through its frp tunnel: its web addresses, its TLS TCP addresses, SSH and Docker access (frpc connects out of the sandbox to its frps, which is on `traefik-net` under the sandbox's name);
 - a port an inner container *publishes* on all interfaces (`9000:9000`) gets a link (its tunnel), and a TLS TCP address if its app is public or asks for one (`p9m.tcp: "true"`, below); a port published on `127.0.0.1` (`127.0.0.1:9000:9000`) is private to the sandbox: no link, no TCP address. A link whose app does not answer is marked ⚠ in the panel — usually the app listens on 127.0.0.1 inside its container; make it listen on 0.0.0.0.
+
+What a sandbox sends **out** goes through its egress gateway, which lets out only what its rules allow: see [Outgoing traffic](egress.md).
 
 The Purgatorium API itself requires authentication (see [Web UI and sign-in](web-ui.md)). What a sandbox needs of Purgatorium's services it reaches through its own socat, under their usual names: the Docker Hub cache (`registry-cache:5000`, dockerd's mirror), the ghcr.io cache (`registry-cache:5001`: Purgatorium's own images, such as the claude container `/p9m:teleport` starts, pulled by that name), the registry and the UI (through Traefik). frps's own ports are high (65000 for frpc, 65080 for the web addresses, 65075 for its API, which has a per-sandbox password kept in `frps.toml`), because frps also listens on every port the sandbox publishes, and on 22 and 2376.
 

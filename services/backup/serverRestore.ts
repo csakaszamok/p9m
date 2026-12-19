@@ -11,6 +11,7 @@ import { RAW_NAME, rawNameOf, sandboxName, sandboxPrefix } from '../naming'
 import { listProjectVolumes } from '../project'
 import type { Limits } from '../resources'
 import { writeSandboxFileAtomic } from '../sandboxFs'
+import { EGRESS_FILE, parseState } from '../egress/state'
 import { listSandboxDirs, sandboxDir } from '../sandboxPaths'
 import { parsePublicKey } from '../sshKeys'
 import { backupConfig, hideRepository, type BackupConfig } from './config'
@@ -254,6 +255,13 @@ async function look(found: Found, oldServerIsGone: boolean, d: ServerRestoreDeps
   // The template's stack, with those passwords; read by the sandbox (as /inner)
   const inner = await read('inner/docker-compose.yml')
   if (inner !== null) files.push({ file: 'inner/docker-compose.yml', text: inner, mode: 0o644 })
+  // Its outgoing rules as they were, what the admin gave too: it is the same sandbox, brought back by the admin
+  const rules = await read(EGRESS_FILE)
+  if (rules !== null) {
+    try { files.push({ file: EGRESS_FILE, text: JSON.stringify(parseState(rules), null, 2), mode: 0o600 }) } catch {
+      notes.push('Its outgoing rules (egress.json) could not be read, and were left out: it has those of a new sandbox')
+    }
+  }
   // A VM sandbox's apps: its declared ports live in its folder, not in its volumes
   const ports = portsOfText(await read('ports.json'))
   if (ports.left.length) notes.push(`${ports.left.length} of its declared ports could not be used here, and were left out: ${ports.left.join('; ')}`)
@@ -364,6 +372,10 @@ async function fill(plan: Plan, job: Job, d: ServerRestoreDeps, signal: AbortSig
       fail(name, err)
       throw new Error(`${textOf(err)}. ${name} is there, held, its data not loaded: restore it again on its Backups page (in place), or delete it and run this again`)
     }
+    // Its compose file as its rules say (No gateway), and Envoy's file for its mode: as at a start of Purgatorium.
+    // Whatever goes wrong there is logged and done again at the next start
+    await (await import('../egress/migration')).migrateEgressOf(name)
+      .catch(err => console.error(`[egress] ${name}: ${textOf(err)}`))
   } finally { signal.removeEventListener('abort', stop) }
 }
 

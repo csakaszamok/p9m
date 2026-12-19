@@ -32,7 +32,7 @@ remove_sandbox() {
   local n=$1
   api -m 300 -X DELETE "$API/sandboxes/$n" >/dev/null 2>&1 || true
   local ids=()
-  mapfile -t ids < <(timeout 30 docker ps -aq --filter "name=^$n(-dns|-frps|-socat)?\$" 2>/dev/null || true)
+  mapfile -t ids < <(timeout 30 docker ps -aq --filter "name=^$n(-dns|-frps|-socat|-egress)?\$" 2>/dev/null || true)
   [ "${#ids[@]}" = 0 ] || timeout 60 docker rm -f "${ids[@]}" >/dev/null 2>&1 || true
 }
 

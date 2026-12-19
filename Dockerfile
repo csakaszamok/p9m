@@ -8,7 +8,7 @@ ENV UV_THREADPOOL_SIZE=16
 # The build tools only while npm install may compile, and npm itself after it: Purgatorium runs neither, and npm's
 # own dependencies (tar, cross-spawn...) were a good part of the image's security findings
 RUN apk add --no-cache --virtual .build-deps python3 make g++ \
- && npm install --no-save --omit=dev --no-audit --no-fund dockerode@^5.0.1 node-forge@^1.4.4 js-yaml@^4.3.2 bcryptjs@^3.0.3 openid-client@^6 ws@^8 croner@^11 \
+ && npm install --no-save --omit=dev --no-audit --no-fund dockerode@^5.0.1 node-forge@^1.4.4 js-yaml@^4.3.2 bcryptjs@^3.0.3 openid-client@^6 ws@^8 croner@^11 @grpc/grpc-js@^1.14.7 @grpc/proto-loader@^0.8.1 dns-packet@^5.6.1 \
  && apk del .build-deps \
  && npm cache clean --force \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /usr/local/lib/node_modules/corepack /usr/local/bin/corepack

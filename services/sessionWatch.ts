@@ -32,8 +32,10 @@ export interface SessionWatchDeps {
   /** The containers that have a session, per group, or null when Sablier's /metrics cannot be read */
   sessions: () => Promise<Map<string, Set<string>> | null>
   prime: (name: string) => Promise<boolean>
-  /** The sandbox's frps and socat containers that have been stopped for a while (not a stop under way) */
+  /** The sandbox's frps, socat and egress gateway containers that have been stopped for a while (not a stop under way) */
   stoppedCompanions: (name: string) => Promise<string[]>
+  /** The sandbox has an egress gateway (its compose file names one) */
+  hasGateway: (name: string) => Promise<boolean>
   /** Starts the sandbox's stopped containers and opens its session */
   heal: (name: string) => Promise<void>
   /** Stopped sandboxes that never sleep, not put to sleep on purpose, not held or busy; since: when they stopped */
@@ -67,12 +69,14 @@ async function runningSandboxes(): Promise<{ name: string; startedAt: string }[]
   return out
 }
 
+/** The containers beside the sandbox that sleep and wake with it; one it does not have is missing, and not counted. */
+export const companionsOf = (name: string): string[] => [`${name}-frps`, `${name}-socat`, `${name}-egress`]
+
 async function stoppedCompanions(name: string): Promise<string[]> {
   const [{ holdOf }, { sablierStopping }] = await Promise.all([import('./hold'), import('./wake')])
   // Held (a backup, a restore) or being stopped by p9m: stopped on purpose
   if (holdOf(name) !== null || sablierStopping(name)) return []
-  const names = [`${name}-frps`, `${name}-socat`]
-  return longStopped(await Promise.all(names.map(async n => ({ name: n, state: await containerRunState(n) }))), Date.now())
+  return longStopped(await Promise.all(companionsOf(name).map(async n => ({ name: n, state: await containerRunState(n) }))), Date.now())
 }
 
 async function heal(name: string): Promise<void> {
@@ -80,6 +84,8 @@ async function heal(name: string): Promise<void> {
   const dir = sandboxDir(name)
   if (!dir) return
   markWoken(name)
+  // A stopped gateway among them starts with its Envoy file as the rules say now
+  await (await import('./egress/beforeStart')).envoyBeforeStart(name)
   await composeStart(`${dir}/docker-compose.yml`)
   // Up to 2.5 min: the router appears once socat is healthy
   primeSablierSession(name, 150).catch(() => {})
@@ -114,6 +120,7 @@ const defaults: SessionWatchDeps = {
   sessions: readSessionInstances,
   prime: async name => (await import('./wake')).primeSablierSession(name, 3),
   stoppedCompanions,
+  hasGateway: async name => (await import('./egress/gateways')).gatewayOf(name) !== null,
   heal,
   stoppedNeverSleep,
   start: async name => startNeverSleeping(name, async (n, o) => (await import('./sandbox')).sandboxService.startSandbox(n, o)),
@@ -130,7 +137,7 @@ const defaults: SessionWatchDeps = {
 export const PARTIAL_TRIES = 3
 
 /** Every container of a sandbox that sleeps with it (the runtimes' sablier.group); not kata's dns, harmless if it runs on. */
-const membersOf = (name: string): string[] => [name, `${name}-frps`, `${name}-socat`]
+const membersOf = (name: string, gateway: boolean): string[] => [name, `${name}-frps`, `${name}-socat`, ...(gateway ? [`${name}-egress`] : [])]
 
 export function createSessionWatch(over: Partial<SessionWatchDeps> = {}) {
   const d = { ...defaults, ...over }
@@ -191,7 +198,7 @@ export function createSessionWatch(over: Partial<SessionWatchDeps> = {}) {
         const seen = new Map<string, string>()
         for (const { name, startedAt } of running) {
           const open = sessions.get(name)
-          if (open && membersOf(name).every(c => open.has(c))) { partial.delete(name); continue }
+          if (open && membersOf(name, await d.hasGateway(name).catch(() => false)).every(c => open.has(c))) { partial.delete(name); continue }
           if (healed.has(name) || (open && (partial.get(name) ?? 0) >= PARTIAL_TRIES)) continue
           if (missing.get(name) !== startedAt) { seen.set(name, startedAt); continue }
           if (open) partial.set(name, (partial.get(name) ?? 0) + 1)

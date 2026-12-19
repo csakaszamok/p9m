@@ -216,6 +216,45 @@ table.grid tbody tr.selected { background: var(--selected) }
 .status { display: inline-flex; align-items: center; gap: 8px }
 .lock-mark { display: inline-flex; align-items: baseline; gap: 4px; color: var(--muted-warm); font-size: 12.5px; white-space: nowrap }
 .lock-mark svg { width: 13px; height: 13px; fill: currentColor; flex: none; position: relative; top: 1.5px }
+/* Outgoing traffic (ui/egress.js): the list's mark, the tab, the notice, the admin's page. Every mark carries words */
+.egress-mark { display: inline-flex; align-items: baseline; gap: 4px; color: var(--warn-text); font-size: 12.5px; white-space: nowrap }
+.egress-mark svg { width: 12px; height: 12px; fill: currentColor; flex: none; position: relative; top: 1px }
+/* The admin's settings item is Advanced, but what waits for an admin shows in Simple too */
+body[data-mode="simple"] .rail .rail-item.adv.has-mark { display: flex !important }
+.rail-mark { margin-left: 6px; font-size: 11.5px; padding: 0 6px; border: 1px solid var(--warn-line); border-radius: 10px; color: var(--warn-text) }
+.egress-subhead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+.egress-subhead h3 { margin-right: auto }
+.egress-table td.num { white-space: nowrap; text-align: right; color: var(--dim) }
+/* The buttons wrap below each other rather than leave a narrow panel; each stays whole */
+.egress-table td.egress-acts { text-align: right }
+.egress-table td.egress-acts > * { white-space: nowrap; display: inline-block }
+.egress-table td.egress-acts button.link + button.link { margin-left: 10px }
+.egress-table td.egress-host { min-width: 9em }
+/* A host breaks at the <wbr> after its dots and hyphens; only one label longer than the line breaks inside it */
+.egress-host code { overflow-wrap: break-word; word-break: normal }
+.egress-said { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px }
+.egress-said p { flex: 1 1 260px }
+.egress-reason { font-size: 12px; margin-top: 2px; overflow-wrap: anywhere }
+.egress-needs { color: var(--warn-text); font-size: 12.5px; margin-right: 8px }
+.egress-needs::before { content: "⚠ " }
+.egress-off { padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2) }
+.egress-base summary { cursor: pointer }
+.egress-base ul, .egress-confirm, .egress-kept { margin: 6px 0; padding-left: 18px; max-height: 240px; overflow: auto }
+.egress-for { display: flex; gap: 16px; margin-top: 10px }
+.egress-notice { position: fixed; right: 16px; bottom: 16px; z-index: 20; max-width: min(420px, calc(100vw - 32px)); padding: 12px 36px 12px 14px; background: var(--surface); color: var(--fg); border: 1px solid var(--warn-line); border-radius: 8px; box-shadow: 0 8px 28px rgba(0,0,0,.25); font-size: 13px }
+.egress-notice p { margin: 0 0 6px }
+.egress-notice p:last-of-type { margin-bottom: 0 }
+.egress-notice code { overflow-wrap: anywhere }
+.egress-notice-close { position: absolute; top: 8px; right: 10px; color: var(--muted) }
+.egress-page .egress-box { background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 18px }
+.egress-page .egress-box h2 { margin-top: 0; font-size: 16px; font-weight: 500 }
+.egress-settings-form label { display: block; margin-bottom: 12px }
+.egress-settings-form label.check { display: flex }
+.egress-settings-form textarea { width: 100%; font: 12.5px ui-monospace, Consolas, monospace }
+body.login .egress-list { padding-left: 18px; text-align: left }
+body.login .egress-list li { margin-bottom: 10px; overflow-wrap: anywhere }
+body.login .egress-list form, body.login .card form + form { display: inline-block; margin: 4px 6px 0 0 }
+body.login .egress-list input[name=port] { width: 110px }
 .status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; flex: none }
 .status.running::before { background: radial-gradient(circle at 50% 60%, #fff3c4 0 18%, #ffb347 40%, #ff6a00 75%); box-shadow: 0 0 6px 2px rgba(255,120,20,.6); animation: ember-flicker 1.6s infinite ease-in-out }
 .status.exited::before, .status.starting::before, .status.creating::before { background: radial-gradient(circle at 50% 55%, #ff9a3c 0 25%, #c2410c 70%, #7a1f05); animation: ember-breathe 3.2s infinite ease-in-out }

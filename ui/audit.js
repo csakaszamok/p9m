@@ -38,6 +38,8 @@
   const VIA = { 'admin-token': 'admin token', session: 'signed in', 'user-session': "signed in, users' page", 'one-time': 'one-time link' }
   /** Who did it, and how they got in. */
   function whoText(actor) {
+    // An admin a sandbox's owner is not told the name of: the API gives the role only
+    if (actor && !actor.sub && actor.role === 'admin') return 'an admin'
     if (!actor || !actor.sub) return '—'
     const { sub, via, token_id, scope } = actor
     if (!via) return sub

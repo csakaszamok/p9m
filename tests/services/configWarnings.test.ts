@@ -1,5 +1,8 @@
-import { describe, it, expect } from 'vitest'
-import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings } from '../../services/configWarnings'
+import { describe, it, expect, vi } from 'vitest'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings, egressEngineWarning, egressNetMovedWarnings, hostAddressesWarning } from '../../services/configWarnings'
 
 describe('backups', () => {
   it('warns when a repository has no password', () => {
@@ -190,5 +193,93 @@ describe('auditWarnings', () => {
   })
   it('says when the log is off', () => {
     expect(auditWarnings({ AUDIT_LOG: 'off' })).toEqual(['WARNING: AUDIT_LOG is off: nothing records who does what on this server.'])
+  })
+})
+
+describe('egressWarnings', () => {
+  it('none by default, and for good addresses and ranges', () => {
+    expect(egressWarnings({})).toEqual([])
+    expect(egressWarnings({ EGRESS_NET: '10.99', HOST_ADDRESSES: '203.0.113.7, 198.51.100.0/24' })).toEqual([])
+  })
+  it('a bad EGRESS_NET: one warning that nothing is filtered', () => {
+    const w = egressWarnings({ EGRESS_NET: '192.168' })
+    expect(w).toHaveLength(1)
+    expect(w[0]).toMatch(/EGRESS_NET/)
+  })
+  it('a HOST_ADDRESSES entry that is not an address or range, or has a port: named and left out', () => {
+    const w = egressWarnings({ HOST_ADDRESSES: '203.0.113.7,host.example.com,1.2.3.4:22,300.1.1.1,0.0.0.0/0' })
+    expect(w).toHaveLength(1)
+    expect(w[0]).toMatch(/HOST_ADDRESSES/)
+    for (const bad of ['host.example.com', '1.2.3.4:22', '300.1.1.1', '0.0.0.0/0']) expect(w[0]).toContain(bad)
+    expect(w[0]).not.toContain('203.0.113.7')
+  })
+})
+
+describe('egressEngineWarning', () => {
+  it('none from API 1.44 (Docker Engine 25.0) on', () => {
+    for (const v of ['1.44', '1.45', '1.51', '2.0']) expect(egressEngineWarning(v), v).toBeNull()
+  })
+  it('below 1.44: says the version, that nothing is filtered, and what to do', () => {
+    for (const v of ['1.43', '1.41', '0.99']) {
+      const w = egressEngineWarning(v)
+      expect(w, v).toMatch(new RegExp(`^WARNING: Docker's API ${v.replace('.', '\\.')} .*25\\.0.*nothing the sandboxes send out is filtered.*Update Docker`))
+    }
+  })
+  it('a version it cannot read: none (no daemon answer is not an old engine)', () => {
+    expect(egressEngineWarning('')).toBeNull()
+    expect(egressEngineWarning('x')).toBeNull()
+  })
+})
+
+describe('egressNetMovedWarnings', () => {
+  it('none while every gateway is in EGRESS_NET', () => {
+    expect(egressNetMovedWarnings({}, [{ name: 'p9m-a', ip: '10.214.1.0' }])).toEqual([])
+    expect(egressNetMovedWarnings({ EGRESS_NET: '10.99' }, [{ name: 'p9m-a', ip: '10.99.1.3' }])).toEqual([])
+  })
+  it('a gateway outside EGRESS_NET: one warning naming them, that changing it later is not supported', () => {
+    const w = egressNetMovedWarnings({ EGRESS_NET: '10.99' }, [{ name: 'p9m-a', ip: '10.214.1.0' }, { name: 'p9m-b', ip: '10.99.1.1' }, { name: 'p9m-c', ip: '10.214.1.1' }])
+    expect(w).toHaveLength(1)
+    expect(w[0]).toMatch(/EGRESS_NET/)
+    expect(w[0]).toContain('p9m-a')
+    expect(w[0]).toContain('p9m-c')
+    expect(w[0]).not.toContain('p9m-b')
+  })
+  it('a bad EGRESS_NET: nothing more (egressWarnings says it)', () => {
+    expect(egressNetMovedWarnings({ EGRESS_NET: '192.168' }, [{ name: 'p9m-a', ip: '10.214.1.0' }])).toEqual([])
+  })
+})
+
+describe('egressSettingsWarnings', () => {
+  it('none while data/egress.json reads; a damaged one says what is in force', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-egress-warn-'))
+    const file = path.join(dir, 'egress.json')
+    const old = process.env.EGRESS_SETTINGS_FILE
+    process.env.EGRESS_SETTINGS_FILE = file
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(egressSettingsWarnings()).toEqual([])
+      fs.writeFileSync(file, 'not json')
+      const w = egressSettingsWarnings()
+      expect(w).toHaveLength(1)
+      expect(w[0]).toMatch(/^WARNING: .*damaged/)
+    } finally {
+      log.mockRestore()
+      if (old === undefined) delete process.env.EGRESS_SETTINGS_FILE; else process.env.EGRESS_SETTINGS_FILE = old
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+// I4: with the firewall on, an empty HOST_ADDRESSES leaves the host's public addresses ordinary ones outside
+describe('hostAddressesWarning', () => {
+  it('empty, or nothing usable in it: a warning that says what it means and how to fill it in', () => {
+    for (const v of [undefined, '', ' , ', 'not-an-address', '203.0.113.7:22']) {
+      const w = hostAddressesWarning({ HOST_ADDRESSES: v })
+      expect(w, String(v)).toMatch(/^WARNING: HOST_ADDRESSES is empty: .*setup\.sh.*HOST_ADDRESSES in \.env/)
+    }
+  })
+  it('one address or range is enough', () => {
+    expect(hostAddressesWarning({ HOST_ADDRESSES: '203.0.113.7' })).toBeNull()
+    expect(hostAddressesWarning({ HOST_ADDRESSES: 'junk, 10.0.0.0/8' })).toBeNull()
   })
 })

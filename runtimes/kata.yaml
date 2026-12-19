@@ -4,10 +4,14 @@ description: "Kata Containers: each sandbox in its own VM (Cloud Hypervisor; nee
 
 # The -kata image runs the dind entrypoint, which sets up TLS and the 2376 listener from /certs: no daemon_json
 
+# Behind the egress gateway (services/egress/compose.ts) when the firewall is on: the sandbox's own /28 is an internal
+# macvlan network without a parent, so the host has no address or interface on it that the sandbox could reach
+egress: { network: macvlan }
+
 docker_compose:
   services:
     sandbox:
-      image: ghcr.io/csakaszamok/foxglove:0.14.2-kata
+      image: ghcr.io/csakaszamok/foxglove:0.15.0-kata
       container_name: ${name}
       runtime: kata
       # Not privileged: under Docker that passes every host device into the VM. These give guest root what dockerd

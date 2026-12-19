@@ -1,0 +1,130 @@
+# Outgoing traffic
+
+Everything a sandbox sends out goes through a **gateway**, a small container beside it that root in the sandbox cannot go round. Purgatorium decides, for every new connection and every name the sandbox looks up, whether it may go out. In **block** mode only what is allowed gets out; in **monitor** mode most of it gets out, and it is listed (at most 1000 places a sandbox; what the gateway drops by its own rules, such as ping and UDP, is not). The sandbox's owner sees what was refused on its panel's **Outgoing** tab and can allow it there, on the fly; an agent in the sandbox can see it too, and ask.
+
+It does not look inside TLS, and it has no rules for URLs, methods, single containers or programs. It does not limit what comes **in**: web addresses, SSH, Docker access and TCP addresses stay as they are. See [What it does not protect from](security.md#outgoing-traffic-what-it-does-not-protect-from).
+
+## The gateway
+
+Each sandbox has its own gateway, the container `<sandbox>-egress`, made from Purgatorium's `p9m-egress` image (Envoy, with firewall rules set at its start). It sleeps and wakes with the sandbox.
+
+- The sandbox, its `frps` and its `socat` are on a network of their own (a `/28` from `SANDBOX_SUBNET_POOL`). The host has no address on it: on `sysbox`, `sysbox-vm` and `kata` it is an internal `macvlan` network, on `qemu` a bridge without an address of the host. The sandbox's only way out is the gateway.
+- The gateway passes TCP to Envoy, and DNS (port 53, whatever server is asked) to Purgatorium. Other UDP is refused at once (so QUIC falls back to TCP); ping and every other protocol are dropped. A packet from the sandbox side with a source outside the sandbox's own network (or with the gateway's own address) is dropped, so root in the sandbox cannot have an answer, or a refusal, sent to another host; and the gateway sends nothing out on `egress-net` with a source other than its own address there. The cloud's metadata range (`169.254.0.0/16`) is dropped whatever Purgatorium says.
+- IPv6 is off on the sandbox's network and in the gateway.
+- Envoy asks Purgatorium about each new connection over a network of its own, `egress-net`, where Purgatorium has a fixed address. The gateway's address there says which sandbox asks. If Purgatorium does not answer within 2 seconds, the connection is refused. While Purgatorium restarts, no sandbox opens a new connection, and no name is resolved.
+- A gateway that is stopped lets nothing out: the sandbox has no other route.
+
+## Block and monitor
+
+| | Block | Monitor |
+|---|---|---|
+| What gets out | What the sandbox's list or the base list allows | Everything, but private addresses and the never list |
+| A name that is not allowed | The lookup is refused (`could not resolve host`); nothing is asked outside | Resolved |
+| What is listed | What was refused waits on the **Outgoing** tab | Where it talked to |
+| New sandboxes | The default (the admin can change it) | |
+
+A connection is judged in this order:
+
+1. On the **never** list, or in the metadata range: refused, in monitor mode too.
+2. A private address (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, link-local, loopback and the other reserved ranges) or one of the host's own: allowed only by an entry an admin made (the address, a range, or a name that resolves to it), or in monitor mode when an admin marked the sandbox **private addresses open**. Otherwise refused, in monitor mode too.
+3. Monitor mode: passes, and is listed.
+4. The address itself is allowed on that port: passes.
+5. With a TLS name (SNI): passes when the name is allowed on that port and the address is one the name resolves to.
+6. Without one: passes when a name the sandbox looked up for that address is allowed on that port.
+7. Anything else is refused, and waits on the **Outgoing** tab.
+
+An entry is a name (`api.example.com`), every name under a domain (`*.example.com`: not `example.com` itself), or an IPv4 address or range (`203.0.113.7`, `203.0.113.0/24`), with an optional port. Without a port it means 80 and 443; with one, exactly that port. A name in another letter case, with a trailing dot, or international (`bücher.example`) matches its entry.
+
+A refusal is at once: nothing waits for a click. Once the address is allowed, the next try works. A change holds from the next connection on; a connection already open stays open when its entry is removed or runs out. Switching the mode restarts the gateway, which cuts open connections.
+
+Purgatorium's own names (the web UI, the users' address, the registry, the Hub, and every sandbox's app, Docker and TCP addresses) always resolve, to the sandbox's own `socat`, which passes them to Traefik: the same checks apply as from outside (app access, Docker's client certificates).
+
+## The admin's limits: Settings → Outgoing traffic
+
+The admin's page **Outgoing traffic** holds:
+
+- **The base list**: allowed for every sandbox in block mode. It ships with the npm and PyPI registries, the Debian, Ubuntu and Alpine package servers, GitHub (its downloads and SSH on port 22, and `ghcr.io`), `lscr.io`, and what Claude Code needs. An owner can turn it off for one sandbox. It never opens a private address.
+- **The never list**: names, addresses and ranges nobody can allow, an admin included, in either mode. It always holds the metadata range, `SANDBOX_SUBNET_POOL`, `egress-net` and Purgatorium's own networks, whatever the list says. A name on it covers that name only, not the names under it: write `*.example.com` for those. A never name is refused at its lookup, and so is a name whose answer leads to a never name through its aliases (CNAME).
+- **Mode for new sandboxes**: block.
+- **Owners may use monitor mode**: on. Off, only an admin switches a sandbox to monitor; those already in it stay until an admin changes them. A copy or a restore as a new sandbox made by an owner then gets the mode for new sandboxes instead of monitor mode.
+- **Waiting for an admin**: what was refused in any sandbox that only an admin can allow, newest first, with a mark in the menu.
+
+Only an admin allows a private address, an address of the host's own, or a range that holds one; only an admin marks a sandbox **private addresses open** (in monitor mode only: switching to block ends it). An owner who allows a name still cannot reach a private address it resolves to; once the sandbox has seen the name resolve to one, its line says *needs an admin*, and an owner's entry for it is refused. An admin's entry for a name opens whatever private address the name resolves to, now or later, on that port: the admin's **Allow** on such a line says so before it is saved. What is on the never list nobody allows: take it off the list first.
+
+A change to the never list holds from the next connection. When its addresses or ranges change, every running gateway of a sandbox in monitor mode is restarted with the new list (open connections are cut); block mode needs no restart.
+
+**No gateway.** For a sandbox that needs UDP or ping, an admin can take it off its gateway: **No gateway** on its **Outgoing** tab (`PATCH /sandboxes/:name/egress` with `{"gateway": false}`). Nothing it sends out is then filtered, and its tab says so. **Put behind a gateway** brings it back, with the rules it had. Either way its containers are made anew: running programs stop, and a running sandbox starts again at once. Not while it is locked, held or being created or deleted.
+
+## Allowing an address: the owner
+
+The **Outgoing** tab of a sandbox's panel shows its mode (**Block | Monitor**), what waits, what is allowed, and where it talked to in the last 30 days, with connections and bytes. The sandbox list shows a mark with the number of waiting addresses, and while the web UI is open a notice says when something new waits, with **Open its Outgoing tab**.
+
+- A waiting line has **Allow** (until removed), **1 hour**, and **Refuse**. Allowing a waiting name opens ports 80 and 443; a line with a port opens exactly that port. If the program then uses another port, that shows as a line of its own.
+- **+ Add** allows an address, a range or a name by hand, until removed or for 1 hour.
+- **Remove** takes an entry away. An entry an admin made only an admin removes.
+- **Refuse** takes a line off the waiting list until it is asked for again with a reason. It stays refused.
+- A line only an admin can allow says *needs an admin*, and has **Ask**: it then waits in the admin's list.
+- In monitor mode, **Make these the allow list** shows the places the sandbox talked to, allows each on its port and switches to block mode.
+
+Changing anything needs a browser session: the owner's or an admin's, signed in. No token can, `ADMIN_TOKEN` included, and no MCP tool, so an agent cannot allow itself an address. An owner without the web UI uses a page of their own, `https://<USER_HOST>/sandboxes/<name>/egress-page` (`egress_page` in `GET /sandboxes/:name`), signed in in the browser.
+
+## Asking for an address: the agent
+
+A refused connection fails at once, with "could not resolve host" or a closed connection. Inside the sandbox, `http://egress.p9m` answers without a login, for that sandbox only: what was refused lately (the last 50), and how to ask. `POST http://egress.p9m/requests` with `{"host": "registry.example.org", "port": 443, "reason": "npm install"}` asks; the port is optional (80 and 443). From outside, the same over the API and MCP: `get_sandbox_egress` (`GET /sandboxes/:name/egress`) and `request_sandbox_egress` (`POST /sandboxes/:name/egress/requests`).
+
+Asking opens nothing: the request waits on the **Outgoing** tab, with its reason, for the owner (or, for what only an admin can allow, an admin). A sandbox can have at most 20 requests waiting; more get `429` until some are answered. The reason is shown as plain text, cut at 200 characters. The [agent guide](agent-guide.md#when-an-outgoing-connection-fails) tells agents to look there, ask once, and tell the user.
+
+## What is kept, and what is recorded
+
+- `egress.json` in the sandbox's folder: its mode, its entries, who made each and when. It goes into backups, archives and copies. A copy, or a restore as a new sandbox, leaves out what an admin gave: the admin's entries, **private addresses open** and **No gateway**; and monitor mode, when its new owner is not an admin and **Owners may use monitor mode** is off (it gets the mode for new sandboxes). A file that cannot be read closes that sandbox: block mode, nothing allowed, until it is written again.
+- `data/egress/<sandbox>.json`: per name and port, the first and last time, connections and bytes; at most 1000 places, for 30 days. No single connections, no URLs. The waiting list holds at most 200 lines; when more than 20 names under one domain wait, they fold into one line (`*.example.com`), so a program cannot flood it.
+- `data/egress.json`: the admin's settings.
+- The [audit log](audit-log.md): `egress.allow`, `egress.remove`, `egress.refuse`, `egress.mode`, `egress.gateway`, `egress.request` (a new request only, at most 50 a day per sandbox), `egress.settings`, and `egress.blocked` (the first refusal of a place a day, at most 50 a day per sandbox).
+
+**A damaged settings file.** While `data/egress.json` cannot be read, the settings read last stay in force, and the sandboxes' rules cannot be changed (allowing, removing, refusing, the mode and asking answer `503`) until an admin saves the settings again, which repairs the file. Only an admin's browser session is told what is wrong with the file; an owner, a token and an agent in the sandbox get a plain text that names no file. **No gateway** and **Put behind a gateway** still work meanwhile. If Purgatorium starts with a damaged file, there are no settings read before: every connection of every sandbox is refused until an admin saves them. A file that is missing after it was read counts as damaged; but if Purgatorium restarts with the file deleted, that is a fresh install, with the default settings.
+
+## Settings
+
+| Variable | Default | Description |
+|---|---|---|
+| `EGRESS_FIREWALL` | `on` | `off`: no sandbox gets a gateway. New ones are made without; at the next start those that have one are put back without it (their rules are kept). The way back for the whole feature |
+| `EGRESS_NET` | `10.214` | The first two numbers of `egress-net`'s `/16`; Purgatorium takes `.0.2`, the gateways `.1.0` and up. Not `192.168`. It must not overlap a network the host reaches (`check-host.sh` checks). Set it before Purgatorium's first start of 0.23.0; changing it later is not supported (every gateway's address is fixed in its sandbox's compose file). Purgatorium warns at start when a gateway's address is outside it |
+| `HOST_ADDRESSES` | (empty) | The host's own IPv4 addresses or ranges, comma-separated: only an admin lets a sandbox reach them. **Purgatorium learns the host's addresses only from this setting**: it cannot list them from its container, and does not look up `HOST_DOMAIN`. `setup.sh` fills it in from the host's interfaces when it is empty (a public address only when an interface has it: behind NAT, add it yourself); `check-host.sh` warns when it is missing or no longer matches the host, and Purgatorium warns at each start while the firewall is on and it is empty |
+
+The gateways need Docker Engine 25.0 or newer (API 1.44). On an older one the firewall is off for that run: no sandbox gets a gateway, nothing is moved or taken down, a sandbox that already has one is left as it is (and cannot start), and Purgatorium warns at start with the version it found. `check-host.sh` says so too, and checks that the host can make the sandboxes' `macvlan` networks. With a `docker-compose.yml` that has no `egress-net`, Purgatorium works as before, without the firewall, and says so in its log at each start.
+
+At its start Purgatorium asks Docker about its own container, to learn its address on `egress-net` (each try waits at most 5 seconds; it tries 4 times). The firewall is then off, pending (starting, or wanted but not ready) or on:
+
+- **Off**: `EGRESS_FIREWALL=off`, an older Docker, no `egress-net`, or Purgatorium not in a container (Docker says it has no such container). New sandboxes are made without a gateway.
+- **Starting**: until Docker has answered. A sandbox made meanwhile waits for the answer (at most 40 seconds), then is made with its gateway, or refused with `503`.
+- **Wanted but not ready**: Docker did not answer at all. The firewall is not taken as off: no sandbox is made (`503`), and **No gateway** and **Put behind a gateway** answer `503`, until Purgatorium is restarted once Docker answers. Its log says why.
+- **On**: everything above.
+
+## Limits
+
+- **Connections**: at most 10000 open at once through one gateway.
+- **DNS**: a question of at most 512 bytes; Purgatorium waits 2 seconds for its own resolver. At most 1000 answers in progress, 50 of them for one gateway. Over TCP: 256 connections, 8 per gateway, closed after 10 seconds idle or 60 seconds in all. `AAAA` and `HTTPS` questions get an empty answer (the sandbox has no IPv6, and `HTTPS` records would hide the name from the check). Names without a dot are refused, and so are reverse lookups of private addresses. A name whose answer points into the never list's ranges (Purgatorium's own networks, the sandboxes', `egress-net`, the metadata range) gets the same answer as a name that does not exist, so a sandbox cannot learn which names resolve there.
+- **The inside page**: 256 connections, 4 per gateway; a body of at most 4 KB.
+- **The API**: a sandbox's route takes a body of at most 64 KB, at most 200 entries at once, 500 in a sandbox; a reason of at most 1000 characters. The settings: a body of at most 1 MB, at most 1000 entries in each list.
+
+## What applies when
+
+- Purgatorium writes each gateway's configuration from the sandbox's rules before every start and wake it makes, and at each of its own starts. The configuration holds the mode (and, in monitor mode, the ranges that wait for the decision); what is allowed is read by Purgatorium at every connection. A gateway started some other way (Sablier's own start of the group, Docker's restart policy, a start by hand) runs the configuration from the last time Purgatorium wrote it, so it follows the rules but may keep an earlier mode's way of connecting; a change of mode through Purgatorium writes it again and restarts the gateway.
+- **In block mode a server that speaks first is heard only after the client's first bytes**: the gateway connects only once it has decided, and it decides on the client's first bytes. A protocol where the server speaks first (MySQL, SMTP, FTP) hangs, even when allowed. SSH, PostgreSQL, Redis and HTTP speak first from the client and work. Such a sandbox needs monitor mode.
+- In monitor mode the gateway connects at once, so a server's greeting comes through before the decision. Where the decision could still be a refusal (private addresses and the host's own, unless private addresses are open; the never list's ranges; the metadata range), it waits for the decision as in block mode. Those ranges are addresses only: a connection whose TLS name is on the never list is refused only after the gateway has opened its TCP connection to the server.
+- What the gateway drops by its own rules (ping and other protocols, UDP other than DNS, its own addresses) never reaches Purgatorium's check, in monitor mode too: it is not listed as refused, nor as a place the sandbox talked to.
+- UDP other than DNS, and ping, do not pass. Give a sandbox that needs them **No gateway**.
+- IPv6 is off on the sandbox's network.
+
+## Load
+
+Measured on a GitHub runner (4 CPUs, 16 GB, `sysbox`, the `starter` template), 20 sandboxes, the same ones first with their gateways (block mode) and then with **No gateway**: `tests/egress-load.sh`, run by the Sysbox workflow with `only: egress-load.sh`. A server of your own will give other numbers; the difference between the columns is what the gateway costs.
+
+| | Without the gateway | With the gateway |
+|---|---|---|
+| Memory per sandbox | 91 MiB | 114 MiB (the gateway itself 15 MiB) |
+| Time of a wake (median, max of 5) | 4.3 s, 4.5 s | 4.5 s, 4.6 s |
+| Purgatorium's CPU, 20 sandboxes, 20 new connections a second each (% of one CPU) | 1.2% average, 6.6% peak | 23.5% average, 47.4% peak |
+| A new connection, connect to first answer (p50, p95) | 0.6 ms, 0.7 ms | 2.5 ms, 2.9 ms |
+
+All 400 connections a second were answered in both columns. At rest Purgatorium used 3.1% of one CPU with the gateways and 0.3% without. If the firewall weighs too much on a host, `EGRESS_FIREWALL=off` in `.env` and a restart put every sandbox back without its gateway (each is made anew once, as at the upgrade; its files, volumes and rules are kept).

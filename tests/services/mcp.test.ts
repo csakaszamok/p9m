@@ -44,6 +44,17 @@ describe('the API routes as MCP tools', () => {
     }
   })
 
+  // Agents read the outgoing rules and ask for an address; allowing, refusing, removing and the mode are for people only
+  it('the outgoing traffic has exactly two tools, to read and to ask, for every token', () => {
+    const egress = routes.filter(r => r.route.includes('egress/'))
+    expect(egress.filter(r => mcpInclude({ method: '', path: r.route, openapi: r.openapi })).map(r => `${r.route} ${(r.openapi.mcp as { name: string }).name}`).sort()).toEqual([
+      'sandboxes/[name]/egress/GET.ts get_sandbox_egress', 'sandboxes/[name]/egress/requests/POST.ts request_sandbox_egress',
+    ])
+    expect(namesFor({ sub: 'u@x', role: 'user', via: 'token', sandbox: 'p9m-shop' }).filter(n => n.includes('egress'))).toEqual(['get_sandbox_egress', 'request_sandbox_egress'])
+    const ask = routes.find(r => r.route === 'sandboxes/[name]/egress/requests/POST.ts')!
+    expect(String(ask.openapi.description)).toMatch(/does not open anything/)
+  })
+
   it('every tool has its own valid name', () => {
     const names = tools().map(r => (r.openapi.mcp as { name?: string } | undefined)?.name)
     expect(names.filter(n => !n), 'routes without an mcp.name').toEqual([])

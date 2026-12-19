@@ -55,6 +55,9 @@ const SCOPED_ALLOWED: Array<[string, RegExp]> = [
   ['GET', /^\/sandboxes\/[^/]+\/mounts$/],
   // Its backups, to read (only the owner's browser session and the admin change them)
   ['GET', /^\/sandboxes\/[^/]+\/backups$/],
+  // Its outgoing traffic, to read and to ask for an address (only a browser session allows one)
+  ['GET', /^\/sandboxes\/[^/]+\/egress$/],
+  ['POST', /^\/sandboxes\/[^/]+\/egress\/requests$/],
 ]
 
 // The router prefers a static directory under routes/sandboxes/ over [name], so such a
@@ -110,6 +113,11 @@ const USER_SESSION_ALLOWED: Array<[string, RegExp]> = [
   ['GET', /^\/sandboxes\/[^/]+\/backups$/],
   ['PUT', /^\/sandboxes\/[^/]+\/backups$/],
   ['POST', /^\/sandboxes\/[^/]+\/backups(\/[^/]+\/restore)?$/],
+  // The Outgoing tab: see, ask, allow, refuse, remove, the mode (requirePrincipal checks the origin)
+  ['GET', /^\/sandboxes\/[^/]+\/egress$/],
+  ['PATCH', /^\/sandboxes\/[^/]+\/egress$/],
+  ['POST', /^\/sandboxes\/[^/]+\/egress\/(entries|refuse|requests)$/],
+  ['DELETE', /^\/sandboxes\/[^/]+\/egress\/entries$/],
 ]
 
 export function userSessionAllows(method: string, urlPath: string, staticRoutes = staticSandboxRoutes()): boolean {

@@ -84,6 +84,23 @@ vi.stubEnv('RUNTIMES_DIR', './runtimes')
 vi.stubEnv('SANDBOXES_DIR', '/opt/sandboxes')
 vi.stubEnv('ARCHIVE_DIR', '/opt/archive')
 
+// The egress gateway: whether Purgatorium is on egress-net (it is not here unless a test says so), the address it
+// gives, and the files it writes (tests/services/egress)
+vi.mock('../../services/egress/gateways', async orig => ({
+  ...(await orig<typeof import('../../services/egress/gateways')>()),
+  egressActive: vi.fn(() => false),
+  // As egressActive says, unless a test says pending (wanted, not ready)
+  egressStatusSettled: vi.fn(async () => (await import('../../services/egress/gateways')).egressActive() ? 'active' : 'off'),
+  egressNet: vi.fn(() => ({ subnet: '10.214.0.0/16', via: '10.214.0.1', purgatorium: '10.214.0.2', warnings: [] })),
+  freeEgressIp: vi.fn(() => '10.214.1.0'),
+  applyMode: vi.fn(async () => {}),
+  forgetGateways: vi.fn(),
+}))
+vi.mock('../../services/egress/state', async orig => ({ ...(await orig<typeof import('../../services/egress/state')>()), writeState: vi.fn() }))
+vi.mock('../../services/egress/settings', async orig => ({ ...(await orig<typeof import('../../services/egress/settings')>()), settings: vi.fn(() => ({ base: [], never: [], newMode: 'block', ownersMayMonitor: true })) }))
+vi.mock('../../services/egress/seen', () => ({ forget: vi.fn() }))
+vi.mock('../../services/egress/beforeStart', () => ({ envoyBeforeStart: vi.fn(async () => {}) }))
+
 vi.mock('../../services/tokens', () => ({ forgetSandbox: vi.fn() }))
 vi.mock('../../services/sleptByHand', () => ({ markSleptByHand: vi.fn() }))
 // Its backups: whether one runs, and what there is (tests/services/backup)
@@ -93,7 +110,7 @@ vi.mock('../../services/backup/state', () => ({ backupState: vi.fn(() => null), 
 import { cancelBackup } from '../../services/backup/run'
 import { backupState, recordDeleted } from '../../services/backup/state'
 import { forgetSandbox } from '../../services/tokens'
-import { sandboxService, daemonJson, COREFILE } from '../../services/sandbox'
+import { sandboxService, daemonJson, COREFILE, GATEWAY_COREFILE } from '../../services/sandbox'
 import { measureOnce, diskDefault } from '../../services/diskUsage'
 import { isRemoving } from '../../services/removing'
 const realFs = await vi.importActual<typeof import('fs')>('fs')
@@ -105,9 +122,14 @@ import { composeUp, composeUpInner, composeDown, composeStart, composeStop } fro
 import { listProjectVolumes, exportVolume, removeVolume, stopProjectContainers, removeProjectContainers } from '../../services/project'
 import fs from 'fs'
 import yaml from 'js-yaml'
-import { ownerDirName, sandboxDir } from '../../services/sandboxPaths'
+import { ownerDirName, sandboxDir, forgetSandboxDir } from '../../services/sandboxPaths'
 import { copySandboxDir, copySandboxFiles } from '../../services/sandboxFs'
 import { runAuditCall } from '../../services/audit/context'
+import { egressActive, egressStatusSettled, freeEgressIp, applyMode, forgetGateways } from '../../services/egress/gateways'
+import { writeState } from '../../services/egress/state'
+import { settings as egressSettings } from '../../services/egress/settings'
+import { forget as forgetSeen } from '../../services/egress/seen'
+import { withoutGateway, type ComposeDoc } from '../../services/egress/compose'
 
 describe('sandbox service', () => {
   beforeEach(() => {
@@ -597,6 +619,204 @@ describe('sandbox service', () => {
     }
   }, 60000)
 
+  describe('the egress gateway', () => {
+    type Doc = { services: Record<string, { environment?: Record<string, string>; labels?: Record<string, string>; volumes?: string[]; networks?: unknown }>; networks: Record<string, unknown> }
+    const TEMPLATE: Record<string, string> = { sysbox: 'starter', kata: 'starter', qemu: 'starter', 'sysbox-vm': 'empty' }
+    /** The compose file as written, without what is new at every create (its tokens, its time) */
+    const outerOf = (name: string): Doc => {
+      const doc = yaml.load(written(name, 'docker-compose.yml')!) as Doc
+      doc.services.sandbox.environment!.FRP_TOKEN = 'x'
+      doc.services.sandbox.labels!['p9m.created_at'] = 'x'
+      doc.services.socat.environment!.FRPS_API_AUTH = 'x'
+      return doc
+    }
+    const writes = (name: string) => vi.mocked(fs.writeFileSync).mock.calls.map(c => String(c[0]).replace(/\\/g, '/')).filter(p => p.includes(`/${name}/`))
+    beforeEach(() => {
+      vi.mocked(egressActive).mockReturnValue(false)
+      for (const f of [writeState, applyMode, freeEgressIp, forgetGateways]) vi.mocked(f).mockClear()
+    })
+    afterEach(() => { vi.mocked(egressActive).mockReturnValue(false) })
+
+    // The same name twice (the mocked directories hold none): once without the firewall, once with it
+    it.each(Object.keys(TEMPLATE))("%s without the firewall: no gateway, no egress.json or envoy.yaml; the file is the one with the gateway taken out, but for the subnet", async rt => {
+      vi.mocked(fs.writeFileSync).mockClear()
+      await sandboxService.createSandbox(`eg-${rt}`, false, undefined, undefined, 'admin', TEMPLATE[rt], rt)
+      const without = outerOf(`p9m-eg-${rt}`)
+      expect(writeState).not.toHaveBeenCalled()
+      expect(applyMode).not.toHaveBeenCalled()
+      expect(freeEgressIp).not.toHaveBeenCalled()
+      expect(written(`p9m-eg-${rt}`, 'docker-compose.yml')).not.toMatch(/egress|EGRESS_GATEWAY|sysctls|mac_address/)
+      expect(without.services.sandbox).not.toHaveProperty('dns')
+
+      vi.mocked(egressActive).mockReturnValue(true)
+      vi.mocked(fs.writeFileSync).mockClear()
+      await sandboxService.createSandbox(`eg-${rt}`, false, undefined, undefined, 'admin', TEMPLATE[rt], rt)
+      const gated = outerOf(`p9m-eg-${rt}`)
+      expect(Object.keys(gated.services)).toContain('egress')
+      withoutGateway(gated as unknown as ComposeDoc, `p9m-eg-${rt}`)
+      if (without.networks.default === undefined) delete gated.networks.default
+      expect(gated).toEqual(without)
+    }, 60000)
+
+    it('with the firewall: egress.json in the mode for new sandboxes with the base list, envoy.yaml, then the gateway in the compose file', async () => {
+      vi.mocked(egressActive).mockReturnValue(true)
+      vi.mocked(fs.writeFileSync).mockClear()
+      vi.mocked(egressSettings).mockReturnValueOnce({ base: [], never: [], newMode: 'monitor', ownersMayMonitor: true })
+      await sandboxService.createSandbox('egw1', false, undefined, undefined, 'admin', 'starter', 'sysbox')
+      expect(writeState).toHaveBeenCalledExactlyOnceWith('p9m-egw1', { mode: 'monitor', baseList: true, gateway: true, entries: [] })
+      expect(applyMode).toHaveBeenCalledExactlyOnceWith('p9m-egw1')
+      expect(vi.mocked(writeState).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(applyMode).mock.invocationCallOrder[0])
+      expect(vi.mocked(applyMode).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeUp).mock.invocationCallOrder.at(-1)!)
+      // The compose file names its address: the index of gateway addresses is read again
+      expect(forgetGateways).toHaveBeenCalled()
+      const doc = yaml.load(written('p9m-egw1', 'docker-compose.yml')!) as Doc
+      expect(doc.services.egress.environment).toEqual({ SB_IP: '10.213.0.3', VIP: '10.213.0.1', OUT_IP: '10.214.1.0', OUT_VIA: '10.214.0.1' })
+      // The host's path: the host's Docker resolves the bind
+      expect(doc.services.egress.volumes).toEqual(['/host/opt/sandboxes/admin/p9m-egw1/envoy.yaml:/etc/p9m/envoy.yaml:ro'])
+      expect(doc.services.sandbox.environment!.EGRESS_GATEWAY).toBe('10.213.0.1')
+      expect(doc.networks.default).toMatchObject({ driver: 'macvlan', internal: true })
+      vi.mocked(egressSettings).mockClear()
+    }, 60000)
+
+    // I2: the firewall wanted but not ready (the start's window, or a start Docker did not answer): refused, never made
+    // without its gateway, nothing of it written
+    it('the firewall wanted but not ready: refused with why, nothing written, no gateway-less sandbox', async () => {
+      vi.mocked(egressStatusSettled).mockResolvedValueOnce('pending')
+      vi.mocked(fs.writeFileSync).mockClear()
+      vi.mocked(fs.mkdirSync).mockClear()
+      await expect(sandboxService.createSandbox('egp1', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow(/^Purgatorium's egress firewall is /)
+      expect(writes('p9m-egp1')).toEqual([])
+      expect(vi.mocked(fs.mkdirSync).mock.calls.filter(c => String(c[0]).replace(/\\/g, '/').includes('/p9m-egp1'))).toEqual([])
+      expect(writeState).not.toHaveBeenCalled()
+      expect(vi.mocked(composeUp).mock.calls.filter(c => JSON.stringify(c).includes('p9m-egp1'))).toEqual([])
+    }, 60000)
+
+    it('qemu: a bridge without the host address; its route comes from Docker', async () => {
+      vi.mocked(egressActive).mockReturnValue(true)
+      vi.mocked(fs.writeFileSync).mockClear()
+      await sandboxService.createSandbox('egq1', false, undefined, undefined, 'admin', 'starter', 'qemu')
+      const doc = yaml.load(written('p9m-egq1', 'docker-compose.yml')!) as Doc
+      expect(doc.networks.default).toMatchObject({ driver_opts: { 'com.docker.network.bridge.inhibit_ipv4': 'true' } })
+      expect(doc.services.sandbox.environment!.EGRESS_GATEWAY).toBeUndefined()
+    }, 60000)
+
+    it('kata with the firewall: its DNS forwarder caches no refusal (a name allowed a moment later resolves at once)', async () => {
+      vi.mocked(egressActive).mockReturnValue(true)
+      vi.mocked(fs.writeFileSync).mockClear()
+      await sandboxService.createSandbox('egk1', false, undefined, undefined, 'admin', 'starter', 'kata')
+      expect(written('p9m-egk1', 'Corefile')).toBe(GATEWAY_COREFILE)
+      expect(GATEWAY_COREFILE).toBe('.:53 {\n  forward . 127.0.0.11\n  cache 5 {\n    disable denial\n  }\n  errors\n}\n')
+    }, 60000)
+
+    it('a runtime without an egress block gets no gateway, the firewall on or not', async () => {
+      const real = await vi.importActual<typeof import('fs')>('fs')
+      const dir = real.mkdtempSync(require('path').join(require('os').tmpdir(), 'p9m-runtimes-'))
+      real.writeFileSync(`${dir}/custom.yaml`, real.readFileSync('./runtimes/sysbox.yaml', 'utf8').replace(/^egress:.*$/m, ''))
+      vi.stubEnv('RUNTIMES_DIR', dir)
+      vi.mocked(egressActive).mockReturnValue(true)
+      try {
+        vi.mocked(fs.writeFileSync).mockClear()
+        await sandboxService.createSandbox('egc1', false, undefined, undefined, 'admin', 'starter', 'custom')
+        expect(writeState).not.toHaveBeenCalled()
+        expect(written('p9m-egc1', 'docker-compose.yml')).not.toMatch(/egress/)
+      } finally { vi.stubEnv('RUNTIMES_DIR', './runtimes') }
+    }, 60000)
+
+    it('egress.json and envoy.yaml are not written for a create refused before anything is written', async () => {
+      vi.mocked(egressActive).mockReturnValue(true)
+      const saved = process.env.SANDBOX_SUBNET_POOL
+      process.env.SANDBOX_SUBNET_POOL = '10.213.0.0/28'
+      vi.mocked(dockerSubnets).mockResolvedValue(['10.213.0.0/28'])
+      vi.mocked(fs.writeFileSync).mockClear()
+      try {
+        await expect(sandboxService.createSandbox('egf1', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow('No free subnet in SANDBOX_SUBNET_POOL')
+        expect(writes('p9m-egf1')).toEqual([])
+        expect(writeState).not.toHaveBeenCalled()
+      } finally {
+        if (saved === undefined) delete process.env.SANDBOX_SUBNET_POOL; else process.env.SANDBOX_SUBNET_POOL = saved
+        vi.mocked(dockerSubnets).mockResolvedValue([])
+      }
+    }, 60000)
+
+    it('a full egress-net: refused before anything is written', async () => {
+      vi.mocked(egressActive).mockReturnValue(true)
+      vi.mocked(freeEgressIp).mockImplementationOnce(() => { throw new Error('No free gateway address on egress-net') })
+      vi.mocked(fs.writeFileSync).mockClear(); vi.mocked(fs.mkdirSync).mockClear()
+      await expect(sandboxService.createSandbox('egn1', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow('No free gateway address on egress-net')
+      expect(writes('p9m-egn1')).toEqual([])
+      expect(vi.mocked(fs.mkdirSync).mock.calls.filter(c => String(c[0]).includes('p9m-egn1'))).toEqual([])
+      expect(writeState).not.toHaveBeenCalled()
+    }, 60000)
+
+    it("a custom runtime whose file the gateway cannot make safe: refused before anything is written", async () => {
+      const real = await vi.importActual<typeof import('fs')>('fs')
+      const dir = real.mkdtempSync(require('path').join(require('os').tmpdir(), 'p9m-runtimes-'))
+      const custom = yaml.load(real.readFileSync('./runtimes/sysbox.yaml', 'utf8')) as { docker_compose: { services: Record<string, Record<string, unknown>> } }
+      custom.docker_compose.services.sandbox.networks = ['default', 'traefik-net']
+      real.writeFileSync(`${dir}/custom.yaml`, yaml.dump(custom))
+      vi.stubEnv('RUNTIMES_DIR', dir)
+      vi.mocked(egressActive).mockReturnValue(true)
+      try {
+        vi.mocked(fs.writeFileSync).mockClear(); vi.mocked(fs.mkdirSync).mockClear()
+        await expect(sandboxService.createSandbox('egs1', false, undefined, undefined, 'admin', 'starter', 'custom')).rejects.toThrow(/sandbox service is also on another network/)
+        expect(writes('p9m-egs1')).toEqual([])
+        expect(vi.mocked(fs.mkdirSync).mock.calls.filter(c => String(c[0]).includes('p9m-egs1'))).toEqual([])
+        expect(writeState).not.toHaveBeenCalled()
+      } finally { vi.stubEnv('RUNTIMES_DIR', './runtimes') }
+    }, 60000)
+
+    it('a failure while its gateway is being set up takes the half-made directory away, so the name is free again', async () => {
+      vi.mocked(egressActive).mockReturnValue(true)
+      vi.mocked(applyMode).mockRejectedValueOnce(new Error('envoy.yaml not written'))
+      vi.mocked(fs.rmSync).mockClear(); vi.mocked(forgetSandboxDir).mockClear()
+      await expect(sandboxService.createSandbox('egr1', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow('envoy.yaml not written')
+      expect(vi.mocked(fs.rmSync).mock.calls.map(c => String(c[0]).replace(/\\/g, '/'))).toContain('/opt/sandboxes/admin/p9m-egr1')
+      expect(forgetSandboxDir).toHaveBeenCalledWith('p9m-egr1')
+      expect(forgetGateways).toHaveBeenCalled()
+      expect(composeUp).not.toHaveBeenCalledWith(expect.stringContaining('p9m-egr1'))
+    }, 60000)
+
+    it('a failure under the subnet lock (its egress-net address taken meanwhile) also takes the half-made directory away', async () => {
+      vi.mocked(egressActive).mockReturnValue(true)
+      // Free when asked before anything is written, gone when taken under the lock
+      vi.mocked(freeEgressIp).mockImplementationOnce(() => '10.214.1.0').mockImplementationOnce(() => { throw new Error('No free gateway address on egress-net') })
+      vi.mocked(fs.rmSync).mockClear(); vi.mocked(forgetSandboxDir).mockClear(); vi.mocked(fs.writeFileSync).mockClear()
+      await expect(sandboxService.createSandbox('egr2', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow('No free gateway address on egress-net')
+      expect(freeEgressIp).toHaveBeenCalledTimes(2)
+      expect(writeState).toHaveBeenCalled()
+      expect(written('p9m-egr2', 'docker-compose.yml')).toBeUndefined()
+      expect(vi.mocked(fs.rmSync).mock.calls.map(c => String(c[0]).replace(/\\/g, '/'))).toContain('/opt/sandboxes/admin/p9m-egr2')
+      expect(forgetSandboxDir).toHaveBeenCalledWith('p9m-egr2')
+      expect(forgetGateways).toHaveBeenCalled()
+      expect(composeUp).not.toHaveBeenCalledWith(expect.stringContaining('p9m-egr2'))
+    }, 60000)
+
+    it("its egress-net address is taken under the subnet lock: two creates at once get two addresses", async () => {
+      vi.mocked(egressActive).mockReturnValue(true)
+      vi.mocked(fs.writeFileSync).mockClear()
+      // As the real one does: the first address no compose file written so far names
+      vi.mocked(freeEgressIp).mockImplementation(() => {
+        const used = vi.mocked(fs.writeFileSync).mock.calls.filter(c => String(c[0]).endsWith('/docker-compose.yml')).map(c => /OUT_IP: (\S+)/.exec(String(c[1]))?.[1])
+        for (let d = 0; ; d++) if (!used.includes(`10.214.1.${d}`)) return `10.214.1.${d}`
+      })
+      try {
+        await Promise.all(['egl1', 'egl2'].map(n => sandboxService.createSandbox(n, false, undefined, undefined, 'admin', 'starter', 'sysbox')))
+        const out = ['egl1', 'egl2'].map(n => (yaml.load(written(`p9m-${n}`, 'docker-compose.yml')!) as Doc).services.egress.environment!.OUT_IP)
+        expect(new Set(out).size).toBe(2)
+      } finally { vi.mocked(freeEgressIp).mockImplementation(() => '10.214.1.0') }
+    }, 60000)
+
+    it('the index of gateway addresses is read again after the compose file names its address, not before', async () => {
+      vi.mocked(egressActive).mockReturnValue(true)
+      vi.mocked(fs.writeFileSync).mockClear()
+      await sandboxService.createSandbox('egi1', false, undefined, undefined, 'admin', 'starter', 'sysbox')
+      const calls = vi.mocked(fs.writeFileSync).mock
+      const at = calls.calls.findIndex(c => String(c[0]).replace(/\\/g, '/').endsWith('/p9m-egi1/docker-compose.yml'))
+      expect(at).toBeGreaterThanOrEqual(0)
+      expect(vi.mocked(forgetGateways).mock.invocationCallOrder.some(o => o > calls.invocationCallOrder[at])).toBe(true)
+    }, 60000)
+  })
+
   it('subnet pool exhausted: a kata create is refused before anything is written', async () => {
     const saved = process.env.SANDBOX_SUBNET_POOL
     process.env.SANDBOX_SUBNET_POOL = '10.213.0.0/28'
@@ -743,6 +963,22 @@ describe('archiveSandbox', () => {
     claimStart(name)
     await sandboxService.archiveSandbox(name)
     expect(startInProgress(name)).toBe(false)
+  })
+
+  // What its gateway saw goes with it, once its directory is gone: a note arriving late would otherwise bring it back
+  it('forgets what its gateway saw and its gateway address after its directory is removed, archived or discarded', async () => {
+    vi.mocked(forgetSeen).mockImplementation(n => { steps.push(`forget:${n}`) })
+    vi.mocked(forgetGateways).mockImplementation(() => { steps.push('gateways') })
+    try {
+      await sandboxService.archiveSandbox(name)
+      expect(steps.slice(steps.indexOf('rmdir'))).toEqual(['rmdir', `forget:${name}`, 'gateways'])
+      steps.length = 0
+      await sandboxService.discardSandbox(name)
+      expect(steps.slice(steps.indexOf('rmdir'))).toEqual(['rmdir', `forget:${name}`, 'gateways'])
+    } finally {
+      vi.mocked(forgetSeen).mockReset()
+      vi.mocked(forgetGateways).mockReset()
+    }
   })
 
   it('still returns the archive when the creator token list cannot be updated', async () => {
@@ -897,7 +1133,8 @@ describe('archiveSandbox', () => {
     const archive = await sandboxService.archiveSandbox(name)
     // Not the claude-code container's authorized_keys: one put back by hand would let in keys of tokens that no longer
     // reach it, until the next connection made the file again
-    expect(copySandboxDir).toHaveBeenCalledWith(dir, `${archive}/config`, ['ssh-host-keys', 'hold.json', 'lock.json', 'backup.json', 'backup-manifest.json', 'inner/claude-code/authorized_keys'])
+    // Nor the note of a move behind its egress gateway left half done: one put back by hand would be started by it
+    expect(copySandboxDir).toHaveBeenCalledWith(dir, `${archive}/config`, ['ssh-host-keys', 'hold.json', 'lock.json', 'backup.json', 'backup-manifest.json', 'egress-move.json', 'inner/claude-code/authorized_keys'])
     // A sandbox put back by hand keeps its host keys: its SSH clients' known_hosts still fit
     expect(copySandboxFiles).toHaveBeenCalledWith(`${dir}/ssh-host-keys`, `${archive}/config/ssh-host-keys`, [
       'ssh_host_ed25519_key', 'ssh_host_ed25519_key.pub', 'ssh_host_ecdsa_key', 'ssh_host_ecdsa_key.pub', 'ssh_host_rsa_key', 'ssh_host_rsa_key.pub'])
@@ -992,8 +1229,11 @@ describe('archiveSandbox', () => {
     const known = vi.mocked(sandboxDir).getMockImplementation()!
     vi.mocked(sandboxDir).mockReturnValue(null)
     vi.mocked(listManagedContainers).mockResolvedValue([{ name, template: 't', status: 'exited', container_id: 'abc', created_at: '1', owner: 'ann@x.io' } as never])
+    vi.mocked(forgetSeen).mockClear()
     try {
       const archive = await sandboxService.archiveSandbox(name)
+      // What its gateway saw, kept outside its directory, goes too
+      expect(forgetSeen).toHaveBeenCalledWith(name)
       expect(archive).toMatch(new RegExp(`^/opt/archive/ann@x\.io/${name}-`))
     } finally {
       vi.mocked(sandboxDir).mockImplementation(known)
@@ -1215,6 +1455,31 @@ describe('startSandbox and the limits', () => {
     spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
     await sandboxService.startSandbox('p9m-x')
     expect(reserveWake).not.toHaveBeenCalled()
+    spy.mockRestore()
+  })
+
+  it("its gateway's Envoy file from its rules before its containers start; refused when that cannot be written", async () => {
+    const { envoyBeforeStart } = await import('../../services/egress/beforeStart')
+    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    for (const status of ['exited', 'deep_sleep']) {
+      vi.mocked(envoyBeforeStart).mockClear(); vi.mocked(composeStart).mockClear(); vi.mocked(composeUp).mockClear()
+      spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status } as never)
+      await sandboxService.startSandbox('p9m-x')
+      const started = status === 'deep_sleep' ? composeUp : composeStart
+      expect(envoyBeforeStart).toHaveBeenCalledWith('p9m-x')
+      expect(vi.mocked(envoyBeforeStart).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(started).mock.invocationCallOrder[0])
+    }
+    // Running already: a stopped gateway among its containers starts with it too
+    vi.mocked(envoyBeforeStart).mockClear(); vi.mocked(composeStart).mockClear()
+    spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
+    expect(await sandboxService.startSandbox('p9m-x')).toBe('running')
+    expect(envoyBeforeStart).toHaveBeenCalledWith('p9m-x')
+    expect(vi.mocked(envoyBeforeStart).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStart).mock.invocationCallOrder[0])
+    vi.mocked(composeStart).mockClear()
+    vi.mocked(envoyBeforeStart).mockRejectedValueOnce(new Error('EROFS'))
+    spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status: 'exited' } as never)
+    await expect(sandboxService.startSandbox('p9m-x')).rejects.toThrow('EROFS')
+    expect(composeStart).not.toHaveBeenCalled()
     spy.mockRestore()
   })
 

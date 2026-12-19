@@ -5,6 +5,7 @@ import { assertNotHeld, holdIn } from './hold'
 import { assertNotSealed } from './lock'
 import { hasDocker } from './capabilities'
 import { NO_DOCKER } from './noDocker'
+import { assertEnvoyFile } from './egress/envoyFile'
 
 const execAsync = promisify(exec)
 
@@ -16,11 +17,12 @@ async function run(cmd: string): Promise<void> {
 /** Starts under way, per compose file (its resolved path: the callers build it in more than one way) */
 const starts = new Map<string, Set<Promise<void>>>()
 
-/** Everything that starts a sandbox's containers goes through here: refused while it is held (HeldError), and once it is
- * locked and asleep (LockedError). */
+/** Everything that starts a sandbox's containers goes through here: refused while it is held (HeldError), once it is
+ * locked and asleep (LockedError), and when it has a gateway whose Envoy file is not a regular file (assertEnvoyFile). */
 async function startUnlessHeld(composePath: string, start: () => Promise<void>): Promise<void> {
   assertNotSealed(composePath)
   assertNotHeld(composePath)
+  assertEnvoyFile(composePath)
   const key = path.resolve(composePath)
   const underWay = starts.get(key) ?? new Set<Promise<void>>()
   starts.set(key, underWay)
@@ -54,6 +56,7 @@ export async function composeUpService(composePath: string, service: string, sta
     await exec(`docker compose -f "${composePath}" rm -s -f "${service}"`)
     await exec(`docker compose -f "${composePath}" up ${start ? '-d' : '--no-start'} --no-deps "${service}"`)
   }
+  if (!start) assertEnvoyFile(composePath)
   await (start ? startUnlessHeld(composePath, recreate) : recreate())
 }
 
@@ -100,9 +103,10 @@ async function startOrRecreate(composePath: string, exec: (cmd: string) => Promi
   }
 }
 
-export async function composeDown(composePath: string): Promise<void> {
+/** orphans: also the project's containers that the file no longer names (a service taken out of it, the egress gateway). */
+export async function composeDown(composePath: string, { orphans = false } = {}): Promise<void> {
   await startsBeforeHold(composePath)
-  return run(`docker compose -f "${composePath}" down`)
+  return run(`docker compose -f "${composePath}" down${orphans ? ' --remove-orphans' : ''}`)
 }
 
 /** A command run in a sandbox container (docker exec, no TTY): execRun in services/docker. */

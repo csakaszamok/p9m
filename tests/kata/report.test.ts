@@ -22,6 +22,9 @@ describe('parseKnown', () => {
   it('refuses an ID that is not soak.* or durability.*', () => {
     expect(() => parseKnown('Soak.X https://example.com/1\n')).toThrow(/ID/)
   })
+  it("accepts the egress e2e's IDs (egress.*)", () => {
+    expect([...parseKnown(`egress.kata-template-tcp-demo ${URL8583}\n`).keys()]).toEqual(['egress.kata-template-tcp-demo'])
+  })
   it('refuses the same ID twice', () => {
     expect(() => parseKnown(`soak.a ${URL8583}\nsoak.a ${URL8583}\n`)).toThrow(/twice/)
   })
