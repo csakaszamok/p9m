@@ -7,7 +7,7 @@ vi.stubEnv('ALLOWED_RUNTIMES', 'all')
 vi.mock('../../../services/quota', () => ({ reserveSandboxSlot: vi.fn(async () => ({ ok: true, release: vi.fn() })) }))
 vi.mock('../../../services/sandbox', () => ({
   sandboxService: {
-    createSandbox: vi.fn(async (name: string) => ({ name, docker_host: '', ca_cert: '', client_cert: '', client_key: '' })),
+    createSandbox: vi.fn(async (_caller: unknown, { rawName: name }: { rawName: string }) => ({ name, docker_host: '', ca_cert: '', client_cert: '', client_key: '' })),
     suggestName: vi.fn(async () => 'k3x9q2'),
   }
 }))

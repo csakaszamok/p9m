@@ -42,6 +42,27 @@ export interface WakeAnswer {
   wokenAt?: number
 }
 
+export interface CreateSandboxResult {
+  name: string
+  docker_host: string
+  ca_cert: string
+  client_cert: string
+  client_key: string
+  tunnel_urls: string[]
+  registry_url: string
+  registry_username: string
+  registry_password: string
+  extras: Record<string, string>
+  /** The sandbox's generated SSH private key (SSH runtimes only); also GET /sandboxes/:name/ssh-key */
+  ssh_private_key?: string
+}
+
+/** Made and started; its addresses are the web's to wait for. expected: its apps' hosts; tunnel: they come through frps */
+export type CreatedSandbox = Omit<CreateSandboxResult, 'tunnel_urls'> & { expected: string[]; tunnel: boolean }
+
+/** archiveDir: empty when nothing was archived. An error after the archive was written has archived: true */
+export interface Removed { archiveDir: string; archived: boolean }
+
 export interface HostInfo {
   resources: Limits
   runtimes: string[]

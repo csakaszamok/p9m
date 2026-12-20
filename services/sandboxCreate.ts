@@ -132,7 +132,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
       const chosen = trimmed ?? await sandboxService.suggestName()
       if (!chosen) return Response.json({ error: 'No free sandbox name was found: give one' }, { status: 503 })
       try {
-        const result = await sandboxService.createSandbox(chosen, innerStack, idle, deep, owner, templateName, runtimeName, sshKeys, limits)
+        const result = await sandboxService.createSandbox(p, { rawName: chosen, innerStack, idleTimeout: idle, deepSleepAfter: deep, owner, template: templateName, runtime: runtimeName, sshKeys, limits })
         recordSandboxCreated(owner)
         // A creator token keeps what it made: that list is all it reaches
         if (p.creator && p.tokenId) {

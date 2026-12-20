@@ -162,7 +162,7 @@ describe('a lock', () => {
     seal('p9m-a')
     vi.mocked(project.stopProjectContainers).mockResolvedValueOnce()
     vi.mocked(project.listProjectVolumes).mockResolvedValueOnce([])
-    const archive = await sandboxService.archiveSandbox('p9m-a')
+    const archive = await sandboxService.archiveSandbox(ADMIN, 'p9m-a')
     expect(fs.existsSync(path.join(archive, 'config', 'docker-compose.yml'))).toBe(true)
     expect(fs.existsSync(path.join(archive, 'config', 'lock.json'))).toBe(false)
   })

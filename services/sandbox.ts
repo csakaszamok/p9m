@@ -1,11 +1,18 @@
+import { appLinks, frpsDomains } from './appLinks'
+import { addAuditDetail } from './audit/context'
+import { forgetGateways } from './egress/gateways'
+import { forget as forgetSeen } from './egress/seen'
 import { executor } from './executor'
-import type { OpIn } from './executor/ops'
-import { sandboxOps } from './executor/sandboxOps'
-import type { Caller, StartAnswer } from './executor/types'
+import type { CreateArgs, OpIn } from './executor/ops'
+import type { Caller, CreateSandboxResult, StartAnswer } from './executor/types'
+import { whileFinishing } from './finishingCreates'
 import { lockWatch } from './lockWatch'
 import { getSandbox, listSandboxes, listSandboxStates, suggestName, type SandboxInfo } from './sandboxView'
-import { openSleepSession, removeDynamicConfig, withoutProbes } from './sleepSession'
-import { recordWake } from './wakeTimes'
+import { openSleepSession, primeSablierSession, removeDynamicConfig, withoutProbes } from './sleepSession'
+import { createStepTimer } from './stepTimer'
+import { forgetSandbox } from './tokens'
+import { waitForTunnels } from './tunnelWait'
+import { forgetWakeTimes, recordWake } from './wakeTimes'
 
 export type { SandboxInfo }
 
@@ -22,15 +29,71 @@ function stopped(name: string): void {
   void lockWatch.look(name)
 }
 
+/** It is gone: what the web knew of it goes too, so that a new one of its name starts with nothing of it. */
+function removed(name: string): void {
+  removeDynamicConfig(name)
+  // After its directory: a note of its gateway's arriving meanwhile would otherwise keep what it saw
+  forgetSeen(name)
+  forgetWakeTimes(name)
+  forgetGateways()
+  // A creator token's list lets go of it. An unreadable token file must not turn a done delete into an error
+  try { forgetSandbox(name) } catch (err) { console.error('[sandbox] token list not updated:', err instanceof Error ? err.message : err) }
+}
+
 /** The sandboxes, as the web uses them: the executor's operations, with what needs the network around them. */
 export const sandboxService = {
   // What the web shows of the sandboxes: sandboxView.ts
   suggestName, listSandboxes, listSandboxStates, getSandbox,
 
-  // Until create and remove go through the executor too
-  createSandbox: ((...args) => sandboxOps.createSandbox(...args)) as typeof sandboxOps.createSandbox,
-  archiveSandbox: (name: string): Promise<string> => sandboxOps.archiveSandbox(name),
-  discardSandbox: (name: string): Promise<void> => sandboxOps.discardSandbox(name),
+  /** Creates a sandbox, and answers once its addresses do; a request to them meanwhile waits (wake.ts). */
+  async createSandbox(caller: Caller, args: CreateArgs): Promise<CreateSandboxResult> {
+    const timer = createStepTimer()
+    const { expected, tunnel, ...made } = await executor().call(caller, 'sandbox.create', args)
+    const { name } = made
+    return whileFinishing(name, async () => {
+      timer.lap('made')
+      forgetGateways() // its gateway's address is a new one
+      let tunnelUrls: string[] = []
+      if (tunnel) {
+        // Done as soon as frps serves every app the inner compose publishes (not on fixed 3 s polls)
+        tunnelUrls = await waitForTunnels(() => frpsDomains(name), expected)
+        // What frpc registered, minus ports bound to 127.0.0.1 (private to the sandbox)
+        if (tunnelUrls.length) tunnelUrls = (await appLinks(name, {}, tunnelUrls)).map(l => l.url)
+        timer.lap('tunnel')
+      }
+      // Answer once its router is there (the request that opens the Sablier session goes through it): its app links
+      // work then, instead of landing on the waiting page. Not there within ~10 s: the session is opened in the background.
+      // With no app there is no link to wait for, and its router comes only after frpc's readiness marker has been
+      // online for 15 s (socat's health check): the session is opened in the background
+      if (!expected.length) openSleepSession(name)
+      else if (!await primeSablierSession(name, 40, 250).catch(() => false)) openSleepSession(name)
+      timer.lap('router')
+      console.log(`[create] ${name} ready in ${timer.summary()}`)
+      // Only a detail of it: never in the way of the answer
+      await executor().call(caller, 'sandbox.created', { name, ms: timer.totalMs() }).catch(err => console.error(`[create] ${name}: how long it took was not kept:`, err instanceof Error ? err.message : err))
+      return { ...made, tunnel_urls: tunnelUrls }
+    })
+  },
+
+  /** A delete: its volumes and config are saved first. The archive's folder, empty when there was nothing to save. */
+  async archiveSandbox(caller: Caller, name: string): Promise<string> {
+    try {
+      const { archiveDir, archived } = await withoutProbes(name, () => executor().call(caller, 'sandbox.remove', { name, archive: true }))
+      // The request's sandbox.delete event
+      if (archived) addAuditDetail({ archived: true })
+      removed(name)
+      return archiveDir
+    } catch (err) {
+      if ((err as { archived?: unknown } | null)?.archived === true) addAuditDetail({ archived: true })
+      throw err
+    }
+  },
+
+  /** Removes a sandbox without an archive: one made a moment ago for a restore that failed. */
+  async discardSandbox(caller: Caller, name: string): Promise<void> {
+    await executor().call(caller, 'sandbox.remove', { name, archive: false })
+    removed(name)
+  },
 
   async stopSandbox(caller: Caller, name: string): Promise<void> {
     await withoutProbes(name, () => executor().call(caller, 'sandbox.stop', { name }))

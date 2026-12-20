@@ -15,6 +15,7 @@ import { isRemoving, refuseIfRemoving } from '../removing'
 import { resourceDefaults, type Limits } from '../resources'
 import { listRuntimes } from '../runtimeLoader'
 import { sandboxService } from '../sandbox'
+import { systemCaller } from '../executor'
 import { createSandboxRequest } from '../sandboxCreate'
 import { readSandboxFile } from '../sandboxFs'
 import { sandboxDir } from '../sandboxPaths'
@@ -54,7 +55,7 @@ function depsOf(deps: Partial<RestoreDeps>): RestoreDeps {
     ...withDefaults(deps),
     down: deps.down ?? takeDownNow,
     create: deps.create ?? createSandboxRequest,
-    discard: deps.discard ?? (name => sandboxService.discardSandbox(name)),
+    discard: deps.discard ?? (name => sandboxService.discardSandbox(systemCaller('backup'), name)),
     host: deps.host ?? hostResources,
   }
 }

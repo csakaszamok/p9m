@@ -14,12 +14,11 @@ import type { ask } from '../egress/seen'
 import type { HostMount } from '../hostMounts'
 import type { Lock } from '../lock'
 import type { Limits } from '../resources'
-import type { CreateSandboxResult } from './sandboxOps'
 import type { FileEntry } from '../sandboxFiles'
 import type { Prune } from '../sleepPrune'
 import type { SleepSettings } from '../sleepSettings'
 import type { Usage } from '../usageSampler'
-import type { Busy, Caller, DockerStats, Download, HostInfo, SandboxMeta, SandboxState, ShellHandle, StartAnswer, WakeAnswer } from './types'
+import type { Busy, Caller, CreatedSandbox, DockerStats, Download, HostInfo, Removed, SandboxMeta, SandboxState, ShellHandle, StartAnswer, WakeAnswer } from './types'
 
 type None = Record<string, never>
 type Named = { name: string }
@@ -83,8 +82,11 @@ export interface ExecutorOps {
   'sandbox.restart': { in: Named; out: StartAnswer }
   'sandbox.resume': { in: Named; out: void }
   'sandbox.deepSleep': { in: Named; out: void }
-  'sandbox.create': { in: CreateArgs; out: CreateSandboxResult }
-  'sandbox.remove': { in: Named & { archive: boolean }; out: { archiveDir: string; archived: boolean } }
+  'sandbox.create': { in: CreateArgs; out: CreatedSandbox }
+  /** Its create is over: how long it took until its addresses answered (ms) */
+  'sandbox.created': { in: Named & { ms: number }; out: void }
+  /** archive: its data and config are saved first; false only for one made a moment ago for a restore that failed */
+  'sandbox.remove': { in: Named & { archive: boolean }; out: Removed }
 
   // What the web's timers ask for
   'timers.enforceLock': { in: Named; out: { enforced: boolean } }

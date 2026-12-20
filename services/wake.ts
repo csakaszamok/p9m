@@ -6,6 +6,7 @@ import https from 'node:https'
 import { certsPresent } from './tlsConfig'
 import { rawNameOf } from './naming'
 import { holdOf } from './hold'
+import { isFinishing } from './finishingCreates'
 import { lockOf } from './lock'
 import { listSandboxDirs, sandboxParent } from './sandboxPaths'
 import { comingUp, executor, systemCaller } from './executor'
@@ -19,7 +20,7 @@ export { creatingDone, isCreating, markCreating, markWoken }
 
 /** Whether it is being started or created: its containers come up without another start. */
 export async function wakeInProgress(name: string): Promise<boolean> {
-  return comingUp(await executor().call(systemCaller('wake'), 'sandbox.busy', { name }))
+  return isFinishing(name) || comingUp(await executor().call(systemCaller('wake'), 'sandbox.busy', { name }))
 }
 
 /**
@@ -178,10 +179,12 @@ export async function wakeByHost(host: string, opts: { onStart?: (ok: boolean, n
   }
   // p9m's own Sablier session probe (primeSablierSession): it must never wake a sandbox someone has just put to sleep
   if (host.toLowerCase().startsWith(`${rawNameOf(name) ?? name}-p9m-wake.`)) {
-    if (comingUp(busy)) return { result: 'in_progress', name }
+    if (isFinishing(name) || comingUp(busy)) return { result: 'in_progress', name }
     const [live] = await executor().call(caller, 'sandboxes.list', { name })
     return live?.status === 'running' ? runningAnswer(name, busy?.wokenAt) : { result: 'in_progress', name }
   }
+  // Made, and its router on its way: its create answers once it is there
+  if (isFinishing(name)) return { result: 'in_progress', name, from: 'asleep' }
   const { result, wokenAt, ...more } = await executor().call(caller, 'sandbox.wake', { name })
   if (result === 'not_found') return { result }
   if (result === 'running') return runningAnswer(name, wokenAt)

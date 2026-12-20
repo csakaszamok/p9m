@@ -109,7 +109,7 @@ describe('the time of a wake', () => {
     await sandboxService.startSandbox(ADMIN, 'p9m-a')
     expect(wakeTimesOf('p9m-a')).toEqual({ sleep: 1 })
     live = []
-    await sandboxService.discardSandbox('p9m-a')
+    await sandboxService.discardSandbox(ADMIN, 'p9m-a')
     reloadWakeTimes()
     expect(wakeTimesOf('p9m-a')).toBeNull()
   })

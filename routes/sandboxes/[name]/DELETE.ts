@@ -22,7 +22,7 @@ export default audited('DELETE sandboxes/[name]', async (req: Request): Promise<
   const name = new URL(req.url).pathname.split('/')[2]
   try {
     await getOwnedSandbox(p, name)
-    const archive = await sandboxService.archiveSandbox(name)
+    const archive = await sandboxService.archiveSandbox(p, name)
     return Response.json({ archived: name, archive })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'error'

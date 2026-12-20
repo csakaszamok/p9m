@@ -37,7 +37,7 @@ export const MIXED_READS: Record<string, string[]> = {
 
 /** Never in the executor: what needs a network, or the web's own secrets */
 export const WEB_ONLY = [
-  'services/appLinks.ts', 'services/appProbe.ts', 'services/frpsApi.ts', 'services/repoInfo.ts', 'services/registryScans.ts',
+  'services/appLinks.ts', 'services/appProbe.ts', 'services/repoInfo.ts', 'services/registryScans.ts',
   'services/portainerToken.ts', 'services/tokens.ts', 'services/session.ts', 'services/oidc.ts', 'services/principal.ts',
   'services/tcpGateway.ts', 'services/tcpRoutes.ts', 'services/loginGuard.ts', 'services/terminalServer.ts', 'services/wake.ts',
   'services/egress/dns.ts', 'services/egress/server.ts', 'services/egress/seen.ts', 'services/audit/syslog.ts', 'services/hub/**', 'services/ui/**',

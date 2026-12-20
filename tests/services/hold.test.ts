@@ -154,7 +154,7 @@ describe('a hold', () => {
     if (what === 'failed') failHold('p9m-a', 'Purgatorium was stopped meanwhile')
     vi.mocked(project.stopProjectContainers).mockResolvedValueOnce()
     vi.mocked(project.listProjectVolumes).mockResolvedValueOnce([])
-    const archive = await sandboxService.archiveSandbox('p9m-a')
+    const archive = await sandboxService.archiveSandbox(ADMIN, 'p9m-a')
     expect(fs.existsSync(dirOf('p9m-a'))).toBe(false)
     expect(fs.existsSync(path.join(archive, 'config', 'hold.json'))).toBe(false)
   })
@@ -213,7 +213,7 @@ describe('a hold released to be started again', () => {
     ['stopped', () => sandboxService.stopSandbox(ADMIN, 'p9m-a')],
     ['put to sleep for another one', () => sandboxService.startSandbox(ADMIN, 'p9m-b', { sleep: 'p9m-a' })],
     ['put into deep sleep', () => deepSleepNow('p9m-a')],
-    ['deleted, which did not work', () => sandboxService.archiveSandbox('p9m-a').catch(() => {})],
+    ['deleted, which did not work', () => sandboxService.archiveSandbox(ADMIN, 'p9m-a').catch(() => {})],
   ])('%s on purpose: not started again', async (_, act) => {
     live = [container('p9m-a', 'running'), container('p9m-b')]
     vi.spyOn(console, 'log').mockImplementation(() => {})

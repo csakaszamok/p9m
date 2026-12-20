@@ -1,3 +1,4 @@
+import { beingCreated } from './finishingCreates'
 import fs from 'node:fs'
 import { appLinksForView, rememberedApps } from './appLinks'
 import { allGrants, nameTakenByGrant } from './appNames'
@@ -103,13 +104,13 @@ export async function listSandboxes(caller: Caller, only: (meta: SandboxMeta) =>
     })
   )
   // Being created: its directory comes before its containers (deep sleep), its containers before they run (asleep)
-  return all.map((s, i) => found[i].busy?.creating ? { ...s, status: 'creating' } : s)
+  return all.map((s, i) => beingCreated(s.name, found[i].busy) ? { ...s, status: 'creating' } : s)
 }
 
 /** Every sandbox with its state and owner, without asking the running ones for their apps (as listSandboxes does):
  * what counting for the quota needs, cheap however many sandboxes run. */
 export async function listSandboxStates(caller: Caller): Promise<SandboxMeta[]> {
-  return (await executor().call(caller, 'sandboxes.list', {})).map(({ busy, ...s }) => busy?.creating ? { ...s, status: 'creating' } : s)
+  return (await executor().call(caller, 'sandboxes.list', {})).map(({ busy, ...s }) => beingCreated(s.name, busy) ? { ...s, status: 'creating' } : s)
 }
 
 export async function getSandbox(caller: Caller, name: string): Promise<SandboxInfo> {

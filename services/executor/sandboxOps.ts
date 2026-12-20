@@ -1,9 +1,10 @@
 import { allGrants, nameTakenByGrant } from '../appNames'
 import { conflictingRawName, existingRawNames } from '../sandboxNames'
 import { deepSleepMeta } from '../deepSleeping'
-import type { StartAnswer, WakeAnswer } from './types'
+import type { CreateArgs } from './ops'
+import type { CreatedSandbox, Removed, StartAnswer, WakeAnswer } from './types'
 import { appsDomain } from '../domains'
-import { publicUrl } from '../session'
+import { publicUrl } from '../publicUrl'
 import { frpsToml, newFrpsApiPassword } from '../frpsApi'
 import { createStepTimer } from '../stepTimer'
 import { startIntervalSupported, withoutStartInterval } from '../healthcheckCompat'
@@ -16,21 +17,17 @@ import bcrypt from 'bcryptjs'
 import { generateCertBundle } from '../tls'
 import { loadTemplate } from '../templateLoader'
 import { loadRuntime } from '../runtimeLoader'
-import { metaCapabilities, stampCapabilities } from '../capabilities'
+import { stampCapabilities } from '../capabilities'
 import { writePorts } from '../declaredPorts'
-import { appEntriesOffline, appHostsFromCompose } from '../appUrls'
-import { waitForTunnels } from '../tunnelWait'
-import { appLinks, appLinksForView, frpsDomains, rememberedApps } from '../appLinks'
-import { cancelSablierPrime, sablierStopDone } from '../wake'
-import { openSleepSession, primeSablierSession, removeDynamicConfig } from '../sleepSession'
+import { appHostsFromCompose } from '../appUrls'
 import { creatingDone, isCreating, markCreating, markWoken, wokenAtOf } from './busy'
 import { writeAuthorizedKeys, createGeneratedKey } from '../sandboxSsh'
 import { sshKeysOf } from '../sshKeys'
-import { resourceDefaults, memoryForCompose, type Limits } from '../resources'
-import { sandboxName, rawNameOf, readLabel } from '../naming'
+import { resourceDefaults, memoryForCompose } from '../resources'
+import { sandboxName } from '../naming'
 import { sessionDurationOf, cappedSleepDefault } from '../sleepSettings'
 import { listManagedContainers, resolveHostSandboxesDir, execRun, type SandboxMeta } from '../docker'
-import { sandboxDir, sandboxParent, listSandboxDirs, newSandboxDir, archiveRoot, ownerDirName, ownerOfCompose, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from '../sandboxPaths'
+import { sandboxDir, sandboxParent, newSandboxDir, archiveRoot, ownerDirName, ownerOfCompose, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from '../sandboxPaths'
 import { keepLastPrune, recreateIfSleepPruneChanged } from '../sleepPrune'
 import { composeUp, composeStop, composeStart, composeDown, composeUpInner, startUnderWay } from '../compose'
 import { concurrency } from '../concurrency'
@@ -40,7 +37,6 @@ import { copySandboxDir, copySandboxFiles } from '../sandboxFs'
 import { assertNotHeld, HeldError, holdOf, HOLD_FILE, resumeDone, wakeAfterHold } from '../hold'
 import { claimStart, clearStartClaim, startFrom, startInProgress, type StartClaim } from '../startClaim'
 import { backupState, MANIFEST_FILE, recordDeleted, STATE_FILE, type BackupState } from '../backup/state'
-import { parseComposeText } from '../composeCache'
 import { hashPassword } from '../registryAuth'
 import { ownHostTaken, uiHost } from '../uiHost'
 import { userHost } from '../userHost'
@@ -48,17 +44,13 @@ import { listProjectVolumes, exportVolume, volumeExcludes, removeVolume, stopPro
 import { freeSubnet, subnetLock } from '../sandboxSubnet'
 import { LOG_ROTATION, withLogLimits } from '../logMigration'
 import { defaultTemplateName } from '../defaultTemplate'
-import { forgetSandbox } from '../tokens'
 import { markSleptByHand } from '../sleptByHand'
 import { LOCK_FILE, LockedError, lockOf, markAsleepNow } from '../lock'
-import { addAuditDetail } from '../audit/context'
 import { applyMode, egressNet, egressPendingWhy, egressStatusSettled, forgetGateways, freeEgressIp } from '../egress/gateways'
 import { withGateway } from '../egress/compose'
 import { MOVE_FILE, writeState } from '../egress/state'
 import { settings as egressSettings } from '../egress/settings'
-import { forget as forgetSeen } from '../egress/seen'
 import { envoyBeforeStart } from '../egress/beforeStart'
-import { forgetWakeTimes } from '../wakeTimes'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
 const HOST_KEY_FILES = ['ed25519', 'ecdsa', 'rsa'].flatMap(t => [`ssh_host_${t}_key`, `ssh_host_${t}_key.pub`])
@@ -77,21 +69,6 @@ function removeEmptyOwnerDir(dir: string): void {
   const parent = path.posix.dirname(dir)
   if (path.posix.dirname(parent) !== sandboxesDir()) return
   try { if (fs.readdirSync(parent).length === 0) fs.rmdirSync(parent) } catch { /* gone or not empty */ }
-}
-
-export interface CreateSandboxResult {
-  name: string
-  docker_host: string
-  ca_cert: string
-  client_cert: string
-  client_key: string
-  tunnel_urls: string[]
-  registry_url: string
-  registry_username: string
-  registry_password: string
-  extras: Record<string, string>
-  /** The sandbox's generated SSH private key (SSH runtimes only); also GET /sandboxes/:name/ssh-key */
-  ssh_private_key?: string
 }
 
 /** ${key} → value; a $ in a value becomes $$ so docker compose keeps it literal. */
@@ -179,20 +156,16 @@ export const sandboxOps = {
   },
 
   /** Creates a sandbox; while it does, a request to its address waits instead of starting it (wake.ts). */
-  async createSandbox(rawName: string, createInnerStack = true, idleTimeout?: string, deepSleepAfter?: string, owner = 'admin', templateName?: string, runtimeName?: string, sshKeys?: string[], limits?: Limits): Promise<CreateSandboxResult> {
-    const name = sandboxName(rawName)
+  async createSandbox(args: CreateArgs): Promise<CreatedSandbox> {
+    const name = sandboxName(args.rawName)
     // One at a time per name: a second create of the same name (another user at the same moment) passed the
     // "does it exist" check before the first made its directory, and both worked on one sandbox
     if (!markCreating(name)) throw new Error(`Sandbox already exists: ${name}`)
-    const marked = true
-    try {
-      return await this.createSandboxUnmarked(rawName, createInnerStack, idleTimeout, deepSleepAfter, owner, templateName, runtimeName, sshKeys, limits)
-    } finally {
-      if (marked) creatingDone(name)
-    }
+    try { return await this.createSandboxUnmarked(args) } finally { creatingDone(name) }
   },
 
-  async createSandboxUnmarked(rawName: string, createInnerStack = true, idleTimeout?: string, deepSleepAfter?: string, owner = 'admin', templateName?: string, runtimeName?: string, sshKeys?: string[], limits?: Limits): Promise<CreateSandboxResult> {
+  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, limits }: CreateArgs): Promise<CreatedSandbox> {
+    let createInnerStack = innerStack
     // || : an empty variable (DEFAULT_TEMPLATE= in .env) means unset, as in POST /sandboxes
     const resolvedTemplateName = templateName ?? defaultTemplateName()
     const resolvedRuntimeName = runtimeName ?? await (await import('../defaultRuntime')).defaultRuntime()
@@ -396,28 +369,10 @@ export const sandboxOps = {
       timer.lap('inner stack', tries > 1 ? `${tries} tries` : undefined)
     }
 
-    let tunnelUrls: string[] = []
     // The apps the inner compose publishes: none without a starter stack
     const expected = !createInnerStack || innerText === undefined ? [] : appHostsFromCompose(innerText, { instance: rawName, project: template.inner_project_name ?? 'inner', domain: appDomain })
-    if (hasFrps && createInnerStack) {
-      // Done as soon as frps serves every app the inner compose publishes (not on fixed 3 s polls)
-      tunnelUrls = await waitForTunnels(() => frpsDomains(name), expected)
-      // What frpc registered, minus ports bound to 127.0.0.1 (private to the sandbox)
-      if (tunnelUrls.length) { const seen = tunnelUrls; tunnelUrls = (await appLinks(name, {}, seen)).map(l => l.url) }
-      timer.lap('tunnel')
-    }
-
     fs.writeFileSync(`${dir}/extras.json`, JSON.stringify(extras))
-    // Answer once its router is there (the request that opens the Sablier session goes through it): its app links
-    // work then, instead of landing on the waiting page. Not there within ~10 s: the session is opened in the background.
-    // With no app there is no link to wait for, and its router comes only after frpc's readiness marker has been
-    // online for 15 s (socat's health check): the session is opened in the background
-    if (!expected.length) openSleepSession(name)
-    else if (!await primeSablierSession(name, 40, 250).catch(() => false)) openSleepSession(name)
-    timer.lap('router')
-    console.log(`[create] ${name} ready in ${timer.summary()}`)
-    // For its Details (Created in)
-    fs.writeFileSync(`${dir}/created-in`, `${timer.totalMs()}\n`)
+    console.log(`[create] ${name} made in ${timer.summary()}`)
 
     return {
       name,
@@ -425,13 +380,20 @@ export const sandboxOps = {
       ca_cert: certs?.caCert ?? '',
       client_cert: certs?.clientCert ?? '',
       client_key: certs?.clientKey ?? '',
-      tunnel_urls: tunnelUrls,
       registry_url: registryUrl,
       registry_username: rawName,
       registry_password: registryPassword,
       extras,
       ...(sshPrivateKey ? { ssh_private_key: sshPrivateKey } : {}),
+      expected,
+      tunnel: hasFrps && createInnerStack,
     }
+  },
+
+  /** How long its create took, until its addresses answered: for its Details (Created in). */
+  async noteCreatedIn(name: string, ms: number): Promise<void> {
+    const dir = sandboxDir(name)
+    if (dir && Number.isFinite(ms) && ms >= 0) fs.writeFileSync(`${dir}/created-in`, `${Math.round(ms)}\n`)
   },
 
   /** heldSince: the stop of the hold of that time, not one on purpose: it does nothing once that is over. */
@@ -578,28 +540,24 @@ export const sandboxOps = {
    * config are safely in /opt/archive. Stop (not down) first so a failed
    * archive leaves containers Sablier can still wake. Containers are found by
    * compose project label, so a sandbox without a compose file is handled
-   * too. Returns the archive dir.
+   * too.
    */
-  async archiveSandbox(name: string): Promise<string> {
-    return removeOnce(name, async () => {
+  async archiveSandbox(name: string): Promise<Removed> {
+    const archiveDir = await removeOnce(name, async () => {
       // Its backup or restore lets it go first: not only when its turn comes
       await (await import('../backup/run')).cancelBackup(name)
       resumeDone(name)
       return archiving(async () => {
         // Its container holds the volumes; no new one starts meanwhile (isRemoving)
         await measurementDone(name)
-        // As in stopSandbox: a session probe that reaches its router once it is stopped would start it again
-        await cancelSablierPrime(name)
-        let dir: string
-        try { dir = await archive(name) } finally { sablierStopDone(name) }
-        // A creator token's list lets go of it: a new sandbox of the same name is not theirs
-        forgetQuietly(name)
-        // Nor is a start of the old one still counted (a start that hung)
+        const dir = await archive(name)
+        // A start of the old one is not counted any more (a start that hung)
         clearStartClaim(name)
         wakes.delete(name)
         return dir
       })
     })
+    return { archiveDir, archived: archiveDir !== '' }
   },
 
   /** Removes a sandbox without an archive: one made a moment ago for a restore that failed. */
@@ -610,8 +568,6 @@ export const sandboxOps = {
       if (!dir) throw new Error(`Sandbox not found: ${name}`)
       await removeLive(name, dir, await listProjectVolumes(name))
       removeEmptyOwnerDir(dir)
-      removeDynamicConfig(name)
-      forgetQuietly(name)
       return ''
     })
   },
@@ -623,11 +579,6 @@ function heldVisit(name: string): WakeAnswer | null {
   if (!hold) return null
   wakeAfterHold(name)
   return { result: 'held', reason: hold.reason, ...(hold.failed ? { failed: true as const } : {}) }
-}
-
-/** The sandbox is already gone: an unreadable token file must not turn that into an error */
-function forgetQuietly(name: string): void {
-  try { forgetSandbox(name) } catch (err) { console.error('[sandbox] token list not updated:', err instanceof Error ? err.message : err) }
 }
 
 // Archiving copies every volume through Purgatorium: many at once (a class deleting its sandboxes) kept everything else
@@ -676,18 +627,20 @@ async function archive(name: string): Promise<string> {
     volumes,
     secrets_excluded: true
   }, null, 2))
-  // The request's sandbox.delete event: the archive is written (this runs in that request's call)
-  addAuditDetail({ archived: true })
 
   let backups: BackupState | null = null
   try { backups = backupState(name) } catch (err) { console.error(`[archive] ${name}: its backups stay in the storage:`, err instanceof Error ? err.message : err) }
 
   // Archive is complete — only now remove the live sandbox.
-  await removeLive(name, dir, volumes)
+  await archivedBefore(() => removeLive(name, dir, volumes))
   if (backups) recordBackups(name, owner, meta?.runtime ?? '', backups)
   removeEmptyOwnerDir(dir)
-  removeDynamicConfig(name)
   return dest
+}
+
+/** What follows the archive: its failure says that the archive was written (for the audit log). */
+async function archivedBefore(work: () => Promise<void>): Promise<void> {
+  try { await work() } catch (err) { throw err instanceof Error ? Object.assign(err, { archived: true }) : err }
 }
 
 /** A sandbox's containers, volumes and directory. */
@@ -698,9 +651,6 @@ async function removeLive(name: string, dir: string, volumes: string[]): Promise
   for (const volume of volumes) await removeVolume(volume)
   fs.rmSync(dir, { recursive: true, force: true })
   forgetSandboxDir(name)
-  // After its directory: a note of its gateway's arriving meanwhile would otherwise keep what it saw
-  forgetSeen(name)
-  forgetWakeTimes(name)
   forgetGateways()
 }
 
@@ -733,11 +683,11 @@ async function removeLeftover(name: string): Promise<string> {
     fs.mkdirSync(`${dest}/volumes`)
     for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`)
     fs.writeFileSync(`${dest}/manifest.json`, JSON.stringify({ name, owner: meta?.owner || 'admin', leftover: true, archived_at: archivedAt.toISOString(), volumes }, null, 2))
-    addAuditDetail({ archived: true })
   }
-  await removeProjectContainers(name)
-  for (const volume of volumes) await removeVolume(volume)
-  removeDynamicConfig(name)
-  forgetSeen(name)
+  const remove = async () => {
+    await removeProjectContainers(name)
+    for (const volume of volumes) await removeVolume(volume)
+  }
+  await (dest ? archivedBefore(remove) : remove())
   return dest
 }

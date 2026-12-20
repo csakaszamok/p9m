@@ -11,7 +11,16 @@ const deepSleep: Handler<'sandbox.deepSleep'> = async (_caller, { name }) => (aw
 const wake: Handler<'sandbox.wake'> = async (_caller, { name }) => (await ops()).wakeSandbox(name)
 const wakeEnded: Handler<'sandbox.wakeEnded'> = async (_caller, { name }) => (await ops()).wakeEnded(name)
 
+const create: Handler<'sandbox.create'> = async (_caller, args) => (await ops()).createSandbox(args)
+const created: Handler<'sandbox.created'> = async (_caller, { name, ms }) => (await ops()).noteCreatedIn(name, ms)
+const remove: Handler<'sandbox.remove'> = async (_caller, { name, archive }) => {
+  if (archive) return (await ops()).archiveSandbox(name)
+  await (await ops()).discardSandbox(name)
+  return { archiveDir: '', archived: false }
+}
+
 export const lifecycle = {
+  'sandbox.create': create, 'sandbox.created': created, 'sandbox.remove': remove,
   'sandbox.start': start, 'sandbox.stop': stop, 'sandbox.restart': restart, 'sandbox.resume': resume,
   'sandbox.deepSleep': deepSleep, 'sandbox.wake': wake, 'sandbox.wakeEnded': wakeEnded,
 }
