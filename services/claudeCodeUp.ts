@@ -18,7 +18,7 @@ export function claudeCodeUp(name: string, opts: { wake?: boolean; onWoke?: () =
     p = (async () => {
       if (opts.wake !== false && (await sandboxService.getSandbox(systemCaller('wake'), name)).status !== 'running') {
         // 'running': another start had it up by then, this call woke nothing
-        if ((await sandboxService.startSandbox(name)) === 'started') {
+        if ((await sandboxService.startSandbox(systemCaller('wake'), name)) === 'started') {
           try { opts.onWoke?.() } catch { /* the audit log never gets in the way */ }
         }
       }

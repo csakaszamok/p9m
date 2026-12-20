@@ -336,7 +336,7 @@ describe('POST /desktop/choose', () => {
     // The page says so rather than seeming to hang
     expect(await (await choose({ id: s.id, sandbox: 'p9m-off' })).text()).toContain('Waking off, then starting the session in it… you can close this tab.')
     await vi.waitFor(async () => expect((await (await poll(s.token, s.id)).json()).status).toBe('ready'))
-    expect(sandboxService.startSandbox).toHaveBeenCalledWith('p9m-off')
+    expect(sandboxService.startSandbox).toHaveBeenCalledWith(expect.anything(), 'p9m-off')
     expect(vi.mocked(sandboxService.startSandbox).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(ensureClaudeCode).mock.invocationCallOrder[0])
   })
 
@@ -402,7 +402,7 @@ describe('POST /sandboxes/:name/claude-code', () => {
     const res = await ensure(token, 'p9m-off')
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ claude_code: { address: 'off-claude-code-tcp.lvh.me:443', user: 'agent', host_keys: ['ssh-ed25519 HOSTKEY'] } })
-    expect(sandboxService.startSandbox).toHaveBeenCalledWith('p9m-off')
+    expect(sandboxService.startSandbox).toHaveBeenCalledWith(expect.anything(), 'p9m-off')
     expect(ensureClaudeCode).toHaveBeenCalledWith('p9m-off', expect.objectContaining({ exec: expect.any(Function) }))
   })
 

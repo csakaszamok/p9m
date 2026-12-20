@@ -113,7 +113,8 @@ vi.mock('../../services/backup/state', () => ({ backupState: vi.fn(() => null), 
 import { cancelBackup } from '../../services/backup/run'
 import { backupState, recordDeleted } from '../../services/backup/state'
 import { forgetSandbox } from '../../services/tokens'
-import { sandboxService, daemonJson, COREFILE, GATEWAY_COREFILE } from '../../services/sandbox'
+import { sandboxService } from '../../services/sandbox'
+import { sandboxOps, daemonJson, COREFILE, GATEWAY_COREFILE } from '../../services/executor/sandboxOps'
 import { measureOnce, diskDefault } from '../../services/diskUsage'
 import { isRemoving } from '../../services/removing'
 const realFs = await vi.importActual<typeof import('fs')>('fs')
@@ -268,7 +269,7 @@ describe('sandbox service', () => {
   }, 60000)
 
   it('throws on stop for unknown sandbox', async () => {
-    await expect(sandboxService.stopSandbox('nobody')).rejects.toThrow('not found')
+    await expect(sandboxService.stopSandbox(ADMIN, 'nobody')).rejects.toThrow('not found')
   })
 
   it('fills the Sablier idle timeout with a 30m default', async () => {
@@ -1114,8 +1115,8 @@ describe('archiveSandbox', () => {
     await vi.waitFor(() => expect(finish).toBeDefined())
     vi.mocked(composeStart).mockClear()
     vi.mocked(composeUp).mockClear()
-    await expect(sandboxService.startSandbox(name)).rejects.toThrow('being deleted')
-    await expect(sandboxService.restartSandbox(name)).rejects.toThrow('being deleted')
+    await expect(sandboxService.startSandbox(ADMIN, name)).rejects.toThrow('being deleted')
+    await expect(sandboxService.restartSandbox(ADMIN, name)).rejects.toThrow('being deleted')
     expect(composeStart).not.toHaveBeenCalled()
     expect(composeUp).not.toHaveBeenCalled()
     finish()
@@ -1350,7 +1351,7 @@ describe('deep-sleeping sandboxes in the API', () => {
 
   it('starts a deep-sleeping sandbox with compose up', async () => {
     vi.mocked(composeUp).mockClear()
-    await sandboxService.startSandbox(name)
+    await sandboxService.startSandbox(ADMIN, name)
     expect(composeUp).toHaveBeenCalledWith(`${dir}/docker-compose.yml`)
   })
 
@@ -1358,10 +1359,10 @@ describe('deep-sleeping sandboxes in the API', () => {
   // without this a sandbox woken from the panel or the API would run until someone opens it.
   it('opens the Sablier session after a start or a restart, so the sandbox sleeps again on its own', async () => {
     vi.mocked(primeSablierSession).mockClear()
-    await sandboxService.startSandbox(name)
+    await sandboxService.startSandbox(ADMIN, name)
     expect(primeSablierSession).toHaveBeenCalledWith(name, 150)
     vi.mocked(primeSablierSession).mockClear()
-    await sandboxService.restartSandbox(name)
+    await sandboxService.restartSandbox(ADMIN, name)
     expect(primeSablierSession).toHaveBeenCalledWith(name, 150)
   })
 })
@@ -1436,11 +1437,11 @@ describe('startSandbox and the limits', () => {
 
   it('asleep or in deep sleep: refused at the limit, nothing started', async () => {
     const { reserveWake } = await import('../../services/quota')
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     slot = { ok: false, refusal }
     for (const status of ['exited', 'deep_sleep']) {
       spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status } as never)
-      await expect(sandboxService.startSandbox('p9m-x')).rejects.toMatchObject({ code: 'LIMIT', refusal })
+      await expect(sandboxService.startSandbox(ADMIN, 'p9m-x')).rejects.toMatchObject({ code: 'LIMIT', refusal })
       expect(reserveWake).toHaveBeenLastCalledWith('u@x', 'p9m-x', status)
     }
     expect(composeStart).not.toHaveBeenCalled(); expect(composeUp).not.toHaveBeenCalled()
@@ -1449,25 +1450,25 @@ describe('startSandbox and the limits', () => {
 
   it('starts within the limit and releases the reservation; a running one is not checked', async () => {
     const { reserveWake } = await import('../../services/quota')
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status: 'exited' } as never)
-    await sandboxService.startSandbox('p9m-x')
+    await sandboxService.startSandbox(ADMIN, 'p9m-x')
     expect(composeStart).toHaveBeenCalledWith('/opt/sandboxes/admin/p9m-x/docker-compose.yml')
     expect((slot as { release: () => void }).release).toHaveBeenCalled()
     vi.mocked(reserveWake).mockClear()
     spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
-    await sandboxService.startSandbox('p9m-x')
+    await sandboxService.startSandbox(ADMIN, 'p9m-x')
     expect(reserveWake).not.toHaveBeenCalled()
     spy.mockRestore()
   })
 
   it("its gateway's Envoy file from its rules before its containers start; refused when that cannot be written", async () => {
     const { envoyBeforeStart } = await import('../../services/egress/beforeStart')
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     for (const status of ['exited', 'deep_sleep']) {
       vi.mocked(envoyBeforeStart).mockClear(); vi.mocked(composeStart).mockClear(); vi.mocked(composeUp).mockClear()
       spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status } as never)
-      await sandboxService.startSandbox('p9m-x')
+      await sandboxService.startSandbox(ADMIN, 'p9m-x')
       const started = status === 'deep_sleep' ? composeUp : composeStart
       expect(envoyBeforeStart).toHaveBeenCalledWith('p9m-x')
       expect(vi.mocked(envoyBeforeStart).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(started).mock.invocationCallOrder[0])
@@ -1475,13 +1476,13 @@ describe('startSandbox and the limits', () => {
     // Running already: a stopped gateway among its containers starts with it too
     vi.mocked(envoyBeforeStart).mockClear(); vi.mocked(composeStart).mockClear()
     spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
-    expect(await sandboxService.startSandbox('p9m-x')).toBe('running')
+    expect(await sandboxService.startSandbox(ADMIN, 'p9m-x')).toBe('running')
     expect(envoyBeforeStart).toHaveBeenCalledWith('p9m-x')
     expect(vi.mocked(envoyBeforeStart).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStart).mock.invocationCallOrder[0])
     vi.mocked(composeStart).mockClear()
     vi.mocked(envoyBeforeStart).mockRejectedValueOnce(new Error('EROFS'))
     spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status: 'exited' } as never)
-    await expect(sandboxService.startSandbox('p9m-x')).rejects.toThrow('EROFS')
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-x')).rejects.toThrow('EROFS')
     expect(composeStart).not.toHaveBeenCalled()
     spy.mockRestore()
   })
@@ -1508,41 +1509,41 @@ describe('startSandbox and the limits', () => {
   // is the one the audit log names (sandbox.wake), and the others wait for it
   it('holds the start claim while it starts, released after, also when the start fails; started or running', async () => {
     const { startInProgress, claimStart } = await import('../../services/startClaim')
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     spy.mockResolvedValue({ name: 'p9m-x', owner: 'u@x', status: 'exited' } as never)
     let done!: () => void
     vi.mocked(composeStart).mockReturnValueOnce(new Promise<void>(r => { done = r }))
-    const p = sandboxService.startSandbox('p9m-x')
+    const p = sandboxOps.startSandbox('p9m-x')
     expect(startInProgress('p9m-x')).toBe(true)                 // taken before its first await
     await vi.waitFor(() => expect(composeStart).toHaveBeenCalled())
     done()
-    expect(await p).toBe('started')
+    expect(await p).toMatchObject({ result: 'started', from: 'asleep' })
     expect(startInProgress('p9m-x')).toBe(false)
     vi.mocked(composeStart).mockRejectedValueOnce(new Error('start failed'))
-    await expect(sandboxService.startSandbox('p9m-x')).rejects.toThrow('start failed')
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-x')).rejects.toThrow('start failed')
     expect(startInProgress('p9m-x')).toBe(false)
     slot = { ok: false, refusal }
-    await expect(sandboxService.startSandbox('p9m-x')).rejects.toMatchObject({ code: 'LIMIT' })
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-x')).rejects.toMatchObject({ code: 'LIMIT' })
     expect(startInProgress('p9m-x')).toBe(false)
     slot = { ok: true, release: vi.fn() }
     // Another path's claim: started all the same (POST start answers as before), that claim left alone
     const other = claimStart('p9m-x')!
-    expect(await sandboxService.startSandbox('p9m-x')).toBe('started')
+    expect(await sandboxService.startSandbox(ADMIN, 'p9m-x')).toBe('started')
     expect(startInProgress('p9m-x')).toBe(true)
     // Its own path's claim, handed in: not taken again, not released
-    expect(await sandboxService.startSandbox('p9m-x', { claim: other })).toBe('started')
+    expect(await sandboxOps.startSandbox('p9m-x', { claim: other })).toMatchObject({ result: 'started' })
     expect(startInProgress('p9m-x')).toBe(true)
     other.release()
     expect(startInProgress('p9m-x')).toBe(false)
     spy.mockResolvedValue({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
-    expect(await sandboxService.startSandbox('p9m-x')).toBe('running')
+    expect(await sandboxService.startSandbox(ADMIN, 'p9m-x')).toBe('running')
     spy.mockRestore()
   })
 
   it('swap: puts the named running sandbox of the same owner to sleep first, then wakes this one', async () => {
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
-    spy.mockImplementation(async (_caller: unknown, n: string) => ({ name: n, owner: 'u@x', status: n === 'p9m-shop' ? 'running' : 'exited' }) as never)
-    await sandboxService.startSandbox('p9m-x', { sleep: 'p9m-shop' })
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
+    spy.mockImplementation(async (n: string) => ({ name: n, owner: 'u@x', status: n === 'p9m-shop' ? 'running' : 'exited' }) as never)
+    await sandboxService.startSandbox(ADMIN, 'p9m-x', { sleep: 'p9m-shop' })
     expect(composeStop).toHaveBeenCalledWith('/opt/sandboxes/admin/p9m-shop/docker-compose.yml', undefined) // on purpose: no hold's
     expect(composeStart).toHaveBeenCalledWith('/opt/sandboxes/admin/p9m-x/docker-compose.yml')
     expect(vi.mocked(composeStop).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStart).mock.invocationCallOrder[0])
@@ -1551,25 +1552,25 @@ describe('startSandbox and the limits', () => {
 
   // The session probe of its last start must not wake it again through Sablier once it is stopped
   it('a stop ends the Sablier session probe before it stops the containers', async () => {
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
     vi.mocked(cancelSablierPrime).mockClear()
-    await sandboxService.stopSandbox('p9m-x')
+    await sandboxService.stopSandbox(ADMIN, 'p9m-x')
     expect(cancelSablierPrime).toHaveBeenCalledWith('p9m-x')
     expect(vi.mocked(cancelSablierPrime).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStop).mock.invocationCallOrder[0])
     spy.mockRestore()
   })
 
   it('a stop lets session probes run again once its containers are stopped, or the stop failed', async () => {
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     spy.mockResolvedValue({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
     vi.mocked(sablierStopDone).mockClear()
-    await sandboxService.stopSandbox('p9m-x')
+    await sandboxService.stopSandbox(ADMIN, 'p9m-x')
     expect(sablierStopDone).toHaveBeenCalledWith('p9m-x')
     expect(vi.mocked(composeStop).mock.invocationCallOrder.at(-1)!).toBeLessThan(vi.mocked(sablierStopDone).mock.invocationCallOrder[0])
     vi.mocked(sablierStopDone).mockClear()
     vi.mocked(composeStop).mockRejectedValueOnce(new Error('boom'))
-    await expect(sandboxService.stopSandbox('p9m-x')).rejects.toThrow('boom')
+    await expect(sandboxService.stopSandbox(ADMIN, 'p9m-x')).rejects.toThrow('boom')
     expect(sablierStopDone).toHaveBeenCalledWith('p9m-x')
     spy.mockRestore()
   })
@@ -1577,25 +1578,25 @@ describe('startSandbox and the limits', () => {
   // A sandbox that never sleeps stays asleep after a Sleep; a backup's stop is not one (the watch starts it again)
   it('marks a stop on purpose as slept by hand, not the stop of a hold', async () => {
     const { markSleptByHand } = await import('../../services/sleptByHand')
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     spy.mockResolvedValue({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
     vi.mocked(markSleptByHand).mockClear()
-    await sandboxService.stopSandbox('p9m-x', '2026-12-12T10:00:00Z')
+    await sandboxOps.stopSandbox('p9m-x', '2026-12-12T10:00:00Z')
     expect(markSleptByHand).not.toHaveBeenCalled()
-    await sandboxService.stopSandbox('p9m-x')
+    await sandboxService.stopSandbox(ADMIN, 'p9m-x')
     expect(markSleptByHand).toHaveBeenCalledWith('p9m-x')
     vi.mocked(composeStop).mockRejectedValueOnce(new Error('boom'))
     vi.mocked(markSleptByHand).mockClear()
-    await expect(sandboxService.stopSandbox('p9m-x')).rejects.toThrow('boom')
+    await expect(sandboxService.stopSandbox(ADMIN, 'p9m-x')).rejects.toThrow('boom')
     expect(markSleptByHand).not.toHaveBeenCalled()
     spy.mockRestore()
   })
 
   it("swap refused, nothing put to sleep: itself, not running, or someone else's", async () => {
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
-    spy.mockImplementation(async (_caller: unknown, n: string) => ({ name: n, owner: n === 'p9m-theirs' ? 'v@x' : 'u@x', status: n === 'p9m-idle' ? 'exited' : n === 'p9m-x' ? 'exited' : 'running' }) as never)
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
+    spy.mockImplementation(async (n: string) => ({ name: n, owner: n === 'p9m-theirs' ? 'v@x' : 'u@x', status: n === 'p9m-idle' ? 'exited' : n === 'p9m-x' ? 'exited' : 'running' }) as never)
     for (const sleep of ['p9m-x', 'p9m-idle', 'p9m-theirs']) {
-      await expect(sandboxService.startSandbox('p9m-x', { sleep })).rejects.toMatchObject({ code: 'BAD_SWAP' })
+      await expect(sandboxService.startSandbox(ADMIN, 'p9m-x', { sleep })).rejects.toMatchObject({ code: 'BAD_SWAP' })
     }
     expect(composeStop).not.toHaveBeenCalled()
     spy.mockRestore()
@@ -1607,34 +1608,34 @@ describe('final review fixes: restart, wake timing, swap order', () => {
   beforeEach(() => { vi.mocked(composeStart).mockClear(); vi.mocked(composeStop).mockClear(); slot = { ok: true, release: vi.fn() } })
 
   it('restart of an asleep sandbox is a wake: refused at the limit, nothing stopped or started', async () => {
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     spy.mockResolvedValue({ name: 'p9m-b', owner: 'u@x', status: 'exited' } as never)
     slot = { ok: false, refusal }
-    await expect(sandboxService.restartSandbox('p9m-b')).rejects.toMatchObject({ code: 'LIMIT' })
+    await expect(sandboxService.restartSandbox(ADMIN, 'p9m-b')).rejects.toMatchObject({ code: 'LIMIT' })
     expect(composeStop).not.toHaveBeenCalled(); expect(composeStart).not.toHaveBeenCalled()
     spy.mockRestore()
   })
 
   it('marks the sandbox woken before its start (its router appears only later), also on a restart', async () => {
     const { markWoken } = await import('../../services/executor/busy')
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     spy.mockResolvedValue({ name: 'p9m-b', owner: 'u@x', status: 'exited' } as never)
     vi.mocked(markWoken).mockClear()
-    await sandboxService.startSandbox('p9m-b')
+    await sandboxService.startSandbox(ADMIN, 'p9m-b')
     expect(vi.mocked(markWoken).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStart).mock.invocationCallOrder[0])
     spy.mockResolvedValue({ name: 'p9m-b', owner: 'u@x', status: 'running' } as never)
     vi.mocked(markWoken).mockClear(); vi.mocked(composeStop).mockClear()
-    await sandboxService.restartSandbox('p9m-b')
+    await sandboxService.restartSandbox(ADMIN, 'p9m-b')
     expect(vi.mocked(markWoken).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStop).mock.invocationCallOrder[0])
     spy.mockRestore()
   })
 
   it('a swap reserves first, counting the one to sleep as gone: still over the limit → nothing put to sleep', async () => {
     const { reserveWake } = await import('../../services/quota')
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
-    spy.mockImplementation(async (_caller: unknown, n: string) => ({ name: n, owner: 'u@x', status: n === 'p9m-shop' ? 'running' : 'exited' }) as never)
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
+    spy.mockImplementation(async (n: string) => ({ name: n, owner: 'u@x', status: n === 'p9m-shop' ? 'running' : 'exited' }) as never)
     slot = { ok: false, refusal }
-    await expect(sandboxService.startSandbox('p9m-x', { sleep: 'p9m-shop' })).rejects.toMatchObject({ code: 'LIMIT' })
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-x', { sleep: 'p9m-shop' })).rejects.toMatchObject({ code: 'LIMIT' })
     expect(reserveWake).toHaveBeenLastCalledWith('u@x', 'p9m-x', 'exited', 'p9m-shop')
     expect(composeStop).not.toHaveBeenCalled()
     spy.mockRestore()

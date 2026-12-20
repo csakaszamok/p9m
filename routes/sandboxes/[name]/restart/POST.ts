@@ -24,7 +24,7 @@ export default audited('POST sandboxes/[name]/restart', async (req: Request): Pr
   const name = new URL(req.url).pathname.split('/')[2]
   try {
     await getOwnedSandbox(p, name)
-    await sandboxService.restartSandbox(name)
+    await sandboxService.restartSandbox(p, name)
     return Response.json({ status: 'restarted', name })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'error'

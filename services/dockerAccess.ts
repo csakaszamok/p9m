@@ -61,6 +61,6 @@ export async function regenerateCerts(name: string, deps: { usersDir?: string; r
   write('server', { 'ca.pem': b.caCert, 'cert.pem': b.serverCert, 'key.pem': b.serverKey })
   write('client', { 'ca.pem': b.caCert, 'cert.pem': b.clientCert, 'key.pem': b.clientKey })
   fs.writeFileSync(path.join(dir, 'daemon.json'), withOwnRegistry(path.join(dir, 'daemon.json')))
-  const restart = deps.restart ?? (async (n: string) => (await import('./sandbox')).sandboxService.restartSandbox(n))
+  const restart = deps.restart ?? (async (n: string) => (await import('./sandbox')).sandboxService.restartSandbox((await import('./executor')).systemCaller('wake'), n))
   await restart(name)
 }

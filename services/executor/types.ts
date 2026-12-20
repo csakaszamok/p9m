@@ -1,6 +1,8 @@
 import type { Duplex } from 'node:stream'
 import type { Principal } from '../principal'
 import type { Limits } from '../resources'
+import type { Hold } from '../hold'
+import type { WakeRefusal } from '../quota'
 
 /**
  * The types that pass between the web and the executor. Types only: both sides import this file, and neither gets any
@@ -23,6 +25,20 @@ export interface Busy {
   job?: 'backup' | 'restore'
   asked?: 'backup' | 'restore'
   /** Its last start (ms): not cleared, so this alone does not mean that anything is under way */
+  wokenAt?: number
+}
+
+/** What a start did; ms: from the start of its containers until they run. running: it ran already */
+export type StartAnswer = { result: 'started'; from: 'asleep' | 'deep_sleep'; ms: number } | { result: 'running' } | { result: 'under_way' }
+
+/** What a visit to a sandbox's address found, or began */
+export interface WakeAnswer {
+  result: 'not_found' | 'started' | 'in_progress' | 'running' | 'limit' | 'held' | 'locked'
+  from?: 'asleep' | 'deep_sleep'
+  refusal?: WakeRefusal
+  reason?: Hold['reason']
+  failed?: true
+  /** running: its last start (ms) */
   wokenAt?: number
 }
 

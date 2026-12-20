@@ -9,6 +9,8 @@ import { keepPlace } from '../quota'
 import { isRemoving, refuseIfRemoving } from '../removing'
 import { limitsOf } from '../resourceSettings'
 import { sandboxService } from '../sandbox'
+import { sandboxOps } from '../executor/sandboxOps'
+import { removeDynamicConfig, withoutProbes } from '../sleepSession'
 import { writeSandboxFileAtomic } from '../sandboxFs'
 import { listSandboxDirs, ownerOfCompose, sandboxDir } from '../sandboxPaths'
 import { sleepSettingsOf } from '../sleepSettings'
@@ -50,7 +52,14 @@ const CLEANUP_RETRY_MS = 60_000
 // setTimeout fires at once for a longer time
 const MAX_TIMER_MS = 2 ** 31 - 1
 
-const resumeSandbox: RunDeps['resume'] = (name, kept) => kept ? sandboxService.resumeSandbox(name) : sandboxService.startSandbox(name).then(() => {})
+const resumeSandbox: RunDeps['resume'] = (name, kept) => kept ? sandboxService.resumeSandbox(systemCaller('backup'), name) : sandboxService.startSandbox(systemCaller('backup'), name).then(() => {})
+
+/** Stopped for its hold: not on purpose, so without what a Stop leaves */
+export const stopHeld: RunDeps['stop'] = async (name, heldSince) => {
+  if (heldSince === undefined) return sandboxService.stopSandbox(systemCaller('backup'), name)
+  await withoutProbes(name, () => sandboxOps.stopSandbox(name, heldSince))
+  removeDynamicConfig(name)
+}
 
 export function withDefaults(deps: Partial<RunDeps>): RunDeps {
   const config = deps.config ?? backupConfig()
@@ -61,7 +70,7 @@ export function withDefaults(deps: Partial<RunDeps>): RunDeps {
     sandbox: deps.sandbox ?? (async name => (await sandboxService.listSandboxStates(systemCaller('backup'))).find(s => s.name === name)),
     state: deps.state ?? getSandboxState,
     volumes: deps.volumes ?? listProjectVolumes,
-    stop: deps.stop ?? ((name, heldSince) => sandboxService.stopSandbox(name, heldSince)),
+    stop: deps.stop ?? stopHeld,
     resume: deps.resume ?? resumeSandbox,
   }
 }

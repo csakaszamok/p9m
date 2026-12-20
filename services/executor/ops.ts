@@ -14,12 +14,12 @@ import type { ask } from '../egress/seen'
 import type { HostMount } from '../hostMounts'
 import type { Lock } from '../lock'
 import type { Limits } from '../resources'
-import type { CreateSandboxResult } from '../sandbox'
+import type { CreateSandboxResult } from './sandboxOps'
 import type { FileEntry } from '../sandboxFiles'
 import type { Prune } from '../sleepPrune'
 import type { SleepSettings } from '../sleepSettings'
 import type { Usage } from '../usageSampler'
-import type { Busy, Caller, DockerStats, Download, HostInfo, SandboxMeta, SandboxState, ShellHandle } from './types'
+import type { Busy, Caller, DockerStats, Download, HostInfo, SandboxMeta, SandboxState, ShellHandle, StartAnswer, WakeAnswer } from './types'
 
 type None = Record<string, never>
 type Named = { name: string }
@@ -73,9 +73,14 @@ export interface ExecutorOps {
   'sandbox.lastPrune': { in: Named; out: Prune }
 
   // Sandboxes, their life
-  'sandbox.start': { in: Named & { sleep?: string }; out: 'started' | 'running' }
+  /** Answers once it runs. sleep: one to put to sleep first; unlessUnderWay: nothing while another start is under way */
+  'sandbox.start': { in: Named & { sleep?: string; unlessUnderWay?: boolean }; out: StartAnswer }
+  /** A visit's: answers at once, its start runs on */
+  'sandbox.wake': { in: Named; out: WakeAnswer }
+  /** How the start of the last 'started' wake ended, once it has */
+  'sandbox.wakeEnded': { in: Named; out: { ok: boolean; ms?: number } }
   'sandbox.stop': { in: Named; out: void }
-  'sandbox.restart': { in: Named; out: void }
+  'sandbox.restart': { in: Named; out: StartAnswer }
   'sandbox.resume': { in: Named; out: void }
   'sandbox.deepSleep': { in: Named; out: void }
   'sandbox.create': { in: CreateArgs; out: CreateSandboxResult }

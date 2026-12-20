@@ -16,7 +16,6 @@ import { getSandboxState } from '../../services/docker'
 import { sandboxHasSsh } from '../../services/sandboxSsh'
 import { sandboxService } from '../../services/sandbox'
 import { tempAuditLog } from '../helpers/auditLog'
-import { claimStart } from '../../services/startClaim'
 
 const running = { name: 'p9m-shop', status: 'running', finishedAt: '', deepSleepAfter: '7d', staleNetwork: false, error: '' }
 async function listener(): Promise<{ port: number; close: () => void }> {
@@ -97,7 +96,7 @@ describe('resolveTcpHost', () => {
       return [{ host: 'shop-inner-db-port5432-tcp.lvh.me', port: l.port, privatePort: l.port }]
     })
     const target = await resolveTcpHost('shop-inner-db-port5432-tcp.lvh.me', { host: '127.0.0.1', retryMs: 50 })
-    expect(sandboxService.startSandbox).toHaveBeenCalledWith('p9m-shop', expect.anything())
+    expect(sandboxService.startSandbox).toHaveBeenCalledWith(expect.objectContaining({ task: 'tcp' }), 'p9m-shop', { unlessUnderWay: true })
     expect(target?.port).toBe(l!.port)
     l!.close()
   })
@@ -267,10 +266,11 @@ describe('sandbox.wake by a TCP or SSH connection', () => {
   it("a start another path began (Wake in the panel, a web request): no second start, no event; one that finds it running: no event", async () => {
     vi.mocked(getSandboxState).mockResolvedValue({ ...running, status: 'exited' })
     vi.mocked(publicTcpPorts).mockResolvedValue([])
-    const claim = claimStart('p9m-shop')!
+    vi.mocked(sandboxService.startSandbox).mockResolvedValue('under_way')
     await resolveTcpHost('shop-db-tcp.lvh.me', { deadlineMs: 50, retryMs: 10, ip: '10.0.0.9' })
-    expect(sandboxService.startSandbox).not.toHaveBeenCalled()
-    claim.release()
+    expect(sandboxService.startSandbox).toHaveBeenCalledWith(expect.anything(), 'p9m-shop', { unlessUnderWay: true })
+    expect(await log.events()).toEqual([])
+    vi.mocked(sandboxService.startSandbox).mockClear()
     vi.mocked(sandboxService.startSandbox).mockResolvedValueOnce('running')
     await resolveTcpHost('shop-db-tcp.lvh.me', { deadlineMs: 50, retryMs: 10, ip: '10.0.0.9' })
     expect(sandboxService.startSandbox).toHaveBeenCalledTimes(1)

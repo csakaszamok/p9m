@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createSessionWatch, longStopped, startNeverSleeping, companionsOf, COMPANION_GRACE_MS, PARTIAL_TRIES, type SessionWatchDeps } from '../../services/sessionWatch'
+import { createSessionWatch, longStopped, companionsOf, COMPANION_GRACE_MS, PARTIAL_TRIES, type SessionWatchDeps } from '../../services/sessionWatch'
 
 const STARTED = '2026-10-09T08:09:29Z'
 /** The containers of p9m-a, each with its session */
@@ -260,25 +260,6 @@ describe('session watch: a sandbox that never sleeps is started again', () => {
     await w.runOnce()
     expect(deps.start).toHaveBeenCalled()
     expect(deps.woke).not.toHaveBeenCalled()
-  })
-})
-
-describe('startNeverSleeping (the session watch\'s start)', () => {
-  it('starts only when no other start is under way, with its claim; true when it woke it', async () => {
-    const { claimStart, startInProgress } = await import('../../services/startClaim')
-    const start = vi.fn(async (_n: string, o: { claim?: unknown }) => { expect(o.claim).toBeTruthy(); expect(startInProgress('p9m-w')).toBe(true); return 'started' as const })
-    expect(await startNeverSleeping('p9m-w', start)).toBe(true)
-    expect(startInProgress('p9m-w')).toBe(false)
-    start.mockResolvedValueOnce('running' as never)
-    expect(await startNeverSleeping('p9m-w', start)).toBe(false)
-    const other = claimStart('p9m-w')!
-    start.mockClear()
-    expect(await startNeverSleeping('p9m-w', start)).toBe(false)
-    expect(start).not.toHaveBeenCalled()
-    other.release()
-    start.mockRejectedValueOnce(new Error('boom'))
-    await expect(startNeverSleeping('p9m-w', start)).rejects.toThrow('boom')
-    expect(startInProgress('p9m-w')).toBe(false)
   })
 })
 

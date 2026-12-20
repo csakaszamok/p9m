@@ -22,13 +22,13 @@ vi.mock('../../../services/sandbox', () => ({
     stopSandbox: vi.fn(async () => {}),
     startSandbox: vi.fn(async () => {}),
     restartSandbox: vi.fn(async () => {}),
+    deepSleep: vi.fn(async () => {}),
     archiveSandbox: vi.fn(async () => '/opt/archive/x')
   }
 }))
 vi.mock('../../../services/resourceSettings', () => ({ limitsOf: vi.fn(() => ({ cpus: 2, memory: 4 * 1024 ** 3 })) }))
 vi.mock('../../../services/usageSampler', () => ({ usageOf: vi.fn(() => ({ cpu: 0.5, memory: 1024, memory_limit: 4096 })) }))
 vi.mock('../../../services/sandboxSsh', () => ({ sshKeyCount: vi.fn(() => 2), hasGeneratedKey: vi.fn(() => true), sshHostKeys: vi.fn(() => ['ssh-ed25519 AAAA']) }))
-vi.mock('../../../services/deepSleep', () => ({ deepSleepNow: vi.fn(async () => {}) }))
 vi.mock('../../../services/tcpNames', () => ({
   publicTcpPorts: vi.fn(async (name: string) => [{ host: `${name}-db-port5432-tcp.lvh.me`, port: 15432, privatePort: 5432, user: 'app' }])
 }))
@@ -57,7 +57,6 @@ const stop = (await import('../../../routes/sandboxes/[name]/stop/POST')).defaul
 const start = (await import('../../../routes/sandboxes/[name]/start/POST')).default
 const restart = (await import('../../../routes/sandboxes/[name]/restart/POST')).default
 const deepSleep = (await import('../../../routes/sandboxes/[name]/deep-sleep/POST')).default
-const { deepSleepNow } = await import('../../../services/deepSleep')
 const compose = (await import('../../../routes/sandboxes/[name]/compose/GET')).default
 
 const alice = { authorization: 'Bearer p9m_alice', host: 'p9m.lvh.me' }
@@ -135,7 +134,7 @@ describe('sandbox ownership', () => {
 
   it('lets the owner act on their own sandbox', async () => {
     expect((await stop(r('/sandboxes/p9m-a1/stop', 'POST'))).status).toBe(200)
-    expect(sandboxService.stopSandbox).toHaveBeenCalledWith('p9m-a1')
+    expect(sandboxService.stopSandbox).toHaveBeenCalledWith(expect.objectContaining({ sub: 'alice@example.com' }), 'p9m-a1')
   })
 
   it('401s anonymous callers', async () => {
@@ -178,13 +177,13 @@ describe('POST /sandboxes/:name/deep-sleep', () => {
     const res = await deepSleep(r('/sandboxes/p9m-a1/deep-sleep', 'POST'))
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ status: 'deep_sleep', name: 'p9m-a1' })
-    expect(deepSleepNow).toHaveBeenCalledWith('p9m-a1')
+    expect(sandboxService.deepSleep).toHaveBeenCalledWith(expect.objectContaining({ sub: 'alice@example.com' }), 'p9m-a1')
   })
 
   it('404s someone else’s sandbox without acting, and 401s anonymous callers', async () => {
     expect((await deepSleep(r('/sandboxes/p9m-b1/deep-sleep', 'POST'))).status).toBe(404)
     expect((await deepSleep(r('/sandboxes/p9m-a1/deep-sleep', 'POST', {}))).status).toBe(401)
-    expect(deepSleepNow).not.toHaveBeenCalled()
+    expect(sandboxService.deepSleep).not.toHaveBeenCalled()
   })
 
   it('a token limited to the sandbox may do it', async () => {

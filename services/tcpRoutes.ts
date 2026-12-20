@@ -9,7 +9,6 @@ import { sandboxHasSsh } from './sandboxSsh'
 import { rawNameOf } from './naming'
 import { dockerAccessState } from './dockerAccess'
 import { CLAUDE_CODE_SUBDOMAIN } from './claudeCodeName'
-import { claimStart } from './startClaim'
 import { recordRefusedWake, recordWake, refusedStart, type WakeCause } from './audit/wakeEvent'
 import { ANONYMOUS } from './audit/event'
 
@@ -31,18 +30,16 @@ export function _resetTcpRoutes(): void { waking.clear(); portsCache.clear(); as
 function wake(sandbox: string, cause: WakeCause): Promise<void> {
   let p = waking.get(sandbox)
   if (!p) {
-    // Another path is starting it (Start, a web request, the session watch): wait for its port, start nothing
-    const claim = claimStart(sandbox)
-    if (!claim) return Promise.resolve()
     // startSandbox also opens the Sablier session, so it sleeps again without HTTP traffic
-    p = sandboxService.startSandbox(sandbox, { claim })
-      .then(r => { if (r !== 'running') recordWake(sandbox, true, cause) }, async (err: unknown) => {
+    // Another path is starting it (Start, a web request, the session watch): wait for its port, start nothing
+    p = sandboxService.startSandbox(systemCaller('tcp'), sandbox, { unlessUnderWay: true })
+      .then(r => { if (r === 'started') recordWake(sandbox, true, cause) }, async (err: unknown) => {
         // Refused before anything started (a limit, a hold, a delete): no wake; by a lock: what tried is worth knowing
         if ((err as { code?: unknown } | null)?.code === 'LOCKED') recordRefusedWake(sandbox, cause)
         else if (!refusedStart(err) && !(await executor().call(systemCaller('tcp'), 'sandbox.busy', { name: sandbox }))?.removing) recordWake(sandbox, false, cause)
         throw err
       })
-      .finally(() => { claim.release(); waking.delete(sandbox) })
+      .finally(() => { waking.delete(sandbox) })
     waking.set(sandbox, p)
   }
   return p
