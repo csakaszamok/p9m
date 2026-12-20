@@ -1,0 +1,30 @@
+import type { Handler } from '../ops'
+
+/** frpc in the machine reads its include files again (foxglove -sysbox-vm: /run/p9m/frpc.toml, admin API on 127.0.0.1). */
+const RELOAD = ['/p9m/bin/frpc', 'reload', '-c', '/run/p9m/frpc.toml']
+
+const setAppNames: Handler<'sandbox.setAppNames'> = async (_caller, { name, grants }) => (await import('../../appNames')).writeGrants(name, grants)
+
+const setPorts: Handler<'sandbox.setPorts'> = async (_caller, { name, ports, reload }) => {
+  if (ports) (await import('../../declaredPorts')).writePorts(name, ports)
+  if (!reload) return { applied: false }
+  const { execRun } = await import('../../docker')
+  return { applied: await execRun(name, RELOAD).then(r => r.code === 0, () => false) }
+}
+
+/** LockedError: over an admin's lock. */
+const lock: Handler<'sandbox.lock'> = async (_caller, { name, by, role }) => (await import('../../lockWrite')).setLock(name, by, role)
+
+/** Starts nothing of it. LockedError when it is an admin's lock and the caller is none. */
+const unlock: Handler<'sandbox.unlock'> = async (_caller, { name, role }) => {
+  const { LockedError, lockOf } = await import('../../lock')
+const { removeLock } = await import('../../lockWrite')
+  const was = lockOf(name)
+  if (was?.role === 'admin' && role !== 'admin') throw new LockedError(name, was)
+  removeLock(name)
+  // What the start of Purgatorium left for later because it was locked (its egress gateway): now, in the background
+  void import('../../egress/migration').then(m => m.migrateEgressOf(name))
+    .catch(err => console.error(`[egress] ${name}: ${err instanceof Error ? err.message : err}`))
+}
+
+export const folderOps = { 'sandbox.setAppNames': setAppNames, 'sandbox.setPorts': setPorts, 'sandbox.lock': lock, 'sandbox.unlock': unlock }

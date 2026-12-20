@@ -8,8 +8,9 @@ vi.mock('../../services/sandbox', () => ({
     startSandbox: vi.fn(async () => answer),
   },
 }))
-vi.mock('../../services/docker', () => ({ execRun: vi.fn() }))
-vi.mock('../../services/claudeCode', () => ({ ensureClaudeCode: vi.fn(async () => {}) }))
+const order: string[] = []
+vi.mock('../../services/sandboxKeys', () => ({ refreshClaudeCodeKeys: vi.fn(async () => { order.push('keys') }) }))
+vi.mock('../../services/executor/claudeCode', () => ({ ensureClaudeCode: vi.fn(async () => { order.push('up') }) }))
 const { claudeCodeUp } = await import('../../services/claudeCodeUp')
 
 describe('claudeCodeUp', () => {
@@ -17,6 +18,8 @@ describe('claudeCodeUp', () => {
     const onWoke = vi.fn()
     await claudeCodeUp('p9m-a', { onWoke })
     expect(onWoke).toHaveBeenCalledTimes(1)
+    // The keys of expired tokens go before its sshd is there
+    expect(order).toEqual(['keys', 'up'])
     answer = 'running'
     await claudeCodeUp('p9m-a', { onWoke })
     expect(onWoke).toHaveBeenCalledTimes(1)

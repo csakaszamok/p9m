@@ -7,7 +7,7 @@ const sandboxes: Record<string, { name: string; owner: string; status: string }>
   'p9m-sleepy': { name: 'p9m-sleepy', owner: 'u@example.com', status: 'exited' },
   'p9m-other': { name: 'p9m-other', owner: 'o@example.com', status: 'running' },
 }
-vi.mock('../../../services/sandbox', () => ({ sandboxService: { getSandbox: vi.fn(async (n: string) => { if (!sandboxes[n]) throw new Error(`Sandbox not found: ${n}`); return sandboxes[n] }) } }))
+vi.mock('../../../services/sandbox', () => ({ sandboxService: { getSandbox: vi.fn(async (_caller: unknown, n: string) => { if (!sandboxes[n]) throw new Error(`Sandbox not found: ${n}`); return sandboxes[n] }) } }))
 const files = {
   list: vi.fn(async () => [{ name: 'a.txt', type: 'file', size: 5, mtime: '2026-10-10T00:00:00.000Z' }]),
   download: vi.fn(async (_n: string, p: string) => p.endsWith('src')
@@ -18,7 +18,7 @@ const files = {
   mkdir: vi.fn(async () => {}),
   remove: vi.fn(async (_n: string, p: string) => { if (p === '/root') throw new Error('/root itself cannot be removed') }),
 }
-vi.mock('../../../services/sandboxFiles', async (orig) => ({ ...(await orig<object>()), sandboxFiles: files }))
+vi.mock('../../../services/executor/files', () => ({ sandboxFiles: files }))
 const vols = [{ name: 'shop_db', path: '/var/lib/docker/volumes/shop_db/_data', project: 'shop', containers: [{ name: 'shop-db-1', service: 'db', running: true, mount: '/var/lib/postgresql/data' }] }]
 const sandboxVolumes = vi.fn(async () => vols)
 vi.mock('../../../services/sandboxVolumes', () => ({ sandboxVolumes }))

@@ -1,11 +1,9 @@
 import { pageSession } from '../../services/ui/layout'
 import { crossSite, noSandbox, noteCookie, shortName, signIn, type Note } from '../../services/ui/backupsPage'
-import { RefusedError, type Actor } from '../../services/backup/access'
-import { backupConfig } from '../../services/backup/config'
-import { askBackup, askRestore, turnOff, turnOn } from '../../services/backup/requests'
+import { RefusedError } from '../../services/backup/access'
 import { describe, type Schedule } from '../../services/backup/schedule'
-import { backupState } from '../../services/backup/state'
-import { sameOrigin } from '../../services/principal'
+import { executor, systemCaller } from '../../services/executor'
+import { sameOrigin, type Principal } from '../../services/principal'
 import { audited } from '../../services/audit/audited'
 import { addAuditDetail, setAuditActor, setAuditTarget } from '../../services/audit/context'
 
@@ -35,30 +33,32 @@ function scheduleOf(f: Fields): Schedule {
   return { cron: `${Number(at[2])} ${Number(at[1])} * * ${f.when === 'weekly' ? f.day : '*'}`, timeZone }
 }
 
-/** What was done. */
-function act(actor: Actor, f: Fields): string {
+/** What was done; who did it is the caller, as on this page (page: true): their own sandboxes only, the admin's too. */
+async function act(caller: Principal, f: Fields): Promise<string> {
+  const ask = executor()
   if ((f.sandbox === '') === (f.deleted === '')) throw badForm()
   if (f.do === 'restore') {
     if (f.how !== 'new' && f.how !== 'in_place') throw badForm()
-    const name = askRestore(actor, f.sandbox ? { sandbox: f.sandbox } : { backupId: f.deleted }, f.entry,
-      f.how === 'new' ? { how: 'restore_as_new', name: f.name } : { how: 'restore_in_place', typed: f.name })
+    const { name } = await ask.call(caller, 'backup.restore', {
+      of: f.sandbox ? { sandbox: f.sandbox } : { backupId: f.deleted }, entryId: f.entry, page: true,
+      way: f.how === 'new' ? { how: 'restore_as_new', name: f.name } : { how: 'restore_in_place', typed: f.name },
+    })
     return f.how === 'new' ? `The new sandbox ${shortName(name)} will be made from the backup.` : `${shortName(name)} will be restored.`
   }
   const name = f.sandbox, short = shortName(name)
   if (!name) throw badForm()
   if (f.do === 'on') {
-    turnOn(actor, name, scheduleOf(f))
-    const { schedule } = backupState(name)!
+    const schedule = (await ask.call(caller, 'backup.setSchedule', { name, schedule: scheduleOf(f), page: true }))!
     return `${short}: backups are on. ${describe(schedule)} (${schedule.timeZone}).`
   }
-  if (f.do === 'off') { turnOff(actor, name); return `${short}: backups are off. Those it has are kept.` }
-  if (f.do === 'now') { askBackup(actor, name); return `${short} will be backed up now.` }
+  if (f.do === 'off') { await ask.call(caller, 'backup.setSchedule', { name, schedule: null, page: true }); return `${short}: backups are off. Those it has are kept.` }
+  if (f.do === 'now') { await ask.call(caller, 'backup.run', { name, page: true }); return `${short} will be backed up now.` }
   throw badForm()
 }
 
 /** Only from the owner's browser session: a token (a coding agent) cannot do any of this. */
 export default audited('POST backups', async (req: Request): Promise<Response> => {
-  if (!backupConfig()) return new Response('Not found', { status: 404 })
+  if (!await executor().call(systemCaller('backup'), 'backup.config', {})) return new Response('Not found', { status: 404 })
   const session = pageSession(req)
   if (!session) return signIn()
   setAuditActor({ sub: session.sub, role: session.role, via: 'user-session' })
@@ -70,7 +70,7 @@ export default audited('POST backups', async (req: Request): Promise<Response> =
     addAuditDetail({ do: f.do, how: f.how || undefined, backup_id: f.entry || undefined })
     if (f.sandbox) setAuditTarget({ kind: 'sandbox', name: f.sandbox })
     whose = f.sandbox && `${shortName(f.sandbox)}: `
-    note = { text: act({ kind: 'session', sub: session.sub }, f), refused: false }
+    note = { text: await act({ sub: session.sub, role: session.role, via: 'session' }, f), refused: false }
   } catch (err) {
     if (!(err instanceof RefusedError)) console.error('[backup] POST /backups:', err instanceof Error ? err.message : err)
     else if (err.code === 'NOT_FOUND') return noSandbox()

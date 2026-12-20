@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { filesRoute, requirePath, attachment } from '../../../../../services/filesRoute'
-import { sandboxFiles } from '../../../../../services/sandboxFiles'
+import { executor } from '../../../../../services/executor'
 import { audited } from '../../../../../services/audit/audited'
 import { addAuditDetail } from '../../../../../services/audit/context'
 
@@ -31,7 +31,7 @@ const stream = (body: AsyncIterable<Uint8Array>) => new ReadableStream<Uint8Arra
 export default audited('GET sandboxes/[name]/files/content', (req: Request): Promise<Response> => filesRoute(req, async c => {
   const p = requirePath(c)
   addAuditDetail({ path: p })
-  const d = await sandboxFiles.download(c.name, p)
+  const d = await executor().download(c.caller, c.name, p)
   const base = path.posix.basename(p)
   return new Response(stream(d.body), {
     headers: {

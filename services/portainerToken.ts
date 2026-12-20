@@ -42,7 +42,7 @@ export async function portainerAccess(
   const retryMs = deps.retryMs ?? 2000
   try {
     if (sandbox.status !== 'running') {
-      const wake = deps.wake ?? (async (n: string) => { const { sandboxService } = await import('./sandbox'); await sandboxService.startSandbox(n) })
+      const wake = deps.wake ?? (async (n: string) => { const { sandboxService } = await import('./sandbox'); await sandboxService.startSandbox((await import('./executor')).systemCaller('wake'), n) })
       try { await wake(sandbox.name) } catch (err) { return { skipped: `could not wake the sandbox: ${err instanceof Error ? err.message : err}` } }
     }
     // While the sandbox wakes, its address answers with an HTML waiting page

@@ -19,7 +19,7 @@ export default audited('GET users', async (req: Request): Promise<Response> => {
   if (p.role !== 'admin') return Response.json({ error: 'Only the administrator' }, { status: 403 })
   const stats = listUserStats()
   const owned = new Map<string, number>()
-  for (const s of await sandboxService.listSandboxStates()) owned.set(s.owner.toLowerCase(), (owned.get(s.owner.toLowerCase()) ?? 0) + 1)
+  for (const s of await sandboxService.listSandboxStates(p)) owned.set(s.owner.toLowerCase(), (owned.get(s.owner.toLowerCase()) ?? 0) + 1)
   const lastApi = new Map<string, string>()
   for (const t of listTokens()) {
     const o = t.owner.toLowerCase()

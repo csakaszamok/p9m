@@ -1,6 +1,6 @@
 import { getOwnedSandbox } from '../access'
 import { requirePrincipal, type Principal } from '../principal'
-import { EgressError } from './actions'
+import { EgressError } from './rules'
 
 /** A sandbox route's body: 64 KB holds 200 entries of the longest names; the settings, two lists of 1000, 1 MB */
 export const BODY_MAX = 64 * 1024

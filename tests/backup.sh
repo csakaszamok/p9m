@@ -212,7 +212,7 @@ docker exec "$SB" sh -c "echo $MARKER > /root/marker"
 wait_app "$(app "$SB_RAW")" "$MARKER" || fail "the app never answered"
 # Its outgoing rules: an owner's entry and an admin's, private addresses open (written with Purgatorium's own code)
 docker compose exec -T p9m node_modules/.bin/tsx -e "(async () => {
-  const s = await import('./services/egress/state'), at = new Date().toISOString()
+  const s = await import('./services/executor/egressFiles'), at = new Date().toISOString()
   s.writeState('$SB', { mode: 'monitor', privateOpen: true, baseList: false, gateway: true, entries: [
     { host: 'example.org', by: 'tests/backup.sh', role: 'user', at }, { host: '10.0.0.5', port: 5432, by: 'admin', role: 'admin', at }] })
 })().catch(e => { console.error(e instanceof Error ? e.message : e); process.exit(1) })" || fail "its outgoing rules"

@@ -42,10 +42,13 @@ pass(`the Outgoing tab: [${tab.slice(0, 120)}…]`)
 
 if (await page.locator('[data-tabpanel=egress] [data-egress-act=add]').count()) {
   await page.click('[data-tabpanel=egress] [data-egress-act=add]')
-  await page.waitForSelector('[data-egress-dialog][open] input[name=port][placeholder="80 and 443"]', { timeout: 10000 })
-    .catch(() => fail('+ Add did not open the Allow dialog with its port field'))
+  // The port is picked: 443 (checked first), 80, both, or another one typed
+  await page.waitForSelector('[data-egress-dialog][open] [role=radiogroup] input[type=radio][name=port][value="443"]:checked', { timeout: 10000 })
+    .catch(() => fail('+ Add did not open the Allow dialog with its port choice (443 picked)'))
+  const ports = await page.locator('[data-egress-dialog][open] input[type=radio][name=port]').evaluateAll(l => l.map(i => i.value).join(','))
+  if (ports !== '443,80,both,other') fail(`the Allow dialog's ports: ${ports}`)
   await page.keyboard.press('Escape')
-  pass('+ Add opens the Allow dialog, with a port field for 80 and 443')
+  pass('+ Add opens the Allow dialog: port 443, 80, both or another, 443 picked')
 }
 if (errors.length) fail(`script errors: ${errors.join('; ')}`)
 await browser.close()

@@ -22,7 +22,7 @@ import { keepLastPrune } from '../../services/sleepPrune'
 import { composeUp, composeCreate } from '../../services/compose'
 import { primeSablierSession } from '../../services/wake'
 import { getSandboxState } from '../../services/docker'
-import { DOCKER_LOGS } from '../../services/sandbox'
+import { DOCKER_LOGS } from '../../services/executor/sandboxOps'
 import { withIsolatedNetwork } from '../../services/networkMigration'
 
 const images = { kata: 'ghcr.io/csakaszamok/foxglove:0.12.0-kata', sysbox: 'ghcr.io/csakaszamok/foxglove:0.12.0-sysbox', dind: 'ghcr.io/csakaszamok/foxglove:0.12.0-dind' }

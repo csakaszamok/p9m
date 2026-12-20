@@ -1,4 +1,3 @@
-import crypto from 'node:crypto'
 import type { Limits } from './resources'
 import { PassThrough, type Duplex } from 'node:stream'
 import { composeDeepSleepAfter } from './sleepSettings'
@@ -6,10 +5,15 @@ import { managedLabelFilters, readLabel } from './naming'
 import { metaCapabilities } from './capabilities'
 import { selfContainerId } from './selfContainer'
 import { EXEC_LABEL, inGuest } from './guestExec'
-import Dockerode from 'dockerode'
+import type Dockerode from 'dockerode'
+import { dockerode } from './dockerClient'
+import { ttyShell } from './ttyShell'
 import { lineSplitter } from './logLines'
+import type { DockerStats, ProjectContainer, SandboxMeta, SandboxState, ShellHandle } from './executor/types'
 
-const docker = new Dockerode({ socketPath: '/var/run/docker.sock' })
+export type { DockerStats, ProjectContainer, SandboxMeta, SandboxState }
+
+const docker = dockerode()
 
 /** The engine's API version (e.g. "1.48"; 1.44 is Docker Engine 25). */
 export async function engineApiVersion(): Promise<string> {
@@ -58,9 +62,6 @@ export async function restartIfRunning(name: string): Promise<void> {
   await c.restart()
 }
 
-/** A container of a compose project: its service, its state (running, exited, created...) and why its start failed. */
-export interface ProjectContainer { service: string; state: string; error: string }
-
 /**
  * Every container of a sandbox's compose project (by compose's project label), whatever the file names now: []
  * when it has none (deep sleep). Throws when Docker cannot be asked: "none" is never a guess.
@@ -91,26 +92,6 @@ export async function getContainerIdByName(name: string): Promise<string> {
 export async function getContainerStatus(containerId: string): Promise<string> {
   const info = await docker.getContainer(containerId).inspect()
   return info.State.Status
-}
-
-export interface SandboxMeta {
-  name: string
-  template: string
-  /** p9m.runtime label; "" for sandboxes created before runtimes existed */
-  runtime: string
-  /** p9m.compose label: "edited" when created from a changed or pasted compose text */
-  compose: 'template' | 'edited'
-  /** p9m.ssh label: created with an sshd (root, key only) */
-  ssh: boolean
-  owner: string
-  status: string
-  container_id: string
-  created_at: string
-  /** Set when the container is not running because its last start failed (Docker's State.Error) */
-  start_error?: string
-  /** From the p9m.docker / p9m.apps stamp: whether it runs an inner Docker, and where its apps come from */
-  docker?: boolean
-  app_source?: 'labels' | 'declared'
 }
 
 /** Why a stopped container's last start failed, or undefined. */
@@ -170,21 +151,6 @@ export async function listManagedContainers(): Promise<SandboxMeta[]> {
   }))
 }
 
-export interface SandboxState {
-  name: string
-  status: string
-  finishedAt: string
-  deepSleepAfter: string | undefined
-  /** Attached to a network that no longer exists (e.g. traefik-net re-created): it cannot start again. */
-  staleNetwork: boolean
-  /** Why the last start failed (Docker's State.Error), empty if it did not */
-  error: string
-  /** When the container last started (Docker's State.StartedAt) */
-  startedAt?: string
-  /** When the container was created (Docker's Created): for one recreated while asleep and never started */
-  createdAt?: string
-}
-
 // The host's network IDs, shared for 2 s: a list of many sandboxes asks for each one's state at once
 let networks: { at: number; ids: Promise<Set<string>> } | null = null
 function networkIds(fresh = false): Promise<Set<string>> {
@@ -234,26 +200,6 @@ export async function listedSandboxState(name: string): Promise<SandboxState | n
   }
 }
 
-/** How long after its container started a sandbox's apps may still be on their way (frpc, the inner stack) */
-export const STARTING_MS = 90_000
-
-// A start (the container's StartedAt) whose apps have all answered: it is up, starting no more
-const upSince = new Map<string, string>()
-
-/** Running, started less than STARTING_MS ago, and its apps have not all answered yet: an app that does not answer
- * is starting, not broken. */
-export async function justStarted(name: string, now = Date.now()): Promise<boolean> {
-  const state = await listedSandboxState(name)
-  const startedAt = state?.startedAt ?? ''
-  return state?.status === 'running' && upSince.get(name) !== startedAt && now - Date.parse(startedAt) < STARTING_MS
-}
-
-/** Its apps have all answered: for the rest of this start, one that stops answering is not "starting". */
-export async function markStarted(name: string): Promise<void> {
-  const startedAt = (await listedSandboxState(name))?.startedAt
-  if (startedAt) upSince.set(name, startedAt)
-}
-
 async function stateOf(name: string, info: Dockerode.ContainerInspectInfo): Promise<SandboxState> {
   const attached = Object.values(info.NetworkSettings?.Networks ?? {}).map(n => n.NetworkID).filter(Boolean)
   let existing = attached.length ? await networkIds() : new Set<string>()
@@ -273,7 +219,7 @@ async function stateOf(name: string, info: Dockerode.ContainerInspectInfo): Prom
 }
 
 /** A root shell in the sandbox container (bash if there is one), with a TTY, for the browser terminal. */
-export async function openShell(name: string, cols: number, rows: number) {
+export async function openShell(name: string, cols: number, rows: number): Promise<ShellHandle> {
   return ttyShell(docker.getContainer(name), cols, rows, pidFile => `echo $$ > ${pidFile}; command -v bash >/dev/null && exec bash -l || exec sh -l`,
     { Env: ['TERM=xterm-256color', 'HOME=/root'], WorkingDir: '/root' }, await execPrefixOf(name))
 }
@@ -289,37 +235,6 @@ export async function execPrefixOf(name: string): Promise<string | null> {
   const prefix = info.Config?.Labels?.[EXEC_LABEL] || null
   execPrefixes.set(name, { id: info.Id, prefix })
   return prefix
-}
-
-export type Shell = Awaited<ReturnType<typeof ttyShell>>
-
-/** A shell with a TTY in any container (the sandbox's, or one in its own Docker), run by `sh -c script(pidFile)`. */
-export async function ttyShell(container: Dockerode.Container, cols: number, rows: number, script: (pidFile: string) => string, opts: { Env: string[]; WorkingDir?: string }, prefix: string | null = null) {
-  // The shell notes its pid (exec keeps it): Docker does not end an exec's process when its connection
-  // goes, so closing the terminal HUPs that process group with a second exec
-  const pidFile = `/tmp/.p9m-term-${crypto.randomUUID()}`
-  const exec = await container.exec(inGuest(prefix, {
-    Cmd: ['sh', '-c', script(pidFile)],
-    AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: true,
-    ...opts,
-  }))
-  const stream = await exec.start({ hijack: true, stdin: true, Tty: true }) as unknown as NodeJS.ReadWriteStream
-  await exec.resize({ h: rows, w: cols }).catch(() => {})
-  return {
-    stream,
-    resize: (c: number, r: number) => exec.resize({ h: r, w: c }).then(() => {}, () => {}),
-    exitCode: async () => (await exec.inspect()).ExitCode ?? null,
-    kill: async () => {
-      const k = await container.exec(inGuest(prefix, { Cmd: ['sh', '-c', `p=$(cat ${pidFile} 2>/dev/null) && { kill -HUP -- -$p $p 2>/dev/null; true; }; rm -f ${pidFile}`] }))
-      await k.start({ Detach: true })
-    },
-  }
-}
-
-export type DockerStats = {
-  cpu_stats: { cpu_usage: { total_usage: number }; system_cpu_usage?: number; online_cpus?: number }
-  precpu_stats: { cpu_usage: { total_usage: number }; system_cpu_usage?: number }
-  memory_stats: { usage?: number; limit?: number; stats?: Record<string, number> }
 }
 
 /** Change a sandbox container's limits in place: no restart. */

@@ -1,6 +1,6 @@
 import { requirePrincipal } from '../../services/principal'
 import { addSshKey } from '../../services/sshKeys'
-import { refreshOwnerSandboxes } from '../../services/sandboxSsh'
+import { refreshOwnerSandboxes } from '../../services/sandboxKeys'
 import { audited } from '../../services/audit/audited'
 import { addAuditDetail, setAuditTarget } from '../../services/audit/context'
 
@@ -26,7 +26,7 @@ export default audited('POST ssh-keys', async (req: Request): Promise<Response> 
     if ('error' in r) return Response.json({ error: r.error }, { status: r.status })
     setAuditTarget({ kind: 'ssh-key', name: r.info.id, owner: p.sub })
     addAuditDetail({ name: r.info.name, type: r.info.type, fingerprint: r.info.fingerprint })
-    refreshOwnerSandboxes(p.sub)
+    await refreshOwnerSandboxes(p, p.sub)
     return Response.json(r.info, { status: 201 })
   } catch (err) {
     console.error('[ssh-keys] store unreadable:', err instanceof Error ? err.message : err)

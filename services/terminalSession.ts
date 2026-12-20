@@ -1,8 +1,9 @@
 import { StringDecoder } from 'node:string_decoder'
-import { getSandboxState, openShell } from './docker'
+import { executor, systemCaller } from './executor'
 import { sandboxService } from './sandbox'
 import { primeSablierSession } from './wake'
 import { openContainerShell } from './sandboxContainers'
+import type { ShellHandle } from './executor/types'
 import type { TerminalResume } from './terminalResume'
 
 export interface WsLike {
@@ -14,7 +15,7 @@ export interface WsLike {
 export interface TerminalDeps {
   state(name: string): Promise<{ status: string } | null>
   wake(name: string): Promise<void>
-  openShell: typeof openShell
+  openShell(name: string, cols: number, rows: number): Promise<ShellHandle>
   openContainerShell: typeof openContainerShell
   keepAlive(name: string): Promise<void>
   keepAliveMs: number
@@ -26,7 +27,8 @@ export const TERMINAL_KEEPALIVE_MS = 20_000
 /** Output waiting to reach the browser above which the shell is paused */
 const MAX_BUFFERED = 1024 * 1024
 const defaults: TerminalDeps = {
-  state: getSandboxState, wake: async n => { await sandboxService.startSandbox(n) }, openShell, openContainerShell, keepAlive: async n => { await primeSablierSession(n) },
+  state: name => executor().call(systemCaller('tcp'), 'sandbox.state', { name }), wake: async n => { await sandboxService.startSandbox(systemCaller('tcp'), n) }, 
+  openShell: (name, cols, rows) => executor().shell(systemCaller('tcp'), name, { cols, rows }), openContainerShell, keepAlive: async n => { await primeSablierSession(n) },
   keepAliveMs: TERMINAL_KEEPALIVE_MS, wakeTimeoutMs: 90_000, pollMs: 1000,
 }
 
@@ -36,10 +38,9 @@ export async function runTerminal(ws: WsLike, name: string, overrides: Partial<T
   const send = (m: Record<string, unknown>) => { try { ws.send(JSON.stringify(m)) } catch { /* gone */ } }
   let closed = false
   let keepAlive: NodeJS.Timeout | undefined
-  let shell: Awaited<ReturnType<typeof openShell>> | undefined
+  let shell: ShellHandle | undefined
   // destroy, not end: end only closes the shell's input, the connection (and the exec) would stay open
-  const stream = () => shell?.stream as unknown as (NodeJS.ReadWriteStream & { destroy?(): void; destroyed?: boolean; writableEnded?: boolean }) | undefined
-  const end = () => { (shell as { kill?: () => Promise<void> } | undefined)?.kill?.().catch(() => {}); stream()?.destroy?.() }
+  const end = () => { shell?.kill().catch(() => {}); shell?.stream.destroy() }
   ws.on('close', () => { closed = true; clearInterval(keepAlive); end() })
 
   if ((await d.state(name))?.status !== 'running') {
@@ -67,7 +68,7 @@ export async function runTerminal(ws: WsLike, name: string, overrides: Partial<T
   if (closed) return
   shell = container ? await d.openContainerShell(name, container, 80, 24, resume) : await d.openShell(name, 80, 24)
   if (closed) { end(); return } // the tab went while the shell was opening
-  const out = stream()!
+  const out = shell.stream
   // The exec stream is a hijacked socket: it errors when the sandbox goes away under it
   out.on('error', () => {
     if (closed) return

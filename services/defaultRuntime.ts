@@ -1,11 +1,13 @@
+import { qemuNamed, REMOVED_RUNTIME, runtimeAllowed } from './allowedRuntimes'
 import { dockerRuntimes } from './docker'
 import { kataNewEnough, kataVersion, MIN_KATA } from './kataVersion'
 import { loadRuntime } from './runtimeLoader'
 import { KVM_UNCHECKED, kvmProblem, onDockerDesktopWindows } from './qemuHost'
 import { MIN_SYSBOX, sysboxNewEnough, sysboxVersion, versionText } from './sysboxVersion'
 
-/** The privileged runtime that was removed: a name left in .env counts for nothing */
-const REMOVED_RUNTIME = 'dind'
+// What ALLOWED_RUNTIMES says needs no Docker: allowedRuntimes.ts
+export { allowedRuntimes, DEFAULT_ALLOWED_RUNTIMES, runtimeAllowed } from './allowedRuntimes'
+
 let installed: Promise<string[]> | null = null
 const hostRuntimes = () => (installed ??= dockerRuntimes().catch(() => []))
 
@@ -36,8 +38,7 @@ export function ociRuntimeOf(name: string): string | null {
 
 /** qemu on a host it is not for: not Docker Desktop for Windows, and ALLOWED_RUNTIMES does not name it (`all` does not count, nor does the default list: only a value the operator set). */
 export async function qemuWrongHost(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
-  const named = (env.ALLOWED_RUNTIMES ?? '').split(',').some(s => s.trim().toLowerCase() === 'qemu')
-  return !named && !(await onDockerDesktopWindows())
+  return !qemuNamed(env) && !(await onDockerDesktopWindows())
 }
 
 /** Why this runtime cannot run on this host, or null: its OCI runtime is not in Docker, or its version is too old for the sandbox image. */
@@ -67,21 +68,4 @@ export async function runtimeMissing(name: string, env: NodeJS.ProcessEnv = proc
     return version && !kataNewEnough(version) ? `kata ${versionText(version)} on this host is too old: the sandbox image needs ${versionText(MIN_KATA)} or newer, upgrade Kata` : null
   }
   return null
-}
-
-/** Without ALLOWED_RUNTIMES: sysbox, its VM (sysbox-vm, no Docker), and qemu (which runtimeMissing refuses off Docker Desktop for Windows). */
-export const DEFAULT_ALLOWED_RUNTIMES = ['sysbox', 'qemu', 'sysbox-vm']
-
-/** ALLOWED_RUNTIMES: the runtimes new sandboxes may use (comma list, case-insensitive; empty: sysbox, qemu and sysbox-vm), or null = all of them (`all`). */
-export function allowedRuntimes(env: NodeJS.ProcessEnv = process.env): string[] | null {
-  const list = (env.ALLOWED_RUNTIMES ?? '').split(',').map(s => s.trim().toLowerCase()).filter(s => s && s !== REMOVED_RUNTIME)
-  if (list.includes('all')) return null
-  return list.length ? list : DEFAULT_ALLOWED_RUNTIMES
-}
-
-/** Whether new sandboxes may use this runtime (existing ones keep running whatever it says). */
-export function runtimeAllowed(name: string, env: NodeJS.ProcessEnv = process.env): boolean {
-  if (name.toLowerCase() === REMOVED_RUNTIME) return false
-  const allowed = allowedRuntimes(env)
-  return !allowed || allowed.includes(name.toLowerCase())
 }

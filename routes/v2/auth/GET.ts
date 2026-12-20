@@ -1,3 +1,4 @@
+import { systemCaller } from '../../../services/executor'
 import { issueToken, verifyPassword } from '../../../services/registryAuth'
 import { grantFor, publicPullOn, type Who } from '../../../services/registryAccess'
 import { registryHashOf } from '../../../services/registryPasswords'
@@ -76,7 +77,7 @@ export default audited('GET v2/auth', async (req: Request): Promise<Response> =>
     who = found.who
     actor = found.actor
   }
-  const sandboxes = who.kind === 'owner' ? await sandboxService.listSandboxStates() : []
+  const sandboxes = who.kind === 'owner' ? await sandboxService.listSandboxStates(systemCaller('access')) : []
   const publicPull = publicPullOn()
   // Anonymous pull per repo: every version scanned and clean, and nothing in the registry p9m has not scanned
   const repos = [...new Set(scope.split(' ').filter(s => s.startsWith('repository:')).map(s => s.split(':')[1]))]

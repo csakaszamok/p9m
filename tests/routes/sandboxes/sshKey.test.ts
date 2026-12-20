@@ -4,7 +4,7 @@ vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 const owners: Record<string, string> = { 'p9m-a1': 'alice@example.com', 'p9m-b1': 'bob@example.com', 'p9m-old': 'alice@example.com' }
 vi.mock('../../../services/sandbox', () => ({
   sandboxService: {
-    getSandbox: vi.fn(async (name: string) => {
+    getSandbox: vi.fn(async (_caller: unknown, name: string) => {
       if (!owners[name]) throw new Error(`Sandbox not found: ${name}`)
       return { name, owner: owners[name], ssh: name !== 'p9m-old' }
     }),
@@ -15,6 +15,8 @@ vi.mock('../../../services/sandboxSsh', () => ({
   readGeneratedKey: vi.fn((n: string) => keys.get(n) ?? null),
   hasGeneratedKey: vi.fn((n: string) => keys.has(n)),
   sandboxHasSsh: vi.fn((n: string) => n !== 'p9m-old'),
+}))
+vi.mock('../../../services/executor/sshKeys', () => ({
   createGeneratedKey: vi.fn((n: string) => { if (keys.has(n)) throw new Error('exists'); keys.set(n, `PRIV-${n}`); return `PRIV-${n}` }),
 }))
 vi.mock('../../../services/tokens', () => ({

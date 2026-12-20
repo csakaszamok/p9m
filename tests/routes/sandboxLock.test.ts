@@ -24,7 +24,7 @@ vi.stubEnv('USER_HOST', 'off')
 const box = { name: 'p9m-a', owner: 'alice@example.com', status: 'exited', tunnel_urls: [] }
 vi.mock('../../services/sandbox', () => ({
   sandboxService: {
-    getSandbox: vi.fn(async (name: string) => { if (name !== 'p9m-a') throw new Error(`Sandbox not found: ${name}`); return box }),
+    getSandbox: vi.fn(async (_caller: unknown, name: string) => { if (name !== 'p9m-a') throw new Error(`Sandbox not found: ${name}`); return box }),
     listSandboxes: vi.fn(async () => [box]),
     startSandbox: vi.fn(),
   },
@@ -40,7 +40,8 @@ const egress = vi.hoisted(() => ({ migrateEgressOf: vi.fn(async (_name: string) 
 vi.mock('../../services/egress/migration', () => egress)
 vi.mock('../../services/lockWatch', () => ({ lockWatch: watch }))
 
-const { lockOf, lockView, setLock } = await import('../../services/lock')
+const { lockOf, lockView } = await import('../../services/lock')
+const { setLock } = await import('../../services/lockWrite')
 const { sandboxService } = await import('../../services/sandbox')
 const { createSession, SESSION_COOKIE } = await import('../../services/session')
 const lock = (await import('../../routes/sandboxes/[name]/lock/POST')).default
@@ -102,7 +103,7 @@ describe('POST and DELETE /sandboxes/:name/lock', () => {
   it('unlocking waits until a take-down under way has ended, and starts nothing', async () => {
     setLock('p9m-a', 'admin', 'admin')
     let go!: () => void
-    watch.settled.mockImplementation(() => new Promise<void>(r => { go = r }))
+    watch.settled.mockImplementationOnce(() => new Promise<void>(r => { go = r }))
     let done = false
     const res = api('DELETE', ADMIN).then(r => { done = true; return r })
     await vi.waitFor(() => expect(watch.settled).toHaveBeenCalledWith('p9m-a'))

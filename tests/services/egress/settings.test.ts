@@ -22,7 +22,7 @@ vi.spyOn(os, 'networkInterfaces').mockReturnValue({
 })
 
 const { settings, settingsProblem, writeSettings, policyOf, BASE_LIST, _resetSettingsForTests } = await import('../../../services/egress/settings')
-const { writeState } = await import('../../../services/egress/state')
+const { writeState } = await import('../../../services/executor/egressFiles')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 const { METADATA_RANGE, parseTarget } = await import('../../../services/egress/addresses')
 const { decide } = await import('../../../services/egress/decide')

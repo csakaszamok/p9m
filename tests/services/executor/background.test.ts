@@ -1,0 +1,40 @@
+import { describe, it, expect, vi } from 'vitest'
+
+const order: string[] = []
+const step = (name: string) => vi.fn(async () => { order.push(name) })
+vi.mock('../../../services/pathMigration', () => ({ migrateHostPaths: step('paths') }))
+vi.mock('../../../services/appsDomainMigration', () => ({ migrateAppsDomain: step('apps-domain') }))
+vi.mock('../../../services/mountMigration', () => ({ migrateReadOnlyMounts: step('mounts') }))
+vi.mock('../../../services/networkMigration', () => ({ migrateIsolatedNetwork: vi.fn(async () => { order.push('network'); throw new Error('no network') }) }))
+vi.mock('../../../services/egress/migration', () => ({ migrateEgress: step('egress') }))
+vi.mock('../../../services/imageMigration', () => ({ migrateSandboxImage: step('image'), reconcileSleepPrune: step('sleep-prune') }))
+vi.mock('../../../services/logMigration', () => ({ migrateLogLimits: step('logs') }))
+vi.mock('../../../services/uploadTimeoutMigration', () => ({ migrateVhostTimeout: step('timeout') }))
+vi.mock('../../../services/backup/run', () => ({
+  recoverBackups: vi.fn(async (around: () => Promise<unknown>) => { order.push('recover begins'); await around(); order.push('recover ends') }),
+}))
+vi.mock('../../../services/backup/scheduler', () => ({ startBackupScheduler: vi.fn(() => { order.push('backup scheduler') }) }))
+vi.mock('../../../services/registryGc', () => ({ startRegistryGc: vi.fn(() => { order.push('registry gc') }) }))
+vi.mock('../../../services/diskSampler', () => ({ startDiskSampler: vi.fn(() => { order.push('disk sampler') }) }))
+vi.mock('../../../services/usageSampler', () => ({ startUsageSampler: vi.fn((ms: number) => { order.push(`usage sampler ${ms}`) }) }))
+vi.mock('../../../services/socketMounts', () => ({ projectContainers: vi.fn(async () => []), directSocketWarning: () => null, ownSocketWarning: () => null }))
+vi.mock('../../../services/leftoverDind', () => ({ leftoverDindSandboxes: () => [] }))
+vi.mock('../../../services/hostInfo', () => ({ hostInfo: vi.fn(async () => ({ defaultRuntime: 'sysbox-runc', runtimeMissing: null, desktopWindows: false, kvm: null })) }))
+
+const { startExecutorBackground } = await import('../../../services/executor/background')
+
+describe('startExecutorBackground', () => {
+  it('samplers and the clean-up at once; the migrations only once the firewall answered, in order, one failure not stopping the rest; backups last', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    let answer!: () => void
+    const egressReady = new Promise<void>(r => { answer = r })
+    startExecutorBackground({ egressReady })
+    await new Promise(r => setTimeout(r, 20))
+    expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'registry gc', 'recover begins'])
+    answer()
+    await vi.waitFor(() => expect(order).toContain('backup scheduler'))
+    expect(order.slice(4)).toEqual(['paths', 'apps-domain', 'mounts', 'network', 'egress', 'image', 'sleep-prune', 'logs', 'timeout', 'recover ends', 'backup scheduler'])
+    expect(console.error).toHaveBeenCalledWith('[network] migration failed:', expect.any(Error))
+  })
+})

@@ -1,0 +1,54 @@
+/**
+ * Which side each module belongs to, once the executor is a process of its own: data for the import test
+ * (tests/services/executor/boundary.test.ts). Paths from the repository's root; * is anything but a slash, ** anything.
+ */
+
+/** Reached only through services/executor: Docker, compose, and what writes a sandbox's folder or the backups */
+export const EXECUTOR_ONLY = [
+  'services/docker.ts', 'services/dockerClient.ts', 'services/diskFree.ts', 'services/defaultRuntime.ts', 'services/qemuHost.ts', 'services/compose.ts', 'services/project.ts', 'services/cgroupUsage.ts', 'services/usageSampler.ts',
+  'services/registryGc.ts', 'services/kataVersion.ts', 'services/sysboxVersion.ts', 'services/healthcheckCompat.ts',
+  'services/sandboxSubnet.ts', 'services/removing.ts', 'services/sleepPrune.ts', 'services/startClaim.ts', 'services/socketMounts.ts', 'services/*Migration.ts',
+  'services/egress/migration.ts', 'services/egress/beforeStart.ts', 'services/egress/dropped.ts',
+  'services/backup/restic.ts', 'services/backup/run.ts', 'services/backup/restore.ts', 'services/backup/serverRestore.ts',
+  'services/backup/scheduler.ts', 'services/backup/upkeep.ts', 'services/backup/requests.ts', 'services/backup/claim.ts',
+  'services/holdWrite.ts', 'services/lockWrite.ts', 'services/backup/stateWrite.ts', 'services/diskSampler.ts',
+]
+
+/** Modules both sides use: what the web may import of each (it reads); the rest changes something */
+export const MIXED_READS: Record<string, string[]> = {
+  'services/appNames.ts': ['parseGrant', 'grantCovers', 'grantProblem', 'validateGrants', 'nameTakenByGrant', 'readGrantsFrom', 'readGrants',
+    'allGrants', 'shortHostTarget', 'alsoHosts', 'grantContextFor', 'inactiveGrants', 'allActiveGrants', 'activeGrants'],
+  'services/declaredPorts.ts': ['validatePorts', 'readPorts', 'portsOfText', 'frpcInclude', 'declaredContainers', 'LABELS_SANDBOX'],
+  'services/diskUsage.ts': ['diskDefault', 'diskPaths', 'diskLimitOf', 'withDiskLimit'],
+  'services/egress/state.ts': ['stateOf', 'cachedState', 'parseState', 'forCopy', 'EGRESS_FILE', 'MOVE_FILE'],
+  'services/hold.ts': ['holdOf', 'holdIn', 'resumingOf', 'resumingIn', 'HeldError', 'HOLD_FILE', 'NOTHING_HELD'],
+  'services/hostMounts.ts': ['cleanPath', 'parseHostMountRoots', 'hostMountRoots', 'underRoot', 'readMounts', 'ownTargets', 'validateMount',
+    'mountsOf', 'MountError', 'SYSTEM_DIRS', 'MOUNTS_LABEL'],
+  'services/lock.ts': ['lockOf', 'lockIn', 'lockView', 'lockedNames', 'LockedError', 'LOCK_FILE'],
+  'services/resourceSettings.ts': ['runtimeOf', 'limitsOf'],
+  'services/sandboxFs.ts': ['readSandboxFile', 'readSandboxFileIfAny'],
+  'services/sleepSettings.ts': ['normalizeIdleTimeout', 'normalizeDeepSleepAfter', 'sleepLimitError', 'cappedSleepDefault', 'sessionDurationOf',
+    'composePathOf', 'readSleepSettings', 'withSleepSettings', 'validateSleepSettings', 'sleepSettingsOf', 'composeDeepSleepAfter'],
+}
+
+/** Never in the executor: what needs a network, or the web's own secrets */
+export const WEB_ONLY = [
+  'services/appLinks.ts', 'services/appProbe.ts', 'services/repoInfo.ts', 'services/registryScans.ts',
+  'services/portainerToken.ts', 'services/tokens.ts', 'services/session.ts', 'services/oidc.ts', 'services/principal.ts',
+  'services/tcpGateway.ts', 'services/tcpRoutes.ts', 'services/loginGuard.ts', 'services/terminalServer.ts', 'services/wake.ts',
+  'services/egress/dns.ts', 'services/egress/server.ts', 'services/egress/seen.ts', 'services/audit/syslog.ts', 'services/ui/**',
+  // The Hub but its settings (hub/config.ts reads only the environment)
+  'services/hub/appStart.ts', 'services/hub/apps.ts', 'services/hub/feed.ts', 'services/hub/feedKey.ts', 'services/hub/images.ts', 'services/hub/list.ts', 'services/hub/names.ts', 'services/hub/page.ts', 'services/hub/router.ts', 'services/hub/session.ts', 'services/hub/votes.ts',
+]
+
+/** What the web may import of services/executor (background.ts: until the executor has its own entry point) */
+export const DOORS = ['services/executor/index.ts', 'services/executor/ops.ts', 'services/executor/types.ts', 'services/executor/background.ts']
+
+/** The packages the executor may use besides Node's own */
+export const EXECUTOR_PACKAGES = ['js-yaml', 'node-forge', 'dockerode', 'croner', 'bcryptjs']
+
+/** Packages that reach Docker or the host, and the web's modules that may use them (a sandbox's own Docker; reading the audit log) */
+export const WEB_PACKAGES: Record<string, string[]> = {
+  dockerode: ['services/innerDocker.ts'],
+  child_process: ['services/audit/verify.ts'],
+}

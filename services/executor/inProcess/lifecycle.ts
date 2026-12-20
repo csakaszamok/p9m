@@ -1,0 +1,29 @@
+import type { Handler } from '../ops'
+
+const ops = async () => (await import('../sandboxOps')).sandboxOps
+
+const start: Handler<'sandbox.start'> = async (_caller, { name, sleep, unlessUnderWay }) =>
+  (await ops()).startSandbox(name, { ...(sleep ? { sleep } : {}), ...(unlessUnderWay ? { unlessUnderWay } : {}) })
+const stop: Handler<'sandbox.stop'> = async (_caller, { name }) => (await ops()).stopSandbox(name)
+const restart: Handler<'sandbox.restart'> = async (_caller, { name }) => (await ops()).restartSandbox(name)
+const resume: Handler<'sandbox.resume'> = async (_caller, { name }) => (await ops()).resumeSandbox(name)
+const deepSleep: Handler<'sandbox.deepSleep'> = async (_caller, { name, ifDue }) => {
+  const { deepSleepIfDue, deepSleepNow } = await import('../takeDown')
+  await (ifDue ? deepSleepIfDue(name) : deepSleepNow(name))
+}
+const wake: Handler<'sandbox.wake'> = async (_caller, { name }) => (await ops()).wakeSandbox(name)
+const wakeEnded: Handler<'sandbox.wakeEnded'> = async (_caller, { name }) => (await ops()).wakeEnded(name)
+
+const create: Handler<'sandbox.create'> = async (_caller, args) => (await ops()).createSandbox(args)
+const created: Handler<'sandbox.created'> = async (_caller, { name, ms }) => (await ops()).noteCreatedIn(name, ms)
+const remove: Handler<'sandbox.remove'> = async (_caller, { name, archive }) => {
+  if (archive) return (await ops()).archiveSandbox(name)
+  await (await ops()).discardSandbox(name)
+  return { archiveDir: '', archived: false }
+}
+
+export const lifecycle = {
+  'sandbox.create': create, 'sandbox.created': created, 'sandbox.remove': remove,
+  'sandbox.start': start, 'sandbox.stop': stop, 'sandbox.restart': restart, 'sandbox.resume': resume,
+  'sandbox.deepSleep': deepSleep, 'sandbox.wake': wake, 'sandbox.wakeEnded': wakeEnded,
+}

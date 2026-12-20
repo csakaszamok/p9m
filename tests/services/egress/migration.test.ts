@@ -56,8 +56,8 @@ vi.mock('../../../services/docker', () => ({
 vi.mock('../../../services/wake', () => ({ markWoken: vi.fn(), primeSablierSession: vi.fn().mockResolvedValue(true), isCreating: vi.fn(() => false) }))
 vi.mock('../../../services/sleepPrune', async orig => ({ ...await orig<typeof import('../../../services/sleepPrune')>(), keepLastPrune: vi.fn(async (n: string) => { steps.push(`keep-prune:${n}`) }) }))
 // The real one, unless a test makes it fail
-vi.mock('../../../services/egress/gateways', async orig => {
-  const real = await orig<typeof import('../../../services/egress/gateways')>()
+vi.mock('../../../services/executor/egressFiles', async orig => {
+  const real = await orig<typeof import('../../../services/executor/egressFiles')>()
   return { ...real, applyMode: vi.fn(real.applyMode) }
 })
 let sysbox: number[] | null = [0, 7, 1]
@@ -65,8 +65,9 @@ vi.mock('../../../services/sysboxVersion', async orig => ({ ...await orig<typeof
 vi.mock('../../../services/kataVersion', async orig => ({ ...await orig<typeof import('../../../services/kataVersion')>(), kataVersion: vi.fn(async () => [4, 3, 1]) }))
 
 const m = await import('../../../services/egress/migration')
-const { setEgressAddress, forgetGateways, applyMode } = await import('../../../services/egress/gateways')
-const { stateOf, writeState, EGRESS_FILE, MOVE_FILE } = await import('../../../services/egress/state')
+const { setEgressAddress, forgetGateways } = await import('../../../services/egress/gateways')
+const { stateOf, EGRESS_FILE, MOVE_FILE } = await import('../../../services/egress/state')
+const { applyMode, writeState } = await import('../../../services/executor/egressFiles')
 const { hasGateway } = await import('../../../services/egress/compose')
 const { EGRESS_IMAGE } = await import('../../../services/egress/image')
 const { egressView } = await import('../../../services/egress/view')
@@ -77,7 +78,7 @@ const { subnetsInCompose } = await import('../../../services/subnetPool')
 const { composeUp, composeDown } = await import('../../../services/compose')
 const { projectContainers } = await import('../../../services/docker')
 const { claimStart, startInProgress } = await import('../../../services/startClaim')
-const { setLock } = await import('../../../services/lock')
+const { setLock } = await import('../../../services/lockWrite')
 const { dockerSubnets } = await import('../../../services/docker')
 const { markWoken, isCreating } = await import('../../../services/wake')
 const { removeOnce } = await import('../../../services/removing')

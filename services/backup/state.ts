@@ -1,7 +1,6 @@
 import fs from 'fs'
 import crypto from 'node:crypto'
-import { writeFileAtomic } from '../atomicWrite'
-import { readSandboxFile, writeSandboxFileAtomic } from '../sandboxFs'
+import { readSandboxFile } from '../sandboxFs'
 import { sandboxDir } from '../sandboxPaths'
 import type { Snapshot } from './restic'
 import type { Schedule } from './schedule'
@@ -76,34 +75,6 @@ export function backupState(name: string): BackupState | null {
   }
 }
 
-function write(name: string, state: BackupState): void {
-  const dir = sandboxDir(name)
-  if (!dir) throw new Error(`Sandbox not found: ${name}`)
-  writeSandboxFileAtomic(dir, STATE_FILE, JSON.stringify(state, null, 2), 0o600)
-}
-
-/** The first one, when backups are turned on. */
-export function writeBackupState(name: string, state: BackupState): void {
-  if (backupState(name)) throw new Error(`${name} has its backups set up already`)
-  write(name, state)
-}
-
-export function updateBackupState(name: string, change: (s: BackupState) => BackupState): BackupState {
-  const before = backupState(name)
-  if (!before) throw new Error(`Backups were never turned on for ${name}`)
-  const after = change(before)
-  write(name, after)
-  return after
-}
-
-/** The same, if it is still the sandbox with this id: another may have taken its name. */
-export function changeBackupState(name: string, backupId: string, change: (s: BackupState) => BackupState): BackupState {
-  return updateBackupState(name, s => {
-    if (s.backupId !== backupId) throw new Error(`${name} is another sandbox now`)
-    return change(s)
-  })
-}
-
 export const addUnwanted = (s: BackupState, ids: string[]): BackupState => ids.length ? { ...s, unwanted: [...new Set([...s.unwanted ?? [], ...ids])] } : s
 export function dropUnwanted(s: BackupState, ids: string[]): BackupState {
   const { unwanted = [], ...rest } = s
@@ -144,7 +115,7 @@ export function newBackupState(schedule: Schedule, now = new Date()): BackupStat
 /** A sandbox Purgatorium deleted and whose backups are still kept. */
 export interface DeletedSandbox { backupId: string; name: string; owner: string; runtime: string; deletedAt: string; backups: BackupEntry[]; lastRestore?: RestoreResult }
 
-const deletedFile = () => process.env.BACKUPS_DELETED_FILE ?? '/app/data/backups-deleted.json'
+export const deletedFile = () => process.env.BACKUPS_DELETED_FILE ?? '/app/data/backups-deleted.json'
 
 /** A damaged file is an error: taken for none, the next deletion would overwrite it. */
 export function deletedSandboxes(): DeletedSandbox[] {
@@ -156,18 +127,4 @@ export function deletedSandboxes(): DeletedSandbox[] {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw new Error(`data/backups-deleted.json cannot be read: ${err instanceof Error ? err.message : err}`)
   }
-}
-
-export function recordDeleted(d: DeletedSandbox): void {
-  writeFileAtomic(deletedFile(), JSON.stringify([...deletedSandboxes().filter(x => x.backupId !== d.backupId), d], null, 2))
-}
-
-export function changeDeleted(backupId: string, change: (d: DeletedSandbox) => DeletedSandbox): void {
-  writeFileAtomic(deletedFile(), JSON.stringify(deletedSandboxes().map(d => d.backupId === backupId ? change(d) : d), null, 2))
-}
-
-/** Its backups are gone. */
-export function forgetDeleted(backupId: string): void {
-  const all = deletedSandboxes(), left = all.filter(d => d.backupId !== backupId)
-  if (left.length < all.length) writeFileAtomic(deletedFile(), JSON.stringify(left, null, 2))
 }

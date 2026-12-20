@@ -27,7 +27,7 @@ export default audited('GET sandboxes/[name]/terminal', async (req: Request): Pr
   if (signedIn?.role !== 'admin' && !inConsole && onAdminHost(req)) return goTo(`${userUrl()}${here}`)
   // Not signed in: back here after sign-in, as /activate does
   if (!signedIn) return goTo('/login', cookieHeader(NEXT_COOKIE, signNext(here), 600))
-  const session = signedIn.role === 'admin' ? guiSession(req) : signedIn
+  const session = signedIn.role === 'admin' ? await guiSession(req) : signedIn
   if (session instanceof Response) return session
   let name: string
   try { name = decodeURIComponent(new URL(req.url).pathname.split('/')[2]) } catch { return html('<p>Sandbox not found.</p>', 404) }

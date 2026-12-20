@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import net from 'node:net'
 
 vi.mock('../../services/tcpNames', () => ({ publicTcpPorts: vi.fn() }))
-vi.mock('../../services/wake', () => ({ findSandboxDirByHost: vi.fn(), wakeInProgress: vi.fn(() => false) }))
+vi.mock('../../services/wake', () => ({ findSandboxDirByHost: vi.fn(), wakeInProgress: vi.fn(async () => false) }))
 vi.mock('../../services/docker', () => ({ getSandboxState: vi.fn() }))
 vi.mock('../../services/sandbox', () => ({ sandboxService: { startSandbox: vi.fn(async () => {}) } }))
 vi.mock('../../services/sandboxSsh', () => ({ sandboxHasSsh: vi.fn(() => true) }))
@@ -16,7 +16,6 @@ import { getSandboxState } from '../../services/docker'
 import { sandboxHasSsh } from '../../services/sandboxSsh'
 import { sandboxService } from '../../services/sandbox'
 import { tempAuditLog } from '../helpers/auditLog'
-import { claimStart } from '../../services/startClaim'
 
 const running = { name: 'p9m-shop', status: 'running', finishedAt: '', deepSleepAfter: '7d', staleNetwork: false, error: '' }
 async function listener(): Promise<{ port: number; close: () => void }> {
@@ -97,7 +96,7 @@ describe('resolveTcpHost', () => {
       return [{ host: 'shop-inner-db-port5432-tcp.lvh.me', port: l.port, privatePort: l.port }]
     })
     const target = await resolveTcpHost('shop-inner-db-port5432-tcp.lvh.me', { host: '127.0.0.1', retryMs: 50 })
-    expect(sandboxService.startSandbox).toHaveBeenCalledWith('p9m-shop', expect.anything())
+    expect(sandboxService.startSandbox).toHaveBeenCalledWith(expect.objectContaining({ task: 'tcp' }), 'p9m-shop', { unlessUnderWay: true })
     expect(target?.port).toBe(l!.port)
     l!.close()
   })
@@ -132,7 +131,7 @@ describe('resolveTcpHost under load and while waking', () => {
   it('does not start a sandbox the HTTP wake is already bringing up', async () => {
     const l = await listener()
     vi.mocked(getSandboxState).mockResolvedValue({ ...running, status: 'deep_sleep' } as never)
-    vi.mocked(wakeInProgress).mockReturnValue(true)
+    vi.mocked(wakeInProgress).mockResolvedValue(true)
     vi.mocked(publicTcpPorts).mockResolvedValue([{ host: 'shop-db-tcp.lvh.me', port: l.port, privatePort: l.port }])
     expect((await resolveTcpHost('shop-db-tcp.lvh.me', { host: '127.0.0.1', retryMs: 20 }))?.port).toBe(l.port)
     expect(sandboxService.startSandbox).not.toHaveBeenCalled()
@@ -185,7 +184,7 @@ describe('resolveDockerHost', () => {
   // Docker Desktop keeps every context connected and reconnects at once: waking on a connection woke the
   // sandbox again each time it went to sleep. Answered at once, without the wait.
   it('does not wake a sleeping sandbox', async () => {
-    vi.mocked(wakeInProgress).mockReturnValue(false) // an earlier test leaves it true
+    vi.mocked(wakeInProgress).mockResolvedValue(false) // an earlier test leaves it true
     vi.mocked(sandboxService.startSandbox).mockClear()
     vi.mocked(getSandboxState).mockResolvedValue({ name: 'p9m-shop', status: 'exited' } as never)
     const t0 = Date.now()
@@ -195,17 +194,17 @@ describe('resolveDockerHost', () => {
   })
   it('waits for a wake already under way (Wake in the UI, an app opened)', async () => {
     const l = await listener()
-    vi.mocked(wakeInProgress).mockReturnValue(true)
+    vi.mocked(wakeInProgress).mockResolvedValue(true)
     vi.mocked(getSandboxState).mockResolvedValue({ name: 'p9m-shop', status: 'exited' } as never)
     expect(await resolveDockerHost('shop-docker.lvh.me', { host: '127.0.0.1', port: l.port, deadlineMs: 2000 })).toEqual({ host: '127.0.0.1', port: l.port })
-    vi.mocked(wakeInProgress).mockReturnValue(false)
+    vi.mocked(wakeInProgress).mockResolvedValue(false)
     l.close()
   })
 })
 
 describe('sandbox.wake by a TCP or SSH connection', () => {
   let log: ReturnType<typeof tempAuditLog>
-  beforeEach(() => { log = tempAuditLog(); vi.mocked(wakeInProgress).mockReturnValue(false); vi.spyOn(console, 'log').mockImplementation(() => {}) })
+  beforeEach(() => { log = tempAuditLog(); vi.mocked(wakeInProgress).mockResolvedValue(false); vi.spyOn(console, 'log').mockImplementation(() => {}) })
   afterEach(() => { log.close(); vi.restoreAllMocks() })
 
   it('one event for ten connections at once, with the first one\'s address', async () => {
@@ -245,7 +244,7 @@ describe('sandbox.wake by a TCP or SSH connection', () => {
     vi.mocked(publicTcpPorts).mockResolvedValue([])
     await resolveTcpHost('shop-db-tcp.lvh.me', { deadlineMs: 50, retryMs: 10 })
     vi.mocked(getSandboxState).mockResolvedValue({ ...running, status: 'exited' })
-    vi.mocked(wakeInProgress).mockReturnValue(true)
+    vi.mocked(wakeInProgress).mockResolvedValue(true)
     await resolveTcpHost('shop-db-tcp.lvh.me', { deadlineMs: 50, retryMs: 10 })
     const evs = await log.events()
     expect(evs.map(e => e.outcome)).toEqual(['failed'])
@@ -267,10 +266,11 @@ describe('sandbox.wake by a TCP or SSH connection', () => {
   it("a start another path began (Wake in the panel, a web request): no second start, no event; one that finds it running: no event", async () => {
     vi.mocked(getSandboxState).mockResolvedValue({ ...running, status: 'exited' })
     vi.mocked(publicTcpPorts).mockResolvedValue([])
-    const claim = claimStart('p9m-shop')!
+    vi.mocked(sandboxService.startSandbox).mockResolvedValue('under_way')
     await resolveTcpHost('shop-db-tcp.lvh.me', { deadlineMs: 50, retryMs: 10, ip: '10.0.0.9' })
-    expect(sandboxService.startSandbox).not.toHaveBeenCalled()
-    claim.release()
+    expect(sandboxService.startSandbox).toHaveBeenCalledWith(expect.anything(), 'p9m-shop', { unlessUnderWay: true })
+    expect(await log.events()).toEqual([])
+    vi.mocked(sandboxService.startSandbox).mockClear()
     vi.mocked(sandboxService.startSandbox).mockResolvedValueOnce('running')
     await resolveTcpHost('shop-db-tcp.lvh.me', { deadlineMs: 50, retryMs: 10, ip: '10.0.0.9' })
     expect(sandboxService.startSandbox).toHaveBeenCalledTimes(1)

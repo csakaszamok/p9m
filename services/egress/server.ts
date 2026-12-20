@@ -8,10 +8,12 @@ import { normalName } from './addresses'
 import { decide, type Connection } from './decide'
 import { MAX_QUERY, answer, refused, truncated, udpLimit } from './dns'
 import { LOG_EVERY_S, PORTS } from './envoyConfig'
-import { egressNet, egressStartBegins, egressStartEnds, firewallOn, offBecause, sandboxAt } from './gateways'
+import { egressNet, egressStartBegins, egressStartEnds, egressStatus, firewallOn, offBecause, sandboxAt } from './gateways'
 import { egressEngineWarning, hostAddressesWarning } from '../configWarnings'
+import { executor, systemCaller } from '../executor'
 import { insideServer } from './inside'
 import { namesFor, noteConnection, noteRefused, rememberNames } from './seen'
+import { serverRanges } from './ranges'
 import { policyOf } from './settings'
 
 /**
@@ -438,8 +440,7 @@ const noSuchContainer = (err: unknown) => (err as { statusCode?: unknown } | nul
  */
 async function egressAddress(inspect: SelfInspect | undefined, ask: StartAsking): Promise<string | null | 'no-container' | 'unknown'> {
   const self = inspect ?? (async () => {
-    const [{ default: Dockerode }, { selfContainerId }] = await Promise.all([import('dockerode'), import('../selfContainer')])
-    return new Dockerode({ socketPath: '/var/run/docker.sock' }).getContainer(selfContainerId()).inspect()
+    return (await import('../hostInfo')).inspectWeb()
   })
   for (let attempt = 1; ; attempt++) {
     try {
@@ -478,7 +479,7 @@ export async function startEgressServer(opts: { inspect?: SelfInspect; serve?: (
     // the filter refuses), and the migration would take every sandbox down for nothing. Off for this run: nothing is
     // moved, made or taken down. An engine that cannot be asked is not taken for an old one: off would leave new
     // sandboxes open
-    const version = await within((opts.apiVersion ?? (async () => (await import('../docker')).engineApiVersion()))(), ask.timeoutMs).catch(() => '')
+    const version = await within((opts.apiVersion ?? (async () => (await (await import('../hostInfo')).hostInfo(systemCaller('egress'), ['apiVersion'])).apiVersion))(), ask.timeoutMs).catch(() => '')
     const old = egressEngineWarning(version)
     if (old) { console.warn(`[egress] ${old}`); why = offBecause.oldEngine(old); return }
     const address = await egressAddress(opts.inspect, ask)
@@ -508,5 +509,12 @@ export async function startEgressServer(opts: { inspect?: SelfInspect; serve?: (
     throw err
   } finally {
     egressStartEnds(end, why)
+    // The ranges before the status: what is made once it is active goes by them
+    try {
+      await executor().call(systemCaller('egress'), 'egress.setRanges', serverRanges())
+      await executor().call(systemCaller('egress'), 'egress.ready', { status: egressStatus() })
+    } catch (err) {
+      console.error(`[egress] the executor could not be told of the firewall (${err instanceof Error ? err.message : err}): no sandbox is made and none is moved until Purgatorium is restarted`)
+    }
   }
 }

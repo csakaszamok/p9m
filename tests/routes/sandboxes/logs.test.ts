@@ -4,7 +4,7 @@ import { PassThrough } from 'stream'
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.mock('../../../services/sandbox', () => ({
   sandboxService: {
-    getSandbox: vi.fn(async (n: string) => {
+    getSandbox: vi.fn(async (_caller: unknown, n: string) => {
       if (n === 'p9m-a') return { name: n, owner: 'u@example.com', status: 'running' }
       if (n === 'p9m-zz') return { name: n, owner: 'u@example.com', status: 'deep_sleep' }
       if (n === 'p9m-b') return { name: n, owner: 'other@example.com', status: 'running' }

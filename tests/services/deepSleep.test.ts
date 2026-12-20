@@ -4,6 +4,8 @@ vi.mock('../../services/docker', () => ({
   listManagedContainers: vi.fn(),
   getSandboxState: vi.fn()
 }))
+vi.mock('../../services/executor/busy', async orig => ({ ...(await orig<typeof import('../../services/executor/busy')>()), busyOf: vi.fn(async () => undefined) }))
+vi.mock('../../services/deepSleeping', () => ({ deepSleepingSandboxes: () => [], deepSleepMeta: () => null }))
 vi.mock('../../services/compose', () => ({ composeDown: vi.fn().mockResolvedValue(undefined), composeStop: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../../services/project', () => ({
   removeProjectContainers: vi.fn().mockResolvedValue(undefined),
@@ -19,7 +21,10 @@ vi.mock('fs', async (orig) => {
   return { ...mocked, default: mocked }
 })
 
-import { isDeepSleepDue, runDeepSleepOnce, deepSleepIntervalMs, deepSleepNow, type SandboxStateLike } from '../../services/deepSleep'
+import { runDeepSleepOnce, deepSleepIntervalMs } from '../../services/deepSleep'
+import { isDeepSleepDue } from '../../services/deepSleepDue'
+import { deepSleepNow } from '../../services/executor/takeDown'
+import type { SandboxState } from '../../services/executor/types'
 import { listManagedContainers, getSandboxState } from '../../services/docker'
 import { composeDown, composeStop } from '../../services/compose'
 import { nudgeTraefik, removeProjectContainers } from '../../services/project'
@@ -28,7 +33,7 @@ import { rememberLastRunning } from '../../services/lastRunning'
 import { keepLastPrune } from '../../services/sleepPrune'
 
 const NOW = new Date('2026-10-10T12:00:00Z')
-const state = (over: Partial<SandboxStateLike> = {}): SandboxStateLike => ({
+const state = (over: Partial<SandboxState> = {}): SandboxState => ({
   name: 'p9m-a', status: 'exited', finishedAt: '2026-10-03T12:00:00Z', deepSleepAfter: '7d', staleNetwork: false, error: '', ...over
 })
 const meta = (name: string) => sandboxMeta({ name, status: 'exited' })
@@ -167,7 +172,7 @@ describe('deep sleep remembers when the sandbox last ran', () => {
 
 // A container recreated while asleep (a migration) and never started: status "created", no FinishedAt
 describe('isDeepSleepDue: recreated, never started', () => {
-  const created = (over: Partial<SandboxStateLike> = {}) => state({ status: 'created', finishedAt: '0001-01-01T00:00:00Z', createdAt: '2026-10-03T12:00:00Z', ...over })
+  const created = (over: Partial<SandboxState> = {}) => state({ status: 'created', finishedAt: '0001-01-01T00:00:00Z', createdAt: '2026-10-03T12:00:00Z', ...over })
   it('counts from when the container was created', () => {
     expect(isDeepSleepDue(created(), NOW)).toBe(true)
     expect(isDeepSleepDue(created({ createdAt: '2026-10-03T12:00:01Z' }), NOW)).toBe(false)

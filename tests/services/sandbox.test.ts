@@ -1,6 +1,17 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { sandboxMeta } from '../helpers/sandboxMeta'
 
+const ADMIN = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
+/** A create with its parameters in a row, as many as a test needs */
+const createSandbox = (rawName: string, innerStack = true, idleTimeout?: string, deepSleepAfter?: string, owner = 'admin', template?: string, runtime?: string, sshKeys?: string[], limits?: { cpus: number; memory: number }) =>
+  sandboxService.createSandbox(ADMIN, { rawName, innerStack, idleTimeout, deepSleepAfter, owner, template, runtime, sshKeys, limits })
+
+// Real certificates, made once for the whole file: an RSA key takes a second or more, and what is in them is tls.test.ts's
+vi.mock('../../services/tls', async orig => {
+  const real = await orig<typeof import('../../services/tls')>()
+  let made: ReturnType<typeof real.generateCertBundle> | undefined
+  return { ...real, generateCertBundle: (...args: Parameters<typeof real.generateCertBundle>) => made ??= real.generateCertBundle(...args) }
+})
 vi.mock('../../services/docker', () => ({
   listManagedContainers: vi.fn().mockResolvedValue([]),
   resolveHostSandboxesDir: vi.fn().mockResolvedValue('/host/opt/sandboxes'),
@@ -8,12 +19,13 @@ vi.mock('../../services/docker', () => ({
   getContainerStatus: vi.fn().mockResolvedValue('running'),
   engineApiVersion: vi.fn().mockResolvedValue('1.48'),
   execRun: vi.fn(),
-  justStarted: vi.fn().mockResolvedValue(false),
+  listedSandboxState: vi.fn(async () => null),
   dockerSubnets: vi.fn(async () => [])
 }))
 
 vi.mock('../../services/compose', () => ({
   composeUp: vi.fn().mockResolvedValue(undefined),
+  startUnderWay: vi.fn(() => false),
   composeUpInner: vi.fn().mockResolvedValue(undefined),
   composeStop: vi.fn().mockResolvedValue(undefined),
   composeStart: vi.fn().mockResolvedValue(undefined),
@@ -21,14 +33,14 @@ vi.mock('../../services/compose', () => ({
 }))
 
 // Opening the Sablier session needs Traefik; here only that it is asked for
-// markCreating as the real one: a name being created is refused a second time until creatingDone
-const creating = vi.hoisted(() => new Set<string>())
 vi.mock('../../services/wake', () => ({
-  primeSablierSession: vi.fn(async () => {}), markWoken: vi.fn(), cancelSablierPrime: vi.fn(async () => {}), sablierStopDone: vi.fn(),
-  markCreating: vi.fn((n: string) => creating.has(n) ? false : (creating.add(n), true)),
-  creatingDone: vi.fn((n: string) => { creating.delete(n) }),
-  isCreating: vi.fn((n: string) => creating.has(n)),
+  primeSablierSession: vi.fn(async () => {}), cancelSablierPrime: vi.fn(async () => {}), sablierStopDone: vi.fn(),
 }))
+// As the real ones, told when they are called
+vi.mock('../../services/executor/busy', async orig => {
+  const real = await orig<typeof import('../../services/executor/busy')>()
+  return { ...real, markWoken: vi.fn(), markCreating: vi.fn(real.markCreating), creatingDone: vi.fn(real.creatingDone) }
+})
 let slot: unknown = { ok: true, release: () => {} }
 vi.mock('../../services/quota', () => ({ reserveWake: vi.fn(async () => slot) }))
 // The 127.0.0.1 filter is tested in appLinks.test; here frps' answer passes through
@@ -37,7 +49,7 @@ vi.mock('../../services/appLinks', async orig => {
   return { ...real, appLinks: vi.fn(async (n: string, _d?: unknown, seen?: string[]) => (seen ?? await real.frpsDomains(n)).map(url => ({ url, port: 0 }))) }
 })
 vi.mock('../../services/appNames', async orig => ({ ...(await orig<typeof import('../../services/appNames')>()), allGrants: vi.fn(() => []) }))
-vi.mock('../../services/sandboxSsh', () => ({ writeAuthorizedKeys: vi.fn(() => 0), createGeneratedKey: vi.fn(() => '-----BEGIN OPENSSH PRIVATE KEY-----\nx\n') }))
+vi.mock('../../services/executor/sshKeys', () => ({ writeAuthorizedKeys: vi.fn(() => 0), createGeneratedKey: vi.fn(() => '-----BEGIN OPENSSH PRIVATE KEY-----\nx\n') }))
 vi.mock('../../services/sshKeys', () => ({ sshKeysOf: vi.fn(() => []) }))
 // volumeExcludes as it is: what an archive leaves out is part of what these tests check
 vi.mock('../../services/project', async (orig) => ({
@@ -93,10 +105,9 @@ vi.mock('../../services/egress/gateways', async orig => ({
   egressStatusSettled: vi.fn(async () => (await import('../../services/egress/gateways')).egressActive() ? 'active' : 'off'),
   egressNet: vi.fn(() => ({ subnet: '10.214.0.0/16', via: '10.214.0.1', purgatorium: '10.214.0.2', warnings: [] })),
   freeEgressIp: vi.fn(() => '10.214.1.0'),
-  applyMode: vi.fn(async () => {}),
   forgetGateways: vi.fn(),
 }))
-vi.mock('../../services/egress/state', async orig => ({ ...(await orig<typeof import('../../services/egress/state')>()), writeState: vi.fn() }))
+vi.mock('../../services/executor/egressFiles', () => ({ writeState: vi.fn(), applyMode: vi.fn(async () => {}) }))
 vi.mock('../../services/egress/settings', async orig => ({ ...(await orig<typeof import('../../services/egress/settings')>()), settings: vi.fn(() => ({ base: [], never: [], newMode: 'block', ownersMayMonitor: true })) }))
 vi.mock('../../services/egress/seen', () => ({ forget: vi.fn() }))
 vi.mock('../../services/egress/beforeStart', () => ({ envoyBeforeStart: vi.fn(async () => {}) }))
@@ -105,18 +116,22 @@ vi.mock('../../services/tokens', () => ({ forgetSandbox: vi.fn() }))
 vi.mock('../../services/sleptByHand', () => ({ markSleptByHand: vi.fn() }))
 // Its backups: whether one runs, and what there is (tests/services/backup)
 vi.mock('../../services/backup/run', () => ({ cancelBackup: vi.fn(async () => {}) }))
-vi.mock('../../services/backup/state', () => ({ backupState: vi.fn(() => null), recordDeleted: vi.fn(), STATE_FILE: 'backup.json', MANIFEST_FILE: 'backup-manifest.json' }))
+vi.mock('../../services/backup/state', () => ({ backupState: vi.fn(() => null), STATE_FILE: 'backup.json', MANIFEST_FILE: 'backup-manifest.json' }))
+vi.mock('../../services/backup/stateWrite', () => ({ recordDeleted: vi.fn() }))
 
 import { cancelBackup } from '../../services/backup/run'
-import { backupState, recordDeleted } from '../../services/backup/state'
+import { backupState } from '../../services/backup/state'
+import { recordDeleted } from '../../services/backup/stateWrite'
 import { forgetSandbox } from '../../services/tokens'
-import { sandboxService, daemonJson, COREFILE, GATEWAY_COREFILE } from '../../services/sandbox'
-import { measureOnce, diskDefault } from '../../services/diskUsage'
+import { sandboxService } from '../../services/sandbox'
+import { sandboxOps, daemonJson, COREFILE, GATEWAY_COREFILE } from '../../services/executor/sandboxOps'
+import { diskDefault } from '../../services/diskUsage'
+import { measureOnce } from '../../services/diskSampler'
 import { isRemoving } from '../../services/removing'
 const realFs = await vi.importActual<typeof import('fs')>('fs')
 import { listManagedContainers, dockerSubnets } from '../../services/docker'
 import { primeSablierSession, cancelSablierPrime, sablierStopDone } from '../../services/wake'
-import { writeAuthorizedKeys } from '../../services/sandboxSsh'
+import { writeAuthorizedKeys } from '../../services/executor/sshKeys'
 import { allGrants } from '../../services/appNames'
 import { composeUp, composeUpInner, composeDown, composeStart, composeStop } from '../../services/compose'
 import { listProjectVolumes, exportVolume, removeVolume, stopProjectContainers, removeProjectContainers } from '../../services/project'
@@ -125,8 +140,8 @@ import yaml from 'js-yaml'
 import { ownerDirName, sandboxDir, forgetSandboxDir } from '../../services/sandboxPaths'
 import { copySandboxDir, copySandboxFiles } from '../../services/sandboxFs'
 import { runAuditCall } from '../../services/audit/context'
-import { egressActive, egressStatusSettled, freeEgressIp, applyMode, forgetGateways } from '../../services/egress/gateways'
-import { writeState } from '../../services/egress/state'
+import { egressActive, egressStatusSettled, freeEgressIp, forgetGateways } from '../../services/egress/gateways'
+import { applyMode, writeState } from '../../services/executor/egressFiles'
 import { settings as egressSettings } from '../../services/egress/settings'
 import { forget as forgetSeen } from '../../services/egress/seen'
 import { withoutGateway, type ComposeDoc } from '../../services/egress/compose'
@@ -145,7 +160,7 @@ describe('sandbox service', () => {
   })
 
   it('creates a sandbox and returns certs + extras', async () => {
-    const result = await sandboxService.createSandbox('u1', true, undefined, undefined, 'admin', 'starter')
+    const result = await createSandbox('u1', true, undefined, undefined, 'admin', 'starter')
     expect(result.name).toBe('p9m-u1')
     expect(result.docker_host).toBe('')
     expect(result.ca_cert).toMatch(/BEGIN CERTIFICATE/)
@@ -158,15 +173,18 @@ describe('sandbox service', () => {
 
   // How long it took, for its Details (Created in): the time the log's "[create] … ready in" line gives
   it('keeps how long the create took in the sandbox directory', async () => {
+    const noted = vi.spyOn(sandboxOps, 'noteCreatedIn')
+    await createSandbox('u1t', true, undefined, undefined, 'admin', 'starter')
+    expect(noted).toHaveBeenCalledExactlyOnceWith('p9m-u1t', expect.any(Number))
+    noted.mockRestore()
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('u1t', true, undefined, undefined, 'admin', 'starter')
-    const call = vi.mocked(fs.writeFileSync).mock.calls.find(c => String(c[0]).endsWith('/p9m-u1t/created-in'))
-    expect(call).toBeTruthy()
-    expect(String(call![1])).toMatch(/^\d+\n$/)
+    vi.mocked(sandboxDir).mockReturnValueOnce('/opt/sandboxes/admin/p9m-u1t')
+    await sandboxOps.noteCreatedIn('p9m-u1t', 42400.4)
+    expect(fs.writeFileSync).toHaveBeenCalledExactlyOnceWith('/opt/sandboxes/admin/p9m-u1t/created-in', '42400\n')
   }, 60000)
 
   it('the portainer template returns its address and password', async () => {
-    const result = await sandboxService.createSandbox('u1p', true, undefined, undefined, 'admin', 'portainer')
+    const result = await createSandbox('u1p', true, undefined, undefined, 'admin', 'portainer')
     expect(result.extras.portainer_password).toBeTruthy()
     expect(result.extras.portainer_url).toBeTruthy()
   }, 60000)
@@ -182,7 +200,7 @@ describe('sandbox service', () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {
       let done = false
-      const pending = sandboxService.createSandbox('u3', true, undefined, undefined, 'admin', 'starter').finally(() => { done = true })
+      const pending = createSandbox('u3', true, undefined, undefined, 'admin', 'starter').finally(() => { done = true })
       while (!done) await vi.advanceTimersByTimeAsync(3000)
       const result = await pending
       expect(result.tunnel_urls).toEqual(['p9m-u3-inner-http-echo-port5678.my.local'])
@@ -194,8 +212,8 @@ describe('sandbox service', () => {
   // Two users at once with one name: both passed "does it exist" before either made its directory, and both went on
   it('the same name twice at once: one is created, the other refused', async () => {
     const both = await Promise.allSettled([
-      sandboxService.createSandbox('twin', true, undefined, undefined, 'ann@example.com'),
-      sandboxService.createSandbox('twin', true, undefined, undefined, 'bob@example.com'),
+      createSandbox('twin', true, undefined, undefined, 'ann@example.com'),
+      createSandbox('twin', true, undefined, undefined, 'bob@example.com'),
     ])
     expect(both.map(r => r.status).sort()).toEqual(['fulfilled', 'rejected'])
     const refused = both.find(r => r.status === 'rejected') as PromiseRejectedResult
@@ -206,27 +224,27 @@ describe('sandbox service', () => {
     vi.mocked(listManagedContainers).mockResolvedValueOnce([
       sandboxMeta({ name: 'p9m-dup', template: 't', status: 'running', container_id: 'abc', created_at: '' })
     ])
-    await expect(sandboxService.createSandbox('dup')).rejects.toThrow('already exists')
+    await expect(createSandbox('dup')).rejects.toThrow('already exists')
   }, 60000)
 
   it('rejects a new name that is an existing name plus "-something" (would steal its Traefik routes)', async () => {
     vi.mocked(listManagedContainers).mockResolvedValueOnce([
       sandboxMeta({ name: 'p9m-alice', template: 't', status: 'running', container_id: 'abc', created_at: '' })
     ])
-    await expect(sandboxService.createSandbox('alice-inner')).rejects.toThrow('conflicts with an existing sandbox')
+    await expect(createSandbox('alice-inner')).rejects.toThrow('conflicts with an existing sandbox')
   }, 60000)
 
   it('rejects a new name that an existing longer name would shadow (reverse direction)', async () => {
     vi.mocked(listManagedContainers).mockResolvedValueOnce([
       sandboxMeta({ name: 'p9m-alice-inner', template: 't', status: 'running', container_id: 'abc', created_at: '' })
     ])
-    await expect(sandboxService.createSandbox('alice')).rejects.toThrow('conflicts with an existing sandbox')
+    await expect(createSandbox('alice')).rejects.toThrow('conflicts with an existing sandbox')
   }, 60000)
 
   it('rejects a name an app name granted to another sandbox holds', async () => {
     vi.mocked(listManagedContainers).mockResolvedValueOnce([])
     vi.mocked(allGrants).mockReturnValueOnce([{ sandbox: 'p9m-other', grant: 'aaa-*' }])
-    await expect(sandboxService.createSandbox('aaa-x')).rejects.toThrow('aaa-*')
+    await expect(createSandbox('aaa-x')).rejects.toThrow('aaa-*')
   }, 60000)
 
   it('never suggests a name a grant holds', async () => {
@@ -240,7 +258,7 @@ describe('sandbox service', () => {
     vi.stubEnv('UI_HOST', 'console-admin.lvh.me')
     try {
       vi.mocked(listManagedContainers).mockResolvedValueOnce([])
-      await expect(sandboxService.createSandbox('console')).rejects.toThrow("would take Purgatorium's own address console-admin.lvh.me")
+      await expect(createSandbox('console')).rejects.toThrow("would take Purgatorium's own address console-admin.lvh.me")
     } finally { vi.stubEnv('UI_HOST', '') }
   }, 60000)
 
@@ -248,7 +266,7 @@ describe('sandbox service', () => {
     vi.mocked(listManagedContainers).mockResolvedValueOnce([
       sandboxMeta({ name: 'p9m-alice', template: 't', status: 'running', container_id: 'abc', created_at: '' })
     ])
-    const result = await sandboxService.createSandbox('alicex', false)
+    const result = await createSandbox('alicex', false)
     expect(result.name).toBe('p9m-alicex')
   }, 60000)
 
@@ -257,7 +275,7 @@ describe('sandbox service', () => {
     vi.mocked(fs.existsSync).mockImplementation(p => p === '/opt/sandboxes/admin' || realExists(p))
     vi.spyOn(fs, 'readdirSync').mockReturnValue(['p9m-bob'] as unknown as ReturnType<typeof fs.readdirSync>)
     try {
-      await expect(sandboxService.createSandbox('bob-inner')).rejects.toThrow('conflicts with an existing sandbox')
+      await expect(createSandbox('bob-inner')).rejects.toThrow('conflicts with an existing sandbox')
     } finally {
       vi.mocked(fs.existsSync).mockImplementation(realExists)
       vi.mocked(fs.readdirSync).mockRestore()
@@ -265,12 +283,12 @@ describe('sandbox service', () => {
   }, 60000)
 
   it('throws on stop for unknown sandbox', async () => {
-    await expect(sandboxService.stopSandbox('nobody')).rejects.toThrow('not found')
+    await expect(sandboxService.stopSandbox(ADMIN, 'nobody')).rejects.toThrow('not found')
   })
 
   it('fills the Sablier idle timeout with a 30m default', async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('idle1', false)
+    await createSandbox('idle1', false)
     const compose = vi.mocked(fs.writeFileSync).mock.calls
       .find(c => c[0] === '/opt/sandboxes/admin/p9m-idle1/docker-compose.yml')?.[1] as string
     expect(compose).toMatch(/plugin\.sablier\.sessionDuration: 30m/)
@@ -279,7 +297,7 @@ describe('sandbox service', () => {
 
   it('lets the caller override the Sablier idle timeout', async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('idle2', false, '2m')
+    await createSandbox('idle2', false, '2m')
     const compose = vi.mocked(fs.writeFileSync).mock.calls
       .find(c => c[0] === '/opt/sandboxes/admin/p9m-idle2/docker-compose.yml')?.[1] as string
     expect(compose).toMatch(/plugin[.]sablier[.]sessionDuration: 2m/)
@@ -287,7 +305,7 @@ describe('sandbox service', () => {
 
   it('writes an idle timeout of off (never sleep) as a 10-year Sablier session', async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('idle3', false, 'off')
+    await createSandbox('idle3', false, 'off')
     const compose = vi.mocked(fs.writeFileSync).mock.calls
       .find(c => c[0] === '/opt/sandboxes/admin/p9m-idle3/docker-compose.yml')?.[1] as string
     expect(compose).toMatch(/plugin[.]sablier[.]sessionDuration: 87600h/)
@@ -295,8 +313,8 @@ describe('sandbox service', () => {
 
   it('labels the sandbox with deep_sleep_after, 7d by default', async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('ds1', false)
-    await sandboxService.createSandbox('ds2', false, undefined, '12h')
+    await createSandbox('ds1', false)
+    await createSandbox('ds2', false, undefined, '12h')
     const compose = (n: string) => vi.mocked(fs.writeFileSync).mock.calls
       .find(c => c[0] === `/opt/sandboxes/admin/p9m-${n}/docker-compose.yml`)?.[1] as string
     expect(compose('ds1')).toMatch(/p9m\.deep_sleep_after: 7d/)
@@ -305,7 +323,7 @@ describe('sandbox service', () => {
 
   it('labels the sandbox with its owner', async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('own1', false, undefined, undefined, 'alice@example.com')
+    await createSandbox('own1', false, undefined, undefined, 'alice@example.com')
     const compose = vi.mocked(fs.writeFileSync).mock.calls
       .find(c => c[0] === '/opt/sandboxes/alice@example.com/p9m-own1/docker-compose.yml')?.[1] as string
     expect(compose).toMatch(/p9m\.owner: "alice@example\.com"/)
@@ -313,7 +331,7 @@ describe('sandbox service', () => {
 
   it("writes a new sandbox into its owner's directory, its bind mounts pointing there on the host", async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('dir1', false, undefined, undefined, 'Bob@Example.com')
+    await createSandbox('dir1', false, undefined, undefined, 'Bob@Example.com')
     const compose = vi.mocked(fs.writeFileSync).mock.calls
       .find(c => c[0] === '/opt/sandboxes/bob@example.com/p9m-dir1/docker-compose.yml')?.[1] as string
     const doc = yaml.load(compose) as { services: { sandbox: { volumes: string[] } } }
@@ -325,7 +343,7 @@ describe('sandbox service', () => {
   it('refuses to create a sandbox when opt/sandboxes is not mounted from the host', async () => {
     vi.stubEnv('SANDBOXES_DIR', '')
     try {
-      await expect(sandboxService.createSandbox('nomount')).rejects.toThrow('opt/sandboxes is not mounted')
+      await expect(createSandbox('nomount')).rejects.toThrow('opt/sandboxes is not mounted')
     } finally { vi.stubEnv('SANDBOXES_DIR', '/opt/sandboxes') }
   }, 60000)
 
@@ -337,7 +355,7 @@ describe('sandbox service', () => {
     vi.stubEnv('HOST_SANDBOXES_DIR', '')
     vi.mocked(composeUp).mockClear(); vi.mocked(fs.writeFileSync).mockClear()
     try {
-      await expect(sandboxService.createSandbox('guess1')).rejects.toThrow('HOST_SANDBOXES_DIR')
+      await expect(createSandbox('guess1')).rejects.toThrow('HOST_SANDBOXES_DIR')
       expect(composeUp).not.toHaveBeenCalled()
       expect(vi.mocked(fs.writeFileSync).mock.calls.filter(c => String(c[0]).includes('p9m-guess1'))).toEqual([])
     } finally { vi.stubEnv('HOST_SANDBOXES_DIR', '') }
@@ -348,7 +366,7 @@ describe('sandbox service', () => {
     vi.mocked(resolveHostSandboxesDir).mockResolvedValueOnce('/opt/sandboxes')
     vi.stubEnv('HOST_SANDBOXES_DIR', '/opt/sandboxes')
     try {
-      await expect(sandboxService.createSandbox('real1', false)).resolves.toBeTruthy()
+      await expect(createSandbox('real1', false)).resolves.toBeTruthy()
     } finally { vi.stubEnv('HOST_SANDBOXES_DIR', '') }
   }, 60000)
 
@@ -356,7 +374,7 @@ describe('sandbox service', () => {
     const realExists = vi.mocked(fs.existsSync).getMockImplementation()!
     vi.mocked(fs.existsSync).mockImplementation(p => p === '/opt/sandboxes/admin/p9m-old1' || realExists(p))
     try {
-      await expect(sandboxService.createSandbox('old1')).rejects.toThrow('Sandbox already exists')
+      await expect(createSandbox('old1')).rejects.toThrow('Sandbox already exists')
     } finally { vi.mocked(fs.existsSync).mockImplementation(realExists) }
   }, 60000)
 
@@ -371,7 +389,7 @@ describe('sandbox service', () => {
     for (const [i, [owner, expected]] of cases.entries()) {
       vi.mocked(fs.writeFileSync).mockClear()
       const rawName = `own-special-${i}`
-      await sandboxService.createSandbox(rawName, false, undefined, undefined, owner)
+      await createSandbox(rawName, false, undefined, undefined, owner)
       const compose = vi.mocked(fs.writeFileSync).mock.calls
         
         .find(c => c[0] === `/opt/sandboxes/${ownerDirName(owner)}/p9m-${rawName}/docker-compose.yml`)?.[1] as string
@@ -388,7 +406,7 @@ describe('sandbox service', () => {
   // What its runtime provides, kept with the sandbox: an edited or removed runtime file does not change it
   it("stamps a new sandbox with its runtime's capabilities", async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('cap1', false)
+    await createSandbox('cap1', false)
     const labels = (yaml.load(written('p9m-cap1', 'docker-compose.yml')!) as { services: { sandbox: { labels: Record<string, string> } } }).services.sandbox.labels
     expect(labels['p9m.docker']).toBe('true')
     expect(labels['p9m.apps']).toBe('labels')
@@ -403,7 +421,7 @@ describe('sandbox service', () => {
     vi.stubEnv('RUNTIMES_DIR', dir)
     try {
       vi.mocked(fs.writeFileSync).mockClear(); vi.mocked(fs.mkdirSync).mockClear(); vi.mocked(composeUpInner).mockClear()
-      await sandboxService.createSandbox('nd1', true, undefined, undefined, 'admin', 'starter', 'vm')
+      await createSandbox('nd1', true, undefined, undefined, 'admin', 'starter', 'vm')
       const writes = vi.mocked(fs.writeFileSync).mock.calls.map(c => String(c[0]).replace(/\\/g, '/')).filter(p => p.includes('/p9m-nd1/'))
       expect(writes.some(p => p.includes('/certs/'))).toBe(false)
       expect(writes.some(p => p.endsWith('/daemon.json'))).toBe(false)
@@ -418,7 +436,7 @@ describe('sandbox service', () => {
   // VM (no Docker): starts with no declared ports, and frpc's include file for them
   it('a VM sandbox gets an empty ports list and its frpc include file', async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('vm1', false, undefined, undefined, 'admin', 'empty', 'sysbox-vm')
+    await createSandbox('vm1', false, undefined, undefined, 'admin', 'empty', 'sysbox-vm')
     const writes = vi.mocked(fs.writeFileSync).mock.calls.filter(c => String(c[0]).replace(/\\/g, '/').includes('/p9m-vm1/'))
     const ports = writes.find(c => /\/ports\.json(\.\d+\.tmp)?$/.test(String(c[0]).replace(/\\/g, '/')))
     expect(ports?.[1]).toBe('[]\n')
@@ -430,7 +448,7 @@ describe('sandbox service', () => {
 
   it('a Docker sandbox still gets them', async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('nd2', false, undefined, undefined, 'admin', 'empty', 'sysbox')
+    await createSandbox('nd2', false, undefined, undefined, 'admin', 'empty', 'sysbox')
     const writes = vi.mocked(fs.writeFileSync).mock.calls.map(c => String(c[0]).replace(/\\/g, '/')).filter(p => p.includes('/p9m-nd2/'))
     expect(writes.some(p => p.endsWith('/certs/server/cert.pem'))).toBe(true)
     expect(writes.some(p => p.endsWith('/daemon.json'))).toBe(true)
@@ -438,7 +456,7 @@ describe('sandbox service', () => {
 
   it("gives a new sandbox's frps API a password, which socat's health check uses", async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('fa1', false)
+    await createSandbox('fa1', false)
     const auth = /\[webServer\][\s\S]*user = "(\w+)"\npassword = "([0-9a-f]{32})"/.exec(written('p9m-fa1', 'frps.toml')!)
     expect(auth).not.toBeNull()
     const socat = (yaml.load(written('p9m-fa1', 'docker-compose.yml')!) as { services: { socat: { environment: Record<string, string>; healthcheck: { test: string[] } } } }).services.socat
@@ -449,7 +467,7 @@ describe('sandbox service', () => {
   // Docker keeps a container's log without end unless told otherwise: every start of a sandbox adds its dockerd's lines
   it("rotates the logs of every container of a new sandbox on the host", async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('lg1', false)
+    await createSandbox('lg1', false)
     const services = (yaml.load(written('p9m-lg1', 'docker-compose.yml')!) as { services: Record<string, { logging?: unknown }> }).services
     expect(Object.keys(services).length).toBeGreaterThan(1)
     for (const s of Object.values(services)) expect(s.logging).toEqual({ driver: 'json-file', options: { 'max-size': '10m', 'max-file': '3' } })
@@ -458,20 +476,20 @@ describe('sandbox service', () => {
   // Docker Engine 25+: socat is checked every 0.5 s while it starts, so the router shows up sooner
   it("keeps socat's start_interval on an engine that takes it", async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('si1', false)
+    await createSandbox('si1', false)
     const socat = (yaml.load(written('p9m-si1', 'docker-compose.yml')!) as { services: { socat: { healthcheck: Record<string, unknown> } } }).services.socat
     expect(socat.healthcheck.start_interval).toBe('500ms')
   }, 60000)
 
   // A request to its address while it is being created must not start it a second time (see wake.ts)
   it('marks a sandbox as being created for the whole create, also when it fails', async () => {
-    const { markCreating, creatingDone } = await import('../../services/wake')
+    const { markCreating, creatingDone } = await import('../../services/executor/busy')
     vi.mocked(markCreating).mockClear(); vi.mocked(creatingDone).mockClear()
-    await sandboxService.createSandbox('mc1', false)
+    await createSandbox('mc1', false)
     expect(markCreating).toHaveBeenCalledWith('p9m-mc1')
     expect(creatingDone).toHaveBeenCalledWith('p9m-mc1')
     vi.mocked(markCreating).mockClear(); vi.mocked(creatingDone).mockClear()
-    await expect(sandboxService.createSandbox('mc2', false, undefined, undefined, 'admin', 'no-such-template')).rejects.toThrow()
+    await expect(createSandbox('mc2', false, undefined, undefined, 'admin', 'no-such-template')).rejects.toThrow()
     expect(creatingDone).toHaveBeenCalledWith('p9m-mc2')
   }, 60000)
 
@@ -480,7 +498,7 @@ describe('sandbox service', () => {
   it('waits for the router (opening the Sablier session) before it answers, on short tries', async () => {
     vi.mocked(primeSablierSession).mockClear()
     vi.mocked(primeSablierSession).mockResolvedValueOnce(true as never)
-    await sandboxService.createSandbox('ps1', true, undefined, undefined, 'admin', 'starter')
+    await createSandbox('ps1', true, undefined, undefined, 'admin', 'starter')
     expect(primeSablierSession).toHaveBeenCalledTimes(1)
     expect(primeSablierSession).toHaveBeenCalledWith('p9m-ps1', 40, 250)
   }, 60000)
@@ -488,7 +506,7 @@ describe('sandbox service', () => {
   it('a router not there within those tries: the session keeps being opened in the background', async () => {
     vi.mocked(primeSablierSession).mockClear()
     vi.mocked(primeSablierSession).mockResolvedValueOnce(false as never)
-    await sandboxService.createSandbox('ps2', true, undefined, undefined, 'admin', 'starter')
+    await createSandbox('ps2', true, undefined, undefined, 'admin', 'starter')
     expect(primeSablierSession).toHaveBeenCalledWith('p9m-ps2', 40, 250)
     await vi.waitFor(() => expect(primeSablierSession).toHaveBeenCalledWith('p9m-ps2', 150))
   }, 60000)
@@ -496,14 +514,14 @@ describe('sandbox service', () => {
   // No app, no link to wait for; its router would come only after frpc's readiness marker's 15 s
   it.each([['ps3', true, 'empty'], ['ps4', false, 'starter']])('no app to answer (%s): answers without waiting for the router', async (raw, stack, template) => {
     vi.mocked(primeSablierSession).mockClear()
-    await sandboxService.createSandbox(raw, stack, undefined, undefined, 'admin', template)
+    await createSandbox(raw, stack, undefined, undefined, 'admin', template)
     expect(primeSablierSession).not.toHaveBeenCalledWith(`p9m-${raw}`, 40, 250)
     expect(primeSablierSession).toHaveBeenCalledWith(`p9m-${raw}`, 150)
   }, 60000)
 
   it('skips the inner stack and the before_script when createInnerStack is false', async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    const result = await sandboxService.createSandbox('u2', false)
+    const result = await createSandbox('u2', false)
     expect(result.name).toBe('p9m-u2')
     expect(vi.mocked(composeUpInner)).not.toHaveBeenCalled()
     expect(result.tunnel_urls).toEqual([])
@@ -516,7 +534,7 @@ describe('sandbox service', () => {
       it(`${runtime} + ${template}: the outer compose from the runtime, labelled with both names`, async () => {
         vi.mocked(fs.writeFileSync).mockClear()
         const raw = `m-${runtime}-${template}`
-        await sandboxService.createSandbox(raw, false, undefined, undefined, 'admin', template, runtime)
+        await createSandbox(raw, false, undefined, undefined, 'admin', template, runtime)
         const outer = written(`p9m-${raw}`, 'docker-compose.yml')!
         const labels = (yaml.load(outer) as { services: { sandbox: { labels: Record<string, string> } } }).services.sandbox.labels
         expect(labels['p9m.runtime']).toBe(runtime)
@@ -538,7 +556,7 @@ describe('sandbox service', () => {
 
   it('qemu + starter: an unprivileged container with /dev/kvm, the guest root under /vm/rootfs, the inner Docker disk sized, no DNS service or subnet', async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('qm1', false, undefined, undefined, 'admin', 'starter', 'qemu')
+    await createSandbox('qm1', false, undefined, undefined, 'admin', 'starter', 'qemu')
     const outer = written('p9m-qm1', 'docker-compose.yml')!
     expect(outer).not.toMatch(OURS)
     expect(outer).not.toContain('${subnet}')
@@ -583,7 +601,7 @@ describe('sandbox service', () => {
       if (pending.size >= 2) [...pending.keys()].forEach(d => d())
     }))
     try {
-      await Promise.all(['kc1', 'kc2'].map(raw => sandboxService.createSandbox(raw, false, undefined, undefined, 'admin', 'starter', 'kata')))
+      await Promise.all(['kc1', 'kc2'].map(raw => createSandbox(raw, false, undefined, undefined, 'admin', 'starter', 'kata')))
       const subnetOf = (n: string) => /subnet: (\S+)/.exec(written(n, 'docker-compose.yml')!)?.[1]
       expect(subnetOf('p9m-kc1')).toMatch(/^10\.213\.0\.\d+\/28$/)
       expect(subnetOf('p9m-kc2')).toMatch(/^10\.213\.0\.\d+\/28$/)
@@ -598,10 +616,10 @@ describe('sandbox service', () => {
 
   it('writes the Corefile for a runtime with a dns service', async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('cf1', false, undefined, undefined, 'admin', 'starter', 'kata')
+    await createSandbox('cf1', false, undefined, undefined, 'admin', 'starter', 'kata')
     expect(written('p9m-cf1', 'Corefile')).toBe(COREFILE)
     expect(COREFILE).toBe('.:53 {\n  forward . 127.0.0.11\n  cache 5\n  errors\n}\n')
-    await sandboxService.createSandbox('cf2', false, undefined, undefined, 'admin', 'starter', 'sysbox')
+    await createSandbox('cf2', false, undefined, undefined, 'admin', 'starter', 'sysbox')
     expect(written('p9m-cf2', 'Corefile')).toBeUndefined()
   }, 60000)
 
@@ -610,7 +628,7 @@ describe('sandbox service', () => {
     if (setting === undefined) delete process.env.SLEEP_PRUNE; else process.env.SLEEP_PRUNE = setting
     vi.mocked(fs.writeFileSync).mockClear()
     try {
-      await sandboxService.createSandbox('sp1', false, undefined, undefined, 'admin', 'starter', 'sysbox')
+      await createSandbox('sp1', false, undefined, undefined, 'admin', 'starter', 'sysbox')
       const outer = written('p9m-sp1', 'docker-compose.yml')!
       const sb = (yaml.load(outer) as { services: { sandbox: { environment: Record<string, string> } } }).services.sandbox
       expect(sb.environment.SLEEP_PRUNE).toBe(want)
@@ -640,7 +658,7 @@ describe('sandbox service', () => {
     // The same name twice (the mocked directories hold none): once without the firewall, once with it
     it.each(Object.keys(TEMPLATE))("%s without the firewall: no gateway, no egress.json or envoy.yaml; the file is the one with the gateway taken out, but for the subnet", async rt => {
       vi.mocked(fs.writeFileSync).mockClear()
-      await sandboxService.createSandbox(`eg-${rt}`, false, undefined, undefined, 'admin', TEMPLATE[rt], rt)
+      await createSandbox(`eg-${rt}`, false, undefined, undefined, 'admin', TEMPLATE[rt], rt)
       const without = outerOf(`p9m-eg-${rt}`)
       expect(writeState).not.toHaveBeenCalled()
       expect(applyMode).not.toHaveBeenCalled()
@@ -650,7 +668,7 @@ describe('sandbox service', () => {
 
       vi.mocked(egressActive).mockReturnValue(true)
       vi.mocked(fs.writeFileSync).mockClear()
-      await sandboxService.createSandbox(`eg-${rt}`, false, undefined, undefined, 'admin', TEMPLATE[rt], rt)
+      await createSandbox(`eg-${rt}`, false, undefined, undefined, 'admin', TEMPLATE[rt], rt)
       const gated = outerOf(`p9m-eg-${rt}`)
       expect(Object.keys(gated.services)).toContain('egress')
       withoutGateway(gated as unknown as ComposeDoc, `p9m-eg-${rt}`)
@@ -662,7 +680,7 @@ describe('sandbox service', () => {
       vi.mocked(egressActive).mockReturnValue(true)
       vi.mocked(fs.writeFileSync).mockClear()
       vi.mocked(egressSettings).mockReturnValueOnce({ base: [], never: [], newMode: 'monitor', ownersMayMonitor: true })
-      await sandboxService.createSandbox('egw1', false, undefined, undefined, 'admin', 'starter', 'sysbox')
+      await createSandbox('egw1', false, undefined, undefined, 'admin', 'starter', 'sysbox')
       expect(writeState).toHaveBeenCalledExactlyOnceWith('p9m-egw1', { mode: 'monitor', baseList: true, gateway: true, entries: [] })
       expect(applyMode).toHaveBeenCalledExactlyOnceWith('p9m-egw1')
       expect(vi.mocked(writeState).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(applyMode).mock.invocationCallOrder[0])
@@ -684,7 +702,7 @@ describe('sandbox service', () => {
       vi.mocked(egressStatusSettled).mockResolvedValueOnce('pending')
       vi.mocked(fs.writeFileSync).mockClear()
       vi.mocked(fs.mkdirSync).mockClear()
-      await expect(sandboxService.createSandbox('egp1', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow(/^Purgatorium's egress firewall is /)
+      await expect(createSandbox('egp1', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow(/^Purgatorium's egress firewall is /)
       expect(writes('p9m-egp1')).toEqual([])
       expect(vi.mocked(fs.mkdirSync).mock.calls.filter(c => String(c[0]).replace(/\\/g, '/').includes('/p9m-egp1'))).toEqual([])
       expect(writeState).not.toHaveBeenCalled()
@@ -694,7 +712,7 @@ describe('sandbox service', () => {
     it('qemu: a bridge without the host address; its route comes from Docker', async () => {
       vi.mocked(egressActive).mockReturnValue(true)
       vi.mocked(fs.writeFileSync).mockClear()
-      await sandboxService.createSandbox('egq1', false, undefined, undefined, 'admin', 'starter', 'qemu')
+      await createSandbox('egq1', false, undefined, undefined, 'admin', 'starter', 'qemu')
       const doc = yaml.load(written('p9m-egq1', 'docker-compose.yml')!) as Doc
       expect(doc.networks.default).toMatchObject({ driver_opts: { 'com.docker.network.bridge.inhibit_ipv4': 'true' } })
       expect(doc.services.sandbox.environment!.EGRESS_GATEWAY).toBeUndefined()
@@ -703,7 +721,7 @@ describe('sandbox service', () => {
     it('kata with the firewall: its DNS forwarder caches no refusal (a name allowed a moment later resolves at once)', async () => {
       vi.mocked(egressActive).mockReturnValue(true)
       vi.mocked(fs.writeFileSync).mockClear()
-      await sandboxService.createSandbox('egk1', false, undefined, undefined, 'admin', 'starter', 'kata')
+      await createSandbox('egk1', false, undefined, undefined, 'admin', 'starter', 'kata')
       expect(written('p9m-egk1', 'Corefile')).toBe(GATEWAY_COREFILE)
       expect(GATEWAY_COREFILE).toBe('.:53 {\n  forward . 127.0.0.11\n  cache 5 {\n    disable denial\n  }\n  errors\n}\n')
     }, 60000)
@@ -716,7 +734,7 @@ describe('sandbox service', () => {
       vi.mocked(egressActive).mockReturnValue(true)
       try {
         vi.mocked(fs.writeFileSync).mockClear()
-        await sandboxService.createSandbox('egc1', false, undefined, undefined, 'admin', 'starter', 'custom')
+        await createSandbox('egc1', false, undefined, undefined, 'admin', 'starter', 'custom')
         expect(writeState).not.toHaveBeenCalled()
         expect(written('p9m-egc1', 'docker-compose.yml')).not.toMatch(/egress/)
       } finally { vi.stubEnv('RUNTIMES_DIR', './runtimes') }
@@ -729,7 +747,7 @@ describe('sandbox service', () => {
       vi.mocked(dockerSubnets).mockResolvedValue(['10.213.0.0/28'])
       vi.mocked(fs.writeFileSync).mockClear()
       try {
-        await expect(sandboxService.createSandbox('egf1', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow('No free subnet in SANDBOX_SUBNET_POOL')
+        await expect(createSandbox('egf1', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow('No free subnet in SANDBOX_SUBNET_POOL')
         expect(writes('p9m-egf1')).toEqual([])
         expect(writeState).not.toHaveBeenCalled()
       } finally {
@@ -742,7 +760,7 @@ describe('sandbox service', () => {
       vi.mocked(egressActive).mockReturnValue(true)
       vi.mocked(freeEgressIp).mockImplementationOnce(() => { throw new Error('No free gateway address on egress-net') })
       vi.mocked(fs.writeFileSync).mockClear(); vi.mocked(fs.mkdirSync).mockClear()
-      await expect(sandboxService.createSandbox('egn1', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow('No free gateway address on egress-net')
+      await expect(createSandbox('egn1', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow('No free gateway address on egress-net')
       expect(writes('p9m-egn1')).toEqual([])
       expect(vi.mocked(fs.mkdirSync).mock.calls.filter(c => String(c[0]).includes('p9m-egn1'))).toEqual([])
       expect(writeState).not.toHaveBeenCalled()
@@ -758,7 +776,7 @@ describe('sandbox service', () => {
       vi.mocked(egressActive).mockReturnValue(true)
       try {
         vi.mocked(fs.writeFileSync).mockClear(); vi.mocked(fs.mkdirSync).mockClear()
-        await expect(sandboxService.createSandbox('egs1', false, undefined, undefined, 'admin', 'starter', 'custom')).rejects.toThrow(/sandbox service is also on another network/)
+        await expect(createSandbox('egs1', false, undefined, undefined, 'admin', 'starter', 'custom')).rejects.toThrow(/sandbox service is also on another network/)
         expect(writes('p9m-egs1')).toEqual([])
         expect(vi.mocked(fs.mkdirSync).mock.calls.filter(c => String(c[0]).includes('p9m-egs1'))).toEqual([])
         expect(writeState).not.toHaveBeenCalled()
@@ -769,7 +787,7 @@ describe('sandbox service', () => {
       vi.mocked(egressActive).mockReturnValue(true)
       vi.mocked(applyMode).mockRejectedValueOnce(new Error('envoy.yaml not written'))
       vi.mocked(fs.rmSync).mockClear(); vi.mocked(forgetSandboxDir).mockClear()
-      await expect(sandboxService.createSandbox('egr1', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow('envoy.yaml not written')
+      await expect(createSandbox('egr1', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow('envoy.yaml not written')
       expect(vi.mocked(fs.rmSync).mock.calls.map(c => String(c[0]).replace(/\\/g, '/'))).toContain('/opt/sandboxes/admin/p9m-egr1')
       expect(forgetSandboxDir).toHaveBeenCalledWith('p9m-egr1')
       expect(forgetGateways).toHaveBeenCalled()
@@ -781,7 +799,7 @@ describe('sandbox service', () => {
       // Free when asked before anything is written, gone when taken under the lock
       vi.mocked(freeEgressIp).mockImplementationOnce(() => '10.214.1.0').mockImplementationOnce(() => { throw new Error('No free gateway address on egress-net') })
       vi.mocked(fs.rmSync).mockClear(); vi.mocked(forgetSandboxDir).mockClear(); vi.mocked(fs.writeFileSync).mockClear()
-      await expect(sandboxService.createSandbox('egr2', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow('No free gateway address on egress-net')
+      await expect(createSandbox('egr2', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow('No free gateway address on egress-net')
       expect(freeEgressIp).toHaveBeenCalledTimes(2)
       expect(writeState).toHaveBeenCalled()
       expect(written('p9m-egr2', 'docker-compose.yml')).toBeUndefined()
@@ -800,7 +818,7 @@ describe('sandbox service', () => {
         for (let d = 0; ; d++) if (!used.includes(`10.214.1.${d}`)) return `10.214.1.${d}`
       })
       try {
-        await Promise.all(['egl1', 'egl2'].map(n => sandboxService.createSandbox(n, false, undefined, undefined, 'admin', 'starter', 'sysbox')))
+        await Promise.all(['egl1', 'egl2'].map(n => createSandbox(n, false, undefined, undefined, 'admin', 'starter', 'sysbox')))
         const out = ['egl1', 'egl2'].map(n => (yaml.load(written(`p9m-${n}`, 'docker-compose.yml')!) as Doc).services.egress.environment!.OUT_IP)
         expect(new Set(out).size).toBe(2)
       } finally { vi.mocked(freeEgressIp).mockImplementation(() => '10.214.1.0') }
@@ -809,7 +827,7 @@ describe('sandbox service', () => {
     it('the index of gateway addresses is read again after the compose file names its address, not before', async () => {
       vi.mocked(egressActive).mockReturnValue(true)
       vi.mocked(fs.writeFileSync).mockClear()
-      await sandboxService.createSandbox('egi1', false, undefined, undefined, 'admin', 'starter', 'sysbox')
+      await createSandbox('egi1', false, undefined, undefined, 'admin', 'starter', 'sysbox')
       const calls = vi.mocked(fs.writeFileSync).mock
       const at = calls.calls.findIndex(c => String(c[0]).replace(/\\/g, '/').endsWith('/p9m-egi1/docker-compose.yml'))
       expect(at).toBeGreaterThanOrEqual(0)
@@ -823,7 +841,7 @@ describe('sandbox service', () => {
     vi.mocked(dockerSubnets).mockResolvedValue(['10.213.0.0/28'])
     vi.mocked(fs.writeFileSync).mockClear()
     try {
-      await expect(sandboxService.createSandbox('full1', false, undefined, undefined, 'admin', 'starter', 'kata')).rejects.toThrow('No free subnet in SANDBOX_SUBNET_POOL')
+      await expect(createSandbox('full1', false, undefined, undefined, 'admin', 'starter', 'kata')).rejects.toThrow('No free subnet in SANDBOX_SUBNET_POOL')
       expect(written('p9m-full1', 'certs/server/ca.pem')).toBeUndefined()
     } finally {
       if (saved === undefined) delete process.env.SANDBOX_SUBNET_POOL; else process.env.SANDBOX_SUBNET_POOL = saved
@@ -833,7 +851,7 @@ describe('sandbox service', () => {
 
   it('sysbox + tcp-demo: the inner compose from the template, with the generated demo password', async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    const result = await sandboxService.createSandbox('demo9', true, undefined, undefined, 'admin', 'tcp-demo', 'sysbox')
+    const result = await createSandbox('demo9', true, undefined, undefined, 'admin', 'tcp-demo', 'sysbox')
     expect(result.extras.demo_password).toMatch(/^[0-9a-f]{24}$/)
     const inner = written('p9m-demo9', 'inner/docker-compose.yml')!
     expect(Object.keys((yaml.load(inner) as { services: Record<string, unknown> }).services)).toEqual(['db', 'redis', 'ssh', 'pgweb'])
@@ -844,7 +862,7 @@ describe('sandbox service', () => {
 
   it('labels a sandbox built from its template text as compose: template', async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('ed2', false)
+    await createSandbox('ed2', false)
     const labels = (yaml.load(written('p9m-ed2', 'docker-compose.yml')!) as { services: { sandbox: { labels: Record<string, string> } } }).services.sandbox.labels
     expect(labels['p9m.compose']).toBe('template')
   }, 60000)
@@ -855,10 +873,10 @@ describe('sandbox service', () => {
     vi.mocked(writeAuthorizedKeys).mockImplementationOnce(() => { order.push('keys'); return 1 })
     vi.mocked(composeUp).mockImplementationOnce(async () => { order.push('up') })
     const extra = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILQbLq+klAOn7bvdZ+bf7t83dWYc3AfKM/YVFsjF6tLa'
-    await sandboxService.createSandbox('ssh1', false, undefined, undefined, 'alice@example.com', undefined, undefined, [extra])
+    await createSandbox('ssh1', false, undefined, undefined, 'alice@example.com', undefined, undefined, [extra])
     expect(vi.mocked(fs.mkdirSync).mock.calls.map(c => c[0])).toContain('/opt/sandboxes/alice@example.com/p9m-ssh1/ssh-host-keys')
     expect(written('p9m-ssh1', 'ssh-extra-keys')).toBe(`${extra}\n`)
-    expect(writeAuthorizedKeys).toHaveBeenCalledWith('p9m-ssh1', 'alice@example.com')
+    expect(writeAuthorizedKeys).toHaveBeenCalledWith('p9m-ssh1', [])
     expect(order).toEqual(['keys', 'up'])
   }, 60000)
 
@@ -866,7 +884,7 @@ describe('sandbox service', () => {
     // Kata: the guest can chmod the bound ssh-host-keys dir but not its parent, so a setuid file planted there stays
     // out of reach of unprivileged host users
     vi.mocked(fs.mkdirSync).mockClear()
-    await sandboxService.createSandbox('mode1', false)
+    await createSandbox('mode1', false)
     const calls = vi.mocked(fs.mkdirSync).mock.calls
     const own = calls.findIndex(c => c[0] === '/opt/sandboxes/admin/p9m-mode1')
     expect(own).toBeGreaterThanOrEqual(0)
@@ -879,41 +897,49 @@ describe('sandbox service', () => {
     const { sshKeysOf } = await import('../../services/sshKeys')
     vi.mocked(sshKeysOf).mockImplementationOnce(() => { throw new SyntaxError('Unexpected token n in JSON') })
     vi.mocked(fs.writeFileSync).mockClear(); vi.mocked(fs.mkdirSync).mockClear()
-    await expect(sandboxService.createSandbox('ssh3', false)).rejects.toThrow('SSH key store unreadable')
+    await expect(createSandbox('ssh3', false)).rejects.toThrow('SSH key store unreadable')
     const touched = [...vi.mocked(fs.writeFileSync).mock.calls, ...vi.mocked(fs.mkdirSync).mock.calls].map(c => String(c[0]))
     expect(touched.filter(p => p.includes('p9m-ssh3'))).toEqual([])
   }, 60000)
 
+  it('a key of the owner added or taken away while it is being made: its keys are written again', async () => {
+    const { sshKeysOf } = await import('../../services/sshKeys')
+    vi.mocked(writeAuthorizedKeys).mockClear()
+    vi.mocked(sshKeysOf).mockReturnValueOnce([{ line: 'ssh-ed25519 AAAA', name: 'stolen' }])
+    await createSandbox('ssh4', false)
+    expect(vi.mocked(writeAuthorizedKeys).mock.calls).toEqual([['p9m-ssh4', ['ssh-ed25519 AAAA stolen']], ['p9m-ssh4', []]])
+  }, 60000)
+
   it('generates the SSH key of an SSH sandbox and returns it once', async () => {
-    const { createGeneratedKey } = await import('../../services/sandboxSsh')
+    const { createGeneratedKey } = await import('../../services/executor/sshKeys')
     vi.mocked(createGeneratedKey).mockClear()
-    const r = await sandboxService.createSandbox('gk1', false)
-    expect(createGeneratedKey).toHaveBeenCalledWith('p9m-gk1', 'admin')
+    const r = await createSandbox('gk1', false)
+    expect(createGeneratedKey).toHaveBeenCalledWith('p9m-gk1')
     expect(r.ssh_private_key).toMatch(/^-----BEGIN OPENSSH PRIVATE KEY-----/)
   }, 60000)
 
   it('limits the sandbox container: the given limits, else the defaults', async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('lim1', false)
+    await createSandbox('lim1', false)
     const d = yaml.load(written('p9m-lim1', 'docker-compose.yml')!) as { services: { sandbox: Record<string, unknown>; frps: Record<string, unknown> } }
     expect(d.services.sandbox).toMatchObject({ cpus: 2, mem_limit: '4096m', memswap_limit: '4096m' })
     expect(d.services.frps.mem_limit).toBeUndefined()
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('lim2', false, undefined, undefined, 'admin', undefined, undefined, undefined, { cpus: 0.5, memory: 512 * 1024 * 1024 })
+    await createSandbox('lim2', false, undefined, undefined, 'admin', undefined, undefined, undefined, { cpus: 0.5, memory: 512 * 1024 * 1024 })
     expect((yaml.load(written('p9m-lim2', 'docker-compose.yml')!) as { services: { sandbox: Record<string, unknown> } }).services.sandbox).toMatchObject({ cpus: 0.5, mem_limit: '512m' })
   }, 60000)
 
   it('writes no extra keys file without extra keys', async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    await sandboxService.createSandbox('ssh2', false)
+    await createSandbox('ssh2', false)
     expect(written('p9m-ssh2', 'ssh-extra-keys')).toBeUndefined()
   }, 60000)
 
   it('refuses an unknown template or runtime before writing anything for the sandbox', async () => {
     vi.mocked(fs.writeFileSync).mockClear()
     vi.mocked(fs.mkdirSync).mockClear()
-    await expect(sandboxService.createSandbox('x9', true, undefined, undefined, 'admin', 'dind-standard')).rejects.toThrow('Template not found: dind-standard')
-    await expect(sandboxService.createSandbox('x9', true, undefined, undefined, 'admin', 'starter', 'nope')).rejects.toThrow('Runtime not found: nope')
+    await expect(createSandbox('x9', true, undefined, undefined, 'admin', 'dind-standard')).rejects.toThrow('Template not found: dind-standard')
+    await expect(createSandbox('x9', true, undefined, undefined, 'admin', 'starter', 'nope')).rejects.toThrow('Runtime not found: nope')
     const touched = [...vi.mocked(fs.writeFileSync).mock.calls, ...vi.mocked(fs.mkdirSync).mock.calls].map(c => String(c[0]))
     expect(touched.filter(p => p.includes('p9m-x9'))).toEqual([])
   })
@@ -952,16 +978,16 @@ describe('archiveSandbox', () => {
   it('forgets the sandbox for creator tokens once archived, not when the archive fails', async () => {
     vi.mocked(forgetSandbox).mockClear()
     vi.mocked(exportVolume).mockRejectedValueOnce(new Error('disk full'))
-    await expect(sandboxService.archiveSandbox(name)).rejects.toThrow('disk full')
+    await expect(sandboxService.archiveSandbox(ADMIN, name)).rejects.toThrow('disk full')
     expect(forgetSandbox).not.toHaveBeenCalled()
-    await sandboxService.archiveSandbox(name)
+    await sandboxService.archiveSandbox(ADMIN, name)
     expect(forgetSandbox).toHaveBeenCalledExactlyOnceWith(name)
   })
 
   it('clears a start claim of the sandbox once archived: a new sandbox of the name is not held up by it', async () => {
     const { claimStart, startInProgress } = await import('../../services/startClaim')
     claimStart(name)
-    await sandboxService.archiveSandbox(name)
+    await sandboxService.archiveSandbox(ADMIN, name)
     expect(startInProgress(name)).toBe(false)
   })
 
@@ -970,11 +996,11 @@ describe('archiveSandbox', () => {
     vi.mocked(forgetSeen).mockImplementation(n => { steps.push(`forget:${n}`) })
     vi.mocked(forgetGateways).mockImplementation(() => { steps.push('gateways') })
     try {
-      await sandboxService.archiveSandbox(name)
-      expect(steps.slice(steps.indexOf('rmdir'))).toEqual(['rmdir', `forget:${name}`, 'gateways'])
+      await sandboxService.archiveSandbox(ADMIN, name)
+      expect(steps.slice(steps.indexOf('rmdir'))).toEqual(['rmdir', 'gateways', `forget:${name}`, 'gateways'])
       steps.length = 0
-      await sandboxService.discardSandbox(name)
-      expect(steps.slice(steps.indexOf('rmdir'))).toEqual(['rmdir', `forget:${name}`, 'gateways'])
+      await sandboxService.discardSandbox(ADMIN, name)
+      expect(steps.slice(steps.indexOf('rmdir'))).toEqual(['rmdir', 'gateways', `forget:${name}`, 'gateways'])
     } finally {
       vi.mocked(forgetSeen).mockReset()
       vi.mocked(forgetGateways).mockReset()
@@ -984,7 +1010,7 @@ describe('archiveSandbox', () => {
   it('still returns the archive when the creator token list cannot be updated', async () => {
     vi.mocked(forgetSandbox).mockImplementationOnce(() => { throw new Error('Token store unreadable') })
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const archive = await sandboxService.archiveSandbox(name)
+    const archive = await sandboxService.archiveSandbox(ADMIN, name)
     spy.mockRestore()
     expect(archive).toMatch(new RegExp(`^/opt/archive/admin/${name}-`))
   })
@@ -992,15 +1018,15 @@ describe('archiveSandbox', () => {
   it("marks the request's sandbox.delete event archived once the archive is written, not when it fails", async () => {
     const failed = { detail: {} }
     vi.mocked(exportVolume).mockRejectedValueOnce(new Error('disk full'))
-    await expect(runAuditCall(failed, () => sandboxService.archiveSandbox(name))).rejects.toThrow('disk full')
+    await expect(runAuditCall(failed, () => sandboxService.archiveSandbox(ADMIN, name))).rejects.toThrow('disk full')
     expect(failed.detail).toEqual({})
     const done = { detail: {} }
-    await runAuditCall(done, () => sandboxService.archiveSandbox(name))
+    await runAuditCall(done, () => sandboxService.archiveSandbox(ADMIN, name))
     expect(done.detail).toEqual({ archived: true })
   })
 
   it('archives volumes and config before removing anything', async () => {
-    const archive = await sandboxService.archiveSandbox(name)
+    const archive = await sandboxService.archiveSandbox(ADMIN, name)
     expect(archive).toMatch(new RegExp(`^/opt/archive/admin/${name}-`))
     expect(steps).toEqual(['stop', `export:${vol}`, 'copy', 'manifest', 'down', 'rmcontainers', `rmvol:${vol}`, 'rmdir'])
   })
@@ -1015,7 +1041,7 @@ describe('archiveSandbox', () => {
         if (runtime === null) throw new Error('EACCES')
         return composeWith(runtime)
       }) as never)
-      await sandboxService.archiveSandbox(name)
+      await sandboxService.archiveSandbox(ADMIN, name)
       expect(vi.mocked(exportVolume).mock.calls[0][2]).toEqual(['./claude_secrets', './volumes/claude_secrets'])
     }
     vi.mocked(fs.readFileSync).mockImplementation(realRead)
@@ -1023,7 +1049,7 @@ describe('archiveSandbox', () => {
 
   it('one that is discarded goes without an archive, and nothing starts it meanwhile', async () => {
     vi.mocked(removeProjectContainers).mockImplementation(async () => { steps.push('rmcontainers'); expect(isRemoving(name)).toBe(true) })
-    await sandboxService.discardSandbox(name)
+    await sandboxService.discardSandbox(ADMIN, name)
     expect(steps).toEqual(['down', 'rmcontainers', `rmvol:${vol}`, 'rmdir'])
     expect(isRemoving(name)).toBe(false)
   })
@@ -1031,8 +1057,8 @@ describe('archiveSandbox', () => {
   it('cancels its backup first, and waits until that has let it go', async () => {
     let letGo!: () => void
     vi.mocked(cancelBackup).mockImplementationOnce(() => new Promise(r => { letGo = r }))
-    const deleted = sandboxService.archiveSandbox(name)
-    expect(isRemoving(name)).toBe(true)
+    const deleted = sandboxService.archiveSandbox(ADMIN, name)
+    await vi.waitFor(() => expect(isRemoving(name)).toBe(true))
     await vi.waitFor(() => expect(cancelBackup).toHaveBeenLastCalledWith(name))
     await new Promise(r => setTimeout(r, 20))
     expect(steps).toEqual([])
@@ -1051,39 +1077,39 @@ describe('archiveSandbox', () => {
 
     it('are recorded as a deleted sandbox once it is gone', async () => {
       vi.mocked(backupState).mockReturnValue(state)
-      await sandboxService.archiveSandbox(name)
+      await sandboxService.archiveSandbox(ADMIN, name)
       expect(steps.slice(-2)).toEqual(['rmdir', 'record'])
       expect(recordDeleted).toHaveBeenCalledWith({ backupId: 'id1', name, owner: 'ann@x.io', runtime: 'sysbox', deletedAt: expect.stringMatching(/^\d{4}-.*Z$/), backups: state.backups })
     })
     it("of one brought back from another server's backups are not: that server may still make them", async () => {
       vi.mocked(backupState).mockReturnValue({ ...state, foreign: { enabled: true } })
-      await sandboxService.archiveSandbox(name)
+      await sandboxService.archiveSandbox(ADMIN, name)
       expect(recordDeleted).not.toHaveBeenCalled()
     })
     it('also when there is only an upload ahead: that has to go from the storage too', async () => {
       vi.mocked(backupState).mockReturnValue({ ...state, backups: [], aheadAt: '2026-12-09T01:00:00Z' })
-      await sandboxService.archiveSandbox(name)
+      await sandboxService.archiveSandbox(ADMIN, name)
       expect(recordDeleted).toHaveBeenCalledTimes(1)
     })
     it('none: nothing is recorded', async () => {
-      await sandboxService.archiveSandbox(name)
+      await sandboxService.archiveSandbox(ADMIN, name)
       vi.mocked(backupState).mockReturnValue({ ...state, backups: [] })
-      await sandboxService.archiveSandbox(name)
+      await sandboxService.archiveSandbox(ADMIN, name)
       expect(recordDeleted).not.toHaveBeenCalled()
     })
     it('of a delete that failed are not recorded', async () => {
       vi.mocked(backupState).mockReturnValue(state)
       vi.mocked(removeVolume).mockRejectedValueOnce(new Error('in use'))
-      await expect(sandboxService.archiveSandbox(name)).rejects.toThrow('in use')
+      await expect(sandboxService.archiveSandbox(ADMIN, name)).rejects.toThrow('in use')
       expect(recordDeleted).not.toHaveBeenCalled()
     })
     it('that cannot be read or recorded do not stop the delete', async () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
       vi.mocked(backupState).mockImplementation(() => { throw new Error('it is damaged') })
-      await sandboxService.archiveSandbox(name)
+      await sandboxService.archiveSandbox(ADMIN, name)
       vi.mocked(backupState).mockReturnValue(state)
       vi.mocked(recordDeleted).mockImplementation(() => { throw new Error('disk full') })
-      await sandboxService.archiveSandbox(name)
+      await sandboxService.archiveSandbox(ADMIN, name)
       expect(errors.mock.calls.map(c => c.join(' '))).toEqual([expect.stringContaining('it is damaged'), expect.stringMatching(/id1.*disk full/)])
       errors.mockRestore()
       expect(steps.filter(s => s === 'rmdir')).toHaveLength(2)
@@ -1094,8 +1120,8 @@ describe('archiveSandbox', () => {
     let finish!: (parts: Record<string, number>) => void
     const round = measureOnce({ list: async () => [{ name, status: 'running' }], measure: () => new Promise(r => { finish = r }) })
     await vi.waitFor(() => expect(finish).toBeDefined())
-    const deleted = sandboxService.archiveSandbox(name)
-    expect(isRemoving(name)).toBe(true) // and no other starts
+    const deleted = sandboxService.archiveSandbox(ADMIN, name)
+    await vi.waitFor(() => expect(isRemoving(name)).toBe(true)) // and no other starts
     await new Promise(r => setTimeout(r, 20))
     expect(steps).toEqual([])
     finish({ docker_data: 1 })
@@ -1107,12 +1133,12 @@ describe('archiveSandbox', () => {
   it('while it is being deleted nothing starts it again, and a second delete is the same one', async () => {
     let finish!: () => void
     vi.mocked(exportVolume).mockImplementation(() => new Promise<void>(r => { finish = r }))
-    const first = sandboxService.archiveSandbox(name), second = sandboxService.archiveSandbox(name)
+    const first = sandboxService.archiveSandbox(ADMIN, name), second = sandboxService.archiveSandbox(ADMIN, name)
     await vi.waitFor(() => expect(finish).toBeDefined())
     vi.mocked(composeStart).mockClear()
     vi.mocked(composeUp).mockClear()
-    await expect(sandboxService.startSandbox(name)).rejects.toThrow('being deleted')
-    await expect(sandboxService.restartSandbox(name)).rejects.toThrow('being deleted')
+    await expect(sandboxService.startSandbox(ADMIN, name)).rejects.toThrow('being deleted')
+    await expect(sandboxService.restartSandbox(ADMIN, name)).rejects.toThrow('being deleted')
     expect(composeStart).not.toHaveBeenCalled()
     expect(composeUp).not.toHaveBeenCalled()
     finish()
@@ -1123,14 +1149,14 @@ describe('archiveSandbox', () => {
   it('a failed delete leaves a sandbox that can be started again', async () => {
     vi.mocked(exportVolume).mockRejectedValueOnce(new Error('disk full'))
     vi.mocked(sablierStopDone).mockClear()
-    await expect(sandboxService.archiveSandbox(name)).rejects.toThrow('disk full')
+    await expect(sandboxService.archiveSandbox(ADMIN, name)).rejects.toThrow('disk full')
     expect(isRemoving(name)).toBe(false)
     expect(sablierStopDone).toHaveBeenCalledWith(name)
   })
 
   it('copies the config, and of its SSH host keys only the key files, into an archive only its owner can read', async () => {
     vi.mocked(fs.mkdirSync).mockClear()
-    const archive = await sandboxService.archiveSandbox(name)
+    const archive = await sandboxService.archiveSandbox(ADMIN, name)
     // Not the claude-code container's authorized_keys: one put back by hand would let in keys of tokens that no longer
     // reach it, until the next connection made the file again
     // Nor the note of a move behind its egress gateway left half done: one put back by hand would be started by it
@@ -1145,7 +1171,7 @@ describe('archiveSandbox', () => {
     vi.mocked(listManagedContainers).mockResolvedValue([
       { name, template: 'dind-standard', status: 'exited', container_id: 'abc', created_at: '1', owner: 'Ann@x.io' } as never
     ])
-    const archive = await sandboxService.archiveSandbox(name)
+    const archive = await sandboxService.archiveSandbox(ADMIN, name)
     expect(archive).toMatch(new RegExp(`^/opt/archive/ann@x\.io/${name}-`))
     const manifest = JSON.parse(vi.mocked(fs.writeFileSync).mock.calls.find(c => String(c[0]).endsWith('manifest.json'))![1] as string)
     expect(manifest.owner).toBe('Ann@x.io')
@@ -1154,7 +1180,7 @@ describe('archiveSandbox', () => {
   it("leaves a teleported project's secrets (claude_secrets) out of the inner Docker's data, and says so", async () => {
     vi.mocked(listProjectVolumes).mockImplementation(async n => n === name ? [vol, `${name}_frps`] : [])
     vi.mocked(exportVolume).mockClear()
-    await sandboxService.archiveSandbox(name)
+    await sandboxService.archiveSandbox(ADMIN, name)
     expect(vi.mocked(exportVolume).mock.calls.map(c => [c[0], c[2]])).toEqual([[vol, ['./claude_secrets', './volumes/claude_secrets']], [`${name}_frps`, []]])
     const manifest = JSON.parse(vi.mocked(fs.writeFileSync).mock.calls.find(c => String(c[0]).endsWith('manifest.json'))![1] as string)
     expect(manifest.secrets_excluded).toBe(true)
@@ -1163,7 +1189,7 @@ describe('archiveSandbox', () => {
   it('stops and removes containers even when the sandbox has no compose file', async () => {
     vi.mocked(fs.existsSync).mockImplementation(p =>
       String(p) === `${dir}/docker-compose.yml` ? false : String(p).startsWith(dir) || realExists(p))
-    await sandboxService.archiveSandbox(name)
+    await sandboxService.archiveSandbox(ADMIN, name)
     expect(steps).toEqual(['stop', `export:${vol}`, 'copy', 'manifest', 'rmcontainers', `rmvol:${vol}`, 'rmdir'])
   })
 
@@ -1174,7 +1200,7 @@ describe('archiveSandbox', () => {
       String(p) === `${dir}/docker-compose.yml`
         ? 'services:\n  sandbox:\n    labels:\n      p9m.template: dind-standard\n      p9m.created_at: 2026-09-28T10:00:00.000Z\n'
         : realRead(p as string, opts as BufferEncoding)) as typeof fs.readFileSync)
-    await sandboxService.archiveSandbox(name)
+    await sandboxService.archiveSandbox(ADMIN, name)
     vi.mocked(fs.readFileSync).mockImplementation(realRead)
     const manifest = JSON.parse(vi.mocked(fs.writeFileSync).mock.calls.find(c => String(c[0]).endsWith('manifest.json'))![1] as string)
     expect(manifest).toMatchObject({ name, template: 'dind-standard', runtime: null, created_at: '2026-09-28T10:00:00.000Z' })
@@ -1182,17 +1208,17 @@ describe('archiveSandbox', () => {
 
   it('removes nothing when a volume export fails', async () => {
     vi.mocked(exportVolume).mockRejectedValueOnce(new Error('disk full'))
-    await expect(sandboxService.archiveSandbox(name)).rejects.toThrow('disk full')
+    await expect(sandboxService.archiveSandbox(ADMIN, name)).rejects.toThrow('disk full')
     expect(steps).toEqual(['stop'])
   })
 
   it('refuses names that could escape the users directory', async () => {
-    await expect(sandboxService.archiveSandbox('..')).rejects.toThrow('Invalid sandbox name')
+    await expect(sandboxService.archiveSandbox(ADMIN, '..')).rejects.toThrow('Invalid sandbox name')
     expect(steps).toEqual([])
   })
 
   it('reports not found when there is no sandbox directory', async () => {
-    await expect(sandboxService.archiveSandbox('p9m-nobody')).rejects.toThrow('not found')
+    await expect(sandboxService.archiveSandbox(ADMIN, 'p9m-nobody')).rejects.toThrow('not found')
   })
 
   it('removes nothing for an unknown sandbox even when a path of its name exists (e.g. an owner directory)', async () => {
@@ -1201,7 +1227,7 @@ describe('archiveSandbox', () => {
     vi.mocked(listManagedContainers).mockResolvedValue([])
     vi.mocked(listProjectVolumes).mockResolvedValue([])
     try {
-      await expect(sandboxService.archiveSandbox(name)).rejects.toThrow('not found')
+      await expect(sandboxService.archiveSandbox(ADMIN, name)).rejects.toThrow('not found')
     } finally {
       vi.mocked(sandboxDir).mockImplementation(known)
     }
@@ -1218,7 +1244,7 @@ describe('archiveSandbox', () => {
       return realRead(p as string, opts as BufferEncoding)
     }) as typeof fs.readFileSync)
     try {
-      expect(await sandboxService.getSandbox(name)).toMatchObject({ name, status: 'exited', ca_cert: '', client_cert: '', client_key: '' })
+      expect(await sandboxService.getSandbox(ADMIN, name)).toMatchObject({ name, status: 'exited', ca_cert: '', client_cert: '', client_key: '' })
     } finally {
       vi.mocked(sandboxDir).mockImplementation(known)
       vi.mocked(fs.readFileSync).mockImplementation(realRead)
@@ -1231,7 +1257,7 @@ describe('archiveSandbox', () => {
     vi.mocked(listManagedContainers).mockResolvedValue([{ name, template: 't', status: 'exited', container_id: 'abc', created_at: '1', owner: 'ann@x.io' } as never])
     vi.mocked(forgetSeen).mockClear()
     try {
-      const archive = await sandboxService.archiveSandbox(name)
+      const archive = await sandboxService.archiveSandbox(ADMIN, name)
       // What its gateway saw, kept outside its directory, goes too
       expect(forgetSeen).toHaveBeenCalledWith(name)
       expect(archive).toMatch(new RegExp(`^/opt/archive/ann@x\.io/${name}-`))
@@ -1256,7 +1282,7 @@ describe('sysbox runtime', () => {
   })
 
   it('keeps the daemon.json of a runtime without daemon_json (kata) free of hosts/tls: its entrypoint passes those as flags', async () => {
-    await sandboxService.createSandbox('dj1', false, undefined, undefined, 'admin', 'starter', 'kata')
+    await createSandbox('dj1', false, undefined, undefined, 'admin', 'starter', 'kata')
     const cfg = JSON.parse(written('/opt/sandboxes/admin/p9m-dj1/daemon.json'))
     expect(cfg['registry-mirrors']).toBeDefined()
     expect(cfg.hosts).toBeUndefined()
@@ -1264,7 +1290,7 @@ describe('sysbox runtime', () => {
   }, 60000)
 
   it('merges the runtime daemon_json so plain dockerd serves TLS on 2376', async () => {
-    await sandboxService.createSandbox('sb1', false)
+    await createSandbox('sb1', false)
     const cfg = JSON.parse(written('/opt/sandboxes/admin/p9m-sb1/daemon.json'))
     expect(cfg['registry-mirrors']).toBeDefined()
     // The p9m registry, reached through Traefik inside: its public certificate is not verifiable there
@@ -1275,7 +1301,7 @@ describe('sysbox runtime', () => {
   }, 60000)
 
   it('renders a sysbox sandbox with its sleep/wake wiring', async () => {
-    await sandboxService.createSandbox('sb2', false)
+    await createSandbox('sb2', false)
     const compose = yaml.load(written('/opt/sandboxes/admin/p9m-sb2/docker-compose.yml')) as {
       services: Record<string, { runtime?: string; privileged?: boolean; image?: string; labels?: Record<string, string>; volumes?: string[] }>
       volumes: Record<string, unknown>
@@ -1321,7 +1347,7 @@ describe('deep-sleeping sandboxes in the API', () => {
   })
 
   it('lists a container-less sandbox dir as deep_sleep', async () => {
-    const list = await sandboxService.listSandboxes()
+    const list = await sandboxService.listSandboxes(ADMIN)
     expect(list).toEqual([expect.objectContaining({ name, status: 'deep_sleep', template: 'dind-standard', owner: 'alice@example.com', tunnel_urls: [], docker: true, app_source: 'labels' })])
     expect(list[0]).not.toHaveProperty('apps')
   })
@@ -1333,13 +1359,13 @@ describe('deep-sleeping sandboxes in the API', () => {
     const { listManagedContainers } = await import('../../services/docker')
     vi.mocked(listManagedContainers).mockResolvedValueOnce([{ name: 'p9m-run', status: 'running', owner: 'bob@x', template: 't', runtime: 'dind', compose: 'template', ssh: false, container_id: 'c', created_at: '' }] as never)
     vi.mocked(appLinks).mockClear()
-    const states = await sandboxService.listSandboxStates()
+    const states = await sandboxService.listSandboxStates(ADMIN)
     expect(states.map(s => [s.name, s.status, s.owner])).toEqual([['p9m-run', 'running', 'bob@x'], [name, 'deep_sleep', 'alice@example.com']])
     expect(appLinks).not.toHaveBeenCalled()
   })
 
   it('returns deep_sleep details for such a sandbox', async () => {
-    const info = await sandboxService.getSandbox(name)
+    const info = await sandboxService.getSandbox(ADMIN, name)
     expect(info.status).toBe('deep_sleep')
     expect(info.created_in_ms).toBe(42400)
     expect(info.tunnel_urls).toEqual([])
@@ -1347,7 +1373,7 @@ describe('deep-sleeping sandboxes in the API', () => {
 
   it('starts a deep-sleeping sandbox with compose up', async () => {
     vi.mocked(composeUp).mockClear()
-    await sandboxService.startSandbox(name)
+    await sandboxService.startSandbox(ADMIN, name)
     expect(composeUp).toHaveBeenCalledWith(`${dir}/docker-compose.yml`)
   })
 
@@ -1355,10 +1381,10 @@ describe('deep-sleeping sandboxes in the API', () => {
   // without this a sandbox woken from the panel or the API would run until someone opens it.
   it('opens the Sablier session after a start or a restart, so the sandbox sleeps again on its own', async () => {
     vi.mocked(primeSablierSession).mockClear()
-    await sandboxService.startSandbox(name)
+    await sandboxService.startSandbox(ADMIN, name)
     expect(primeSablierSession).toHaveBeenCalledWith(name, 150)
     vi.mocked(primeSablierSession).mockClear()
-    await sandboxService.restartSandbox(name)
+    await sandboxService.restartSandbox(ADMIN, name)
     expect(primeSablierSession).toHaveBeenCalledWith(name, 150)
   })
 })
@@ -1382,8 +1408,8 @@ describe('tunnel URLs only for running sandboxes', () => {
   afterEach(() => { vi.mocked(fs.existsSync).mockImplementation(realExists) })
 
   it('does not query frps for an asleep sandbox in details or the list', async () => {
-    expect((await sandboxService.getSandbox(name)).tunnel_urls).toEqual([])
-    expect((await sandboxService.listSandboxes()).find(s => s.name === name)?.tunnel_urls).toEqual([])
+    expect((await sandboxService.getSandbox(ADMIN, name)).tunnel_urls).toEqual([])
+    expect((await sandboxService.listSandboxes(ADMIN)).find(s => s.name === name)?.tunnel_urls).toEqual([])
     expect(mockFetch).not.toHaveBeenCalled()
   })
 
@@ -1394,11 +1420,11 @@ describe('tunnel URLs only for running sandboxes', () => {
     vi.mocked(fs.readFileSync).mockImplementation(((p: fs.PathOrFileDescriptor, o?: unknown) =>
       String(p) === `/opt/sandboxes/admin/${name}/apps.json` ? JSON.stringify(apps) : realRead(p, o as never)) as typeof fs.readFileSync)
     try {
-      const info = await sandboxService.getSandbox(name)
+      const info = await sandboxService.getSandbox(ADMIN, name)
       expect(info.tunnel_urls).toEqual(['asleep1-inner-web-port8080.lvh.me', 'asleep1-portainer.lvh.me'])
       expect(info.app_services).toEqual({ 'asleep1-inner-web-port8080.lvh.me': 'web', 'asleep1-portainer.lvh.me': 'portainer' })
       // The list too (list_sandboxes for an agent): the same apps, not none
-      expect((await sandboxService.listSandboxes()).find(s => s.name === name)?.tunnel_urls).toEqual(['asleep1-inner-web-port8080.lvh.me', 'asleep1-portainer.lvh.me'])
+      expect((await sandboxService.listSandboxes(ADMIN)).find(s => s.name === name)?.tunnel_urls).toEqual(['asleep1-inner-web-port8080.lvh.me', 'asleep1-portainer.lvh.me'])
       expect(mockFetch).not.toHaveBeenCalled()
     } finally { vi.mocked(fs.readFileSync).mockImplementation(realRead) }
   })
@@ -1417,8 +1443,9 @@ describe('HTTPS routing in runtimes', () => {
     process.env.PUBLIC_URL = 'https://p9m.example.com'
     try {
       vi.mocked(listManagedContainers).mockResolvedValue([])
+      mockFetch.mockResolvedValue({ ok: true, json: async () => ({ proxies: [{ conf: { customDomains: ['sch1-portainer.lvh.me'] } }] }) })
       // the portainer template's before_script makes the URL; it only runs with the template's stack
-      const r = await sandboxService.createSandbox('sch1', true, undefined, undefined, 'admin', 'portainer')
+      const r = await createSandbox('sch1', true, undefined, undefined, 'admin', 'portainer')
       expect(r.extras.portainer_url).toMatch(/^https:\/\/sch1-portainer\./)
     } finally {
       if (prev === undefined) delete process.env.PUBLIC_URL
@@ -1433,11 +1460,11 @@ describe('startSandbox and the limits', () => {
 
   it('asleep or in deep sleep: refused at the limit, nothing started', async () => {
     const { reserveWake } = await import('../../services/quota')
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     slot = { ok: false, refusal }
     for (const status of ['exited', 'deep_sleep']) {
       spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status } as never)
-      await expect(sandboxService.startSandbox('p9m-x')).rejects.toMatchObject({ code: 'LIMIT', refusal })
+      await expect(sandboxService.startSandbox(ADMIN, 'p9m-x')).rejects.toMatchObject({ code: 'LIMIT', refusal })
       expect(reserveWake).toHaveBeenLastCalledWith('u@x', 'p9m-x', status)
     }
     expect(composeStart).not.toHaveBeenCalled(); expect(composeUp).not.toHaveBeenCalled()
@@ -1446,25 +1473,25 @@ describe('startSandbox and the limits', () => {
 
   it('starts within the limit and releases the reservation; a running one is not checked', async () => {
     const { reserveWake } = await import('../../services/quota')
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status: 'exited' } as never)
-    await sandboxService.startSandbox('p9m-x')
+    await sandboxService.startSandbox(ADMIN, 'p9m-x')
     expect(composeStart).toHaveBeenCalledWith('/opt/sandboxes/admin/p9m-x/docker-compose.yml')
     expect((slot as { release: () => void }).release).toHaveBeenCalled()
     vi.mocked(reserveWake).mockClear()
     spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
-    await sandboxService.startSandbox('p9m-x')
+    await sandboxService.startSandbox(ADMIN, 'p9m-x')
     expect(reserveWake).not.toHaveBeenCalled()
     spy.mockRestore()
   })
 
   it("its gateway's Envoy file from its rules before its containers start; refused when that cannot be written", async () => {
     const { envoyBeforeStart } = await import('../../services/egress/beforeStart')
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     for (const status of ['exited', 'deep_sleep']) {
       vi.mocked(envoyBeforeStart).mockClear(); vi.mocked(composeStart).mockClear(); vi.mocked(composeUp).mockClear()
       spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status } as never)
-      await sandboxService.startSandbox('p9m-x')
+      await sandboxService.startSandbox(ADMIN, 'p9m-x')
       const started = status === 'deep_sleep' ? composeUp : composeStart
       expect(envoyBeforeStart).toHaveBeenCalledWith('p9m-x')
       expect(vi.mocked(envoyBeforeStart).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(started).mock.invocationCallOrder[0])
@@ -1472,13 +1499,13 @@ describe('startSandbox and the limits', () => {
     // Running already: a stopped gateway among its containers starts with it too
     vi.mocked(envoyBeforeStart).mockClear(); vi.mocked(composeStart).mockClear()
     spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
-    expect(await sandboxService.startSandbox('p9m-x')).toBe('running')
+    expect(await sandboxService.startSandbox(ADMIN, 'p9m-x')).toBe('running')
     expect(envoyBeforeStart).toHaveBeenCalledWith('p9m-x')
     expect(vi.mocked(envoyBeforeStart).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStart).mock.invocationCallOrder[0])
     vi.mocked(composeStart).mockClear()
     vi.mocked(envoyBeforeStart).mockRejectedValueOnce(new Error('EROFS'))
     spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status: 'exited' } as never)
-    await expect(sandboxService.startSandbox('p9m-x')).rejects.toThrow('EROFS')
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-x')).rejects.toThrow('EROFS')
     expect(composeStart).not.toHaveBeenCalled()
     spy.mockRestore()
   })
@@ -1505,41 +1532,41 @@ describe('startSandbox and the limits', () => {
   // is the one the audit log names (sandbox.wake), and the others wait for it
   it('holds the start claim while it starts, released after, also when the start fails; started or running', async () => {
     const { startInProgress, claimStart } = await import('../../services/startClaim')
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     spy.mockResolvedValue({ name: 'p9m-x', owner: 'u@x', status: 'exited' } as never)
     let done!: () => void
     vi.mocked(composeStart).mockReturnValueOnce(new Promise<void>(r => { done = r }))
-    const p = sandboxService.startSandbox('p9m-x')
+    const p = sandboxOps.startSandbox('p9m-x')
     expect(startInProgress('p9m-x')).toBe(true)                 // taken before its first await
     await vi.waitFor(() => expect(composeStart).toHaveBeenCalled())
     done()
-    expect(await p).toBe('started')
+    expect(await p).toMatchObject({ result: 'started', from: 'asleep' })
     expect(startInProgress('p9m-x')).toBe(false)
     vi.mocked(composeStart).mockRejectedValueOnce(new Error('start failed'))
-    await expect(sandboxService.startSandbox('p9m-x')).rejects.toThrow('start failed')
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-x')).rejects.toThrow('start failed')
     expect(startInProgress('p9m-x')).toBe(false)
     slot = { ok: false, refusal }
-    await expect(sandboxService.startSandbox('p9m-x')).rejects.toMatchObject({ code: 'LIMIT' })
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-x')).rejects.toMatchObject({ code: 'LIMIT' })
     expect(startInProgress('p9m-x')).toBe(false)
     slot = { ok: true, release: vi.fn() }
     // Another path's claim: started all the same (POST start answers as before), that claim left alone
     const other = claimStart('p9m-x')!
-    expect(await sandboxService.startSandbox('p9m-x')).toBe('started')
+    expect(await sandboxService.startSandbox(ADMIN, 'p9m-x')).toBe('started')
     expect(startInProgress('p9m-x')).toBe(true)
     // Its own path's claim, handed in: not taken again, not released
-    expect(await sandboxService.startSandbox('p9m-x', { claim: other })).toBe('started')
+    expect(await sandboxOps.startSandbox('p9m-x', { claim: other })).toMatchObject({ result: 'started' })
     expect(startInProgress('p9m-x')).toBe(true)
     other.release()
     expect(startInProgress('p9m-x')).toBe(false)
     spy.mockResolvedValue({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
-    expect(await sandboxService.startSandbox('p9m-x')).toBe('running')
+    expect(await sandboxService.startSandbox(ADMIN, 'p9m-x')).toBe('running')
     spy.mockRestore()
   })
 
   it('swap: puts the named running sandbox of the same owner to sleep first, then wakes this one', async () => {
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     spy.mockImplementation(async (n: string) => ({ name: n, owner: 'u@x', status: n === 'p9m-shop' ? 'running' : 'exited' }) as never)
-    await sandboxService.startSandbox('p9m-x', { sleep: 'p9m-shop' })
+    await sandboxService.startSandbox(ADMIN, 'p9m-x', { sleep: 'p9m-shop' })
     expect(composeStop).toHaveBeenCalledWith('/opt/sandboxes/admin/p9m-shop/docker-compose.yml', undefined) // on purpose: no hold's
     expect(composeStart).toHaveBeenCalledWith('/opt/sandboxes/admin/p9m-x/docker-compose.yml')
     expect(vi.mocked(composeStop).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStart).mock.invocationCallOrder[0])
@@ -1548,25 +1575,25 @@ describe('startSandbox and the limits', () => {
 
   // The session probe of its last start must not wake it again through Sablier once it is stopped
   it('a stop ends the Sablier session probe before it stops the containers', async () => {
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     spy.mockResolvedValueOnce({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
     vi.mocked(cancelSablierPrime).mockClear()
-    await sandboxService.stopSandbox('p9m-x')
+    await sandboxService.stopSandbox(ADMIN, 'p9m-x')
     expect(cancelSablierPrime).toHaveBeenCalledWith('p9m-x')
     expect(vi.mocked(cancelSablierPrime).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStop).mock.invocationCallOrder[0])
     spy.mockRestore()
   })
 
   it('a stop lets session probes run again once its containers are stopped, or the stop failed', async () => {
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     spy.mockResolvedValue({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
     vi.mocked(sablierStopDone).mockClear()
-    await sandboxService.stopSandbox('p9m-x')
+    await sandboxService.stopSandbox(ADMIN, 'p9m-x')
     expect(sablierStopDone).toHaveBeenCalledWith('p9m-x')
     expect(vi.mocked(composeStop).mock.invocationCallOrder.at(-1)!).toBeLessThan(vi.mocked(sablierStopDone).mock.invocationCallOrder[0])
     vi.mocked(sablierStopDone).mockClear()
     vi.mocked(composeStop).mockRejectedValueOnce(new Error('boom'))
-    await expect(sandboxService.stopSandbox('p9m-x')).rejects.toThrow('boom')
+    await expect(sandboxService.stopSandbox(ADMIN, 'p9m-x')).rejects.toThrow('boom')
     expect(sablierStopDone).toHaveBeenCalledWith('p9m-x')
     spy.mockRestore()
   })
@@ -1574,25 +1601,25 @@ describe('startSandbox and the limits', () => {
   // A sandbox that never sleeps stays asleep after a Sleep; a backup's stop is not one (the watch starts it again)
   it('marks a stop on purpose as slept by hand, not the stop of a hold', async () => {
     const { markSleptByHand } = await import('../../services/sleptByHand')
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     spy.mockResolvedValue({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
     vi.mocked(markSleptByHand).mockClear()
-    await sandboxService.stopSandbox('p9m-x', '2026-12-12T10:00:00Z')
+    await sandboxOps.stopSandbox('p9m-x', '2026-12-12T10:00:00Z')
     expect(markSleptByHand).not.toHaveBeenCalled()
-    await sandboxService.stopSandbox('p9m-x')
+    await sandboxService.stopSandbox(ADMIN, 'p9m-x')
     expect(markSleptByHand).toHaveBeenCalledWith('p9m-x')
     vi.mocked(composeStop).mockRejectedValueOnce(new Error('boom'))
     vi.mocked(markSleptByHand).mockClear()
-    await expect(sandboxService.stopSandbox('p9m-x')).rejects.toThrow('boom')
+    await expect(sandboxService.stopSandbox(ADMIN, 'p9m-x')).rejects.toThrow('boom')
     expect(markSleptByHand).not.toHaveBeenCalled()
     spy.mockRestore()
   })
 
   it("swap refused, nothing put to sleep: itself, not running, or someone else's", async () => {
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     spy.mockImplementation(async (n: string) => ({ name: n, owner: n === 'p9m-theirs' ? 'v@x' : 'u@x', status: n === 'p9m-idle' ? 'exited' : n === 'p9m-x' ? 'exited' : 'running' }) as never)
     for (const sleep of ['p9m-x', 'p9m-idle', 'p9m-theirs']) {
-      await expect(sandboxService.startSandbox('p9m-x', { sleep })).rejects.toMatchObject({ code: 'BAD_SWAP' })
+      await expect(sandboxService.startSandbox(ADMIN, 'p9m-x', { sleep })).rejects.toMatchObject({ code: 'BAD_SWAP' })
     }
     expect(composeStop).not.toHaveBeenCalled()
     spy.mockRestore()
@@ -1604,34 +1631,34 @@ describe('final review fixes: restart, wake timing, swap order', () => {
   beforeEach(() => { vi.mocked(composeStart).mockClear(); vi.mocked(composeStop).mockClear(); slot = { ok: true, release: vi.fn() } })
 
   it('restart of an asleep sandbox is a wake: refused at the limit, nothing stopped or started', async () => {
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     spy.mockResolvedValue({ name: 'p9m-b', owner: 'u@x', status: 'exited' } as never)
     slot = { ok: false, refusal }
-    await expect(sandboxService.restartSandbox('p9m-b')).rejects.toMatchObject({ code: 'LIMIT' })
+    await expect(sandboxService.restartSandbox(ADMIN, 'p9m-b')).rejects.toMatchObject({ code: 'LIMIT' })
     expect(composeStop).not.toHaveBeenCalled(); expect(composeStart).not.toHaveBeenCalled()
     spy.mockRestore()
   })
 
   it('marks the sandbox woken before its start (its router appears only later), also on a restart', async () => {
-    const { markWoken } = await import('../../services/wake')
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const { markWoken } = await import('../../services/executor/busy')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     spy.mockResolvedValue({ name: 'p9m-b', owner: 'u@x', status: 'exited' } as never)
     vi.mocked(markWoken).mockClear()
-    await sandboxService.startSandbox('p9m-b')
+    await sandboxService.startSandbox(ADMIN, 'p9m-b')
     expect(vi.mocked(markWoken).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStart).mock.invocationCallOrder[0])
     spy.mockResolvedValue({ name: 'p9m-b', owner: 'u@x', status: 'running' } as never)
     vi.mocked(markWoken).mockClear(); vi.mocked(composeStop).mockClear()
-    await sandboxService.restartSandbox('p9m-b')
+    await sandboxService.restartSandbox(ADMIN, 'p9m-b')
     expect(vi.mocked(markWoken).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStop).mock.invocationCallOrder[0])
     spy.mockRestore()
   })
 
   it('a swap reserves first, counting the one to sleep as gone: still over the limit → nothing put to sleep', async () => {
     const { reserveWake } = await import('../../services/quota')
-    const spy = vi.spyOn(sandboxService, 'getSandbox')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
     spy.mockImplementation(async (n: string) => ({ name: n, owner: 'u@x', status: n === 'p9m-shop' ? 'running' : 'exited' }) as never)
     slot = { ok: false, refusal }
-    await expect(sandboxService.startSandbox('p9m-x', { sleep: 'p9m-shop' })).rejects.toMatchObject({ code: 'LIMIT' })
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-x', { sleep: 'p9m-shop' })).rejects.toMatchObject({ code: 'LIMIT' })
     expect(reserveWake).toHaveBeenLastCalledWith('u@x', 'p9m-x', 'exited', 'p9m-shop')
     expect(composeStop).not.toHaveBeenCalled()
     spy.mockRestore()
@@ -1653,26 +1680,26 @@ describe('suggestName', () => {
 // before they run (asleep): the list said deep sleep, then asleep, for a sandbox that was only being created
 describe('a sandbox being created', () => {
   it('is listed as creating, whatever its containers say', async () => {
-    const { markCreating, creatingDone } = await import('../../services/wake')
+    const { markCreating, creatingDone } = await import('../../services/executor/busy')
     vi.mocked(listManagedContainers).mockResolvedValueOnce([
       { name: 'p9m-cr1', template: 'starter', runtime: 'sysbox', compose: 'template', ssh: false, owner: 'admin', status: 'created', container_id: 'c1', created_at: '' },
       { name: 'p9m-cr2', template: 'starter', runtime: 'sysbox', compose: 'template', ssh: false, owner: 'admin', status: 'exited', container_id: 'c2', created_at: '' },
     ])
     markCreating('p9m-cr1')
     try {
-      const list = await sandboxService.listSandboxes()
+      const list = await sandboxService.listSandboxes(ADMIN)
       expect(list.find(s => s.name === 'p9m-cr1')?.status).toBe('creating')
       expect(list.find(s => s.name === 'p9m-cr2')?.status).toBe('exited')
     } finally { creatingDone('p9m-cr1') }
   })
   it('counts as creating in the summary (not asleep, not deep sleep)', async () => {
-    const { markCreating, creatingDone } = await import('../../services/wake')
+    const { markCreating, creatingDone } = await import('../../services/executor/busy')
     vi.mocked(listManagedContainers).mockResolvedValueOnce([
       { name: 'p9m-cr3', template: 'starter', runtime: 'sysbox', compose: 'template', ssh: false, owner: 'admin', status: 'created', container_id: 'c3', created_at: '' },
     ])
     markCreating('p9m-cr3')
     try {
-      expect((await sandboxService.listSandboxStates()).find(s => s.name === 'p9m-cr3')?.status).toBe('creating')
+      expect((await sandboxService.listSandboxStates(ADMIN)).find(s => s.name === 'p9m-cr3')?.status).toBe('creating')
     } finally { creatingDone('p9m-cr3') }
   })
 })

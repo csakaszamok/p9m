@@ -1,6 +1,6 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
-import { deepSleepNow } from '../../../../services/deepSleep'
+import { sandboxService } from '../../../../services/sandbox'
 import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
@@ -22,7 +22,7 @@ export default audited('POST sandboxes/[name]/deep-sleep', async (req: Request):
   const name = new URL(req.url).pathname.split('/')[2]
   try {
     await getOwnedSandbox(p, name)
-    await deepSleepNow(name)
+    await sandboxService.deepSleep(p, name)
     return Response.json({ status: 'deep_sleep', name })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'error'

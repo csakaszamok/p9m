@@ -12,8 +12,12 @@ vi.mock('../../services/access', () => ({
   }),
 }))
 vi.mock('../../services/dockerAccess', () => ({
-  dockerAccessState: vi.fn(() => 'ready'), regenerateCerts: vi.fn(async () => {}), dockerHostName: vi.fn(() => 'x-docker.lvh.me'), dockerAccessInfo: vi.fn(() => ({})),
+  dockerAccessState: vi.fn(() => 'ready'), dockerHostName: vi.fn(() => 'x-docker.lvh.me'), dockerAccessInfo: vi.fn(() => ({})),
 }))
+vi.mock('../../services/sandbox', async orig => {
+  const real = await orig<typeof import('../../services/sandbox')>()
+  return { ...real, sandboxService: { ...real.sandboxService, rotateDockerKeys: vi.fn(async () => {}) } }
+})
 vi.mock('../../services/agentExport', () => ({ prepareExport: vi.fn(() => () => [{ path: 'p9m/p9m.env', data: 'X=1' }]) }))
 vi.mock('../../services/tokens', () => ({ createToken: vi.fn(() => ({ token: 'p9m_t', info: { id: 't1' } })) }))
 vi.mock('../../services/portainerToken', () => ({ portainerAccess: vi.fn(async () => ({ skipped: 'none' })) }))

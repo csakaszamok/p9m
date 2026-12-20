@@ -1,0 +1,192 @@
+import type { EventInput } from '../audit/event'
+import type { RestoreWay } from '../backup/requests'
+import type { Schedule } from '../backup/schedule'
+import type { BackupPage, backupOverview, backupView, BackupBrief } from '../backup/view'
+import type { ClaudeLogin } from '../claudeLogin'
+import type { CopyConsent, CopyRecord } from '../copyConsent'
+import type { DeclaredPort } from '../declaredPorts'
+import type { DiskInfo } from '../diskUsage'
+import type { Target } from '../egress/addresses'
+import type { DroppedLine } from '../egress/dropped'
+import type { EgressStatus } from '../egress/gateways'
+import type { HostMount } from '../hostMounts'
+import type { Lock } from '../lock'
+import type { Limits } from '../resources'
+import type { FileEntry } from '../sandboxFiles'
+import type { Prune } from '../sleepPrune'
+import type { SleepSettings } from '../sleepSettings'
+import type { Usage } from '../usageSampler'
+import type { Busy, Caller, CreatedSandbox, DockerStats, Download, HostInfo, Removed, SandboxMeta, SandboxState, ShellHandle, StartAnswer, WakeAnswer } from './types'
+
+type None = Record<string, never>
+type Named = { name: string }
+
+export interface CreateArgs {
+  rawName: string
+  innerStack: boolean
+  idleTimeout?: string
+  deepSleepAfter?: string
+  owner: string
+  template?: string
+  runtime?: string
+  /** Keys for this sandbox only */
+  sshKeys?: string[]
+  /** The owner's own, a line each */
+  ownerKeys: string[]
+  limits?: Limits
+}
+
+/** One change of a sandbox's outgoing rules, a browser session's; each body is checked where it is carried out. expire: Purgatorium's own, what ran out goes */
+export type EgressChange =
+  | { allow: Record<string, unknown> }
+  | { remove: Record<string, unknown> }
+  | { mode: Record<string, unknown> }
+  | { gateway: Record<string, unknown> }
+  | { expire: true }
+
+/** A change of the addresses ping may go to, in a sandbox's gateway (services/egress/image.ts makes the command) */
+export type PingSet =
+  | { replace: Array<{ ip: string; timeoutS?: number }> }
+  | { add: Array<{ ip: string; timeoutS?: number }> }
+  | { delete: string[] }
+  | { flush: true }
+
+/** The server's own ranges and the admin's limits, which the web works out (it has the networks and the settings); closed: they cannot be read */
+export interface ServerRanges { never: string[]; hostRanges: string[]; closed: boolean; newMode: 'block' | 'monitor'; ownersMayMonitor: boolean }
+
+/** What the web knows of the backup settings: that they are on, and how long a deleted sandbox's are kept. Not where the storage is */
+export interface PublicBackupConfig { keepDeletedMs: number }
+
+/** Where the audit drain is: the executor's start, and the last event read of it */
+export interface AuditCursor { boot: string; seq: number }
+
+/** Everything the executor does, by name: what it is given and what it answers. */
+export interface ExecutorOps {
+  // The host
+  /** want: only these facts (some take a throw-away container), else all; runtime: the one runtimeMissing is about, else the default */
+  'host.info': { in: { want?: Array<keyof HostInfo>; runtime?: string }; out: Partial<HostInfo> }
+  'host.webNetworks': { in: None; out: { networks: Record<string, string> } | { noContainer: true } }
+
+  // Sandboxes, read
+  /** name: only that one (none when there is no such sandbox) */
+  'sandboxes.list': { in: { name?: string }; out: Array<SandboxMeta & { busy?: Busy }> }
+  /** listed: for a list's rows, as the last list showed it: inspected again only when its status changed since */
+  'sandbox.state': { in: Named & { listed?: boolean }; out: (SandboxState & { busy?: Busy }) | null }
+  /** Also for one without containers (being created, waking from deep sleep), which has no state */
+  'sandbox.busy': { in: Named; out: Busy | null }
+  'sandbox.stats': { in: Named; out: DockerStats }
+  'sandbox.usage': { in: { names: string[] }; out: Record<string, Usage | null> }
+  'sandbox.disk': { in: { names: string[] }; out: Record<string, DiskInfo> }
+  'sandbox.lastPrune': { in: Named; out: Prune }
+
+  // Sandboxes, their life
+  /** Answers once it runs. sleep: one to put to sleep first; unlessUnderWay: nothing while another start is under way */
+  'sandbox.start': { in: Named & { sleep?: string; unlessUnderWay?: boolean }; out: StartAnswer }
+  /** A visit's: answers at once, its start runs on */
+  'sandbox.wake': { in: Named; out: WakeAnswer }
+  /** How the start of the last 'started' wake ended, once it has */
+  'sandbox.wakeEnded': { in: Named; out: { ok: boolean; ms?: number } }
+  'sandbox.stop': { in: Named; out: void }
+  'sandbox.restart': { in: Named; out: StartAnswer }
+  'sandbox.resume': { in: Named; out: void }
+  /** ifDue: the scheduler's, nothing unless its time has come (or its network is gone) */
+  'sandbox.deepSleep': { in: Named & { ifDue?: boolean }; out: void }
+  'sandbox.create': { in: CreateArgs; out: CreatedSandbox }
+  /** Its create is over: how long it took until its addresses answered (ms) */
+  'sandbox.created': { in: Named & { ms: number }; out: void }
+  /** archive: its data and config are saved first; false only for one made a moment ago for a restore that failed */
+  'sandbox.remove': { in: Named & { archive: boolean }; out: Removed }
+
+  // What the web's timers ask for
+  /** A locked one that sleeps: marked asleep, and its containers go, unless something is under way. enforced: it ran although it was marked */
+  'timers.enforceLock': { in: Named; out: { enforced: boolean } }
+  /** Starts its frps, socat and egress gateway when they have been stopped for long; which of them were */
+  'timers.restartCompanions': { in: Named; out: { stopped: string[] } }
+  /** It started again: what the cleaning of its last stop freed is counted */
+  'timers.keepPrune': { in: Named; out: void }
+
+  // Settings
+  /** Only those given change; all of them after it */
+  'sandbox.setLimits': { in: Named & { limits: Partial<Limits> }; out: Limits }
+  /** renew: its running session still has the old time */
+  'sandbox.setSleep': { in: Named & { changes: Partial<SleepSettings> }; out: { settings: SleepSettings; renew: boolean } }
+  'sandbox.setDiskLimit': { in: Named & { bytes: number }; out: void }
+  /** Exactly these from now on */
+  'sandbox.setMounts': { in: Named & { mounts: HostMount[] }; out: HostMount[] }
+
+  // Keys and access files
+  'sandbox.setAuthorizedKeys': { in: Named & { ownerKeys: string[] }; out: { count: number } }
+  'sandbox.addExtraKey': { in: Named & { key: string; ownerKeys: string[] }; out: { added: boolean } | { error: string } }
+  'sandbox.createGeneratedKey': { in: Named; out: { privateKey: string } }
+  /** liveTokens: those that reach it now; the key of any other goes */
+  'claudeCode.keys': {
+    in: Named & { add?: { tokenId: string; key: string }; move?: { from: string; to: string }; liveTokens: string[] }
+    out: { added?: boolean; count: number } | { error: string }
+  }
+  /** restart: what it answers; without it they load at its next start */
+  'dockerKeys.rotate': { in: Named & { restart: boolean }; out: StartAnswer | null }
+  'copyConsent.set': { in: Named & { grant: { by: string } | null }; out: CopyConsent | null }
+  /** taken: false when it must have the owner's permission and has none: nothing is recorded then */
+  'copyConsent.take': { in: Named & { record: CopyRecord; mustConsent: boolean }; out: { taken: boolean } }
+  'claudeLogin.forget': { in: Named; out: ClaudeLogin | null }
+  'claudeLogin.refresh': { in: Named; out: void }
+
+  // App names, declared ports, the lock
+  'sandbox.setAppNames': { in: Named & { grants: string[] }; out: void }
+  /** ports: none to leave them as they are saved; reload: the running machine reads them again, and whether it did */
+  'sandbox.setPorts': { in: Named & { ports?: DeclaredPort[]; reload: boolean }; out: { applied: boolean } }
+  'sandbox.lock': { in: Named & { by: string; role: Lock['role'] }; out: Lock }
+  'sandbox.unlock': { in: Named & { role: Lock['role'] }; out: void }
+
+  // Inside the sandbox
+  'files.list': { in: Named & { path: string }; out: FileEntry[] }
+  'files.readText': { in: Named & { path: string }; out: { text: string } }
+  'files.mkdir': { in: Named & { path: string }; out: void }
+  'files.remove': { in: Named & { path: string }; out: void }
+  /** It runs already; its keys are claudeCode.keys' */
+  'claudeCode.up': { in: Named; out: void }
+
+  // Outgoing traffic
+  /** expired: whose time was over, now gone too (ping entries left out); until: the new entries'; privateClosed: private open ended with it */
+  'egress.change': { in: Named & { change: EgressChange }; out: { expired: Target[]; until?: string; privateClosed?: true; warning?: string } }
+  'egress.dropped': { in: Named; out: DroppedLine[] | null }
+  'egress.ping': { in: Named & { set: PingSet }; out: void }
+  /** When its gateway last started; null while it does not run */
+  'egress.gatewayStarted': { in: Named; out: string | null }
+  'egress.ready': { in: { status: EgressStatus }; out: void }
+  'egress.setRanges': { in: ServerRanges; out: void }
+  'egress.applyAll': { in: None; out: Array<{ sandbox: string; error: string }> }
+
+  // Backups
+  // Who asks is the caller alone. page: on the owners' Backups page (a browser session), where each has only their own,
+  // the admin too; else as the API allows it. A refusal is a RefusedError (services/backup/access.ts)
+  /** null: backups are off on the server */
+  'backup.config': { in: None; out: PublicBackupConfig | null }
+  'backup.view': { in: Named; out: ReturnType<typeof backupView> }
+  'backup.brief': { in: Named; out: BackupBrief }
+  /** The admin's only */
+  'backup.overview': { in: None; out: ReturnType<typeof backupOverview> }
+  /** The owners' Backups page: what it shows of the caller's sandboxes, restic's messages without where the storage is */
+  'backup.page': { in: None; out: BackupPage }
+  /** schedule: on, from now on; null: off. The schedule it has then */
+  'backup.setSchedule': { in: Named & { schedule: Schedule | null; page?: true }; out: Schedule | null }
+  'backup.run': { in: Named & { page?: true }; out: void }
+  'backup.restore': { in: { of: { sandbox: string } | { backupId: string }; entryId: string; way: RestoreWay; page?: true }; out: { name: string } }
+
+  // The audit log
+  'audit.drain': { in: { after: AuditCursor }; out: AuditCursor & { events: EventInput[] } }
+  'audit.event': { in: { event: EventInput }; out: void }
+}
+
+export type OpName = keyof ExecutorOps
+export type OpIn<K extends OpName> = ExecutorOps[K]['in']
+export type OpOut<K extends OpName> = ExecutorOps[K]['out']
+export type Handler<K extends OpName> = (caller: Caller, args: OpIn<K>) => Promise<OpOut<K>>
+
+/** The only way from the web to Docker and to writing a sandbox's folder. */
+export interface Executor {
+  call<K extends OpName>(caller: Caller, op: K, args: OpIn<K>, opts?: { requestId?: string; signal?: AbortSignal }): Promise<OpOut<K>>
+  shell(caller: Caller, name: string, size: { cols: number; rows: number }): Promise<ShellHandle>
+  download(caller: Caller, name: string, path: string): Promise<Download>
+  upload(caller: Caller, name: string, path: string, data: Buffer): Promise<void>
+}

@@ -17,16 +17,16 @@ const sandboxes = [
 vi.mock('../../services/sandbox', () => ({
   sandboxService: {
     listSandboxStates: vi.fn(async () => sandboxes),
-    getSandbox: vi.fn(async (n: string) => {
+    getSandbox: vi.fn(async (_caller: unknown, n: string) => {
       const s = sandboxes.find(x => x.name === n)
       if (!s) throw new Error(`Sandbox not found: ${n}`)
       return s
     }),
+    rotateDockerKeys: vi.fn(async () => {}),
   },
 }))
 vi.mock('../../services/dockerAccess', () => ({
   dockerAccessState: vi.fn((n: string) => n === 'p9m-off' || n === 'p9m-awake' ? 'needs-certs' : 'ready'),
-  regenerateCerts: vi.fn(async () => {}),
 }))
 // Every sandbox runs Docker unless a test says otherwise
 let docker = true
@@ -38,7 +38,8 @@ vi.mock('../../services/sandboxCreate', () => ({
 const { createSession } = await import('../../services/session')
 const { startDevice, deviceByUserCode, redeemDevice, _resetDevices } = await import('../../services/deviceAuth')
 const { nextAfterSignIn } = await import('../../services/appAccess/start')
-const { regenerateCerts } = await import('../../services/dockerAccess')
+const { sandboxService } = await import('../../services/sandbox')
+const rotate = vi.mocked(sandboxService.rotateDockerKeys)
 const { createSandboxRequest } = await import('../../services/sandboxCreate')
 const { default: get } = await import('../../routes/activate/GET')
 const { default: post } = await import('../../routes/activate/POST')
@@ -58,7 +59,7 @@ const confirmOf = (html: string) => /class="user-code" data-confirm>([A-Z]{4}-[A
 describe('/activate', () => {
   beforeEach(() => {
     _resetDevices()
-    vi.mocked(regenerateCerts).mockReset().mockResolvedValue(undefined)
+    rotate.mockReset().mockResolvedValue(undefined)
     vi.mocked(createSandboxRequest).mockClear()
   })
 
@@ -189,7 +190,7 @@ describe('/activate', () => {
     const confirm = confirmOf(html)
     expect(confirm).toMatch(/^[A-Z]{4}-[A-Z]{4}$/)
     expect(redeemDevice(device_code, confirm)).toEqual({ status: 'approved', sandbox: 'p9m-shop', owner: 'alice@example.com', desktop: false })
-    expect(regenerateCerts).not.toHaveBeenCalled()
+    expect(rotate).not.toHaveBeenCalled()
     expect(createSandboxRequest).not.toHaveBeenCalled()
   })
 
@@ -210,7 +211,7 @@ describe('/activate', () => {
     expect(res.status).toBe(200)
     expect(redeemDevice(device_code, confirmOf(await res.text()))).toEqual({ status: 'approved', sandbox: null, owner: 'alice@example.com', desktop: true })
     expect(createSandboxRequest).not.toHaveBeenCalled()
-    expect(regenerateCerts).not.toHaveBeenCalled()
+    expect(rotate).not.toHaveBeenCalled()
   })
 
   it('a desktop code for a sandbox of mine: it names it; for someone else\'s or none: refused, never saying which', async () => {
@@ -230,7 +231,7 @@ describe('/activate', () => {
     const res = await send({ code: user_code, decision: 'approve' })
     expect(res.status).toBe(200)
     expect(redeemDevice(device_code, confirmOf(await res.text()))).toEqual({ status: 'approved', sandbox: 'p9m-off', owner: 'alice@example.com', desktop: true })
-    expect(regenerateCerts).not.toHaveBeenCalled()
+    expect(rotate).not.toHaveBeenCalled()
     expect(createSandboxRequest).not.toHaveBeenCalled()
     const other = startDevice({ desktop: true, sandbox: 'secret' })
     const refused = await send({ code: other.user_code, decision: 'approve' })
@@ -320,11 +321,10 @@ describe('/activate', () => {
 
   it('POST approve without Docker access: new certificates first (no restart in deep sleep), then approved', async () => {
     const { device_code, user_code } = startDevice({ sandbox: 'off' })
-    vi.mocked(regenerateCerts).mockImplementation(async () => { expect(statusOf(user_code)).toBe('working') })
+    rotate.mockImplementation(async () => { expect(statusOf(user_code)).toBe('working') })
     const html = await (await send({ code: user_code, decision: 'approve' })).text()
-    expect(regenerateCerts).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(regenerateCerts).mock.calls[0][0]).toBe('p9m-off')
-    expect(vi.mocked(regenerateCerts).mock.calls[0][1]).toHaveProperty('restart')
+    expect(rotate).toHaveBeenCalledTimes(1)
+    expect(rotate.mock.calls[0].slice(1)).toEqual(['p9m-off', false])
     expect(redeemDevice(device_code, confirmOf(html))).toMatchObject({ status: 'approved', sandbox: 'p9m-off' })
   })
 
@@ -335,14 +335,14 @@ describe('/activate', () => {
       const res = await send({ code: user_code, decision: 'approve' })
       expect(res.status).toBe(409)
       expect(await res.text()).toContain('this sandbox runs no Docker')
-      expect(regenerateCerts).not.toHaveBeenCalled()
+      expect(rotate).not.toHaveBeenCalled()
       expect(statusOf(user_code)).toBe('pending')
     } finally { docker = true }
   })
 
   it('the certificates fail: 500 with the error, still pending', async () => {
     const { user_code } = startDevice({ sandbox: 'off' })
-    vi.mocked(regenerateCerts).mockRejectedValue(new Error('restart <failed>'))
+    rotate.mockRejectedValue(new Error('restart <failed>'))
     const res = await send({ code: user_code, decision: 'approve' })
     expect(res.status).toBe(500)
     expect(await res.text()).toContain('restart &lt;failed&gt;')

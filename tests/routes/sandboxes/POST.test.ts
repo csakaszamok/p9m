@@ -8,7 +8,7 @@ const release = vi.fn()
 vi.mock('../../../services/quota', () => ({ reserveSandboxSlot: vi.fn(async () => ({ ok: true, release })) }))
 vi.mock('../../../services/sandbox', () => ({
   sandboxService: {
-    createSandbox: vi.fn().mockImplementation(async (name: string) => {
+    createSandbox: vi.fn().mockImplementation(async (_caller: unknown, { rawName: name }: { rawName: string }) => {
       if (name === 'dupe') throw new Error('Sandbox already exists: dupe')
       if (name === 'nofree') throw new Error('No free ports available in template range')
       if (name === 'nosubnet') throw new Error('No free subnet in SANDBOX_SUBNET_POOL')
@@ -70,7 +70,7 @@ describe('POST /sandboxes', () => {
       const res = await handler(jsonReq(body))
       expect(res.status).toBe(201)
       expect((await res.json()).name).toBe('k3x9q2')
-      expect(vi.mocked(sandboxService.createSandbox).mock.lastCall?.[0]).toBe('k3x9q2')
+      expect(vi.mocked(sandboxService.createSandbox).mock.lastCall?.[1].rawName).toBe('k3x9q2')
     }
   })
 
@@ -164,14 +164,14 @@ describe('POST /sandboxes', () => {
   it('passes a valid idle_timeout through to the service', async () => {
     const res = await handler(jsonReq({ name: 'idle', idle_timeout: '15m' }))
     expect(res.status).toBe(201)
-    expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('idle', false, '15m', undefined, 'admin', 'empty', 'sysbox', undefined, { cpus: 2, memory: 4 * 1024 ** 3 })
+    expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith(expect.anything(), { rawName: 'idle', innerStack: false, idleTimeout: '15m', deepSleepAfter: undefined, owner: 'admin', template: 'empty', runtime: 'sysbox', sshKeys: undefined, limits: { cpus: 2, memory: 4 * 1024 ** 3 } })
   })
 
   it('accepts 0 or off (never) for both, passing off to the service', async () => {
     for (const v of ['0', 'off', 0]) {
       const res = await handler(jsonReq({ name: 'never', idle_timeout: v, deep_sleep_after: v }))
       expect(res.status).toBe(201)
-      expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('never', false, 'off', 'off', 'admin', 'empty', 'sysbox', undefined, { cpus: 2, memory: 4 * 1024 ** 3 })
+      expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith(expect.anything(), { rawName: 'never', innerStack: false, idleTimeout: 'off', deepSleepAfter: 'off', owner: 'admin', template: 'empty', runtime: 'sysbox', sshKeys: undefined, limits: { cpus: 2, memory: 4 * 1024 ** 3 } })
     }
   })
 
@@ -186,7 +186,7 @@ describe('POST /sandboxes', () => {
     for (const deep_sleep_after of ['12h', '7d', 'off']) {
       const res = await handler(jsonReq({ name: 'deep', deep_sleep_after }))
       expect(res.status).toBe(201)
-      expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('deep', false, undefined, deep_sleep_after, 'admin', 'empty', 'sysbox', undefined, { cpus: 2, memory: 4 * 1024 ** 3 })
+      expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith(expect.anything(), { rawName: 'deep', innerStack: false, idleTimeout: undefined, deepSleepAfter: deep_sleep_after, owner: 'admin', template: 'empty', runtime: 'sysbox', sshKeys: undefined, limits: { cpus: 2, memory: 4 * 1024 ** 3 } })
     }
   })
 
@@ -209,19 +209,19 @@ describe('POST /sandboxes', () => {
     const res = await handler(jsonReq({ name: 'tmpl', runtime: 'sysbox', template: 'tcp-demo' }))
     _resetDefaultRuntime()
     expect(res.status).toBe(201)
-    expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('tmpl', true, undefined, undefined, 'admin', 'tcp-demo', 'sysbox', undefined, { cpus: 2, memory: 4 * 1024 ** 3 })
+    expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith(expect.anything(), { rawName: 'tmpl', innerStack: true, idleTimeout: undefined, deepSleepAfter: undefined, owner: 'admin', template: 'tcp-demo', runtime: 'sysbox', sshKeys: undefined, limits: { cpus: 2, memory: 4 * 1024 ** 3 } })
   })
 
   it('fills in DEFAULT_RUNTIME / DEFAULT_TEMPLATE, else auto (sysbox) and empty', async () => {
     await handler(jsonReq({ name: 'def1' }))
-    expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('def1', false, undefined, undefined, 'admin', 'empty', 'sysbox', undefined, { cpus: 2, memory: 4 * 1024 ** 3 })
+    expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith(expect.anything(), { rawName: 'def1', innerStack: false, idleTimeout: undefined, deepSleepAfter: undefined, owner: 'admin', template: 'empty', runtime: 'sysbox', sshKeys: undefined, limits: { cpus: 2, memory: 4 * 1024 ** 3 } })
     vi.stubEnv('DEFAULT_RUNTIME', 'sysbox')
     vi.stubEnv('DEFAULT_TEMPLATE', 'tcp-demo')
     const { _resetDefaultRuntime } = await import('../../../services/defaultRuntime')
     _resetDefaultRuntime()
     try {
       await handler(jsonReq({ name: 'def2' }))
-      expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('def2', true, undefined, undefined, 'admin', 'tcp-demo', 'sysbox', undefined, { cpus: 2, memory: 4 * 1024 ** 3 })
+      expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith(expect.anything(), { rawName: 'def2', innerStack: true, idleTimeout: undefined, deepSleepAfter: undefined, owner: 'admin', template: 'tcp-demo', runtime: 'sysbox', sshKeys: undefined, limits: { cpus: 2, memory: 4 * 1024 ** 3 } })
     } finally { delete process.env.DEFAULT_RUNTIME; delete process.env.DEFAULT_TEMPLATE; _resetDefaultRuntime() }
   })
 
@@ -297,9 +297,9 @@ describe('POST /sandboxes', () => {
   it('a template without services (empty): a sandbox without a starter stack', async () => {
     vi.mocked(sandboxService.createSandbox).mockClear()
     expect((await handler(jsonReq({ name: 'e1', template: 'empty' }))).status).toBe(201)
-    expect(vi.mocked(sandboxService.createSandbox).mock.lastCall?.[1]).toBe(false)
+    expect(vi.mocked(sandboxService.createSandbox).mock.lastCall?.[1].innerStack).toBe(false)
     expect((await handler(jsonReq({ name: 'e3', template: 'empty', create_inner_stack: false }))).status).toBe(201)
-    expect(vi.mocked(sandboxService.createSandbox).mock.lastCall?.[1]).toBe(false)
+    expect(vi.mocked(sandboxService.createSandbox).mock.lastCall?.[1].innerStack).toBe(false)
   })
 
 
@@ -307,7 +307,7 @@ describe('POST /sandboxes', () => {
     const key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILQbLq+klAOn7bvdZ+bf7t83dWYc3AfKM/YVFsjF6tLa agent'
     const res = await handler(jsonReq({ name: 'k1', ssh_keys: [`  ${key}\r\n`] }))
     expect(res.status).toBe(201)
-    expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith('k1', false, undefined, undefined, 'admin', 'empty', 'sysbox', [key], { cpus: 2, memory: 4 * 1024 ** 3 })
+    expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith(expect.anything(), { rawName: 'k1', innerStack: false, idleTimeout: undefined, deepSleepAfter: undefined, owner: 'admin', template: 'empty', runtime: 'sysbox', sshKeys: [key], limits: { cpus: 2, memory: 4 * 1024 ** 3 } })
     for (const [ssh_keys, error] of [
       ['x', 'ssh_keys must be a list of public keys'],
       [[key, 7], 'ssh_keys must be a list of public keys'],
@@ -322,7 +322,7 @@ describe('POST /sandboxes', () => {
 
   it('takes cpus and memory within the ceiling, and refuses a user over it', async () => {
     await handler(jsonReq({ name: 'r1', cpus: 3, memory: '6g' }))
-    expect(vi.mocked(sandboxService.createSandbox).mock.lastCall![8]).toEqual({ cpus: 3, memory: 6 * 1024 ** 3 })
+    expect(vi.mocked(sandboxService.createSandbox).mock.lastCall![1].limits).toEqual({ cpus: 3, memory: 6 * 1024 ** 3 })
     const over = await handler(jsonReq({ name: 'r2', cpus: 6 }, 'Bearer p9m_user'))
     expect(over.status).toBe(403)
     expect((await over.json()).error).toBe('at most 4 CPUs for a sandbox: ask the administrator for more')
@@ -345,7 +345,7 @@ describe('POST /sandboxes', () => {
       vi.stubEnv('SANDBOX_MEMORY', '')
       expect(sandboxService.createSandbox).toHaveBeenCalledTimes(1)
       expect((await handler(jsonReq({ name: 'q4', runtime: 'qemu', memory: '832m' }))).status).toBe(201)
-      expect(vi.mocked(sandboxService.createSandbox).mock.lastCall![8]).toEqual({ cpus: 2, memory: 832 * 1024 ** 2 })
+      expect(vi.mocked(sandboxService.createSandbox).mock.lastCall![1].limits).toEqual({ cpus: 2, memory: 832 * 1024 ** 2 })
     } finally { desktopWindows = false; vi.stubEnv('SANDBOX_MEMORY', '') }
   })
 
@@ -403,7 +403,7 @@ describe('POST /sandboxes', () => {
 
 describe('POST /sandboxes with an owner', () => {
   const req = (body: unknown, auth: string) => new Request('http://localhost/sandboxes', { method: 'POST', headers: { authorization: auth, 'content-type': 'application/json' }, body: JSON.stringify(body) })
-  const ownerOfLastCreate = () => vi.mocked(sandboxService.createSandbox).mock.lastCall?.[4]
+  const ownerOfLastCreate = () => vi.mocked(sandboxService.createSandbox).mock.lastCall?.[1].owner
 
   it('the admin can make a sandbox for someone who can sign in', async () => {
     vi.stubEnv('OIDC_ALLOWED_EMAILS', 'alice@example.com')

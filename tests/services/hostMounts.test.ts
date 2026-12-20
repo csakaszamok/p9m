@@ -5,8 +5,9 @@ import path from 'path'
 import yaml from 'js-yaml'
 import {
   MOUNTS_LABEL, SYSTEM_DIRS, guestRootOf, hostMountRoots, parseHostMountRoots, cleanPath, underRoot, ownTargets,
-  validateMount, readMounts, withMounts, mountsOf, setMounts, addMount, MountError, type HostMount,
+  validateMount, readMounts, withMounts, mountsOf, MountError, type HostMount,
 } from '../../services/hostMounts'
+import { setMounts, type MountDeps } from '../../services/executor/settings'
 import { withUsersDir, mountedUsersDir } from '../../services/pathMigration'
 
 // The sandbox's compose file as created from runtimes/sysbox.yaml (its mounts are what the targets must keep clear of)
@@ -14,6 +15,14 @@ const RUNTIME = yaml.load(fs.readFileSync(path.join(__dirname, '..', '..', 'runt
 const HOST = '/data/p9m/opt/sandboxes/admin'
 const compose = () => yaml.dump(RUNTIME.docker_compose, { lineWidth: -1 }).split('${sandbox_dir}').join(`${HOST}/p9m-shop`).split('${name}').join('p9m-shop')
 const ctx = (existing: HostMount[] = [], text = compose()) => ({ roots: ['/srv/shared', '/data/projects'], existing, own: ownTargets(text) })
+
+/** As the web does it: checked, then the whole new list to the executor (routes/sandboxes/mounts.test.ts: through the routes) */
+async function addMount(name: string, status: string, input: unknown, { env, ...deps }: MountDeps & { env: NodeJS.ProcessEnv }): Promise<HostMount[]> {
+  const text = fs.readFileSync(deps.composePath!(name), 'utf8'), existing = readMounts(text)
+  const mount = validateMount(input, { roots: hostMountRoots(env), existing, own: ownTargets(text) })
+  if (typeof mount === 'string') throw new MountError(mount, 400)
+  return setMounts(name, status, [...existing, mount], deps)
+}
 
 describe('HOST_MOUNT_ROOTS', () => {
   it('a comma-separated list of absolute directories, normalized; unset or empty: none (the feature is off)', () => {
@@ -265,6 +274,22 @@ describe('addMount: Kata sandboxes', () => {
     const { result, mountOptions } = run(kataCompose(), { ...rw, readonly: true }, ['rw'])
     expect(await result).toEqual([{ ...rw, readonly: true }])
     expect(mountOptions).not.toHaveBeenCalled()
+  })
+  it('the read-write mounts it has already are not asked about again, also when one is taken away', async () => {
+    const f = file(withMounts(kataCompose(), [{ ...rw, readonly: false }, { host: '/srv/shared/b', target: '/mnt/b', readonly: false }]))
+    const mountOptions = vi.fn(async () => ['rw'])
+    expect(await setMounts('p9m-shop', 'running', [{ ...rw, readonly: false }], { composePath: () => f, recreate: async () => {}, mountOptions })).toHaveLength(1)
+    expect(mountOptions).not.toHaveBeenCalled()
+    // A read-only one made read-write is a new one
+    fs.writeFileSync(f, withMounts(kataCompose(), [{ ...rw, readonly: true }]))
+    await expect(setMounts('p9m-shop', 'running', [{ ...rw, readonly: false }], { composePath: () => f, recreate: async () => {}, mountOptions })).rejects.toThrow(/nosuid,nodev/)
+  })
+  it('what is written into its compose file while the host is asked stays', async () => {
+    const f = file(kataCompose())
+    const mountOptions = async () => { fs.writeFileSync(f, fs.readFileSync(f, 'utf8') + '\nx-since: kept\n'); return ['nosuid', 'nodev'] }
+    await setMounts('p9m-shop', 'running', [{ ...rw, readonly: false }], { composePath: () => f, recreate: async () => {}, mountOptions })
+    expect(yaml.load(fs.readFileSync(f, 'utf8'))).toMatchObject({ 'x-since': 'kept' })
+    expect(mountsOf('p9m-shop', f)).toHaveLength(1)
   })
   it('a sysbox sandbox: read-write added, and the host mount is never inspected', async () => {
     const { result, mountOptions } = run(compose(), rw, ['rw'])

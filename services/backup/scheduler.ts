@@ -1,3 +1,4 @@
+import { systemCaller } from '../executor'
 import { getSandboxState } from '../docker'
 import { holdOf } from '../hold'
 import { lastRunning } from '../lastRunning'
@@ -10,7 +11,8 @@ import { GRACE_MS, within } from './limit'
 import { restic, type Restic } from './restic'
 import { isBusy, stoppedBackup, TooLateError, uploadAhead } from './run'
 import { lastSlot, nextSlot } from './schedule'
-import { backupState, changeBackupState, deletedSandboxes, type BackupState } from './state'
+import { backupState, deletedSandboxes, type BackupState } from './state'
+import { changeBackupState } from './stateWrite'
 import { recordEvent } from '../audit/index'
 import { SYSTEM } from '../audit/event'
 import type { Detail, Outcome } from '../audit/event'
@@ -148,7 +150,7 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
     now: () => new Date(),
     config: backupConfig,
     restic,
-    sandboxes: () => sandboxService.listSandboxStates(),
+    sandboxes: () => sandboxService.listSandboxStates(systemCaller('backup')),
     container: getSandboxState,
     uploadAhead,
     stoppedBackup,

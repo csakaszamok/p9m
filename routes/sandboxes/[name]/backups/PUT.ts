@@ -1,8 +1,7 @@
 import { requirePrincipal } from '../../../../services/principal'
-import { RefusedError, type Actor } from '../../../../services/backup/access'
-import { backupConfig } from '../../../../services/backup/config'
-import { turnOff, turnOn } from '../../../../services/backup/requests'
-import { backupView, refusedAnswer } from '../../../../services/backup/view'
+import { RefusedError } from '../../../../services/backup/access'
+import { refusedAnswer } from '../../../../services/backup/answer'
+import { executor } from '../../../../services/executor'
 import { audited } from '../../../../services/audit/audited'
 import { addAuditDetail } from '../../../../services/audit/context'
 
@@ -37,10 +36,8 @@ export default audited('PUT sandboxes/[name]/backups', async (req: Request): Pro
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   // Off on the server: as if there were no such route
-  const config = backupConfig()
-  if (!config) return Response.json({ error: 'Not found' }, { status: 404 })
+  if (!await executor().call(p, 'backup.config', {})) return Response.json({ error: 'Not found' }, { status: 404 })
   const name = new URL(req.url).pathname.split('/')[2]
-  const actor: Actor & { kind: 'principal' } = { kind: 'principal', p }
   try {
     const body: unknown = await req.json().catch(() => null)
     if (typeof body !== 'object' || body === null || Array.isArray(body)) throw invalid('Send a JSON object: { enabled, cron, time_zone }')
@@ -51,8 +48,8 @@ export default audited('PUT sandboxes/[name]/backups', async (req: Request): Pro
       const timeZone = text(time_zone, 'time_zone')
       const schedule = { cron: text(cron, 'cron'), timeZone }
       if (!ZONE.test(timeZone)) throw invalid(`Unknown time zone: ${timeZone}`)
-      turnOn(actor, name, schedule)
-    } else turnOff(actor, name)
-    return Response.json(backupView(actor, name, config))
+      await executor().call(p, 'backup.setSchedule', { name, schedule })
+    } else await executor().call(p, 'backup.setSchedule', { name, schedule: null })
+    return Response.json(await executor().call(p, 'backup.view', { name }))
   } catch (err) { return refusedAnswer(err, 'PUT /sandboxes/:name/backups') }
 })

@@ -1,5 +1,5 @@
+import { publicUrl } from './publicUrl'
 import crypto from 'node:crypto'
-import { uiHost } from './uiHost'
 import { parseDuration } from './duration'
 
 export type Role = 'user' | 'admin'
@@ -105,9 +105,7 @@ export function getCookie(req: Request, name: string): string | undefined {
   return undefined
 }
 
-export function publicUrl(): string {
-  return (process.env.PUBLIC_URL ?? `http://${uiHost()}`).replace(/\/+$/, '')
-}
+export { publicUrl }
 
 export function cookieHeader(name: string, value: string, maxAgeSec: number): string {
   const secure = publicUrl().startsWith('https://') ? '; Secure' : ''

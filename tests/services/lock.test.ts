@@ -23,7 +23,7 @@ vi.mock('node:child_process', async orig => ({
 let live: SandboxMeta[] = []
 vi.mock('../../services/docker', async orig => ({
   ...(await orig<typeof import('../../services/docker')>()),
-  listManagedContainers: vi.fn(async () => live), getSandboxState: vi.fn(async () => null), justStarted: vi.fn(async () => false), restartIfRunning: vi.fn(async () => {}),
+  listManagedContainers: vi.fn(async () => live), getSandboxState: vi.fn(async () => null), listedSandboxState: vi.fn(async () => null), restartIfRunning: vi.fn(async () => {}),
 }))
 vi.mock('../../services/project', async orig => ({
   ...(await orig<typeof import('../../services/project')>()), removeProjectContainers: vi.fn(async () => {}), nudgeTraefik: vi.fn(async () => {}),
@@ -44,14 +44,18 @@ vi.mock('node:http', async () => {
   return { default: { request }, request }
 })
 
-const { lockOf, setLock, markAsleep, removeLock, assertNotSealed, lockedNames, LockedError } = await import('../../services/lock')
+const { lockOf, assertNotSealed, lockedNames, LockedError } = await import('../../services/lock')
+const { setLock, markAsleep, removeLock } = await import('../../services/lockWrite')
 const { composeUp, composeStart, composeCreate, composeUpService, composeStop, startUnderWay } = await import('../../services/compose')
 const { sandboxService } = await import('../../services/sandbox')
-const { holdOf, holdSandbox } = await import('../../services/hold')
+const { holdOf } = await import('../../services/hold')
+const { holdSandbox } = await import('../../services/holdWrite')
 const { wakeByHost, primeSablierSession } = await import('../../services/wake')
 const { claimStart, startInProgress } = await import('../../services/startClaim')
 const project = await import('../../services/project')
-const { deepSleepNow } = await import('../../services/deepSleep')
+const { deepSleepNow } = await import('../../services/executor/takeDown')
+const { stopHeld } = await import('../../services/backup/run')
+const ADMIN = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
 
 // A sandbox as made before every migration at Purgatorium's start
 const OLD_COMPOSE = (name: string) => yaml.dump({
@@ -160,7 +164,7 @@ describe('a lock', () => {
     seal('p9m-a')
     vi.mocked(project.stopProjectContainers).mockResolvedValueOnce()
     vi.mocked(project.listProjectVolumes).mockResolvedValueOnce([])
-    const archive = await sandboxService.archiveSandbox('p9m-a')
+    const archive = await sandboxService.archiveSandbox(ADMIN, 'p9m-a')
     expect(fs.existsSync(path.join(archive, 'config', 'docker-compose.yml'))).toBe(true)
     expect(fs.existsSync(path.join(archive, 'config', 'lock.json'))).toBe(false)
   })
@@ -200,20 +204,20 @@ describe('starting a locked sandbox', () => {
   it.each(['exited', 'created'])('startSandbox: refused when it is %s', async status => {
     setLock('p9m-a', 'u@x', 'user')
     live = [container('p9m-a', status)]
-    await expect(sandboxService.startSandbox('p9m-a')).rejects.toMatchObject({ code: 'LOCKED' })
-    await expect(sandboxService.restartSandbox('p9m-a')).rejects.toMatchObject({ code: 'LOCKED' })
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-a')).rejects.toMatchObject({ code: 'LOCKED' })
+    await expect(sandboxService.restartSandbox(ADMIN, 'p9m-a')).rejects.toMatchObject({ code: 'LOCKED' })
     expect(docker.commands).toEqual([])
   })
   it('startSandbox: refused in deep sleep', async () => {
     setLock('p9m-a', 'u@x', 'user')
-    await expect(sandboxService.startSandbox('p9m-a')).rejects.toMatchObject({ code: 'LOCKED' })
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-a')).rejects.toMatchObject({ code: 'LOCKED' })
     expect(docker.commands).toEqual([])
   })
   it('one that runs is started and restarted as ever', async () => {
     setLock('p9m-a', 'u@x', 'user')
     live = [container('p9m-a', 'running')]
-    await expect(sandboxService.startSandbox('p9m-a')).resolves.toBe('running')
-    await sandboxService.restartSandbox('p9m-a')
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-a')).resolves.toBe('running')
+    await sandboxService.restartSandbox(ADMIN, 'p9m-a')
     expect(docker.commands.filter(c => c.endsWith(' stop'))).toHaveLength(1)
     expect(docker.commands.at(-1)).toMatch(/ start$/)
   })
@@ -223,10 +227,12 @@ describe('putting a locked sandbox to sleep by hand', () => {
   it('Sleep: asleep at once, and its containers go, so that Sablier has nothing to start', async () => {
     live = [container('p9m-a', 'running')]
     setLock('p9m-a', 'u@x', 'user')
-    await sandboxService.stopSandbox('p9m-a')
+    const { getSandboxState } = await import('../../services/docker')
+    vi.mocked(getSandboxState).mockResolvedValue({ name: 'p9m-a', status: 'exited' } as never)
+    await sandboxService.stopSandbox(ADMIN, 'p9m-a')
     expect(lockOf('p9m-a')?.asleep).toBe(true)
-    live = [container('p9m-a')]
     await vi.waitFor(() => expect(docker.commands.some(c => c.endsWith(' down'))).toBe(true))
+    vi.mocked(getSandboxState).mockResolvedValue(null)
   })
   it('Deep sleep: asleep at once', async () => {
     live = [container('p9m-a', 'running')]
@@ -238,7 +244,7 @@ describe('putting a locked sandbox to sleep by hand', () => {
     live = [container('p9m-a', 'running')]
     setLock('p9m-a', 'u@x', 'user')
     const { since } = holdSandbox('p9m-a', 'backup', true)
-    await sandboxService.stopSandbox('p9m-a', since)
+    await stopHeld('p9m-a', since)
     expect(lockOf('p9m-a')?.asleep).toBeUndefined()
   })
 })
@@ -352,16 +358,18 @@ describe('a start while a running locked sandbox is down for a moment', () => {
     live = [container('p9m-a')]
     setLock('p9m-a', 'u@x', 'user')
     holdSandbox('p9m-a', 'backup', true)
-    await expect(sandboxService.startSandbox('p9m-a')).rejects.toMatchObject({ code: 'HELD' })
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-a')).rejects.toMatchObject({ code: 'HELD' })
   })
   it('its container being made anew: not refused as locked', async () => {
     live = []
     setLock('p9m-a', 'u@x', 'user')
     let go!: () => void
     docker.gate = new Promise<void>(r => { go = r })
+    await import('../../services/executor/sandboxOps') // loaded, so that the start looks at once
     const p = composeUpService(composeOf('p9m-a'), 'sandbox', true)
-    const start = sandboxService.startSandbox('p9m-a')
+    const start = sandboxService.startSandbox(ADMIN, 'p9m-a')
     start.catch(() => {})
+    await new Promise(r => setTimeout(r, 50)) // it has seen the container being made
     go(); await p
     await expect(start).resolves.toBe('started')
   })
@@ -374,7 +382,7 @@ describe('a full disk', () => {
     try {
       live = [container('p9m-a', 'running')]
       fs.writeFileSync(path.join(dirOf('p9m-a'), 'lock.json'), JSON.stringify({ by: 'u@x', role: 'user', at: 'x' }))
-      await expect(sandboxService.stopSandbox('p9m-a')).resolves.toBeUndefined()
+      await expect(sandboxService.stopSandbox(ADMIN, 'p9m-a')).resolves.toBeUndefined()
       await expect(deepSleepNow('p9m-a')).resolves.toBeUndefined()
       expect(err).toHaveBeenCalledWith(expect.stringContaining('ENOSPC'))
     } finally { full.mockRestore(); err.mockRestore() }

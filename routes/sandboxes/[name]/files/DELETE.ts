@@ -1,5 +1,5 @@
 import { filesRoute, requirePath } from '../../../../services/filesRoute'
-import { sandboxFiles } from '../../../../services/sandboxFiles'
+import { executor } from '../../../../services/executor'
 import { audited } from '../../../../services/audit/audited'
 import { addAuditDetail } from '../../../../services/audit/context'
 
@@ -20,6 +20,6 @@ export const openapi = {
 export default audited('DELETE sandboxes/[name]/files', (req: Request): Promise<Response> => filesRoute(req, async c => {
   const path = requirePath(c)
   addAuditDetail({ path })
-  await sandboxFiles.remove(c.name, path)
+  await executor().call(c.caller, 'files.remove', { name: c.name, path })
   return Response.json({ deleted: path })
 }))

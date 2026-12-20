@@ -1,7 +1,7 @@
 import yaml from 'js-yaml'
 import { isAddress } from './addresses'
 import { EGRESS_IMAGE } from './image'
-import { COMPOSE_LOGGING } from '../logMigration'
+import { COMPOSE_LOGGING } from '../logRotation'
 import type { SubnetBlock } from '../subnetPool'
 
 import { GATEWAY_SERVICE } from './envoyFile'

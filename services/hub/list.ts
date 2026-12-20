@@ -1,3 +1,4 @@
+import { systemCaller } from '../executor'
 import { activeGrants } from '../appNames'
 import { appsDomain } from '../domains'
 import fs from 'node:fs'
@@ -44,7 +45,7 @@ export interface HubListDeps {
 }
 
 const defaults: HubListDeps = {
-  states: () => sandboxService.listSandboxStates(),
+  states: () => sandboxService.listSandboxStates(systemCaller('hub')),
   containers: async name => (await innerDocker(name).listContainers()) as unknown as InnerContainer[],
   instance: name => fs.readFileSync(`${sandboxParent(name)}/${name}/instance-name`, 'utf8').trim(),
   dir: name => `${sandboxParent(name)}/${name}`,

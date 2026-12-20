@@ -31,7 +31,7 @@ export default audited('POST sandboxes/[name]/start', async (req: Request): Prom
     await getOwnedSandbox(p, name)
     // The sandbox to put to sleep must be one the caller may act on too
     const sleep = typeof body.sleep === 'string' && body.sleep ? (await getOwnedSandbox(p, body.sleep)).name : undefined
-    await sandboxService.startSandbox(name, sleep ? { sleep } : {})
+    await sandboxService.startSandbox(p, name, sleep ? { sleep } : {})
     return Response.json({ status: 'started', name })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'error'

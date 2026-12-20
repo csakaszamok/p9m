@@ -21,8 +21,8 @@ const { alice, bob } = vi.hoisted(() => ({
 vi.mock('../../services/sandbox', async orig => ({
   ...await orig<Record<string, unknown>>(),
   sandboxService: {
-    getSandbox: vi.fn(async (name: string) => { const s = [alice, bob].find(s => s.name === name); if (!s) throw new Error(`Sandbox not found: ${name}`); return s }),
-    listSandboxes: vi.fn(async (f?: (s: typeof alice) => boolean) => [alice, bob].filter(s => !f || f(s))),
+    getSandbox: vi.fn(async (_caller: unknown, name: string) => { const s = [alice, bob].find(s => s.name === name); if (!s) throw new Error(`Sandbox not found: ${name}`); return s }),
+    listSandboxes: vi.fn(async (_caller: unknown, f?: (s: typeof alice) => boolean) => [alice, bob].filter(s => !f || f(s))),
     listSandboxStates: vi.fn(async () => [alice, bob]),
     suggestName: vi.fn(async () => 'p9m-calm-fox'),
   },

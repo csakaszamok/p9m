@@ -12,7 +12,8 @@ vi.mock('../../../services/egress/audit', () => ({ noteBlocked: vi.fn(), forgetB
 
 const { pingLookup, pingChanged, pingSyncAll, pingSettingsChanged, _setPingForTests, _pushedForTests, PING_LOOKUP_MS, PING_MAX, PENDING_MAX, ADDS_PER_MINUTE } = await import('../../../services/egress/ping')
 const { PING_FLUSH, PING_BATCH, pingAdd, pingAddAll, pingDelete, pingReplace } = await import('../../../services/egress/image')
-const { writeState } = await import('../../../services/egress/state')
+const { writeState } = await import('../../../services/executor/egressFiles')
+const { pingCommand } = await import('../../../services/executor/egress')
 const { writeSettings } = await import('../../../services/egress/settings')
 const seen = await import('../../../services/egress/seen')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
@@ -33,6 +34,12 @@ const run = vi.fn(async (container: string, cmd: string[]) => {
   calls.push(cmd)
   return fail(cmd) ? { code: 1, stdout: '', stderr: 'Error: No such file or directory' } : { code: 0, stdout: '' }
 })
+/** As the executor does it: the command it makes (checked against the rules), run in the gateway */
+const set = async (name: string, s: import('../../../services/executor/ops').PingSet) => {
+  const cmd = pingCommand(name, s, now)
+  const r = await run(`${name}-egress`, cmd)
+  if (r.code !== 0) throw new Error(`${cmd.slice(0, 3).join(' ')} ended with ${r.code}: ${r.stderr}`)
+}
 const started = vi.fn(async () => startedAt)
 /** Lets the queued steps run */
 const settle = () => new Promise(r => setTimeout(r, 20))
@@ -50,7 +57,7 @@ beforeEach(() => {
   fail = () => false
   startedAt = 'start-1'
   run.mockClear()
-  _setPingForTests({ run, started, now: () => now })
+  _setPingForTests({ set, started, now: () => now })
 })
 
 describe('a lookup of a name a ping entry matches', () => {

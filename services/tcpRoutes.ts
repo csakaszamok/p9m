@@ -2,15 +2,13 @@ import { appsDomain } from './domains'
 import net from 'node:net'
 import { publicTcpPorts, type TcpPort } from './tcpNames'
 import { findSandboxDirByHost, wakeInProgress } from './wake'
-import { getSandboxState } from './docker'
+import { executor, systemCaller } from './executor'
 import { sandboxService } from './sandbox'
 import type { Target } from './tcpGateway'
 import { sandboxHasSsh } from './sandboxSsh'
 import { rawNameOf } from './naming'
 import { dockerAccessState } from './dockerAccess'
 import { CLAUDE_CODE_SUBDOMAIN } from './claudeCodeName'
-import { isRemoving } from './removing'
-import { claimStart } from './startClaim'
 import { recordRefusedWake, recordWake, refusedStart, type WakeCause } from './audit/wakeEvent'
 import { ANONYMOUS } from './audit/event'
 
@@ -32,18 +30,16 @@ export function _resetTcpRoutes(): void { waking.clear(); portsCache.clear(); as
 function wake(sandbox: string, cause: WakeCause): Promise<void> {
   let p = waking.get(sandbox)
   if (!p) {
-    // Another path is starting it (Start, a web request, the session watch): wait for its port, start nothing
-    const claim = claimStart(sandbox)
-    if (!claim) return Promise.resolve()
     // startSandbox also opens the Sablier session, so it sleeps again without HTTP traffic
-    p = sandboxService.startSandbox(sandbox, { claim })
-      .then(r => { if (r !== 'running') recordWake(sandbox, true, cause) }, (err: unknown) => {
+    // Another path is starting it (Start, a web request, the session watch): wait for its port, start nothing
+    p = sandboxService.startSandbox(systemCaller('tcp'), sandbox, { unlessUnderWay: true })
+      .then(r => { if (r === 'started') recordWake(sandbox, true, cause) }, async (err: unknown) => {
         // Refused before anything started (a limit, a hold, a delete): no wake; by a lock: what tried is worth knowing
         if ((err as { code?: unknown } | null)?.code === 'LOCKED') recordRefusedWake(sandbox, cause)
-        else if (!refusedStart(err) && !isRemoving(sandbox)) recordWake(sandbox, false, cause)
+        else if (!refusedStart(err) && !(await executor().call(systemCaller('tcp'), 'sandbox.busy', { name: sandbox }))?.removing) recordWake(sandbox, false, cause)
         throw err
       })
-      .finally(() => { claim.release(); waking.delete(sandbox) })
+      .finally(() => { waking.delete(sandbox) })
     waking.set(sandbox, p)
   }
   return p
@@ -94,9 +90,9 @@ export async function resolveTcpHost(sni: string, opts: { deadlineMs?: number; r
   const shell = sshSandboxOf(sni) !== null
   if (shell && !sandboxHasSsh(sandbox)) return null
 
-  const state = await getSandboxState(sandbox)
+  const state = await executor().call(systemCaller('tcp'), 'sandbox.state', { name: sandbox })
   const running = state?.status === 'running'
-  if (!running && !wakeInProgress(sandbox)) {
+  if (!running && !await wakeInProgress(sandbox)) {
     // The connection's address is what the gateway's socket says: Traefik passes the TLS through without the client's
     const ssh = shell || name === `${rawNameOf(sandbox) ?? sandbox}-${CLAUDE_CODE_SUBDOMAIN}${suffix}`
     try { await wake(sandbox, { by: ssh ? 'ssh' : 'tcp', channel: 'api', actor: ANONYMOUS, ip: opts.ip, address: name }) } catch (err) {
@@ -141,10 +137,10 @@ export async function resolveDockerHost(sni: string, opts: { signal?: AbortSigna
   // Exactly <raw>-docker: not a longer label that only starts with another sandbox's name
   if (!sandbox || `${rawNameOf(sandbox) ?? sandbox}${suffix}` !== name) return null
   if (dockerAccessState(sandbox) !== 'ready') return null
-  const state = await getSandboxState(sandbox)
+  const state = await executor().call(systemCaller('tcp'), 'sandbox.state', { name: sandbox })
   // A Docker connection does not wake a sleeping sandbox: Docker Desktop keeps every context connected and
   // reconnects at once, which woke the sandbox again each time it fell asleep. Wake it first (UI, API, an app).
-  if (state?.status !== 'running' && !wakeInProgress(sandbox)) {
+  if (state?.status !== 'running' && !await wakeInProgress(sandbox)) {
     const last = asleepLogged.get(sandbox) ?? 0
     if (Date.now() - last > 10 * 60_000) {
       asleepLogged.set(sandbox, Date.now())

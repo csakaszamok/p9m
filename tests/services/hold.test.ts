@@ -23,7 +23,7 @@ vi.mock('node:child_process', async orig => ({
 let live: SandboxMeta[] = []
 vi.mock('../../services/docker', async orig => ({
   ...(await orig<typeof import('../../services/docker')>()),
-  listManagedContainers: vi.fn(async () => live), getSandboxState: vi.fn(async () => null), justStarted: vi.fn(async () => false), restartIfRunning: vi.fn(async () => {}),
+  listManagedContainers: vi.fn(async () => live), getSandboxState: vi.fn(async () => null), listedSandboxState: vi.fn(async () => null), restartIfRunning: vi.fn(async () => {}),
 }))
 vi.mock('../../services/project', async orig => ({
   ...(await orig<typeof import('../../services/project')>()), removeProjectContainers: vi.fn(async () => {}), nudgeTraefik: vi.fn(async () => {}),
@@ -44,13 +44,19 @@ vi.mock('node:http', async () => {
   return { default: { request }, request }
 })
 
-const { holdOf, holdSandbox, changeHold, wakeAfterHold, failHold, releaseHold, resumingOf, resumeDone, assertNotHeld, HeldError } = await import('../../services/hold')
+const { holdOf, resumingOf, assertNotHeld, HeldError } = await import('../../services/hold')
+const { holdSandbox, changeHold, wakeAfterHold, failHold, releaseHold, resumeDone } = await import('../../services/holdWrite')
 const { composeUp, composeStart, composeCreate, composeUpService, composeStop, composeDown } = await import('../../services/compose')
 const { sandboxService } = await import('../../services/sandbox')
 const project = await import('../../services/project')
-const { deepSleepNow } = await import('../../services/deepSleep')
+const { deepSleepNow } = await import('../../services/executor/takeDown')
 const { wakeByHost, primeSablierSession } = await import('../../services/wake')
 const { getSandboxState } = await import('../../services/docker')
+const { stopHeld } = await import('../../services/backup/run')
+/** The module as a new Purgatorium has it, without what this one remembers; the other modules stay as they are */
+let restarts = 0
+const afterRestart = () => vi.importActual<typeof import('../../services/hold')>(`../../services/hold.ts?restart=${++restarts}`)
+const ADMIN = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
 
 // A sandbox as made before every migration at Purgatorium's start
 const OLD_COMPOSE = (name: string) => yaml.dump({
@@ -107,8 +113,7 @@ describe('a hold', () => {
   })
   it('survives a restart of Purgatorium', async () => {
     holdSandbox('p9m-a', 'backup', true)
-    vi.resetModules()
-    const again = await import('../../services/hold')
+    const again = await afterRestart()
     expect(again.holdOf).not.toBe(holdOf)
     expect(again.holdOf('p9m-a')).toMatchObject({ reason: 'backup', wasRunning: true })
   })
@@ -150,7 +155,7 @@ describe('a hold', () => {
     if (what === 'failed') failHold('p9m-a', 'Purgatorium was stopped meanwhile')
     vi.mocked(project.stopProjectContainers).mockResolvedValueOnce()
     vi.mocked(project.listProjectVolumes).mockResolvedValueOnce([])
-    const archive = await sandboxService.archiveSandbox('p9m-a')
+    const archive = await sandboxService.archiveSandbox(ADMIN, 'p9m-a')
     expect(fs.existsSync(dirOf('p9m-a'))).toBe(false)
     expect(fs.existsSync(path.join(archive, 'config', 'hold.json'))).toBe(false)
   })
@@ -182,8 +187,7 @@ describe('a hold released to be started again', () => {
     expect(holdOf('p9m-a')).toBeNull()
     expect(() => assertNotHeld(composeOf('p9m-a'))).not.toThrow()
     expect(releaseHold('p9m-a')).toBeNull()
-    vi.resetModules()
-    expect((await import('../../services/hold')).resumingOf('p9m-a')).toMatchObject({ since, wasRunning: true })
+    expect((await afterRestart()).resumingOf('p9m-a')).toMatchObject({ since, wasRunning: true })
     // Another one is not done with
     resumeDone('p9m-a', 'another')
     expect(resumingOf('p9m-a')).not.toBeNull()
@@ -207,10 +211,10 @@ describe('a hold released to be started again', () => {
     expect([holdOf('p9m-a'), resumingOf('p9m-a')]).toEqual([null, null])
   })
   it.each<[string, () => Promise<unknown>]>([
-    ['stopped', () => sandboxService.stopSandbox('p9m-a')],
-    ['put to sleep for another one', () => sandboxService.startSandbox('p9m-b', { sleep: 'p9m-a' })],
+    ['stopped', () => sandboxService.stopSandbox(ADMIN, 'p9m-a')],
+    ['put to sleep for another one', () => sandboxService.startSandbox(ADMIN, 'p9m-b', { sleep: 'p9m-a' })],
     ['put into deep sleep', () => deepSleepNow('p9m-a')],
-    ['deleted, which did not work', () => sandboxService.archiveSandbox('p9m-a').catch(() => {})],
+    ['deleted, which did not work', () => sandboxService.archiveSandbox(ADMIN, 'p9m-a').catch(() => {})],
   ])('%s on purpose: not started again', async (_, act) => {
     live = [container('p9m-a', 'running'), container('p9m-b')]
     vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -225,15 +229,15 @@ describe('the stop of a hold', () => {
     live = [container('p9m-a', 'running')]
     let up!: () => void
     docker.gate = new Promise(r => { up = r })
-    const started = sandboxService.resumeSandbox('p9m-a')
+    const started = sandboxService.resumeSandbox(ADMIN, 'p9m-a')
     await vi.waitFor(() => expect(docker.commands).toHaveLength(1))
     holdSandbox('p9m-a', 'backup', true)
     const { since } = holdOf('p9m-a')!
-    const stops = [sandboxService.stopSandbox('p9m-a', since)] // waits for that start
+    const stops = [stopHeld('p9m-a', since)] // waits for that start
     await new Promise(r => setTimeout(r, 20))
     releaseHold('p9m-a', true)
     next()
-    stops.push(sandboxService.stopSandbox('p9m-a', since))
+    stops.push(stopHeld('p9m-a', since))
     const ends = Promise.allSettled(stops)
     up()
     await started
@@ -244,7 +248,7 @@ describe('the stop of a hold', () => {
   it('stops it while it is held', async () => {
     live = [container('p9m-a', 'running')]
     holdSandbox('p9m-a', 'backup', true)
-    await sandboxService.stopSandbox('p9m-a', holdOf('p9m-a')!.since)
+    await stopHeld('p9m-a', holdOf('p9m-a')!.since)
     expect(docker.commands).toEqual([expect.stringMatching(/ stop$/)])
   })
 })
@@ -324,15 +328,15 @@ describe('starting a held sandbox', () => {
   it.each(['running', 'exited', 'deep_sleep'])('start and restart are refused (%s)', async status => {
     live = status === 'deep_sleep' ? [] : [container('p9m-a', status)]
     holdSandbox('p9m-a', 'restore', true)
-    await expect(sandboxService.startSandbox('p9m-a')).rejects.toMatchObject({ code: 'HELD' })
-    await expect(sandboxService.restartSandbox('p9m-a')).rejects.toMatchObject({ code: 'HELD' })
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-a')).rejects.toMatchObject({ code: 'HELD' })
+    await expect(sandboxService.restartSandbox(ADMIN, 'p9m-a')).rejects.toMatchObject({ code: 'HELD' })
     expect(docker.commands).toEqual([])
   })
   it('held between the two halves of a restart: started afterwards', async () => {
     live = [container('p9m-a', 'running')]
     let stopped!: () => void
     docker.gate = new Promise(r => { stopped = r })
-    const restart = sandboxService.restartSandbox('p9m-a')
+    const restart = sandboxService.restartSandbox(ADMIN, 'p9m-a')
     await vi.waitFor(() => expect(docker.commands).toEqual([expect.stringMatching(/ stop$/)]))
     holdSandbox('p9m-a', 'backup', false)
     stopped()
@@ -342,10 +346,10 @@ describe('starting a held sandbox', () => {
   it('a swap for it puts nothing to sleep; a held one is not one to swap with', async () => {
     live = [container('p9m-a'), container('p9m-b', 'running')]
     holdSandbox('p9m-a', 'backup', false)
-    await expect(sandboxService.startSandbox('p9m-a', { sleep: 'p9m-b' })).rejects.toMatchObject({ code: 'HELD' })
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-a', { sleep: 'p9m-b' })).rejects.toMatchObject({ code: 'HELD' })
     releaseHold('p9m-a')
     holdSandbox('p9m-b', 'backup', true)
-    await expect(sandboxService.startSandbox('p9m-a', { sleep: 'p9m-b' })).rejects.toMatchObject({ code: 'BAD_SWAP' })
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-a', { sleep: 'p9m-b' })).rejects.toMatchObject({ code: 'BAD_SWAP' })
     expect(docker.commands).toEqual([])
   })
   it.each([['backup', 'being backed up'], ['restore', 'being restored']] as const)('the API answers 409 (%s)', async (reason, says) => {
@@ -392,12 +396,12 @@ describe('resumeSandbox', () => {
   it('starts its containers, or makes them again when it has none, past the limits', async () => {
     vi.stubEnv('SANDBOX_QUOTA', '1')
     live = [container('p9m-a'), container('p9m-b', 'running')]
-    await expect(sandboxService.startSandbox('p9m-a')).rejects.toMatchObject({ code: 'LIMIT' })
-    await sandboxService.resumeSandbox('p9m-a')
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-a')).rejects.toMatchObject({ code: 'LIMIT' })
+    await sandboxService.resumeSandbox(ADMIN, 'p9m-a')
     expect(docker.commands).toEqual([expect.stringMatching(/p9m-a.docker-compose\.yml" start$/)])
     docker.commands.length = 0
     live = [container('p9m-b', 'running')]
-    await sandboxService.resumeSandbox('p9m-a')
+    await sandboxService.resumeSandbox(ADMIN, 'p9m-a')
     expect(docker.commands).toEqual([expect.stringContaining(' up -d')])
     // It sleeps again by itself
     await vi.waitFor(() => expect(probes).toContain('a-p9m-wake.lvh.me'))
@@ -406,7 +410,7 @@ describe('resumeSandbox', () => {
   it('not while it is held', async () => {
     live = [container('p9m-a')]
     holdSandbox('p9m-a', 'restore', true)
-    await expect(sandboxService.resumeSandbox('p9m-a')).rejects.toThrow(HeldError)
+    await expect(sandboxService.resumeSandbox(ADMIN, 'p9m-a')).rejects.toThrow(HeldError)
     expect(docker.commands).toEqual([])
   })
 })
@@ -422,7 +426,7 @@ describe('what Purgatorium does by itself leaves a held sandbox alone', () => {
     expect(docker.commands).toEqual([expect.stringMatching(/p9m-b.docker-compose\.yml" stop$/), expect.stringMatching(/p9m-b.docker-compose\.yml" down$/)])
   })
   it('the disk measurement', async () => {
-    const { measureOnce } = await import('../../services/diskUsage')
+    const { measureOnce } = await import('../../services/diskSampler')
     const measure = vi.fn(async (_: string) => ({ docker_data: 1 }))
     holdSandbox('p9m-a', 'backup', true)
     await measureOnce({ list: async () => [container('p9m-a'), container('p9m-b')], measure })

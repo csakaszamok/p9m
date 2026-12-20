@@ -1,8 +1,8 @@
 // Bringing up a sandbox's claude-code container for the Claude desktop app: woken first if it sleeps. Shared by the
 // session chooser (in the background, after the click) and POST /sandboxes/:name/claude-code (each new connection).
 import { sandboxService } from './sandbox'
-import { execRun } from './docker'
-import { ensureClaudeCode } from './claudeCode'
+import { executor, systemCaller } from './executor'
+import { refreshClaudeCodeKeys } from './sandboxKeys'
 
 /** One bring-up per sandbox, however many ask for it at once */
 const bringingUp = new Map<string, Promise<void>>()
@@ -15,13 +15,14 @@ export function claudeCodeUp(name: string, opts: { wake?: boolean; onWoke?: () =
   let p = bringingUp.get(name)
   if (!p) {
     p = (async () => {
-      if (opts.wake !== false && (await sandboxService.getSandbox(name)).status !== 'running') {
+      if (opts.wake !== false && (await sandboxService.getSandbox(systemCaller('wake'), name)).status !== 'running') {
         // 'running': another start had it up by then, this call woke nothing
-        if ((await sandboxService.startSandbox(name)) === 'started') {
+        if ((await sandboxService.startSandbox(systemCaller('wake'), name)) === 'started') {
           try { opts.onWoke?.() } catch { /* the audit log never gets in the way */ }
         }
       }
-      await ensureClaudeCode(name, { exec: execRun })
+      await refreshClaudeCodeKeys(systemCaller('wake'), name)
+      await executor().call(systemCaller('wake'), 'claudeCode.up', { name })
     })().finally(() => bringingUp.delete(name))
     bringingUp.set(name, p)
   }

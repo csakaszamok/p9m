@@ -36,8 +36,8 @@ export type ProjectDeps = {
 }
 
 async function dockerDeps(): Promise<ProjectDeps> {
-  const [{ default: Dockerode }, { selfContainerId }] = await Promise.all([import('dockerode'), import('./selfContainer')])
-  const docker = new Dockerode({ socketPath: '/var/run/docker.sock' })
+  const [{ dockerode }, { selfContainerId }] = await Promise.all([import('./dockerClient'), import('./selfContainer')])
+  const docker = dockerode()
   return {
     inspectSelf: () => docker.getContainer(selfContainerId()).inspect(),
     list: filters => docker.listContainers({ all: true, filters: JSON.stringify(filters) }),

@@ -10,8 +10,8 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
 // What happened, in order
 const log = vi.hoisted(() => [] as string[])
-vi.mock('../../../services/hold', async orig => {
-  const real = await orig<typeof import('../../../services/hold')>()
+vi.mock('../../../services/holdWrite', async orig => {
+  const real = await orig<typeof import('../../../services/holdWrite')>()
   return {
     ...real,
     holdSandbox: vi.fn((...a: Parameters<typeof real.holdSandbox>) => { const hold = real.holdSandbox(...a); log.push('hold'); return hold }),
@@ -20,9 +20,11 @@ vi.mock('../../../services/hold', async orig => {
 })
 
 import { uploadAhead, stoppedBackup, cancelBackup, recoverHolds, recoverBackups, BusyError, TooLateError, isBusy, type RunDeps } from '../../../services/backup/run'
-import { backupState, newBackupState, updateBackupState, writeBackupState } from '../../../services/backup/state'
+import { backupState, newBackupState } from '../../../services/backup/state'
+import { updateBackupState, writeBackupState } from '../../../services/backup/stateWrite'
 import { ResticError, type Restic } from '../../../services/backup/restic'
-import { changeHold, failHold, HeldError, holdOf, holdSandbox, releaseHold, resumeDone, resumingOf, wakeAfterHold } from '../../../services/hold'
+import { HeldError, holdOf, resumingOf } from '../../../services/hold'
+import { changeHold, failHold, holdSandbox, releaseHold, resumeDone, wakeAfterHold } from '../../../services/holdWrite'
 import { removeOnce } from '../../../services/removing'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
 

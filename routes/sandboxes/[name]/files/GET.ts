@@ -1,5 +1,6 @@
 import { filesRoute } from '../../../../services/filesRoute'
-import { sandboxFiles, fileRootsOf, filesMaxUpload } from '../../../../services/sandboxFiles'
+import { executor } from '../../../../services/executor'
+import { fileRootsOf, filesMaxUpload } from '../../../../services/sandboxFiles'
 import { audited } from '../../../../services/audit/audited'
 import { addAuditDetail } from '../../../../services/audit/context'
 
@@ -20,5 +21,5 @@ export const openapi = {
 export default audited('GET sandboxes/[name]/files', (req: Request): Promise<Response> => filesRoute(req, async c => {
   const path = c.path ?? '/root'
   addAuditDetail({ path })
-  return Response.json({ path, roots: fileRootsOf(c.name), max_upload: filesMaxUpload(), entries: await sandboxFiles.list(c.name, path) })
+  return Response.json({ path, roots: fileRootsOf(c.name), max_upload: filesMaxUpload(), entries: await executor().call(c.caller, 'files.list', { name: c.name, path }) })
 }))

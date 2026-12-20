@@ -21,10 +21,13 @@ vi.mock('../../../services/backup/restore', () => restore)
 
 import type { Actor } from '../../../services/backup/access'
 import { askBackup, askRestore, beingMade, turnOff, turnOn } from '../../../services/backup/requests'
-import { backupState, newBackupState, recordDeleted, updateBackupState, writeBackupState } from '../../../services/backup/state'
-import { copyConsent, grantCopyConsent } from '../../../services/copyConsent'
+import { backupState, newBackupState } from '../../../services/backup/state'
+import { recordDeleted } from '../../../services/backup/stateWrite'
+import { updateBackupState, writeBackupState } from '../../../services/backup/stateWrite'
+import { copyConsent } from '../../../services/copyConsent'
+import { grantCopyConsent } from '../../../services/executor/copies'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
-import { holdSandbox } from '../../../services/hold'
+import { holdSandbox } from '../../../services/holdWrite'
 
 // The rest is in tests/routes/backups.test.ts: here what the page never asks for
 const ann: Actor = { kind: 'session', sub: 'ann@x' }

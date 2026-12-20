@@ -1,5 +1,5 @@
 import { filesRoute, requirePath } from '../../../../../services/filesRoute'
-import { sandboxFiles } from '../../../../../services/sandboxFiles'
+import { executor } from '../../../../../services/executor'
 import { audited } from '../../../../../services/audit/audited'
 import { addAuditDetail } from '../../../../../services/audit/context'
 
@@ -22,7 +22,7 @@ export default audited('POST sandboxes/[name]/files/mkdir', async (req: Request)
   return filesRoute(req, async c => {
     const path = requirePath(c)
     addAuditDetail({ path })
-    await sandboxFiles.mkdir(c.name, path)
+    await executor().call(c.caller, 'files.mkdir', { name: c.name, path })
     return Response.json({ created: path }, { status: 201 })
   }, { path: typeof body.path === 'string' ? body.path : null })
 })

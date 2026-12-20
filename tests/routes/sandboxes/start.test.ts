@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 const owners: Record<string, string> = { 'p9m-x': 'u@x', 'p9m-shop': 'u@x', 'p9m-theirs': 'v@x' }
 vi.mock('../../../services/sandbox', () => ({ sandboxService: {
-  getSandbox: vi.fn(async (n: string) => { if (!owners[n]) throw new Error(`Sandbox not found: ${n}`); return { name: n, owner: owners[n], status: 'exited' } }),
+  getSandbox: vi.fn(async (_caller: unknown, n: string) => { if (!owners[n]) throw new Error(`Sandbox not found: ${n}`); return { name: n, owner: owners[n], status: 'exited' } }),
   startSandbox: vi.fn(async () => {}),
 } }))
 vi.mock('../../../services/tokens', () => ({ resolveToken: vi.fn((t: string) => (t === 'p9m_u' ? { owner: 'u@x', sandbox: null } : null)) }))
@@ -23,7 +23,7 @@ describe('POST /sandboxes/:name/start', () => {
   })
   it('a swap passes the sandbox to put to sleep; one the caller cannot see is 404', async () => {
     expect((await post(req('p9m-x', { sleep: 'p9m-shop' }))).status).toBe(200)
-    expect(sandboxService.startSandbox).toHaveBeenCalledWith('p9m-x', { sleep: 'p9m-shop' })
+    expect(sandboxService.startSandbox).toHaveBeenCalledWith(expect.anything(), 'p9m-x', { sleep: 'p9m-shop' })
     expect((await post(req('p9m-x', { sleep: 'p9m-theirs' }))).status).toBe(404)
     expect(sandboxService.startSandbox).toHaveBeenCalledTimes(1)
   })
@@ -31,6 +31,6 @@ describe('POST /sandboxes/:name/start', () => {
     vi.mocked(sandboxService.startSandbox).mockRejectedValueOnce(Object.assign(new Error('p9m-shop is not another running sandbox of the same owner'), { code: 'BAD_SWAP' }))
     expect((await post(req('p9m-x', { sleep: 'p9m-shop' }))).status).toBe(409)
     expect((await post(req('p9m-x'))).status).toBe(200)
-    expect(sandboxService.startSandbox).toHaveBeenLastCalledWith('p9m-x', {})
+    expect(sandboxService.startSandbox).toHaveBeenLastCalledWith(expect.anything(), 'p9m-x', {})
   })
 })

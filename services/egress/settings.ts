@@ -1,7 +1,7 @@
 import fs from 'fs'
 import os from 'node:os'
 import path from 'path'
-import { writeSandboxFileAtomic } from '../sandboxFs'
+import { writeFileAtomic } from '../atomicWrite'
 import { subnetPool } from '../subnetPool'
 import { METADATA_RANGE, isAddress, parseTarget, type Target } from './addresses'
 import type { Policy } from './decide'
@@ -127,6 +127,9 @@ export function settings(): EgressSettings & { damaged?: true } {
   return { ...structuredClone(c.settings), ...(c.damaged ? { damaged: true as const } : {}) }
 }
 
+/** Nothing good was read of data/egress.json, which is there (or was): every sandbox is refused everything. */
+export const settingsClosed = (): boolean => current().closed
+
 /** null, or what is wrong with data/egress.json and what is in force meanwhile, in plain words. */
 export function settingsProblem(): string | null {
   const c = current()
@@ -139,7 +142,7 @@ export function writeSettings(s: EgressSettings): void {
   const settings = checked(s)
   // Where the sandboxes may talk to: for Purgatorium only
   fs.mkdirSync(path.dirname(file()), { recursive: true, mode: 0o700 })
-  writeSandboxFileAtomic(path.dirname(file()), path.basename(file()), JSON.stringify(settings, null, 2), 0o600)
+  writeFileAtomic(file(), JSON.stringify(settings, null, 2), { mode: 0o600 })
   // What was written is good: it stays in force should the file be damaged before it is read again
   lastGood = settings
   cache = null
@@ -180,7 +183,7 @@ let hosts: { raw: string; ranges: string[] } | null = null
  * HOST_ADDRESSES (setup.sh writes it): the host's own addresses, comma-separated IPv4 addresses or ranges. One that is
  * not is left out, said once per value of the setting.
  */
-function hostAddresses(): string[] {
+export function hostAddresses(): string[] {
   const raw = process.env.HOST_ADDRESSES ?? ''
   if (hosts?.raw === raw) return hosts.ranges
   const ranges: string[] = []
@@ -202,7 +205,7 @@ export function fixedNever(): string[] {
 }
 
 /** decide refuses everything for a never list it cannot read (a /0 is never a target). */
-const CLOSED: Policy = Object.freeze({ mode: 'block', privateOpen: false, entries: Object.freeze([]), base: Object.freeze([]), never: Object.freeze(['0.0.0.0/0']), hostRanges: Object.freeze([]) }) as unknown as Policy
+export const CLOSED: Policy = Object.freeze({ mode: 'block', privateOpen: false, entries: Object.freeze([]), base: Object.freeze([]), never: Object.freeze(['0.0.0.0/0']), hostRanges: Object.freeze([]) }) as unknown as Policy
 const unreadable = new Set<string>()
 
 /**

@@ -1,5 +1,6 @@
 import fs from 'fs'
-import Dockerode from 'dockerode'
+import type Dockerode from 'dockerode'
+import { dockerode } from './dockerClient'
 import { recordEvent } from './audit/index'
 import { SYSTEM } from './audit/event'
 
@@ -16,7 +17,7 @@ export function gcDue(lastRun: string | null, now = Date.now()): boolean {
  * hourly, remembered across restarts), detached. A push running at that moment may fail and must be retried.
  */
 export function startRegistryGc(): void {
-  const docker = new Dockerode({ socketPath: '/var/run/docker.sock' })
+  const docker = dockerode()
   setInterval(() => { void checkRegistryGc(docker) }, 3600_000).unref()
 }
 

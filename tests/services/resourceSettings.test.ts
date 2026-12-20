@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-const { applyLimits } = await import('../../services/resourceSettings')
+const { applyLimits } = await import('../../services/executor/settings')
 const G = 1024 ** 3
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-res-'))
 const file = path.join(dir, 'docker-compose.yml')

@@ -1,5 +1,5 @@
 import { requirePrincipal } from '../../../services/principal'
-import { revokeTokenAndKeys } from '../../../services/claudeCode'
+import { revokeTokenAndKeys } from '../../../services/sandboxKeys'
 import { audited } from '../../../services/audit/audited'
 import { setAuditTarget } from '../../../services/audit/context'
 
@@ -11,7 +11,7 @@ export default audited('DELETE tokens/self', async (req: Request): Promise<Respo
   if (!p.tokenId) return Response.json({ error: 'only an access token can revoke itself' }, { status: 400 })
   setAuditTarget({ kind: 'token', name: p.tokenId, owner: p.sub })
   try {
-    const ok = revokeTokenAndKeys(p.tokenId, p.sub)
+    const ok = await revokeTokenAndKeys(p, p.tokenId, p.sub)
     return ok ? Response.json({ revoked: p.tokenId }) : Response.json({ error: 'Token not found' }, { status: 404 })
   } catch (err) {
     console.error('[tokens] store unreadable:', err instanceof Error ? err.message : err)

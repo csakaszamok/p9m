@@ -22,7 +22,7 @@ vi.mock('../../../services/egress/seen', async orig => {
 const seen = await import('../../../services/egress/seen')
 const { connectionLog, serveEgress, startEgressServer } = await import('../../../services/egress/server')
 const { egressActive, egressOffWhy, egressStatus, egressStatusSettled, forgetGateways } = await import('../../../services/egress/gateways')
-const { writeState } = await import('../../../services/egress/state')
+const { writeState } = await import('../../../services/executor/egressFiles')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 
 const S = 'p9m-a', T = 'p9m-b'

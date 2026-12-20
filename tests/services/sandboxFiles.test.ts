@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { Readable } from 'node:stream'
-import { safePath, parseListing, createSandboxFiles, FILE_ROOTS, VM_FILE_ROOTS, volumeOf } from '../../services/sandboxFiles'
+import { safePath, FILE_ROOTS, VM_FILE_ROOTS, volumeOf } from '../../services/sandboxFiles'
+import { createSandboxFiles, parseListing } from '../../services/executor/files'
 import { tarFile, firstFile } from '../../services/tar'
 
 const collect = async (s: AsyncIterable<Uint8Array>) => { const parts: Buffer[] = []; for await (const c of s) parts.push(Buffer.from(c)); return Buffer.concat(parts) }

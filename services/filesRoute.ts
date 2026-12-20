@@ -1,9 +1,9 @@
-import { requirePrincipal } from './principal'
+import { requirePrincipal, type Principal } from './principal'
 import { getOwnedSandbox } from './access'
 import { fileRootsOf, safePath } from './sandboxFiles'
 
-/** What a Files route gets: the sandbox's name, the request's URL and its checked path (null if it gave none). */
-export interface FilesCall { name: string; url: URL; path: string | null }
+/** What a Files route gets: who asks, the sandbox's name, the request's URL and its checked path (null if it gave none). */
+export interface FilesCall { caller: Principal; name: string; url: URL; path: string | null }
 
 // The service's errors → status codes; anything else is a 500
 const STATUS: Array<[RegExp, number]> = [
@@ -31,7 +31,7 @@ export async function filesRoute(req: Request, run: (c: FilesCall) => Promise<Re
     if (sandbox.status !== 'running') {
       return Response.json({ error: 'The sandbox is not running: wake it to use its files', reason: 'not_running' }, { status: 409 })
     }
-    return await run({ name: sandbox.name, url, path })
+    return await run({ caller: p, name: sandbox.name, url, path })
   } catch (err) {
     // Just woken: the container runs, its own Docker does not answer for a few seconds yet
     if (DOCKER_STARTING.has((err as { code?: string } | null)?.code ?? '')) {

@@ -1,7 +1,8 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { isAdminOwner } from '../../../../services/allowlist'
-import { recordCopy, takeCopyConsent, type CopyRecord } from '../../../../services/copyConsent'
+import type { CopyRecord } from '../../../../services/copyConsent'
+import { executor } from '../../../../services/executor'
 import { userUrl } from '../../../../services/userHost'
 import { audited } from '../../../../services/audit/audited'
 import { addAuditDetail } from '../../../../services/audit/context'
@@ -30,18 +31,13 @@ export default audited('POST sandboxes/[name]/copy-claim', async (req: Request):
   const body = await req.json().catch(() => ({})) as { no_consent?: unknown; reason?: unknown; what?: unknown }
   const what = typeof body.what === 'string' && body.what.trim() ? { what: body.what.trim().slice(0, 100) } : {}
   const reason = typeof body.reason === 'string' ? body.reason.trim() : ''
-  let record: CopyRecord
-  if (body.no_consent === true) {
-    if (!reason) return Response.json({ error: 'no_consent needs a reason' }, { status: 400 })
-    record = { at: new Date().toISOString(), by: p.sub, via: 'no_consent', reason, ...what }
-  } else if (isAdminOwner(sandbox.owner)) {
-    record = { at: new Date().toISOString(), by: p.sub, via: 'own', ...what }
-  } else if (takeCopyConsent(name)) {
-    record = { at: new Date().toISOString(), by: p.sub, via: 'consent', ...what }
-  } else {
-    return Response.json({ error: 'consent_required', url: `${userUrl()}/sandboxes/${encodeURIComponent(name)}/copy-consent` }, { status: 403 })
-  }
-  addAuditDetail({ via: record.via, reason: record.reason, what: record.what })
-  recordCopy(name, record)
-  return Response.json({ name, owner: sandbox.owner, via: record.via })
+  if (body.no_consent === true && !reason) return Response.json({ error: 'no_consent needs a reason' }, { status: 400 })
+  const via: CopyRecord['via'] = body.no_consent === true ? 'no_consent' : isAdminOwner(sandbox.owner) ? 'own' : 'consent'
+  const record: CopyRecord = { at: new Date().toISOString(), by: p.sub, via, ...(via === 'no_consent' ? { reason } : {}), ...what }
+  const detail = { via, reason: record.reason, what: record.what }
+  const { taken } = await executor().call(p, 'copyConsent.take', { name, record, mustConsent: via === 'consent' })
+    .catch(err => { addAuditDetail(detail); throw err }) // the event of a copy that could not be recorded says what it was
+  if (!taken) return Response.json({ error: 'consent_required', url: `${userUrl()}/sandboxes/${encodeURIComponent(name)}/copy-consent` }, { status: 403 })
+  addAuditDetail(detail)
+  return Response.json({ name, owner: sandbox.owner, via })
 })

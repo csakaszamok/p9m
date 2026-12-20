@@ -17,7 +17,7 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
 const { serveEgress } = await import('../../../services/egress/server')
 const { forgetGateways } = await import('../../../services/egress/gateways')
-const { writeState } = await import('../../../services/egress/state')
+const { writeState } = await import('../../../services/executor/egressFiles')
 const seen = await import('../../../services/egress/seen')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 

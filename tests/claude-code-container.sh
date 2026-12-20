@@ -251,10 +251,12 @@ start_session "$T1" "$TMP/key1"; S1=$SID
 [ "$(as "$T1" POST "/sandboxes/$SB/claude-code")" = 404 ] && pass "The token does not reach the sandbox before it is picked (404)" || fail "POST claude-code before the pick: $(body)"
 
 code=$(page "$BOB" "/desktop/choose?id=$S1")
-[ "$code" = 404 ] && ! grep -q "$SB" "$TMP/page" && ! grep -q '<form' "$TMP/page" && pass "Another user's chooser: 404, no sandbox, no form" || fail "another user's chooser: $code $(text)"
-[ "$(page "$BOB" /desktop/choose -X POST --data-urlencode "id=$S1" --data-urlencode new=1)" = 404 ] || fail "another user's New sandbox: $(text)"
-[ "$(page "$BOB" /desktop/choose -X POST --data-urlencode "id=$S1" --data-urlencode "sandbox=$SB")" = 404 ] || fail "another user's pick: $(text)"
-[ "$(session_status "$T1" "$S1")" = pending ] && pass "...cannot approve it (404), and it stays pending" || fail "after another user's clicks: $(cat "$TMP/session")"
+# It says who is signed in and offers Sign out (back here); none of the owner's sandboxes, no form that picks
+[ "$code" = 403 ] && grep -q "bob-$ID@example.com" "$TMP/page" && grep -q 'action="/logout"' "$TMP/page" && ! grep -q "$SB" "$TMP/page" && ! grep -q 'action="/desktop/choose"' "$TMP/page" \
+  && pass "Another user's chooser: 403, says who is signed in, Sign out; no sandbox, no pick form" || fail "another user's chooser: $code $(text)"
+[ "$(page "$BOB" /desktop/choose -X POST --data-urlencode "id=$S1" --data-urlencode new=1)" = 403 ] || fail "another user's New sandbox: $(text)"
+[ "$(page "$BOB" /desktop/choose -X POST --data-urlencode "id=$S1" --data-urlencode "sandbox=$SB")" = 403 ] || fail "another user's pick: $(text)"
+[ "$(session_status "$T1" "$S1")" = pending ] && pass "...cannot approve it (403), and it stays pending" || fail "after another user's clicks: $(cat "$TMP/session")"
 
 code=$(page "$ADMIN" "/desktop/choose?id=$S1")
 [ "$code" = 200 ] && grep -q "value=\"$SB\"" "$TMP/page" && grep -q 'New sandbox' "$TMP/page" && pass "The owner's chooser lists New sandbox and $RAW" || fail "the owner's chooser: $code $(text)"

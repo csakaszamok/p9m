@@ -8,7 +8,9 @@ vi.stubEnv('SANDBOXES_DIR', path.join(root, 'sandboxes'))
 vi.stubEnv('BACKUPS_DELETED_FILE', path.join(root, 'backups-deleted.json'))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
-import { backupState, updateBackupState, writeBackupState, newBackupState, deletedSandboxes, recordDeleted, forgetDeleted } from '../../../services/backup/state'
+import { backupState, newBackupState, deletedSandboxes } from '../../../services/backup/state'
+import { recordDeleted, forgetDeleted } from '../../../services/backup/stateWrite'
+import { updateBackupState, writeBackupState } from '../../../services/backup/stateWrite'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
 
 const NAME = 'p9m-shop'

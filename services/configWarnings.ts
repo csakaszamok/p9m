@@ -5,10 +5,11 @@ import { publicPullOn } from './registryAccess'
 import { backupWarnings } from './backup/config'
 import { parseKeep } from './audit/retention'
 import { parseSyslogUrl } from './audit/syslog'
-import { modeOf } from './dockerFilter/p9mProxy'
 import { isAddress, parseTarget } from './egress/addresses'
 import { egressNet } from './egress/gateways'
 import { settingsProblem } from './egress/settings'
+
+export { dockerRulesWarning, leftoverDindWarning } from './dockerWarnings'
 
 /**
  * Local-dev defaults that must not survive into a publicly reachable
@@ -54,21 +55,6 @@ export function auditWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
   if (syslog && 'error' in syslog) warnings.push(`WARNING: AUDIT_SYSLOG: "${shown}" is not udp://, tcp:// or tls:// with a host and a port: nothing is forwarded.`)
   if ((env.AUDIT_LOG ?? '').trim().toLowerCase() === 'off') warnings.push('WARNING: AUDIT_LOG is off: nothing records who does what on this server.')
   return warnings
-}
-
-/** DOCKER_RULES=report or off: docker-filter lets through everything Purgatorium asks Docker. Null: enforced. */
-export function dockerRulesWarning(env: NodeJS.ProcessEnv = process.env): string | null {
-  const mode = modeOf(env.DOCKER_RULES)
-  if (mode === 'enforce') return null
-  const what = mode === 'report' ? 'refuses nothing Purgatorium asks Docker, it only logs what it would refuse' : 'checks nothing Purgatorium asks Docker'
-  return `[security] WARNING: DOCKER_RULES=${mode}: docker-filter ${what} (a break-in into Purgatorium gives the host). Set DOCKER_RULES=enforce (or remove the line) once you no longer need it.`
-}
-
-/** Sandboxes made with the removed dind runtime: they keep running from their own compose file, privileged. Null: none. */
-export function leftoverDindWarning(names: string[]): string | null {
-  if (!names.length) return null
-  const one = names.length === 1
-  return `WARNING: ${one ? 'a sandbox still runs' : 'sandboxes still run'} on the removed dind runtime (privileged: root in one can reach the host), and ${one ? 'is' : 'are'} no longer updated: ${names.join(', ')}. To move ${one ? 'its' : 'their'} work to a new sandbox, export its app or archive it: a backup or a copy of a dind sandbox can only be restored into itself.`
 }
 
 /** HOST_MOUNT_ROOTS entries that are ignored, and a root of / (any host folder could be mounted). */

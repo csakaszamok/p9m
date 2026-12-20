@@ -15,7 +15,7 @@
 # Docker filter (DOCKER_RULES=enforce) refused nothing meanwhile.
 #
 # Rules are changed by writing the sandbox's egress.json and applying its mode with Purgatorium's own code
-# (services/egress/state.ts writeState, gateways.ts applyMode) run in its container: the API that does it comes later.
+# (services/executor/egressFiles.ts writeState, applyMode) run in its container: the API that does it comes later.
 #
 # Every check runs, a failure does not stop the others; the exit code is 1 when one failed. Each failure says what was
 # expected and what came. No token, key or password is printed.
@@ -105,8 +105,8 @@ rules() {
   local name=$1 mode=$2; shift 2
   local entries
   entries=$(printf '%s\n' "$@" | jq -R 'select(length > 0) | { host: ., by: "tests/egress.sh", role: "user", at: (now | todate) }' | jq -sc .)
-  p9m_ts "const s = await import('./services/egress/state'); const g = await import('./services/egress/gateways');
-    s.writeState('$name', { mode: '$mode', baseList: true, gateway: true, entries: $entries }); await g.applyMode('$name')" \
+  p9m_ts "const s = await import('./services/executor/egressFiles');
+    s.writeState('$name', { mode: '$mode', baseList: true, gateway: true, entries: $entries }); await s.applyMode('$name')" \
     || bad "rules for $name could not be written"
   gateway_up "$name"
 }
@@ -383,7 +383,7 @@ P")
   # Ping an admin allowed (an entry {host, ping: true}, written as an admin's and given to the gateway by Purgatorium's own
   # code, services/egress/ping.ts): it leaves through the gateway, and is seen on the uplink; the address beside it,
   # not allowed, is still dropped. (No answer is awaited: the runner's network may drop ICMP; the capture is the proof)
-  p9m_ts "const s = await import('./services/egress/state'); const g = await import('./services/egress/ping');
+  p9m_ts "const s = { ...await import('./services/egress/state'), ...await import('./services/executor/egressFiles') }; const g = await import('./services/egress/ping');
     const st = s.stateOf('$full'); if (!st) throw new Error('no egress.json');
     s.writeState('$full', { ...st, entries: [...st.entries, { host: '198.51.100.8', ping: true, by: 'tests/egress.sh', role: 'admin', at: new Date().toISOString() }] }); await g.pingChanged('$full')" \
     || bad "$rt ping: the admin's ping entry could not be written"
@@ -398,7 +398,7 @@ P")
     else expect "$rt ping: the allowed address is pinged, out on the uplink" seen "$(seen '198.51.100.8:')"; fi
     expect "$rt ping: the address beside it, not allowed" none "$(seen '198.51.100.9:')"
   fi
-  p9m_ts "const s = await import('./services/egress/state'); const g = await import('./services/egress/ping');
+  p9m_ts "const s = { ...await import('./services/egress/state'), ...await import('./services/executor/egressFiles') }; const g = await import('./services/egress/ping');
     const st = s.stateOf('$full'); if (!st) throw new Error('no egress.json');
     s.writeState('$full', { ...st, entries: st.entries.filter(e => !e.ping) }); await g.pingChanged('$full')" \
     || bad "$rt ping: the admin's ping entry could not be removed"

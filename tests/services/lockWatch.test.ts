@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createLockWatch, type LockWatchDeps } from '../../services/lockWatch'
+import type { Busy } from '../../services/executor/types'
 import type { Lock } from '../../services/lock'
 
 const A = 'p9m-a'
@@ -8,20 +9,32 @@ let states: Record<string, string>
 let busy: boolean
 let held: boolean
 
-function watch(over: Partial<LockWatchDeps> = {}) {
-  const deps: LockWatchDeps = {
-    locked: vi.fn(() => Object.keys(locks)),
-    lockOf: vi.fn((n: string) => locks[n] ?? null),
+/** What the executor's timers.enforceLock does, in short (its own tests: executor/timers.test.ts) */
+interface Inside { markAsleep(name: string): void; takeDown(name: string): Promise<void>; statuses(): Promise<Map<string, string>> }
+
+function watch(over: Partial<LockWatchDeps & Inside> = {}) {
+  const inside: Inside = {
     markAsleep: vi.fn((n: string) => { locks[n] = { ...locks[n], asleep: true } }),
-    ready: vi.fn(async () => {}),
-    states: vi.fn(async () => new Map(Object.entries(states))),
-    underWay: vi.fn(() => busy),
-    held: vi.fn(() => held),
     takeDown: vi.fn(async (n: string) => { delete states[n] }),
-    enforced: vi.fn(),
-    log: vi.fn(),
+    statuses: vi.fn(async () => new Map(Object.entries(states))),
     ...over,
   }
+  const own: LockWatchDeps = {
+    locked: vi.fn(() => Object.keys(locks)),
+    lockOf: vi.fn((n: string) => locks[n] ?? null),
+    states: vi.fn(async () => new Map([...await inside.statuses()].map(([n, status]) => [n, { status }]))),
+    underWay: vi.fn(() => busy),
+    held: vi.fn(() => held),
+    enforce: vi.fn(async (n: string) => {
+      const marked = locks[n].asleep === true, status = states[n]
+      if (!marked) inside.markAsleep(n)
+      if (status !== undefined) await inside.takeDown(n)
+      return marked && status === 'running'
+    }),
+    enforced: vi.fn(),
+    log: vi.fn(),
+  }
+  const deps = { ...own, ...inside, ...over }
   return { deps, w: createLockWatch(deps) }
 }
 const lock = (asleep = false): Lock => ({ by: 'u@x', role: 'user', at: 'x', ...(asleep ? { asleep: true as const } : {}) })
@@ -91,7 +104,7 @@ describe('the lock watch', () => {
     expect(deps.markAsleep).toHaveBeenCalledTimes(1)
   })
   it('a start that began while Docker was asked counts as under way', async () => {
-    const { deps, w } = watch({ states: vi.fn(async () => { busy = true; return new Map([[A, 'exited']]) }) })
+    const { deps, w } = watch({ statuses: vi.fn(async () => { busy = true; return new Map([[A, 'exited']]) }) })
     await w.runOnce(); await w.runOnce()
     expect(deps.markAsleep).not.toHaveBeenCalled()
   })
@@ -147,10 +160,10 @@ describe('the lock watch', () => {
   it('rounds do not pile up while Docker does not answer', async () => {
     let go!: () => void
     const gate = new Promise<void>(r => { go = r })
-    const { deps, w } = watch({ states: vi.fn(async () => { await gate; return new Map([[A, 'running']]) }) })
+    const { deps, w } = watch({ statuses: vi.fn(async () => { await gate; return new Map([[A, 'running']]) }) })
     const first = w.runOnce()
     await w.runOnce()
-    expect(deps.states).toHaveBeenCalledTimes(1)
+    expect(deps.statuses).toHaveBeenCalledTimes(1)
     go(); await first
   })
   it('a mark that cannot be written (a full disk) is tried again', async () => {
@@ -178,7 +191,7 @@ describe('the lock watch', () => {
   })
   it('unlocked while Docker was asked: left alone', async () => {
     locks[A] = lock(true)
-    const { deps, w } = watch({ states: vi.fn(async () => { locks = {}; return new Map([[A, 'running']]) }) })
+    const { deps, w } = watch({ statuses: vi.fn(async () => { locks = {}; return new Map([[A, 'running']]) }) })
     await w.runOnce()
     expect(deps.takeDown).not.toHaveBeenCalled()
   })
@@ -190,16 +203,27 @@ describe('the lock watch', () => {
     expect(deps.markAsleep).toHaveBeenCalledWith(A)
     expect(deps.takeDown).toHaveBeenCalledTimes(1)
   })
-  // Docker's answer may be from before the start's end
-  it('look: what was starting when it asked is left to the rounds', async () => {
-    busy = true
-    const { deps, w } = watch({ states: vi.fn(async () => { busy = false; return new Map([[A, 'exited']]) }) })
-    await w.look(A)
-    expect(deps.markAsleep).not.toHaveBeenCalled()
-    expect(deps.takeDown).not.toHaveBeenCalled()
+  it.each([{ creating: true }, { starting: true }, { starting: 'asleep' }, { removing: true }, { startUnderWay: true }] as Busy[])('what the executor says is under way (%o): not asleep, and what was seen does not count', async doing => {
+    states[A] = 'exited'
+    let says: Busy | undefined
+    const { deps, w } = watch({ states: vi.fn(async () => new Map([[A, { status: states[A], busy: says }]])) })
+    await w.runOnce()
+    says = doing
+    await w.runOnce(); await w.look(A)
+    says = { wokenAt: 1 }
+    await w.runOnce()
+    expect(deps.enforce).not.toHaveBeenCalled()
+    await w.runOnce()
+    expect(deps.enforce).toHaveBeenCalledTimes(1)
+  })
+  it('one listed as in deep sleep has no containers: marked, and not asked for again', async () => {
+    states = {}
+    const { deps, w } = watch({ states: vi.fn(async () => new Map([[A, { status: 'deep_sleep' }]])) })
+    for (let i = 0; i < 4; i++) await w.runOnce()
+    expect(deps.enforce).toHaveBeenCalledTimes(1)
   })
   it('look: never throws', async () => {
-    const { w } = watch({ states: vi.fn(async () => { throw new Error('docker down') }) })
+    const { w } = watch({ statuses: vi.fn(async () => { throw new Error('docker down') }) })
     await expect(w.look(A)).resolves.toBeUndefined()
   })
 })

@@ -4,7 +4,7 @@ import fs from 'node:fs'
 vi.stubEnv('SESSION_SECRET', 'test-secret')
 vi.mock('../../services/sandbox', () => ({
   sandboxService: {
-    getSandbox: vi.fn(async (n: string) => {
+    getSandbox: vi.fn(async (_caller: unknown, n: string) => {
       if (n !== 'p9m-mine') throw new Error(`Sandbox not found: ${n}`)
       return { name: n, owner: 'alice@example.com' }
     }),

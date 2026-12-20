@@ -6,7 +6,7 @@ import { approveSession, claimSession, markFailed, markReady, releaseSession, se
 import { getOwnedSandbox } from '../../../services/access'
 import { createSandboxRequest } from '../../../services/sandboxCreate'
 import { addCreatedSandbox, tokenIsLive } from '../../../services/tokens'
-import { addClaudeCodeKey } from '../../../services/claudeCode'
+import { addClaudeCodeKey } from '../../../services/sandboxKeys'
 import { claudeCodeUp, errorTail } from '../../../services/claudeCodeUp'
 import { rawNameOf } from '../../../services/naming'
 import { hasDocker } from '../../../services/capabilities'
@@ -77,7 +77,7 @@ export default audited('POST desktop/choose', async (req: Request): Promise<Resp
   if (!approveSession(id, name)) return chooseExpired()
   try {
     addCreatedSandbox(s.tokenId, name)
-    const added = addClaudeCodeKey(name, s.tokenId, s.key)
+    const added = await addClaudeCodeKey({ sub: session.sub, role: session.role, via: 'session' }, name, s.tokenId, s.key)
     if ('error' in added) throw new Error(added.error)
   } catch (err) {
     const msg = `The session could not be started: ${errorTail(err, 1)}`

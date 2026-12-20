@@ -22,7 +22,7 @@ export default audited('POST sandboxes/[name]/stop', async (req: Request): Promi
   const name = new URL(req.url).pathname.split('/')[2]
   try {
     await getOwnedSandbox(p, name)
-    await sandboxService.stopSandbox(name)
+    await sandboxService.stopSandbox(p, name)
     return Response.json({ status: 'stopped', name })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'error'

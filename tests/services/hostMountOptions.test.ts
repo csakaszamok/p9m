@@ -8,7 +8,7 @@ vi.mock('node:child_process', async importOriginal => {
   return { ...(await importOriginal<object>()), execFile }
 })
 
-import { hostMountOptions } from '../../services/hostMounts'
+import { hostMountOptions } from '../../services/executor/settings'
 
 describe('hostMountOptions (default helper)', () => {
   it('reads the options from /proc/self/mounts (alpine has no findmnt) with a read-only --mount bind (no -v: it must not create a missing folder), with a timeout', async () => {

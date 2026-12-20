@@ -1,4 +1,7 @@
 import crypto from 'node:crypto'
+import type { SandboxMeta } from './executor/types'
+import { rawNameOf } from './naming'
+import { listSandboxDirs } from './sandboxPaths'
 
 /**
  * Names for new sandboxes nobody named: six lower-case letters and digits, a letter first (k3x9q2). Lower case
@@ -20,5 +23,33 @@ export function randomSandboxName(randomInt: (max: number) => number = crypto.ra
 /** A name isFree accepts, or null when 64 draws found none. */
 export function generateSandboxName(isFree: (name: string) => boolean, randomInt?: (max: number) => number): string | null {
   for (let i = 0; i < 64; i++) { const n = randomSandboxName(randomInt); if (isFree(n)) return n }
+  return null
+}
+
+/**
+ * Raw (unprefixed) names of every sandbox that currently exists, live or
+ * deep-sleeping (URLs are built from the raw name), so createSandbox can check
+ * a new raw name against them.
+ */
+export function existingRawNames(containers: SandboxMeta[]): Set<string> {
+  const names = new Set<string>()
+  const add = (n: string) => { const raw = rawNameOf(n); if (raw) names.add(raw) }
+  for (const c of containers) add(c.name)
+  for (const e of listSandboxDirs()) add(e.name)
+  return names
+}
+
+/**
+ * Traefik's sandbox router is HostRegexp(`^${raw_name}-[a-z0-9-]+[.]domain$`),
+ * and Traefik prefers the longer/more specific rule. So if raw name R is a
+ * strict prefix of an existing raw name E (or vice versa) followed by '-',
+ * one sandbox's router would also match the other's hosts and hijack its
+ * traffic. Returns the conflicting existing raw name, or null if none.
+ */
+export function conflictingRawName(rawName: string, existingNames: Set<string>): string | null {
+  for (const e of existingNames) {
+    if (e === rawName) continue
+    if (rawName.startsWith(`${e}-`) || e.startsWith(`${rawName}-`)) return e
+  }
   return null
 }

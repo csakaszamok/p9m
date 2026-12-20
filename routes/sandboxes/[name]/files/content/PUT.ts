@@ -1,5 +1,6 @@
 import { filesRoute, requirePath } from '../../../../../services/filesRoute'
-import { sandboxFiles, filesMaxUpload } from '../../../../../services/sandboxFiles'
+import { executor } from '../../../../../services/executor'
+import { filesMaxUpload } from '../../../../../services/sandboxFiles'
 import { formatBytes } from '../../../../../services/resources'
 import { audited } from '../../../../../services/audit/audited'
 import { addAuditDetail } from '../../../../../services/audit/context'
@@ -26,6 +27,6 @@ export default audited('PUT sandboxes/[name]/files/content', (req: Request): Pro
   const data = Buffer.from(await req.arrayBuffer())
   addAuditDetail({ path: p, size: data.length })
   if (data.length > max) return Response.json({ error: `The file is larger than ${formatBytes(max)} (FILES_MAX_UPLOAD)` }, { status: 413 })
-  await sandboxFiles.write(c.name, p, data)
+  await executor().upload(c.caller, c.name, p, data)
   return Response.json({ path: p, size: data.length }, { status: 201 })
 }))

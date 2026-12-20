@@ -1,3 +1,4 @@
+import { systemCaller } from './executor'
 import { visibleSandboxStates, ownerView } from './access'
 import { isAdminOwner } from './allowlist'
 import { sandboxService } from './sandbox'
@@ -47,7 +48,7 @@ export function takesPlace(s: { name: string; status: string }): boolean {
 
 /** The places taken on the server (SANDBOX_MAX_TOTAL): every running sandbox, the admin's too. */
 export async function serverUsed(all?: SandboxMeta[]): Promise<number> {
-  return (all ?? await sandboxService.listSandboxStates()).filter(takesPlace).length
+  return (all ?? await sandboxService.listSandboxStates(systemCaller('quota'))).filter(takesPlace).length
 }
 
 /**
@@ -108,7 +109,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : word.e
  */
 export async function wakeRefusal(owner: string, from: string, pending: string[] = [], opts: { freeing?: string; creates?: number } = {}): Promise<WakeRefusal | null> {
   if (isAdminOwner(owner)) return null
-  const all = await sandboxService.listSandboxStates()
+  const all = await sandboxService.listSandboxStates(systemCaller('quota'))
   const mine = all.filter(s => s.owner === owner)
   // Running, it takes a place on the server (the admin's running ones take theirs too)
   const server = serverLimit()
@@ -221,7 +222,7 @@ export async function reserveSandboxSlot(p: Principal): Promise<SlotReservation>
   if (server !== null) {
     // Every user's creates in flight count: two people must not take the server's last place together
     const flying = [...inFlight.values()].reduce((a, b) => a + b, 0)
-    const all = await sandboxService.listSandboxStates()
+    const all = await sandboxService.listSandboxStates(systemCaller('quota'))
     const used = all.filter(takesPlace).length
     if (used + flying > server) {
       release()

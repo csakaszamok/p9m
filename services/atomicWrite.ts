@@ -6,12 +6,27 @@ const TRANSIENT = new Set(['EPERM', 'EBUSY', 'EACCES'])
 /**
  * Writes a file whole or not at all: a temp file next to it, then a rename. On Windows a virus scanner can hold
  * the fresh temp file for a moment and the rename fails with EPERM: it is retried a few times before giving up.
+ * mode: the file's, whatever the umask (0o600 for what only Purgatorium may read).
  */
-export function writeFileAtomic(file: string, data: string | Buffer, deps: { rename?: (from: string, to: string) => void } = {}): void {
+export function writeFileAtomic(file: string, data: string | Buffer, deps: { rename?: (from: string, to: string) => void; mode?: number } = {}): void {
   const rename = deps.rename ?? fs.renameSync
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
-  fs.writeFileSync(tmp, data)
+  if (deps.mode === undefined) fs.writeFileSync(tmp, data)
+  else {
+    // A new file with its mode from the start: one left by a write cut short may be readable by others
+    fs.rmSync(tmp, { force: true })
+    try {
+      const fd = fs.openSync(tmp, 'wx', deps.mode)
+      try {
+        fs.writeFileSync(fd, data)
+        fs.fchmodSync(fd, deps.mode) // the umask may have taken bits off
+      } finally { fs.closeSync(fd) }
+    } catch (err) {
+      fs.rmSync(tmp, { force: true })
+      throw err
+    }
+  }
   for (let attempt = 0; ; attempt++) {
     try { rename(tmp, file); return } catch (err) {
       const code = (err as NodeJS.ErrnoException).code ?? ''

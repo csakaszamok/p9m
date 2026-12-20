@@ -8,17 +8,17 @@ process.env.ACCESS_TOKENS_FILE = TOKENS
 vi.stubEnv('PUBLIC_URL', 'https://p9m.example.com')
 vi.mock('../../services/dockerAccess', () => ({ dockerHostName: vi.fn((n: string) => `${n.replace(/^p9m-/, '')}-docker.lvh.me`) }))
 // The sandbox side of opening one: its owner, and the key that goes into it
-vi.mock('../../services/sandboxSsh', () => ({ sandboxOwner: vi.fn(() => 'alice@example.com'), addSandboxKey: vi.fn(() => ({ added: true })) }))
+vi.mock('../../services/sandboxSsh', () => ({ sandboxOwner: vi.fn(() => 'alice@example.com') }))
 // The item's key in claude-code containers, handed on to its new token (the old one still live at that moment)
 const liveAtMove: boolean[] = []
-vi.mock('../../services/claudeCode', () => ({ moveClaudeCodeKeys: vi.fn() }))
+vi.mock('../../services/sandboxKeys', () => ({ addSandboxKey: vi.fn(async () => ({ added: true })), moveClaudeCodeKeys: vi.fn(async () => {}) }))
+const ALICE = { sub: 'alice@example.com', role: 'user', via: 'session' }
 vi.mock('../../services/templateLoader', () => ({ listTemplates: vi.fn(() => [{ name: 'starter' }, { name: 'empty' }]) }))
 const { approveDevice, claimDevice, denyDevice, deviceByUserCode, startDevice, _resetDevices, DEVICE_MAX_PENDING } = await import('../../services/deviceAuth')
 const { default: code } = await import('../../routes/device/code/POST')
 const { default: token } = await import('../../routes/device/token/POST')
 const { createToken, createCreatorToken, addCreatedSandbox, resolveToken } = await import('../../services/tokens')
-const { addSandboxKey } = await import('../../services/sandboxSsh')
-const { moveClaudeCodeKeys } = await import('../../services/claudeCode')
+const { addSandboxKey, moveClaudeCodeKeys } = await import('../../services/sandboxKeys')
 
 const post = (h: (r: Request) => Promise<Response>, body?: string, headers: Record<string, string> = {}) => h(new Request('http://localhost/x', { method: 'POST', body, headers }))
 const ask = (b?: unknown, headers?: Record<string, string>) => post(code, b === undefined ? undefined : JSON.stringify(b), headers)
@@ -147,12 +147,12 @@ describe('POST /device/token', () => {
     }
     const mine = createCreatorToken('alice@example.com')
     addCreatedSandbox(resolveToken(mine.token)!.id, 'p9m-a')
-    vi.mocked(moveClaudeCodeKeys).mockReset().mockImplementation(() => { liveAtMove.push(resolveToken(mine.token) !== null) })
+    vi.mocked(moveClaudeCodeKeys).mockReset().mockImplementation(async () => { liveAtMove.push(resolveToken(mine.token) !== null) })
     const a = await run(mine.token)
     expect(resolveToken(a.b.token)!.creator).toEqual(['p9m-a'])
     expect(resolveToken(mine.token)).toBeNull()
     // Its keys go over to the new token while the old one still works
-    expect(moveClaudeCodeKeys).toHaveBeenCalledWith(mine.info.id, resolveToken(a.b.token)!.id, ['p9m-a'])
+    expect(moveClaudeCodeKeys).toHaveBeenCalledWith(ALICE, mine.info.id, resolveToken(a.b.token)!.id, ['p9m-a'])
     expect(liveAtMove).toEqual([true])
     vi.mocked(moveClaudeCodeKeys).mockReset()
 
@@ -192,8 +192,8 @@ describe('POST /device/token', () => {
       expect(b).toMatchObject({ status: 'approved', sandbox: 'p9m-shop', token: expect.stringMatching(/^p9m_/) })
       expect(resolveToken(b.token)).toMatchObject({ owner: 'alice@example.com', creator: ['p9m-a', 'p9m-shop'] })
       expect(resolveToken(mine.token)).toBeNull()
-      expect(addSandboxKey).toHaveBeenCalledWith('p9m-shop', 'alice@example.com', KEY)
-      expect(moveClaudeCodeKeys).toHaveBeenLastCalledWith(mine.info.id, resolveToken(b.token)!.id, ['p9m-a'])
+      expect(addSandboxKey).toHaveBeenCalledWith(ALICE, 'p9m-shop', 'alice@example.com', KEY)
+      expect(moveClaudeCodeKeys).toHaveBeenLastCalledWith(ALICE, mine.info.id, resolveToken(b.token)!.id, ['p9m-a'])
     })
 
     it('the audit log: the owner by the one-time code, the sandbox, the token it made by its id', async () => {
@@ -240,7 +240,7 @@ describe('POST /device/token', () => {
     })
 
     it('a key that is not a public key: 400, the old token kept', async () => {
-      vi.mocked(addSandboxKey).mockReturnValueOnce({ error: 'not an SSH public key' })
+      vi.mocked(addSandboxKey).mockResolvedValueOnce({ error: 'not an SSH public key' })
       const mine = createCreatorToken('alice@example.com')
       const r = await open({ previous_token: mine.token, ssh_key: 'nope' })
       expect(r.status).toBe(400)

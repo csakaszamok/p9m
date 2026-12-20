@@ -1,0 +1,80 @@
+import { recoverBackups } from '../backup/run'
+import { startBackupScheduler } from '../backup/scheduler'
+import { KVM_UNCHECKED, runtimeAllowed } from '../allowedRuntimes'
+import { dockerRulesWarning, leftoverDindWarning } from '../dockerWarnings'
+import { startDiskSampler } from '../diskSampler'
+import { migrateEgress } from '../egress/migration'
+import { hostInfo } from '../hostInfo'
+import { migrateSandboxImage, reconcileSleepPrune } from '../imageMigration'
+import { leftoverDindSandboxes } from '../leftoverDind'
+import { migrateLogLimits } from '../logMigration'
+import { migrateReadOnlyMounts } from '../mountMigration'
+import { migrateIsolatedNetwork } from '../networkMigration'
+import { migrateHostPaths } from '../pathMigration'
+import { migrateAppsDomain } from '../appsDomainMigration'
+import { startRegistryGc } from '../registryGc'
+import { directSocketWarning, ownSocketWarning, projectContainers } from '../socketMounts'
+import { migrateVhostTimeout } from '../uploadTimeoutMigration'
+import { startUsageSampler } from '../usageSampler'
+import { systemCaller } from './index'
+
+/** The migrations, in this order: each one's failure is logged, and the next goes on. */
+function migrate(): Promise<unknown> {
+  // Sandboxes whose install directory was moved or renamed: point their mounts at the current directory; then those
+  // made under another apps domain (APPS_DOMAIN set or changed): their apps under the current one
+  return migrateHostPaths().catch(err => console.error('[paths] migration failed:', err))
+    .then(() => migrateAppsDomain()).catch(err => console.error('[apps-domain] migration failed:', err))
+    .then(() => migrateReadOnlyMounts()).catch(err => console.error('[mounts] migration failed:', err))
+    .then(() => migrateIsolatedNetwork()).catch(err => console.error('[network] migration failed:', err))
+    // Behind their egress gateway (or off it: EGRESS_FIREWALL=off), their image moved with it where the gateway needs a
+    // newer one: on the networks the migrations before give them, before the image migration
+    .then(() => migrateEgress()).catch(err => console.error('[egress] migration failed:', err))
+    .then(() => migrateSandboxImage()).catch(err => console.error('[image] migration failed:', err))
+    // SLEEP_PRUNE changed in .env since: the sandboxes the image migration did not just move get it
+    .then(() => reconcileSleepPrune()).catch(err => console.error('[sleep-prune] reconcile failed:', err))
+    .then(() => migrateLogLimits()).catch(err => console.error('[logs] migration failed:', err))
+    .then(() => migrateVhostTimeout()).catch(err => console.error('[timeout] migration failed:', err))
+}
+
+/** Says once which runtime new sandboxes get, and why not qemu where it could be. */
+function sayRuntime(): void {
+  const atStart = systemCaller('web-start')
+  const desktopWindows = async () => (await hostInfo(atStart, ['desktopWindows'])).desktopWindows
+  const kvmProblem = async () => (await hostInfo(atStart, ['kvm'])).kvm
+  void hostInfo(atStart, ['defaultRuntime']).then(async ({ defaultRuntime: rt }) => {
+    const auto = !process.env.DEFAULT_RUNTIME || process.env.DEFAULT_RUNTIME === 'auto'
+    if (auto && rt === 'qemu') console.log('[runtime] new sandboxes run on qemu (auto): Docker Desktop for Windows with KVM')
+    else if (auto && await desktopWindows() && runtimeAllowed('qemu') && await kvmProblem()) {
+      const kvm = (await kvmProblem()) ?? ''
+      console.warn(kvm.startsWith(KVM_UNCHECKED)
+        ? `[runtime] qemu (a VM per sandbox) is not used yet on this Docker Desktop: ${kvm}; new sandboxes run on ${rt} until a check succeeds.`
+        : `[runtime] qemu (a VM per sandbox) is not used on this Docker Desktop: KVM is not available to containers (${kvm}); new sandboxes run on ${rt}. Needs WSL 2 and nested virtualization.`)
+    }
+    // Docker Desktop for Windows with working KVM, but an ALLOWED_RUNTIMES (e.g. an upgraded .env) without qemu: sysbox and Kata do not run here
+    else if (auto && await desktopWindows() && !runtimeAllowed('qemu') && !(await kvmProblem())) { console.warn(`[runtime] KVM works here: add qemu to ALLOWED_RUNTIMES (a VM per sandbox); new sandboxes run on ${rt}`); return }
+    else console.log(`[runtime] new sandboxes run on ${rt}${auto ? ' (auto)' : ''}`)
+    void hostInfo(atStart, ['runtimeMissing'], rt).then(({ runtimeMissing: missing }) => { if (missing) console.warn(`[runtime] new sandboxes cannot be created: ${missing}`) })
+    if (!runtimeAllowed(rt)) console.warn(`[runtime] the default runtime ${rt} is not in ALLOWED_RUNTIMES: a create without a runtime is refused; set DEFAULT_RUNTIME to an allowed one`)
+  })
+}
+
+/**
+ * What the executor does by itself from its start on, once: the samplers, the registry's clean-up, the start-up lines
+ * about Docker, and the migrations, which wait for the egress firewall (egressReady: the web's answer about it). Around
+ * them sandboxes an earlier Purgatorium had stopped for a backup are let go, and started again once migrated; only then
+ * new backups, since until then one could be taken for such a one.
+ */
+export function startExecutorBackground(o: { egressReady: Promise<unknown> }): void {
+  startUsageSampler(10_000)
+  startDiskSampler()
+  // A docker-compose.yml from before docker-filter: Traefik (on the internet) and Sablier, or Purgatorium itself, still
+  // hold the Docker socket
+  void projectContainers().then(containers => { for (const warning of [directSocketWarning(containers), ownSocketWarning(containers)]) if (warning) console.warn(warning) })
+  // The filter is told to let everything through
+  { const rules = dockerRulesWarning(process.env); if (rules) console.warn(rules) }
+  // Sandboxes made with the removed dind runtime keep running, privileged: name them
+  { const left = leftoverDindWarning(leftoverDindSandboxes()); if (left) console.warn(left) }
+  sayRuntime()
+  startRegistryGc()
+  recoverBackups(() => o.egressReady.then(migrate)).catch(err => console.error('[backup] recovery failed:', err)).then(() => startBackupScheduler())
+}

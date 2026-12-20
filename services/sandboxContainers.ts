@@ -1,8 +1,9 @@
 // The containers in a sandbox's own Docker, for the Containers tab: a terminal opens a shell in a running one.
 import { innerDocker } from './innerDocker'
 import { resumeScript, type TerminalResume } from './terminalResume'
-import { ttyShell } from './docker'
+import { ttyShell } from './ttyShell'
 import { hasDocker } from './capabilities'
+import type { ShellHandle } from './executor/types'
 
 interface InnerContainer { Id: string; Names: string[]; Image: string; State: string; Status: string; Labels: Record<string, string> | null }
 
@@ -44,7 +45,7 @@ case "$s" in */nologin|*/false) s= ;; esac
 ${then}`
 
 /** A shell in a container of the sandbox's own Docker, as the container's own user, in its own working dir. */
-export async function openContainerShell(name: string, container: string, cols: number, rows: number, resume?: TerminalResume) {
+export async function openContainerShell(name: string, container: string, cols: number, rows: number, resume?: TerminalResume): Promise<ShellHandle> {
   if (!CONTAINER_NAME.test(container)) throw new Error(`No such container: ${container}`)
   const script = resume ? (pid: string) => CONTAINER_SHELL(pid, resumeScript(resume)) : CONTAINER_SHELL
   // timeout 0: a terminal may stay quiet for hours

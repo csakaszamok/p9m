@@ -15,7 +15,7 @@ vi.mock('../../../services/audit/index', () => ({ recordEvent: vi.fn(async (e: (
 
 const { insideServer } = await import('../../../services/egress/inside')
 const seen = await import('../../../services/egress/seen')
-const { writeState } = await import('../../../services/egress/state')
+const { writeState } = await import('../../../services/executor/egressFiles')
 const { forgetGateways } = await import('../../../services/egress/gateways')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 const { settingsProblem, _resetSettingsForTests } = await import('../../../services/egress/settings')

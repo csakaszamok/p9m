@@ -1,10 +1,11 @@
 import { isAdminOwner } from '../allowlist'
 import { parseComposeText } from '../composeCache'
-import { takeDownNow } from '../deepSleep'
-import { measurementDone } from '../diskUsage'
+import { takeDownNow } from '../executor/takeDown'
+import { measurementDone } from '../diskSampler'
 import { hostResources } from '../docker'
 import { formatDuration } from '../duration'
-import { changeHold, failHold, HeldError, holdOf, holdSandbox, releaseHold } from '../hold'
+import { HeldError, holdOf } from '../hold'
+import { changeHold, failHold, holdSandbox, releaseHold } from '../holdWrite'
 import { foxgloveVersion, older } from '../imageMigration'
 import { imageKind } from '../networkMigration'
 import { portsOfText, writePorts } from '../declaredPorts'
@@ -15,18 +16,22 @@ import { isRemoving, refuseIfRemoving } from '../removing'
 import { resourceDefaults, type Limits } from '../resources'
 import { listRuntimes } from '../runtimeLoader'
 import { sandboxService } from '../sandbox'
+import { systemCaller } from '../executor'
 import { createSandboxRequest } from '../sandboxCreate'
 import { readSandboxFile } from '../sandboxFs'
 import { sandboxDir } from '../sandboxPaths'
 import { cappedSleepDefault, normalizeDeepSleepAfter, normalizeIdleTimeout } from '../sleepSettings'
 import { listTemplates } from '../templateLoader'
-import { applyMode, gatewayOf } from '../egress/gateways'
-import { EGRESS_FILE, forCopy, parseState, writeState, type EgressState } from '../egress/state'
-import { settings as egressSettings } from '../egress/settings'
+import { gatewayOf } from '../egress/gateways'
+import { EGRESS_FILE, forCopy, parseState, type EgressState } from '../egress/state'
+import { rangesStore } from '../egress/ranges'
+import { applyMode, writeState } from '../executor/egressFiles'
 import { findBackup, sourceOf, type FoundBackup } from './access'
 import { GRACE_MS, orAbort, within } from './limit'
 import { asJob, backUpStopped, bringBack, cancel, stillUsing, textOf, tries, upload, withDefaults, type Job, type RunDeps } from './run'
-import { backupState, changeBackupState, changeDeleted, MANIFEST_FILE, type RestoreResult } from './state'
+import { backupState, MANIFEST_FILE, type RestoreResult } from './state'
+import { changeDeleted } from './stateWrite'
+import { changeBackupState } from './stateWrite'
 
 /**
  * Restoring a backup, in place or as a new sandbox. Nothing is emptied before what it held is saved, and the backup was
@@ -54,7 +59,7 @@ function depsOf(deps: Partial<RestoreDeps>): RestoreDeps {
     ...withDefaults(deps),
     down: deps.down ?? takeDownNow,
     create: deps.create ?? createSandboxRequest,
-    discard: deps.discard ?? (name => sandboxService.discardSandbox(name)),
+    discard: deps.discard ?? (name => sandboxService.discardSandbox(systemCaller('backup'), name)),
     host: deps.host ?? hostResources,
   }
 }
@@ -302,7 +307,7 @@ async function asNew(found: FoundBackup, raw: string, name: string, owner: strin
   const rulesText = await orAbort(d.restic.readConfig(found.entry.id, EGRESS_FILE, signal), signal, 0)
   const role = isAdminOwner(owner) ? 'admin' : 'user'
   // Monitor mode only where its new owner may switch to it
-  const admin = egressSettings()
+  const admin = rangesStore.get()
   let rules: EgressState | null = null
   try { rules = rulesText === null ? null : forCopy(parseState(rulesText), { mayMonitor: role === 'admin' || admin.ownersMayMonitor, newMode: admin.newMode }) } catch (err) {
     console.error(`[backup] ${name}: the outgoing rules in its backup cannot be read (${textOf(err)}): it has those of a new sandbox`)

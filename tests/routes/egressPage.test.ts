@@ -28,8 +28,8 @@ const boxes = vi.hoisted(() => ({
 } as Record<string, { name: string; owner: string; runtime: string; status: string; tunnel_urls: string[] }>))
 vi.mock('../../services/sandbox', () => ({
   sandboxService: {
-    getSandbox: vi.fn(async (name: string) => { const b = boxes[name]; if (!b) throw new Error(`Sandbox not found: ${name}`); return b }),
-    listSandboxes: vi.fn(async (f: (s: { name: string; owner: string }) => boolean) => Object.values(boxes).filter(f)),
+    getSandbox: vi.fn(async (_caller: unknown, name: string) => { const b = boxes[name]; if (!b) throw new Error(`Sandbox not found: ${name}`); return b }),
+    listSandboxes: vi.fn(async (_caller: unknown, f: (s: { name: string; owner: string }) => boolean) => Object.values(boxes).filter(f)),
   },
 }))
 vi.mock('../../services/tokens', () => ({
@@ -38,10 +38,10 @@ vi.mock('../../services/tokens', () => ({
 const gw = vi.hoisted(() => ({ applyMode: vi.fn(async (_name: string) => {}) }))
 vi.mock('../../services/egress/gateways', async orig => ({
   ...await orig<Record<string, unknown>>(),
-  applyMode: gw.applyMode,
   gatewayOf: () => '10.214.1.0',
   egressActive: () => true,
 }))
+vi.mock('../../services/executor/egressFiles', async orig => ({ ...await orig<Record<string, unknown>>(), applyMode: gw.applyMode }))
 vi.mock('../../services/runtimeLoader', async orig => ({
   ...await orig<Record<string, unknown>>(),
   loadRuntime: (name: string) => ({ name, egress: { network: 'macvlan' } }),
@@ -53,7 +53,8 @@ vi.mock('../../services/audit/index', async orig => ({
   recordUnauthenticated: vi.fn((e: (typeof events)[number]) => { events.push(e) }),
 }))
 
-const { stateOf, writeState } = await import('../../services/egress/state')
+const { stateOf } = await import('../../services/egress/state')
+const { writeState } = await import('../../services/executor/egressFiles')
 const { _resetSettingsForTests, settings, writeSettings } = await import('../../services/egress/settings')
 const seen = await import('../../services/egress/seen')
 const { forgetSandboxDir } = await import('../../services/sandboxPaths')

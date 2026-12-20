@@ -1,6 +1,6 @@
 import { listSandboxDirs } from '../sandboxPaths'
 import { rememberedAccess, rememberedAllow, rememberedApps, appLinks, forgetAppLinks, type AppLink, type AccessMap } from '../appLinks'
-import { listManagedContainers } from '../docker'
+import { executor, systemCaller } from '../executor'
 import { sandboxAccess } from './hosts'
 import { rebuildIndex } from './index'
 import { readGrants, grantCovers, grantProblem, allGrants, grantContextFor, activeGrants } from '../appNames'
@@ -72,7 +72,7 @@ export function traefikAccessConfig(deps: Partial<TraefikDeps> = {}): { http: { 
 
 export interface RefreshDeps { running: () => Promise<string[]>; links: (name: string) => Promise<unknown> }
 const refreshDefaults: RefreshDeps = {
-  running: async () => (await listManagedContainers().catch(() => [])).filter(c => c.status === 'running').map(c => c.name),
+  running: async () => (await executor().call(systemCaller('access'), 'sandboxes.list', {}).catch(() => [])).filter(c => c.status === 'running').map(c => c.name),
   // Afresh, past appLinks' 10 s cache: a new label applies within one round, not two
   links: name => { forgetAppLinks(name); return appLinks(name) },
 }

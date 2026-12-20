@@ -1,0 +1,118 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-keys-'))
+vi.stubEnv('SANDBOXES_DIR', path.join(root, 'sb'))
+vi.stubEnv('SSH_KEYS_FILE', path.join(root, 'ssh-keys.json'))
+vi.stubEnv('ACCESS_TOKENS_FILE', path.join(root, 'access-tokens.json'))
+const { createInProcessExecutor } = await import('../../../services/executor/inProcess')
+const { executor, setExecutorForTests } = await import('../../../services/executor')
+const { copyConsent, copyHistory } = await import('../../../services/copyConsent')
+const { addClaudeCodeKey, refreshClaudeCodeKeys, refreshOwnerSandboxes, revokeTokenAndKeys } = await import('../../../services/sandboxKeys')
+const { addSshKey, listSshKeys, removeSshKey } = await import('../../../services/sshKeys')
+const { createCreatorToken } = await import('../../../services/tokens')
+
+const admin = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
+const A = 'p9m-a'
+const dir = path.join(root, 'sb', 'alice', A)
+const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILQbLq+klAOn7bvdZ+bf7t83dWYc3AfKM/YVFsjF6tLa'
+const KEY2 = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJ'
+const keys = () => fs.readFileSync(path.join(dir, 'authorized_keys'), 'utf8')
+const containerKeys = () => fs.readFileSync(path.join(dir, 'inner/claude-code/authorized_keys'), 'utf8')
+const record = () => JSON.parse(fs.readFileSync(path.join(dir, 'claude-code-keys.json'), 'utf8')) as Record<string, string>
+
+beforeEach(() => {
+  setExecutorForTests(null)
+  for (const f of ['ssh-keys.json', 'access-tokens.json']) fs.rmSync(path.join(root, f), { force: true })
+  fs.rmSync(dir, { recursive: true, force: true })
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'docker-compose.yml'), 'services:\n  sandbox:\n    labels:\n      p9m.ssh: "true"\n      p9m.owner: "alice"\n')
+})
+afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+
+describe('the operations', () => {
+  it('sandbox.setAuthorizedKeys: the keys it is given and the sandbox\'s own; it never opens the users\' key store', async () => {
+    addSshKey('alice', KEY, 'in the store')
+    fs.writeFileSync(path.join(dir, 'ssh-extra-keys'), `${KEY2} extra\n`)
+    const read = vi.spyOn(fs, 'readFileSync')
+    try {
+      expect(await executor().call(admin, 'sandbox.setAuthorizedKeys', { name: A, ownerKeys: ['ssh-ed25519 AAAA given'] })).toEqual({ count: 2 })
+      expect(read.mock.calls.map(c => String(c[0])).filter(f => f.endsWith('ssh-keys.json'))).toEqual([])
+    } finally { read.mockRestore() }
+    expect(keys()).toBe(`ssh-ed25519 AAAA given\n${KEY2} extra\n`)
+  })
+  it('sandbox.createGeneratedKey: after the keys there are, and it stays when they are written again', async () => {
+    await executor().call(admin, 'sandbox.setAuthorizedKeys', { name: A, ownerKeys: ['ssh-ed25519 AAAA one'] })
+    expect((await executor().call(admin, 'sandbox.createGeneratedKey', { name: A })).privateKey).toMatch(/^-----BEGIN OPENSSH PRIVATE KEY-----/)
+    const before = keys()
+    expect(before).toMatch(/^ssh-ed25519 AAAA one\nssh-ed25519 \S+ p9m-generated\n$/)
+    await executor().call(admin, 'sandbox.setAuthorizedKeys', { name: A, ownerKeys: ['ssh-ed25519 AAAA one'] })
+    expect(keys()).toBe(before)
+  })
+  it('claudeCode.keys: the key of a token that is not among the live ones goes, from the record too', async () => {
+    await executor().call(admin, 'claudeCode.keys', { name: A, add: { tokenId: 't1', key: KEY }, liveTokens: ['t1', 't2'] })
+    expect(await executor().call(admin, 'claudeCode.keys', { name: A, add: { tokenId: 't2', key: KEY2 }, liveTokens: ['t1', 't2'] })).toEqual({ added: true, count: 2 })
+    expect(await executor().call(admin, 'claudeCode.keys', { name: A, liveTokens: ['t1'] })).toEqual({ count: 1 })
+    expect(record()).toEqual({ t1: KEY })
+    expect(containerKeys()).toBe(`${KEY}\n`)
+  })
+  it('copyConsent.take: without the permission it needs, nothing is taken or recorded; with it, once', async () => {
+    const take = (mustConsent: boolean) => executor().call(admin, 'copyConsent.take', { name: A, record: { at: '1', by: 'admin', via: mustConsent ? 'consent' : 'own' }, mustConsent })
+    expect(await take(true)).toEqual({ taken: false })
+    expect(copyHistory(A)).toEqual([])
+    expect(await executor().call(admin, 'copyConsent.set', { name: A, grant: { by: 'alice' } })).toMatchObject({ by: 'alice' })
+    expect(await take(false)).toEqual({ taken: true })
+    expect(copyConsent(A)).not.toBeNull()
+    expect(await take(true)).toEqual({ taken: true })
+    expect(await take(true)).toEqual({ taken: false })
+    expect(copyHistory(A).map(r => r.via)).toEqual(['consent', 'own'])
+    await executor().call(admin, 'copyConsent.set', { name: A, grant: { by: 'alice' } })
+    expect(await executor().call(admin, 'copyConsent.set', { name: A, grant: null })).toBeNull()
+    expect(copyConsent(A)).toBeNull()
+  })
+})
+
+describe('the web: a list read before a key was taken away is never written after that', () => {
+  /** An executor whose first call waits until it is let go */
+  function slowFirst(): () => void {
+    const real = createInProcessExecutor()
+    let go!: () => void, first = true
+    const gate = new Promise<void>(r => { go = r })
+    setExecutorForTests({ ...real, call: async (...a: Parameters<typeof real.call>) => { if (first) { first = false; await gate } return real.call(...a) } } as typeof real)
+    return go
+  }
+  it('an SSH key deleted while an older list is on its way', async () => {
+    addSshKey('alice', KEY, 'laptop')
+    const go = slowFirst()
+    const older = refreshOwnerSandboxes(admin, 'alice')
+    await new Promise(r => setTimeout(r, 5))
+    removeSshKey(listSshKeys('alice')[0].id, 'alice')
+    const newer = refreshOwnerSandboxes(admin, 'alice')
+    go()
+    await Promise.all([older, newer])
+    expect(keys()).toBe('')
+  })
+  it('a token revoked while its key is on its way in', async () => {
+    const { info } = createCreatorToken('alice', new Date(), [A])
+    await refreshClaudeCodeKeys(admin, A)
+    const go = slowFirst()
+    const adding = addClaudeCodeKey(admin, A, info.id, KEY)
+    await new Promise(r => setTimeout(r, 5))
+    const revoking = revokeTokenAndKeys(admin, info.id)
+    go()
+    expect(await Promise.all([adding, revoking])).toEqual([{ added: true, count: 1 }, true])
+    expect(containerKeys()).toBe('')
+    expect(record()).toEqual({})
+  })
+  it('one that fails stops neither the next of its sandbox nor the answer', async () => {
+    fs.mkdirSync(path.join(dir, 'authorized_keys'))
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try { await refreshOwnerSandboxes(admin, 'alice') } finally { expect(errors).toHaveBeenCalledWith(expect.stringContaining(A)); errors.mockRestore() }
+    fs.rmdirSync(path.join(dir, 'authorized_keys'))
+    addSshKey('alice', KEY, 'laptop')
+    await refreshOwnerSandboxes(admin, 'alice')
+    expect(keys()).toBe(`${KEY} laptop\n`)
+  })
+})

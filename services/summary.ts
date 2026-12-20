@@ -32,29 +32,34 @@ interface Deps {
 }
 
 const defaultDeps: Deps = {
-  list: async () => { const { sandboxService } = await import('./sandbox'); return sandboxService.listSandboxStates() },
+  list: async () => { const { sandboxService } = await import('./sandbox'); return sandboxService.listSandboxStates((await import('./executor')).systemCaller('summary')) },
   archived: () => archivedOwners(),
   quota: () => quotaLimit(),
   running: () => runningLimit(),
   server: () => serverLimit(),
   resources: async live => {
     try {
-      const [{ usageOf }, { limitsOf }, { diskOf, diskDefault }, { hostResources }, { capacity, dockerDiskFree, vmOverhead }, { resourceDefaults }, { defaultRuntime }, { hostLoad }] = await Promise.all([import('./usageSampler'), import('./resourceSettings'), import('./diskUsage'), import('./docker'), import('./capacity'), import('./resources'), import('./defaultRuntime'), import('./hostLoad')])
-      const host = await hostResources()
+      const [{ hostInfo }, { capacity, vmOverhead }, { resourceDefaults }, { executor, systemCaller }, { hostLoad }] = await Promise.all([import('./hostInfo'), import('./capacity'), import('./resources'), import('./executor'), import('./hostLoad')])
+      // Apart: the boundary test sees by name what is read of these two (services/executor/boundary.ts)
+      const { limitsOf } = await import('./resourceSettings')
+      const { diskDefault } = await import('./diskUsage')
+      const ask = systemCaller('summary')
+      const host = (await hostInfo(ask, ['resources'])).resources
       const running = live.filter(s => s.status === 'running' && s.name)
       const r: Resources = { cpu: { used: 0, reserved: 0, host: host.cpus }, memory: { used: 0, reserved: 0, host: host.memory }, disk: { used: 0, over: 0 } }
+      const usage = await executor().call(ask, 'sandbox.usage', { names: running.map(s => s.name!) })
       for (const s of running) {
-        const u = usageOf(s.name!), l = limitsOf(s.name!)
+        const u = usage[s.name!], l = limitsOf(s.name!)
         r.cpu.used += u?.cpu ?? 0; r.memory.used += u?.memory ?? 0
         r.cpu.reserved += l?.cpus ?? 0; r.memory.reserved += l?.memory ?? 0
       }
-      for (const s of live) if (s.name) { const d = diskOf(s.name); r.disk.used += d.used ?? 0; if (d.over) r.disk.over++ }
+      for (const d of Object.values(await executor().call(ask, 'sandbox.disk', { names: live.flatMap(s => s.name ? [s.name] : []) }))) { r.disk.used += d.used ?? 0; if (d.over) r.disk.over++ }
       r.cpu.used = Math.round(r.cpu.used * 100) / 100
       const load = hostLoad()
       if (load) withServer(r, load)
       // The disk for sandboxes: what is free, and what theirs already take
-      const free = await dockerDiskFree()
-      r.capacity = capacity({ ...host, disk: free === null ? null : free + r.disk.used }, { ...resourceDefaults().limits, disk: diskDefault().bytes }, vmOverhead(await defaultRuntime()))
+      const free = (await hostInfo(ask, ['diskFree'])).diskFree
+      r.capacity = capacity({ ...host, disk: free === null ? null : free + r.disk.used }, { ...resourceDefaults().limits, disk: diskDefault().bytes }, vmOverhead((await hostInfo(ask, ['defaultRuntime'])).defaultRuntime))
       return r
     } catch { return null }
   },

@@ -5,9 +5,16 @@ import path from 'path'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-sandboxssh-'))
 process.env.SSH_KEYS_FILE = path.join(root, 'ssh-keys.json')
-const users = path.join(root, 'users')
+const users = path.join(root, 'sb', 'owner')
+process.env.SANDBOXES_DIR = path.join(root, 'sb')
 const { addSshKey } = await import('../../services/sshKeys')
-const { addSandboxKey, sandboxHasSsh, sandboxOwner, writeAuthorizedKeys, refreshOwnerSandboxes, sshKeyCount, hasGeneratedKey, readGeneratedKey, createGeneratedKey, sshHostKeys } = await import('../../services/sandboxSsh')
+const { sandboxHasSsh, sandboxOwner, sshKeyCount, hasGeneratedKey, readGeneratedKey, sshHostKeys } = await import('../../services/sandboxSsh')
+const { addSandboxKey, createGeneratedKey, writeAuthorizedKeys } = await import('../../services/executor/sshKeys')
+const { systemCaller } = await import('../../services/executor')
+const { forgetSandboxDir } = await import('../../services/sandboxPaths')
+const sandboxKeys = await import('../../services/sandboxKeys')
+const { ownerKeysOf } = sandboxKeys
+const refreshOwnerSandboxes = (owner: string) => sandboxKeys.refreshOwnerSandboxes(systemCaller('access'), owner)
 
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILQbLq+klAOn7bvdZ+bf7t83dWYc3AfKM/YVFsjF6tLa test@p9m'
 const LINE = KEY.split(' ').slice(0, 2).join(' ')
@@ -22,7 +29,7 @@ function sandbox(name: string, labels: Record<string, string>, extra?: string) {
 }
 
 describe('sandbox authorized_keys', () => {
-  beforeEach(() => { fs.rmSync(users, { recursive: true, force: true }); fs.rmSync(process.env.SSH_KEYS_FILE!, { force: true }) })
+  beforeEach(() => { forgetSandboxDir(); fs.rmSync(users, { recursive: true, force: true }); fs.rmSync(process.env.SSH_KEYS_FILE!, { force: true }) })
   afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
   it('knows an SSH sandbox and its owner from its compose labels (quoted owners too)', () => {
@@ -37,7 +44,7 @@ describe('sandbox authorized_keys', () => {
   it("writes the owner's keys plus the sandbox's extra keys, one per line", () => {
     addSshKey('alice', KEY, 'laptop')
     sandbox('p9m-a', { 'p9m.ssh': 'true', 'p9m.owner': 'alice' }, EXTRA)
-    expect(writeAuthorizedKeys('p9m-a', 'alice', users)).toBe(2)
+    expect(writeAuthorizedKeys('p9m-a', ownerKeysOf('alice'), users)).toBe(2)
     expect(fs.readFileSync(path.join(users, 'p9m-a', 'authorized_keys'), 'utf8')).toBe(`${LINE} laptop\n${EXTRA}\n`)
     expect(sshKeyCount('p9m-a', users)).toBe(2)
   })
@@ -46,14 +53,14 @@ describe('sandbox authorized_keys', () => {
     addSshKey('alice', KEY, 'laptop')
     sandbox('p9m-d', { 'p9m.ssh': 'true', 'p9m.owner': 'alice' }, EXTRA)
     const DESK = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
-    expect(addSandboxKey('p9m-d', 'alice', `${DESK} p9m-desktop`, users)).toEqual({ added: true })
-    expect(addSandboxKey('p9m-d', 'alice', `${DESK} other-comment`, users)).toEqual({ added: false })
+    expect(addSandboxKey('p9m-d', `${DESK} p9m-desktop`, ownerKeysOf('alice'), users)).toEqual({ added: true })
+    expect(addSandboxKey('p9m-d', `${DESK} other-comment`, ownerKeysOf('alice'), users)).toEqual({ added: false })
     expect(fs.readFileSync(path.join(users, 'p9m-d', 'ssh-extra-keys'), 'utf8')).toBe(`${EXTRA}\n${DESK} p9m-desktop\n`)
     expect(fs.readFileSync(path.join(users, 'p9m-d', 'authorized_keys'), 'utf8')).toBe(`${LINE} laptop\n${EXTRA}\n${DESK} p9m-desktop\n`)
-    expect(addSandboxKey('p9m-d', 'alice', '-----BEGIN OPENSSH PRIVATE KEY-----', users)).toHaveProperty('error')
-    expect(addSandboxKey('p9m-d', 'alice', 'ssh-ed25519 AAAA\nssh-rsa AAAA', users)).toHaveProperty('error')
+    expect(addSandboxKey('p9m-d', '-----BEGIN OPENSSH PRIVATE KEY-----', ownerKeysOf('alice'), users)).toHaveProperty('error')
+    expect(addSandboxKey('p9m-d', 'ssh-ed25519 AAAA\nssh-rsa AAAA', ownerKeysOf('alice'), users)).toHaveProperty('error')
     sandbox('p9m-old', { 'p9m.owner': 'alice' })
-    expect(addSandboxKey('p9m-old', 'alice', DESK, users)).toEqual({ error: 'the sandbox has no SSH (made before SSH came)' })
+    expect(addSandboxKey('p9m-old', DESK, ownerKeysOf('alice'), users)).toEqual({ error: 'the sandbox has no SSH (made before SSH came)' })
     expect(fs.existsSync(path.join(users, 'p9m-old', 'ssh-extra-keys'))).toBe(false)
   })
 
@@ -76,20 +83,20 @@ describe('sandbox authorized_keys', () => {
     expect(sshHostKeys('p9m-a', users)).toEqual([])
   })
 
-  it("rewrites only that owner's SSH sandboxes when the owner's keys change", () => {
+  it("rewrites only that owner's SSH sandboxes when the owner's keys change", async () => {
     sandbox('p9m-a', { 'p9m.ssh': 'true', 'p9m.owner': 'alice' })
     sandbox('p9m-b', { 'p9m.ssh': 'true', 'p9m.owner': 'bob' })
     sandbox('p9m-old', { 'p9m.owner': 'alice' })
     for (const n of ['p9m-a', 'p9m-b']) fs.writeFileSync(path.join(users, n, 'authorized_keys'), '')
     addSshKey('alice', KEY, 'laptop')
-    refreshOwnerSandboxes('alice', users)
+    await refreshOwnerSandboxes('alice')
     expect(fs.readFileSync(path.join(users, 'p9m-a', 'authorized_keys'), 'utf8')).toBe(`${LINE} laptop\n`)
     expect(fs.readFileSync(path.join(users, 'p9m-b', 'authorized_keys'), 'utf8')).toBe('')
     expect(fs.existsSync(path.join(users, 'p9m-old', 'authorized_keys'))).toBe(false)
   })
 
   // e.g. a sandbox started before its authorized_keys file existed: Docker made a directory there
-  it("keeps going when one sandbox's authorized_keys cannot be written, and says which", () => {
+  it("keeps going when one sandbox's authorized_keys cannot be written, and says which", async () => {
     sandbox('p9m-a', { 'p9m.ssh': 'true', 'p9m.owner': 'alice' })
     sandbox('p9m-broken', { 'p9m.ssh': 'true', 'p9m.owner': 'alice' })
     fs.mkdirSync(path.join(users, 'p9m-broken', 'authorized_keys'))
@@ -97,7 +104,7 @@ describe('sandbox authorized_keys', () => {
     const errors: string[] = []
     const orig = console.error
     console.error = (...a: unknown[]) => { errors.push(a.join(' ')) }
-    try { refreshOwnerSandboxes('alice', users) } finally { console.error = orig }
+    try { await refreshOwnerSandboxes('alice') } finally { console.error = orig }
     expect(fs.readFileSync(path.join(users, 'p9m-a', 'authorized_keys'), 'utf8')).toBe(`${LINE} laptop\n`)
     expect(errors.join('\n')).toContain('p9m-broken')
     expect(fs.readdirSync(path.join(users, 'p9m-broken')).filter(f => f.endsWith('.tmp'))).toEqual([])
@@ -111,7 +118,7 @@ describe('sandbox authorized_keys', () => {
     fs.writeFileSync(f, 'old\n')
     const ino = fs.statSync(f).ino
     addSshKey('alice', KEY, 'laptop')
-    writeAuthorizedKeys('p9m-m', 'alice', users)
+    writeAuthorizedKeys('p9m-m', ownerKeysOf('alice'), users)
     expect(fs.statSync(f).ino).toBe(ino)
     expect(fs.readFileSync(f, 'utf8')).toBe(`${LINE} laptop\n`)
   })
@@ -119,20 +126,20 @@ describe('sandbox authorized_keys', () => {
   it('creates a generated key once: private file, public file, and the public key in authorized_keys', () => {
     sandbox('p9m-g', { 'p9m.ssh': 'true', 'p9m.owner': 'alice' })
     expect(hasGeneratedKey('p9m-g', users)).toBe(false)
-    const priv = createGeneratedKey('p9m-g', 'alice', users)
+    const priv = createGeneratedKey('p9m-g', users)
     expect(priv).toMatch(/^-----BEGIN OPENSSH PRIVATE KEY-----/)
     expect(readGeneratedKey('p9m-g', users)).toBe(priv)
     const pub = fs.readFileSync(path.join(users, 'p9m-g', 'ssh-key.pub'), 'utf8').trim()
     expect(pub).toMatch(/^ssh-ed25519 \S+ p9m-generated$/)
     expect(fs.readFileSync(path.join(users, 'p9m-g', 'authorized_keys'), 'utf8')).toContain(pub)
-    expect(() => createGeneratedKey('p9m-g', 'alice', users)).toThrow('exists')
+    expect(() => createGeneratedKey('p9m-g', users)).toThrow('exists')
   })
 
-  it('keeps the generated key in authorized_keys when the owner keys change', () => {
+  it('keeps the generated key in authorized_keys when the owner keys change', async () => {
     sandbox('p9m-g2', { 'p9m.ssh': 'true', 'p9m.owner': 'alice' })
-    createGeneratedKey('p9m-g2', 'alice', users)
+    createGeneratedKey('p9m-g2', users)
     addSshKey('alice', KEY, 'laptop')
-    refreshOwnerSandboxes('alice', users)
+    await refreshOwnerSandboxes('alice')
     const text = fs.readFileSync(path.join(users, 'p9m-g2', 'authorized_keys'), 'utf8')
     expect(text).toContain('p9m-generated')
     expect(text).toContain(`${LINE} laptop`)
@@ -140,14 +147,13 @@ describe('sandbox authorized_keys', () => {
 
   it('writes an empty file when there are no keys (sshd then lets nobody in)', () => {
     sandbox('p9m-e', { 'p9m.ssh': 'true', 'p9m.owner': 'nobody' })
-    expect(writeAuthorizedKeys('p9m-e', 'nobody', users)).toBe(0)
+    expect(writeAuthorizedKeys('p9m-e', ownerKeysOf('nobody'), users)).toBe(0)
     expect(fs.readFileSync(path.join(users, 'p9m-e', 'authorized_keys'), 'utf8')).toBe('')
   })
 })
 
 describe('refreshOwnerSandboxes without a directory', () => {
   it("refreshes the owner's SSH sandboxes in the per-owner layout", async () => {
-    const { forgetSandboxDir } = await import('../../services/sandboxPaths')
     const saved = process.env.SANDBOXES_DIR
     const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-owners-'))
     process.env.SANDBOXES_DIR = rootDir; forgetSandboxDir()
@@ -156,7 +162,7 @@ describe('refreshOwnerSandboxes without a directory', () => {
       fs.mkdirSync(d, { recursive: true })
       fs.writeFileSync(path.join(d, 'docker-compose.yml'), 'services:\n  sandbox:\n    labels:\n        p9m.ssh: "true"\n        p9m.owner: "carol"\n')
       addSshKey('carol', KEY, 'laptop')
-      refreshOwnerSandboxes('carol')
+      await refreshOwnerSandboxes('carol')
       expect(fs.readFileSync(path.join(d, 'authorized_keys'), 'utf8')).toBe(`${LINE} laptop\n`)
       expect(sshKeyCount('p9m-c')).toBe(1)
     } finally { process.env.SANDBOXES_DIR = saved; forgetSandboxDir() }

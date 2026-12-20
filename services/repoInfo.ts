@@ -1,4 +1,6 @@
-import fs from 'fs'
+import { _resetVersion, p9mVersion, REPO } from './version'
+
+export { p9mVersion, REPO }
 
 /**
  * What the topbar shows about Purgatorium itself: its GitHub repo, version, stars, forks and newer releases.
@@ -6,7 +8,6 @@ import fs from 'fs'
  * in memory; GITHUB_STATS=off never asks GitHub (the link and the version stay).
  */
 
-export const REPO = 'csakaszamok/p9m'
 const TTL = 60 * 60_000
 const RETRY = 10 * 60_000
 
@@ -16,16 +17,10 @@ export interface RepoInfo { repo: string; url: string; version: string | null; s
 
 const NO_UPDATES: Updates = { patch: null, next: null }
 
-let version: string | null | undefined
 let stats: { stars: number; forks: number } | null = null
 let releases: unknown = null
 let fetchedAt = 0
 let pending: Promise<void> | null = null
-
-function readVersion(): string | null {
-  // The image's /app/package.json is its base's: Purgatorium's own is copied next to it
-  try { return (JSON.parse(fs.readFileSync(process.env.P9M_PACKAGE_JSON ?? '/app/p9m/package.json', 'utf8')) as { version?: string }).version ?? null } catch { return null }
-}
 
 export function statsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return (env.GITHUB_STATS ?? '').trim().toLowerCase() !== 'off'
@@ -72,15 +67,9 @@ async function refresh(): Promise<void> {
   }
 }
 
-/** Purgatorium's own version (its package.json), null if unknown: the topbar and the OpenAPI document. */
-export function p9mVersion(): string | null {
-  if (version === undefined) version = readVersion()
-  return version
-}
-
 /** The counts and newer releases as last fetched (none before the first answer); starts a refresh in the background when stale. */
 export function repoInfo(now = Date.now()): RepoInfo {
-  if (version === undefined) version = readVersion()
+  const version = p9mVersion()
   if (statsEnabled() && !pending && now - fetchedAt >= TTL) pending = refresh().finally(() => { pending = null })
   return { repo: REPO, url: `https://github.com/${REPO}`, version, stars: stats?.stars ?? null, forks: stats?.forks ?? null, updates: newerReleases(version, releases) }
 }
@@ -90,5 +79,5 @@ export function _settled(): Promise<void> { return pending ?? Promise.resolve() 
 
 /** Tests: forget the version and the counts. */
 export function _resetRepoInfo(): void {
-  version = undefined; stats = null; releases = null; fetchedAt = 0; pending = null
+  _resetVersion(); stats = null; releases = null; fetchedAt = 0; pending = null
 }

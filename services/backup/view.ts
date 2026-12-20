@@ -1,20 +1,34 @@
 import type { Principal } from '../principal'
-import { holdOf } from '../hold'
+import { holdOf, type Hold } from '../hold'
 import { mountsOf } from '../hostMounts'
 import { isRemoving } from '../removing'
-import { isQemu, mayBackup, RefusedError, sandboxFor, type Actor } from './access'
+import { deletedFor, isQemu, mayBackup, sandboxesFor, sandboxFor, type Actor } from './access'
 import { hideRepository, type BackupConfig } from './config'
 import { beingMade, restoreFailed, underWay } from './requests'
+import { jobOf } from './run'
+import { askedOf } from './scheduler'
 import { describe } from './schedule'
-import { backupState, deletedSandboxes, storedOf, type BackupState, type RestoreResult } from './state'
+import { backupState, deletedSandboxes, storedOf, type BackupEntry, type BackupState, type RestoreResult } from './state'
 import { lastUpkeep, storageSize, type UpkeepResult } from './upkeep'
-import { DAMAGED, FOREIGN_TEXT, NOT_BACKED_UP, QEMU_NO_BACKUPS, beingMadeText, doing, entryNote, failedText, lastText, restoreText, shortName, type Words } from './words'
+import { DAMAGED, FOREIGN_TEXT, NOT_BACKED_UP, QEMU_NO_BACKUPS, beingMadeText, entryNote, failedText, lastText, restoreText, shortName, type Words } from './words'
 
 /**
  * What the API says about a sandbox's backups, in the words of the owners' page (words.ts): the short field of
  * the sandbox list and record, GET /sandboxes/:name/backups, and the admin's overview. Only the admin reads restic's
- * messages as they are: anyone else's are without where the storage is.
+ * messages as they are: anyone else's are without where the storage is. Here too what the owners' page shows
+ * (backupPage), which words it on the web's side.
  */
+
+/** What is being done with it; null: nothing. */
+export function doing(name: string): string | null {
+  const job = jobOf(name), asked = askedOf(name)
+  if (job === 'restore') return 'Being restored'
+  if (asked === 'restore') return 'Waiting for its turn to be restored'
+  if (job === 'stopped') return 'Being backed up'
+  if (job === 'ahead') return asked ? 'Being backed up: most of it is uploaded first, while it still runs' : 'Uploading for the next backup, while it runs'
+  // Held for a backup that was cut off, until it is started again
+  return asked ? 'Waiting for its turn to be backed up' : underWay(name) ? 'Being backed up' : null
+}
 
 /** The sandbox list's and record's backup field. last_success: the newest backup; problem: why it shows ⚠; note: why there are none, with no warning (qemu) */
 export interface BackupBrief { enabled: boolean; last_success: string | null; problem: string | null; note: string | null }
@@ -124,15 +138,73 @@ export function backupOverview(config: Pick<BackupConfig, 'keepDeletedMs'>): { u
   return { upkeep, storage, deleted, problem }
 }
 
-const STATUS: Record<RefusedError['code'], number> = { OFF: 404, NOT_FOUND: 404, NO_BACKUP: 404, NOT_ALLOWED: 403, CONSENT_REQUIRED: 403, INVALID: 400, BUSY: 409 }
+/** A sandbox of the owners' page: being deleted, qemu (nothing to do), what it noted is damaged, or its backups */
+export type PageSandbox = { name: string; owner: string } & (
+  | { removing: true }
+  | { qemu: true }
+  | { damaged: true }
+  | {
+    doing: string | null
+    state: BackupState | null
+    hold: Pick<Hold, 'reason' | 'failed' | 'safety'> | null
+    /** Its last restore did not finish */
+    failed: boolean
+    /** Nothing is being done with it, nor waits */
+    free: boolean
+    /** Server folders are mounted into it (not backed up) */
+    mounts: boolean
+    /** New sandboxes being made from its backups for its owner */
+    beingMade: string[]
+  })
 
-/** The API's answer to a refusal; anything else is logged (its message only) and a 500. */
-export function refusedAnswer(err: unknown, route: string): Response {
-  if (!(err instanceof RefusedError)) {
-    console.error(`[backup] ${route}:`, err instanceof Error ? err.message : err)
-    return Response.json({ error: 'That did not work: try again, or see the server log' }, { status: 500 })
+/** A deleted sandbox with backups left, which no sandbox here has taken over */
+export interface PageDeleted { backupId: string; name: string; owner: string; deletedAt: string; backups: BackupEntry[]; lastRestore?: RestoreResult; beingMade: string[] }
+
+/** deleted: null when they cannot be told */
+export interface BackupPage { sandboxes: PageSandbox[]; deleted: PageDeleted[] | null }
+
+const hidden = <T extends { message?: string }>(r: T | undefined, said: (s: string) => string): T | undefined =>
+  r?.message ? { ...r, message: said(r.message) } : r
+
+/** One sandbox; damaged when anything of it cannot be told: the others are shown all the same. */
+function pagePart(name: string, owner: string, said: (s: string) => string): PageSandbox {
+  try { return partOf(name, owner, said) } catch (err) {
+    console.error(`[backup] ${name} on the Backups page:`, err instanceof Error ? err.message : err)
+    return { name, owner, damaged: true }
   }
-  // As copy-claim: the page the owner has to open
-  if (err.code === 'CONSENT_REQUIRED') return Response.json({ error: 'consent_required', message: err.message, url: err.url }, { status: 403 })
-  return Response.json({ error: err.message }, { status: STATUS[err.code] })
+}
+
+function partOf(name: string, owner: string, said: (s: string) => string): PageSandbox {
+  if (isRemoving(name)) return { name, owner, removing: true }
+  const state = backupState(name)
+  if (isQemu(name)) return { name, owner, qemu: true }
+  const h = holdOf(name)
+  return {
+    name, owner, doing: doing(name),
+    state: state && { ...state, last: hidden(state.last, said), lastRestore: hidden(state.lastRestore, said) },
+    hold: h && { reason: h.reason, ...(h.failed ? { failed: said(h.failed) } : {}), ...(h.safety ? { safety: h.safety } : {}) },
+    failed: restoreFailed(name), free: underWay(name) === null, mounts: mountsOf(name).length > 0,
+    beingMade: state ? beingMade(state.backupId, owner) : [],
+  }
+}
+
+/**
+ * The owners' Backups page, for someone signed in there: their sandboxes by name, and their deleted ones with backups
+ * left. Every message as an owner may read it, also the admin's own (hideRepository).
+ */
+export function backupPage(actor: Actor & { kind: 'session' }, config: Pick<BackupConfig, 'repository'>): BackupPage {
+  const said = (s: string) => hideRepository(String(s), config)
+  const live = sandboxesFor(actor).sort((a, b) => a.name < b.name ? -1 : 1)
+  const ids = new Set(live.map(({ name }) => { try { return backupState(name)?.backupId } catch { return undefined } }))
+  let deleted: PageDeleted[] | null
+  try {
+    deleted = deletedFor(actor).filter(d => !ids.has(d.backupId)).map(d => ({
+      backupId: d.backupId, name: d.name, owner: d.owner, deletedAt: d.deletedAt, backups: d.backups,
+      ...(d.lastRestore ? { lastRestore: hidden(d.lastRestore, said) } : {}), beingMade: beingMade(d.backupId, d.owner),
+    }))
+  } catch (err) {
+    console.error('[backup] the Backups page:', err instanceof Error ? err.message : err)
+    deleted = null
+  }
+  return { sandboxes: live.map(e => pagePart(e.name, e.owner, said)), deleted }
 }

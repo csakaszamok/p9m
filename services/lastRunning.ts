@@ -56,7 +56,7 @@ export async function lastRunningOf(
   deps: { state?: (name: string) => Promise<{ status: string; finishedAt?: string } | null>; dir?: (name: string) => string } = {},
 ): Promise<LastRunning> {
   if (status === 'running') return { at: null, estimated: false }
-  const state = deps.state ?? (async (n: string) => (await import('./docker')).getSandboxState(n))
+  const state = deps.state ?? (async (n: string) => (await import('./executor')).executor().call((await import('./executor')).systemCaller('summary'), 'sandbox.state', { name: n }))
   const dir = deps.dir ?? ((n: string) => `${sandboxParent(n)}/${n}`)
   return lastRunning(await state(name).catch(() => null), dir(name))
 }

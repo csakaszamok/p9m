@@ -10,9 +10,11 @@ vi.stubEnv('BACKUP_UPKEEP_FILE', path.join(root, 'backup-upkeep.json'))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
 import { expire, expired, lastUpkeep, measureStorage, noteFirstBackup, noteUpkeep, storageSize, tidy, tidyDue, upkeepDue, upkeepOverdue } from '../../../services/backup/upkeep'
-import { backupState, deletedSandboxes, newBackupState, recordDeleted, updateBackupState, writeBackupState, type BackupEntry } from '../../../services/backup/state'
+import { backupState, deletedSandboxes, newBackupState, type BackupEntry } from '../../../services/backup/state'
+import { recordDeleted } from '../../../services/backup/stateWrite'
+import { updateBackupState, writeBackupState } from '../../../services/backup/stateWrite'
 import { ResticError, type Restic, type Snapshot } from '../../../services/backup/restic'
-import { failHold, holdSandbox, releaseHold } from '../../../services/hold'
+import { failHold, holdSandbox, releaseHold } from '../../../services/holdWrite'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
 import { tempAuditLog } from '../../helpers/auditLog'
 

@@ -15,12 +15,14 @@ import { freeSubnet, subnetLock } from '../sandboxSubnet'
 import { keepLastPrune } from '../sleepPrune'
 import { claimStart } from '../startClaim'
 import { allocateSubnet } from '../subnetPool'
-import { EgressError, NOT_FILTERED, serial } from './actions'
+import { serial } from '../executor/egress'
+import { applyMode, writeState } from '../executor/egressFiles'
+import { EgressError, NOT_FILTERED } from './rules'
 import { GATEWAY_SERVICE, hasGateway, sandboxAddressesIn, withGateway, withoutGateway, type ComposeDoc } from './compose'
-import { applyMode, egressNet, egressPendingWhy, egressStatus, firewallOn, forgetGateways, freeEgressIp } from './gateways'
+import { egressNet, egressPendingWhy, egressStatus, firewallOn, forgetGateways, freeEgressIp } from './gateways'
 import { assertEnvoyFile } from './envoyFile'
 import { EGRESS_IMAGE } from './image'
-import { EGRESS_FILE, MOVE_FILE, stateOf, writeState, type EgressState } from './state'
+import { EGRESS_FILE, MOVE_FILE, stateOf, type EgressState } from './state'
 
 /**
  * Existing sandboxes behind their gateway, and the way back. At Purgatorium's start (server.ts) every sandbox's compose

@@ -7,7 +7,7 @@ import { isUserHost, onAdminHost, onAdvancedConsole, onUserConsole, userUrl } fr
 import { escapeHtml, html, pageSession, redirect } from './layout'
 import { brandTitle, faviconTag, logoImg } from './brand'
 import { aboutFoot } from './aboutFoot'
-import { backupConfig } from '../backup/config'
+import { executor, systemCaller } from '../executor'
 
 // A user's pages in the console with USER_CONSOLE=advanced, besides the list: those whose API their token reaches (the
 // logs page checks the sandbox is theirs). All sandboxes, the Audit log and Outgoing traffic stay the admin's.
@@ -18,17 +18,18 @@ const ADVANCED_PAGES = /^\/(overview|settings\/(tokens|ssh-keys)|sandboxes\/[^/]
  * console (USER_CONSOLE), the sandbox list: the only page they have there. With
  * USER_HOST on, each on their own address: the admin's pages on UI_HOST, the users' page on USER_HOST.
  */
-export function guiSession(req: Request): Session | Response {
+export async function guiSession(req: Request): Promise<Session | Response> {
   const session = pageSession(req)
   if (!session) return redirect('/login')
   const url = new URL(req.url)
   if (session.role === 'admin') return isUserHost(req.headers.get('host')) ? redirect(`${publicUrl()}${url.pathname}${url.search}`) : session
   if (onAdvancedConsole(req.headers.get('host')) && ADVANCED_PAGES.test(url.pathname)) return session
   if (onUserConsole(req.headers.get('host'))) return url.pathname === '/' ? session : redirect('/')
-  return onAdminHost(req) ? redirect(`${userUrl()}/`) : headlessPage(session.sub)
+  return onAdminHost(req) ? redirect(`${userUrl()}/`) : headlessPage(session.sub, !!await executor().call(systemCaller('backup'), 'backup.config', {}))
 }
 
-export function headlessPage(sub: string): Response {
+/** backups: on on the server (a link to the owners' Backups page) */
+export function headlessPage(sub: string, backups: boolean): Response {
   const name = brandTitle()
   const url = escapeHtml(userUrl())
   const line = (s: string) => `<div class="copy-line"><code>${s}</code></div>`
@@ -51,7 +52,7 @@ ${faviconTag()}</head>
       ${line(`/p9m:init ${url}`)}
       or for one you already have: ${line(`/p9m:init ${url} &lt;name&gt;`)}</li>
     <li>Approve in the browser page it opens, then paste the code it shows into Claude Code.</li>
-  </ol>${backupConfig() ? '\n  <p><a href="/backups">Backups of your sandboxes</a></p>' : ''}
+  </ol>${backups ? '\n  <p><a href="/backups">Backups of your sandboxes</a></p>' : ''}
   <form method="post" action="/logout"><button>Sign out</button></form>
 </div>
 ${aboutFoot()}

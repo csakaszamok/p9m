@@ -1,8 +1,8 @@
 import { requirePrincipal } from '../../../../../../services/principal'
 import { RefusedError } from '../../../../../../services/backup/access'
-import { backupConfig } from '../../../../../../services/backup/config'
-import { askRestore, type RestoreWay } from '../../../../../../services/backup/requests'
-import { refusedAnswer } from '../../../../../../services/backup/view'
+import { refusedAnswer } from '../../../../../../services/backup/answer'
+import type { RestoreWay } from '../../../../../../services/backup/requests'
+import { executor } from '../../../../../../services/executor'
 import { audited } from '../../../../../../services/audit/audited'
 import { addAuditDetail } from '../../../../../../services/audit/context'
 import { RAW_NAME, sandboxName } from '../../../../../../services/naming'
@@ -40,7 +40,7 @@ function wayOf(body: unknown): RestoreWay {
 export default audited('POST sandboxes/[name]/backups/[id]/restore', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
-  if (!backupConfig()) return Response.json({ error: 'Not found' }, { status: 404 })
+  if (!await executor().call(p, 'backup.config', {})) return Response.json({ error: 'Not found' }, { status: 404 })
   const [, , name, , id] = new URL(req.url).pathname.split('/')
   addAuditDetail({ backup_id: id })
   try {
@@ -48,7 +48,7 @@ export default audited('POST sandboxes/[name]/backups/[id]/restore', async (req:
     // The sandbox a restore as new makes (data goes into it): the name asked for when it has a valid shape, then the one made
     const asked = way.how === 'restore_as_new' && RAW_NAME.test(way.name.trim()) ? sandboxName(way.name.trim()) : undefined
     addAuditDetail({ how: way.how, as: asked })
-    const made = askRestore({ kind: 'principal', p }, { sandbox: name }, id, way)
+    const { name: made } = await executor().call(p, 'backup.restore', { of: { sandbox: name }, entryId: id, way })
     if (way.how === 'restore_as_new') addAuditDetail({ as: made })
     return Response.json({ name: made }, { status: 202 })
   } catch (err) { return refusedAnswer(err, 'POST /sandboxes/:name/backups/:id/restore') }

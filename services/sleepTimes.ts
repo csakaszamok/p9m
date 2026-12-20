@@ -1,6 +1,7 @@
-import { getSandboxState, listedSandboxState, type SandboxState } from './docker'
+import { executor, systemCaller } from './executor'
+import type { SandboxState } from './executor/types'
 import { parseDuration } from './duration'
-import { asleepSince } from './deepSleep'
+import { asleepSince } from './deepSleepDue'
 
 const METRIC = 'sablier_session_expires_at_timestamp_seconds'
 const LINE = new RegExp(`^${METRIC}\\{([^}]*)\\}\\s+(\\S+)`)
@@ -75,14 +76,14 @@ async function sessionExpiries(): Promise<Map<string, number>> {
 }
 
 export function sleepTimes(name: string, now = new Date()): Promise<SleepTimes> {
-  return sleepTimesWith(name, now, onceExpiries(), getSandboxState)
+  return sleepTimesWith(name, now, onceExpiries(), n => executor().call(systemCaller('access'), 'sandbox.state', { name: n }))
 }
 
 /** Sleep times for a list's sandboxes; Sablier's /metrics is read at most once, a container inspected only when its
- * status changed since the last time (listedSandboxState). */
+ * status changed since the last time (sandbox.state's listed). */
 export async function sleepTimesMany(names: string[], now = new Date()): Promise<Map<string, SleepTimes>> {
   const expiries = onceExpiries()
-  const entries = await Promise.all(names.map(async n => [n, await sleepTimesWith(n, now, expiries, listedSandboxState)] as const))
+  const entries = await Promise.all(names.map(async n => [n, await sleepTimesWith(n, now, expiries, n => executor().call(systemCaller('access'), 'sandbox.state', { name: n, listed: true }))] as const))
   return new Map(entries)
 }
 

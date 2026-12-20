@@ -7,7 +7,7 @@ import { audited } from '../../../../services/audit/audited'
 
 /** The logs page; it reads /sandboxes/:name/logs/stream. */
 export default audited('GET sandboxes/[name]/logs', async (req: Request): Promise<Response> => {
-  const session = guiSession(req)
+  const session = await guiSession(req)
   if (session instanceof Response) return session
   let name: string
   try { name = decodeURIComponent(new URL(req.url).pathname.split('/')[2]) } catch { return html('<p>Sandbox not found.</p>', 404) }

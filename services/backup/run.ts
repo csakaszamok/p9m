@@ -1,20 +1,25 @@
+import { systemCaller } from '../executor'
 import fs from 'fs'
 import { getSandboxState, type SandboxMeta, type SandboxState } from '../docker'
 import { formatDuration } from '../duration'
-import { failHold, HeldError, holdIn, holdOf, holdSandbox, ranSinceHeld, releaseHold, resumeDone, resumingIn, resumingOf, wakeAfterHold, type Hold } from '../hold'
+import { HeldError, holdIn, holdOf, resumingIn, resumingOf, type Hold } from '../hold'
+import { failHold, holdSandbox, ranSinceHeld, releaseHold, resumeDone, wakeAfterHold } from '../holdWrite'
 import { parseComposeText } from '../composeCache'
 import { listProjectVolumes } from '../project'
 import { keepPlace } from '../quota'
 import { isRemoving, refuseIfRemoving } from '../removing'
 import { limitsOf } from '../resourceSettings'
 import { sandboxService } from '../sandbox'
+import { sandboxOps } from '../executor/sandboxOps'
+import { removeDynamicConfig, withoutProbes } from '../sleepSession'
 import { writeSandboxFileAtomic } from '../sandboxFs'
 import { listSandboxDirs, ownerOfCompose, sandboxDir } from '../sandboxPaths'
 import { sleepSettingsOf } from '../sleepSettings'
 import { backupConfig, type BackupConfig } from './config'
 import { GRACE_MS, orAbort, within } from './limit'
 import { restic, type Restic } from './restic'
-import { addUnwanted, backupState, changeBackupState, FOREIGN_TEXT, MANIFEST_FILE, type BackupEntry, type BackupState } from './state'
+import { addUnwanted, backupState, FOREIGN_TEXT, MANIFEST_FILE, type BackupEntry, type BackupState } from './state'
+import { changeBackupState } from './stateWrite'
 
 /**
  * One backup of one sandbox. Above all the sandbox comes back: nothing is stopped before the storage has answered, no
@@ -49,7 +54,14 @@ const CLEANUP_RETRY_MS = 60_000
 // setTimeout fires at once for a longer time
 const MAX_TIMER_MS = 2 ** 31 - 1
 
-const resumeSandbox: RunDeps['resume'] = (name, kept) => kept ? sandboxService.resumeSandbox(name) : sandboxService.startSandbox(name).then(() => {})
+const resumeSandbox: RunDeps['resume'] = (name, kept) => kept ? sandboxService.resumeSandbox(systemCaller('backup'), name) : sandboxService.startSandbox(systemCaller('backup'), name).then(() => {})
+
+/** Stopped for its hold: not on purpose, so without what a Stop leaves */
+export const stopHeld: RunDeps['stop'] = async (name, heldSince) => {
+  if (heldSince === undefined) return sandboxService.stopSandbox(systemCaller('backup'), name)
+  await withoutProbes(name, () => sandboxOps.stopSandbox(name, heldSince))
+  removeDynamicConfig(name)
+}
 
 export function withDefaults(deps: Partial<RunDeps>): RunDeps {
   const config = deps.config ?? backupConfig()
@@ -57,10 +69,10 @@ export function withDefaults(deps: Partial<RunDeps>): RunDeps {
   return {
     config,
     restic: deps.restic ?? restic(config),
-    sandbox: deps.sandbox ?? (async name => (await sandboxService.listSandboxStates()).find(s => s.name === name)),
+    sandbox: deps.sandbox ?? (async name => (await sandboxService.listSandboxStates(systemCaller('backup'))).find(s => s.name === name)),
     state: deps.state ?? getSandboxState,
     volumes: deps.volumes ?? listProjectVolumes,
-    stop: deps.stop ?? ((name, heldSince) => sandboxService.stopSandbox(name, heldSince)),
+    stop: deps.stop ?? stopHeld,
     resume: deps.resume ?? resumeSandbox,
   }
 }

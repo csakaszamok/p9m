@@ -30,8 +30,8 @@ const boxes = vi.hoisted(() => ({
 } as Record<string, { name: string; owner: string; runtime: string; status: string; tunnel_urls: string[] }>))
 vi.mock('../../services/sandbox', () => ({
   sandboxService: {
-    getSandbox: vi.fn(async (name: string) => { const b = boxes[name]; if (!b) throw new Error(`Sandbox not found: ${name}`); return b }),
-    listSandboxes: vi.fn(async (f: (s: { name: string; owner: string }) => boolean) => Object.values(boxes).filter(f)),
+    getSandbox: vi.fn(async (_caller: unknown, name: string) => { const b = boxes[name]; if (!b) throw new Error(`Sandbox not found: ${name}`); return b }),
+    listSandboxes: vi.fn(async (_caller: unknown, f: (s: { name: string; owner: string }) => boolean) => Object.values(boxes).filter(f)),
   },
 }))
 vi.mock('../../services/tokens', () => ({
@@ -42,10 +42,10 @@ vi.mock('../../services/tokens', () => ({
 const gw = vi.hoisted(() => ({ applyMode: vi.fn(async (_name: string) => {}), gatewayOf: vi.fn((name: string): string | null => name === 'p9m-c' ? null : '10.214.1.0') }))
 vi.mock('../../services/egress/gateways', async orig => ({
   ...await orig<Record<string, unknown>>(),
-  applyMode: gw.applyMode,
   gatewayOf: gw.gatewayOf,
   egressActive: () => true,
 }))
+vi.mock('../../services/executor/egressFiles', async orig => ({ ...await orig<Record<string, unknown>>(), applyMode: gw.applyMode }))
 vi.mock('../../services/runtimeLoader', async orig => ({
   ...await orig<Record<string, unknown>>(),
   loadRuntime: (name: string) => {
@@ -70,7 +70,8 @@ vi.mock('../../services/audit/index', async orig => ({
   recordUnauthenticated: vi.fn((e: (typeof events)[number]) => { events.push(e) }),
 }))
 
-const { stateOf, writeState } = await import('../../services/egress/state')
+const { stateOf } = await import('../../services/egress/state')
+const { writeState } = await import('../../services/executor/egressFiles')
 const { settings, writeSettings, BASE_LIST, _resetSettingsForTests } = await import('../../services/egress/settings')
 const seen = await import('../../services/egress/seen')
 const { decide } = await import('../../services/egress/decide')
@@ -246,9 +247,14 @@ describe('the view', () => {
     expect((await json(call(view, 'GET', '/sandboxes/p9m-a/egress', ALICE))).may).toEqual({ change: true, monitor: false, admin: false })
   })
   it('dropped: what the gateway dropped, when it could be read; left out when not, and for a sandbox not filtered', async () => {
-    const line = { protocol: 'icmp', address: '94.199.48.135', names: ['prog.hu'], count: 12, last: new Date().toISOString() }
-    drop.droppedOf.mockImplementation(async () => [line])
-    for (const h of [ALICE, ADMIN, bearer('p9m_alice')]) expect((await json(call(view, 'GET', '/sandboxes/p9m-a/egress', h))).dropped).toEqual([line])
+    const line = { protocol: 'icmp', address: '94.199.48.135', count: 12, last: new Date().toISOString() }
+    const other = { ...line, address: '198.51.100.2' }
+    drop.droppedOf.mockImplementation(async () => [line, other])
+    // With the names the sandbox itself looked up for the address, as they are now
+    expect((await json(call(view, 'GET', '/sandboxes/p9m-a/egress', ALICE))).dropped).toEqual([line, other])
+    seen.rememberNames('p9m-a', 'prog.hu', ['94.199.48.135'])
+    seen.rememberNames('p9m-a', 'www.prog.hu', ['94.199.48.135'])
+    for (const h of [ALICE, ADMIN, bearer('p9m_alice')]) expect((await json(call(view, 'GET', '/sandboxes/p9m-a/egress', h))).dropped).toEqual([{ ...line, names: ['prog.hu', 'www.prog.hu'] }, other])
     expect(drop.droppedOf).toHaveBeenCalledWith('p9m-a')
     drop.droppedOf.mockImplementation(async () => [])
     expect((await json(call(view, 'GET', '/sandboxes/p9m-a/egress', ALICE))).dropped).toEqual([])

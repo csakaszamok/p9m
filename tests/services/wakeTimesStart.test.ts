@@ -25,7 +25,7 @@ vi.mock('node:child_process', async orig => ({
 let live: SandboxMeta[] = []
 vi.mock('../../services/docker', async orig => ({
   ...(await orig<typeof import('../../services/docker')>()),
-  listManagedContainers: vi.fn(async () => live), getSandboxState: vi.fn(async () => null), justStarted: vi.fn(async () => false), restartIfRunning: vi.fn(async () => {}),
+  listManagedContainers: vi.fn(async () => live), getSandboxState: vi.fn(async () => null), listedSandboxState: vi.fn(async () => null), restartIfRunning: vi.fn(async () => {}),
 }))
 vi.mock('../../services/project', async orig => ({
   ...(await orig<typeof import('../../services/project')>()), removeProjectContainers: vi.fn(async () => {}), nudgeTraefik: vi.fn(async () => {}), listProjectVolumes: vi.fn(async () => []),
@@ -47,6 +47,7 @@ const { sandboxService } = await import('../../services/sandbox')
 const { wakeByHost } = await import('../../services/wake')
 const { startInProgress } = await import('../../services/startClaim')
 const { wakeTimesOf, reloadWakeTimes } = await import('../../services/wakeTimes')
+const ADMIN = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
 
 const COMPOSE = (name: string) => yaml.dump({
   services: {
@@ -70,44 +71,45 @@ beforeEach(() => {
 describe('the time of a wake', () => {
   it('Wake (startSandbox) from sleep: recorded as one from sleep', async () => {
     live = [sandboxMeta({ name: 'p9m-a', owner: 'u@x', status: 'exited' })]
-    await expect(sandboxService.startSandbox('p9m-a')).resolves.toBe('started')
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-a')).resolves.toBe('started')
     expect(wakeTimesOf('p9m-a')).toEqual({ sleep: 1 })
     expect(docker.commands.at(-1)).toMatch(/ start$/)
   })
   it('Wake from deep sleep: recorded apart', async () => {
-    await expect(sandboxService.startSandbox('p9m-a')).resolves.toBe('started')
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-a')).resolves.toBe('started')
     expect(wakeTimesOf('p9m-a')).toEqual({ deep_sleep: 1 })
     expect(docker.commands.some(c => / up /.test(c) || c.endsWith(' up') || c.includes(' up -d'))).toBe(true)
   })
   it('a sandbox that runs already: no wake, nothing recorded', async () => {
     live = [sandboxMeta({ name: 'p9m-a', owner: 'u@x', status: 'running' })]
-    await expect(sandboxService.startSandbox('p9m-a')).resolves.toBe('running')
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-a')).resolves.toBe('running')
     expect(wakeTimesOf('p9m-a')).toBeNull()
   })
   it('a wake that fails: not recorded', async () => {
     live = [sandboxMeta({ name: 'p9m-a', owner: 'u@x', status: 'exited' })]
     docker.fail = true
-    await expect(sandboxService.startSandbox('p9m-a')).rejects.toThrow()
+    await expect(sandboxService.startSandbox(ADMIN, 'p9m-a')).rejects.toThrow()
     expect(wakeTimesOf('p9m-a')).toBeNull()
   })
   it("a visit's wake (wakeByHost): recorded once its containers run", async () => {
     live = [sandboxMeta({ name: 'p9m-a', owner: 'u@x', status: 'exited' })]
     expect(await wakeByHost('a-web.lvh.me')).toMatchObject({ result: 'started', from: 'asleep' })
-    await vi.waitFor(() => expect(startInProgress('p9m-a')).toBe(false))
-    expect(wakeTimesOf('p9m-a')).toEqual({ sleep: 1 })
+    await vi.waitFor(() => expect(wakeTimesOf('p9m-a')).toEqual({ sleep: 1 }))
+    expect(startInProgress('p9m-a')).toBe(false)
   })
   it("a visit's wake that fails: not recorded", async () => {
     docker.fail = true
     expect(await wakeByHost('a-web.lvh.me')).toMatchObject({ result: 'started', from: 'deep_sleep' })
     await vi.waitFor(() => expect(startInProgress('p9m-a')).toBe(false))
+    await new Promise(r => setTimeout(r, 20)) // told to the web a moment after
     expect(wakeTimesOf('p9m-a')).toBeNull()
   })
   it('the deleted sandbox is forgotten', async () => {
     live = [sandboxMeta({ name: 'p9m-a', owner: 'u@x', status: 'exited' })]
-    await sandboxService.startSandbox('p9m-a')
+    await sandboxService.startSandbox(ADMIN, 'p9m-a')
     expect(wakeTimesOf('p9m-a')).toEqual({ sleep: 1 })
     live = []
-    await sandboxService.discardSandbox('p9m-a')
+    await sandboxService.discardSandbox(ADMIN, 'p9m-a')
     reloadWakeTimes()
     expect(wakeTimesOf('p9m-a')).toBeNull()
   })

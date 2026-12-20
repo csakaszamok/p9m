@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.stubEnv('PUBLIC_URL', 'https://p9m.lvh.me')
 vi.stubEnv('HOST_DOMAIN', 'lvh.me')
-vi.mock('../../../services/sandbox', () => ({ sandboxService: { getSandbox: vi.fn(async (n: string) => {
+vi.mock('../../../services/sandbox', () => ({ sandboxService: { getSandbox: vi.fn(async (_caller: unknown, n: string) => {
   if (n === 'p9m-shop' || n === 'p9m-old' || n === 'p9m-nocerts') return { name: n, owner: 'u@example.com', status: 'running' }
   throw new Error(`Sandbox not found: ${n}`)
 }) } }))

@@ -99,7 +99,8 @@ describe('writeWebResponse, the client gone or slow', () => {
     const req = http.get(`http://127.0.0.1:${s.port}/`, r => r.pause())
     req.on('error', () => {})
     await new Promise(r => setTimeout(r, 500))
-    expect(pulls).toBeLessThan(400)
+    // What the kernel's socket buffers take: up to 10 MB with Linux's defaults, 640 of the 5000
+    expect(pulls).toBeLessThan(1000)
     req.destroy()
     s.close()
   })

@@ -1,9 +1,16 @@
-import { listManagedContainers, getSandboxState, containerRunState } from './docker'
+import { comingUp, executor, systemCaller } from './executor'
+import { holdOf } from './hold'
+import { lockOf } from './lock'
+import { openSleepSession, primeSablierSession } from './sleepSession'
+import { sleepSettingsOf } from './sleepSettings'
+import { sleptByHand } from './sleptByHand'
+import { sablierStopping } from './wake'
 import { readSessionInstances } from './sleepTimes'
 import { deepSleepIntervalMs } from './deepSleep'
 import { recordWake, refusedStart } from './audit/wakeEvent'
 import { SYSTEM } from './audit/event'
-import { claimStart, type StartClaim } from './startClaim'
+
+const CALLER = systemCaller('session-watch')
 
 /**
  * Sablier only puts a sandbox to sleep once it has a session, and p9m opens one after every start it makes.
@@ -32,12 +39,10 @@ export interface SessionWatchDeps {
   /** The containers that have a session, per group, or null when Sablier's /metrics cannot be read */
   sessions: () => Promise<Map<string, Set<string>> | null>
   prime: (name: string) => Promise<boolean>
-  /** The sandbox's frps, socat and egress gateway containers that have been stopped for a while (not a stop under way) */
-  stoppedCompanions: (name: string) => Promise<string[]>
+  /** Starts the sandbox's frps, socat and egress gateway again when they have been stopped for a while (not a stop under way), and opens its session; which of them were stopped */
+  restartCompanions: (name: string) => Promise<string[]>
   /** The sandbox has an egress gateway (its compose file names one) */
   hasGateway: (name: string) => Promise<boolean>
-  /** Starts the sandbox's stopped containers and opens its session */
-  heal: (name: string) => Promise<void>
   /** Stopped sandboxes that never sleep, not put to sleep on purpose, not held or busy; since: when they stopped */
   stoppedNeverSleep: () => Promise<{ name: string; since: string }[]>
   /** Wakes the sandbox as Start does (within its owner's limits); false when this call did not wake it */
@@ -49,83 +54,48 @@ export interface SessionWatchDeps {
   log: (msg: string) => void
 }
 
-/** Longer than any runtime's stop grace period (qemu 4 min): a stop under way stops the companions first. */
-export const COMPANION_GRACE_MS = 5 * 60_000
-
-/** Of the given container states, the names stopped for at least COMPANION_GRACE_MS; a missing container is not counted. */
-export function longStopped(states: { name: string; state: { running: boolean; finishedAt: string } | null }[], now: number): string[] {
-  return states
-    .filter(({ state }) => state && !state.running && now - Date.parse(state.finishedAt) >= COMPANION_GRACE_MS)
-    .map(({ name }) => name)
-}
-
 async function runningSandboxes(): Promise<{ name: string; startedAt: string }[]> {
   const out: { name: string; startedAt: string }[] = []
-  for (const { name, status } of await listManagedContainers()) {
+  for (const { name, status } of await executor().call(CALLER, 'sandboxes.list', {})) {
     if (status !== 'running') continue
-    const state = await getSandboxState(name)
+    const state = await executor().call(CALLER, 'sandbox.state', { name })
     if (state?.status === 'running') out.push({ name, startedAt: state.startedAt ?? '' })
   }
   return out
 }
 
-/** The containers beside the sandbox that sleep and wake with it; one it does not have is missing, and not counted. */
-export const companionsOf = (name: string): string[] => [`${name}-frps`, `${name}-socat`, `${name}-egress`]
-
-async function stoppedCompanions(name: string): Promise<string[]> {
-  const [{ holdOf }, { sablierStopping }] = await Promise.all([import('./hold'), import('./wake')])
-  // Held (a backup, a restore) or being stopped by p9m: stopped on purpose
-  if (holdOf(name) !== null || sablierStopping(name)) return []
-  return longStopped(await Promise.all(companionsOf(name).map(async n => ({ name: n, state: await containerRunState(n) }))), Date.now())
-}
-
-async function heal(name: string): Promise<void> {
-  const [{ composeStart }, { sandboxDir }, { markWoken, primeSablierSession }] = await Promise.all([import('./compose'), import('./sandboxPaths'), import('./wake')])
-  const dir = sandboxDir(name)
-  if (!dir) return
-  markWoken(name)
-  // A stopped gateway among them starts with its Envoy file as the rules say now
-  await (await import('./egress/beforeStart')).envoyBeforeStart(name)
-  await composeStart(`${dir}/docker-compose.yml`)
-  // Up to 2.5 min: the router appears once socat is healthy
-  primeSablierSession(name, 150).catch(() => {})
+async function restartCompanions(name: string): Promise<string[]> {
+  // Being stopped by p9m: stopped on purpose
+  if (sablierStopping(name)) return []
+  const { stopped } = await executor().call(CALLER, 'timers.restartCompanions', { name })
+  if (stopped.length) openSleepSession(name)
+  return stopped
 }
 
 export async function stoppedNeverSleep(): Promise<{ name: string; since: string }[]> {
-  const [{ sleepSettingsOf }, { sleptByHand }, { holdOf }, { lockOf }, { sablierStopping, wakeInProgress, isCreating }, { isRemoving }] = await Promise.all([
-    import('./sleepSettings'), import('./sleptByHand'), import('./hold'), import('./lock'), import('./wake'), import('./removing')])
   const out: { name: string; since: string }[] = []
-  for (const { name, status } of await listManagedContainers()) {
+  for (const { name, status } of await executor().call(CALLER, 'sandboxes.list', {})) {
     if (status !== 'exited' && status !== 'created') continue
     if (sleepSettingsOf(name).idle_timeout !== 'off' || sleptByHand(name) || lockOf(name)) continue
-    if (holdOf(name) !== null || sablierStopping(name) || wakeInProgress(name) || isCreating(name) || isRemoving(name)) continue
-    const state = await getSandboxState(name)
+    if (holdOf(name) !== null || sablierStopping(name)) continue
+    const state = await executor().call(CALLER, 'sandbox.state', { name })
+    if (comingUp(state?.busy) || state?.busy?.removing) continue
     if (state && state.status !== 'running') out.push({ name, since: `${state.status} ${state.finishedAt} ${state.createdAt ?? ''}` })
   }
   return out
 }
 
-/**
- * The session watch's start: only when no other start of the sandbox is under way (that one is the wake the audit log
- * names), within its claim. True when this call woke it, false when it did not (another start, or it ran already).
- */
-export async function startNeverSleeping(name: string, start: (name: string, opts: { claim: StartClaim }) => Promise<'started' | 'running'>): Promise<boolean> {
-  const claim = claimStart(name)
-  if (!claim) return false
-  try { return (await start(name, { claim })) !== 'running' } finally { claim.release() }
-}
-
 const defaults: SessionWatchDeps = {
   running: runningSandboxes,
   sessions: readSessionInstances,
-  prime: async name => (await import('./wake')).primeSablierSession(name, 3),
-  stoppedCompanions,
+  prime: name => primeSablierSession(name, 3),
+  restartCompanions,
   hasGateway: async name => (await import('./egress/gateways')).gatewayOf(name) !== null,
-  heal,
   stoppedNeverSleep,
-  start: async name => startNeverSleeping(name, async (n, o) => (await import('./sandbox')).sandboxService.startSandbox(n, o)),
+  // Only when no other start of it is under way (that one is the wake the audit log names)
+  start: async name => (await (await import('./sandbox')).sandboxService.startSandbox(CALLER, name, { unlessUnderWay: true })) === 'started',
   woke: (name, ok) => recordWake(name, ok, { by: 'session watch', channel: 'system', actor: SYSTEM }),
-  started: async name => (await import('./sleepPrune')).keepLastPrune(name),
+  started: name => executor().call(CALLER, 'timers.keepPrune', { name }),
   log: msg => console.log(`[sleep] ${msg}`),
 }
 
@@ -187,11 +157,12 @@ export function createSessionWatch(over: Partial<SessionWatchDeps> = {}) {
         for (const { name, startedAt } of running) if (before.get(name) !== startedAt) await d.started(name).catch(() => {})
         const healed = new Set<string>()
         for (const { name } of running) {
-          const down = await d.stoppedCompanions(name)
-          if (!down.length) continue
-          d.log(`${name} runs, but ${down.join(' and ')} stopped: starting them, so its apps are reachable and it sleeps after its idle timeout`)
+          try {
+            const down = await d.restartCompanions(name)
+            if (!down.length) continue
+            d.log(`${name} ran, but ${down.join(' and ')} had stopped: started again, so its apps are reachable and it sleeps after its idle timeout`)
+          } catch (err) { d.log(`${name}: could not start its stopped containers again: ${err instanceof Error ? err.message : err}`) }
           healed.add(name)
-          try { await d.heal(name) } catch (err) { d.log(`${name}: could not start them: ${err instanceof Error ? err.message : err}`) }
         }
         const sessions = await d.sessions()
         if (!sessions) return
