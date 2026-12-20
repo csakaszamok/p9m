@@ -223,6 +223,9 @@ jobs:
       # Its sandboxes go out only through their gateways; it stops and starts Purgatorium
       - name: tests/egress.sh (a new sandbox goes out only through its egress gateway)
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'egress.sh'
+        # Alone (while a change is worked on): the empty template is enough; every one in the full round
+        env:
+          TEMPLATES: ${{ inputs.only == 'egress.sh' && 'empty' || '' }}
         timeout-minutes: 60
         run: bash tests/egress.sh
 
