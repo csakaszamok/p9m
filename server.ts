@@ -1,7 +1,5 @@
 import { appsDomain } from "./services/domains";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
-import { recoverBackups } from "./services/backup/run";
-import { startBackupScheduler } from "./services/backup/scheduler";
 import { startAudit } from "./services/audit";
 import { startDeepSleepScheduler } from "./services/deepSleep";
 import { startAccessRefresher } from "./services/appAccess/traefik";
@@ -12,23 +10,13 @@ import { startLockWatch } from "./services/lockWatch";
 import { startTrafficKeepAlive } from "./services/trafficKeepAlive";
 import { openSignInWarning } from "./services/allowlist";
 import { requestPath } from "./services/requestPath";
-import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings, egressNetMovedWarnings } from "./services/configWarnings";
+import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, auditWarnings, egressWarnings, egressSettingsWarnings, egressNetMovedWarnings } from "./services/configWarnings";
 import { egressActive, gatewayAddresses } from "./services/egress/gateways";
 import { expireEntries } from "./services/egress/actions";
 import { pingSyncAll } from "./services/egress/ping";
 import { startEgressServer } from "./services/egress/server";
 import { flushSeen } from "./services/egress/seen";
-import { leftoverDindSandboxes } from "./services/leftoverDind";
-import { directSocketWarning, ownSocketWarning, projectContainers } from "./services/socketMounts";
 import { syncTlsConfig } from "./services/tlsConfig";
-import { migrateHostPaths } from "./services/pathMigration";
-import { migrateAppsDomain } from "./services/appsDomainMigration";
-import { migrateReadOnlyMounts } from "./services/mountMigration";
-import { migrateSandboxImage, reconcileSleepPrune } from "./services/imageMigration";
-import { migrateIsolatedNetwork } from "./services/networkMigration";
-import { migrateEgress } from "./services/egress/migration";
-import { migrateLogLimits } from "./services/logMigration";
-import { migrateVhostTimeout } from "./services/uploadTimeoutMigration";
 import { raiseConnectTimeout } from "./services/outboundNet";
 import { startTcpGateway } from "./services/tcpGateway";
 import { resolveTcpHost, sshSandboxOf, resolveDockerHost } from "./services/tcpRoutes";
@@ -43,8 +31,6 @@ import { bodyLimit } from "./services/bodyLimit";
 import { attachTerminals } from "./services/terminalServer";
 import { CLIENT_IP_HEADER, clientAddress, startTraefikWatch } from "./services/loginGuard";
 import { getCookie, SESSION_COOKIE, setsSessionCookie, touchedSessionCookie } from "./services/session";
-import { startUsageSampler } from "./services/usageSampler";
-import { startDiskSampler } from "./services/diskUsage";
 import { repoInfo, p9mVersion } from "./services/repoInfo";
 import { isHubHost } from "./services/hub/config";
 import { handleHub } from "./services/hub/router";
@@ -53,10 +39,7 @@ import { runWithAuditContext } from "./services/audit/context";
 import { requestAddress } from "./services/clientIp";
 // From the base image (ghcr.io/csakaszamok/rododentron): the API routes as MCP tools
 import { createMcpHandler } from "./mcp-core";
-import { KVM_UNCHECKED, runtimeAllowed } from "./services/allowedRuntimes";
-import { hostInfo } from "./services/hostInfo";
-import { systemCaller } from "./services/executor";
-import { startRegistryGc } from "./services/registryGc";
+import { startExecutorBackground } from "./services/executor/background";
 import { resumeScans } from "./services/registryScans";
 import { notifySecret } from "./services/notifySecret";
 import { resourceDefaults } from "./services/resources";
@@ -382,39 +365,10 @@ startAccessRefresher();
 startSessionWatch();
 // A locked sandbox that fell asleep: its containers go, so that nothing starts it
 startLockWatch();
-startUsageSampler(10_000);
-startDiskSampler();
 // The topbar's GitHub star and fork counts: fetched now, so the first page has them
 repoInfo();
 // OIDC with no OIDC_ALLOWED_DOMAINS / OIDC_ALLOWED_EMAILS (only with OIDC_ALLOW_ANYONE=true): anyone with an account at the provider gets in
 { const open = openSignInWarning(); if (open) console.warn(open); }
-// A docker-compose.yml from before docker-filter: Traefik (on the internet) and Sablier, or Purgatorium itself, still
-// hold the Docker socket
-void projectContainers().then(containers => { for (const warning of [directSocketWarning(containers), ownSocketWarning(containers)]) if (warning) console.warn(warning); });
-// The filter is told to let everything through
-{ const rules = dockerRulesWarning(process.env); if (rules) console.warn(rules); }
-// Sandboxes made with the removed dind runtime keep running, privileged: name them
-{ const left = leftoverDindWarning(leftoverDindSandboxes()); if (left) console.warn(left); }
-// Say once which runtime new sandboxes get
-const atStart = systemCaller("web-start");
-const desktopWindows = async () => (await hostInfo(atStart, ["desktopWindows"])).desktopWindows;
-const kvmProblem = async () => (await hostInfo(atStart, ["kvm"])).kvm;
-void hostInfo(atStart, ["defaultRuntime"]).then(async ({ defaultRuntime: rt }) => {
-  const auto = !process.env.DEFAULT_RUNTIME || process.env.DEFAULT_RUNTIME === "auto";
-  if (auto && rt === "qemu") console.log("[runtime] new sandboxes run on qemu (auto): Docker Desktop for Windows with KVM");
-  else if (auto && await desktopWindows() && runtimeAllowed("qemu") && await kvmProblem()) {
-    const kvm = (await kvmProblem()) ?? "";
-    console.warn(kvm.startsWith(KVM_UNCHECKED)
-      ? `[runtime] qemu (a VM per sandbox) is not used yet on this Docker Desktop: ${kvm}; new sandboxes run on ${rt} until a check succeeds.`
-      : `[runtime] qemu (a VM per sandbox) is not used on this Docker Desktop: KVM is not available to containers (${kvm}); new sandboxes run on ${rt}. Needs WSL 2 and nested virtualization.`);
-  }
-  // Docker Desktop for Windows with working KVM, but an ALLOWED_RUNTIMES (e.g. an upgraded .env) without qemu: sysbox and Kata do not run here
-  else if (auto && await desktopWindows() && !runtimeAllowed("qemu") && !(await kvmProblem())) { console.warn(`[runtime] KVM works here: add qemu to ALLOWED_RUNTIMES (a VM per sandbox); new sandboxes run on ${rt}`); return; }
-  else console.log(`[runtime] new sandboxes run on ${rt}${auto ? " (auto)" : ""}`);
-  void hostInfo(atStart, ["runtimeMissing"], rt).then(({ runtimeMissing: missing }) => { if (missing) console.warn(`[runtime] new sandboxes cannot be created: ${missing}`) });
-  if (!runtimeAllowed(rt)) console.warn(`[runtime] the default runtime ${rt} is not in ALLOWED_RUNTIMES: a create without a runtime is refused; set DEFAULT_RUNTIME to an allowed one`);
-});
-startRegistryGc();
 // Scans interrupted by a restart run again (their repos stay private meanwhile)
 void resumeScans().catch(err => console.error("[registry] resuming scans:", err));
 raiseConnectTimeout();
@@ -432,23 +386,8 @@ setInterval(() => { if (egressActive() && !pingRound) pingRound = pingSyncAll().
 // Entries allowed for an hour, when it is over: their addresses wait again
 setInterval(() => { if (egressActive()) void expireEntries(); }, 20_000).unref();
 for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => { try { flushSeen(); } finally { process.exit(0); } });
-// Sandboxes whose install directory was moved or renamed: point their mounts at the current directory; then those
-// made under another apps domain (APPS_DOMAIN set or changed): their apps under the current one
-const migrate = () => migrateHostPaths().catch(err => console.error("[paths] migration failed:", err))
-  .then(() => migrateAppsDomain()).catch(err => console.error("[apps-domain] migration failed:", err))
-  .then(() => migrateReadOnlyMounts()).catch(err => console.error("[mounts] migration failed:", err))
-  .then(() => migrateIsolatedNetwork()).catch(err => console.error("[network] migration failed:", err))
-  // Behind their egress gateway (or off it: EGRESS_FIREWALL=off), their image moved with it where the gateway needs a
-  // newer one: on the networks the migrations before give them, before the image migration
-  .then(() => migrateEgress()).catch(err => console.error("[egress] migration failed:", err))
-  .then(() => migrateSandboxImage()).catch(err => console.error("[image] migration failed:", err))
-  // SLEEP_PRUNE changed in .env since: the sandboxes the image migration did not just move get it
-  .then(() => reconcileSleepPrune()).catch(err => console.error("[sleep-prune] reconcile failed:", err))
-  .then(() => migrateLogLimits()).catch(err => console.error("[logs] migration failed:", err))
-  .then(() => migrateVhostTimeout()).catch(err => console.error("[timeout] migration failed:", err));
-// Around them: sandboxes an earlier Purgatorium had stopped for a backup are let go, and started again once migrated
-// Only then new backups: until then one could be taken for such a one
-recoverBackups(() => egressReady.then(migrate)).catch(err => console.error("[backup] recovery failed:", err)).then(() => startBackupScheduler());
+// The executor's own work: samplers, the registry's clean-up, the migrations (once the firewall has its answer) and backups
+startExecutorBackground({ egressReady });
 // The audit log opens at once: it needs nothing the migrations touch
 startAudit();
 for (const warning of [...insecureConfigWarnings(process.env), ...hostMountWarnings(process.env), ...auditWarnings(process.env)]) console.warn(warning);
