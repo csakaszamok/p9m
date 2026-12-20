@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.23.6] - 2026-12-21
+
+Upgrading from 0.23.5: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.6/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.6`), then `docker compose pull && docker compose up -d`. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew. From 0.23.4 or older: read 0.23.5's note too.
+
 ### Changed
 
 - **Inside, everything that runs Docker or writes in a sandbox's folder goes through one entry point now** (the first step towards running it as a process of its own, apart from the web server). Nothing works differently, apart from the fix below. The two still run in one process: the parts are not yet kept apart from each other, and a break-in into the web server still reaches everything it did before.
