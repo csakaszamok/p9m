@@ -1,11 +1,11 @@
 import { requirePrincipal } from '../../../services/principal'
 import { getOwnedSandbox } from '../../../services/access'
-import { validateSleepSettings, updateSleepSettings, sleepSettingsOf, sleepLimitError } from '../../../services/sleepSettings'
+import { validateSleepSettings, sleepSettingsOf, sleepLimitError } from '../../../services/sleepSettings'
 import { checkLimits, resourceDefaults } from '../../../services/resources'
-import { applyLimits, limitsOf, runtimeOf } from '../../../services/resourceSettings'
+import { limitsOf, runtimeOf } from '../../../services/resourceSettings'
 import { executor } from '../../../services/executor'
 import { hostInfo } from '../../../services/hostInfo'
-import { setDiskLimit } from '../../../services/diskUsage'
+import { setSleep } from '../../../services/sandboxSettings'
 import { parseMemory } from '../../../services/resources'
 import { audited } from '../../../services/audit/audited'
 import { addAuditDetail } from '../../../services/audit/context'
@@ -67,13 +67,13 @@ export default audited('PATCH sandboxes/[name]', async (req: Request): Promise<R
   if (lim && !lim.ok) return Response.json({ error: lim.error }, { status: lim.status })
 
   try {
-    const sandbox = await getOwnedSandbox(p, name)
+    await getOwnedSandbox(p, name)
     // Limits first: a refused change (409) must leave the sleep settings of the same request alone
     const limits = lim?.ok
-      ? await applyLimits(name, sandbox.status, { ...(lim.cpus !== undefined ? { cpus: lim.cpus } : {}), ...(lim.memory !== undefined ? { memory: lim.memory } : {}) })
+      ? await executor().call(p, 'sandbox.setLimits', { name, limits: { ...(lim.cpus !== undefined ? { cpus: lim.cpus } : {}), ...(lim.memory !== undefined ? { memory: lim.memory } : {}) } })
       : limitsOf(name)
-    if (disk !== null) await setDiskLimit(name, disk)
-    const settings = changes ? await updateSleepSettings(name, sandbox.status, changes) : sleepSettingsOf(name)
+    if (disk !== null) await executor().call(p, 'sandbox.setDiskLimit', { name, bytes: disk })
+    const settings = changes ? await setSleep(p, name, changes) : sleepSettingsOf(name)
     // For a qemu sandbox the VM sees new CPU/memory at its next start, but a raised disk only when its container is created anew
     const notes: string[] = []
     if (runtimeOf(name) === 'qemu') {

@@ -1,13 +1,8 @@
 import fs from 'fs'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import path from 'path'
 import yaml from 'js-yaml'
-import { composeUpService } from './compose'
-import { assertNotHeld } from './hold'
 import { composePathOf } from './sleepSettings'
 import { volumeTarget } from './dataVolumes'
-import { HELPER_IMAGE } from './helperImage'
 
 /**
  * Host folders the admin mounts into a sandbox (its outer container, so the apps in its own Docker can bind them
@@ -149,89 +144,3 @@ export class MountError extends Error {
   constructor(message: string, readonly status: number) { super(message) }
 }
 
-export interface MountDeps {
-  composePath?: (name: string) => string
-  /** Recreates the sandbox container from the compose file: started, or left stopped */
-  recreate?: (composePath: string, start: boolean) => Promise<void>
-  /** The mount options of the host filesystem a folder is on (Kata check) */
-  mountOptions?: (host: string) => Promise<string[]>
-}
-
-const execFileAsync = promisify(execFile)
-
-/** The options of the mount holding this host folder: a bind keeps its source mount's flags, so a throw-away container reads them from the bind, in its /proc/self/mounts (alpine has no findmnt; the last line for /m is the one in effect). --mount, not -v: it errors on a missing folder instead of creating it on the host, and a colon in the path is safe. The timeout keeps a pull or a hung docker from hanging the request. */
-export async function hostMountOptions(host: string): Promise<string[]> {
-  const { stdout } = await execFileAsync('docker', ['run', '--rm', '--label', 'p9m.helper=mount-options', '--network', 'none', '--mount', `type=bind,src=${host},dst=/m,readonly`, HELPER_IMAGE, 'awk', '$2 == "/m" { o = $4 } END { print o }', '/proc/self/mounts'], { timeout: 60_000 })
-  return stdout.trim().split(',').filter(Boolean)
-}
-
-/** Whether the sandbox's compose file says it runs under Kata (an old sandbox's empty runtime label is not). */
-const isKata = (text: string) => load(text)?.services?.sandbox?.labels?.['p9m.runtime'] === 'kata'
-
-/** What Docker said (compose's stderr), not "Command failed: docker compose …". */
-const dockerWords = (err: unknown) => {
-  const stderr = (err as { stderr?: unknown })?.stderr
-  return (typeof stderr === 'string' && stderr.trim()) || (err instanceof Error ? err.message : String(err))
-}
-
-/** A running sandbox's container recreated: its address shows the waiting page meanwhile, and it counts down to sleep again. */
-async function recreateSandbox(name: string, composePath: string, start: boolean): Promise<void> {
-  const { markWoken, primeSablierSession } = await import('./wake')
-  if (start) markWoken(name)
-  await composeUpService(composePath, 'sandbox', start)
-  if (start) { markWoken(name); primeSablierSession(name, 150).catch(() => {}) }
-}
-
-/**
- * Writes these mounts into the compose file and recreates the sandbox container (the bind mounts are part of it):
- * started if it was running, else left stopped (asleep); in deep sleep it has none, so they apply when it wakes.
- * If Docker refuses (e.g. the host folder does not exist) the file goes back as it was, the container is recreated
- * from it, and the error says what Docker said.
- */
-export async function setMounts(name: string, status: string, mounts: HostMount[], deps: MountDeps = {}): Promise<HostMount[]> {
-  const file = (deps.composePath ?? composePathOf)(name)
-  const recreate = deps.recreate ?? ((f: string, start: boolean) => recreateSandbox(name, f, start))
-  if (status === 'running') assertNotHeld(file) // before anything is changed
-  const before = fs.readFileSync(file, 'utf8')
-  fs.writeFileSync(file, withMounts(before, mounts))
-  if (status === 'deep_sleep') return mounts
-  const start = status === 'running'
-  try {
-    await recreate(file, start)
-  } catch (err) {
-    fs.writeFileSync(file, before)
-    await recreate(file, start).catch(() => {})
-    throw new MountError(`Docker refused it, nothing changed: ${dockerWords(err)}`, 409)
-  }
-  return mounts
-}
-
-/** Adds one mount (admin, HOST_MOUNT_ROOTS set): the new list. */
-export async function addMount(name: string, status: string, input: unknown, deps: MountDeps & { env?: NodeJS.ProcessEnv } = {}): Promise<HostMount[]> {
-  const roots = hostMountRoots(deps.env)
-  if (!roots.length) throw new MountError('host mounts are off on this server: set HOST_MOUNT_ROOTS to the host folders that may be mounted', 409)
-  const text = fs.readFileSync((deps.composePath ?? composePathOf)(name), 'utf8')
-  const existing = readMounts(text)
-  const mount = validateMount(input, { roots, existing, own: ownTargets(text) })
-  if (typeof mount === 'string') throw new MountError(mount, 400)
-  // Guest root of a Kata VM reaches a read-write folder through virtiofsd as host root and could leave setuid-root files there: only nosuid,nodev on the host defuses that
-  if (!mount.readonly && isKata(text)) {
-    let options: string[]
-    try { options = await (deps.mountOptions ?? hostMountOptions)(mount.host) } catch (err) {
-      // A missing host folder lands here too (--mount does not create it): what Docker said, not "Command failed: …"
-      throw new MountError(`could not read the mount options of ${mount.host} on the host (does the folder exist?): ${dockerWords(err)}`, 400)
-    }
-    if (!options.includes('nosuid') || !options.includes('nodev')) {
-      throw new MountError('A Kata sandbox gets a read-write host folder only where the host mounts it nosuid,nodev; mount it read-only', 400)
-    }
-  }
-  return setMounts(name, status, [...existing, mount], deps)
-}
-
-/** Removes the mount on this target (also with the feature off: taking access away is always allowed): the new list. */
-export async function removeMount(name: string, status: string, target: string, deps: MountDeps = {}): Promise<HostMount[]> {
-  const existing = mountsOf(name, (deps.composePath ?? composePathOf)(name))
-  const t = cleanPath(target) ?? target
-  if (!existing.some(m => m.target === t)) throw new MountError(`no mount on ${target}`, 404)
-  return setMounts(name, status, existing.filter(m => m.target !== t), deps)
-}

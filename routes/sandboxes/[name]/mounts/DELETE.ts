@@ -1,6 +1,6 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { mountRoute } from '../../../../services/mountRoute'
-import { removeMount } from '../../../../services/hostMounts'
+import { removeMount } from '../../../../services/sandboxSettings'
 import { audited } from '../../../../services/audit/audited'
 import { addAuditDetail } from '../../../../services/audit/context'
 
@@ -27,5 +27,5 @@ export default audited('DELETE sandboxes/[name]/mounts', async (req: Request): P
   const target = new URL(req.url).searchParams.get('target')
   if (!target) return Response.json({ error: 'target is required: the mount\'s path inside the sandbox' }, { status: 400 })
   addAuditDetail({ target })
-  return mountRoute(req, p, (name, status) => removeMount(name, status, target))
+  return mountRoute(req, p, (name, status) => removeMount(p, name, status, target))
 })

@@ -96,10 +96,6 @@ export function withDiskLimit(composeText: string, bytes: number): string {
   return yaml.dump(doc, { lineWidth: -1 })
 }
 
-export async function setDiskLimit(name: string, bytes: number, composePath = composePathOf(name)): Promise<void> {
-  fs.writeFileSync(composePath, withDiskLimit(fs.readFileSync(composePath, 'utf8'), bytes))
-}
-
 export function diskOf(name: string, composePath = composePathOf(name)): DiskInfo {
   const limit = diskLimitOf(name, composePath)
   let paths: Record<string, string> = {}

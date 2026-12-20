@@ -1,9 +1,6 @@
 import fs from 'fs'
 import { isAdminOwner } from './allowlist'
 import yaml from 'js-yaml'
-import { composeUpService } from './compose'
-import { assertNotHeld } from './hold'
-import { nudgeTraefik } from './project'
 import { parseDuration } from './duration'
 import { sandboxParent } from './sandboxPaths'
 import { parseComposeText } from './composeCache'
@@ -127,49 +124,6 @@ export function validateSleepSettings(body: unknown): Partial<SleepSettings> | s
   }
   if (Object.keys(out).length === 0) return 'nothing to change: give idle_timeout and/or deep_sleep_after'
   return out
-}
-
-/**
- * Writes the new settings into the compose file. A changed sleep time needs the
- * socat container recreated (Traefik reads the middleware from its labels);
- * the DinD container and the inner stack are left alone. The deep sleep time
- * is read from the compose file, so no container changes for it.
- */
-/**
- * A running Sablier session keeps the expiry it was opened with (10 years while sleep was off) until a request
- * renews it: send one (as Reset does), and again while Traefik still serves the old middleware settings.
- */
-async function renewSession(name: string, idleTimeout: string | undefined): Promise<void> {
-  const { primeSablierSession } = await import('./wake')
-  const { sleepTimes } = await import('./sleepTimes')
-  const ms = idleTimeout && idleTimeout !== 'off' ? parseDuration(idleTimeout) : null
-  if (ms === null) { await primeSablierSession(name, 3); return } // off: nothing to compare with
-  const want = ms / 1000
-  for (let i = 0; i < 10; i++) {
-    await primeSablierSession(name, 3)
-    const { stops_in } = await sleepTimes(name)
-    // Just renewed with the new time: within a minute of it (shorter or longer than the old one alike)
-    if (stops_in === null || Math.abs(stops_in - want) <= 60) return
-    await new Promise(r => setTimeout(r, 1000))
-  }
-}
-
-export async function updateSleepSettings(
-  name: string, status: string, changes: Partial<SleepSettings>, composePath = composePathOf(name),
-  deps: { renew?: (name: string, idleTimeout: string | undefined) => Promise<void> } = {},
-): Promise<SleepSettings> {
-  const before = fs.readFileSync(composePath, 'utf8')
-  const after = withSleepSettings(before, name, changes)
-  const idleChanged = readSleepSettings(before, name).idle_timeout !== readSleepSettings(after, name).idle_timeout
-  if (idleChanged && status === 'running') assertNotHeld(composePath) // before anything is changed
-  fs.writeFileSync(composePath, after)
-  if (idleChanged && status !== 'deep_sleep') {
-    await composeUpService(composePath, 'socat', status === 'running')
-    await nudgeTraefik()
-    // The countdown should show the new time now, not after the next visit
-    if (status === 'running') await (deps.renew ?? renewSession)(name, readSleepSettings(after, name).idle_timeout).catch(() => {})
-  }
-  return readSleepSettings(after, name) as SleepSettings
 }
 
 /** The sandbox's sleep settings from its compose file; {} if it cannot be read. */

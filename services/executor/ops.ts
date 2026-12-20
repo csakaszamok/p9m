@@ -98,9 +98,12 @@ export interface ExecutorOps {
   'timers.keepPrune': { in: Named; out: void }
 
   // Settings
-  'sandbox.setLimits': { in: Named & { limits: Limits }; out: void }
-  'sandbox.setSleep': { in: Named & { changes: Partial<SleepSettings> }; out: void }
+  /** Only those given change; all of them after it */
+  'sandbox.setLimits': { in: Named & { limits: Partial<Limits> }; out: Limits }
+  /** renew: its running session still has the old time */
+  'sandbox.setSleep': { in: Named & { changes: Partial<SleepSettings> }; out: { settings: SleepSettings; renew: boolean } }
   'sandbox.setDiskLimit': { in: Named & { bytes: number }; out: void }
+  /** Exactly these from now on */
   'sandbox.setMounts': { in: Named & { mounts: HostMount[] }; out: HostMount[] }
 
   // Keys and access files

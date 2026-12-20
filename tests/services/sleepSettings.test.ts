@@ -7,7 +7,8 @@ import yaml from 'js-yaml'
 vi.mock('../../services/compose', () => ({ composeUpService: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../../services/project', () => ({ nudgeTraefik: vi.fn().mockResolvedValue(undefined) }))
 
-import { readSleepSettings, withSleepSettings, validateSleepSettings, updateSleepSettings, composeDeepSleepAfter, sleepSettingsOf, normalizeIdleTimeout, normalizeDeepSleepAfter, sessionDurationOf } from '../../services/sleepSettings'
+import { readSleepSettings, withSleepSettings, validateSleepSettings, composeDeepSleepAfter, sleepSettingsOf, normalizeIdleTimeout, normalizeDeepSleepAfter, sessionDurationOf } from '../../services/sleepSettings'
+import { updateSleepSettings } from '../../services/executor/settings'
 import { composeUpService } from '../../services/compose'
 import { nudgeTraefik } from '../../services/project'
 
@@ -67,8 +68,8 @@ describe('updateSleepSettings', () => {
 
   it('a running sandbox: recreates and starts only socat when the sleep time changes', async () => {
     const file = tempCompose()
-    const result = await updateSleepSettings(NAME, 'running', { idle_timeout: '1h' }, file, { renew: async () => {} })
-    expect(result).toEqual({ idle_timeout: '1h', deep_sleep_after: '7d' })
+    const result = await updateSleepSettings(NAME, 'running', { idle_timeout: '1h' }, file)
+    expect(result.settings).toEqual({ idle_timeout: '1h', deep_sleep_after: '7d' })
     expect(readSleepSettings(fs.readFileSync(file, 'utf8'), NAME).idle_timeout).toBe('1h')
     expect(composeUpService).toHaveBeenCalledWith(file, 'socat', true)
     expect(nudgeTraefik).toHaveBeenCalled()
@@ -87,14 +88,12 @@ describe('updateSleepSettings', () => {
   })
 
   // A running session keeps the expiry it was opened with (e.g. 10 years while sleep was off) until a request renews it
-  it('a running sandbox: renews its sleep session with the new time at once', async () => {
-    const renew = vi.fn(async () => {})
-    await updateSleepSettings(NAME, 'running', { idle_timeout: '1h' }, tempCompose(), { renew })
-    expect(renew).toHaveBeenCalledWith(NAME, '1h')
-    renew.mockClear()
-    await updateSleepSettings(NAME, 'exited', { idle_timeout: '2h' }, tempCompose(), { renew })
-    await updateSleepSettings(NAME, 'running', { deep_sleep_after: '1d' }, tempCompose(), { renew })
-    expect(renew).not.toHaveBeenCalled()
+  it('a running sandbox with a new sleep time: its session is to be renewed, else not', async () => {
+    const renew = async (status: string, changes: object) => (await updateSleepSettings(NAME, status, changes, tempCompose())).renew
+    expect(await renew('running', { idle_timeout: '1h' })).toBe(true)
+    expect(await renew('running', { idle_timeout: '30m' })).toBe(false)
+    expect(await renew('exited', { idle_timeout: '2h' })).toBe(false)
+    expect(await renew('running', { deep_sleep_after: '1d' })).toBe(false)
   })
 
   it('an unchanged sleep time touches no container', async () => {

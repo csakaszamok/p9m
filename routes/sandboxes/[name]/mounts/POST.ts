@@ -1,6 +1,6 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { mountRoute } from '../../../../services/mountRoute'
-import { addMount } from '../../../../services/hostMounts'
+import { addMount } from '../../../../services/sandboxSettings'
 import { audited } from '../../../../services/audit/audited'
 import { addAuditDetail } from '../../../../services/audit/context'
 
@@ -43,5 +43,5 @@ export default audited('POST sandboxes/[name]/mounts', async (req: Request): Pro
   try { body = await req.json() } catch { return Response.json({ error: 'Body must be a JSON object' }, { status: 400 }) }
   const b = (body ?? {}) as { host?: unknown; target?: unknown; readonly?: unknown }
   addAuditDetail({ host: b.host, target: b.target, mode: b.readonly === true ? 'ro' : 'rw' })
-  return mountRoute(req, p, (name, status) => addMount(name, status, body))
+  return mountRoute(req, p, (name, status) => addMount(p, name, status, body))
 })

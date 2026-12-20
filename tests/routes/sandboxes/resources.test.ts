@@ -5,15 +5,18 @@ const G = 1024 ** 3
 vi.mock('../../../services/sandbox', () => ({ sandboxService: { getSandbox: vi.fn(async (_caller: unknown, n: string) => ({ name: n, owner: 'u@example.com', status: 'running' })) } }))
 vi.mock('../../../services/sleepSettings', async orig => ({
   ...(await orig<object>()),
-  updateSleepSettings: vi.fn(async () => ({ idle_timeout: '30m', deep_sleep_after: '7d' })),
   sleepSettingsOf: vi.fn(() => ({ idle_timeout: '30m', deep_sleep_after: '7d' })),
 }))
-vi.mock('../../../services/docker', () => ({ hostResources: vi.fn(async () => ({ cpus: 20, memory: 32 * G })) }))
-vi.mock('../../../services/resourceSettings', () => ({
+vi.mock('../../../services/executor/settings', () => ({
+  statusOf: async () => 'running',
+  updateSleepSettings: vi.fn(async () => ({ settings: { idle_timeout: '30m', deep_sleep_after: '7d' }, renew: false })),
   applyLimits: vi.fn(async (_n: string, _s: string, l: { cpus?: number; memory?: number }) => {
     if (l.memory === 1 * G) throw new Error('now using 3 GB: stop the sandbox first or choose more')
     return { cpus: l.cpus ?? 2, memory: l.memory ?? 4 * G }
   }),
+}))
+vi.mock('../../../services/docker', () => ({ hostResources: vi.fn(async () => ({ cpus: 20, memory: 32 * G })) }))
+vi.mock('../../../services/resourceSettings', () => ({
   limitsOf: vi.fn(() => ({ cpus: 2, memory: 4 * G })),
   runtimeOf: vi.fn(() => null),
 }))
@@ -50,7 +53,7 @@ describe('PATCH /sandboxes/:name resources', () => {
   })
 
   it('a refused limit change leaves the sleep settings in the same request unchanged', async () => {
-    const { updateSleepSettings } = await import('../../../services/sleepSettings')
+    const { updateSleepSettings } = await import('../../../services/executor/settings')
     vi.mocked(updateSleepSettings).mockClear()
     const r = await patch(req({ idle_timeout: '15m', memory: '1g' }, 'p9m_u'))
     expect(r.status).toBe(409)

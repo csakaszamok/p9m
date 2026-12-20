@@ -18,19 +18,19 @@ vi.mock('../../../services/sandbox', () => ({
   }
 }))
 vi.mock('../../../services/tokens', () => ({ resolveToken: vi.fn((t: string) => t === 'p9m_alice' ? { owner: 'alice@example.com', sandbox: null } : null) }))
-vi.mock('../../../services/sleepSettings', async (orig) => ({
-  ...await orig<typeof import('../../../services/sleepSettings')>(),
-  updateSleepSettings: vi.fn(async () => ({ idle_timeout: '45m', deep_sleep_after: '7d' }))
+vi.mock('../../../services/executor/settings', () => ({
+  statusOf: async (name: string) => sandboxes.find(s => s.name === name)!.status,
+  updateSleepSettings: vi.fn(async () => ({ settings: { idle_timeout: '45m', deep_sleep_after: '7d' }, renew: false })),
+  setDiskLimit: vi.fn(async () => {}),
+  applyLimits: vi.fn(async () => ({ cpus: 2, memory: 4 * 1024 ** 3 })),
 }))
 
 vi.mock('../../../services/diskUsage', async (orig) => ({
   ...await orig<typeof import('../../../services/diskUsage')>(),
-  setDiskLimit: vi.fn(async () => {}),
   diskOf: vi.fn(() => ({ limit: 50 * 1024 ** 3, used: null, measured_at: null, over: false })),
 }))
 let runtime: string | null = null
 vi.mock('../../../services/resourceSettings', () => ({
-  applyLimits: vi.fn(async () => ({ cpus: 2, memory: 4 * 1024 ** 3 })),
   limitsOf: vi.fn(() => ({ cpus: 2, memory: 4 * 1024 ** 3 })),
   runtimeOf: vi.fn(() => runtime),
 }))
@@ -38,9 +38,7 @@ vi.mock('../../../services/docker', async (orig) => ({
   ...await orig<typeof import('../../../services/docker')>(),
   hostResources: vi.fn(async () => ({ cpus: 16, memory: 64 * 1024 ** 3 })),
 }))
-const { applyLimits } = await import('../../../services/resourceSettings')
-const { setDiskLimit } = await import('../../../services/diskUsage')
-const { updateSleepSettings } = await import('../../../services/sleepSettings')
+const { applyLimits, setDiskLimit, updateSleepSettings } = await import('../../../services/executor/settings')
 const patch = (await import('../../../routes/sandboxes/[name]/PATCH')).default
 
 const alice = { authorization: 'Bearer p9m_alice', host: 'p9m.lvh.me', 'content-type': 'application/json' }

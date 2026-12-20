@@ -26,16 +26,11 @@ vi.mock('../../../services/tokens', () => ({
 // The compose files live in a temp dir; the container recreate is recorded, Docker never runs
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-mounts-route-'))
 const recreate = vi.fn(async (_f: string, _start: boolean) => {})
-vi.mock('../../../services/hostMounts', async orig => {
-  const real = await orig<typeof import('../../../services/hostMounts')>()
-  const deps = { composePath: (n: string) => `${dir}/${n}.yml`, recreate }
-  return {
-    ...real,
-    mountsOf: (name: string) => real.mountsOf(name, `${dir}/${name}.yml`),
-    addMount: (name: string, status: string, input: unknown) => real.addMount(name, status, input, deps),
-    removeMount: (name: string, status: string, target: string) => real.removeMount(name, status, target, deps),
-  }
-})
+vi.mock('../../../services/sandboxPaths', async orig => ({ ...(await orig<typeof import('../../../services/sandboxPaths')>()), sandboxParent: () => dir, sandboxDir: (n: string) => `${dir}/${n}` }))
+vi.mock('../../../services/docker', async orig => ({ ...(await orig<typeof import('../../../services/docker')>()), listManagedContainers: vi.fn(async () => sandboxes.filter(s => s.status !== 'deep_sleep')) }))
+vi.mock('../../../services/compose', async orig => ({ ...(await orig<typeof import('../../../services/compose')>()), composeUpService: vi.fn((f: string, _service: string, start: boolean) => recreate(f, start)) }))
+const openSleepSession = vi.fn()
+vi.mock('../../../services/sleepSession', async orig => ({ ...(await orig<typeof import('../../../services/sleepSession')>()), openSleepSession: (n: string) => openSleepSession(n) }))
 const { default: get } = await import('../../../routes/sandboxes/[name]/mounts/GET')
 const { default: post } = await import('../../../routes/sandboxes/[name]/mounts/POST')
 const { default: del } = await import('../../../routes/sandboxes/[name]/mounts/DELETE')
@@ -47,13 +42,13 @@ const COMPOSE = yaml.dump({
 const req = (method: string, name: string, token: string | null, body?: unknown, query = '') => new Request(`http://p9m.lvh.me/sandboxes/${name}/mounts${query}`, {
   method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), 'content-type': 'application/json' }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
 })
-const composeOf = (n: string) => yaml.load(fs.readFileSync(`${dir}/${n}.yml`, 'utf8')) as { services: { sandbox: { volumes: unknown[]; labels: Record<string, string> } } }
+const composeOf = (n: string) => yaml.load(fs.readFileSync(`${dir}/${n}/docker-compose.yml`, 'utf8')) as { services: { sandbox: { volumes: unknown[]; labels: Record<string, string> } } }
 
 describe('/sandboxes/<name>/mounts', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/shared,/data/projects')
-    for (const s of sandboxes) fs.writeFileSync(`${dir}/${s.name}.yml`, COMPOSE)
+    for (const s of sandboxes) { fs.mkdirSync(`${dir}/${s.name}`, { recursive: true }); fs.writeFileSync(`${dir}/${s.name}/docker-compose.yml`, COMPOSE) }
   })
 
   it('the admin adds a mount: into the compose file and its label, the sandbox recreated (running: started)', async () => {
@@ -64,7 +59,7 @@ describe('/sandboxes/<name>/mounts', () => {
     const sb = composeOf('p9m-a1').services.sandbox
     expect(sb.volumes).toContainEqual({ type: 'bind', source: '/srv/shared/team', target: '/mnt/team', read_only: true, bind: { create_host_path: false } })
     expect(JSON.parse(sb.labels['p9m.mounts'])).toEqual([m])
-    expect(recreate).toHaveBeenCalledWith(`${dir}/p9m-a1.yml`, true)
+    expect(recreate).toHaveBeenCalledWith(`${dir}/p9m-a1/docker-compose.yml`, true)
     // A second one is added next to it; the same target again is refused
     expect((await post(req('POST', 'p9m-a1', 'admin-secret', { host: '/data/projects', target: '/work' }))).status).toBe(200)
     const dup = await post(req('POST', 'p9m-a1', 'admin-secret', { host: '/data/projects/x', target: '/work/' }))
@@ -80,7 +75,7 @@ describe('/sandboxes/<name>/mounts', () => {
     const res = await del(req('DELETE', 'p9m-a1', 'admin-secret', undefined, '?target=%2Fmnt%2Fshared'))
     expect(res.status).toBe(200)
     expect((await res.json()).mounts).toEqual([{ host: '/data/projects', target: '/mnt/projects', readonly: false }])
-    expect(recreate).toHaveBeenCalledWith(`${dir}/p9m-a1.yml`, true)
+    expect(recreate).toHaveBeenCalledWith(`${dir}/p9m-a1/docker-compose.yml`, true)
     expect(composeOf('p9m-a1').services.sandbox.volumes.filter(v => typeof v === 'object')).toHaveLength(1)
     expect((await del(req('DELETE', 'p9m-a1', 'admin-secret', undefined, '?target=/mnt/shared'))).status).toBe(404)
     expect((await del(req('DELETE', 'p9m-a1', 'admin-secret'))).status).toBe(400)
@@ -137,6 +132,6 @@ describe('/sandboxes/<name>/mounts', () => {
     const res = await post(req('POST', 'p9m-a1', 'admin-secret', { host: '/srv/shared/gone' }))
     expect(res.status).toBe(409)
     expect((await res.json()).error).toMatch(/bind source path does not exist: \/srv\/shared\/gone/)
-    expect(fs.readFileSync(`${dir}/p9m-a1.yml`, 'utf8')).toBe(COMPOSE)
+    expect(fs.readFileSync(`${dir}/p9m-a1/docker-compose.yml`, 'utf8')).toBe(COMPOSE)
   })
 })

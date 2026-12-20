@@ -1,6 +1,7 @@
 import { hostOps } from './inProcess/host'
 import { lifecycle } from './inProcess/lifecycle'
 import { readOps } from './inProcess/reads'
+import { settingsOps } from './inProcess/settings'
 import { timers } from './inProcess/timers'
 import type { Executor, Handler, OpName } from './ops'
 
@@ -15,7 +16,7 @@ export class ExecutorError extends Error {
 type Handlers = { [K in OpName]?: Handler<K> }
 
 /** What each operation does. Every handler imports what it needs when it is called (await import). */
-export const inProcessOps: Handlers = { ...hostOps, ...readOps, ...lifecycle, ...timers }
+export const inProcessOps: Handlers = { ...hostOps, ...readOps, ...lifecycle, ...timers, ...settingsOps }
 
 const notWired = (what: string) => new ExecutorError(501, `not wired: ${what}`)
 
