@@ -45,10 +45,11 @@ import { LOG_ROTATION, withLogLimits } from '../logMigration'
 import { defaultTemplateName } from '../defaultTemplate'
 import { markSleptByHand } from '../sleptByHand'
 import { LOCK_FILE, LockedError, lockOf, markAsleepNow } from '../lock'
-import { applyMode, egressNet, egressPendingWhy, egressStatusSettled, forgetGateways, freeEgressIp } from '../egress/gateways'
+import { egressNet, egressPendingWhy, egressStatusSettled, forgetGateways, freeEgressIp } from '../egress/gateways'
 import { withGateway } from '../egress/compose'
-import { MOVE_FILE, writeState } from '../egress/state'
-import { settings as egressSettings } from '../egress/settings'
+import { MOVE_FILE } from '../egress/state'
+import { rangesStore } from '../egress/ranges'
+import { applyMode, writeState } from './egressFiles'
 import { envoyBeforeStart } from '../egress/beforeStart'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
@@ -275,7 +276,7 @@ export const sandboxOps = {
       // Its rules, then Envoy's file from them: both there before the gateway's container is made (a bind of a file
       // that is not there would be made a directory)
       try {
-        writeState(name, { mode: egressSettings().newMode, baseList: true, gateway: true, entries: [] })
+        writeState(name, { mode: rangesStore.get().newMode, baseList: true, gateway: true, entries: [] })
         await applyMode(name)
       } catch (err) { dropHalfMade(err) }
     }

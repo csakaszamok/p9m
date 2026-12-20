@@ -27,7 +27,8 @@ vi.mock('../../../services/hold', async orig => {
 
 // Envoy's file of a restored sandbox behind a gateway (gateways.ts writes it); a made-up sandbox here has none
 const gw = vi.hoisted(() => ({ gatewayOf: vi.fn((_name: string): string | null => null), applyMode: vi.fn(async (_name: string) => {}) }))
-vi.mock('../../../services/egress/gateways', async orig => ({ ...await orig<typeof import('../../../services/egress/gateways')>(), gatewayOf: gw.gatewayOf, applyMode: gw.applyMode }))
+vi.mock('../../../services/egress/gateways', async orig => ({ ...await orig<typeof import('../../../services/egress/gateways')>(), gatewayOf: gw.gatewayOf }))
+vi.mock('../../../services/executor/egressFiles', async orig => ({ ...await orig<typeof import('../../../services/executor/egressFiles')>(), applyMode: gw.applyMode }))
 
 import { imageRefusal, restoreAsNew, restoreInPlace, type RestoreDeps } from '../../../services/backup/restore'
 import { cancelBackup, jobOf, recoverHolds, stoppedBackup, uploadAhead, BusyError } from '../../../services/backup/run'

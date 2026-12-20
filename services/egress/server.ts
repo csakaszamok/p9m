@@ -8,11 +8,12 @@ import { normalName } from './addresses'
 import { decide, type Connection } from './decide'
 import { MAX_QUERY, answer, refused, truncated, udpLimit } from './dns'
 import { LOG_EVERY_S, PORTS } from './envoyConfig'
-import { egressNet, egressStartBegins, egressStartEnds, firewallOn, offBecause, sandboxAt } from './gateways'
+import { egressNet, egressStartBegins, egressStartEnds, egressStatus, firewallOn, offBecause, sandboxAt } from './gateways'
 import { egressEngineWarning, hostAddressesWarning } from '../configWarnings'
-import { systemCaller } from '../executor'
+import { executor, systemCaller } from '../executor'
 import { insideServer } from './inside'
 import { namesFor, noteConnection, noteRefused, rememberNames } from './seen'
+import { serverRanges } from './ranges'
 import { policyOf } from './settings'
 
 /**
@@ -508,5 +509,12 @@ export async function startEgressServer(opts: { inspect?: SelfInspect; serve?: (
     throw err
   } finally {
     egressStartEnds(end, why)
+    // The ranges before the status: what is made once it is active goes by them
+    try {
+      await executor().call(systemCaller('egress'), 'egress.setRanges', serverRanges())
+      await executor().call(systemCaller('egress'), 'egress.ready', { status: egressStatus() })
+    } catch (err) {
+      console.error(`[egress] the executor could not be told of the firewall (${err instanceof Error ? err.message : err}): no sandbox is made and none is moved until Purgatorium is restarted`)
+    }
   }
 }

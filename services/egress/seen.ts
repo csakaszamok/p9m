@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { writeSandboxFileAtomic } from '../sandboxFs'
+import { writeFileAtomic } from '../atomicWrite'
 import { SANDBOX_NAME, sandboxDir } from '../sandboxPaths'
 import { PRIVATE_RANGES, inRanges, isAddress, normalName, parseTarget, type Target } from './addresses'
 import { decideName, onNeverList, privateTarget, targetAllowed, type Known, type Policy, type Reason } from './decide'
@@ -562,7 +562,7 @@ export function flushSeen(): void {
     try {
       // Where each sandbox talked to: for Purgatorium only
       fs.mkdirSync(seenDir(), { recursive: true, mode: 0o700 })
-      writeSandboxFileAtomic(seenDir(), `${name}.json`, JSON.stringify(data), 0o600)
+      writeFileAtomic(fileOf(name), JSON.stringify(data), { mode: 0o600 })
     } catch (err) {
       dirty.add(name)
       console.error(`[egress] ${name}: could not write ${fileOf(name)} (${err instanceof Error ? err.message : err}); tried again at the next flush`)

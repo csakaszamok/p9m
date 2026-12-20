@@ -38,10 +38,10 @@ vi.mock('../../services/tokens', () => ({
 const gw = vi.hoisted(() => ({ applyMode: vi.fn(async (_name: string) => {}) }))
 vi.mock('../../services/egress/gateways', async orig => ({
   ...await orig<Record<string, unknown>>(),
-  applyMode: gw.applyMode,
   gatewayOf: () => '10.214.1.0',
   egressActive: () => true,
 }))
+vi.mock('../../services/executor/egressFiles', async orig => ({ ...await orig<Record<string, unknown>>(), applyMode: gw.applyMode }))
 vi.mock('../../services/runtimeLoader', async orig => ({
   ...await orig<Record<string, unknown>>(),
   loadRuntime: (name: string) => ({ name, egress: { network: 'macvlan' } }),
@@ -53,7 +53,8 @@ vi.mock('../../services/audit/index', async orig => ({
   recordUnauthenticated: vi.fn((e: (typeof events)[number]) => { events.push(e) }),
 }))
 
-const { stateOf, writeState } = await import('../../services/egress/state')
+const { stateOf } = await import('../../services/egress/state')
+const { writeState } = await import('../../services/executor/egressFiles')
 const { _resetSettingsForTests, settings, writeSettings } = await import('../../services/egress/settings')
 const seen = await import('../../services/egress/seen')
 const { forgetSandboxDir } = await import('../../services/sandboxPaths')

@@ -8,7 +8,8 @@ vi.stubEnv('SANDBOXES_DIR', root)
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 afterEach(() => { vi.restoreAllMocks() })
 
-const { stateOf, writeState, forCopy, EGRESS_FILE } = await import('../../../services/egress/state')
+const { stateOf, forCopy, EGRESS_FILE } = await import('../../../services/egress/state')
+const { writeState } = await import('../../../services/executor/egressFiles')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 
 const dir = path.join(root, 'admin', 'p9m-a')

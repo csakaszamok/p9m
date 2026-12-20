@@ -7,10 +7,10 @@ import { escapeHtml, pageSession } from './layout'
 import { activatePage } from './activatePage'
 import { crossSite, ownedBy } from './copyConsentPage'
 import { rawNameOf } from '../naming'
-import { sameOrigin } from '../principal'
+import { sameOrigin, type Principal } from '../principal'
 import { setAuditActor } from '../audit/context'
 import { egressView, type EgressView } from '../egress/view'
-import { allow, EgressError, refuse, remove, setMode, type Who } from '../egress/actions'
+import { allow, EgressError, refuse, remove, setMode } from '../egress/actions'
 import type { Waiting } from '../egress/seen'
 
 const HEADING = 'Outgoing traffic'
@@ -58,8 +58,8 @@ function waitingLine(w: Waiting, v: EgressView, f: ReturnType<typeof forms>): st
 }
 
 /** The page: the rules of a sandbox its owner (the session) sees; a note (what was done) or an error above them. */
-export function egressPage(name: string, runtime: string, who: Who, said: { note?: string; error?: string } = {}, status = 200): Response {
-  return activatePage(egressPageBody(name, egressView(name, runtime, { sub: who.sub, role: who.role, via: 'session' }), said), status, HEADING)
+export function egressPage(name: string, runtime: string, who: Principal, said: { note?: string; error?: string } = {}, status = 200): Response {
+  return activatePage(egressPageBody(name, egressView(name, runtime, who), said), status, HEADING)
 }
 
 /** The page's card, from the view: HTML, every value from the sandbox escaped. */
@@ -98,7 +98,7 @@ function targetIn(q: URLSearchParams): Record<string, unknown> {
 const said = (t: Record<string, unknown>) => t.ping === true ? `ping ${t.host}` : t.port === undefined ? String(t.host) : `${t.host}:${t.port}`
 
 /** What each form does, and what the page says after it */
-const PAGE_ACTIONS: Record<'allow' | 'remove' | 'refuse' | 'mode', (name: string, who: Who, q: URLSearchParams) => Promise<string>> = {
+const PAGE_ACTIONS: Record<'allow' | 'remove' | 'refuse' | 'mode', (name: string, who: Principal, q: URLSearchParams) => Promise<string>> = {
   async allow(name, who, q) {
     const t = targetIn(q), hour = q.get('for') === '1h'
     await allow(name, who, { entries: [t], ...(hour ? { for: '1h' } : {}) })
@@ -134,7 +134,7 @@ export async function egressPageChange(req: Request, act: keyof typeof PAGE_ACTI
   try { name = decodeURIComponent(new URL(req.url).pathname.split('/')[2]) } catch { return notOwner() }
   const sandbox = await ownedBy(name, session.sub)
   if (!sandbox) return notOwner()
-  const who: Who = { sub: session.sub, role: session.role }
+  const who: Principal = { sub: session.sub, role: session.role, via: 'session' }
   const runtime = sandbox.runtime ?? ''
   try {
     return egressPage(name, runtime, who, { note: await PAGE_ACTIONS[act](name, who, await fieldsOf(req)) })

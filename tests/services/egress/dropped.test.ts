@@ -8,11 +8,9 @@ vi.stubEnv('SANDBOXES_DIR', path.join(root, 'sandboxes'))
 vi.stubEnv('EGRESS_SETTINGS_FILE', path.join(root, 'egress.json'))
 vi.stubEnv('EGRESS_SEEN_DIR', path.join(root, 'egress'))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
-vi.mock('../../../services/egress/audit', () => ({ noteBlocked: vi.fn(), forgetBlocked: vi.fn() }))
 
 const { parseDropped, droppedOf, _resetDroppedForTests, DROPPED_LIMIT } = await import('../../../services/egress/dropped')
 const { DROPPED_READ } = await import('../../../services/egress/image')
-const seen = await import('../../../services/egress/seen')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 
 const NOW = Date.parse('2026-12-19T12:00:00Z')
@@ -33,7 +31,6 @@ beforeEach(() => {
   fs.mkdirSync(path.join(root, 'sandboxes', 'admin', S), { recursive: true })
   fs.writeFileSync(path.join(root, 'sandboxes', 'admin', S, 'docker-compose.yml'), 'services: {}\n')
   forgetSandboxDir()
-  seen.forget(S)
 })
 
 describe('the set as nft prints it', () => {
@@ -101,13 +98,6 @@ describe('reading it from the gateway', () => {
     expect(o.maxBytes).toBeGreaterThanOrEqual(64 * 1024)
     expect(o.timeoutMs).toBeLessThanOrEqual(5000)
   })
-  it('names: those the sandbox itself looked up for the address in the last 24 hours; else the address alone', async () => {
-    seen.rememberNames(S, 'prog.hu', ['94.199.48.135'])
-    seen.rememberNames(S, 'www.prog.hu', ['94.199.48.135'])
-    const out = await droppedOf(S, { run: ran(listing([elem('94.199.48.135', 1, 0, 2), elem('198.51.100.2', 17, 9999, 1)])), now: () => NOW })
-    expect(out!.find(d => d.address === '94.199.48.135')!.names).toEqual(['prog.hu', 'www.prog.hu'])
-    expect(out!.find(d => d.address === '198.51.100.2')).not.toHaveProperty('names')
-  })
   it('a failure leaves it out (null), never throws: an exit code, no answer in time, an error, output that is not the set', async () => {
     expect(await droppedOf(S, { run: ran('Error: No such file or directory', 1), now: () => NOW })).toBeNull()
     _resetDroppedForTests()
@@ -141,12 +131,5 @@ describe('reading it from the gateway', () => {
     await droppedOf('p9m-b', { run: failing, now: () => t })
     await droppedOf('p9m-b', { run: failing, now: () => t + 9000 })
     expect(failing).toHaveBeenCalledTimes(1)
-  })
-  it('names are read anew from the cached set at every ask', async () => {
-    const run = ran(listing([elem('94.199.48.135', 1, 0, 2)]))
-    expect((await droppedOf(S, { run, now: () => NOW }))![0]).not.toHaveProperty('names')
-    seen.rememberNames(S, 'prog.hu', ['94.199.48.135'])
-    expect((await droppedOf(S, { run, now: () => NOW }))![0].names).toEqual(['prog.hu'])
-    expect(run).toHaveBeenCalledTimes(1)
   })
 })

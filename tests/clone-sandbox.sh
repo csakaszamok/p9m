@@ -58,7 +58,7 @@ docker run --rm -v "${SRC}_sandbox_srv:/d" ghcr.io/csakaszamok/alpine:3.22 sh -c
 wait_app "$SRC_RAW-web-port8080.$HOST_DOMAIN" "$MARKER" || fail "the source's app never answered"
 # Its outgoing rules: an owner's entry and an admin's, private addresses open (written with Purgatorium's own code)
 docker compose exec -T p9m node_modules/.bin/tsx -e "(async () => {
-  const s = await import('./services/egress/state'), at = new Date().toISOString()
+  const s = await import('./services/executor/egressFiles'), at = new Date().toISOString()
   s.writeState('$SRC', { mode: 'monitor', privateOpen: true, baseList: false, gateway: true, entries: [
     { host: 'example.org', by: 'tests/clone-sandbox.sh', role: 'user', at }, { host: '10.0.0.5', port: 5432, by: 'admin', role: 'admin', at }] })
 })().catch(e => { console.error(e instanceof Error ? e.message : e); process.exit(1) })" || fail "the source's outgoing rules"

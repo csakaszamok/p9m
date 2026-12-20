@@ -21,7 +21,7 @@ vi.mock('node:os', async orig => {
 
 type Seen = typeof import('../../../services/egress/seen')
 let seen: Seen
-const { writeState } = await import('../../../services/egress/state')
+const { writeState } = await import('../../../services/executor/egressFiles')
 const { writeSettings, BASE_LIST } = await import('../../../services/egress/settings')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 

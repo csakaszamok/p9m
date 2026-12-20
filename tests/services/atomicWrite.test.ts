@@ -21,4 +21,17 @@ describe('writeFileAtomic', () => {
     const always = vi.fn(() => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }) })
     expect(() => writeFileAtomic(f, 'no', { rename: always })).toThrow('EPERM')
   })
+  it('with a mode: the file has it, also over one left by a write cut short; a write that fails keeps the old one and leaves nothing', () => {
+    const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-aw-')), 'z.json')
+    const tmp = `${f}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, 'part', { mode: 0o644 })
+    writeFileAtomic(f, 'old', { mode: 0o600 })
+    expect(fs.readFileSync(f, 'utf8')).toBe('old')
+    if (process.platform !== 'win32') expect(fs.statSync(f).mode & 0o777).toBe(0o600)
+    expect(() => writeFileAtomic(f, 'new', { mode: 0o600, rename: () => { throw new Error('no') } })).toThrow('no')
+    const spy = vi.spyOn(fs, 'writeFileSync').mockImplementationOnce(() => { throw new Error('disk full') })
+    try { expect(() => writeFileAtomic(f, 'new', { mode: 0o600 })).toThrow('disk full') } finally { spy.mockRestore() }
+    expect(fs.readFileSync(f, 'utf8')).toBe('old')
+    expect(fs.existsSync(tmp)).toBe(false)
+  })
 })

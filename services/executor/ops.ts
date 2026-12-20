@@ -7,10 +7,9 @@ import type { ClaudeLogin } from '../claudeLogin'
 import type { CopyConsent, CopyRecord } from '../copyConsent'
 import type { DeclaredPort } from '../declaredPorts'
 import type { DiskInfo } from '../diskUsage'
-import type { Who } from '../egress/actions'
-import type { Dropped } from '../egress/dropped'
+import type { Target } from '../egress/addresses'
+import type { DroppedLine } from '../egress/dropped'
 import type { EgressStatus } from '../egress/gateways'
-import type { ask } from '../egress/seen'
 import type { HostMount } from '../hostMounts'
 import type { Lock } from '../lock'
 import type { Limits } from '../resources'
@@ -38,16 +37,23 @@ export interface CreateArgs {
   limits?: Limits
 }
 
-/** One change of a sandbox's outgoing rules; each body is checked where it is carried out */
+/** One change of a sandbox's outgoing rules, a browser session's; each body is checked where it is carried out. expire: Purgatorium's own, what ran out goes */
 export type EgressChange =
   | { allow: Record<string, unknown> }
   | { remove: Record<string, unknown> }
-  | { refuse: Record<string, unknown> }
   | { mode: Record<string, unknown> }
   | { gateway: Record<string, unknown> }
+  | { expire: true }
 
-/** The server's own ranges, which the web works out (it has the networks); closed: its settings cannot be read */
-export interface ServerRanges { never: string[]; hostRanges: string[]; closed: boolean }
+/** A change of the addresses ping may go to, in a sandbox's gateway (services/egress/image.ts makes the command) */
+export type PingSet =
+  | { replace: Array<{ ip: string; timeoutS?: number }> }
+  | { add: Array<{ ip: string; timeoutS?: number }> }
+  | { delete: string[] }
+  | { flush: true }
+
+/** The server's own ranges and the admin's limits, which the web works out (it has the networks and the settings); closed: they cannot be read */
+export interface ServerRanges { never: string[]; hostRanges: string[]; closed: boolean; newMode: 'block' | 'monitor'; ownersMayMonitor: boolean }
 
 /** The backup settings the web may see: no password, no storage credentials; the repository without them too */
 export interface PublicBackupConfig { repository: string; keepDeletedMs: number }
@@ -142,9 +148,12 @@ export interface ExecutorOps {
   'claudeCode.up': { in: Named; out: void }
 
   // Outgoing traffic
-  'egress.change': { in: Named & { who: Who; change: EgressChange }; out: { warning?: string } }
-  'egress.request': { in: Named & { body: Record<string, unknown>; full: boolean }; out: ReturnType<typeof ask> }
-  'egress.dropped': { in: Named; out: Dropped[] | null }
+  /** expired: whose time was over, now gone too (ping entries left out); until: the new entries'; privateClosed: private open ended with it */
+  'egress.change': { in: Named & { change: EgressChange }; out: { expired: Target[]; until?: string; privateClosed?: true; warning?: string } }
+  'egress.dropped': { in: Named; out: DroppedLine[] | null }
+  'egress.ping': { in: Named & { set: PingSet }; out: void }
+  /** When its gateway last started; null while it does not run */
+  'egress.gatewayStarted': { in: Named; out: string | null }
   'egress.ready': { in: { status: EgressStatus }; out: void }
   'egress.setRanges': { in: ServerRanges; out: void }
   'egress.applyAll': { in: None; out: Array<{ sandbox: string; error: string }> }

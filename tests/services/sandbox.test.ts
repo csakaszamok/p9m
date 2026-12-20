@@ -105,10 +105,9 @@ vi.mock('../../services/egress/gateways', async orig => ({
   egressStatusSettled: vi.fn(async () => (await import('../../services/egress/gateways')).egressActive() ? 'active' : 'off'),
   egressNet: vi.fn(() => ({ subnet: '10.214.0.0/16', via: '10.214.0.1', purgatorium: '10.214.0.2', warnings: [] })),
   freeEgressIp: vi.fn(() => '10.214.1.0'),
-  applyMode: vi.fn(async () => {}),
   forgetGateways: vi.fn(),
 }))
-vi.mock('../../services/egress/state', async orig => ({ ...(await orig<typeof import('../../services/egress/state')>()), writeState: vi.fn() }))
+vi.mock('../../services/executor/egressFiles', () => ({ writeState: vi.fn(), applyMode: vi.fn(async () => {}) }))
 vi.mock('../../services/egress/settings', async orig => ({ ...(await orig<typeof import('../../services/egress/settings')>()), settings: vi.fn(() => ({ base: [], never: [], newMode: 'block', ownersMayMonitor: true })) }))
 vi.mock('../../services/egress/seen', () => ({ forget: vi.fn() }))
 vi.mock('../../services/egress/beforeStart', () => ({ envoyBeforeStart: vi.fn(async () => {}) }))
@@ -138,8 +137,8 @@ import yaml from 'js-yaml'
 import { ownerDirName, sandboxDir, forgetSandboxDir } from '../../services/sandboxPaths'
 import { copySandboxDir, copySandboxFiles } from '../../services/sandboxFs'
 import { runAuditCall } from '../../services/audit/context'
-import { egressActive, egressStatusSettled, freeEgressIp, applyMode, forgetGateways } from '../../services/egress/gateways'
-import { writeState } from '../../services/egress/state'
+import { egressActive, egressStatusSettled, freeEgressIp, forgetGateways } from '../../services/egress/gateways'
+import { applyMode, writeState } from '../../services/executor/egressFiles'
 import { settings as egressSettings } from '../../services/egress/settings'
 import { forget as forgetSeen } from '../../services/egress/seen'
 import { withoutGateway, type ComposeDoc } from '../../services/egress/compose'

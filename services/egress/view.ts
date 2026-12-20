@@ -1,10 +1,14 @@
+import { executor } from '../executor'
 import type { Principal } from '../principal'
 import { loadRuntime } from '../runtimeLoader'
 import { egressOffWhy, egressStatus, gatewayOf } from './gateways'
-import { droppedOf, type Dropped } from './dropped'
-import { destinationsOf, waitingCount, waitingOf, type Destination, type Waiting } from './seen'
+import type { DroppedLine } from './dropped'
+import { destinationsOf, namesFor, waitingCount, waitingOf, type Destination, type Waiting } from './seen'
 import { settings } from './settings'
 import { cachedState, stateOf } from './state'
+
+/** names: those the sandbox itself looked up for the address (seen.ts), left out when there are none */
+export type Dropped = DroppedLine & { names?: string[] }
 
 /**
  * A sandbox's outgoing traffic as its panel, a token and MCP see it. filtered: 'yes'; 'no-gateway' (the admin took it
@@ -65,8 +69,13 @@ export function egressView(name: string, runtime: string, p: Principal): EgressV
 export async function egressViewRead(name: string, runtime: string, p: Principal): Promise<EgressView> {
   const v = egressView(name, runtime, p)
   if (v.filtered !== 'yes') return v
-  const dropped = await droppedOf(name)
-  return dropped ? { ...v, dropped } : v
+  const lines = await executor().call(p, 'egress.dropped', { name })
+  if (!lines) return v
+  const dropped = lines.map(l => {
+    const names = namesFor(name, l.address)
+    return names.length ? { ...l, names } : l
+  })
+  return { ...v, dropped }
 }
 
 /** For the sandbox list: its mode and how many lines wait; undefined for a sandbox without rules. */

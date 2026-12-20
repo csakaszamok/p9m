@@ -19,5 +19,5 @@ export default audited('GET sandboxes/[name]/egress-page', async (req: Request):
   try { name = decodeURIComponent(url.pathname.split('/')[2]) } catch { return notOwner() }
   const sandbox = await ownedBy(name, session.sub)
   if (!sandbox) return notOwner()
-  return egressPage(name, sandbox.runtime ?? '', { sub: session.sub, role: session.role })
+  return egressPage(name, sandbox.runtime ?? '', { sub: session.sub, role: session.role, via: 'session' })
 })

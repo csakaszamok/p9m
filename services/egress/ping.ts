@@ -1,7 +1,8 @@
 import { listSandboxDirs, SANDBOX_NAME, sandboxDir } from '../sandboxPaths'
 import { pingAddressOk, pingUntil, type Policy } from './decide'
-import { GATEWAY_SERVICE } from './envoyFile'
-import { PING_BATCH, PING_FLUSH, PING_TIMEOUT_MAX_S, pingAddAll, pingDeleteAll, pingReplace } from './image'
+import { executor, systemCaller } from '../executor'
+import type { PingSet } from '../executor/ops'
+import { PING_BATCH, PING_TIMEOUT_MAX_S } from './image'
 import { lookedUp } from './seen'
 import { policyOf } from './settings'
 import { cachedState } from './state'
@@ -40,22 +41,18 @@ const PER_LOOKUP = 16
 export const PENDING_MAX = 64
 /** The most addresses from lookups put in (or renewed) a minute, a sandbox */
 export const ADDS_PER_MINUTE = 240
-const RUN_MS = 3000
 /** A set that could not be made: tried again after this, for the same start of the gateway */
 const RETRY_MS = 60_000
-const MAX_OUTPUT = 64 * 1024
 
-export type Run = (container: string, cmd: string[], o: { maxBytes: number; timeoutMs: number }) => Promise<{ code: number; stdout: string; stderr?: string }>
-/** When the container last started, if it runs; null when it does not (or is not there) */
-export type Started = (container: string) => Promise<string | null>
-interface Deps { run: Run; started: Started; now: () => number }
+/** Changes the set in the sandbox's gateway; rejects for a failure */
+export type SetPing = (name: string, set: PingSet) => Promise<void>
+/** When the sandbox's gateway last started, if it runs; null when it does not (or is not there) */
+export type Started = (name: string) => Promise<string | null>
+interface Deps { set: SetPing; started: Started; now: () => number }
 
 const DEFAULTS: Deps = {
-  run: async (container, cmd, o) => (await import('../docker')).execRun(container, cmd, o),
-  started: async container => {
-    const s = await (await import('../docker')).containerRunState(container)
-    return s?.running ? s.startedAt : null
-  },
+  set: (name, set) => executor().call(systemCaller('egress'), 'egress.ping', { name, set }),
+  started: name => executor().call(systemCaller('egress'), 'egress.gatewayStarted', { name }),
   now: Date.now,
 }
 let deps: Deps = DEFAULTS
@@ -97,12 +94,6 @@ function queued<T>(name: string, fn: () => Promise<T>): Promise<T> {
 }
 
 const messageOf = (err: unknown) => err instanceof Error ? err.message : String(err)
-
-/** Runs one command in the sandbox's gateway; throws for a failure (an exit code, no answer, an error). */
-async function run(name: string, cmd: string[]): Promise<void> {
-  const r = await deps.run(`${name}-${GATEWAY_SERVICE}`, cmd, { maxBytes: MAX_OUTPUT, timeoutMs: RUN_MS })
-  if (r.code !== 0) throw new Error(`${cmd.slice(0, 3).join(' ')} ended with ${r.code}${r.stderr ? `: ${r.stderr.trim().slice(0, 200)}` : ''}`)
-}
 
 /** A failure, said once until it changes or the set is made again; the next round tries again. */
 function failed(name: string, k: Kept, err: unknown): void {
@@ -157,11 +148,12 @@ async function rebuild(name: string, k: Kept): Promise<void> {
   const want = wanted(name, policyOf(name), now)
   const list = [...want].flatMap(([ip, until]) => { const e = elementFor(ip, until, now); return e ? [{ e, until }] : [] })
   if (!list.length) {
-    await run(name, PING_FLUSH)
+    await deps.set(name, { flush: true })
     k.pushed.clear()
   }
   for (const [i, batch] of batches(list).entries()) {
-    await run(name, (i ? pingAddAll : pingReplace)(batch.map(b => b.e)))
+    const elements = batch.map(b => b.e)
+    await deps.set(name, i ? { add: elements } : { replace: elements })
     if (!i) k.pushed.clear()
     for (const b of batch) k.pushed.set(b.e.ip, b.until)
   }
@@ -202,9 +194,9 @@ async function drain(name: string, k: Kept): Promise<void> {
       }
       if (!adds.length) continue
       try {
-        if (renew.length) await run(name, pingDeleteAll(renew))
+        if (renew.length) await deps.set(name, { delete: renew })
         for (const ip of renew) k.pushed.delete(ip)
-        await run(name, pingAddAll(adds.map(({ ip, timeoutS }) => ({ ip, ...(timeoutS === undefined ? {} : { timeoutS }) }))))
+        await deps.set(name, { add: adds.map(({ ip, timeoutS }) => ({ ip, ...(timeoutS === undefined ? {} : { timeoutS }) })) })
         for (const a of adds) k.pushed.set(a.ip, a.end)
       } catch (err) {
         for (const a of adds) k.pushed.delete(a.ip)
@@ -290,7 +282,7 @@ export async function pingSyncAll(): Promise<void> {
       const k = keptOf(name)
       const want = live(policyOf(name), deps.now())
       let started: string | null
-      try { started = await deps.started(`${name}-${GATEWAY_SERVICE}`) } catch { return }
+      try { started = await deps.started(name) } catch { return }
       if (started === null) {
         k.started = null
         k.pushed.clear()

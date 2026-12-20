@@ -1,13 +1,13 @@
 import fs from 'fs'
 import path from 'path'
-import { readSandboxFile, writeSandboxFileAtomic } from '../sandboxFs'
+import { readSandboxFile } from '../sandboxFs'
 import { sandboxDir } from '../sandboxPaths'
 import { parseTarget } from './addresses'
 import type { Entry } from './decide'
 
 /**
  * A sandbox's outgoing rules, in its directory (egress.json, next to its compose file), so they go with it into backups,
- * archives and copies. Read and written as lock.ts does: 0600, no symlink followed, whole or not at all.
+ * archives and copies. 0600, no symlink followed, written whole or not at all (services/executor/egressFiles.ts writeState).
  */
 export interface EgressState { mode: 'block' | 'monitor'; privateOpen?: true; baseList: boolean; gateway: boolean; entries: Entry[] }
 
@@ -39,7 +39,7 @@ function entryOf(e: unknown): Entry {
 }
 
 /** The state as it is kept; throws for anything that is not one. */
-function checked(s: unknown): EgressState {
+export function checked(s: unknown): EgressState {
   const x = s as Partial<EgressState> | null
   if (!x || typeof x !== 'object') throw new Error('Not an object')
   if (x.mode !== 'block' && x.mode !== 'monitor') throw new Error('No valid mode')
@@ -88,6 +88,11 @@ export function cachedState(name: string): EgressState | null {
   return state
 }
 
+/** It was written: read it again, whatever its time and size say. */
+export function forgetState(name: string): void {
+  cache.delete(name)
+}
+
 /** egress.json's text (from a backup) as a state; throws for anything that is not one. */
 export function parseState(text: string): EgressState {
   return checked(JSON.parse(text))
@@ -97,17 +102,6 @@ export function parseState(text: string): EgressState {
 export function stateOf(name: string): EgressState | null {
   const s = cachedState(name)
   return s && structuredClone(s)
-}
-
-/** Throws for a state that is not one, or a sandbox that is not there. Entries whose until has passed are left out. */
-export function writeState(name: string, s: EgressState): void {
-  const dir = sandboxDir(name)
-  if (!dir) throw new Error(`Sandbox not found: ${name}`)
-  const state = checked(s)
-  const now = Date.now()
-  state.entries = state.entries.filter(e => e.until === undefined || Date.parse(e.until) > now)
-  writeSandboxFileAtomic(dir, EGRESS_FILE, JSON.stringify(state, null, 2), 0o600)
-  cache.delete(name)
 }
 
 /**

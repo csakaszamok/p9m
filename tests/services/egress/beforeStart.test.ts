@@ -22,7 +22,7 @@ vi.mock('../../../services/docker', () => ({ restartIfRunning: async (n: string)
 
 const { envoyBeforeStart } = await import('../../../services/egress/beforeStart')
 const g = await import('../../../services/egress/gateways')
-const { writeState } = await import('../../../services/egress/state')
+const { applyMode, writeState } = await import('../../../services/executor/egressFiles')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 const { EGRESS_IMAGE } = await import('../../../services/egress/image')
 
@@ -48,7 +48,7 @@ describe('envoyBeforeStart', () => {
   it("egress.json changed behind Purgatorium's back: the next start writes Envoy's file from it", async () => {
     put(GATED)
     writeState('p9m-a', { mode: 'monitor', baseList: true, gateway: true, entries: [] })
-    await g.applyMode('p9m-a')
+    await applyMode('p9m-a')
     const monitor = envoy()
     // As clone-sandbox.mjs's unpack writes it: the file only
     fs.writeFileSync(path.join(dir, 'egress.json'), JSON.stringify({ mode: 'block', baseList: true, gateway: true, entries: [] }))

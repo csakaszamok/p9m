@@ -12,7 +12,7 @@ const restarted: string[] = []
 vi.mock('../../../services/docker', () => ({ restartIfRunning: async (n: string) => { restarted.push(n) } }))
 
 const g = await import('../../../services/egress/gateways')
-const { writeState } = await import('../../../services/egress/state')
+const { applyMode, writeState } = await import('../../../services/executor/egressFiles')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 
 const compose = (ip: string, subnet = '10.213.0.0/28') =>
@@ -116,38 +116,38 @@ describe('applyMode', () => {
 
   it('writes envoy.yaml; restarts the gateway only when it changed', async () => {
     writeState('p9m-a', { mode: 'block', baseList: true, gateway: true, entries: [] })
-    await g.applyMode('p9m-a')
+    await applyMode('p9m-a')
     const first = fs.readFileSync(file(), 'utf8')
     expect(first).toMatch(/ON_DOWNSTREAM_DATA/)
     expect(first).toMatch(/10\.214\.0\.2/)
     expect(restarted).toEqual(['p9m-a-egress'])
-    await g.applyMode('p9m-a')
+    await applyMode('p9m-a')
     expect(restarted).toEqual(['p9m-a-egress'])
     writeState('p9m-a', { mode: 'monitor', baseList: true, gateway: true, entries: [] })
-    await g.applyMode('p9m-a')
+    await applyMode('p9m-a')
     expect(fs.readFileSync(file(), 'utf8')).not.toBe(first)
     expect(restarted).toEqual(['p9m-a-egress', 'p9m-a-egress'])
   })
   it('monitor mode: private ranges, the host and the never list still wait; private open lets private ones connect at once', async () => {
     writeState('p9m-a', { mode: 'monitor', baseList: true, gateway: true, entries: [] })
-    await g.applyMode('p9m-a')
+    await applyMode('p9m-a')
     const text = fs.readFileSync(file(), 'utf8')
     expect(text).toMatch(/address_prefix: 192\.168\.0\.0\s+prefix_len: 16/)
     expect(text).toMatch(/address_prefix: 169\.254\.0\.0/)
     writeState('p9m-a', { mode: 'monitor', privateOpen: true, baseList: true, gateway: true, entries: [] })
-    await g.applyMode('p9m-a')
+    await applyMode('p9m-a')
     const open = fs.readFileSync(file(), 'utf8')
     expect(open).not.toMatch(/address_prefix: 192\.168\.0\.0\s+prefix_len: 16/)
     // the metadata range is on the never list
     expect(open).toMatch(/address_prefix: 169\.254\.0\.0/)
   })
   it('throws for a sandbox that is not there', async () => {
-    await expect(g.applyMode('p9m-none')).rejects.toThrow()
+    await expect(applyMode('p9m-none')).rejects.toThrow()
   })
   it('an empty directory at its place (Docker made it for a start without the file): replaced by the file', async () => {
     writeState('p9m-a', { mode: 'block', baseList: true, gateway: true, entries: [] })
     fs.mkdirSync(file())
-    await g.applyMode('p9m-a')
+    await applyMode('p9m-a')
     expect(fs.lstatSync(file()).isFile()).toBe(true)
     expect(fs.readFileSync(file(), 'utf8')).toMatch(/ON_DOWNSTREAM_DATA/)
   })
@@ -155,7 +155,7 @@ describe('applyMode', () => {
     writeState('p9m-a', { mode: 'block', baseList: true, gateway: true, entries: [] })
     fs.mkdirSync(file())
     fs.writeFileSync(path.join(file(), 'x'), 'x')
-    await expect(g.applyMode('p9m-a')).rejects.toThrow(/envoy\.yaml is a directory.*remove it by hand/)
+    await expect(applyMode('p9m-a')).rejects.toThrow(/envoy\.yaml is a directory.*remove it by hand/)
     expect(fs.readFileSync(path.join(file(), 'x'), 'utf8')).toBe('x')
     expect(restarted).toEqual([])
   })
