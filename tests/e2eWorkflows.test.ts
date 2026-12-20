@@ -2,10 +2,11 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import yaml from 'js-yaml'
+import { pick, scriptsIn } from './e2e-pick.mjs'
 
 // The e2e workflows' shape: four shards, older pull request runs cancelled, one script by hand (inputs.only)
 const root = path.join(__dirname, '..')
-const SHARDS = "${{ inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4]') }}"
+const SHARDS = "inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4]') }}"
 
 type Step = { name?: string; if?: string; run?: string; uses?: string }
 type Workflow = {
@@ -22,13 +23,19 @@ describe.each(['sysbox.yml', 'kata.yml', 'qemu.yml'])('%s', file => {
   const steps = wf.jobs.e2e.steps
 
   it('runs four shards, or one for a single script', () => {
-    expect(wf.jobs.e2e.strategy.matrix.shard).toBe(SHARDS)
+    // sysbox.yml: egress.sh alone in two, a runtime each
+    expect(wf.jobs.e2e.strategy.matrix.shard).toBe((file === 'sysbox.yml' ? "${{ inputs.only == 'egress.sh' && fromJSON('[1, 2]') || " : '${{ ') + SHARDS)
     expect(wf.on.workflow_dispatch?.inputs?.only).toMatchObject({ type: 'string', default: '' })
   })
 
-  it('cancels an older pull request run, but not for a run another label started', () => {
-    expect(wf.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}")
-    expect(wf.concurrency.group).toContain("(github.event.action == 'labeled' && github.event.label.name != 'e2e') && github.run_id || 'e2e'")
+  it('cancels an older run of a pull request or of the same script, but not for a run another label started', () => {
+    expect(wf.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' || inputs.only != '' }}")
+    expect(wf.concurrency.group).toContain("(github.event.action == 'labeled' && github.event.label.name != 'e2e') && github.run_id || inputs.only || 'e2e'")
+  })
+
+  it('names a script run alone in its title, which the weekly round goes by', () => {
+    expect((wf as unknown as { 'run-name': string })['run-name']).toMatch(/^\$\{\{ inputs\.only && format\('\w+: \{0\}', inputs\.only\) \|\| '' \}\}$/)
+    expect(fs.readFileSync(path.join(root, '.github/workflows/weekly-e2e.yml'), 'utf8')).toContain(`select(.display_title | test("\\\\.sh$") | not)`)
   })
 
   it('checks the only input first', () => {
@@ -73,5 +80,38 @@ describe.each(['sysbox.yml', 'kata.yml', 'qemu.yml'])('%s', file => {
       if (scriptOf(step) || !step.if?.includes('matrix.shard')) continue
       expect(step.if, step.name).toMatch(/^inputs\.only == '' && matrix\.shard == [1-4]$/)
     }
+  })
+})
+
+describe('what a pull request runs (e2e-pick.mjs)', () => {
+  const text = (w: string) => fs.readFileSync(path.join(root, '.github', 'workflows', w), 'utf8')
+  const on = scriptsIn(text('sysbox.yml'))
+  const runs = (...files: string[]) => pick(files, on).map(r => r.join(' '))
+  const ALL = ['kata.yml egress.sh', 'qemu.yml egress.sh', 'sysbox.yml egress.sh']
+
+  it('nothing for documentation, the web UI and unit tests', () => {
+    expect(runs('docs/egress.md', 'README.md', 'CHANGELOG.md', 'ui/egress.js', 'services/ui/egressPage.ts', 'tests/ui/egress.test.ts', '.github/workflows/ci.yml', '')).toEqual([])
+  })
+  it('egress.sh on sysbox for the rest, one it does not know included', () => {
+    for (const f of ['services/quota.ts', 'routes/logout/POST.ts', 'server.ts', 'package-lock.json', 'something-new.ts']) expect(runs(f, 'ui/app.js'), f).toEqual(['sysbox.yml egress.sh'])
+  })
+  it('every runtime for the gateway, the runtimes and the Docker filter', () => {
+    for (const f of ['images/egress/entry.sh', 'services/egress/ping.ts', 'runtimes/kata.yaml', 'tests/egress.sh']) expect(runs(f), f).toEqual(ALL)
+    expect(runs('services/dockerFilter/p9mRules.ts')).toEqual([...ALL.slice(0, 2), 'sysbox.yml docker-filter.sh', ALL[2]])
+  })
+  it('the script of the part that changed, and a changed script itself', () => {
+    expect(runs('services/backup/scheduler.ts')).toEqual(['sysbox.yml backup.sh', 'sysbox.yml egress.sh'])
+    expect(runs('tests/archive.sh')).toEqual(['sysbox.yml archive.sh', 'sysbox.yml egress.sh'])
+    expect(runs('tests/egress-load.sh')).toEqual(['sysbox.yml egress.sh'])
+  })
+  it('names only scripts the workflow can run alone', () => {
+    const files = fs.readdirSync(path.join(root, 'tests')).map(f => `tests/${f}`)
+    const own = ['services/backup/x.ts', 'services/audit/x.ts', 'services/dockerFilter/x.ts', 'services/lock.ts', 'services/imageMigration.ts', 'templates/claude-code/x', 'services/qemuHost.ts', 'services/kataVersion.ts']
+    for (const [w, s] of pick([...files, ...own], on)) expect(scriptsIn(text(w)).has(s), `${w} ${s}`).toBe(true)
+  })
+  it('starts nothing for a fork, and puts no value of the pull request into the shell text', () => {
+    const wf = yaml.load(text('pr-e2e.yml')) as { jobs: { pick: { if: string; steps: Step[] } } }
+    expect(wf.jobs.pick.if).toContain('github.event.pull_request.head.repo.full_name == github.repository')
+    for (const s of wf.jobs.pick.steps) expect(s.run ?? '').not.toContain('${{')
   })
 })

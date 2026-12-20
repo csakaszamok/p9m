@@ -1,11 +1,14 @@
 name: Sysbox
+# A script run alone is named in the title: Weekly e2e does not take it for a full round
+run-name: "${{ inputs.only && format('Sysbox: {0}', inputs.only) || '' }}"
 
 # The sysbox runtime end to end on a Linux host: installs sysbox on the runner, starts the stack with
 # DEFAULT_RUNTIME=sysbox and runs a new sandbox, a VM sandbox (no Docker), the sleep/wake, archive, streaming, copy, export, Claude desktop session, audit log and backup scripts against it. A few minutes, but
 # before every release: a new sandbox that never started (0.16-0.18) passed every unit test.
 on:
-  # Nightly e2e starts it once a night on the newest release/* branch (and it can be run by hand there); a pull request
-  # runs it only with the e2e label, for a fix that cannot wait. The fast checks (CI) run on every push and pull request.
+  # Weekly e2e starts it once a week on the newest release/* branch (and it can be run by hand there); a pull request
+  # runs it whole only with the e2e label, for a fix that cannot wait, and else the scripts its changed files need
+  # (PR e2e). The fast checks (CI) run on every push and pull request.
   workflow_dispatch:
     inputs:
       only:
@@ -16,10 +19,11 @@ on:
     types: [opened, synchronize, reopened, labeled]
 
 # A new push to a pull request cancels the run still going for its older commit. A run that adding some other label
-# started (its job is skipped) has a group of its own, so it cancels nothing
+# started (its job is skipped) has a group of its own, so it cancels nothing. A script run alone has a group of its own
+# too: started again on the same branch, the older run is cancelled
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'e2e') && github.run_id || 'e2e' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'e2e') && github.run_id || inputs.only || 'e2e' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || inputs.only != '' }}
 
 env:
   HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}
@@ -42,7 +46,8 @@ jobs:
         # Four jobs, each on its own runner with its own stack, the scripts spread by how long each took there (no job
         # holds two of the long ones); one job when inputs.only names a script. backup.sh stays last in its job (it
         # turns backups on and changes .env)
-        shard: ${{ inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4]') }}
+        # egress.sh alone: two jobs, sysbox in one and sysbox-vm in the other
+        shard: ${{ inputs.only == 'egress.sh' && fromJSON('[1, 2]') || inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # A script named by hand must be one this workflow runs (and a plain file name): else no job would run anything
@@ -72,7 +77,15 @@ jobs:
           # The installer restarts dockerd and refuses to while containers run
           docker rm -f $(docker ps -aq) 2>/dev/null || true
           sudo apt-get update -q
-          sudo apt-get install -y -q jq "./$deb"
+          # Docker has failed to start after the install on a runner now and then: once more, after its logs. A second
+          # failure fails the step
+          if ! sudo apt-get install -y -q jq "./$deb"; then
+            sudo journalctl -u docker -u containerd --no-pager | tail -50 || true
+            sudo systemctl reset-failed docker containerd || true
+            sleep 10
+            sudo systemctl start containerd docker || true
+            sudo dpkg --configure -a
+          fi
           docker info --format '{{json .Runtimes}}' | jq -e 'has("sysbox-runc")'
 
       # The egress gateway's image, from this checkout, under the name Purgatorium gives its gateways (EGRESS_IMAGE)
@@ -206,8 +219,9 @@ jobs:
         # Alone (while a change is worked on): the empty template is enough; every one in the full round
         env:
           TEMPLATES: ${{ inputs.only == 'egress.sh' && 'empty' || '' }}
+          RUNTIMES: ${{ inputs.only != 'egress.sh' && 'sysbox sysbox-vm' || matrix.shard == 1 && 'sysbox' || 'sysbox-vm' }}
         timeout-minutes: 60
-        run: RUNTIMES="sysbox sysbox-vm" bash tests/egress.sh
+        run: bash tests/egress.sh
 
       # Only by hand (inputs.only), never in the shards: a measurement, not a test. N sandboxes with their gateways, then
       # the same with "No gateway"; the table it prints goes to the job's summary (docs/egress.md, Load)

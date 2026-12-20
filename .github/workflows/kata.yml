@@ -1,11 +1,14 @@
 name: Kata
+# A script run alone is named in the title: Weekly e2e does not take it for a full round
+run-name: "${{ inputs.only && format('Kata: {0}', inputs.only) || '' }}"
 
 # The kata runtime end to end on a Linux host with KVM: installs Kata with scripts/install-kata.sh (Cloud Hypervisor,
 # and QEMU as the fallback), starts the stack with DEFAULT_RUNTIME=kata and runs a new sandbox, the host hardening
 # checks and the end-to-end scripts against it. GitHub's ubuntu-24.04 runners expose /dev/kvm.
 on:
-  # Nightly e2e starts it once a night on the newest release/* branch (and it can be run by hand there); a pull request
-  # runs it only with the e2e label, for a fix that cannot wait. The fast checks (CI) run on every push and pull request.
+  # Weekly e2e starts it once a week on the newest release/* branch (and it can be run by hand there); a pull request
+  # runs it whole only with the e2e label, for a fix that cannot wait, and else the scripts its changed files need
+  # (PR e2e). The fast checks (CI) run on every push and pull request.
   workflow_dispatch:
     inputs:
       only:
@@ -16,10 +19,11 @@ on:
     types: [opened, synchronize, reopened, labeled]
 
 # A new push to a pull request cancels the run still going for its older commit. A run that adding some other label
-# started (its job is skipped) has a group of its own, so it cancels nothing
+# started (its job is skipped) has a group of its own, so it cancels nothing. A script run alone has a group of its own
+# too: started again on the same branch, the older run is cancelled
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'e2e') && github.run_id || 'e2e' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'e2e') && github.run_id || inputs.only || 'e2e' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || inputs.only != '' }}
 
 env:
   P9M_TOKEN: abc123
