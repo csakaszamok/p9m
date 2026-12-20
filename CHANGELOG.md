@@ -6,7 +6,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Fixed
 
-- **A gateway that could not be restarted after a change of mode (or of the never list) kept its old configuration** until its next start, and asking for the same mode again did nothing and gave no warning. Purgatorium now tries again every 20 seconds until it works, and also sees at its own start, at a sandbox's start and at any later change that the gateway started before its configuration was written. Every connection was decided by the new rules meanwhile too.
+- **A gateway that could not be restarted after a change of mode (or of the never list) kept its old configuration** until its next start, and asking for the same mode again did nothing and gave no warning. Purgatorium now tries again every 20 seconds until it works, and a mark in the sandbox's folder (`envoy.yaml.pending`, gone once the gateway is told) makes a sandbox's start, Purgatorium's own start and any later change try again too. Every connection was decided by the new rules meanwhile too.
 
 ## [0.23.5] - 2026-12-20
 

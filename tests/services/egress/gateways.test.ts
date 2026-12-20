@@ -9,7 +9,7 @@ vi.stubEnv('EGRESS_SETTINGS_FILE', path.join(root, 'egress.json'))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
 const restarted: string[] = []
-vi.mock('../../../services/docker', () => ({ restartIfRunning: async (n: string, startedBefore?: number) => { if (startedBefore === undefined) restarted.push(n) } }))
+vi.mock('../../../services/docker', () => ({ restartIfRunning: async (n: string) => { restarted.push(n) } }))
 
 const g = await import('../../../services/egress/gateways')
 const { applyMode, writeState } = await import('../../../services/executor/egressFiles')

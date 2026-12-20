@@ -25,7 +25,8 @@ export const serial = <T>(name: string, work: () => T | Promise<T>): Promise<T> 
 const RETRY_MS = 20_000
 const retrying = new Set<string>()
 
-/** Again every 20 seconds, in the sandbox's turn, until its gateway is told (by whatever told it) or it is gone. */
+/** Again every 20 seconds, in the sandbox's turn, until its gateway is told (by whatever told it) or it is gone. A
+ * sandbox made anew under its name meanwhile is told its own rules (applyMode reads them then), only if it needs them. */
 function retryLater(name: string): void {
   if (retrying.has(name)) return
   retrying.add(name)

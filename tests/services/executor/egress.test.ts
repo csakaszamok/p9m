@@ -19,7 +19,7 @@ vi.mock('node:os', async orig => {
   return { ...real, networkInterfaces, default: { ...real, networkInterfaces } }
 })
 const docker = vi.hoisted(() => ({
-  restartIfRunning: vi.fn(async (_c: string, _startedBefore?: number) => {}),
+  restartIfRunning: vi.fn(async (_c: string) => {}),
   execRun: vi.fn(async (_c: string, _cmd: string[], _o: unknown) => ({ code: 0, stdout: '', stderr: '' })),
   containerRunState: vi.fn(async (_c: string): Promise<{ running: boolean; startedAt: string } | null> => ({ running: true, startedAt: 's1' })),
 }))
@@ -176,15 +176,38 @@ describe('a gateway that could not be restarted', () => {
   beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}); vi.spyOn(console, 'log').mockImplementation(() => {}) })
   afterEach(() => { vi.useRealTimers(); vi.mocked(console.error).mockRestore(); vi.mocked(console.log).mockRestore() })
 
-  it('the same mode asked for again: told again, as long as it started before its file was written', async () => {
+  const mark = () => fs.existsSync(path.join(dir, 'envoy.yaml.pending'))
+  it('the same mode asked for again: told again; whatever the file times say, the mark decides', async () => {
     vi.useFakeTimers()
     fails()
     expect((await change(alice, { mode: { mode: 'monitor' } })).warning).toMatch(/docker is gone/)
-    const written = fs.statSync(path.join(dir, 'envoy.yaml')).mtimeMs
+    expect(mark()).toBe(true)
+    // A clock set back, a copy: the file's time says nothing
+    fs.utimesSync(path.join(dir, 'envoy.yaml'), new Date('2001-01-01'), new Date('2001-01-01'))
     expect(await change(alice, { mode: { mode: 'monitor' } })).toEqual({ expired: [] })
-    expect(docker.restartIfRunning.mock.calls).toEqual([['p9m-a-egress'], ['p9m-a-egress', written]])
+    expect([docker.restartIfRunning.mock.calls.length, mark()]).toEqual([2, false])
     await vi.advanceTimersByTimeAsync(20_000)
     expect(vi.getTimerCount()).toBe(0)
+    // Told: the same again asks nothing of Docker, also with a time in the future
+    fs.utimesSync(path.join(dir, 'envoy.yaml'), new Date('2099-01-01'), new Date('2099-01-01'))
+    await applyMode(A)
+    await change(alice, { mode: { mode: 'monitor' } })
+    expect(docker.restartIfRunning).toHaveBeenCalledTimes(2)
+  })
+  it('the mark outlasts Purgatorium: a later start of it, or of the sandbox, tells the gateway', async () => {
+    fails()
+    await change(alice, { mode: { mode: 'monitor' } })
+    vi.resetModules()
+    const again = await import('../../../services/executor/egressFiles')
+    await again.applyMode(A)
+    expect([docker.restartIfRunning.mock.calls.length, mark()]).toEqual([2, false])
+  })
+  it('a mark left by a write cut short (no restart yet): told at the next call', async () => {
+    await applyMode(A)
+    fs.writeFileSync(path.join(dir, 'envoy.yaml.pending'), '')
+    docker.restartIfRunning.mockClear()
+    await applyMode(A)
+    expect([docker.restartIfRunning.mock.calls.length, mark()]).toEqual([1, false])
   })
   it('is tried again by itself every 20 seconds until it works, then no more', async () => {
     vi.useFakeTimers()

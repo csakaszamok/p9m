@@ -50,13 +50,11 @@ export async function resolveHostSandboxesDir(): Promise<string> {
   return _hostSandboxesDir
 }
 
-/** Restart a container if it runs (startedBefore: only when it started before that, ms); a stopped or missing one is left as it is. */
-export async function restartIfRunning(name: string, startedBefore?: number): Promise<void> {
+/** Restart a container if it runs; a stopped or missing one is left as it is. */
+export async function restartIfRunning(name: string): Promise<void> {
   const c = docker.getContainer(name)
   try {
-    const { State } = await c.inspect()
-    if (!State.Running) return
-    if (startedBefore !== undefined && Date.parse(State.StartedAt) >= Math.floor(startedBefore)) return
+    if (!(await c.inspect()).State.Running) return
   } catch (err) {
     if ((err as { statusCode?: number }).statusCode === 404) return
     throw err

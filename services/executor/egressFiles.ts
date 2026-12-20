@@ -20,9 +20,13 @@ export function writeState(name: string, s: EgressState, now = Date.now()): void
   forgetState(name)
 }
 
+/** Beside envoy.yaml while its gateway may not have it yet: written before the file, gone once the gateway is told */
+export const ENVOY_PENDING = 'envoy.yaml.pending'
+
 /**
  * Writes the sandbox's envoy.yaml from its mode, and restarts its gateway if it runs on another: when the file changed,
- * or when the gateway started before the file was last written (a restart that failed then).
+ * or when an earlier restart did not finish (ENVOY_PENDING is there, also after Purgatorium was restarted). A gateway
+ * that does not run takes the file at its start.
  */
 export async function applyMode(name: string, ranges: ServerRanges = rangesStore.get()): Promise<void> {
   const dir = sandboxDir(name)
@@ -32,12 +36,15 @@ export async function applyMode(name: string, ranges: ServerRanges = rangesStore
   const p = policyBy(name, ranges)
   // In monitor mode what decide may still refuse by its address waits for the decision (carefulRanges, beside decide)
   const text = envoyConfig({ mode: p.mode, privateOpen: p.privateOpen, careful: carefulRanges(p) }, n.purgatorium)
-  const { restartIfRunning } = await import('../docker')
-  const gateway = `${name}-${GATEWAY_SERVICE}`
-  if (readSandboxFileIfAny(dir, ENVOY_FILE) === text) return restartIfRunning(gateway, fs.statSync(path.join(dir, ENVOY_FILE)).mtimeMs)
-  // A directory Docker made at its place for a start without it: the rename cannot replace it
-  clearEnvoyPlace(dir)
-  // Envoy runs as a plain user: readable by all, nothing secret in it
-  writeSandboxFileAtomic(dir, ENVOY_FILE, text, 0o644)
-  await restartIfRunning(gateway)
+  const pending = path.join(dir, ENVOY_PENDING)
+  if (readSandboxFileIfAny(dir, ENVOY_FILE) !== text) {
+    // First the mark: a Purgatorium stopped between the two still knows the gateway has not got it
+    writeSandboxFileAtomic(dir, ENVOY_PENDING, '', 0o644)
+    // A directory Docker made at its place for a start without it: the rename cannot replace it
+    clearEnvoyPlace(dir)
+    // Envoy runs as a plain user: readable by all, nothing secret in it
+    writeSandboxFileAtomic(dir, ENVOY_FILE, text, 0o644)
+  } else if (!fs.existsSync(pending)) return
+  await (await import('../docker')).restartIfRunning(`${name}-${GATEWAY_SERVICE}`)
+  fs.rmSync(pending, { force: true })
 }
