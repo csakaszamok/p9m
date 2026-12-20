@@ -13,7 +13,7 @@ vi.mock('../../../services/lockWatch', () => ({ lockWatch: { look: vi.fn(async (
 vi.mock('../../../services/wakeTimes', () => ({ recordWake: vi.fn((n: string, k: string, ms: number) => { calls.push(`time ${n} ${k} ${ms}`) }) }))
 const status: Record<string, string> = {}
 vi.mock('../../../services/docker', () => ({ getSandboxState: vi.fn(async (n: string) => (status[n] ? { name: n, status: status[n] } : null)) }))
-vi.mock('../../../services/deepSleep', () => ({ deepSleepNow: vi.fn(async (n: string) => { calls.push(`deep sleep ${n}`) }) }))
+vi.mock('../../../services/executor/takeDown', () => ({ deepSleepNow: vi.fn(async (n: string) => { calls.push(`deep sleep ${n}`) }), deepSleepIfDue: vi.fn() }))
 
 const { sandboxService } = await import('../../../services/sandbox')
 const { executor, systemCaller } = await import('../../../services/executor')

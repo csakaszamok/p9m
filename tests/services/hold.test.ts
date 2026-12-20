@@ -48,7 +48,7 @@ const { holdOf, holdSandbox, changeHold, wakeAfterHold, failHold, releaseHold, r
 const { composeUp, composeStart, composeCreate, composeUpService, composeStop, composeDown } = await import('../../services/compose')
 const { sandboxService } = await import('../../services/sandbox')
 const project = await import('../../services/project')
-const { deepSleepNow } = await import('../../services/deepSleep')
+const { deepSleepNow } = await import('../../services/executor/takeDown')
 const { wakeByHost, primeSablierSession } = await import('../../services/wake')
 const { getSandboxState } = await import('../../services/docker')
 const { stopHeld } = await import('../../services/backup/run')

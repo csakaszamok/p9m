@@ -1,6 +1,6 @@
 import { isAdminOwner } from '../allowlist'
 import { parseComposeText } from '../composeCache'
-import { takeDownNow } from '../deepSleep'
+import { takeDownNow } from '../executor/takeDown'
 import { measurementDone } from '../diskUsage'
 import { hostResources } from '../docker'
 import { formatDuration } from '../duration'

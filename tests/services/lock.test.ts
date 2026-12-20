@@ -51,7 +51,7 @@ const { holdOf, holdSandbox } = await import('../../services/hold')
 const { wakeByHost, primeSablierSession } = await import('../../services/wake')
 const { claimStart, startInProgress } = await import('../../services/startClaim')
 const project = await import('../../services/project')
-const { deepSleepNow } = await import('../../services/deepSleep')
+const { deepSleepNow } = await import('../../services/executor/takeDown')
 const { stopHeld } = await import('../../services/backup/run')
 const ADMIN = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
 
@@ -225,10 +225,12 @@ describe('putting a locked sandbox to sleep by hand', () => {
   it('Sleep: asleep at once, and its containers go, so that Sablier has nothing to start', async () => {
     live = [container('p9m-a', 'running')]
     setLock('p9m-a', 'u@x', 'user')
+    const { getSandboxState } = await import('../../services/docker')
+    vi.mocked(getSandboxState).mockResolvedValue({ name: 'p9m-a', status: 'exited' } as never)
     await sandboxService.stopSandbox(ADMIN, 'p9m-a')
     expect(lockOf('p9m-a')?.asleep).toBe(true)
-    live = [container('p9m-a')]
     await vi.waitFor(() => expect(docker.commands.some(c => c.endsWith(' down'))).toBe(true))
+    vi.mocked(getSandboxState).mockResolvedValue(null)
   })
   it('Deep sleep: asleep at once', async () => {
     live = [container('p9m-a', 'running')]

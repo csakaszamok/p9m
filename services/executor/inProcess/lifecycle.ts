@@ -7,7 +7,10 @@ const start: Handler<'sandbox.start'> = async (_caller, { name, sleep, unlessUnd
 const stop: Handler<'sandbox.stop'> = async (_caller, { name }) => (await ops()).stopSandbox(name)
 const restart: Handler<'sandbox.restart'> = async (_caller, { name }) => (await ops()).restartSandbox(name)
 const resume: Handler<'sandbox.resume'> = async (_caller, { name }) => (await ops()).resumeSandbox(name)
-const deepSleep: Handler<'sandbox.deepSleep'> = async (_caller, { name }) => (await import('../../deepSleep')).deepSleepNow(name)
+const deepSleep: Handler<'sandbox.deepSleep'> = async (_caller, { name, ifDue }) => {
+  const { deepSleepIfDue, deepSleepNow } = await import('../takeDown')
+  await (ifDue ? deepSleepIfDue(name) : deepSleepNow(name))
+}
 const wake: Handler<'sandbox.wake'> = async (_caller, { name }) => (await ops()).wakeSandbox(name)
 const wakeEnded: Handler<'sandbox.wakeEnded'> = async (_caller, { name }) => (await ops()).wakeEnded(name)
 

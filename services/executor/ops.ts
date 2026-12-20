@@ -81,7 +81,8 @@ export interface ExecutorOps {
   'sandbox.stop': { in: Named; out: void }
   'sandbox.restart': { in: Named; out: StartAnswer }
   'sandbox.resume': { in: Named; out: void }
-  'sandbox.deepSleep': { in: Named; out: void }
+  /** ifDue: the scheduler's, nothing unless its time has come (or its network is gone) */
+  'sandbox.deepSleep': { in: Named & { ifDue?: boolean }; out: void }
   'sandbox.create': { in: CreateArgs; out: CreatedSandbox }
   /** Its create is over: how long it took until its addresses answered (ms) */
   'sandbox.created': { in: Named & { ms: number }; out: void }
@@ -89,9 +90,12 @@ export interface ExecutorOps {
   'sandbox.remove': { in: Named & { archive: boolean }; out: Removed }
 
   // What the web's timers ask for
+  /** A locked one that sleeps: marked asleep, and its containers go, unless something is under way. enforced: it ran although it was marked */
   'timers.enforceLock': { in: Named; out: { enforced: boolean } }
-  'timers.startNeverSleeping': { in: Named; out: void }
-  'timers.restartCompanions': { in: Named; out: void }
+  /** Starts its frps, socat and egress gateway when they have been stopped for long; which of them were */
+  'timers.restartCompanions': { in: Named; out: { stopped: string[] } }
+  /** It started again: what the cleaning of its last stop freed is counted */
+  'timers.keepPrune': { in: Named; out: void }
 
   // Settings
   'sandbox.setLimits': { in: Named & { limits: Limits }; out: void }

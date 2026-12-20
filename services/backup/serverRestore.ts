@@ -1,7 +1,7 @@
 import http from 'node:http'
 import https from 'node:https'
 import { inactiveGrants, parseGrant } from '../appNames'
-import { takeDownNow } from '../deepSleep'
+import { takeDownNow } from '../executor/takeDown'
 import { hostResources } from '../docker'
 import { changeHold, failHold, holdSandbox, NOTHING_HELD, releaseHold } from '../hold'
 import { readMounts } from '../hostMounts'

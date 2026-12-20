@@ -6,6 +6,12 @@ const ADMIN = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
 const createSandbox = (rawName: string, innerStack = true, idleTimeout?: string, deepSleepAfter?: string, owner = 'admin', template?: string, runtime?: string, sshKeys?: string[], limits?: { cpus: number; memory: number }) =>
   sandboxService.createSandbox(ADMIN, { rawName, innerStack, idleTimeout, deepSleepAfter, owner, template, runtime, sshKeys, limits })
 
+// Real certificates, made once for the whole file: an RSA key takes a second or more, and what is in them is tls.test.ts's
+vi.mock('../../services/tls', async orig => {
+  const real = await orig<typeof import('../../services/tls')>()
+  let made: ReturnType<typeof real.generateCertBundle> | undefined
+  return { ...real, generateCertBundle: (...args: Parameters<typeof real.generateCertBundle>) => made ??= real.generateCertBundle(...args) }
+})
 vi.mock('../../services/docker', () => ({
   listManagedContainers: vi.fn().mockResolvedValue([]),
   resolveHostSandboxesDir: vi.fn().mockResolvedValue('/host/opt/sandboxes'),
@@ -1427,6 +1433,7 @@ describe('HTTPS routing in runtimes', () => {
     process.env.PUBLIC_URL = 'https://p9m.example.com'
     try {
       vi.mocked(listManagedContainers).mockResolvedValue([])
+      mockFetch.mockResolvedValue({ ok: true, json: async () => ({ proxies: [{ conf: { customDomains: ['sch1-portainer.lvh.me'] } }] }) })
       // the portainer template's before_script makes the URL; it only runs with the template's stack
       const r = await createSandbox('sch1', true, undefined, undefined, 'admin', 'portainer')
       expect(r.extras.portainer_url).toMatch(/^https:\/\/sch1-portainer\./)

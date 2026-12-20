@@ -1,7 +1,7 @@
 import { executor, systemCaller } from './executor'
 import type { SandboxState } from './executor/types'
 import { parseDuration } from './duration'
-import { asleepSince } from './deepSleep'
+import { asleepSince } from './deepSleepDue'
 
 const METRIC = 'sablier_session_expires_at_timestamp_seconds'
 const LINE = new RegExp(`^${METRIC}\\{([^}]*)\\}\\s+(\\S+)`)
