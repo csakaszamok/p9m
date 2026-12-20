@@ -1,0 +1,46 @@
+name: PR e2e
+
+# The end-to-end runs a pull request's change needs, by its files (tests/e2e-pick.mjs): none for documentation and the
+# web UI; tests/egress.sh on sysbox for the rest, on kata and qemu too when the gateway, the networks, a runtime or the
+# Docker filter changed; and the script of the part that changed. Each is started on the branch as a run of its own
+# (Sysbox, Kata, QEMU, with "only"). The full round is the nightly one, and the e2e label's.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+# Starting a workflow_dispatch run needs actions: write
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+
+jobs:
+  pick:
+    # A fork's token may start nothing; with the e2e label the full round runs already
+    if: github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.labels.*.name, 'e2e')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start what the changed files need
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          # A renamed file counts under both names
+          gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/files"
+          node tests/e2e-pick.mjs < "$RUNNER_TEMP/files" > "$RUNNER_TEMP/runs"
+          [ -s "$RUNNER_TEMP/runs" ] || echo "No end-to-end run needed" | tee -a "$GITHUB_STEP_SUMMARY"
+          while read -r wf script; do
+            gh workflow run "$wf" --repo "$REPO" --ref "$BRANCH" -f "only=$script" < /dev/null
+            echo "- $wf: $script" | tee -a "$GITHUB_STEP_SUMMARY"
+          done < "$RUNNER_TEMP/runs"
