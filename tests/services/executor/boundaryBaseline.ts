@@ -3,10 +3,6 @@
  * When both lists are empty, the executor can be a process of its own.
  */
 export const WEB_BASELINE: string[] = [
-  'routes/backups/POST.ts -> services/backup/requests.ts',
-  'routes/sandboxes/[name]/backups/POST.ts -> services/backup/requests.ts',
-  'routes/sandboxes/[name]/backups/PUT.ts -> services/backup/requests.ts',
-  'routes/sandboxes/[name]/backups/[id]/restore/POST.ts -> services/backup/requests.ts',
   'server.ts -> services/appsDomainMigration.ts',
   'server.ts -> services/backup/run.ts',
   'server.ts -> services/backup/scheduler.ts',
@@ -22,12 +18,6 @@ export const WEB_BASELINE: string[] = [
   'server.ts -> services/uploadTimeoutMigration.ts',
   'server.ts -> services/usageSampler.ts',
   'services/backup/state.ts -> services/sandboxFs.ts#writeSandboxFileAtomic',
-  'services/backup/view.ts -> services/backup/requests.ts',
-  'services/backup/view.ts -> services/backup/upkeep.ts',
-  'services/backup/view.ts -> services/removing.ts',
-  'services/backup/words.ts -> services/backup/requests.ts',
-  'services/backup/words.ts -> services/backup/run.ts',
-  'services/backup/words.ts -> services/backup/scheduler.ts',
   'services/diskUsage.ts -> services/dockerClient.ts',
   'services/diskUsage.ts -> services/executor/busy.ts',
   'services/hold.ts -> services/sandboxFs.ts#writeSandboxFileAtomic',
@@ -35,8 +25,6 @@ export const WEB_BASELINE: string[] = [
   'services/lock.ts -> services/sandboxFs.ts#writeSandboxFileAtomic',
   'services/summary.ts -> services/diskUsage.ts#*',
   'services/summary.ts -> services/resourceSettings.ts#*',
-  'services/ui/backupsPage.ts -> services/backup/requests.ts',
-  'services/ui/backupsPage.ts -> services/removing.ts',
   'services/wake.ts -> services/executor/busy.ts',
 ]
 
@@ -50,6 +38,8 @@ export const EXECUTOR_BASELINE: string[] = [
   'services/sandbox.ts -> services/appLinks.ts',
   'services/sandbox.ts -> services/egress/seen.ts',
   'services/sandbox.ts -> services/tokens.ts',
+  'services/sandboxCreate.ts -> services/tokens.ts',
+  'services/sandboxCreate.ts -> services/ui/activatePage.ts',
   'services/sandboxKeys.ts -> services/tokens.ts',
   'services/sandboxView.ts -> services/appLinks.ts',
   'services/sleepSession.ts -> services/wake.ts',

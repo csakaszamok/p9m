@@ -1,18 +1,13 @@
 // The page where the owners of sandboxes manage their backups (GET and POST /backups)
 import type { Session } from '../session'
 import { cookieHeader, getCookie, signValue, verifyValue } from '../session'
-import { deletedFor, sandboxesFor, type Actor } from '../backup/access'
 import { signNext } from '../appAccess/sign'
 import { NEXT_COOKIE } from '../appAccess/start'
-import { hideRepository, type BackupConfig } from '../backup/config'
-import { beingMade, restoreFailed, underWay } from '../backup/requests'
 import { DAYS, describe, simple, type Schedule } from '../backup/schedule'
-import { backupState, storedOf, type BackupEntry, type BackupState, type DeletedSandbox } from '../backup/state'
-import { holdOf } from '../hold'
-import { mountsOf } from '../hostMounts'
-import { isQemu } from '../backup/access'
-import { isRemoving } from '../removing'
-import { AS_NEW_TEXT, beingMadeText, DAMAGED, doing, entryNote, failedText, FOREIGN_TEXT, KEPT_TEXT, lastText, NOT_BACKED_UP, QEMU_NO_BACKUPS, restoreText, shortName, sizeText, storedText, TURN_ON_TEXT, type Words } from '../backup/words'
+import { storedOf, type BackupEntry, type BackupState } from '../backup/state'
+import type { PageDeleted, PageSandbox } from '../backup/view'
+import { executor } from '../executor'
+import { AS_NEW_TEXT, beingMadeText, DAMAGED, entryNote, failedText, FOREIGN_TEXT, KEPT_TEXT, lastText, NOT_BACKED_UP, QEMU_NO_BACKUPS, restoreText, shortName, sizeText, storedText, TURN_ON_TEXT, type Words } from '../backup/words'
 import { aboutFoot } from './aboutFoot'
 import { activatePage } from './activatePage'
 import { brandTitle, faviconTag, logoImg, titleSuffix } from './brand'
@@ -43,7 +38,7 @@ function noteIn(req: Request, sub: string): Note | null {
   return { text: v.note, refused: v.refused === true }
 }
 
-// ---- Parts of it. Whatever comes from a file is escaped
+// ---- Parts of it, from what the executor tells (backup.page): whatever comes from a file is escaped
 
 export { shortName }
 
@@ -110,7 +105,7 @@ function storedLine(backups: BackupEntry[]): string {
 
 
 const doingLine = (what: string) => `<p><span class="status starting" data-doing>${what}</span></p>`
-const makingLines = (backupId: string, owner: string, w: Words) => beingMade(backupId, owner).map(n => doingLine(beingMadeText(n, w))).join('')
+const makingLines = (names: string[], w: Words) => names.map(n => doingLine(beingMadeText(n, w))).join('')
 
 // ---- A sandbox
 
@@ -129,11 +124,13 @@ function stateHead(name: string, state: BackupState | null): string {
     <details class="bk-more"><summary>${on ? 'Change…' : 'Turn on…'}</summary><div class="bk-form">${whenForm(name, state)}${off}</div></details>`
 }
 
-function sandboxPart(name: string, owner: string, w: Words): string {
-  if (isRemoving(name)) return section(name, '', '<p class="muted">Being deleted</p>')
-  const state = backupState(name), hold = holdOf(name), failed = restoreFailed(name), what = doing(name)
+function sandboxPart(part: PageSandbox, w: Words): string {
+  const { name } = part
+  if ('removing' in part) return section(name, '', '<p class="muted">Being deleted</p>')
+  if ('damaged' in part) return section(name, '', warning(`${DAMAGED}. Ask the administrator.`))
   // No form: nothing can be turned on, made or restored in place (as new, from a backup of another, is on the deleted ones' part)
-  if (isQemu(name)) return section(name, '<span class="bk-state">Off</span>', `<p class="muted">${QEMU_NO_BACKUPS}</p>`)
+  if ('qemu' in part) return section(name, '<span class="bk-state">Off</span>', `<p class="muted">${QEMU_NO_BACKUPS}</p>`)
+  const { state, hold, failed, doing: what } = part
   const lines = [what ? doingLine(what) : '']
   // A new one, made from a backup
   if (!state && hold?.reason === 'restore') {
@@ -141,25 +138,25 @@ function sandboxPart(name: string, owner: string, w: Words): string {
     return section(name, '', lines.join(''))
   }
   if (failed) lines.push(warning(failedText(false, hold, w)))
-  if (mountsOf(name).length) lines.push(`<p class="muted">${NOT_BACKED_UP}</p>`)
+  if (part.mounts) lines.push(`<p class="muted">${NOT_BACKED_UP}</p>`)
   if (state?.foreign) lines.push(`<p class="muted">${FOREIGN_TEXT}</p>`)
   if (state) {
-    const free = underWay(name) === null
+    const { free } = part
     const now = free && !hold && !state.foreign ? form({ sandbox: name, do: 'now' }, '<button>Back up now</button>') : ''
     const inPlace = state.foreign && !failed ? null : name
     const entries = state.backups.map(b => entryRow(b, free ? restoreForms({ sandbox: name }, b, inPlace, failed) : '', failed ? hold?.safety : undefined))
-    lines.push(makingLines(state.backupId, owner, w), row('Last', lastText(state, w), now))
+    lines.push(makingLines(part.beingMade, w), row('Last', lastText(state, w), now))
     if (entries.length) lines.push(row('Backups', `<ul>${entries.join('')}</ul>`))
     if (state.lastRestore) lines.push(row('Restore', restoreText(state.lastRestore, w)))
   }
   return section(name, stateHead(name, state), lines.join('\n  '))
 }
 
-function deletedPart(d: DeletedSandbox, { keepDeletedMs }: BackupConfig, w: Words): string {
+function deletedPart(d: PageDeleted, keepDeletedMs: number, w: Words): string {
   const until = Date.parse(d.deletedAt) + keepDeletedMs
   const entries = d.backups.map(b => entryRow(b, restoreForms({ deleted: d.backupId }, b, null)))
   return section(d.name, `<span class="muted">Deleted ${time(d.deletedAt)}${isNaN(until) ? '' : `, its backups are kept until ${time(until)}`}</span>${storedLine(d.backups)}`, [
-    makingLines(d.backupId, d.owner, w),
+    makingLines(d.beingMade, w),
     row('Backups', `<ul>${entries.join('')}</ul>`),
     d.lastRestore ? row('Restore', restoreText(d.lastRestore, w)) : '',
   ].join('\n  '))
@@ -173,17 +170,14 @@ function partOrProblem(name: string, part: () => string): string {
   }
 }
 
-export function backupsPage(req: Request, session: Session, config: BackupConfig): Response {
-  const actor: Actor = { kind: 'session', sub: session.sub }
-  const w = htmlWords(s => escapeHtml(hideRepository(String(s), config)))
-  const live = sandboxesFor(actor).sort((a, b) => a.name < b.name ? -1 : 1)
-  const ids = new Set(live.map(({ name }) => { try { return backupState(name)?.backupId } catch { return undefined } }))
-  let deleted = ''
-  try { deleted = deletedFor(actor).filter(d => !ids.has(d.backupId)).map(d => partOrProblem(d.name, () => deletedPart(d, config, w))).join('\n') } catch (err) {
-    console.error('[backup] the Backups page:', err instanceof Error ? err.message : err)
-    deleted = warning('The backups of deleted sandboxes cannot be told. Ask the administrator.')
-  }
-  const list = `${live.map(e => partOrProblem(e.name, () => sandboxPart(e.name, e.owner, w))).join('\n') || '<p class="muted">You have no sandboxes.</p>'}
+/** keepDeletedMs: how long a deleted sandbox's backups are kept (backup.config) */
+export async function backupsPage(req: Request, session: Session, keepDeletedMs: number): Promise<Response> {
+  // restic's messages come without where the storage is: escaped only
+  const w = htmlWords(s => escapeHtml(String(s)))
+  const page = await executor().call({ sub: session.sub, role: session.role, via: 'session' }, 'backup.page', {})
+  const deleted = page.deleted === null ? warning('The backups of deleted sandboxes cannot be told. Ask the administrator.')
+    : page.deleted.map(d => partOrProblem(d.name, () => deletedPart(d, keepDeletedMs, w))).join('\n')
+  const list = `${page.sandboxes.map(e => partOrProblem(e.name, () => sandboxPart(e, w))).join('\n') || '<p class="muted">You have no sandboxes.</p>'}
 ${deleted && `<h2 class="bk-deleted">Deleted sandboxes</h2>\n${deleted}`}`
   const note = noteIn(req, session.sub)
   const name = brandTitle()

@@ -1,7 +1,6 @@
 import { requirePrincipal } from '../../../../services/principal'
-import { backupConfig } from '../../../../services/backup/config'
-import { askBackup } from '../../../../services/backup/requests'
-import { refusedAnswer } from '../../../../services/backup/view'
+import { refusedAnswer } from '../../../../services/backup/answer'
+import { executor } from '../../../../services/executor'
 import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
@@ -23,10 +22,10 @@ export const openapi = {
 export default audited('POST sandboxes/[name]/backups', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
-  if (!backupConfig()) return Response.json({ error: 'Not found' }, { status: 404 })
+  if (!await executor().call(p, 'backup.config', {})) return Response.json({ error: 'Not found' }, { status: 404 })
   const name = new URL(req.url).pathname.split('/')[2]
   try {
-    askBackup({ kind: 'principal', p }, name)
+    await executor().call(p, 'backup.run', { name })
     return Response.json({ name }, { status: 202 })
   } catch (err) { return refusedAnswer(err, 'POST /sandboxes/:name/backups') }
 })

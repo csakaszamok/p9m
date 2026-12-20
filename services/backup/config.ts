@@ -53,6 +53,11 @@ export function backupConfig(env: NodeJS.ProcessEnv = process.env, readFile: (p:
   }
 }
 
+/** What the web may know of the settings: the repository without a user or password in it, how long a deleted one's are kept. */
+export function publicConfig({ repository, keepDeletedMs }: Pick<BackupConfig, 'repository' | 'keepDeletedMs'>): { repository: string; keepDeletedMs: number } {
+  return { repository: repository.replace(/^((?:\w+:)?\w+:\/\/)[^/@]*@/, '$1'), keepDeletedMs }
+}
+
 const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** A message as a sandbox's owner may read it: where the storage is (an address, a bucket) is the admin's to know. */

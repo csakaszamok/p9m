@@ -4,8 +4,6 @@ import { sleepTimesMany } from '../../services/sleepTimes'
 import { sleepSettingsOf } from '../../services/sleepSettings'
 import { limitsOf } from '../../services/resourceSettings'
 import { executor } from '../../services/executor'
-import { backupConfig } from '../../services/backup/config'
-import { backupBrief, saidFor } from '../../services/backup/view'
 import { lockView } from '../../services/lock'
 import { egressBrief } from '../../services/egress/view'
 import { audited } from '../../services/audit/audited'
@@ -30,9 +28,9 @@ export default audited('GET sandboxes', async (req: Request): Promise<Response> 
   const names = rows.map(s => s.name)
   const [usage, disk] = await Promise.all([executor().call(p, 'sandbox.usage', { names }), executor().call(p, 'sandbox.disk', { names })])
   // Backups off on the server: no field at all
-  const config = backupConfig(), said = config && saidFor(p, config)
+  const briefs = await executor().call(p, 'backup.config', {}) ? new Map(await Promise.all(names.map(async n => [n, await executor().call(p, 'backup.brief', { name: n })] as const))) : null
   const locked = (name: string) => { const lock = lockView(name, p); return lock ? { locked: lock } : {} }
   const egress = (name: string) => { const e = egressBrief(name); return e ? { egress: e } : {} }
   const wake = (name: string) => { const w = wakeTimesOf(name); return w ? { wake_s: w } : {} }
-  return Response.json(rows.map(s => ({ ...s, ...locked(s.name), ...egress(s.name), ...wake(s.name), ...times.get(s.name), idle_timeout: sleepSettingsOf(s.name).idle_timeout ?? null, limits: limitsOf(s.name), disk: disk[s.name], usage: s.status === 'running' ? usage[s.name] : null, ...(said ? { backup: backupBrief(s.name, said) } : {}) })))
+  return Response.json(rows.map(s => ({ ...s, ...locked(s.name), ...egress(s.name), ...wake(s.name), ...times.get(s.name), idle_timeout: sleepSettingsOf(s.name).idle_timeout ?? null, limits: limitsOf(s.name), disk: disk[s.name], usage: s.status === 'running' ? usage[s.name] : null, ...(briefs ? { backup: briefs.get(s.name) } : {}) })))
 })

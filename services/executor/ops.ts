@@ -1,8 +1,7 @@
 import type { EventInput } from '../audit/event'
-import type { Actor as BackupActor } from '../backup/access'
 import type { RestoreWay } from '../backup/requests'
 import type { Schedule } from '../backup/schedule'
-import type { backupOverview, backupView, BackupBrief } from '../backup/view'
+import type { BackupPage, backupOverview, backupView, BackupBrief } from '../backup/view'
 import type { ClaudeLogin } from '../claudeLogin'
 import type { CopyConsent, CopyRecord } from '../copyConsent'
 import type { DeclaredPort } from '../declaredPorts'
@@ -159,13 +158,20 @@ export interface ExecutorOps {
   'egress.applyAll': { in: None; out: Array<{ sandbox: string; error: string }> }
 
   // Backups
+  // Who asks is the caller alone. page: on the owners' Backups page (a browser session), where each has only their own,
+  // the admin too; else as the API allows it. A refusal is a RefusedError (services/backup/access.ts)
+  /** null: backups are off on the server */
   'backup.config': { in: None; out: PublicBackupConfig | null }
-  'backup.view': { in: Named & { actor: BackupActor & { kind: 'principal' } }; out: ReturnType<typeof backupView> }
-  'backup.brief': { in: Named & { actor: BackupActor & { kind: 'principal' } }; out: BackupBrief }
-  'backup.overview': { in: { actor: BackupActor }; out: ReturnType<typeof backupOverview> }
-  'backup.setSchedule': { in: Named & { actor: BackupActor; schedule: Schedule | null }; out: void }
-  'backup.run': { in: Named & { actor: BackupActor }; out: void }
-  'backup.restore': { in: { actor: BackupActor; of: { sandbox: string } | { backupId: string }; entryId: string; way: RestoreWay }; out: { name: string } }
+  'backup.view': { in: Named; out: ReturnType<typeof backupView> }
+  'backup.brief': { in: Named; out: BackupBrief }
+  /** The admin's only */
+  'backup.overview': { in: None; out: ReturnType<typeof backupOverview> }
+  /** The owners' Backups page: what it shows of the caller's sandboxes, restic's messages without where the storage is */
+  'backup.page': { in: None; out: BackupPage }
+  /** schedule: on, from now on; null: off. The schedule it has then */
+  'backup.setSchedule': { in: Named & { schedule: Schedule | null; page?: true }; out: Schedule | null }
+  'backup.run': { in: Named & { page?: true }; out: void }
+  'backup.restore': { in: { of: { sandbox: string } | { backupId: string }; entryId: string; way: RestoreWay; page?: true }; out: { name: string } }
 
   // The audit log
   'audit.drain': { in: { after: AuditCursor }; out: AuditCursor & { events: EventInput[] } }

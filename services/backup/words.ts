@@ -1,9 +1,7 @@
-// The words of a sandbox's backups, for the owners' page (ui/backupsPage.ts) and the API (view.ts), so that both say the same
+// The words of a sandbox's backups, for the owners' page (ui/backupsPage.ts) and the API (view.ts), so that both say the
+// same. Words only: what is being done with a sandbox is view.ts's to tell (doing)
 import type { Hold } from '../hold'
 import { rawNameOf } from '../naming'
-import { underWay } from './requests'
-import { jobOf } from './run'
-import { askedOf } from './scheduler'
 import type { BackupEntry, BackupState, RestoreResult } from './state'
 
 const HOUR = 3_600_000
@@ -75,14 +73,3 @@ export function failedText(made: boolean, hold: Pick<Hold, 'failed'> | null, { s
 }
 
 export const beingMadeText = (name: string, w: Pick<Words, 'name'>) => `Being restored as ${w.name(name)}`
-
-/** What is being done with it; null: nothing. */
-export function doing(name: string): string | null {
-  const job = jobOf(name), asked = askedOf(name)
-  if (job === 'restore') return 'Being restored'
-  if (asked === 'restore') return 'Waiting for its turn to be restored'
-  if (job === 'stopped') return 'Being backed up'
-  if (job === 'ahead') return asked ? 'Being backed up: most of it is uploaded first, while it still runs' : 'Uploading for the next backup, while it runs'
-  // Held for a backup that was cut off, until it is started again
-  return asked ? 'Waiting for its turn to be backed up' : underWay(name) ? 'Being backed up' : null
-}

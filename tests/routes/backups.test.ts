@@ -147,11 +147,11 @@ describe('who gets the page', () => {
     expect(backupState('p9m-shop')).toMatchObject({ enabled: true, schedule: { cron: '0 3 * * *' } })
   })
   it('without BACKUP_REPOSITORY: no page, and no link to it', async () => {
-    expect(await headlessPage(ANN).text()).toContain('href="/backups"')
+    expect(await headlessPage(ANN, true).text()).toContain('href="/backups"')
     vi.stubEnv('BACKUP_REPOSITORY', '')
     expect([await page(), await page(null), await send(OFF), await send(OFF, null)].map(r => r.status)).toEqual([404, 404, 404, 404])
     expect(backupState('p9m-shop')!.enabled).toBe(true)
-    expect(await headlessPage(ANN).text()).not.toMatch(/backups/i)
+    expect(await headlessPage(ANN, false).text()).not.toMatch(/backups/i)
   })
   it('cannot be framed, or kept', async () => {
     const res = await page()
