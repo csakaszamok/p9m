@@ -166,14 +166,17 @@ export interface BackupPage { sandboxes: PageSandbox[]; deleted: PageDeleted[] |
 const hidden = <T extends { message?: string }>(r: T | undefined, said: (s: string) => string): T | undefined =>
   r?.message ? { ...r, message: said(r.message) } : r
 
-/** One sandbox; damaged when what it noted cannot be read. */
+/** One sandbox; damaged when anything of it cannot be told: the others are shown all the same. */
 function pagePart(name: string, owner: string, said: (s: string) => string): PageSandbox {
-  if (isRemoving(name)) return { name, owner, removing: true }
-  let state: BackupState | null
-  try { state = backupState(name) } catch (err) {
+  try { return partOf(name, owner, said) } catch (err) {
     console.error(`[backup] ${name} on the Backups page:`, err instanceof Error ? err.message : err)
     return { name, owner, damaged: true }
   }
+}
+
+function partOf(name: string, owner: string, said: (s: string) => string): PageSandbox {
+  if (isRemoving(name)) return { name, owner, removing: true }
+  const state = backupState(name)
   if (isQemu(name)) return { name, owner, qemu: true }
   const h = holdOf(name)
   return {

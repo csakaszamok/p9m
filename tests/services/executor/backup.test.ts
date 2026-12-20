@@ -61,16 +61,9 @@ beforeEach(() => {
 })
 
 describe('the backup settings', () => {
-  it('the web gets the repository without its user and password, and how long deleted ones are kept; never the password', async () => {
+  it('the web learns that they are on and how long deleted ones are kept: not the password, nor where the storage is', async () => {
     const answers = [await ex.call(admin, 'backup.config', {}), await ex.call(system, 'backup.config', {})]
-    expect(answers[0]).toEqual({ repository: 'rest:https://store.example.net:8000/p9m', keepDeletedMs: 30 * 24 * 3600_000 })
-    expect(JSON.stringify(answers)).not.toMatch(/hunter2|s3cret|backup-user/)
-  })
-  it('other forms of the repository keep what is not a secret', async () => {
-    const { publicConfig } = await import('../../../services/backup/config')
-    const of = (repository: string) => publicConfig({ repository, keepDeletedMs: 1 }).repository
-    expect([of('s3:https://s3.example.com/bucket'), of('sftp:user@host:/srv/restic'), of('/srv/restic'), of('rest:http://u:p@h/')])
-      .toEqual(['s3:https://s3.example.com/bucket', 'sftp:user@host:/srv/restic', '/srv/restic', 'rest:http://h/'])
+    expect(answers).toEqual([{ keepDeletedMs: 30 * 24 * 3600_000 }, { keepDeletedMs: 30 * 24 * 3600_000 }])
   })
   it('off on the server: null, and every other op refuses with OFF', async () => {
     vi.stubEnv('BACKUP_PASSWORD', '')
@@ -130,6 +123,11 @@ describe('where the storage is stays the admin\'s', () => {
     expect(page.deleted).toMatchObject([{ name: 'p9m-old', backupId: 'gone-id' }])
     expect(JSON.stringify(page)).toContain('connection refused')
     expect(JSON.stringify(page)).not.toMatch(/store\.example|10\.1\.2\.3|s3cret|hunter2/)
+  })
+  it('one that cannot be told at all (its jobs neither) is damaged; the others go on', async () => {
+    make('p9m-zed')
+    run.jobOf.mockImplementation(n => { if (n === 'p9m-zed') throw new Error('no answer'); return null })
+    expect((await ex.call(annSession, 'backup.page', {})).sandboxes).toMatchObject([{ name: 'p9m-shop', doing: null }, { name: 'p9m-zed', damaged: true }])
   })
   it('one whose notes are damaged is shown as such; the others go on', async () => {
     make('p9m-zed')

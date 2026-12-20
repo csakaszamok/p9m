@@ -54,8 +54,8 @@ export type PingSet =
 /** The server's own ranges and the admin's limits, which the web works out (it has the networks and the settings); closed: they cannot be read */
 export interface ServerRanges { never: string[]; hostRanges: string[]; closed: boolean; newMode: 'block' | 'monitor'; ownersMayMonitor: boolean }
 
-/** The backup settings the web may see: no password, no storage credentials; the repository without them too */
-export interface PublicBackupConfig { repository: string; keepDeletedMs: number }
+/** What the web knows of the backup settings: that they are on, and how long a deleted sandbox's are kept. Not where the storage is */
+export interface PublicBackupConfig { keepDeletedMs: number }
 
 /** Where the audit drain is: the executor's start, and the last event read of it */
 export interface AuditCursor { boot: string; seq: number }

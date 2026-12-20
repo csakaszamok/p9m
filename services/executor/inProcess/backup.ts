@@ -28,7 +28,7 @@ async function actorOf(caller: Caller, page?: true): Promise<Actor> {
 
 const config: Handler<'backup.config'> = async () => {
   const c = await settings()
-  return c && (await import('../../backup/config')).publicConfig(c)
+  return c && { keepDeletedMs: c.keepDeletedMs }
 }
 
 const view: Handler<'backup.view'> = async (caller, { name }) => {
