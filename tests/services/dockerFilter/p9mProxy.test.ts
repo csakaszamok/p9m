@@ -10,7 +10,7 @@ import { startFilter } from '../../../services/dockerFilter/proxy'
 import { dockerHost, mountRootsOf, backupFolderOf, selfId } from '../../../services/dockerFilter/p9mHost'
 import { modeOf, decide, type Mode } from '../../../services/dockerFilter/p9mProxy'
 import { REGISTRY_GC, type Host } from '../../../services/dockerFilter/p9mRules'
-import { DROPPED_READ, EGRESS_IMAGE } from '../../../services/egress/image'
+import { DROPPED_READ, EGRESS_IMAGE, PING_FLUSH, pingAdd, pingDelete } from '../../../services/egress/image'
 
 const WIN = process.platform === 'win32'
 const sock = (name: string) => {
@@ -44,6 +44,9 @@ const EXECS: Record<string, unknown> = {
   'registry-shell': { ID: ID('4'), ContainerID: ID('d'), ProcessConfig: { entrypoint: 'sh', arguments: [] } },
   read: { ID: ID('7'), ContainerID: ID('f'), ProcessConfig: { entrypoint: DROPPED_READ[0], arguments: DROPPED_READ.slice(1) } },
   'gateway-shell': { ID: ID('8'), ContainerID: ID('f'), ProcessConfig: { entrypoint: 'sh', arguments: [] } },
+  'ping-add': { ID: ID('9'), ContainerID: ID('f'), ProcessConfig: { entrypoint: 'nft', arguments: pingAdd('1.1.1.1', 3600).slice(1) } },
+  // An exec made around the filter: its words are read again at its start
+  'ping-flush-ruleset': { ID: ID('6'), ContainerID: ID('f'), ProcessConfig: { entrypoint: 'nft', arguments: ['flush', 'ruleset'] } },
 }
 for (const c of Object.values({ ...CONTAINERS })) CONTAINERS[c.Id] ??= c
 for (const e of Object.values({ ...EXECS })) EXECS[(e as { ID: string }).ID] ??= e
@@ -325,6 +328,39 @@ describe('p9m socket: whose container, volume, network', () => {
     await decide({ upstream: docker.at, host: fakeHost(), mode: 'enforce', log: () => {} }, 'POST', '/containers/p9m-abc/attach?stream=1', null)
     expect((await call(f.at, 'POST', '/containers/p9m-abc-egress/restart')).status).toBe(200)
     expect(docker.seen.map(s => `${s.method} ${s.url}`)).toEqual([`POST /containers/${ID('f')}/restart`])
+  })
+
+  it('ping into a gateway: only the exact add, delete and flush of the ping set, one address, a plain timeout', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    const exec = (Cmd: unknown, more: Record<string, unknown> = {}) => call(f.at, 'POST', '/containers/p9m-abc-egress/exec', { Cmd, AttachStdout: true, AttachStderr: true, ...more })
+    for (const cmd of [pingAdd('1.1.1.1'), pingAdd('1.1.1.1', 3600), pingDelete('203.0.113.9'), PING_FLUSH]) {
+      expect((await exec(cmd)).status, cmd.join(' ')).toBe(200)
+    }
+    expect(docker.seen).toHaveLength(4)
+    docker.seen.length = 0
+    const add = pingAdd('1.1.1.1', 3600)
+    const word = (i: number, w: string) => add.map((x, j) => (j === i ? w : x))
+    const bypasses: Array<[unknown, Record<string, unknown>?]> = [
+      [[...add, 'x']], [add.slice(0, -1)], [add.join(' ')], [PING_FLUSH.join(' ')], [['sh', '-c', add.join(' ')]],
+      [[...add, ';', 'nft', 'flush', 'ruleset']], [word(7, '1.1.1.1;')], [word(7, '1.1.1.1\nflush ruleset')], [word(7, '1.1.1.1 }; flush ruleset; {')],
+      [word(7, '$(id)')], [word(7, '`id`')], [word(7, '1.1.1.1,8.8.8.8')], [word(7, '1.1.1.0/24')], [word(7, '0.0.0.0/0')], [word(7, '::1')],
+      [word(7, '2606:4700::1111')], [word(7, '01.1.1.1')], [word(7, '1.1.1.256')], [word(7, '1.1.1')], [word(9, '0s')], [word(9, '3600')],
+      [word(9, '1h')], [word(9, '999999s')], [word(5, 'dropped')], [word(4, 'filter')], [word(3, 'ip')], [word(1, 'replace')],
+      [['nft', 'flush', 'ruleset']], [['nft', 'delete', 'table', 'inet', 'egress']], [['nft', 'flush', 'set', 'inet', 'egress', 'dropped']],
+      [['nft', 'add', 'rule', 'inet', 'egress', 'through', 'accept']], [['nft', '-f', '/tmp/x']],
+      [add, { Env: ['A=b'] }], [add, { User: '0' }], [add, { WorkingDir: '/tmp' }], [add, { Privileged: true }], [add, { AttachStdin: true }],
+      [add, { Tty: true }], [add, { Entrypoint: ['sh'] }],
+    ]
+    for (const [cmd, more] of bypasses) expect((await exec(cmd, more)).status, JSON.stringify([cmd, more])).toBe(403)
+    expect(docker.seen).toEqual([])
+    // At its start too: an exec in a gateway made some other way runs only when its words are one of these
+    expect((await call(f.at, 'POST', '/exec/ping-add/start', { Detach: true })).status).toBe(200)
+    expect((await call(f.at, 'POST', '/exec/ping-flush-ruleset/start', { Detach: true })).status).toBe(403)
+    expect(docker.seen.map(s => `${s.method} ${s.url}`)).toEqual([`POST /exec/${ID('9')}/start`])
+    // Never into another container as a gateway's command: the sandbox's own exec rules apply there
+    docker.seen.length = 0
+    expect((await call(f.at, 'POST', '/containers/p9m-abc-fake/exec', { Cmd: add })).status).toBe(200)
   })
 })
 

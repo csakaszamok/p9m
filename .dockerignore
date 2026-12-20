@@ -7,3 +7,4 @@ tests
 .git
 .codex-temp
 *.md
+.claudecode-temp

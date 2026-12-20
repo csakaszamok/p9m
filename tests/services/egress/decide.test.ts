@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { decide, decideName, carefulRanges, targetAllowed, type Policy, type Entry, type Connection } from '../../../services/egress/decide'
+import { decide, decideName, pingName, carefulRanges, targetAllowed, pingUntil, pingAddressOk, type Policy, type Entry, type Connection } from '../../../services/egress/decide'
 import { TARGET_CASES, NOW as CASE_NOW } from './targetCases'
 import { inRanges, isAddress } from '../../../services/egress/addresses'
 
@@ -357,5 +357,51 @@ describe('targetAllowed agrees with decide', () => {
   })
   it('a broken never list: nothing', () => {
     expect(targetAllowed({ host: 'example.org' }, policy({ mode: 'monitor', never: ['a:1'] }), now)).toBe(false)
+  })
+})
+
+describe('ping entries (an admin\'s, no port)', () => {
+  const ping = (host: string, over: Partial<Entry> = {}) => admin(host, { ping: true, ...over })
+  it('open no connection, to the name or the address, in either mode', () => {
+    const p = { entries: [ping('example.com'), ping('93.184.216.34'), ping('*.example.org')] }
+    expect(d({ sni: 'example.com', names: ['example.com'] }, p)).toEqual({ pass: false, reason: 'not-allowed' })
+    expect(d({ ip: '93.184.216.34', port: 443 }, p)).toEqual({ pass: false, reason: 'not-allowed' })
+    expect(d({ ip: '10.0.0.5', names: ['example.com'] }, { ...p, mode: 'monitor' })).toEqual({ pass: false, reason: 'private' })
+    expect(targetAllowed({ host: 'example.com' }, policy(p), now)).toBe(false)
+    expect(targetAllowed({ host: '93.184.216.34', port: 443 }, policy(p), now)).toBe(false)
+  })
+  it('do not allow their names as a connection entry does (decideName), but pingName lets dns.ts answer their A records', () => {
+    const p = policy({ entries: [ping('example.com'), ping('*.example.org')] })
+    expect(decideName('example.com', p, now)).toBe(false)
+    expect(decideName('a.example.org', p, now)).toBe(false)
+    expect(pingName('Example.com.', p, now)).toBe(true)
+    expect(pingName('a.example.org', p, now)).toBe(true)
+    expect(pingName('example.org', p, now)).toBe(false)
+    expect(pingName('example.com', policy({ entries: [ping('example.com')], never: ['example.com'] }), now)).toBe(false)
+    expect(pingName('example.com', policy({ entries: [ping('example.com', { until: '2026-12-17T11:00:00Z' })] }), now)).toBe(false)
+    expect(pingName('example.com', policy({ entries: [admin('example.com')] }), now)).toBe(false)
+  })
+  it('pingUntil: until when ping may go to what a name resolves to, or an address: the latest entry, Infinity for until removed', () => {
+    const at = now.getTime()
+    const p = policy({ entries: [ping('example.com', { until: '2026-12-17T12:30:00Z' }), ping('*.example.com', { until: '2026-12-17T12:45:00Z' }), ping('1.1.1.1'), admin('example.net')] })
+    expect(pingUntil({ name: 'www.example.com' }, p, now)).toBe(at + 45 * 60_000)
+    expect(pingUntil({ name: 'example.com' }, p, now)).toBe(at + 30 * 60_000)
+    expect(pingUntil({ address: '1.1.1.1' }, p, now)).toBe(Infinity)
+    // Not a ping entry, run out, a name for an address entry, an address for a name
+    expect(pingUntil({ name: 'example.net' }, p, now)).toBeNull()
+    expect(pingUntil({ name: 'example.com' }, policy({ entries: [ping('example.com', { until: '2026-12-17T11:00:00Z' })] }), now)).toBeNull()
+    expect(pingUntil({ address: '1.1.1.2' }, p, now)).toBeNull()
+    expect(pingUntil({ name: '1.1.1.1' }, p, now)).toBeNull()
+    // A never name: nothing; a broken never list: nothing
+    expect(pingUntil({ name: 'example.com' }, { ...p, never: ['*.com'] }, now)).toBeNull()
+    expect(pingUntil({ address: '1.1.1.1' }, { ...p, never: ['a:1'] }, now)).toBeNull()
+  })
+  it('pingAddressOk: never a private address, the host\'s, the never list\'s or the metadata range\'s', () => {
+    expect(pingAddressOk('1.1.1.1', policy())).toBe(true)
+    for (const ip of ['10.0.0.1', '192.168.1.1', '127.0.0.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '255.255.255.255']) expect(pingAddressOk(ip, policy()), ip).toBe(false)
+    expect(pingAddressOk('203.0.113.5', policy({ hostRanges: ['203.0.113.0/24'] }))).toBe(false)
+    expect(pingAddressOk('8.8.8.8', policy({ never: ['8.8.0.0/16'] }))).toBe(false)
+    expect(pingAddressOk('8.8.8.8', policy({ never: ['a:1'] }))).toBe(false)
+    for (const bad of ['1.1.1.1/32', '01.1.1.1', '::1', '', 'x']) expect(pingAddressOk(bad, policy()), bad).toBe(false)
   })
 })

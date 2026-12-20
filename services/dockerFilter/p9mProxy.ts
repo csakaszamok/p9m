@@ -13,7 +13,7 @@ import http from 'node:http'
 import net from 'node:net'
 import type { Duplex } from 'node:stream'
 import {
-  Refused, routeOf, checkCreate, checkExec, checkRegistryExec, checkGatewayExec, sameWords, DROPPED_READ, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin,
+  Refused, routeOf, checkCreate, checkExec, checkRegistryExec, checkGatewayExec, sameWords, gatewayCommand, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin,
   containerIsOurs, inOwnStack, volumeIsOurs, networkIsOurs, isEgressNet, isGateway, mayConnect, RESTIC_CACHE, TRAEFIK_NET, REGISTRY_GC,
   type Host, type Labels, type Route,
 } from './p9mRules'
@@ -82,7 +82,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     const found = await container(o, route.id!)
     if ('answer' in found) return found
     ownStack = await allowedContainer(o, found.labels, route)
-    // A command in the gateway would run with its capabilities: only the reading of what it dropped (checkGatewayExec);
+    // A command in the gateway would run with its capabilities: only Purgatorium's own (checkGatewayExec);
     // and nothing attaches to it (attach is the container call that turns into a stream)
     gateway = isGateway(found.labels, found.image)
     if (gateway && route.upgrade) throw new Refused('gateway', 'container')
@@ -97,7 +97,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     const words = [process.entrypoint, ...(Array.isArray(process.arguments) ? process.arguments : [])]
     // In the own stack: only the exec the registry rule let be made; in a gateway, only the one its rule let be made
     if (await allowedContainer(o, found.labels, route) && !sameWords(words, REGISTRY_GC)) throw new Refused('own stack', 'exec')
-    if (isGateway(found.labels, found.image) && !sameWords(words, DROPPED_READ)) throw new Refused('gateway', 'exec')
+    if (isGateway(found.labels, found.image) && !gatewayCommand(words)) throw new Refused('gateway', 'exec')
     path = `/exec/${answer.body.ID}${route.rest}`
   } else if (route.target === 'volume') {
     const answer = await dockerGet(o.upstream, `/volumes/${route.id!}`)

@@ -21,6 +21,8 @@ const { answer, ownAddress, udpLimit } = await import('../../../services/egress/
 const { writeSettings, BASE_LIST } = await import('../../../services/egress/settings')
 const { writeState } = await import('../../../services/egress/state')
 const seen = await import('../../../services/egress/seen')
+const ping = await import('../../../services/egress/ping')
+const { pingAdd } = await import('../../../services/egress/image')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 
 const S = 'p9m-a'
@@ -85,6 +87,72 @@ describe('answer', () => {
     expect(p.id).toBe(packet.decode(q).id)
     expect(p.answers).toEqual([expect.objectContaining({ type: 'A', data: '93.184.216.34' })])
     expect(seen.namesFor(S, '93.184.216.34')).toEqual(['allowed.example.com'])
+  })
+  it('a name an admin allowed ping to: resolved in block mode, its addresses given to the gateway after the answer', async () => {
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [{ host: 'prog.hu', ping: true, by: 'root', role: 'admin', at: '2026-12-01T00:00:00.000Z' }] })
+    let release!: () => void
+    const gate = new Promise<void>(r => { release = r })
+    const cmds: string[][] = []
+    // The gateway slow to answer: the DNS answer does not wait for it
+    ping._setPingForTests({ run: async (_c, cmd) => { cmds.push(cmd); await gate; return { code: 0, stdout: '' } }, now: () => Date.now() })
+    const out = await answer(S, query('prog.hu'), upstream(q => [{ name: q.name, type: 'A', ttl: 60, data: '94.199.48.135' }]).resolve)
+    expect(rcode(out)).toBe('NOERROR')
+    release()
+    await new Promise(r => setTimeout(r, 20))
+    expect(cmds).toEqual([pingAdd('94.199.48.135', 3600)])
+    ping._setPingForTests()
+  })
+  it('a name only an admin\'s ping entry names: its A records only; any other type an empty answer, not asked upstream', async () => {
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [{ host: '*.prog.hu', ping: true, by: 'root', role: 'admin', at: '2026-12-01T00:00:00.000Z' }] })
+    ping._setPingForTests({ run: async () => ({ code: 0, stdout: '' }), now: () => Date.now() })
+    const up = upstream(q => q.type === 'A' ? [{ name: q.name, type: 'A', ttl: 60, data: '94.199.48.135' }] : [{ name: q.name, type: 'TXT', ttl: 60, data: 'x' }])
+    expect(read(await answer(S, query('www.prog.hu'), up.resolve)).answers).toEqual([expect.objectContaining({ type: 'A', data: '94.199.48.135' })])
+    for (const type of ['TXT', 'MX', 'CNAME', 'NS', 'SRV', 'PTR', 'ANY', 'NULL']) {
+      const out = read(await answer(S, query('data.prog.hu', type), up.resolve))
+      expect([out.rcode, out.answers], type).toEqual(['NOERROR', []])
+    }
+    expect(up.asked.map(a => a.questions![0].type)).toEqual(['A'])
+    // Resolved for ping, not waiting: nothing was refused
+    expect(seen.waitingOf(S).map(w => w.host)).not.toContain('www.prog.hu')
+    ping._setPingForTests()
+  })
+  it('a ping-only name: an answer of its own, only the chain\'s A records under the asked name; no CNAME, no A off the chain, no other section', async () => {
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [{ host: 'prog.hu', ping: true, by: 'root', role: 'admin', at: '2026-12-01T00:00:00.000Z' }] })
+    ping._setPingForTests({ run: async () => ({ code: 0, stdout: '' }), now: () => Date.now() })
+    const evil = 'secret-data-0123456789.evil.example'
+    const resolve = vi.fn(async (b: Buffer) => {
+      const p = packet.decode(b)
+      return packet.encode({
+        type: 'response', id: p.id, flags: packet.RECURSION_DESIRED | packet.RECURSION_AVAILABLE, questions: p.questions,
+        answers: [
+          { name: 'prog.hu', type: 'CNAME', ttl: 60, data: `cdn.${evil}` },
+          { name: `cdn.${evil}`, type: 'A', ttl: 30, data: '94.199.48.135' },
+          { name: 'off-chain.example', type: 'A', ttl: 60, data: '5.6.7.8' },
+          { name: `x.${evil}`, type: 'TXT', ttl: 60, data: 'leak' },
+        ],
+        authorities: [{ name: evil, type: 'NS', ttl: 60, data: `ns.${evil}` }],
+        additionals: [{ name: `ns.${evil}`, type: 'A', ttl: 60, data: '9.9.9.9' }],
+      })
+    })
+    const q = query('Prog.HU')
+    const out = await answer(S, q, resolve)
+    const r = read(out)
+    expect(r.rcode).toBe('NOERROR')
+    expect(r.id).toBe(packet.decode(q).id)
+    expect(r.questions).toEqual([{ name: 'Prog.HU', type: 'A', class: 'IN' }])
+    expect(r.answers).toEqual([expect.objectContaining({ name: 'Prog.HU', type: 'A', ttl: 30, data: '94.199.48.135' })])
+    expect(r.authorities ?? []).toEqual([])
+    expect(r.additionals ?? []).toEqual([])
+    expect(out.includes(Buffer.from('evil'))).toBe(false)
+    expect(out.includes(Buffer.from('off-chain'))).toBe(false)
+    ping._setPingForTests()
+  })
+  it('a refused lookup still waits after an admin allows ping to the name: its connections are not allowed', async () => {
+    await answer(S, query('prog.hu'), upstream().resolve)
+    expect(seen.waitingOf(S).map(w => w.host)).toContain('prog.hu')
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [{ host: 'prog.hu', ping: true, by: 'root', role: 'admin', at: '2026-12-01T00:00:00.000Z' }] })
+    seen.dropAllowed(S)
+    expect(seen.waitingOf(S).map(w => w.host)).toContain('prog.hu')
   })
   it('only what the sandbox asked goes out: a fresh id, one question, nothing else of its packet', async () => {
     const up = upstream()

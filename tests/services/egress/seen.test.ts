@@ -226,6 +226,61 @@ describe('a refused lookup (the name, no port)', () => {
 })
 
 // I3: a name that resolves to a private address, judged as decide judges it (targetAllowed, with its remembered addresses)
+describe('an entry that is gone waits again', () => {
+  const rules = (entries: { host: string; port?: number }[], mode: 'block' | 'monitor' = 'block') => writeState(S, {
+    mode, baseList: false, gateway: true, entries: entries.map(e => ({ ...e, by: 'alice', role: 'user' as const, at: new Date().toISOString() })),
+  })
+  it('at once, marked; it makes no count until something tries it or asks for it', () => {
+    seen.waitAgain(S, { host: 'a.example.com', port: 443 }, 'removed')
+    expect(seen.waitingOf(S)).toMatchObject([{ host: 'a.example.com', port: 443, count: 0, needs: 'owner', was: 'removed' }])
+    expect(seen.waitingCount(S)).toBe(0)
+    seen.noteRefused(S, { host: 'a.example.com', port: 443 }, 'not-allowed')
+    expect(seen.waitingCount(S)).toBe(1)
+    seen.waitAgain(S, { host: 'b.example.com' }, 'expired')
+    expect(seen.ask(S, { host: 'b.example.com' }, 'npm', 'inside')).toBe('asked')
+    expect(seen.waitingCount(S)).toBe(2)
+  })
+  it('a line that waits already keeps its count; one refused before waits again', () => {
+    seen.noteRefused(S, { host: 'a.example.com' }, 'not-allowed')
+    seen.waitAgain(S, { host: 'a.example.com' }, 'removed')
+    expect(seen.waitingOf(S)).toMatchObject([{ count: 1, was: 'removed' }])
+    seen.hide(S, { host: 'a.example.com' })
+    expect(seen.waitingOf(S)).toEqual([])
+    seen.waitAgain(S, { host: 'a.example.com' }, 'removed')
+    expect(hosts()).toEqual(['a.example.com'])
+  })
+  it('not while something else allows it, nor in monitor mode', () => {
+    rules([{ host: '*.example.com' }])
+    seen.waitAgain(S, { host: 'a.example.com', port: 443 }, 'removed')
+    expect(hosts()).toEqual([])
+    rules([], 'monitor')
+    seen.waitAgain(S, { host: 'a.example.com', port: 443 }, 'removed')
+    expect(hosts()).toEqual([])
+  })
+  it('a private address needs an admin; the metadata range, which nobody allows, does not wait', () => {
+    seen.waitAgain(S, { host: '10.2.0.15', port: 5432 }, 'removed')
+    seen.waitAgain(S, { host: '169.254.169.254', port: 80 }, 'removed')
+    expect(seen.waitingOf(S)).toMatchObject([{ host: '10.2.0.15', needs: 'admin' }])
+  })
+  it('without a port: it leaves the list once its host is allowed on any port, not for another entry', () => {
+    for (const host of ['a.example.com', '*.example.org', '203.0.113.0/24']) seen.waitAgain(S, { host }, 'removed')
+    rules([{ host: 'a.example.com', port: 8443 }])
+    seen.dropAllowed(S, ['other.example'])
+    expect(hosts()).toHaveLength(3)
+    seen.dropAllowed(S, ['a.example.com', '*.example.org', '203.0.113.0/24'])
+    expect(hosts()).toEqual([])
+  })
+  it('is not folded away under its domain, and is there after a restart', async () => {
+    seen.waitAgain(S, { host: 'keep.example.com' }, 'expired')
+    for (let i = 0; i < 25; i++) seen.noteRefused(S, { host: `n${i}.example.com` }, 'not-allowed')
+    expect(hosts()).toEqual(['*.example.com', 'keep.example.com'])
+    seen.flushSeen()
+    vi.resetModules()
+    seen = await import('../../../services/egress/seen')
+    expect(seen.waitingOf(S).find(w => w.host === 'keep.example.com')).toMatchObject({ was: 'expired', count: 0 })
+  })
+})
+
 describe('a name that resolves to a private address', () => {
   const db = { host: 'db.corp.example', port: 5432 }
   const by = (role: 'user' | 'admin') => [{ host: 'db.corp.example', port: 5432, by: 'a', role, at: '2026-12-01T00:00:00Z' }]

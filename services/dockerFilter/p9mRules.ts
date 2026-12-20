@@ -9,9 +9,9 @@
  *
  * Only Node's standard library: this runs in the docker-filter container, beside the Docker socket.
  */
-import { DROPPED_READ, EGRESS_IMAGE } from '../egress/image'
+import { DROPPED_READ, EGRESS_IMAGE, gatewayCommand } from '../egress/image'
 
-export { DROPPED_READ }
+export { DROPPED_READ, gatewayCommand }
 
 /** A refusal: the rule that said no and the field (or call) it was about. Never holds a value. */
 export class Refused extends Error {
@@ -210,6 +210,8 @@ const GATEWAY_ENV = ['OUT_IP', 'OUT_VIA', 'SB_IP', 'VIP']
 const GATEWAY_FILE = '/etc/p9m/envoy.yaml'
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/
 
+// The gateway's too: forwarding off. It turns forwarding on itself, for its two devices only, once its rules are in
+// (images/egress/entry.sh, p9m-forward), so that nothing is forwarded while they are not
 const sysctls: Field = (v, at) => {
   if (isEmpty(v)) return undefined
   if (!isObj(v)) throw new Refused('shape', at)
@@ -472,10 +474,13 @@ export async function checkRegistryExec(body: unknown): Promise<Obj> {
   return kept
 }
 
-/** In a gateway: the reading of what its rules dropped (DROPPED_READ), word for word, and nothing with it. */
+/**
+ * In a gateway: Purgatorium's own commands (services/egress/image.ts gatewayCommand: the reading of what its rules
+ * dropped, the ping set's add, delete and flush of one address), word by word, and nothing with them.
+ */
 export async function checkGatewayExec(body: unknown): Promise<Obj> {
   const kept = await read(body, { Cmd: any, AttachStdin: empty, AttachStdout: any, AttachStderr: any, Tty: empty }, '')
-  if (!sameWords(kept.Cmd, DROPPED_READ)) throw new Refused('gateway', 'Cmd')
+  if (!gatewayCommand(kept.Cmd)) throw new Refused('gateway', 'Cmd')
   return kept
 }
 

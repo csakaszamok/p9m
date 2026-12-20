@@ -53,3 +53,6 @@ site/
 # CI test report (npm test -- --reporter=junit)
 test-results/
 data/app-access.key
+
+# Claude Code's scratch folder
+.claudecode-temp/
