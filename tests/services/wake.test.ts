@@ -5,7 +5,7 @@ vi.mock('../../services/docker', () => ({ listManagedContainers: vi.fn().mockRes
 let grants: Array<{ sandbox: string; grant: string }> = []
 vi.mock('../../services/appNames', async orig => ({ ...(await orig<typeof import('../../services/appNames')>()), allGrants: () => grants, allActiveGrants: () => grants }))
 vi.mock('../../services/sleepPrune', () => ({ keepLastPrune: vi.fn().mockResolvedValue(undefined), recreateIfSleepPruneChanged: vi.fn().mockResolvedValue(undefined) }))
-vi.mock('../../services/compose', () => ({ composeUp: vi.fn(), composeStart: vi.fn() }))
+vi.mock('../../services/compose', () => ({ startUnderWay: vi.fn(() => false), composeUp: vi.fn(), composeStart: vi.fn() }))
 vi.mock('../../services/egress/beforeStart', () => ({ envoyBeforeStart: vi.fn(async () => {}) }))
 let refusal: unknown = null
 vi.mock('../../services/quota', () => ({ reserveWake: vi.fn(async () => (refusal ? { ok: false, refusal } : { ok: true, release: () => {} })) }))
@@ -414,11 +414,11 @@ describe('a sandbox being created', () => {
     markCreating('p9m-cr')
     try {
       expect(await wakeByHost('cr-web.lvh.me')).toMatchObject({ result: 'in_progress', name: 'p9m-cr' })
-      expect(wakeInProgress('p9m-cr')).toBe(true)
+      expect(await wakeInProgress('p9m-cr')).toBe(true)
       expect(composeUp).not.toHaveBeenCalled()
       expect(composeStart).not.toHaveBeenCalled()
     } finally { creatingDone('p9m-cr') }
-    expect(wakeInProgress('p9m-cr')).toBe(false)
+    expect(await wakeInProgress('p9m-cr')).toBe(false)
   })
 })
 

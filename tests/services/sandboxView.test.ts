@@ -11,7 +11,6 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-view-')).replace(/\\/g, 
 vi.mock('../../services/sandboxPaths', async orig => ({ ...(await orig<typeof import('../../services/sandboxPaths')>()), sandboxDir: (n: string) => `${root}/${n}`, sandboxParent: () => root }))
 vi.mock('../../services/appLinks', async orig => ({ ...(await orig<typeof import('../../services/appLinks')>()), appLinksForView: vi.fn(async (n: string) => ({ links: [{ url: `${n}-web.lvh.me`, service: 'web', port: 80 }], stale: false })), rememberedApps: () => [{ url: 'old-web.lvh.me', service: 'web', port: 80 }] }))
 const creating = new Set<string>()
-vi.mock('../../services/wake', () => ({ isCreating: (n: string) => creating.has(n) }))
 const { getSandbox, justStarted, listSandboxes, listSandboxStates, markStarted, STARTING_MS } = await import('../../services/sandboxView')
 
 const admin = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
@@ -24,7 +23,7 @@ const put = (name: string, files: Record<string, string>) => { for (const [f, te
 beforeEach(() => {
   metas = []; states = {}; creating.clear(); asked.mockClear()
   setExecutorForTests(createInProcessExecutor({
-    'sandboxes.list': async (caller, { name }) => { asked(caller); return metas.filter(m => name === undefined || m.name === name) },
+    'sandboxes.list': async (caller, { name }) => { asked(caller); return metas.filter(m => name === undefined || m.name === name).map(m => ({ ...m, busy: { wokenAt: 1, ...(creating.has(m.name) ? { creating: true as const } : {}) } })) },
     'sandbox.state': async (_c, { name }) => (states[name] ? { name, status: 'running', ...states[name] } as SandboxState : null),
   }))
 })
@@ -69,5 +68,7 @@ describe('the lists', () => {
     expect((await listSandboxes(admin, m => m.name === 'p9m-b')).map(s => [s.name, s.status])).toEqual([['p9m-b', 'creating']])
     expect(vi.mocked(appLinksForView).mock.calls).toEqual([['p9m-b']])
     expect((await listSandboxStates(admin)).map(s => s.status)).toEqual(['running', 'creating'])
+    // What is being done with it is the web's to read, not part of an answer
+    for (const s of [...await listSandboxStates(admin), ...await listSandboxes(admin)]) expect(s).not.toHaveProperty('busy')
   })
 })

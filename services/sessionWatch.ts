@@ -1,3 +1,4 @@
+import { comingUp, executor, systemCaller } from './executor'
 import { listManagedContainers, getSandboxState, containerRunState } from './docker'
 import { readSessionInstances } from './sleepTimes'
 import { deepSleepIntervalMs } from './deepSleep'
@@ -92,14 +93,15 @@ async function heal(name: string): Promise<void> {
 }
 
 export async function stoppedNeverSleep(): Promise<{ name: string; since: string }[]> {
-  const [{ sleepSettingsOf }, { sleptByHand }, { holdOf }, { lockOf }, { sablierStopping, wakeInProgress, isCreating }, { isRemoving }] = await Promise.all([
-    import('./sleepSettings'), import('./sleptByHand'), import('./hold'), import('./lock'), import('./wake'), import('./removing')])
+  const [{ sleepSettingsOf }, { sleptByHand }, { holdOf }, { lockOf }, { sablierStopping }] = await Promise.all([
+    import('./sleepSettings'), import('./sleptByHand'), import('./hold'), import('./lock'), import('./wake')])
   const out: { name: string; since: string }[] = []
   for (const { name, status } of await listManagedContainers()) {
     if (status !== 'exited' && status !== 'created') continue
     if (sleepSettingsOf(name).idle_timeout !== 'off' || sleptByHand(name) || lockOf(name)) continue
-    if (holdOf(name) !== null || sablierStopping(name) || wakeInProgress(name) || isCreating(name) || isRemoving(name)) continue
-    const state = await getSandboxState(name)
+    if (holdOf(name) !== null || sablierStopping(name)) continue
+    const state = await executor().call(systemCaller('session-watch'), 'sandbox.state', { name })
+    if (comingUp(state?.busy) || state?.busy?.removing) continue
     if (state && state.status !== 'running') out.push({ name, since: `${state.status} ${state.finishedAt} ${state.createdAt ?? ''}` })
   }
   return out

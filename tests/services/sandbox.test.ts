@@ -24,14 +24,14 @@ vi.mock('../../services/compose', () => ({
 }))
 
 // Opening the Sablier session needs Traefik; here only that it is asked for
-// markCreating as the real one: a name being created is refused a second time until creatingDone
-const creating = vi.hoisted(() => new Set<string>())
 vi.mock('../../services/wake', () => ({
-  primeSablierSession: vi.fn(async () => {}), markWoken: vi.fn(), cancelSablierPrime: vi.fn(async () => {}), sablierStopDone: vi.fn(),
-  markCreating: vi.fn((n: string) => creating.has(n) ? false : (creating.add(n), true)),
-  creatingDone: vi.fn((n: string) => { creating.delete(n) }),
-  isCreating: vi.fn((n: string) => creating.has(n)),
+  primeSablierSession: vi.fn(async () => {}), cancelSablierPrime: vi.fn(async () => {}), sablierStopDone: vi.fn(),
 }))
+// As the real ones, told when they are called
+vi.mock('../../services/executor/busy', async orig => {
+  const real = await orig<typeof import('../../services/executor/busy')>()
+  return { ...real, markWoken: vi.fn(), markCreating: vi.fn(real.markCreating), creatingDone: vi.fn(real.creatingDone) }
+})
 let slot: unknown = { ok: true, release: () => {} }
 vi.mock('../../services/quota', () => ({ reserveWake: vi.fn(async () => slot) }))
 // The 127.0.0.1 filter is tested in appLinks.test; here frps' answer passes through
@@ -468,7 +468,7 @@ describe('sandbox service', () => {
 
   // A request to its address while it is being created must not start it a second time (see wake.ts)
   it('marks a sandbox as being created for the whole create, also when it fails', async () => {
-    const { markCreating, creatingDone } = await import('../../services/wake')
+    const { markCreating, creatingDone } = await import('../../services/executor/busy')
     vi.mocked(markCreating).mockClear(); vi.mocked(creatingDone).mockClear()
     await sandboxService.createSandbox('mc1', false)
     expect(markCreating).toHaveBeenCalledWith('p9m-mc1')
@@ -1616,7 +1616,7 @@ describe('final review fixes: restart, wake timing, swap order', () => {
   })
 
   it('marks the sandbox woken before its start (its router appears only later), also on a restart', async () => {
-    const { markWoken } = await import('../../services/wake')
+    const { markWoken } = await import('../../services/executor/busy')
     const spy = vi.spyOn(sandboxService, 'getSandbox')
     spy.mockResolvedValue({ name: 'p9m-b', owner: 'u@x', status: 'exited' } as never)
     vi.mocked(markWoken).mockClear()
@@ -1656,7 +1656,7 @@ describe('suggestName', () => {
 // before they run (asleep): the list said deep sleep, then asleep, for a sandbox that was only being created
 describe('a sandbox being created', () => {
   it('is listed as creating, whatever its containers say', async () => {
-    const { markCreating, creatingDone } = await import('../../services/wake')
+    const { markCreating, creatingDone } = await import('../../services/executor/busy')
     vi.mocked(listManagedContainers).mockResolvedValueOnce([
       { name: 'p9m-cr1', template: 'starter', runtime: 'sysbox', compose: 'template', ssh: false, owner: 'admin', status: 'created', container_id: 'c1', created_at: '' },
       { name: 'p9m-cr2', template: 'starter', runtime: 'sysbox', compose: 'template', ssh: false, owner: 'admin', status: 'exited', container_id: 'c2', created_at: '' },
@@ -1669,7 +1669,7 @@ describe('a sandbox being created', () => {
     } finally { creatingDone('p9m-cr1') }
   })
   it('counts as creating in the summary (not asleep, not deep sleep)', async () => {
-    const { markCreating, creatingDone } = await import('../../services/wake')
+    const { markCreating, creatingDone } = await import('../../services/executor/busy')
     vi.mocked(listManagedContainers).mockResolvedValueOnce([
       { name: 'p9m-cr3', template: 'starter', runtime: 'sysbox', compose: 'template', ssh: false, owner: 'admin', status: 'created', container_id: 'c3', created_at: '' },
     ])

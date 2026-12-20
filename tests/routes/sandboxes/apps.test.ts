@@ -51,7 +51,6 @@ vi.mock('../../../services/hostMounts', () => ({
 vi.mock('../../../services/claudeCode', () => ({
   claudeCodeInfo: vi.fn((n: string) => n === 'p9m-up' ? { address: 'up-claude-tcp.lvh.me:443', user: 'agent', host_keys: ['ssh-ed25519 AAAA'] } : null),
 }))
-vi.mock('../../../services/wake', () => ({ isCreating: vi.fn(() => false) }))
 vi.mock('../../../services/capabilities', async orig => ({ ...(await orig<typeof import('../../../services/capabilities')>()), hasDocker: vi.fn((n: string) => n !== 'p9m-vm') }))
 vi.mock('../../../services/claudeLogin', () => ({
   claudeLoginOf: vi.fn((n: string) => n === 'p9m-down' || n === 'p9m-up' ? { stored: true, checked_at: '2026-12-17T10:00:00.000Z' } : null),
@@ -104,12 +103,12 @@ describe('GET /sandboxes/:name claude_code', () => {
 
 describe('GET /sandboxes/:name while it is being created', () => {
   it('says creating, not what its half-made containers say (asleep, deep sleep)', async () => {
-    const { isCreating } = await import('../../../services/wake')
-    vi.mocked(isCreating).mockImplementation((n: string) => n === 'p9m-down')
+    const { markCreating, creatingDone } = await import('../../../services/executor/busy')
+    markCreating('p9m-down')
     try {
       expect((await (await get(req('p9m-down'))).json()).status).toBe('creating')
       expect((await (await get(req('p9m-up'))).json()).status).not.toBe('creating')
-    } finally { vi.mocked(isCreating).mockImplementation(() => false) }
+    } finally { creatingDone('p9m-down') }
   })
 })
 

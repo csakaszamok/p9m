@@ -7,7 +7,6 @@ import { writeFileAtomic } from './atomicWrite'
 import { composePathOf } from './sleepSettings'
 import { measureBinds, volumeTarget } from './dataVolumes'
 import { parseComposeText } from './composeCache'
-import { isRemoving } from './removing'
 import { holdOf } from './hold'
 import { lineSplitter } from './logLines'
 
@@ -242,8 +241,8 @@ export function startDiskSampler(): void {
   const tick = () => {
     if (busy) return
     busy = true
-    Promise.all([import('./sandbox'), import('./wake')])
-      .then(([{ sandboxService }, { wakeInProgress }]) => measureOnce({ list: () => sandboxService.listSandboxStates(systemCaller('disk')), measure: measureVolumes, layers: containerLayers, busy: name => wakeInProgress(name) || isRemoving(name) }))
+    Promise.all([import('./sandbox'), import('./executor/busy')])
+      .then(([{ sandboxService }, { changing }]) => measureOnce({ list: () => sandboxService.listSandboxStates(systemCaller('disk')), measure: measureVolumes, layers: containerLayers, busy: changing }))
       .catch(err => console.error('[disk]', err instanceof Error ? err.message : err))
       .finally(() => { busy = false })
   }

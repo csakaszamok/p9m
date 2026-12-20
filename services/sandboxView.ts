@@ -9,7 +9,6 @@ import { conflictingRawName, existingRawNames, generateSandboxName } from './san
 import { sandboxDir, sandboxParent } from './sandboxPaths'
 import { loadTemplate } from './templateLoader'
 import { ownHostTaken } from './uiHost'
-import { isCreating } from './wake'
 
 /**
  * The sandboxes as the web shows them: what the executor says of each (its containers, its state) with what the web
@@ -94,9 +93,9 @@ export async function suggestName(): Promise<string | null> {
 /** The sandboxes `only` lets through (all without it), each with its app links: the running ones are asked, so
  * filter here, not afterwards (a user's list asks their own sandboxes, not every one on the server). */
 export async function listSandboxes(caller: Caller, only: (meta: SandboxMeta) => boolean = () => true): Promise<Array<SandboxMeta & { tunnel_urls: string[]; apps_stale?: true; starting?: true }>> {
-  const metas = (await executor().call(caller, 'sandboxes.list', {})).filter(only)
+  const found = (await executor().call(caller, 'sandboxes.list', {})).filter(only)
   const all = await Promise.all(
-    metas.map(async meta => {
+    found.map(async ({ busy: _busy, ...meta }) => {
       if (!fs.existsSync(`${dirOf(meta.name)}/frps.toml`)) return { ...meta, tunnel_urls: [] }
       if (meta.status !== 'running') return { ...meta, tunnel_urls: offlineApps(meta).map(e => e.host) }
       const [{ links, stale }, starting] = await Promise.all([appLinksForView(meta.name), listedState(caller, meta.name).then(s => justStarted(s))])
@@ -104,18 +103,19 @@ export async function listSandboxes(caller: Caller, only: (meta: SandboxMeta) =>
     })
   )
   // Being created: its directory comes before its containers (deep sleep), its containers before they run (asleep)
-  return all.map(s => isCreating(s.name) ? { ...s, status: 'creating' } : s)
+  return all.map((s, i) => found[i].busy?.creating ? { ...s, status: 'creating' } : s)
 }
 
 /** Every sandbox with its state and owner, without asking the running ones for their apps (as listSandboxes does):
  * what counting for the quota needs, cheap however many sandboxes run. */
 export async function listSandboxStates(caller: Caller): Promise<SandboxMeta[]> {
-  return (await executor().call(caller, 'sandboxes.list', {})).map(s => isCreating(s.name) ? { ...s, status: 'creating' } : s)
+  return (await executor().call(caller, 'sandboxes.list', {})).map(({ busy, ...s }) => busy?.creating ? { ...s, status: 'creating' } : s)
 }
 
 export async function getSandbox(caller: Caller, name: string): Promise<SandboxInfo> {
-  const [meta] = await executor().call(caller, 'sandboxes.list', { name })
-  if (!meta) throw new Error(`Sandbox not found: ${name}`)
+  const [found] = await executor().call(caller, 'sandboxes.list', { name })
+  if (!found) throw new Error(`Sandbox not found: ${name}`)
+  const { busy: _busy, ...meta } = found
   const certs = readClientCerts(name)
   const hasFrps = fs.existsSync(`${dirOf(name)}/frps.toml`)
   const offline = hasFrps && meta.status !== 'running' ? offlineApps(meta) : []

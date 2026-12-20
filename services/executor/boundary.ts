@@ -7,7 +7,7 @@
 export const EXECUTOR_ONLY = [
   'services/docker.ts', 'services/dockerClient.ts', 'services/diskFree.ts', 'services/defaultRuntime.ts', 'services/qemuHost.ts', 'services/compose.ts', 'services/project.ts', 'services/cgroupUsage.ts', 'services/usageSampler.ts',
   'services/registryGc.ts', 'services/kataVersion.ts', 'services/sysboxVersion.ts', 'services/healthcheckCompat.ts',
-  'services/sandboxSubnet.ts', 'services/socketMounts.ts', 'services/*Migration.ts',
+  'services/sandboxSubnet.ts', 'services/removing.ts', 'services/startClaim.ts', 'services/socketMounts.ts', 'services/*Migration.ts',
   'services/egress/migration.ts', 'services/egress/beforeStart.ts', 'services/egress/dropped.ts',
   'services/backup/restic.ts', 'services/backup/run.ts', 'services/backup/restore.ts', 'services/backup/serverRestore.ts',
   'services/backup/scheduler.ts', 'services/backup/upkeep.ts', 'services/backup/requests.ts',

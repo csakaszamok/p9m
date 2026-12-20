@@ -13,24 +13,20 @@ import { isRemoving } from './removing'
 import { holdOf, wakeAfterHold, type Hold } from './hold'
 import { lockOf } from './lock'
 import { listSandboxDirs, sandboxParent } from './sandboxPaths'
-import { clearSleptByHand } from './sleptByHand'
+import { comingUp, executor, systemCaller } from './executor'
+import { creatingDone, isCreating, markCreating, markWoken, wokenAtOf } from './executor/busy'
 import { claimStart, startFrom, startInProgress } from './startClaim'
 import { envoyBeforeStart } from './egress/beforeStart'
 import { timedWake } from './wakeTimes'
 
 
-/** Whether a deep-sleep wake (compose up) of this sandbox is running right now. */
-/** Sandboxes being created: their directory exists before their containers, which reads as deep sleep */
-const creating = new Set<string>()
-/** False if it was marked already (another create of the same name, which will fail): that one clears it */
-export function markCreating(name: string): boolean { if (creating.has(name)) return false; creating.add(name); return true }
-export function creatingDone(name: string): void { creating.delete(name) }
-export function isCreating(name: string): boolean { return creating.has(name) }
+// The executor's own flags (its side still reads them here)
+export { creatingDone, isCreating, markCreating, markWoken }
 
-export function wakeInProgress(name: string): boolean {
-  return startInProgress(name) || creating.has(name)
+/** Whether it is being started or created: its containers come up without another start. */
+export async function wakeInProgress(name: string): Promise<boolean> {
+  return comingUp(await executor().call(systemCaller('wake'), 'sandbox.busy', { name }))
 }
-
 
 /**
  * Sandbox dir for a host the sandbox router would match (`<raw>-<x>.<APPS_DOMAIN>`,
@@ -165,15 +161,8 @@ export async function primeSablierSession(name: string, attempts = 30, delayMs =
   return false
 }
 
-/** Rebuild a deep-sleeping sandbox in the background; at most one compose up per sandbox at a time. */
-/** When a wake's compose up finished, per sandbox. */
-const wokenAt = new Map<string, number>()
 // From the start of a wake until its router is there: compose up from deep sleep, then socat healthy (up to 2 min)
 const ROUTER_GRACE_MS = 180_000
-
-/** A sandbox p9m just started (any path): for a minute its address may still reach us instead of its router. It is no
- * longer asleep by hand. */
-export function markWoken(name: string): void { wokenAt.set(name, Date.now()); clearSleptByHand(name) }
 
 type WakeResult = { result: 'not_found' | 'started' | 'in_progress' | 'outdated' | 'no_route' | 'limit' | 'held' | 'locked'; name?: string; from?: 'asleep' | 'deep_sleep'; refusal?: WakeRefusal; reason?: Hold['reason']; failed?: true }
 
@@ -208,7 +197,7 @@ export async function wakeByHost(host: string, opts: { onStart?: (ok: boolean, n
   if (held) return held
   if (startInProgress(name)) return { result: 'in_progress', name, from: startFrom(name) }
   // Being created: the create starts it, a request meanwhile must not start it a second time
-  if (creating.has(name)) return { result: 'in_progress', name, from: 'asleep' }
+  if (isCreating(name)) return { result: 'in_progress', name, from: 'asleep' }
   // The probe must never wake a sandbox someone has just put to sleep
   if (probe) {
     const live = (await listManagedContainers()).find(c => c.name === name)
@@ -268,6 +257,6 @@ export async function wakeByHost(host: string, opts: { onStart?: (ok: boolean, n
 /** A running sandbox's address reached p9m: right after a wake (any path) Traefik may not have its router yet; later,
  * no router matches this address at all. */
 function runningAnswer(name: string): WakeResult {
-  const woke = wokenAt.get(name)
+  const woke = wokenAtOf(name)
   return { result: woke !== undefined && Date.now() - woke < ROUTER_GRACE_MS ? 'in_progress' : 'no_route', name }
 }

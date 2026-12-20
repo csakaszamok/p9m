@@ -65,6 +65,8 @@ export interface ExecutorOps {
   'sandboxes.list': { in: { name?: string }; out: Array<SandboxMeta & { busy?: Busy }> }
   /** listed: for a list's rows, as the last list showed it: inspected again only when its status changed since */
   'sandbox.state': { in: Named & { listed?: boolean }; out: (SandboxState & { busy?: Busy }) | null }
+  /** Also for one without containers (being created, waking from deep sleep), which has no state */
+  'sandbox.busy': { in: Named; out: Busy | null }
   'sandbox.stats': { in: Named; out: DockerStats }
   'sandbox.usage': { in: { names: string[] }; out: Record<string, Usage | null> }
   'sandbox.disk': { in: { names: string[] }; out: Record<string, DiskInfo> }

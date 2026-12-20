@@ -16,11 +16,13 @@ export type Caller = Principal | SystemCaller
 /** What is being done with a sandbox just now */
 export interface Busy {
   creating?: true
-  starting?: 'asleep' | 'deep_sleep' | 'running'
+  /** Where it wakes from, once that is known */
+  starting?: true | 'asleep' | 'deep_sleep'
   removing?: true
   startUnderWay?: true
   job?: 'backup' | 'restore'
   asked?: 'backup' | 'restore'
+  /** Its last start (ms): not cleared, so this alone does not mean that anything is under way */
   wokenAt?: number
 }
 
