@@ -82,10 +82,10 @@ describe('the Outgoing tab, as the spec sketches it', () => {
     expect(lineOf(html, 'registry.example.org')).not.toContain('undefined')
     expect(lineOf(html, '10.2.0.15')).toContain('10.2.0.15:5432')
   })
-  it("Allow on a name without a port: the dialog has a port field, empty for 80 and 443; with a port: none to fill", () => {
+  it("Allow on a name without a port: the dialog asks for the port, 443 chosen; with a port: none to fill", () => {
     const free = E.allowDialog({ host: 'registry.example.org' })
-    expect(free).toMatch(/<input[^>]*name="port"[^>]*placeholder="80 and 443"/)
-    expect(free).toMatch(/<input[^>]*name="port"[^>]*value=""/)
+    expect([...free.matchAll(/name="port" value="(\w+)"( checked)?/g)].map(m => m[1] + (m[2] ?? ''))).toEqual(['443 checked', '80', 'both', 'other'])
+    expect(E.allowDialog(null)).toMatch(/name="port" value="443" checked/)
     expect(free).toContain('registry.example.org')
     const fixed = E.allowDialog({ host: '10.2.0.15', port: 5432 })
     expect(fixed).not.toMatch(/name="port"[^>]*type="number"|type="number"[^>]*name="port"/)
@@ -111,9 +111,15 @@ describe('the Outgoing tab, as the spec sketches it', () => {
     expect(pub).not.toContain('data-confirm')
   })
   it('the dialog\'s fields read back as the entry POST sends', () => {
-    expect(E.allowBody({ host: 'registry.example.org', port: '', for: '' })).toEqual({ entries: [{ host: 'registry.example.org' }] })
+    expect(E.allowBody({ host: 'registry.example.org', port: '443', port_other: '', for: '' })).toEqual({ entries: [{ host: 'registry.example.org', port: 443 }] })
+    expect(E.allowBody({ host: 'registry.example.org', port: '', for: '' })).toEqual({ entries: [{ host: 'registry.example.org', port: 443 }] })
+    expect(E.allowBody({ host: 'registry.example.org', port: '80', port_other: '' })).toEqual({ entries: [{ host: 'registry.example.org', port: 80 }] })
+    expect(E.allowBody({ host: 'registry.example.org', port: 'both', port_other: '' })).toEqual({ entries: [{ host: 'registry.example.org' }] })
+    expect(E.allowBody({ host: 'registry.example.org', port: 'other', port_other: '8443' })).toEqual({ entries: [{ host: 'registry.example.org', port: 8443 }] })
+    expect(E.allowBody({ host: 'registry.example.org', port: '443', port_other: '8443' })).toEqual({ entries: [{ host: 'registry.example.org', port: 443 }] })
+    expect(E.allowBody({ host: 'registry.example.org', port: 'other', port_other: '' })).toEqual({ error: 'The port is a number from 1 to 65535' })
     expect(E.allowBody({ host: ' a.test ', port: '8443', for: '1h' })).toEqual({ entries: [{ host: 'a.test', port: 8443 }], for: '1h' })
-    expect(E.allowBody({ host: 'a.test', port: 'x' })).toEqual({ error: 'The port is a number from 1 to 65535, or empty for 80 and 443' })
+    expect(E.allowBody({ host: 'a.test', port: 'x' })).toEqual({ error: 'The port is a number from 1 to 65535' })
     expect(E.allowBody({ host: '  ', port: '' })).toEqual({ error: 'Give a name, an address or a range' })
   })
   it('a folded line shows its count and how many names, and no Allow', () => {
@@ -150,6 +156,26 @@ describe('the Outgoing tab, as the spec sketches it', () => {
     const removes = (h: string) => [...h.matchAll(/data-egress-act="remove" data-host="([^"]*)"/g)].map(m => m[1])
     expect(removes(html)).toEqual(['api.stripe.com', 'files.example.net'])
     expect(removes(tab(view({ may: ADMIN })))).toEqual(['api.stripe.com', 'files.example.net', '10.9.9.9'])
+  })
+  it('a ping entry: ping and its host, no ports, by an admin; Remove for an admin only, naming it ping', () => {
+    const v = view({ entries: [{ host: 'prog.hu', by_admin: false }, { host: 'prog.hu', ping: true, by_admin: true }] })
+    const html = tab(v)
+    expect(html).toContain('<code>ping prog.hu</code></td>')
+    expect(html).toMatch(/<code>prog\.hu<\/code> <span class="muted">ports 80 and 443<\/span>/)
+    const removes = (h: string) => [...h.matchAll(/data-egress-act="remove" data-host="([^"]*)"( data-ping="true")?/g)].map(m => m[1] + (m[2] ? ' ping' : ''))
+    expect(removes(html)).toEqual(['prog.hu'])
+    expect(removes(tab({ ...v, may: ADMIN }))).toEqual(['prog.hu', 'prog.hu ping'])
+    // Each its own key: a poll, a redraw's focus
+    expect(E.shapeOf(v)).not.toBe(E.shapeOf({ ...v, entries: [v.entries[0], { ...v.entries[1], ping: undefined }] }))
+    expect(E.controlKey({ egressAct: 'remove', host: 'prog.hu' })).not.toBe(E.controlKey({ egressAct: 'remove', host: 'prog.hu', ping: 'true' }))
+  })
+  it('+ Add: an admin may make it a ping entry (no port); an owner is not offered it', () => {
+    expect(E.allowDialog(null, { admin: true })).toMatch(/<input type="checkbox" name="ping" value="true">/)
+    expect(E.allowDialog(null)).not.toContain('name="ping"')
+    expect(E.allowDialog({ host: 'a.test' }, { admin: true })).not.toContain('name="ping"')
+    expect(E.allowBody({ host: 'Prog.hu', port: '', ping: 'true', for: '1h' })).toEqual({ entries: [{ host: 'Prog.hu', ping: true }], for: '1h' })
+    expect(E.allowBody({ host: 'prog.hu', port: '443', ping: 'true' })).toEqual({ entries: [{ host: 'prog.hu', ping: true }] })
+    expect(E.allowBody({ host: 'prog.hu', port: 'other', port_other: '8443', ping: 'true' })).toEqual({ error: 'Ping has no port: leave the port empty' })
   })
   it('the base list: its size, on or off, the entries to show, a switch', () => {
     const html = tab(view())
@@ -230,9 +256,9 @@ describe('the Outgoing tab, as the spec sketches it', () => {
       expect(gatewayButton(tab(view()))).toBeNull()
       expect(gatewayButton(tab(view({ may: { change: false, monitor: false, admin: false } })))).toBeNull()
     })
-    it('says, by the button and in monitor mode, that ping and UDP never get out through the firewall', () => {
-      expect(tab(view({ may: ADMIN }))).toContain('<h3>Firewall</h3><p class="muted">Ping and UDP (other than DNS) never get out through the firewall.')
-      expect(tab(view({ mode: 'monitor' }))).toContain('Ping and UDP (other than DNS) do not get out, in either mode.')
+    it('says, by the button and in monitor mode, that UDP never gets out through the firewall, ping only where an admin allowed it', () => {
+      expect(tab(view({ may: ADMIN }))).toContain('<h3>Firewall</h3><p class="muted">UDP (other than DNS) never gets out through the firewall, ping only to what an admin allowed ping to.')
+      expect(tab(view({ mode: 'monitor' }))).toContain('Ping gets out only to what an admin allowed ping to, UDP (other than DNS) never, in either mode.')
     })
     it("no-gateway: the admin gets Firewall on; an owner does not; other unfiltered states give neither", () => {
       expect(gatewayButton(tab(view({ filtered: 'no-gateway', may: ADMIN })))).toMatch(/data-on="true"[^>]*>Firewall on</)
@@ -276,10 +302,16 @@ describe('the Outgoing tab, as the spec sketches it', () => {
 })
 
 describe('a refused name lookup on the waiting list', () => {
-  it('a name without a port says what allowing it lets out: connections on 80 and 443, not ping', () => {
+  it('a line that was an entry says so', () => {
+    const line = (was: string) => plain(lineOf(tab(view({ waiting: [{ host: 'old.example', port: 443, count: 0, first: at(1), last: at(1), needs: 'owner', was }] })), 'old.example'))
+    expect(line('removed')).toContain('removed: it was allowed before')
+    expect(line('expired')).toContain('its hour is over: it was allowed before')
+    expect(line('<b>')).not.toContain('allowed before')
+  })
+  it('a name without a port says what allowing it lets out: connections on the port chosen, not ping', () => {
     const lookup = { host: 'prog.hu', count: 4, first: at(60_000), last: at(60_000), needs: 'owner' }
     const line = lineOf(tab(view({ waiting: [lookup, db, folded] })), 'prog.hu')
-    expect(line).toContain('name lookup refused: allowing it lets connections to prog.hu on ports 80 and 443 out')
+    expect(line).toContain('name lookup refused: allowing it lets connections to prog.hu out, on the port you choose')
     expect(acts(line)).toEqual(['allow', 'hour', 'refuse'])
   })
   it('not on a line with a port, an address, a folded pattern', () => {
@@ -288,7 +320,7 @@ describe('a refused name lookup on the waiting list', () => {
   })
   it('the name comes out escaped', () => {
     const html = tab(view({ waiting: [{ host: HOSTILE_HOST, count: 1, first: at(1), last: at(1), needs: 'owner' }] }))
-    expect(html).toContain('connections to a&quot;b&#39;c&lt;d&gt;.test on ports')
+    expect(html).toContain('connections to a&quot;b&#39;c&lt;d&gt;.test out')
     expect(html).not.toContain('<d>')
   })
 })
@@ -313,20 +345,36 @@ describe('what the firewall dropped', () => {
     expect(s).toContain('another protocol → 203.0.113.9')
     expect(s).toContain('2 h ago')
   })
-  it('says they never pass and nothing allows them: no Allow, no Refuse', () => {
+  it('says ping passes only where an admin allowed it, UDP never; an owner gets no button', () => {
     const s = section(tab(view({ dropped: [ping, udp] })))
-    expect(s).toContain('Ping and UDP (other than DNS) never pass the firewall')
+    expect(s).toContain('Ping passes the firewall only to what an admin allowed ping to; UDP (other than DNS) and other protocols never pass, in either mode.')
+    expect(s).toContain('Only an admin can allow ping, or turn the firewall off for a sandbox that needs UDP.')
     expect(acts(s)).toEqual([])
     expect(acts(section(tab(view({ dropped: [ping], may: { change: false, monitor: false, admin: false } }))))).toEqual([])
   })
-  it('an admin is pointed at Firewall off; an owner is told only an admin can', () => {
-    const adm = tab(view({ dropped: [ping], may: ADMIN }))
-    expect(section(adm)).toMatch(/Needs ping or UDP\?/)
-    expect(acts(section(adm))).toEqual(['to-firewall'])
-    expect(section(adm)).toContain('Firewall off')
-    expect(adm).toContain('<h3>Firewall</h3>')
-    const own = section(tab(view({ dropped: [ping] })))
-    expect(own).toContain('Only an admin can turn the firewall off')
+  it('an admin gets Allow ping on a ping line (its names, else its address), and is pointed at Firewall off for UDP', () => {
+    const adm = section(tab(view({ dropped: [ping, udp, gre, { ...ping, address: '1.1.1.1', names: undefined }], may: ADMIN })))
+    expect(acts(adm)).toEqual(['to-firewall', 'ping', 'ping'])
+    expect(adm).toMatch(/<button[^>]*data-egress-act="ping" data-names="prog\.hu"[^>]*>Allow ping<\/button>/)
+    expect(adm).toMatch(/<button[^>]*data-egress-act="ping" data-names="1\.1\.1\.1"[^>]*>Allow ping<\/button>/)
+    expect(adm).toMatch(/Needs UDP\?/)
+    expect(adm).toContain('Firewall off')
+    expect(tab(view({ dropped: [ping], may: ADMIN }))).toContain('<h3>Firewall</h3>')
+    // A private address: nothing allows ping there
+    expect(acts(section(tab(view({ dropped: [{ ...ping, address: '10.1.2.3', names: undefined }, { ...ping, address: '192.168.1.1' }], may: ADMIN }))))).toEqual(['to-firewall'])
+  })
+  it('Allow ping asks first: what it allows, for good or 1 hour; read back as the entries POST sends', () => {
+    const d = plain(E.pingDialog(['prog.hu', 'www.prog.hu']))
+    expect(d).toContain('<h2>Allow ping</h2>')
+    expect(d).toContain('<code>ping prog.hu</code>')
+    expect(d).toContain('<code>ping www.prog.hu</code>')
+    expect(d).toMatch(/value="" checked/)
+    expect(d).toContain('opens no connection')
+    expect(E.pingBody({ for: '1h' }, ['prog.hu', 'www.prog.hu'])).toEqual({ entries: [{ host: 'prog.hu', ping: true }, { host: 'www.prog.hu', ping: true }], for: '1h' })
+    expect(E.pingBody({ for: '' }, ['1.1.1.1'])).toEqual({ entries: [{ host: '1.1.1.1', ping: true }] })
+    expect(E.pingHosts('a.test,b.test')).toEqual(['a.test', 'b.test'])
+    expect(E.pingHosts('')).toEqual([])
+    expect(plain(E.pingDialog([HOSTILE_HOST]))).not.toContain('<d>')
   })
   it('more names: the first two and how many more', () => {
     const s = section(tab(view({ dropped: [{ ...ping, names: ['a.test', 'b.test', 'c.test', 'd.test'] }] })))

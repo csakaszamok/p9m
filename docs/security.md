@@ -48,6 +48,15 @@ What it does not do:
 - **A login kept in a sandbox can be read by everything in it**: the agent, the packages it installs, the containers it starts. Purgatorium shows when a long-lived Claude login is stored in one, and removes it on request ([A Claude login in a sandbox](claude-desktop.md#a-claude-login-in-a-sandbox)); that is a notice, not a protection.
 - A [host folder](web-ui.md#host-folders) the admin mounts into a sandbox (`HOST_MOUNT_ROOTS`) is the sandbox owner's, as root, and every app's and agent's in it: read-only only limits writing. Keep the roots narrow.
 
+## Where to run it
+
+**Give Purgatorium a server of its own, and pin its version.** Two reasons:
+
+- **Something in its stack is still root on the host.** No container that faces a user holds the Docker socket (above), but `docker-filter` does, and what the filter lets Purgatorium do is wide: create and remove the sandboxes' containers, run the backup helpers with `CAP_SYS_ADMIN` (on a host without AppArmor we believe that is still a way to root), write in the sandboxes folder. A break-in into Purgatorium is therefore not root on the host with one call, as it was before 0.21.27, but it is not contained either: treat the host as Purgatorium's. With `kata`, virtiofsd also runs as root on the host ([below](#the-kata-runtime-a-vm-per-sandbox)). Splitting a small executor that alone talks to Docker from the internet-facing web service is planned, not done.
+- **It is before 1.0 and changes fast.** A release can change the compose file, the gateway image or what the API answers. The install and upgrade commands name one release on purpose ([Install](install.md)): what runs stays the same until you choose another, and [Upgrading](upgrading.md) says what each step does. Read it before you move, and keep `P9M_VERSION` in `.env` unset or set to a full version (such as `0.23.3`), not to a moving tag.
+
+So: a host (or VM) that runs nothing else you care about, its other services and data not on it, its Docker not shared with anything else, and the admin's own access to it kept apart from the sandboxes' users.
+
 ## Outgoing traffic: what it does not protect from
 
 The [gateway](egress.md) decides where a sandbox may connect to. It does not stop everything that could carry data away:
@@ -57,6 +66,7 @@ The [gateway](egress.md) decides where a sandbox may connect to. It does not sto
 - **Purgatorium's own services stay reachable**: its UI, registry and image caches, and through them other sandboxes' public apps. The name of an image asked from a cache can carry a little data.
 - **Shared addresses.** Sites behind the same CDN share addresses, and inside TLS a program can name another site than in its greeting. Without TLS the name is known only from the lookup before.
 - **Another sandbox** in monitor mode that the same agent has the keys of.
+- **A few milliseconds at each start of a gateway.** A new network namespace copies the host's IPv4 settings, and on a Docker host forwarding is on. Until Docker writes the gateway's `net.ipv4.ip_forward=0`, a moment after the container's network is there and before its rules are loaded, root in a running sandbox could have a packet forwarded through it, one way and unfiltered. This holds since 0.23.0, at every start of a gateway: a wake, a change of mode, a new image, a restart after a crash. On a Linux host, `sysctl -w net.core.devconf_inherit_init_net=2` (Linux 5.1 or newer; keep it in `/etc/sysctl.d/`) makes every new namespace start from the kernel's defaults instead, forwarding off, and closes it; it changes nothing for the host's own namespace, and Docker sets what its containers need. Check afterwards that sandboxes with an inner Docker (`sysbox`, `kata`) still reach the internet, as their Docker turns forwarding on in their own namespace. `check-host.sh` shows a hint while it is not set. (Purgatorium could stop the sandbox while it makes its gateway anew, for a change of mode or a new image, but not when Docker or Sablier starts the gateway on its own; that is not done.)
 
 A sandbox an admin turned the firewall off for (**Firewall off**), one on a custom runtime, one left from the removed `dind` runtime, and every sandbox while `EGRESS_FIREWALL=off` is not filtered at all: its panel says so.
 

@@ -4,6 +4,22 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **An admin may allow ping, per sandbox, to a name or an address.** A new kind of entry on a sandbox's **Allowed here** list, `ping prog.hu`: ping to a name, `*.name`, or one public IPv4 address passes the firewall, until removed or for 1 hour, in block and monitor mode. It opens no connection, and a connection entry still opens no ping. Only an admin adds or removes one; the owner sees it. On the admin's **Outgoing** tab a dropped ping line has **Allow ping** (the names looked up for its address, else the address), and **+ Add** has **Ping only**. Over the API: `{"host": "prog.hu", "ping": true}` in `POST` and `DELETE /sandboxes/:name/egress/entries` (others get `403`); `GET /sandboxes/:name/egress` lists it with `ping: true`. Purgatorium gives the gateway the addresses: for a name, the public ones the sandbox's own lookups give, each for an hour after the lookup; never a private address, the host's or one on the never list. A ping entry for a name lets the sandbox look it up in block mode, its `A` records only. UDP other than DNS still never passes ([Ping](docs/egress.md#ping-the-admin)).
+
+### Changed
+
+- **A removed entry waits again.** **Remove** on a sandbox's **Outgoing** tab no longer makes the address vanish: it goes back to **Waiting**, marked *removed*, to be allowed again or refused; so does an entry whose hour is over. Not while something else still allows it, and it makes no notice until the sandbox tries it again. `waiting` in `GET /sandboxes/:name/egress` has `was` (`removed` or `expired`) for these.
+- **Allowing a name asks for the port, 443 unless another is chosen** (80, both, or any other), also for **1 hour**, in **+ Add** and on the page for owners without the web UI. Until now a name opened 80 and 443 unless a port was typed. The API is as before: an entry without a port is 80 and 443; entries made before stay as they are.
+- **The egress gateway's image is now `ghcr.io/csakaszamok/p9m-egress:0.3.0`:** it forwards an echo request to an address in its set `ping_ok`, out as itself, and its answers back; at most 50 a second and 1500 bytes each; everything else is as before. It turns forwarding on itself, for its two network devices, only once its rules are in (`net.ipv4.ip_forward` stays `0`). The Docker filter lets Purgatorium change that set in a gateway (`nft add`/`delete element` of up to 16 addresses, `nft flush set`, word for word) besides reading what was dropped, and nothing else. At the first start after the upgrade every sandbox's gateway is made anew once on it: its open outgoing connections drop; the sandboxes themselves are not made anew ([Upgrading](docs/upgrading.md#to-0234-the-gateway-image-p9m-egress030)).
+- **`check-host.sh` hints at `net.core.devconf_inherit_init_net=2`:** without it a gateway forwards unfiltered for a few milliseconds at each start, before its rules, as since 0.23.0 ([What it does not protect from](docs/security.md#outgoing-traffic-what-it-does-not-protect-from)).
+- **The Outgoing tab says ping passes only where an admin allowed it,** in its dropped section, in monitor mode and by **Firewall off**; UDP other than DNS never.
+
+### Fixed
+
+- **The Claude desktop app's sandbox page says when you are signed in with another account:** it was a bare 404 (Traefik's not-found page took the place of its own text). Now it names the account you are signed in with and has a **Sign out** that brings you back to it after you sign in with the account the app is set up with. Nothing of the request is shown, not whose it is.
+
 ## [0.23.3] - 2026-12-19
 
 Upgrading from 0.23.2: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.3/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.3`), then `docker compose pull && docker compose up -d`. At the first start every gateway is made anew once on `p9m-egress:0.2.0` with a new Envoy configuration: open outgoing connections drop, the sandboxes run on ([Upgrading](docs/upgrading.md#to-0233-the-gateway-image-p9m-egress020)). From 0.23.0 or 0.23.1: read 0.23.2's note too; from 0.22.x: read 0.23.0's note first.

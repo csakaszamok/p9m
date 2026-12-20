@@ -241,6 +241,9 @@ body[data-mode="simple"] .rail .rail-item.adv.has-mark { display: flex !importan
 .egress-base summary { cursor: pointer }
 .egress-base ul, .egress-confirm, .egress-kept { margin: 6px 0; padding-left: 18px; max-height: 240px; overflow: auto }
 .egress-for { display: flex; gap: 16px; margin-top: 10px }
+.egress-ports { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px }
+.egress-ports input[type=number] { width: 90px }
+.egress-ports:not(:has(input[value=other]:checked)) input[type=number] { display: none }
 .egress-notice { position: fixed; right: 16px; bottom: 16px; z-index: 20; max-width: min(420px, calc(100vw - 32px)); padding: 12px 36px 12px 14px; background: var(--surface); color: var(--fg); border: 1px solid var(--warn-line); border-radius: 8px; box-shadow: 0 8px 28px rgba(0,0,0,.25); font-size: 13px }
 .egress-notice p { margin: 0 0 6px }
 .egress-notice p:last-of-type { margin-bottom: 0 }

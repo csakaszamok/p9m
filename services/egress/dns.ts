@@ -7,8 +7,9 @@ import { sandboxDir } from '../sandboxPaths'
 import { ownHosts } from '../uiHost'
 import { findSandboxDirByHost } from '../wake'
 import { PRIVATE_RANGES, inRanges, isAddress, nameMatches, normalName } from './addresses'
-import { decideName } from './decide'
+import { decideName, pingName } from './decide'
 import { addressesOf } from './gateways'
+import { pingLookup } from './ping'
 import { noteRefused, rememberNames } from './seen'
 import { policyOf } from './settings'
 
@@ -161,13 +162,17 @@ export async function answer(name: string, query: Buffer, resolve: (q: Buffer) =
       const ip = reverseOf(host)
       if (!ip || inRanges(ip, [...PRIVATE_RANGES, ...p.hostRanges, ...p.never.filter(r => isAddress(r))])) return reply(q, REFUSED)
     }
-    if (!decideName(host, p, new Date())) {
+    const now = new Date()
+    // A name only an admin's ping entry names: its A records, ping needs the address; any other type gets an empty
+    // answer, not asked upstream, so a ping entry (a *.name one above all) carries no TXT or other records in
+    const forPing = !decideName(host, p, now) && pingName(host, p, now)
+    if (!forPing && !decideName(host, p, now)) {
       // Reverse names are no destination; a never name is only blocked (nobody can allow it)
       const never = p.never.some(n => !isAddress(n) && nameMatches(n, host))
       if (!host.endsWith('.arpa')) noteRefused(name, { host }, never ? 'never' : 'not-allowed')
       return reply(q, REFUSED)
     }
-    if (EMPTY_TYPES.has(question.type)) return reply(q, NOERROR)
+    if (EMPTY_TYPES.has(question.type) || (forPing && question.type !== 'A')) return reply(q, NOERROR)
 
     // Only the question goes out: a fresh id, no flags but RD, nothing else of the sandbox's packet
     const id = crypto.randomInt(0, 65536)
@@ -197,8 +202,16 @@ export async function answer(name: string, query: Buffer, resolve: (q: Buffer) =
       noteRefused(name, { host }, 'never')
       return reply(q, REFUSED)
     }
-    const ips = answers.flatMap(a => a.type === 'A' && typeof a.data === 'string' && chain.has(normalName(a.name) ?? '') ? [a.data] : [])
-    if (ips.length) rememberNames(name, host, ips)
+    const onChain = answers.flatMap(a => a.type === 'A' && typeof a.data === 'string' && chain.has(normalName(a.name) ?? '') ? [{ ip: a.data, ttl: a.ttl }] : [])
+    const ips = onChain.map(a => a.ip)
+    if (ips.length) {
+      rememberNames(name, host, ips)
+      // A name an admin allowed ping to: its addresses go to the gateway's set, without the answer waiting for it
+      pingLookup(name, host, ips)
+    }
+    // For ping alone: an answer of Purgatorium's own, the chain's A records under the asked name and nothing else of
+    // what came (no CNAME whose target names carry data, no record off the chain, no authority or additional section)
+    if (forPing) return reply(q, NOERROR, onChain.map(a => ({ name: question.name, type: 'A' as const, ttl: Math.min(Math.max(Number(a.ttl) || 0, 0), 3600), data: a.ip })))
     // The sandbox's own question goes back as it sent it (a client that varies the letter case checks it): in place
     // when its name is split into labels of the same lengths (an international name and its punycode may be as
     // long in all but not label by label: the answer's pointers would then read a garbled name), else the answer

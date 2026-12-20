@@ -458,6 +458,10 @@ describe('p9m rules: the egress gateway', () => {
     ['another security option', gateway({ SecurityOpt: ['no-new-privileges:true', 'label=disable'] }), 'gateway: HostConfig.SecurityOpt'],
     ['IP forwarding not off', gateway({ Sysctls: { 'net.ipv6.conf.all.disable_ipv6': '1' } }), 'gateway: HostConfig.Sysctls'],
     ['IPv6 not off', gateway({ Sysctls: { 'net.ipv4.ip_forward': '0' } }), 'gateway: HostConfig.Sysctls'],
+    // Forwarding stays off: the gateway turns it on itself for its two devices once its rules are in (images/egress)
+    ['IP forwarding on', gateway({ Sysctls: { ...SYSCTLS, 'net.ipv4.ip_forward': '1' } }), 'sysctl: HostConfig.Sysctls.net.ipv4.ip_forward'],
+    ['IP forwarding as a number', gateway({ Sysctls: { ...SYSCTLS, 'net.ipv4.ip_forward': 0 } }), 'sysctl: HostConfig.Sysctls.net.ipv4.ip_forward'],
+    ['a sysctl in place of one', gateway({ Sysctls: { 'net.ipv4.ip_forward': '0', 'net.ipv4.conf.all.forwarding': '0' } }), 'sysctl: HostConfig.Sysctls.net.ipv4.conf.all.forwarding'],
     ['no sysctls', gateway({ Sysctls: null }), 'gateway: HostConfig.Sysctls'],
     ['another restart policy', gateway({ RestartPolicy: { Name: 'always' } }), 'gateway: HostConfig.RestartPolicy'],
     ['retries counted', gateway({ RestartPolicy: { Name: 'unless-stopped', MaximumRetryCount: 3 } }), 'gateway: HostConfig.RestartPolicy'],

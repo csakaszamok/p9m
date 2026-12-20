@@ -51,6 +51,16 @@ describe('stateOf and writeState', () => {
     expect(() => writeState('p9m-a', { ...ok, entries: Array.from({ length: 1001 }, (_, i) => user(`h${i}.com`)) })).toThrow()
     expect(() => writeState('p9m-none', { ...ok, entries: [] })).toThrow()
   })
+  it('ping entries: an admin\'s, to a name, *.name or one address, without a port', () => {
+    const ok = { mode: 'block' as const, baseList: true, gateway: true }
+    const ping = { ping: true as const }
+    const s = { ...ok, entries: [admin('Prog.HU.', ping), admin('*.example.com', ping), admin('1.1.1.1', { ...ping, until: new Date(Date.now() + 3600_000).toISOString() }), admin('prog.hu')] }
+    writeState('p9m-a', s)
+    expect(stateOf('p9m-a')!.entries).toEqual([{ ...s.entries[0], host: 'prog.hu' }, s.entries[1], s.entries[2], s.entries[3]])
+    for (const bad of [user('prog.hu', ping), admin('prog.hu', { ...ping, port: 443 }), admin('1.1.1.0/24', ping), admin('prog.hu', { ping: false }), admin('prog.hu', { ping: 'yes' })]) {
+      expect(() => writeState('p9m-a', { ...ok, entries: [bad as never] }), JSON.stringify(bad)).toThrow()
+    }
+  })
   it('garbage → the closed state, and a log line', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     fs.writeFileSync(file, 'not json')

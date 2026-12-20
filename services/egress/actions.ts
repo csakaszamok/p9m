@@ -1,12 +1,13 @@
 import { addAuditDetail, skipAuditEvent } from '../audit/context'
 import { listSandboxDirs } from '../sandboxPaths'
-import { parseTarget, type Target } from './addresses'
-import { neverBroken, type Entry } from './decide'
+import { isAddress, parseTarget, type Target } from './addresses'
+import { neverBroken, pingAddressOk, type Entry } from './decide'
 import { applyMode, egressOffWhy, egressStatus, gatewayOf, type EgressStatus } from './gateways'
-import { ask, cleanReason, dropAllowed, hide, needsAdminIn, onNeverList, waitingOf, type Waiting } from './seen'
+import { ask, cleanReason, dropAllowed, hide, needsAdminIn, onNeverList, onlyWas, waitAgain, waitingOf, type Waiting } from './seen'
 import { requestAllowance } from './audit'
+import { pingChanged, pingSettingsChanged } from './ping'
 import { fixedNever, policyOf, settings, settingsProblem, writeSettings } from './settings'
-import { stateOf, writeState, type EgressState } from './state'
+import { cachedState, stateOf, writeState, type EgressState } from './state'
 
 /**
  * What the egress routes do. Every check comes before anything is written; who may call which is the routes' (only a
@@ -30,7 +31,10 @@ const APPLY_AT_ONCE = 4
 
 export const NOT_FILTERED = "This sandbox's outgoing traffic is not filtered: it has no rules to change"
 
-const text = (t: Target) => t.port === undefined ? t.host : `${t.host}:${t.port}`
+/** A target, or a ping entry's (ping: true, no port) */
+type Want = Target & { ping?: true }
+const text = (t: Want) => t.ping ? `ping ${t.host}` : t.port === undefined ? t.host : `${t.host}:${t.port}`
+const sameEntry = (e: Entry, t: Want) => e.host === t.host && e.port === t.port && !!e.ping === !!t.ping
 const shown = (v: unknown) => String(v).slice(0, 100)
 const messageOf = (err: unknown) => err instanceof Error ? err.message : String(err)
 
@@ -57,6 +61,20 @@ export function targetOf(x: unknown): Target {
   const t = ok ? parseTarget(b.port === undefined ? b.host as string : `${b.host}:${b.port}`) : null
   if (!t) throw new EgressError(400, `Not a host, address or range (with a port from 1 to 65535): ${shown(b.host)}${b.port === undefined ? '' : `, port ${shown(b.port)}`}`)
   return t
+}
+
+/**
+ * {host, port?} as targetOf reads it, or {host, ping: true}: ping to a name, *.name or one address (no port, no
+ * range). 400 naming it when it is neither.
+ */
+export function wantOf(x: unknown): Want {
+  const b = x as Record<string, unknown> | null
+  if (!b || typeof b !== 'object' || Array.isArray(b) || !('ping' in b)) return targetOf(x)
+  only(b, ['host', 'ping'], 'a ping entry as {"host": "...", "ping": true}, without a port')
+  if (b.ping !== true) throw new EgressError(400, 'ping is true, or left out for connections')
+  const t = targetOf({ host: b.host })
+  if (t.host.includes('/')) throw new EgressError(400, `Ping goes to a name, *.name or one address, not a range: ${shown(b.host)}`)
+  return { host: t.host, ping: true }
 }
 
 /** The sandbox's rules; 409 for one without (not filtered). */
@@ -91,47 +109,86 @@ function readablePolicy(name: string) {
 
 const live = (entries: Entry[], now: number) => entries.filter(e => e.until === undefined || Date.parse(e.until) > now)
 
-/** POST entries: {entries: [{host, port?}], for?: '1h'}. An owner's entry never replaces an admin's: both stay. */
+/**
+ * The entries whose time is over leave the sandbox's rules, and their addresses wait again (not a ping entry: what it
+ * let out shows among the dropped). In the sandbox's queue, before anything else writes the rules (writeState leaves
+ * such entries out without a word).
+ */
+function dropExpired(name: string): void {
+  const now = Date.now()
+  // A look without a copy first: this is asked of every sandbox, and hardly ever finds one
+  if (!cachedState(name)?.entries.some(e => e.until !== undefined && Date.parse(e.until) <= now)) return
+  const state = stateOf(name)!
+  const over = state.entries.filter(e => e.until !== undefined && Date.parse(e.until) <= now)
+  writeState(name, { ...state, entries: state.entries.filter(e => !over.includes(e)) })
+  for (const e of over) if (!e.ping) waitAgain(name, e, 'expired')
+}
+
+/** Every sandbox's, to be called every 20 seconds. A damaged settings file stops it until it is fixed. Never rejects. */
+export async function expireEntries(): Promise<void> {
+  if (settingsProblem()) return
+  for (const { name } of listSandboxDirs()) {
+    try { await serial(name, () => dropExpired(name)) } catch (err) {
+      console.error(`[egress] ${name}: entries whose time is over could not be taken out (${messageOf(err)}); they allow nothing`)
+    }
+  }
+}
+
+/**
+ * POST entries: {entries: [{host, port?} or {host, ping: true}], for?: '1h'}. An owner's entry never replaces an
+ * admin's: both stay. Ping only an admin allows, never to a private address (the gateway is then told, ping.ts).
+ */
 export async function allow(name: string, who: Who, body: Record<string, unknown>): Promise<void> {
   only(body, ['entries', 'for'], '{"entries": [{"host": "...", "port": 443}], "for": "1h"}, for optional')
   if (!Array.isArray(body.entries) || body.entries.length === 0 || body.entries.length > AT_ONCE) throw new EgressError(400, `entries: a list of 1 to ${AT_ONCE} {host, port?}`)
   if (body.for !== undefined && body.for !== '1h') throw new EgressError(400, 'for is "1h", or left out for an entry until it is removed')
-  const targets = [...new Map(body.entries.map(targetOf).map(t => [text(t), t])).values()]
+  const targets = [...new Map(body.entries.map(wantOf).map(t => [text(t), t])).values()]
+  const pings = targets.some(t => t.ping)
+  if (pings && who.role !== 'admin') throw new EgressError(403, 'Only an admin allows ping')
   const role: Entry['role'] = who.role === 'admin' ? 'admin' : 'user'
   await serial(name, () => {
     settingsReadable(who.role === 'admin')
+    dropExpired(name)
     const state = filteredState(name)
     const p = readablePolicy(name)
     for (const t of targets) {
-      const where = { host: t.host, ...(t.port !== undefined ? { port: t.port } : {}) }
+      const where = { host: t.host, ...(t.port !== undefined ? { port: t.port } : {}), ...(t.ping ? { ping: true } : {}) }
       // A name too that resolved to a private address here: an owner's entry would open nothing (decide refuses it)
-      if (role !== 'admin' && needsAdminIn(name, t, p)) throw new EgressError(403, 'An admin must allow this', where)
+      if (!t.ping && role !== 'admin' && needsAdminIn(name, t, p)) throw new EgressError(403, 'An admin must allow this', where)
       if (onNeverList(t, p)) throw new EgressError(400, 'On the never list: nothing opens it (take it off the never list first)', where)
+      if (t.ping && isAddress(t.host) && !pingAddressOk(t.host, p)) throw new EgressError(400, 'Ping goes to public addresses only: not to a private one or the host\'s', where)
     }
     const now = Date.now(), at = new Date(now).toISOString()
     const until = body.for === '1h' ? new Date(now + HOUR).toISOString() : undefined
-    const kept = live(state.entries, now).filter(e => !(e.role === role && targets.some(t => t.host === e.host && t.port === e.port)))
-    const entries = [...kept, ...targets.map(t => ({ host: t.host, ...(t.port !== undefined ? { port: t.port } : {}), by: who.sub, role, at, ...(until ? { until } : {}) }))]
+    const kept = live(state.entries, now).filter(e => !(e.role === role && targets.some(t => sameEntry(e, t))))
+    const entries = [...kept, ...targets.map(t => ({ host: t.host, ...(t.port !== undefined ? { port: t.port } : {}), ...(t.ping ? { ping: true as const } : {}), by: who.sub, role, at, ...(until ? { until } : {}) }))]
     if (entries.length > PER_SANDBOX) throw new EgressError(400, `At most ${PER_SANDBOX} entries in a sandbox: remove some first`)
     writeState(name, { ...state, entries })
-    dropAllowed(name)
+    dropAllowed(name, targets.filter(t => !t.ping).map(t => t.host))
     addAuditDetail({ entries: counted(targets.map(text)), ...(until ? { for: '1h' } : {}) })
   })
+  if (pings) void pingChanged(name)
 }
 
-/** DELETE entries: {host, port?}. The owner removes their own entry; an admin's only an admin. */
+/**
+ * DELETE entries: {host, port?} or {host, ping: true}. The owner removes their own entry; an admin's only an admin.
+ * Its address then waits again (waitAgain), unless something else allows it.
+ */
 export async function remove(name: string, who: Who, body: Record<string, unknown>): Promise<void> {
-  const t = targetOf(body)
+  const t = wantOf(body)
   await serial(name, () => {
     settingsReadable(who.role === 'admin')
+    dropExpired(name)
     const state = filteredState(name)
-    const same = state.entries.filter(e => e.host === t.host && e.port === t.port)
+    const same = state.entries.filter(e => sameEntry(e, t))
     if (!same.length) throw new EgressError(404, `No such entry: ${text(t)}`)
     const gone = who.role === 'admin' ? same : same.filter(e => e.role !== 'admin')
     if (!gone.length) throw new EgressError(403, 'An admin made this entry: only an admin removes it')
     writeState(name, { ...state, entries: state.entries.filter(e => !gone.includes(e)) })
+    if (!t.ping) waitAgain(name, t, 'removed')
     addAuditDetail({ host: text(t) })
   })
+  if (t.ping) void pingChanged(name)
 }
 
 /**
@@ -162,6 +219,7 @@ export async function setMode(name: string, who: Who, body: Record<string, unkno
   if (body.private_open !== undefined && who.role !== 'admin') throw new EgressError(403, 'Only an admin sets private open')
   return serial(name, async () => {
     settingsReadable(who.role === 'admin')
+    dropExpired(name)
     const state = filteredState(name)
     const mode = (body.mode as EgressState['mode'] | undefined) ?? state.mode
     if (mode === 'monitor' && state.mode !== 'monitor' && who.role !== 'admin' && !settings().ownersMayMonitor) throw new EgressError(403, 'Only an admin switches this sandbox to monitor mode')
@@ -273,7 +331,10 @@ export async function saveSettings(body: Record<string, unknown>): Promise<Array
     }
     const after = settings()
     addAuditDetail({ base: after.base.length, never: counted(after.never), new_mode: after.newMode, owners_may_monitor: after.ownersMayMonitor })
-    return !repair && JSON.stringify(before) === JSON.stringify(after.never) ? [] : applyAll()
+    if (!repair && JSON.stringify(before) === JSON.stringify(after.never)) return []
+    // Ping's sets hold no address of the never list (ping.ts): made anew, without the answer waiting for it
+    void pingSettingsChanged()
+    return applyAll()
   })
 }
 
@@ -282,7 +343,7 @@ const WAITING_SHOWN = 1000
 /** What only an admin can open, from every sandbox: the newest 1000; more: there are others. */
 export function waitingForAdmin(): { waiting: Array<Waiting & { sandbox: string; owner: string }>; more: boolean } {
   const all = listSandboxDirs()
-    .flatMap(e => waitingOf(e.name).filter(w => w.needs === 'admin').map(w => ({ sandbox: e.name, owner: e.owner, ...w })))
+    .flatMap(e => waitingOf(e.name).filter(w => w.needs === 'admin' && !onlyWas(w)).map(w => ({ sandbox: e.name, owner: e.owner, ...w })))
     .sort((a, b) => b.last.localeCompare(a.last))
   return { waiting: all.slice(0, WAITING_SHOWN), more: all.length > WAITING_SHOWN }
 }

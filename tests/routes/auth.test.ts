@@ -88,6 +88,18 @@ describe('admin login', () => {
     expect(res.headers.getSetCookie()[0]).toMatch(/^p9m_session=; .*Max-Age=0/)
     expect(signedOutAt('carol@example.com')).toBeGreaterThanOrEqual(before)
   })
+  it("the Claude session page's Sign out: back to that page after the next sign-in; any other next is left out", async () => {
+    const { nextAfterSignIn } = await import('../../services/appAccess/start')
+    const out = (next: string) => logout(new Request('http://p9m.lvh.me/logout', { method: 'POST', headers: { origin: 'http://p9m.lvh.me', host: 'p9m.lvh.me', 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ next }) }))
+    let res = await out('/desktop/choose?id=M1EB0CWuKWpW4368rTGAPkQSN30hTSes')
+    expect(res.status).toBe(303)
+    const next = res.headers.getSetCookie().find(c => c.startsWith('p9m_next='))!
+    expect(nextAfterSignIn(new Request('http://p9m.lvh.me/', { headers: { cookie: next.split(';')[0] } }))).toBe('/desktop/choose?id=M1EB0CWuKWpW4368rTGAPkQSN30hTSes')
+    for (const bad of ['https://evil.test/', '//evil.test/desktop/choose?id=a', '/desktop/choose?id=a&x=1', '/settings', '/desktop/choose?id=a%0d']) {
+      res = await out(bad)
+      expect(res.headers.getSetCookie().some(c => c.startsWith('p9m_next='))).toBe(false)
+    }
+  })
   it('logs out by clearing the cookie', async () => {
     const res = await logout(new Request('http://p9m.lvh.me/logout', { method: 'POST', headers: { origin: 'http://p9m.lvh.me', host: 'p9m.lvh.me' } }))
     expect(res.status).toBe(303)

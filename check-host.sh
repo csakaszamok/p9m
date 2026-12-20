@@ -17,6 +17,8 @@ risks=()
 ok()   { printf '  \033[32m✔\033[0m %s\n' "$1"; }
 warn() { printf '  \033[33m⚠\033[0m %s\n' "$1"; [ -n "${2:-}" ] && printf '      → %s\n' "$2"; warns=$((warns + 1)); }
 fail() { printf '  \033[31m✘\033[0m %s\n' "$1"; [ -n "${2:-}" ] && printf '      → %s\n' "$2"; fails=$((fails + 1)); }
+# A hint: worth knowing, neither a warning nor a failure
+hint() { printf '  \033[36mℹ\033[0m %s\n' "$1"; [ -n "${2:-}" ] && printf '      → %s\n' "$2"; }
 section() { printf '\n\033[1m%s\033[0m\n' "$1"; }
 # Not secure: shown now, and again in the summary at the end
 insecure() { printf '  \033[1;31m!\033[0m %s\n' "$1"; [ -n "${2:-}" ] && printf '      → %s\n' "$2"; risks+=("$1"$'\t'"${2:-}"); }
@@ -390,6 +392,15 @@ if [ -f .env ]; then
     if [ -n "$missing" ] || [ -n "$gone" ]; then
       warn "HOST_ADDRESSES differs from this host's addresses:${missing:+ not in it:$missing;}${gone:+ no longer here:$gone}" "set HOST_ADDRESSES=$host_list in .env (or empty it and run bash setup.sh), then docker compose up -d"
     else ok "HOST_ADDRESSES covers this host's addresses ($set_list)"; fi
+  fi
+fi
+# A new network namespace (a gateway's, at each start) copies the host's IPv4 forwarding until Docker writes its
+# ip_forward=0, a few milliseconds without the gateway's rules (docs/security.md); 2 starts it from the kernel's defaults
+if [ -r /proc/sys/net/core/devconf_inherit_init_net ]; then
+  inherit=$(cat /proc/sys/net/core/devconf_inherit_init_net)
+  if [ "$inherit" = 2 ]; then ok "new network namespaces start with forwarding off (net.core.devconf_inherit_init_net=2)"
+  elif [ "$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null)" = 1 ]; then
+    hint "net.core.devconf_inherit_init_net=$inherit: a gateway forwards for a few milliseconds at its start, before its rules (docs/security.md)" "optional: sysctl -w net.core.devconf_inherit_init_net=2 (and in /etc/sysctl.d/ to keep it); check afterwards that sandboxes with an inner Docker still reach the internet"
   fi
 fi
 if $docker_ok; then

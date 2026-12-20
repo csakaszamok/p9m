@@ -20,16 +20,23 @@ OUT_NET=$(ip -o -4 route show dev "$OUT" scope link proto kernel | awk '{ print 
 SB_NET=$(ip -o -4 route show dev "$SB" scope link proto kernel | awk '{ print $1; exit }')
 [ -n "$SB_NET" ] || { echo "p9m-egress: no subnet on $SB" >&2; exit 1; }
 
-ip addr replace "$VIP/32" dev "$SB"
-# Docker gives the default route to either network, whichever it attached first
-ip route replace default via "$OUT_VIA" dev "$OUT"
+# Where ping never goes, whatever the set ping_ok holds (services/egress/addresses.ts PRIVATE_RANGES; Purgatorium puts
+# none of them there either), and the gateway's own two networks
+PRIVATE="0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4"
 
-# The table is made anew on every start (the first line makes sure there is one to delete)
+# Forwarding is off when the container starts (compose's sysctl net.ipv4.ip_forward=0), and off here again on every
+# device, whatever the kernel gave a device attached since: nothing is forwarded until the rules below are loaded.
+# Then it is turned on for the two devices ping passes through (p9m-forward, per input device), and the rules say what
+# is forwarded: ping to ping_ok, and its answers
+p9m-forward off --all
+
+# The table is made anew on every start (the first line makes sure there is one to delete), before the gateway takes
+# the sandbox's default gateway address and its own route out
 nft -f - <<N
 table inet egress
 delete table inet egress
 table inet egress {
-  # What the rules below drop for good (other protocols than TCP and UDP, ping among them; UDP other than DNS), per
+  # What the rules below drop for good (other protocols than TCP and UDP, ping but to ping_ok among them; UDP other than DNS), per
   # destination: its address, protocol and UDP port (0 for the rest), with a count. An element goes 24 hours after its
   # last packet; at 100 nothing new is added (the packets are dropped all the same) until one goes. Purgatorium reads it
   # with nft -j list set inet egress dropped (services/egress/dropped.ts), and lists it on the sandbox's Outgoing tab
@@ -39,6 +46,14 @@ table inet egress {
     flags dynamic,timeout
     timeout 24h
     counter
+  }
+  # Where ping may go: the addresses of what an admin allowed ping to, put here by Purgatorium (services/egress/ping.ts,
+  # with nft add element / delete element / flush set, the only other commands the Docker filter lets run in a
+  # gateway), each until its timeout or for good. Empty at every start: Purgatorium fills it again
+  set ping_ok {
+    type ipv4_addr
+    size 1024
+    flags timeout
   }
   chain early {
     type filter hook prerouting priority mangle; policy accept;
@@ -53,6 +68,9 @@ table inet egress {
     # would connect to itself
     ip daddr 127.0.0.0/8 counter drop
     fib daddr type local ip daddr != { $SB_IP, $VIP } counter drop
+    # Ping to an address in ping_ok, never a private one nor the gateway's own networks: forwarded (the chain through),
+    # at most 50 a second (bursts of 100) and 1500 bytes each; more, or larger, is dropped and noted as any other ping
+    icmp type echo-request ip length <= 1500 ip daddr @ping_ok ip daddr != { $PRIVATE } ip daddr != { $SB_NET, $OUT_NET } limit rate 50/second burst 100 packets accept
     # Noted in a rule of its own: when the set is full the update fails, and only this rule ends, never the drop
     meta l4proto != { tcp, udp } update @dropped { ip daddr . meta l4proto . 0 }
     meta l4proto != { tcp, udp } counter drop
@@ -81,6 +99,15 @@ table inet egress {
   }
   chain through {
     type filter hook forward priority filter; policy drop;
+    # Only ping out to what the early chain let through, and its answers (echo replies, the errors about it) back
+    iifname "$SB" oifname "$OUT" icmp type echo-request ip length <= 1500 ip daddr @ping_ok ip daddr != { $PRIVATE } ip daddr != { $SB_NET, $OUT_NET } accept
+    iifname "$OUT" oifname "$SB" ct state established,related meta l4proto icmp accept
+    counter
+  }
+  chain out {
+    type nat hook postrouting priority srcnat; policy accept;
+    # Out as the gateway itself, as Envoy's connections go: the host passes egress-net's addresses out
+    oifname "$OUT" ip saddr $SB_NET meta l4proto icmp snat ip to $OUT_IP
   }
   chain leaving {
     type filter hook output priority filter; policy accept;
@@ -99,6 +126,11 @@ table inet egress {
   }
 }
 N
+ip addr replace "$VIP/32" dev "$SB"
+# Docker gives the default route to either network, whichever it attached first
+ip route replace default via "$OUT_VIA" dev "$OUT"
+# The rules are in: forwarding on for what comes in from the sandbox (ping out) and on egress-net (its answers back)
+p9m-forward on "$SB" "$OUT"
 echo "p9m-egress: sandbox side $SB ($SB_NET), out $OUT ($OUT_NET) via $OUT_VIA"
 
 exec setpriv --reuid=envoy --regid=envoy --clear-groups --inh-caps=-all \

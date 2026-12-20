@@ -33,7 +33,9 @@ function entryOf(e: unknown): Entry {
   if (x.role !== 'user' && x.role !== 'admin') throw new Error(`${t.host}: no valid role`)
   if (typeof x.at !== 'string' || x.at.length > MAX_TIME) throw new Error(`${t.host}: no valid "at"`)
   if (x.until !== undefined && (typeof x.until !== 'string' || x.until.length > MAX_TIME)) throw new Error(`${t.host}: no valid "until"`)
-  return { host: t.host, ...(t.port !== undefined ? { port: t.port } : {}), by: x.by, role: x.role, at: x.at, ...(x.until !== undefined ? { until: x.until } : {}) }
+  // Ping: an admin's alone, to a name, *.name or one address, without a port
+  if (x.ping !== undefined && (x.ping !== true || x.role !== 'admin' || t.port !== undefined || t.host.includes('/'))) throw new Error(`${t.host}: not a ping entry`)
+  return { host: t.host, ...(t.port !== undefined ? { port: t.port } : {}), ...(x.ping ? { ping: true as const } : {}), by: x.by, role: x.role, at: x.at, ...(x.until !== undefined ? { until: x.until } : {}) }
 }
 
 /** The state as it is kept; throws for anything that is not one. */

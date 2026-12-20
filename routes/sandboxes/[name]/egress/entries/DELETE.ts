@@ -6,7 +6,7 @@ import { audited } from '../../../../../services/audit/audited'
 export const openapi = {
   mcp: false,
   summary: "Remove an allowed address of a sandbox (its owner or the admin, signed in in the web UI)",
-  description: "Body: {host, port?}. An admin's entry only an admin removes. Connections open stay open. Only from a browser session: no token can, ADMIN_TOKEN included.",
+  description: "Body: {host, port?}, or {host, ping: true} for a ping entry. An admin's entry only an admin removes (every ping entry is an admin's). Connections open stay open. Only from a browser session: no token can, ADMIN_TOKEN included.",
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   responses: {

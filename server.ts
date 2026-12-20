@@ -13,7 +13,9 @@ import { startTrafficKeepAlive } from "./services/trafficKeepAlive";
 import { openSignInWarning } from "./services/allowlist";
 import { requestPath } from "./services/requestPath";
 import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings, egressNetMovedWarnings } from "./services/configWarnings";
-import { gatewayAddresses } from "./services/egress/gateways";
+import { egressActive, gatewayAddresses } from "./services/egress/gateways";
+import { expireEntries } from "./services/egress/actions";
+import { pingSyncAll } from "./services/egress/ping";
 import { startEgressServer } from "./services/egress/server";
 import { flushSeen } from "./services/egress/seen";
 import { leftoverDindSandboxes } from "./services/leftoverDind";
@@ -419,6 +421,12 @@ for (const w of [...egressWarnings(process.env), ...egressSettingsWarnings(), ..
 const egressReady = startEgressServer().catch(err => console.error("[egress] failed to start:", err));
 // What the gateways saw (data/egress/<sandbox>.json): written every minute, and when Purgatorium is stopped
 setInterval(flushSeen, 60_000).unref();
+// Ping's addresses in every gateway that started since they were given (its set is empty then), every 20 seconds;
+// one round at a time
+let pingRound: Promise<void> | null = null;
+setInterval(() => { if (egressActive() && !pingRound) pingRound = pingSyncAll().finally(() => { pingRound = null; }); }, 20_000).unref();
+// Entries allowed for an hour, when it is over: their addresses wait again
+setInterval(() => { if (egressActive()) void expireEntries(); }, 20_000).unref();
 for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => { try { flushSeen(); } finally { process.exit(0); } });
 // Sandboxes whose install directory was moved or renamed: point their mounts at the current directory; then those
 // made under another apps domain (APPS_DOMAIN set or changed): their apps under the current one

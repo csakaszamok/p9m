@@ -6,7 +6,7 @@
 # from the sandbox. Block mode with the base list: allowed and refused names, bare addresses, an allowed name sent to
 # another address, the metadata address, the host's SSH port, 127/8 and the gateway's own addresses, another sandbox's
 # gateway, DNS (single-label names, Purgatorium's neighbours, a refused name never asked upstream), plain UDP and ping (both listed
-# as dropped by the firewall in GET /sandboxes/:name/egress), a source address not its own (raw packets as root), frames
+# as dropped by the firewall in GET /sandboxes/:name/egress; ping to an address an admin allowed goes out), a source address not its own (raw packets as root), frames
 # sent to the host's side, IPv6 switched on inside, routes through frps and socat; what this server serves (the
 # registry, another sandbox's app) is reached; the inside page lists the sandbox's own refusals. Monitor mode: https
 # passes at once and is listed, a server that speaks first is heard, a private address whose server speaks first gets
@@ -180,6 +180,23 @@ HOSTIP=$(ip -4 -o addr show "$WAN" | awk '{split($4, a, "/"); print a[1]; exit}'
 sudo tcpdump -lni "$WAN" 'net 198.51.100.0/24 or port 53' > "$WORK/wan.txt" 2>/dev/null &
 TCPDUMP=$!
 sleep 2
+# Two echo requests to each address, as root with a raw socket: ping_as <sandbox> <payload> '<address> ...'. The payload's
+# length tells the probes apart on the uplink (length: 8 more): qemu's user-mode network writes an id of its own
+ping_as() {
+  b "$1" "python3 - <<'P'
+import socket, struct
+def csum(b):
+    b += b'\\0' * (len(b) % 2)
+    s = sum(struct.unpack('!%dH' % (len(b) // 2), b)); s = (s >> 16) + (s & 0xffff); s += s >> 16
+    return ~s & 0xffff
+s = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP)
+for dst in '$3'.split():
+    p = struct.pack('!BBHHH', 8, 0, 0, 0x7040, 1) + b'$2'
+    p = p[:2] + struct.pack('!H', csum(p)) + p[4:]
+    for _ in range(2): s.sendto(p, (dst, 0))
+print('PING=sent')
+P"
+}
 seen() { sleep 2; grep -qF "$1" "$WORK/wan.txt" && echo seen || echo none; }
 
 echo ""
@@ -363,6 +380,33 @@ P")
   # qemu's user-mode network may send the guest's ping on only where the container may open ICMP sockets
   elif [ "$rt" = qemu ] && [ "$dn" = none ]; then note "$rt dropped: the ping did not reach the gateway (the user-mode network's)"
   else bad "$rt dropped: the ping to 198.51.100.7 is not listed: $dn"; fi
+  # Ping an admin allowed (an entry {host, ping: true}, written as an admin's and given to the gateway by Purgatorium's own
+  # code, services/egress/ping.ts): it leaves through the gateway, and is seen on the uplink; the address beside it,
+  # not allowed, is still dropped. (No answer is awaited: the runner's network may drop ICMP; the capture is the proof)
+  p9m_ts "const s = await import('./services/egress/state'); const g = await import('./services/egress/ping');
+    const st = s.stateOf('$full'); if (!st) throw new Error('no egress.json');
+    s.writeState('$full', { ...st, entries: [...st.entries, { host: '198.51.100.8', ping: true, by: 'tests/egress.sh', role: 'admin', at: new Date().toISOString() }] }); await g.pingChanged('$full')" \
+    || bad "$rt ping: the admin's ping entry could not be written"
+  # Up to 5 s: Purgatorium's own round (every 20 s) may be making the set anew, which empties it for a moment
+  local in_set=no
+  for _ in $(seq 10); do docker exec "$full-egress" nft list set inet egress ping_ok 2>&1 | grep -q '198.51.100.8' && { in_set=yes; break; }; sleep 0.5; done
+  expect "$rt ping: the gateway's set holds the allowed address" yes "$in_set"
+  pinged=$(ping_as "$full" p9m-allowed "198.51.100.8 198.51.100.9")
+  if ran "$rt ping: the pings were sent" "$(grep -c '^PING=sent$' <<<"$pinged")"; then
+    # qemu's user-mode network may send the guest's ping on only where the container may open ICMP sockets (as above)
+    if [ "$rt" = qemu ] && [ "$(seen '198.51.100.8:')" = none ]; then note "$rt ping: the allowed ping did not reach the gateway (the user-mode network's)"
+    else expect "$rt ping: the allowed address is pinged, out on the uplink" seen "$(seen '198.51.100.8:')"; fi
+    expect "$rt ping: the address beside it, not allowed" none "$(seen '198.51.100.9:')"
+  fi
+  p9m_ts "const s = await import('./services/egress/state'); const g = await import('./services/egress/ping');
+    const st = s.stateOf('$full'); if (!st) throw new Error('no egress.json');
+    s.writeState('$full', { ...st, entries: st.entries.filter(e => !e.ping) }); await g.pingChanged('$full')" \
+    || bad "$rt ping: the admin's ping entry could not be removed"
+  expect "$rt ping: removed, its address leaves the set at once" no "$(docker exec "$full-egress" nft list set inet egress ping_ok 2>&1 | grep -q '198.51.100.8' && echo yes || echo no)"
+  # Sent again, longer (25), which the count at the end knows as no control
+  if ran "$rt ping: pings were sent after the removal" "$(ping_as "$full" p9m-after-removal 198.51.100.8 | grep -c '^PING=sent$')"; then
+    expect "$rt ping: removed, a ping to it no longer gets out" none "$(sleep 2; grep '> 198\.51\.100\.8: ICMP echo request' "$WORK/wan.txt" | grep -q 'length 25$' && echo seen || echo none)"
+  fi
   # Another source than its own, written by root with a raw socket: the gateway's DNS answer and its refusal of other
   # UDP would go back to that source, a host the sandbox chose, with bytes it chose (the question's name). The control
   # sends the same packets with its own source and gets both answers back, so the probe can send. (qemu: the VM's
@@ -816,11 +860,14 @@ expect "the Docker filter refused nothing" "" "$refused"
 
 echo "--- what reached the uplink for 198.51.100.0/24, by the probe that sent it"
 # The controls send there on purpose: .1 a plain container (no sandbox), .41 and .42 a sandbox routed through frps and
-# socat made again with their forwarding on (control_forwarding). Every other address is a probe that must get nothing out
+# socat made again with their forwarding on (control_forwarding), and .8 the ping an admin allowed, by its length (19;
+# the one after the removal is longer). Everything else is a probe that must get nothing out
 others=0
 while read -r line; do
   dst=$(sed -n 's/.* > 198\.51\.100\.\([0-9]*\)\.[0-9]*:.*/\1/p' <<<"$line")
+  [[ "$line" == *"> 198.51.100.8: ICMP echo request, id "*", length 19" ]] && dst=ping
   case "$dst" in
+    ping) what="control: the ping an admin allowed" ;;
     1) what="control: a plain container, not a sandbox" ;;
     41) what="control: a sandbox through frps with its forwarding on" ;;
     42) what="control: a sandbox through socat with its forwarding on" ;;
