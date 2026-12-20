@@ -16,7 +16,8 @@ const watch = vi.hoisted(() => ({ look: vi.fn(async () => {}), settled: vi.fn(as
 vi.mock('../../../services/lockWatch', () => ({ lockWatch: watch }))
 
 const { executor } = await import('../../../services/executor')
-const { LockedError, lockOf, setLock } = await import('../../../services/lock')
+const { LockedError, lockOf } = await import('../../../services/lock')
+const { setLock } = await import('../../../services/lockWrite')
 const { readGrants } = await import('../../../services/appNames')
 const { unlockSandbox } = await import('../../../services/lockActions')
 

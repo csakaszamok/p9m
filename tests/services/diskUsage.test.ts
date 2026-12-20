@@ -27,7 +27,8 @@ function frame(text: string): Buffer {
 }
 vi.mock('../../services/selfContainer', () => ({ selfContainerId: () => 'self' }))
 
-const { DU_COMMAND, diskDefault, diskLimitOf, withDiskLimit, measureOnce, measurementDone, diskOf, _resetDiskUsage, measureVolumes, layersByProject, diskPaths } = await import('../../services/diskUsage')
+const { diskDefault, diskLimitOf, withDiskLimit, diskOf, _resetDiskUsage, layersByProject, diskPaths } = await import('../../services/diskUsage')
+const { DU_COMMAND, measureOnce, measurementDone, measureVolumes } = await import('../../services/diskSampler')
 
 const G = 1024 ** 3
 const M = 1024 ** 2

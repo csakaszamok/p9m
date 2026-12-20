@@ -1,10 +1,11 @@
 import { isAdminOwner } from '../allowlist'
 import { parseComposeText } from '../composeCache'
 import { takeDownNow } from '../executor/takeDown'
-import { measurementDone } from '../diskUsage'
+import { measurementDone } from '../diskSampler'
 import { hostResources } from '../docker'
 import { formatDuration } from '../duration'
-import { changeHold, failHold, HeldError, holdOf, holdSandbox, releaseHold } from '../hold'
+import { HeldError, holdOf } from '../hold'
+import { changeHold, failHold, holdSandbox, releaseHold } from '../holdWrite'
 import { foxgloveVersion, older } from '../imageMigration'
 import { imageKind } from '../networkMigration'
 import { portsOfText, writePorts } from '../declaredPorts'
@@ -28,7 +29,8 @@ import { applyMode, writeState } from '../executor/egressFiles'
 import { findBackup, sourceOf, type FoundBackup } from './access'
 import { GRACE_MS, orAbort, within } from './limit'
 import { asJob, backUpStopped, bringBack, cancel, stillUsing, textOf, tries, upload, withDefaults, type Job, type RunDeps } from './run'
-import { backupState, changeBackupState, changeDeleted, MANIFEST_FILE, type RestoreResult } from './state'
+import { backupState, changeDeleted, MANIFEST_FILE, type RestoreResult } from './state'
+import { changeBackupState } from './stateWrite'
 
 /**
  * Restoring a backup, in place or as a new sandbox. Nothing is emptied before what it held is saved, and the backup was

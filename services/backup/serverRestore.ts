@@ -3,7 +3,8 @@ import https from 'node:https'
 import { inactiveGrants, parseGrant } from '../appNames'
 import { takeDownNow } from '../executor/takeDown'
 import { hostResources } from '../docker'
-import { changeHold, failHold, holdSandbox, NOTHING_HELD, releaseHold } from '../hold'
+import { NOTHING_HELD } from '../hold'
+import { changeHold, failHold, holdSandbox, releaseHold } from '../holdWrite'
 import { readMounts } from '../hostMounts'
 import { portsOfText, writePorts, type DeclaredPort } from '../declaredPorts'
 import { appsDomain } from '../domains'
@@ -20,7 +21,8 @@ import { assertMakeable, load, readManifest, volumesToLoad, type Manifest } from
 import { restic, type Restic, type Snapshot } from './restic'
 import { asJob, SAFETY_MS, textOf, type Job } from './run'
 import { scheduleError, type Schedule } from './schedule'
-import { backupState, changeBackupState, MANIFEST_FILE, STATE_FILE, withSizes, writeBackupState, type BackupEntry, type BackupState } from './state'
+import { backupState, MANIFEST_FILE, STATE_FILE, withSizes, type BackupEntry, type BackupState } from './state'
+import { changeBackupState, writeBackupState } from './stateWrite'
 
 /**
  * Bringing sandboxes back from their backups on a new server, after the old one was lost (scripts/restore-backups.mjs,

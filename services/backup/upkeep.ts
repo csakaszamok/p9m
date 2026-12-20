@@ -7,7 +7,8 @@ import type { Restic, Snapshot } from './restic'
 import { recordEvent } from '../audit/index'
 import { SYSTEM } from '../audit/event'
 import { sandboxOwner } from '../audit/owner'
-import { addUnwanted, backupState, changeBackupState, deletedSandboxes, dropUnwanted, forgetDeleted, withSizes, type BackupState, type DeletedSandbox } from './state'
+import { addUnwanted, backupState, deletedSandboxes, dropUnwanted, forgetDeleted, withSizes, type BackupState, type DeletedSandbox } from './state'
+import { changeBackupState } from './stateWrite'
 
 /**
  * What goes from the storage, and the weekly check of it. The scheduler runs it while nothing is backed up: forgetting

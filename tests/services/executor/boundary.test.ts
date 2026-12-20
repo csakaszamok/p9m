@@ -86,6 +86,10 @@ describe('the executor boundary', { timeout: 60_000 }, () => {
   it("the host's Docker has one client: dockerClient.ts (a sandbox's own: innerDocker.ts)", () => {
     expect(appFiles().filter(f => /new Dockerode\(/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual(['services/dockerClient.ts', 'services/innerDocker.ts'])
   })
+  it('stage 0 left only what the web must do for the executor (stage 1 removes these first)', () => {
+    expect(WEB_BASELINE).toHaveLength(1)
+    expect(EXECUTOR_BASELINE).toHaveLength(12)
+  })
   it('the lists hold no line twice, in order', () => {
     for (const list of [WEB_BASELINE, EXECUTOR_BASELINE]) expect(list).toEqual(sorted(list))
   })

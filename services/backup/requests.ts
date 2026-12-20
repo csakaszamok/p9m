@@ -10,7 +10,8 @@ import { restoreAsNew, restoreInPlace } from './restore'
 import { jobOf } from './run'
 import { scheduleError, type Schedule } from './schedule'
 import { askedOf, backUpNow, queueRestore } from './scheduler'
-import { backupState, changeBackupState, FOREIGN_TEXT, newBackupState, writeBackupState } from './state'
+import { backupState, FOREIGN_TEXT, newBackupState } from './state'
+import { changeBackupState, writeBackupState } from './stateWrite'
 import { QEMU_NO_BACKUPS } from './words'
 
 /**

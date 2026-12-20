@@ -20,8 +20,12 @@ export class ExecutorError extends Error {
 
 type Handlers = { [K in OpName]?: Handler<K> }
 
-/** What each operation does. Every handler imports what it needs when it is called (await import). */
-export const inProcessOps: Handlers = { ...hostOps, ...readOps, ...lifecycle, ...timers, ...settingsOps, ...keyOps, ...folderOps, ...fileOps, ...egressOps, ...backupOps }
+/** Operations that exist only between two processes: the web drains the executor's audit events (stage 1) */
+export const BETWEEN_PROCESSES = ['audit.drain', 'audit.event'] as const satisfies readonly OpName[]
+
+/** What each operation does: every one, but those between processes. Every handler imports what it needs when it is
+ * called (await import). */
+export const inProcessOps: { [K in Exclude<OpName, typeof BETWEEN_PROCESSES[number]>]: Handler<K> } = { ...hostOps, ...readOps, ...lifecycle, ...timers, ...settingsOps, ...keyOps, ...folderOps, ...fileOps, ...egressOps, ...backupOps }
 
 const notWired = (what: string) => new ExecutorError(501, `not wired: ${what}`)
 

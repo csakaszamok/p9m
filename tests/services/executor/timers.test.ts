@@ -5,7 +5,8 @@ const A = 'p9m-a'
 let lock: Lock | null
 let held: unknown, resuming: unknown
 let composing: boolean
-vi.mock('../../../services/lock', async orig => ({ ...(await orig<typeof import('../../../services/lock')>()), lockOf: vi.fn(() => lock), markAsleep: vi.fn(() => { lock = { ...lock!, asleep: true } }) }))
+vi.mock('../../../services/lock', async orig => ({ ...(await orig<typeof import('../../../services/lock')>()), lockOf: vi.fn(() => lock) }))
+vi.mock('../../../services/lockWrite', () => ({ markAsleep: vi.fn(() => { lock = { ...lock!, asleep: true } }) }))
 vi.mock('../../../services/hold', async orig => ({ ...(await orig<typeof import('../../../services/hold')>()), holdOf: vi.fn(() => held), resumingOf: vi.fn(() => resuming) }))
 vi.mock('../../../services/docker', () => ({ getSandboxState: vi.fn(), containerRunState: vi.fn() }))
 vi.mock('../../../services/compose', () => ({ startUnderWay: vi.fn(() => composing), composeStart: vi.fn(async () => {}) }))
@@ -15,7 +16,7 @@ vi.mock('../../../services/sleepPrune', () => ({ keepLastPrune: vi.fn(async () =
 vi.mock('../../../services/sandboxPaths', async orig => ({ ...(await orig<typeof import('../../../services/sandboxPaths')>()), sandboxDir: vi.fn(() => '/opt/sandboxes/u/p9m-a'), sandboxParent: () => '/opt/sandboxes/u' }))
 
 const { executor, systemCaller } = await import('../../../services/executor')
-const { markAsleep } = await import('../../../services/lock')
+const { markAsleep } = await import('../../../services/lockWrite')
 const { containerRunState, getSandboxState } = await import('../../../services/docker')
 const { composeStart } = await import('../../../services/compose')
 const { envoyBeforeStart } = await import('../../../services/egress/beforeStart')

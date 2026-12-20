@@ -13,11 +13,12 @@ const setPorts: Handler<'sandbox.setPorts'> = async (_caller, { name, ports, rel
 }
 
 /** LockedError: over an admin's lock. */
-const lock: Handler<'sandbox.lock'> = async (_caller, { name, by, role }) => (await import('../../lock')).setLock(name, by, role)
+const lock: Handler<'sandbox.lock'> = async (_caller, { name, by, role }) => (await import('../../lockWrite')).setLock(name, by, role)
 
 /** Starts nothing of it. LockedError when it is an admin's lock and the caller is none. */
 const unlock: Handler<'sandbox.unlock'> = async (_caller, { name, role }) => {
-  const { LockedError, lockOf, removeLock } = await import('../../lock')
+  const { LockedError, lockOf } = await import('../../lock')
+const { removeLock } = await import('../../lockWrite')
   const was = lockOf(name)
   if (was?.role === 'admin' && role !== 'admin') throw new LockedError(name, was)
   removeLock(name)

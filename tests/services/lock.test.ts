@@ -44,10 +44,12 @@ vi.mock('node:http', async () => {
   return { default: { request }, request }
 })
 
-const { lockOf, setLock, markAsleep, removeLock, assertNotSealed, lockedNames, LockedError } = await import('../../services/lock')
+const { lockOf, assertNotSealed, lockedNames, LockedError } = await import('../../services/lock')
+const { setLock, markAsleep, removeLock } = await import('../../services/lockWrite')
 const { composeUp, composeStart, composeCreate, composeUpService, composeStop, startUnderWay } = await import('../../services/compose')
 const { sandboxService } = await import('../../services/sandbox')
-const { holdOf, holdSandbox } = await import('../../services/hold')
+const { holdOf } = await import('../../services/hold')
+const { holdSandbox } = await import('../../services/holdWrite')
 const { wakeByHost, primeSablierSession } = await import('../../services/wake')
 const { claimStart, startInProgress } = await import('../../services/startClaim')
 const project = await import('../../services/project')

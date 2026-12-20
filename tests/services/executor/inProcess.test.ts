@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { createInProcessExecutor, ExecutorError } from '../../../services/executor/inProcess'
+import { BETWEEN_PROCESSES, createInProcessExecutor, ExecutorError, inProcessOps } from '../../../services/executor/inProcess'
+import type { OpName } from '../../../services/executor/ops'
 import { executor, setExecutorForTests } from '../../../services/executor'
 import type { Caller } from '../../../services/executor/types'
 
@@ -36,5 +37,80 @@ describe('executor()', () => {
     expect(executor()).toBe(other)
     setExecutorForTests(null)
     expect(executor()).not.toBe(other)
+  })
+})
+
+// Every operation by its name: a new one in ops.ts that is left out here fails to compile (satisfies), one listed that
+// is not there too
+const ALL_OPS = [
+  'host.info',
+  'host.webNetworks',
+  'sandboxes.list',
+  'sandbox.state',
+  'sandbox.busy',
+  'sandbox.stats',
+  'sandbox.usage',
+  'sandbox.disk',
+  'sandbox.lastPrune',
+  'sandbox.start',
+  'sandbox.wake',
+  'sandbox.wakeEnded',
+  'sandbox.stop',
+  'sandbox.restart',
+  'sandbox.resume',
+  'sandbox.deepSleep',
+  'sandbox.create',
+  'sandbox.created',
+  'sandbox.remove',
+  'timers.enforceLock',
+  'timers.restartCompanions',
+  'timers.keepPrune',
+  'sandbox.setLimits',
+  'sandbox.setSleep',
+  'sandbox.setDiskLimit',
+  'sandbox.setMounts',
+  'sandbox.setAuthorizedKeys',
+  'sandbox.addExtraKey',
+  'sandbox.createGeneratedKey',
+  'claudeCode.keys',
+  'dockerKeys.rotate',
+  'copyConsent.set',
+  'copyConsent.take',
+  'claudeLogin.forget',
+  'claudeLogin.refresh',
+  'sandbox.setAppNames',
+  'sandbox.setPorts',
+  'sandbox.lock',
+  'sandbox.unlock',
+  'files.list',
+  'files.readText',
+  'files.mkdir',
+  'files.remove',
+  'claudeCode.up',
+  'egress.change',
+  'egress.dropped',
+  'egress.ping',
+  'egress.gatewayStarted',
+  'egress.ready',
+  'egress.setRanges',
+  'egress.applyAll',
+  'backup.config',
+  'backup.view',
+  'backup.brief',
+  'backup.overview',
+  'backup.page',
+  'backup.setSchedule',
+  'backup.run',
+  'backup.restore',
+  'audit.drain', 'audit.event',
+] as const satisfies readonly OpName[]
+type Missing = Exclude<OpName, typeof ALL_OPS[number]>
+const everyOpListed: [Missing] extends [never] ? true : Missing = true
+
+describe('the operations', () => {
+  it('each has its handler, but those between two processes', () => {
+    expect(everyOpListed).toBe(true)
+    expect(Object.keys(inProcessOps).sort()).toEqual(ALL_OPS.filter(op => !(BETWEEN_PROCESSES as readonly string[]).includes(op)).sort())
+    expect([...new Set(ALL_OPS)]).toHaveLength(ALL_OPS.length)
   })
 })

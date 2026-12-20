@@ -34,7 +34,8 @@ describe('GET /sandboxes', () => {
 
   // disk.used stays the total (older clients read it); disk.parts says what it is made of
   it('disk: the total as used, and its parts', async () => {
-    const { measureOnce, _resetDiskUsage } = await import('../../../services/diskUsage')
+    const { _resetDiskUsage } = await import('../../../services/diskUsage')
+    const { measureOnce } = await import('../../../services/diskSampler')
     _resetDiskUsage()
     await measureOnce({ list: async () => [{ name: 'user1', status: 'running' }], measure: async () => ({ docker_data: 300, sandbox_root: 200 }), layers: async () => new Map([['user1', 50]]) })
     const res = await handler(new Request('http://localhost/sandboxes', { headers: { Authorization: 'Bearer admin-secret' } }))

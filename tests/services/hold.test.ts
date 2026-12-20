@@ -44,7 +44,8 @@ vi.mock('node:http', async () => {
   return { default: { request }, request }
 })
 
-const { holdOf, holdSandbox, changeHold, wakeAfterHold, failHold, releaseHold, resumingOf, resumeDone, assertNotHeld, HeldError } = await import('../../services/hold')
+const { holdOf, resumingOf, assertNotHeld, HeldError } = await import('../../services/hold')
+const { holdSandbox, changeHold, wakeAfterHold, failHold, releaseHold, resumeDone } = await import('../../services/holdWrite')
 const { composeUp, composeStart, composeCreate, composeUpService, composeStop, composeDown } = await import('../../services/compose')
 const { sandboxService } = await import('../../services/sandbox')
 const project = await import('../../services/project')
@@ -425,7 +426,7 @@ describe('what Purgatorium does by itself leaves a held sandbox alone', () => {
     expect(docker.commands).toEqual([expect.stringMatching(/p9m-b.docker-compose\.yml" stop$/), expect.stringMatching(/p9m-b.docker-compose\.yml" down$/)])
   })
   it('the disk measurement', async () => {
-    const { measureOnce } = await import('../../services/diskUsage')
+    const { measureOnce } = await import('../../services/diskSampler')
     const measure = vi.fn(async (_: string) => ({ docker_data: 1 }))
     holdSandbox('p9m-a', 'backup', true)
     await measureOnce({ list: async () => [container('p9m-a'), container('p9m-b')], measure })

@@ -13,19 +13,20 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
 // What happened, in order
 const log = vi.hoisted(() => [] as string[])
-vi.mock('../../services/hold', async orig => {
-  const real = await orig<typeof import('../../services/hold')>()
+vi.mock('../../services/holdWrite', async orig => {
+  const real = await orig<typeof import('../../services/holdWrite')>()
   return {
     ...real,
     holdSandbox: vi.fn((...a: Parameters<typeof real.holdSandbox>) => { const hold = real.holdSandbox(...a); log.push(`hold ${a[1]}`); return hold }),
     releaseHold: vi.fn((...a: Parameters<typeof real.releaseHold>) => { const hold = real.releaseHold(...a); if (hold) log.push('release'); return hold }),
   }
 })
-vi.mock('../../services/backup/state', async orig => {
-  const real = await orig<typeof import('../../services/backup/state')>()
+vi.mock('../../services/backup/stateWrite', async orig => {
+  const real = await orig<typeof import('../../services/backup/stateWrite')>()
+  const { backupState } = await import('../../services/backup/state')
   return {
     ...real,
-    writeBackupState: vi.fn((...a: Parameters<typeof real.writeBackupState>) => { real.writeBackupState(...a); log.push(`backup.json${real.backupState(a[0]) && holdOf(a[0]) ? ' (held)' : ''}`) }),
+    writeBackupState: vi.fn((...a: Parameters<typeof real.writeBackupState>) => { real.writeBackupState(...a); log.push(`backup.json${backupState(a[0]) && holdOf(a[0]) ? ' (held)' : ''}`) }),
   }
 })
 

@@ -40,7 +40,8 @@ const egress = vi.hoisted(() => ({ migrateEgressOf: vi.fn(async (_name: string) 
 vi.mock('../../services/egress/migration', () => egress)
 vi.mock('../../services/lockWatch', () => ({ lockWatch: watch }))
 
-const { lockOf, lockView, setLock } = await import('../../services/lock')
+const { lockOf, lockView } = await import('../../services/lock')
+const { setLock } = await import('../../services/lockWrite')
 const { sandboxService } = await import('../../services/sandbox')
 const { createSession, SESSION_COOKIE } = await import('../../services/session')
 const lock = (await import('../../routes/sandboxes/[name]/lock/POST')).default

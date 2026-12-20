@@ -1,21 +1,16 @@
 /**
  * What still goes past services/executor (boundary.test.ts): each line goes when its call does, and none may come.
- * When both lists are empty, the executor can be a process of its own.
+ * Stage 0 ends with these: each is something the web must do for the executor once it has no network (a Sablier
+ * session after a start, app links, tokens and seen addresses at a delete, the create flags, a restore as new through
+ * the web's create, audit events to the web's log and syslog). Stage 1 begins by removing them; the executor runs as a
+ * process of its own only when both lists are empty.
  */
 export const WEB_BASELINE: string[] = [
-  'services/backup/state.ts -> services/sandboxFs.ts#writeSandboxFileAtomic',
-  'services/diskUsage.ts -> services/dockerClient.ts',
-  'services/diskUsage.ts -> services/executor/busy.ts',
-  'services/hold.ts -> services/sandboxFs.ts#writeSandboxFileAtomic',
-  'services/lock.ts -> services/sandboxFs.ts#writeSandboxFileAtomic',
-  'services/summary.ts -> services/diskUsage.ts#*',
-  'services/summary.ts -> services/resourceSettings.ts#*',
   'services/wake.ts -> services/executor/busy.ts',
 ]
 
-/** The web-only modules an operation's code still reaches: seen only once the operation is wired, so a task may add to it */
+/** The web-only modules the executor's code still reaches. Every operation is wired: this one may only get shorter too */
 export const EXECUTOR_BASELINE: string[] = [
-  'services/allowlist.ts -> services/hub/config.ts',
   'services/audit/index.ts -> services/audit/syslog.ts',
   'services/egress/migration.ts -> services/wake.ts',
   'services/imageMigration.ts -> services/wake.ts',
@@ -28,5 +23,4 @@ export const EXECUTOR_BASELINE: string[] = [
   'services/sandboxKeys.ts -> services/tokens.ts',
   'services/sandboxView.ts -> services/appLinks.ts',
   'services/sleepSession.ts -> services/wake.ts',
-  'services/uiHost.ts -> services/hub/config.ts',
 ]

@@ -40,8 +40,9 @@ vi.mock('../../../services/sandbox', () => ({
 vi.mock('../../../services/summary', () => ({ summaryFor: vi.fn(async () => ({ total: 0 })) }))
 
 const { createSession, SESSION_COOKIE } = await import('../../../services/session')
-const { backupState, newBackupState, recordDeleted, updateBackupState, writeBackupState, STATE_FILE } = await import('../../../services/backup/state')
-const { changeHold, failHold, holdSandbox } = await import('../../../services/hold')
+const { backupState, newBackupState, recordDeleted, STATE_FILE } = await import('../../../services/backup/state')
+const { updateBackupState, writeBackupState } = await import('../../../services/backup/stateWrite')
+const { changeHold, failHold, holdSandbox } = await import('../../../services/holdWrite')
 const { grantCopyConsent } = await import('../../../services/executor/copies')
 const { measureStorage, noteUpkeep } = await import('../../../services/backup/upkeep')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')

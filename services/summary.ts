@@ -39,7 +39,10 @@ const defaultDeps: Deps = {
   server: () => serverLimit(),
   resources: async live => {
     try {
-      const [{ limitsOf }, { diskDefault }, { hostInfo }, { capacity, vmOverhead }, { resourceDefaults }, { executor, systemCaller }, { hostLoad }] = await Promise.all([import('./resourceSettings'), import('./diskUsage'), import('./hostInfo'), import('./capacity'), import('./resources'), import('./executor'), import('./hostLoad')])
+      const [{ hostInfo }, { capacity, vmOverhead }, { resourceDefaults }, { executor, systemCaller }, { hostLoad }] = await Promise.all([import('./hostInfo'), import('./capacity'), import('./resources'), import('./executor'), import('./hostLoad')])
+      // Apart: the boundary test sees by name what is read of these two (services/executor/boundary.ts)
+      const { limitsOf } = await import('./resourceSettings')
+      const { diskDefault } = await import('./diskUsage')
       const ask = systemCaller('summary')
       const host = (await hostInfo(ask, ['resources'])).resources
       const running = live.filter(s => s.status === 'running' && s.name)
