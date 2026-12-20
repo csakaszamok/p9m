@@ -42,21 +42,26 @@ function elements(list: Array<{ ip: string; timeoutS?: number }>): string[] {
 /** Ping may go to each address: for its timeoutS seconds, or until it is deleted (or the gateway starts again). */
 export const pingAddAll = (list: Array<{ ip: string; timeoutS?: number }>): string[] => ['nft', 'add', 'element', ...PING_SET, ...elements(list)]
 export const pingDeleteAll = (ips: string[]): string[] => ['nft', 'delete', 'element', ...PING_SET, ...elements(ips.map(ip => ({ ip })))]
+/** The set emptied and filled in one command: nft does both as one step, so an address in both is never missing from it */
+export const pingReplace = (list: Array<{ ip: string; timeoutS?: number }>): string[] => [...PING_FLUSH, ';', ...pingAddAll(list).slice(1)]
 export const pingAdd = (ip: string, timeoutS?: number): string[] => pingAddAll([{ ip, timeoutS }])
 export const pingDelete = (ip: string): string[] => pingDeleteAll([ip])
 
 const same = (words: unknown[], cmd: string[]) => words.length === cmd.length && words.every((w, i) => w === cmd[i])
 
 /**
- * Whether words is one of the commands above: DROPPED_READ, PING_FLUSH, or pingAddAll / pingDeleteAll of 1 to
- * PING_BATCH different addresses (each with one plain timeout, in an add), each word checked on its own and the
- * command built again from what was read. Anything else is no command of Purgatorium's.
+ * Whether words is one of the commands above: DROPPED_READ, PING_FLUSH, or pingAddAll / pingReplace / pingDeleteAll of
+ * 1 to PING_BATCH different addresses (each with one plain timeout, but in a delete), each word checked on its own and
+ * the command built again from what was read. Anything else is no command of Purgatorium's.
  */
 export function gatewayCommand(words: unknown): boolean {
   if (!Array.isArray(words) || words.some(w => typeof w !== 'string')) return false
   if (same(words, DROPPED_READ) || same(words, PING_FLUSH)) return true
-  const w = words as string[]
+  // pingReplace: the flush, a ';', and an add (only an add), checked as one
+  const replace = words[PING_FLUSH.length] === ';' && same(words.slice(0, PING_FLUSH.length), PING_FLUSH)
+  const w: string[] = replace ? ['nft', ...words.slice(PING_FLUSH.length + 1)] : words
   const add = w[1] === 'add'
+  if (replace && !add) return false
   if (w.length < 9 || w[6] !== '{' || w[w.length - 1] !== '}') return false
   const list: Array<{ ip: string; timeoutS?: number }> = []
   for (let i = 7; i < w.length - 1;) {

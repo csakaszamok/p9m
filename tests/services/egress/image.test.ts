@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { DROPPED_READ, EGRESS_IMAGE, PING_BATCH, PING_FLUSH, gatewayCommand, pingAdd, pingAddAll, pingDelete, pingDeleteAll } from '../../../services/egress/image'
+import { DROPPED_READ, EGRESS_IMAGE, PING_BATCH, PING_FLUSH, gatewayCommand, pingAdd, pingAddAll, pingDelete, pingDeleteAll, pingReplace } from '../../../services/egress/image'
 import fs from 'fs'
 
 describe('the gateway image', () => {
@@ -39,6 +39,18 @@ describe('the commands Purgatorium runs in a gateway', () => {
     }
     for (const t of [0, -1, 1.5, 86401, NaN, Infinity]) expect(() => pingAdd('1.2.3.4', t), String(t)).toThrow()
     expect(pingAdd('1.2.3.4', 86400)).toContain('86400s')
+  })
+
+  it('replaces the set in one command: the flush and an add, nothing else behind the ;', () => {
+    const r = pingReplace([{ ip: '1.2.3.4', timeoutS: 60 }, { ip: '5.6.7.8' }])
+    expect(r.join(' ')).toBe('nft flush set inet egress ping_ok ; add element inet egress ping_ok { 1.2.3.4 timeout 60s , 5.6.7.8 }')
+    expect(gatewayCommand(r)).toBe(true)
+    const add = pingAdd('1.2.3.4')
+    for (const bad of [[...PING_FLUSH, ';'], [...PING_FLUSH, ';', ...add], [...PING_FLUSH, ';', ...pingDelete('1.2.3.4').slice(1)], [...PING_FLUSH, ';', ...PING_FLUSH.slice(1)],
+      [...PING_FLUSH, ';', 'flush', 'ruleset'], [...r, ';', ...add.slice(1)], [...PING_FLUSH, ';', ...r.slice(1)], [...add, ';', ...PING_FLUSH.slice(1)],
+      [...PING_FLUSH, ';;', ...add.slice(1)], ['nft', ';', ...add.slice(1)], r.map(w => (w === '5.6.7.8' ? '5.6.7.8; flush ruleset' : w)), r.map((w, i) => (i === 5 ? 'dropped' : w))]) {
+      expect(gatewayCommand(bad), bad.join(' ')).toBe(false)
+    }
   })
 
   it('knows the reading of the dropped set and the ping commands, word for word, and nothing else', () => {

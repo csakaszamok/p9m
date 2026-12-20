@@ -10,7 +10,7 @@ import { startFilter } from '../../../services/dockerFilter/proxy'
 import { dockerHost, mountRootsOf, backupFolderOf, selfId } from '../../../services/dockerFilter/p9mHost'
 import { modeOf, decide, type Mode } from '../../../services/dockerFilter/p9mProxy'
 import { REGISTRY_GC, type Host } from '../../../services/dockerFilter/p9mRules'
-import { DROPPED_READ, EGRESS_IMAGE, PING_FLUSH, pingAdd, pingDelete } from '../../../services/egress/image'
+import { DROPPED_READ, EGRESS_IMAGE, PING_FLUSH, pingAdd, pingDelete, pingReplace } from '../../../services/egress/image'
 
 const WIN = process.platform === 'win32'
 const sock = (name: string) => {
@@ -330,14 +330,14 @@ describe('p9m socket: whose container, volume, network', () => {
     expect(docker.seen.map(s => `${s.method} ${s.url}`)).toEqual([`POST /containers/${ID('f')}/restart`])
   })
 
-  it('ping into a gateway: only the exact add, delete and flush of the ping set, one address, a plain timeout', async () => {
+  it('ping into a gateway: only the exact add, delete, flush and replacement of the ping set, a plain timeout', async () => {
     const docker = await fakeDocker()
     const f = await filter(docker)
     const exec = (Cmd: unknown, more: Record<string, unknown> = {}) => call(f.at, 'POST', '/containers/p9m-abc-egress/exec', { Cmd, AttachStdout: true, AttachStderr: true, ...more })
-    for (const cmd of [pingAdd('1.1.1.1'), pingAdd('1.1.1.1', 3600), pingDelete('203.0.113.9'), PING_FLUSH]) {
+    for (const cmd of [pingAdd('1.1.1.1'), pingAdd('1.1.1.1', 3600), pingDelete('203.0.113.9'), PING_FLUSH, pingReplace([{ ip: '1.1.1.1' }, { ip: '1.0.0.1', timeoutS: 60 }])]) {
       expect((await exec(cmd)).status, cmd.join(' ')).toBe(200)
     }
-    expect(docker.seen).toHaveLength(4)
+    expect(docker.seen).toHaveLength(5)
     docker.seen.length = 0
     const add = pingAdd('1.1.1.1', 3600)
     const word = (i: number, w: string) => add.map((x, j) => (j === i ? w : x))

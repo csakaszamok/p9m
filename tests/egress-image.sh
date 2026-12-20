@@ -269,6 +269,16 @@ docker exec "$n-gw" nft add element inet egress ping_ok '{' "$PING_OK" '}'
 docker exec "$n-gw" nft flush set inet egress ping_ok
 pings "$PING_OK" && fail "a ping after ping_ok was flushed got an answer"
 ok "ping: an address's timeout ends it; delete and flush end it at once"
+# pingReplace: emptied and filled in one command, again and again: the address is there at every look
+docker exec "$n-gw" nft add element inet egress ping_ok '{' "$PING_SHORT" '}'
+docker exec "$n-gw" nft flush set inet egress ping_ok ';' add element inet egress ping_ok '{' "$PING_OK" '}' || fail "the set's replacement in one command failed"
+pings "$PING_OK" 2 || fail "a ping to an address the set's replacement put in got no answer"
+pings "$PING_SHORT" && fail "a ping to an address the set's replacement left out got an answer"
+missing=$(docker exec "$n-gw" sh -c '( i=0; while [ $i -lt 200 ]; do nft flush set inet egress ping_ok ";" add element inet egress ping_ok { '"$PING_OK"' }; i=$((i+1)); done ) & m=0; i=0
+  while [ $i -lt 200 ]; do nft list set inet egress ping_ok | grep -qF '"$PING_OK"' || m=$((m+1)); i=$((i+1)); done; wait; echo $m')
+[ "$missing" = 0 ] || fail "the address was missing from the set at $missing of 200 looks while it was replaced"
+docker exec "$n-gw" nft flush set inet egress ping_ok
+ok "ping: the set replaced in one command; an address in both is never missing"
 docker exec "$n-gw" nft add element inet egress ping_ok '{' "$PING_OK" '}'
 probe tcp "$PING_OK" 7000 3 >/dev/null
 asked "check $PING_OK:7000" || fail "TCP to an address in ping_ok did not go through Envoy"

@@ -11,7 +11,7 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 vi.mock('../../../services/egress/audit', () => ({ noteBlocked: vi.fn(), forgetBlocked: vi.fn() }))
 
 const { pingLookup, pingChanged, pingSyncAll, pingSettingsChanged, _setPingForTests, _pushedForTests, PING_LOOKUP_MS, PING_MAX, PENDING_MAX, ADDS_PER_MINUTE } = await import('../../../services/egress/ping')
-const { PING_FLUSH, PING_BATCH, pingAdd, pingAddAll, pingDelete } = await import('../../../services/egress/image')
+const { PING_FLUSH, PING_BATCH, pingAdd, pingAddAll, pingDelete, pingReplace } = await import('../../../services/egress/image')
 const { writeState } = await import('../../../services/egress/state')
 const { writeSettings } = await import('../../../services/egress/settings')
 const seen = await import('../../../services/egress/seen')
@@ -104,7 +104,7 @@ describe('a lookup of a name a ping entry matches', () => {
     seen.rememberNames(S, 'prog.hu', ['94.199.48.135'])
     now = Date.now()
     await pingSyncAll()
-    expect(calls).toEqual([PING_FLUSH, pingAdd('94.199.48.135', 3600)])
+    expect(calls).toEqual([pingReplace([{ ip: '94.199.48.135', timeoutS: 3600 }])])
     log.mockRestore()
   })
   it('not a sandbox, garbage: nothing, no throw', async () => {
@@ -209,7 +209,7 @@ describe('the admin\'s settings saved', () => {
     writeSettings({ base: [], never: ['94.199.0.0/16'], newMode: 'block', ownersMayMonitor: true })
     calls = []
     await pingSettingsChanged()
-    expect(calls).toEqual([PING_FLUSH, pingAdd('1.1.1.1')])
+    expect(calls).toEqual([pingReplace([{ ip: '1.1.1.1' }])])
     writeSettings({ base: [], never: [], newMode: 'block', ownersMayMonitor: true })
   })
 })
@@ -221,9 +221,15 @@ describe('the set made anew', () => {
     now = Date.now()
     state([ping('prog.hu'), ping('1.1.1.1'), ping('9.9.9.9', { until: new Date(now + 1800_000).toISOString() }), { host: '4.4.4.4', by: 'a', role: 'user', at }])
     await pingChanged(S)
-    expect(calls[0]).toEqual(PING_FLUSH)
-    // In one command, the latest ends first
-    expect(calls.slice(1)).toEqual([pingAddAll([{ ip: '1.1.1.1' }, { ip: '94.199.48.135', timeoutS: 3600 }, { ip: '9.9.9.9', timeoutS: 1800 }])])
+    // Emptied and filled in one command, the latest ends first
+    expect(calls).toEqual([pingReplace([{ ip: '1.1.1.1' }, { ip: '94.199.48.135', timeoutS: 3600 }, { ip: '9.9.9.9', timeoutS: 1800 }])])
+  })
+  it('more than one command holds: the first replaces, the rest is added', async () => {
+    const all = Array.from({ length: PING_BATCH + 2 }, (_, i) => ({ ip: `1.1.1.${i + 1}` }))
+    state(all.map(a => ping(a.ip)))
+    await pingChanged(S)
+    expect(calls).toEqual([pingReplace(all.slice(0, PING_BATCH)), pingAddAll(all.slice(PING_BATCH))])
+    expect(_pushedForTests(S)?.size).toBe(PING_BATCH + 2)
   })
   it('an entry removed: flushed, its addresses gone', async () => {
     state([ping('1.1.1.1')])
@@ -247,25 +253,25 @@ describe('the gateway started again', () => {
   it('a new start time: the set made anew; the same: nothing; not running: nothing', async () => {
     state([ping('1.1.1.1')])
     await pingSyncAll()
-    expect(calls).toEqual([PING_FLUSH, pingAdd('1.1.1.1')])
+    expect(calls).toEqual([pingReplace([{ ip: '1.1.1.1' }])])
     calls = []
     await pingSyncAll()
     expect(calls).toEqual([])
     startedAt = 'start-2'
     await pingSyncAll()
-    expect(calls).toEqual([PING_FLUSH, pingAdd('1.1.1.1')])
+    expect(calls).toEqual([pingReplace([{ ip: '1.1.1.1' }])])
     calls = []
     startedAt = null
     await pingSyncAll()
     expect(calls).toEqual([])
     startedAt = 'start-3'
     await pingSyncAll()
-    expect(calls).toEqual([PING_FLUSH, pingAdd('1.1.1.1')])
+    expect(calls).toEqual([pingReplace([{ ip: '1.1.1.1' }])])
   })
   it('set not there yet (the gateway still starting): tried again at the next round', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     state([ping('1.1.1.1')])
-    fail = cmd => cmd === PING_FLUSH
+    fail = () => true
     await pingSyncAll()
     fail = () => false
     calls = []
@@ -275,7 +281,7 @@ describe('the gateway started again', () => {
     expect(calls).toEqual([])
     now += 31_000
     await pingSyncAll()
-    expect(calls).toEqual([PING_FLUSH, pingAdd('1.1.1.1')])
+    expect(calls).toEqual([pingReplace([{ ip: '1.1.1.1' }])])
     log.mockRestore()
   })
   it('a set that keeps failing: tried at most once a minute; a new start of the gateway at once', async () => {
@@ -284,11 +290,11 @@ describe('the gateway started again', () => {
     fail = () => true
     for (let i = 0; i < 6; i++) { await pingSyncAll(); now += 20_000 }
     // 0, 60 s (and 120 s is past the loop's end)
-    expect(calls.filter(c => c === PING_FLUSH || c.join(' ') === PING_FLUSH.join(' '))).toHaveLength(2)
+    expect(calls).toEqual([pingReplace([{ ip: '1.1.1.1' }]), pingReplace([{ ip: '1.1.1.1' }])])
     calls = []
     startedAt = 'start-2'
     await pingSyncAll()
-    expect(calls).toEqual([PING_FLUSH])
+    expect(calls).toEqual([pingReplace([{ ip: '1.1.1.1' }])])
     log.mockRestore()
   })
   it('no ping entry and nothing put in before: Docker is not even asked', async () => {
