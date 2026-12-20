@@ -50,7 +50,7 @@ vi.mock('../../../services/docker', () => ({
     return [{ service: 'sandbox', state: st, error: s.error }, ...(gate ? [{ service: 'egress', state: st, error: '' }] : [])]
   }),
   resolveHostSandboxesDir: vi.fn(async () => '/opt/p9m/opt/sandboxes'),
-  restartIfRunning: vi.fn(async (n: string) => { restarted.push(n) }),
+  restartIfRunning: vi.fn(async (n: string, startedBefore?: number) => { if (startedBefore === undefined) restarted.push(n) }),
   dockerSubnets: vi.fn(async () => []),
 }))
 vi.mock('../../../services/wake', () => ({ markWoken: vi.fn(), primeSablierSession: vi.fn().mockResolvedValue(true), isCreating: vi.fn(() => false) }))

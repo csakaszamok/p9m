@@ -1,5 +1,5 @@
 import { turns } from '../inTurn'
-import { listSandboxDirs } from '../sandboxPaths'
+import { listSandboxDirs, sandboxDir } from '../sandboxPaths'
 import { isAddress, type Target } from '../egress/addresses'
 import { onNeverList, pingAddressOk, pingUntil, privateTarget, type Entry } from '../egress/decide'
 import { GATEWAY_SERVICE } from '../egress/envoyFile'
@@ -21,6 +21,30 @@ const APPLY_AT_ONCE = 4
 // One at a time per sandbox: each reads its rules and writes them whole
 const inTurn = turns()
 export const serial = <T>(name: string, work: () => T | Promise<T>): Promise<T> => inTurn(name, async () => work())
+
+const RETRY_MS = 20_000
+const retrying = new Set<string>()
+
+/** Again every 20 seconds, in the sandbox's turn, until its gateway is told (by whatever told it) or it is gone. */
+function retryLater(name: string): void {
+  if (retrying.has(name)) return
+  retrying.add(name)
+  const again = () => setTimeout(() => void serial(name, async () => {
+    if (!sandboxDir(name) || !gatewayOf(name)) { retrying.delete(name); return }
+    try { await applyMode(name) } catch { again(); return }
+    retrying.delete(name)
+    console.log(`[egress] ${name}: the gateway is told now`)
+  }), RETRY_MS).unref()
+  again()
+}
+
+/** applyMode; one that fails is also tried again later by itself. */
+async function tellGateway(name: string): Promise<void> {
+  try { await applyMode(name) } catch (err) {
+    retryLater(name)
+    throw err
+  }
+}
 
 /** Its rules (409 without), apart the entries whose time is over, which the next write leaves out. */
 function rulesNow(name: string, now: number): { state: EgressState; kept: Entry[]; expired: Target[] } {
@@ -75,10 +99,11 @@ async function setMode(name: string, who: Who, body: Record<string, unknown>): P
   const { privateOpen: _, ...rest } = state
   writeState(name, { ...rest, mode, baseList: b.base_list ?? state.baseList, entries: kept, ...(open ? { privateOpen: true as const } : {}) }, now)
   const done: Changed = { expired, ...(was && !open ? { privateClosed: true as const } : {}) }
-  if ((mode === state.mode && open === was) || !gatewayOf(name)) return done
-  try { await applyMode(name) } catch (err) {
+  // Asked for the mode it has too: its gateway may have missed it
+  if ((b.mode === undefined && b.private_open === undefined) || !gatewayOf(name)) return done
+  try { await tellGateway(name) } catch (err) {
     console.error(`[egress] ${name}: the gateway could not be told of its new mode (${messageOf(err)})`)
-    return { ...done, warning: `The rules are saved and decide every connection, but the gateway could not be told (${messageOf(err)}): it takes the mode at its next start` }
+    return { ...done, warning: `The rules are saved and decide every connection, but the gateway could not be told (${messageOf(err)}): this is tried again every 20 seconds` }
   }
   return done
 }
@@ -122,7 +147,7 @@ export async function applyAll(): Promise<Array<{ sandbox: string; error: string
   const worker = async () => {
     while (next < names.length) {
       const n = names[next++]
-      try { await serial(n, () => applyMode(n)) } catch (err) {
+      try { await serial(n, () => tellGateway(n)) } catch (err) {
         console.error(`[egress] ${n}: the gateway could not be told of the new never list (${messageOf(err)})`)
         failed.push({ sandbox: n, error: messageOf(err) })
       }

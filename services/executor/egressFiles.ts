@@ -1,3 +1,5 @@
+import fs from 'fs'
+import path from 'path'
 import { readSandboxFileIfAny, writeSandboxFileAtomic } from '../sandboxFs'
 import { sandboxDir } from '../sandboxPaths'
 import { carefulRanges } from '../egress/decide'
@@ -18,7 +20,10 @@ export function writeState(name: string, s: EgressState, now = Date.now()): void
   forgetState(name)
 }
 
-/** Writes the sandbox's envoy.yaml from its mode; when that changed, restarts its gateway if it runs. */
+/**
+ * Writes the sandbox's envoy.yaml from its mode, and restarts its gateway if it runs on another: when the file changed,
+ * or when the gateway started before the file was last written (a restart that failed then).
+ */
 export async function applyMode(name: string, ranges: ServerRanges = rangesStore.get()): Promise<void> {
   const dir = sandboxDir(name)
   if (!dir) throw new Error(`Sandbox not found: ${name}`)
@@ -27,11 +32,12 @@ export async function applyMode(name: string, ranges: ServerRanges = rangesStore
   const p = policyBy(name, ranges)
   // In monitor mode what decide may still refuse by its address waits for the decision (carefulRanges, beside decide)
   const text = envoyConfig({ mode: p.mode, privateOpen: p.privateOpen, careful: carefulRanges(p) }, n.purgatorium)
-  if (readSandboxFileIfAny(dir, ENVOY_FILE) === text) return
+  const { restartIfRunning } = await import('../docker')
+  const gateway = `${name}-${GATEWAY_SERVICE}`
+  if (readSandboxFileIfAny(dir, ENVOY_FILE) === text) return restartIfRunning(gateway, fs.statSync(path.join(dir, ENVOY_FILE)).mtimeMs)
   // A directory Docker made at its place for a start without it: the rename cannot replace it
   clearEnvoyPlace(dir)
   // Envoy runs as a plain user: readable by all, nothing secret in it
   writeSandboxFileAtomic(dir, ENVOY_FILE, text, 0o644)
-  const { restartIfRunning } = await import('../docker')
-  await restartIfRunning(`${name}-${GATEWAY_SERVICE}`)
+  await restartIfRunning(gateway)
 }

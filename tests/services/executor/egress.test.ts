@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'fs'
 import nodeOs from 'node:os'
 import path from 'path'
@@ -19,7 +19,7 @@ vi.mock('node:os', async orig => {
   return { ...real, networkInterfaces, default: { ...real, networkInterfaces } }
 })
 const docker = vi.hoisted(() => ({
-  restartIfRunning: vi.fn(async (_c: string) => {}),
+  restartIfRunning: vi.fn(async (_c: string, _startedBefore?: number) => {}),
   execRun: vi.fn(async (_c: string, _cmd: string[], _o: unknown) => ({ code: 0, stdout: '', stderr: '' })),
   containerRunState: vi.fn(async (_c: string): Promise<{ running: boolean; startedAt: string } | null> => ({ running: true, startedAt: 's1' })),
 }))
@@ -168,6 +168,49 @@ describe('egress.change', () => {
     await expect(change(boss, { allow: { entries: [{ host: 'a.example' }] } })).rejects.toMatchObject({ status: 409 })
     await expect(executor().call(boss, 'egress.change', { name: 'p9m-gone', change: { mode: { mode: 'block' } } })).rejects.toMatchObject({ status: 409 })
     expect(fs.existsSync(path.join(dir, 'egress.json'))).toBe(false)
+  })
+})
+
+describe('a gateway that could not be restarted', () => {
+  const fails = () => docker.restartIfRunning.mockRejectedValueOnce(new Error('docker is gone'))
+  beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}); vi.spyOn(console, 'log').mockImplementation(() => {}) })
+  afterEach(() => { vi.useRealTimers(); vi.mocked(console.error).mockRestore(); vi.mocked(console.log).mockRestore() })
+
+  it('the same mode asked for again: told again, as long as it started before its file was written', async () => {
+    vi.useFakeTimers()
+    fails()
+    expect((await change(alice, { mode: { mode: 'monitor' } })).warning).toMatch(/docker is gone/)
+    const written = fs.statSync(path.join(dir, 'envoy.yaml')).mtimeMs
+    expect(await change(alice, { mode: { mode: 'monitor' } })).toEqual({ expired: [] })
+    expect(docker.restartIfRunning.mock.calls).toEqual([['p9m-a-egress'], ['p9m-a-egress', written]])
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+  it('is tried again by itself every 20 seconds until it works, then no more', async () => {
+    vi.useFakeTimers()
+    fails(); fails()
+    await change(alice, { mode: { mode: 'monitor' } })
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(docker.restartIfRunning).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(docker.restartIfRunning).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(docker.restartIfRunning).toHaveBeenCalledTimes(3)
+  })
+  it('a new never list too; one round for a sandbox, none for one that is gone', async () => {
+    vi.useFakeTimers()
+    fails(); fails()
+    const all = () => executor().call(egress, 'egress.applyAll', {})
+    expect(await all()).toEqual([{ sandbox: A, error: 'docker is gone' }])
+    expect(await all()).toEqual([{ sandbox: A, error: 'docker is gone' }])
+    fs.rmSync(dir, { recursive: true }); forgetSandboxDir()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(docker.restartIfRunning).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+  it('a change of the base list alone asks nothing of it', async () => {
+    await change(alice, { mode: { base_list: false } })
+    expect(docker.restartIfRunning).not.toHaveBeenCalled()
   })
 })
 

@@ -18,7 +18,7 @@ vi.mock('../../../services/sandboxFs', async orig => {
 })
 /** Its project's containers, as Docker would list them */
 let containers: Array<{ service: string; state: string; error: string }> = []
-vi.mock('../../../services/docker', () => ({ restartIfRunning: async (n: string) => { restarted.push(n) }, projectContainers: async () => containers }))
+vi.mock('../../../services/docker', () => ({ restartIfRunning: async (n: string, startedBefore?: number) => { if (startedBefore === undefined) restarted.push(n) }, projectContainers: async () => containers }))
 
 const { envoyBeforeStart } = await import('../../../services/egress/beforeStart')
 const g = await import('../../../services/egress/gateways')

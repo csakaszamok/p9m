@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Fixed
+
+- **A gateway that could not be restarted after a change of mode (or of the never list) kept its old configuration** until its next start, and asking for the same mode again did nothing and gave no warning. Purgatorium now tries again every 20 seconds until it works, and also sees at its own start, at a sandbox's start and at any later change that the gateway started before its configuration was written. Every connection was decided by the new rules meanwhile too.
+
 ## [0.23.5] - 2026-12-20
 
 Upgrading from 0.23.4: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.5/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.5`), then `docker compose pull && docker compose up -d`. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew. From 0.23.3 or older: read 0.23.4's note too; from 0.22.x: read 0.23.0's note first.

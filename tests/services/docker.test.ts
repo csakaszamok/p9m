@@ -49,6 +49,7 @@ vi.mock('dockerode', async () => {
 import fs from 'node:fs'
 import {
   getContainerStatus,
+  restartIfRunning,
   getContainerIdByName,
   resolveHostSandboxesDir,
   _resetHostSandboxesDirCache,
@@ -349,5 +350,30 @@ describe('execs into a sandbox with a p9m.exec label', () => {
     await expect(execPrefixOf(name)).rejects.toThrow('no such container')
     container().inspect.mockResolvedValueOnce(info({ 'p9m.exec': 'p9m-vm-exec' }, 'id-3'))
     expect(await execPrefixOf(name)).toBe('p9m-vm-exec')
+  })
+})
+
+describe('restartIfRunning', () => {
+  const at = '2026-12-20T10:00:00.123456789Z', ms = Date.parse(at)
+  it.each<[string, object | number, number | undefined, number]>([
+    ['runs', { Running: true, StartedAt: at }, undefined, 1],
+    ['started before the given time', { Running: true, StartedAt: at }, ms + 1.5, 1],
+    ['started since', { Running: true, StartedAt: at }, ms - 0.5, 0],
+    ['stopped', { Running: false, StartedAt: at }, ms + 1, 0],
+    ['not there', 404, ms + 1, 0],
+  ])('%s', async (_what, state, before, times) => {
+    const c = new (vi.mocked(Dockerode))().getContainer('x') as unknown as { inspect: ReturnType<typeof vi.fn>; restart?: ReturnType<typeof vi.fn> }
+    c.restart = vi.fn(async () => {})
+    if (typeof state === 'number') c.inspect.mockRejectedValueOnce(Object.assign(new Error('no such container'), { statusCode: state }))
+    else c.inspect.mockResolvedValueOnce({ State: state })
+    try {
+      await restartIfRunning('x', before)
+      expect(c.restart).toHaveBeenCalledTimes(times)
+    } finally { delete c.restart }
+  })
+  it('Docker not answering is an error, not "stopped"', async () => {
+    const c = new (vi.mocked(Dockerode))().getContainer('x') as unknown as { inspect: ReturnType<typeof vi.fn> }
+    c.inspect.mockRejectedValueOnce(new Error('connect ENOENT'))
+    await expect(restartIfRunning('x', ms)).rejects.toThrow('ENOENT')
   })
 })
