@@ -1,8 +1,8 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { capabilitiesOf } from '../../../../services/capabilities'
-import { LABELS_SANDBOX, validatePorts, writePorts, type DeclaredPort } from '../../../../services/declaredPorts'
-import { execRun } from '../../../../services/docker'
+import { LABELS_SANDBOX, readPorts, validatePorts, type DeclaredPort } from '../../../../services/declaredPorts'
+import { executor } from '../../../../services/executor'
 import { forgetAppLinks, rememberDeclaredAccess } from '../../../../services/appLinks'
 import { rebuildAccessIndex } from '../../../../services/appAccess/traefik'
 import { audited } from '../../../../services/audit/audited'
@@ -43,9 +43,6 @@ function portsText(ports: DeclaredPort[]): string {
   }).join(', ')
 }
 
-/** frpc in the machine reads its include files again (foxglove -sysbox-vm: /run/p9m/frpc.toml, admin API on 127.0.0.1). */
-const RELOAD = ['/p9m/bin/frpc', 'reload', '-c', '/run/p9m/frpc.toml']
-
 export default audited('PUT sandboxes/[name]/ports', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
@@ -61,14 +58,15 @@ export default audited('PUT sandboxes/[name]/ports', async (req: Request): Promi
   const v = validatePorts((body as { ports?: unknown } | null)?.ports)
   if ('error' in v) return Response.json({ error: v.error }, { status: 400 })
   addAuditDetail({ ports: portsText(v.ports) })
-  writePorts(name, v.ports)
+  await executor().call(p, 'sandbox.setPorts', { name, ports: v.ports, reload: false })
   // Who may open each app applies now, asleep too: lowering it closes the address at once (Traefik reads the remembered
-  // levels every 2 s; forwardAuth's index is rebuilt here)
-  rememberDeclaredAccess(name, v.ports)
+  // levels every 2 s; forwardAuth's index is rebuilt here), before the machine is asked, which may take a while. As they
+  // are saved now: of two changes at once, the later one's
+  rememberDeclaredAccess(name, readPorts(name))
   rebuildAccessIndex()
   // An asleep machine reads the files when it starts: saving never wakes it
   let applied = false
-  if (sandbox.status === 'running') applied = await execRun(name, RELOAD).then(r => r.code === 0, () => false)
+  if (sandbox.status === 'running') applied = (await executor().call(p, 'sandbox.setPorts', { name, reload: true })).applied
   forgetAppLinks(name)
   return Response.json({ name, ports: v.ports, applied })
 })

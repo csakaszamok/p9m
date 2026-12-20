@@ -60,6 +60,11 @@ describe('PUT /sandboxes/<name>/app-names', () => {
     await put(req('p9m-shop', 'admin-secret', { names: ['bbb-*'] }))
     expect((await put(req('p9m-a1', 'admin-secret', { names: ['bbb-x'] }))).status).toBe(400)
   })
+  it('two saves of the same name at the same moment: the first has it, the second is refused', async () => {
+    const r = await Promise.all(['p9m-shop', 'p9m-a1'].map(n => put(req(n, 'admin-secret', { names: ['bbb'] }))))
+    expect(r.map(x => x.status).sort()).toEqual([200, 400])
+    expect([readGrants('p9m-shop'), readGrants('p9m-a1')].filter(g => g.length)).toEqual([['bbb']])
+  })
   it("inside the sandbox's own prefix: 400 (its own router would answer there); its bare raw name is fine", async () => {
     for (const n of ['a1-*', 'a1-x']) expect((await put(req('p9m-a1', 'admin-secret', { names: [n] }))).status, n).toBe(400)
     expect((await put(req('p9m-a1', 'admin-secret', { names: ['a1'] }))).status).toBe(200)

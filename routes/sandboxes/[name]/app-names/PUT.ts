@@ -1,7 +1,8 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { listSandboxDirs } from '../../../../services/sandboxPaths'
-import { allGrants, validateGrants, writeGrants, grantContextFor } from '../../../../services/appNames'
+import { allGrants, validateGrants, grantContextFor } from '../../../../services/appNames'
+import { executor } from '../../../../services/executor'
 import { audited } from '../../../../services/audit/audited'
 import { addAuditDetail } from '../../../../services/audit/context'
 
@@ -24,6 +25,14 @@ export const openapi = {
   },
 }
 
+/** One change at a time, over all the sandboxes: the next is checked against what the one before wrote. */
+let last: Promise<unknown> = Promise.resolve()
+function inTurn<T>(fn: () => Promise<T>): Promise<T> {
+  const run = last.then(fn)
+  last = run.catch(() => {})
+  return run
+}
+
 export default audited('PUT sandboxes/[name]/app-names', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
@@ -39,11 +48,13 @@ export default audited('PUT sandboxes/[name]/app-names', async (req: Request): P
     return Response.json({ error: msg }, { status: msg.includes('not found') ? 404 : msg.includes('Invalid sandbox name') ? 400 : 500 })
   }
   // Every sandbox's addresses, its own included: inside its own prefix, its own router answers, not the grant.
-  // Checked and written with no await between: two saves at the same moment run one after the other, the second
-  // seeing the first. (A sandbox created meanwhile is caught by the provider's check on every build: closed.)
-  const v = validateGrants(names as string[], grantContextFor(name, listSandboxDirs().map(e => e.name), allGrants(), process.env))
-  if ('error' in v) return Response.json({ error: v.error }, { status: 400 })
-  addAuditDetail({ names: v.ok.join(' ') })
-  writeGrants(name, v.ok)
-  return Response.json({ name, app_names: v.ok })
+  // Checked and written in one turn: two saves at the same moment run one after the other, the second seeing the
+  // first. (A sandbox created meanwhile is caught by the provider's check on every build: closed.)
+  return inTurn(async () => {
+    const v = validateGrants(names as string[], grantContextFor(name, listSandboxDirs().map(e => e.name), allGrants(), process.env))
+    if ('error' in v) return Response.json({ error: v.error }, { status: 400 })
+    addAuditDetail({ names: v.ok.join(' ') })
+    await executor().call(p, 'sandbox.setAppNames', { name, grants: v.ok })
+    return Response.json({ name, app_names: v.ok })
+  })
 })

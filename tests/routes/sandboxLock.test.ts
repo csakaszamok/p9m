@@ -102,7 +102,7 @@ describe('POST and DELETE /sandboxes/:name/lock', () => {
   it('unlocking waits until a take-down under way has ended, and starts nothing', async () => {
     setLock('p9m-a', 'admin', 'admin')
     let go!: () => void
-    watch.settled.mockImplementation(() => new Promise<void>(r => { go = r }))
+    watch.settled.mockImplementationOnce(() => new Promise<void>(r => { go = r }))
     let done = false
     const res = api('DELETE', ADMIN).then(r => { done = true; return r })
     await vi.waitFor(() => expect(watch.settled).toHaveBeenCalledWith('p9m-a'))

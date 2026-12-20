@@ -62,6 +62,19 @@ describe('PUT /sandboxes/:name/ports', () => {
     expect(execRun).toHaveBeenCalledWith('p9m-vm', ['/p9m/bin/frpc', 'reload', '-c', '/run/p9m/frpc.toml'])
     expect(forgetAppLinks).toHaveBeenCalledWith('p9m-vm')
   })
+  it('who may open each app applies before the machine answers; of two saves at once, the later one is remembered', async () => {
+    let go!: () => void
+    const answer = new Promise<void>(r => { go = r })
+    execRun.mockImplementation(async () => { await answer; return { code: 0, stdout: '', stderr: '' } })
+    const first = PUT(req('PUT', { ports: [web] }))
+    await vi.waitFor(() => expect(rememberDeclaredAccess).toHaveBeenCalledWith('p9m-vm', [web]))
+    const second = PUT(req('PUT', { ports: [] }))
+    await vi.waitFor(() => expect(rebuildAccessIndex).toHaveBeenCalledTimes(2))
+    go()
+    await Promise.all([first, second])
+    expect(rememberDeclaredAccess.mock.lastCall).toEqual(['p9m-vm', []])
+    expect(writePorts).toHaveBeenCalledTimes(2)
+  })
   it('asleep: saves, does not reload or wake it, applied false', async () => {
     status = 'stopped'
     const res = await PUT(req('PUT', { ports: [web] }))

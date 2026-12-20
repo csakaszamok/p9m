@@ -4,12 +4,9 @@
  */
 export const WEB_BASELINE: string[] = [
   'routes/backups/POST.ts -> services/backup/requests.ts',
-  'routes/sandboxes/[name]/app-names/PUT.ts -> services/appNames.ts#writeGrants',
   'routes/sandboxes/[name]/backups/POST.ts -> services/backup/requests.ts',
   'routes/sandboxes/[name]/backups/PUT.ts -> services/backup/requests.ts',
   'routes/sandboxes/[name]/backups/[id]/restore/POST.ts -> services/backup/requests.ts',
-  'routes/sandboxes/[name]/ports/PUT.ts -> services/declaredPorts.ts#writePorts',
-  'routes/sandboxes/[name]/ports/PUT.ts -> services/docker.ts',
   'server.ts -> services/appsDomainMigration.ts',
   'server.ts -> services/backup/run.ts',
   'server.ts -> services/backup/scheduler.ts',
@@ -46,9 +43,6 @@ export const WEB_BASELINE: string[] = [
   'services/hold.ts -> services/sandboxFs.ts#writeSandboxFileAtomic',
   'services/leftoverDind.ts -> services/networkMigration.ts',
   'services/lock.ts -> services/sandboxFs.ts#writeSandboxFileAtomic',
-  'services/lockActions.ts -> services/egress/migration.ts',
-  'services/lockActions.ts -> services/lock.ts#removeLock',
-  'services/lockActions.ts -> services/lock.ts#setLock',
   'services/sandboxContainers.ts -> services/docker.ts',
   'services/sandboxFiles.ts -> services/docker.ts',
   'services/summary.ts -> services/diskUsage.ts#*',

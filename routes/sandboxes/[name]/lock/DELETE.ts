@@ -17,4 +17,4 @@ export const openapi = {
 }
 
 export default audited('DELETE sandboxes/[name]/lock', async (req: Request): Promise<Response> =>
-  lockRoute(req, (name, p) => unlockSandbox(name, p.role)))
+  lockRoute(req, (name, p) => unlockSandbox(p, name)))

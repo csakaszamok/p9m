@@ -17,4 +17,4 @@ export const openapi = {
 }
 
 export default audited('POST sandboxes/[name]/lock', async (req: Request): Promise<Response> =>
-  lockRoute(req, async (name, p) => lockSandbox(name, p.sub, p.role)))
+  lockRoute(req, (name, p) => lockSandbox(p, name)))

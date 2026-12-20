@@ -128,7 +128,8 @@ export interface ExecutorOps {
 
   // App names, declared ports, the lock
   'sandbox.setAppNames': { in: Named & { grants: string[] }; out: void }
-  'sandbox.setPorts': { in: Named & { ports: DeclaredPort[]; reload: boolean }; out: { applied: boolean } }
+  /** ports: none to leave them as they are saved; reload: the running machine reads them again, and whether it did */
+  'sandbox.setPorts': { in: Named & { ports?: DeclaredPort[]; reload: boolean }; out: { applied: boolean } }
   'sandbox.lock': { in: Named & { by: string; role: Lock['role'] }; out: Lock }
   'sandbox.unlock': { in: Named & { role: Lock['role'] }; out: void }
 

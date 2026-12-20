@@ -5,7 +5,7 @@ import { activatePage } from './activatePage'
 import { crossSite, ownedBy } from './copyConsentPage'
 import { LockedError, lockOf } from '../lock'
 import { rawNameOf } from '../naming'
-import { sameOrigin } from '../principal'
+import { sameOrigin, type Principal } from '../principal'
 import { setAuditActor } from '../audit/context'
 
 const HEADING = 'Lock this sandbox'
@@ -29,7 +29,7 @@ export function lockPage(name: string, note = '', status = 200): Response {
 }
 
 /** The page's two buttons: only the owner's browser session; a token (a coding agent) cannot. */
-export async function lockPageChange(req: Request, change: (name: string, sub: string, role: 'user' | 'admin') => Promise<void>, done: string): Promise<Response> {
+export async function lockPageChange(req: Request, change: (name: string, p: Principal) => Promise<void>, done: string): Promise<Response> {
   const session = pageSession(req)
   if (!session) return new Response(null, { status: 303, headers: { location: '/login' } })
   setAuditActor({ sub: session.sub, role: session.role, via: 'user-session' })
@@ -37,7 +37,7 @@ export async function lockPageChange(req: Request, change: (name: string, sub: s
   let name: string
   try { name = decodeURIComponent(new URL(req.url).pathname.split('/')[2]) } catch { return notOwner() }
   if (!await ownedBy(name, session.sub)) return notOwner()
-  try { await change(name, session.sub, session.role) } catch (err) {
+  try { await change(name, { sub: session.sub, role: session.role, via: 'session' }) } catch (err) {
     if (err instanceof LockedError) return lockPage(name, '', req.url.endsWith('/unlock-page') ? 403 : 423)
     throw err
   }
