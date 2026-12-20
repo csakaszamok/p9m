@@ -42,7 +42,7 @@ vi.mock('../../../services/summary', () => ({ summaryFor: vi.fn(async () => ({ t
 const { createSession, SESSION_COOKIE } = await import('../../../services/session')
 const { backupState, newBackupState, recordDeleted, updateBackupState, writeBackupState, STATE_FILE } = await import('../../../services/backup/state')
 const { changeHold, failHold, holdSandbox } = await import('../../../services/hold')
-const { grantCopyConsent } = await import('../../../services/copyConsent')
+const { grantCopyConsent } = await import('../../../services/executor/copies')
 const { measureStorage, noteUpkeep } = await import('../../../services/backup/upkeep')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 const { default: get } = await import('../../../routes/sandboxes/[name]/backups/GET')

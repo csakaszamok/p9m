@@ -31,7 +31,10 @@ export interface CreateArgs {
   owner: string
   template?: string
   runtime?: string
+  /** Keys for this sandbox only */
   sshKeys?: string[]
+  /** The owner's own, a line each */
+  ownerKeys: string[]
   limits?: Limits
 }
 
@@ -110,12 +113,15 @@ export interface ExecutorOps {
   'sandbox.setAuthorizedKeys': { in: Named & { ownerKeys: string[] }; out: { count: number } }
   'sandbox.addExtraKey': { in: Named & { key: string; ownerKeys: string[] }; out: { added: boolean } | { error: string } }
   'sandbox.createGeneratedKey': { in: Named; out: { privateKey: string } }
+  /** liveTokens: those that reach it now; the key of any other goes */
   'claudeCode.keys': {
     in: Named & { add?: { tokenId: string; key: string }; move?: { from: string; to: string }; liveTokens: string[] }
     out: { added?: boolean; count: number } | { error: string }
   }
-  'dockerKeys.rotate': { in: Named & { restart: boolean }; out: void }
+  /** restart: what it answers; without it they load at its next start */
+  'dockerKeys.rotate': { in: Named & { restart: boolean }; out: StartAnswer | null }
   'copyConsent.set': { in: Named & { grant: { by: string } | null }; out: CopyConsent | null }
+  /** taken: false when it must have the owner's permission and has none: nothing is recorded then */
   'copyConsent.take': { in: Named & { record: CopyRecord; mustConsent: boolean }; out: { taken: boolean } }
   'claudeLogin.forget': { in: Named; out: ClaudeLogin | null }
   'claudeLogin.refresh': { in: Named; out: void }
@@ -131,7 +137,8 @@ export interface ExecutorOps {
   'files.readText': { in: Named & { path: string }; out: { text: string } }
   'files.mkdir': { in: Named & { path: string }; out: void }
   'files.remove': { in: Named & { path: string }; out: void }
-  'claudeCode.up': { in: Named & { wake: boolean }; out: void }
+  /** It runs already; its keys are claudeCode.keys' */
+  'claudeCode.up': { in: Named; out: void }
 
   // Outgoing traffic
   'egress.change': { in: Named & { who: Who; change: EgressChange }; out: { warning?: string } }

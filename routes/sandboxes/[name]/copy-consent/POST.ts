@@ -1,6 +1,6 @@
 import { pageSession } from '../../../../services/ui/layout'
-import { sameOrigin } from '../../../../services/principal'
-import { grantCopyConsent, withdrawCopyConsent } from '../../../../services/copyConsent'
+import { sameOrigin, type Principal } from '../../../../services/principal'
+import { executor } from '../../../../services/executor'
 import { copyConsentPage, crossSite, notOwner, ownedBy } from '../../../../services/ui/copyConsentPage'
 import { audited } from '../../../../services/audit/audited'
 import { addAuditDetail, setAuditActor } from '../../../../services/audit/context'
@@ -16,7 +16,8 @@ export default audited('POST sandboxes/[name]/copy-consent', async (req: Request
   if (!await ownedBy(name, session.sub)) return notOwner()
   const decision = String((await req.formData().catch(() => null))?.get('decision') ?? '')
   addAuditDetail({ decision })
-  if (decision === 'allow') { grantCopyConsent(name, session.sub); return copyConsentPage(name, 'Allowed.') }
-  if (decision === 'withdraw') { withdrawCopyConsent(name); return copyConsentPage(name, 'Withdrawn.') }
+  const p: Principal = { sub: session.sub, role: session.role, via: 'session' }
+  if (decision === 'allow') { await executor().call(p, 'copyConsent.set', { name, grant: { by: session.sub } }); return copyConsentPage(name, 'Allowed.') }
+  if (decision === 'withdraw') { await executor().call(p, 'copyConsent.set', { name, grant: null }); return copyConsentPage(name, 'Withdrawn.') }
   return copyConsentPage(name)
 })

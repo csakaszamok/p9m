@@ -33,9 +33,9 @@ vi.mock('../../services/sandboxCreate', () => ({
 let docker = true
 const noDocker = new Set<string>()
 vi.mock('../../services/capabilities', () => ({ hasDocker: vi.fn((n: string) => docker && !noDocker.has(n)) }))
+vi.mock('../../services/sandboxKeys', () => ({ addClaudeCodeKey: vi.fn(async () => ({ added: true, count: 1 })), refreshClaudeCodeKeys: vi.fn(async () => {}) }))
+vi.mock('../../services/executor/claudeCode', () => ({ ensureClaudeCode: vi.fn(async () => {}) }))
 vi.mock('../../services/claudeCode', () => ({
-  addClaudeCodeKey: vi.fn(() => ({ added: true })),
-  ensureClaudeCode: vi.fn(async () => {}),
   claudeCodeInfo: vi.fn((n: string) => ({ address: `${n.replace(/^p9m-/, '')}-claude-code-tcp.lvh.me:443`, user: 'agent', host_keys: ['ssh-ed25519 HOSTKEY'] })),
 }))
 
@@ -45,7 +45,8 @@ const { sessionById, _resetSessions } = await import('../../services/desktopSess
 const { nextAfterSignIn } = await import('../../services/appAccess/start')
 const { sandboxService } = await import('../../services/sandbox')
 const { createSandboxRequest } = await import('../../services/sandboxCreate')
-const { addClaudeCodeKey, ensureClaudeCode } = await import('../../services/claudeCode')
+const { addClaudeCodeKey } = await import('../../services/sandboxKeys')
+const { ensureClaudeCode } = await import('../../services/executor/claudeCode')
 const { default: startRoute } = await import('../../routes/desktop/sessions/POST')
 const { default: pollRoute } = await import('../../routes/desktop/sessions/[id]/GET')
 const { default: chooseGet } = await import('../../routes/desktop/choose/GET')
@@ -289,10 +290,10 @@ describe('POST /desktop/choose', () => {
     const s = await started()
     let statusWhenKeyed: string | undefined
     let listWhenKeyed: string[] | null = null
-    vi.mocked(addClaudeCodeKey).mockImplementationOnce(() => {
+    vi.mocked(addClaudeCodeKey).mockImplementationOnce(async () => {
       statusWhenKeyed = sessionById(s.id)?.status
       listWhenKeyed = resolveToken(s.token)!.creator
-      return { added: true }
+      return { added: true, count: 1 }
     })
     expect((await choose({ id: s.id, sandbox: 'p9m-shop' })).status).toBe(200)
     expect(statusWhenKeyed).toBe('preparing')
@@ -317,7 +318,7 @@ describe('POST /desktop/choose', () => {
     expect(html).toContain('you can close this tab')
     expect(html).not.toContain(s.id)
     expect(resolveToken(s.token)!.creator).toEqual(['p9m-shop'])
-    expect(addClaudeCodeKey).toHaveBeenCalledWith('p9m-shop', s.tokenId, KEY)
+    expect(addClaudeCodeKey).toHaveBeenCalledWith({ sub: 'alice@example.com', role: 'user', via: 'session' }, 'p9m-shop', s.tokenId, KEY)
     expect(await (await poll(s.token, s.id)).json()).toEqual({ status: 'preparing' })
     // Running already: not woken
     expect(sandboxService.startSandbox).not.toHaveBeenCalled()
@@ -368,7 +369,7 @@ describe('POST /desktop/choose', () => {
     expect(await res.text()).toContain('Starting the session in k3x9q2')
     expect(vi.mocked(createSandboxRequest).mock.calls[0][0]).toMatchObject({ sub: 'alice@example.com', via: 'session' })
     expect(resolveToken(s.token)!.creator).toEqual(['p9m-k3x9q2'])
-    expect(addClaudeCodeKey).toHaveBeenCalledWith('p9m-k3x9q2', s.tokenId, KEY)
+    expect(addClaudeCodeKey).toHaveBeenCalledWith(expect.anything(), 'p9m-k3x9q2', s.tokenId, KEY)
     await vi.waitFor(async () => expect((await (await poll(s.token, s.id)).json()).status).toBe('ready'))
     expect(sandboxService.startSandbox).not.toHaveBeenCalled()
   })

@@ -2,7 +2,8 @@ import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { hasDocker } from '../../../../services/capabilities'
 import { noDockerResponse } from '../../../../services/noDocker'
-import { regenerateCerts, dockerAccessState, dockerHostName } from '../../../../services/dockerAccess'
+import { sandboxService } from '../../../../services/sandbox'
+import { dockerAccessState, dockerHostName } from '../../../../services/dockerAccess'
 import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
@@ -35,7 +36,7 @@ export default audited('POST sandboxes/[name]/docker-keys', async (req: Request)
   if (p.sandbox) return Response.json({ error: 'not with a token limited to one sandbox' }, { status: 403 })
   try {
     // A sandbox in deep sleep has no containers to restart: the new certificates load when it wakes
-    await regenerateCerts(name, sandbox.status === 'deep_sleep' ? { restart: async () => {} } : undefined)
+    await sandboxService.rotateDockerKeys(p, name, sandbox.status !== 'deep_sleep')
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     if ((err as { code?: string }).code === 'LOCKED') return Response.json({ error: msg, reason: 'locked' }, { status: 423 })

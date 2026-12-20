@@ -8,7 +8,8 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-claude-login-'))
 vi.mock('../../services/sandboxPaths', () => ({ sandboxParent: () => root }))
 vi.mock('../../services/docker', () => ({ execRun: vi.fn() }))
 
-import { claudeLoginOf, refreshClaudeLogin, removeClaudeLogin, CHECK_SCRIPT, REMOVE_SCRIPT } from '../../services/claudeLogin'
+import { claudeLoginOf } from '../../services/claudeLogin'
+import { refreshClaudeLogin, removeClaudeLogin, CHECK_SCRIPT, REMOVE_SCRIPT } from '../../services/executor/claudeLogin'
 
 type Result = { code: number; stdout: string; stderr: string }
 const said = (stdout: string, code = 0, stderr = ''): Result => ({ code, stdout, stderr })

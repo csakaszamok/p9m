@@ -31,7 +31,8 @@ const me = (await import('../../routes/me/GET')).default
 const listT = (await import('../../routes/tokens/GET')).default
 const createT = (await import('../../routes/tokens/POST')).default
 const deleteT = (await import('../../routes/tokens/[id]/DELETE')).default
-const { addClaudeCodeKey } = await import('../../services/claudeCode')
+const { addClaudeCodeKey } = await import('../../services/sandboxKeys')
+const { systemCaller } = await import('../../services/executor')
 
 // The admin with its sign-in; a user with a token named cli (a user's sign-in reaches no API)
 const cli = new Map<string, string>()
@@ -137,9 +138,9 @@ describe('token API', () => {
     const one = createCreatorToken('alice@example.com', new Date(), ['p9m-shop'])
     const two = createCreatorToken('alice@example.com', new Date(), ['p9m-shop'])
     const three = createCreatorToken('alice@example.com', new Date(), ['p9m-shop'])
-    addClaudeCodeKey('p9m-shop', one.info.id, key(1), users)
-    addClaudeCodeKey('p9m-shop', two.info.id, key(2), users)
-    addClaudeCodeKey('p9m-shop', three.info.id, key(3), users)
+    await addClaudeCodeKey(systemCaller('access'), 'p9m-shop', one.info.id, key(1))
+    await addClaudeCodeKey(systemCaller('access'), 'p9m-shop', two.info.id, key(2))
+    await addClaudeCodeKey(systemCaller('access'), 'p9m-shop', three.info.id, key(3))
     expect(keys()).toEqual([key(1), key(2), key(3)])
     expect((await deleteSelf(r('/tokens/self', 'DELETE', { authorization: `Bearer ${two.token}`, host: 'p9m.lvh.me' }))).status).toBe(200)
     expect(keys()).toEqual([key(1), key(3)])

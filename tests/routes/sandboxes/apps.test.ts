@@ -54,11 +54,11 @@ vi.mock('../../../services/claudeCode', () => ({
 vi.mock('../../../services/capabilities', async orig => ({ ...(await orig<typeof import('../../../services/capabilities')>()), hasDocker: vi.fn((n: string) => n !== 'p9m-vm') }))
 vi.mock('../../../services/claudeLogin', () => ({
   claudeLoginOf: vi.fn((n: string) => n === 'p9m-down' || n === 'p9m-up' ? { stored: true, checked_at: '2026-12-17T10:00:00.000Z' } : null),
-  // A check that never ends: the record does not wait for it
-  refreshClaudeLogin: vi.fn(() => new Promise(() => {})),
 }))
+// A check that never ends: the record does not wait for it
+vi.mock('../../../services/executor/claudeLogin', () => ({ refreshClaudeLogin: vi.fn(() => new Promise(() => {})) }))
 const { appStatuses } = await import('../../../services/appProbe')
-const { refreshClaudeLogin } = await import('../../../services/claudeLogin')
+const { refreshClaudeLogin } = await import('../../../services/executor/claudeLogin')
 const { sandboxService } = await import('../../../services/sandbox')
 const { default: get } = await import('../../../routes/sandboxes/[name]/GET')
 const req = (n: string) => new Request(`http://localhost/sandboxes/${n}`, { headers: { Authorization: 'Bearer admin-secret' } })
@@ -163,7 +163,7 @@ describe('GET /sandboxes/:name claude_login', () => {
     vi.mocked(refreshClaudeLogin).mockClear()
     const body = await (await get(req('p9m-up'))).json()
     expect(body.claude_login).toEqual({ stored: true, checked_at: '2026-12-17T10:00:00.000Z' })
-    expect(refreshClaudeLogin).toHaveBeenCalledWith('p9m-up')
+    await vi.waitFor(() => expect(refreshClaudeLogin).toHaveBeenCalledWith('p9m-up'))
   })
 
   it('asleep: the kept state, and no check', async () => {

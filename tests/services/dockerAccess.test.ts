@@ -5,8 +5,11 @@ import path from 'path'
 import forge from 'node-forge'
 
 vi.stubEnv('HOST_DOMAIN', 'lvh.me')
+const restartSandbox = vi.hoisted(() => vi.fn(async () => ({ result: 'started', from: 'asleep', ms: 5 })))
+vi.mock('../../services/executor/sandboxOps', () => ({ sandboxOps: { restartSandbox } }))
 const { generateCertBundle } = await import('../../services/tls')
-const { dockerHostName, dockerAccessState, dockerAccessInfo, regenerateCerts } = await import('../../services/dockerAccess')
+const { dockerHostName, dockerAccessState, dockerAccessInfo } = await import('../../services/dockerAccess')
+const { rotateDockerKeys } = await import('../../services/executor/dockerKeys')
 
 const sans = (pem: string) => (forge.pki.certificateFromPem(pem).getExtension('subjectAltName') as { altNames: Array<{ value?: string }> }).altNames.map(a => a.value)
 
@@ -50,8 +53,7 @@ describe('docker access certificates', () => {
   it('regenerates everything (a new CA), adds the registry to daemon.json keeping the rest, restarts', async () => {
     const users = sandboxDir(false)
     const before = fs.readFileSync(path.join(users, 'p9m-shop/certs/client/cert.pem'), 'utf8')
-    const restart = vi.fn(async () => {})
-    await regenerateCerts('p9m-shop', { usersDir: users, restart })
+    expect(await rotateDockerKeys('p9m-shop', true, users)).toEqual({ result: 'started', from: 'asleep', ms: 5 })
     expect(dockerAccessState('p9m-shop', users)).toBe('ready')
     expect(fs.readFileSync(path.join(users, 'p9m-shop/certs/client/cert.pem'), 'utf8')).not.toBe(before)
     const ca = forge.pki.certificateFromPem(fs.readFileSync(path.join(users, 'p9m-shop/certs/server/ca.pem'), 'utf8'))
@@ -59,6 +61,9 @@ describe('docker access certificates', () => {
     const daemon = JSON.parse(fs.readFileSync(path.join(users, 'p9m-shop/daemon.json'), 'utf8'))
     expect(daemon['insecure-registries']).toEqual(['registry-cache:5000', 'registry.lvh.me'])
     expect(daemon.tlsverify).toBe(true) // a sysbox runtime's TLS settings stay
-    expect(restart).toHaveBeenCalledWith('p9m-shop')
+    expect(restartSandbox).toHaveBeenCalledExactlyOnceWith('p9m-shop')
+    // In deep sleep: new ones, and no restart
+    expect(await rotateDockerKeys('p9m-shop', false, users)).toBeNull()
+    expect(restartSandbox).toHaveBeenCalledTimes(1)
   })
 })

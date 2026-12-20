@@ -7,6 +7,7 @@ import type { CreateArgs, OpIn } from './executor/ops'
 import type { Caller, CreateSandboxResult, StartAnswer } from './executor/types'
 import { whileFinishing } from './finishingCreates'
 import { lockWatch } from './lockWatch'
+import { ownerKeysOf, refreshSshKeys } from './sandboxKeys'
 import { getSandbox, listSandboxes, listSandboxStates, suggestName, type SandboxInfo } from './sandboxView'
 import { openSleepSession, primeSablierSession, removeDynamicConfig, withoutProbes } from './sleepSession'
 import { createStepTimer } from './stepTimer'
@@ -46,10 +47,19 @@ export const sandboxService = {
   suggestName, listSandboxes, listSandboxStates, getSandbox,
 
   /** Creates a sandbox, and answers once its addresses do; a request to them meanwhile waits (wake.ts). */
-  async createSandbox(caller: Caller, args: CreateArgs): Promise<CreateSandboxResult> {
+  async createSandbox(caller: Caller, args: Omit<CreateArgs, 'ownerKeys'>): Promise<CreateSandboxResult> {
     const timer = createStepTimer()
-    const { expected, tunnel, ...made } = await executor().call(caller, 'sandbox.create', args)
+    // An unreadable key store stops it before anything is made
+    let ownerKeys: string[]
+    try { ownerKeys = ownerKeysOf(args.owner) } catch (err) {
+      throw new Error(`SSH key store unreadable (data/ssh-keys.json): ${err instanceof Error ? err.message : err}`)
+    }
+    const { expected, tunnel, ...made } = await executor().call(caller, 'sandbox.create', { ...args, ownerKeys })
     const { name } = made
+    // A key added or taken away while it was being made
+    try {
+      if (ownerKeysOf(args.owner).join() !== ownerKeys.join()) await refreshSshKeys(caller, name, args.owner)
+    } catch (err) { console.error(`[ssh-keys] ${name}: could not update authorized_keys:`, err instanceof Error ? err.message : err) }
     return whileFinishing(name, async () => {
       timer.lap('made')
       forgetGateways() // its gateway's address is a new one
@@ -129,6 +139,13 @@ export const sandboxService = {
 
   async restartSandbox(caller: Caller, name: string): Promise<void> {
     started(name, await withoutProbes(name, () => executor().call(caller, 'sandbox.restart', { name })))
+  },
+
+  /** New Docker certificates. restart: not for one in deep sleep, whose certificates load when it wakes. */
+  async rotateDockerKeys(caller: Caller, name: string, restart: boolean): Promise<void> {
+    const rotate = () => executor().call(caller, 'dockerKeys.rotate', { name, restart })
+    const answer = await (restart ? withoutProbes(name, rotate) : rotate())
+    if (answer) started(name, answer)
   },
 
   /** Its containers go right away, its data stays; also for a running one. */

@@ -49,7 +49,7 @@ vi.mock('../../services/appLinks', async orig => {
   return { ...real, appLinks: vi.fn(async (n: string, _d?: unknown, seen?: string[]) => (seen ?? await real.frpsDomains(n)).map(url => ({ url, port: 0 }))) }
 })
 vi.mock('../../services/appNames', async orig => ({ ...(await orig<typeof import('../../services/appNames')>()), allGrants: vi.fn(() => []) }))
-vi.mock('../../services/sandboxSsh', () => ({ writeAuthorizedKeys: vi.fn(() => 0), createGeneratedKey: vi.fn(() => '-----BEGIN OPENSSH PRIVATE KEY-----\nx\n') }))
+vi.mock('../../services/executor/sshKeys', () => ({ writeAuthorizedKeys: vi.fn(() => 0), createGeneratedKey: vi.fn(() => '-----BEGIN OPENSSH PRIVATE KEY-----\nx\n') }))
 vi.mock('../../services/sshKeys', () => ({ sshKeysOf: vi.fn(() => []) }))
 // volumeExcludes as it is: what an archive leaves out is part of what these tests check
 vi.mock('../../services/project', async (orig) => ({
@@ -129,7 +129,7 @@ import { isRemoving } from '../../services/removing'
 const realFs = await vi.importActual<typeof import('fs')>('fs')
 import { listManagedContainers, dockerSubnets } from '../../services/docker'
 import { primeSablierSession, cancelSablierPrime, sablierStopDone } from '../../services/wake'
-import { writeAuthorizedKeys } from '../../services/sandboxSsh'
+import { writeAuthorizedKeys } from '../../services/executor/sshKeys'
 import { allGrants } from '../../services/appNames'
 import { composeUp, composeUpInner, composeDown, composeStart, composeStop } from '../../services/compose'
 import { listProjectVolumes, exportVolume, removeVolume, stopProjectContainers, removeProjectContainers } from '../../services/project'
@@ -874,7 +874,7 @@ describe('sandbox service', () => {
     await createSandbox('ssh1', false, undefined, undefined, 'alice@example.com', undefined, undefined, [extra])
     expect(vi.mocked(fs.mkdirSync).mock.calls.map(c => c[0])).toContain('/opt/sandboxes/alice@example.com/p9m-ssh1/ssh-host-keys')
     expect(written('p9m-ssh1', 'ssh-extra-keys')).toBe(`${extra}\n`)
-    expect(writeAuthorizedKeys).toHaveBeenCalledWith('p9m-ssh1', 'alice@example.com')
+    expect(writeAuthorizedKeys).toHaveBeenCalledWith('p9m-ssh1', [])
     expect(order).toEqual(['keys', 'up'])
   }, 60000)
 
@@ -900,11 +900,19 @@ describe('sandbox service', () => {
     expect(touched.filter(p => p.includes('p9m-ssh3'))).toEqual([])
   }, 60000)
 
+  it('a key of the owner added or taken away while it is being made: its keys are written again', async () => {
+    const { sshKeysOf } = await import('../../services/sshKeys')
+    vi.mocked(writeAuthorizedKeys).mockClear()
+    vi.mocked(sshKeysOf).mockReturnValueOnce([{ line: 'ssh-ed25519 AAAA', name: 'stolen' }])
+    await createSandbox('ssh4', false)
+    expect(vi.mocked(writeAuthorizedKeys).mock.calls).toEqual([['p9m-ssh4', ['ssh-ed25519 AAAA stolen']], ['p9m-ssh4', []]])
+  }, 60000)
+
   it('generates the SSH key of an SSH sandbox and returns it once', async () => {
-    const { createGeneratedKey } = await import('../../services/sandboxSsh')
+    const { createGeneratedKey } = await import('../../services/executor/sshKeys')
     vi.mocked(createGeneratedKey).mockClear()
     const r = await createSandbox('gk1', false)
-    expect(createGeneratedKey).toHaveBeenCalledWith('p9m-gk1', 'admin')
+    expect(createGeneratedKey).toHaveBeenCalledWith('p9m-gk1')
     expect(r.ssh_private_key).toMatch(/^-----BEGIN OPENSSH PRIVATE KEY-----/)
   }, 60000)
 

@@ -2,12 +2,10 @@ import fs from 'fs'
 import path from 'path'
 import { canAccess } from '../access'
 import { isAdminOwner } from '../allowlist'
-import { recordCopy, takeCopyConsent } from '../copyConsent'
 import type { Principal } from '../principal'
 import yaml from 'js-yaml'
 import { composePathOf } from '../sleepSettings'
 import { listSandboxDirs, type SandboxDirEntry } from '../sandboxPaths'
-import { userUrl } from '../userHost'
 import { backupState, deletedSandboxes, type BackupEntry, type DeletedSandbox } from './state'
 
 /** Who may do what with a sandbox's backups, and whose a backup is. */
@@ -27,11 +25,11 @@ export function isQemu(name: string): boolean {
 const NO_SANDBOX = 'You have no such sandbox'
 
 /** The admin, if that is who it is. */
-const adminOf = (actor: Actor): Principal | null => actor.kind === 'principal' && actor.p.role === 'admin' && actor.p.via !== 'token' ? actor.p : null
+export const adminOf = (actor: Actor): Principal | null => actor.kind === 'principal' && actor.p.role === 'admin' && actor.p.via !== 'token' ? actor.p : null
 
 /**
  * Whether someone may do this with the backups of that owner's sandbox. sandbox: its name, without which a token limited
- * to one sandbox may nothing. A restore needs claimRestore, also for the admin and another's with their permission.
+ * to one sandbox may nothing. A restore needs claimRestore (claim.ts), also for the admin and another's with their permission.
  */
 export function mayBackup(actor: Actor, owner: string, action: BackupAction, sandbox?: string): boolean {
   if (actor.kind === 'session') return actor.sub === owner
@@ -102,29 +100,4 @@ export function sourceFor(actor: Actor, backupId: string): BackupSource {
   const source = sourceOf(backupId)
   if (!source || !mayBackup(actor, source.owner, 'see', source.live ? source.name : undefined)) throw new RefusedError('NOT_FOUND', NO_SANDBOX)
   return source
-}
-
-/**
- * The backup someone asks to restore, if they may: the one thing to call before restoreInPlace or restoreAsNew. It uses
- * up the owner's permission where the admin needs one, so it comes last of what is checked.
- */
-export function claimRestore(actor: Actor, { backupId, entryId }: { backupId: string; entryId: string }, how: 'restore_in_place' | 'restore_as_new'): FoundBackup {
-  const found = findBackup(backupId, entryId)
-  // Someone else's is reported exactly like a missing one
-  if (!found || !mayBackup(actor, found.owner, 'see', found.live ? found.name : undefined)) throw new RefusedError('NOT_FOUND', 'There is no such backup')
-  if (how === 'restore_in_place' && !found.live) throw new RefusedError('NOT_ALLOWED', 'Its sandbox was deleted: this backup can be restored as a new sandbox')
-  const may = mayBackup(actor, found.owner, how), admin = adminOf(actor)
-  if (how === 'restore_in_place' || !admin) {
-    if (!may) throw new RefusedError('NOT_ALLOWED', 'Only the owner, signed in in the browser, and the admin restore a backup')
-    return found
-  }
-  // A copy of it made by the admin: as in copy-claim
-  if (!may) {
-    if (!found.live) throw new RefusedError('NOT_ALLOWED', `Only its owner (${found.owner}) can restore a deleted sandbox`)
-    if (!takeCopyConsent(found.name)) {
-      throw new RefusedError('CONSENT_REQUIRED', `Its owner (${found.owner}) has to allow this first`, `${userUrl()}/sandboxes/${encodeURIComponent(found.name)}/copy-consent`)
-    }
-  }
-  if (found.live) recordCopy(found.name, { at: new Date().toISOString(), by: admin.sub, via: may ? 'own' : 'consent', what: 'a backup restored as a new sandbox' })
-  return found
 }

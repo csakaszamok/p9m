@@ -19,10 +19,10 @@ vi.mock('../../../services/tokens', () => ({
   resolveToken: vi.fn((t: string) => t === 'p9m_alice' ? { owner: 'alice@example.com', sandbox: null } : null),
 }))
 const consent = vi.hoisted(() => ({
-  grantCopyConsent: vi.fn(), withdrawCopyConsent: vi.fn(), takeCopyConsent: vi.fn(), recordCopy: vi.fn(),
-  copyConsent: vi.fn(() => null), copyHistory: vi.fn(() => []), CONSENT_HOURS: 24,
+  grantCopyConsent: vi.fn(), withdrawCopyConsent: vi.fn(), takeCopy: vi.fn(),
 }))
-vi.mock('../../../services/copyConsent', () => consent)
+vi.mock('../../../services/copyConsent', () => ({ copyConsent: vi.fn(() => null), copyHistory: vi.fn(() => []), CONSENT_HOURS: 24 }))
+vi.mock('../../../services/executor/copies', () => consent)
 
 const claim = (await import('../../../routes/sandboxes/[name]/copy-claim/POST')).default
 const pageGet = (await import('../../../routes/sandboxes/[name]/copy-consent/GET')).default
@@ -37,12 +37,12 @@ const form = (decision: string, c: string, origin = 'http://p9m.lvh.me') => new 
 })
 
 describe('copying a sandbox', () => {
-  beforeEach(() => { vi.clearAllMocks(); consent.takeCopyConsent.mockReturnValue(false) })
+  beforeEach(() => { vi.clearAllMocks(); consent.takeCopy.mockImplementation((_n, _r, mustConsent) => !mustConsent) })
 
   describe('POST copy-claim', () => {
     it('only for the admin: the owner\'s own token cannot', async () => {
       expect((await claim(claimReq('p9m-a', {}, 'Bearer p9m_alice'))).status).toBe(403)
-      expect(consent.takeCopyConsent).not.toHaveBeenCalled()
+      expect(consent.takeCopy).not.toHaveBeenCalled()
     })
     it('without the owner\'s permission: refused, with the page to send them, and nothing recorded', async () => {
       const res = await claim(claimReq('p9m-a'))
@@ -50,27 +50,26 @@ describe('copying a sandbox', () => {
       const body = await res.json()
       expect(body.error).toBe('consent_required')
       expect(body.url).toMatch(/\/sandboxes\/p9m-a\/copy-consent$/)
-      expect(consent.recordCopy).not.toHaveBeenCalled()
     })
     it('with it: goes ahead and records it', async () => {
-      consent.takeCopyConsent.mockReturnValue(true)
+      consent.takeCopy.mockReturnValue(true)
       const res = await claim(claimReq('p9m-a'))
       expect(res.status).toBe(200)
       expect((await res.json()).via).toBe('consent')
-      expect(consent.recordCopy).toHaveBeenCalledWith('p9m-a', expect.objectContaining({ by: 'admin', via: 'consent' }))
+      expect(consent.takeCopy).toHaveBeenCalledWith('p9m-a', expect.objectContaining({ by: 'admin', via: 'consent' }), true)
     })
     it('an admin\'s own sandbox needs none', async () => {
       const res = await claim(claimReq('p9m-admin'))
       expect((await res.json()).via).toBe('own')
-      expect(consent.takeCopyConsent).not.toHaveBeenCalled()
+      expect(consent.takeCopy).toHaveBeenCalledWith('p9m-admin', expect.objectContaining({ via: 'own' }), false)
     })
     it('no_consent needs a reason, and the reason is recorded', async () => {
       expect((await claim(claimReq('p9m-a', { no_consent: true }))).status).toBe(400)
       expect((await claim(claimReq('p9m-a', { no_consent: true, reason: '  ' }))).status).toBe(400)
-      expect(consent.recordCopy).not.toHaveBeenCalled()
+      expect(consent.takeCopy).not.toHaveBeenCalled()
       const res = await claim(claimReq('p9m-a', { no_consent: true, reason: 'left the company' }))
       expect((await res.json()).via).toBe('no_consent')
-      expect(consent.recordCopy).toHaveBeenCalledWith('p9m-a', expect.objectContaining({ via: 'no_consent', reason: 'left the company' }))
+      expect(consent.takeCopy).toHaveBeenCalledWith('p9m-a', expect.objectContaining({ via: 'no_consent', reason: 'left the company' }), false)
     })
     it('an unknown sandbox is 404', async () => {
       expect((await claim(claimReq('p9m-none'))).status).toBe(404)

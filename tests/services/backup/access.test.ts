@@ -9,9 +9,11 @@ vi.stubEnv('BACKUPS_DELETED_FILE', path.join(root, 'backups-deleted.json'))
 vi.stubEnv('OIDC_ADMIN_EMAILS', 'boss@x')
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
-import { claimRestore, mayBackup, sourceOf, type Actor, type BackupAction } from '../../../services/backup/access'
+import { mayBackup, sourceOf, type Actor, type BackupAction } from '../../../services/backup/access'
+import { claimRestore } from '../../../services/backup/claim'
 import { newBackupState, recordDeleted, writeBackupState } from '../../../services/backup/state'
-import { copyConsent, copyHistory, grantCopyConsent } from '../../../services/copyConsent'
+import { copyConsent, copyHistory } from '../../../services/copyConsent'
+import { grantCopyConsent } from '../../../services/executor/copies'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
 
 const ALL: BackupAction[] = ['see', 'enable', 'disable', 'now', 'restore_in_place', 'restore_as_new']

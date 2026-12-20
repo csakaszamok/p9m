@@ -2,7 +2,7 @@ import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { hasDocker } from '../../../../services/capabilities'
 import { noDockerResponse } from '../../../../services/noDocker'
-import { removeClaudeLogin } from '../../../../services/claudeLogin'
+import { executor } from '../../../../services/executor'
 import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
@@ -32,7 +32,7 @@ export default audited('DELETE sandboxes/[name]/claude-login', async (req: Reque
   if (!hasDocker(name)) return noDockerResponse()
   if (sandbox.status !== 'running') return Response.json({ error: 'not running: start it first' }, { status: 409 })
   try {
-    return Response.json({ claude_login: await removeClaudeLogin(name) })
+    return Response.json({ claude_login: await executor().call(p, 'claudeLogin.forget', { name }) })
   } catch (err) {
     return Response.json({ error: err instanceof Error ? err.message : 'error' }, { status: 502 })
   }

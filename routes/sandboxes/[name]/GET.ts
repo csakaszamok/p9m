@@ -11,7 +11,7 @@ import { sleepSettingsOf } from '../../../services/sleepSettings'
 import { rawNameOf } from '../../../services/naming'
 import { sshKeyCount, hasGeneratedKey, sshHostKeys } from '../../../services/sandboxSsh'
 import { claudeCodeInfo } from '../../../services/claudeCode'
-import { claudeLoginOf, refreshClaudeLogin } from '../../../services/claudeLogin'
+import { claudeLoginOf } from '../../../services/claudeLogin'
 import { limitsOf } from '../../../services/resourceSettings'
 import { appLinksForView, rememberedApps } from '../../../services/appLinks'
 import { appStatuses } from '../../../services/appProbe'
@@ -88,7 +88,7 @@ export default audited('GET sandboxes/[name]', async (req: Request): Promise<Res
     const locked = lockView(name, p)
     // What the last check found; the next one runs on its own (at most one a minute), and never wakes a sandbox
     const withClaude = hasDocker(name)
-    if (withClaude && sandbox.status === 'running') void refreshClaudeLogin(name)
+    if (withClaude && sandbox.status === 'running') void executor().call(p, 'claudeLogin.refresh', { name }).catch(() => {})
     const wake_s = wakeTimesOf(name)
     const names = [name]
     const [busy, usage, disk] = await Promise.all([executor().call(p, 'sandbox.busy', { name }), executor().call(p, 'sandbox.usage', { names }), executor().call(p, 'sandbox.disk', { names })])

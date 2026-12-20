@@ -21,8 +21,7 @@ import { stampCapabilities } from '../capabilities'
 import { writePorts } from '../declaredPorts'
 import { appHostsFromCompose } from '../appUrls'
 import { creatingDone, isCreating, markCreating, markWoken, wokenAtOf } from './busy'
-import { writeAuthorizedKeys, createGeneratedKey } from '../sandboxSsh'
-import { sshKeysOf } from '../sshKeys'
+import { writeAuthorizedKeys, createGeneratedKey } from './sshKeys'
 import { resourceDefaults, memoryForCompose } from '../resources'
 import { sandboxName } from '../naming'
 import { sessionDurationOf, cappedSleepDefault } from '../sleepSettings'
@@ -164,7 +163,7 @@ export const sandboxOps = {
     try { return await this.createSandboxUnmarked(args) } finally { creatingDone(name) }
   },
 
-  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, limits }: CreateArgs): Promise<CreatedSandbox> {
+  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits }: CreateArgs): Promise<CreatedSandbox> {
     let createInnerStack = innerStack
     // || : an empty variable (DEFAULT_TEMPLATE= in .env) means unset, as in POST /sandboxes
     const resolvedTemplateName = templateName ?? defaultTemplateName()
@@ -200,11 +199,6 @@ export const sandboxOps = {
     // Both before anything is written: an unknown name must not leave a half-made sandbox dir behind
     const runtime = loadRuntime(resolvedRuntimeName)
     const template = loadTemplate(resolvedTemplateName)
-    // Same for the SSH key store, which authorized_keys is written from below
-    try { sshKeysOf(owner) } catch (err) {
-      throw new Error(`SSH key store unreadable (data/ssh-keys.json): ${err instanceof Error ? err.message : err}`)
-    }
-
     // Where opt/sandboxes is on the host, for the sandbox's bind mounts. /opt/sandboxes without HOST_SANDBOXES_DIR is
     // resolveHostSandboxesDir's "cannot tell": a sandbox mounted under a guess restarts for ever, so none is made
     const hostSandboxesDir = await resolveHostSandboxesDir()
@@ -354,9 +348,9 @@ export const sandboxOps = {
     // file before compose up, or Docker would create a directory in its place
     fs.mkdirSync(`${dir}/ssh-host-keys`, { recursive: true })
     if (sshKeys?.length) fs.writeFileSync(`${dir}/ssh-extra-keys`, sshKeys.map(k => `${k}\n`).join(''))
-    writeAuthorizedKeys(name, owner)
+    writeAuthorizedKeys(name, ownerKeys)
     const runtimeLabels = ((runtime.docker_compose.services as Record<string, { labels?: Record<string, string> }> | undefined)?.sandbox?.labels) ?? {}
-    const sshPrivateKey = String(runtimeLabels['p9m.ssh']) === 'true' ? createGeneratedKey(name, owner) : undefined
+    const sshPrivateKey = String(runtimeLabels['p9m.ssh']) === 'true' ? createGeneratedKey(name) : undefined
 
     timer.lap('prepare')
     await composeUp(`${dir}/docker-compose.yml`)

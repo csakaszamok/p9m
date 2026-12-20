@@ -14,8 +14,15 @@ process.env.APPS_DOMAIN = 'p9m.example.com'
 process.env.PUBLIC_URL = 'https://p9m.example.com'
 process.env.P9M_PACKAGE_JSON = path.resolve('package.json')
 delete process.env.P9M_CLAUDE_CODE_IMAGE
-const { prepareClaudeCode, addClaudeCodeKey, claudeCodeInfo, ensureClaudeCode, moveClaudeCodeKeys, revokeTokenAndKeys } = await import('../../services/claudeCode')
+const { claudeCodeInfo } = await import('../../services/claudeCode')
+const { ensureClaudeCode, prepareClaudeCode } = await import('../../services/executor/claudeCode')
+const { systemCaller } = await import('../../services/executor')
+const { addClaudeCodeKey, moveClaudeCodeKeys, refreshClaudeCodeKeys, revokeTokenAndKeys } = await import('../../services/sandboxKeys')
 const { createCreatorToken, revokeToken } = await import('../../services/tokens')
+const SELF = systemCaller('wake')
+/** As claudeCodeUp does it: the keys of the tokens that live now, then the files */
+const prepare = async () => { await refreshClaudeCodeKeys(SELF, 'p9m-shop'); prepareClaudeCode('p9m-shop', users) }
+const addKey = (tokenId: string, key: string) => addClaudeCodeKey(SELF, 'p9m-shop', tokenId, key)
 
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILQbLq+klAOn7bvdZ+bf7t83dWYc3AfKM/YVFsjF6tLa laptop'
 const KEY_OTHER_COMMENT = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILQbLq+klAOn7bvdZ+bf7t83dWYc3AfKM/YVFsjF6tLa phone'
@@ -35,11 +42,11 @@ describe('claude-code container files', () => {
   })
   afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
-  it('writes the compose project and keeps the host key across runs', () => {
-    prepareClaudeCode('p9m-shop', users)
+  it('writes the compose project and keeps the host key across runs', async () => {
+    await prepare()
     const key = read('ssh_host_ed25519_key')
     const pub = read('ssh_host_ed25519_key.pub')
-    prepareClaudeCode('p9m-shop', users)
+    await prepare()
     expect(read('ssh_host_ed25519_key')).toBe(key)
     expect(read('ssh_host_ed25519_key.pub')).toBe(pub)
     expect(read('authorized_keys')).toBe('')
@@ -62,14 +69,14 @@ describe('claude-code container files', () => {
     expect(s.volumes).toEqual(['/var/run/docker.sock:/var/run/docker.sock', '/root/project:/home/agent/project', 'home:/home/agent', '/inner/claude-code:/p9m:ro'])
   })
 
-  it('takes the image from P9M_CLAUDE_CODE_IMAGE when set', () => {
+  it('takes the image from P9M_CLAUDE_CODE_IMAGE when set', async () => {
     process.env.P9M_CLAUDE_CODE_IMAGE = 'registry.local/x:1'
-    try { prepareClaudeCode('p9m-shop', users) } finally { delete process.env.P9M_CLAUDE_CODE_IMAGE }
+    try { await prepare() } finally { delete process.env.P9M_CLAUDE_CODE_IMAGE }
     expect(read('compose.yml')).toContain('image: registry.local/x:1')
   })
 
-  it("writes a CLAUDE.md with the sandbox's raw name and domain", () => {
-    prepareClaudeCode('p9m-shop', users)
+  it("writes a CLAUDE.md with the sandbox's raw name and domain", async () => {
+    await prepare()
     const t = read('CLAUDE.md')
     expect(t).toContain('shop')
     expect(t).toContain('https://shop-<subdomain>.p9m.example.com')
@@ -77,130 +84,130 @@ describe('claude-code container files', () => {
     expect(t).toContain('localhost')
   })
 
-  it('puts in CLAUDE.md the passage the docs have about refused outgoing connections', () => {
-    prepareClaudeCode('p9m-shop', users)
+  it('puts in CLAUDE.md the passage the docs have about refused outgoing connections', async () => {
+    await prepare()
     const docs = passageOf(fs.readFileSync(path.resolve('docs/agent-guide.md'), 'utf8'))
     expect(docs).not.toBe('')
     expect(passageOf(read('CLAUDE.md'))).toBe(docs)
   })
 
-  it('adds a key per token, once by type and data, and refuses what is not one public key', () => {
-    prepareClaudeCode('p9m-shop', users)
+  it('adds a key per token, once by type and data, and refuses what is not one public key', async () => {
+    await prepare()
     const t = item()
-    expect(addClaudeCodeKey('p9m-shop', t, KEY, users)).toEqual({ added: true })
-    expect(addClaudeCodeKey('p9m-shop', t, KEY_OTHER_COMMENT, users)).toEqual({ added: false })
+    expect(await addKey(t, KEY)).toEqual({ added: true, count: 1 })
+    expect(await addKey(t, KEY_OTHER_COMMENT)).toEqual({ added: false, count: 1 })
     const before = read('authorized_keys')
     expect(before).toBe(`${KEY}\n`)
     for (const bad of ['-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----', `${KEY}\n${KEY}`, 'garbage']) {
-      expect(addClaudeCodeKey('p9m-shop', t, bad, users)).toHaveProperty('error')
+      expect(await addKey(t, bad)).toHaveProperty('error')
     }
     expect(read('authorized_keys')).toBe(before)
     // The same key from two menu items (two tokens): one line
-    expect(addClaudeCodeKey('p9m-shop', item(), KEY, users)).toEqual({ added: true })
+    expect(await addKey(item(), KEY)).toEqual({ added: true, count: 1 })
     expect(keyLines()).toEqual([KEY])
   })
 
-  it('keeps the record in the sandbox\'s own folder, outside its /inner, and no key of a token that does not reach it', () => {
-    prepareClaudeCode('p9m-shop', users)
+  it('keeps the record in the sandbox\'s own folder, outside its /inner, and no key of a token that does not reach it', async () => {
+    await prepare()
     const t = item()
-    addClaudeCodeKey('p9m-shop', t, KEY, users)
+    await addKey(t, KEY)
     expect(JSON.parse(fs.readFileSync(RECORD, 'utf8'))).toEqual({ [t]: KEY })
     expect(fs.readdirSync(dir)).not.toContain('claude-code-keys.json')
     // A token for another sandbox, or none at all
-    addClaudeCodeKey('p9m-shop', item(new Date(), ['p9m-other']), KEY2, users)
-    addClaudeCodeKey('p9m-shop', 'no-such-token', KEY2, users)
+    await addKey(item(new Date(), ['p9m-other']), KEY2)
+    await addKey('no-such-token', KEY2)
     expect(keyLines()).toEqual([KEY])
   })
 
-  it('a revoked token: its key is gone from authorized_keys at once', () => {
-    prepareClaudeCode('p9m-shop', users)
+  it('a revoked token: its key is gone from authorized_keys at once', async () => {
+    await prepare()
     const t = item()
-    addClaudeCodeKey('p9m-shop', t, KEY, users)
+    await addKey(t, KEY)
     expect(keyLines()).toEqual([KEY])
-    expect(revokeTokenAndKeys(t)).toBe(true)
+    expect(await revokeTokenAndKeys(SELF, t)).toBe(true)
     expect(read('authorized_keys')).toBe('')
     expect(fs.existsSync(path.join(dir, 'authorized_keys.tmp'))).toBe(false)
     // Its entry goes from the record too
     expect(JSON.parse(fs.readFileSync(RECORD, 'utf8'))).toEqual({})
   })
 
-  it('two tokens, one revoked: the other one\'s key stays; another owner cannot revoke it', () => {
-    prepareClaudeCode('p9m-shop', users)
+  it('two tokens, one revoked: the other one\'s key stays; another owner cannot revoke it', async () => {
+    await prepare()
     const a = item(), b = item()
-    addClaudeCodeKey('p9m-shop', a, KEY, users)
-    addClaudeCodeKey('p9m-shop', b, KEY2, users)
+    await addKey(a, KEY)
+    await addKey(b, KEY2)
     expect(keyLines()).toEqual([KEY, KEY2])
-    expect(revokeTokenAndKeys(b, 'bob@example.com')).toBe(false)
+    expect(await revokeTokenAndKeys(SELF, b, 'bob@example.com')).toBe(false)
     expect(keyLines()).toEqual([KEY, KEY2])
-    expect(revokeTokenAndKeys(b, 'admin')).toBe(true)
+    expect(await revokeTokenAndKeys(SELF, b, 'admin')).toBe(true)
     expect(keyLines()).toEqual([KEY])
   })
 
-  it('an expired token: its key is gone after the next ensure (prepareClaudeCode), with no timer', () => {
+  it('an expired token: its key is gone after the next ensure (prepareClaudeCode), with no timer', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
       const t0 = new Date('2026-12-13T10:00:00Z')
       vi.setSystemTime(t0)
-      prepareClaudeCode('p9m-shop', users)
-      addClaudeCodeKey('p9m-shop', item(t0), KEY, users)
-      addClaudeCodeKey('p9m-shop', item(new Date(t0.getTime() + 30 * 86_400_000)), KEY2, users)
+      await prepare()
+      await addKey(item(t0), KEY)
+      await addKey(item(new Date(t0.getTime() + 30 * 86_400_000)), KEY2)
       expect(keyLines()).toEqual([KEY, KEY2])
       // The first expires after 90 days, the second 30 days later
       vi.setSystemTime(new Date(t0.getTime() + 91 * 86_400_000))
-      prepareClaudeCode('p9m-shop', users)
+      await prepare()
       expect(keyLines()).toEqual([KEY2])
     } finally { vi.useRealTimers() }
   })
 
-  it('a token revoked by hand in the store (not through the API): gone at the next ensure', () => {
-    prepareClaudeCode('p9m-shop', users)
+  it('a token revoked by hand in the store (not through the API): gone at the next ensure', async () => {
+    await prepare()
     const t = item()
-    addClaudeCodeKey('p9m-shop', t, KEY, users)
+    await addKey(t, KEY)
     revokeToken(t)
     expect(keyLines()).toEqual([KEY])
-    prepareClaudeCode('p9m-shop', users)
+    await prepare()
     expect(read('authorized_keys')).toBe('')
   })
 
-  it('a menu item signing in again: its keys go over to the new token, and outlive the old one', () => {
-    prepareClaudeCode('p9m-shop', users)
+  it('a menu item signing in again: its keys go over to the new token, and outlive the old one', async () => {
+    await prepare()
     const old = item(), fresh = item()
-    addClaudeCodeKey('p9m-shop', old, KEY, users)
-    moveClaudeCodeKeys(old, fresh, ['p9m-shop', 'p9m-never-prepared'])
-    expect(revokeTokenAndKeys(old)).toBe(true)
+    await addKey(old, KEY)
+    await moveClaudeCodeKeys(SELF, old, fresh, ['p9m-shop', 'p9m-never-prepared'])
+    expect(await revokeTokenAndKeys(SELF, old)).toBe(true)
     expect(keyLines()).toEqual([KEY])
     expect(JSON.parse(fs.readFileSync(RECORD, 'utf8'))).toEqual({ [fresh]: KEY })
   })
 
-  it('an unreadable record or token store is never taken for empty: refused, authorized_keys unchanged', () => {
-    prepareClaudeCode('p9m-shop', users)
-    addClaudeCodeKey('p9m-shop', item(), KEY, users)
+  it('an unreadable record or token store is never taken for empty: refused, authorized_keys unchanged', async () => {
+    await prepare()
+    await addKey(item(), KEY)
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       for (const bad of ['{not json', '["a"]', '{"t": 5}']) {
         fs.writeFileSync(RECORD, bad)
-        expect(() => prepareClaudeCode('p9m-shop', users), bad).toThrow(/key record/)
-        expect(() => addClaudeCodeKey('p9m-shop', item(), KEY2, users), bad).toThrow(/key record/)
+        await expect(prepare(), bad).rejects.toThrow(/key record/)
+        await expect(addKey(item(), KEY2), bad).rejects.toThrow(/key record/)
         expect(keyLines()).toEqual([KEY])
         expect(fs.readFileSync(RECORD, 'utf8')).toBe(bad)
       }
       fs.rmSync(RECORD)
       fs.mkdirSync(RECORD)
-      expect(() => prepareClaudeCode('p9m-shop', users)).toThrow(/key record/)
+      await expect(prepare()).rejects.toThrow(/key record/)
       expect(keyLines()).toEqual([KEY])
       fs.rmSync(RECORD, { recursive: true })
       fs.writeFileSync(RECORD, '{}')
       fs.writeFileSync(process.env.ACCESS_TOKENS_FILE!, '{corrupt')
-      expect(() => prepareClaudeCode('p9m-shop', users)).toThrow()
+      await expect(prepare()).rejects.toThrow()
       expect(keyLines()).toEqual([KEY])
       // A revoke throws as revokeToken does (the route answers 500)
-      expect(() => revokeTokenAndKeys('x')).toThrow()
+      await expect(revokeTokenAndKeys(SELF, 'x')).rejects.toThrow()
     } finally { errors.mockRestore() }
   })
 
-  it('says its address and host keys once prepared', () => {
+  it('says its address and host keys once prepared', async () => {
     expect(claudeCodeInfo('p9m-shop', users)).toBeNull()
-    prepareClaudeCode('p9m-shop', users)
+    await prepare()
     const info = claudeCodeInfo('p9m-shop', users)!
     expect(info.address).toBe('shop-claude-code-tcp.p9m.example.com:443')
     expect(info.user).toBe('agent')
@@ -224,30 +231,30 @@ describe('claude-code container files', () => {
   })
 
   // Root in the sandbox can write its /inner: a planted symlink must never lead Purgatorium to another file
-  it.runIf(process.platform !== 'win32')('does not follow a symlink at authorized_keys', () => {
-    prepareClaudeCode('p9m-shop', users)
+  it.runIf(process.platform !== 'win32')('does not follow a symlink at authorized_keys', async () => {
+    await prepare()
     const outside = path.join(root, 'outside')
     fs.writeFileSync(outside, 'secret\n')
     fs.rmSync(path.join(dir, 'authorized_keys'))
     fs.symlinkSync(outside, path.join(dir, 'authorized_keys'))
-    expect(addClaudeCodeKey('p9m-shop', item(), KEY, users)).toEqual({ added: true })
+    expect(await addKey(item(), KEY)).toEqual({ added: true, count: 1 })
     expect(fs.readFileSync(outside, 'utf8')).toBe('secret\n')
     expect(fs.lstatSync(path.join(dir, 'authorized_keys')).isSymbolicLink()).toBe(false)
-    prepareClaudeCode('p9m-shop', users)
+    await prepare()
     fs.rmSync(path.join(dir, 'compose.yml'))
     fs.symlinkSync(outside, path.join(dir, 'compose.yml'))
-    prepareClaudeCode('p9m-shop', users)
+    await prepare()
     expect(fs.readFileSync(outside, 'utf8')).toBe('secret\n')
   })
 
-  it.runIf(process.platform !== 'win32')('refuses a symlink at inner/claude-code itself', () => {
+  it.runIf(process.platform !== 'win32')('refuses a symlink at inner/claude-code itself', async () => {
     const outside = path.join(root, 'outdir')
     fs.mkdirSync(outside, { recursive: true })
     fs.writeFileSync(path.join(outside, 'authorized_keys'), 'secret\n')
     fs.mkdirSync(path.join(users, 'p9m-shop', 'inner'), { recursive: true })
     fs.symlinkSync(outside, dir)
-    expect(() => prepareClaudeCode('p9m-shop', users)).toThrow()
-    expect(() => addClaudeCodeKey('p9m-shop', item(), KEY, users)).toThrow()
+    await expect(prepare()).rejects.toThrow()
+    await expect(addKey(item(), KEY)).rejects.toThrow()
     expect(fs.readdirSync(outside)).toEqual(['authorized_keys'])
     expect(fs.readFileSync(path.join(outside, 'authorized_keys'), 'utf8')).toBe('secret\n')
   })

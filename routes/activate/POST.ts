@@ -3,7 +3,8 @@ import { confirmPage, expiredPage, fullSandboxName, messagePage, statusPage } fr
 import { sameOrigin, type Principal } from '../../services/principal'
 import { approveDevice, claimDevice, denyDevice, deviceByUserCode, releaseDevice } from '../../services/deviceAuth'
 import { getOwnedSandbox } from '../../services/access'
-import { dockerAccessState, regenerateCerts } from '../../services/dockerAccess'
+import { dockerAccessState } from '../../services/dockerAccess'
+import { sandboxService } from '../../services/sandbox'
 import { createSandboxRequest } from '../../services/sandboxCreate'
 import { hasDocker } from '../../services/capabilities'
 import { NO_DOCKER } from '../../services/noDocker'
@@ -50,7 +51,7 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
         releaseDevice(code)
         return messagePage('You cannot give Claude Code access to this sandbox.', 403, 'error')
       }
-      const failed = await withDockerAccess(sandbox.name, sandbox.status)
+      const failed = await withDockerAccess(p, sandbox.name, sandbox.status)
       if (failed) { releaseDevice(code); return failed }
       // The token is the owner's, also when the admin approves a user's sandbox
       grant = { sandbox: sandbox.name, owner: sandbox.owner }
@@ -64,7 +65,7 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
       }
       const name = fullSandboxName(body.name)
       addAuditDetail({ new: true })
-      const failed = await withDockerAccess(name, 'running')
+      const failed = await withDockerAccess(p, name, 'running')
       if (failed) { releaseDevice(code); return failed }
       grant = { sandbox: name, owner: session.sub }
     }
@@ -78,12 +79,12 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
 })
 
 /** Docker access on (new certificates) unless it is; the error page when it fails */
-async function withDockerAccess(name: string, status: string): Promise<Response | null> {
+async function withDockerAccess(p: Principal, name: string, status: string): Promise<Response | null> {
   if (!hasDocker(name)) return messagePage(`Claude Code cannot use this sandbox: ${NO_DOCKER}.`, 409, 'error')
   if (dockerAccessState(name) === 'ready') return null
   try {
     // A sandbox in deep sleep has no containers to restart: the new certificates load when it wakes
-    await regenerateCerts(name, status === 'deep_sleep' ? { restart: async () => {} } : undefined)
+    await sandboxService.rotateDockerKeys(p, name, status !== 'deep_sleep')
     return null
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)

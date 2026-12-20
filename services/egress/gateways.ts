@@ -9,7 +9,7 @@ import { envoyConfig } from './envoyConfig'
 import { clearEnvoyPlace, ENVOY_FILE } from './envoyFile'
 import { egressNet as readNet } from './net'
 import { policyOf } from './settings'
-import { p9mVersion, REPO } from '../repoInfo'
+import { p9mVersion, REPO } from '../version'
 
 export { ENVOY_FILE }
 

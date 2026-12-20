@@ -15,6 +15,8 @@ vi.mock('../../../services/sandboxSsh', () => ({
   readGeneratedKey: vi.fn((n: string) => keys.get(n) ?? null),
   hasGeneratedKey: vi.fn((n: string) => keys.has(n)),
   sandboxHasSsh: vi.fn((n: string) => n !== 'p9m-old'),
+}))
+vi.mock('../../../services/executor/sshKeys', () => ({
   createGeneratedKey: vi.fn((n: string) => { if (keys.has(n)) throw new Error('exists'); keys.set(n, `PRIV-${n}`); return `PRIV-${n}` }),
 }))
 vi.mock('../../../services/tokens', () => ({

@@ -5,7 +5,7 @@ import path from 'path'
 
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 process.env.SSH_KEYS_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-sshroutes-')), 'k.json')
-vi.mock('../../services/sandboxSsh', () => ({ refreshOwnerSandboxes: vi.fn() }))
+vi.mock('../../services/sandboxKeys', () => ({ refreshOwnerSandboxes: vi.fn(async () => {}) }))
 vi.mock('../../services/tokens', () => ({
   resolveToken: vi.fn((t: string) => t === 'p9m_scoped' ? { owner: 'alice@example.com', sandbox: 'p9m-shop' } : t === 'p9m_alice' ? { owner: 'alice@example.com', sandbox: null } : null),
 }))
@@ -13,7 +13,7 @@ vi.mock('../../services/tokens', () => ({
 const { default: list } = await import('../../routes/ssh-keys/GET')
 const { default: add } = await import('../../routes/ssh-keys/POST')
 const { default: del } = await import('../../routes/ssh-keys/[id]/DELETE')
-const { refreshOwnerSandboxes } = await import('../../services/sandboxSsh')
+const { refreshOwnerSandboxes } = await import('../../services/sandboxKeys')
 
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILQbLq+klAOn7bvdZ+bf7t83dWYc3AfKM/YVFsjF6tLa test@p9m'
 const req = (method: string, p: string, token: string | null, body?: unknown) => new Request(`http://localhost${p}`, {
@@ -28,7 +28,7 @@ describe('/ssh-keys', () => {
     expect(res.status).toBe(201)
     const created = await res.json()
     expect(created).toMatchObject({ name: 'laptop', type: 'ssh-ed25519', fingerprint: 'SHA256:U+jnkCtA+IdjCA4MWWszk3VnBbSII8CpK7D8bzNUWXU' })
-    expect(refreshOwnerSandboxes).toHaveBeenCalledWith('alice@example.com')
+    expect(refreshOwnerSandboxes).toHaveBeenCalledWith(expect.objectContaining({ sub: 'alice@example.com' }), 'alice@example.com')
     expect(await (await list(req('GET', '/ssh-keys', 'p9m_alice'))).json()).toHaveLength(1)
     expect(await (await list(req('GET', '/ssh-keys', 'admin-secret'))).json()).toEqual([]) // the admin has keys of its own
     expect((await del(req('DELETE', `/ssh-keys/${created.id}`, 'admin-secret'))).status).toBe(404) // not the admin's

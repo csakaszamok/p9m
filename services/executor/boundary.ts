@@ -10,19 +10,15 @@ export const EXECUTOR_ONLY = [
   'services/sandboxSubnet.ts', 'services/removing.ts', 'services/sleepPrune.ts', 'services/startClaim.ts', 'services/socketMounts.ts', 'services/*Migration.ts',
   'services/egress/migration.ts', 'services/egress/beforeStart.ts', 'services/egress/dropped.ts',
   'services/backup/restic.ts', 'services/backup/run.ts', 'services/backup/restore.ts', 'services/backup/serverRestore.ts',
-  'services/backup/scheduler.ts', 'services/backup/upkeep.ts', 'services/backup/requests.ts',
+  'services/backup/scheduler.ts', 'services/backup/upkeep.ts', 'services/backup/requests.ts', 'services/backup/claim.ts',
 ]
 
 /** Modules both sides use: what the web may import of each (it reads); the rest changes something */
 export const MIXED_READS: Record<string, string[]> = {
   'services/appNames.ts': ['parseGrant', 'grantCovers', 'grantProblem', 'validateGrants', 'nameTakenByGrant', 'readGrantsFrom', 'readGrants',
     'allGrants', 'shortHostTarget', 'alsoHosts', 'grantContextFor', 'inactiveGrants', 'allActiveGrants', 'activeGrants'],
-  'services/claudeCode.ts': ['claudeCodeInfo'],
-  'services/claudeLogin.ts': ['claudeLoginOf', 'CHECK_SCRIPT', 'REMOVE_SCRIPT'],
-  'services/copyConsent.ts': ['copyConsent', 'copyHistory', 'CONSENT_HOURS'],
   'services/declaredPorts.ts': ['validatePorts', 'readPorts', 'portsOfText', 'frpcInclude', 'declaredContainers', 'LABELS_SANDBOX'],
   'services/diskUsage.ts': ['diskDefault', 'diskPaths', 'diskLimitOf', 'withDiskLimit'],
-  'services/dockerAccess.ts': ['dockerHostName', 'dockerAccessState', 'dockerAccessInfo'],
   'services/egress/state.ts': ['stateOf', 'cachedState', 'parseState', 'forCopy', 'EGRESS_FILE', 'MOVE_FILE'],
   'services/hold.ts': ['holdOf', 'holdIn', 'resumingOf', 'resumingIn', 'HeldError', 'HOLD_FILE', 'NOTHING_HELD'],
   'services/hostMounts.ts': ['cleanPath', 'parseHostMountRoots', 'hostMountRoots', 'underRoot', 'readMounts', 'ownTargets', 'validateMount',
@@ -30,7 +26,6 @@ export const MIXED_READS: Record<string, string[]> = {
   'services/lock.ts': ['lockOf', 'lockIn', 'lockView', 'lockedNames', 'LockedError', 'LOCK_FILE'],
   'services/resourceSettings.ts': ['runtimeOf', 'limitsOf'],
   'services/sandboxFs.ts': ['readSandboxFile', 'readSandboxFileIfAny'],
-  'services/sandboxSsh.ts': ['sandboxHasSsh', 'sandboxOwner', 'sshKeyCount', 'sshHostKeys', 'hasGeneratedKey', 'readGeneratedKey'],
   'services/sleepSettings.ts': ['normalizeIdleTimeout', 'normalizeDeepSleepAfter', 'sleepLimitError', 'cappedSleepDefault', 'sessionDurationOf',
     'composePathOf', 'readSleepSettings', 'withSleepSettings', 'validateSleepSettings', 'sleepSettingsOf', 'composeDeepSleepAfter'],
 }

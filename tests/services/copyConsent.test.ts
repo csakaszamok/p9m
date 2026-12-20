@@ -6,7 +6,8 @@ import path from 'path'
 let dir: string
 const { sandboxDir } = vi.hoisted(() => ({ sandboxDir: vi.fn() }))
 vi.mock('../../services/sandboxPaths', () => ({ sandboxDir }))
-const { grantCopyConsent, copyConsent, takeCopyConsent, withdrawCopyConsent, recordCopy, copyHistory } = await import('../../services/copyConsent')
+const { copyConsent, copyHistory } = await import('../../services/copyConsent')
+const { grantCopyConsent, recordCopy, takeCopyConsent, withdrawCopyConsent } = await import('../../services/executor/copies')
 
 const HOUR = 3600_000
 

@@ -42,7 +42,7 @@ beforeEach(() => {
 describe('create', () => {
   it('the operation gets the arguments as they are; the answer has the addresses that answer, and nothing of the inside', async () => {
     const r = await sandboxService.createSandbox(admin, ARGS)
-    expect(ops.createSandbox).toHaveBeenCalledWith(ARGS)
+    expect(ops.createSandbox).toHaveBeenCalledWith({ ...ARGS, ownerKeys: [] })
     expect(r).toMatchObject({ name: 'p9m-shop', tunnel_urls: ['shop-web.lvh.me'], registry_password: 'x' })
     expect(r).not.toHaveProperty('expected')
     expect(r).not.toHaveProperty('tunnel')

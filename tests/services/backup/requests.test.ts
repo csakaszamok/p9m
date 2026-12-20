@@ -22,7 +22,8 @@ vi.mock('../../../services/backup/restore', () => restore)
 import type { Actor } from '../../../services/backup/access'
 import { askBackup, askRestore, beingMade, turnOff, turnOn } from '../../../services/backup/requests'
 import { backupState, newBackupState, recordDeleted, updateBackupState, writeBackupState } from '../../../services/backup/state'
-import { copyConsent, grantCopyConsent } from '../../../services/copyConsent'
+import { copyConsent } from '../../../services/copyConsent'
+import { grantCopyConsent } from '../../../services/executor/copies'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
 import { holdSandbox } from '../../../services/hold'
 
