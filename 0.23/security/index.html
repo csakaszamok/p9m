@@ -1616,6 +1616,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#where-to-run-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where to run it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#outgoing-traffic-what-it-does-not-protect-from" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1831,6 +1842,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#where-to-run-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where to run it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#outgoing-traffic-what-it-does-not-protect-from" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1933,6 +1955,13 @@
 <li><strong>A login kept in a sandbox can be read by everything in it</strong>: the agent, the packages it installs, the containers it starts. Purgatorium shows when a long-lived Claude login is stored in one, and removes it on request (<a href="../claude-desktop/#a-claude-login-in-a-sandbox">A Claude login in a sandbox</a>); that is a notice, not a protection.</li>
 <li>A <a href="../web-ui/#host-folders">host folder</a> the admin mounts into a sandbox (<code>HOST_MOUNT_ROOTS</code>) is the sandbox owner's, as root, and every app's and agent's in it: read-only only limits writing. Keep the roots narrow.</li>
 </ul>
+<h2 id="where-to-run-it">Where to run it<a class="headerlink" href="#where-to-run-it" title="Permanent link">&para;</a></h2>
+<p><strong>Give Purgatorium a server of its own, and pin its version.</strong> Two reasons:</p>
+<ul>
+<li><strong>Something in its stack is still root on the host.</strong> No container that faces a user holds the Docker socket (above), but <code>docker-filter</code> does, and what the filter lets Purgatorium do is wide: create and remove the sandboxes' containers, run the backup helpers with <code>CAP_SYS_ADMIN</code> (on a host without AppArmor we believe that is still a way to root), write in the sandboxes folder. A break-in into Purgatorium is therefore not root on the host with one call, as it was before 0.21.27, but it is not contained either: treat the host as Purgatorium's. With <code>kata</code>, virtiofsd also runs as root on the host (<a href="#the-kata-runtime-a-vm-per-sandbox">below</a>). Splitting a small executor that alone talks to Docker from the internet-facing web service is planned, not done.</li>
+<li><strong>It is before 1.0 and changes fast.</strong> A release can change the compose file, the gateway image or what the API answers. The install and upgrade commands name one release on purpose (<a href="../install/">Install</a>): what runs stays the same until you choose another, and <a href="../upgrading/">Upgrading</a> says what each step does. Read it before you move, and keep <code>P9M_VERSION</code> in <code>.env</code> unset or set to a full version (such as <code>0.23.3</code>), not to a moving tag.</li>
+</ul>
+<p>So: a host (or VM) that runs nothing else you care about, its other services and data not on it, its Docker not shared with anything else, and the admin's own access to it kept apart from the sandboxes' users.</p>
 <h2 id="outgoing-traffic-what-it-does-not-protect-from">Outgoing traffic: what it does not protect from<a class="headerlink" href="#outgoing-traffic-what-it-does-not-protect-from" title="Permanent link">&para;</a></h2>
 <p>The <a href="../egress/">gateway</a> decides where a sandbox may connect to. It does not stop everything that could carry data away:</p>
 <ul>
@@ -1941,6 +1970,7 @@
 <li><strong>Purgatorium's own services stay reachable</strong>: its UI, registry and image caches, and through them other sandboxes' public apps. The name of an image asked from a cache can carry a little data.</li>
 <li><strong>Shared addresses.</strong> Sites behind the same CDN share addresses, and inside TLS a program can name another site than in its greeting. Without TLS the name is known only from the lookup before.</li>
 <li><strong>Another sandbox</strong> in monitor mode that the same agent has the keys of.</li>
+<li><strong>A few milliseconds at each start of a gateway.</strong> A new network namespace copies the host's IPv4 settings, and on a Docker host forwarding is on. Until Docker writes the gateway's <code>net.ipv4.ip_forward=0</code>, a moment after the container's network is there and before its rules are loaded, root in a running sandbox could have a packet forwarded through it, one way and unfiltered. This holds since 0.23.0, at every start of a gateway: a wake, a change of mode, a new image, a restart after a crash. On a Linux host, <code>sysctl -w net.core.devconf_inherit_init_net=2</code> (Linux 5.1 or newer; keep it in <code>/etc/sysctl.d/</code>) makes every new namespace start from the kernel's defaults instead, forwarding off, and closes it; it changes nothing for the host's own namespace, and Docker sets what its containers need. Check afterwards that sandboxes with an inner Docker (<code>sysbox</code>, <code>kata</code>) still reach the internet, as their Docker turns forwarding on in their own namespace. <code>check-host.sh</code> shows a hint while it is not set. (Purgatorium could stop the sandbox while it makes its gateway anew, for a change of mode or a new image, but not when Docker or Sablier starts the gateway on its own; that is not done.)</li>
 </ul>
 <p>A sandbox an admin turned the firewall off for (<strong>Firewall off</strong>), one on a custom runtime, one left from the removed <code>dind</code> runtime, and every sandbox while <code>EGRESS_FIREWALL=off</code> is not filtered at all: its panel says so.</p>
 <h2 id="docker-desktop-on-windows-qemu">Docker Desktop on Windows: <code>qemu</code><a class="headerlink" href="#docker-desktop-on-windows-qemu" title="Permanent link">&para;</a></h2>

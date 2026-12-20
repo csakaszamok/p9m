@@ -1919,6 +1919,7 @@
 <li>Do not retry a refused connection in a loop: it fails until the user allows it. Asking is limited too: 20 requests can wait at a time.</li>
 <li>Some addresses only an admin can allow (private ones, the host's own) and some nobody can (the admin's never list). <code>get_sandbox_egress</code> shows it as <code>needs: "admin"</code> on a waiting line; otherwise the user will tell you. Then do not ask again: tell the user an admin must allow it.</li>
 <li>Never look for a way round: no other DNS server, tunnel or proxy, do not connect to an IP address to get round a refused name. Do not ask the user to turn the firewall off.</li>
+<li>Ping passes only to the names and addresses an admin allowed ping to, UDP other than DNS never: do not rely on either; ask for a TCP address instead.</li>
 </ul>
 
 

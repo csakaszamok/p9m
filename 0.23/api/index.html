@@ -1933,7 +1933,7 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/sandboxes/:name/egress</code></td>
-<td>The sandbox's <a href="../egress/">outgoing traffic</a>: <code>filtered</code> (<code>yes</code>, or why not: <code>no-gateway</code>, <code>off</code>, <code>not-yet</code>, <code>runtime</code>; with <code>off</code> an admin also gets <code>off_why</code>), <code>mode</code> (<code>block</code> or <code>monitor</code>), <code>private_open</code>, <code>base_list</code>, <code>entries</code> (what is allowed), <code>waiting</code> (what was refused, newest first; <code>needs</code>: <code>owner</code> or <code>admin</code>), <code>destinations</code> (where it talked to, 30 days), <code>dropped</code> (what the gateway dropped by its own rules in the last 24 hours, newest first: <code>protocol</code> <code>icmp</code> (ping), <code>udp</code> (other than DNS, with its <code>port</code>) or <code>other</code>; <code>address</code>, <code>names</code> the sandbox looked up for it, <code>count</code>, <code>last</code>; nothing allows these; left out when the gateway cannot be read), <code>may</code> (what the caller may change). Tokens too; MCP <code>get_sandbox_egress</code></td>
+<td>The sandbox's <a href="../egress/">outgoing traffic</a>: <code>filtered</code> (<code>yes</code>, or why not: <code>no-gateway</code>, <code>off</code>, <code>not-yet</code>, <code>runtime</code>; with <code>off</code> an admin also gets <code>off_why</code>), <code>mode</code> (<code>block</code> or <code>monitor</code>), <code>private_open</code>, <code>base_list</code>, <code>entries</code> (what is allowed), <code>waiting</code> (what was refused, newest first; <code>needs</code>: <code>owner</code> or <code>admin</code>; <code>was</code>: <code>removed</code> or <code>expired</code> for one that was allowed before), <code>destinations</code> (where it talked to, 30 days), <code>dropped</code> (what the gateway dropped by its own rules in the last 24 hours, newest first: <code>protocol</code> <code>icmp</code> (ping), <code>udp</code> (other than DNS, with its <code>port</code>) or <code>other</code>; <code>address</code>, <code>names</code> the sandbox looked up for it, <code>count</code>, <code>last</code>; nothing allows these; left out when the gateway cannot be read), <code>may</code> (what the caller may change). Tokens too; MCP <code>get_sandbox_egress</code></td>
 </tr>
 <tr>
 <td><code>POST</code></td>
@@ -2003,7 +2003,7 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/desktop/choose</code></td>
-<td>The page where a signed-in user picks the sandbox of a <a href="../claude-desktop/">Claude desktop</a> session request (<code>?id=</code>): <strong>New sandbox</strong> or one of their own; only the owner of the token that asked sees it (anyone else: <code>404</code>). <code>POST</code> sends the pick (see <a href="#desktop-tokens">Desktop tokens</a>)</td>
+<td>The page where a signed-in user picks the sandbox of a <a href="../claude-desktop/">Claude desktop</a> session request (<code>?id=</code>): <strong>New sandbox</strong> or one of their own; only the owner of the token that asked sees it (anyone else: <code>403</code>, a page saying who is signed in, with a <strong>Sign out</strong> that comes back to it after the next sign-in; nothing of the request). <code>POST</code> sends the pick (see <a href="#desktop-tokens">Desktop tokens</a>)</td>
 </tr>
 <tr>
 <td><code>POST</code></td>
