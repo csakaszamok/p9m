@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.23.5] - 2026-12-20
+
+Upgrading from 0.23.4: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.5/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.5`), then `docker compose pull && docker compose up -d`. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew. From 0.23.3 or older: read 0.23.4's note too; from 0.22.x: read 0.23.0's note first.
+
 ### Fixed
 
 - **An allowed ping could be lost while the gateway's list of allowed addresses was made anew** (after an entry was added or removed, and once at the next 20-second round): the list was emptied and filled in two commands, and a ping sent between them was dropped and noted as dropped. Both are one command now, which the Docker filter knows word for word. With more than 16 addresses this holds for the first 16, the entries' own addresses before those of looked-up names.
