@@ -1,4 +1,3 @@
-import crypto from 'node:crypto'
 import type { Limits } from './resources'
 import { PassThrough, type Duplex } from 'node:stream'
 import { composeDeepSleepAfter } from './sleepSettings'
@@ -8,8 +7,9 @@ import { selfContainerId } from './selfContainer'
 import { EXEC_LABEL, inGuest } from './guestExec'
 import type Dockerode from 'dockerode'
 import { dockerode } from './dockerClient'
+import { ttyShell } from './ttyShell'
 import { lineSplitter } from './logLines'
-import type { DockerStats, ProjectContainer, SandboxMeta, SandboxState } from './executor/types'
+import type { DockerStats, ProjectContainer, SandboxMeta, SandboxState, ShellHandle } from './executor/types'
 
 export type { DockerStats, ProjectContainer, SandboxMeta, SandboxState }
 
@@ -219,7 +219,7 @@ async function stateOf(name: string, info: Dockerode.ContainerInspectInfo): Prom
 }
 
 /** A root shell in the sandbox container (bash if there is one), with a TTY, for the browser terminal. */
-export async function openShell(name: string, cols: number, rows: number) {
+export async function openShell(name: string, cols: number, rows: number): Promise<ShellHandle> {
   return ttyShell(docker.getContainer(name), cols, rows, pidFile => `echo $$ > ${pidFile}; command -v bash >/dev/null && exec bash -l || exec sh -l`,
     { Env: ['TERM=xterm-256color', 'HOME=/root'], WorkingDir: '/root' }, await execPrefixOf(name))
 }
@@ -235,31 +235,6 @@ export async function execPrefixOf(name: string): Promise<string | null> {
   const prefix = info.Config?.Labels?.[EXEC_LABEL] || null
   execPrefixes.set(name, { id: info.Id, prefix })
   return prefix
-}
-
-export type Shell = Awaited<ReturnType<typeof ttyShell>>
-
-/** A shell with a TTY in any container (the sandbox's, or one in its own Docker), run by `sh -c script(pidFile)`. */
-export async function ttyShell(container: Dockerode.Container, cols: number, rows: number, script: (pidFile: string) => string, opts: { Env: string[]; WorkingDir?: string }, prefix: string | null = null) {
-  // The shell notes its pid (exec keeps it): Docker does not end an exec's process when its connection
-  // goes, so closing the terminal HUPs that process group with a second exec
-  const pidFile = `/tmp/.p9m-term-${crypto.randomUUID()}`
-  const exec = await container.exec(inGuest(prefix, {
-    Cmd: ['sh', '-c', script(pidFile)],
-    AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: true,
-    ...opts,
-  }))
-  const stream = await exec.start({ hijack: true, stdin: true, Tty: true }) as unknown as NodeJS.ReadWriteStream
-  await exec.resize({ h: rows, w: cols }).catch(() => {})
-  return {
-    stream,
-    resize: (c: number, r: number) => exec.resize({ h: r, w: c }).then(() => {}, () => {}),
-    exitCode: async () => (await exec.inspect()).ExitCode ?? null,
-    kill: async () => {
-      const k = await container.exec(inGuest(prefix, { Cmd: ['sh', '-c', `p=$(cat ${pidFile} 2>/dev/null) && { kill -HUP -- -$p $p 2>/dev/null; true; }; rm -f ${pidFile}`] }))
-      await k.start({ Detach: true })
-    },
-  }
 }
 
 /** Change a sandbox container's limits in place: no restart. */

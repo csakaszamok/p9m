@@ -11,9 +11,6 @@ describe('the in-process executor', () => {
     const e = createInProcessExecutor({})
     await expect(e.call(admin, 'host.info', {})).rejects.toBeInstanceOf(ExecutorError)
     await expect(e.call(admin, 'host.info', {})).rejects.toMatchObject({ status: 501, rule: 'not wired: host.info' })
-    await expect(e.shell(admin, 'p9m-a', { cols: 80, rows: 24 })).rejects.toMatchObject({ status: 501, rule: 'not wired: shell' })
-    await expect(e.download(admin, 'p9m-a', '/root/x')).rejects.toMatchObject({ status: 501, rule: 'not wired: download' })
-    await expect(e.upload(admin, 'p9m-a', '/root/x', Buffer.from('x'))).rejects.toMatchObject({ status: 501, rule: 'not wired: upload' })
   })
   it('calls the handler with the caller and what it was given; its error comes back as it is', async () => {
     const err = new TypeError('no')

@@ -18,7 +18,7 @@ const files = {
   mkdir: vi.fn(async () => {}),
   remove: vi.fn(async (_n: string, p: string) => { if (p === '/root') throw new Error('/root itself cannot be removed') }),
 }
-vi.mock('../../../services/sandboxFiles', async (orig) => ({ ...(await orig<object>()), sandboxFiles: files }))
+vi.mock('../../../services/executor/files', () => ({ sandboxFiles: files }))
 const vols = [{ name: 'shop_db', path: '/var/lib/docker/volumes/shop_db/_data', project: 'shop', containers: [{ name: 'shop-db-1', service: 'db', running: true, mount: '/var/lib/postgresql/data' }] }]
 const sandboxVolumes = vi.fn(async () => vols)
 vi.mock('../../../services/sandboxVolumes', () => ({ sandboxVolumes }))
