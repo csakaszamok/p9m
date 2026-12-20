@@ -314,7 +314,7 @@ describe('wakeByHost: every wake through p9m', () => {
   })
 
   it('a sandbox started from the panel a moment ago: waits for its router (in_progress), not no_route', async () => {
-    const { markWoken } = await import('../../services/wake')
+    const { markWoken } = await import('../../services/executor/busy')
     dirs = ['p9m-pn']
     vi.mocked(listManagedContainers).mockResolvedValue([sandboxMeta({ name: 'p9m-pn', owner: 'u@x', template: 't', status: 'running', container_id: 'x', created_at: '' })] as never)
     markWoken('p9m-pn')
@@ -407,7 +407,8 @@ describe('wakeByHost: onStart', () => {
 // read as deep sleep and started a second compose up next to the create's
 describe('a sandbox being created', () => {
   it('is not woken: its address waits (in_progress), and the TCP gateway sees a wake under way', async () => {
-    const { markCreating, creatingDone, wakeInProgress } = await import('../../services/wake')
+    const { markCreating, creatingDone } = await import('../../services/executor/busy')
+    const { wakeInProgress } = await import('../../services/wake')
     dirs = ['p9m-cr']
     vi.mocked(listManagedContainers).mockResolvedValue([])
     vi.mocked(composeUp).mockReset(); vi.mocked(composeStart).mockReset()

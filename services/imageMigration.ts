@@ -148,7 +148,8 @@ export async function migrateSandboxImage(flatDir?: string, allImages: Record<st
           // The sandbox container is new: Sablier has no session for it, and the old session of its frps and socat
           // runs out and stops them while it keeps running, out of reach (no router) and never asleep. A session
           // opened now covers the whole group, as after any other start.
-          const { markWoken, primeSablierSession } = await import('./wake')
+          const { markWoken } = await import('./executor/busy')
+          const { primeSablierSession } = await import('./wake')
           markWoken(name)
           primeSablierSession(name, 150).catch(() => {})
         } else await composeCreate(composePath)

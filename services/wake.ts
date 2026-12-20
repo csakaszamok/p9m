@@ -10,13 +10,9 @@ import { isFinishing } from './finishingCreates'
 import { lockOf } from './lock'
 import { listSandboxDirs, sandboxParent } from './sandboxPaths'
 import { comingUp, executor, systemCaller } from './executor'
-import { creatingDone, isCreating, markCreating, markWoken } from './executor/busy'
 import type { WakeAnswer } from './executor/types'
 import { recordWake } from './wakeTimes'
 
-
-// The executor's own flags (its side still reads them here)
-export { creatingDone, isCreating, markCreating, markWoken }
 
 /** Whether it is being started or created: its containers come up without another start. */
 export async function wakeInProgress(name: string): Promise<boolean> {

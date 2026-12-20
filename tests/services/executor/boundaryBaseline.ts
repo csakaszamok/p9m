@@ -6,7 +6,6 @@
  * process of its own only when both lists are empty.
  */
 export const WEB_BASELINE: string[] = [
-  'services/wake.ts -> services/executor/busy.ts',
 ]
 
 /** The web-only modules the executor's code still reaches. Every operation is wired: this one may only get shorter too */

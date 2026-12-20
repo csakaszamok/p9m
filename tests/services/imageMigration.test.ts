@@ -9,7 +9,8 @@ vi.mock('../../services/compose', () => ({
   composeCreate: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('../../services/docker', () => ({ getSandboxState: vi.fn() }))
-vi.mock('../../services/wake', () => ({ markWoken: vi.fn(), primeSablierSession: vi.fn().mockResolvedValue(true) }))
+vi.mock('../../services/wake', () => ({ primeSablierSession: vi.fn().mockResolvedValue(true) }))
+vi.mock('../../services/executor/busy', async orig => ({ ...await orig<typeof import('../../services/executor/busy')>(), markWoken: vi.fn() }))
 vi.mock('../../services/sleepPrune', async importActual => ({ ...await importActual<typeof import('../../services/sleepPrune')>(), keepLastPrune: vi.fn().mockResolvedValue(undefined) }))
 let sysbox: number[] | null = [0, 7, 1]
 vi.mock('../../services/sysboxVersion', async importActual => ({ ...await importActual<typeof import('../../services/sysboxVersion')>(), sysboxVersion: vi.fn(async () => sysbox) }))

@@ -53,7 +53,8 @@ vi.mock('../../../services/docker', () => ({
   restartIfRunning: vi.fn(async (n: string) => { restarted.push(n) }),
   dockerSubnets: vi.fn(async () => []),
 }))
-vi.mock('../../../services/wake', () => ({ markWoken: vi.fn(), primeSablierSession: vi.fn().mockResolvedValue(true), isCreating: vi.fn(() => false) }))
+vi.mock('../../../services/wake', () => ({ primeSablierSession: vi.fn().mockResolvedValue(true) }))
+vi.mock('../../../services/executor/busy', async orig => ({ ...await orig<typeof import('../../../services/executor/busy')>(), markWoken: vi.fn(), isCreating: vi.fn(() => false) }))
 vi.mock('../../../services/sleepPrune', async orig => ({ ...await orig<typeof import('../../../services/sleepPrune')>(), keepLastPrune: vi.fn(async (n: string) => { steps.push(`keep-prune:${n}`) }) }))
 // The real one, unless a test makes it fail
 vi.mock('../../../services/executor/egressFiles', async orig => {
@@ -80,7 +81,7 @@ const { projectContainers } = await import('../../../services/docker')
 const { claimStart, startInProgress } = await import('../../../services/startClaim')
 const { setLock } = await import('../../../services/lockWrite')
 const { dockerSubnets } = await import('../../../services/docker')
-const { markWoken, isCreating } = await import('../../../services/wake')
+const { markWoken, isCreating } = await import('../../../services/executor/busy')
 const { removeOnce } = await import('../../../services/removing')
 
 const OLD = 'ghcr.io/csakaszamok/foxglove:0.14.2-sysbox'

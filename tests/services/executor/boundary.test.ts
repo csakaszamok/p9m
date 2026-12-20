@@ -87,7 +87,7 @@ describe('the executor boundary', { timeout: 60_000 }, () => {
     expect(appFiles().filter(f => /new Dockerode\(/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual(['services/dockerClient.ts', 'services/innerDocker.ts'])
   })
   it('stage 0 left only what the web must do for the executor (stage 1 removes these first)', () => {
-    expect(WEB_BASELINE).toHaveLength(1)
+    expect(WEB_BASELINE).toEqual([])
     expect(EXECUTOR_BASELINE).toHaveLength(12)
   })
   it('every module of the Hub is web-only, but its settings (they read only the environment)', () => {
