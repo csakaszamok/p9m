@@ -21,7 +21,8 @@ vi.mock('../../../services/backup/restore', () => restore)
 
 import type { Actor } from '../../../services/backup/access'
 import { askBackup, askRestore, beingMade, turnOff, turnOn } from '../../../services/backup/requests'
-import { backupState, newBackupState, recordDeleted } from '../../../services/backup/state'
+import { backupState, newBackupState } from '../../../services/backup/state'
+import { recordDeleted } from '../../../services/backup/stateWrite'
 import { updateBackupState, writeBackupState } from '../../../services/backup/stateWrite'
 import { copyConsent } from '../../../services/copyConsent'
 import { grantCopyConsent } from '../../../services/executor/copies'

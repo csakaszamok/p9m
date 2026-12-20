@@ -25,7 +25,8 @@ vi.mock('../../../services/backup/restore', () => ({ restoreInPlace: vi.fn(async
 
 const { createInProcessExecutor } = await import('../../../services/executor/inProcess')
 const { RefusedError } = await import('../../../services/backup/access')
-const { newBackupState, recordDeleted } = await import('../../../services/backup/state')
+const { newBackupState } = await import('../../../services/backup/state')
+const { recordDeleted } = await import('../../../services/backup/stateWrite')
 const { updateBackupState, writeBackupState } = await import('../../../services/backup/stateWrite')
 const { failHold, holdSandbox } = await import('../../../services/holdWrite')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')

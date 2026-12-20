@@ -1,8 +1,9 @@
+import { writeFileAtomic } from '../atomicWrite'
 import { writeSandboxFileAtomic } from '../sandboxFs'
 import { sandboxDir } from '../sandboxPaths'
-import { backupState, STATE_FILE, type BackupState } from './state'
+import { backupState, deletedFile, deletedSandboxes, STATE_FILE, type BackupState, type DeletedSandbox } from './state'
 
-// A sandbox's backup.json, written: the executor's alone (state.ts reads it)
+// A sandbox's backup.json and the list of deleted sandboxes whose backups are kept, written: the executor's alone (state.ts reads it)
 
 function write(name: string, state: BackupState): void {
   const dir = sandboxDir(name)
@@ -30,4 +31,18 @@ export function changeBackupState(name: string, backupId: string, change: (s: Ba
     if (s.backupId !== backupId) throw new Error(`${name} is another sandbox now`)
     return change(s)
   })
+}
+
+export function recordDeleted(d: DeletedSandbox): void {
+  writeFileAtomic(deletedFile(), JSON.stringify([...deletedSandboxes().filter(x => x.backupId !== d.backupId), d], null, 2))
+}
+
+export function changeDeleted(backupId: string, change: (d: DeletedSandbox) => DeletedSandbox): void {
+  writeFileAtomic(deletedFile(), JSON.stringify(deletedSandboxes().map(d => d.backupId === backupId ? change(d) : d), null, 2))
+}
+
+/** Its backups are gone. */
+export function forgetDeleted(backupId: string): void {
+  const all = deletedSandboxes(), left = all.filter(d => d.backupId !== backupId)
+  if (left.length < all.length) writeFileAtomic(deletedFile(), JSON.stringify(left, null, 2))
 }

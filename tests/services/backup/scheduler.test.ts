@@ -11,7 +11,8 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
 import { backupScheduler, dueActions, startBackupScheduler, type BoxView, type SchedulerDeps } from '../../../services/backup/scheduler'
 import { BusyError, recoverHolds, stoppedBackup, TooLateError, type RunDeps } from '../../../services/backup/run'
-import { backupState, newBackupState, recordDeleted, type BackupEntry, type BackupState } from '../../../services/backup/state'
+import { backupState, newBackupState, type BackupEntry, type BackupState } from '../../../services/backup/state'
+import { recordDeleted } from '../../../services/backup/stateWrite'
 import { updateBackupState, writeBackupState } from '../../../services/backup/stateWrite'
 import type { Restic, Snapshot } from '../../../services/backup/restic'
 import { HeldError, holdOf } from '../../../services/hold'

@@ -116,10 +116,12 @@ vi.mock('../../services/tokens', () => ({ forgetSandbox: vi.fn() }))
 vi.mock('../../services/sleptByHand', () => ({ markSleptByHand: vi.fn() }))
 // Its backups: whether one runs, and what there is (tests/services/backup)
 vi.mock('../../services/backup/run', () => ({ cancelBackup: vi.fn(async () => {}) }))
-vi.mock('../../services/backup/state', () => ({ backupState: vi.fn(() => null), recordDeleted: vi.fn(), STATE_FILE: 'backup.json', MANIFEST_FILE: 'backup-manifest.json' }))
+vi.mock('../../services/backup/state', () => ({ backupState: vi.fn(() => null), STATE_FILE: 'backup.json', MANIFEST_FILE: 'backup-manifest.json' }))
+vi.mock('../../services/backup/stateWrite', () => ({ recordDeleted: vi.fn() }))
 
 import { cancelBackup } from '../../services/backup/run'
-import { backupState, recordDeleted } from '../../services/backup/state'
+import { backupState } from '../../services/backup/state'
+import { recordDeleted } from '../../services/backup/stateWrite'
 import { forgetSandbox } from '../../services/tokens'
 import { sandboxService } from '../../services/sandbox'
 import { sandboxOps, daemonJson, COREFILE, GATEWAY_COREFILE } from '../../services/executor/sandboxOps'

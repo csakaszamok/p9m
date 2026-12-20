@@ -35,7 +35,8 @@ const egress = vi.hoisted(() => ({ migrateEgressOf: vi.fn(async (_name: string) 
 vi.mock('../../services/egress/migration', () => egress)
 
 import { confirmOldServerGone, listServerBackups, restoreServerBackups, type ServerRestoreDeps } from '../../services/backup/serverRestore'
-import { backupState, deletedSandboxes, recordDeleted, MANIFEST_FILE, STATE_FILE } from '../../services/backup/state'
+import { backupState, deletedSandboxes, MANIFEST_FILE, STATE_FILE } from '../../services/backup/state'
+import { recordDeleted } from '../../services/backup/stateWrite'
 import { expired, tidyDue } from '../../services/backup/upkeep'
 import type { Restic, Snapshot } from '../../services/backup/restic'
 import { holdOf, NOTHING_HELD } from '../../services/hold'

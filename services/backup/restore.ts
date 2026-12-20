@@ -29,7 +29,8 @@ import { applyMode, writeState } from '../executor/egressFiles'
 import { findBackup, sourceOf, type FoundBackup } from './access'
 import { GRACE_MS, orAbort, within } from './limit'
 import { asJob, backUpStopped, bringBack, cancel, stillUsing, textOf, tries, upload, withDefaults, type Job, type RunDeps } from './run'
-import { backupState, changeDeleted, MANIFEST_FILE, type RestoreResult } from './state'
+import { backupState, MANIFEST_FILE, type RestoreResult } from './state'
+import { changeDeleted } from './stateWrite'
 import { changeBackupState } from './stateWrite'
 
 /**

@@ -90,6 +90,10 @@ describe('the executor boundary', { timeout: 60_000 }, () => {
     expect(WEB_BASELINE).toHaveLength(1)
     expect(EXECUTOR_BASELINE).toHaveLength(12)
   })
+  it('every module of the Hub is web-only, but its settings (they read only the environment)', () => {
+    const hub = fs.readdirSync(path.join(ROOT, 'services/hub')).filter(f => f.endsWith('.ts')).map(f => `services/hub/${f}`)
+    expect(hub.filter(f => matches(f, WEB_ONLY) === (f === 'services/hub/config.ts'))).toEqual([])
+  })
   it('the lists hold no line twice, in order', () => {
     for (const list of [WEB_BASELINE, EXECUTOR_BASELINE]) expect(list).toEqual(sorted(list))
   })

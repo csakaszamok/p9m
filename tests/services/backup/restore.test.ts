@@ -32,7 +32,8 @@ vi.mock('../../../services/executor/egressFiles', async orig => ({ ...await orig
 
 import { imageRefusal, restoreAsNew, restoreInPlace, type RestoreDeps } from '../../../services/backup/restore'
 import { cancelBackup, jobOf, recoverHolds, stoppedBackup, uploadAhead, BusyError } from '../../../services/backup/run'
-import { backupState, deletedSandboxes, newBackupState, recordDeleted } from '../../../services/backup/state'
+import { backupState, deletedSandboxes, newBackupState } from '../../../services/backup/state'
+import { recordDeleted } from '../../../services/backup/stateWrite'
 import { updateBackupState, writeBackupState } from '../../../services/backup/stateWrite'
 import type { Restic, Snapshot } from '../../../services/backup/restic'
 import { holdOf, NOTHING_HELD, resumingOf } from '../../../services/hold'

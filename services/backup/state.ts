@@ -1,6 +1,5 @@
 import fs from 'fs'
 import crypto from 'node:crypto'
-import { writeFileAtomic } from '../atomicWrite'
 import { readSandboxFile } from '../sandboxFs'
 import { sandboxDir } from '../sandboxPaths'
 import type { Snapshot } from './restic'
@@ -116,7 +115,7 @@ export function newBackupState(schedule: Schedule, now = new Date()): BackupStat
 /** A sandbox Purgatorium deleted and whose backups are still kept. */
 export interface DeletedSandbox { backupId: string; name: string; owner: string; runtime: string; deletedAt: string; backups: BackupEntry[]; lastRestore?: RestoreResult }
 
-const deletedFile = () => process.env.BACKUPS_DELETED_FILE ?? '/app/data/backups-deleted.json'
+export const deletedFile = () => process.env.BACKUPS_DELETED_FILE ?? '/app/data/backups-deleted.json'
 
 /** A damaged file is an error: taken for none, the next deletion would overwrite it. */
 export function deletedSandboxes(): DeletedSandbox[] {
@@ -128,18 +127,4 @@ export function deletedSandboxes(): DeletedSandbox[] {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw new Error(`data/backups-deleted.json cannot be read: ${err instanceof Error ? err.message : err}`)
   }
-}
-
-export function recordDeleted(d: DeletedSandbox): void {
-  writeFileAtomic(deletedFile(), JSON.stringify([...deletedSandboxes().filter(x => x.backupId !== d.backupId), d], null, 2))
-}
-
-export function changeDeleted(backupId: string, change: (d: DeletedSandbox) => DeletedSandbox): void {
-  writeFileAtomic(deletedFile(), JSON.stringify(deletedSandboxes().map(d => d.backupId === backupId ? change(d) : d), null, 2))
-}
-
-/** Its backups are gone. */
-export function forgetDeleted(backupId: string): void {
-  const all = deletedSandboxes(), left = all.filter(d => d.backupId !== backupId)
-  if (left.length < all.length) writeFileAtomic(deletedFile(), JSON.stringify(left, null, 2))
 }

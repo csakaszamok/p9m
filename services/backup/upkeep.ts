@@ -7,7 +7,8 @@ import type { Restic, Snapshot } from './restic'
 import { recordEvent } from '../audit/index'
 import { SYSTEM } from '../audit/event'
 import { sandboxOwner } from '../audit/owner'
-import { addUnwanted, backupState, deletedSandboxes, dropUnwanted, forgetDeleted, withSizes, type BackupState, type DeletedSandbox } from './state'
+import { addUnwanted, backupState, deletedSandboxes, dropUnwanted, withSizes, type BackupState, type DeletedSandbox } from './state'
+import { forgetDeleted } from './stateWrite'
 import { changeBackupState } from './stateWrite'
 
 /**

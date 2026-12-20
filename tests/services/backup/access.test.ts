@@ -11,7 +11,8 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
 import { mayBackup, sourceOf, type Actor, type BackupAction } from '../../../services/backup/access'
 import { claimRestore } from '../../../services/backup/claim'
-import { newBackupState, recordDeleted } from '../../../services/backup/state'
+import { newBackupState } from '../../../services/backup/state'
+import { recordDeleted } from '../../../services/backup/stateWrite'
 import { writeBackupState } from '../../../services/backup/stateWrite'
 import { copyConsent, copyHistory } from '../../../services/copyConsent'
 import { grantCopyConsent } from '../../../services/executor/copies'
