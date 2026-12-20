@@ -1,4 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import type { HostMount } from '../../../services/hostMounts'
 
 const inside = vi.hoisted(() => ({ statusOf: vi.fn(), setMounts: vi.fn(), applyLimits: vi.fn(), setDiskLimit: vi.fn(), updateSleepSettings: vi.fn() }))
 vi.mock('../../../services/executor/settings', () => inside)
@@ -7,8 +11,9 @@ vi.mock('../../../services/sleepTimes', () => ({ sleepTimes: vi.fn(async () => (
 vi.mock('../../../services/hostMounts', async orig => ({ ...(await orig<typeof import('../../../services/hostMounts')>()), mountsOf: () => [{ host: '/srv/shared', target: '/data', readonly: true }] }))
 
 const { executor } = await import('../../../services/executor')
-const { MountError } = await import('../../../services/hostMounts')
-const { removeMount, setSleep } = await import('../../../services/sandboxSettings')
+const { MountError, readMounts, withMounts } = await import('../../../services/hostMounts')
+const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
+const { addMount, removeMount, setSleep } = await import('../../../services/sandboxSettings')
 const { openSleepSession, primeSablierSession } = await import('../../../services/sleepSession')
 const admin = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
 const A = 'p9m-a'
@@ -68,5 +73,35 @@ describe('the web around them', () => {
     await removeMount(admin, A, 'exited', '/data')
     expect(openSleepSession).toHaveBeenCalledTimes(2)
     await expect(removeMount(admin, A, 'running', '/other')).rejects.toMatchObject({ status: 404 })
+  })
+  it('refused before anything was made anew: its session is left as it is', async () => {
+    for (const err of [new MountError('mount it read-only', 400), new Error('held')]) {
+      inside.setMounts.mockRejectedValueOnce(err)
+      await expect(removeMount(admin, A, 'running', '/data')).rejects.toBe(err)
+    }
+    expect(openSleepSession).not.toHaveBeenCalled()
+  })
+})
+
+describe('mounts changed at the same moment', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-mounts-'))
+  const dir = path.join(root, 'alice', A)
+  afterAll(() => { vi.unstubAllEnvs(); forgetSandboxDir(); fs.rmSync(root, { recursive: true, force: true }) })
+  it('each starts from what the one before wrote: none is lost, also after one that was refused', async () => {
+    vi.stubEnv('SANDBOXES_DIR', root)
+    vi.stubEnv('HOST_MOUNT_ROOTS', '/srv')
+    forgetSandboxDir()
+    fs.mkdirSync(dir, { recursive: true })
+    const file = path.join(dir, 'docker-compose.yml')
+    fs.writeFileSync(file, 'services:\n  sandbox:\n    image: x\n')
+    inside.setMounts.mockImplementation(async (_n: string, _s: string, mounts: HostMount[]) => {
+      await new Promise(r => setTimeout(r, 5))
+      if (mounts.some(m => m.target === '/bad')) throw new MountError('Docker refused it', 409)
+      fs.writeFileSync(file, withMounts(fs.readFileSync(file, 'utf8'), mounts))
+      return mounts
+    })
+    const r = await Promise.allSettled(['/a', '/bad', '/b', '/a'].map(target => addMount(admin, A, 'exited', { host: '/srv/x', target })))
+    expect(r.map(x => x.status)).toEqual(['fulfilled', 'rejected', 'fulfilled', 'rejected'])
+    expect(readMounts(fs.readFileSync(file, 'utf8')).map(m => m.target)).toEqual(['/a', '/b'])
   })
 })

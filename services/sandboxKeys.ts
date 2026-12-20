@@ -2,6 +2,7 @@ import path from 'path'
 import { claudeCodePrepared } from './claudeCode'
 import { executor } from './executor'
 import type { Caller } from './executor/types'
+import { turns } from './inTurn'
 import { entriesIn } from './sandboxPaths'
 import { sandboxHasSsh, sandboxOwner } from './sandboxSsh'
 import { sshKeysOf } from './sshKeys'
@@ -11,14 +12,7 @@ import { creatorTokensOf, listTokens, revokeToken } from './tokens'
 
 // One at a time per sandbox, the list read when its turn comes: one read before a key or a token was taken away is
 // never written after that
-const turns = new Map<string, Promise<void>>()
-function inTurn<T>(name: string, work: () => Promise<T>): Promise<T> {
-  const p = (turns.get(name) ?? Promise.resolve()).then(work)
-  const over = p.then(() => {}, () => {})
-  turns.set(name, over)
-  void over.then(() => { if (turns.get(name) === over) turns.delete(name) })
-  return p
-}
+const inTurn = turns()
 
 const why = (err: unknown) => err instanceof Error ? err.message : err
 

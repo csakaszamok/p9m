@@ -2,6 +2,7 @@ import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { listSandboxDirs } from '../../../../services/sandboxPaths'
 import { allGrants, validateGrants, grantContextFor } from '../../../../services/appNames'
+import { turns } from '../../../../services/inTurn'
 import { executor } from '../../../../services/executor'
 import { audited } from '../../../../services/audit/audited'
 import { addAuditDetail } from '../../../../services/audit/context'
@@ -26,12 +27,7 @@ export const openapi = {
 }
 
 /** One change at a time, over all the sandboxes: the next is checked against what the one before wrote. */
-let last: Promise<unknown> = Promise.resolve()
-function inTurn<T>(fn: () => Promise<T>): Promise<T> {
-  const run = last.then(fn)
-  last = run.catch(() => {})
-  return run
-}
+const inTurn = turns()
 
 export default audited('PUT sandboxes/[name]/app-names', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)
@@ -50,7 +46,7 @@ export default audited('PUT sandboxes/[name]/app-names', async (req: Request): P
   // Every sandbox's addresses, its own included: inside its own prefix, its own router answers, not the grant.
   // Checked and written in one turn: two saves at the same moment run one after the other, the second seeing the
   // first. (A sandbox created meanwhile is caught by the provider's check on every build: closed.)
-  return inTurn(async () => {
+  return inTurn('', async () => {
     const v = validateGrants(names as string[], grantContextFor(name, listSandboxDirs().map(e => e.name), allGrants(), process.env))
     if ('error' in v) return Response.json({ error: v.error }, { status: 400 })
     addAuditDetail({ names: v.ok.join(' ') })

@@ -44,6 +44,15 @@ describe('copying a sandbox', () => {
       expect((await claim(claimReq('p9m-a', {}, 'Bearer p9m_alice'))).status).toBe(403)
       expect(consent.takeCopy).not.toHaveBeenCalled()
     })
+    it('a copy that could not be recorded fails, and its event says what it was', async () => {
+      const { tempAuditLog } = await import('../../helpers/auditLog')
+      const log = tempAuditLog()
+      try {
+        consent.takeCopy.mockImplementationOnce(() => { throw new Error('disk full') })
+        await expect(claim(claimReq('p9m-a', { no_consent: true, reason: 'left the company', what: 'export' }))).rejects.toThrow('disk full')
+        expect((await log.events()).map(e => e.detail)).toEqual([expect.objectContaining({ via: 'no_consent', reason: 'left the company', what: 'export' })])
+      } finally { log.close() }
+    })
     it('without the owner\'s permission: refused, with the page to send them, and nothing recorded', async () => {
       const res = await claim(claimReq('p9m-a'))
       expect(res.status).toBe(403)

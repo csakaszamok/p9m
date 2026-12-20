@@ -34,8 +34,10 @@ export default audited('POST sandboxes/[name]/copy-claim', async (req: Request):
   if (body.no_consent === true && !reason) return Response.json({ error: 'no_consent needs a reason' }, { status: 400 })
   const via: CopyRecord['via'] = body.no_consent === true ? 'no_consent' : isAdminOwner(sandbox.owner) ? 'own' : 'consent'
   const record: CopyRecord = { at: new Date().toISOString(), by: p.sub, via, ...(via === 'no_consent' ? { reason } : {}), ...what }
+  const detail = { via, reason: record.reason, what: record.what }
   const { taken } = await executor().call(p, 'copyConsent.take', { name, record, mustConsent: via === 'consent' })
+    .catch(err => { addAuditDetail(detail); throw err }) // the event of a copy that could not be recorded says what it was
   if (!taken) return Response.json({ error: 'consent_required', url: `${userUrl()}/sandboxes/${encodeURIComponent(name)}/copy-consent` }, { status: 403 })
-  addAuditDetail({ via, reason: record.reason, what: record.what })
+  addAuditDetail(detail)
   return Response.json({ name, owner: sandbox.owner, via })
 })

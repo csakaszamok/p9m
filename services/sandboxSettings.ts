@@ -3,6 +3,7 @@ import { parseDuration } from './duration'
 import { executor } from './executor'
 import type { Caller } from './executor/types'
 import { cleanPath, hostMountRoots, MountError, mountsOf, ownTargets, readMounts, validateMount, type HostMount } from './hostMounts'
+import { turns } from './inTurn'
 import { openSleepSession, primeSablierSession } from './sleepSession'
 import { composePathOf, type SleepSettings } from './sleepSettings'
 import { sleepTimes } from './sleepTimes'
@@ -34,26 +35,42 @@ export async function setSleep(caller: Caller, name: string, changes: Partial<Sl
   return settings
 }
 
+// One change of a sandbox's mounts at a time: the whole list is written, so the next must read what this one wrote
+const inTurn = turns()
+
 /** The sandbox container is made anew with them; one that ran counts down to sleep again, also when Docker refused them. */
 async function setMounts(caller: Caller, name: string, status: string, mounts: HostMount[]): Promise<HostMount[]> {
-  try { return await executor().call(caller, 'sandbox.setMounts', { name, mounts }) } finally { if (status === 'running') openSleepSession(name) }
+  const madeAnew = () => { if (status === 'running') openSleepSession(name) }
+  try {
+    const now = await executor().call(caller, 'sandbox.setMounts', { name, mounts })
+    madeAnew()
+    return now
+  } catch (err) {
+    // 409: Docker refused them, and it was made anew as it had been. Any other refusal came before anything was done
+    if (err instanceof MountError && err.status === 409) madeAnew()
+    throw err
+  }
 }
 
 /** Adds one mount (admin, HOST_MOUNT_ROOTS set): the new list. */
 export async function addMount(caller: Caller, name: string, status: string, input: unknown): Promise<HostMount[]> {
   const roots = hostMountRoots()
   if (!roots.length) throw new MountError('host mounts are off on this server: set HOST_MOUNT_ROOTS to the host folders that may be mounted', 409)
-  const text = fs.readFileSync(composePathOf(name), 'utf8')
-  const existing = readMounts(text)
-  const mount = validateMount(input, { roots, existing, own: ownTargets(text) })
-  if (typeof mount === 'string') throw new MountError(mount, 400)
-  return setMounts(caller, name, status, [...existing, mount])
+  return inTurn(name, async () => {
+    const text = fs.readFileSync(composePathOf(name), 'utf8')
+    const existing = readMounts(text)
+    const mount = validateMount(input, { roots, existing, own: ownTargets(text) })
+    if (typeof mount === 'string') throw new MountError(mount, 400)
+    return setMounts(caller, name, status, [...existing, mount])
+  })
 }
 
 /** Removes the mount on this target (also with the feature off: taking access away is always allowed): the new list. */
 export async function removeMount(caller: Caller, name: string, status: string, target: string): Promise<HostMount[]> {
-  const existing = mountsOf(name)
-  const t = cleanPath(target) ?? target
-  if (!existing.some(m => m.target === t)) throw new MountError(`no mount on ${target}`, 404)
-  return setMounts(caller, name, status, existing.filter(m => m.target !== t))
+  return inTurn(name, async () => {
+    const existing = mountsOf(name)
+    const t = cleanPath(target) ?? target
+    if (!existing.some(m => m.target === t)) throw new MountError(`no mount on ${target}`, 404)
+    return setMounts(caller, name, status, existing.filter(m => m.target !== t))
+  })
 }
