@@ -1,4 +1,4 @@
-import { defaultRuntime, runtimeMissing, runtimeAllowed } from './defaultRuntime'
+import { runtimeAllowed } from './allowedRuntimes'
 import { RAW_NAME } from './naming'
 import { sandboxService } from './sandbox'
 import { reserveSandboxSlot } from './quota'
@@ -8,7 +8,7 @@ import { listTemplates, loadTemplate } from './templateLoader'
 import { listRuntimes } from './runtimeLoader'
 import { parsePublicKey } from './sshKeys'
 import { checkLimits, resourceDefaults, clampToHost } from './resources'
-import { hostResources } from './docker'
+import { hostInfo } from './hostInfo'
 import { memoryTooSmall } from './capacity'
 import { recordSandboxCreated } from './userStats'
 import { isAdminOwner, signInAllowed } from './allowlist'
@@ -73,7 +73,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
     return Response.json({ error: 'template must be a string' }, { status: 400 })
   }
   // The defaults are checked too: a stale DEFAULT_TEMPLATE (e.g. the removed dind-standard) is a 400, not a 500
-  const runtimeName = runtime ?? await defaultRuntime()
+  const runtimeName = runtime ?? (await hostInfo(p, ['defaultRuntime'])).defaultRuntime
   const templateName = template ?? defaultTemplateName()
   if (!listRuntimes().some(r => r.name === runtimeName)) {
     return Response.json({ error: 'Unknown runtime' }, { status: 400 })
@@ -82,7 +82,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
     const why = runtime === undefined ? `the default runtime (${runtimeName}) is not allowed on this server` : `${runtimeName} is not allowed on this server`
     return Response.json({ error: `${why} (ALLOWED_RUNTIMES): pick one of GET /runtimes` }, { status: 400 })
   }
-  const missing = await runtimeMissing(runtimeName)
+  const missing = (await hostInfo(p, ['runtimeMissing'], runtimeName)).runtimeMissing
   if (missing) return Response.json({ error: missing }, { status: 400 })
   if (!listTemplates().some(t => t.name === templateName)) {
     return Response.json({ error: 'Unknown template' }, { status: 400 })
@@ -109,7 +109,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
 
   // Users up to SANDBOX_MAX_*, the admin up to the host; what is not given gets the default
   const def = resourceDefaults()
-  const host = await hostResources()
+  const host = (await hostInfo(p, ['resources'])).resources
   const lim = checkLimits({ cpus, memory }, p.role, { ceiling: def.ceiling, host })
   if (!lim.ok) return Response.json({ error: lim.error }, { status: lim.status })
   const base = clampToHost(def.limits, host)

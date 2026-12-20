@@ -56,7 +56,8 @@ export interface AuditCursor { boot: string; seq: number }
 /** Everything the executor does, by name: what it is given and what it answers. */
 export interface ExecutorOps {
   // The host
-  'host.info': { in: None; out: HostInfo }
+  /** want: only these facts (some take a throw-away container), else all; runtime: the one runtimeMissing is about, else the default */
+  'host.info': { in: { want?: Array<keyof HostInfo>; runtime?: string }; out: Partial<HostInfo> }
   'host.webNetworks': { in: None; out: { networks: Record<string, string> } | { noContainer: true } }
 
   // Sandboxes, read

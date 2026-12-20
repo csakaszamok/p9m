@@ -1,0 +1,58 @@
+import type { Handler } from '../ops'
+import type { HostInfo } from '../types'
+
+/** How each fact of the host is found. Only what is asked for: some of them take a throw-away container. */
+const FACTS: { [K in keyof HostInfo]: (runtime?: string) => Promise<HostInfo[K]> } = {
+  resources: async () => (await import('../../docker')).hostResources(),
+  runtimes: async () => (await import('../../docker')).dockerRuntimes(),
+  defaultRuntime: async () => (await import('../../defaultRuntime')).defaultRuntime(),
+  runtimeMissing: async runtime => {
+    const { defaultRuntime, runtimeMissing } = await import('../../defaultRuntime')
+    return runtimeMissing(runtime ?? await defaultRuntime())
+  },
+  os: async () => {
+    const { OperatingSystem, KernelVersion } = await (await import('../../docker')).dockerHostInfo()
+    return { OperatingSystem, KernelVersion }
+  },
+  apiVersion: async () => (await import('../../docker')).engineApiVersion(),
+  diskFree: async () => (await import('../../diskFree')).dockerDiskFree(),
+  desktopWindows: async () => (await import('../../qemuHost')).onDockerDesktopWindows(),
+  kvm: async () => (await import('../../qemuHost')).kvmProblem(),
+}
+
+const info: Handler<'host.info'> = async (_caller, { want, runtime }) => {
+  const keys = want ?? (Object.keys(FACTS) as Array<keyof HostInfo>)
+  return Object.fromEntries(await Promise.all(keys.map(async k => [k, await FACTS[k](runtime)]))) as Partial<HostInfo>
+}
+
+/** The web's service in docker-compose.yml */
+const WEB_SERVICE = 'p9m'
+const PROJECT = 'com.docker.compose.project'
+const SERVICE = 'com.docker.compose.service'
+
+/**
+ * The web's addresses, by network: those of this container when it is the web itself, else of the web's service in
+ * the same compose project. noContainer: Docker knows no such container (not run in Docker).
+ */
+const webNetworks: Handler<'host.webNetworks'> = async () => {
+  const { dockerode } = await import('../../dockerClient')
+  const { selfContainerId } = await import('../../selfContainer')
+  const docker = dockerode()
+  try {
+    let web = await docker.getContainer(selfContainerId()).inspect()
+    const { [PROJECT]: project, [SERVICE]: service } = web.Config?.Labels ?? {}
+    if (project && service !== WEB_SERVICE) {
+      const [other] = await docker.listContainers({ filters: JSON.stringify({ label: [`${PROJECT}=${project}`, `${SERVICE}=${WEB_SERVICE}`] }) })
+      // A service of another name in a docker-compose.yml of someone's own: this is the web
+      if (other) web = await docker.getContainer(other.Id).inspect()
+    }
+    const networks: Record<string, string> = {}
+    for (const [name, n] of Object.entries(web.NetworkSettings?.Networks ?? {})) if (n?.IPAddress) networks[name] = n.IPAddress
+    return { networks }
+  } catch (err) {
+    if ((err as { statusCode?: unknown } | null)?.statusCode === 404) return { noContainer: true }
+    throw err
+  }
+}
+
+export const hostOps = { 'host.info': info, 'host.webNetworks': webNetworks }

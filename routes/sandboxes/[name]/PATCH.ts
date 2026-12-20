@@ -3,7 +3,7 @@ import { getOwnedSandbox } from '../../../services/access'
 import { validateSleepSettings, updateSleepSettings, sleepSettingsOf, sleepLimitError } from '../../../services/sleepSettings'
 import { checkLimits, resourceDefaults } from '../../../services/resources'
 import { applyLimits, limitsOf, runtimeOf } from '../../../services/resourceSettings'
-import { hostResources } from '../../../services/docker'
+import { hostInfo } from '../../../services/hostInfo'
 import { setDiskLimit, diskOf } from '../../../services/diskUsage'
 import { parseMemory } from '../../../services/resources'
 import { audited } from '../../../services/audit/audited'
@@ -62,7 +62,7 @@ export default audited('PATCH sandboxes/[name]', async (req: Request): Promise<R
   const tooLong = changes ? sleepLimitError(changes, p.role) : null
   if (tooLong) return Response.json({ error: tooLong }, { status: 400 })
   const def = resourceDefaults()
-  const lim = wantsLimits ? checkLimits({ cpus: b.cpus, memory: b.memory }, p.role, { ceiling: def.ceiling, host: await hostResources() }) : null
+  const lim = wantsLimits ? checkLimits({ cpus: b.cpus, memory: b.memory }, p.role, { ceiling: def.ceiling, host: (await hostInfo(p, ['resources'])).resources }) : null
   if (lim && !lim.ok) return Response.json({ error: lim.error }, { status: lim.status })
 
   try {

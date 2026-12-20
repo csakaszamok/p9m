@@ -120,8 +120,8 @@ export function layersByProject(list: Array<{ Labels?: Record<string, string> | 
 
 /** Every container's writable layer, per compose project: one call for all sandboxes (size=1 is slow). */
 export async function containerLayers(): Promise<Map<string, number>> {
-  const { default: Dockerode } = await import('dockerode')
-  const docker = new Dockerode({ socketPath: '/var/run/docker.sock' })
+  const { dockerode } = await import('./dockerClient')
+  const docker = dockerode()
   return layersByProject(await docker.listContainers({ all: true, size: true }))
 }
 
@@ -193,8 +193,8 @@ export const DU_COMMAND = 'nice -n 19 du -sk /d/*'
  * name in the compose file.
  */
 export async function measureVolumes(name: string): Promise<Record<string, number>> {
-  const { default: Dockerode } = await import('dockerode')
-  const docker = new Dockerode({ socketPath: '/var/run/docker.sock' })
+  const { dockerode } = await import('./dockerClient')
+  const docker = dockerode()
   const { Volumes } = await docker.listVolumes({ filters: JSON.stringify({ label: [`com.docker.compose.project=${name}`] }) })
   const partOf = new Map((Volumes ?? []).map(v => [v.Name, v.Labels?.['com.docker.compose.volume'] || v.Name.replace(`${name}_`, '')]))
   const volumes = [...partOf.keys()]

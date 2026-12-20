@@ -1,4 +1,5 @@
 import { dockerHostInfo } from './docker'
+import { KVM_UNCHECKED } from './allowedRuntimes'
 import { selfContainerId } from './selfContainer'
 
 let desktop: Promise<boolean> | null = null
@@ -14,8 +15,7 @@ export function onDockerDesktopWindows(): Promise<boolean> {
     .catch(() => false)
 }
 
-/** The start of kvmProblem's answer when the probe itself could not run (no Docker, a timeout): not a verdict on KVM. */
-export const KVM_UNCHECKED = 'cannot check KVM right now'
+export { KVM_UNCHECKED }
 
 /** The probe's outcome: definite (the container ran, or Docker refused the device) is kept for the process, the rest is asked again. */
 export interface KvmProbe { problem: string | null; definite: boolean }
@@ -24,8 +24,8 @@ export interface KvmProbe { problem: string | null; definite: boolean }
 export async function probeKvm(timeoutMs = 60_000): Promise<KvmProbe> {
   let container: { start(): Promise<unknown>; wait(): Promise<unknown>; remove(o: object): Promise<unknown> } | undefined
   try {
-    const { default: Dockerode } = await import('dockerode')
-    const docker = new Dockerode({ socketPath: '/var/run/docker.sock' })
+    const { dockerode } = await import('./dockerClient')
+    const docker = dockerode()
     const self = await docker.getContainer(selfContainerId()).inspect()
     container = await docker.createContainer({
       Image: self.Image, Entrypoint: ['test', '-w', '/dev/kvm'], Cmd: [], NetworkDisabled: true,

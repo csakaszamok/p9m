@@ -6,13 +6,14 @@ import { managedLabelFilters, readLabel } from './naming'
 import { metaCapabilities } from './capabilities'
 import { selfContainerId } from './selfContainer'
 import { EXEC_LABEL, inGuest } from './guestExec'
-import Dockerode from 'dockerode'
+import type Dockerode from 'dockerode'
+import { dockerode } from './dockerClient'
 import { lineSplitter } from './logLines'
 import type { DockerStats, ProjectContainer, SandboxMeta, SandboxState } from './executor/types'
 
 export type { DockerStats, ProjectContainer, SandboxMeta, SandboxState }
 
-const docker = new Dockerode({ socketPath: '/var/run/docker.sock' })
+const docker = dockerode()
 
 /** The engine's API version (e.g. "1.48"; 1.44 is Docker Engine 25). */
 export async function engineApiVersion(): Promise<string> {

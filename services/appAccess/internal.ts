@@ -19,10 +19,7 @@ type SelfInspect = () => Promise<{ NetworkSettings?: { Networks?: Record<string,
  */
 export async function internalListenAddress(inspect?: SelfInspect): Promise<string | null> {
   try {
-    const self = await (inspect ?? (async () => {
-      const [{ default: Dockerode }, { selfContainerId }] = await Promise.all([import('dockerode'), import('../selfContainer')])
-      return new Dockerode({ socketPath: '/var/run/docker.sock' }).getContainer(selfContainerId()).inspect()
-    }))()
+    const self = await (inspect ?? (await import('../hostInfo')).inspectWeb)()
     return self.NetworkSettings?.Networks?.[INTERNAL_NETWORK]?.IPAddress || null
   } catch { return null }
 }

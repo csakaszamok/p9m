@@ -39,8 +39,9 @@ const defaultDeps: Deps = {
   server: () => serverLimit(),
   resources: async live => {
     try {
-      const [{ usageOf }, { limitsOf }, { diskOf, diskDefault }, { hostResources }, { capacity, dockerDiskFree, vmOverhead }, { resourceDefaults }, { defaultRuntime }, { hostLoad }] = await Promise.all([import('./usageSampler'), import('./resourceSettings'), import('./diskUsage'), import('./docker'), import('./capacity'), import('./resources'), import('./defaultRuntime'), import('./hostLoad')])
-      const host = await hostResources()
+      const [{ usageOf }, { limitsOf }, { diskOf, diskDefault }, { hostInfo }, { capacity, vmOverhead }, { resourceDefaults }, { systemCaller }, { hostLoad }] = await Promise.all([import('./usageSampler'), import('./resourceSettings'), import('./diskUsage'), import('./hostInfo'), import('./capacity'), import('./resources'), import('./executor'), import('./hostLoad')])
+      const ask = systemCaller('summary')
+      const host = (await hostInfo(ask, ['resources'])).resources
       const running = live.filter(s => s.status === 'running' && s.name)
       const r: Resources = { cpu: { used: 0, reserved: 0, host: host.cpus }, memory: { used: 0, reserved: 0, host: host.memory }, disk: { used: 0, over: 0 } }
       for (const s of running) {
@@ -53,8 +54,8 @@ const defaultDeps: Deps = {
       const load = hostLoad()
       if (load) withServer(r, load)
       // The disk for sandboxes: what is free, and what theirs already take
-      const free = await dockerDiskFree()
-      r.capacity = capacity({ ...host, disk: free === null ? null : free + r.disk.used }, { ...resourceDefaults().limits, disk: diskDefault().bytes }, vmOverhead(await defaultRuntime()))
+      const free = (await hostInfo(ask, ['diskFree'])).diskFree
+      r.capacity = capacity({ ...host, disk: free === null ? null : free + r.disk.used }, { ...resourceDefaults().limits, disk: diskDefault().bytes }, vmOverhead((await hostInfo(ask, ['defaultRuntime'])).defaultRuntime))
       return r
     } catch { return null }
   },

@@ -53,8 +53,9 @@ import { runWithAuditContext } from "./services/audit/context";
 import { requestAddress } from "./services/clientIp";
 // From the base image (ghcr.io/csakaszamok/rododentron): the API routes as MCP tools
 import { createMcpHandler } from "./mcp-core";
-import { defaultRuntime, runtimeAllowed, runtimeMissing } from "./services/defaultRuntime";
-import { KVM_UNCHECKED, kvmProblem, onDockerDesktopWindows } from "./services/qemuHost";
+import { KVM_UNCHECKED, runtimeAllowed } from "./services/allowedRuntimes";
+import { hostInfo } from "./services/hostInfo";
+import { systemCaller } from "./services/executor";
 import { startRegistryGc } from "./services/registryGc";
 import { resumeScans } from "./services/registryScans";
 import { notifySecret } from "./services/notifySecret";
@@ -395,19 +396,22 @@ void projectContainers().then(containers => { for (const warning of [directSocke
 // Sandboxes made with the removed dind runtime keep running, privileged: name them
 { const left = leftoverDindWarning(leftoverDindSandboxes()); if (left) console.warn(left); }
 // Say once which runtime new sandboxes get
-void defaultRuntime().then(async rt => {
+const atStart = systemCaller("web-start");
+const desktopWindows = async () => (await hostInfo(atStart, ["desktopWindows"])).desktopWindows;
+const kvmProblem = async () => (await hostInfo(atStart, ["kvm"])).kvm;
+void hostInfo(atStart, ["defaultRuntime"]).then(async ({ defaultRuntime: rt }) => {
   const auto = !process.env.DEFAULT_RUNTIME || process.env.DEFAULT_RUNTIME === "auto";
   if (auto && rt === "qemu") console.log("[runtime] new sandboxes run on qemu (auto): Docker Desktop for Windows with KVM");
-  else if (auto && await onDockerDesktopWindows() && runtimeAllowed("qemu") && await kvmProblem()) {
+  else if (auto && await desktopWindows() && runtimeAllowed("qemu") && await kvmProblem()) {
     const kvm = (await kvmProblem()) ?? "";
     console.warn(kvm.startsWith(KVM_UNCHECKED)
       ? `[runtime] qemu (a VM per sandbox) is not used yet on this Docker Desktop: ${kvm}; new sandboxes run on ${rt} until a check succeeds.`
       : `[runtime] qemu (a VM per sandbox) is not used on this Docker Desktop: KVM is not available to containers (${kvm}); new sandboxes run on ${rt}. Needs WSL 2 and nested virtualization.`);
   }
   // Docker Desktop for Windows with working KVM, but an ALLOWED_RUNTIMES (e.g. an upgraded .env) without qemu: sysbox and Kata do not run here
-  else if (auto && await onDockerDesktopWindows() && !runtimeAllowed("qemu") && !(await kvmProblem())) { console.warn(`[runtime] KVM works here: add qemu to ALLOWED_RUNTIMES (a VM per sandbox); new sandboxes run on ${rt}`); return; }
+  else if (auto && await desktopWindows() && !runtimeAllowed("qemu") && !(await kvmProblem())) { console.warn(`[runtime] KVM works here: add qemu to ALLOWED_RUNTIMES (a VM per sandbox); new sandboxes run on ${rt}`); return; }
   else console.log(`[runtime] new sandboxes run on ${rt}${auto ? " (auto)" : ""}`);
-  void runtimeMissing(rt).then(missing => { if (missing) console.warn(`[runtime] new sandboxes cannot be created: ${missing}`) });
+  void hostInfo(atStart, ["runtimeMissing"], rt).then(({ runtimeMissing: missing }) => { if (missing) console.warn(`[runtime] new sandboxes cannot be created: ${missing}`) });
   if (!runtimeAllowed(rt)) console.warn(`[runtime] the default runtime ${rt} is not in ALLOWED_RUNTIMES: a create without a runtime is refused; set DEFAULT_RUNTIME to an allowed one`);
 });
 startRegistryGc();
