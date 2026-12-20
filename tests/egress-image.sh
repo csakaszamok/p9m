@@ -194,9 +194,8 @@ ok "DNS to any address reaches the stand-in"
 [ "$(probe connect "$VIP" 22 3)" = timeout ] || fail "the sandbox reached port 22 of its gateway"
 ok "egress.p9m reaches the stand-in; the gateway's other ports do not answer the sandbox"
 
-t=$SECONDS
-[ "$(probe udp 192.0.2.1 443 3)" = refused ] || fail "UDP 443 was not refused"
-[ $((SECONDS - t)) -le 2 ] || fail "UDP 443 was refused only after $((SECONDS - t)) s"
+# At once: the 2 seconds are the probe's own, in the container (docker exec alone can take over a second)
+[ "$(probe udp 192.0.2.1 443 2)" = refused ] || fail "UDP 443 was not refused within 2 s"
 ok "UDP 443 is refused at once"
 
 # What the rules drop is noted per destination, read with the one command Purgatorium runs in a gateway
