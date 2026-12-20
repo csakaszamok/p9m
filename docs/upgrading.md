@@ -1,9 +1,9 @@
 # Upgrading
 
-To this version, in the install directory (for another, change `v0.23.3`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
+To this version, in the install directory (for another, change `v0.23.4`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```bash
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.23.3/docker-compose.yml
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.23.4/docker-compose.yml
 docker compose pull && docker compose up -d
 ```
 

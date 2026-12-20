@@ -3,7 +3,7 @@
 # Changes nothing on the host; the sysbox check runs one `docker run --rm ghcr.io/csakaszamok/alpine:3.22` (pulls it), the Kata check another,
 # and the egress firewall's check makes a test macvlan network and removes it.
 #
-#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.23.3/check-host.sh | bash -s -- [domain]
+#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.23.4/check-host.sh | bash -s -- [domain]
 #   ./check-host.sh [domain]     # domain: the HOST_DOMAIN you plan to use, e.g. dev.example.com (UI: p9m.dev.example.com)
 #
 # Exit code 1 if any check failed (✘), 0 otherwise (warnings ⚠ allowed). What is not secure (!) is listed again at the end.

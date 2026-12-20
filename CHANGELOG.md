@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.23.4] - 2026-12-20
+
+Upgrading from 0.23.3: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.4/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.4`), then `docker compose pull && docker compose up -d`. At the first start every gateway is made anew once on `p9m-egress:0.3.0`: open outgoing connections drop, the sandboxes run on ([Upgrading](docs/upgrading.md#to-0234-the-gateway-image-p9m-egress030)). From 0.23.0 or 0.23.1: read 0.23.2's note too; from 0.22.x: read 0.23.0's note first.
+
 ### Added
 
 - **An admin may allow ping, per sandbox, to a name or an address.** A new kind of entry on a sandbox's **Allowed here** list, `ping prog.hu`: ping to a name, `*.name`, or one public IPv4 address passes the firewall, until removed or for 1 hour, in block and monitor mode. It opens no connection, and a connection entry still opens no ping. Only an admin adds or removes one; the owner sees it. On the admin's **Outgoing** tab a dropped ping line has **Allow ping** (the names looked up for its address, else the address), and **+ Add** has **Ping only**. Over the API: `{"host": "prog.hu", "ping": true}` in `POST` and `DELETE /sandboxes/:name/egress/entries` (others get `403`); `GET /sandboxes/:name/egress` lists it with `ping: true`. Purgatorium gives the gateway the addresses: for a name, the public ones the sandbox's own lookups give, each for an hour after the lookup; never a private address, the host's or one on the never list. A ping entry for a name lets the sandbox look it up in block mode, its `A` records only. UDP other than DNS still never passes ([Ping](docs/egress.md#ping-the-admin)).
