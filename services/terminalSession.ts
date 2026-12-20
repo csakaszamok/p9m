@@ -1,5 +1,6 @@
 import { StringDecoder } from 'node:string_decoder'
-import { getSandboxState, openShell } from './docker'
+import { openShell } from './docker'
+import { executor, systemCaller } from './executor'
 import { sandboxService } from './sandbox'
 import { primeSablierSession } from './wake'
 import { openContainerShell } from './sandboxContainers'
@@ -26,7 +27,7 @@ export const TERMINAL_KEEPALIVE_MS = 20_000
 /** Output waiting to reach the browser above which the shell is paused */
 const MAX_BUFFERED = 1024 * 1024
 const defaults: TerminalDeps = {
-  state: getSandboxState, wake: async n => { await sandboxService.startSandbox(n) }, openShell, openContainerShell, keepAlive: async n => { await primeSablierSession(n) },
+  state: name => executor().call(systemCaller('tcp'), 'sandbox.state', { name }), wake: async n => { await sandboxService.startSandbox(n) }, openShell, openContainerShell, keepAlive: async n => { await primeSablierSession(n) },
   keepAliveMs: TERMINAL_KEEPALIVE_MS, wakeTimeoutMs: 90_000, pollMs: 1000,
 }
 

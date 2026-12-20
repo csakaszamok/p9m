@@ -1,3 +1,4 @@
+import { systemCaller } from './executor'
 import fs from 'fs'
 import { selfContainerId } from './selfContainer'
 import yaml from 'js-yaml'
@@ -242,7 +243,7 @@ export function startDiskSampler(): void {
     if (busy) return
     busy = true
     Promise.all([import('./sandbox'), import('./wake')])
-      .then(([{ sandboxService }, { wakeInProgress }]) => measureOnce({ list: () => sandboxService.listSandboxStates(), measure: measureVolumes, layers: containerLayers, busy: name => wakeInProgress(name) || isRemoving(name) }))
+      .then(([{ sandboxService }, { wakeInProgress }]) => measureOnce({ list: () => sandboxService.listSandboxStates(systemCaller('disk')), measure: measureVolumes, layers: containerLayers, busy: name => wakeInProgress(name) || isRemoving(name) }))
       .catch(err => console.error('[disk]', err instanceof Error ? err.message : err))
       .finally(() => { busy = false })
   }

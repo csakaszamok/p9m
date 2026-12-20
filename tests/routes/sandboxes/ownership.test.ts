@@ -12,8 +12,8 @@ const sandboxes = [
 vi.mock('../../../services/sandbox', () => ({
   sandboxService: {
     // As the service: only the sandboxes `only` lets through
-    listSandboxes: vi.fn(async (only: (s: typeof sandboxes[number]) => boolean = () => true) => sandboxes.filter(only)),
-    getSandbox: vi.fn(async (name: string) => {
+    listSandboxes: vi.fn(async (_caller: unknown, only: (s: typeof sandboxes[number]) => boolean = () => true) => sandboxes.filter(only)),
+    getSandbox: vi.fn(async (_caller: unknown, name: string) => {
       const s = sandboxes.find(x => x.name === name)
       if (!s) throw new Error(`Sandbox not found: ${name}`)
       return { ...s, ca_cert: '', client_cert: '', client_key: '', extras: {} }

@@ -13,7 +13,7 @@ const SANDBOXES = path.join(path.dirname(FILE), 'sb')
 vi.stubEnv('SANDBOXES_DIR', SANDBOXES)
 vi.mock('../../services/sandbox', () => ({
   sandboxService: {
-    getSandbox: vi.fn(async (name: string) => {
+    getSandbox: vi.fn(async (_caller: unknown, name: string) => {
       const owners: Record<string, string> = { 'p9m-shop': 'alice@example.com', 'p9m-bobs': 'bob@example.com', 'p9m-admins': 'admin' }
       if (!owners[name]) throw new Error(`Sandbox not found: ${name}`)
       return { name, owner: owners[name] }

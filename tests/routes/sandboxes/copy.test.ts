@@ -9,7 +9,7 @@ const sandboxes: Record<string, { name: string; owner: string }> = {
 }
 vi.mock('../../../services/sandbox', () => ({
   sandboxService: {
-    getSandbox: vi.fn(async (name: string) => {
+    getSandbox: vi.fn(async (_caller: unknown, name: string) => {
       if (!sandboxes[name]) throw new Error(`Sandbox not found: ${name}`)
       return sandboxes[name]
     }),

@@ -2,7 +2,7 @@ import { appsDomain } from './domains'
 import net from 'node:net'
 import { publicTcpPorts, type TcpPort } from './tcpNames'
 import { findSandboxDirByHost, wakeInProgress } from './wake'
-import { getSandboxState } from './docker'
+import { executor, systemCaller } from './executor'
 import { sandboxService } from './sandbox'
 import type { Target } from './tcpGateway'
 import { sandboxHasSsh } from './sandboxSsh'
@@ -94,7 +94,7 @@ export async function resolveTcpHost(sni: string, opts: { deadlineMs?: number; r
   const shell = sshSandboxOf(sni) !== null
   if (shell && !sandboxHasSsh(sandbox)) return null
 
-  const state = await getSandboxState(sandbox)
+  const state = await executor().call(systemCaller('tcp'), 'sandbox.state', { name: sandbox })
   const running = state?.status === 'running'
   if (!running && !wakeInProgress(sandbox)) {
     // The connection's address is what the gateway's socket says: Traefik passes the TLS through without the client's
@@ -141,7 +141,7 @@ export async function resolveDockerHost(sni: string, opts: { signal?: AbortSigna
   // Exactly <raw>-docker: not a longer label that only starts with another sandbox's name
   if (!sandbox || `${rawNameOf(sandbox) ?? sandbox}${suffix}` !== name) return null
   if (dockerAccessState(sandbox) !== 'ready') return null
-  const state = await getSandboxState(sandbox)
+  const state = await executor().call(systemCaller('tcp'), 'sandbox.state', { name: sandbox })
   // A Docker connection does not wake a sleeping sandbox: Docker Desktop keeps every context connected and
   // reconnects at once, which woke the sandbox again each time it fell asleep. Wake it first (UI, API, an app).
   if (state?.status !== 'running' && !wakeInProgress(sandbox)) {

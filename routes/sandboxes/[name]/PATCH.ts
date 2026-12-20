@@ -3,8 +3,9 @@ import { getOwnedSandbox } from '../../../services/access'
 import { validateSleepSettings, updateSleepSettings, sleepSettingsOf, sleepLimitError } from '../../../services/sleepSettings'
 import { checkLimits, resourceDefaults } from '../../../services/resources'
 import { applyLimits, limitsOf, runtimeOf } from '../../../services/resourceSettings'
+import { executor } from '../../../services/executor'
 import { hostInfo } from '../../../services/hostInfo'
-import { setDiskLimit, diskOf } from '../../../services/diskUsage'
+import { setDiskLimit } from '../../../services/diskUsage'
 import { parseMemory } from '../../../services/resources'
 import { audited } from '../../../services/audit/audited'
 import { addAuditDetail } from '../../../services/audit/context'
@@ -79,7 +80,7 @@ export default audited('PATCH sandboxes/[name]', async (req: Request): Promise<R
       if (lim?.ok) notes.push('The VM sees the new limits when the sandbox next starts')
       if (disk !== null) notes.push("The VM's disk grows when its container is next created anew (a wake from deep sleep)")
     }
-    return Response.json({ name, ...settings, limits, ...(disk !== null ? { disk: diskOf(name) } : {}), ...(notes.length ? { note: notes.join('. ') } : {}) })
+    return Response.json({ name, ...settings, limits, ...(disk !== null ? { disk: (await executor().call(p, 'sandbox.disk', { names: [name] }))[name] } : {}), ...(notes.length ? { note: notes.join('. ') } : {}) })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'error'
     if ((err as { code?: string }).code === 'QEMU_MEMORY') return Response.json({ error: msg }, { status: 400 })

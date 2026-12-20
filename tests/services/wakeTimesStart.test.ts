@@ -25,7 +25,7 @@ vi.mock('node:child_process', async orig => ({
 let live: SandboxMeta[] = []
 vi.mock('../../services/docker', async orig => ({
   ...(await orig<typeof import('../../services/docker')>()),
-  listManagedContainers: vi.fn(async () => live), getSandboxState: vi.fn(async () => null), justStarted: vi.fn(async () => false), restartIfRunning: vi.fn(async () => {}),
+  listManagedContainers: vi.fn(async () => live), getSandboxState: vi.fn(async () => null), listedSandboxState: vi.fn(async () => null), restartIfRunning: vi.fn(async () => {}),
 }))
 vi.mock('../../services/project', async orig => ({
   ...(await orig<typeof import('../../services/project')>()), removeProjectContainers: vi.fn(async () => {}), nudgeTraefik: vi.fn(async () => {}), listProjectVolumes: vi.fn(async () => []),

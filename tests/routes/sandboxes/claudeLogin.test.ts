@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.mock('../../../services/sandbox', () => ({
   sandboxService: {
-    getSandbox: vi.fn(async (n: string) => {
+    getSandbox: vi.fn(async (_caller: unknown, n: string) => {
       if (n === 'p9m-a' || n === 'p9m-vm') return { name: n, owner: 'u@example.com', status: 'running' }
       if (n === 'p9m-zz') return { name: n, owner: 'u@example.com', status: 'exited' }
       if (n === 'p9m-b') return { name: n, owner: 'other@example.com', status: 'running' }

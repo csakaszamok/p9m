@@ -12,18 +12,16 @@ import { sshKeyCount, hasGeneratedKey, sshHostKeys } from '../../../services/san
 import { claudeCodeInfo } from '../../../services/claudeCode'
 import { claudeLoginOf, refreshClaudeLogin } from '../../../services/claudeLogin'
 import { limitsOf } from '../../../services/resourceSettings'
-import { usageOf } from '../../../services/usageSampler'
-import { diskOf } from '../../../services/diskUsage'
 import { appLinksForView, rememberedApps } from '../../../services/appLinks'
 import { appStatuses } from '../../../services/appProbe'
 import { dockerAccessInfo } from '../../../services/dockerAccess'
 import { rememberedHub, refreshHub } from '../../../services/hub/list'
-import { pruneOf } from '../../../services/sleepPrune'
 import { lastRunningOf } from '../../../services/lastRunning'
 import { hubEnabled, hubUrl } from '../../../services/hub/config'
 import { mountsOf, hostMountRoots } from '../../../services/hostMounts'
 import { readGrants, alsoHosts, inactiveGrants, activeGrants } from '../../../services/appNames'
-import { markStarted } from '../../../services/docker'
+import { listedState, markStarted } from '../../../services/sandboxView'
+import { executor } from '../../../services/executor'
 import { isCreating } from '../../../services/wake'
 import { backupConfig } from '../../../services/backup/config'
 import { backupBrief, saidFor } from '../../../services/backup/view'
@@ -65,7 +63,8 @@ export default audited('GET sandboxes/[name]', async (req: Request): Promise<Res
     // Every app answers: it has started, whatever the time since
     if (info.starting && !info.apps_stale && apps.every(a => a.answers !== false)) {
       delete info.starting
-      await markStarted(name)
+      const startedAt = (await listedState(p, name))?.startedAt
+      if (startedAt) markStarted(name, startedAt)
     }
     // Asleep: the ports it had when it last ran (a connection wakes it). Not a hidden container's (the claude-code
     // container's SSH, which is in claude_code): routed, but no row of the console
@@ -82,7 +81,7 @@ export default audited('GET sandboxes/[name]', async (req: Request): Promise<Res
     const hub = { enabled: hubEnabled(), url: hubEnabled() ? hubUrl() : null, published: remembered?.apps.map(a => a.id) ?? [], unlinked: remembered?.unlinked ?? [], bad_image: remembered?.bad_image ?? [], owner_only: remembered?.owner_only ?? [] }
     // Not running: when it last ran (asleep: its container's stop time; deep sleep: remembered, or estimated)
     const last = await lastRunningOf(name, sandbox.status)
-    const { last: last_prune, total: prune_total } = await pruneOf(name)
+    const { last: last_prune, total: prune_total } = await executor().call(p, 'sandbox.lastPrune', { name })
     const config = backupConfig()
     const ssh = sandbox.ssh ? { address: `${rawNameOf(name) ?? name}-shell-tcp.${domain}:443`, user: 'root', keys: sshKeyCount(name), generated_key: hasGeneratedKey(name), host_keys: sshHostKeys(name) } : null
     // Being created: its half-made containers would read as asleep or deep sleep
@@ -91,7 +90,9 @@ export default audited('GET sandboxes/[name]', async (req: Request): Promise<Res
     const withClaude = hasDocker(name)
     if (withClaude && sandbox.status === 'running') void refreshClaudeLogin(name)
     const wake_s = wakeTimesOf(name)
-    return Response.json({ ...info, ...(locked ? { locked } : {}), lock_page: `${userUrl()}/sandboxes/${encodeURIComponent(name)}/lock-page`, egress_page: `${userUrl()}/sandboxes/${encodeURIComponent(name)}/egress-page`, ...(isCreating(name) ? { status: 'creating' } : {}), ...(wake_s ? { wake_s } : {}), ...(await sleepTimes(name)), idle_timeout: sleepSettingsOf(name).idle_timeout ?? null, tcp_urls, tcp_addresses, apps, ssh, claude_code: claudeCodeInfo(name), claude_login: withClaude ? claudeLoginOf(name) : null, docker_access: dockerAccessInfo(name, sandbox.status), limits: limitsOf(name), disk: diskOf(name), usage: sandbox.status === 'running' ? usageOf(name) : null, hub, last_running_at: last.at, last_running_estimated: last.estimated, last_prune, prune_total, mounts: mountsOf(name), app_names: readGrants(name), app_names_inactive: inactiveGrants(name), ...(p.role === 'admin' ? { host_mount_roots: hostMountRoots() } : {}), ...(config ? { backup: backupBrief(name, saidFor(p, config)) } : {}) })
+    const names = [name]
+    const [usage, disk] = await Promise.all([executor().call(p, 'sandbox.usage', { names }), executor().call(p, 'sandbox.disk', { names })])
+    return Response.json({ ...info, ...(locked ? { locked } : {}), lock_page: `${userUrl()}/sandboxes/${encodeURIComponent(name)}/lock-page`, egress_page: `${userUrl()}/sandboxes/${encodeURIComponent(name)}/egress-page`, ...(isCreating(name) ? { status: 'creating' } : {}), ...(wake_s ? { wake_s } : {}), ...(await sleepTimes(name)), idle_timeout: sleepSettingsOf(name).idle_timeout ?? null, tcp_urls, tcp_addresses, apps, ssh, claude_code: claudeCodeInfo(name), claude_login: withClaude ? claudeLoginOf(name) : null, docker_access: dockerAccessInfo(name, sandbox.status), limits: limitsOf(name), disk: disk[name], usage: sandbox.status === 'running' ? usage[name] : null, hub, last_running_at: last.at, last_running_estimated: last.estimated, last_prune, prune_total, mounts: mountsOf(name), app_names: readGrants(name), app_names_inactive: inactiveGrants(name), ...(p.role === 'admin' ? { host_mount_roots: hostMountRoots() } : {}), ...(config ? { backup: backupBrief(name, saidFor(p, config)) } : {}) })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'error'
     if (msg.includes('not found')) return Response.json({ error: msg }, { status: 404 })

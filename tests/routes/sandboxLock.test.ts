@@ -24,7 +24,7 @@ vi.stubEnv('USER_HOST', 'off')
 const box = { name: 'p9m-a', owner: 'alice@example.com', status: 'exited', tunnel_urls: [] }
 vi.mock('../../services/sandbox', () => ({
   sandboxService: {
-    getSandbox: vi.fn(async (name: string) => { if (name !== 'p9m-a') throw new Error(`Sandbox not found: ${name}`); return box }),
+    getSandbox: vi.fn(async (_caller: unknown, name: string) => { if (name !== 'p9m-a') throw new Error(`Sandbox not found: ${name}`); return box }),
     listSandboxes: vi.fn(async () => [box]),
     startSandbox: vi.fn(),
   },

@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 const owners: Record<string, string> = { 'p9m-x': 'u@x', 'p9m-shop': 'u@x', 'p9m-theirs': 'v@x' }
 vi.mock('../../../services/sandbox', () => ({ sandboxService: {
-  getSandbox: vi.fn(async (n: string) => { if (!owners[n]) throw new Error(`Sandbox not found: ${n}`); return { name: n, owner: owners[n], status: 'exited' } }),
+  getSandbox: vi.fn(async (_caller: unknown, n: string) => { if (!owners[n]) throw new Error(`Sandbox not found: ${n}`); return { name: n, owner: owners[n], status: 'exited' } }),
   startSandbox: vi.fn(async () => {}),
 } }))
 vi.mock('../../../services/tokens', () => ({ resolveToken: vi.fn((t: string) => (t === 'p9m_u' ? { owner: 'u@x', sandbox: null } : null)) }))

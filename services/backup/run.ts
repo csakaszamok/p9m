@@ -1,3 +1,4 @@
+import { systemCaller } from '../executor'
 import fs from 'fs'
 import { getSandboxState, type SandboxMeta, type SandboxState } from '../docker'
 import { formatDuration } from '../duration'
@@ -57,7 +58,7 @@ export function withDefaults(deps: Partial<RunDeps>): RunDeps {
   return {
     config,
     restic: deps.restic ?? restic(config),
-    sandbox: deps.sandbox ?? (async name => (await sandboxService.listSandboxStates()).find(s => s.name === name)),
+    sandbox: deps.sandbox ?? (async name => (await sandboxService.listSandboxStates(systemCaller('backup'))).find(s => s.name === name)),
     state: deps.state ?? getSandboxState,
     volumes: deps.volumes ?? listProjectVolumes,
     stop: deps.stop ?? ((name, heldSince) => sandboxService.stopSandbox(name, heldSince)),

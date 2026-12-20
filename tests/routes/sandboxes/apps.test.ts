@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.mock('../../../services/sandbox', () => ({
   sandboxService: {
-    getSandbox: vi.fn(async (n: string) => ({
+    getSandbox: vi.fn(async (_caller: unknown, n: string) => ({
       name: n, owner: 'admin', status: n === 'p9m-up' ? 'running' : 'exited', template: 't', created_at: '', extras: {},
       ca_cert: 'CA PEM', client_cert: 'CERT PEM', client_key: 'KEY PEM',
       tunnel_urls: n === 'p9m-up' ? ['up-inner-web-port8080.lvh.me'] : ['down-inner-web-port8080.lvh.me'],

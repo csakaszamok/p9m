@@ -18,17 +18,17 @@ export function ownerView(p: Principal): Principal {
 
 /** A sandbox the caller may see; someone else's is reported exactly like a missing one. */
 export async function getOwnedSandbox(p: Principal, name: string) {
-  const sandbox = await sandboxService.getSandbox(name)
+  const sandbox = await sandboxService.getSandbox(p, name)
   if (!canAccess(p, sandbox.owner, sandbox.name)) throw new Error(`Sandbox not found: ${name}`)
   return sandbox
 }
 
 /** States and owners only (no app links): for counting. `all`: a listing the caller already has. */
 export async function visibleSandboxStates(p: Principal, all?: SandboxMeta[]) {
-  return (all ?? await sandboxService.listSandboxStates()).filter(s => canAccess(p, s.owner, s.name))
+  return (all ?? await sandboxService.listSandboxStates(p)).filter(s => canAccess(p, s.owner, s.name))
 }
 
 /** With app links: only the caller's sandboxes are asked for theirs. */
 export async function visibleSandboxes(p: Principal) {
-  return sandboxService.listSandboxes(s => canAccess(p, s.owner, s.name))
+  return sandboxService.listSandboxes(p, s => canAccess(p, s.owner, s.name))
 }

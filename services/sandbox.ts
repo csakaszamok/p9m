@@ -1,5 +1,9 @@
 import { allGrants, nameTakenByGrant } from './appNames'
-import { generateSandboxName } from './sandboxNames'
+import { conflictingRawName, existingRawNames } from './sandboxNames'
+import { getSandbox, listSandboxes, listSandboxStates, suggestName, type SandboxInfo } from './sandboxView'
+import { systemCaller } from './executor'
+import { deepSleepMeta } from './deepSleeping'
+import type { Caller } from './executor/types'
 import { appsDomain } from './domains'
 import { publicUrl } from './session'
 import { frpsToml, newFrpsApiPassword } from './frpsApi'
@@ -25,7 +29,7 @@ import { sshKeysOf } from './sshKeys'
 import { resourceDefaults, memoryForCompose, type Limits } from './resources'
 import { sandboxName, rawNameOf, readLabel } from './naming'
 import { sessionDurationOf, cappedSleepDefault } from './sleepSettings'
-import { listManagedContainers, resolveHostSandboxesDir, execRun, justStarted, type SandboxMeta } from './docker'
+import { listManagedContainers, resolveHostSandboxesDir, execRun, type SandboxMeta } from './docker'
 import { sandboxDir, sandboxParent, listSandboxDirs, newSandboxDir, archiveRoot, ownerDirName, ownerOfCompose, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from './sandboxPaths'
 import { keepLastPrune, recreateIfSleepPruneChanged } from './sleepPrune'
 import { composeUp, composeStop, composeStart, composeDown, composeUpInner, startUnderWay } from './compose'
@@ -70,35 +74,16 @@ export const GATEWAY_COREFILE = '.:53 {\n  forward . 127.0.0.11\n  cache 5 {\n  
 const dirOf = (name: string) => sandboxDir(name) ?? `${sandboxParent(name)}/${name}`
 
 /** Removes an owner directory its last sandbox has left. */
-/** How long its create took, from its created-in file (see createSandbox); undefined when not kept. */
-function createdInMs(dir: string): number | undefined {
-  let text: string
-  try { text = fs.readFileSync(`${dir}/created-in`, 'utf8') } catch { return undefined }
-  const ms = Number(String(text).trim())
-  return Number.isSafeInteger(ms) && ms >= 0 ? ms : undefined
-}
-
 function removeEmptyOwnerDir(dir: string): void {
   const parent = path.posix.dirname(dir)
   if (path.posix.dirname(parent) !== sandboxesDir()) return
   try { if (fs.readdirSync(parent).length === 0) fs.rmdirSync(parent) } catch { /* gone or not empty */ }
 }
 
-export interface SandboxInfo extends SandboxMeta {
-  ca_cert: string
-  client_cert: string
-  client_key: string
-  /** host → compose service, for a sandbox that is not running (not sent by the API) */
-  app_services?: Record<string, string>
-  tunnel_urls: string[]
-  /** Running, but frps or its inner Docker did not answer just now: tunnel_urls are the ones it last answered with */
-  apps_stale?: true
-  /** Started less than STARTING_MS ago and its apps have not all answered yet: they are on their way */
-  starting?: true
-  extras: Record<string, string>
-  /** How long its create took (ms), up to its apps answering; none for a sandbox made before 0.18.2 */
-  created_in_ms?: number
-}
+/** What a start or a stop asks for itself, whoever asked for it */
+const SELF = systemCaller('wake')
+
+export type { SandboxInfo }
 
 export interface CreateSandboxResult {
   name: string
@@ -144,12 +129,6 @@ function removeDynamicConfig(name: string): void {
   try { fs.unlinkSync(file) } catch { /* already gone */ }
 }
 
-/** Empty for a sandbox whose directory is gone (a leftover): its panel still opens, so it can be deleted. */
-function readClientCerts(name: string): { ca_cert: string; client_cert: string; client_key: string } {
-  const read = (f: string) => { try { return fs.readFileSync(`${dirOf(name)}/certs/${f}`, 'utf8') } catch { return '' } }
-  return { ca_cert: read('server/ca.pem'), client_cert: read('client/cert.pem'), client_key: read('client/key.pem') }
-}
-
 /**
  * Sablier only puts a sandbox to sleep once it has a session, and only an HTTP request through
  * the sandbox router opens one. Opened here after every start, in the background, so a sandbox
@@ -186,70 +165,10 @@ export function daemonJson(hostDomain: string, runtimeDaemonJson: Record<string,
 }
 
 
-/** Sandbox dir with a compose file but no containers = deep sleep. Template info comes from the compose labels. */
-function deepSleepMeta(name: string): SandboxMeta | null {
-  if (!SANDBOX_NAME.test(name)) return null
-  const composePath = `${dirOf(name)}/docker-compose.yml`
-  if (!fs.existsSync(composePath)) return null
-  let labels: Record<string, string> = {}
-  try {
-    const compose = parseComposeText(fs.readFileSync(composePath, 'utf8')) as { services?: { sandbox?: { labels?: Record<string, string> } } } | null
-    labels = compose?.services?.sandbox?.labels ?? {}
-  } catch { /* unreadable compose: report without template info */ }
-  return { name, template: readLabel(labels, 'template') ?? '', runtime: readLabel(labels, 'runtime') ?? '', compose: readLabel(labels, 'compose') === 'edited' ? 'edited' : 'template', ssh: readLabel(labels, 'ssh') === 'true', owner: readLabel(labels, 'owner') ?? 'admin', status: 'deep_sleep', container_id: '', created_at: readLabel(labels, 'created_at') ?? '', ...metaCapabilities(labels) }
-}
-
-function deepSleepingSandboxes(live: SandboxMeta[]): SandboxMeta[] {
-  const liveNames = new Set(live.map(s => s.name))
-  return listSandboxDirs().map(e => e.name)
-    .filter(n => !liveNames.has(n))
-    .map(deepSleepMeta)
-    .filter((m): m is SandboxMeta => m !== null)
-}
-
-/**
- * Raw (unprefixed) names of every sandbox that currently exists, live or
- * deep-sleeping (URLs are built from the raw name), so createSandbox can check
- * a new raw name against them.
- */
-function existingRawNames(containers: SandboxMeta[]): Set<string> {
-  const names = new Set<string>()
-  const add = (n: string) => { const raw = rawNameOf(n); if (raw) names.add(raw) }
-  for (const c of containers) add(c.name)
-  for (const e of listSandboxDirs()) add(e.name)
-  return names
-}
-
-/**
- * Traefik's sandbox router is HostRegexp(`^${raw_name}-[a-z0-9-]+[.]domain$`),
- * and Traefik prefers the longer/more specific rule. So if raw name R is a
- * strict prefix of an existing raw name E (or vice versa) followed by '-',
- * one sandbox's router would also match the other's hosts and hijack its
- * traffic. Returns the conflicting existing raw name, or null if none.
- */
-function conflictingRawName(rawName: string, existingNames: Set<string>): string | null {
-  for (const e of existingNames) {
-    if (e === rawName) continue
-    if (rawName.startsWith(`${e}-`) || e.startsWith(`${rawName}-`)) return e
-  }
-  return null
-}
-
-/**
- * The apps of a sandbox that is not running, for its details and the list: only a running sandbox has a tunnel
- * to ask (a stopped one's frps host does not resolve: seconds of DNS timeout). The apps it had when it last ran,
- * or (never seen running) those of the inner compose file; opening one wakes the sandbox.
- */
-function offlineApps(meta: SandboxMeta): Array<{ host: string; service: string }> {
-  const innerProject = () => { try { return loadTemplate(meta.template).inner_project_name } catch { return undefined } }
-  return rememberedApps(meta.name)?.map(l => ({ host: l.url, service: l.service }))
-    ?? appEntriesOffline(meta.name, dirOf(meta.name), appsDomain(), innerProject)
-}
-
 /** restartSandbox, within its start claim (own: null when another start holds it). */
 async function restartWithClaim(name: string, own: StartClaim | null): Promise<void> {
   refuseIfRemoving(name)
-  const sandbox = await sandboxService.getSandbox(name)
+  const sandbox = await sandboxService.getSandbox(SELF, name)
   // Restarting a stopped sandbox wakes it: within the owner's limits, like any wake
   if (sandbox.status !== 'running') { await sandboxService.startSandbox(name, own ? { claim: own } : {}); return }
   assertNotHeld(`${dirOf(name)}/docker-compose.yml`) // before it is stopped
@@ -268,14 +187,10 @@ async function restartWithClaim(name: string, own: StartClaim | null): Promise<v
 }
 
 export const sandboxService = {
-  /** A free name for a new sandbox nobody named (sandboxNames.ts): no sandbox has it or conflicts with it, and it
-   *  would not take one of Purgatorium's own addresses. Null when none was found. From the sandbox directories only
-   *  (a directory listing): asking Docker about every container took 10-20 s on a busy server; the create checks the
-   *  containers again, and a create without a name draws another one on a clash. */
-  async suggestName(): Promise<string | null> {
-    const rawNames = existingRawNames([])
-    const grants = allGrants().map(g => g.grant)
-    return generateSandboxName(raw => !rawNames.has(raw) && !conflictingRawName(raw, rawNames) && !ownHostTaken(raw) && !nameTakenByGrant(raw, grants))
+  // What the web shows of the sandboxes: sandboxView.ts
+  suggestName, listSandboxes, listSandboxStates, getSandbox,
+  async refreshStatus(caller: Caller, name: string): Promise<SandboxInfo> {
+    return this.getSandbox(caller, name)
   },
 
   /** Creates a sandbox; while it does, a request to its address waits instead of starting it (wake.ts). */
@@ -534,57 +449,10 @@ export const sandboxService = {
     }
   },
 
-  /** The sandboxes `only` lets through (all without it), each with its app links: the running ones are asked, so
-   * filter here, not afterwards (a user's list asks their own sandboxes, not every one on the server). */
-  async listSandboxes(only: (meta: SandboxMeta) => boolean = () => true): Promise<Array<SandboxMeta & { tunnel_urls: string[]; apps_stale?: true; starting?: true }>> {
-    const live = await listManagedContainers()
-    const running = await Promise.all(
-      live.filter(only).map(async meta => {
-        if (!fs.existsSync(`${dirOf(meta.name)}/frps.toml`)) return { ...meta, tunnel_urls: [] }
-        if (meta.status !== 'running') return { ...meta, tunnel_urls: offlineApps(meta).map(e => e.host) }
-        const [{ links, stale }, starting] = await Promise.all([appLinksForView(meta.name), justStarted(meta.name)])
-        return { ...meta, tunnel_urls: links.map(l => l.url), ...(stale ? { apps_stale: true as const } : {}), ...(starting ? { starting: true as const } : {}) }
-      })
-    )
-    const all = [...running, ...deepSleepingSandboxes(live).filter(only).map(meta => ({ ...meta, tunnel_urls: fs.existsSync(`${dirOf(meta.name)}/frps.toml`) ? offlineApps(meta).map(e => e.host) : [] }))]
-    // Being created: its directory comes before its containers (deep sleep), its containers before they run (asleep)
-    return all.map(s => isCreating(s.name) ? { ...s, status: 'creating' } : s)
-  },
-
-  /** Every sandbox with its state and owner, without asking the running ones for their apps (as listSandboxes does):
-   * what counting for the quota needs, cheap however many sandboxes run. */
-  async listSandboxStates(): Promise<SandboxMeta[]> {
-    const live = await listManagedContainers()
-    return [...live, ...deepSleepingSandboxes(live)].map(s => isCreating(s.name) ? { ...s, status: 'creating' } : s)
-  },
-
-  async getSandbox(name: string): Promise<SandboxInfo> {
-    const containers = await listManagedContainers()
-    const meta = containers.find(c => c.name === name) ?? deepSleepMeta(name)
-    if (!meta) throw new Error(`Sandbox not found: ${name}`)
-    const certs = readClientCerts(name)
-    const hasFrps = fs.existsSync(`${dirOf(name)}/frps.toml`)
-    const offline = hasFrps && meta.status !== 'running' ? offlineApps(meta) : []
-    const view = hasFrps && meta.status === 'running' ? await appLinksForView(name) : null
-    const starting = meta.status === 'running' && await justStarted(name)
-    const tunnel_urls = !hasFrps ? []
-      : view ? view.links.map(l => l.url)
-      : offline.map(e => e.host)
-    const extras = fs.existsSync(`${dirOf(name)}/extras.json`)
-      ? JSON.parse(fs.readFileSync(`${dirOf(name)}/extras.json`, 'utf8')) as Record<string, string>
-      : {}
-    const createdIn = createdInMs(dirOf(name))
-    return { ...meta, ...certs, tunnel_urls, ...(view?.stale ? { apps_stale: true as const } : {}), ...(starting ? { starting: true as const } : {}), extras, ...(createdIn !== undefined ? { created_in_ms: createdIn } : {}), ...(offline.length ? { app_services: Object.fromEntries(offline.map(e => [e.host, e.service])) } : {}) }
-  },
-
-  async refreshStatus(name: string): Promise<SandboxInfo> {
-    return this.getSandbox(name)
-  },
-
   /** heldSince: the stop of the hold of that time, not one on purpose: it does nothing once that is over. */
   async stopSandbox(name: string, heldSince?: string): Promise<void> {
     if (heldSince === undefined) resumeDone(name)
-    await this.getSandbox(name)
+    await this.getSandbox(SELF, name)
     // The session probe of its last start must not reach its router once it is stopped: Sablier would start it again
     await cancelSablierPrime(name)
     try {
@@ -611,19 +479,21 @@ export const sandboxService = {
     const own = opts.claim ? null : claimStart(name)
     try {
       refuseIfRemoving(name)
-      const sandbox = await this.getSandbox(name)
       const composePath = `${dirOf(name)}/docker-compose.yml`
+      // Asked before its status is: a start that ends in between would leave it not running, and nothing under way
+      const comingBack = startUnderWay(composePath)
+      const sandbox = await this.getSandbox(SELF, name)
       // Locked: as soon as it does not run, also before the watch has seen that (lockWatch.ts)
       const lock = sandbox.status === 'running' ? null : lockOf(name)
       // Only down for a moment (a backup, a restart, its container being made anew): it runs on after that
-      const back = lock && !lock.asleep && (holdOf(name)?.wasRunning || startUnderWay(composePath) || (!own && !opts.claim))
+      const back = lock && !lock.asleep && (holdOf(name)?.wasRunning || comingBack || startUnderWay(composePath) || (!own && !opts.claim))
       if (lock && !back) throw new LockedError(name, lock)
       assertNotHeld(composePath)
       // Running: a stopped one of its containers (its gateway too) starts, with Envoy's file as its rules say now
       if (sandbox.status === 'running') { await envoyBeforeStart(name); await composeStart(composePath); openSleepSession(name); return 'running' }
       own?.setFrom(sandbox.status === 'deep_sleep' ? 'deep_sleep' : 'asleep')
       if (opts.sleep) {
-        const other = opts.sleep === name ? null : await this.getSandbox(opts.sleep).catch(() => null)
+        const other = opts.sleep === name ? null : await this.getSandbox(SELF, opts.sleep).catch(() => null)
         if (!other || other.owner !== sandbox.owner || other.status !== 'running' || holdOf(opts.sleep)) {
           throw Object.assign(new Error(`${opts.sleep} is not another running sandbox of the same owner`), { code: 'BAD_SWAP' })
         }
@@ -649,7 +519,7 @@ export const sandboxService = {
     const own = claimStart(name)
     try {
       refuseIfRemoving(name)
-      await startContainers(name, (await this.getSandbox(name)).status)
+      await startContainers(name, (await this.getSandbox(SELF, name)).status)
       markWoken(name)
       openSleepSession(name)
     } finally { own?.release() }

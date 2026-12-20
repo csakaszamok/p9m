@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 const G = 1024 ** 3
-vi.mock('../../../services/sandbox', () => ({ sandboxService: { getSandbox: vi.fn(async (n: string) => ({ name: n, owner: 'u@example.com', status: 'running' })) } }))
+vi.mock('../../../services/sandbox', () => ({ sandboxService: { getSandbox: vi.fn(async (_caller: unknown, n: string) => ({ name: n, owner: 'u@example.com', status: 'running' })) } }))
 vi.mock('../../../services/sleepSettings', async orig => ({
   ...(await orig<object>()),
   updateSleepSettings: vi.fn(async () => ({ idle_timeout: '30m', deep_sleep_after: '7d' })),

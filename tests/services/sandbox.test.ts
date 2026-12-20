@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { sandboxMeta } from '../helpers/sandboxMeta'
 
+const ADMIN = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
+
 vi.mock('../../services/docker', () => ({
   listManagedContainers: vi.fn().mockResolvedValue([]),
   resolveHostSandboxesDir: vi.fn().mockResolvedValue('/host/opt/sandboxes'),
@@ -8,12 +10,13 @@ vi.mock('../../services/docker', () => ({
   getContainerStatus: vi.fn().mockResolvedValue('running'),
   engineApiVersion: vi.fn().mockResolvedValue('1.48'),
   execRun: vi.fn(),
-  justStarted: vi.fn().mockResolvedValue(false),
+  listedSandboxState: vi.fn(async () => null),
   dockerSubnets: vi.fn(async () => [])
 }))
 
 vi.mock('../../services/compose', () => ({
   composeUp: vi.fn().mockResolvedValue(undefined),
+  startUnderWay: vi.fn(() => false),
   composeUpInner: vi.fn().mockResolvedValue(undefined),
   composeStop: vi.fn().mockResolvedValue(undefined),
   composeStart: vi.fn().mockResolvedValue(undefined),
@@ -1218,7 +1221,7 @@ describe('archiveSandbox', () => {
       return realRead(p as string, opts as BufferEncoding)
     }) as typeof fs.readFileSync)
     try {
-      expect(await sandboxService.getSandbox(name)).toMatchObject({ name, status: 'exited', ca_cert: '', client_cert: '', client_key: '' })
+      expect(await sandboxService.getSandbox(ADMIN, name)).toMatchObject({ name, status: 'exited', ca_cert: '', client_cert: '', client_key: '' })
     } finally {
       vi.mocked(sandboxDir).mockImplementation(known)
       vi.mocked(fs.readFileSync).mockImplementation(realRead)
@@ -1321,7 +1324,7 @@ describe('deep-sleeping sandboxes in the API', () => {
   })
 
   it('lists a container-less sandbox dir as deep_sleep', async () => {
-    const list = await sandboxService.listSandboxes()
+    const list = await sandboxService.listSandboxes(ADMIN)
     expect(list).toEqual([expect.objectContaining({ name, status: 'deep_sleep', template: 'dind-standard', owner: 'alice@example.com', tunnel_urls: [], docker: true, app_source: 'labels' })])
     expect(list[0]).not.toHaveProperty('apps')
   })
@@ -1333,13 +1336,13 @@ describe('deep-sleeping sandboxes in the API', () => {
     const { listManagedContainers } = await import('../../services/docker')
     vi.mocked(listManagedContainers).mockResolvedValueOnce([{ name: 'p9m-run', status: 'running', owner: 'bob@x', template: 't', runtime: 'dind', compose: 'template', ssh: false, container_id: 'c', created_at: '' }] as never)
     vi.mocked(appLinks).mockClear()
-    const states = await sandboxService.listSandboxStates()
+    const states = await sandboxService.listSandboxStates(ADMIN)
     expect(states.map(s => [s.name, s.status, s.owner])).toEqual([['p9m-run', 'running', 'bob@x'], [name, 'deep_sleep', 'alice@example.com']])
     expect(appLinks).not.toHaveBeenCalled()
   })
 
   it('returns deep_sleep details for such a sandbox', async () => {
-    const info = await sandboxService.getSandbox(name)
+    const info = await sandboxService.getSandbox(ADMIN, name)
     expect(info.status).toBe('deep_sleep')
     expect(info.created_in_ms).toBe(42400)
     expect(info.tunnel_urls).toEqual([])
@@ -1382,8 +1385,8 @@ describe('tunnel URLs only for running sandboxes', () => {
   afterEach(() => { vi.mocked(fs.existsSync).mockImplementation(realExists) })
 
   it('does not query frps for an asleep sandbox in details or the list', async () => {
-    expect((await sandboxService.getSandbox(name)).tunnel_urls).toEqual([])
-    expect((await sandboxService.listSandboxes()).find(s => s.name === name)?.tunnel_urls).toEqual([])
+    expect((await sandboxService.getSandbox(ADMIN, name)).tunnel_urls).toEqual([])
+    expect((await sandboxService.listSandboxes(ADMIN)).find(s => s.name === name)?.tunnel_urls).toEqual([])
     expect(mockFetch).not.toHaveBeenCalled()
   })
 
@@ -1394,11 +1397,11 @@ describe('tunnel URLs only for running sandboxes', () => {
     vi.mocked(fs.readFileSync).mockImplementation(((p: fs.PathOrFileDescriptor, o?: unknown) =>
       String(p) === `/opt/sandboxes/admin/${name}/apps.json` ? JSON.stringify(apps) : realRead(p, o as never)) as typeof fs.readFileSync)
     try {
-      const info = await sandboxService.getSandbox(name)
+      const info = await sandboxService.getSandbox(ADMIN, name)
       expect(info.tunnel_urls).toEqual(['asleep1-inner-web-port8080.lvh.me', 'asleep1-portainer.lvh.me'])
       expect(info.app_services).toEqual({ 'asleep1-inner-web-port8080.lvh.me': 'web', 'asleep1-portainer.lvh.me': 'portainer' })
       // The list too (list_sandboxes for an agent): the same apps, not none
-      expect((await sandboxService.listSandboxes()).find(s => s.name === name)?.tunnel_urls).toEqual(['asleep1-inner-web-port8080.lvh.me', 'asleep1-portainer.lvh.me'])
+      expect((await sandboxService.listSandboxes(ADMIN)).find(s => s.name === name)?.tunnel_urls).toEqual(['asleep1-inner-web-port8080.lvh.me', 'asleep1-portainer.lvh.me'])
       expect(mockFetch).not.toHaveBeenCalled()
     } finally { vi.mocked(fs.readFileSync).mockImplementation(realRead) }
   })
@@ -1538,7 +1541,7 @@ describe('startSandbox and the limits', () => {
 
   it('swap: puts the named running sandbox of the same owner to sleep first, then wakes this one', async () => {
     const spy = vi.spyOn(sandboxService, 'getSandbox')
-    spy.mockImplementation(async (n: string) => ({ name: n, owner: 'u@x', status: n === 'p9m-shop' ? 'running' : 'exited' }) as never)
+    spy.mockImplementation(async (_caller: unknown, n: string) => ({ name: n, owner: 'u@x', status: n === 'p9m-shop' ? 'running' : 'exited' }) as never)
     await sandboxService.startSandbox('p9m-x', { sleep: 'p9m-shop' })
     expect(composeStop).toHaveBeenCalledWith('/opt/sandboxes/admin/p9m-shop/docker-compose.yml', undefined) // on purpose: no hold's
     expect(composeStart).toHaveBeenCalledWith('/opt/sandboxes/admin/p9m-x/docker-compose.yml')
@@ -1590,7 +1593,7 @@ describe('startSandbox and the limits', () => {
 
   it("swap refused, nothing put to sleep: itself, not running, or someone else's", async () => {
     const spy = vi.spyOn(sandboxService, 'getSandbox')
-    spy.mockImplementation(async (n: string) => ({ name: n, owner: n === 'p9m-theirs' ? 'v@x' : 'u@x', status: n === 'p9m-idle' ? 'exited' : n === 'p9m-x' ? 'exited' : 'running' }) as never)
+    spy.mockImplementation(async (_caller: unknown, n: string) => ({ name: n, owner: n === 'p9m-theirs' ? 'v@x' : 'u@x', status: n === 'p9m-idle' ? 'exited' : n === 'p9m-x' ? 'exited' : 'running' }) as never)
     for (const sleep of ['p9m-x', 'p9m-idle', 'p9m-theirs']) {
       await expect(sandboxService.startSandbox('p9m-x', { sleep })).rejects.toMatchObject({ code: 'BAD_SWAP' })
     }
@@ -1629,7 +1632,7 @@ describe('final review fixes: restart, wake timing, swap order', () => {
   it('a swap reserves first, counting the one to sleep as gone: still over the limit → nothing put to sleep', async () => {
     const { reserveWake } = await import('../../services/quota')
     const spy = vi.spyOn(sandboxService, 'getSandbox')
-    spy.mockImplementation(async (n: string) => ({ name: n, owner: 'u@x', status: n === 'p9m-shop' ? 'running' : 'exited' }) as never)
+    spy.mockImplementation(async (_caller: unknown, n: string) => ({ name: n, owner: 'u@x', status: n === 'p9m-shop' ? 'running' : 'exited' }) as never)
     slot = { ok: false, refusal }
     await expect(sandboxService.startSandbox('p9m-x', { sleep: 'p9m-shop' })).rejects.toMatchObject({ code: 'LIMIT' })
     expect(reserveWake).toHaveBeenLastCalledWith('u@x', 'p9m-x', 'exited', 'p9m-shop')
@@ -1660,7 +1663,7 @@ describe('a sandbox being created', () => {
     ])
     markCreating('p9m-cr1')
     try {
-      const list = await sandboxService.listSandboxes()
+      const list = await sandboxService.listSandboxes(ADMIN)
       expect(list.find(s => s.name === 'p9m-cr1')?.status).toBe('creating')
       expect(list.find(s => s.name === 'p9m-cr2')?.status).toBe('exited')
     } finally { creatingDone('p9m-cr1') }
@@ -1672,7 +1675,7 @@ describe('a sandbox being created', () => {
     ])
     markCreating('p9m-cr3')
     try {
-      expect((await sandboxService.listSandboxStates()).find(s => s.name === 'p9m-cr3')?.status).toBe('creating')
+      expect((await sandboxService.listSandboxStates(ADMIN)).find(s => s.name === 'p9m-cr3')?.status).toBe('creating')
     } finally { creatingDone('p9m-cr3') }
   })
 })

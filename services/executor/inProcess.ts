@@ -1,4 +1,5 @@
 import { hostOps } from './inProcess/host'
+import { readOps } from './inProcess/reads'
 import type { Executor, Handler, OpName } from './ops'
 
 /** A refusal of the executor itself: its HTTP status, and the rule it broke (never a value it was given). */
@@ -12,7 +13,7 @@ export class ExecutorError extends Error {
 type Handlers = { [K in OpName]?: Handler<K> }
 
 /** What each operation does. Every handler imports what it needs when it is called (await import). */
-export const inProcessOps: Handlers = { ...hostOps }
+export const inProcessOps: Handlers = { ...hostOps, ...readOps }
 
 const notWired = (what: string) => new ExecutorError(501, `not wired: ${what}`)
 

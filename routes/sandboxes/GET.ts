@@ -3,8 +3,7 @@ import { visibleSandboxes } from '../../services/access'
 import { sleepTimesMany } from '../../services/sleepTimes'
 import { sleepSettingsOf } from '../../services/sleepSettings'
 import { limitsOf } from '../../services/resourceSettings'
-import { usageOf } from '../../services/usageSampler'
-import { diskOf } from '../../services/diskUsage'
+import { executor } from '../../services/executor'
 import { backupConfig } from '../../services/backup/config'
 import { backupBrief, saidFor } from '../../services/backup/view'
 import { lockView } from '../../services/lock'
@@ -28,10 +27,12 @@ export default audited('GET sandboxes', async (req: Request): Promise<Response> 
   if (p instanceof Response) return p
   const rows = await visibleSandboxes(p)
   const times = await sleepTimesMany(rows.map(s => s.name))
+  const names = rows.map(s => s.name)
+  const [usage, disk] = await Promise.all([executor().call(p, 'sandbox.usage', { names }), executor().call(p, 'sandbox.disk', { names })])
   // Backups off on the server: no field at all
   const config = backupConfig(), said = config && saidFor(p, config)
   const locked = (name: string) => { const lock = lockView(name, p); return lock ? { locked: lock } : {} }
   const egress = (name: string) => { const e = egressBrief(name); return e ? { egress: e } : {} }
   const wake = (name: string) => { const w = wakeTimesOf(name); return w ? { wake_s: w } : {} }
-  return Response.json(rows.map(s => ({ ...s, ...locked(s.name), ...egress(s.name), ...wake(s.name), ...times.get(s.name), idle_timeout: sleepSettingsOf(s.name).idle_timeout ?? null, limits: limitsOf(s.name), disk: diskOf(s.name), usage: s.status === 'running' ? usageOf(s.name) : null, ...(said ? { backup: backupBrief(s.name, said) } : {}) })))
+  return Response.json(rows.map(s => ({ ...s, ...locked(s.name), ...egress(s.name), ...wake(s.name), ...times.get(s.name), idle_timeout: sleepSettingsOf(s.name).idle_timeout ?? null, limits: limitsOf(s.name), disk: disk[s.name], usage: s.status === 'running' ? usage[s.name] : null, ...(said ? { backup: backupBrief(s.name, said) } : {}) })))
 })

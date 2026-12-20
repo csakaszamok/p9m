@@ -2,6 +2,7 @@
 // is online, and frps answers 404 for an app whose port does not answer yet (Redmine takes a minute): the waiting
 // page asks this before it opens the address, so it does not open onto that 404.
 import type { AppLink } from './appLinks'
+import { executor, systemCaller } from './executor'
 import { rawNameOf } from './naming'
 
 export interface AppReadyDeps {
@@ -32,7 +33,7 @@ export async function appReady(host: string, deps: AppReadyDeps = defaults()): P
 function defaults(): AppReadyDeps {
   return {
     find: async host => (await import('./wake')).findSandboxDirByHost(host),
-    running: async name => (await (await import('./docker')).listManagedContainers()).some(c => c.name === name && c.status === 'running'),
+    running: async name => (await executor().call(systemCaller('access'), 'sandboxes.list', { name })).some(c => c.status === 'running'),
     links: async name => (await import('./appLinks')).appLinks(name),
     remembered: async name => (await import('./appLinks')).rememberedApps(name),
     probe: async (name, port) => (await import('./appProbe')).probeHttp(name, port),

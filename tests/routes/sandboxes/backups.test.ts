@@ -33,7 +33,7 @@ vi.mock('../../../services/tokens', () => ({
 const rows = vi.hoisted(() => ({ names: [] as Array<{ name: string; owner: string }> }))
 vi.mock('../../../services/sandbox', () => ({
   sandboxService: {
-    listSandboxes: vi.fn(async (only: (s: { name: string; owner: string }) => boolean = () => true) =>
+    listSandboxes: vi.fn(async (_caller: unknown, only: (s: { name: string; owner: string }) => boolean = () => true) =>
       rows.names.map(s => ({ ...s, status: 'exited', template: 't', container_id: 'c', created_at: '', tunnel_urls: [] })).filter(only)),
   },
 }))

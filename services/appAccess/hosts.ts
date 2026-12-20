@@ -1,7 +1,7 @@
 import { findSandboxDirByHost } from '../wake'
 import { listSandboxDirs } from '../sandboxPaths'
 import { rememberedAccess, rememberedAllow, freshAccess, type AccessMap, type AllowMap } from '../appLinks'
-import { getSandboxState } from '../docker'
+import { executor, systemCaller } from '../executor'
 import { mostRestrictive, type Access } from './level'
 import { indexed } from './index'
 import { rawNameOf } from '../naming'
@@ -34,7 +34,7 @@ const defaults: HostDeps = {
     const now = Date.now()
     if (now - (freshAt.get(name) ?? 0) < FRESH_MS) return null
     freshAt.set(name, now)
-    return (await getSandboxState(name).catch(() => null))?.status === 'running' ? freshAccess(name) : null
+    return (await executor().call(systemCaller('access'), 'sandbox.state', { name }).catch(() => null))?.status === 'running' ? freshAccess(name) : null
   },
   env: process.env,
   now: Date.now,

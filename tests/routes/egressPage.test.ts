@@ -28,8 +28,8 @@ const boxes = vi.hoisted(() => ({
 } as Record<string, { name: string; owner: string; runtime: string; status: string; tunnel_urls: string[] }>))
 vi.mock('../../services/sandbox', () => ({
   sandboxService: {
-    getSandbox: vi.fn(async (name: string) => { const b = boxes[name]; if (!b) throw new Error(`Sandbox not found: ${name}`); return b }),
-    listSandboxes: vi.fn(async (f: (s: { name: string; owner: string }) => boolean) => Object.values(boxes).filter(f)),
+    getSandbox: vi.fn(async (_caller: unknown, name: string) => { const b = boxes[name]; if (!b) throw new Error(`Sandbox not found: ${name}`); return b }),
+    listSandboxes: vi.fn(async (_caller: unknown, f: (s: { name: string; owner: string }) => boolean) => Object.values(boxes).filter(f)),
   },
 }))
 vi.mock('../../services/tokens', () => ({

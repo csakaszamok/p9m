@@ -1,3 +1,4 @@
+import { systemCaller } from '../executor'
 import { getSandboxState } from '../docker'
 import { holdOf } from '../hold'
 import { lastRunning } from '../lastRunning'
@@ -148,7 +149,7 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
     now: () => new Date(),
     config: backupConfig,
     restic,
-    sandboxes: () => sandboxService.listSandboxStates(),
+    sandboxes: () => sandboxService.listSandboxStates(systemCaller('backup')),
     container: getSandboxState,
     uploadAhead,
     stoppedBackup,

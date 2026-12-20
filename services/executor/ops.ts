@@ -61,8 +61,10 @@ export interface ExecutorOps {
   'host.webNetworks': { in: None; out: { networks: Record<string, string> } | { noContainer: true } }
 
   // Sandboxes, read
-  'sandboxes.list': { in: None; out: Array<SandboxMeta & { busy?: Busy }> }
-  'sandbox.state': { in: Named; out: (SandboxState & { busy?: Busy }) | null }
+  /** name: only that one (none when there is no such sandbox) */
+  'sandboxes.list': { in: { name?: string }; out: Array<SandboxMeta & { busy?: Busy }> }
+  /** listed: for a list's rows, as the last list showed it: inspected again only when its status changed since */
+  'sandbox.state': { in: Named & { listed?: boolean }; out: (SandboxState & { busy?: Busy }) | null }
   'sandbox.stats': { in: Named; out: DockerStats }
   'sandbox.usage': { in: { names: string[] }; out: Record<string, Usage | null> }
   'sandbox.disk': { in: { names: string[] }; out: Record<string, DiskInfo> }

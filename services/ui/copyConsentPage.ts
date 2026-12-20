@@ -3,6 +3,7 @@ import { escapeHtml } from './layout'
 import { activatePage, messagePage } from './activatePage'
 import { copyConsent, copyHistory, CONSENT_HOURS } from '../copyConsent'
 import { sandboxService } from '../sandbox'
+import { systemCaller } from '../executor'
 import { rawNameOf } from '../naming'
 
 const HEADING = 'Copy this sandbox?'
@@ -10,7 +11,7 @@ const HEADING = 'Copy this sandbox?'
 /** The sandbox, when `sub` is its owner: not the admin, who is the one asking. */
 export async function ownedBy(name: string, sub: string) {
   try {
-    const sandbox = await sandboxService.getSandbox(name)
+    const sandbox = await sandboxService.getSandbox(systemCaller('access'), name)
     return sandbox.owner === sub ? sandbox : null
   } catch { return null }
 }
