@@ -3,11 +3,11 @@ import { listSandboxDirs } from '../sandboxPaths'
 import { isAddress, parseTarget, type Target } from './addresses'
 import { neverBroken, pingAddressOk, type Entry } from './decide'
 import { applyMode, egressOffWhy, egressStatus, gatewayOf, type EgressStatus } from './gateways'
-import { ask, cleanReason, dropAllowed, hide, needsAdminIn, onNeverList, waitingOf, type Waiting } from './seen'
+import { ask, cleanReason, dropAllowed, hide, needsAdminIn, onNeverList, onlyWas, waitAgain, waitingOf, type Waiting } from './seen'
 import { requestAllowance } from './audit'
 import { pingChanged, pingSettingsChanged } from './ping'
 import { fixedNever, policyOf, settings, settingsProblem, writeSettings } from './settings'
-import { stateOf, writeState, type EgressState } from './state'
+import { cachedState, stateOf, writeState, type EgressState } from './state'
 
 /**
  * What the egress routes do. Every check comes before anything is written; who may call which is the routes' (only a
@@ -110,6 +110,31 @@ function readablePolicy(name: string) {
 const live = (entries: Entry[], now: number) => entries.filter(e => e.until === undefined || Date.parse(e.until) > now)
 
 /**
+ * The entries whose time is over leave the sandbox's rules, and their addresses wait again (not a ping entry: what it
+ * let out shows among the dropped). In the sandbox's queue, before anything else writes the rules (writeState leaves
+ * such entries out without a word).
+ */
+function dropExpired(name: string): void {
+  const now = Date.now()
+  // A look without a copy first: this is asked of every sandbox, and hardly ever finds one
+  if (!cachedState(name)?.entries.some(e => e.until !== undefined && Date.parse(e.until) <= now)) return
+  const state = stateOf(name)!
+  const over = state.entries.filter(e => e.until !== undefined && Date.parse(e.until) <= now)
+  writeState(name, { ...state, entries: state.entries.filter(e => !over.includes(e)) })
+  for (const e of over) if (!e.ping) waitAgain(name, e, 'expired')
+}
+
+/** Every sandbox's, to be called every 20 seconds. A damaged settings file stops it until it is fixed. Never rejects. */
+export async function expireEntries(): Promise<void> {
+  if (settingsProblem()) return
+  for (const { name } of listSandboxDirs()) {
+    try { await serial(name, () => dropExpired(name)) } catch (err) {
+      console.error(`[egress] ${name}: entries whose time is over could not be taken out (${messageOf(err)}); they allow nothing`)
+    }
+  }
+}
+
+/**
  * POST entries: {entries: [{host, port?} or {host, ping: true}], for?: '1h'}. An owner's entry never replaces an
  * admin's: both stay. Ping only an admin allows, never to a private address (the gateway is then told, ping.ts).
  */
@@ -123,6 +148,7 @@ export async function allow(name: string, who: Who, body: Record<string, unknown
   const role: Entry['role'] = who.role === 'admin' ? 'admin' : 'user'
   await serial(name, () => {
     settingsReadable(who.role === 'admin')
+    dropExpired(name)
     const state = filteredState(name)
     const p = readablePolicy(name)
     for (const t of targets) {
@@ -138,23 +164,28 @@ export async function allow(name: string, who: Who, body: Record<string, unknown
     const entries = [...kept, ...targets.map(t => ({ host: t.host, ...(t.port !== undefined ? { port: t.port } : {}), ...(t.ping ? { ping: true as const } : {}), by: who.sub, role, at, ...(until ? { until } : {}) }))]
     if (entries.length > PER_SANDBOX) throw new EgressError(400, `At most ${PER_SANDBOX} entries in a sandbox: remove some first`)
     writeState(name, { ...state, entries })
-    dropAllowed(name)
+    dropAllowed(name, targets.filter(t => !t.ping).map(t => t.host))
     addAuditDetail({ entries: counted(targets.map(text)), ...(until ? { for: '1h' } : {}) })
   })
   if (pings) void pingChanged(name)
 }
 
-/** DELETE entries: {host, port?} or {host, ping: true}. The owner removes their own entry; an admin's only an admin. */
+/**
+ * DELETE entries: {host, port?} or {host, ping: true}. The owner removes their own entry; an admin's only an admin.
+ * Its address then waits again (waitAgain), unless something else allows it.
+ */
 export async function remove(name: string, who: Who, body: Record<string, unknown>): Promise<void> {
   const t = wantOf(body)
   await serial(name, () => {
     settingsReadable(who.role === 'admin')
+    dropExpired(name)
     const state = filteredState(name)
     const same = state.entries.filter(e => sameEntry(e, t))
     if (!same.length) throw new EgressError(404, `No such entry: ${text(t)}`)
     const gone = who.role === 'admin' ? same : same.filter(e => e.role !== 'admin')
     if (!gone.length) throw new EgressError(403, 'An admin made this entry: only an admin removes it')
     writeState(name, { ...state, entries: state.entries.filter(e => !gone.includes(e)) })
+    if (!t.ping) waitAgain(name, t, 'removed')
     addAuditDetail({ host: text(t) })
   })
   if (t.ping) void pingChanged(name)
@@ -188,6 +219,7 @@ export async function setMode(name: string, who: Who, body: Record<string, unkno
   if (body.private_open !== undefined && who.role !== 'admin') throw new EgressError(403, 'Only an admin sets private open')
   return serial(name, async () => {
     settingsReadable(who.role === 'admin')
+    dropExpired(name)
     const state = filteredState(name)
     const mode = (body.mode as EgressState['mode'] | undefined) ?? state.mode
     if (mode === 'monitor' && state.mode !== 'monitor' && who.role !== 'admin' && !settings().ownersMayMonitor) throw new EgressError(403, 'Only an admin switches this sandbox to monitor mode')
@@ -311,7 +343,7 @@ const WAITING_SHOWN = 1000
 /** What only an admin can open, from every sandbox: the newest 1000; more: there are others. */
 export function waitingForAdmin(): { waiting: Array<Waiting & { sandbox: string; owner: string }>; more: boolean } {
   const all = listSandboxDirs()
-    .flatMap(e => waitingOf(e.name).filter(w => w.needs === 'admin').map(w => ({ sandbox: e.name, owner: e.owner, ...w })))
+    .flatMap(e => waitingOf(e.name).filter(w => w.needs === 'admin' && !onlyWas(w)).map(w => ({ sandbox: e.name, owner: e.owner, ...w })))
     .sort((a, b) => b.last.localeCompare(a.last))
   return { waiting: all.slice(0, WAITING_SHOWN), more: all.length > WAITING_SHOWN }
 }

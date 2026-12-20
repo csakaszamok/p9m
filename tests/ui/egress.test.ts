@@ -82,10 +82,10 @@ describe('the Outgoing tab, as the spec sketches it', () => {
     expect(lineOf(html, 'registry.example.org')).not.toContain('undefined')
     expect(lineOf(html, '10.2.0.15')).toContain('10.2.0.15:5432')
   })
-  it("Allow on a name without a port: the dialog has a port field, empty for 80 and 443; with a port: none to fill", () => {
+  it("Allow on a name without a port: the dialog asks for the port, 443 chosen; with a port: none to fill", () => {
     const free = E.allowDialog({ host: 'registry.example.org' })
-    expect(free).toMatch(/<input[^>]*name="port"[^>]*placeholder="80 and 443"/)
-    expect(free).toMatch(/<input[^>]*name="port"[^>]*value=""/)
+    expect([...free.matchAll(/name="port" value="(\w+)"( checked)?/g)].map(m => m[1] + (m[2] ?? ''))).toEqual(['443 checked', '80', 'both', 'other'])
+    expect(E.allowDialog(null)).toMatch(/name="port" value="443" checked/)
     expect(free).toContain('registry.example.org')
     const fixed = E.allowDialog({ host: '10.2.0.15', port: 5432 })
     expect(fixed).not.toMatch(/name="port"[^>]*type="number"|type="number"[^>]*name="port"/)
@@ -111,9 +111,15 @@ describe('the Outgoing tab, as the spec sketches it', () => {
     expect(pub).not.toContain('data-confirm')
   })
   it('the dialog\'s fields read back as the entry POST sends', () => {
-    expect(E.allowBody({ host: 'registry.example.org', port: '', for: '' })).toEqual({ entries: [{ host: 'registry.example.org' }] })
+    expect(E.allowBody({ host: 'registry.example.org', port: '443', port_other: '', for: '' })).toEqual({ entries: [{ host: 'registry.example.org', port: 443 }] })
+    expect(E.allowBody({ host: 'registry.example.org', port: '', for: '' })).toEqual({ entries: [{ host: 'registry.example.org', port: 443 }] })
+    expect(E.allowBody({ host: 'registry.example.org', port: '80', port_other: '' })).toEqual({ entries: [{ host: 'registry.example.org', port: 80 }] })
+    expect(E.allowBody({ host: 'registry.example.org', port: 'both', port_other: '' })).toEqual({ entries: [{ host: 'registry.example.org' }] })
+    expect(E.allowBody({ host: 'registry.example.org', port: 'other', port_other: '8443' })).toEqual({ entries: [{ host: 'registry.example.org', port: 8443 }] })
+    expect(E.allowBody({ host: 'registry.example.org', port: '443', port_other: '8443' })).toEqual({ entries: [{ host: 'registry.example.org', port: 8443 }] })
+    expect(E.allowBody({ host: 'registry.example.org', port: 'other', port_other: '' })).toEqual({ error: 'The port is a number from 1 to 65535' })
     expect(E.allowBody({ host: ' a.test ', port: '8443', for: '1h' })).toEqual({ entries: [{ host: 'a.test', port: 8443 }], for: '1h' })
-    expect(E.allowBody({ host: 'a.test', port: 'x' })).toEqual({ error: 'The port is a number from 1 to 65535, or empty for 80 and 443' })
+    expect(E.allowBody({ host: 'a.test', port: 'x' })).toEqual({ error: 'The port is a number from 1 to 65535' })
     expect(E.allowBody({ host: '  ', port: '' })).toEqual({ error: 'Give a name, an address or a range' })
   })
   it('a folded line shows its count and how many names, and no Allow', () => {
@@ -168,7 +174,8 @@ describe('the Outgoing tab, as the spec sketches it', () => {
     expect(E.allowDialog(null)).not.toContain('name="ping"')
     expect(E.allowDialog({ host: 'a.test' }, { admin: true })).not.toContain('name="ping"')
     expect(E.allowBody({ host: 'Prog.hu', port: '', ping: 'true', for: '1h' })).toEqual({ entries: [{ host: 'Prog.hu', ping: true }], for: '1h' })
-    expect(E.allowBody({ host: 'prog.hu', port: '443', ping: 'true' })).toEqual({ error: 'Ping has no port: leave the port empty' })
+    expect(E.allowBody({ host: 'prog.hu', port: '443', ping: 'true' })).toEqual({ entries: [{ host: 'prog.hu', ping: true }] })
+    expect(E.allowBody({ host: 'prog.hu', port: 'other', port_other: '8443', ping: 'true' })).toEqual({ error: 'Ping has no port: leave the port empty' })
   })
   it('the base list: its size, on or off, the entries to show, a switch', () => {
     const html = tab(view())
@@ -295,10 +302,16 @@ describe('the Outgoing tab, as the spec sketches it', () => {
 })
 
 describe('a refused name lookup on the waiting list', () => {
-  it('a name without a port says what allowing it lets out: connections on 80 and 443, not ping', () => {
+  it('a line that was an entry says so', () => {
+    const line = (was: string) => plain(lineOf(tab(view({ waiting: [{ host: 'old.example', port: 443, count: 0, first: at(1), last: at(1), needs: 'owner', was }] })), 'old.example'))
+    expect(line('removed')).toContain('removed: it was allowed before')
+    expect(line('expired')).toContain('its hour is over: it was allowed before')
+    expect(line('<b>')).not.toContain('allowed before')
+  })
+  it('a name without a port says what allowing it lets out: connections on the port chosen, not ping', () => {
     const lookup = { host: 'prog.hu', count: 4, first: at(60_000), last: at(60_000), needs: 'owner' }
     const line = lineOf(tab(view({ waiting: [lookup, db, folded] })), 'prog.hu')
-    expect(line).toContain('name lookup refused: allowing it lets connections to prog.hu on ports 80 and 443 out')
+    expect(line).toContain('name lookup refused: allowing it lets connections to prog.hu out, on the port you choose')
     expect(acts(line)).toEqual(['allow', 'hour', 'refuse'])
   })
   it('not on a line with a port, an address, a folded pattern', () => {
@@ -307,7 +320,7 @@ describe('a refused name lookup on the waiting list', () => {
   })
   it('the name comes out escaped', () => {
     const html = tab(view({ waiting: [{ host: HOSTILE_HOST, count: 1, first: at(1), last: at(1), needs: 'owner' }] }))
-    expect(html).toContain('connections to a&quot;b&#39;c&lt;d&gt;.test on ports')
+    expect(html).toContain('connections to a&quot;b&#39;c&lt;d&gt;.test out')
     expect(html).not.toContain('<d>')
   })
 })

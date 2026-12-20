@@ -1530,7 +1530,7 @@ async function egressAct(b, name) {
   switch (b.dataset.egressAct) {
     case 'allow': case 'hour': {
       const hour = b.dataset.egressAct === 'hour'
-      // A line with a port opens exactly that; a name asks for the port (empty: 80 and 443). A name refused as private,
+      // A line with a port opens exactly that; a name asks for the port (443 unless another is chosen). A name refused as private,
       // allowed by an admin: through the dialog, which says that the entry opens what the name resolves to
       const privateName = b.dataset.confirm === 'name'
       if (t.port !== undefined && !privateName) return call('POST', '/entries', { entries: [t], ...(hour ? { for: '1h' } : {}) })

@@ -18,9 +18,9 @@ const REASON = 200
 const BODY_MAX = 16 * 1024
 
 /** The tab's words (ui/egress.js), one source for both: why it is not filtered, and what to do about a needs-an-admin line */
-interface TabWords { FILTERED: Record<Exclude<EgressView['filtered'], 'yes'>, string>; ASK_TEXT: string }
+interface TabWords { FILTERED: Record<Exclude<EgressView['filtered'], 'yes'>, string>; ASK_TEXT: string; WAS: Record<NonNullable<Waiting['was']>, string> }
 const words = createRequire(path.join(process.cwd(), 'ui', 'egress.js'))('./egress.js') as TabWords
-export const { FILTERED, ASK_TEXT } = words
+export const { FILTERED, ASK_TEXT, WAS } = words
 
 // Not 404: Traefik puts its own not-found page in place of every 404
 export const notOwner = () => activatePage('<p class="error">Only the owner of this sandbox can see and change its outgoing traffic here.</p>', 403, HEADING)
@@ -38,7 +38,7 @@ function ago(iso: string): string {
 function forms(name: string) {
   const to = (act: string) => `/sandboxes/${encodeURIComponent(name)}/egress-page/${act}`
   const hidden = (t: Target) => `<input type="hidden" name="host" value="${escapeHtml(t.host)}">${t.port === undefined ? '' : `<input type="hidden" name="port" value="${escapeHtml(String(Number(t.port)))}">`}${t.ping ? '<input type="hidden" name="ping" value="true">' : ''}`
-  const port = '<input name="port" type="number" min="1" max="65535" placeholder="80 and 443" aria-label="Port (empty: 80 and 443)">'
+  const port = '<input name="port" type="number" min="1" max="65535" value="443" placeholder="80 and 443" aria-label="Port (empty: 80 and 443)">'
   return {
     allow: (t: Target) => `<form method="post" action="${to('allow')}">${hidden(t)}${t.port === undefined ? port : ''}<button>Allow</button> <button name="for" value="1h">1 hour</button></form>`,
     add: () => `<form method="post" action="${to('allow')}"><input name="host" required maxlength="300" placeholder="api.example.com" aria-label="Name, address or range">${port}<button>Allow</button> <button name="for" value="1h">1 hour</button></form>`,
@@ -54,7 +54,7 @@ function waitingLine(w: Waiting, v: EgressView, f: ReturnType<typeof forms>): st
   const open = w.needs === 'admin' && !v.may.admin
     ? `<p><span class="egress-needs">needs an admin</span> <span class="muted">${escapeHtml(ASK_TEXT)}</span></p>`
     : w.folded === undefined ? f.allow(w) : ''
-  return `<li><code>${escapeHtml(text(w))}</code> ${escapeHtml(String(Number(w.count)))}× · ${ago(w.last)}${folded}${asked}${open}${f.refuse(w)}</li>`
+  return `<li><code>${escapeHtml(text(w))}</code> ${escapeHtml(String(Number(w.count)))}× · ${ago(w.last)}${folded}${w.was ? `<br><span class="muted">${escapeHtml(WAS[w.was])}</span>` : ''}${asked}${open}${f.refuse(w)}</li>`
 }
 
 /** The page: the rules of a sandbox its owner (the session) sees; a note (what was done) or an error above them. */
@@ -79,7 +79,7 @@ export function egressPageBody(name: string, v: EgressView, said: { note?: strin
   return `${top}${mode}
   <h2>Waiting (${v.waiting.length})</h2>${waiting}
   <h2>Allowed here</h2>${entries.length ? `<ul class="egress-list">${entries.join('')}</ul>` : '<p class="muted">Nothing allowed here yet.</p>'}${base}
-  <h2>Allow an address</h2><p class="muted">A name, *.name, an address or range; without a port, 80 and 443.</p>${f.add()}
+  <h2>Allow an address</h2><p class="muted">A name, *.name, an address or range; the port is 443 unless you change it; empty: 80 and 443.</p>${f.add()}
   <h2>Where it talked to, 30 days</h2>${where}`
 }
 
@@ -107,7 +107,7 @@ const PAGE_ACTIONS: Record<'allow' | 'remove' | 'refuse' | 'mode', (name: string
   async remove(name, who, q) {
     const t = targetIn(q)
     await remove(name, who, t)
-    return `Removed: ${said(t)}. Connections open stay open.`
+    return `Removed: ${said(t)}. Connections open stay open.${t.ping === true ? '' : ' It waits again, unless something else allows it.'}`
   },
   async refuse(name, who, q) {
     const t = targetIn(q)

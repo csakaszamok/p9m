@@ -470,6 +470,35 @@ describe('removing and refusing', () => {
     expect((await del(ADMIN, { host: 'Example.org' })).status).toBe(200)
     expect(stateOf('p9m-a')!.entries.map(e => e.host)).toEqual(['admin.example.org'])
   })
+  it('a removed entry waits again, marked, not while an admin entry still allows it; a private one is not on the admin page unasked', async () => {
+    await call(addEntries, 'POST', '/sandboxes/p9m-a/egress/entries', ADMIN, { entries: [{ host: 'both.example.org' }, { host: '10.2.0.15', port: 5432 }] })
+    await call(addEntries, 'POST', '/sandboxes/p9m-a/egress/entries', ALICE, { entries: [{ host: 'both.example.org' }, { host: 'own.example.org', port: 443 }] })
+    await del(ALICE, { host: 'both.example.org' })
+    await del(ALICE, { host: 'own.example.org', port: 443 })
+    expect(seen.waitingOf('p9m-a')).toMatchObject([{ host: 'own.example.org', port: 443, was: 'removed', needs: 'owner' }])
+    await del(ADMIN, { host: '10.2.0.15', port: 5432 })
+    expect(seen.waitingOf('p9m-a')[0]).toMatchObject({ host: '10.2.0.15', was: 'removed', needs: 'admin' })
+    const { waitingForAdmin } = await import('../../services/egress/actions')
+    expect(waitingForAdmin().waiting).toEqual([])
+    await call(addEntries, 'POST', '/sandboxes/p9m-a/egress/entries', ALICE, { entries: [{ host: 'own.example.org', port: 443 }] })
+    expect(seen.waitingOf('p9m-a').map(w => w.host)).toEqual(['10.2.0.15'])
+  })
+  it('an entry whose hour is over leaves the rules and waits again, by the timer or before the next change', async () => {
+    const { expireEntries } = await import('../../services/egress/actions')
+    const { sandboxDir } = await import('../../services/sandboxPaths')
+    const fs = await import('node:fs'), path = await import('node:path')
+    const over = (host: string) => {
+      const s = stateOf('p9m-a')!
+      fs.writeFileSync(path.join(sandboxDir('p9m-a')!, 'egress.json'), JSON.stringify({ ...s, entries: [...s.entries, { host, port: 443, by: 'alice', role: 'user', at: '2026-01-01T00:00:00.000Z', until: '2026-01-01T01:00:00.000Z' }] }))
+    }
+    over('timer.example.org')
+    await expireEntries()
+    expect(stateOf('p9m-a')!.entries).toEqual([])
+    expect(seen.waitingOf('p9m-a')).toMatchObject([{ host: 'timer.example.org', was: 'expired' }])
+    over('change.example.org')
+    await call(addEntries, 'POST', '/sandboxes/p9m-a/egress/entries', ALICE, { entries: [{ host: 'x.example.org' }] })
+    expect(seen.waitingOf('p9m-a')[0]).toMatchObject({ host: 'change.example.org', was: 'expired' })
+  })
   it('no such entry: 404; a body that is not one: 400', async () => {
     expect((await del(ALICE, { host: 'nothing.example.org' })).status).toBe(404)
     expect((await del(ALICE, { host: 'a b' })).status).toBe(400)

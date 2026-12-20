@@ -12,7 +12,9 @@ import { policyOf } from './settings'
  * the addresses its names resolved to. All of it is caused by a program in the sandbox, which may be hostile: every
  * list has a cap, every string a length, and nothing here writes to disk but flushSeen.
  */
-export interface Waiting { host: string; port?: number; count: number; first: string; last: string; needs: 'owner' | 'admin'; asked?: { reason: string; by: 'inside' | 'api'; at: string }; folded?: number }
+/** A line that was an entry: taken away with Remove, or its hour is over */
+export type WasAllowed = 'removed' | 'expired'
+export interface Waiting { host: string; port?: number; count: number; first: string; last: string; needs: 'owner' | 'admin'; asked?: { reason: string; by: 'inside' | 'api'; at: string }; folded?: number; was?: WasAllowed }
 export interface Destination { host: string; port: number; first: string; last: string; connections: number; sent: number; received: number }
 
 const WAITING = 200
@@ -105,7 +107,7 @@ const lastTwo = (host: string): string | null => {
   return labels.length >= 3 ? labels.slice(-2).join('.') : null
 }
 
-const foldable = (w: Waiting) => !w.asked && w.folded === undefined ? lastTwo(w.host) : null
+const foldable = (w: Waiting) => !w.asked && !w.was && w.folded === undefined ? lastTwo(w.host) : null
 
 /** Every change of the waiting list goes through these two, which keep `under` right. Put: as the most recent. */
 function putLine(r: Seen, key: string, w: Waiting): void {
@@ -201,6 +203,7 @@ function waitingFrom(x: Partial<Waiting>, now: number): Waiting | null {
   return {
     host: t.host, ...(t.port !== undefined ? { port: t.port } : {}), count: x.count!, first: notLater(x.first, now), last: notLater(x.last, now), needs: x.needs,
     ...(a ? { asked: { reason: cleanReason(a.reason), by: a.by, at: notLater(a.at, now) } } : {}), ...(x.folded !== undefined ? { folded: x.folded } : {}),
+    ...(x.was === 'removed' || x.was === 'expired' ? { was: x.was } : {}),
   }
 }
 
@@ -422,6 +425,34 @@ export function hide(name: string, t: Target): void {
 }
 
 /**
+ * An entry is gone (removed, or its hour is over): its address waits again, to be allowed or refused, without waiting
+ * for the sandbox to try it. Not when something else still allows it (another entry, the base list, monitor mode), nor
+ * on the never list, which nobody can allow. To be called after the rules were written.
+ */
+export function waitAgain(name: string, t: Target, was: WasAllowed): void {
+  const r = recordOf(name)
+  const tt = target(t)
+  if (!r || !tt) return
+  const policy = policyOf(name)
+  const now = Date.now()
+  if (onNeverList(tt, policy) || targetAllowed(tt, policy, new Date(now), knownOf(r, tt, now))) return
+  const key = keyOf(tt)
+  const at = iso(now)
+  const line: Waiting = r.waiting.get(key) ?? { host: tt.host, ...(tt.port !== undefined ? { port: tt.port } : {}), count: 0, first: at, last: at, needs: 'owner' }
+  // Before the line changes: whether it counts as foldable is read from it
+  dropLine(r, key)
+  delete line.folded
+  if (needsAdminIn(name, tt, policy)) line.needs = 'admin'
+  r.hidden.delete(key)
+  putLine(r, key, { ...line, last: at, was })
+  trimWaiting(r)
+  dirty.add(name)
+}
+
+/** Waits only because its entry is gone: nothing tried it or asked for it since, so no notice and no mark for it. */
+export const onlyWas = (w: Waiting): boolean => w.was !== undefined && w.count === 0 && !w.asked
+
+/**
  * A refused lookup waits as the name alone, without a port (dns.ts): it is answered once an entry names it on any
  * port (decideName), while targetAllowed reads a line without a port as 80 and 443 both, which one entry for
  * prog.hu:443 does not cover. A connection's line always has its port; a pattern or an address is never a lookup.
@@ -430,8 +461,11 @@ function lookupAllowed(t: Target, policy: Policy, now: number): boolean {
   return t.port === undefined && !isAddress(t.host) && !t.host.startsWith('*.') && decideName(t.host, policy, new Date(now))
 }
 
-/** After a change of the rules: the lines they now allow leave the list (a folded line, only when its pattern is allowed). */
-export function dropAllowed(name: string): void {
+/**
+ * After a change of the rules: the lines they now allow leave the list (a folded line, only when its pattern is
+ * allowed). hosts: what was just allowed; a line that was an entry without a port goes when its host is allowed on any.
+ */
+export function dropAllowed(name: string, hosts: string[] = []): void {
   const r = recordOf(name)
   if (!r) return
   const policy = policyOf(name)
@@ -439,14 +473,17 @@ export function dropAllowed(name: string): void {
   let dropped = false
   for (const [k, w] of [...r.waiting]) {
     const t: Target = { host: w.host, ...(w.port !== undefined ? { port: w.port } : {}) }
-    if (targetAllowed(t, policy, new Date(now), knownOf(r, t, now)) || lookupAllowed(t, policy, now)) { dropLine(r, k); dropped = true }
+    const named = w.was ? w.port === undefined && hosts.includes(w.host) : lookupAllowed(t, policy, now)
+    if (named || targetAllowed(t, policy, new Date(now), knownOf(r, t, now))) { dropLine(r, k); dropped = true }
   }
   if (dropped) dirty.add(name)
 }
 
-/** How many lines wait, without copying them (the sandbox list asks for every sandbox). */
+/** How many lines wait for a decision (onlyWas left out), without copying them (the sandbox list asks for every sandbox). */
 export function waitingCount(name: string): number {
-  return recordOf(name)?.waiting.size ?? 0
+  let n = 0
+  for (const w of recordOf(name)?.waiting.values() ?? []) if (!onlyWas(w)) n++
+  return n
 }
 
 /** The newest first. */

@@ -6,6 +6,6 @@ export default defineConfig({
     globals: true,
     setupFiles: ['tests/setup.ts'],
     // Claude Code's worktrees (.claude/worktrees) hold other branches' copies of the tests
-    exclude: [...configDefaults.exclude, '.claude/**'],
+    exclude: [...configDefaults.exclude, '.claude/**', '.claudecode-temp/**'],
   }
 })

@@ -18,6 +18,8 @@
     monitor: 'Monitor: every connection gets out but to private addresses, and is listed here. Ping gets out only to what an admin allowed ping to, UDP (other than DNS) never, in either mode.',
   }
   const ASK_TEXT = 'Only an admin can allow this address (a private one, or one on the never list). Ask your admin: they see it in their list of what waits for an admin.'
+  /** A waiting line that was an entry (services/egress/seen.ts) */
+  const WAS = { removed: 'removed: it was allowed before', expired: 'its hour is over: it was allowed before' }
   const REASON = 200
   const NOTICE_NAMES = 3
   // A full sandbox name as the server makes them: anything else gets no button and no link
@@ -72,8 +74,9 @@
     const where = w.folded !== undefined ? ` <span class="muted">${live(`${k}folded`, plural(Number(w.folded), 'name'))} under it</span>` : ''
     const asked = w.asked ? `<div class="egress-reason muted">${w.asked.by === 'api' ? 'asked over the API' : 'asked from inside the sandbox'}: “${esc(cut(w.asked.reason))}”</div>` : ''
     // A refused lookup waits as the name alone (services/egress/dns.ts): allowing it opens connections, never ping
-    const lookup = isLookup(w) ? `<div class="egress-reason muted">name lookup refused: allowing it lets connections to ${esc(w.host)} on ports 80 and 443 out</div>` : ''
-    return `<td class="egress-host"><code>${hostHtml(target(w))}</code>${where}${lookup}${asked}</td><td class="num">${live(`${k}count`, `${Number(w.count)}×`)}</td><td class="muted">${live(`${k}last`, ago(w.last, now))}</td>`
+    const lookup = isLookup(w) ? `<div class="egress-reason muted">name lookup refused: allowing it lets connections to ${esc(w.host)} out, on the port you choose</div>` : ''
+    const was = w.was ? `<div class="egress-reason muted">${WAS[w.was] ?? ''}</div>` : ''
+    return `<td class="egress-host"><code>${hostHtml(target(w))}</code>${where}${was}${lookup}${asked}</td><td class="num">${live(`${k}count`, `${Number(w.count)}×`)}</td><td class="muted">${live(`${k}last`, ago(w.last, now))}</td>`
   }
   /** What can be done with a waiting line. may.admin: the caller may open what only an admin can. */
   function lineActions(w, may, sandbox = null) {
@@ -273,8 +276,8 @@
       ? `<p><code>${esc(target(t))}</code></p><input type="hidden" name="host" value="${esc(t.host)}">${t.port === undefined || t.port === null ? '' : `<input type="hidden" name="port" value="${esc(t.port)}">`}`
       : '<label>Name, address or range<input name="host" required maxlength="300" placeholder="api.example.com, *.example.com, 203.0.113.0/24" autocomplete="off" spellcheck="false"></label>'
     const port = t && t.port !== undefined && t.port !== null ? '<p class="muted">That port only.</p>'
-      : '<label>Port <small class="muted">empty: 80 and 443</small><input name="port" type="number" min="1" max="65535" value="" placeholder="80 and 443" inputmode="numeric"></label>'
-    const note = t && privateName ? `<p class="muted">An admin's entry for a name opens whatever private address this name resolves to, now or later, on this port${t.port === undefined || t.port === null ? ' (80 and 443)' : ''}.</p>` : ''
+      : `<div class="egress-ports" role="radiogroup" aria-label="Port">${[['443', '443 <small class="muted">https</small>'], ['80', '80 <small class="muted">http</small>'], ['both', '80 and 443'], ['other', 'Another port']].map(([v, l], i) => `<label class="check"><input type="radio" name="port" value="${v}"${i ? '' : ' checked'}> ${l}</label>`).join('')}<input name="port_other" type="number" min="1" max="65535" placeholder="8443" aria-label="The other port" inputmode="numeric"></div>`
+    const note = t && privateName ? `<p class="muted">An admin's entry for a name opens whatever private address this name resolves to, now or later, on ${t.port === undefined || t.port === null ? 'the port you choose' : 'this port'}.</p>` : ''
     const ping = !t && admin ? '<label class="check"><input type="checkbox" name="ping" value="true"> Ping only <small class="muted">ping to this name, *.name or address passes, no connection; no port; only an admin allows it</small></label>' : ''
     return `<h2>${t ? 'Allow' : 'Allow an address'}</h2>${what}${port}${ping}${note}<div class="egress-for">${radio('', 'Until removed', !hour)}${radio('1h', 'For 1 hour', hour)}</div>`
   }
@@ -292,11 +295,13 @@
   function allowBody(f) {
     const host = String(f.host ?? '').trim()
     if (!host) return { error: 'Give a name, an address or a range' }
-    const p = String(f.port ?? '').trim()
+    // The port chosen: 443, 80, both (an entry without a port), or another, typed; a number typed counts without choosing
+    const typed = String(f.port_other ?? '').trim()
+    const p = f.port === 'other' || typed ? typed : String(f.port ?? '').trim() || '443'
     const forHour = f.for === '1h' ? { for: '1h' } : {}
-    if (f.ping === 'true' || f.ping === true) return p ? { error: 'Ping has no port: leave the port empty' } : { entries: [{ host, ping: true }], ...forHour }
-    if (p && !(/^\d{1,5}$/.test(p) && Number(p) >= 1 && Number(p) <= 65535)) return { error: 'The port is a number from 1 to 65535, or empty for 80 and 443' }
-    return { entries: [{ host, ...(p ? { port: Number(p) } : {}) }], ...forHour }
+    if (f.ping === 'true' || f.ping === true) return typed ? { error: 'Ping has no port: leave the port empty' } : { entries: [{ host, ping: true }], ...forHour }
+    if (p !== 'both' && !(/^\d{1,5}$/.test(p) && Number(p) >= 1 && Number(p) <= 65535)) return { error: 'The port is a number from 1 to 65535' }
+    return { entries: [{ host, ...(p === 'both' ? {} : { port: Number(p) }) }], ...forHour }
   }
   /** Make these the allow list: what will be allowed, and what only an admin can, before anything is saved. */
   function listDialog(plan) {
@@ -423,7 +428,7 @@
   const settingsBody = f => ({ base: listOf(f.base), never: listOf(f.never), new_mode: f.new_mode === 'monitor' ? 'monitor' : 'block', owners_may_monitor: f.owners_may_monitor === 'on' || f.owners_may_monitor === true })
   const savedNote = failed => failed.length ? `Saved. These gateways could not be told yet: ${failed.map(f => `${f.sandbox} (${f.error})`).join(', ')}` : 'Saved.'
 
-  const api = { FILTERED, MODE_TEXT, gatewayConfirm, PRIVATE_RANGES, shapeOf, controlKey, listPlan, saveList, listSaved, listNote, noticePlan, ASK_TEXT, SANDBOX, isPrivate, target, egressTab, allowDialog, allowBody, pingDialog, pingBody, pingHosts, listDialog, waitingMark, counts, grown, noticeKeeper, noticeHtml, adminWaiting, firewallNote, settingsForm, settingsBody, savedNote }
+  const api = { FILTERED, MODE_TEXT, gatewayConfirm, PRIVATE_RANGES, shapeOf, controlKey, listPlan, saveList, listSaved, listNote, noticePlan, ASK_TEXT, WAS, SANDBOX, isPrivate, target, egressTab, allowDialog, allowBody, pingDialog, pingBody, pingHosts, listDialog, waitingMark, counts, grown, noticeKeeper, noticeHtml, adminWaiting, firewallNote, settingsForm, settingsBody, savedNote }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mEgress = api
 })(typeof window !== 'undefined' ? window : globalThis)
