@@ -116,7 +116,7 @@ describe('the Outgoing tab, as the spec sketches it', () => {
     expect(E.allowBody({ host: 'registry.example.org', port: '80', port_other: '' })).toEqual({ entries: [{ host: 'registry.example.org', port: 80 }] })
     expect(E.allowBody({ host: 'registry.example.org', port: 'both', port_other: '' })).toEqual({ entries: [{ host: 'registry.example.org' }] })
     expect(E.allowBody({ host: 'registry.example.org', port: 'other', port_other: '8443' })).toEqual({ entries: [{ host: 'registry.example.org', port: 8443 }] })
-    expect(E.allowBody({ host: 'registry.example.org', port: '443', port_other: '8443' })).toEqual({ entries: [{ host: 'registry.example.org', port: 8443 }] })
+    expect(E.allowBody({ host: 'registry.example.org', port: '443', port_other: '8443' })).toEqual({ entries: [{ host: 'registry.example.org', port: 443 }] })
     expect(E.allowBody({ host: 'registry.example.org', port: 'other', port_other: '' })).toEqual({ error: 'The port is a number from 1 to 65535' })
     expect(E.allowBody({ host: ' a.test ', port: '8443', for: '1h' })).toEqual({ entries: [{ host: 'a.test', port: 8443 }], for: '1h' })
     expect(E.allowBody({ host: 'a.test', port: 'x' })).toEqual({ error: 'The port is a number from 1 to 65535' })

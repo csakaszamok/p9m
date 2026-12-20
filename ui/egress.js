@@ -295,9 +295,9 @@
   function allowBody(f) {
     const host = String(f.host ?? '').trim()
     if (!host) return { error: 'Give a name, an address or a range' }
-    // The port chosen: 443, 80, both (an entry without a port), or another, typed; a number typed counts without choosing
-    const typed = String(f.port_other ?? '').trim()
-    const p = f.port === 'other' || typed ? typed : String(f.port ?? '').trim() || '443'
+    // The port chosen: 443, 80, both (an entry without a port), or another, typed (its field shows, and counts, only then)
+    const typed = f.port === 'other' ? String(f.port_other ?? '').trim() : ''
+    const p = f.port === 'other' ? typed : String(f.port ?? '').trim() || '443'
     const forHour = f.for === '1h' ? { for: '1h' } : {}
     if (f.ping === 'true' || f.ping === true) return typed ? { error: 'Ping has no port: leave the port empty' } : { entries: [{ host, ping: true }], ...forHour }
     if (p !== 'both' && !(/^\d{1,5}$/.test(p) && Number(p) >= 1 && Number(p) <= 65535)) return { error: 'The port is a number from 1 to 65535' }
