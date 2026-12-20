@@ -1,14 +1,14 @@
 name: Sysbox
-# A script run alone is named in the title: Weekly e2e does not take it for a full round
+# A script run alone is named in the title: Full e2e does not take it for a full round
 run-name: "${{ inputs.only && format('Sysbox: {0}', inputs.only) || '' }}"
 
 # The sysbox runtime end to end on a Linux host: installs sysbox on the runner, starts the stack with
 # DEFAULT_RUNTIME=sysbox and runs a new sandbox, a VM sandbox (no Docker), the sleep/wake, archive, streaming, copy, export, Claude desktop session, audit log and backup scripts against it. A few minutes, but
 # before every release: a new sandbox that never started (0.16-0.18) passed every unit test.
 on:
-  # Weekly e2e starts it once a week on the newest release/* branch (and it can be run by hand there); a pull request
-  # runs it whole only with the e2e label, for a fix that cannot wait, and else the scripts its changed files need
-  # (PR e2e). The fast checks (CI) run on every push and pull request.
+  # Full e2e starts it on the newest release/* branch before a new minor version (and it can be run by hand); a pull
+  # request runs it whole only with the e2e label, and else the scripts its changed files need (PR e2e). The fast
+  # checks (CI) run on every push and pull request.
   workflow_dispatch:
     inputs:
       only:

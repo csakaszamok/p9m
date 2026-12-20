@@ -33,9 +33,9 @@ describe.each(['sysbox.yml', 'kata.yml', 'qemu.yml'])('%s', file => {
     expect(wf.concurrency.group).toContain("(github.event.action == 'labeled' && github.event.label.name != 'e2e') && github.run_id || inputs.only || 'e2e'")
   })
 
-  it('names a script run alone in its title, which the weekly round goes by', () => {
+  it('names a script run alone in its title, which the full round goes by', () => {
     expect((wf as unknown as { 'run-name': string })['run-name']).toMatch(/^\$\{\{ inputs\.only && format\('\w+: \{0\}', inputs\.only\) \|\| '' \}\}$/)
-    expect(fs.readFileSync(path.join(root, '.github/workflows/weekly-e2e.yml'), 'utf8')).toContain(`select(.display_title | test("\\\\.sh$") | not)`)
+    expect(fs.readFileSync(path.join(root, '.github/workflows/full-e2e.yml'), 'utf8')).toContain(`select(.display_title | test("\\\\.sh$") | not)`)
   })
 
   it('checks the only input first', () => {
@@ -87,7 +87,6 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
   const text = (w: string) => fs.readFileSync(path.join(root, '.github', 'workflows', w), 'utf8')
   const on = scriptsIn(text('sysbox.yml'))
   const runs = (...files: string[]) => pick(files, on).map(r => r.join(' '))
-  const ALL = ['kata.yml egress.sh', 'qemu.yml egress.sh', 'sysbox.yml egress.sh']
 
   it('nothing for documentation, the web UI and unit tests', () => {
     expect(runs('docs/egress.md', 'README.md', 'CHANGELOG.md', 'ui/egress.js', 'services/ui/egressPage.ts', 'tests/ui/egress.test.ts', '.github/workflows/ci.yml', '')).toEqual([])
@@ -95,9 +94,12 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
   it('egress.sh on sysbox for the rest, one it does not know included', () => {
     for (const f of ['services/quota.ts', 'routes/logout/POST.ts', 'server.ts', 'package-lock.json', 'something-new.ts']) expect(runs(f, 'ui/app.js'), f).toEqual(['sysbox.yml egress.sh'])
   })
-  it('every runtime for the gateway, the runtimes and the Docker filter', () => {
-    for (const f of ['images/egress/entry.sh', 'services/egress/ping.ts', 'runtimes/kata.yaml', 'tests/egress.sh']) expect(runs(f), f).toEqual(ALL)
-    expect(runs('services/dockerFilter/p9mRules.ts')).toEqual([...ALL.slice(0, 2), 'sysbox.yml docker-filter.sh', ALL[2]])
+  it('sysbox only, also for the gateway, the runtimes, the Docker filter and the other workflows', () => {
+    for (const f of ['images/egress/entry.sh', 'services/egress/ping.ts', 'runtimes/kata.yaml', 'services/qemuHost.ts', 'scripts/install-kata.sh', 'tests/egress.sh', '.github/workflows/kata.yml', '.github/workflows/qemu.yml']) expect(runs(f), f).toEqual(['sysbox.yml egress.sh'])
+    expect(runs('services/dockerFilter/p9mRules.ts')).toEqual(['sysbox.yml docker-filter.sh', 'sysbox.yml egress.sh'])
+  })
+  it('the full round starts only by hand', () => {
+    expect(Object.keys((yaml.load(text('full-e2e.yml')) as { on: object }).on)).toEqual(['workflow_dispatch'])
   })
   it('the script of the part that changed, and a changed script itself', () => {
     expect(runs('services/backup/scheduler.ts')).toEqual(['sysbox.yml backup.sh', 'sysbox.yml egress.sh'])

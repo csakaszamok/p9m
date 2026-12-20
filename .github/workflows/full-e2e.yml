@@ -1,13 +1,9 @@
-name: Weekly e2e
+name: Full e2e
 
-# The full end-to-end round (Sysbox, Kata, QEMU: every script, every template) once a week, at night, on the newest
-# release/* branch, for everything merged that week; a pull request gets only what its files need (PR e2e). Started by
-# hand before a new minor version (0.24.0). A workflow that already passed on the branch's head, or on a commit after which only
-# documentation changed, is not run again. A fix that cannot wait gets the e2e label on its pull request, or a run
-# by hand (Actions > the workflow > Run workflow, on the release branch).
+# The full end-to-end round (Sysbox, Kata, QEMU: every script, every template) on the newest release/* branch. Only by
+# hand, before a new minor version (0.24.0); a pull request gets what its files need, on sysbox (PR e2e). A workflow
+# that already passed on the branch's head, or on a commit after which only documentation changed, is not run again.
 on:
-  schedule:
-    - cron: '0 3 * * 0'
   workflow_dispatch:
 
 # Starting a workflow_dispatch run needs actions: write; nothing is checked out

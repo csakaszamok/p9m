@@ -1,14 +1,14 @@
 name: Kata
-# A script run alone is named in the title: Weekly e2e does not take it for a full round
+# A script run alone is named in the title: Full e2e does not take it for a full round
 run-name: "${{ inputs.only && format('Kata: {0}', inputs.only) || '' }}"
 
 # The kata runtime end to end on a Linux host with KVM: installs Kata with scripts/install-kata.sh (Cloud Hypervisor,
 # and QEMU as the fallback), starts the stack with DEFAULT_RUNTIME=kata and runs a new sandbox, the host hardening
 # checks and the end-to-end scripts against it. GitHub's ubuntu-24.04 runners expose /dev/kvm.
 on:
-  # Weekly e2e starts it once a week on the newest release/* branch (and it can be run by hand there); a pull request
-  # runs it whole only with the e2e label, for a fix that cannot wait, and else the scripts its changed files need
-  # (PR e2e). The fast checks (CI) run on every push and pull request.
+  # Full e2e starts it on the newest release/* branch before a new minor version (and it can be run by hand); a pull
+  # request runs it whole only with the e2e label. The fast
+  # checks (CI) run on every push and pull request.
   workflow_dispatch:
     inputs:
       only:

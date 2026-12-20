@@ -1,7 +1,7 @@
 import { listSandboxDirs, SANDBOX_NAME, sandboxDir } from '../sandboxPaths'
 import { pingAddressOk, pingUntil, type Policy } from './decide'
 import { GATEWAY_SERVICE } from './envoyFile'
-import { PING_BATCH, PING_FLUSH, PING_TIMEOUT_MAX_S, pingAddAll, pingDeleteAll } from './image'
+import { PING_BATCH, PING_FLUSH, PING_TIMEOUT_MAX_S, pingAddAll, pingDeleteAll, pingReplace } from './image'
 import { lookedUp } from './seen'
 import { policyOf } from './settings'
 import { cachedState } from './state'
@@ -14,7 +14,7 @@ import { cachedState } from './state'
  * - an address entry: its address, until removed or for what is left of its hour;
  * - a name entry (or *.name): the public addresses the sandbox's own lookups of a name it matches gave (dns.ts), each
  *   for an hour after the lookup (less when the entry ends sooner), renewed by the next lookup;
- * - an entry added or removed: the set made anew (flushed, filled from the entries and the last hour's lookups);
+ * - an entry added or removed: the set made anew (replaced in one step, from the entries and the last hour's lookups);
  * - the gateway started again (its set is then empty), by whatever started it: pingSyncAll, every 20 seconds, sees its
  *   new start time and makes the set anew;
  * - the admin's settings saved (the never list): every set made anew (pingSettingsChanged).
@@ -147,15 +147,22 @@ function wanted(name: string, p: Policy, now: number): Map<string, number> {
   return new Map([...out].sort((a, b) => b[1] - a[1]).slice(0, PING_MAX))
 }
 
-/** The set made anew: flushed, then filled with what it should hold. */
+/**
+ * The set made anew with what it should hold: emptied and given the first PING_BATCH addresses in one command, so a
+ * ping to one of those is not dropped meanwhile (the entries' own addresses come first, then what ends last); the rest
+ * after it.
+ */
 async function rebuild(name: string, k: Kept): Promise<void> {
   const now = deps.now()
   const want = wanted(name, policyOf(name), now)
-  await run(name, PING_FLUSH)
-  k.pushed.clear()
   const list = [...want].flatMap(([ip, until]) => { const e = elementFor(ip, until, now); return e ? [{ e, until }] : [] })
-  for (const batch of batches(list)) {
-    await run(name, pingAddAll(batch.map(b => b.e)))
+  if (!list.length) {
+    await run(name, PING_FLUSH)
+    k.pushed.clear()
+  }
+  for (const [i, batch] of batches(list).entries()) {
+    await run(name, (i ? pingAddAll : pingReplace)(batch.map(b => b.e)))
+    if (!i) k.pushed.clear()
     for (const b of batch) k.pushed.set(b.e.ip, b.until)
   }
   k.dirty = false
