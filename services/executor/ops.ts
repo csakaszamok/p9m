@@ -1,0 +1,150 @@
+import type { EventInput } from '../audit/event'
+import type { Actor as BackupActor } from '../backup/access'
+import type { RestoreWay } from '../backup/requests'
+import type { Schedule } from '../backup/schedule'
+import type { backupOverview, backupView, BackupBrief } from '../backup/view'
+import type { ClaudeLogin } from '../claudeLogin'
+import type { CopyConsent, CopyRecord } from '../copyConsent'
+import type { DeclaredPort } from '../declaredPorts'
+import type { DiskInfo } from '../diskUsage'
+import type { Who } from '../egress/actions'
+import type { Dropped } from '../egress/dropped'
+import type { EgressStatus } from '../egress/gateways'
+import type { ask } from '../egress/seen'
+import type { HostMount } from '../hostMounts'
+import type { Lock } from '../lock'
+import type { Limits } from '../resources'
+import type { CreateSandboxResult } from '../sandbox'
+import type { FileEntry } from '../sandboxFiles'
+import type { Prune } from '../sleepPrune'
+import type { SleepSettings } from '../sleepSettings'
+import type { Usage } from '../usageSampler'
+import type { Busy, Caller, DockerStats, Download, HostInfo, SandboxMeta, SandboxState, ShellHandle } from './types'
+
+type None = Record<string, never>
+type Named = { name: string }
+
+export interface CreateArgs {
+  rawName: string
+  innerStack: boolean
+  idleTimeout?: string
+  deepSleepAfter?: string
+  owner: string
+  template?: string
+  runtime?: string
+  sshKeys?: string[]
+  limits?: Limits
+}
+
+/** One change of a sandbox's outgoing rules; each body is checked where it is carried out */
+export type EgressChange =
+  | { allow: Record<string, unknown> }
+  | { remove: Record<string, unknown> }
+  | { refuse: Record<string, unknown> }
+  | { mode: Record<string, unknown> }
+  | { gateway: Record<string, unknown> }
+
+/** The server's own ranges, which the web works out (it has the networks); closed: its settings cannot be read */
+export interface ServerRanges { never: string[]; hostRanges: string[]; closed: boolean }
+
+/** The backup settings the web may see: no password, no storage credentials; the repository without them too */
+export interface PublicBackupConfig { repository: string; keepDeletedMs: number }
+
+/** Where the audit drain is: the executor's start, and the last event read of it */
+export interface AuditCursor { boot: string; seq: number }
+
+/** Everything the executor does, by name: what it is given and what it answers. */
+export interface ExecutorOps {
+  // The host
+  'host.info': { in: None; out: HostInfo }
+  'host.webNetworks': { in: None; out: { networks: Record<string, string> } | { noContainer: true } }
+
+  // Sandboxes, read
+  'sandboxes.list': { in: None; out: Array<SandboxMeta & { busy?: Busy }> }
+  'sandbox.state': { in: Named; out: (SandboxState & { busy?: Busy }) | null }
+  'sandbox.stats': { in: Named; out: DockerStats }
+  'sandbox.usage': { in: { names: string[] }; out: Record<string, Usage | null> }
+  'sandbox.disk': { in: { names: string[] }; out: Record<string, DiskInfo> }
+  'sandbox.lastPrune': { in: Named; out: Prune }
+
+  // Sandboxes, their life
+  'sandbox.start': { in: Named & { sleep?: string }; out: 'started' | 'running' }
+  'sandbox.stop': { in: Named; out: void }
+  'sandbox.restart': { in: Named; out: void }
+  'sandbox.resume': { in: Named; out: void }
+  'sandbox.deepSleep': { in: Named; out: void }
+  'sandbox.create': { in: CreateArgs; out: CreateSandboxResult }
+  'sandbox.remove': { in: Named & { archive: boolean }; out: { archiveDir: string; archived: boolean } }
+
+  // What the web's timers ask for
+  'timers.enforceLock': { in: Named; out: { enforced: boolean } }
+  'timers.startNeverSleeping': { in: Named; out: void }
+  'timers.restartCompanions': { in: Named; out: void }
+
+  // Settings
+  'sandbox.setLimits': { in: Named & { limits: Limits }; out: void }
+  'sandbox.setSleep': { in: Named & { changes: Partial<SleepSettings> }; out: void }
+  'sandbox.setDiskLimit': { in: Named & { bytes: number }; out: void }
+  'sandbox.setMounts': { in: Named & { mounts: HostMount[] }; out: HostMount[] }
+
+  // Keys and access files
+  'sandbox.setAuthorizedKeys': { in: Named & { ownerKeys: string[] }; out: { count: number } }
+  'sandbox.addExtraKey': { in: Named & { key: string; ownerKeys: string[] }; out: { added: boolean } | { error: string } }
+  'sandbox.createGeneratedKey': { in: Named; out: { privateKey: string } }
+  'claudeCode.keys': {
+    in: Named & { add?: { tokenId: string; key: string }; move?: { from: string; to: string }; liveTokens: string[] }
+    out: { added?: boolean; count: number } | { error: string }
+  }
+  'dockerKeys.rotate': { in: Named & { restart: boolean }; out: void }
+  'copyConsent.set': { in: Named & { grant: { by: string } | null }; out: CopyConsent | null }
+  'copyConsent.take': { in: Named & { record: CopyRecord; mustConsent: boolean }; out: { taken: boolean } }
+  'claudeLogin.forget': { in: Named; out: ClaudeLogin | null }
+  'claudeLogin.refresh': { in: Named; out: void }
+
+  // App names, declared ports, the lock
+  'sandbox.setAppNames': { in: Named & { grants: string[] }; out: void }
+  'sandbox.setPorts': { in: Named & { ports: DeclaredPort[]; reload: boolean }; out: { applied: boolean } }
+  'sandbox.lock': { in: Named & { by: string; role: Lock['role'] }; out: Lock }
+  'sandbox.unlock': { in: Named & { role: Lock['role'] }; out: void }
+
+  // Inside the sandbox
+  'files.list': { in: Named & { path: string }; out: FileEntry[] }
+  'files.readText': { in: Named & { path: string }; out: { text: string } }
+  'files.mkdir': { in: Named & { path: string }; out: void }
+  'files.remove': { in: Named & { path: string }; out: void }
+  'claudeCode.up': { in: Named & { wake: boolean }; out: void }
+
+  // Outgoing traffic
+  'egress.change': { in: Named & { who: Who; change: EgressChange }; out: { warning?: string } }
+  'egress.request': { in: Named & { body: Record<string, unknown>; full: boolean }; out: ReturnType<typeof ask> }
+  'egress.dropped': { in: Named; out: Dropped[] | null }
+  'egress.ready': { in: { status: EgressStatus }; out: void }
+  'egress.setRanges': { in: ServerRanges; out: void }
+  'egress.applyAll': { in: None; out: Array<{ sandbox: string; error: string }> }
+
+  // Backups
+  'backup.config': { in: None; out: PublicBackupConfig | null }
+  'backup.view': { in: Named & { actor: BackupActor & { kind: 'principal' } }; out: ReturnType<typeof backupView> }
+  'backup.brief': { in: Named & { actor: BackupActor & { kind: 'principal' } }; out: BackupBrief }
+  'backup.overview': { in: { actor: BackupActor }; out: ReturnType<typeof backupOverview> }
+  'backup.setSchedule': { in: Named & { actor: BackupActor; schedule: Schedule | null }; out: void }
+  'backup.run': { in: Named & { actor: BackupActor }; out: void }
+  'backup.restore': { in: { actor: BackupActor; of: { sandbox: string } | { backupId: string }; entryId: string; way: RestoreWay }; out: { name: string } }
+
+  // The audit log
+  'audit.drain': { in: { after: AuditCursor }; out: AuditCursor & { events: EventInput[] } }
+  'audit.event': { in: { event: EventInput }; out: void }
+}
+
+export type OpName = keyof ExecutorOps
+export type OpIn<K extends OpName> = ExecutorOps[K]['in']
+export type OpOut<K extends OpName> = ExecutorOps[K]['out']
+export type Handler<K extends OpName> = (caller: Caller, args: OpIn<K>) => Promise<OpOut<K>>
+
+/** The only way from the web to Docker and to writing a sandbox's folder. */
+export interface Executor {
+  call<K extends OpName>(caller: Caller, op: K, args: OpIn<K>, opts?: { requestId?: string; signal?: AbortSignal }): Promise<OpOut<K>>
+  shell(caller: Caller, name: string, size: { cols: number; rows: number }): Promise<ShellHandle>
+  download(caller: Caller, name: string, path: string): Promise<Download>
+  upload(caller: Caller, name: string, path: string, data: Buffer): Promise<void>
+}

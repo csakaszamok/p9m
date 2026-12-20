@@ -8,6 +8,9 @@ import { selfContainerId } from './selfContainer'
 import { EXEC_LABEL, inGuest } from './guestExec'
 import Dockerode from 'dockerode'
 import { lineSplitter } from './logLines'
+import type { DockerStats, ProjectContainer, SandboxMeta, SandboxState } from './executor/types'
+
+export type { DockerStats, ProjectContainer, SandboxMeta, SandboxState }
 
 const docker = new Dockerode({ socketPath: '/var/run/docker.sock' })
 
@@ -58,9 +61,6 @@ export async function restartIfRunning(name: string): Promise<void> {
   await c.restart()
 }
 
-/** A container of a compose project: its service, its state (running, exited, created...) and why its start failed. */
-export interface ProjectContainer { service: string; state: string; error: string }
-
 /**
  * Every container of a sandbox's compose project (by compose's project label), whatever the file names now: []
  * when it has none (deep sleep). Throws when Docker cannot be asked: "none" is never a guess.
@@ -91,26 +91,6 @@ export async function getContainerIdByName(name: string): Promise<string> {
 export async function getContainerStatus(containerId: string): Promise<string> {
   const info = await docker.getContainer(containerId).inspect()
   return info.State.Status
-}
-
-export interface SandboxMeta {
-  name: string
-  template: string
-  /** p9m.runtime label; "" for sandboxes created before runtimes existed */
-  runtime: string
-  /** p9m.compose label: "edited" when created from a changed or pasted compose text */
-  compose: 'template' | 'edited'
-  /** p9m.ssh label: created with an sshd (root, key only) */
-  ssh: boolean
-  owner: string
-  status: string
-  container_id: string
-  created_at: string
-  /** Set when the container is not running because its last start failed (Docker's State.Error) */
-  start_error?: string
-  /** From the p9m.docker / p9m.apps stamp: whether it runs an inner Docker, and where its apps come from */
-  docker?: boolean
-  app_source?: 'labels' | 'declared'
 }
 
 /** Why a stopped container's last start failed, or undefined. */
@@ -168,21 +148,6 @@ export async function listManagedContainers(): Promise<SandboxMeta[]> {
     }
     return meta
   }))
-}
-
-export interface SandboxState {
-  name: string
-  status: string
-  finishedAt: string
-  deepSleepAfter: string | undefined
-  /** Attached to a network that no longer exists (e.g. traefik-net re-created): it cannot start again. */
-  staleNetwork: boolean
-  /** Why the last start failed (Docker's State.Error), empty if it did not */
-  error: string
-  /** When the container last started (Docker's State.StartedAt) */
-  startedAt?: string
-  /** When the container was created (Docker's Created): for one recreated while asleep and never started */
-  createdAt?: string
 }
 
 // The host's network IDs, shared for 2 s: a list of many sandboxes asks for each one's state at once
@@ -314,12 +279,6 @@ export async function ttyShell(container: Dockerode.Container, cols: number, row
       await k.start({ Detach: true })
     },
   }
-}
-
-export type DockerStats = {
-  cpu_stats: { cpu_usage: { total_usage: number }; system_cpu_usage?: number; online_cpus?: number }
-  precpu_stats: { cpu_usage: { total_usage: number }; system_cpu_usage?: number }
-  memory_stats: { usage?: number; limit?: number; stats?: Record<string, number> }
 }
 
 /** Change a sandbox container's limits in place: no restart. */

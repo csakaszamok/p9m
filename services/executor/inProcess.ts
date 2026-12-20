@@ -1,0 +1,31 @@
+import type { Executor, Handler, OpName } from './ops'
+
+/** A refusal of the executor itself: its HTTP status, and the rule it broke (never a value it was given). */
+export class ExecutorError extends Error {
+  constructor(public status: 400 | 403 | 404 | 409 | 501, public rule: string) {
+    super(rule)
+    this.name = 'ExecutorError'
+  }
+}
+
+type Handlers = { [K in OpName]?: Handler<K> }
+
+/** What each operation does. Every handler imports what it needs when it is called (await import). */
+export const inProcessOps: Handlers = {}
+
+const notWired = (what: string) => new ExecutorError(501, `not wired: ${what}`)
+
+/** The executor inside this process: an operation is a call of its handler. */
+export function createInProcessExecutor(ops: Handlers = inProcessOps): Executor {
+  return {
+    async call(caller, op, args, opts) {
+      const handler = ops[op]
+      if (!handler) throw notWired(op)
+      opts?.signal?.throwIfAborted()
+      return handler(caller, args)
+    },
+    async shell() { throw notWired('shell') },
+    async download() { throw notWired('download') },
+    async upload() { throw notWired('upload') },
+  }
+}

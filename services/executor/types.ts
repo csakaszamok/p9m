@@ -1,0 +1,92 @@
+import type { Duplex } from 'node:stream'
+import type { Principal } from '../principal'
+import type { Limits } from '../resources'
+
+/**
+ * The types that pass between the web and the executor. Types only: both sides import this file, and neither gets any
+ * of the other's code by it.
+ */
+
+/** What Purgatorium does by itself, not for a signed-in user */
+export type SystemTask = 'deep-sleep' | 'session-watch' | 'lock-watch' | 'wake' | 'tcp' | 'egress' | 'access' | 'audit' | 'web-start'
+export interface SystemCaller { sub: 'system'; role: 'system'; via: 'system'; task: SystemTask }
+/** Who an operation is done for */
+export type Caller = Principal | SystemCaller
+
+/** What is being done with a sandbox just now */
+export interface Busy {
+  creating?: true
+  starting?: 'asleep' | 'deep_sleep' | 'running'
+  removing?: true
+  startUnderWay?: true
+  job?: 'backup' | 'restore'
+  asked?: 'backup' | 'restore'
+  wokenAt?: number
+}
+
+export interface HostInfo {
+  resources: Limits
+  runtimes: string[]
+  defaultRuntime: string
+  runtimeMissing: string | null
+  os: { OperatingSystem?: string; KernelVersion?: string }
+  apiVersion: string
+  diskFree: number | null
+  desktopWindows: boolean
+  kvm: string | null
+}
+
+/** A container of a compose project: its service, its state (running, exited, created...) and why its start failed. */
+export interface ProjectContainer { service: string; state: string; error: string }
+
+export interface SandboxMeta {
+  name: string
+  template: string
+  /** p9m.runtime label; "" for sandboxes created before runtimes existed */
+  runtime: string
+  /** p9m.compose label: "edited" when created from a changed or pasted compose text */
+  compose: 'template' | 'edited'
+  /** p9m.ssh label: created with an sshd (root, key only) */
+  ssh: boolean
+  owner: string
+  status: string
+  container_id: string
+  created_at: string
+  /** Set when the container is not running because its last start failed (Docker's State.Error) */
+  start_error?: string
+  /** From the p9m.docker / p9m.apps stamp: whether it runs an inner Docker, and where its apps come from */
+  docker?: boolean
+  app_source?: 'labels' | 'declared'
+}
+
+export interface SandboxState {
+  name: string
+  status: string
+  finishedAt: string
+  deepSleepAfter: string | undefined
+  /** Attached to a network that no longer exists (e.g. traefik-net re-created): it cannot start again. */
+  staleNetwork: boolean
+  /** Why the last start failed (Docker's State.Error), empty if it did not */
+  error: string
+  /** When the container last started (Docker's State.StartedAt) */
+  startedAt?: string
+  /** When the container was created (Docker's Created): for one recreated while asleep and never started */
+  createdAt?: string
+}
+
+export type DockerStats = {
+  cpu_stats: { cpu_usage: { total_usage: number }; system_cpu_usage?: number; online_cpus?: number }
+  precpu_stats: { cpu_usage: { total_usage: number }; system_cpu_usage?: number }
+  memory_stats: { usage?: number; limit?: number; stats?: Record<string, number> }
+}
+
+/** A shell with a TTY in a sandbox */
+export interface ShellHandle {
+  stream: Duplex
+  resize(cols: number, rows: number): Promise<void>
+  exitCode(): Promise<number | null>
+  kill(): Promise<void>
+}
+
+/** A file, or a folder as a tar */
+export interface Download { kind: 'file' | 'dir'; size: number | null; body: AsyncIterable<Uint8Array> }
