@@ -690,7 +690,7 @@ describe("Purgatorium's start, after it stopped during a backup", () => {
     holdSandbox(name, reason, ran)
   }
   const migrate = vi.fn(async () => { log.push('migrate') })
-  const at = () => ({ config: null, restic: d.restic, resume: vi.fn<RunDeps['resume']>(async name => { log.push(`resume ${name}`) }) })
+  const at = () => ({ config: null, restic: d.restic, resume: vi.fn<RunDeps['resume']>(async name => { log.push(`resume ${name}`) }), settle: vi.fn(async (name: string) => { log.push(`settle ${name}`) }) })
   beforeEach(() => { migrate.mockClear() })
 
   it('holds for a backup are dropped; those that ran or were visited start again; a restore stays held, as failed', async () => {
@@ -723,8 +723,19 @@ describe("Purgatorium's start, after it stopped during a backup", () => {
     log.length = 0
     const deps = at()
     await recoverBackups(migrate, deps)
-    expect(log).toEqual(['cleanUp', 'release', 'migrate', 'resume p9m-ran'])
+    expect(log).toEqual(['cleanUp', 'release', 'settle p9m-ran', 'migrate', 'resume p9m-ran'])
     expect(deps.resume).toHaveBeenCalledWith('p9m-ran', true)
+  })
+  it('a stop the killed Purgatorium left under way is ended before the start; a failed one keeps nothing down', async () => {
+    hold('p9m-ran', 'backup', true)
+    hold('p9m-slept', 'backup', false)
+    hold('p9m-restored', 'restore', true)
+    log.length = 0
+    const deps = { ...at(), settle: vi.fn(async (name: string) => { log.push(`settle ${name}`); throw new Error('no daemon') }) }
+    await recoverBackups(migrate, deps)
+    expect(deps.settle.mock.calls).toEqual([['p9m-ran']])
+    expect(log.slice(log.indexOf('settle p9m-ran'))).toEqual(['settle p9m-ran', 'migrate', 'resume p9m-ran'])
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('no daemon'))
   })
   it('without a hold and without backups: the migrations, at once, and nothing else', async () => {
     const done = recoverBackups(migrate, at())
@@ -741,7 +752,7 @@ describe("Purgatorium's start, after it stopped during a backup", () => {
     log.length = 0
     d.restic.cleanUp.mockRejectedValueOnce(new ResticError('other', 'could not be stopped')).mockRejectedValueOnce(new Error('again'))
     await recoverBackups(migrate, at())
-    expect(log).toEqual(['release', 'migrate', 'resume p9m-ran'])
+    expect(log).toEqual(['release', 'settle p9m-ran', 'migrate', 'resume p9m-ran'])
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('could not be stopped'))
     // A backup since then is not a leftover
     holdSandbox(NAME, 'backup', true)
@@ -765,8 +776,17 @@ describe("Purgatorium's start, after it stopped during a backup", () => {
     const done = recoverBackups(migrate, at())
     await vi.advanceTimersByTimeAsync(MIN + 1)
     await done
-    expect(log).toEqual(['release', 'migrate', 'resume p9m-ran'])
+    expect(log).toEqual(['release', 'settle p9m-ran', 'migrate', 'resume p9m-ran'])
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('1m'))
+  })
+  it('a stop that does not end keeps nothing down either', async () => {
+    hold('p9m-ran', 'backup', true)
+    log.length = 0
+    const done = recoverBackups(migrate, { ...at(), settle: vi.fn(never) })
+    await vi.advanceTimersByTimeAsync(MIN + 1)
+    await done
+    expect(log).toEqual(['cleanUp', 'release', 'migrate', 'resume p9m-ran'])
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('stopping it before its start again'))
   })
   it('stopped again before it was started: the next one starts it, also if it was let go before', async () => {
     hold('p9m-ran', 'backup', true)

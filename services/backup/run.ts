@@ -4,6 +4,7 @@ import { formatDuration } from '../duration'
 import { HeldError, holdIn, holdOf, resumingIn, resumingOf, type Hold } from '../hold'
 import { failHold, holdSandbox, ranSinceHeld, releaseHold, resumeDone, wakeAfterHold } from '../holdWrite'
 import { parseComposeText } from '../composeCache'
+import { composeStop } from '../compose'
 import { listProjectVolumes } from '../project'
 import { keepPlace } from '../wakingMarks'
 import { isRemoving, refuseIfRemoving } from '../removing'
@@ -479,14 +480,21 @@ const NO_STORAGE: BackupConfig = { repository: '', password: '', minIntervalMs: 
  */
 export async function recoverBackups(
   migrate: () => Promise<unknown>,
-  deps: { config?: BackupConfig | null; restic?: Pick<Restic, 'cleanUp'>; resume?: RunDeps['resume'] } = {},
+  deps: { config?: BackupConfig | null; restic?: Pick<Restic, 'cleanUp'>; resume?: RunDeps['resume']; settle?: (name: string) => Promise<void> } = {},
 ): Promise<void> {
   const config = deps.config === undefined ? backupConfig() : deps.config
   const left = heldSandboxes()
   if (!config && !left.length) { await migrate(); return }
   // A container that cannot be removed (restic on a dead NFS) keeps no sandbox down: a backup only reads its data
   try { await within(cleanUp(deps.restic ?? restic(config ?? NO_STORAGE)), CLEANUP_LIMIT_MS) } catch (err) { cleanUpFailed(err) }
+  const forBackup = new Set(left.filter(name => { try { return holdOf(name)?.reason === 'backup' } catch { return false } }))
   const start = (await recoverHolds(left)).map(name => ({ name, since: resumingOf(name)?.since }))
+  // Docker goes on with a stop the killed Purgatorium asked for (its backup's): a start meanwhile finds the sandbox's
+  // container still running and starts only the rest, and the container then stops, for good. Stopped first, to the end
+  const settle = deps.settle ?? settleStop
+  await Promise.all(start.filter(s => forBackup.has(s.name)).map(async ({ name }) => {
+    try { await within(settle(name), CLEANUP_LIMIT_MS) } catch (err) { console.warn(`[backup] ${name}: stopping it before its start again: ${textOf(err)}`) }
+  }))
   await migrate()
   await Promise.all(start.map(async ({ name, since }) => {
     const stuck = await startReleased(name, ownerOf(name), true, since, deps.resume ?? resumeSandbox)
@@ -495,6 +503,12 @@ export async function recoverBackups(
     const state = (() => { try { return backupState(name) } catch { return null } })()
     if (state) note(name, state.backupId, s => ({ ...s, last: ended(s.last?.result === 'ok' ? 'ok' : 'failed', [s.last?.message, `The sandbox did not start again: ${stuck}`].filter(Boolean).join('. ')) }))
   }))
+}
+
+/** Ends a stop that may still be under way: compose's stop waits for it (or stops what still runs). */
+async function settleStop(name: string): Promise<void> {
+  const dir = sandboxDir(name)
+  if (dir) await composeStop(`${dir}/docker-compose.yml`)
 }
 
 const cleanUpFailed = (err: unknown) => console.warn(`[backup] cleaning up after an earlier Purgatorium: ${textOf(err)}`)

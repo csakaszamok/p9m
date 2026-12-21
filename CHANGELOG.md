@@ -16,6 +16,10 @@ Upgrading: download this release's `docker-compose.yml` (it adds the `p9m-execut
 - **The audit log has a `request` field**: the web request's id, in the executor's events for that request too.
 - **The admin scripts run in `p9m-executor`** (`docker compose exec p9m-executor node /app/scripts/…`): copy, export and restore from backups ask the web over a socket that takes only their routes. Copies and exports are written to `data/executor/copies` and `data/executor/exports`.
 
+### Fixed
+
+- **A sandbox Purgatorium was stopped during the backup of runs again for good.** Docker went on with the backup's stop of it after Purgatorium was gone, so the start at the next start of Purgatorium could find its container still running and start only the rest, and the container then stopped. Its stop is now ended first.
+
 ## [0.23.6] - 2026-12-21
 
 Upgrading from 0.23.5: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.6/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.6`), then `docker compose pull && docker compose up -d`. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew. From 0.23.4 or older: read 0.23.5's note too.
