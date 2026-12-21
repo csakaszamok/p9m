@@ -67,7 +67,7 @@ A="Authorization: Bearer $P9M_TOKEN"
 p9m() { docker compose exec -T p9m "$@"; }
 wait_api() { for _ in $(seq 1 100); do curl -sf -m 5 -H "$A" "$API/sandboxes/summary" >/dev/null 2>&1 && return; sleep 3; done; fail "Purgatorium's API did not come back"; }
 server_image() { p9m sh -c 'printf %s "${P9M_CLAUDE_CODE_IMAGE:-}"' 2>/dev/null || true; }
-recreate_p9m() { docker compose up -d --wait p9m >/dev/null 2>&1 || docker compose up -d --wait p9m; wait_api; }
+recreate_p9m() { docker compose up -d --wait p9m-executor p9m >/dev/null 2>&1 || docker compose up -d --wait p9m-executor p9m; wait_api; }
 status() { curl -sf -m 30 -H "$A" "$API/sandboxes/$1" | jq -r .status; }
 # wait_docker SANDBOX [SECONDS]: until its Docker answers (300 s at most unless said)
 wait_docker() {

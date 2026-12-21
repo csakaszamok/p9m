@@ -128,7 +128,7 @@ jobs:
       - name: Purgatorium reads the host's sysbox version
         if: inputs.only == '' && matrix.shard == 1
         run: |
-          docker compose exec -T p9m node_modules/.bin/tsx -e "import('./services/sysboxVersion').then(async m => { const v = await m.sysboxVersion(); console.log('sysbox', v); process.exit(v && m.sysboxNewEnough(v) ? 0 : 1) })"
+          docker compose exec -T p9m-executor node_modules/.bin/tsx -e "import('./services/sysboxVersion').then(async m => { const v = await m.sysboxVersion(); console.log('sysbox', v); process.exit(v && m.sysboxNewEnough(v) ? 0 : 1) })"
 
       - name: A sandbox runs on sysbox-runc, not privileged
         if: inputs.only == '' && matrix.shard == 1

@@ -115,12 +115,12 @@ NEW_IMAGE=$(image)
 [[ "$NEW_IMAGE" == */foxglove:*-sysbox-vm ]] || fail "the sandbox runs $NEW_IMAGE"
 OLD_IMAGE="${NEW_IMAGE%:*}:0.13.9-sysbox-vm"
 docker tag "$NEW_IMAGE" "$OLD_IMAGE"
-docker compose exec -T p9m sh -c "f=\$(ls -d /opt/sandboxes/*/$full)/docker-compose.yml
+docker compose exec -T p9m-executor sh -c "f=\$(ls -d /opt/sandboxes/*/$full)/docker-compose.yml
   sed -i -E 's|(/foxglove:)[0-9.]+-sysbox-vm|\10.13.9-sysbox-vm|' \"\$f\" && docker compose -f \"\$f\" up -d --pull never"
 on_old() { [ "$(image)" = "$OLD_IMAGE" ]; }
 wait_for 60 "the sandbox runs $OLD_IMAGE" on_old
 api_up() { api -o /dev/null "$API/sandboxes"; }
-docker compose restart p9m >/dev/null
+docker compose restart p9m-executor p9m >/dev/null
 wait_for 120 "Purgatorium is back" api_up
 moved() { [ "$(image)" = "$NEW_IMAGE" ]; }
 wait_for 240 "the migration moved it back to $NEW_IMAGE" moved

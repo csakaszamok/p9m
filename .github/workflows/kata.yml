@@ -77,7 +77,7 @@ jobs:
           file "$shim"
           # The raw output the parser (services/kataVersion.ts: the first x.y.z) reads
           "$shim" --version
-          docker compose exec -T p9m node_modules/.bin/tsx -e "import('./services/kataVersion').then(async m => { const v = await m.kataVersion(); console.log('kata', v); process.exit(v && m.kataNewEnough(v) ? 0 : 1) })"
+          docker compose exec -T p9m-executor node_modules/.bin/tsx -e "import('./services/kataVersion').then(async m => { const v = await m.kataVersion(); console.log('kata', v); process.exit(v && m.kataNewEnough(v) ? 0 : 1) })"
 
       - name: check-host.sh's Kata section passes
         if: inputs.only == '' && matrix.shard == 1
@@ -161,12 +161,12 @@ jobs:
           echo "$r" | grep -q 'Permission denied' || { echo "an unprivileged host user reached the guest's setuid file"; exit 1; }
           # Purgatorium's own check for a read-write host folder (services/hostMounts.ts) sees both flags. Its helper binds
           # the folder, which docker-filter allows only for a folder the operator named: one on the data root, named in
-          # HOST_MOUNT_ROOTS (Purgatorium and the filter are recreated with it)
+          # HOST_MOUNT_ROOTS (the executor, the web and the filter are recreated with it)
           sudo mkdir -p /var/lib/docker/p9m-test-mounts
           printf '\nHOST_MOUNT_ROOTS=/var/lib/docker/p9m-test-mounts\n' >> .env
-          docker compose up -d --wait docker-filter p9m
+          docker compose up -d --wait docker-filter p9m-executor p9m
           for i in $(seq 1 60); do curl -sf -o /dev/null -H "Authorization: Bearer $P9M_TOKEN" http://localhost:8081/sandboxes && break; sleep 2; done
-          docker compose exec -T p9m node_modules/.bin/tsx -e "import('./services/hostMounts').then(async m => { const o = await m.hostMountOptions('/var/lib/docker/p9m-test-mounts'); console.log('hostMountOptions', o); process.exit(o.includes('nosuid') && o.includes('nodev') ? 0 : 1) })"
+          docker compose exec -T p9m-executor node_modules/.bin/tsx -e "import('./services/hostMounts').then(async m => { const o = await m.hostMountOptions('/var/lib/docker/p9m-test-mounts'); console.log('hostMountOptions', o); process.exit(o.includes('nosuid') && o.includes('nodev') ? 0 : 1) })"
 
       - name: tests/new-sandbox.sh (made as the UI makes it; running in the list and its details, not restarting)
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'new-sandbox.sh'

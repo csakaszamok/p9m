@@ -76,19 +76,20 @@ del() {
 }
 start() { curl -sf -m 300 -X POST -H "$A" "$P9M_API/sandboxes/$1/start" >/dev/null; }
 bk() { curl -sf -m 30 -H "$A" "$P9M_API/sandboxes/$1/backups"; }
-p9m() { docker compose exec -T p9m "$@"; }
+# The sandboxes' folders, the archive and the executor's files: in p9m-executor since 0.24.0
+p9m() { docker compose exec -T p9m-executor "$@"; }
 fetch() { curl -s -m 10 -H "Host: $1" "$TRAEFIK_URL/" 2>/dev/null || true; }
 app() { echo "$1-web-port8080.$HOST_DOMAIN"; }
 wait_docker() { for _ in $(seq 1 60); do docker exec "$1" docker info >/dev/null 2>&1 && return; sleep 3; done; fail "$1: its Docker did not start"; }
 wait_app() { for _ in $(seq 1 60); do [ "$(fetch "$1")" = "$2" ] && return 0; sleep 3; done; return 1; }
 wait_api() { for _ in $(seq 1 100); do curl -sf -m 5 -H "$A" "$P9M_API/sandboxes/summary" >/dev/null 2>&1 && return; sleep 3; done; fail "Purgatorium's API did not come back"; }
-# The sandbox's directory in the Purgatorium container (/opt/sandboxes/<owner>/<name>)
+# The sandbox's directory in the executor's container (/opt/sandboxes/<owner>/<name>)
 dir() { p9m sh -c "ls -d /opt/sandboxes/*/$1 2>/dev/null | head -1"; }
 in_dir() { p9m sh -c "cat \"\$(ls -d /opt/sandboxes/*/$1 2>/dev/null | head -1)/$2\" 2>/dev/null" || true; }
 # --retry-lock as Purgatorium's own calls: its upkeep (the first one right after the first backup) locks the repository
 restic_() { docker run --rm --network bridge -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e RESTIC_PASSWORD -e RESTIC_REPOSITORY "$RESTIC_IMAGE" --no-cache --retry-lock 5m "$@"; }
-restore_backups() { docker compose exec -T p9m node /app/scripts/restore-backups.mjs "$@"; }
-recreate_p9m() { docker compose up -d --wait p9m >/dev/null 2>&1 || docker compose up -d --wait p9m; wait_api; }
+restore_backups() { docker compose exec -T p9m-executor node /app/scripts/restore-backups.mjs "$@"; }
+recreate_p9m() { docker compose up -d --wait p9m-executor p9m >/dev/null 2>&1 || docker compose up -d --wait p9m-executor p9m; wait_api; }
 
 # wait_for SECONDS what COMMAND...: until COMMAND succeeds
 wait_for() { local n=$(($1 / 3)) what=$2; shift 2; for _ in $(seq 1 "$n"); do "$@" && return 0; sleep 3; done; fail "$what"; }
@@ -118,8 +119,8 @@ pulls() {
   docker exec "$1" docker rmi -f ghcr.io/csakaszamok/alpine:3.22 >/dev/null 2>&1 || true
   docker exec "$1" sh -c 'docker pull -q ghcr.io/csakaszamok/alpine:3.22 && docker run --rm ghcr.io/csakaszamok/alpine:3.22 true' >/dev/null 2>&1 && pass "$2: its Docker pulls and runs a fresh image" || fail "$2: its Docker cannot pull and run ghcr.io/csakaszamok/alpine:3.22"
 }
-# Purgatorium's container is killed, then started again
-kill_p9m() { docker kill "$(docker compose ps -q p9m)" >/dev/null; recreate_p9m; }
+# Purgatorium is killed, then started again: the executor, which does the backup or restore since 0.24.0, and the web
+kill_p9m() { docker kill "$(docker compose ps -q p9m-executor)" "$(docker compose ps -q p9m)" >/dev/null; recreate_p9m; }
 # Gone as with a lost server: containers, volumes, networks and its folder, without Purgatorium knowing (it is stopped)
 lose() {
   local name=$1 owner_dir
@@ -147,14 +148,14 @@ lose() {
 cleanup() {
   set +e
   info "Cleanup"
-  docker compose up -d --wait p9m >/dev/null 2>&1
+  docker compose up -d --wait p9m-executor p9m >/dev/null 2>&1
   for s in "$SB" "$NEW" "$(curl -sf -H "$A" "$P9M_API/sandboxes" | jq -r ".[].name | select(endswith(\"$ID\"))" 2>/dev/null)"; do
     for n in $s; do del "$n"; done
   done
   p9m sh -c "rm -rf /opt/archive/*/*$ID-*" >/dev/null 2>&1
   cp "$ENV_SAVE" .env
   docker run --rm -v "$PWD/backup:/b" ghcr.io/csakaszamok/alpine:3.22 rm -f /b/storage.env >/dev/null 2>&1
-  docker compose up -d --wait p9m >/dev/null 2>&1
+  docker compose up -d --wait p9m-executor p9m >/dev/null 2>&1
   docker rm -fv "$S3" >/dev/null 2>&1
   rm -rf "$TMP"
 }
@@ -211,7 +212,7 @@ docker exec "$SB" sh -c "echo $MARKER > /root/marker"
 [ "$(call PUT "/sandboxes/$SB/app-names" "{\"names\":[\"$GRANT\"]}")" = 200 ] || fail "app name: $(body)"
 wait_app "$(app "$SB_RAW")" "$MARKER" || fail "the app never answered"
 # Its outgoing rules: an owner's entry and an admin's, private addresses open (written with Purgatorium's own code)
-docker compose exec -T p9m node_modules/.bin/tsx -e "(async () => {
+docker compose exec -T p9m-executor node_modules/.bin/tsx -e "(async () => {
   const s = await import('./services/executor/egressFiles'), at = new Date().toISOString()
   s.writeState('$SB', { mode: 'monitor', privateOpen: true, baseList: false, gateway: true, entries: [
     { host: 'example.org', by: 'tests/backup.sh', role: 'user', at }, { host: '10.0.0.5', port: 5432, by: 'admin', role: 'admin', at }] })
@@ -374,7 +375,7 @@ set +e; OUT=$(restore_backups restore 2>&1); CODE=$?; set -e
 
 info "6. A restore killed half way..."
 set +e
-OUT=$(docker compose exec -T p9m sh -c "node /app/scripts/restore-backups.mjs restore $SB_RAW > /tmp/rb.out 2>&1 & p=\$!
+OUT=$(docker compose exec -T p9m-executor sh -c "node /app/scripts/restore-backups.mjs restore $SB_RAW > /tmp/rb.out 2>&1 & p=\$!
   for i in \$(seq 1 1500); do [ -f /opt/sandboxes/admin/$SB/hold.json ] && break; sleep 0.2; done
   sleep 1; kill -TERM \$p; wait \$p; echo exit=\$?; cat /tmp/rb.out" 2>&1)
 set -e
