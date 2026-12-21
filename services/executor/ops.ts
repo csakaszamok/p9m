@@ -16,6 +16,8 @@ import type { FileEntry } from '../sandboxFiles'
 import type { Prune } from '../sleepPrune'
 import type { SleepSettings } from '../sleepSettings'
 import type { Usage } from '../usageSampler'
+import type { DrainAnswer } from './events'
+import type { Cursor } from './journal'
 import type { Busy, Caller, CreatedSandbox, DockerStats, Download, HostInfo, Removed, SandboxMeta, SandboxState, ShellHandle, StartAnswer, WakeAnswer } from './types'
 
 type None = Record<string, never>
@@ -173,6 +175,10 @@ export interface ExecutorOps {
   'backup.run': { in: Named & { page?: true }; out: void }
   'backup.restore': { in: { of: { sandbox: string } | { backupId: string }; entryId: string; way: RestoreWay; page?: true }; out: { name: string } }
 
+  // What the web follows up (services/executorEvents.ts): the event worker's only
+  /** after: null when it has nothing (its start): a snapshot of what is true now. Waits up to 25 s for an event */
+  'events.drain': { in: { after: Cursor | null; max?: number }; out: DrainAnswer }
+
   // The audit log
   'audit.drain': { in: { after: AuditCursor }; out: AuditCursor & { events: EventInput[] } }
   'audit.event': { in: { event: EventInput }; out: void }
@@ -181,7 +187,7 @@ export interface ExecutorOps {
 export type OpName = keyof ExecutorOps
 export type OpIn<K extends OpName> = ExecutorOps[K]['in']
 export type OpOut<K extends OpName> = ExecutorOps[K]['out']
-export type Handler<K extends OpName> = (caller: Caller, args: OpIn<K>) => Promise<OpOut<K>>
+export type Handler<K extends OpName> = (caller: Caller, args: OpIn<K>, opts?: { requestId?: string; signal?: AbortSignal }) => Promise<OpOut<K>>
 
 /** The only way from the web to Docker and to writing a sandbox's folder. */
 export interface Executor {

@@ -8,15 +8,11 @@ import { lifecycle } from './inProcess/lifecycle'
 import { readOps } from './inProcess/reads'
 import { settingsOps } from './inProcess/settings'
 import { timers } from './inProcess/timers'
+import { ExecutorError } from './errors'
 import type { Executor, Handler, OpName } from './ops'
+import { eventOps } from './inProcess/events'
 
-/** A refusal of the executor itself: its HTTP status, and the rule it broke (never a value it was given). */
-export class ExecutorError extends Error {
-  constructor(public status: 400 | 403 | 404 | 409 | 501, public rule: string) {
-    super(rule)
-    this.name = 'ExecutorError'
-  }
-}
+export { ExecutorError }
 
 type Handlers = { [K in OpName]?: Handler<K> }
 
@@ -25,7 +21,7 @@ export const BETWEEN_PROCESSES = ['audit.drain', 'audit.event'] as const satisfi
 
 /** What each operation does: every one, but those between processes. Every handler imports what it needs when it is
  * called (await import). */
-export const inProcessOps: { [K in Exclude<OpName, typeof BETWEEN_PROCESSES[number]>]: Handler<K> } = { ...hostOps, ...readOps, ...lifecycle, ...timers, ...settingsOps, ...keyOps, ...folderOps, ...fileOps, ...egressOps, ...backupOps }
+export const inProcessOps: { [K in Exclude<OpName, typeof BETWEEN_PROCESSES[number]>]: Handler<K> } = { ...hostOps, ...readOps, ...lifecycle, ...timers, ...settingsOps, ...keyOps, ...folderOps, ...fileOps, ...egressOps, ...backupOps, ...eventOps }
 
 const notWired = (what: string) => new ExecutorError(501, `not wired: ${what}`)
 
@@ -36,7 +32,7 @@ export function createInProcessExecutor(ops: Handlers = inProcessOps): Executor 
       const handler = ops[op]
       if (!handler) throw notWired(op)
       opts?.signal?.throwIfAborted()
-      return handler(caller, args)
+      return handler(caller, args, opts)
     },
     ...streams,
   }

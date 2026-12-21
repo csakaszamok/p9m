@@ -65,6 +65,7 @@ import { keepLastPrune, recreateIfSleepPruneChanged } from '../../services/sleep
 import { removeOnce } from '../../services/removing'
 import { listManagedContainers } from '../../services/docker'
 import { claimStart, startInProgress } from '../../services/startClaim'
+import { applyAnnounced } from '../helpers/executorEvents'
 
 describe('movedAppHost', () => {
   beforeEach(() => { dirs = ['p9m-a', 'p9m-ab'] })
@@ -222,7 +223,8 @@ describe('wakeByHost', () => {
     ]
     vi.mocked(composeUp).mockResolvedValue(undefined)
     await wakeByHost('w4-web.lvh.me')
-    await vi.waitFor(() => expect(httpCalls).toHaveLength(2), { timeout: 5000 })
+    // The prime is the event worker's, from its start's event
+    await vi.waitFor(async () => { await applyAnnounced('p9m-w4'); expect(httpCalls).toHaveLength(2) }, { timeout: 5000 })
     await new Promise(r => setTimeout(r, 1500))
     expect(httpCalls).toHaveLength(2) // stopped once through the sandbox router
     // fetch() cannot set Host, so this must be a raw http request with an explicit Host header
@@ -237,7 +239,7 @@ describe('wakeByHost', () => {
     vi.mocked(composeUp).mockResolvedValue(undefined)
     try {
       await wakeByHost('w5-web.lvh.me')
-      await vi.waitFor(() => expect(httpsCalls).toHaveLength(1), { timeout: 5000 })
+      await vi.waitFor(async () => { await applyAnnounced('p9m-w5'); expect(httpsCalls).toHaveLength(1) }, { timeout: 5000 })
       expect(httpsCalls[0]).toMatchObject({ hostname: 'traefik', port: 443, servername: 'w5-p9m-wake.lvh.me', rejectUnauthorized: false, headers: { host: 'w5-p9m-wake.lvh.me' } })
       expect(httpCalls).toHaveLength(0)
     } finally {
@@ -251,7 +253,7 @@ describe('wakeByHost', () => {
     httpAnswers = [{ status: 301, body: '' }, { status: 404, body: 'frps: no such proxy' }]
     vi.mocked(composeUp).mockResolvedValue(undefined)
     await wakeByHost('w6-web.lvh.me')
-    await vi.waitFor(() => expect(httpCalls).toHaveLength(2), { timeout: 5000 })
+    await vi.waitFor(async () => { await applyAnnounced('p9m-w6'); expect(httpCalls).toHaveLength(2) }, { timeout: 5000 })
   })
 
   it('with HTTPS on, reports a sandbox whose router predates HTTPS instead of waking it forever', async () => {

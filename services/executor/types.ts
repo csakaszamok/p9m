@@ -3,6 +3,7 @@ import type { Principal } from '../principal'
 import type { Limits } from '../resources'
 import type { Hold } from '../hold'
 import type { WakeRefusal } from '../quota'
+import type { Run } from './runs'
 
 /**
  * The types that pass between the web and the executor. Types only: both sides import this file, and neither gets any
@@ -10,7 +11,7 @@ import type { WakeRefusal } from '../quota'
  */
 
 /** What Purgatorium does by itself, not for a signed-in user */
-export type SystemTask = 'deep-sleep' | 'session-watch' | 'lock-watch' | 'wake' | 'tcp' | 'egress' | 'access' | 'audit' | 'backup' | 'disk' | 'hub' | 'quota' | 'summary' | 'web-start'
+export type SystemTask = 'deep-sleep' | 'session-watch' | 'lock-watch' | 'wake' | 'tcp' | 'egress' | 'access' | 'audit' | 'backup' | 'disk' | 'hub' | 'quota' | 'summary' | 'web-start' | 'events'
 export interface SystemCaller { sub: 'system'; role: 'system'; via: 'system'; task: SystemTask }
 /** Who an operation is done for */
 export type Caller = Principal | SystemCaller
@@ -58,7 +59,7 @@ export interface CreateSandboxResult {
 }
 
 /** Made and started; its addresses are the web's to wait for. expected: its apps' hosts; tunnel: they come through frps */
-export type CreatedSandbox = Omit<CreateSandboxResult, 'tunnel_urls'> & { expected: string[]; tunnel: boolean }
+export type CreatedSandbox = Omit<CreateSandboxResult, 'tunnel_urls'> & { expected: string[]; tunnel: boolean; run: Run }
 
 /** archiveDir: empty when nothing was archived. An error after the archive was written has archived: true */
 export interface Removed { archiveDir: string; archived: boolean }

@@ -5,6 +5,7 @@ import path from 'path'
 import yaml from 'js-yaml'
 import { sandboxMeta } from '../helpers/sandboxMeta'
 import type { SandboxMeta } from '../../services/docker'
+import { applyAnnounced } from '../helpers/executorEvents'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-hold-'))
 vi.stubEnv('SANDBOXES_DIR', root)
@@ -403,8 +404,8 @@ describe('resumeSandbox', () => {
     live = [container('p9m-b', 'running')]
     await sandboxService.resumeSandbox(ADMIN, 'p9m-a')
     expect(docker.commands).toEqual([expect.stringContaining(' up -d')])
-    // It sleeps again by itself
-    await vi.waitFor(() => expect(probes).toContain('a-p9m-wake.lvh.me'))
+    // It sleeps again by itself: the event worker opens its session
+    await vi.waitFor(async () => { await applyAnnounced('p9m-a'); expect(probes).toContain('a-p9m-wake.lvh.me') })
     vi.stubEnv('SANDBOX_QUOTA', '')
   })
   it('not while it is held', async () => {

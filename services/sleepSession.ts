@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import type { Run } from './executor/runs'
 import { cancelSablierPrime, primeSablierSession, sablierStopDone } from './wake'
 
 /** What the web does around a sandbox's start and stop: its Sablier session, and its own Traefik route. */
@@ -15,6 +16,35 @@ export function openSleepSession(name: string): void {
   // Up to 2.5 min: the router appears only once socat is healthy (the tunnel is up), which can take a while
   primeSablierSession(name, 150).catch(() => {})
 }
+
+/** The prime of each sandbox's latest run: the event worker's and its create's are one */
+const runPrimes = new Map<string, { key: string; done: Promise<boolean> }>()
+/** Prime loops running at once, at most (a resync of many sandboxes) */
+const PRIME_PARALLEL = 32
+let priming = 0
+const primeQueue: Array<() => void> = []
+
+/**
+ * Opens the session of a run of the sandbox once, whoever asks: the first ask starts it, every other of the same run
+ * gets the same answer. Quick tries for ~10 s (a create waits for those), then slower ones up to ~2.5 min.
+ */
+export function primeRun(name: string, run: Run): Promise<boolean> {
+  const key = `${run.incarnation}/${run.revision}`
+  const known = runPrimes.get(name)
+  if (known?.key === key) return known.done
+  const done = (async () => {
+    if (priming >= PRIME_PARALLEL) await new Promise<void>(resolve => primeQueue.push(resolve))
+    priming++
+    try {
+      return await primeSablierSession(name, 40, 250).catch(() => false) || await primeSablierSession(name, 140, 1000).catch(() => false)
+    } finally { priming--; primeQueue.shift()?.() }
+  })()
+  runPrimes.set(name, { key, done })
+  return done
+}
+
+/** A removed sandbox's: a new one of its name primes anew */
+export function forgetRunPrime(name: string): void { runPrimes.delete(name) }
 
 export function removeDynamicConfig(name: string): void {
   const dir = process.env.TRAEFIK_DYNAMIC_DIR ?? '/app/traefik-dynamic'

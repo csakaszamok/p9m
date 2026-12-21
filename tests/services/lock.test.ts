@@ -6,6 +6,7 @@ import yaml from 'js-yaml'
 import { sandboxMeta } from '../helpers/sandboxMeta'
 import type { SandboxMeta } from '../../services/docker'
 
+import { announced, applyAnnounced } from '../helpers/executorEvents'
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-lock-'))
 vi.stubEnv('SANDBOXES_DIR', root)
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
@@ -229,8 +230,11 @@ describe('putting a locked sandbox to sleep by hand', () => {
     setLock('p9m-a', 'u@x', 'user')
     const { getSandboxState } = await import('../../services/docker')
     vi.mocked(getSandboxState).mockResolvedValue({ name: 'p9m-a', status: 'exited' } as never)
+    await announced() // earlier tests' sandboxes of this name
     await sandboxService.stopSandbox(ADMIN, 'p9m-a')
     expect(lockOf('p9m-a')?.asleep).toBe(true)
+    // The lock watch looks once the web has its stop's event
+    expect(await applyAnnounced()).toContainEqual(expect.objectContaining({ kind: 'sandbox.stopped', name: 'p9m-a' }))
     await vi.waitFor(() => expect(docker.commands.some(c => c.endsWith(' down'))).toBe(true))
     vi.mocked(getSandboxState).mockResolvedValue(null)
   })

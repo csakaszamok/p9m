@@ -188,7 +188,7 @@ export async function wakeByHost(host: string, opts: { onStart?: (ok: boolean, n
   return { result, name, ...more }
 }
 
-/** Once the start of a visit's wake has ended: the audit log is told, its time kept, and its session opened. */
+/** Once the start of a visit's wake has ended: the audit log is told, and its time kept. */
 async function afterWake(name: string, tell: (ok: boolean) => void, from: 'asleep' | 'deep_sleep'): Promise<void> {
   const { ok, ms } = await executor().call(systemCaller('wake'), 'sandbox.wakeEnded', { name }).catch(err => {
     console.error(`[wake] ${name}: how its start ended is not known:`, err instanceof Error ? err.message : err)
@@ -198,7 +198,7 @@ async function afterWake(name: string, tell: (ok: boolean) => void, from: 'aslee
   if (!ok) return
   // How long it took is kept for the console
   if (ms !== undefined) recordWake(name, from === 'asleep' ? 'sleep' : 'deep_sleep', ms)
-  await primeSablierSession(name).catch(() => {})
+  // Its session: the event worker opens it from its start's event (executorEvents.ts)
 }
 
 /** A running sandbox's address reached p9m: right after a wake (any path) Traefik may not have its router yet; later,

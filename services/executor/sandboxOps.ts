@@ -21,6 +21,8 @@ import { stampCapabilities } from '../capabilities'
 import { writePorts } from '../declaredPorts'
 import { appHostsFromCompose } from '../appUrls'
 import { creatingDone, isCreating, markCreating, markWoken, wokenAtOf } from './busy'
+import { announceStarted, announceStopped } from './events'
+import { newIncarnation } from './runs'
 import { writeAuthorizedKeys, createGeneratedKey } from './sshKeys'
 import { resourceDefaults, memoryForCompose } from '../resources'
 import { sandboxName } from '../naming'
@@ -109,6 +111,8 @@ async function startContainers(name: string, status: string): Promise<void> {
   if (status === 'deep_sleep') await composeUp(composePath)
   // A SLEEP_PRUNE changed while it ran: its container is made anew from the file first (data in volumes)
   else { await keepLastPrune(name); await recreateIfSleepPruneChanged(name, composePath); await composeStart(composePath) }
+  // The web opens its session from this (services/executorEvents.ts)
+  announceStarted(name, dirOf(name))
 }
 
 /** The sandbox's containers' logs, rotated: an app that logs without end must not fill the sandbox's disk. */
@@ -141,6 +145,7 @@ async function restartWithClaim(name: string, own: StartClaim | null): Promise<S
     throw err
   }
   markWoken(name)
+  announceStarted(name, dirOf(name))
   return { result: 'running' }
 }
 
@@ -354,6 +359,8 @@ export const sandboxOps = {
     fs.mkdirSync(`${dir}/ssh-host-keys`, { recursive: true })
     if (sshKeys?.length) fs.writeFileSync(`${dir}/ssh-extra-keys`, sshKeys.map(k => `${k}\n`).join(''))
     writeAuthorizedKeys(name, ownerKeys)
+    // Which sandbox of this name it is: the web never takes an event of an earlier one for it
+    const incarnation = newIncarnation(dir)
     const runtimeLabels = ((runtime.docker_compose.services as Record<string, { labels?: Record<string, string> }> | undefined)?.sandbox?.labels) ?? {}
     const sshPrivateKey = String(runtimeLabels['p9m.ssh']) === 'true' ? createGeneratedKey(name) : undefined
 
@@ -372,9 +379,11 @@ export const sandboxOps = {
     const expected = !createInnerStack || innerText === undefined ? [] : appHostsFromCompose(innerText, { instance: rawName, project: template.inner_project_name ?? 'inner', domain: appDomain })
     fs.writeFileSync(`${dir}/extras.json`, JSON.stringify(extras))
     console.log(`[create] ${name} made in ${timer.summary()}`)
+    const run = announceStarted(name, dir) ?? { incarnation, revision: '' }
 
     return {
       name,
+      run,
       docker_host: '',
       ca_cert: certs?.caCert ?? '',
       client_cert: certs?.clientCert ?? '',
@@ -400,6 +409,7 @@ export const sandboxOps = {
     if (heldSince === undefined) resumeDone(name)
     await this.getSandbox(name)
     await composeStop(`${dirOf(name)}/docker-compose.yml`, heldSince)
+    announceStopped(name, dirOf(name))
     // On purpose: a sandbox that never sleeps stays asleep (the session watch starts one stopped any other way)
     if (heldSince === undefined) {
       markSleptByHand(name)

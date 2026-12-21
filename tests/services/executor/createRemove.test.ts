@@ -27,13 +27,14 @@ vi.mock('../../../services/appLinks', () => ({
 const { sandboxService } = await import('../../../services/sandbox')
 const admin = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
 const ARGS = { rawName: 'shop', owner: 'a@x', innerStack: true, sshKeys: ['ssh-ed25519 AAAA'] }
-const MADE = { name: 'p9m-shop', docker_host: '', ca_cert: '', client_cert: '', client_key: '', registry_url: 'r', registry_username: 'shop', registry_password: 'x', extras: {}, expected: ['shop-web.lvh.me'], tunnel: true }
+const MADE = { name: 'p9m-shop', docker_host: '', ca_cert: '', client_cert: '', client_key: '', registry_url: 'r', registry_username: 'shop', registry_password: 'x', extras: {}, expected: ['shop-web.lvh.me'], tunnel: true, run: { incarnation: 'i1', revision: 'r1' } }
 
 beforeEach(() => {
   calls.length = 0
   frps = async () => ['shop-web.lvh.me']
   tokens.forgetSandbox.mockReset().mockImplementation(note('token'))
-  ops.createSandbox.mockReset().mockResolvedValue(MADE)
+  // A new run each time: a run's session is primed once (primeRun)
+  ops.createSandbox.mockReset().mockImplementation(async () => ({ ...MADE, run: { incarnation: 'i1', revision: `r${Math.random()}` } }))
   ops.noteCreatedIn.mockReset().mockResolvedValue(undefined)
   ops.archiveSandbox.mockReset().mockResolvedValue({ archiveDir: '/opt/archive/a@x/p9m-shop-1', archived: true })
   ops.discardSandbox.mockReset().mockResolvedValue(undefined)
@@ -46,6 +47,7 @@ describe('create', () => {
     expect(r).toMatchObject({ name: 'p9m-shop', tunnel_urls: ['shop-web.lvh.me'], registry_password: 'x' })
     expect(r).not.toHaveProperty('expected')
     expect(r).not.toHaveProperty('tunnel')
+    expect(r).not.toHaveProperty('run')
     expect(calls).toEqual(['gateways', 'session p9m-shop 40'])
     expect(ops.noteCreatedIn).toHaveBeenCalledWith('p9m-shop', expect.any(Number))
   })
