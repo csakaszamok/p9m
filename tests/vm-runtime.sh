@@ -86,16 +86,16 @@ pass "python3 installed, web.service enabled and started"
 # 3b. The system folders: overlays over the image's base, the sandbox's own changes in its directory
 # (docs/sysbox-vm-system-folders.md); a package installed and a file of the image deleted survive the container made
 # anew, as after a deep sleep
-in_p9m() { docker compose exec -T p9m sh -c "d=\$(ls -d /opt/sandboxes/*/$full); $1"; }
+in_executor() { docker compose exec -T p9m-executor sh -c "d=\$(ls -d /opt/sandboxes/*/$full); $1"; }
 for v in etc usr var opt; do
   [ "$(docker volume inspect -f '{{.Options.type}}' "${full}_system_$v")" = overlay ] || fail "${full}_system_$v is not an overlay: $(docker volume inspect "${full}_system_$v")"
 done
-upper_kb=$(in_p9m 'du -sk "$d/system" | cut -f1')
+upper_kb=$(in_executor 'du -sk "$d/system" | cut -f1')
 [ "$upper_kb" -lt 150000 ] && pass "/etc, /usr, /var and /opt are overlays; the sandbox's own changes take ${upper_kb} KiB" || fail "its upper folders take ${upper_kb} KiB"
 [ "$(sbx "$full" stat -c %u:%g /etc/shadow /usr/bin/passwd | paste -sd ' ')" = "0:42 0:0" ] && [ "$(sbx "$full" stat -c %a /usr/bin/passwd)" = 4755 ] \
   && pass "...owned by root inside (/etc/shadow of the group shadow), setuid kept" || fail "owners inside: $(sbx "$full" stat -c '%u:%g %a %n' /etc/shadow /usr/bin/passwd | paste -sd ' ')"
 sbx "$full" rm /usr/bin/which
-in_p9m 'docker compose -f "$d/docker-compose.yml" down' >/dev/null 2>&1 || fail "compose down of $full"
+in_executor 'docker compose -f "$d/docker-compose.yml" down' >/dev/null 2>&1 || fail "compose down of $full"
 api -X POST "$API/sandboxes/$full/start" >/dev/null || fail "start after its containers were removed"
 boot_end=$((SECONDS + 177))
 wait_for 180 "systemd finished starting in the container made anew" booted_or_tell
