@@ -284,11 +284,12 @@ describe('docker compose on a held sandbox', () => {
     holdSandbox('p9m-a', 'backup', true)
     const stopped = stop(file)
     await new Promise(r => setTimeout(r, 20))
-    expect(docker.commands).toEqual([expect.stringContaining(' up -d')])
+    // composeUp reads the file first (config); the fake answers nothing, so compose starts it all (up -d)
+    expect(docker.commands).toEqual([expect.stringContaining(' config --format json')])
     up()
     await started
     await stopped
-    expect(docker.commands).toEqual([expect.stringContaining(' up -d'), expect.stringContaining(` ${what}`)])
+    expect(docker.commands).toEqual([expect.stringContaining(' config --format json'), expect.stringContaining(' up -d'), expect.stringContaining(` ${what}`)])
   })
 })
 
@@ -402,7 +403,7 @@ describe('resumeSandbox', () => {
     docker.commands.length = 0
     live = [container('p9m-b', 'running')]
     await sandboxService.resumeSandbox(ADMIN, 'p9m-a')
-    expect(docker.commands).toEqual([expect.stringContaining(' up -d')])
+    expect(docker.commands).toEqual([expect.stringContaining(' config --format json'), expect.stringContaining(' up -d')])
     // It sleeps again by itself
     await vi.waitFor(() => expect(probes).toContain('a-p9m-wake.lvh.me'))
     vi.stubEnv('SANDBOX_QUOTA', '')
