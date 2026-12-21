@@ -30,6 +30,8 @@ vi.mock('../../services/project', async orig => ({
   ...(await orig<typeof import('../../services/project')>()), removeProjectContainers: vi.fn(async () => {}), nudgeTraefik: vi.fn(async () => {}),
   stopProjectContainers: vi.fn(async () => { throw new Error('docker down') }), listProjectVolumes: vi.fn(),
 }))
+// A create (a restore job's): no egress firewall here
+vi.mock('../../services/egress/gateways', async orig => ({ ...(await orig<typeof import('../../services/egress/gateways')>()), egressStatusSettled: vi.fn(async () => 'off') }))
 vi.mock('../../services/sysboxVersion', async orig => ({ ...(await orig<typeof import('../../services/sysboxVersion')>()), sysboxVersion: async () => null }))
 vi.mock('../../services/kataVersion', async orig => ({ ...(await orig<typeof import('../../services/kataVersion')>()), kataVersion: async () => null }))
 // Requests through Traefik (the Sablier session probes): frps answers, so the first one is enough
@@ -498,4 +500,22 @@ describe('the limits while a sandbox is held', () => {
     expect(await quotaStatus(p)).toEqual({ quota: 1, sandbox_count: 1 })
     expect(await reserveSandboxSlot(p)).toEqual({ ok: false, limit: 1, scope: 'running' })
   })
+})
+
+describe('a sandbox made for a restore job', () => {
+  it('is made (its folder, its compose up) and only then held for that job, before its create answers', async () => {
+    const { sandboxOps } = await import('../../services/executor/sandboxOps')
+    live = []
+    docker.commands.length = 0
+    vi.stubEnv('TEMPLATES_DIR', './templates')
+    vi.stubEnv('RUNTIMES_DIR', './runtimes')
+    vi.stubEnv('HOST_SANDBOXES_DIR', root)
+    const made = await sandboxOps.createSandbox({ rawName: 'rj1', owner: 'u@x', innerStack: false, ownerKeys: [], restoreJob: 'job-1' })
+    expect(made.name).toBe('p9m-rj1')
+    expect(docker.commands.some(c => / up\b/.test(c))).toBe(true)
+    expect(holdOf('p9m-rj1')).toMatchObject({ reason: 'restore', restoreJob: 'job-1' })
+    // Held from here: nothing starts it
+    await expect(composeStart(path.join(root, 'u@x', 'p9m-rj1', 'docker-compose.yml'))).rejects.toThrow(HeldError)
+    releaseHold('p9m-rj1')
+  }, 60_000)
 })

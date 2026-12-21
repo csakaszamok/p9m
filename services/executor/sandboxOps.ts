@@ -193,8 +193,6 @@ export const sandboxOps = {
     if (pendingRemoval(name)) throw new CleaningUpError(name)
     if (!sandboxesMounted()) throw new Error('opt/sandboxes is not mounted from the host (see docker-compose.yml): a sandbox created now would be lost')
     const dir = newSandboxDir(owner, name)
-    // For a restore as new: held before anything can start it, until its data is loaded
-    if (restoreJob) holdSandbox(name, 'restore', false, { restoreJob })
     const existing = await listManagedContainers()
     const rawNames = existingRawNames(existing)
     // Same raw name under another prefix (SANDBOX_PREFIX changed) would share every URL.
@@ -383,6 +381,10 @@ export const sandboxOps = {
     // The apps the inner compose publishes: none without a starter stack
     const expected = !createInnerStack || innerText === undefined ? [] : appHostsFromCompose(innerText, { instance: rawName, project: template.inner_project_name ?? 'inner', domain: appDomain })
     fs.writeFileSync(`${dir}/extras.json`, JSON.stringify(extras))
+    // For a restore as new: held for its job before the create answers or its start is announced, under the name's
+    // create (no other start or delete of it meanwhile), until its data is loaded. Only once it is made: a hold refuses
+    // compose (hold.ts), and its folder must be there. A create that fails before this leaves no hold: the job fails
+    if (restoreJob) holdSandbox(name, 'restore', false, { restoreJob })
     console.log(`[create] ${name} made in ${timer.summary()}`)
     const run = announceStarted(name, dir) ?? { incarnation, revision: '' }
 
