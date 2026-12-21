@@ -28,7 +28,7 @@ fi
 # It holds the secrets: readable by its owner only
 chmod 600 .env
 
-mkdir -p data opt/sandboxes opt/archive certs dynamic
+mkdir -p data data/executor opt/sandboxes opt/archive certs dynamic
 
 # random BYTES: that many random bytes as hex
 random() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }

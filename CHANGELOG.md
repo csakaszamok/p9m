@@ -4,6 +4,17 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+Upgrading: download this release's `docker-compose.yml` (it adds the `p9m-executor` service), then `docker compose pull && docker compose up -d`; read [Upgrading](docs/upgrading.md#to-0240-the-executor-the-web-service-without-docker) first. The old `docker-compose.yml` still works for 0.24.x, with a warning.
+
+### Security
+
+- **The web service holds no Docker access any more.** A new service, `p9m-executor`, does everything Purgatorium does to Docker and to the sandboxes' folders, behind a Unix socket only the web reaches. It has no network and none of the web's secrets, checks every call again (who may do what, runtime, template, limits, host folders), and keeps its own audit log, whose events reach the Audit page. A break-in into the internet-facing web service no longer reaches the Docker socket or the host's files.
+
+### Changed
+
+- **The executor's files are in `data/executor`**, copied there from `data/` at its first start (the originals stay, for a rollback). The backup settings go to `p9m-executor` only.
+- **The audit log has a `request` field**: the web request's id, in the executor's events for that request too.
+
 ## [0.23.6] - 2026-12-21
 
 Upgrading from 0.23.5: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.6/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.6`), then `docker compose pull && docker compose up -d`. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew. From 0.23.4 or older: read 0.23.5's note too.

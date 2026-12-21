@@ -1,4 +1,5 @@
 import { startAudit } from '../audit/index'
+import { backupWarnings } from '../backup/config'
 import { persistedRangesStore, useRangesStore } from '../egress/ranges'
 import { filesMaxUpload } from '../sandboxFiles'
 import { recordCall, startExecutorAudit } from './audit'
@@ -41,6 +42,8 @@ export async function startExecutor(o: { path?: string; background?: boolean } =
   const at = o.path ?? socketPath()
   const server = await startExecutorServer({ path: at, exec: checked(createInProcessExecutor(ops)), onCall: recordCall, maxUpload: filesMaxUpload() })
   console.log(`[executor] listening on ${at}`)
+  // The backup settings are its own now (the web, with this docker-compose.yml, no longer has them to warn about)
+  for (const w of backupWarnings(process.env)) console.warn(w)
   if (o.background !== false) startExecutorBackground({ egressReady })
   return { egressReady, close: async () => { await server.close(); await audit.stop() } }
 }

@@ -15,20 +15,16 @@ services:
       # Direct plain-HTTP API port (scripts, local dev): on this machine only. P9M_API_BIND=0.0.0.0 opens it
       # to every network, without TLS; everyone else goes through Traefik (PUBLIC_URL)
       - "${P9M_API_BIND:-127.0.0.1}:8081:3000"
+    # No Docker access, and the sandbox folders read-only: Docker and every change to a sandbox go through
+    # p9m-executor (its socket below; docs/security.md)
     volumes:
       - ./data:/app/data
-      # Docker through docker-filter, which checks every call (services/dockerFilter/p9mRules.ts; docs/security.md).
-      # Its socket folder over /run, where /var/run points: the socket is where the host's used to be
-      - docker_filter_p9m:/run:ro
-      # The host's cgroups, read-only: each sandbox's CPU and memory, its inner containers included (Docker's stats
-      # of a sysbox sandbox leave them out)
-      - /sys/fs/cgroup:/host/sys/fs/cgroup:ro
-      - ./opt/sandboxes:/opt/sandboxes
-      - ./opt/archive:/opt/archive
+      # The executor's own files: the web reads them, never writes them
+      - ./data/executor:/app/data/executor:ro
+      - ./opt/sandboxes:/opt/sandboxes:ro
       - ./certs:/app/certs:ro
       - ./dynamic:/app/traefik-dynamic
-      # Backup credentials: storage.env (KEY=value lines for the storage) and ssh/ (keys for sftp:)
-      - ./backup:/app/backup:ro
+      - p9m_executor:/run/p9m-executor:ro
     environment:
       # NOTE: Do NOT set TOKEN here — the base image's global TOKEN gate would block the UI and sign-in.
       # Per-route auth is handled by ADMIN_TOKEN in services/auth.ts instead.
@@ -76,13 +72,6 @@ services:
       # true: anyone can pull images that passed the secret scan, without a login
       REGISTRY_PUBLIC_PULL: ${REGISTRY_PUBLIC_PULL:-false}
       TRAEFIK_DYNAMIC_DIR: /app/traefik-dynamic
-      # Scheduled backups with restic, off while BACKUP_REPOSITORY is empty
-      BACKUP_REPOSITORY: ${BACKUP_REPOSITORY:-}
-      BACKUP_PASSWORD: ${BACKUP_PASSWORD:-}
-      BACKUP_MIN_INTERVAL: ${BACKUP_MIN_INTERVAL:-24h}
-      BACKUP_KEEP: ${BACKUP_KEEP:-7}
-      BACKUP_KEEP_DELETED: ${BACKUP_KEEP_DELETED:-30d}
-      BACKUP_MAX_STOP: ${BACKUP_MAX_STOP:-30m}
       # The audit log in data/audit (docs: audit-log.md): off turns it off
       AUDIT_LOG: ${AUDIT_LOG:-on}
       # How long its month files are kept (e.g. 365d, 730d), or forever
@@ -90,11 +79,6 @@ services:
       # A copy of each event to a syslog collector: udp://host:514, tcp://host:601 or tls://host:6514; empty: none
       AUDIT_SYSLOG: ${AUDIT_SYSLOG:-}
       API_TITLE: "Purgatorium API"
-      # What docker-filter does with a Docker call of Purgatorium's that its rules do not allow: enforce (refuse it),
-      # report (let it through, log it), off (check nothing). Purgatorium only reads it to warn at start
-      DOCKER_RULES: ${DOCKER_RULES:-enforce}
-      # Host path of ./opt/sandboxes; override only if auto-detect fails (e.g. HOST_SANDBOXES_DIR=C:/m/docker/.../opt/sandboxes).
-      HOST_SANDBOXES_DIR: ${HOST_SANDBOXES_DIR:-}
       # How often to look for sandboxes to put into deep sleep (e.g. 30s, 1m, 1h)
       DEEP_SLEEP_CHECK_INTERVAL: ${DEEP_SLEEP_CHECK_INTERVAL:-1m}
       # Max sandboxes per signed-in user (0 = unlimited); the admin is not limited
@@ -157,7 +141,7 @@ services:
       - timeout:1
       - attempts:2
     depends_on:
-      docker-filter:
+      p9m-executor:
         condition: service_healthy
     labels:
       traefik.enable: "true"
@@ -194,6 +178,94 @@ services:
       timeout: 2s
       retries: 30
       start_period: 5s
+
+  # Docker, compose and the sandbox folders: what Purgatorium does to the host, behind one Unix socket only the web
+  # service mounts. Every call is checked again here (who may do what, which runtime, template, limits and folders),
+  # and written to its own audit log (data/executor/audit), which the web reads into its own. No network, no secret
+  # of the web's (services/executor/main.ts; docs/security.md: The executor).
+  p9m-executor:
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.23.6}
+    entrypoint: ["node_modules/.bin/tsx", "services/executor/run.ts"]
+    volumes:
+      # Docker through docker-filter, which checks every call (services/dockerFilter/p9mRules.ts)
+      - docker_filter_executor:/run/docker-filter:ro
+      - p9m_executor:/run/p9m-executor
+      - ./opt/sandboxes:/opt/sandboxes
+      - ./opt/archive:/opt/archive
+      - ./data/executor:/app/data/executor
+      # Backup credentials: storage.env (KEY=value lines for the storage) and ssh/ (keys for sftp:)
+      - ./backup:/app/backup:ro
+      # The host's cgroups, read-only: each sandbox's CPU and memory, its inner containers included (Docker's stats
+      # of a sysbox sandbox leave them out)
+      - /sys/fs/cgroup:/host/sys/fs/cgroup:ro
+    environment:
+      DOCKER_HOST: unix:///run/docker-filter/docker.sock
+      # Its own audit log; the web forwards its events (AUDIT_SYSLOG is the web's: this container has no network)
+      AUDIT_DIR: /app/data/executor/audit
+      AUDIT_LOG: ${AUDIT_LOG:-on}
+      AUDIT_KEEP: ${AUDIT_KEEP:-365d}
+      # The same values as the web's (above): what it creates, starts and limits
+      DEFAULT_RUNTIME: ${DEFAULT_RUNTIME:-auto}
+      ALLOWED_RUNTIMES: ${ALLOWED_RUNTIMES:-}
+      DEFAULT_TEMPLATE: ${DEFAULT_TEMPLATE:-empty}
+      P9M_CLAUDE_CODE_IMAGE: ${P9M_CLAUDE_CODE_IMAGE:-}
+      USER_CONSOLE: ${USER_CONSOLE:-false}
+      SANDBOX_CPUS: ${SANDBOX_CPUS:-2}
+      SANDBOX_MEMORY: ${SANDBOX_MEMORY:-4g}
+      SANDBOX_MAX_CPUS: ${SANDBOX_MAX_CPUS:-4}
+      SANDBOX_MAX_MEMORY: ${SANDBOX_MAX_MEMORY:-8g}
+      SANDBOX_MAX_IDLE_TIMEOUT: ${SANDBOX_MAX_IDLE_TIMEOUT:-}
+      SANDBOX_MAX_DEEP_SLEEP_AFTER: ${SANDBOX_MAX_DEEP_SLEEP_AFTER:-}
+      SANDBOX_DISK: ${SANDBOX_DISK:-20g}
+      SLEEP_PRUNE: ${SLEEP_PRUNE:-on}
+      SANDBOX_SUBNET_POOL: ${SANDBOX_SUBNET_POOL:-}
+      HOST_MOUNT_ROOTS: ${HOST_MOUNT_ROOTS:-}
+      SANDBOX_MAX_TOTAL: ${SANDBOX_MAX_TOTAL:-200}
+      SANDBOX_QUOTA: ${SANDBOX_QUOTA:-3}
+      HOST_ADDRESS: ${HOST_ADDRESS:-localhost}
+      HOST_DOMAIN: ${HOST_DOMAIN:-lvh.me}
+      APPS_DOMAIN: ${APPS_DOMAIN:-}
+      PUBLIC_URL: ${PUBLIC_URL:-http://${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}}
+      UI_HOST: ${UI_HOST:-}
+      USER_HOST: ${USER_HOST:-sbx.${HOST_DOMAIN:-lvh.me}}
+      HUB_ENABLED: ${HUB_ENABLED:-false}
+      HUB_HOST: ${HUB_HOST:-}
+      # Who counts as the admin when a sandbox's owner is an address
+      OIDC_ADMIN_EMAILS: ${OIDC_ADMIN_EMAILS:-}
+      EGRESS_FIREWALL: ${EGRESS_FIREWALL:-on}
+      EGRESS_NET: ${EGRESS_NET:-10.214}
+      HOST_ADDRESSES: ${HOST_ADDRESSES:-}
+      # Scheduled backups with restic, off while BACKUP_REPOSITORY is empty
+      BACKUP_REPOSITORY: ${BACKUP_REPOSITORY:-}
+      BACKUP_PASSWORD: ${BACKUP_PASSWORD:-}
+      BACKUP_MIN_INTERVAL: ${BACKUP_MIN_INTERVAL:-24h}
+      BACKUP_KEEP: ${BACKUP_KEEP:-7}
+      BACKUP_KEEP_DELETED: ${BACKUP_KEEP_DELETED:-30d}
+      BACKUP_MAX_STOP: ${BACKUP_MAX_STOP:-30m}
+      # What docker-filter does with a Docker call that its rules do not allow (enforce, report, off): read here to warn
+      DOCKER_RULES: ${DOCKER_RULES:-enforce}
+      # Host path of ./opt/sandboxes; override only if auto-detect fails (e.g. HOST_SANDBOXES_DIR=C:/m/docker/.../opt/sandboxes).
+      HOST_SANDBOXES_DIR: ${HOST_SANDBOXES_DIR:-}
+    network_mode: none
+    read_only: true
+    # tsx keeps its compile cache there
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    # Root in its container, but only for files: owning and reaching the sandbox folders' files whatever their owner
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      # Plain node: its socket takes a connection
+      test: ["CMD", "node", "services/dockerFilter/check.cjs", "/run/p9m-executor/executor.sock"]
+      interval: 2s
+      timeout: 2s
+      retries: 60
+      start_period: 5s
+    depends_on:
+      docker-filter:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
 
   # One-shot, on every up: copies this release's Sablier themes and Traefik plugin, registry config and
   # dynamic/errors.yml from the image, so they always match it (no files from a checkout).
@@ -241,7 +313,7 @@ services:
         condition: service_completed_successfully
         restart: true
 
-  # The only container that holds the Docker socket, and it has no network: Traefik, Sablier and Purgatorium reach
+  # The only container that holds the Docker socket, and it has no network: Traefik, Sablier and p9m-executor reach
   # Docker through it, each over its own Unix socket. Traefik and Sablier get only the calls and the fields they need
   # (services/dockerFilter/rules.ts); what Purgatorium asks Docker to create is read first: no privileged container, no
   # host folder but the listed ones, nothing done to containers that are not its own (p9mRules.ts; docs/security.md).
@@ -252,12 +324,12 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - docker_filter_traefik:/run/docker-filter/traefik
       - docker_filter_sablier:/run/docker-filter/sablier
-      - docker_filter_p9m:/run/docker-filter/p9m
+      - docker_filter_executor:/run/docker-filter/executor
       # Read-only: which sandboxes there are, and that no bind Purgatorium asks for goes through a symlink
       - ./opt/sandboxes:/opt/sandboxes:ro
     environment:
       DOCKER_RULES: ${DOCKER_RULES:-enforce}
-      # As Purgatorium gets them: the host folders a container of its may mount, and where Kata sandboxes get a subnet
+      # As p9m-executor gets them: the host folders a container of its may mount, and where Kata sandboxes get a subnet
       HOST_MOUNT_ROOTS: ${HOST_MOUNT_ROOTS:-}
       BACKUP_REPOSITORY: ${BACKUP_REPOSITORY:-}
       SANDBOX_SUBNET_POOL: ${SANDBOX_SUBNET_POOL:-}
@@ -270,7 +342,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     healthcheck:
       # Plain node, no call to Docker: each socket takes a connection
-      test: ["CMD", "node", "services/dockerFilter/check.cjs", "/run/docker-filter/traefik/docker.sock", "/run/docker-filter/sablier/docker.sock", "/run/docker-filter/p9m/docker.sock"]
+      test: ["CMD", "node", "services/dockerFilter/check.cjs", "/run/docker-filter/traefik/docker.sock", "/run/docker-filter/sablier/docker.sock", "/run/docker-filter/executor/docker.sock"]
       interval: 10s
       timeout: 10s
       retries: 6
@@ -403,7 +475,8 @@ volumes:
   registry_conf:
   docker_filter_traefik:
   docker_filter_sablier:
-  docker_filter_p9m:
+  docker_filter_executor:
+  p9m_executor:
 
 networks:
   traefik-net:
