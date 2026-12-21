@@ -10,6 +10,7 @@
  * Only Node's standard library: this runs in the docker-filter container, beside the Docker socket.
  */
 import { DROPPED_READ, EGRESS_IMAGE, gatewayCommand } from '../egress/image'
+import { HELPER_IMAGE } from '../helperImage'
 
 export { DROPPED_READ, gatewayCommand }
 
@@ -28,8 +29,8 @@ export interface Host {
   sandboxesDir: string
   /** The host's path of opt/sandboxes; null when it cannot be told (no bind from it passes then). */
   hostSandboxesDir(): Promise<string | null>
-  /** 'ok': inside opt/sandboxes with no symlink on the way (a part that does not exist yet is fine). */
-  sandboxPath(hostPath: string, hostSandboxesDir: string): 'ok' | 'symlink' | 'unreadable'
+  /** 'ok': inside opt/sandboxes with no symlink on the way (a part that does not exist yet is fine, unless mustExist). */
+  sandboxPath(hostPath: string, hostSandboxesDir: string, mustExist?: boolean): 'ok' | 'symlink' | 'unreadable' | 'missing'
   /** HOST_MOUNT_ROOTS, cleaned; never "/". */
   mountRoots: string[]
   /** BACKUP_REPOSITORY when it is a folder on the host. */
@@ -42,7 +43,8 @@ export interface Host {
   subnetPool: string
   /** A compose project that is a sandbox of this Purgatorium: not the own stack, no foreign container in it. */
   isSandboxProject(project: string): Promise<boolean>
-  volume(name: string): Promise<{ labels: Labels } | null>
+  /** A volume's labels, and its driver's options (null: none). */
+  volume(name: string): Promise<{ labels: Labels; options?: Record<string, unknown> | null } | null>
   /** Every container, running or not, that mounts this volume: its labels and its image as Docker lists it. */
   volumeUsers(name: string): Promise<{ labels: Labels; image: unknown }[]>
   network(nameOrId: string): Promise<{ id: string; name: string; labels: Labels } | null>
@@ -338,13 +340,16 @@ async function allowedVolume(name: string, host: Host, at: string): Promise<void
   // One that Docker would make on the way: only the backup cache
   if (!volume) { if (name !== RESTIC_CACHE) throw new Refused('volume', at); return }
   if (!await volumeIsOurs(name, volume.labels, host)) throw new Refused('volume', at)
+  // An overlay's folders are looked up again at every mount: checked again at every container made on it (a folder
+  // swapped for a symlink since the volume was made would be followed)
+  if (volume.options && Object.keys(volume.options).length) await overlayOptions(volume.options, name, volume.labels[PROJECT] ?? '', host, at)
 }
 
 const DOCKER_SOCKET = /(^|\/)docker\.sock$/
 /** The host's id ranges: world-readable there, read-only here */
 const SUBID_FILES = ['/etc/subuid', '/etc/subgid']
 
-async function allowedBind(source: unknown, readOnly: boolean, host: Host, at: string): Promise<void> {
+async function allowedBind(source: unknown, readOnly: boolean, host: Host, at: string, subid = false): Promise<void> {
   const p = hostPath(source)
   if (!p || DOCKER_SOCKET.test(p)) throw new Refused('bind', at)
   const sandboxes = await host.hostSandboxesDir()
@@ -358,7 +363,7 @@ async function allowedBind(source: unknown, readOnly: boolean, host: Host, at: s
   if (readOnly && p === await host.backupSshDir()) return
   if (readOnly && (await host.runtimeBinaries()).includes(p)) return
   // Sysbox's id range, for the base of a sysbox-vm sandbox's system folders (services/executor/systemBase.ts)
-  if (readOnly && SUBID_FILES.includes(p)) return
+  if (readOnly && subid && SUBID_FILES.includes(p)) return
   throw new Refused('bind', at)
 }
 
@@ -374,6 +379,8 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
   const kata = runtime === 'kata'
   const image = body.Image
   if (isGateway(labels, image)) return checkGatewayCreate(body, labels, host)
+  // Only the helper that reads Sysbox's id range is given the host's /etc/subuid and /etc/subgid
+  const subid = helper === 'subid' && image === HELPER_IMAGE
 
   const hostSpec: Spec = {
     // Resources and behaviour: nothing here reaches outside the container
@@ -422,7 +429,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
         const where = `${at}[${i}]`
         const parsed = parseBind(bind)
         if (!parsed || parsed.options.some(o => o !== 'ro' && o !== 'rw')) throw new Refused('bind', where)
-        if (/^([A-Za-z]:)?[\\/]/.test(parsed.source)) await allowedBind(parsed.source, parsed.options.includes('ro'), host, where)
+        if (/^([A-Za-z]:)?[\\/]/.test(parsed.source)) await allowedBind(parsed.source, parsed.options.includes('ro'), host, where, subid)
         else await allowedVolume(parsed.source, host, where)
       }
       return v
@@ -439,7 +446,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
           BindOptions: object({ Propagation: oneOf('rprivate'), CreateMountpoint: any, NonRecursive: any }),
           VolumeOptions: object({ NoCopy: any }),
         }, where)
-        if (kept.Type === 'bind') await allowedBind(kept.Source, kept.ReadOnly === true, host, `${where}.Source`)
+        if (kept.Type === 'bind') await allowedBind(kept.Source, kept.ReadOnly === true, host, `${where}.Source`, subid)
         else if (kept.Type === 'volume') {
           if (typeof kept.Source !== 'string' || !kept.Source) throw new Refused('volume', `${where}.Source`)
           await allowedVolume(kept.Source, host, `${where}.Source`)
@@ -525,7 +532,8 @@ async function overlayOptions(v: unknown, name: unknown, project: string, host: 
   if (own.length !== 5 || own[1] !== project || own[2] !== 'system' || own[3] !== dir || own[4] !== 'upper' || hostPath(`/${own[0]}`) === null) throw new Refused('overlay', `${at}.o`)
   if (work !== `${sandboxes}/${own[0]}/${project}/system/${dir}/work` || name !== `${project}_system_${dir}`) throw new Refused('overlay', `${at}.o`)
   for (const p of [lower!, upper!, work]) {
-    const found = host.sandboxPath(p, sandboxes)
+    // There already (Purgatorium makes them first): one made later could be made a symlink
+    const found = host.sandboxPath(p, sandboxes, true)
     if (found !== 'ok') throw new Refused(found === 'symlink' ? 'overlay through a symlink' : 'overlay', `${at}.o`)
   }
   return { type: 'overlay', device: 'overlay', o: v.o }

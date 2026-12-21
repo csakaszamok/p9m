@@ -38,7 +38,7 @@ So the base is made with every owner moved up by the first id of Sysbox's range 
 The first create of a sandbox with an image Purgatorium has not seen:
 
 1. Purgatorium looks up the image's digest, and pulls the image first if it is not on the host.
-2. A helper container of that image runs as root, with `runc` (not Sysbox), with no network and only `opt/sandboxes/.Bases` mounted. GNU tar copies `/etc`, `/usr`, `/var` and `/opt` into a temporary folder with an owner map and a group map that shift every id. Setuid and setgid bits and file attributes are set after the owners, as tar always does. Docker's own `/etc/hosts`, `/etc/hostname` and `/etc/resolv.conf` are left out (empty files, as in the image).
+2. A helper container of that image runs as root, with `runc` (not Sysbox), with no network and only its own new, empty temporary folder under `opt/sandboxes/.Bases` mounted (never the other bases, which other sandboxes run on). GNU tar copies `/etc`, `/usr`, `/var` and `/opt` into it with an owner map and a group map that shift every id. Setuid and setgid bits and file attributes are set after the owners, as tar always does. Docker's own `/etc/hosts`, `/etc/hostname` and `/etc/resolv.conf` are left out (empty files, as in the image).
 3. Purgatorium writes the image reference into the folder, gives the folder its name and makes it read-only.
 
 This takes a few seconds, once per image digest. Two creates at the same time make it once. A copy that fails leaves nothing behind, and the next create tries again. A base that is there is never changed or removed while a sandbox's compose file or pin names it. If a sandbox's base is gone (Purgatorium's folder restored without `.Bases`, say), its next start makes it again from the image reference in its pin.
@@ -48,7 +48,7 @@ This takes a few seconds, once per image digest. Two creates at the same time ma
 A base that no sandbox's compose file or pin names is removed, once it is more than an hour old (a create may have just made it). Purgatorium checks each time a sandbox is deleted, and when it starts. Archives and backups do not need the base:
 
 - An archive holds the whole folders, as the machine saw them (the volumes' archives).
-- A backup holds the upper folders and the sandbox's `system-base`. A restore makes the base again from that image reference if it is gone (by its digest, so the copy is the same).
+- A backup holds the upper folders and the sandbox's `system-base`. A restore makes the base again from that image reference if it is gone (by its digest, so the copy is the same). A pin from a backup must name the image by the digest its base is named after: a tag, or another digest, is refused, so a backup cannot make Purgatorium run another image of the repository.
 
 ## Backups, restores, archives and copies
 
@@ -69,7 +69,7 @@ type=overlay, device=overlay,
 o=lowerdir=<host opt/sandboxes>/.Bases/<key>/<dir>,upperdir=<host opt/sandboxes>/<owner>/<project>/system/<dir>/upper,workdir=<…same…>/system/<dir>/work
 ```
 
-The volume's name must be `<project>_system_<dir>`, and its project must be a sandbox. All three paths must be inside `opt/sandboxes` with no symlink on the way, and `<key>` must have the base's form. Any other option is refused: a bind of a host folder, a second lower folder, `index=off`, another device. The helper that reads the id range may mount `/etc/subuid` and `/etc/subgid` read-only, and nothing else of `/etc`.
+The volume's name must be `<project>_system_<dir>`, and its project must be a sandbox. All three paths must be inside `opt/sandboxes`, already there (Purgatorium makes them before the volume), with no symlink on the way, and `<key>` must have the base's form. Docker looks the paths up again at every mount, so the filter checks a volume's options again at every container made on it: a folder swapped for a symlink since then is refused. Any other option is refused: a bind of a host folder, a second lower folder, `index=off`, another device. Only the helper that reads the id range (label `p9m.helper=subid`, on Purgatorium's helper image) may mount `/etc/subuid` and `/etc/subgid`, read-only, and nothing else of `/etc`.
 
 ## An image upgrade: a migration, not yet built
 

@@ -30,7 +30,8 @@ function fakeDocker(over: (args: string[]) => string | undefined = () => undefin
     if (args[0] === 'run' && args.includes('p9m.helper=subid')) return { stdout: SUBIDS }
     if (args[0] === 'run' && args.includes('p9m.helper=system-base')) {
       const at = args.indexOf('sh', args.indexOf(EXTRACT_SCRIPT))
-      const [tmp, , , ...dirs] = args.slice(at + 1)
+      const dirs = args.slice(at + 3)
+      const tmp = /\/(\.tmp-[0-9a-f]{12}),dst=\/out$/.exec(args.find(a => a.endsWith(',dst=/out'))!)![1]
       for (const d of dirs) fs.mkdirSync(path.join(basesDir(), tmp, d), { recursive: true })
       return { stdout: '' }
     }
@@ -111,8 +112,8 @@ describe('the base', () => {
     const base = await ensureBase(IMAGE, ['etc', 'usr'], HOST, run)
     expect(base).toEqual({ ref: `${REPO}@sha256:${HEX}`, key: KEY, shift: SHIFT })
     const helper = calls.find(c => c.includes('p9m.helper=system-base'))!
-    expect(helper.slice(0, 13)).toEqual(['run', '--rm', '--label', 'p9m.helper=system-base', '--network', 'none', '--user', '0:0', '--entrypoint', '/bin/sh', '--mount', `type=bind,src=${HOST},dst=/bases`, `${REPO}@sha256:${HEX}`])
-    expect(helper.slice(-5)).toEqual([expect.stringMatching(/^\.tmp-[0-9a-f]{12}$/), '165536', '165536', 'etc', 'usr'])
+    expect(helper.slice(0, 13)).toEqual(['run', '--rm', '--label', 'p9m.helper=system-base', '--network', 'none', '--user', '0:0', '--entrypoint', '/bin/sh', '--mount', expect.stringMatching(new RegExp(`^type=bind,src=${HOST.replace(/[.]/g, '\\.')}/\\.tmp-[0-9a-f]{12},dst=/out$`)), `${REPO}@sha256:${HEX}`])
+    expect(helper.slice(-4)).toEqual(['165536', '165536', 'etc', 'usr'])
     const subid = calls.find(c => c.includes('p9m.helper=subid'))!
     expect(subid).toContain('type=bind,src=/etc/subuid,dst=/subuid,readonly')
     const dir = path.join(basesDir(), KEY)
@@ -213,7 +214,7 @@ describe("a sandbox's upper folders and its pin", () => {
     make()
     const { run, calls } = fakeDocker()
     await ensurePinnedBase('p9m-vm', async () => '/srv/p9m/opt/sandboxes', run)
-    expect(calls.find(c => c.includes('p9m.helper=system-base'))).toContain(`type=bind,src=/srv/p9m/opt/sandboxes/.Bases,dst=/bases`)
+    expect(calls.find(c => c.includes('p9m.helper=system-base'))!.find(a => a.endsWith(',dst=/out'))).toMatch(/^type=bind,src=\/srv\/p9m\/opt\/sandboxes\/\.Bases\/\.tmp-[0-9a-f]{12},dst=\/out$/)
     expect(fs.existsSync(path.join(basesDir(), KEY, 'etc'))).toBe(true)
     const again = fakeDocker()
     await ensurePinnedBase('p9m-vm', async () => { throw new Error('not asked') }, again.run)
@@ -288,6 +289,9 @@ describe("a sandbox's upper folders and its pin", () => {
       make()
       const { run, calls } = fakeDocker(volumes)
       await expect(repinBase('p9m-vm', { ref: `evil/x@sha256:${HEX2}`, key: KEY2 }, '/srv', run)).rejects.toThrow(/not of ghcr.io\/csakaszamok\/foxglove/)
+      // By digest only, the one its key is of: a tag could be any image of the repository
+      await expect(repinBase('p9m-vm', { ref: `${REPO}:latest`, key: KEY2 }, '/srv', run)).rejects.toThrow(/is not of the image/)
+      await expect(repinBase('p9m-vm', { ref: `${REPO}@sha256:${HEX}`, key: KEY2 }, '/srv', run)).rejects.toThrow(/is not of the image/)
       await expect(repinBase('p9m-vm', { ref: `${REPO}@sha256:${HEX2}`, key: baseKey(HEX2, { uid: 231072, gid: 231072 }) }, '/srv', run)).rejects.toThrow(/ids from 231072, and here it is 165536/)
       // An image built here: only the sandbox's own id
       fs.writeFileSync(path.join(own(), BASE_FILE), `sha256:${HEX}\n${KEY}\n`)

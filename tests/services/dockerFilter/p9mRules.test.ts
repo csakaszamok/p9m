@@ -206,6 +206,9 @@ describe('p9m rules: a container that reaches the host is refused', () => {
     ['the runtime\'s binary, writable', helper('probe', { Binds: ['/usr/bin/sysbox-runc:/sysbox-runc'] }), 'bind: HostConfig.Binds[0]'],
     ['another host binary as "the runtime"', helper('probe', { Binds: ['/usr/bin/sudo:/sysbox-runc:ro'] }), 'bind: HostConfig.Binds[0]'],
     ['the host\'s /etc/subuid, writable', helper('subid', { Mounts: [{ Type: 'bind', Source: '/etc/subuid', Target: '/subuid' }] }), 'bind: HostConfig.Mounts[0].Source'],
+    ['the host\'s /etc/subuid, to another helper', helper('probe', { Mounts: [{ Type: 'bind', Source: '/etc/subuid', Target: '/subuid', ReadOnly: true }] }), 'bind: HostConfig.Mounts[0].Source'],
+    ['the host\'s /etc/subuid, to the subid helper on another image', helper('subid', { Mounts: [{ Type: 'bind', Source: '/etc/subuid', Target: '/subuid', ReadOnly: true }] }, { Image: 'debian:13-slim' }), 'bind: HostConfig.Mounts[0].Source'],
+    ['the host\'s /etc/subgid, to a sandbox', sandbox({ Binds: ['/etc/subgid:/subgid:ro'] }), 'bind: HostConfig.Binds[0]'],
     ['the host\'s /etc/shadow, read-only', helper('subid', { Mounts: [{ Type: 'bind', Source: '/etc/shadow', Target: '/subuid', ReadOnly: true }] }), 'bind: HostConfig.Mounts[0].Source'],
     ['the backup keys, writable', helper('restic', { Mounts: [{ Type: 'bind', Source: '/srv/p9m/backup/ssh', Target: '/root/.ssh' }] }), 'bind: HostConfig.Mounts[0].Source'],
     ['a foreign volume', sandbox({ Binds: ['nextcloud_data:/data'] }), 'volume: HostConfig.Binds[0]'],
@@ -376,6 +379,23 @@ describe('p9m rules: the other bodies', () => {
       expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_system_etc`, Labels: labels, DriverOpts: ok }, linked))).toBe('overlay through a symlink: DriverOpts.o')
       const unreadable = fakeHost({ sandboxPath: p => (p.includes('.Bases') ? 'unreadable' : 'ok') })
       expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_system_etc`, Labels: labels, DriverOpts: ok }, unreadable))).toBe('overlay: DriverOpts.o')
+    })
+
+    it('refuses a folder that is not there yet (it could be made a symlink before a mount)', async () => {
+      const missing = fakeHost({ sandboxPath: (p, _s, mustExist) => (mustExist && p.endsWith('/system/etc/upper') ? 'missing' : 'ok') })
+      expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_system_etc`, Labels: labels, DriverOpts: ok }, missing))).toBe('overlay: DriverOpts.o')
+    })
+
+    it('checks its folders again at every container made on it', async () => {
+      const volume = async (name: string) => ({ labels: { 'com.docker.compose.project': SANDBOX }, options: name === `${SANDBOX}_system_etc` ? ok : null })
+      const mount = { Mounts: [{ Type: 'volume', Source: `${SANDBOX}_system_etc`, Target: '/etc', VolumeOptions: { NoCopy: true } }] }
+      await checkCreate(sandbox(mount), fakeHost({ volume }))
+      const swapped = fakeHost({ volume, sandboxPath: p => (p.endsWith('/system/etc/upper') ? 'symlink' : 'ok') })
+      expect(await refusal(checkCreate(sandbox(mount), swapped))).toBe('overlay through a symlink: HostConfig.Mounts[0].Source.o')
+      // Options other than this overlay's, on a volume Docker has
+      const odd = fakeHost({ volume: async () => ({ labels: { 'com.docker.compose.project': SANDBOX }, options: { type: 'none', device: '/', o: 'bind' } }) })
+      expect(await refusal(checkCreate(sandbox(mount), odd))).toBe('overlay: HostConfig.Mounts[0].Source')
+      expect(await refusal(checkCreate(sandbox({ Binds: [`${SANDBOX}_system_etc:/etc`] }), swapped))).toBe('overlay through a symlink: HostConfig.Binds[0].o')
     })
 
     it('refuses it when the host\'s path of opt/sandboxes is not known, or another project\'s', async () => {

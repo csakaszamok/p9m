@@ -125,12 +125,11 @@ export async function imageDigest(image: string, run: Docker = docker): Promise<
  */
 export const EXTRACT_SCRIPT = [
   'set -eu',
-  'out="/bases/$1"; uid=$2; gid=$3; shift 3',
+  'out=/out; uid=$1; gid=$2; shift 2',
   'cd /',
   'map() { sort -un | while read -r n; do echo "+$n +$((n + $1))"; done; }',
   'find "$@" -xdev -printf "%U\\n" | map "$uid" > /tmp/uid-map',
   'find "$@" -xdev -printf "%G\\n" | map "$gid" > /tmp/gid-map',
-  'mkdir "$out"',
   'tar --create --file=- --numeric-owner --owner-map=/tmp/uid-map --group-map=/tmp/gid-map --xattrs --xattrs-include="*" --one-file-system --anchored --exclude=etc/hosts --exclude=etc/hostname --exclude=etc/resolv.conf "$@" | tar --extract --file=- --directory="$out" --numeric-owner --same-owner --preserve-permissions --xattrs --xattrs-include="*"',
   'if [ -d "$out/etc" ]; then for f in hosts hostname resolv.conf; do : > "$out/etc/$f"; chown "$uid:$gid" "$out/etc/$f"; chmod 644 "$out/etc/$f"; done; fi',
 ].join('\n')
@@ -186,8 +185,10 @@ async function makeBase(ref: string, key: string, shift: Shift, dirs: string[], 
   const tmp = `.tmp-${crypto.randomBytes(6).toString('hex')}`
   const t0 = Date.now()
   try {
+    // Only its own new folder: the image runs as root here, and the other bases are other sandboxes' machines
+    fs.mkdirSync(`${bases}/${tmp}`, { mode: 0o755 })
     await run(['run', '--rm', '--label', 'p9m.helper=system-base', '--network', 'none', '--user', '0:0', '--entrypoint', '/bin/sh',
-      '--mount', `type=bind,src=${hostBases},dst=/bases`, ref, '-c', EXTRACT_SCRIPT, 'sh', tmp, String(shift.uid), String(shift.gid), ...dirs])
+      '--mount', `type=bind,src=${hostBases}/${tmp},dst=/out`, ref, '-c', EXTRACT_SCRIPT, 'sh', String(shift.uid), String(shift.gid), ...dirs])
     fs.writeFileSync(`${bases}/${tmp}/image`, `${ref}\n`)
     // Another Purgatorium process may have made it meanwhile: theirs stays
     if (fs.existsSync(dir)) { fs.rmSync(`${bases}/${tmp}`, { recursive: true, force: true }); return }
@@ -324,6 +325,9 @@ export async function repinBase(name: string, pin: { ref: string; key: string },
   const now = pinOf(fs.existsSync(`${dir}/${BASE_FILE}`) ? fs.readFileSync(`${dir}/${BASE_FILE}`, 'utf8') : null)
   if (!now) throw new Error(`${name} has no system folders of its own to restore into`)
   // That base already: a repin that failed after its pin was written (a volume not made) is made whole on a retry
+  // A backup names its image by digest, the one its key is of: never a tag, which could be any image of the repository
+  const digest = /(?:^|@)sha256:([0-9a-f]{64})$/.exec(pin.ref)?.[1]
+  if (!digest || pin.key.split('.')[1] !== digest) throw new Error(`This backup's base ${pin.key} is not of the image ${pin.ref}`)
   if (now.key === pin.key) {
     await createOverlayVolumes(name, text, run, new Set((await overlayVolumes(name, run)).keys()))
     return false

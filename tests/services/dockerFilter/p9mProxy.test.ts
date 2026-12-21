@@ -586,7 +586,7 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     expect(await host.backupSshDir()).toBe('/srv/p9m/backup/ssh')
     expect(await host.runtimeBinaries()).toEqual(['/opt/sysbox/sysbox-runc', '/usr/bin/sysbox-runc', '/usr/bin/containerd-shim-kata-v2', '/usr/local/bin/containerd-shim-kata-v2'])
     expect(host.subnetPool).toBe('10.213.0.0/16')
-    expect(await host.volume('there')).toEqual({ labels: { a: 'b' } })
+    expect(await host.volume('there')).toEqual({ labels: { a: 'b' }, options: null })
     expect(await host.volume('missing')).toBeNull()
     expect(await host.network('there')).toEqual({ id: 'nid', name: 'there', labels: {} })
     expect(await host.network('missing')).toBeNull()
