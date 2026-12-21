@@ -24,8 +24,19 @@ export const BETWEEN_PROCESSES = ['audit.drain', 'audit.event'] as const satisfi
  * called (await import). */
 export const inProcessOps: { [K in Exclude<OpName, typeof BETWEEN_PROCESSES[number]>]: Handler<K> } = { ...hostOps, ...readOps, ...lifecycle, ...timers, ...settingsOps, ...keyOps, ...folderOps, ...fileOps, ...egressOps, ...backupOps, ...eventOps }
 
-/** Not in readOps, and yet they change no container: the web's drains (one every 5 s, one always waiting) and questions */
-const KEEPS_LIST: ReadonlySet<OpName> = new Set<OpName>(['audit.drain', 'events.drain', 'sandbox.removalPending', 'host.info'])
+/**
+ * Not in readOps, and yet they change no container: the console asks most of them with every page and every refresh, the
+ * web drains the executor's events all the time (every 5 s, and one always waiting), and Docker would otherwise list
+ * everything again each time. One that is in neither forgets the list, so a new
+ * operation is safe before anybody thinks of it here.
+ */
+const KEEPS_LIST: ReadonlySet<OpName> = new Set<OpName>([
+  'host.info', 'host.webNetworks',
+  'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page',
+  'egress.dropped', 'egress.gatewayStarted', 'egress.ping',
+  'claudeLogin.refresh', 'files.list', 'files.readText',
+  'audit.drain', 'events.drain', 'sandbox.removalPending',
+])
 
 const notWired = (what: string) => new ExecutorError(501, `not wired: ${what}`)
 
@@ -37,7 +48,7 @@ export function createInProcessExecutor(ops: Handlers = inProcessOps): Executor 
       if (!handler) throw notWired(op)
       opts?.signal?.throwIfAborted()
       // What changes something: the shared container list is forgotten before (it may run on it) and after (it may
-      // have changed what it says). A read keeps it, and so does what the web asks again and again
+      // have changed what it says). A read keeps it, and so does what changes no container
       if (op in readOps || KEEPS_LIST.has(op)) return handler(caller, args, opts)
       forgetContainerList()
       try { return await handler(caller, args, opts) } finally { forgetContainerList() }

@@ -58,4 +58,16 @@ describe('the shared container list', () => {
     await ex.call(sys, 'sandboxes.list', {})
     expect(asked).toBe(2)
   })
+
+  it.each(['host.info', 'host.webNetworks', 'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page', 'egress.dropped', 'egress.gatewayStarted', 'egress.ping', 'claudeLogin.refresh', 'files.list', 'files.readText', 'audit.drain', 'events.drain', 'sandbox.removalPending'] as const)(
+    '%s changes no container: it keeps the list', async op => {
+      const ex = createInProcessExecutor({
+        'sandboxes.list': async () => { await keptContainerList(); return [] },
+        [op]: async () => null,
+      } as never)
+      await ex.call(sys, 'sandboxes.list', {})
+      await ex.call(sys, op, {} as never)
+      await ex.call(sys, 'sandboxes.list', {})
+      expect(asked).toBe(1)
+    })
 })

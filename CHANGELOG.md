@@ -20,6 +20,14 @@ Upgrading: download this release's `docker-compose.yml` (it adds the `p9m-execut
 
 - **A sandbox Purgatorium was stopped during the backup of runs again for good.** Docker went on with the backup's stop of it after Purgatorium was gone, so the start at the next start of Purgatorium could find its container still running and start only the rest, and the container then stopped. Its stop is now ended first.
 
+## [0.23.9] - 2026-12-21
+
+Upgrading from 0.23.8: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.9/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.9`), then `docker compose pull && docker compose up -d`. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew. From 0.23.7 or older: read 0.23.8's note too.
+
+### Fixed
+
+- **The console was still slow on a server with many containers: the list shared since 0.23.8 was hardly ever used.** Requests that only read something (the host's size in the signed-in user's own details, the backup settings with every list and every sandbox's details, a gateway's dropped traffic) made Purgatorium forget the list, as if they had changed a container, so Docker was asked for it again each time. Only what does change something forgets it now. The 2 seconds also count from when Docker answered, not from when it was asked: a list that took 2 seconds was out of date the moment it came. A change made outside Purgatorium (Sablier waking or sleeping a sandbox) can show later by the time Docker takes to answer.
+
 ## [0.23.8] - 2026-12-21
 
 Upgrading from 0.23.7: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.8/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.8`), then `docker compose pull && docker compose up -d`. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew. From 0.23.6 or older: read 0.23.7's note too.
