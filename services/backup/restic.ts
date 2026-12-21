@@ -267,8 +267,11 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
   async function volumesExist(volumes: string[]): Promise<Set<string>> {
     const r = await exec(['volume', 'inspect', ...volumes])
     if (r.code !== 0) throw new ResticError('other', `A volume is missing: ${lastWords(r.stderr)}`)
-    const list: unknown = (() => { try { return JSON.parse(r.stdout) } catch { return [] } })()
-    return new Set((Array.isArray(list) ? list : []).filter(v => v?.Options?.type === 'overlay' && typeof v.Name === 'string').map(v => v.Name as string))
+    // All of them, each by its name: one taken for a plain volume would be mounted whole (the base too), not its upper
+    const list: unknown = (() => { try { return JSON.parse(r.stdout) } catch { return null } })()
+    const names = Array.isArray(list) ? list.map(v => typeof v?.Name === 'string' ? v.Name as string : '') : []
+    if (names.length !== volumes.length || volumes.some(v => !names.includes(v))) throw new ResticError('other', 'Docker did not tell what the volumes are')
+    return new Set((list as { Name: string; Options?: Record<string, string> | null }[]).filter(v => v.Options?.type === 'overlay').map(v => v.Name))
   }
 
   /**

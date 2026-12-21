@@ -36,7 +36,9 @@ function fake(answer: (args: string[]) => Answer | Promise<Answer> = () => undef
   const calls: Call[] = []
   const exec: Exec = async (args, env) => {
     calls.push({ args, env })
-    return { code: 0, stdout: '', stderr: '', ...await answer(args) }
+    // Docker's answer for plain volumes, unless the test gives its own
+    const plain = args[0] === 'volume' && args[1] === 'inspect' ? JSON.stringify(args.slice(2).map(Name => ({ Name, Options: null }))) : ''
+    return { code: 0, stdout: plain, stderr: '', ...await answer(args) }
   }
   /** What follows the image in each `docker run`: restic's command, or the shell's */
   const commands = () => calls.filter(c => c.args[0] === 'run').map(c => command(c.args))
@@ -466,6 +468,14 @@ describe('backup', () => {
       }
       expect(command(runs[1].args).slice(0, 3)).toEqual(['restore', ID, '--target'])
       expect(values(runs[1].args, '--cap-add')).toEqual(['SYS_ADMIN'])
+    })
+
+    it("goes no further when Docker's answer does not tell what each volume is", async () => {
+      for (const stdout of ['', 'not JSON', '[]', JSON.stringify([{ Name: 'p9m-shop_system_usr' }]), JSON.stringify([{ Name: 'p9m-shop_system_usr' }, { Options: null }])]) {
+        const f = fake(args => args[0] === 'volume' && args[1] === 'inspect' ? { stdout } : backedUp(args))
+        expect((await caught(restic(cfg(), f.exec).backup(backupOf({ volumes: ['p9m-shop_system_usr', 'p9m-shop_sandbox_srv'] })))).message).toMatch(/did not tell what the volumes are/)
+        expect(f.calls.filter(c => c.args[0] === 'run')).toEqual([])
+      }
     })
 
     it("refuses one that is not the sandbox's system folder", async () => {

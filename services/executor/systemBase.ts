@@ -3,7 +3,7 @@ import path from 'path'
 import crypto from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { sandboxesDir, sandboxDir, listSandboxDirs } from '../sandboxPaths'
+import { sandboxesDir, sandboxDir } from '../sandboxPaths'
 import { HELPER_IMAGE } from '../helperImage'
 import { BASES_DIR, BASE_KEY } from '../dockerFilter/p9mRules'
 import { writeFileAtomic } from '../atomicWrite'
@@ -231,8 +231,24 @@ function textIfAny(file: string): string {
   }
 }
 
+/**
+ * Every folder that may be a sandbox's (opt/sandboxes/<owner>/<name>, and the older opt/sandboxes/<name>), more than
+ * there are: a listing that fails throws, where listSandboxDirs would leave that owner out and its bases look unused.
+ */
+function everySandboxDir(): string[] {
+  const root = sandboxesDir()
+  const subdirs = (p: string) => fs.readdirSync(p, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name)
+  const dirs: string[] = []
+  for (const top of subdirs(root)) {
+    if (top === BASES_DIR) continue
+    dirs.push(`${root}/${top}`)
+    for (const name of subdirs(`${root}/${top}`)) dirs.push(`${root}/${top}/${name}`)
+  }
+  return dirs
+}
+
 /** The bases that some sandbox's compose file (its overlay's lowerdir) or pin names, by key. */
-export function basesInUse(dirs = listSandboxDirs().map(e => e.dir)): Set<string> {
+export function basesInUse(dirs = everySandboxDir()): Set<string> {
   const used = new Set<string>()
   for (const dir of dirs) {
     const text = textIfAny(`${dir}/docker-compose.yml`)
@@ -307,7 +323,11 @@ export async function repinBase(name: string, pin: { ref: string; key: string },
   const text = fs.readFileSync(composePath, 'utf8')
   const now = pinOf(fs.existsSync(`${dir}/${BASE_FILE}`) ? fs.readFileSync(`${dir}/${BASE_FILE}`, 'utf8') : null)
   if (!now) throw new Error(`${name} has no system folders of its own to restore into`)
-  if (now.key === pin.key) return false
+  // That base already: a repin that failed after its pin was written (a volume not made) is made whole on a retry
+  if (now.key === pin.key) {
+    await createOverlayVolumes(name, text, run, new Set((await overlayVolumes(name, run)).keys()))
+    return false
+  }
   const want = shiftOfKey(pin.key), have = shiftOfKey(now.key)
   if (!want || !have || want.uid !== have.uid || want.gid !== have.gid) {
     throw new Error(`This backup was made where Sysbox runs sandboxes as ids from ${want?.uid}, and here it is ${have?.uid}: its system folders' owners would be wrong`)
@@ -331,13 +351,13 @@ export async function repinBase(name: string, pin: { ref: string; key: string },
 }
 
 /** The compose file's overlay volumes, made as compose makes them (its labels; the options as the file has them). */
-export async function createOverlayVolumes(name: string, composeText: string, run: Docker = docker): Promise<string[]> {
+export async function createOverlayVolumes(name: string, composeText: string, run: Docker = docker, existing = new Set<string>()): Promise<string[]> {
   const yaml = (await import('js-yaml')).default
   const volumes = ((yaml.load(composeText) as { volumes?: Record<string, { driver_opts?: Record<string, string> } | null> } | null)?.volumes) ?? {}
   const made: string[] = []
   for (const [key, v] of Object.entries(volumes)) {
     const opts = v?.driver_opts
-    if (!/^system_[a-z]{1,16}$/.test(key) || opts?.type !== 'overlay' || typeof opts.o !== 'string') continue
+    if (!/^system_[a-z]{1,16}$/.test(key) || opts?.type !== 'overlay' || typeof opts.o !== 'string' || existing.has(`${name}_${key}`)) continue
     await run(['volume', 'create', '--driver', 'local', '--opt', 'type=overlay', '--opt', 'device=overlay', '--opt', `o=${opts.o}`,
       '--label', `com.docker.compose.project=${name}`, '--label', `com.docker.compose.volume=${key}`, `${name}_${key}`])
     made.push(`${name}_${key}`)

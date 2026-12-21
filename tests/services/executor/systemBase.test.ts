@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import yaml from 'js-yaml'
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   baseKey, basesDir, basesInUse, cleanUnusedBases, ensureBase, ensurePinnedBase, forgetShift, imageDigest, overlayVolumes, pinOf, prepareUppers, repinBase,
   repositoryOf, shiftOfKey, subidStart, systemDirsOf, toNamedSystemVolumes, upperOf, BASE_FILE, EXTRACT_SCRIPT, type Docker,
@@ -230,6 +230,19 @@ describe("a sandbox's upper folders and its pin", () => {
     expect(fs.readdirSync(basesDir()).sort()).toEqual([KEY, 'notes'].sort())
   })
 
+  it('nothing is told unused when a folder of sandboxes cannot be read', () => {
+    make()
+    fs.mkdirSync(path.join(basesDir(), KEY2), { recursive: true })
+    const later = Date.now() + 2 * 3_600_000
+    const real = fs.readdirSync
+    const spy = vi.spyOn(fs, 'readdirSync').mockImplementation(((p: fs.PathLike, o?: unknown) => {
+      if (String(p).endsWith('/admin')) throw Object.assign(new Error('EIO'), { code: 'EIO' })
+      return (real as (p: fs.PathLike, o?: unknown) => unknown)(p, o)
+    }) as typeof fs.readdirSync)
+    try { expect(() => cleanUnusedBases(later)).toThrow(/EIO/) } finally { spy.mockRestore() }
+    expect(fs.existsSync(path.join(basesDir(), KEY2))).toBe(true)
+  })
+
   it("the overlay volumes of a project, from Docker's options", async () => {
     const { run } = fakeDocker(a => a[1] === 'ls' ? 'p9m-vm_system_etc\np9m-vm_sandbox_root\np9m-vm_system_x\n' : a[1] === 'inspect'
       ? JSON.stringify([{ Name: 'p9m-vm_system_etc', Options: { type: 'overlay' } }, { Name: 'p9m-vm_sandbox_root', Options: null }, { Name: 'p9m-vm_system_x', Options: {} }]) : undefined)
@@ -243,7 +256,15 @@ describe("a sandbox's upper folders and its pin", () => {
       make()
       const { run, calls } = fakeDocker(volumes)
       expect(await repinBase('p9m-vm', { ref: `${REPO}@sha256:${HEX}`, key: KEY }, '/srv/p9m/opt/sandboxes', run)).toBe(false)
-      expect(calls).toEqual([])
+      expect(calls.filter(c => c[1] !== 'ls' && c[1] !== 'inspect')).toEqual([])
+    })
+
+    it('the same base, a volume missing (a repin that failed half way): only that one made', async () => {
+      make()
+      const { run, calls } = fakeDocker(a => a[0] === 'volume' && a[1] === 'ls' ? '' : a[0] === 'volume' && a[1] === 'inspect' ? '[]' : undefined)
+      expect(await repinBase('p9m-vm', { ref: `${REPO}@sha256:${HEX}`, key: KEY }, '/srv/p9m/opt/sandboxes', run)).toBe(false)
+      expect(calls.filter(c => c[1] === 'create').map(c => c.at(-1))).toEqual(['p9m-vm_system_etc'])
+      expect(calls.filter(c => c[1] === 'rm')).toEqual([])
     })
 
     it("another: made from the backup's image, the compose file names it, the overlay volumes go", async () => {
