@@ -88,7 +88,7 @@ describe('the executor boundary', { timeout: 60_000 }, () => {
   })
   it('stage 0 left only what the web must do for the executor (stage 1 removes these first)', () => {
     expect(WEB_BASELINE).toEqual([])
-    expect(EXECUTOR_BASELINE).toHaveLength(11)
+    expect(EXECUTOR_BASELINE).toHaveLength(1)
   })
   it('every module of the Hub is web-only, but its settings (they read only the environment)', () => {
     const hub = appFiles().filter(f => f.startsWith('services/hub/') && f.endsWith('.ts'))

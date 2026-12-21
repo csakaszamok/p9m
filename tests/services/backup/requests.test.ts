@@ -16,7 +16,7 @@ const scheduler = vi.hoisted(() => ({
 vi.mock('../../../services/backup/scheduler', () => scheduler)
 const run = vi.hoisted(() => ({ jobOf: vi.fn<(name: string) => string | null>() }))
 vi.mock('../../../services/backup/run', () => run)
-const restore = vi.hoisted(() => ({ restoreInPlace: vi.fn(async () => {}), restoreAsNew: vi.fn(async () => '') }))
+const restore = vi.hoisted(() => ({ restoreInPlace: vi.fn(async () => {}), runRestoreAsNew: vi.fn(async () => {}) }))
 vi.mock('../../../services/backup/restore', () => restore)
 
 import type { Actor } from '../../../services/backup/access'
@@ -27,6 +27,7 @@ import { updateBackupState, writeBackupState } from '../../../services/backup/st
 import { copyConsent } from '../../../services/copyConsent'
 import { grantCopyConsent } from '../../../services/executor/copies'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
+import { resetJobsForTests } from '../../../services/backup/restoreJobs'
 import { holdSandbox } from '../../../services/holdWrite'
 
 // The rest is in tests/routes/backups.test.ts: here what the page never asks for
@@ -50,6 +51,7 @@ const inPlace = (actor: Actor, typed: string | null = null) => codeOf(() => askR
 const settings = (actor: Actor) => [() => turnOn(actor, 'p9m-shop', DAILY), () => turnOff(actor, 'p9m-shop'), () => askBackup(actor, 'p9m-shop')].map(codeOf)
 
 beforeEach(() => {
+  resetJobsForTests()
   vi.stubEnv('BACKUP_REPOSITORY', 's3:x')
   vi.stubEnv('BACKUP_PASSWORD', 'p')
   fs.rmSync(root, { recursive: true, force: true })
@@ -146,7 +148,8 @@ describe("the admin with another's", () => {
     // On the page of whoever gets it, not of the one it is made from
     expect([beingMade(backupId, 'ann@x'), beingMade(backupId, 'admin')]).toEqual([[], ['p9m-copy']])
     await scheduler.queueRestore.mock.calls[0][1]()
-    expect(restore.restoreAsNew).toHaveBeenCalledWith({ backupId: backupState('p9m-shop')!.backupId, entryId: ID }, 'copy', 'admin')
+    // A job for the web to go on with: the new one's owner is whoever asked
+    expect(restore.runRestoreAsNew).toHaveBeenCalledWith(expect.objectContaining({ backupId: backupState('p9m-shop')!.backupId, entryId: ID, raw: 'copy', name: 'p9m-copy', owner: 'admin' }))
   })
 })
 

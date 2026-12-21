@@ -5,6 +5,7 @@ import { describe, type Schedule } from '../../services/backup/schedule'
 import { executor, systemCaller } from '../../services/executor'
 import { sameOrigin, type Principal } from '../../services/principal'
 import { audited } from '../../services/audit/audited'
+import { askRestore } from '../../services/restoreAsNew'
 import { addAuditDetail, setAuditActor, setAuditTarget } from '../../services/audit/context'
 
 /** The fields, with the most characters of each */
@@ -39,7 +40,7 @@ async function act(caller: Principal, f: Fields): Promise<string> {
   if ((f.sandbox === '') === (f.deleted === '')) throw badForm()
   if (f.do === 'restore') {
     if (f.how !== 'new' && f.how !== 'in_place') throw badForm()
-    const { name } = await ask.call(caller, 'backup.restore', {
+    const { name } = await askRestore(caller, {
       of: f.sandbox ? { sandbox: f.sandbox } : { backupId: f.deleted }, entryId: f.entry, page: true,
       way: f.how === 'new' ? { how: 'restore_as_new', name: f.name } : { how: 'restore_in_place', typed: f.name },
     })

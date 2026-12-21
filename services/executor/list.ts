@@ -16,7 +16,9 @@ export async function listSandboxes(name?: string): Promise<Array<SandboxMeta & 
   return one ? [await withBusy(one)] : []
 }
 
-/** For the executor's own work (backups, the disk sampler): one being created reads as creating */
+/** As the web lists them (sandboxView.ts listSandboxStates): one being created, or whose create the web still finishes,
+ * reads as creating. For the executor's own work (backups, the disk sampler) and the running limits (quota.ts) */
 export async function sandboxStates(): Promise<SandboxMeta[]> {
-  return (await listSandboxes()).map(({ busy, ...s }) => busy?.creating ? { ...s, status: 'creating' } : s)
+  const { beingCreated } = await import('../finishingCreates')
+  return (await listSandboxes()).map(({ busy, ...s }) => beingCreated(s.name, busy) ? { ...s, status: 'creating' } : s)
 }

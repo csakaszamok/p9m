@@ -30,7 +30,10 @@ const gw = vi.hoisted(() => ({ gatewayOf: vi.fn((_name: string): string | null =
 vi.mock('../../../services/egress/gateways', async orig => ({ ...await orig<typeof import('../../../services/egress/gateways')>(), gatewayOf: gw.gatewayOf }))
 vi.mock('../../../services/executor/egressFiles', async orig => ({ ...await orig<typeof import('../../../services/executor/egressFiles')>(), applyMode: gw.applyMode }))
 
-import { imageRefusal, restoreAsNew, restoreInPlace, type RestoreDeps } from '../../../services/backup/restore'
+import { acceptCreated, commitRestore, abandonRestore, imageRefusal, restoreInPlace, runRestoreAsNew, type RestoreDeps } from '../../../services/backup/restore'
+import { newJob, resetJobsForTests } from '../../../services/backup/restoreJobs'
+import { isAdminOwner } from '../../../services/allowlist'
+import { sandboxName } from '../../../services/naming'
 import { cancelBackup, jobOf, recoverHolds, stoppedBackup, uploadAhead, BusyError } from '../../../services/backup/run'
 import { backupState, deletedSandboxes, newBackupState } from '../../../services/backup/state'
 import { recordDeleted } from '../../../services/backup/stateWrite'
@@ -117,7 +120,7 @@ function fakes() {
     stop: vi.fn<RestoreDeps['stop']>(async () => { log.push('stop'); if (box) box.status = 'exited' }),
     resume: vi.fn<RestoreDeps['resume']>(async () => { log.push('resume'); start() }),
     down: vi.fn<RestoreDeps['down']>(async name => { log.push('down'); if (name === NAME) box = null }),
-    create: vi.fn<RestoreDeps['create']>(async (p: Principal, body: Record<string, unknown>) => {
+    create: vi.fn<CreateFn>(async (p: Principal, body: Record<string, unknown>) => {
       log.push('create')
       make(`p9m-${body.name as string}`, p.sub)
       return Response.json({ name: `p9m-${body.name as string}`, client_key: 'the-client-key' }, { status: 201 })
@@ -133,6 +136,33 @@ function fakes() {
 let d: ReturnType<typeof fakes>
 const inPlace = (n: number | string = 1, backupId = id) => restoreInPlace(NAME, backupId, snap(n), d)
 const asNew = (name = 'new', owner = OWNER, from = { backupId: id, entryId: snap(1) }) => restoreAsNew(from, name, owner, d)
+
+/** POST /sandboxes, as the web's create: a test makes the sandbox (or not) */
+type CreateFn = (p: Principal, body: Record<string, unknown>) => Promise<Response>
+
+/**
+ * A restore as new as the web drives it (services/restoreAsNew.ts), without its polling: the job, then the web's create
+ * as the owner (held for the job, as sandbox.create with restoreJob), then created and commit. Its full name, as before.
+ */
+function restoreAsNew(from: { backupId: string; entryId: string }, newRawName: string, owner: string, deps: Partial<RestoreDeps> & { create?: CreateFn } = {}): Promise<string> {
+  const raw = newRawName.trim().slice(0, 100), name = sandboxName(raw)
+  const rj = newJob({ owner, backupId: from.backupId, entryId: from.entryId, raw, name })
+  const run = runRestoreAsNew(rj, deps)
+  const p = { sub: owner, role: isAdminOwner(owner) ? 'admin' : 'user', via: 'session' } as Principal
+  void (async () => {
+    try { await rj.prepared.promise } catch { return }
+    let made: Response
+    try { made = await deps.create!(p, rj.settings!) } catch (err) { return abandonRestore(owner, rj.id, `${err instanceof Error ? err.message : String(err)}. The name ${name} may be taken now: if that sandbox is there, delete it`) }
+    if (!made.ok) {
+      const { error = `${name} could not be made` } = await made.json().catch(() => ({})) as { error?: string }
+      return abandonRestore(owner, rj.id, made.status >= 500 ? `${error}. The name ${name} may be taken now: if that sandbox is there, delete it` : error)
+    }
+    // sandbox.create with restoreJob holds it from its first moment
+    if (sandboxDir(name) && !holdOf(name)) holdSandbox(name, 'restore', false, { restoreJob: rj.id })
+    try { acceptCreated(owner, { jobId: rj.id, name }); commitRestore(owner, rj.id) } catch { /* the job failed meanwhile */ }
+  })()
+  return run.then(() => name)
+}
 
 const never = () => new Promise<never>(() => {})
 /** Until it is aborted */
@@ -153,6 +183,7 @@ const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: new Date('2026-12-09T03:00:00Z') })
+  resetJobsForTests()
   for (const f of ['log', 'warn', 'error'] as const) vi.spyOn(console, f).mockImplementation(() => {})
   fs.rmSync(root, { recursive: true, force: true })
   make(NAME)
@@ -970,15 +1001,17 @@ describe('as a new sandbox', () => {
       expect(d.discard).not.toHaveBeenCalled()
       expect(last()).toMatchObject({ as: NEW, result: 'failed', message: expect.stringContaining('may be taken') })
     })
-    it('the create takes 12 hours: the same', async () => {
+    it('the create takes over an hour: the job is given up, and what is made then stays held and failed', async () => {
       let end!: () => void
-      d.create.mockImplementationOnce(() => new Promise(r => { end = () => r(Response.json({ name: NEW }, { status: 201 })) }))
+      d.create.mockImplementationOnce(() => new Promise(r => { end = () => { make(NEW); r(Response.json({ name: NEW }, { status: 201 })) } }))
       const err = caught(asNew())
       await reached(d.create)
-      await pass(12 * HOUR + 2 * MIN)
-      expect((await err).message).toMatch(/12h.*may be taken now.*delete it/)
+      await pass(HOUR + MIN)
+      expect((await err).message).toMatch(/within an hour.*may be taken now.*delete it/)
+      expect(jobOf(NEW)).toBeNull()
       end()
-      await vi.waitFor(() => expect(jobOf(NEW)).toBeNull())
+      await vi.waitFor(() => expect(holdOf(NEW)).toMatchObject({ reason: 'restore', failed: expect.stringContaining('within an hour') }))
+      expect(d.discard).not.toHaveBeenCalled()
     })
     it.each([[[...VOLUMES, 'one_more', 'and_another']], [['one_more', 'and_another']]])('the backup has volumes it lacks (%j): nothing is loaded, and it is removed', async volumes => {
       d.restic.volumesIn.mockResolvedValue(volumes)
@@ -989,7 +1022,6 @@ describe('as a new sandbox', () => {
       expect(last()).toMatchObject({ as: NEW, result: 'failed', message: expect.stringContaining('one_more') })
     })
     it.each<[string, () => unknown]>([
-      ['the hold', () => vi.mocked(holdSandbox).mockImplementationOnce(() => { throw new Error('reason X') })],
       ['taking it down', () => d.down.mockRejectedValue(new Error('reason X'))],
       ['Docker, asked for its volumes,', () => d.volumes.mockRejectedValue(new Error('reason X'))],
       ['a volume', () => d.restic.restoreVolume.mockImplementationOnce(async () => {}).mockRejectedValueOnce(new Error('reason X'))],
@@ -1050,18 +1082,19 @@ describe('as a new sandbox', () => {
       expect((await job).message).toContain('deleted')
       expect(d.discard).not.toHaveBeenCalled()
     })
-    it.each([MIN / 2, 2 * MIN])('also while it is being made, which takes %d ms more', async ms => {
+    // The web's create is not the executor's job: a delete meanwhile ends the job at once; what the create makes after
+    // that stays held and failed, for its owner to delete, and is never discarded unasked
+    it.each([MIN / 2, 2 * MIN])('also while the web makes it (%d ms more): the job ends, what is made stays held and failed', async ms => {
       let end!: () => void
       d.create.mockImplementationOnce(() => new Promise(r => { end = () => { make(NEW); r(Response.json({ name: NEW }, { status: 201 })) } }))
       const job = caught(asNew())
       await reached(d.create)
       const gone = deleted(NEW)
       await pass(ms)
-      expect(log).not.toContain('deleted')
-      end()
       await gone
       expect((await job).message).toContain('deleted')
-      expect((await job).message).not.toContain('delete it')
+      end()
+      await vi.waitFor(() => expect(holdOf(NEW)).toMatchObject({ reason: 'restore', failed: expect.stringContaining('deleted') }))
       expect(loaded()).toEqual([])
       expect(d.discard).not.toHaveBeenCalled()
     })

@@ -38,7 +38,7 @@ import { diskDefault } from '../diskUsage'
 import { measurementDone } from '../diskSampler'
 import { copySandboxDir, copySandboxFiles } from '../sandboxFs'
 import { assertNotHeld, HeldError, holdOf, HOLD_FILE } from '../hold'
-import { resumeDone, wakeAfterHold } from '../holdWrite'
+import { holdSandbox, resumeDone, wakeAfterHold } from '../holdWrite'
 import { claimStart, clearStartClaim, startFrom, startInProgress, type StartClaim } from '../startClaim'
 import { backupState, MANIFEST_FILE, STATE_FILE, type BackupState } from '../backup/state'
 import { recordDeleted } from '../backup/stateWrite'
@@ -174,7 +174,7 @@ export const sandboxOps = {
     try { return await this.createSandboxUnmarked(args) } finally { creatingDone(name) }
   },
 
-  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits }: CreateArgs): Promise<CreatedSandbox> {
+  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits, restoreJob }: CreateArgs): Promise<CreatedSandbox> {
     let createInnerStack = innerStack
     // || : an empty variable (DEFAULT_TEMPLATE= in .env) means unset, as in POST /sandboxes
     const resolvedTemplateName = templateName ?? defaultTemplateName()
@@ -193,6 +193,8 @@ export const sandboxOps = {
     if (pendingRemoval(name)) throw new CleaningUpError(name)
     if (!sandboxesMounted()) throw new Error('opt/sandboxes is not mounted from the host (see docker-compose.yml): a sandbox created now would be lost')
     const dir = newSandboxDir(owner, name)
+    // For a restore as new: held before anything can start it, until its data is loaded
+    if (restoreJob) holdSandbox(name, 'restore', false, { restoreJob })
     const existing = await listManagedContainers()
     const rawNames = existingRawNames(existing)
     // Same raw name under another prefix (SANDBOX_PREFIX changed) would share every URL.

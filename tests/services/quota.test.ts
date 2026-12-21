@@ -1,16 +1,15 @@
 import { describe, it, expect, vi } from 'vitest'
 
 const owned: Record<string, number> = { 'alice@x.com': 2, 'bob@x.com': 3 }
-vi.mock('../../services/access', async real => ({
-  ownerView: (await real<typeof import('../../services/access')>()).ownerView,
+vi.mock('../../services/quotaLists', () => ({
   // as the real one: a creator principal sees only its own list
-  visibleSandboxStates: vi.fn(async (p: { sub: string; creator?: string[] }) => Array.from({ length: owned[p.sub] ?? 0 }, (_, i) => ({ name: `s${i}`, owner: p.sub, status: 'running' }))
-    .filter(s => !p.creator || p.creator.includes(s.name)))
+  visibleStates: vi.fn(async (p: { sub: string; creator?: string[] }) => Array.from({ length: owned[p.sub] ?? 0 }, (_, i) => ({ name: `s${i}`, owner: p.sub, status: 'running' }))
+    .filter(s => !p.creator || p.creator.includes(s.name))),
+  allStates: vi.fn(async () => [...server.map((owner, i) => ({ name: `p${i}`, owner, status: 'running' })), ...Array.from({ length: 4 }, (_, i) => ({ name: `z${i}`, owner: 'bob@x.com', status: 'exited' }))]),
 }))
 
 // The whole server: alice 2, bob 3, and the admin's 10 running, and 4 asleep (they take no place)
 let server = [...Array(2).fill('alice@x.com'), ...Array(3).fill('bob@x.com'), ...Array(10).fill('admin')]
-vi.mock('../../services/sandbox', () => ({ sandboxService: { listSandboxStates: vi.fn(async () => [...server.map((owner, i) => ({ name: `p${i}`, owner, status: 'running' })), ...Array.from({ length: 4 }, (_, i) => ({ name: `z${i}`, owner: 'bob@x.com', status: 'exited' }))]) } }))
 
 import { quotaLimit, quotaStatus, quotaExceeded, serverLimit, serverUsed } from '../../services/quota'
 const user = (sub: string) => ({ sub, role: 'user' as const, via: 'session' as const })

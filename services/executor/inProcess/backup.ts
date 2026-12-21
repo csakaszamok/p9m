@@ -68,12 +68,37 @@ const run: Handler<'backup.run'> = async (caller, { name, page: onPage }) => {
   (await import('../../backup/requests')).askBackup(await actorOf(caller, onPage), name)
 }
 
-const restore: Handler<'backup.restore'> = async (caller, { of, entryId, way, page: onPage }) => {
-  const name = (await import('../../backup/requests')).askRestore(await actorOf(caller, onPage), of, entryId, way)
-  return { name }
+const restore: Handler<'backup.restore'> = async (caller, { of, entryId, way, page: onPage }) =>
+  (await import('../../backup/requests')).askRestore(await actorOf(caller, onPage), of, entryId, way)
+
+/** A restore as new's owner: whoever asked for it, a person */
+async function jobOwner(caller: Caller): Promise<string> {
+  await actorOf(caller)
+  return caller.sub
+}
+const strings = async (...v: unknown[]) => {
+  if (v.some(x => typeof x !== 'string')) { const { RefusedError } = await import('../../backup/access'); throw new RefusedError('INVALID', 'Something was missing or wrong') }
+}
+
+const restoreJob: Handler<'backup.restoreJob'> = async (caller, { jobId }) => {
+  await strings(jobId)
+  return (await import('../../backup/restore')).restoreJobView(await jobOwner(caller), jobId)
+}
+const restoreCreated: Handler<'backup.restoreCreated'> = async (caller, { jobId, name, incarnation }) => {
+  await strings(jobId, name, ...(incarnation === undefined ? [] : [incarnation]))
+  ;(await import('../../backup/restore')).acceptCreated(await jobOwner(caller), { jobId, name, incarnation })
+}
+const restoreCommit: Handler<'backup.restoreCommit'> = async (caller, { jobId }) => {
+  await strings(jobId)
+  return (await import('../../backup/restore')).commitRestore(await jobOwner(caller), jobId)
+}
+const restoreAbandon: Handler<'backup.restoreAbandon'> = async (caller, { jobId, message }) => {
+  await strings(jobId, message)
+  ;(await import('../../backup/restore')).abandonRestore(await jobOwner(caller), jobId, message)
 }
 
 export const backupOps = {
   'backup.config': config, 'backup.view': view, 'backup.brief': brief, 'backup.overview': overview, 'backup.page': page,
   'backup.setSchedule': setSchedule, 'backup.run': run, 'backup.restore': restore,
+  'backup.restoreJob': restoreJob, 'backup.restoreCreated': restoreCreated, 'backup.restoreCommit': restoreCommit, 'backup.restoreAbandon': restoreAbandon,
 }

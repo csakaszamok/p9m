@@ -16,8 +16,9 @@ import { defaultTemplateName } from './defaultTemplate'
 import { addCreatedSandbox } from './tokens'
 import { fullSandboxName } from './ui/activatePage'
 
-/** POST /sandboxes for this principal and body; /activate creates a new sandbox for Claude Code through it too */
-export async function createSandboxRequest(p: Principal, body: Record<string, unknown>): Promise<Response> {
+/** POST /sandboxes for this principal and body; /activate creates a new sandbox for Claude Code through it too.
+ * restoreJob: a restore as new's (services/restoreAsNew.ts), never from a request's body */
+export async function createSandboxRequest(p: Principal, body: Record<string, unknown>, { restoreJob }: { restoreJob?: string } = {}): Promise<Response> {
   const { name, runtime, template, ssh_keys, cpus, memory, create_inner_stack, idle_timeout, deep_sleep_after } = body as { name?: string; runtime?: unknown; template?: unknown; ssh_keys?: unknown; cpus?: unknown; memory?: unknown; create_inner_stack?: boolean; idle_timeout?: unknown; deep_sleep_after?: unknown }
 
   // The admin can make one for someone else (a copy of their sandbox, scripts/clone-sandbox.mjs); it counts as the admin's create
@@ -132,7 +133,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
       const chosen = trimmed ?? await sandboxService.suggestName()
       if (!chosen) return Response.json({ error: 'No free sandbox name was found: give one' }, { status: 503 })
       try {
-        const result = await sandboxService.createSandbox(p, { rawName: chosen, innerStack, idleTimeout: idle, deepSleepAfter: deep, owner, template: templateName, runtime: runtimeName, sshKeys, limits })
+        const result = await sandboxService.createSandbox(p, { rawName: chosen, innerStack, idleTimeout: idle, deepSleepAfter: deep, owner, template: templateName, runtime: runtimeName, sshKeys, limits, ...(restoreJob ? { restoreJob } : {}) })
         recordSandboxCreated(owner)
         // A creator token keeps what it made: that list is all it reaches
         if (p.creator && p.tokenId) {

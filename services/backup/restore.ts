@@ -10,16 +10,14 @@ import { foxgloveVersion, older } from '../imageMigration'
 import { imageKind } from '../networkMigration'
 import { portsOfText, writePorts } from '../declaredPorts'
 import { appsDomain } from '../domains'
-import { sandboxName } from '../naming'
-import type { Principal } from '../principal'
 import { isRemoving, refuseIfRemoving } from '../removing'
 import { resourceDefaults, type Limits } from '../resources'
 import { listRuntimes } from '../runtimeLoader'
-import { sandboxService } from '../sandbox'
-import { systemCaller } from '../executor'
-import { createSandboxRequest } from '../sandboxCreate'
 import { readSandboxFile } from '../sandboxFs'
-import { sandboxDir } from '../sandboxPaths'
+import { newSandboxDir, sandboxDir } from '../sandboxPaths'
+import { incarnationOf } from '../executor/runs'
+import { sandboxOps } from '../executor/sandboxOps'
+import { failJob, finishJob, ownJob, PREPARED_FOR_MS, refused, type JobPhase, type RestoreJob } from './restoreJobs'
 import { cappedSleepDefault, normalizeDeepSleepAfter, normalizeIdleTimeout } from '../sleepSettings'
 import { listTemplates } from '../templateLoader'
 import { gatewayOf } from '../egress/gateways'
@@ -43,8 +41,6 @@ import { changeBackupState } from './stateWrite'
 export interface RestoreDeps extends RunDeps {
   /** Removes its containers, as deep sleep does */
   down: (name: string) => Promise<void>
-  /** POST /sandboxes */
-  create: (p: Principal, body: Record<string, unknown>) => Promise<Response>
   /** Removes a sandbox without an archive */
   discard: (name: string) => Promise<void>
   host: () => Promise<Limits>
@@ -58,8 +54,7 @@ function depsOf(deps: Partial<RestoreDeps>): RestoreDeps {
   return {
     ...withDefaults(deps),
     down: deps.down ?? takeDownNow,
-    create: deps.create ?? createSandboxRequest,
-    discard: deps.discard ?? (name => sandboxService.discardSandbox(systemCaller('backup'), name)),
+    discard: deps.discard ?? (name => sandboxOps.discardSandbox(name)),
     host: deps.host ?? hostResources,
   }
 }
@@ -266,39 +261,92 @@ async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<st
 // ---- As a new sandbox
 
 /**
- * Makes a new sandbox from a backup, left stopped and without backups of its own; its full name. owner: the new one's.
- * That is the owner of the backup, or an admin. When it fails the new one is removed, but not one whose create failed half
- * way: that may be there then, as after any create. How it went is noted with the sandbox the backup is of.
+ * Makes a new sandbox from a backup, left stopped and without backups of its own, as the steps of its job
+ * (restoreJobs.ts): looks at the backup (prepared: the settings for the web's create), waits for the web's create and
+ * its commit, then loads the data. When it fails the new one is removed, but only one this job is proven to have made
+ * (held for it from its first moment); any other stays. How it went is noted with the sandbox the backup is of.
  */
-export async function restoreAsNew(from: { backupId: string; entryId: string }, newRawName: string, owner: string, deps: Partial<RestoreDeps> = {}): Promise<string> {
-  const raw = newRawName.trim().slice(0, 100), name = sandboxName(raw) // what is too long is refused as a name
+export async function runRestoreAsNew(rj: RestoreJob, deps: Partial<RestoreDeps> = {}): Promise<void> {
+  const { name, owner } = rj
   let backupAt: string | undefined
   const note = (result: RestoreResult['result'], message?: string) => noting(name, () => {
-    const source = sourceOf(from.backupId)
+    const source = sourceOf(rj.backupId)
     // Nothing with another owner's: every admin's sandbox is the admin's own
     if (!source || (source.owner !== owner && !(isAdminOwner(owner) && isAdminOwner(source.owner)))) return
     const lastRestore = resultOf({ ...(backupAt ? { backupAt } : {}), as: name, result, message })
-    if (source.live) changeBackupState(source.name, from.backupId, s => ({ ...s, lastRestore }))
-    else changeDeleted(from.backupId, d => ({ ...d, lastRestore }))
+    if (source.live) changeBackupState(source.name, rj.backupId, s => ({ ...s, lastRestore }))
+    else changeDeleted(rj.backupId, d => ({ ...d, lastRestore }))
   })
   try {
-    const found = findBackup(from.backupId, from.entryId)
+    const found = findBackup(rj.backupId, rj.entryId)
     backupAt = found?.entry.at
     const d = depsOf(deps)
     if (!found || (found.owner !== owner && !isAdminOwner(owner))) throw new Error(NO_SUCH)
     if (sandboxDir(name)) throw new Error(`Sandbox already exists: ${name}`)
-    await asJob(name, 'restore', job => limited(job, () => asNew(found, raw, name, owner, job, d)))
+    await asJob(name, 'restore', job => limited(job, () => asNew(found, rj, job, d)))
+    finishJob(rj)
     console.log(`[backup] ${name}: made from the backup of ${found.name} of ${backupAt}`)
   } catch (err) {
+    failJob(rj, textOf(err))
     note('failed', textOf(err))
     throw err
   }
   note('ok')
-  return name
 }
 
-async function asNew(found: FoundBackup, raw: string, name: string, owner: string, job: Job, d: RestoreDeps): Promise<void> {
+/** The web's create, done: the sandbox name must be the one held for this job, of its owner (and of that incarnation) */
+export function acceptCreated(owner: string, a: { jobId: string; name: string; incarnation?: string }): void {
+  const rj = ownJob(owner, a.jobId)
+  if (a.name !== rj.name) throw refused('INVALID', `This restore makes ${rj.name}, not ${a.name}`)
+  if (rj.phase !== 'preparing' && rj.phase !== 'prepared') {
+    if (rj.phase === 'failed') {
+      // Made too late, or after the web gave up: it stays, held and failed, for its owner to delete
+      if (holdOf(a.name)?.restoreJob === rj.id) fail(a.name, new Error(rj.message ?? 'This restore failed'))
+      throw refused('BUSY', rj.message ?? 'This restore failed')
+    }
+    return // told again
+  }
+  if (rj.phase !== 'prepared') throw refused('BUSY', 'This restore is not prepared yet')
+  const dir = sandboxDir(a.name)
+  const hold = holdOf(a.name)
+  if (!dir || hold?.reason !== 'restore' || hold.restoreJob !== rj.id || dir !== newSandboxDir(owner, a.name)) {
+    throw refused('INVALID', `${a.name} is not the sandbox made for this restore`)
+  }
+  const incarnation = incarnationOf(a.name, dir)
+  if (a.incarnation !== undefined && a.incarnation !== incarnation) throw refused('INVALID', `${a.name} is not the sandbox made for this restore`)
+  rj.phase = 'created'
+  rj.incarnation = incarnation ?? undefined
+  rj.created.resolve()
+}
+
+/** The web asks for its data to be loaded. Told again: the first answer, nothing done twice */
+export function commitRestore(owner: string, jobId: string): { phase: JobPhase } {
+  const rj = ownJob(owner, jobId)
+  if (rj.phase === 'committed' || rj.phase === 'done' || rj.phase === 'failed') return { phase: rj.phase }
+  if (rj.phase !== 'created') throw refused('BUSY', 'Its sandbox is not made yet')
+  rj.phase = 'committed'
+  rj.committed.resolve()
+  return { phase: rj.phase }
+}
+
+/** The web could not make its sandbox: why */
+export function abandonRestore(owner: string, jobId: string, message: string): void {
+  const rj = ownJob(owner, jobId)
+  if (rj.phase === 'preparing' || rj.phase === 'prepared') failJob(rj, message)
+}
+
+/** Where a job is, for the web that drives it */
+export function restoreJobView(owner: string, jobId: string): { phase: JobPhase; name: string; settings?: Record<string, unknown>; message?: string } {
+  const rj = ownJob(owner, jobId)
+  return { phase: rj.phase, name: rj.name, ...(rj.phase === 'prepared' ? { settings: rj.settings } : {}), ...(rj.message ? { message: rj.message } : {}) }
+}
+
+/** How long the web has to commit once it made the sandbox */
+const COMMIT_WAIT_MS = 10 * 60_000
+
+async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDeps): Promise<void> {
   const signal = job.abort.signal
+  const { name, owner, raw } = rj
   const backup = await look(found, d, signal)
   // A VM sandbox's apps are its declared ports, kept in its folder: the new one gets them. Nothing else of the folder
   const declared = listRuntimes().find(r => r.name === backup.manifest.runtime)?.capabilities?.apps === 'declared'
@@ -312,23 +360,28 @@ async function asNew(found: FoundBackup, raw: string, name: string, owner: strin
   try { rules = rulesText === null ? null : forCopy(parseState(rulesText), { mayMonitor: role === 'admin' || admin.ownersMayMonitor, newMode: admin.newMode }) } catch (err) {
     console.error(`[backup] ${name}: the outgoing rules in its backup cannot be read (${textOf(err)}): it has those of a new sandbox`)
   }
-  const body = { name: raw, create_inner_stack: false, ...settingsFor(backup.manifest, owner, await orAbort(d.host(), signal, 0)) }
+  rj.settings = { name: raw, create_inner_stack: false, ...settingsFor(backup.manifest, owner, await orAbort(d.host(), signal, 0)) }
   signal.throwIfAborted()
-  const halfMade = `The name ${name} may be taken now: if that sandbox is there, delete it`
-  let created: Response
-  try { created = await orAbort(stillUsing(job, d.create({ sub: owner, role, via: 'session' }, body)), signal, GRACE_MS) } catch (err) {
-    throw isRemoving(name) ? err : new Error(`${textOf(err)}. ${halfMade}`)
-  }
-  if (!created.ok) {
-    const { error = `${name} could not be made` } = await created.json().catch(() => ({})) as { error?: string }
-    throw new Error(created.status >= 500 ? `${error}. ${halfMade}` : error) // below 500 it was refused
-  }
+  rj.phase = 'prepared'
+  rj.preparedAt = Date.now()
+  rj.prepared.resolve()
+  // The web makes it (its quota, keys and creator token), held for this job from its first moment. Only a prepared job
+  // runs out: the web that drove it is gone
+  const expire = setTimeout(() => { if (rj.phase === 'prepared') failJob(rj, `The new sandbox was not made within an hour. The name ${name} may be taken now: if that sandbox is there, delete it`) }, PREPARED_FOR_MS)
+  try { await orAbort(rj.created.promise, signal, 0) } finally { clearTimeout(expire) }
+  const ours = () => holdOf(name)?.restoreJob === rj.id
+  const late = setTimeout(() => failJob(rj, 'Its data was not asked for in time'), COMMIT_WAIT_MS)
+  try { await orAbort(rj.committed.promise, signal, 0) } catch (err) {
+    // Made, never filled: it stays held and failed for its owner to delete, nothing is discarded unasked
+    if (ours()) fail(name, err)
+    throw err
+  } finally { clearTimeout(late) }
 
-  // From here on it is there, and goes if this fails
+  // From here on it is there, made for this job, and goes if this fails
   try {
     signal.throwIfAborted()
     refuseIfRemoving(name)
-    holdSandbox(name, 'restore', false)
+    if (!ours()) throw new Error(`${name} is no longer held for this restore`)
     if (ports.length) writePorts(name, ports, { dir: sandboxDir(name)!, instance: raw, domain: appsDomain() })
     if (rules) {
       writeState(name, rules)
@@ -341,8 +394,9 @@ async function asNew(found: FoundBackup, raw: string, name: string, owner: strin
     const stuck = await tries(async () => { releaseHold(name) })
     if (stuck) throw new Error(stuck)
   } catch (err) {
-    fail(name, err)
-    if (isRemoving(name)) throw err // its owner deletes it
+    const proven = ours()
+    if (proven) fail(name, err)
+    if (isRemoving(name) || !proven) throw err // its owner deletes it; one not proven ours is never discarded
     try {
       if (job.using.size) throw new Error('it is still being loaded')
       await within(stillUsing(job, d.discard(name)), DISCARD_LIMIT_MS)

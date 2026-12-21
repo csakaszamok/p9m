@@ -17,7 +17,7 @@ function write(name: string, hold: Hold): void {
  * Holds a sandbox; HeldError if it is held already. Stopping it comes after: no new start can begin by then. One still
  * to be started again after an earlier hold is started after this one.
  */
-export function holdSandbox(name: string, reason: Hold['reason'], wasRunning: boolean, more: Pick<Hold, 'remade'> = {}): Hold {
+export function holdSandbox(name: string, reason: Hold['reason'], wasRunning: boolean, more: Pick<Hold, 'remade' | 'restoreJob'> = {}): Hold {
   const held = holdOf(name)
   if (held) throw new HeldError(name, held)
   const earlier = resumingOf(name)

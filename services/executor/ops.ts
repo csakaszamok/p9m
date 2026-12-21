@@ -21,6 +21,8 @@ import type { Cursor } from './journal'
 import type { Busy, Caller, CreatedSandbox, DockerStats, Download, HostInfo, Removed, SandboxMeta, SandboxState, ShellHandle, StartAnswer, WakeAnswer } from './types'
 
 type None = Record<string, never>
+export type RestoreJobPhase = 'preparing' | 'prepared' | 'created' | 'committed' | 'done' | 'failed'
+export interface RestoreJobView { phase: RestoreJobPhase; name: string; settings?: Record<string, unknown>; message?: string }
 type Named = { name: string }
 
 export interface CreateArgs {
@@ -36,6 +38,8 @@ export interface CreateArgs {
   /** The owner's own, a line each */
   ownerKeys: string[]
   limits?: Limits
+  /** A restore as new's job: the sandbox is held for it from its first moment, before any route exists */
+  restoreJob?: string
 }
 
 /** One change of a sandbox's outgoing rules, a browser session's; each body is checked where it is carried out. expire: Purgatorium's own, what ran out goes */
@@ -173,7 +177,16 @@ export interface ExecutorOps {
   /** schedule: on, from now on; null: off. The schedule it has then */
   'backup.setSchedule': { in: Named & { schedule: Schedule | null; page?: true }; out: Schedule | null }
   'backup.run': { in: Named & { page?: true }; out: void }
-  'backup.restore': { in: { of: { sandbox: string } | { backupId: string }; entryId: string; way: RestoreWay; page?: true }; out: { name: string } }
+  /** jobId: of a restore as new, which the web goes on with: it makes the sandbox (sandbox.create with restoreJob), then restoreCreated and restoreCommit */
+  'backup.restore': { in: { of: { sandbox: string } | { backupId: string }; entryId: string; way: RestoreWay; page?: true }; out: { name: string; jobId?: string } }
+  /** Where a restore as new is: settings once prepared (for its create); only its owner's */
+  'backup.restoreJob': { in: { jobId: string }; out: RestoreJobView }
+  /** The web made the restore's sandbox: it must be the one held for that job */
+  'backup.restoreCreated': { in: { jobId: string; name: string; incarnation?: string }; out: void }
+  /** Load its data. Asked again: the first answer */
+  'backup.restoreCommit': { in: { jobId: string }; out: { phase: RestoreJobPhase } }
+  /** The web could not make its sandbox: why */
+  'backup.restoreAbandon': { in: { jobId: string; message: string }; out: void }
 
   // What the web follows up (services/executorEvents.ts): the event worker's only
   /** after: null when it has nothing (its start): a snapshot of what is true now. Waits up to 25 s for an event */

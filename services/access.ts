@@ -5,11 +5,7 @@ import type { SandboxMeta } from './docker'
 export { canAccess } from './canAccess'
 import { canAccess } from './canAccess'
 
-/** The caller as their owner, without a token's limits: for counting what the owner has (quota). */
-export function ownerView(p: Principal): Principal {
-  const { creator: _creator, sandbox: _sandbox, ...rest } = p
-  return rest
-}
+export { ownerView } from './ownerView'
 
 /** A sandbox the caller may see; someone else's is reported exactly like a missing one. */
 export async function getOwnedSandbox(p: Principal, name: string) {
