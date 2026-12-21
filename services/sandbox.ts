@@ -41,6 +41,8 @@ export const sandboxService = {
     const { expected, tunnel, run, ...made } = await executor().call(caller, 'sandbox.create', { ...args, ownerKeys })
     const { name } = made
     knowIncarnation(name, run.incarnation)
+    // A creator token reaches what it made: from now on in this request too (the executor checks its list)
+    if ('creator' in caller && caller.creator && !caller.creator.includes(name)) caller.creator.push(name)
     // A key added or taken away while it was being made
     try {
       if (ownerKeysOf(args.owner).join() !== ownerKeys.join()) await refreshSshKeys(caller, name, args.owner)

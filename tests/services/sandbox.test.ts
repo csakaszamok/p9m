@@ -181,6 +181,13 @@ describe('sandbox service', () => {
     expect(result.tunnel_urls).toEqual(['p9m-u1-inner-http-echo-port5678.my.local'])
   }, 60000)
 
+  // The executor checks a creator token's list on every call: what it made is on it for the rest of the request
+  it("a creator token's caller reaches the sandbox it made at once", async () => {
+    const creator = { sub: 'admin', role: 'admin' as const, via: 'token' as const, tokenId: 't1', creator: ['p9m-old'] }
+    await sandboxService.createSandbox(creator, { rawName: 'u1c', innerStack: true, owner: 'admin', template: 'starter' })
+    expect(creator.creator).toEqual(['p9m-old', 'p9m-u1c'])
+  }, 60000)
+
   // How long it took, for its Details (Created in): the time the log's "[create] … ready in" line gives
   it('keeps how long the create took in the sandbox directory', async () => {
     const noted = vi.spyOn(sandboxOps, 'noteCreatedIn')
