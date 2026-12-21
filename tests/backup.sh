@@ -35,6 +35,9 @@ fail() {
   echo "Purgatorium's log until then:"
   docker compose logs --no-color --no-log-prefix --timestamps --tail=80 p9m-executor p9m 2>&1 || true
   docker compose logs --no-color --no-log-prefix --timestamps docker-filter 2>/dev/null | grep ' refused ' | tail -20 || true
+  echo "The sandboxes' containers:"
+  docker ps -a --filter label=p9m.managed=true --format '{{.Names}} {{.Status}}' 2>/dev/null || true
+  for c in $(docker ps -a --filter label=p9m.managed=true --format '{{.Names}}' 2>/dev/null | grep -- '-egress$'); do echo "=== $c"; docker logs --tail=30 "$c" 2>&1 || true; done
   exit 1
 }
 info() { echo -e "${YELLOW}----${RESET} $*"; }

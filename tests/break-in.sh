@@ -49,9 +49,9 @@ inweb() { docker compose exec -T p9m sh -c "$1" 2>&1; }
 ADMIN='{"sub":"admin","role":"admin","via":"admin-token"}'
 n=0
 # xcall <op> <json>: the call on the executor's socket from the web's container, as the admin. Prints the status, then
-# the body. Its request id is $RUN-<n>, to find its event in the executor's log
+# the body. Its request id is $RUN-<n>, to find its event in the executor's log: n is counted by the caller, since
+# $(xcall ...) runs in a subshell, where a count would not last
 xcall() {
-  n=$((n + 1))
   docker compose exec -T p9m node -e '
     const http = require("http")
     const [path, body, caller, id, upgrade] = process.argv.slice(1)
@@ -80,6 +80,7 @@ status_of() { head -1 <<<"$1"; }
 REFUSED_IDS=() RULE_IDS=()
 refused() {
   local what=$1 want=$2 out; shift 2
+  n=$((n + 1))
   out=$(xcall "$@")
   [[ "$(status_of "$out")" =~ ^($want)$ ]] || fail "as the admin, $what was not refused ($want): ${out:0:300}"
   REFUSED_IDS+=("$RUN-$n")
@@ -190,7 +191,7 @@ pass "no new name in the host's /etc"
 journal=$(docker compose exec -T p9m-executor sh -c 'cat /app/data/executor/audit/*.jsonl 2>/dev/null' || true)
 for id in "${REFUSED_IDS[@]}"; do
   line=$(grep -F "\"request\":\"$id\"" <<<"$journal" | tail -1 || true)
-  [ -n "$line" ] || fail "the executor's log has no event for the refused call $id"
+  [ -n "$line" ] || fail "the executor's log has no event for the refused call $id ($(wc -l <<<"$journal") lines; files: $(docker compose exec -T p9m-executor sh -c 'ls -la /app/data/executor/audit' 2>&1 | tr '\n' ' '); last: $(tail -2 <<<"$journal" | cut -c1-400))"
   has "$line" '"outcome":"ok"' && fail "the executor's log has the refused call $id as ok: ${line:0:300}"
   if [[ " ${RULE_IDS[*]} " == *" $id "* ]]; then has "$line" '"rule":"' || fail "the executor's event for $id names no rule: ${line:0:300}"; fi
 done
