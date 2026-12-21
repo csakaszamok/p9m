@@ -4,6 +4,7 @@ import http from 'node:http'
 import type { Duplex } from 'node:stream'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { runAuditCall } from '../audit/context'
 import { ExecutorError } from './errors'
 import type { Executor, OpName } from './ops'
 import type { Caller, ShellHandle } from './types'
@@ -146,8 +147,11 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
           const answer = await shellOp(caller, op, args)
           res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer ?? null))
         } else {
-          const answer = await o.exec.call(caller, op, args as never, { requestId: requestId ?? undefined })
-          res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer ?? null))
+          // What the executor's own code adds to the web's audit event goes back with the answer
+          const scratch = { detail: {} as Record<string, unknown> }
+          const answer = await runAuditCall(scratch, () => o.exec.call(caller!, op, args as never, { requestId: requestId ?? undefined }))
+          const detail = Object.keys(scratch.detail).length ? { 'x-p9m-audit-detail': JSON.stringify(scratch.detail) } : {}
+          res.writeHead(200, { 'content-type': 'application/json', ...detail }).end(JSON.stringify(answer ?? null))
         }
       }
       record({ op, caller: caller!, requestId, status: 200, target }, start)
