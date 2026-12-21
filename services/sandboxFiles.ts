@@ -22,12 +22,15 @@ export function volumeOf(p: string): { name: string; root: string } | null {
   return m ? { name: m[1], root: `${VOLUMES_DIR}/${m[1]}/_data` } : null
 }
 
+/** A path outside what is kept and shown: the caller's mistake (400 over the executor's socket, wire.ts) */
+export class PathOutsideError extends Error { override name = 'PathOutsideError' }
+
 /** A normalized absolute path inside one of the roots or (a Docker sandbox's) an inner Docker volume, or an error. */
 export function safePath(p: string, roots: string[] = FILE_ROOTS): string {
   const n = p.startsWith('/') ? path.posix.normalize(p).replace(/(.)\/+$/, '$1') : ''
   const vm = roots.includes('/etc')
   if (!roots.some(r => n === r || n.startsWith(`${r}/`)) && (vm || !volumeOf(n))) {
-    throw new Error(vm ? `Only ${rootsText(roots)} are kept (and shown): ${p || '(no path)'}` : `Only ${rootsText(roots)} are kept (and shown), and the apps' volumes: ${p || '(no path)'}`)
+    throw new PathOutsideError(vm ? `Only ${rootsText(roots)} are kept (and shown): ${p || '(no path)'}` : `Only ${rootsText(roots)} are kept (and shown), and the apps' volumes: ${p || '(no path)'}`)
   }
   return n
 }

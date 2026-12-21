@@ -10,6 +10,7 @@ import { SANDBOX_NAME } from '../sandboxPaths'
 import { ExecutorError } from './errors'
 import type { OpIn, OpName } from './ops'
 import { CleaningUpError } from './removals'
+import { PathOutsideError } from '../sandboxFiles'
 import { arrayOf, bool, int, jsonData, jsonObject, name, nullable, num, object, oneKeyOf, oneOf, record, str, tagged, type Check } from './schema'
 import type { Caller, SystemTask } from './types'
 
@@ -116,6 +117,7 @@ const classOf = (err: unknown): ErrorClassName | null => {
 
 function statusOf(err: unknown, cls: ErrorClassName | null): number {
   if (err instanceof ExecutorError) return err.status
+  if (err instanceof PathOutsideError) return 400
   if (cls === 'HeldError' || cls === 'LockedError' || cls === 'BusyError' || cls === 'CleaningUpError') return 409
   if (err instanceof Error && err.message.startsWith('Sandbox not found:')) return 404
   return 500

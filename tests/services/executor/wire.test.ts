@@ -187,3 +187,13 @@ describe('review #2234: the caller header', () => {
     }
   })
 })
+
+describe('a path outside what is kept', () => {
+  it('crosses as a refusal (400), not a failure', async () => {
+    const { PathOutsideError, safePath } = await import('../../../services/sandboxFiles')
+    let err: unknown
+    try { safePath('../../etc') } catch (e) { err = e }
+    expect(err).toBeInstanceOf(PathOutsideError)
+    expect(toWireError(err).status).toBe(400)
+  })
+})
