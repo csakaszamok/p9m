@@ -1,4 +1,5 @@
 import { recoverBackups } from '../backup/run'
+import { moveExecutorData } from './data'
 import { startBackupScheduler } from '../backup/scheduler'
 import { KVM_UNCHECKED, runtimeAllowed } from '../allowedRuntimes'
 import { dockerRulesWarning, leftoverDindWarning } from '../dockerWarnings'
@@ -65,6 +66,8 @@ function sayRuntime(): void {
  * new backups, since until then one could be taken for such a one.
  */
 export function startExecutorBackground(o: { egressReady: Promise<unknown> }): void {
+  // Its files from before it had a folder of its own: copied there before anything reads them
+  moveExecutorData()
   startUsageSampler(10_000)
   startDiskSampler()
   // A docker-compose.yml from before docker-filter: Traefik (on the internet) and Sablier, or Purgatorium itself, still

@@ -1,11 +1,12 @@
 import fs from 'fs'
+import { executorFile } from './dataPaths'
 import type Dockerode from 'dockerode'
 import { dockerode } from './dockerClient'
 import { recordEvent } from './audit/index'
 import { SYSTEM } from './audit/event'
 
 const WEEK = 7 * 24 * 3600_000
-const stateFile = () => process.env.REGISTRY_GC_FILE ?? '/app/data/registry-gc.json'
+const stateFile = () => process.env.REGISTRY_GC_FILE ?? executorFile('registry-gc.json')
 
 /** Whether a week has passed since the last garbage collection (none yet: due). */
 export function gcDue(lastRun: string | null, now = Date.now()): boolean {

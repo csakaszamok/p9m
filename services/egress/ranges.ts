@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import type { ServerRanges } from '../executor/ops'
 import type { Policy } from './decide'
 import { CLOSED, fixedNever, hostAddresses, settings, settingsClosed } from './settings'
@@ -15,8 +17,52 @@ export function serverRanges(): ServerRanges {
   return { never: [...CLOSED.never], hostRanges: [], closed: true, newMode, ownersMayMonitor }
 }
 
-/** The ranges the executor goes by. In one process with the web: always what they are now, so there is nothing to set. */
-export const rangesStore: { get(): ServerRanges; set(r: ServerRanges): void } = { get: serverRanges, set: () => {} }
+export interface RangesStore { get(): ServerRanges; set(r: ServerRanges): void }
+
+/** In one process with the web: always what they are now, so there is nothing to set */
+const live: RangesStore = { get: serverRanges, set: () => {} }
+
+/** What nothing has said yet: closed, as policyOf's CLOSED (nothing may be added, the base list holds) */
+const CLOSED_RANGES: ServerRanges = { never: [...CLOSED.never], hostRanges: [], closed: true, newMode: 'block', ownersMayMonitor: false }
+
+/**
+ * The executor's own, apart from the web (which has the networks and data/egress.json): what the web last set
+ * (egress.setRanges), kept in a file of the executor's, so a restart goes on with it before the web says it again.
+ * Closed until anything was set.
+ */
+export function persistedRangesStore(file: string): RangesStore {
+  let now: ServerRanges | null = null
+  const valid = (r: unknown): r is ServerRanges => {
+    const x = r as ServerRanges | null
+    return !!x && Array.isArray(x.never) && Array.isArray(x.hostRanges) && typeof x.closed === 'boolean' && (x.newMode === 'block' || x.newMode === 'monitor') && typeof x.ownersMayMonitor === 'boolean'
+  }
+  return {
+    get() {
+      if (now) return now
+      try { const r = JSON.parse(fs.readFileSync(file, 'utf8')); if (valid(r)) return (now = r) } catch { /* nothing kept yet */ }
+      return CLOSED_RANGES
+    },
+    set(r) {
+      now = r
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+        const tmp = `${file}.${process.pid}.tmp`
+        fs.writeFileSync(tmp, JSON.stringify(r), { mode: 0o600 })
+        fs.renameSync(tmp, file)
+      } catch (err) { console.error('[egress] the ranges were not kept:', err instanceof Error ? err.message : err) }
+    },
+  }
+}
+
+let store: RangesStore = live
+
+/** The executor's entry point: its own store (persistedRangesStore); null: the web's live one again */
+export function useRangesStore(s: RangesStore | null): void {
+  store = s ?? live
+}
+
+/** The ranges the executor goes by */
+export const rangesStore: RangesStore = { get: () => store.get(), set: r => store.set(r) }
 
 /** A sandbox's policy by these ranges, without the base list: for its gateway and for what may be added to its rules. */
 export function policyBy(name: string, r: ServerRanges): Policy {

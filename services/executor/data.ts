@@ -1,9 +1,49 @@
+import fs from 'fs'
 import path from 'path'
+import { executorDataDir } from '../dataPaths'
 
-/** The executor's own folder: what only it writes (stage 1 moves its files here, Task 18). */
-export function executorDataDir(): string {
-  return process.env.EXECUTOR_DATA_DIR ?? '/app/data/executor'
+export { executorDataDir, executorFile } from '../dataPaths'
+
+/** What the executor kept in data/ before it had a folder of its own: copied there at its first start */
+export const MOVED_FILES = ['backup-repositories.json', 'backups-deleted.json', 'backup-upkeep.json', 'disk-usage.json', 'registry-gc.json'] as const
+
+/** The folder data/ is: the executor's folder's parent */
+const dataDirOf = (to: string) => path.dirname(to)
+
+/**
+ * Copies each of MOVED_FILES from data/ into the executor's folder when the copy is missing, or the original is newer
+ * (an older Purgatorium, after a rollback, wrote it meanwhile). The originals are never written or deleted: a rollback
+ * finds them as they were. Each copy is whole or not there (written aside, then renamed), with the original's mode and
+ * time. What it copied.
+ */
+export function moveExecutorData(o: { from?: string; to?: string; log?: (s: string) => void } = {}): { copied: string[] } {
+  const to = o.to ?? executorDataDir()
+  const from = o.from ?? dataDirOf(to)
+  const log = o.log ?? (s => console.log(s))
+  fs.mkdirSync(to, { recursive: true, mode: 0o700 })
+  fs.chmodSync(to, 0o700)
+  const copied: string[] = []
+  for (const f of MOVED_FILES) {
+    const src = path.join(from, f), dst = path.join(to, f)
+    let s: fs.Stats
+    try { s = fs.statSync(src) } catch { continue }
+    if (!s.isFile()) continue
+    let d: fs.Stats | null = null
+    try { d = fs.statSync(dst) } catch { /* not copied yet */ }
+    // A copied time can come out up to a millisecond short (utimes takes seconds as a float)
+    if (d && d.mtimeMs >= s.mtimeMs - 1) continue
+    const tmp = `${dst}.${process.pid}.tmp`
+    try {
+      fs.copyFileSync(src, tmp)
+      fs.chmodSync(tmp, s.mode & 0o777)
+      fs.utimesSync(tmp, s.atime, s.mtime)
+      fs.renameSync(tmp, dst)
+      copied.push(f)
+    } catch (err) {
+      fs.rmSync(tmp, { force: true })
+      log(`[executor] data/${f} was not copied to its folder: ${err instanceof Error ? err.message : err}`)
+    }
+  }
+  if (copied.length) log(`[executor] copied into ${to}: ${copied.join(', ')} (the originals in ${from} stay, for a rollback)`)
+  return { copied }
 }
-
-/** A file of the executor's folder */
-export const executorFile = (...parts: string[]): string => path.join(executorDataDir(), ...parts)

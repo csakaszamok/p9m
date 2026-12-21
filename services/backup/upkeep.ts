@@ -1,4 +1,5 @@
 import fs from 'fs'
+import { executorFile } from '../dataPaths'
 import { writeFileAtomic } from '../atomicWrite'
 import { holdOf } from '../hold'
 import { listSandboxDirs, sandboxesMounted } from '../sandboxPaths'
@@ -118,7 +119,7 @@ function prunedEvent(name: string, owner: string | undefined, removed: number): 
 export interface UpkeepResult { at: string; result: 'ok' | 'failed'; message?: string }
 
 const DAY = 24 * 3_600_000
-const upkeepFile = () => process.env.BACKUP_UPKEEP_FILE ?? '/app/data/backup-upkeep.json'
+const upkeepFile = () => process.env.BACKUP_UPKEEP_FILE ?? executorFile('backup-upkeep.json')
 
 /** What the whole repository takes in the storage, and when that was measured */
 export interface StorageSize { size: number; at: string }

@@ -242,7 +242,7 @@ describe('ready: a repository that was there before', () => {
     const err = await caught(restic(cfg({ repository }), f.exec).ready())
     expect(err).toBeInstanceOf(ResticError)
     expect(err.kind).toBe('other')
-    expect(err.message).toContain('data/backup-repositories.json')
+    expect(err.message).toContain('data/executor/backup-repositories.json')
     expect(err.message).not.toMatch(/example|url-password/)
     expect(f.commands().map(c => c[0])).toEqual(['cat'])
     return err.message
@@ -296,7 +296,7 @@ describe('ready: a repository that was there before', () => {
     await refused(A)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     await restic(cfg({ repository: A }), fake().exec).ready()
-    expect(warn.mock.calls.flat().join(' ')).toContain('data/backup-repositories.json')
+    expect(warn.mock.calls.flat().join(' ')).toContain('data/executor/backup-repositories.json')
     expect(warn.mock.calls.flat().join(' ')).not.toMatch(/example|url-password/)
     expect(fs.readFileSync(REMEMBERED, 'utf8')).toBe(text)
   })

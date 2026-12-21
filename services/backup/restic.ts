@@ -1,4 +1,5 @@
 import fs from 'fs'
+import { executorFile } from '../dataPaths'
 import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -139,8 +140,8 @@ const tagOf = (tag: string) => valid('tag', tag, /^[^,]+$/)
  * The repositories that were reached or made: one of these that is gone (a disk not mounted, an emptied bucket) is not
  * made anew. As SHA-256, since BACKUP_REPOSITORY may hold a password.
  */
-const rememberedFile = () => process.env.BACKUP_REPOSITORIES_FILE ?? '/app/data/backup-repositories.json'
-const REMEMBERED = 'data/backup-repositories.json' // as the admin sees it
+const rememberedFile = () => process.env.BACKUP_REPOSITORIES_FILE ?? executorFile('backup-repositories.json')
+const REMEMBERED = 'data/executor/backup-repositories.json' // as the admin sees it
 const hashOf = (repository: string) => crypto.createHash('sha256').update(repository).digest('hex')
 
 /** None without the file; throws when it cannot be read. */

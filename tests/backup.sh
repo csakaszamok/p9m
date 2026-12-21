@@ -382,7 +382,7 @@ echo "$OUT" | grep -q '^exit=1$' && echo "$OUT" | grep -q "is there, held" && pa
 hold "$SB" | jq -e '.reason == "restore" and (.failed | length > 0)' >/dev/null && pass "The sandbox is held, as failed" || fail "hold: $(hold "$SB")"
 del "$SB"
 [ -z "$(dir "$SB")" ] && pass "...and can be deleted" || fail "$SB was not deleted"
-p9m sh -c "cat /app/data/backups-deleted.json 2>/dev/null || echo []" | jq -e --arg id "$SB_ID" 'all(.backupId != $id)' >/dev/null && pass "Deleting one brought back from another server's backups records no deletion (they are not this server's to forget)" || fail "a deletion was recorded"
+p9m sh -c "cat /app/data/executor/backups-deleted.json 2>/dev/null || echo []" | jq -e --arg id "$SB_ID" 'all(.backupId != $id)' >/dev/null && pass "Deleting one brought back from another server's backups records no deletion (they are not this server's to forget)" || fail "a deletion was recorded"
 
 info "6. restore-backups restore, without --old-server-is-gone..."
 OUT=$(restore_backups restore "$SB_RAW" 2>&1) || fail "restore: $OUT"

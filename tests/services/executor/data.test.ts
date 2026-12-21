@@ -1,0 +1,69 @@
+import { describe, it, expect } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { MOVED_FILES, moveExecutorData } from '../../../services/executor/data'
+import { persistedRangesStore } from '../../../services/egress/ranges'
+
+function data() {
+  const from = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-data-'))
+  const to = path.join(from, 'executor')
+  for (const f of MOVED_FILES) fs.writeFileSync(path.join(from, f), JSON.stringify({ f }), { mode: 0o640 })
+  return { from, to }
+}
+const quiet = () => {}
+
+describe("the executor's data", () => {
+  it('first start: copies all five, leaves the originals byte for byte, makes its folder 0700', () => {
+    const { from, to } = data()
+    const before = MOVED_FILES.map(f => fs.readFileSync(path.join(from, f)))
+    expect(moveExecutorData({ from, to, log: quiet }).copied).toEqual([...MOVED_FILES])
+    expect(MOVED_FILES.map(f => fs.readFileSync(path.join(from, f)))).toEqual(before)
+    expect(MOVED_FILES.map(f => fs.readFileSync(path.join(to, f)))).toEqual(before)
+    if (process.platform !== 'win32') {
+      expect(fs.statSync(to).mode & 0o777).toBe(0o700)
+      expect(fs.statSync(path.join(to, MOVED_FILES[0])).mode & 0o777).toBe(0o640)
+    }
+  })
+
+  it('a second start copies nothing', () => {
+    const { from, to } = data()
+    moveExecutorData({ from, to, log: quiet })
+    expect(moveExecutorData({ from, to, log: quiet }).copied).toEqual([])
+  })
+
+  it('an original written after its copy (a rollback ran meanwhile): that one again', () => {
+    const { from, to } = data()
+    moveExecutorData({ from, to, log: quiet })
+    const f = path.join(from, 'disk-usage.json')
+    fs.writeFileSync(f, '{"rolled":"back"}')
+    const later = new Date(Date.now() + 60_000)
+    fs.utimesSync(f, later, later)
+    expect(moveExecutorData({ from, to, log: quiet }).copied).toEqual(['disk-usage.json'])
+    expect(fs.readFileSync(path.join(to, 'disk-usage.json'), 'utf8')).toBe('{"rolled":"back"}')
+  })
+
+  it('a missing original is skipped; the copy the executor wrote since is never overwritten by an older one', () => {
+    const { from, to } = data()
+    fs.rmSync(path.join(from, 'registry-gc.json'))
+    expect(moveExecutorData({ from, to, log: quiet }).copied).not.toContain('registry-gc.json')
+    const mine = path.join(to, 'backup-upkeep.json')
+    fs.writeFileSync(mine, '{"new":true}')
+    expect(moveExecutorData({ from, to, log: quiet }).copied).toEqual([])
+    expect(fs.readFileSync(mine, 'utf8')).toBe('{"new":true}')
+  })
+})
+
+describe("the executor's egress ranges", () => {
+  it('closed until set; what was set is kept for its next start', () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-ranges-')), 'executor', 'egress-ranges.json')
+    const a = persistedRangesStore(file)
+    expect(a.get()).toMatchObject({ closed: true, hostRanges: [] })
+    const r = { never: ['10.0.0.0/8'], hostRanges: ['172.17.0.1'], closed: false, newMode: 'monitor' as const, ownersMayMonitor: true }
+    a.set(r)
+    expect(a.get()).toEqual(r)
+    expect(persistedRangesStore(file).get()).toEqual(r)
+    fs.writeFileSync(file, '{"never":"x"}')
+    expect(persistedRangesStore(file).get()).toMatchObject({ closed: true })
+  })
+})
