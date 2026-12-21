@@ -190,6 +190,13 @@ jobs:
         timeout-minutes: 15
         run: bash tests/break-in.sh
 
+      # This release with the previous release's docker-compose.yml: in one process, with its warning; the stack is put
+      # back with this checkout's compose files at the end
+      - name: tests/old-compose.sh (with the previous docker-compose.yml it runs in-process and warns)
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'old-compose.sh'
+        timeout-minutes: 20
+        run: bash tests/old-compose.sh
+
       # After its job's other scripts: it reads what the filter refused while they ran, then recreates the filter and
       # runs a sleep and a wake again
       - name: tests/docker-filter.sh (Traefik, Sablier and Purgatorium reach Docker only through the filter)

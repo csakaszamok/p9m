@@ -16,6 +16,8 @@ const OWN = [
   [/^services\/lock\w*\.ts$/, 'lock.sh'],
   [/^services\/imageMigration\.ts$/, 'image-migration.sh'],
   [/^(images|templates)\/claude-code/, 'claude-code-container.sh'],
+  // How this release runs with an old docker-compose.yml (no p9m-executor)
+  [/^services\/executor\/(select|index)\.ts$|^services\/dockerFilter\/listeners\.ts$|^check-host\.sh$/, 'old-compose.sh'],
   // What keeps a break-in into the web away from Docker: the executor's socket and checks, the compose split
   [/^services\/executor\/(checks|schema|wire|server)\.ts$|^services\/scriptSocket\.ts$|^docker-compose\.yml$/, 'break-in.sh'],
 ]

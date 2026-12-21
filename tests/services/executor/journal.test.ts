@@ -30,8 +30,10 @@ describe('the event journal', () => {
   it('closes a segment at segmentBytes, keeps only the newest ones, and reads across them', async () => {
     const { j, dir } = journal({ segmentBytes: 60, segments: 3 })
     for (let n = 1; n <= 12; n++) j.append({ kind: 'event', n })
-    await new Promise(r => setTimeout(r, 50))
-    expect(fs.readdirSync(dir).filter(f => f.endsWith('.jsonl'))).toHaveLength(3)
+    // Old segments are removed as their streams close: waited for, not a fixed pause (a busy host is slower)
+    const files = () => fs.readdirSync(dir).filter(f => f.endsWith('.jsonl'))
+    for (let i = 0; i < 300 && files().length !== 3; i++) await new Promise(r => setTimeout(r, 10))
+    expect(files()).toHaveLength(3)
     const oldest = j.oldest()!
     expect(oldest.seq).toBeGreaterThan(1)
     const read = await j.read({ boot: j.boot, seq: oldest.seq - 1 }, 100, 1e6) as { events: Array<{ seq: number }> }
