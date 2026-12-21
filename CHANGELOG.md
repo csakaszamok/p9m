@@ -800,7 +800,7 @@ Upgrading from 0.13.2: only the docs changed; the server is unchanged but for th
 
 ### Changed
 
-- **The docs follow users without a web UI:** *Put your app online with any agent* gets the `.p9m` folder from `/p9m:init` once, or a zip from the admin; *Web UI* says users get tokens from `/p9m:init` and only the admin revokes them; `USER_VIEW_SWITCH` has no effect any more. The Claude Code docs say how to move from the plugin installed as `p7y` (`claude plugin marketplace remove p7y`, then add `p9m-team/p9m`). The tutorial screenshots of the users' UI are gone.
+- **The docs follow users without a web UI:** *Put your app online with any agent* gets the `.p9m` folder from `/p9m:init` once, or a zip from the admin; *Web UI* says users get tokens from `/p9m:init` and only the admin revokes them; `USER_VIEW_SWITCH` has no effect any more. The Claude Code docs say how to move from the plugin installed under the project's former name (remove it and its marketplace, then add `p9m-team/p9m`). The tutorial screenshots of the users' UI are gone.
 
 ## [0.13.2] - 2026-10-29
 
@@ -1076,7 +1076,7 @@ Upgrading from 0.12.0: download the new `docker-compose.yml` from `https://githu
 
 ## [0.12.0] - 2026-10-25
 
-**Purgatory (p7y) is now Purgatorium (p9m).** There is no upgrade from Purgatory: install Purgatorium afresh ([install](docs/install.md)) in a new directory called `p9m`. Sandboxes, archives, users, tokens and settings are not carried over.
+**The project has a new name: Purgatorium (p9m).** There is no upgrade from the versions under the former name: install Purgatorium afresh ([install](docs/install.md)) in a new directory called `p9m`. Sandboxes, archives, users, tokens and settings are not carried over.
 
 ### Changed
 
@@ -1086,6 +1086,10 @@ Upgrading from 0.12.0: download the new `docker-compose.yml` from `https://githu
 ### Removed
 
 - Everything that carried an older installation forward: the Leander names (`leander-*` sandboxes, `leander.*` labels, `ldr_` tokens, `LEANDER_*` settings, the `leander.<domain>` redirect), the label `frpc.subdomain`, `HOST_USERS_DIR` and the `./opt/users` mount, and the startup migrations of sandboxes from older versions (sandbox directories, archives, routers, the frps API password, socat's check, data volumes, resource limits).
+
+## Before 0.12.0
+
+Versions up to 0.11.12 were released under the project's former name. In their entries below, names, labels, settings, token prefixes, addresses and links are given as they are today (`p9m`, Purgatorium); they are not what those versions used. There is no upgrade from them ([Upgrading](docs/upgrading.md)).
 
 ## [0.11.12] - 2026-10-24
 
@@ -1097,15 +1101,15 @@ Upgrading from 0.11.11: `docker compose pull && docker compose up -d` (the `dock
 
 ### Fixed
 
-- **The MCP Registry entry under the new name** (`io.github.csakaszamok/p7y`) could not be published: the registry takes one server per remote address, and `https://p7y.{domain}/mcp` is the old `io.github.p7y-dev/p7y`'s, which stays at 0.11.10. The address is now `https://{purgatory_host}/mcp`, `purgatory_host` being Purgatory's own (its `PUBLIC_URL`), which also fits a server not at `p7y.<domain>`.
+- **The MCP Registry entry** could not be published under the project's new GitHub account: the registry takes one server per remote address, and the old address belongs to the earlier entry, which stays at 0.11.10. The address is now `https://{purgatorium_host}/mcp`, `purgatorium_host` being Purgatorium's own (its `PUBLIC_URL`), which also fits a server at any address.
 
 ## [0.11.11] - 2026-10-24
 
-Upgrading from 0.11.10: download the new `docker-compose.yml` from `https://github.com/csakaszamok/p7y/releases/latest/download/docker-compose.yml` (it pulls the image from `ghcr.io/csakaszamok/p7y`), then `docker compose pull && docker compose up -d`. A `docker-compose.yml` you keep from before stays on 0.11.10.
+Upgrading from 0.11.10: download this release's `docker-compose.yml` (it pulls the image from its new place), then `docker compose pull && docker compose up -d`. A `docker-compose.yml` you keep from before stays on 0.11.10.
 
 ### Changed
 
-- **The project moved to `github.com/csakaszamok/p7y`**, and with it its image: `ghcr.io/csakaszamok/p7y` (until 0.11.10 `ghcr.io/p7y-dev/p7y`, where those versions stay), the documentation (`csakaszamok.github.io/p7y`; the old address does not redirect), the Claude Code plugin's marketplace (`/plugin marketplace add csakaszamok/p7y`; one added as `p7y-dev/p7y` keeps working through GitHub's redirect) and the MCP Registry name (`io.github.csakaszamok/p7y`). The new `docker-compose.yml` pulls from the new place; one downloaded before keeps pulling the old versions from the old place.
+- **The project moved to the `csakaszamok` GitHub account**, and with it its image (versions up to 0.11.10 stay in the old place), the documentation (the old address does not redirect), the Claude Code plugin's marketplace (one added from the old place keeps working through GitHub's redirect) and the MCP Registry name. The new `docker-compose.yml` pulls from the new place; one downloaded before keeps pulling the old versions from the old place.
 
 
 ## [0.11.10] - 2026-10-24
@@ -1140,7 +1144,7 @@ Upgrading from 0.11.7: `docker compose pull && docker compose up -d` (the `docke
 
 ## [0.11.7] - 2026-10-24
 
-Nothing changes in Purgatory itself; upgrading from 0.11.6 is optional (`docker compose pull && docker compose up -d`).
+Nothing changes in Purgatorium itself; upgrading from 0.11.6 is optional (`docker compose pull && docker compose up -d`).
 
 ### Changed
 
@@ -1149,36 +1153,36 @@ Nothing changes in Purgatory itself; upgrading from 0.11.6 is optional (`docker 
 
 ## [0.11.6] - 2026-10-24
 
-Upgrading from 0.11.5: download the new `docker-compose.yml` (it sets Purgatory's DNS timeout), then `docker compose pull && docker compose up -d`.
+Upgrading from 0.11.5: download the new `docker-compose.yml` (it sets Purgatorium's DNS timeout), then `docker compose pull && docker compose up -d`.
 
 ### Fixed
 
-- **Purgatory slowed down for everyone with many sandboxes** (a list took seconds while the server was idle): a name that does not resolve (a sandbox's frps, which Purgatory never reaches, or a sandbox just removed) waited 5 s for the host's resolver and held up Purgatory's other lookups meanwhile. Purgatory no longer asks for frps by name, gives up on a name after 1 s (`dns_opt` in `docker-compose.yml`) and resolves on 16 threads instead of 4.
+- **Purgatorium slowed down for everyone with many sandboxes** (a list took seconds while the server was idle): a name that does not resolve (a sandbox's frps, which Purgatorium never reaches, or a sandbox just removed) waited 5 s for the host's resolver and held up Purgatorium's other lookups meanwhile. Purgatorium no longer asks for frps by name, gives up on a name after 1 s (`dns_opt` in `docker-compose.yml`) and resolves on 16 threads instead of 4.
 - **A sandbox sysbox would not start again** ("already pre-registered" with sysbox-fs, after a failed start) could not be woken; its containers are now recreated, its data stays.
 - **Deleting many sandboxes at once** made everything else wait while their volumes were archived: at most 4 are archived at a time, the others wait their turn.
 
 ## [0.11.5] - 2026-10-24
 
-Upgrading from 0.11.4: download the new `docker-compose.yml`, then `docker compose pull && docker compose up -d --remove-orphans` (the `error-pages` container is gone; its volume can go too: `docker volume rm <project>_error_pages`). When Purgatory starts, every sandbox's socat is recreated once (see Changed): a running sandbox's web addresses are gone for a second or two.
+Upgrading from 0.11.4: download the new `docker-compose.yml`, then `docker compose pull && docker compose up -d --remove-orphans` (the `error-pages` container is gone; its volume can go too: `docker volume rm <project>_error_pages`). When Purgatorium starts, every sandbox's socat is recreated once (see Changed): a running sandbox's web addresses are gone for a second or two.
 
 ### Changed
 
-- **Purgatory serves the 404 page itself**, on its internal port, instead of a separate nginx container (`error-pages`): one container and one volume fewer. The page is the same and still links to `PUBLIC_URL`. While Purgatory is down or restarting (a few seconds on an upgrade), a sandbox app's 404 reaches the browser as an empty 500, since Traefik cannot fetch the page; addresses without a sandbox already needed Purgatory.
+- **Purgatorium serves the 404 page itself**, on its internal port, instead of a separate nginx container (`error-pages`): one container and one volume fewer. The page is the same and still links to `PUBLIC_URL`. While Purgatorium is down or restarting (a few seconds on an upgrade), a sandbox app's 404 reaches the browser as an empty 500, since Traefik cannot fetch the page; addresses without a sandbox already needed Purgatorium.
 - **Faster with many sandboxes** (a load test of 20 users with 3 sandboxes each: the list took 8–15 s, the Docker daemon was at 4 cores):
   - A user's sandbox list asks only their own running sandboxes for their apps, not every one on the server; callers asking for the same sandbox at once share one answer; the Overview, disk sampling and registry sign-in no longer ask for apps at all.
-  - socat checks a running sandbox's tunnel every 10 s instead of every 2 s (each check is a `docker exec`); while it starts, still every 0.5 s, so a wake is as fast. A broken tunnel takes its router away within 2 minutes, as before. Existing sandboxes get this when Purgatory starts: socat is recreated, so a running sandbox's web addresses are gone for a second or two. On Docker Engine below 25 (no `start_interval`) the check stays at every 2 s.
+  - socat checks a running sandbox's tunnel every 10 s instead of every 2 s (each check is a `docker exec`); while it starts, still every 0.5 s, so a wake is as fast. A broken tunnel takes its router away within 2 minutes, as before. Existing sandboxes get this when Purgatorium starts: socat is recreated, so a running sandbox's web addresses are gone for a second or two. On Docker Engine below 25 (no `start_interval`) the check stays at every 2 s.
   - CPU and memory are sampled every 10 s instead of every 5 s.
 - **A sandbox that does not answer in time** (a busy server) shows the apps it had last time, with ⚠ *Could not see its apps just now* on the Apps tab and in the list, instead of no apps. The API says so with `apps_stale: true`.
 
 ## [0.11.4] - 2026-10-23
 
-Upgrading from 0.11.3: download the new `docker-compose.yml` (it passes `USER_VIEW_SWITCH` and `HOST_MOUNT_ROOTS` to Purgatory), then `docker compose pull && docker compose up -d`. **Users lose the Simple | Advanced switch and stay in Simple** unless you set `USER_VIEW_SWITCH=true` (see Changed). New sandboxes run foxglove 0.8.0; existing ones keep their image, so in them use `frpc.subdomain` rather than `p7y.subdomain`.
+Upgrading from 0.11.3: download the new `docker-compose.yml` (it passes `USER_VIEW_SWITCH` and `HOST_MOUNT_ROOTS` to Purgatorium), then `docker compose pull && docker compose up -d`. **Users lose the Simple | Advanced switch and stay in Simple** unless you set `USER_VIEW_SWITCH=true` (see Changed). New sandboxes run foxglove 0.8.0; existing ones keep their image, so in them use `frpc.subdomain` rather than `p9m.subdomain`.
 
 ### Added
 
 - **Host folders in a sandbox:** the admin can mount host folders into an existing sandbox (**Resources** tab → **Host folders**, or `GET`/`POST`/`DELETE /sandboxes/:name/mounts`, over MCP `list_sandbox_mounts`, `add_sandbox_mount`, `remove_sandbox_mount`), read-write or read-only, at `/mnt/<name>` or a path of their choice; the apps in the sandbox's own Docker can bind them too. Only folders at or under the new `HOST_MOUNT_ROOTS` (a comma list, e.g. `/srv/shared`; empty: off). A host folder that does not exist is refused by Docker, not created empty. Adding or removing one recreates the sandbox container (a running one restarts). The owner sees the list, read-only. **A mount gives the sandbox's owner that host folder as root:** mount only what they may see, read-only what they need not change.
 
-- **`p7y.subdomain` label:** the preferred name for `frpc.subdomain`, which gives an app in a sandbox the short address `<sandbox>-<subdomain>.<domain>` ([Isolation and TCP addresses](docs/networking.md#app-web-addresses)). `frpc.subdomain` keeps working; if a container has both, `p7y.subdomain` wins. The built-in templates and the docs use the new name. The sandbox's foxglove image must be 0.8.0 or newer for frpc to read `p7y.subdomain`: with an older image the app keeps its long address. A sandbox keeps the image it was created with, so only new sandboxes get 0.8.0; in older ones use `frpc.subdomain`.
+- **`p9m.subdomain` label:** the preferred name for `frpc.subdomain`, which gives an app in a sandbox the short address `<sandbox>-<subdomain>.<domain>` ([Isolation and TCP addresses](docs/networking.md#app-web-addresses)). `frpc.subdomain` keeps working; if a container has both, `p9m.subdomain` wins. The built-in templates and the docs use the new name. The sandbox's foxglove image must be 0.8.0 or newer for frpc to read `p9m.subdomain`: with an older image the app keeps its long address. A sandbox keeps the image it was created with, so only new sandboxes get 0.8.0; in older ones use `frpc.subdomain`.
 
 ### Changed
 
@@ -1190,7 +1194,7 @@ Upgrading from 0.11.2: `docker compose pull && docker compose up -d` (the `docke
 
 ### Fixed
 
-- **A sandbox with a non-public app never went to sleep** (since 0.9.0): the app access check sent Purgatory's own Sablier probe to the sign-in page, so the sandbox got no session, its idle countdown never started (*not counting yet*), and the log said *could not open a Sablier session*. The probe's address now passes, unless an app uses it.
+- **A sandbox with a non-public app never went to sleep** (since 0.9.0): the app access check sent Purgatorium's own Sablier probe to the sign-in page, so the sandbox got no session, its idle countdown never started (*not counting yet*), and the log said *could not open a Sablier session*. The probe's address now passes, unless an app uses it.
 
 ## [0.11.2] - 2026-10-21
 
@@ -1214,11 +1218,11 @@ Upgrading from 0.11.0: `docker compose pull && docker compose up -d` (the `docke
 
 ## [0.11.0] - 2026-10-21
 
-Upgrading from 0.10: download the new `docker-compose.yml` (it passes `PUBLIC_URL` to `p7y-init`, for the 404 page's link to Purgatory; without it the page guesses `p7y.<domain>`), then `docker compose pull && docker compose up -d`. A server that follows the 0.10 series (`P7Y_VERSION=0.10`) moves with `P7Y_VERSION=0.11`. **From this version Purgatory is licensed under the AGPL-3.0** (see below); 0.10.3 and earlier stay Apache-2.0.
+Upgrading from 0.10: download the new `docker-compose.yml` (it passes `PUBLIC_URL` to `p9m-init`, for the 404 page's link to Purgatorium; without it the page guesses `p9m.<domain>`), then `docker compose pull && docker compose up -d`. A server that follows the 0.10 series (`P9M_VERSION=0.10`) moves with `P9M_VERSION=0.11`. **From this version Purgatorium is licensed under the AGPL-3.0** (see below); 0.10.3 and earlier stay Apache-2.0.
 
 ### Changed
 
-- **License: AGPL-3.0** (`AGPL-3.0-only`) from this release, instead of Apache-2.0; versions up to 0.10.3 stay Apache-2.0. Free to use, also commercially; whoever changes Purgatory and lets people use it over the network gives them the changed source too. Additional terms (section 7, in [NOTICE](NOTICE)): a work based on Purgatory says *Based on Purgatory (p7y)* in its About page and docs, is marked as changed, and does not take the names "Purgatory" or "p7y". Contributions: licensed under the AGPL-3.0, with the right for the authors to release them under other licenses too (CONTRIBUTING).
+- **License: AGPL-3.0** (`AGPL-3.0-only`) from this release, instead of Apache-2.0; versions up to 0.10.3 stay Apache-2.0. Free to use, also commercially; whoever changes Purgatorium and lets people use it over the network gives them the changed source too. Additional terms (section 7, in [NOTICE](NOTICE)): a work based on Purgatorium says *Based on Purgatorium (p9m)* in its About page and docs, is marked as changed, and does not take the names "Purgatorium" or "p9m". Contributions: licensed under the AGPL-3.0, with the right for the authors to release them under other licenses too (CONTRIBUTING).
 
 ### Added
 
@@ -1226,7 +1230,7 @@ Upgrading from 0.10: download the new `docker-compose.yml` (it passes `PUBLIC_UR
 
 ### Fixed
 
-- **The 404 page** (any address without a page) was a copied template that loaded its pictures from another site over plain http and sent **Go back home** there. Its own page now: nothing loaded from elsewhere, **Go back**, the site's start page and a link to Purgatory (`PUBLIC_URL`, which the `docker-compose.yml` now passes to `p7y-init`; without it the page guesses `p7y.<domain>`).
+- **The 404 page** (any address without a page) was a copied template that loaded its pictures from another site over plain http and sent **Go back home** there. Its own page now: nothing loaded from elsewhere, **Go back**, the site's start page and a link to Purgatorium (`PUBLIC_URL`, which the `docker-compose.yml` now passes to `p9m-init`; without it the page guesses `p9m.<domain>`).
 
 ## [0.10.3] - 2026-10-21
 
@@ -1234,7 +1238,7 @@ Upgrading from 0.10.2: `docker compose pull && docker compose up -d` (the `docke
 
 ### Changed
 
-- **The Claude Code tutorial** walks through connecting a project folder to a sandbox with `/p7y:init` step by step, with the approval page, what to do when a code runs out, and moving a folder to another sandbox.
+- **The Claude Code tutorial** walks through connecting a project folder to a sandbox with `/p9m:init` step by step, with the approval page, what to do when a code runs out, and moving a folder to another sandbox.
 - **Smaller image:** `better-sqlite3`, unused since the database went, is no longer installed.
 
 ### Fixed
@@ -1243,18 +1247,18 @@ Upgrading from 0.10.2: `docker compose pull && docker compose up -d` (the `docke
 
 ## [0.10.2] - 2026-10-21
 
-Upgrading from 0.10.1: download the new `docker-compose.yml` (it passes `UI_TITLE`, `UI_LOGO` and `GITHUB_LINK` to Purgatory), then `docker compose pull && docker compose up -d`. Claude Code plugin users: `/plugin marketplace update p7y`, then `/p7y:init` once in each project (Purgatory shows the line under **Let your agent deploy…**); the plugin no longer asks for an address or a token.
+Upgrading from 0.10.1: download the new `docker-compose.yml` (it passes `UI_TITLE`, `UI_LOGO` and `GITHUB_LINK` to Purgatorium), then `docker compose pull && docker compose up -d`. Claude Code plugin users: `/plugin marketplace update p9m`, then `/p9m:init` once in each project (Purgatorium shows the line under **Let your agent deploy…**); the plugin no longer asks for an address or a token.
 
 ### Changed
 
-- **The Claude Code plugin keeps no address and no token** any more, and no longer brings the MCP server: each project's `.p7y` folder says which Purgatory and which sandbox it belongs to, and the deploy skill works from `.p7y/p7y.env` with the REST API. **Let your agent deploy…** shows two install lines and the `/p7y:init` line, in place of **Create token** and the long `--config` command. Upgrading: `/plugin marketplace update p7y`, then `/p7y:init` once in each project. The server's own MCP endpoint stays.
+- **The Claude Code plugin keeps no address and no token** any more, and no longer brings the MCP server: each project's `.p9m` folder says which Purgatorium and which sandbox it belongs to, and the deploy skill works from `.p9m/p9m.env` with the REST API. **Let your agent deploy…** shows two install lines and the `/p9m:init` line, in place of **Create token** and the long `--config` command. Upgrading: `/plugin marketplace update p9m`, then `/p9m:init` once in each project. The server's own MCP endpoint stays.
 
 ### Added
 
 - **Users on the admin's Overview**: every account that signs in, with when it was first and last seen, its last sign-in and how many, its sandboxes now and created, and its last API use; *no sandbox yet* marks who signed in but never created one. Kept in `data/user-stats.json` until the admin deletes a row (`GET /users`, `DELETE /users/:account`).
-- **`/p7y:init <address> <sandbox>`** in the Claude Code plugin: ties a project to a sandbox. Claude Code prints a link, the sandbox's owner approves it in the browser, and the project's `.p7y` folder (a token for that sandbox only, named `Claude Code init <date>`, and its Docker keys) goes straight to disk, never through the chat.
+- **`/p9m:init <address> <sandbox>`** in the Claude Code plugin: ties a project to a sandbox. Claude Code prints a link, the sandbox's owner approves it in the browser, and the project's `.p9m` folder (a token for that sandbox only, named `Claude Code init <date>`, and its Docker keys) goes straight to disk, never through the chat.
 - **`POST /device/code`, `POST /device/poll` and the `/activate` page**: the device approval behind it. Codes live 10 minutes and work once; the approved link is the single-use link of `project_dir_link`.
-- **Own name and logo, no GitHub card**: `UI_TITLE` replaces *Purgatory* at the top left, on the sign-in page and in the tab titles, `UI_LOGO` the logo (an `https://` address or an image file such as `/app/data/logo.png`), `none` hides either; `GITHUB_LINK=off` takes the GitHub card out of the topbar.
+- **Own name and logo, no GitHub card**: `UI_TITLE` replaces *Purgatorium* at the top left, on the sign-in page and in the tab titles, `UI_LOGO` the logo (an `https://` address or an image file such as `/app/data/logo.png`), `none` hides either; `GITHUB_LINK=off` takes the GitHub card out of the topbar.
 - **Filter in My sandboxes** too, not only in All sandboxes: free text (every word must match the name, status, template, runtime, an app's service or address, and the owner) and a status list (running, asleep, deep sleep).
 
 ## [0.10.1] - 2026-10-20
@@ -1267,7 +1271,7 @@ Upgrading from 0.10.0: `docker compose pull && docker compose up -d`.
 
 ## [0.10.0] - 2026-10-20
 
-Upgrading from 0.9: `docker compose pull && docker compose up -d` (the `docker-compose.yml` is unchanged but for the version). Claude Code plugin users: `/plugin marketplace update p7y`; the plugin no longer runs a helper on the user's machine.
+Upgrading from 0.9: `docker compose pull && docker compose up -d` (the `docker-compose.yml` is unchanged but for the version). Claude Code plugin users: `/plugin marketplace update p9m`; the plugin no longer runs a helper on the user's machine.
 
 ### Changed
 
@@ -1275,12 +1279,12 @@ Upgrading from 0.9: `docker compose pull && docker compose up -d` (the `docker-c
 
 ### Added
 
-- **`project_dir_link`** (`POST /sandboxes/:name/project-link`): a link that works once, for 5 minutes, to the project's `.p7y` folder as a tar (`.gitignore`, `p7y.env`, the Docker keys, checked against each other first). The agent unpacks it with `curl -sf "<link>" | tar -x -C <project>`, so a key never passes through the model; a used or expired link answers 410. A token limited to one sandbox may ask for it. The Claude Code plugin's deploy skill uses it, creates the docker context again (it keeps copies of the files), checks Docker with `compose ls`, gets a new link after new keys or any TLS error, and waits for a new app to show in `apps`.
-- `GET /me` (`who_am_i`) gives Purgatory's own address, `url`.
+- **`project_dir_link`** (`POST /sandboxes/:name/project-link`): a link that works once, for 5 minutes, to the project's `.p9m` folder as a tar (`.gitignore`, `p9m.env`, the Docker keys, checked against each other first). The agent unpacks it with `curl -sf "<link>" | tar -x -C <project>`, so a key never passes through the model; a used or expired link answers 410. A token limited to one sandbox may ask for it. The Claude Code plugin's deploy skill uses it, creates the docker context again (it keeps copies of the files), checks Docker with `compose ls`, gets a new link after new keys or any TLS error, and waits for a new app to show in `apps`.
+- `GET /me` (`who_am_i`) gives Purgatorium's own address, `url`.
 
 ## [0.9.1] - 2026-10-19
 
-Upgrading from 0.9.0: download the new `docker-compose.yml` (it passes the new sleep limits to Purgatory), then `docker compose pull && docker compose up -d`.
+Upgrading from 0.9.0: download the new `docker-compose.yml` (it passes the new sleep limits to Purgatorium), then `docker compose pull && docker compose up -d`.
 
 ### Added
 
@@ -1292,11 +1296,11 @@ Upgrading from 0.9.0: download the new `docker-compose.yml` (it passes the new s
 
 ## [0.9.0] - 2026-10-19
 
-Upgrading from 0.8: download the new `docker-compose.yml` (Traefik now also reads Purgatory's HTTP provider for the app access middlewares, on Purgatory's internal port 3001), then `docker compose pull && docker compose up -d`. On its first start Purgatory recreates every sandbox's socat container once (a running sandbox's apps are unreachable for a few seconds). Nothing changes for apps until you use `p7y.access` or set `APPS_ACCESS_DEFAULT`.
+Upgrading from 0.8: download the new `docker-compose.yml` (Traefik now also reads Purgatorium's HTTP provider for the app access middlewares, on Purgatorium's internal port 3001), then `docker compose pull && docker compose up -d`. On its first start Purgatorium recreates every sandbox's socat container once (a running sandbox's apps are unreachable for a few seconds). Nothing changes for apps until you use `p9m.access` or set `APPS_ACCESS_DEFAULT`.
 
 ### Added
 
-- **App access** ([docs](https://csakaszamok.github.io/p7y/latest/app-access/)): who opens each web app of a sandbox, with a `p7y.access` label: `public` (anyone, as before), `domain` (anyone who can sign in to this Purgatory) or `owner` (the sandbox's owner); the admin opens all. `APPS_ACCESS_DEFAULT` (default `public`) for apps without the label; an invalid value means `owner`. The first visit makes a short sign-in hop to Purgatory and back; the app gets `X-P7y-User` (who is viewing), never Purgatory's sign-in. An asleep app wakes only for someone who may open it. Owner-only apps are not published on the Hub; Hub-only viewers see public apps. HTTP only: TCP addresses are not covered. Upgrading recreates each sandbox's socat container once (its apps are unreachable for a few seconds), and Traefik reads Purgatory's new HTTP provider (`docker-compose.yml`).
+- **App access** ([docs](https://csakaszamok.github.io/p9m/latest/app-access/)): who opens each web app of a sandbox, with a `p9m.access` label: `public` (anyone, as before), `domain` (anyone who can sign in to this Purgatorium) or `owner` (the sandbox's owner); the admin opens all. `APPS_ACCESS_DEFAULT` (default `public`) for apps without the label; an invalid value means `owner`. The first visit makes a short sign-in hop to Purgatorium and back; the app gets `X-P9m-User` (who is viewing), never Purgatorium's sign-in. An asleep app wakes only for someone who may open it. Owner-only apps are not published on the Hub; Hub-only viewers see public apps. HTTP only: TCP addresses are not covered. Upgrading recreates each sandbox's socat container once (its apps are unreachable for a few seconds), and Traefik reads Purgatorium's new HTTP provider (`docker-compose.yml`).
 
 ## [0.8.0] - 2026-10-19
 
@@ -1305,17 +1309,17 @@ Upgrading from 0.7: download the new `docker-compose.yml` (and see `env.example`
 ### Added
 
 - *Sleep after no traffic* (`idle_timeout`) takes days too, as the deep sleep time does: `1d` is kept as `24h` (Sablier's durations have no days).
-- **Tutorials** in the docs ([Tutorials](https://csakaszamok.github.io/p7y/latest/tutorials/)), for people who just want their app online: with Claude Code and the p7y plugin, with any agent and the zip, and sharing an app on the Hub. The plugin's deploy skill also knows the Hub's labels.
-- **The `.p7y` folder**: an export for coding agents (and the Claude Code plugin's deploy skill) puts a project's sandbox access in a `.p7y` folder in the project's root: `p7y.env`, the Docker keys, a README, and a `.gitignore` of `*`, so git leaves it out without changing the project's own `.gitignore`. The zip used to hold a `p7y-<sandbox>/` folder; agents still read that. In the Simple view, **Let your agent deploy…** offers the Claude Code plugin (**Create token** makes a token for the sandbox and a two-line command with it to paste into a terminal: `claude plugin marketplace add …`, `claude plugin install … --config …`) or the zip for other agents, which the agent unpacks itself.
-- **Claude Code plugin** ([docs](https://csakaszamok.github.io/p7y/latest/claude-plugin/)): `/plugin marketplace add csakaszamok/p7y`, `/plugin install p7y@p7y`. It asks for your Purgatory's address and a token (kept in the system's secure storage), connects its MCP server, and adds a deploy skill (`/p7y:deploy`): *put my app online* picks or creates a sandbox, wakes it, deploys with Docker, checks the app answers and gives its address. Also in the Claude desktop app's Code tab; Claude chat and Cowork get only the skill.
-- **Simple and Advanced views** ([docs](https://csakaszamok.github.io/p7y/latest/web-ui/#simple-and-advanced)): a switch in the top bar, remembered per account. Simple, the default for users, shows only what someone who wants an app online needs: the apps' web addresses, **Let your agent deploy…**, Wake/Sleep, when it last ran and the sleep times. Advanced, the default for the admin, is the UI as it was. **Let your agent deploy…** (on the Apps tab in both, and on Access in Advanced; it replaces *Export for coding agents…* and *Copy as .env*) is the same window in both views: the Claude Code plugin or a zip for other agents; Advanced adds its **Options** (token name and expiry, a zip without the Docker keys, **Copy as .env**), Simple uses a token for 90 days. Simple only hides; permissions, the API and MCP are the same. `PUT /me/view`, and `view` in `GET /me`.
-- **When a sandbox last ran**: a sandbox that is asleep or in deep sleep says so on its panel's Details tab (*Last ran: 3 weeks ago*) and its apps on the Hub (*asleep · ran 3 weeks ago*); `GET /sandboxes/:name` gives `last_running_at`. Asleep, it is when its container stopped; Purgatory now keeps that time when it takes a sandbox into deep sleep. A sandbox already in deep sleep before this upgrade gets an estimate (`~`, `last_running_estimated`).
-- **The Hub** ([docs](https://csakaszamok.github.io/p7y/latest/hub/)): the apps builders publish with a `p7y.publish: "true"` label (or `"1"`), at their own address `hub.<HOST_DOMAIN>`, for colleagues who only use them: search, *Popular* and *New*, whether an app runs or sleeps, **Open** (an asleep app wakes). Viewers sign in with the same single sign-on but only to the Hub (`HUB_ALLOWED_DOMAINS`, `HUB_ALLOWED_EMAILS`); everyone signed in can vote once per app, their own too. A card shows the app's image: `p7y.image` (a path inside the app) or its page's og:image, fetched in the background without waking anything; else the title's letter. An RSS and a JSON feed with a secret key (*Overview → Create feed link*). Off unless `HUB_ENABLED=true`; with single sign-on, add `https://hub.<HOST_DOMAIN>/auth/callback` at the provider. A published app has an *On the Hub* marker on the *Apps* tab.
+- **Tutorials** in the docs ([Tutorials](https://csakaszamok.github.io/p9m/latest/tutorials/)), for people who just want their app online: with Claude Code and the p9m plugin, with any agent and the zip, and sharing an app on the Hub. The plugin's deploy skill also knows the Hub's labels.
+- **The `.p9m` folder**: an export for coding agents (and the Claude Code plugin's deploy skill) puts a project's sandbox access in a `.p9m` folder in the project's root: `p9m.env`, the Docker keys, a README, and a `.gitignore` of `*`, so git leaves it out without changing the project's own `.gitignore`. The zip used to hold a `p9m-<sandbox>/` folder; agents still read that. In the Simple view, **Let your agent deploy…** offers the Claude Code plugin (**Create token** makes a token for the sandbox and a two-line command with it to paste into a terminal: `claude plugin marketplace add …`, `claude plugin install … --config …`) or the zip for other agents, which the agent unpacks itself.
+- **Claude Code plugin** ([docs](https://csakaszamok.github.io/p9m/latest/claude-plugin/)): `/plugin marketplace add csakaszamok/p9m`, `/plugin install p9m@p9m`. It asks for your Purgatorium's address and a token (kept in the system's secure storage), connects its MCP server, and adds a deploy skill (`/p9m:deploy`): *put my app online* picks or creates a sandbox, wakes it, deploys with Docker, checks the app answers and gives its address. Also in the Claude desktop app's Code tab; Claude chat and Cowork get only the skill.
+- **Simple and Advanced views** ([docs](https://csakaszamok.github.io/p9m/latest/web-ui/#simple-and-advanced)): a switch in the top bar, remembered per account. Simple, the default for users, shows only what someone who wants an app online needs: the apps' web addresses, **Let your agent deploy…**, Wake/Sleep, when it last ran and the sleep times. Advanced, the default for the admin, is the UI as it was. **Let your agent deploy…** (on the Apps tab in both, and on Access in Advanced; it replaces *Export for coding agents…* and *Copy as .env*) is the same window in both views: the Claude Code plugin or a zip for other agents; Advanced adds its **Options** (token name and expiry, a zip without the Docker keys, **Copy as .env**), Simple uses a token for 90 days. Simple only hides; permissions, the API and MCP are the same. `PUT /me/view`, and `view` in `GET /me`.
+- **When a sandbox last ran**: a sandbox that is asleep or in deep sleep says so on its panel's Details tab (*Last ran: 3 weeks ago*) and its apps on the Hub (*asleep · ran 3 weeks ago*); `GET /sandboxes/:name` gives `last_running_at`. Asleep, it is when its container stopped; Purgatorium now keeps that time when it takes a sandbox into deep sleep. A sandbox already in deep sleep before this upgrade gets an estimate (`~`, `last_running_estimated`).
+- **The Hub** ([docs](https://csakaszamok.github.io/p9m/latest/hub/)): the apps builders publish with a `p9m.publish: "true"` label (or `"1"`), at their own address `hub.<HOST_DOMAIN>`, for colleagues who only use them: search, *Popular* and *New*, whether an app runs or sleeps, **Open** (an asleep app wakes). Viewers sign in with the same single sign-on but only to the Hub (`HUB_ALLOWED_DOMAINS`, `HUB_ALLOWED_EMAILS`); everyone signed in can vote once per app, their own too. A card shows the app's image: `p9m.image` (a path inside the app) or its page's og:image, fetched in the background without waking anything; else the title's letter. An RSS and a JSON feed with a secret key (*Overview → Create feed link*). Off unless `HUB_ENABLED=true`; with single sign-on, add `https://hub.<HOST_DOMAIN>/auth/callback` at the provider. A published app has an *On the Hub* marker on the *Apps* tab.
 
 ### Changed
 
 - The sandbox panel's **Settings** tab is called **Details**, and it says when an asleep sandbox goes into deep sleep and when it last ran; the panel's header keeps only what matters now (*Sleeps in …*, *Asleep*, *In deep sleep*).
-- Single sign-on asks the provider for `profile` too (`openid email profile`): the Hub shows owners by name. An account that may use only the Hub is sent there by Purgatory's sign-in.
+- Single sign-on asks the provider for `profile` too (`openid email profile`): the Hub shows owners by name. An account that may use only the Hub is sent there by Purgatorium's sign-in.
 
 ### Fixed
 
@@ -1347,12 +1351,12 @@ Upgrading from 0.7.0: download the new `docker-compose.yml`, then `docker compos
 
 ### Added
 
-- Purgatory is in the official MCP Registry as `io.github.csakaszamok/p7y` (`server.json`): a client that reads the registry asks for your server's domain and a token.
-- `scripts/mcp-stdio.mjs`: the MCP server over stdio, for clients that only start a local process. Node.js 18+, no packages; it passes each message to `/mcp` with `P7Y_TOKEN` ([MCP](https://csakaszamok.github.io/p7y/latest/mcp/)).
+- Purgatorium is in the official MCP Registry (`server.json`): a client that reads the registry asks for your server's domain and a token.
+- `scripts/mcp-stdio.mjs`: the MCP server over stdio, for clients that only start a local process. Node.js 18+, no packages; it passes each message to `/mcp` with `P9M_TOKEN` ([MCP](https://csakaszamok.github.io/p9m/latest/mcp/)).
 
 ### Changed
 
-- The OpenAPI document (`/swagger.json`) gives Purgatory's own version instead of `1.0.0`, and the API page says how to generate a client from it ([OpenAPI and clients](https://csakaszamok.github.io/p7y/latest/api/#openapi-and-clients)).
+- The OpenAPI document (`/swagger.json`) gives Purgatorium's own version instead of `1.0.0`, and the API page says how to generate a client from it ([OpenAPI and clients](https://csakaszamok.github.io/p9m/latest/api/#openapi-and-clients)).
 
 ## [0.7.0] - 2026-10-16
 
@@ -1366,16 +1370,16 @@ Upgrading from 0.6: download the new `docker-compose.yml` (it names this version
 
 ### Changed
 
-- A `NOTICE` file: who ships Purgatory or a product built on it keeps it (Apache-2.0, section 4), so its users see it is based on Purgatory. It is in the image with the licence (`/app/p7y/`). The licence stays Apache-2.0.
-- New sandboxes run foxglove 0.7.0, now from `ghcr.io/p7y-dev/foxglove` (was `csakaszamok/foxglove` on Docker Hub): a port published on `127.0.0.1` (or `::1`) gets no tunnel any more, so it really is private to the sandbox, as the documentation already said (before, frpc still registered it). Existing sandboxes keep their image. The base image is `ghcr.io/p7y-dev/rododentron:0.3.1`, the same as `csakaszamok/rododentron:0.3.1`.
+- A `NOTICE` file: who ships Purgatorium or a product built on it keeps it (Apache-2.0, section 4), so its users see it is based on Purgatorium. It is in the image with the licence (`/app/p9m/`). The licence stays Apache-2.0.
+- New sandboxes run foxglove 0.7.0, now from the project's own GitHub organisation on `ghcr.io` (was `csakaszamok/foxglove` on Docker Hub): a port published on `127.0.0.1` (or `::1`) gets no tunnel any more, so it really is private to the sandbox, as the documentation already said (before, frpc still registered it). Existing sandboxes keep their image. The base image is rododentron 0.3.1 from the same place, the same as `csakaszamok/rododentron:0.3.1`.
 
 ## [0.6.4] - 2026-10-15
 
-Upgrading from 0.6.3: download the new `docker-compose.yml` (see [Upgrading](https://csakaszamok.github.io/p7y/latest/upgrading/)), because the image has moved to `ghcr.io/csakaszamok/p7y`; then `docker compose pull && docker compose up -d`. Images up to 0.6.3 stay at `ghcr.io/csakaszamok/p7y`.
+Upgrading from 0.6.3: download the new `docker-compose.yml` (see [Upgrading](https://csakaszamok.github.io/p9m/latest/upgrading/)), because the image has moved; then `docker compose pull && docker compose up -d`. Images up to 0.6.3 stay where they were.
 
 ### Changed
 
-- The project has moved to [github.com/csakaszamok/p7y](https://github.com/csakaszamok/p7y): the documentation is at [csakaszamok.github.io/p7y](https://csakaszamok.github.io/p7y/latest/), the image at `ghcr.io/csakaszamok/p7y`. Links to the old repository redirect; the old documentation address does not.
+- The project has moved to a GitHub organisation of its own, and with it the documentation and the image. Links to the old repository redirect; the old documentation address does not.
 
 ## [0.6.3] - 2026-10-11
 
@@ -1384,7 +1388,7 @@ Upgrading from 0.6.2: as usual (`docker compose pull && docker compose up -d`). 
 ### Fixed
 
 - The server's sandbox places (`SANDBOX_MAX_TOTAL`) counted asleep sandboxes too: with one running and 18 asleep the top bar and the Overview said *19 / 200 places*. Only running sandboxes take a place now, the admin's included, so letting a sandbox sleep frees it for everyone: the top bar, the sign-in page, the Overview's card and bar, and the server-full check of a create or a wake (from sleep too now, since it takes a place).
-- Waking a sandbox at an app's address opened a 404 page while that app was still starting (Redmine takes about a minute): the sandbox's router comes up with its first tunnel, and frps answers 404 for an app whose port does not answer yet. The waiting page now asks Purgatory whether the app at its address answers (`GET /wake/ready?host=…`, probed on the sandbox container, which neither wakes nor keeps it awake) and keeps waiting, saying *starting redmine…*, for up to 5 minutes.
+- Waking a sandbox at an app's address opened a 404 page while that app was still starting (Redmine takes about a minute): the sandbox's router comes up with its first tunnel, and frps answers 404 for an app whose port does not answer yet. The waiting page now asks Purgatorium whether the app at its address answers (`GET /wake/ready?host=…`, probed on the sandbox container, which neither wakes nor keeps it awake) and keeps waiting, saying *starting redmine…*, for up to 5 minutes.
 
 ## [0.6.2] - 2026-10-10
 
@@ -1402,7 +1406,7 @@ Upgrading from 0.6.0: as usual, with the new `docker-compose.yml` (it tells Trae
 ### Changed
 
 - **New sandbox**: the compose is in a section that starts closed, so the dialog fits without scrolling when the template's stack is used as it is. It opens by itself for the `empty` template, for a compose of your own kept from a failed create, and when the create fails on the compose.
-- **Creating a sandbox is faster: about 7.5 s instead of 9.3 s** until its app answers at its address (measured on a development machine). The inner stack tries again every 0.5 s instead of 3 s while the sandbox's own dockerd starts; Traefik applies new routes after 0.5 s instead of its default 2 s (`--providers.providersThrottleDuration=500ms` in `docker-compose.yml`); socat's health check runs every 0.5 s while it starts (`start_interval`, Docker Engine 25 or newer; left out on an older engine). Each create logs where its time went, e.g. `[create] p7y-shop ready in 7.5 s: … inner stack 3.1 s (3 tries), tunnel 0.5 s, router 2.1 s`.
+- **Creating a sandbox is faster: about 7.5 s instead of 9.3 s** until its app answers at its address (measured on a development machine). The inner stack tries again every 0.5 s instead of 3 s while the sandbox's own dockerd starts; Traefik applies new routes after 0.5 s instead of its default 2 s (`--providers.providersThrottleDuration=500ms` in `docker-compose.yml`); socat's health check runs every 0.5 s while it starts (`start_interval`, Docker Engine 25 or newer; left out on an older engine). Each create logs where its time went, e.g. `[create] p9m-shop ready in 7.5 s: … inner stack 3.1 s (3 tries), tunnel 0.5 s, router 2.1 s`.
 
 ### Fixed
 
@@ -1414,34 +1418,34 @@ Upgrading from 0.6.0: as usual, with the new `docker-compose.yml` (it tells Trae
 
 ## [0.6.0] - 2026-10-10
 
-Upgrading from 0.5: as usual (`docker compose pull && docker compose up -d`). At its first start Purgatory gives every sandbox's frps API a password, which recreates their frps and socat containers: running sandboxes' web addresses are gone for a few seconds. If you sign in with Google (or any provider anyone can get an account at), set `OIDC_ALLOWED_DOMAINS` or `OIDC_ALLOWED_EMAILS`: until you do, anyone can sign in, as before.
+Upgrading from 0.5: as usual (`docker compose pull && docker compose up -d`). At its first start Purgatorium gives every sandbox's frps API a password, which recreates their frps and socat containers: running sandboxes' web addresses are gone for a few seconds. If you sign in with Google (or any provider anyone can get an account at), set `OIDC_ALLOWED_DOMAINS` or `OIDC_ALLOWED_EMAILS`: until you do, anyone can sign in, as before.
 
 ### Added
 
 - While a sandbox is not running, `docker_access` in `GET /sandboxes/:name` (and the MCP tool `get_sandbox`, and the **Access** tab) carries a `hint`: a Docker connection does not wake it, so start it first. The `docker` command line only gets EOF then, which said nothing to an agent.
-- **Who may sign in:** `OIDC_ALLOWED_DOMAINS` (e.g. `example.com,partner.org`, the exact domain) and `OIDC_ALLOWED_EMAILS` (single addresses). Until now anyone with an account at the OIDC provider could sign in and create sandboxes, with Google any Google account; an account not on the list is now told so on the sign-in page. It is checked on every request too: someone taken off the list (after a restart) is signed out and their tokens stop working at once. The admin is never limited. Without either setting nothing changes, and Purgatory says in its log at startup that anyone can sign in.
+- **Who may sign in:** `OIDC_ALLOWED_DOMAINS` (e.g. `example.com,partner.org`, the exact domain) and `OIDC_ALLOWED_EMAILS` (single addresses). Until now anyone with an account at the OIDC provider could sign in and create sandboxes, with Google any Google account; an account not on the list is now told so on the sign-in page. It is checked on every request too: someone taken off the list (after a restart) is signed out and their tokens stop working at once. The admin is never limited. Without either setting nothing changes, and Purgatorium says in its log at startup that anyone can sign in.
 - The sign-in page shows the sandbox places on the server above the sign-in buttons: taken and free of `SANDBOX_MAX_TOTAL`, with a bar that turns orange from 90% and red when the server is full. The page is public: `LOGIN_CAPACITY=off` hides it. The count is kept for 30 seconds, so reloading the page does not list the sandboxes each time.
 
 ### Changed
 
-- **A sandbox's frps API (`:7500`) has a password.** It lists the sandbox's proxies, and other sandboxes reach it over `traefik-net` through socat: without the password they now get 401. Each sandbox gets its own, in its `frps.toml`; Purgatory uses it to list the apps, socat's health check gets it in `FRPS_API_AUTH`. Existing sandboxes get one when Purgatory starts (their frps and socat containers are recreated: a running sandbox's web addresses are gone for a few seconds); one whose socat health check is not the runtime's (an edited runtime) keeps its API open and says so in the log.
+- **A sandbox's frps API (`:7500`) has a password.** It lists the sandbox's proxies, and other sandboxes reach it over `traefik-net` through socat: without the password they now get 401. Each sandbox gets its own, in its `frps.toml`; Purgatorium uses it to list the apps, socat's health check gets it in `FRPS_API_AUTH`. Existing sandboxes get one when Purgatorium starts (their frps and socat containers are recreated: a running sandbox's web addresses are gone for a few seconds); one whose socat health check is not the runtime's (an edited runtime) keeps its API open and says so in the log.
 
 ### Fixed
 
-- `p7y-init` emptied the volumes that Sablier, nginx and the registry read before filling them again, on every `docker compose up`: for a moment the error pages were nginx's own, and a run that failed (a release without one of its files) left them empty. It now checks every file first, puts each one in place under a temporary name, and only then removes what the release no longer has.
+- `p9m-init` emptied the volumes that Sablier, nginx and the registry read before filling them again, on every `docker compose up`: for a moment the error pages were nginx's own, and a run that failed (a release without one of its files) left them empty. It now checks every file first, puts each one in place under a temporary name, and only then removes what the release no longer has.
 
 ## [0.5.2] - 2026-10-09
 
 ### Fixed
 
-- Every sandbox's socat relay ran with `-v`, which wrote every request and answer to its apps (passwords, tokens, cookies included) into the socat container's Docker log. It no longer does; existing sandboxes are switched over when Purgatory starts, and their socat container is recreated, which also drops the old log.
+- Every sandbox's socat relay ran with `-v`, which wrote every request and answer to its apps (passwords, tokens, cookies included) into the socat container's Docker log. It no longer does; existing sandboxes are switched over when Purgatorium starts, and their socat container is recreated, which also drops the old log.
 - `setup.sh` created `.env`, which holds the secrets, readable by every user of the machine. It is now readable by its owner only (`chmod 600`), also when it already existed.
 
 ## [0.5.1] - 2026-10-09
 
 ### Added
 
-- `setup.sh <domain>` (piped: `| bash -s -- dev.example.com`) sets `HOST_DOMAIN` and `PUBLIC_URL` (`https://p7y.<domain>` if `certs/` holds a certificate, else `http://`; a `PUBLIC_URL` of your own is kept). Without a domain it warns that `lvh.me` only works on the machine itself: a new install used to answer 404 on its real address until `HOST_DOMAIN` was added to `.env` by hand, which no step mentioned. `env.example` has a `HOST_DOMAIN` line now.
+- `setup.sh <domain>` (piped: `| bash -s -- dev.example.com`) sets `HOST_DOMAIN` and `PUBLIC_URL` (`https://p9m.<domain>` if `certs/` holds a certificate, else `http://`; a `PUBLIC_URL` of your own is kept). Without a domain it warns that `lvh.me` only works on the machine itself: a new install used to answer 404 on its real address until `HOST_DOMAIN` was added to `.env` by hand, which no step mentioned. `env.example` has a `HOST_DOMAIN` line now.
 
 ### Changed
 
@@ -1449,7 +1453,7 @@ Upgrading from 0.5: as usual (`docker compose pull && docker compose up -d`). At
 
 ### Fixed
 
-- A sandbox added as a Docker context in Docker Desktop never went to sleep: its Builds view keeps the connection to the sandbox's Docker open, and Purgatory renewed the sleep timer once a minute for as long as a Docker connection was open. It now renews it only while bytes go through the connection (a build, `docker logs -f`, a pull).
+- A sandbox added as a Docker context in Docker Desktop never went to sleep: its Builds view keeps the connection to the sandbox's Docker open, and Purgatorium renewed the sleep timer once a minute for as long as a Docker connection was open. It now renews it only while bytes go through the connection (a build, `docker logs -f`, a pull).
 
 ## [0.5.0] - 2026-10-09
 
@@ -1457,10 +1461,10 @@ Upgrading from 0.4: check that Docker Compose is 2.17 or newer **before** `git p
 
 ### Changed
 
-- **Installed without a git clone**: `docker-compose.yml`, `setup.sh`, `check-host.sh` and `env.example` are files of each GitHub release (`releases/latest/download/…`), and the image carries everything else. A new one-shot service, `p7y-init`, copies the image's Sablier themes, error pages, registry config and `dynamic/errors.yml` into place on every `docker compose up`, so they always match the running version. Purgatory reads templates and runtimes from its image: **templates or runtimes edited in a checkout no longer apply**. See [Upgrading](https://csakaszamok.github.io/p7y/latest/upgrading/).
+- **Installed without a git clone**: `docker-compose.yml`, `setup.sh`, `check-host.sh` and `env.example` are files of each GitHub release (`releases/latest/download/…`), and the image carries everything else. A new one-shot service, `p9m-init`, copies the image's Sablier themes, error pages, registry config and `dynamic/errors.yml` into place on every `docker compose up`, so they always match the running version. Purgatorium reads templates and runtimes from its image: **templates or runtimes edited in a checkout no longer apply**. See [Upgrading](https://csakaszamok.github.io/p9m/latest/upgrading/).
 - `setup.sh` prepares the current directory (it no longer needs to sit in a checkout) and creates `data/`, `opt/`, `certs/`, `dynamic/`.
 - Docker Compose 2.17 or newer is required; `check-host.sh` fails below it.
-- Traefik waits for `p7y-init` and restarts when a new release recreates it; the upgrade from 0.4 recreates it once (the pull recreates `dynamic/`, which is now kept in git with a `.gitkeep`).
+- Traefik waits for `p9m-init` and restarts when a new release recreates it; the upgrade from 0.4 recreates it once (the pull recreates `dynamic/`, which is now kept in git with a `.gitkeep`).
 - A release checks that its `docker-compose.yml` runs the image of its own tag.
 - Development: `docker-compose.dev.yml` now also builds the image and mounts the templates, runtimes and assets of the checkout.
 
@@ -1472,14 +1476,14 @@ Upgrading from 0.4: check that Docker Compose is 2.17 or newer **before** `git p
 
 ### Fixed
 
-- A sandbox started without Purgatory opening its Sablier session (e.g. Purgatory restarted or upgraded just as it woke one) never went to sleep and showed "no traffic yet" until someone opened one of its apps. Purgatory now checks every minute: a sandbox running without a session on two checks in a row gets one, and sleeps after its `idle_timeout`. The list and the panel say "not counting yet" / "The idle countdown has not started yet" instead of suggesting there was no traffic.
+- A sandbox started without Purgatorium opening its Sablier session (e.g. Purgatorium restarted or upgraded just as it woke one) never went to sleep and showed "no traffic yet" until someone opened one of its apps. Purgatorium now checks every minute: a sandbox running without a session on two checks in a row gets one, and sleeps after its `idle_timeout`. The list and the panel say "not counting yet" / "The idle countdown has not started yet" instead of suggesting there was no traffic.
 - A single missed keep-alive of a Docker API connection (`*-docker`) no longer logs "could not open a Sablier session".
 
 ## [0.4.1] - 2026-10-09
 
 ### Changed
 
-- Documentation: the `sysbox` runtime is used in production; on a shared server the recommended setting is sysbox on the host and `ALLOWED_RUNTIMES=sysbox` ([Security](https://csakaszamok.github.io/p7y/latest/security/)). The README no longer says that the default runtime is the privileged `dind`: with `DEFAULT_RUNTIME=auto` it is `sysbox` wherever sysbox is installed.
+- Documentation: the `sysbox` runtime is used in production; on a shared server the recommended setting is sysbox on the host and `ALLOWED_RUNTIMES=sysbox` ([Security](https://csakaszamok.github.io/p9m/latest/security/)). The README no longer says that the default runtime is the privileged `dind`: with `DEFAULT_RUNTIME=auto` it is `sysbox` wherever sysbox is installed.
 
 ### Fixed
 
@@ -1492,15 +1496,15 @@ Upgrading from 0.3: `git pull` (or a checkout of `release/0.4`), then `docker co
 ### Added
 
 - `ALLOWED_RUNTIMES`: the runtimes new sandboxes may use (comma list, empty = all), e.g. `sysbox` so nobody creates a privileged `dind` sandbox on a shared server. The others are left out of `GET /runtimes` and the create form; asking for one is a 400. Existing sandboxes are not affected.
-- The topbar links to the GitHub repo and shows Purgatory's version and its star and fork counts. The server fetches the counts at most once an hour, so users' browsers never contact GitHub; `GITHUB_STATS=off` turns the fetching off.
+- The topbar links to the GitHub repo and shows Purgatorium's version and its star and fork counts. The server fetches the counts at most once an hour, so users' browsers never contact GitHub; `GITHUB_STATS=off` turns the fetching off.
 - **MCP server** at `/mcp` (Streamable HTTP): every API endpoint is a tool (`list_sandboxes`, `create_sandbox`, `wake_sandbox`, `sleep_sandbox`, …), run with the caller's token, so it can do what that token can do on the REST API; a token limited to one sandbox is offered only the tools it may call. Only tokens are accepted, not a browser session. Built on the base image `csakaszamok/rododentron:0.3.1`.
 - **Documentation site** (MkDocs Material, GitHub Pages): the README's sections are now pages in `docs/`, one version per release series, with search and `llms.txt` / `llms-full.txt` for agents. The README is a short introduction.
 
 ### Changed
 
 - **The `starter` template no longer has Portainer**, only the hello app: an agent deploys with the `docker` command line (the sandbox's own Docker daemon, with the client certificates `GET /sandboxes/:name` gives), SSH or MCP, and a sandbox no longer exposes a Portainer admin login on the internet unless asked for. The new **`portainer`** template is the former starter. A client that creates sandboxes without a template and reads `extras.portainer_url` / `portainer_password` must now ask for `"template": "portainer"`. Existing sandboxes keep their Portainer.
-- **Creating a sandbox is faster** (about 10 s instead of 15 on a dev machine): Purgatory waits until the tunnel serves every app the inner compose publishes, instead of polling every 3 s until two answers match.
-- The agent guide puts the `docker` command line first; Portainer is a section for sandboxes that have it. `P7Y_AGENT_GUIDE` in `p7y.env` points to its Markdown on the documentation site.
+- **Creating a sandbox is faster** (about 10 s instead of 15 on a dev machine): Purgatorium waits until the tunnel serves every app the inner compose publishes, instead of polling every 3 s until two answers match.
+- The agent guide puts the `docker` command line first; Portainer is a section for sandboxes that have it. `P9M_AGENT_GUIDE` in `p9m.env` points to its Markdown on the documentation site.
 - Release images: `latest` is the highest version only, so a fix for an older series does not move it back; every release is also tagged `x.y` (e.g. `0.4`), the newest of its series.
 
 ### Fixed
@@ -1524,7 +1528,7 @@ The first release from the public repository. The images of 0.1.0 and 0.2.0 are 
 ### Fixed
 
 - **A sandbox's own files survive a deep sleep:** `/opt`, `/root`, `/home` and `/srv` of the sandbox container live in named volumes (`sandbox_opt`, …), like its inner Docker. Before, a deep sleep or a removed container lost what was written there. Existing sandboxes are moved over at startup: their current files are copied into the volumes (a running one restarts once).
-- A sandbox put to sleep right after a wake no longer wakes again by itself (Purgatory's own session probe reached `/wake`).
+- A sandbox put to sleep right after a wake no longer wakes again by itself (Purgatorium's own session probe reached `/wake`).
 - Disk use counts all of a sandbox's volumes.
 
 ### Changed
@@ -1537,7 +1541,7 @@ The first release from the public repository. The images of 0.1.0 and 0.2.0 are 
 
 ### Changed (breaking)
 
-- `SANDBOX_QUOTA` now counts **running** sandboxes per user (asleep and deep-sleeping ones are free); at the limit a create or a wake is refused. `SANDBOX_MAX_TOTAL` now defaults to `200` (users' running and asleep sandboxes on the server); set `0` for no server limit. A sleeping sandbox no longer has a Traefik router: every wake goes through Purgatory, so while it is down nothing wakes (running sandboxes keep serving).
+- `SANDBOX_QUOTA` now counts **running** sandboxes per user (asleep and deep-sleeping ones are free); at the limit a create or a wake is refused. `SANDBOX_MAX_TOTAL` now defaults to `200` (users' running and asleep sandboxes on the server); set `0` for no server limit. A sleeping sandbox no longer has a Traefik router: every wake goes through Purgatorium, so while it is down nothing wakes (running sandboxes keep serving).
 - The registry's default domain is now `lvh.me`, like everything else (it was `my.local`, which made `registry.lvh.me` answer 404 when `HOST_DOMAIN` was not set): set `HOST_DOMAIN` if you relied on `registry.my.local`.
 - A port an inner container publishes on `127.0.0.1` (or any one address) now gets no link, as it gets no TCP address: it is private to the sandbox. The starter and tcp-demo stacks publish on all interfaces now (they also get TCP addresses and other sandboxes can reach them). Existing sandboxes whose stack publishes on `127.0.0.1` (the old starter: Portainer, `http-echo`) lose those links until the compose file says `"9000:9000"` / `"5678:5678"` (Starter stack…); with the current foxglove image such an address still works for whoever knows it.
 - A sandbox is now a **runtime** plus a **template**, picked separately: `runtimes/dind.yaml`, `runtimes/sysbox.yaml` (how it runs) and `templates/<name>/compose.yaml` with an optional `template.yaml` (what runs inside: `starter`, `tcp-demo`). `POST /sandboxes` takes `runtime` and `template`; the old names `dind-standard` and `sysbox-sandbox` now answer 400 `Unknown template` (use `runtime: "dind"` / `"sysbox"` with `template: "starter"`).
@@ -1548,22 +1552,22 @@ The first release from the public repository. The images of 0.1.0 and 0.2.0 are 
 
 ### Fixed
 
-- **Internal Server Error right after a wake:** Traefik reaches a sandbox's tunnel by name (`http://<name>-socat:8080`), not by the container's address, which it learned ~1.5 s after Sablier let the first request through. Existing sandboxes are switched over when Purgatory starts.
+- **Internal Server Error right after a wake:** Traefik reaches a sandbox's tunnel by name (`http://<name>-socat:8080`), not by the container's address, which it learned ~1.5 s after Sablier let the first request through. Existing sandboxes are switched over when Purgatorium starts.
 
 ### Added
 
-- **The quota counts running sandboxes:** `SANDBOX_QUOTA` (default 3) sandboxes run at once per user; asleep and deep-sleeping ones are not counted, so letting one sleep frees its place. At the limit a create or wake is refused (the address says *Running limit reached*) and **Wake** lets the owner choose one to put to sleep. Running sandboxes' web addresses no longer go through Purgatory: they keep working while it is down (TLS TCP addresses and Docker access still need it).
+- **The quota counts running sandboxes:** `SANDBOX_QUOTA` (default 3) sandboxes run at once per user; asleep and deep-sleeping ones are not counted, so letting one sleep frees its place. At the limit a create or wake is refused (the address says *Running limit reached*) and **Wake** lets the owner choose one to put to sleep. Running sandboxes' web addresses no longer go through Purgatorium: they keep working while it is down (TLS TCP addresses and Docker access still need it).
 - **Overview page:** cards for running of how many allowed, asleep, deep sleep, archived (and a disk warning); for the admin also host CPU and memory, disk use and a table per owner, each linking to the filtered list. API: `GET /sandboxes/summary`.
 - **`SANDBOX_MAX_TOTAL`** (default 200): the users' running and asleep sandboxes on the whole server, each with a Docker network (the admin is not limited and not counted).
 - **Disk use per sandbox:** measured every 15 minutes while running, shown in the Resources tab against `SANDBOX_DISK` (20 GB; the admin can set it per sandbox); above it the panel and the list show ⚠. A warning only.
-- **Copy as .env** and the export carry a Portainer API token (`P7Y_PORTAINER_URL`, `P7Y_PORTAINER_TOKEN`) instead of needing the Portainer admin password; without a public Portainer they say why it is missing.
-- The token list shows each token's start and end (`p7y_aB3x…9fQz`) to tell them apart; tokens made before this show —.
+- **Copy as .env** and the export carry a Portainer API token (`P9M_PORTAINER_URL`, `P9M_PORTAINER_TOKEN`) instead of needing the Portainer admin password; without a public Portainer they say why it is missing.
+- The token list shows each token's start and end (`p9m_aB3x…9fQz`) to tell them apart; tokens made before this show —.
 - **Copy as .env** and **Export for coding agents…** at the top of the Access tab for every sandbox: before Docker access is enabled, export without the Docker keys or enable it in the same step.
-- Coding agents: **Export for coding agents…** (a zip with a scoped token, Docker client keys and a README), the sandbox's Docker API at `<raw>-docker.<domain>:443` (TLS passed through, Enable / Rotate Docker keys), registry login with Purgatory tokens, anonymous pull of images that passed a secret scan, a **Registry** tab.
+- Coding agents: **Export for coding agents…** (a zip with a scoped token, Docker client keys and a README), the sandbox's Docker API at `<raw>-docker.<domain>:443` (TLS passed through, Enable / Rotate Docker keys), registry login with Purgatorium tokens, anonymous pull of images that passed a secret scan, a **Registry** tab.
 - The details panel has a header (status, main buttons, sleep countdown with Reset) and four tabs — **Apps** (a table: link, whether it answers, TCP address with copy, Connect…), **Access** (SSH, Portainer, token), **Resources**, **Settings** (with a danger zone: Deep sleep now, Archive…); the open tab is remembered. `GET /sandboxes/:name` `apps[]` carry `service`.
 - **Reset** next to *Sleeps in*: starts a running sandbox's sleep countdown over (`POST /sandboxes/:name/keep-awake`, a token for that sandbox too).
 - The panel marks a link whose app does not answer (⚠, with a tip); `GET /sandboxes/:name` has `apps[].answers`.
-- **Download p7y.env** for a new access token: `P7Y_URL`, `P7Y_TOKEN`, `P7Y_SANDBOX`, `P7Y_AGENT_GUIDE` for a coding agent (made in the browser; the server keeps no copy).
+- **Download p9m.env** for a new access token: `P9M_URL`, `P9M_TOKEN`, `P9M_SANDBOX`, `P9M_AGENT_GUIDE` for a coding agent (made in the browser; the server keeps no copy).
 - **Logs** in a sandbox's panel: the sandbox's app logs (every inner container, last 100 lines, then live) on their own page; `GET /sandboxes/:name/logs/stream` (Server-Sent Events, token too). Never wakes the sandbox.
 - CPU and memory limits per sandbox (`SANDBOX_CPUS`, `SANDBOX_MEMORY`; users up to `SANDBOX_MAX_*`, the admin up to the host), changed live (**Resources…**, `PATCH` `cpus`/`memory`); current usage in the panel and the list. Older sandboxes get the default at startup.
 - **Terminal** in a sandbox's panel: a root shell in the browser (nothing to install, no key); it wakes the sandbox and keeps it awake while open. Every SSH sandbox also gets a generated key (**Download key**, `GET /sandboxes/:name/ssh-key`).
@@ -1573,7 +1577,7 @@ The first release from the public repository. The images of 0.1.0 and 0.2.0 are 
 
 - TLS TCP addresses: every port an inner container publishes on all interfaces is reachable as `<http-name>-tcp.<domain>:443` (TLS only; Postgres with `sslmode=require`), waking the sandbox on connect.
 - The details panel speaks the lifecycle: **Sleep**, **Deep sleep**, **Wake** and **Archive…** instead of Stop / Start / Delete, with visible progress while an action runs (archiving can take minutes). New `POST /sandboxes/:name/deep-sleep`.
-- **Starter stack…** in the details panel shows the compose file of the starter stack Purgatory deployed into the sandbox, with secrets (password hashes, *token/password/secret/key* values) masked. New `GET /sandboxes/:name/compose`.
+- **Starter stack…** in the details panel shows the compose file of the starter stack Purgatorium deployed into the sandbox, with secrets (password hashes, *token/password/secret/key* values) masked. New `GET /sandboxes/:name/compose`.
 - The log says which address and client woke a deep-sleeping sandbox.
 - An ember look: status dots that flicker (running), breathe (asleep) or turn to ash (deep sleep); a logo; drifting embers on the sign-in and waiting pages. The waiting pages update in place instead of reloading every few seconds. Still with reduced motion.
 - Access tokens limited to one sandbox: they see and act on only that sandbox and cannot create or delete sandboxes or manage tokens.
@@ -1581,7 +1585,7 @@ The first release from the public repository. The images of 0.1.0 and 0.2.0 are 
 ### Fixed
 
 - Archiving a sandbox in deep sleep now records its template and creation time in `manifest.json` (they were empty: there were no containers to read them from).
-- Sandboxes of a checkout that was moved or renamed (e.g. `leander/` → `p7y/`) failed to start ("not a directory"), because their compose files point at the old directory. Purgatory now rewrites those paths at startup and recreates the sandboxes' containers.
+- Sandboxes of a checkout that was moved or renamed (e.g. `leander/` → `p9m/`) failed to start ("not a directory"), because their compose files point at the old directory. Purgatorium now rewrites those paths at startup and recreates the sandboxes' containers.
 - A sandbox whose last start failed is shown as "failed to start", with Docker's error, instead of "asleep".
 - The waiting page no longer shows a sandbox woken from sleep in red ("container exited with code 2 / 137"): those containers are starting.
 - A sandbox stops in under a second when it falls asleep; its socat container used to be killed after Docker's 10 s grace period (new sandboxes).
@@ -1615,12 +1619,12 @@ The first release.
 ### Running it
 
 - One `docker compose up -d`; `setup.sh` writes a `.env` with random secrets.
-- A ready-made image: `ghcr.io/csakaszamok/p7y`.
-- HTTPS with a copied-in wildcard certificate; with an `https://` `PUBLIC_URL`, Purgatory refuses to start with default secrets.
+- A ready-made image: `ghcr.io/csakaszamok/p9m`.
+- HTTPS with a copied-in wildcard certificate; with an `https://` `PUBLIC_URL`, Purgatorium refuses to start with default secrets.
 
 ### Security
 
-- The p7y container runs only the API. The base image's MCP Inspector, which ran without authentication and was reachable from sandboxes, is no longer started.
+- The p9m container runs only the API. The base image's MCP Inspector, which ran without authentication and was reachable from sandboxes, is no longer started.
 - The sandbox image (foxglove 0.5.10) recovers its tunnels after an abrupt kill.
 
 ### Renamed from Leander
