@@ -67,6 +67,14 @@ export async function driveRestore(p: Principal, jobId: string, name: string, ex
         unsure = error
       }
     } catch (err) { unsure = textOf(err) }
+    // Unsure: its create may still be under way in the executor (the web stopped waiting): asked once it is over
+    if (unsure !== null) {
+      let now = await again(() => exec.call(p, 'backup.restoreJob', { jobId }), tries, pollMs)
+      while (now.making && Date.now() <= until) {
+        await sleep(pollMs)
+        now = await again(() => exec.call(p, 'backup.restoreJob', { jobId }), tries, pollMs)
+      }
+    }
     try { await again(() => exec.call(p, 'backup.restoreCreated', { jobId, name }), tries, pollMs) } catch (err) {
       if (unsure === null || !isRefusal(err)) throw err
       // Not the job's (not made, or made half way without its hold): never cleaned up by name

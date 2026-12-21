@@ -54,8 +54,12 @@ const forgottenWaiters = new Map<string, Set<() => void>>()
 /** When the web last finished forgetting a removal of each name */
 const forgottenAt = new Map<string, number>()
 
-/** Resolves once the web has forgotten a removal of the name finished since `since` (its sandbox.removed applied and
- * acknowledged), or after ms */
+/** Resolves once the web has forgotten a removal of the name finished since `since` (forgetClock(): its sandbox.removed
+ * applied and acknowledged), or after ms */
+/** The time waitForgotten compares: finer than a millisecond, so an earlier forget of the name never counts for a later
+ * delete begun in the same millisecond */
+export const forgetClock = (): number => performance.timeOrigin + performance.now()
+
 export function waitForgotten(name: string, since: number, ms: number): Promise<void> {
   if ((forgottenAt.get(name) ?? -1) >= since) return Promise.resolve()
   return new Promise(resolve => {
@@ -77,14 +81,15 @@ async function forgetRemoved(name: string, incarnation: string, deletionId: stri
     // Another incarnation known: either the web missed an end (this removal still holds the name: forgotten whole), or
     // this is an old removal delivered again after its ACK (lost applied list) while a new sandbox of the name runs:
     // the executor says which. Nothing of the new one is forgotten
+    // Unless the web knows this very incarnation, the executor is asked (the web may know none: a stopped one, a restart)
     const known = current.get(name)
-    if (known && known !== incarnation) {
+    if (known !== incarnation) {
       if (!(await exec.call(CALLER, 'sandbox.removalPending', { deletionId })).pending) {
-        console.warn(`[events] ${name}: an old removal (${incarnation}) delivered again; ${known} is left alone`)
+        console.warn(`[events] ${name}: an old removal (${incarnation}) delivered again; what the web knows of the name is left alone`)
         markApplied(deletionId)
         return
       }
-      console.warn(`[events] ${name}: removed as ${incarnation}, the web knew ${known}: forgotten all the same`)
+      if (known) console.warn(`[events] ${name}: removed as ${incarnation}, the web knew ${known}: forgotten all the same`)
     }
     removeDynamicConfig(name)
     forgetRunPrime(name)
@@ -100,7 +105,7 @@ async function forgetRemoved(name: string, incarnation: string, deletionId: stri
     markApplied(deletionId)
   }
   await exec.call(CALLER, 'sandbox.removalDone', { deletionId })
-  forgottenAt.set(name, Date.now())
+  forgottenAt.set(name, forgetClock())
   for (const done of [...forgottenWaiters.get(name) ?? []]) done()
 }
 
@@ -137,17 +142,13 @@ export async function applyEvent(e: Envelope, exec: Executor = executor()): Prom
 
 /**
  * What is true now: the web takes it as it is, whatever it missed. Sessions of running sandboxes the session watch
- * opens (sessionWatch.ts); pauses for holds that are over end, those for holds there are begin; a stopped sandbox has no
- * route left.
+ * opens (sessionWatch.ts); pauses for holds that are over end, those for holds there are begin.
  */
 export async function applySnapshot(s: Snapshot): Promise<void> {
   for (const r of s.running) current.set(r.name, r.incarnation)
   const holds = new Map((s.holds ?? []).map(h => [h.name, h.holdId]))
   for (const [name, holdId] of quietHolds()) if (holds.get(name) !== holdId) holdQuietEnded(name, holdId)
   for (const [name, holdId] of holds) void quietForHold(name, holdId)
-  for (const name of s.stopped ?? []) {
-    try { removeDynamicConfig(name) } catch (err) { console.error(`[events] ${name}: its route not removed:`, err instanceof Error ? err.message : err) }
-  }
 }
 
 /** A pending removal of a snapshot, as its event: applied (and tried again) as any other */
@@ -181,13 +182,16 @@ export function startExecutorEvents(exec: Executor = executor(), o: { retryMs?: 
   const slot = async () => { if (active >= PARALLEL) await new Promise<void>(r => slots.push(r)); active++ }
   const free = () => { active--; slots.shift()?.() }
 
-  const apply = async (e: Envelope) => {
+  // Every wait (a place, a retry's pause) may cross a resync: what was queued before it is not applied after it
+  const apply = async (e: Envelope, mine: number) => {
     for (let attempt = 0; !ac.signal.aborted; attempt++) {
       await slot()
+      if (mine !== epoch) { free(); return }
       try { await applyEvent(e, exec); return } catch (err) {
         console.error(`[events] ${e.kind} of ${e.name}: not applied yet:`, err instanceof Error ? err.message : err)
       } finally { free() }
       await sleep(Math.min(60_000, retryMs * 2 ** attempt), ac.signal)
+      if (mine !== epoch) return
     }
   }
   // Raised by each resync: what was queued before it is superseded by its snapshot (which brings back what still counts)
@@ -195,7 +199,7 @@ export function startExecutorEvents(exec: Executor = executor(), o: { retryMs?: 
   const enqueue = (e: Envelope) => {
     queued++
     const mine = epoch
-    const next = (chains.get(e.name) ?? Promise.resolve()).then(() => mine === epoch ? apply(e) : undefined).finally(() => {
+    const next = (chains.get(e.name) ?? Promise.resolve()).then(() => mine === epoch ? apply(e, mine) : undefined).finally(() => {
       queued--
       if (chains.get(e.name) === next) chains.delete(e.name)
     })

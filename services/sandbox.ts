@@ -5,7 +5,7 @@ import { executor } from './executor'
 import type { CreateArgs, OpIn } from './executor/ops'
 import type { Caller, CreateSandboxResult, StartAnswer } from './executor/types'
 import { whileFinishing } from './finishingCreates'
-import { knowIncarnation, waitForgotten } from './executorEvents'
+import { forgetClock, knowIncarnation, waitForgotten } from './executorEvents'
 import { ownerKeysOf, refreshSshKeys } from './sandboxKeys'
 import { getSandbox, listSandboxes, listSandboxStates, suggestName, type SandboxInfo } from './sandboxView'
 import { openSleepSession, primeRun, withoutProbes } from './sleepSession'
@@ -73,7 +73,7 @@ export const sandboxService = {
   /** A delete: its volumes and config are saved first. The archive's folder, empty when there was nothing to save. */
   async archiveSandbox(caller: Caller, name: string): Promise<string> {
     try {
-      const since = Date.now()
+      const since = forgetClock()
       const { archiveDir, archived } = await withoutProbes(name, () => executor().call(caller, 'sandbox.remove', { name, archive: true }))
       // The request's sandbox.delete event
       if (archived) addAuditDetail({ archived: true })
@@ -87,7 +87,7 @@ export const sandboxService = {
 
   /** Removes a sandbox without an archive: one made a moment ago for a restore that failed. */
   async discardSandbox(caller: Caller, name: string): Promise<void> {
-    const since = Date.now()
+    const since = forgetClock()
     await executor().call(caller, 'sandbox.remove', { name, archive: false })
     await forgotten(name, since)
   },

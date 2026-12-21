@@ -48,8 +48,9 @@ A restore goes before every backup that waits. While it runs, the sandbox cannot
 **If Purgatorium is restarted during a restore as a new sandbox**, that restore does not go on (it is not resumed):
 
 - before the new sandbox was made, nothing is made: restore again;
+- while it was being made (a short moment: it is held only once it is made), it may be left as an ordinary new sandbox, empty, without any mark of the restore. Delete it, then restore again;
 - once it is made and before its data is in, it stays held, as failed (*Purgatorium was stopped meanwhile*), and does not start. Purgatorium never deletes it by itself: delete it, then restore again;
-- once its data is in, it is a whole sandbox like any other, even if the page did not say so yet.
+- once its data is in and it is let go, it is a whole sandbox like any other, even if the page did not say so yet. Its data in but not let go yet: it stays held, as failed, like the case above.
 
 A backup can be restored only onto the same runtime, and only if this server's sandbox image is the backup's or newer. A sandbox made from a template the server no longer has cannot be restored as new until the administrator puts the template back.
 

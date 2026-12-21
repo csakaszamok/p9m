@@ -22,7 +22,8 @@ import type { Busy, Caller, CreatedSandbox, DockerStats, Download, HostInfo, Rem
 
 type None = Record<string, never>
 export type RestoreJobPhase = 'preparing' | 'prepared' | 'created' | 'committed' | 'done' | 'failed'
-export interface RestoreJobView { phase: RestoreJobPhase; name: string; settings?: Record<string, unknown>; message?: string }
+/** making: a create of its name is under way (the web's own, whose answer may have been lost): ask again once it is not */
+export interface RestoreJobView { phase: RestoreJobPhase; name: string; settings?: Record<string, unknown>; message?: string; making?: boolean }
 type Named = { name: string }
 
 export interface CreateArgs {

@@ -1,5 +1,8 @@
 import { randomUUID } from 'crypto'
 import { RefusedError } from './access'
+import { incarnationOf } from '../executor/runs'
+import { holdOf } from '../hold'
+import { failHold } from '../holdWrite'
 
 /**
  * A restore as a new sandbox, step by step: the executor prepares it (what the backup holds, the settings to make it with),
@@ -122,6 +125,14 @@ export function failJob(job: RestoreJob, message: string): void {
   job.phase = 'failed'
   job.message = message.slice(0, 1000)
   finishedAt.set(job.id, Date.now())
+  // Its sandbox made (the incarnation its create bound) and still held for it: held and failed from now on, whenever it
+  // fails (expired, given up, refused), so it never looks like one being restored
+  if (job.incarnation) {
+    try {
+      const hold = holdOf(job.name)
+      if (hold?.restoreJob === job.id && !hold.failed && incarnationOf(job.name) === job.incarnation) failHold(job.name, job.message)
+    } catch (err) { console.error(`[backup] ${job.name}: its hold not marked failed:`, err instanceof Error ? err.message : err) }
+  }
   job.prepared.reject(new Error(job.message))
   job.created.reject(new Error(job.message))
   job.committed.reject(new Error(job.message))

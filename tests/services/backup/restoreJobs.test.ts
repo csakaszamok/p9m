@@ -185,3 +185,22 @@ describe('an executor restart during a restore as new', () => {
   })
 })
 
+describe('a job that fails once its sandbox is made (the create bound its incarnation), before the web said so', () => {
+  it.each<[string, (rj: RestoreJob) => void]>([
+    ['given up by the web', rj => abandonRestore(ANN, rj.id, 'the web gave up')],
+    ['run out', rj => { rj.preparedAt = Date.now() - PREPARED_FOR_MS - 1; sweepJobs() }],
+  ])('%s: its sandbox is held and failed at once', (_, end) => {
+    const rj = prepared()
+    sandbox('p9m-new', ANN, rj.id)
+    end(rj)
+    expect(holdOf('p9m-new')).toMatchObject({ restoreJob: rj.id, failed: expect.any(String) })
+  })
+  it('a sandbox of the name that is not the bound one is left as it is', () => {
+    const rj = prepared()
+    sandbox('p9m-new', ANN, rj.id)
+    rj.incarnation = 'another'
+    abandonRestore(ANN, rj.id, 'the web gave up')
+    expect(holdOf('p9m-new')?.failed).toBeUndefined()
+  })
+})
+

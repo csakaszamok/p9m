@@ -17,7 +17,7 @@ vi.mock('../../../services/egress/gateways', () => ({ forgetGateways: note('gate
 vi.mock('../../../services/wakeTimes', () => ({ forgetWakeTimes: note('times'), recordWake: vi.fn() }))
 vi.mock('../../../services/lockWatch', () => ({ lockWatch: { look: vi.fn() } }))
 // What the web knew of it the event worker forgets (tests/services/executorEvents.test.ts); a delete waits for that
-vi.mock('../../../services/executorEvents', () => ({ knowIncarnation: vi.fn(), waitForgotten: vi.fn(async (n: string) => { calls.push(`forgotten ${n}`) }) }))
+vi.mock('../../../services/executorEvents', () => ({ forgetClock: () => 0, knowIncarnation: vi.fn(), waitForgotten: vi.fn(async (n: string) => { calls.push(`forgotten ${n}`) }) }))
 vi.mock('../../../services/docker', () => ({ listManagedContainers: vi.fn(async () => [{ name: 'p9m-shop', status: 'running', owner: 'a@x' }]), getSandboxState: vi.fn(async () => null) }))
 vi.mock('../../../services/deepSleeping', () => ({ deepSleepingSandboxes: () => [], deepSleepMeta: () => null }))
 let frps: () => Promise<string[]> = async () => ['shop-web.lvh.me']

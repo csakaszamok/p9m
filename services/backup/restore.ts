@@ -1,3 +1,4 @@
+import { isCreating } from '../executor/busy'
 import { isAdminOwner } from '../allowlist'
 import { parseComposeText } from '../composeCache'
 import { takeDownNow } from '../executor/takeDown'
@@ -342,7 +343,7 @@ export function abandonRestore(owner: string, jobId: string, message: string): v
 /** Where a job is, for the web that drives it */
 export function restoreJobView(owner: string, jobId: string): { phase: JobPhase; name: string; settings?: Record<string, unknown>; message?: string } {
   const rj = ownJob(owner, jobId)
-  return { phase: rj.phase, name: rj.name, ...(rj.phase === 'prepared' ? { settings: rj.settings } : {}), ...(rj.message ? { message: rj.message } : {}) }
+  return { phase: rj.phase, name: rj.name, ...(rj.phase === 'prepared' ? { settings: rj.settings } : {}), ...(rj.message ? { message: rj.message } : {}), ...(isCreating(rj.name) ? { making: true } : {}) }
 }
 
 /** How long the web has to commit once it made the sandbox */
@@ -403,7 +404,11 @@ async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDep
     const volumes = volumesToLoad(name, await orAbort(d.volumes(name), signal, 0), backup)
     if (volumes.lacks.length) throw new Error(`This backup has volumes that a new sandbox does not have: ${volumes.lacks.join(', ')}`)
     await load(name, found.entry.id, volumes.load, job, d)
-    const stuck = await tries(async () => { releaseHold(name) })
+    // Let go only if it is still the job's sandbox (and on each try)
+    const stuck = await tries(async () => {
+      if (!ours()) throw new Error(`${name} is no longer held for this restore`)
+      releaseHold(name)
+    })
     if (stuck) throw new Error(stuck)
   } catch (err) {
     const proven = ours()

@@ -50,13 +50,18 @@ describe('a restore as new, driven by the web', () => {
     const create = vi.fn(make)
     await driveRestore(ANN, 'j1', 'p9m-new', exec, { ...quick, create })
     expect(create).toHaveBeenCalledTimes(1) // never made twice
-    expect(ops()).toEqual(['backup.restoreJob', 'backup.restoreCreated', 'backup.restoreAbandon'])
+    expect(ops()).toEqual(['backup.restoreJob', 'backup.restoreJob', 'backup.restoreCreated', 'backup.restoreAbandon'])
     expect(calls.at(-1)).toEqual(['backup.restoreAbandon', { jobId: 'j1', message: expect.stringMatching(/^reason X\. The name p9m-new may be taken now/) }])
+  })
+  it('an unsure create still under way in the executor: asked about only once it is over', async () => {
+    const { exec, ops } = fakeExecutor({ 'backup.restoreJob': [view('prepared', { settings: SETTINGS }), view('prepared', { making: true }), view('prepared', { making: true }), view('created')], 'backup.restoreCreated': [undefined], 'backup.restoreCommit': [{ phase: 'committed' }] })
+    await driveRestore(ANN, 'j1', 'p9m-new', exec, { ...quick, create: vi.fn(async () => { throw new Error('timed out') }) })
+    expect(ops()).toEqual(['backup.restoreJob', 'backup.restoreJob', 'backup.restoreJob', 'backup.restoreJob', 'backup.restoreCreated', 'backup.restoreCommit'])
   })
   it('the create\'s answer lost, the sandbox made all the same: taken as made, and filled', async () => {
     const { exec, ops } = fakeExecutor({ 'backup.restoreJob': [view('prepared', { settings: SETTINGS })], 'backup.restoreCreated': [undefined], 'backup.restoreCommit': [{ phase: 'committed' }] })
     await driveRestore(ANN, 'j1', 'p9m-new', exec, { ...quick, create: vi.fn(async () => { throw new Error('socket hang up') }) })
-    expect(ops()).toEqual(['backup.restoreJob', 'backup.restoreCreated', 'backup.restoreCommit'])
+    expect(ops()).toEqual(['backup.restoreJob', 'backup.restoreJob', 'backup.restoreCreated', 'backup.restoreCommit'])
   })
   it('a socket\'s error code is no refusal: asked again', async () => {
     const reset = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
