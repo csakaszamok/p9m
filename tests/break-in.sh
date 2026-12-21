@@ -33,7 +33,12 @@ FULL="p9m-$NAME"
 RUN="break-in-$$-$RANDOM"
 work=$(mktemp -d)
 cleanup() {
-  curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL" || true
+  local code
+  code=$(curl -s -m 600 -o /dev/null -w '%{http_code}' -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL" || true)
+  case "$code" in 2*|404) ;; *) echo -e "${RED}FAIL${RESET}: cleanup: deleting $FULL answered ${code:-nothing}" >&2; rm -rf "$work"; exit 1;; esac
+  for _ in $(seq 1 60); do [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$FULL")" ] && break; sleep 2; done
+  left=$(docker ps -aq --filter "label=com.docker.compose.project=$FULL")
+  [ -z "$left" ] || { echo -e "${RED}FAIL${RESET}: cleanup: containers of $FULL are left: $left" >&2; rm -rf "$work"; exit 1; }
   rm -rf "$work"
 }
 trap cleanup EXIT

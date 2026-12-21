@@ -11,9 +11,10 @@ describe("the admin scripts' socket", () => {
   it('takes only the routes the scripts use', () => {
     for (const [m, u] of [['POST', '/sandboxes'], ['GET', '/sandboxes/p9m-a'], ['GET', '/sandboxes/p9m-a/ports'], ['PUT', '/sandboxes/p9m-a/ports'],
       ['POST', '/sandboxes/p9m-a/copy-claim'], ['POST', '/sandboxes/p9m-a/start'], ['POST', '/sandboxes/p9m-a/stop'], ['POST', '/sandboxes/p9m-a/keep-awake'],
-      ['POST', '/audit/events'], ['GET', '/egress/settings']]) expect(scriptAllowed(m, u), `${m} ${u}`).toBe(true)
+      ['POST', '/audit/events'], ['GET', '/egress/settings'], ['GET', '/sandboxes/p9m-team_app'], ['GET', `/sandboxes/p9m-${'x'.repeat(63)}`],
+      ['GET', `/sandboxes/myprefix-${'x'.repeat(63)}/ports`]]) expect(scriptAllowed(m, u), `${m} ${u}`).toBe(true)
     for (const [m, u] of [['DELETE', '/sandboxes/p9m-a'], ['PUT', '/egress/settings'], ['GET', '/admin'], ['POST', '/sandboxes/p9m-a/docker-keys'],
-      ['GET', '/sandboxes/p9m-a/../admin'], ['GET', '/sandboxes/P9M-A'], ['POST', '/tokens'], ['GET', '/me'], [undefined, '/sandboxes']]) expect(scriptAllowed(m, u), `${m} ${u}`).toBe(false)
+      ['GET', '/sandboxes/p9m-a/../admin'], ['GET', '/sandboxes/P9M-A'], ['GET', '/sandboxes/p9m.a'], ['GET', `/sandboxes/${'x'.repeat(129)}`], ['POST', '/tokens'], ['GET', '/me'], [undefined, '/sandboxes']]) expect(scriptAllowed(m, u), `${m} ${u}`).toBe(false)
   })
 
   it.skipIf(process.platform === 'win32')("makes each request the admin's, refuses the rest, and is reached by web-call.mjs", async () => {

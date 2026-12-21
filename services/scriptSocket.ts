@@ -12,7 +12,8 @@ import path from 'node:path'
 
 export const SCRIPT_SOCKET = (env: NodeJS.ProcessEnv = process.env): string => env.P9M_WEB_SOCKET ?? '/run/p9m-web/web.sock'
 
-const NAME = '[a-z0-9][a-z0-9-]{0,62}'
+// A sandbox's full name (services/naming.ts: the prefix, a dash, a raw name of up to 63): no dot or slash, so no path climbs out
+const NAME = '[a-z0-9][a-z0-9_-]{0,127}'
 /** Method and path (no query) of each route a script calls */
 export const SCRIPT_ROUTES: ReadonlyArray<[string, RegExp]> = [
   ['POST', /^\/sandboxes$/],

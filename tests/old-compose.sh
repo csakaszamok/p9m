@@ -58,6 +58,10 @@ git fetch -q --depth=1 origin tag "$OLD_TAG" 2>/dev/null || true
 git show "$OLD_TAG:docker-compose.yml" > "$OLD" || fail "no docker-compose.yml at $OLD_TAG"
 grep -q 'p9m-executor' "$OLD" && fail "the compose file of $OLD_TAG has a p9m-executor: it is not an old one"
 image=$(docker inspect --format '{{.Config.Image}}' "$(docker compose ps -q p9m)")
+project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$(docker compose ps -q p9m)")
+# The one volume the old file makes that this checkout's does not: taken away at the end only when this run made it
+OLD_VOLUME="${project}_docker_filter_p9m"
+docker volume inspect "$OLD_VOLUME" >/dev/null 2>&1 && old_volume_was_there=yes || old_volume_was_there=no
 docker tag "$image" ghcr.io/csakaszamok/p9m:under-test
 pass "the image under test ($image) is ghcr.io/csakaszamok/p9m:under-test, for the compose file of $OLD_TAG"
 trap put_back EXIT
@@ -116,8 +120,12 @@ if docker compose logs --no-color --no-log-prefix --since "$since" p9m 2>/dev/nu
   fail "the web still warns about the compose file after the stack is back"
 fi
 pass "back with this checkout's compose files: p9m-executor is healthy, the web warns no more"
-leftover=$(docker volume ls -q --filter name=docker_filter_p9m)
-[ -z "$leftover" ] || { docker volume rm $leftover >/dev/null 2>&1 || true; info "the old file's volume $leftover taken away"; }
+if [ "$old_volume_was_there" = no ] && docker volume inspect "$OLD_VOLUME" >/dev/null 2>&1; then
+  owner=$(docker volume inspect --format '{{index .Labels "com.docker.compose.project"}}' "$OLD_VOLUME")
+  if [ "$owner" = "$project" ]; then
+    docker volume rm "$OLD_VOLUME" >/dev/null && info "the old file's volume $OLD_VOLUME taken away" || fail "the old file's volume $OLD_VOLUME could not be taken away"
+  else info "left $OLD_VOLUME alone: it is project ${owner:-none}'s, not $project's"; fi
+fi
 
 echo ""
 echo -e "${GREEN}All old-compose checks passed${RESET}"

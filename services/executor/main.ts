@@ -19,6 +19,9 @@ import { startExecutorServer } from './server'
 export { EXECUTOR_SOCKET as socketPath } from './select'
 import { EXECUTOR_SOCKET as socketPath } from './select'
 
+/** How long the executor waits for the web's word about the firewall before its log says so */
+export const READY_WARN_MS = 120_000
+
 export interface Running { close(): Promise<void>; egressReady: Promise<void> }
 
 /**
@@ -37,8 +40,11 @@ export async function startExecutor(o: { path?: string; background?: boolean } =
   const ops: Handlers = {
     ...inProcessOps,
     ...audit.ops,
+    // Ready once the web's answer was taken: a failure is the web's to send again (drain.ts, egress/server.ts)
     'egress.ready': async (caller: Parameters<Handler<'egress.ready'>>[0], args: Parameters<Handler<'egress.ready'>>[1]) => {
-      try { return await inProcessOps['egress.ready']!(caller, args) } finally { ready() }
+      const out = await inProcessOps['egress.ready']!(caller, args)
+      ready()
+      return out
     },
   }
   const at = o.path ?? socketPath()
@@ -46,7 +52,11 @@ export async function startExecutor(o: { path?: string; background?: boolean } =
   console.log(`[executor] listening on ${at}`)
   // The backup settings are its own now (the web, with this docker-compose.yml, no longer has them to warn about)
   for (const w of backupWarnings(process.env)) console.warn(w)
-  if (o.background !== false) startExecutorBackground({ egressReady })
+  // Readiness is said in its log, and late readiness too: the socket answers before (the web needs it to say it)
+  const late = setTimeout(() => console.warn(`[executor] WARNING: no word from the web about the firewall ${READY_WARN_MS / 1000} s after the start: migrations and backups wait (is p9m running?)`), READY_WARN_MS)
+  late.unref()
+  void egressReady.then(() => { clearTimeout(late); console.log('[executor] ready: the firewall\'s status taken; migrations and backups go on') })
+  if (o.background !== false) startExecutorBackground({ egressReady, copyData: false })
   return { egressReady, close: async () => { await server.close(); await audit.stop() } }
 }
 
