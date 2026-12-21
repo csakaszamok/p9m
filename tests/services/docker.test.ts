@@ -109,7 +109,7 @@ describe('docker service', () => {
   })
 
   it('listManagedContainers lists p9m.* sandboxes', async () => {
-    const list = await listManagedContainers()
+    const list = await listManagedContainers({ fresh: true })
     expect(list).toHaveLength(1)
     expect(list[0].name).toBe('p9m-user1')
     expect(list[0].template).toBe('dind-standard')
@@ -128,7 +128,7 @@ describe('docker service', () => {
   it('listManagedContainers reads a VM sandbox\'s stamp', async () => {
     const d = (globalThis as { __docker?: any }).__docker
     d.listContainers.mockResolvedValueOnce([{ Id: 'vm1', Names: ['/p9m-vm'], Labels: { 'p9m.managed': 'true', 'p9m.docker': 'false', 'p9m.apps': 'declared' }, State: 'running', Status: 'Up 1 minute' }])
-    const [vm] = await listManagedContainers()
+    const [vm] = await listManagedContainers({ fresh: true })
     expect([vm.docker, vm.app_source]).toEqual([false, 'declared'])
     expect(vm).not.toHaveProperty('apps')
   })
@@ -155,13 +155,13 @@ describe('docker service', () => {
 
     d.listContainers.mockResolvedValueOnce([exited])
     inspect.mockResolvedValueOnce({ State: { Status: 'exited', Error: 'error mounting "daemon.json": not a directory' } })
-    expect((await listManagedContainers())[0].start_error).toBe('error mounting "daemon.json": not a directory')
+    expect((await listManagedContainers({ fresh: true }))[0].start_error).toBe('error mounting "daemon.json": not a directory')
 
     // Started again and stopped: a new status text, asked again
     const again = { ...exited, Status: 'Exited (0) 1 second ago' }
     d.listContainers.mockResolvedValueOnce([again])
     inspect.mockResolvedValueOnce({ State: { Status: 'exited', Error: '' } })
-    expect((await listManagedContainers())[0].start_error).toBeUndefined()
+    expect((await listManagedContainers({ fresh: true }))[0].start_error).toBeUndefined()
   })
 
   it('listedSandboxState inspects a listed container again only when its status text changed', async () => {
@@ -171,7 +171,7 @@ describe('docker service', () => {
     const list = (c: object) => d.listContainers.mockResolvedValueOnce([c])
 
     list(up)
-    await listManagedContainers()
+    await listManagedContainers({ fresh: true })
     inspect.mockClear()
     expect((await listedSandboxState('p9m-listed'))?.status).toBe('running')
     expect((await listedSandboxState('p9m-listed'))?.status).toBe('running')
@@ -179,7 +179,7 @@ describe('docker service', () => {
 
     // Stopped since: listed with a new status text, so inspected again
     list({ ...up, State: 'exited', Status: 'Exited (0) 1 second ago' })
-    await listManagedContainers() // asks its start error (the list's own inspect)
+    await listManagedContainers({ fresh: true }) // asks its start error (the list's own inspect)
     inspect.mockClear()
     inspect.mockResolvedValueOnce({ State: { Status: 'exited', FinishedAt: '2026-10-24T12:00:00Z' }, Config: { Labels: {} } })
     expect((await listedSandboxState('p9m-listed'))?.status).toBe('exited')
@@ -190,7 +190,7 @@ describe('docker service', () => {
     const d = (globalThis as { __docker?: any }).__docker
     const inspect = d.getContainer().inspect
     d.listContainers.mockResolvedValueOnce([])
-    await listManagedContainers()
+    await listManagedContainers({ fresh: true })
     inspect.mockClear()
     expect(await listedSandboxState('p9m-deep')).toBeNull()
     expect(inspect).not.toHaveBeenCalled()
@@ -201,7 +201,7 @@ describe('docker service', () => {
     const inspect = d.getContainer().inspect
     const up = { Id: 'run2', Names: ['/p9m-old'], Labels: { 'p9m.managed': 'true' }, State: 'running', Status: 'Up 2 hours' }
     d.listContainers.mockResolvedValueOnce([up])
-    await listManagedContainers()
+    await listManagedContainers({ fresh: true })
     inspect.mockClear()
     const later = Date.now() + 6000
     const now = vi.spyOn(Date, 'now').mockReturnValue(later)
@@ -220,10 +220,10 @@ describe('docker service', () => {
 
     d.listContainers.mockResolvedValueOnce([exited])
     inspect.mockResolvedValueOnce({ State: { Status: 'exited', Error: 'no such network' } })
-    expect((await listManagedContainers())[0].start_error).toBe('no such network')
+    expect((await listManagedContainers({ fresh: true }))[0].start_error).toBe('no such network')
 
     d.listContainers.mockResolvedValueOnce([exited])
-    expect((await listManagedContainers())[0].start_error).toBe('no such network')
+    expect((await listManagedContainers({ fresh: true }))[0].start_error).toBe('no such network')
     expect(inspect).toHaveBeenCalledTimes(1)
   })
 

@@ -189,7 +189,7 @@ export const sandboxOps = {
     if (sandboxDir(name) !== null) throw new Error(`Sandbox already exists: ${name}`)
     if (!sandboxesMounted()) throw new Error('opt/sandboxes is not mounted from the host (see docker-compose.yml): a sandbox created now would be lost')
     const dir = newSandboxDir(owner, name)
-    const existing = await listManagedContainers()
+    const existing = await listManagedContainers({ fresh: true })
     const rawNames = existingRawNames(existing)
     // Same raw name under another prefix (SANDBOX_PREFIX changed) would share every URL.
     if (rawNames.has(rawName)) throw new Error(`Sandbox already exists: ${rawName}`)
@@ -495,7 +495,7 @@ export const sandboxOps = {
     let slot: { release: () => void } | null = null
     let begun = false
     try {
-      const live = (await listManagedContainers()).find(c => c.name === name)
+      const live = (await listManagedContainers({ fresh: true })).find(c => c.name === name)
       if (live?.status === 'running') return { result: 'running', wokenAt: wokenAtOf(name) }
       const from = live ? 'asleep' as const : 'deep_sleep' as const
       claim.setFrom(from)

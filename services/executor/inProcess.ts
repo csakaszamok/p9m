@@ -1,3 +1,4 @@
+import { forgetContainerList } from '../containerList'
 import { backupOps } from './inProcess/backup'
 import { egressOps } from './inProcess/egress'
 import { fileOps, streams } from './inProcess/exec'
@@ -36,7 +37,11 @@ export function createInProcessExecutor(ops: Handlers = inProcessOps): Executor 
       const handler = ops[op]
       if (!handler) throw notWired(op)
       opts?.signal?.throwIfAborted()
-      return handler(caller, args)
+      // What changes something: the shared container list is forgotten before (it may run on it) and after (it may
+      // have changed what it says). A read keeps it
+      if (op in readOps) return handler(caller, args)
+      forgetContainerList()
+      try { return await handler(caller, args) } finally { forgetContainerList() }
     },
     ...streams,
   }
