@@ -42,6 +42,9 @@ fail() {
     docker inspect --format '{{range .State.Health.Log}}{{.Output}}{{end}}' "$c" 2>/dev/null | tail -5 || true
     docker logs --tail=30 "$c" 2>&1 || true
   done
+  echo "What Docker did to the sandboxes' containers in the last 10 minutes:"
+  timeout 20 docker events --since 10m --until "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --filter type=container --filter event=start --filter event=stop --filter event=die --filter event=kill --filter event=create --filter event=destroy --filter event=restart \
+    --format '{{.TimeNano}} {{.Action}} {{.Actor.Attributes.name}} exit={{index .Actor.Attributes "exitCode"}} signal={{index .Actor.Attributes "signal"}}' 2>/dev/null | grep -- ' p9m-b' | tail -60 || true
   echo "The docker-filter's lines for the sandboxes:"
   docker compose logs --no-color --no-log-prefix --timestamps docker-filter 2>/dev/null | grep -- 'p9m-b' | tail -20 || true
   echo "The executor's processes:"
