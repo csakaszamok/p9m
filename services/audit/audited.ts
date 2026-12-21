@@ -96,6 +96,7 @@ function write(entry: Audited, req: Request, scratch: AuditScratch, actor: Actor
     if (ip) event.ip = cut(ip)
     if (target) event.target = target
     if (Object.keys(detail).length) event.detail = detail
+    if (ctx?.requestId) event.request = ctx.requestId
     // Nobody identified: anyone on the internet can send such requests, so they are limited
     if (who.sub === ANONYMOUS.sub) recordUnauthenticated(event)
     else void recordEvent(event)

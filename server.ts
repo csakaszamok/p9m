@@ -1,6 +1,8 @@
 import { appsDomain } from "./services/domains";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { startAudit } from "./services/audit";
+// The web forwards every audit event to AUDIT_SYSLOG (the executor has no network)
+import "./services/audit/forward";
 import { startDeepSleepScheduler } from "./services/deepSleep";
 import { startAccessRefresher } from "./services/appAccess/traefik";
 import { internalOnly, internalListenAddress, INTERNAL_NETWORK, INTERNAL_PORT } from "./services/appAccess/internal";

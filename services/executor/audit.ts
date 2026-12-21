@@ -1,0 +1,89 @@
+import { onAuditWrite, recordEvent } from '../audit/index'
+import { outcomeOf, SYSTEM } from '../audit/event'
+import type { Actor, AuditEvent, EventInput, Via } from '../audit/event'
+import { createJournal, type Journal } from './journal'
+import type { AuditCursor, Handler } from './ops'
+import type { CallRecord } from './server'
+
+/**
+ * The executor's own audit log, apart from the web's (its AUDIT_DIR: data/executor/audit), with the same hash chain
+ * (scripts/verify-audit.mjs checks it). Every event written there also goes into a journal of its own, which the web
+ * drains (audit.drain, services/executor/drain.ts) into its log, so they reach the Audit page and AUDIT_SYSLOG: the
+ * executor has no network. A drain is a read, never an event: it makes nothing for the next drain.
+ */
+
+/** What only reads: recorded only when refused (a list every second would be most of the log) */
+export const READ_OPS: ReadonlySet<string> = new Set([
+  'host.info', 'host.webNetworks', 'sandboxes.list', 'sandbox.state', 'sandbox.busy', 'sandbox.stats', 'sandbox.usage', 'sandbox.disk',
+  'sandbox.lastPrune', 'sandbox.wakeEnded', 'egress.dropped', 'egress.gatewayStarted', 'files.list', 'files.readText', 'files.download',
+  'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page', 'backup.restoreJob',
+  'events.drain', 'sandbox.removalPending', 'audit.drain', 'sandbox.shellResize', 'sandbox.shellExit',
+])
+
+const VIAS: readonly Via[] = ['session', 'token', 'admin-token', 'user-session', 'one-time', 'registry-password']
+const cut = (s: string) => s.length > 512 ? `${s.slice(0, 511)}…` : s
+
+/** The event of one call, or null for a read that was answered */
+export function auditOfCall(r: CallRecord): EventInput | null {
+  if (READ_OPS.has(r.op) && r.status < 400) return null
+  const c = r.caller
+  const actor: Actor = c.role === 'system' ? SYSTEM : {
+    sub: c.sub, role: c.role,
+    ...(VIAS.includes(c.via as Via) ? { via: c.via as Via } : {}),
+    ...(c.tokenId ? { token_id: c.tokenId } : {}),
+    ...(c.sandbox ? { scope: c.sandbox } : {}),
+  }
+  return {
+    action: `executor.${r.op}`,
+    outcome: r.status === 101 ? 'ok' : outcomeOf(r.status),
+    status: r.status,
+    channel: c.role === 'system' ? 'system' : 'api',
+    actor,
+    ...(r.target ? { target: { kind: 'sandbox', name: r.target } } : {}),
+    ...(r.requestId ? { request: r.requestId } : {}),
+    ...(r.rule ? { detail: { rule: cut(r.rule), ...(c.role === 'system' ? { task: c.task } : {}) } } : c.role === 'system' ? { detail: { task: c.task } } : {}),
+  }
+}
+
+/** The server's onCall: one event for each call that changed something or was refused */
+export function recordCall(r: CallRecord): void {
+  try {
+    const e = auditOfCall(r)
+    if (e) void recordEvent(e)
+  } catch { /* the audit log never fails a call */ }
+}
+
+/** One drain's events, at most */
+export const DRAIN_MAX = 500
+const DRAIN_BYTES = 1024 * 1024
+/** A cursor of nothing yet: the web's first drain */
+export const NO_CURSOR: AuditCursor = { boot: 'none', seq: 0 }
+
+interface Kept { e: AuditEvent }
+
+/** The executor's journal of its audit events, and the two operations the web and the admin's scripts call */
+export function startExecutorAudit(o: { dir: string; segmentBytes?: number; segments?: number }): {
+  journal: Journal<Kept>
+  ops: { 'audit.drain': Handler<'audit.drain'>; 'audit.event': Handler<'audit.event'> }
+  stop(): Promise<void>
+} {
+  const journal = createJournal<Kept>({ dir: o.dir, segmentBytes: o.segmentBytes ?? 1024 * 1024, segments: o.segments ?? 10 })
+  const undo = onAuditWrite(e => { journal.append({ e }) })
+
+  const drain: Handler<'audit.drain'> = async (_caller, { after }) => {
+    const mine = after.boot === journal.boot
+    let read = await journal.read(mine ? after : null, DRAIN_MAX, DRAIN_BYTES)
+    // Of another start, or older than what is kept: from the oldest kept, and the web says so in its log
+    const gap = 'gap' in read || (!mine && after.boot !== NO_CURSOR.boot)
+    if ('gap' in read) read = await journal.read(null, DRAIN_MAX, DRAIN_BYTES)
+    const events = 'gap' in read ? [] : read.events
+    const last = events.at(-1)
+    const seq = last ? last.seq : mine && !('gap' in read) ? after.seq : (journal.oldest()?.seq ?? journal.head().seq + 1) - 1
+    return { boot: journal.boot, seq, events: events.map(k => k.e), ...(gap ? { gap: true as const } : {}) }
+  }
+
+  // An admin's script reports its work (the admin only: checks.ts)
+  const event: Handler<'audit.event'> = async (_caller, { event: input }) => { await recordEvent({ ...input, channel: 'script' }) }
+
+  return { journal, ops: { 'audit.drain': drain, 'audit.event': event }, stop: async () => { undo(); await journal.close() } }
+}

@@ -36,7 +36,7 @@ export const WEB_ONLY = [
   'services/appLinks.ts', 'services/appProbe.ts', 'services/repoInfo.ts', 'services/registryScans.ts',
   'services/portainerToken.ts', 'services/tokens.ts', 'services/session.ts', 'services/oidc.ts', 'services/principal.ts',
   'services/tcpGateway.ts', 'services/tcpRoutes.ts', 'services/loginGuard.ts', 'services/terminalServer.ts', 'services/wake.ts',
-  'services/egress/dns.ts', 'services/egress/server.ts', 'services/egress/seen.ts', 'services/audit/syslog.ts', 'services/ui/**',
+  'services/egress/dns.ts', 'services/egress/server.ts', 'services/egress/seen.ts', 'services/audit/syslog.ts', 'services/audit/forward.ts', 'services/ui/**',
   // The Hub but its settings (hub/config.ts reads only the environment)
   'services/hub/appStart.ts', 'services/hub/apps.ts', 'services/hub/feed.ts', 'services/hub/feedKey.ts', 'services/hub/images.ts', 'services/hub/list.ts', 'services/hub/names.ts', 'services/hub/page.ts', 'services/hub/router.ts', 'services/hub/session.ts', 'services/hub/votes.ts',
 ]

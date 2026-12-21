@@ -1,4 +1,4 @@
-import type { EventInput } from '../audit/event'
+import type { AuditEvent, EventInput } from '../audit/event'
 import type { RestoreWay } from '../backup/requests'
 import type { Schedule } from '../backup/schedule'
 import type { BackupPage, backupOverview, backupView, BackupBrief } from '../backup/view'
@@ -200,7 +200,8 @@ export interface ExecutorOps {
   'sandbox.quiet': { in: { name: string; holdId: string }; out: { counted: boolean } }
 
   // The audit log
-  'audit.drain': { in: { after: AuditCursor }; out: AuditCursor & { events: EventInput[] } }
+  /** The executor's audit events after the cursor, as written in its log; gap: some were missed (another start, or older than kept) */
+  'audit.drain': { in: { after: AuditCursor }; out: AuditCursor & { events: AuditEvent[]; gap?: true } }
   'audit.event': { in: { event: EventInput }; out: void }
 }
 

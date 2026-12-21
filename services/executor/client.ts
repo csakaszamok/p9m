@@ -1,5 +1,5 @@
 import http from 'node:http'
-import { addAuditDetail } from '../audit/context'
+import { addAuditDetail, auditContext } from '../audit/context'
 import type { Duplex } from 'node:stream'
 import type { Executor, OpName, OpOut } from './ops'
 import type { Caller, Download, ShellHandle } from './types'
@@ -45,7 +45,7 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
   const detail = o.onAuditDetail ?? addAuditDetail
 
   function headers(caller: Caller, requestId?: string | null, more: Record<string, string> = {}): Record<string, string> {
-    const id = requestId ?? o.requestId?.() ?? null
+    const id = requestId ?? o.requestId?.() ?? auditContext()?.requestId ?? null
     return { 'x-p9m-principal': encodeCaller(caller), ...(id ? { 'x-p9m-request': id } : {}), ...more }
   }
 

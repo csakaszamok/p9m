@@ -86,9 +86,9 @@ describe('the executor boundary', { timeout: 60_000 }, () => {
   it("the host's Docker has one client: dockerClient.ts (a sandbox's own: innerDocker.ts)", () => {
     expect(appFiles().filter(f => /new Dockerode\(/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual(['services/dockerClient.ts', 'services/innerDocker.ts'])
   })
-  it('stage 0 left only what the web must do for the executor (stage 1 removes these first)', () => {
+  it('nothing crosses any more: the executor can run apart (its audit events reach the web by the drain)', () => {
     expect(WEB_BASELINE).toEqual([])
-    expect(EXECUTOR_BASELINE).toHaveLength(1)
+    expect(EXECUTOR_BASELINE).toEqual([])
   })
   it('every module of the Hub is web-only, but its settings (they read only the environment)', () => {
     const hub = appFiles().filter(f => f.startsWith('services/hub/') && f.endsWith('.ts'))

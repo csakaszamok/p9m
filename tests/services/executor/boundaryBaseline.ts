@@ -10,5 +10,4 @@ export const WEB_BASELINE: string[] = [
 
 /** The web-only modules the executor's code still reaches. Every operation is wired: this one may only get shorter too */
 export const EXECUTOR_BASELINE: string[] = [
-  'services/audit/index.ts -> services/audit/syslog.ts',
 ]

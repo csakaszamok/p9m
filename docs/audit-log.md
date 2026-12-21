@@ -110,6 +110,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `audit.recovered` | A half-written last line was moved aside, at start or before the next write after a failed one (`file`, `torn`: the `torn-<time>.txt` it went to) |
 | `audit.pruned` | A month file was removed by `AUDIT_KEEP` (`file`, `first_seq`, `last_seq`, `last_hash`) |
 | `audit.forward_gap` | Events were not sent to the syslog collector: dropped from a full queue, or too big for a UDP datagram (`from_seq`, `to_seq`, `partial`) |
+| `audit.executor_gap` | Some of the executor's events were not fetched before it restarted: they are in its own log only (`from_boot`, `from_seq`, `boot`) |
 | `audit.limited` | Events of nobody identified were left out by the limit below (`action`, `count`, `since`: when the 10 minutes began); with `ip` when one address went over its limit, without when all addresses together did |
 
 ## What is not recorded
@@ -137,6 +138,7 @@ One JSON object per line:
 | `actor` | Who: `{ sub, role, via, token_id, scope }`. `sub` is an e-mail address, `admin`, `system` (Purgatorium's own work) or `anonymous` (nobody identified); `via` is `session`, `token`, `admin-token`, `user-session` (the owner's browser session on the pages users have), `one-time` (a code or a single-use link) or `registry-password`; `token_id` is the token's id, never the token; `scope` the sandbox a token is limited to |
 | `ip` | The client's address, as the connection shows it: the address Traefik saw when the request came through Traefik (its `X-Forwarded-For` is believed only from Traefik itself), else the connection's own; an `X-Real-Ip` or `X-Forwarded-For` a client sends is never taken. A call from the server itself (`curl` to the published port `8081`) shows the Docker network's gateway address (such as `172.18.0.1`). For a `sandbox.wake` by `ssh` or `tcp` it is Traefik's address on the Docker network: Traefik passes those connections through without the client's address. None for system events |
 | `target` | On what: `{ kind, name, owner }`, e.g. a sandbox with its owner at that moment, a token's or an SSH key's id |
+| `request` | The id of the web request that caused it (a new one for each request). The executor's events for that request have the same id, so the two logs can be joined |
 | `detail` | Only the keys listed for the action (in the table above). Strings are cut at 512 characters (`…` marks the cut). Never a request body, a token, a password, a cookie or the environment |
 | `prev` | The `hash` of the line before (64 zeros for the first line ever) |
 | `hash` | SHA-256 of `prev`, a newline, and the line's JSON without `hash` (so with `prev` in it), its keys sorted at every level, no spaces |
@@ -206,6 +208,16 @@ The chain is broken in 2026-12.jsonl at line 1 (hash).
 - a `seq` and `hash` you note down from time to time, outside the server. To compare later, find that `seq` in the files (`grep '"seq":1234,' data/audit/*.jsonl`) and check that its hash is the one you noted.
 
 The time in `at` is the server's clock: keep it synchronized (NTP). A file is never written to after a newer one: when the clock is set back across a month's end, the events go on into the newer month's file with their real time, so a file can hold times from before its month, and the chain stays whole. A clock set far ahead names a file ahead of time, and that file is pruned by its name.
+
+## The executor's own log
+
+The executor (the container that does Purgatorium's Docker and host work, `p9m-executor`) keeps a log of its own, in the same format and with its own hash chain: `data/executor/audit` (`/app/data/executor/audit` in its container). It records each call the web made that changed something or was refused (`executor.<operation>`, e.g. `executor.sandbox.stop`; a call that only read is recorded only when it was refused, with the rule it broke in `detail.rule`), and its own work (backups, pruning, registry cleanup). Check it as the web's:
+
+```bash
+docker compose exec p9m-executor node /app/scripts/verify-audit.mjs /app/data/executor/audit
+```
+
+Every few seconds the web fetches the events the executor wrote and records them again in its own log, as they were, with the executor's `seq` in `detail.executor_seq`: so they are on the Audit page and forwarded with the rest. The web keeps how far it got in `data/audit-executor-cursor.json`; after a restart of the web it goes on from there (an event written just before a crash may come twice: `executor_seq` tells). Events the executor wrote but the web had not fetched when the executor restarted are in the executor's log only; an `audit.executor_gap` event in the web's log says that it happened. The executor has no network: it never forwards anything itself.
 
 ## Forwarding
 
