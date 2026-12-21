@@ -307,10 +307,10 @@ describe('docker filter: its code', () => {
   it('imports only Node\'s standard library and its own files (it runs beside the Docker socket)', () => {
     const dir = path.join(__dirname, '..', '..', '..', 'services', 'dockerFilter')
     const files = fs.readdirSync(dir)
-    expect(files.sort()).toEqual(['check.cjs', 'main.ts', 'p9mHost.ts', 'p9mProxy.ts', 'p9mRules.ts', 'proxy.ts', 'rules.ts'])
+    expect(files.sort()).toEqual(['check.cjs', 'listeners.ts', 'main.ts', 'p9mHost.ts', 'p9mProxy.ts', 'p9mRules.ts', 'proxy.ts', 'rules.ts'])
     for (const file of files) {
       const imports = [...fs.readFileSync(path.join(dir, file), 'utf8').matchAll(/from '([^']+)'|import\('([^']+)'\)|require\('([^']+)'\)/g)].map(m => m[1] ?? m[2] ?? m[3])
-      for (const from of imports) expect(from, `${file} imports ${from}`).toMatch(/^(node:[a-z/_]+|\.\/(rules|proxy|p9mRules|p9mProxy|p9mHost)|\.\.\/egress\/image)$/)
+      for (const from of imports) expect(from, `${file} imports ${from}`).toMatch(/^(node:[a-z/_]+|\.\/(rules|proxy|p9mRules|p9mProxy|p9mHost|listeners)|\.\.\/egress\/image)$/)
     }
     // The gateway's image name, read by the rules: it imports nothing
     const image = fs.readFileSync(path.join(dir, '..', 'egress', 'image.ts'), 'utf8')

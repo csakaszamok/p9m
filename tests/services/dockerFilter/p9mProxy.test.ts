@@ -655,3 +655,33 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     expect(selfId(p => { if (p === '/proc/self/mountinfo') throw new Error('none'); return 'short\n' })).toBe('short')
   })
 })
+
+describe('the executor socket (0.24.0)', () => {
+  it('listens for executor and, for an old compose file, p9m: the same rules and host', async () => {
+    const { listeners } = await import('../../../services/dockerFilter/listeners')
+    const l = listeners({ DOCKER_RULES: 'report' })
+    expect(l.map(x => x.client)).toEqual(['traefik', 'sablier', 'executor', 'p9m'])
+    const [executor, p9m] = [l[2], l[3]] as Array<{ mode: Mode; host: Host; optional?: boolean; path: string }>
+    expect(executor.path).toBe('/run/docker-filter/executor/docker.sock')
+    expect(executor.mode).toBe('report')
+    expect(p9m.mode).toBe(executor.mode)
+    expect(executor.optional && p9m.optional).toBe(true)
+  })
+
+  it('with only the executor folder: says there is no socket for p9m, and serves the executor under the rules', async () => {
+    const docker = await fakeDocker()
+    const at = sock('executor')
+    const missing = path.join(os.tmpdir(), `p9m-test-missing-${crypto.randomBytes(6).toString('hex')}`, 'docker.sock')
+    const logs: string[] = []
+    const f = await startFilter({ upstream: docker.at, log: l => logs.push(l), listeners: [
+      { client: 'executor', path: at, host: fakeHost(), mode: 'enforce', optional: true },
+      { client: 'p9m', path: missing, host: fakeHost(), mode: 'enforce', optional: true },
+    ] })
+    cleanups.push(() => f.close())
+    expect(f.clients).toEqual(['executor'])
+    expect(logs[0]).toMatch(/^no socket for p9m: /)
+    const res = await call(at, 'POST', '/containers/create?name=x', sandboxBody({ Privileged: true }))
+    expect(res.status).toBe(403)
+    expect(docker.seen).toEqual([])
+  })
+})
