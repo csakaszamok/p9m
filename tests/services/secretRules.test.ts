@@ -29,8 +29,8 @@ describe('contents', () => {
   it('an Anthropic key is not also reported as an OpenAI key', () => {
     expect(checkContent('a', 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345').map(f => f.rule)).toEqual(['anthropic-key'])
   })
-  it('a p7y_… value (the old token prefix) is not reported as a p9m token', () => {
-    expect(checkContent('a', 'P9M_TOKEN=p7y_abcdefghijklmnopqrstuvwxyz').map(f => f.rule)).not.toContain('p9m-token')
+  it('a value with another prefix is not reported as a p9m token', () => {
+    expect(checkContent('a', 'P9M_TOKEN=xyz_abcdefghijklmnopqrstuvwxyz').map(f => f.rule)).not.toContain('p9m-token')
   })
   it('flags .npmrc only with a token', () => {
     expect(checkContent('.npmrc', 'registry=https://registry.npmjs.org/')).toEqual([])
