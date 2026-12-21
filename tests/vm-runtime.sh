@@ -92,8 +92,8 @@ for v in etc usr var opt; do
 done
 upper_kb=$(in_p9m 'du -sk "$d/system" | cut -f1')
 [ "$upper_kb" -lt 150000 ] && pass "/etc, /usr, /var and /opt are overlays; the sandbox's own changes take ${upper_kb} KiB" || fail "its upper folders take ${upper_kb} KiB"
-[ "$(sbx "$full" stat -c %u:%g /etc/shadow /usr/bin/passwd | sort -u)" = 0:0 ] && [ "$(sbx "$full" stat -c %a /usr/bin/passwd)" = 4755 ] \
-  && pass "...owned by root inside, setuid kept" || fail "owners inside: $(sbx "$full" stat -c '%u:%g %a %n' /etc/shadow /usr/bin/passwd | paste -sd ' ')"
+[ "$(sbx "$full" stat -c %u:%g /etc/shadow /usr/bin/passwd | paste -sd ' ')" = "0:42 0:0" ] && [ "$(sbx "$full" stat -c %a /usr/bin/passwd)" = 4755 ] \
+  && pass "...owned by root inside (/etc/shadow of the group shadow), setuid kept" || fail "owners inside: $(sbx "$full" stat -c '%u:%g %a %n' /etc/shadow /usr/bin/passwd | paste -sd ' ')"
 sbx "$full" rm /usr/bin/which
 in_p9m 'docker compose -f "$d/docker-compose.yml" down' >/dev/null 2>&1 || fail "compose down of $full"
 api -X POST "$API/sandboxes/$full/start" >/dev/null || fail "start after its containers were removed"

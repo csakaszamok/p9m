@@ -469,7 +469,7 @@ if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-v
   wait_for 180 "the restored VM did not start" vm_up
   marked first && pass "Restored in place: /etc, /usr, /var and /root are as at the backup" || fail "after the restore: $(docker exec "$VM" sh -c 'cat /etc/p9m-test /usr/local/share/p9m/test /var/lib/p9m/test /root/p9m-test' 2>&1 | paste -sd ' ')"
   docker exec "$VM" test ! -e /usr/bin/which && pass "...and /usr/bin/which is deleted again" || fail "/usr/bin/which is back after the restore"
-  [ "$(docker exec "$VM" stat -c %u:%g /etc/shadow /usr/bin/passwd | sort -u)" = 0:0 ] && [ "$(docker exec "$VM" stat -c %a /usr/bin/passwd)" = 4755 ] && pass "...owned by root inside, setuid kept" || fail "owners after the restore: $(docker exec "$VM" stat -c '%u:%g %a %n' /etc/shadow /usr/bin/passwd | paste -sd ' ')"
+  [ "$(docker exec "$VM" stat -c %u:%g /etc/shadow /usr/bin/passwd | paste -sd ' ')" = "0:42 0:0" ] && [ "$(docker exec "$VM" stat -c %a /usr/bin/passwd)" = 4755 ] && pass "...owned by root inside (/etc/shadow of the group shadow), setuid kept" || fail "owners after the restore: $(docker exec "$VM" stat -c '%u:%g %a %n' /etc/shadow /usr/bin/passwd | paste -sd ' ')"
   [ "$(docker exec "$VM" cat /proc/1/comm)" = systemd ] && pass "...and systemd runs it" || fail "PID 1 after the restore: $(docker exec "$VM" cat /proc/1/comm)"
   del "$VM"
 fi
