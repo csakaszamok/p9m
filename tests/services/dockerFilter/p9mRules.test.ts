@@ -205,6 +205,8 @@ describe('p9m rules: a container that reaches the host is refused', () => {
     ['a shared-propagation bind', sandbox({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/inner:/inner:rshared'] }), 'bind: HostConfig.Binds[0]'],
     ['the runtime\'s binary, writable', helper('probe', { Binds: ['/usr/bin/sysbox-runc:/sysbox-runc'] }), 'bind: HostConfig.Binds[0]'],
     ['another host binary as "the runtime"', helper('probe', { Binds: ['/usr/bin/sudo:/sysbox-runc:ro'] }), 'bind: HostConfig.Binds[0]'],
+    ['the host\'s /etc/subuid, writable', helper('subid', { Mounts: [{ Type: 'bind', Source: '/etc/subuid', Target: '/subuid' }] }), 'bind: HostConfig.Mounts[0].Source'],
+    ['the host\'s /etc/shadow, read-only', helper('subid', { Mounts: [{ Type: 'bind', Source: '/etc/shadow', Target: '/subuid', ReadOnly: true }] }), 'bind: HostConfig.Mounts[0].Source'],
     ['the backup keys, writable', helper('restic', { Mounts: [{ Type: 'bind', Source: '/srv/p9m/backup/ssh', Target: '/root/.ssh' }] }), 'bind: HostConfig.Mounts[0].Source'],
     ['a foreign volume', sandbox({ Binds: ['nextcloud_data:/data'] }), 'volume: HostConfig.Binds[0]'],
     ['a volume of Purgatorium\'s own stack', sandbox({ Binds: ['p9m_registry_data:/data'] }), 'volume: HostConfig.Binds[0]'],
@@ -265,6 +267,8 @@ describe('p9m rules: what a sandbox and a helper do get', () => {
       { Type: 'bind', Source: '/srv/p9m/opt/sandboxes/admin/p9m-X', Target: '/data/_config', ReadOnly: true },
     ] }), host)
     await checkCreate(helper('probe', { Binds: ['/usr/bin/sysbox-runc:/sysbox-runc:ro'] }), host)
+    // Sysbox's id range (services/executor/systemBase.ts)
+    await checkCreate(helper('subid', { Mounts: [{ Type: 'bind', Source: '/etc/subuid', Target: '/subuid', ReadOnly: true }, { Type: 'bind', Source: '/etc/subgid', Target: '/subgid', ReadOnly: true }] }), host)
     await checkCreate(helper('probe', { Mounts: [{ Type: 'bind', Source: '/usr/local/bin/containerd-shim-kata-v2', Target: '/kata-shim', ReadOnly: true }] }), host)
   })
 
@@ -313,10 +317,70 @@ describe('p9m rules: the other bodies', () => {
   it('a volume: a sandbox\'s, on the local driver, without options', async () => {
     const labels = { 'com.docker.compose.project': SANDBOX }
     await checkVolumeCreate({ Name: `${SANDBOX}_x`, Labels: labels }, host)
-    expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_x`, Labels: labels, DriverOpts: { type: 'none', o: 'bind', device: '/' } }, host))).toBe('not allowed: DriverOpts')
+    expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_x`, Labels: labels, DriverOpts: { type: 'none', o: 'bind', device: '/' } }, host))).toBe('overlay: DriverOpts')
     expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_x`, Labels: labels, Driver: 'nfs' }, host))).toBe('value: Driver')
     expect(await refusal(checkVolumeCreate({ Name: 'x', Labels: { 'com.docker.compose.project': 'nextcloud' } }, host))).toBe('whose: Labels.com.docker.compose.project')
     expect(await refusal(checkVolumeCreate({ Name: 'x' }, host))).toBe('whose: Labels.com.docker.compose.project')
+  })
+
+  describe('a sysbox-vm system folder: an overlay volume of exactly one shape', () => {
+    const labels = { 'com.docker.compose.project': SANDBOX }
+    const S = '/srv/p9m/opt/sandboxes'
+    const KEY = `sha256.${'a'.repeat(64)}.165536.165536`
+    const own = `${S}/admin/${SANDBOX}/system/etc`
+    const o = (lower = `${S}/.Bases/${KEY}/etc`, upper = `${own}/upper`, work = `${own}/work`) => `lowerdir=${lower},upperdir=${upper},workdir=${work}`
+    const vol = (opts: Record<string, unknown>, name = `${SANDBOX}_system_etc`) => checkVolumeCreate({ Name: name, Labels: labels, Driver: 'local', DriverOpts: opts }, host)
+    const ok = { type: 'overlay', device: 'overlay', o: o() }
+
+    it('passes: a base\'s folder under .Bases, upper and work in the sandbox\'s own folder', async () => {
+      expect((await vol(ok)).DriverOpts).toEqual(ok)
+      // Compose sends empty options for an ordinary volume
+      expect(await checkVolumeCreate({ Name: `${SANDBOX}_x`, Labels: labels, DriverOpts: {} }, host)).toEqual({ Name: `${SANDBOX}_x`, Labels: labels })
+    })
+
+    it('refuses any other option or type', async () => {
+      expect(await refusal(vol({ ...ok, extra: 'x' }))).toBe('overlay: DriverOpts')
+      expect(await refusal(vol({ type: 'none', device: '/', o: 'bind' }))).toBe('overlay: DriverOpts')
+      expect(await refusal(vol({ ...ok, device: '/dev/sda1' }))).toBe('overlay: DriverOpts')
+      expect(await refusal(vol({ ...ok, o: `${o()},index=off` }))).toBe('overlay: DriverOpts.o')
+      expect(await refusal(vol({ ...ok, o: `lowerdir=${S}/.Bases/${KEY}/etc:/etc,upperdir=${own}/upper,workdir=${own}/work` }))).toBe('overlay: DriverOpts.o')
+      expect(await refusal(vol({ ...ok, o: `upperdir=${own}/upper,lowerdir=${S}/.Bases/${KEY}/etc,workdir=${own}/work` }))).toBe('overlay: DriverOpts.o')
+    })
+
+    it('refuses a lower folder that is not a base\'s', async () => {
+      expect(await refusal(vol({ ...ok, o: o('/etc') }))).toBe('overlay: DriverOpts.o')
+      expect(await refusal(vol({ ...ok, o: o(`${S}/admin/p9m-Y/system/etc/upper`) }))).toBe('overlay: DriverOpts.o')
+      expect(await refusal(vol({ ...ok, o: o(`${S}/.Bases/${KEY}`) }))).toBe('overlay: DriverOpts.o')
+      expect(await refusal(vol({ ...ok, o: o(`${S}/.Bases/${KEY}/etc/ssh`) }))).toBe('overlay: DriverOpts.o')
+      expect(await refusal(vol({ ...ok, o: o(`${S}/.Bases/latest/etc`) }))).toBe('overlay: DriverOpts.o')
+      expect(await refusal(vol({ ...ok, o: o(`${S}/.Bases/${KEY}/../x/etc`) }))).toBe('overlay: DriverOpts.o')
+      // Another folder than the upper's
+      expect(await refusal(vol({ ...ok, o: o(`${S}/.Bases/${KEY}/usr`) }))).toBe('overlay: DriverOpts.o')
+    })
+
+    it('refuses upper and work folders outside the sandbox\'s own folder', async () => {
+      expect(await refusal(vol({ ...ok, o: o(undefined, `${S}/admin/p9m-Y/system/etc/upper`) }))).toBe('overlay: DriverOpts.o')
+      expect(await refusal(vol({ ...ok, o: o(undefined, '/var/lib/x/upper') }))).toBe('overlay: DriverOpts.o')
+      expect(await refusal(vol({ ...ok, o: o(undefined, `${own}/upper`, `${S}/admin/p9m-Y/system/etc/work`) }))).toBe('overlay: DriverOpts.o')
+      expect(await refusal(vol({ ...ok, o: o(undefined, `${own}/work`, `${own}/upper`) }))).toBe('overlay: DriverOpts.o')
+      expect(await refusal(vol({ ...ok, o: o(undefined, `${S}/admin/${SANDBOX}/system/usr/upper`) }))).toBe('overlay: DriverOpts.o')
+      // Named for another folder, or another project's
+      expect(await refusal(vol(ok, `${SANDBOX}_system_usr`))).toBe('overlay: DriverOpts.o')
+      expect(await refusal(vol(ok, `${SANDBOX}_x`))).toBe('overlay: DriverOpts.o')
+    })
+
+    it('refuses a symlink on any of the three paths', async () => {
+      expect(await refusal(vol({ ...ok, o: o(`${S}/.Bases/${KEY}/link`) }))).toBe('overlay: DriverOpts.o')
+      const linked = fakeHost({ sandboxPath: p => (p.includes('/system/etc/work') ? 'symlink' : 'ok') })
+      expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_system_etc`, Labels: labels, DriverOpts: ok }, linked))).toBe('overlay through a symlink: DriverOpts.o')
+      const unreadable = fakeHost({ sandboxPath: p => (p.includes('.Bases') ? 'unreadable' : 'ok') })
+      expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_system_etc`, Labels: labels, DriverOpts: ok }, unreadable))).toBe('overlay: DriverOpts.o')
+    })
+
+    it('refuses it when the host\'s path of opt/sandboxes is not known, or another project\'s', async () => {
+      expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_system_etc`, Labels: labels, DriverOpts: ok }, fakeHost({ hostSandboxesDir: async () => null })))).toBe('overlay: DriverOpts')
+      expect(await refusal(checkVolumeCreate({ Name: 'x', Labels: { 'com.docker.compose.project': 'nextcloud' }, DriverOpts: ok }, host))).toBe('whose: Labels.com.docker.compose.project')
+    })
   })
 
   it('a network: a sandbox\'s bridge, its addresses inside the pool', async () => {

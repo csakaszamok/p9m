@@ -431,8 +431,8 @@ wait_app "$(app "$SB_RAW")" "$FINAL" && pass "Its app answers" || fail "the app 
 pulls "$SB" "Brought back with --old-server-is-gone"
 
 
-# ---- 7. A VM sandbox (no Docker, where sysbox-vm can run): its whole disk is backed up, without the apt cache, and
-# restored in place
+# ---- 7. A VM sandbox (no Docker, where sysbox-vm can run): its whole disk is backed up (its system folders as their
+# upper folders over the shared base, a deleted file as its whiteout), without the apt cache, and restored in place
 
 if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-vm" and .missing == null)' >/dev/null; then
   info "7. A VM sandbox (sysbox-vm)..."
@@ -445,24 +445,31 @@ if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-v
   marked() { [ "$(docker exec "$VM" sh -c 'cat /etc/p9m-test /usr/local/share/p9m/test /var/lib/p9m/test /root/p9m-test' 2>/dev/null | sort -u)" = "$1" ]; }
   wait_for 180 "the VM sandbox's systemd did not start" vm_up
   mark first
+  # A file of the image deleted: a whiteout in /usr's upper folder, which the backup keeps
+  docker exec "$VM" rm /usr/bin/which
   docker exec "$VM" sh -c 'mkdir -p /var/cache/apt/archives /var/log/journal && head -c 1048576 /dev/zero > /var/cache/apt/archives/p9m-test.deb'
   [ "$(call PUT "/sandboxes/$VM/backups" '{"enabled":true,"cron":"0 3 * * *","time_zone":"UTC"}')" = 200 ] || fail "turning the VM's backups on: $(body)"
   RESULT=$(back_up "$VM"); [ "$RESULT" = ok ] && pass "The VM sandbox is backed up" || fail "VM backup: $(bk "$VM" | jq -c .last)"
   VM_FIRST=$(newest "$VM")
   restic_ ls --json "$VM_FIRST" > "$TMP/vm-ls" || fail "restic ls of the VM's backup"
-  for p in /data/sandbox_etc/p9m-test /data/sandbox_usr/local/share/p9m/test /data/sandbox_var/lib/p9m/test /data/sandbox_root/p9m-test; do
+  for p in /data/system_etc/p9m-test /data/system_usr/local/share/p9m/test /data/system_var/lib/p9m/test /data/sandbox_root/p9m-test; do
     grep -q "\"path\":\"$p\"" "$TMP/vm-ls" || fail "$p is not in the VM's backup"
   done
   pass "...with /etc, /usr, /var and /root"
-  ! grep -q '"path":"/data/sandbox_var/cache/apt/archives/p9m-test.deb"' "$TMP/vm-ls" && pass "...without the apt cache" || fail "the apt cache is in the backup"
+  grep '"path":"/data/system_usr/bin/which"' "$TMP/vm-ls" | grep -q '"type":"chardev"' && pass "...with the deleted /usr/bin/which as its whiteout" || fail "no whiteout of /usr/bin/which in the backup"
+  ! grep -q '"path":"/data/system_usr/bin/bash"' "$TMP/vm-ls" && pass "...and not the image's own files (the base is not in it)" || fail "the base's /usr/bin/bash is in the backup"
+  ! grep -q '"path":"/data/system_var/cache/apt/archives/p9m-test.deb"' "$TMP/vm-ls" && pass "...without the apt cache" || fail "the apt cache is in the backup"
   # Only the contents are left out: journald keeps a journal only in a /var/log/journal that is there
-  grep -q '"path":"/data/sandbox_var/log/journal"' "$TMP/vm-ls" && pass "...with the journal's folder" || fail "/var/log/journal itself is not in the backup"
+  grep -q '"path":"/data/system_var/log/journal"' "$TMP/vm-ls" && pass "...with the journal's folder" || fail "/var/log/journal itself is not in the backup"
   wait_for 180 "the VM did not start again after its backup" vm_up
   mark later
+  docker exec "$VM" sh -c 'echo "#!/bin/sh" > /usr/bin/which'
   RESULT=$(restore "$VM" "{\"in_place\":true,\"confirm\":\"$VM_RAW\"}" "$VM_FIRST"); [ "$RESULT" = ok ] || fail "VM restore in place: $(bk "$VM" | jq -c .last_restore)"
   [ "$(status "$VM")" = running ] || start "$VM"
   wait_for 180 "the restored VM did not start" vm_up
   marked first && pass "Restored in place: /etc, /usr, /var and /root are as at the backup" || fail "after the restore: $(docker exec "$VM" sh -c 'cat /etc/p9m-test /usr/local/share/p9m/test /var/lib/p9m/test /root/p9m-test' 2>&1 | paste -sd ' ')"
+  docker exec "$VM" test ! -e /usr/bin/which && pass "...and /usr/bin/which is deleted again" || fail "/usr/bin/which is back after the restore"
+  [ "$(docker exec "$VM" stat -c %u:%g /etc/shadow /usr/bin/passwd | sort -u)" = 0:0 ] && [ "$(docker exec "$VM" stat -c %a /usr/bin/passwd)" = 4755 ] && pass "...owned by root inside, setuid kept" || fail "owners after the restore: $(docker exec "$VM" stat -c '%u:%g %a %n' /etc/shadow /usr/bin/passwd | paste -sd ' ')"
   [ "$(docker exec "$VM" cat /proc/1/comm)" = systemd ] && pass "...and systemd runs it" || fail "PID 1 after the restore: $(docker exec "$VM" cat /proc/1/comm)"
   del "$VM"
 fi

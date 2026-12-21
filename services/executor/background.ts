@@ -17,6 +17,7 @@ import { directSocketWarning, ownSocketWarning, projectContainers } from '../soc
 import { migrateVhostTimeout } from '../uploadTimeoutMigration'
 import { startUsageSampler } from '../usageSampler'
 import { systemCaller } from './index'
+import { cleanUnusedBases } from './systemBase'
 
 /** The migrations, in this order: each one's failure is logged, and the next goes on. */
 function migrate(): Promise<unknown> {
@@ -76,5 +77,7 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
   { const left = leftoverDindWarning(leftoverDindSandboxes()); if (left) console.warn(left) }
   sayRuntime()
   startRegistryGc()
+  // Bases of sysbox-vm system folders that no sandbox uses since an earlier Purgatorium (each removal cleans up too)
+  try { cleanUnusedBases() } catch (err) { console.error('[base] clean-up failed:', err instanceof Error ? err.message : err) }
   recoverBackups(() => o.egressReady.then(migrate)).catch(err => console.error('[backup] recovery failed:', err)).then(() => startBackupScheduler())
 }

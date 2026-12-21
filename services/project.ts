@@ -25,7 +25,8 @@ export const VM_VAR_CACHES = ['./cache/apt/*', './tmp/*', './log/journal/*']
 /** What an archive leaves out of a sandbox's volume (tar --exclude, relative to the volume), by its name. */
 export function volumeExcludes(volume: string): string[] {
   if (volume.endsWith('_docker_data')) return SECRETS_IN_DOCKER_DATA
-  if (volume.endsWith('_sandbox_var')) return VM_VAR_CACHES
+  // sysbox-vm's /var: a named volume (sandboxes made before the overlays) or an overlay over its base
+  if (volume.endsWith('_sandbox_var') || volume.endsWith('_system_var')) return VM_VAR_CACHES
   return []
 }
 

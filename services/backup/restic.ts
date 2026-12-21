@@ -7,6 +7,7 @@ import { ownMountSource, resolveHostSandboxesDir } from '../docker'
 import { HOLD_FILE } from '../hold'
 import { LOCK_FILE } from '../lock'
 import { sandboxDir, sandboxesDir } from '../sandboxPaths'
+import { SYSTEM_FOLDER } from '../executor/systemBase'
 import type { BackupConfig } from './config'
 
 /**
@@ -72,7 +73,7 @@ const MAX_FILE = 1024 * 1024
 const SECRETS = '/data/docker_data/volumes/claude_secrets'
 // A VM sandbox's apt cache, /var/tmp and journal (its sandbox_var volume): rebuilt or not needed, often large. Their
 // contents only: the folders stay (journald keeps a journal only in a /var/log/journal that is there)
-const VM_CACHES = ['/data/sandbox_var/cache/apt/*', '/data/sandbox_var/tmp/*', '/data/sandbox_var/log/journal/*']
+const VM_CACHES = ['sandbox_var', 'system_var'].flatMap(v => [`/data/${v}/cache/apt/*`, `/data/${v}/tmp/*`, `/data/${v}/log/journal/*`])
 
 const UNREACHABLE = /unable to open (config file|repository)|returned error, retrying|dial tcp|no such host|no route to host|connection (refused|reset|timed out)|i\/o timeout|TLS handshake|bind source path does not exist/i
 
@@ -259,10 +260,29 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
   const shell = (script: string, mounts: string[], signal?: AbortSignal) =>
     container(['--network', 'none', ...mounts, '--entrypoint', 'sh', RESTIC_IMAGE, '-ec', script], undefined, signal)
 
-  /** Docker makes a volume it is told to mount and cannot find: an empty one would be backed up, or left over. */
-  async function volumesExist(volumes: string[]): Promise<void> {
+  /**
+   * Docker makes a volume it is told to mount and cannot find: an empty one would be backed up, or left over. Returns
+   * the overlay volumes among them (a sysbox-vm sandbox's system folders, services/executor/systemBase.ts).
+   */
+  async function volumesExist(volumes: string[]): Promise<Set<string>> {
     const r = await exec(['volume', 'inspect', ...volumes])
     if (r.code !== 0) throw new ResticError('other', `A volume is missing: ${lastWords(r.stderr)}`)
+    const list: unknown = (() => { try { return JSON.parse(r.stdout) } catch { return [] } })()
+    return new Set((Array.isArray(list) ? list : []).filter(v => v?.Options?.type === 'overlay' && typeof v.Name === 'string').map(v => v.Name as string))
+  }
+
+  /**
+   * How a volume is mounted at /data/<suffix>: by its name, or for an overlay its upper folder in the sandbox's directory
+   * (the sandbox's own changes, with the overlay's whiteouts, attributes and owners), never the whole folder over the
+   * shared base. Not from the volume's options: from where the sandbox's directory is.
+   */
+  async function mountOf(sandbox: string, volume: string, suffix: string, overlay: boolean, readOnly: boolean): Promise<string[]> {
+    if (!overlay) return ['-v', `${volume}:/data/${suffix}${readOnly ? ':ro' : ''}`]
+    const dir = sandboxDir(sandbox)
+    const folder = /^system_([a-z]{1,16})$/.exec(suffix)?.[1]
+    if (!dir || !folder) throw new ResticError('other', `Not a system folder of ${sandbox}: ${volume}`)
+    const upper = `${await resolveHostSandboxesDir()}${dir.slice(sandboxesDir().length)}/${SYSTEM_FOLDER}/${folder}/upper`
+    return ['--mount', `type=bind,src=${upper},dst=/data/${suffix}${readOnly ? ',readonly' : ''}`]
   }
 
   /** What a backup has at this path: a folder comes with what is in it. */
@@ -297,13 +317,13 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
       const dir = sandboxDir(sandbox)
       if (!dir) throw new ResticError('other', `Sandbox not found: ${sandbox}`)
       if (!volumes.length) throw new ResticError('other', `${sandbox} has no volumes`)
-      const mounts = volumes.flatMap(v => {
-        if (!v.startsWith(`${sandbox}_`)) throw new ResticError('other', `Not a volume of ${sandbox}: ${v}`)
-        return ['-v', `${v}:/data/${suffixId(v.slice(sandbox.length + 1))}:ro`]
-      })
+      for (const v of volumes) if (!v.startsWith(`${sandbox}_`)) throw new ResticError('other', `Not a volume of ${sandbox}: ${v}`)
+      // The upper folders are backed up as their volumes: not a second time with the directory
       const command = ['backup', '--json', '--quiet', '--host', hostId(backupId), ...tags.flatMap(t => ['--tag', tagOf(t)]),
-        '--exclude', SECRETS, ...VM_CACHES.flatMap(c => ['--exclude', c]), '--exclude', '/data/_config/ssh-host-keys', '--exclude', `/data/_config/${HOLD_FILE}`, '--exclude', `/data/_config/${LOCK_FILE}`, '/data']
-      await volumesExist(volumes)
+        '--exclude', SECRETS, ...VM_CACHES.flatMap(c => ['--exclude', c]), '--exclude', '/data/_config/ssh-host-keys', '--exclude', `/data/_config/${HOLD_FILE}`, '--exclude', `/data/_config/${LOCK_FILE}`, '--exclude', `/data/_config/${SYSTEM_FOLDER}`, '/data']
+      const overlays = await volumesExist(volumes)
+      const mounts: string[] = []
+      for (const v of volumes) mounts.push(...await mountOf(sandbox, v, suffixId(v.slice(sandbox.length + 1)), overlays.has(v), true))
       const config = `${await resolveHostSandboxesDir()}${dir.slice(sandboxesDir().length)}`
       // SYS_ADMIN: the overlay layers of a sandbox's Docker have trusted.* attributes
       const r = await run(command, ['--cap-add', 'SYS_ADMIN', ...mounts, '--mount', `type=bind,src=${config},dst=/data/_config,readonly`], signal)
@@ -333,10 +353,13 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
     async restoreVolume({ snapshot, suffix, volume, signal }) {
       const path = `/data/${suffixId(suffix)}`
       snapshotId(snapshot)
-      await volumesExist([volume])
+      const overlay = (await volumesExist([volume])).has(volume)
       // /data, not the volume's own folder: what is listed there is up to the sandbox
       if (!(await list(snapshot, '/data', signal)).some(n => n.path === path)) throw new ResticError('other', `This backup has no ${suffix}`)
-      const mount = ['-v', `${volume}:${path}`]
+      // An overlay's upper folder: loaded while its volume is not mounted (load takes the containers down first)
+      if (overlay && !volume.endsWith(`_${suffix}`)) throw new ResticError('other', `Not the volume of ${suffix}: ${volume}`)
+      const sandbox = overlay ? volume.slice(0, -suffix.length - 1) : ''
+      const mount = await mountOf(sandbox, volume, suffix, overlay, false)
       checked(await shell(emptyScript(suffix), mount, signal), signal)
       const loaded = await run(['restore', snapshot, '--target', '/', '--include', path], ['--cap-add', 'SYS_ADMIN', ...mount], signal)
       // Also after a failed or aborted one

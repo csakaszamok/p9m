@@ -341,6 +341,8 @@ async function allowedVolume(name: string, host: Host, at: string): Promise<void
 }
 
 const DOCKER_SOCKET = /(^|\/)docker\.sock$/
+/** The host's id ranges: world-readable there, read-only here */
+const SUBID_FILES = ['/etc/subuid', '/etc/subgid']
 
 async function allowedBind(source: unknown, readOnly: boolean, host: Host, at: string): Promise<void> {
   const p = hostPath(source)
@@ -355,6 +357,8 @@ async function allowedBind(source: unknown, readOnly: boolean, host: Host, at: s
   if (host.backupFolder && p === hostPath(host.backupFolder)) return
   if (readOnly && p === await host.backupSshDir()) return
   if (readOnly && (await host.runtimeBinaries()).includes(p)) return
+  // Sysbox's id range, for the base of a sysbox-vm sandbox's system folders (services/executor/systemBase.ts)
+  if (readOnly && SUBID_FILES.includes(p)) return
   throw new Refused('bind', at)
 }
 
@@ -491,10 +495,45 @@ export const sameWords = (words: unknown, cmd: string[]): boolean =>
 export const checkUpdate = (body: unknown): Promise<Obj> =>
   read(body, { NanoCpus: any, CpuQuota: any, CpuPeriod: any, Memory: any, MemorySwap: any }, '')
 
+/**
+ * opt/sandboxes/.Bases: the image's system folders that sysbox-vm sandboxes share, read-only, one copy per image digest
+ * and Sysbox id range (services/executor/systemBase.ts). No owner's folder can have this name (ownerDirName lowers it).
+ */
+export const BASES_DIR = '.Bases'
+/** A base's folder name: sha256.<image digest>.<uid offset>.<gid offset> */
+export const BASE_KEY = /^sha256\.[0-9a-f]{64}\.\d{1,10}\.\d{1,10}$/
+const SYSTEM_DIR = /^[a-z]{1,16}$/
+
+/**
+ * The one shape of a volume with options: a sysbox-vm system folder, an overlay of a base's folder (read only) with
+ * the sandbox's own upper and work folders in its own directory, <sandboxes>/<owner>/<project>/system/<dir>/. Any other
+ * option (a bind of the host's /, an nfs share, a second lower folder) is refused, and so is a symlink on any path.
+ */
+async function overlayOptions(v: unknown, name: unknown, project: string, host: Host, at: string): Promise<Obj> {
+  if (!isObj(v) || Object.keys(v).sort().join() !== 'device,o,type' || v.type !== 'overlay' || v.device !== 'overlay' || typeof v.o !== 'string') throw new Refused('overlay', at)
+  const sandboxes = await host.hostSandboxesDir()
+  if (!sandboxes || /[,:=]/.test(sandboxes)) throw new Refused('overlay', at)
+  const m = /^lowerdir=([^,:=]+),upperdir=([^,:=]+),workdir=([^,:=]+)$/.exec(v.o)
+  if (!m) throw new Refused('overlay', `${at}.o`)
+  const [lower, upper, work] = m.slice(1).map(hostPath)
+  const base = lower && inside(lower, `${sandboxes}/${BASES_DIR}`) ? lower.slice(sandboxes.length + BASES_DIR.length + 2).split('/') : []
+  const dir = base[1]
+  if (base.length !== 2 || !BASE_KEY.test(base[0]) || !SYSTEM_DIR.test(dir)) throw new Refused('overlay', `${at}.o`)
+  const own = upper && inside(upper, sandboxes) ? upper.slice(sandboxes.length + 1).split('/') : []
+  if (own.length !== 5 || own[1] !== project || own[2] !== 'system' || own[3] !== dir || own[4] !== 'upper' || hostPath(`/${own[0]}`) === null) throw new Refused('overlay', `${at}.o`)
+  if (work !== `${sandboxes}/${own[0]}/${project}/system/${dir}/work` || name !== `${project}_system_${dir}`) throw new Refused('overlay', `${at}.o`)
+  for (const p of [lower!, upper!, work]) {
+    const found = host.sandboxPath(p, sandboxes)
+    if (found !== 'ok') throw new Refused(found === 'symlink' ? 'overlay through a symlink' : 'overlay', `${at}.o`)
+  }
+  return { type: 'overlay', device: 'overlay', o: v.o }
+}
+
 export async function checkVolumeCreate(body: unknown, host: Host): Promise<Obj> {
-  const kept = await read(body, { Name: any, Labels: any, Driver: oneOf('local') }, '')
+  const kept = await read(body, { Name: any, Labels: any, Driver: oneOf('local'), DriverOpts: v => (isEmpty(v) ? undefined : v) }, '')
   const labels = isObj(kept.Labels) ? kept.Labels as Labels : {}
   if (typeof kept.Name !== 'string' || labels[PROJECT] === undefined || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
+  if (kept.DriverOpts !== undefined) kept.DriverOpts = await overlayOptions(kept.DriverOpts, kept.Name, labels[PROJECT], host, 'DriverOpts')
   return kept
 }
 

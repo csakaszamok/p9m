@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A VM sandbox (the sysbox-vm runtime, no Docker): made with the empty template only; systemd runs it, it has no
 # Docker; root gets in over SSH; a package installed and a systemd service it runs; the ports declared for it get an
-# app address (and a TCP address only for a tcp port); asleep, a visit wakes it and its service answers again; moved to
+# app address (and a TCP address only for a tcp port); its system folders are overlays over the image's shared base,
+# small, root's inside, and what was installed or deleted survives its container made anew; asleep, a visit wakes it and its service answers again; moved to
 # a newer image by the image migration, it keeps what was installed; the Docker routes refuse it; deleted, it is
 # archived with its whole disk (without the apt cache) and leaves no volume behind. Its backups: tests/backup.sh.
 # Against a running stack on a host with sysbox (sysbox.yml starts one), from the root of its checkout.
@@ -82,6 +83,25 @@ EOF
 systemctl daemon-reload && systemctl enable --now web.service' || fail "web.service"
 pass "python3 installed, web.service enabled and started"
 
+# 3b. The system folders: overlays over the image's base, the sandbox's own changes in its directory
+# (docs/sysbox-vm-system-folders.md); a package installed and a file of the image deleted survive the container made
+# anew, as after a deep sleep
+in_p9m() { docker compose exec -T p9m sh -c "d=\$(ls -d /opt/sandboxes/*/$full); $1"; }
+for v in etc usr var opt; do
+  [ "$(docker volume inspect -f '{{.Options.type}}' "${full}_system_$v")" = overlay ] || fail "${full}_system_$v is not an overlay: $(docker volume inspect "${full}_system_$v")"
+done
+upper_kb=$(in_p9m 'du -sk "$d/system" | cut -f1')
+[ "$upper_kb" -lt 150000 ] && pass "/etc, /usr, /var and /opt are overlays; the sandbox's own changes take ${upper_kb} KiB" || fail "its upper folders take ${upper_kb} KiB"
+[ "$(sbx "$full" stat -c %u:%g /etc/shadow /usr/bin/passwd | sort -u)" = 0:0 ] && [ "$(sbx "$full" stat -c %a /usr/bin/passwd)" = 4755 ] \
+  && pass "...owned by root inside, setuid kept" || fail "owners inside: $(sbx "$full" stat -c '%u:%g %a %n' /etc/shadow /usr/bin/passwd | paste -sd ' ')"
+sbx "$full" rm /usr/bin/which
+in_p9m 'docker compose -f "$d/docker-compose.yml" down' >/dev/null 2>&1 || fail "compose down of $full"
+api -X POST "$API/sandboxes/$full/start" >/dev/null || fail "start after its containers were removed"
+boot_end=$((SECONDS + 177))
+wait_for 180 "systemd finished starting in the container made anew" booted_or_tell
+sbx "$full" sh -c 'command -v python3' >/dev/null && sbx "$full" test ! -e /usr/bin/which && [ "$(sbx "$full" systemctl is-active web.service)" = active ] \
+  && pass "Made anew: python3 and web.service are there, the deleted /usr/bin/which stays deleted" || fail "after the container was made anew: $(sbx "$full" sh -c 'ls -l /usr/bin/which; command -v python3' 2>&1 | paste -sd ' ')"
+
 # 4. A declared port gets an address
 [ "$(call PUT "/sandboxes/$full/ports" '{"ports":[{"port":8080,"name":"web","type":"http","access":"public"}]}')" = 200 ] || fail "PUT ports: $(body)"
 [ "$(jq -r .applied "$TMP/body")" = true ] && pass "PUT ports: applied" || fail "not applied: $(body)"
@@ -144,16 +164,20 @@ ARCHIVE=$(jq -r '.archive // empty' "$TMP/body")
 [ -n "$ARCHIVE" ] || fail "no archive in the answer: $(body)"
 LOCAL="opt/archive/${ARCHIVE#/opt/archive/}"
 # Run as root (sudo -E, as archive.sh): the archive under opt/ is root's
-for v in etc usr var opt root home srv; do
-  test -s "$LOCAL/volumes/${full}_sandbox_$v.tar.gz" || fail "no sandbox_$v in the archive"
+for v in system_etc system_usr system_var system_opt sandbox_root sandbox_home sandbox_srv; do
+  test -s "$LOCAL/volumes/${full}_$v.tar.gz" || fail "no $v in the archive"
 done
+# Its system folders whole, through the overlay: the image's own files too
+usr_list=$(tar -tzf "$LOCAL/volumes/${full}_system_usr.tar.gz") || fail "cannot list the archived system_usr"
+grep -qx '\./bin/bash' <<<"$usr_list" && pass "...its /usr whole, the base's files with it" || fail "the archived /usr has no bin/bash"
+test ! -e "$LOCAL/config/system" && pass "...and not its upper folders in the config" || fail "the archive's config has the upper folders"
 pass "Archived to $ARCHIVE with its whole disk"
 # Listed first, then searched: grep -q leaving early would end tar with SIGPIPE, which pipefail counts
-var_list=$(tar -tzf "$LOCAL/volumes/${full}_sandbox_var.tar.gz") || fail "cannot list the archived sandbox_var"
-etc_list=$(tar -tzf "$LOCAL/volumes/${full}_sandbox_etc.tar.gz") || fail "cannot list the archived sandbox_etc"
+var_list=$(tar -tzf "$LOCAL/volumes/${full}_system_var.tar.gz") || fail "cannot list the archived system_var"
+etc_list=$(tar -tzf "$LOCAL/volumes/${full}_system_etc.tar.gz") || fail "cannot list the archived system_etc"
 grep -q 'cache/apt/archives/p9m-test.deb' <<<"$var_list" && fail "the apt cache is in the archive"
 grep -qx '\./log/journal/\?' <<<"$var_list" || fail "the archive has no /var/log/journal folder (only its contents are left out)"
-grep -q 'systemd/system/web.service' <<<"$etc_list" && pass "...its web.service unit in sandbox_etc, without the apt cache" || fail "no web.service in the archived /etc"
+grep -q 'systemd/system/web.service' <<<"$etc_list" && pass "...its web.service unit in system_etc, without the apt cache" || fail "no web.service in the archived /etc"
 left=$(docker volume ls -q --filter "label=com.docker.compose.project=$full")
 [ -z "$left" ] && pass "No volume of $full is left" || fail "volumes left: $left"
 full=

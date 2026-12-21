@@ -33,7 +33,7 @@ const VM_VAR_CACHES = ['./cache/apt/*', './tmp/*', './log/journal/*']
 /** What a copy leaves out of a volume, by its suffix (as services/project.ts volumeExcludes) */
 export function volumeExcludes(suffix) {
   if (suffix === 'docker_data') return SECRETS_IN_DOCKER_DATA
-  if (suffix === 'sandbox_var') return VM_VAR_CACHES
+  if (suffix === 'sandbox_var' || suffix === 'system_var') return VM_VAR_CACHES
   return []
 }
 
