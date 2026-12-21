@@ -18,7 +18,7 @@ import { listRuntimes } from '../runtimeLoader'
 import { sandboxService } from '../sandbox'
 import { systemCaller } from '../executor'
 import { createSandboxRequest } from '../sandboxCreate'
-import { readSandboxFile } from '../sandboxFs'
+import { readSandboxFile, readSandboxFileIfAny } from '../sandboxFs'
 import { sandboxDir } from '../sandboxPaths'
 import { cappedSleepDefault, normalizeDeepSleepAfter, normalizeIdleTimeout } from '../sleepSettings'
 import { listTemplates } from '../templateLoader'
@@ -174,8 +174,10 @@ const NAMED_SYSTEM_SUFFIX = /^sandbox_(etc|usr|var|opt)$/
  * volumes, as such a sandbox had. Nothing for a sandbox without system folders of its own.
  */
 export async function matchSystemFolders(name: string, snapshot: string, backupVolumes: string[], d: Pick<RestoreDeps, 'down' | 'restic' | 'volumes'>, signal: AbortSignal): Promise<void> {
+  // From its pin, not from its volumes: a repin that failed half way has removed them, and a retry must still make them
   const own = (await d.volumes(name)).map(v => v.slice(name.length + 1))
-  if (!own.some(s => OVERLAY_SUFFIX.test(s))) return
+  const dir = sandboxDir(name)
+  if (!own.some(s => OVERLAY_SUFFIX.test(s)) && !(dir && pinOf(readSandboxFileIfAny(dir, BASE_FILE)))) return
   if (backupVolumes.some(s => OVERLAY_SUFFIX.test(s))) {
     const pin = pinOf(await orAbort(d.restic.readConfig(snapshot, BASE_FILE, signal), signal, 0))
     if (!pin) throw new Error(`This backup does not say which base its system folders are on (${BASE_FILE})`)
