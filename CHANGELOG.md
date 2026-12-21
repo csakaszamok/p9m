@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Fixed
+
+- **Creating a sandbox took much longer than it should through the Docker filter** (a VM sandbox ~30 s, of which ~20 s were the filter's own lookups): for each volume, network and container of the new sandbox, the filter asked Docker for the project's whole container list again, one after another. A project's list is now kept for 2 seconds and shared by the calls that ask at the same moment. The filter's log names any check that takes longer than half a second (`slow check p9m ...`).
+
 ## [0.23.6] - 2026-12-21
 
 Upgrading from 0.23.5: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.6/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.6`), then `docker compose pull && docker compose up -d`. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew. From 0.23.4 or older: read 0.23.5's note too.
