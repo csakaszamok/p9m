@@ -67,3 +67,26 @@ describe("the executor's egress ranges", () => {
     expect(persistedRangesStore(file).get()).toMatchObject({ closed: true })
   })
 })
+
+describe('review #2234: the upgrade step', () => {
+  it('a file there that cannot be read stops it (said by name), after the others are copied; one not there is no problem', () => {
+    const { from, to } = data()
+    fs.rmSync(path.join(from, 'registry-gc.json'))
+    const stat = (f: string) => {
+      if (f.endsWith('backup-upkeep.json')) throw Object.assign(new Error('denied'), { code: 'EACCES' })
+      return fs.statSync(f)
+    }
+    expect(() => moveExecutorData({ from, to, log: quiet, stat })).toThrow(/backup-upkeep\.json \(EACCES\)/)
+    expect(fs.existsSync(path.join(to, 'backup-repositories.json'))).toBe(true)
+    expect(fs.existsSync(path.join(to, 'registry-gc.json'))).toBe(false)
+  })
+  it('reads data/ at LEGACY_DATA_DIR (the one-shot p9m-executor-data mounts it there)', () => {
+    const { from } = data()
+    const to = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-exec-'))
+    const old = process.env.LEGACY_DATA_DIR
+    process.env.LEGACY_DATA_DIR = from
+    try { expect(moveExecutorData({ to, log: quiet }).copied).toEqual([...MOVED_FILES]) } finally {
+      if (old === undefined) delete process.env.LEGACY_DATA_DIR; else process.env.LEGACY_DATA_DIR = old
+    }
+  })
+})

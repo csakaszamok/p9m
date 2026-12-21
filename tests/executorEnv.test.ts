@@ -17,6 +17,7 @@ const INTERNAL_ENV: Record<string, string> = {
   SANDBOXES_DIR: '/opt/sandboxes',
   ARCHIVE_DIR: '/opt/archive',
   EXECUTOR_DATA_DIR: '/app/data/executor',
+  LEGACY_DATA_DIR: 'given to the one-shot p9m-executor-data, not to the executor (services/executor/data.ts)',
   EXECUTOR_SOCKET: '/run/p9m-executor/executor.sock',
   BACKUPS_DELETED_FILE: 'data/executor/backups-deleted.json',
   BACKUP_REPOSITORIES_FILE: 'data/executor/backup-repositories.json',

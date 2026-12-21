@@ -201,7 +201,8 @@ export interface ExecutorOps {
 
   // The audit log
   /** The executor's audit events after the cursor, as written in its log; gap: some were missed (another start, or older than kept) */
-  'audit.drain': { in: { after: AuditCursor }; out: AuditCursor & { events: AuditEvent[]; gap?: true } }
+  /** seqs: each event's place in the executor's journal (a cursor), not the event's own seq in its log */
+  'audit.drain': { in: { after: AuditCursor }; out: AuditCursor & { events: AuditEvent[]; seqs: number[]; gap?: true } }
   'audit.event': { in: { event: EventInput }; out: void }
 }
 

@@ -142,3 +142,96 @@ describe('the log with request ids', () => {
     expect(verifyAudit(dir)).toMatchObject({ ok: true, events: 2 })
   })
 })
+
+describe('review #2234: the drain keeps only what was written', () => {
+  // A fake executor's drain answer, and a web log that fails the writes failAt names (1-based)
+  const answer = (boot: string, from: number, count: number, gap = false) => ({
+    boot, seq: from + count - 1, events: Array.from({ length: count }, () => pruned()), seqs: Array.from({ length: count }, (_, i) => from + i), ...(gap ? { gap: true as const } : {}),
+  })
+  function failingLog(failAt: number[]) {
+    const written: EventInput[] = []
+    let calls = 0
+    setAuditWriterForTests({ record: async e => (failAt.includes(++calls) ? null : (written.push(e), { ...e, v: 1, seq: written.length, at: '', prev: '', hash: '' })), head: () => ({ seq: 0, hash: '' }), idle: async () => {} } as AuditWriter)
+    return written
+  }
+  const fake = (a: unknown) => ({ call: vi.fn(async () => a) }) as never
+
+  it('an event in the middle that could not be written: the cursor stops before it, and it is drained again', async () => {
+    const cursor = path.join(tmp(), 'cursor.json')
+    fs.writeFileSync(cursor, JSON.stringify({ boot: 'b1', seq: 9 }))
+    const written = failingLog([3])
+    await expect(drainOnce(fake(answer('b1', 10, 5)), cursor)).rejects.toThrow(/could not write the executor's event 12/)
+    expect(written.map(e => e.detail?.executor_seq)).toHaveLength(2)
+    expect(JSON.parse(fs.readFileSync(cursor, 'utf8'))).toEqual({ boot: 'b1', seq: 11 })
+  })
+  it('the mark of a gap that could not be written: nothing moves', async () => {
+    const cursor = path.join(tmp(), 'cursor.json')
+    fs.writeFileSync(cursor, JSON.stringify({ boot: 'old', seq: 4 }))
+    const written = failingLog([1])
+    await expect(drainOnce(fake(answer('b2', 1, 3, true)), cursor)).rejects.toThrow(/mark of a gap/)
+    expect(written).toEqual([])
+    expect(JSON.parse(fs.readFileSync(cursor, 'utf8'))).toEqual({ boot: 'old', seq: 4 })
+  })
+  it('past a gap that was marked, the first event not written: kept just before it, of the new start (no second mark)', async () => {
+    const cursor = path.join(tmp(), 'cursor.json')
+    fs.writeFileSync(cursor, JSON.stringify({ boot: 'old', seq: 4 }))
+    failingLog([2])
+    await expect(drainOnce(fake(answer('b2', 1, 3, true)), cursor)).rejects.toThrow()
+    expect(JSON.parse(fs.readFileSync(cursor, 'utf8'))).toEqual({ boot: 'b2', seq: 0 })
+  })
+  it('with the log off nothing is waited for: the cursor moves', async () => {
+    vi.stubEnv('AUDIT_LOG', 'off')
+    const cursor = path.join(tmp(), 'cursor.json')
+    expect(await drainOnce(fake(answer('b1', 1, 2)), cursor)).toBe(true)
+    expect(JSON.parse(fs.readFileSync(cursor, 'utf8'))).toEqual({ boot: 'b1', seq: 2 })
+  })
+  it('no cursor yet is a first drain; a damaged one is said in the log (with what it was)', async () => {
+    const dir = tmp()
+    const written = webLog()
+    await drainOnce(fake(answer('b1', 1, 1)), path.join(dir, 'none.json'))
+    expect(written.map(e => e.action)).toEqual(['backup.pruned'])
+    const damaged = path.join(dir, 'damaged.json')
+    fs.writeFileSync(damaged, '{"boot":')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await drainOnce(fake(answer('b1', 1, 1)), damaged)
+    expect(written.at(-2)).toMatchObject({ action: 'audit.executor_gap', detail: { cursor: 'damaged', boot: 'b1' } })
+    expect(JSON.parse(fs.readFileSync(damaged, 'utf8'))).toEqual({ boot: 'b1', seq: 1 })
+  })
+  it("the drain answer gives each event's journal place, apart from the event's own seq", async () => {
+    const dir = tmp()
+    vi.stubEnv('AUDIT_DIR', path.join(dir, 'executor-audit'))
+    const ex = startExecutorAudit({ dir: path.join(dir, 'journal') })
+    closers.push(() => ex.stop())
+    for (let i = 0; i < 3; i++) await recordEvent({ action: 'backup.pruned', outcome: 'ok', channel: 'system', actor: { sub: 'system' } })
+    const a = await ex.ops['audit.drain']({ sub: 'system', role: 'system', via: 'system', task: 'audit' } as never, { after: { boot: ex.journal.boot, seq: 1 } })
+    expect(a.seqs).toEqual([2, 3])
+    expect(a.events).toHaveLength(2)
+  })
+})
+
+describe('review #2234: a new executor start is told the firewall again', () => {
+  it('once per start, after its drain; a failure is asked again at the next drain', async () => {
+    vi.useFakeTimers()
+    try {
+      const { startExecutorDrain } = await import('../../../services/executor/drain')
+      webLog()
+      const cursor = path.join(tmp(), 'cursor.json')
+      let boot = 'b1'
+      const exec = { call: vi.fn(async () => ({ boot, seq: 0, events: [], seqs: [] })) } as never
+      const told: string[] = []
+      let fail = false
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const stop = startExecutorDrain(exec, { everyMs: 1000, file: cursor, onBoot: async b => { if (fail) throw new Error('not yet'); told.push(b) } })
+      closers.push(stop)
+      await vi.advanceTimersByTimeAsync(10)
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(told).toEqual(['b1'])
+      boot = 'b2'; fail = true
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(told).toEqual(['b1'])
+      fail = false
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(told).toEqual(['b1', 'b2'])
+    } finally { vi.useRealTimers() }
+  })
+})

@@ -12,7 +12,7 @@ Upgrading: download this release's `docker-compose.yml` (it adds the `p9m-execut
 
 ### Changed
 
-- **The executor's files are in `data/executor`**, copied there from `data/` at its first start (the originals stay, for a rollback). The backup settings go to `p9m-executor` only.
+- **The executor's files are in `data/executor`**, copied there from `data/` by the one-shot `p9m-executor-data` before the executor starts (the originals stay, for a rollback; the executor never mounts `data/`). The backup settings go to `p9m-executor` only.
 - **The audit log has a `request` field**: the web request's id, in the executor's events for that request too.
 - **The admin scripts run in `p9m-executor`** (`docker compose exec p9m-executor node /app/scripts/…`): copy, export and restore from backups ask the web over a socket that takes only their routes. Copies and exports are written to `data/executor/copies` and `data/executor/exports`.
 

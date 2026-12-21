@@ -44,8 +44,9 @@ const systemCallerCheck = object<{ sub: 'system'; role: 'system'; via: 'system';
   sub: oneOf('system'), role: oneOf('system'), via: oneOf('system'), task: oneOf(...SYSTEM_TASKS),
 })
 
+/** As a header carries it: JSON with every character past ASCII escaped (\uXXXX), which a header cannot hold raw */
 export function encodeCaller(c: Caller): string {
-  return JSON.stringify(c)
+  return JSON.stringify(c).replace(/[\u007f-\uffff]/g, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`)
 }
 
 /** The header as the server reads it: a caller of a known shape, or the rule it breaks (never its value) */

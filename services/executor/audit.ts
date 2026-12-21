@@ -79,7 +79,7 @@ export function startExecutorAudit(o: { dir: string; segmentBytes?: number; segm
     const events = 'gap' in read ? [] : read.events
     const last = events.at(-1)
     const seq = last ? last.seq : mine && !('gap' in read) ? after.seq : (journal.oldest()?.seq ?? journal.head().seq + 1) - 1
-    return { boot: journal.boot, seq, events: events.map(k => k.e), ...(gap ? { gap: true as const } : {}) }
+    return { boot: journal.boot, seq, events: events.map(k => k.e), seqs: events.map(k => k.seq), ...(gap ? { gap: true as const } : {}) }
   }
 
   // An admin's script reports its work (the admin only: checks.ts)

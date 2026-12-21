@@ -19,6 +19,10 @@ services:
       - ./package.json:/app/p9m/package.json:ro
       # services/audit imports it: an image built before it was there starts with it too
       - ./scripts/verify-audit.mjs:/app/scripts/verify-audit.mjs:ro
+  p9m-executor-data:
+    build: .
+    volumes:
+      - ./services:/app/services:ro
   p9m-executor:
     build: .
     environment:

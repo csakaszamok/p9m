@@ -5,7 +5,7 @@ import { filesMaxUpload } from '../sandboxFiles'
 import { recordCall, startExecutorAudit } from './audit'
 import { startExecutorBackground } from './background'
 import { checked } from './checks'
-import { executorFile, moveExecutorData } from './data'
+import { executorFile } from './data'
 import { createInProcessExecutor, inProcessOps } from './inProcess'
 import type { Handlers } from './inProcess'
 import type { Handler } from './ops'
@@ -21,9 +21,11 @@ import { EXECUTOR_SOCKET as socketPath } from './select'
 
 export interface Running { close(): Promise<void>; egressReady: Promise<void> }
 
-/** Starts it: its files, its audit log, the socket, then its background work (after the web's first egress.ready) */
+/**
+ * Starts it: its audit log, the socket, then its background work (after the web's egress.ready). Its files were copied
+ * from data/ before, by the one-shot p9m-executor-data (moveData.ts): it never mounts data/ itself.
+ */
 export async function startExecutor(o: { path?: string; background?: boolean } = {}): Promise<Running> {
-  moveExecutorData()
   // Its own log, apart from the web's
   process.env.AUDIT_DIR ??= executorFile('audit')
   startAudit()

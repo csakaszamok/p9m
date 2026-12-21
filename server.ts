@@ -17,7 +17,7 @@ import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, auditW
 import { egressActive, gatewayAddresses } from "./services/egress/gateways";
 import { expireEntries } from "./services/egress/actions";
 import { pingSyncAll } from "./services/egress/ping";
-import { startEgressServer } from "./services/egress/server";
+import { startEgressServer, announceToExecutor } from "./services/egress/server";
 import { flushSeen } from "./services/egress/seen";
 import { syncTlsConfig } from "./services/tlsConfig";
 import { raiseConnectTimeout } from "./services/outboundNet";
@@ -403,8 +403,9 @@ setInterval(() => { if (egressActive()) void expireEntries(); }, 20_000).unref()
 for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => { try { flushSeen(); } finally { process.exit(0); } });
 void executorKind.then(kind => {
   if (kind === "socket") {
-    // Its events, in this log too (the Audit page, AUDIT_SYSLOG); its background work is its own
-    startExecutorDrain(executor());
+    // Its events, in this log too (the Audit page, AUDIT_SYSLOG); its background work is its own. Each new start of it
+    // (an executor restarted alone) is told the ranges and the firewall's status again: its background work waits for them
+    startExecutorDrain(executor(), { onBoot: async () => { await egressReady; await announceToExecutor(); } });
     return;
   }
   // An old docker-compose.yml: the executor's own work here, as before: samplers, the registry's clean-up, the

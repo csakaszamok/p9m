@@ -28,12 +28,12 @@ describe("the executor's entry point", () => {
     expect(socketPath({ EXECUTOR_SOCKET: '/x/e.sock' })).toBe('/x/e.sock')
   })
 
-  it('copies its files, answers on its socket, keeps its own log, and checks every call', async () => {
+  it('leaves data/ alone (p9m-executor-data copies), answers on its socket, keeps its own log, and checks every call', async () => {
     const data = dataDir()
     fs.writeFileSync(path.join(data, 'registry-gc.json'), '{}')
     const at = testSocket()
     running = await startExecutor({ path: at, background: false })
-    expect(fs.existsSync(path.join(data, 'executor', 'registry-gc.json'))).toBe(true)
+    expect(fs.existsSync(path.join(data, 'executor', 'registry-gc.json'))).toBe(false)
     const exec = createSocketExecutor({ path: at })
     // audit.event is the admin's; a user is refused before any handler runs
     await exec.call(ADMIN, 'audit.event', { event: { action: 'backup.restore', outcome: 'ok', channel: 'api', actor: { sub: 'admin' } } })

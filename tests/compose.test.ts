@@ -187,6 +187,18 @@ describe('docker-compose.yml', () => {
       expect(ex.volumes).toContain('p9m_web:/run/p9m-web:ro')
       expect(Object.keys((compose as unknown as { volumes: Record<string, unknown> }).volumes)).toContain('p9m_web')
     })
+    it("the upgrade step: data/ read-only in a one-shot without network, the executor starts after it and never mounts data/", () => {
+      const once = services['p9m-executor-data']
+      expect(once.image).toBe(web.image)
+      expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/executor/moveData.ts'])
+      expect(once.volumes).toEqual(['./data:/app/legacy-data:ro', './data/executor:/app/data/executor'])
+      expect(once.environment).toEqual({ LEGACY_DATA_DIR: '/app/legacy-data' })
+      expect([once.network_mode, once.read_only, once.restart]).toEqual(['none', true, 'no'])
+      expect(once.cap_drop).toEqual(['ALL'])
+      expect(ex.depends_on?.['p9m-executor-data']?.condition).toBe('service_completed_successfully')
+      expect((ex.volumes ?? []).filter(v => v.startsWith('./data:') || v.startsWith('./data/:'))).toEqual([])
+      expect(mounting('./data:')).not.toContain('p9m-executor')
+    })
     it('the executor: the release image, no network, read-only root, three file capabilities, healthy once its socket answers', () => {
       expect(ex.image).toBe(web.image)
       expect(ex.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/executor/run.ts'])

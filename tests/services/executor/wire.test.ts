@@ -174,3 +174,16 @@ describe('review #2232 follow-ups', () => {
     expect((r as { rule: string }).rule).not.toContain('secret_name')
   })
 })
+
+describe('review #2234: the caller header', () => {
+  it('holds only ASCII, which Node takes in a header, and comes back the same, accents and emoji too', async () => {
+    const { validateHeaderValue } = await import('node:http')
+    for (const sub of ['ann@x.test', 'Kovács.Ödön@példa.hu', 'ő@x.test', '名前@x.test', 'a😀b@x.test']) {
+      const c = { sub, role: 'user', via: 'session' } as Caller
+      const h = encodeCaller(c)
+      expect(h, sub).toMatch(/^[\x20-\x7e]*$/)
+      expect(() => validateHeaderValue('x-p9m-principal', h)).not.toThrow()
+      expect(decodeCaller(h)).toEqual(c)
+    }
+  })
+})

@@ -16,18 +16,24 @@ const dataDirOf = (to: string) => path.dirname(to)
  * finds them as they were. Each copy is whole or not there (written aside, then renamed), with the original's mode and
  * time. What it copied.
  */
-export function moveExecutorData(o: { from?: string; to?: string; log?: (s: string) => void } = {}): { copied: string[] } {
+export function moveExecutorData(o: { from?: string; to?: string; log?: (s: string) => void; stat?: (f: string) => fs.Stats } = {}): { copied: string[] } {
   const to = o.to ?? executorDataDir()
-  const from = o.from ?? dataDirOf(to)
+  // docker-compose.yml's one-shot p9m-executor-data reads data/ at LEGACY_DATA_DIR (the executor itself never sees it)
+  const from = o.from ?? process.env.LEGACY_DATA_DIR ?? dataDirOf(to)
+  const stat = o.stat ?? fs.statSync
   const log = o.log ?? (s => console.log(s))
   fs.mkdirSync(to, { recursive: true, mode: 0o700 })
   fs.chmodSync(to, 0o700)
-  const copied: string[] = []
+  const copied: string[] = [], unreadable: string[] = []
   for (const f of MOVED_FILES) {
     const src = path.join(from, f), dst = path.join(to, f)
     let s: fs.Stats
-    try { s = fs.statSync(src) } catch { continue }
-    if (!s.isFile()) continue
+    // Not there: nothing to copy. There but not to be read: said, and the start fails below (no backup state left behind unseen)
+    try { s = stat(src) } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') unreadable.push(`${f} (${(err as NodeJS.ErrnoException).code ?? 'error'})`)
+      continue
+    }
+    if (!s.isFile()) { unreadable.push(`${f} (not a plain file)`); continue }
     let d: fs.Stats | null = null
     try { d = fs.statSync(dst) } catch { /* not copied yet */ }
     // A copied time can come out up to a millisecond short (utimes takes seconds as a float)
@@ -41,9 +47,10 @@ export function moveExecutorData(o: { from?: string; to?: string; log?: (s: stri
       copied.push(f)
     } catch (err) {
       fs.rmSync(tmp, { force: true })
-      log(`[executor] data/${f} was not copied to its folder: ${err instanceof Error ? err.message : err}`)
+      unreadable.push(`${f} (${err instanceof Error ? err.message : err})`)
     }
   }
   if (copied.length) log(`[executor] copied into ${to}: ${copied.join(', ')} (the originals in ${from} stay, for a rollback)`)
+  if (unreadable.length) throw new Error(`data/ has files of the executor's that could not be copied: ${unreadable.join(', ')}`)
   return { copied }
 }

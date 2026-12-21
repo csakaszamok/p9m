@@ -110,7 +110,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `audit.recovered` | A half-written last line was moved aside, at start or before the next write after a failed one (`file`, `torn`: the `torn-<time>.txt` it went to) |
 | `audit.pruned` | A month file was removed by `AUDIT_KEEP` (`file`, `first_seq`, `last_seq`, `last_hash`) |
 | `audit.forward_gap` | Events were not sent to the syslog collector: dropped from a full queue, or too big for a UDP datagram (`from_seq`, `to_seq`, `partial`) |
-| `audit.executor_gap` | Some of the executor's events were not fetched before it restarted: they are in its own log only (`from_boot`, `from_seq`, `boot`) |
+| `audit.executor_gap` | The web cannot tell that it fetched all of the executor's events: the executor started again, the web's cursor was too old, or it could not be read (`from_boot`, `from_seq`, `boot`, `cursor`). Those not fetched are in the executor's own log ([The executor's own log](#the-executors-own-log)) |
 | `audit.limited` | Events of nobody identified were left out by the limit below (`action`, `count`, `since`: when the 10 minutes began); with `ip` when one address went over its limit, without when all addresses together did |
 
 ## What is not recorded
@@ -217,7 +217,11 @@ The executor (the container that does Purgatorium's Docker and host work, `p9m-e
 docker compose exec p9m-executor node /app/scripts/verify-audit.mjs /app/data/executor/audit
 ```
 
-Every few seconds the web fetches the events the executor wrote and records them again in its own log, as they were, with the executor's `seq` in `detail.executor_seq`: so they are on the Audit page and forwarded with the rest. The web keeps how far it got in `data/audit-executor-cursor.json`; after a restart of the web it goes on from there (an event written just before a crash may come twice: `executor_seq` tells). Events the executor wrote but the web had not fetched when the executor restarted are in the executor's log only; an `audit.executor_gap` event in the web's log says that it happened. The executor has no network: it never forwards anything itself.
+Every few seconds the web fetches the events the executor wrote and records them again in its own log, as they were, with the executor's `seq` in `detail.executor_seq`: so they are on the Audit page and forwarded with the rest. The web keeps how far it got in `data/audit-executor-cursor.json`, after each fetch (up to 500 events); after a restart of the web it goes on from there. What it guarantees and what it does not:
+
+- **At least once.** An event is never skipped while the executor keeps it, but it may come twice: when the web stops between writing a fetch's events and keeping its cursor, or cannot keep the cursor, that whole fetch comes again. `executor_seq` with the executor's start (`boot` in `audit.executor_gap`) tells a repeat.
+- **Nothing passed over unwritten.** When the web's log cannot write an event (a full disk), its cursor stays before that event and the fetch is tried again every few seconds; the executor's own log has it meanwhile. With `AUDIT_LOG=off` nothing is copied and nothing is waited for.
+- **`audit.executor_gap`: continuity not known, not a loss proven.** It is written when the executor started again since the last fetch (events it wrote before that and the web had not fetched are in its own log only; when the web had fetched them all, nothing is missing), when the web's cursor was older than what the executor keeps, and when the cursor file could not be read or was damaged (`cursor`: `unreadable` or `damaged`; then the web goes on from the oldest event the executor keeps). No cursor file at all is a first start: no gap. The executor has no network: it never forwards anything itself.
 
 ## Forwarding
 
