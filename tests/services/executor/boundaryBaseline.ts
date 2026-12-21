@@ -12,11 +12,12 @@ export const WEB_BASELINE: string[] = [
 export const EXECUTOR_BASELINE: string[] = [
   'services/audit/index.ts -> services/audit/syslog.ts',
   'services/egress/migration.ts -> services/wake.ts',
+  // The web's forgetting of a removed sandbox moved here from sandbox.ts (S3); out of the executor's reach with S4
+  'services/executorEvents.ts -> services/egress/seen.ts',
+  'services/executorEvents.ts -> services/tokens.ts',
   'services/imageMigration.ts -> services/wake.ts',
   'services/lockWatch.ts -> services/wake.ts',
   'services/sandbox.ts -> services/appLinks.ts',
-  'services/sandbox.ts -> services/egress/seen.ts',
-  'services/sandbox.ts -> services/tokens.ts',
   'services/sandboxCreate.ts -> services/tokens.ts',
   'services/sandboxCreate.ts -> services/ui/activatePage.ts',
   'services/sandboxKeys.ts -> services/tokens.ts',

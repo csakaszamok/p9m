@@ -141,14 +141,14 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
         return Response.json(result, { status: 201 })
       } catch (err) {
         const msg = err instanceof Error ? err.message : ''
-        if (trimmed === undefined && attempt < 3 && (msg.includes('already exists') || msg.includes('conflicts with an existing sandbox'))) continue
+        if (trimmed === undefined && attempt < 3 && (msg.includes('already exists') || msg.includes('conflicts with an existing sandbox') || (err as { code?: unknown }).code === 'CLEANING_UP')) continue
         throw err
       }
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Unknown error'
     console.error('[POST /sandboxes] error:', err instanceof Error ? err.stack : err)
-    if (msg.includes('already exists') || msg.includes('conflicts with an existing sandbox') || msg.includes("would take Purgatorium's own address")) return Response.json({ error: msg }, { status: 409 })
+    if (msg.includes('already exists') || msg.includes('conflicts with an existing sandbox') || msg.includes("would take Purgatorium's own address") || (err as { code?: unknown } | null)?.code === 'CLEANING_UP') return Response.json({ error: msg }, { status: 409 })
     if (msg.includes('No free ports') || msg.includes('No free subnet')) return Response.json({ error: msg }, { status: 503 })
     // The egress firewall wanted but not ready (gateways.ts egressPendingWhy): never made without its gateway
     if (msg.startsWith("Purgatorium's egress firewall is ")) return Response.json({ error: msg }, { status: 503 })

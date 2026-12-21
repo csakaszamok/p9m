@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest'
 import { sandboxMeta } from '../helpers/sandboxMeta'
 
 const ADMIN = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
@@ -66,6 +66,8 @@ vi.mock('../../services/sandboxFs', async orig => ({ ...(await orig<typeof impor
 // Sandbox directories on the mocked fs: /opt/sandboxes/admin; new sandboxes are written to /opt/sandboxes/<owner>/<name>
 vi.mock('../../services/sandboxPaths', async orig => (await import('../helpers/flatSandboxPaths')).flatSandboxPaths(orig))
 
+// Its removals file in memory: readFileSync is faked here. The web's event worker runs (a delete waits for its forget)
+vi.mock('../../services/executor/removals', async orig => (await import('../helpers/memoryRemovals')).memoryRemovals(orig))
 vi.mock('fs', async (orig) => {
   const actual = await orig<typeof import('fs')>()
   const mocked = {
@@ -146,6 +148,12 @@ import { settings as egressSettings } from '../../services/egress/settings'
 import { forget as forgetSeen } from '../../services/egress/seen'
 import { withoutGateway, type ComposeDoc } from '../../services/egress/compose'
 import { announced } from '../helpers/executorEvents'
+import { startExecutorEvents, type EventWorker } from '../../services/executorEvents'
+
+// The web's event worker, as in the server: what it does after the executor's work happens here too
+let worker: EventWorker
+beforeAll(() => { worker = startExecutorEvents(undefined, { retryMs: 10 }) })
+afterAll(async () => { await worker.stop() })
 
 describe('sandbox service', () => {
   beforeEach(() => {
@@ -517,8 +525,9 @@ describe('sandbox service', () => {
   it.each([['ps3', true, 'empty'], ['ps4', false, 'starter']])('no app to answer (%s): answers without waiting for the router', async (raw, stack, template) => {
     vi.mocked(primeSablierSession).mockClear()
     await announced()
-    await createSandbox(raw, stack, undefined, undefined, 'admin', template)
-    expect(primeSablierSession).not.toHaveBeenCalled()
+    // A router that never comes: the create answers all the same
+    vi.mocked(primeSablierSession).mockImplementation(() => new Promise(() => {}))
+    try { await createSandbox(raw, stack, undefined, undefined, 'admin', template) } finally { vi.mocked(primeSablierSession).mockReset().mockResolvedValue(true as never) }
     // Its session: the event worker's, from its start's event
     expect(await announced()).toContainEqual(expect.objectContaining({ kind: 'sandbox.started', name: `p9m-${raw}` }))
   }, 60000)

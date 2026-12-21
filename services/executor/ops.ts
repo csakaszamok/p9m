@@ -178,6 +178,8 @@ export interface ExecutorOps {
   // What the web follows up (services/executorEvents.ts): the event worker's only
   /** after: null when it has nothing (its start): a snapshot of what is true now. Waits up to 25 s for an event */
   'events.drain': { in: { after: Cursor | null; max?: number }; out: DrainAnswer }
+  /** The web has forgotten a removed sandbox (its sandbox.removed): its name is free. done: false when it was not the name's current removal */
+  'sandbox.removalDone': { in: { deletionId: string }; out: { done: boolean } }
 
   // The audit log
   'audit.drain': { in: { after: AuditCursor }; out: AuditCursor & { events: EventInput[] } }

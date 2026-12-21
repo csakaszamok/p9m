@@ -16,6 +16,8 @@ vi.mock('../../../services/egress/seen', () => ({ forget: note('seen') }))
 vi.mock('../../../services/egress/gateways', () => ({ forgetGateways: note('gateways') }))
 vi.mock('../../../services/wakeTimes', () => ({ forgetWakeTimes: note('times'), recordWake: vi.fn() }))
 vi.mock('../../../services/lockWatch', () => ({ lockWatch: { look: vi.fn() } }))
+// What the web knew of it the event worker forgets (tests/services/executorEvents.test.ts); a delete waits for that
+vi.mock('../../../services/executorEvents', () => ({ knowIncarnation: vi.fn(), waitForgotten: vi.fn(async (n: string) => { calls.push(`forgotten ${n}`) }) }))
 vi.mock('../../../services/docker', () => ({ listManagedContainers: vi.fn(async () => [{ name: 'p9m-shop', status: 'running', owner: 'a@x' }]), getSandboxState: vi.fn(async () => null) }))
 vi.mock('../../../services/deepSleeping', () => ({ deepSleepingSandboxes: () => [], deepSleepMeta: () => null }))
 let frps: () => Promise<string[]> = async () => ['shop-web.lvh.me']
@@ -74,8 +76,8 @@ describe('create', () => {
 })
 
 describe('remove', () => {
-  const AFTER = ['seen p9m-shop', 'times p9m-shop', 'gateways', 'token p9m-shop']
-  it('a delete: what the web knew of it goes after it, and the audit log says it was archived', async () => {
+  const AFTER = ['forgotten p9m-shop']
+  it('a delete answers once the web has forgotten it, and the audit log says it was archived', async () => {
     const scratch = { detail: {} }
     expect(await runAuditCall(scratch, () => sandboxService.archiveSandbox(admin, 'p9m-shop'))).toBe('/opt/archive/a@x/p9m-shop-1')
     expect(calls).toEqual(['cancel p9m-shop', 'done p9m-shop', ...AFTER])
@@ -97,7 +99,7 @@ describe('remove', () => {
       expect(scratch.detail).toEqual(detail)
     }
   })
-  it('one made for a restore that failed: gone without an archive, forgotten the same', async () => {
+  it('one made for a restore that failed: gone without an archive, waited for the same', async () => {
     await sandboxService.discardSandbox(admin, 'p9m-shop')
     expect(ops.discardSandbox).toHaveBeenCalledWith('p9m-shop')
     expect(ops.archiveSandbox).not.toHaveBeenCalled()

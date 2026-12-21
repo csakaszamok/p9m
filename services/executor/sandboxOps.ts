@@ -22,7 +22,8 @@ import { writePorts } from '../declaredPorts'
 import { appHostsFromCompose } from '../appUrls'
 import { creatingDone, isCreating, markCreating, markWoken, wokenAtOf } from './busy'
 import { announceStarted, announceStopped } from './events'
-import { newIncarnation } from './runs'
+import { CleaningUpError, beginRemoval, pendingRemoval, removalFailed, removalGone } from './removals'
+import { incarnationOf, newIncarnation } from './runs'
 import { writeAuthorizedKeys, createGeneratedKey } from './sshKeys'
 import { resourceDefaults, memoryForCompose } from '../resources'
 import { sandboxName } from '../naming'
@@ -188,6 +189,8 @@ export const sandboxOps = {
     const timer = createStepTimer()
 
     if (sandboxDir(name) !== null) throw new Error(`Sandbox already exists: ${name}`)
+    // Removed, and the web not done forgetting it: a new one would meet what it knew of the old one
+    if (pendingRemoval(name)) throw new CleaningUpError(name)
     if (!sandboxesMounted()) throw new Error('opt/sandboxes is not mounted from the host (see docker-compose.yml): a sandbox created now would be lost')
     const dir = newSandboxDir(owner, name)
     const existing = await listManagedContainers()
@@ -552,7 +555,7 @@ export const sandboxOps = {
    * too.
    */
   async archiveSandbox(name: string): Promise<Removed> {
-    const archiveDir = await removeOnce(name, async () => {
+    const archiveDir = await removeOnce(name, () => inPhases(name, async () => {
       // Its backup or restore lets it go first: not only when its turn comes
       await (await import('../backup/run')).cancelBackup(name)
       resumeDone(name)
@@ -565,21 +568,35 @@ export const sandboxOps = {
         wakes.delete(name)
         return dir
       })
-    })
+    }))
     return { archiveDir, archived: archiveDir !== '' }
   },
 
   /** Removes a sandbox without an archive: one made a moment ago for a restore that failed. */
   async discardSandbox(name: string): Promise<void> {
-    await removeOnce(name, async () => {
+    await removeOnce(name, () => inPhases(name, async () => {
       await measurementDone(name)
       const dir = sandboxDir(name)
       if (!dir) throw new Error(`Sandbox not found: ${name}`)
       await removeLive(name, dir, await listProjectVolumes(name))
       removeEmptyOwnerDir(dir)
       return ''
-    })
+    }))
   },
+}
+
+/** A removal, recorded before it begins and announced once it is done (removals.ts); one that failed with its folder
+ * still there did not happen. */
+async function inPhases(name: string, remove: () => Promise<string>): Promise<string> {
+  const id = beginRemoval(name, incarnationOf(name) ?? 'unknown')
+  let result: string
+  try { result = await remove() } catch (err) {
+    if (sandboxDir(name) === null) removalGone(id)
+    else removalFailed(id)
+    throw err
+  }
+  removalGone(id) // its remove takes its folder away, or throws
+  return result
 }
 
 /** A visit to a held sandbox: it waits, and the sandbox is woken once it is no longer held. Null when it is not held. */

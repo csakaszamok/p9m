@@ -68,6 +68,11 @@ beforeEach(() => {
   docker.fail = false
 })
 
+import { runEventWorker } from '../helpers/executorEvents'
+
+// A delete waits for the web to forget it (services/executorEvents.ts)
+runEventWorker()
+
 describe('the time of a wake', () => {
   it('Wake (startSandbox) from sleep: recorded as one from sleep', async () => {
     live = [sandboxMeta({ name: 'p9m-a', owner: 'u@x', status: 'exited' })]

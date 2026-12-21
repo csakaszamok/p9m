@@ -5,7 +5,7 @@ import path from 'path'
 import yaml from 'js-yaml'
 import { sandboxMeta } from '../helpers/sandboxMeta'
 import type { SandboxMeta } from '../../services/docker'
-import { applyAnnounced } from '../helpers/executorEvents'
+import { applyAnnounced, runEventWorker } from '../helpers/executorEvents'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-hold-'))
 vi.stubEnv('SANDBOXES_DIR', root)
@@ -96,6 +96,9 @@ beforeEach(() => {
   docker.gate = undefined
   probes.length = 0
 })
+
+// A delete waits for the web to forget it (services/executorEvents.ts)
+runEventWorker()
 
 describe('a hold', () => {
   it('is written next to the compose file, and says why and since when', () => {

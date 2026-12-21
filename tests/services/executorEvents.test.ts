@@ -1,11 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('../../services/sleepSession', () => ({ primeRun: vi.fn(async () => true), removeDynamicConfig: vi.fn() }))
+vi.mock('../../services/sleepSession', () => ({ primeRun: vi.fn(async () => true), removeDynamicConfig: vi.fn(), forgetRunPrime: vi.fn() }))
+vi.mock('../../services/egress/seen', () => ({ forget: vi.fn() }))
+vi.mock('../../services/egress/gateways', () => ({ forgetGateways: vi.fn() }))
+vi.mock('../../services/wakeTimes', () => ({ forgetWakeTimes: vi.fn() }))
+vi.mock('../../services/tokens', () => ({ forgetSandbox: vi.fn() }))
 vi.mock('../../services/lockWatch', () => ({ lockWatch: { look: vi.fn(async () => {}) } }))
 
-const { applyEvent, applySnapshot, knowIncarnation, startExecutorEvents } = await import('../../services/executorEvents')
+const { applyEvent, applySnapshot, knowIncarnation, startExecutorEvents, waitForgotten } = await import('../../services/executorEvents')
 const { primeRun, removeDynamicConfig } = await import('../../services/sleepSession')
 const { lockWatch } = await import('../../services/lockWatch')
+const { forget: forgetSeen } = await import('../../services/egress/seen')
+const { forgetSandbox } = await import('../../services/tokens')
 const { createInProcessExecutor } = await import('../../services/executor/inProcess')
 import type { DrainAnswer, Envelope } from '../../services/executor/events'
 
@@ -25,13 +31,54 @@ describe('applying an event', () => {
     expect(removeDynamicConfig).toHaveBeenCalledWith('p9m-a2')
     expect(lockWatch.look).toHaveBeenCalledWith('p9m-a2')
   })
-  it('a stop of an earlier sandbox of the name does nothing to the new one', async () => {
-    knowIncarnation('p9m-a3', 'new')
-    await applyEvent(ev('sandbox.stopped', 'p9m-a3', 'old'))
-    expect(removeDynamicConfig).not.toHaveBeenCalled()
-    await applySnapshot({ running: [{ name: 'p9m-a3', incarnation: 'newer', revision: 'r' }] })
-    await applyEvent(ev('sandbox.stopped', 'p9m-a3', 'new'))
-    expect(removeDynamicConfig).not.toHaveBeenCalled()
+})
+
+describe('a removed sandbox', () => {
+  const acks = () => {
+    const done = vi.fn(async () => ({ done: true }))
+    return { done, exec: createInProcessExecutor({ 'sandbox.removalDone': done as never }) }
+  }
+  beforeEach(() => { vi.mocked(forgetSeen).mockReset(); vi.mocked(forgetSandbox).mockReset() })
+
+  it('is forgotten, then the executor is told; a repeat only tells it again', async () => {
+    const { done, exec } = acks()
+    const e = ev('sandbox.removed', 'p9m-x1', 'i1', { deletionId: 'd1' })
+    await applyEvent(e, exec)
+    expect(removeDynamicConfig).toHaveBeenCalledWith('p9m-x1')
+    expect(forgetSeen).toHaveBeenCalledWith('p9m-x1')
+    expect(forgetSandbox).toHaveBeenCalledWith('p9m-x1')
+    expect(done).toHaveBeenCalledWith(expect.objectContaining({ task: 'events' }), { deletionId: 'd1' }, undefined)
+    await applyEvent(e, exec)
+    expect(forgetSeen).toHaveBeenCalledTimes(1)
+    expect(done).toHaveBeenCalledTimes(2)
+  })
+  it('a forget that fails: the executor is not told, and the event is applied again', async () => {
+    const { done, exec } = acks()
+    vi.mocked(forgetSandbox).mockImplementationOnce(() => { throw new Error('token file unwritable') })
+    const e = ev('sandbox.removed', 'p9m-x2', 'i2', { deletionId: 'd2' })
+    await expect(applyEvent(e, exec)).rejects.toThrow('token file unwritable')
+    expect(done).not.toHaveBeenCalled()
+    await applyEvent(e, exec)
+    expect(done).toHaveBeenCalledTimes(1)
+  })
+  it('of an earlier sandbox while a newer one of its name runs: nothing of the name is forgotten', async () => {
+    const { done, exec } = acks()
+    knowIncarnation('p9m-x3', 'new')
+    await applyEvent(ev('sandbox.removed', 'p9m-x3', 'old', { deletionId: 'd3' }), exec)
+    expect(forgetSeen).not.toHaveBeenCalled()
+    expect(forgetSandbox).not.toHaveBeenCalled()
+    expect(done).toHaveBeenCalledTimes(1)
+  })
+  it('a delete waits for it: at once when it was forgotten already, else until it is, or its time', async () => {
+    const { exec } = acks()
+    const since = Date.now()
+    const waiting = waitForgotten('p9m-x4', since, 5000)
+    await applyEvent(ev('sandbox.removed', 'p9m-x4', 'i', { deletionId: 'd4' }), exec)
+    await waiting
+    await waitForgotten('p9m-x4', since, 5000)
+    const t0 = Date.now()
+    await waitForgotten('p9m-x4', Date.now() + 1000, 30)
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(25)
   })
 })
 
@@ -39,7 +86,7 @@ describe('the worker', () => {
   let stop: (() => Promise<void>) | null = null
   afterEach(async () => { await stop?.(); stop = null })
 
-  function fakeExecutor(answers: Array<DrainAnswer | Error>) {
+  function fakeExecutor(answers: Array<DrainAnswer | Error>, more: Record<string, unknown> = {}) {
     const calls: unknown[] = []
     const drain = vi.fn(async (_c: unknown, args: unknown, opts?: { signal?: AbortSignal }) => {
       calls.push(args)
@@ -48,12 +95,12 @@ describe('the worker', () => {
       if (next) return next
       return new Promise<never>((_r, reject) => opts?.signal?.addEventListener('abort', () => reject(new Error('aborted'))))
     })
-    return { exec: createInProcessExecutor({ 'events.drain': drain as never }), calls, drain }
+    return { exec: createInProcessExecutor({ 'events.drain': drain as never, ...more }), calls, drain }
   }
 
   it('starts with a snapshot, then drains from where it is, with the event worker as the caller', async () => {
     const { exec, calls, drain } = fakeExecutor([
-      { boot: 'b', seq: 4, resync: { running: [] } },
+      { boot: 'b', seq: 4, resync: { running: [], pendingRemovals: [] } },
       { boot: 'b', seq: 5, events: [ev('sandbox.stopped', 'p9m-w1', 'i')] },
     ])
     const w = startExecutorEvents(exec, { retryMs: 1 }); stop = w.stop
@@ -75,8 +122,15 @@ describe('the worker', () => {
     expect(order.indexOf('p9m-ok')).toBeLessThan(order.lastIndexOf('p9m-bad'))
     expect(order.slice(-1)).toEqual(['p9m-bad'])
   })
+  it('the removals of a snapshot are forgotten as their events are', async () => {
+    const done = vi.fn(async () => ({ done: true }))
+    const { exec } = fakeExecutor([{ boot: 'b', seq: 1, resync: { running: [], pendingRemovals: [{ deletionId: 'ds', name: 'p9m-snap', incarnation: 'i', phase: 'gone', at: '' }] } }], { 'sandbox.removalDone': done })
+    const w = startExecutorEvents(exec, { retryMs: 1 }); stop = w.stop
+    await vi.waitFor(() => expect(done).toHaveBeenCalledWith(expect.anything(), { deletionId: 'ds' }, undefined))
+    expect(forgetSeen).toHaveBeenCalledWith('p9m-snap')
+  })
   it('a failed drain is asked again (from the same place)', async () => {
-    const { exec, calls } = fakeExecutor([new Error('executor away'), { boot: 'b', seq: 1, resync: { running: [] } }])
+    const { exec, calls } = fakeExecutor([new Error('executor away'), { boot: 'b', seq: 1, resync: { running: [], pendingRemovals: [] } }])
     const w = startExecutorEvents(exec, { retryMs: 1 }); stop = w.stop
     await vi.waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(3))
     expect(calls.slice(0, 3)).toEqual([{ after: null }, { after: null }, { after: { boot: 'b', seq: 1 } }])

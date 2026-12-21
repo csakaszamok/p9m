@@ -1,9 +1,15 @@
+import fs from 'fs'
+import { writeFileAtomic } from './atomicWrite'
+import { forgetGateways } from './egress/gateways'
+import { forget as forgetSeen } from './egress/seen'
 import { executor, systemCaller } from './executor'
 import type { DrainAnswer, Envelope, Snapshot } from './executor/events'
 import type { Cursor } from './executor/journal'
 import type { Executor } from './executor/ops'
 import { lockWatch } from './lockWatch'
-import { primeRun, removeDynamicConfig } from './sleepSession'
+import { forgetRunPrime, primeRun, removeDynamicConfig } from './sleepSession'
+import { forgetSandbox } from './tokens'
+import { forgetWakeTimes } from './wakeTimes'
 
 /**
  * The web's side of the executor's events (services/executor/events.ts): one worker drains them and does what needs
@@ -21,18 +27,85 @@ const QUEUED_MAX = 5000
 /** The incarnation the web knows for each name (the latest started, created or snapshot): another's events are old */
 const current = new Map<string, string>()
 
+/** Removals the web has forgotten (their deletionId), kept until the executor has been told: a repeat only tells it again */
+const appliedFile = () => process.env.EXECUTOR_APPLIED_FILE ?? '/app/data/executor-applied.json'
+const APPLIED_KEPT = 1000
+let applied: string[] | null = null
+function appliedIds(): string[] {
+  if (applied) return applied
+  // Only spares forgetting twice (which is harmless): one that cannot be read is as none
+  try { applied = (JSON.parse(fs.readFileSync(appliedFile(), 'utf8')) as { ids?: string[] }).ids ?? [] } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') console.error('[events] applied removals unreadable, taken as none:', err instanceof Error ? err.message : err)
+    applied = []
+  }
+  if (!Array.isArray(applied)) applied = []
+  return applied
+}
+function markApplied(id: string): void {
+  const ids = [...appliedIds().filter(i => i !== id), id].slice(-APPLIED_KEPT)
+  writeFileAtomic(appliedFile(), `${JSON.stringify({ ids })}\n`) // ids only, nothing secret
+  applied = ids
+}
+
+/** Those waiting for a name's removal to be forgotten (the web's own delete answers after it) */
+const forgottenWaiters = new Map<string, Set<() => void>>()
+
+/** When the web last finished forgetting a removal of each name */
+const forgottenAt = new Map<string, number>()
+
+/** Resolves once the web has forgotten a removal of the name finished since `since` (its sandbox.removed applied and
+ * acknowledged), or after ms */
+export function waitForgotten(name: string, since: number, ms: number): Promise<void> {
+  if ((forgottenAt.get(name) ?? -1) >= since) return Promise.resolve()
+  return new Promise(resolve => {
+    const set = forgottenWaiters.get(name) ?? new Set()
+    forgottenWaiters.set(name, set)
+    const done = () => { clearTimeout(t); set.delete(done); if (!set.size) forgottenWaiters.delete(name); resolve() }
+    const t = setTimeout(done, ms)
+    set.add(done)
+  })
+}
+
+/**
+ * A removed sandbox: what the web knew of it goes, so that a new one of its name starts with nothing of it; then the
+ * executor is told, which frees the name. Of an earlier sandbox while a newer one of the name runs (it cannot be, but
+ * for a lost record): only what is not the name's.
+ */
+async function forgetRemoved(name: string, incarnation: string, deletionId: string, exec: Executor): Promise<void> {
+  if (!appliedIds().includes(deletionId)) {
+    const known = current.get(name)
+    if (!known || known === incarnation) {
+      removeDynamicConfig(name)
+      forgetRunPrime(name)
+      // After its directory: a note of its gateway's arriving meanwhile would otherwise keep what it saw
+      forgetSeen(name)
+      forgetWakeTimes(name)
+      // A creator token's list lets go of it
+      forgetSandbox(name)
+      current.delete(name)
+    }
+    forgetGateways()
+    markApplied(deletionId)
+  }
+  await exec.call(CALLER, 'sandbox.removalDone', { deletionId })
+  forgottenAt.set(name, Date.now())
+  for (const done of [...forgottenWaiters.get(name) ?? []]) done()
+}
+
 /** Does what an event asks of the web. Throws to have it applied again later. */
-export async function applyEvent(e: Envelope): Promise<void> {
-  const known = current.get(e.name)
+export async function applyEvent(e: Envelope, exec: Executor = executor()): Promise<void> {
   switch (e.kind) {
     case 'sandbox.started':
       current.set(e.name, e.incarnation)
       if (e.revision) void primeRun(e.name, { incarnation: e.incarnation, revision: e.revision })
       return
     case 'sandbox.stopped':
-      if (known && known !== e.incarnation) return // of a sandbox removed since; this one runs on
+      // A sandbox's events come in order: a stop of an earlier one of the name comes before the newer one's start
       removeDynamicConfig(e.name)
       void lockWatch.look(e.name)
+      return
+    case 'sandbox.removed':
+      if (e.deletionId) await forgetRemoved(e.name, e.incarnation, e.deletionId, exec)
       return
   }
 }
@@ -41,6 +114,10 @@ export async function applyEvent(e: Envelope): Promise<void> {
 export async function applySnapshot(s: Snapshot): Promise<void> {
   for (const r of s.running) current.set(r.name, r.incarnation)
 }
+
+/** A pending removal of a snapshot, as its event: applied (and tried again) as any other */
+const removalEvent = (r: Snapshot['pendingRemovals'][number], cursor: Cursor): Envelope =>
+  ({ v: 1, kind: 'sandbox.removed', eventId: `snapshot-${r.deletionId}`, ...cursor, at: r.at, name: r.name, incarnation: r.incarnation, deletionId: r.deletionId })
 
 /** The incarnation a create of the web made (its answer may come before its event) */
 export function knowIncarnation(name: string, incarnation: string): void { current.set(name, incarnation) }
@@ -66,7 +143,7 @@ export function startExecutorEvents(exec: Executor = executor(), o: { retryMs?: 
   const apply = async (e: Envelope) => {
     for (let attempt = 0; !ac.signal.aborted; attempt++) {
       await slot()
-      try { await applyEvent(e); return } catch (err) {
+      try { await applyEvent(e, exec); return } catch (err) {
         console.error(`[events] ${e.kind} of ${e.name}: not applied yet:`, err instanceof Error ? err.message : err)
       } finally { free() }
       await sleep(Math.min(60_000, retryMs * 2 ** attempt), ac.signal)
@@ -87,7 +164,10 @@ export function startExecutorEvents(exec: Executor = executor(), o: { retryMs?: 
     while (!ac.signal.aborted) {
       try {
         const answer: DrainAnswer = await exec.call(CALLER, 'events.drain', { after: cursor }, { signal: ac.signal })
-        if ('resync' in answer) await applySnapshot(answer.resync)
+        if ('resync' in answer) {
+          await applySnapshot(answer.resync)
+          for (const r of answer.resync.pendingRemovals) enqueue(removalEvent(r, answer))
+        }
         else for (const e of answer.events) enqueue(e)
         cursor = { boot: answer.boot, seq: answer.seq }
         failures = 0

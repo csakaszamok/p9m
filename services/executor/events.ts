@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import { executorFile } from './data'
 import { createJournal, type Cursor, type Journal } from './journal'
+import type { Removal } from './removals'
 import { newRun, runOf, type Run } from './runs'
 
 /**
@@ -8,7 +9,7 @@ import { newRun, runOf, type Run } from './runs'
  * sandbox): facts, announced once they are true, in a journal the web drains (events.drain). Each names the sandbox
  * of its name it is about (incarnation), and a start the run: the web never applies one to a newer sandbox.
  */
-export type EventKind = 'sandbox.started' | 'sandbox.stopped'
+export type EventKind = 'sandbox.started' | 'sandbox.stopped' | 'sandbox.removed'
 
 export interface Envelope {
   v: 1
@@ -20,6 +21,8 @@ export interface Envelope {
   name: string
   incarnation: string
   revision?: string
+  /** sandbox.removed: what the web names when it is done with it (sandbox.removalDone) */
+  deletionId?: string
   requestId?: string
   opId?: string
 }
@@ -27,6 +30,8 @@ export interface Envelope {
 /** What the web rebuilds from when it has missed events (its start, a gap): what is true now */
 export interface Snapshot {
   running: Array<{ name: string } & Run>
+  /** Removed, and the web not done with them yet: it forgets each as on its sandbox.removed */
+  pendingRemovals: Removal[]
 }
 
 export type DrainAnswer = Cursor & ({ events: Envelope[] } | { resync: Snapshot })
@@ -73,7 +78,7 @@ const parts: Array<(s: Snapshot) => Promise<void>> = [async s => {
 export function snapshotPart(add: (s: Snapshot) => Promise<void>): void { parts.push(add) }
 
 export async function snapshot(): Promise<Snapshot> {
-  const s: Snapshot = { running: [] }
+  const s: Snapshot = { running: [], pendingRemovals: (await import('./removals')).pendingGone() }
   for (const add of parts) await add(s)
   return s
 }

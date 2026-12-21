@@ -15,4 +15,11 @@ const drain: Handler<'events.drain'> = async (caller, { after, max }, opts) => {
   return answer
 }
 
-export const eventOps = { 'events.drain': drain }
+const removalDone: Handler<'sandbox.removalDone'> = async (caller, { deletionId }) => {
+  onlyEventWorker(caller)
+  if (typeof deletionId !== 'string') throw new ExecutorError(400, 'deletionId must be a string')
+  const { removalDone } = await import('../removals')
+  return { done: removalDone(deletionId) }
+}
+
+export const eventOps = { 'events.drain': drain, 'sandbox.removalDone': removalDone }

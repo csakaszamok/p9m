@@ -1,19 +1,17 @@
 import { appLinks, frpsDomains } from './appLinks'
 import { addAuditDetail } from './audit/context'
 import { forgetGateways } from './egress/gateways'
-import { forget as forgetSeen } from './egress/seen'
 import { executor } from './executor'
 import type { CreateArgs, OpIn } from './executor/ops'
 import type { Caller, CreateSandboxResult, StartAnswer } from './executor/types'
 import { whileFinishing } from './finishingCreates'
-import { knowIncarnation } from './executorEvents'
+import { knowIncarnation, waitForgotten } from './executorEvents'
 import { ownerKeysOf, refreshSshKeys } from './sandboxKeys'
 import { getSandbox, listSandboxes, listSandboxStates, suggestName, type SandboxInfo } from './sandboxView'
-import { forgetRunPrime, openSleepSession, primeRun, removeDynamicConfig, withoutProbes } from './sleepSession'
+import { openSleepSession, primeRun, withoutProbes } from './sleepSession'
 import { createStepTimer } from './stepTimer'
-import { forgetSandbox } from './tokens'
 import { waitForTunnels } from './tunnelWait'
-import { forgetWakeTimes, recordWake } from './wakeTimes'
+import { recordWake } from './wakeTimes'
 
 export type { SandboxInfo }
 
@@ -23,17 +21,9 @@ function started(name: string, a: StartAnswer): StartAnswer['result'] {
   return a.result
 }
 
-/** It is gone: what the web knew of it goes too, so that a new one of its name starts with nothing of it. */
-function removed(name: string): void {
-  removeDynamicConfig(name)
-  forgetRunPrime(name)
-  // After its directory: a note of its gateway's arriving meanwhile would otherwise keep what it saw
-  forgetSeen(name)
-  forgetWakeTimes(name)
-  forgetGateways()
-  // A creator token's list lets go of it. An unreadable token file must not turn a done delete into an error
-  try { forgetSandbox(name) } catch (err) { console.error('[sandbox] token list not updated:', err instanceof Error ? err.message : err) }
-}
+/** It is gone: the event worker forgets what the web knew of it (executorEvents.ts). A delete answers once it has, so
+ * that a new one of its name can be made right after it; not in the way for long. */
+const forgotten = (name: string, since: number) => waitForgotten(name, since, 5000)
 
 /** The sandboxes, as the web uses them: the executor's operations, with what needs the network around them. */
 export const sandboxService = {
@@ -83,10 +73,11 @@ export const sandboxService = {
   /** A delete: its volumes and config are saved first. The archive's folder, empty when there was nothing to save. */
   async archiveSandbox(caller: Caller, name: string): Promise<string> {
     try {
+      const since = Date.now()
       const { archiveDir, archived } = await withoutProbes(name, () => executor().call(caller, 'sandbox.remove', { name, archive: true }))
       // The request's sandbox.delete event
       if (archived) addAuditDetail({ archived: true })
-      removed(name)
+      await forgotten(name, since)
       return archiveDir
     } catch (err) {
       if ((err as { archived?: unknown } | null)?.archived === true) addAuditDetail({ archived: true })
@@ -96,8 +87,9 @@ export const sandboxService = {
 
   /** Removes a sandbox without an archive: one made a moment ago for a restore that failed. */
   async discardSandbox(caller: Caller, name: string): Promise<void> {
+    const since = Date.now()
     await executor().call(caller, 'sandbox.remove', { name, archive: false })
-    removed(name)
+    await forgotten(name, since)
   },
 
   async stopSandbox(caller: Caller, name: string): Promise<void> {

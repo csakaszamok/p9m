@@ -18,6 +18,7 @@ const defaults: Record<string, string> = {
   USER_STATS_FILE: path.join(dir, 'user-stats.json'),
   AUDIT_DIR: path.join(dir, 'audit'),
   EXECUTOR_DATA_DIR: path.join(dir, 'executor'),
+  EXECUTOR_APPLIED_FILE: path.join(dir, 'executor-applied.json'),
   WAKE_TIMES_FILE: path.join(dir, 'wake-times.json'),
   // Sandbox directories: empty temp dirs unless a test points them elsewhere
   SANDBOXES_DIR: path.join(dir, 'sandboxes'),
