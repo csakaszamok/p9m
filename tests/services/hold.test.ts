@@ -53,7 +53,7 @@ const project = await import('../../services/project')
 const { deepSleepNow } = await import('../../services/executor/takeDown')
 const { wakeByHost, primeSablierSession } = await import('../../services/wake')
 const { getSandboxState } = await import('../../services/docker')
-const { stopHeld } = await import('../../services/backup/run')
+const { stopHeld, TooLateError } = await import('../../services/backup/run')
 /** The module as a new Purgatorium has it, without what this one remembers; the other modules stay as they are */
 let restarts = 0
 const afterRestart = () => vi.importActual<typeof import('../../services/hold')>(`../../services/hold.ts?restart=${++restarts}`)
@@ -254,6 +254,22 @@ describe('the stop of a hold', () => {
     holdSandbox('p9m-a', 'backup', true)
     await stopHeld('p9m-a', holdOf('p9m-a')!.since)
     expect(docker.commands).toEqual([expect.stringMatching(/ stop$/)])
+  })
+  it('a running one past its window is not stopped, however the quiet went (looked at again after the wait)', async () => {
+    live = [container('p9m-a', 'running')]
+    holdSandbox('p9m-a', 'backup', true)
+    await expect(stopHeld('p9m-a', holdOf('p9m-a')!.since, new Date(Date.now() - 1))).rejects.toThrow(TooLateError)
+    expect(docker.commands).toEqual([])
+
+    releaseHold('p9m-a') // its end lifts the web's pause for it
+  })
+  it('an asleep one has no window: stopped (nothing runs that the stop could cut)', async () => {
+    live = [container('p9m-a', 'exited')]
+    holdSandbox('p9m-a', 'backup', false)
+    await stopHeld('p9m-a', holdOf('p9m-a')!.since, new Date(Date.now() - 1))
+    expect(holdOf('p9m-a')).not.toBeNull()
+
+    releaseHold('p9m-a')
   })
 })
 

@@ -6,7 +6,7 @@ vi.mock('../../services/egress/gateways', () => ({ forgetGateways: vi.fn() }))
 vi.mock('../../services/wakeTimes', () => ({ forgetWakeTimes: vi.fn() }))
 vi.mock('../../services/tokens', () => ({ forgetSandbox: vi.fn() }))
 vi.mock('../../services/lockWatch', () => ({ lockWatch: { look: vi.fn(async () => {}) } }))
-vi.mock('../../services/wake', () => ({ cancelSablierPrime: vi.fn(async () => {}), sablierStopDone: vi.fn() }))
+vi.mock('../../services/wake', async orig => ({ ...await orig<typeof import('../../services/wake')>(), quietForHold: vi.fn(async () => {}), holdQuietEnded: vi.fn(), quietHolds: vi.fn(() => []) }))
 
 const { applyEvent, applySnapshot, knowIncarnation, startExecutorEvents, waitForgotten } = await import('../../services/executorEvents')
 const { primeRun, removeDynamicConfig } = await import('../../services/sleepSession')
@@ -14,14 +14,14 @@ const { lockWatch } = await import('../../services/lockWatch')
 const { forget: forgetSeen } = await import('../../services/egress/seen')
 const { forgetSandbox } = await import('../../services/tokens')
 const { createInProcessExecutor } = await import('../../services/executor/inProcess')
-const { cancelSablierPrime, sablierStopDone } = await import('../../services/wake')
+const { quietForHold, holdQuietEnded, quietHolds } = await import('../../services/wake')
 import type { DrainAnswer, Envelope } from '../../services/executor/events'
 
 let seq = 0
 const ev = (kind: Envelope['kind'], name: string, incarnation: string, more: Partial<Envelope> = {}): Envelope =>
   ({ v: 1, kind, eventId: `e${++seq}`, boot: 'b', seq, at: new Date().toISOString(), name, incarnation, ...more })
 
-beforeEach(() => { vi.mocked(primeRun).mockClear(); vi.mocked(removeDynamicConfig).mockReset(); vi.mocked(lockWatch.look).mockClear() })
+beforeEach(() => { vi.mocked(primeRun).mockClear(); vi.mocked(removeDynamicConfig).mockReset(); vi.mocked(lockWatch.look).mockClear(); vi.mocked(quietForHold).mockClear(); vi.mocked(holdQuietEnded).mockClear() })
 
 describe('applying an event', () => {
   it('a start opens the session of that run', async () => {
@@ -38,7 +38,7 @@ describe('applying an event', () => {
 describe('a held sandbox', () => {
   it('holding: its probes are ended first, then the quiet for that hold is sent', async () => {
     const order: string[] = []
-    vi.mocked(cancelSablierPrime).mockImplementationOnce(async () => { order.push('cancel') })
+    vi.mocked(quietForHold).mockImplementationOnce(async () => { order.push('cancel') })
     const quiet = vi.fn(async () => { order.push('quiet'); return { counted: true } })
     await applyEvent(ev('sandbox.holding', 'p9m-h1', 'i', { holdId: 'h1' }), createInProcessExecutor({ 'sandbox.quiet': quiet as never }))
     expect(order).toEqual(['cancel', 'quiet'])
@@ -46,7 +46,22 @@ describe('a held sandbox', () => {
   })
   it('holdEnded: it may be probed again', async () => {
     await applyEvent(ev('sandbox.holdEnded', 'p9m-h2', 'i', { holdId: 'h2' }))
-    expect(sablierStopDone).toHaveBeenCalledWith('p9m-h2')
+    expect(holdQuietEnded).toHaveBeenCalledWith('p9m-h2', 'h2')
+  })
+})
+
+describe('what the web knows of a name', () => {
+  it('a start of another incarnation than the web knows: the event counts (the web missed an end)', async () => {
+    knowIncarnation('p9m-k1', 'old')
+    await applyEvent(ev('sandbox.started', 'p9m-k1', 'new', { revision: 'r2' }))
+    expect(primeRun).toHaveBeenCalledWith('p9m-k1', { incarnation: 'new', revision: 'r2' })
+  })
+  it('a snapshot: pauses for holds that are over end, those for holds there begin, stopped ones lose their route', async () => {
+    vi.mocked(quietHolds).mockReturnValueOnce([['p9m-over', 'h0'], ['p9m-newer', 'old']])
+    await applySnapshot({ running: [], pendingRemovals: [], activeHolds: [], holds: [{ name: 'p9m-newer', holdId: 'new' }, { name: 'p9m-still', holdId: 'h5' }], stopped: ['p9m-off'] })
+    expect(vi.mocked(holdQuietEnded).mock.calls).toEqual([['p9m-over', 'h0'], ['p9m-newer', 'old']])
+    expect(vi.mocked(quietForHold).mock.calls).toEqual(expect.arrayContaining([['p9m-newer', 'new'], ['p9m-still', 'h5']]))
+    expect(removeDynamicConfig).toHaveBeenCalledWith('p9m-off')
   })
 })
 
@@ -78,12 +93,14 @@ describe('a removed sandbox', () => {
     await applyEvent(e, exec)
     expect(done).toHaveBeenCalledTimes(1)
   })
-  it('of an earlier sandbox while a newer one of its name runs: nothing of the name is forgotten', async () => {
+  // The name is held until the ACK: no newer one of it can be there, so another incarnation known is a missed end
+  it('of another incarnation than the web knows: the executor\'s record counts, all of the name is forgotten', async () => {
     const { done, exec } = acks()
     knowIncarnation('p9m-x3', 'new')
     await applyEvent(ev('sandbox.removed', 'p9m-x3', 'old', { deletionId: 'd3' }), exec)
-    expect(forgetSeen).not.toHaveBeenCalled()
-    expect(forgetSandbox).not.toHaveBeenCalled()
+    expect(forgetSeen).toHaveBeenCalledWith('p9m-x3')
+    expect(forgetSandbox).toHaveBeenCalledWith('p9m-x3')
+    expect(holdQuietEnded).toHaveBeenCalledWith('p9m-x3')
     expect(done).toHaveBeenCalledTimes(1)
   })
   it('a delete waits for it: at once when it was forgotten already, else until it is, or its time', async () => {
@@ -117,7 +134,7 @@ describe('the worker', () => {
 
   it('starts with a snapshot, then drains from where it is, with the event worker as the caller', async () => {
     const { exec, calls, drain } = fakeExecutor([
-      { boot: 'b', seq: 4, resync: { running: [], pendingRemovals: [], activeHolds: [] } },
+      { boot: 'b', seq: 4, resync: { running: [], pendingRemovals: [], activeHolds: [], holds: [], stopped: [] } },
       { boot: 'b', seq: 5, events: [ev('sandbox.stopped', 'p9m-w1', 'i')] },
     ])
     const w = startExecutorEvents(exec, { retryMs: 1 }); stop = w.stop
@@ -141,20 +158,31 @@ describe('the worker', () => {
   })
   it('the removals of a snapshot are forgotten as their events are', async () => {
     const done = vi.fn(async () => ({ done: true }))
-    const { exec } = fakeExecutor([{ boot: 'b', seq: 1, resync: { running: [], pendingRemovals: [{ deletionId: 'ds', name: 'p9m-snap', incarnation: 'i', phase: 'gone', at: '' }], activeHolds: [] } }], { 'sandbox.removalDone': done })
+    const { exec } = fakeExecutor([{ boot: 'b', seq: 1, resync: { running: [], pendingRemovals: [{ deletionId: 'ds', name: 'p9m-snap', incarnation: 'i', phase: 'gone', at: '' }], activeHolds: [], holds: [], stopped: [] } }], { 'sandbox.removalDone': done })
     const w = startExecutorEvents(exec, { retryMs: 1 }); stop = w.stop
     await vi.waitFor(() => expect(done).toHaveBeenCalledWith(expect.anything(), { deletionId: 'ds' }, undefined))
     expect(forgetSeen).toHaveBeenCalledWith('p9m-snap')
   })
   it('a hold of a snapshot: its probes end and the quiet is sent, as for its event', async () => {
     const quiet = vi.fn(async () => ({ counted: true }))
-    const { exec } = fakeExecutor([{ boot: 'b', seq: 1, resync: { running: [], pendingRemovals: [], activeHolds: [{ name: 'p9m-held', holdId: 'h1', deadline: '' }] } }], { 'sandbox.quiet': quiet })
+    const { exec } = fakeExecutor([{ boot: 'b', seq: 1, resync: { running: [], pendingRemovals: [], activeHolds: [{ name: 'p9m-held', holdId: 'h1', deadline: '' }], holds: [{ name: 'p9m-held', holdId: 'h1' }], stopped: [] } }], { 'sandbox.quiet': quiet })
     const w = startExecutorEvents(exec, { retryMs: 1 }); stop = w.stop
     await vi.waitFor(() => expect(quiet).toHaveBeenCalledWith(expect.anything(), { name: 'p9m-held', holdId: 'h1' }, undefined))
-    expect(cancelSablierPrime).toHaveBeenCalledWith('p9m-held')
+    expect(quietForHold).toHaveBeenCalledWith('p9m-held', 'h1')
+  })
+  it('what was queued before a resync is not applied: its snapshot says what still counts', async () => {
+    vi.mocked(removeDynamicConfig).mockImplementationOnce(() => { throw new Error('busy disk') })
+    const { exec } = fakeExecutor([
+      { boot: 'b', seq: 2, events: [ev('sandbox.stopped', 'p9m-f1', 'i'), ev('sandbox.started', 'p9m-f1', 'i', { revision: 'stale' })] },
+      { boot: 'c', seq: 1, resync: { running: [], pendingRemovals: [], activeHolds: [], holds: [], stopped: [] } },
+    ])
+    const w = startExecutorEvents(exec, { retryMs: 5 }); stop = w.stop
+    await vi.waitFor(() => expect(removeDynamicConfig).toHaveBeenCalledTimes(2)) // failed once, then applied
+    await new Promise(r => setTimeout(r, 50))
+    expect(primeRun).not.toHaveBeenCalledWith('p9m-f1', expect.objectContaining({ revision: 'stale' }))
   })
   it('a failed drain is asked again (from the same place)', async () => {
-    const { exec, calls } = fakeExecutor([new Error('executor away'), { boot: 'b', seq: 1, resync: { running: [], pendingRemovals: [], activeHolds: [] } }])
+    const { exec, calls } = fakeExecutor([new Error('executor away'), { boot: 'b', seq: 1, resync: { running: [], pendingRemovals: [], activeHolds: [], holds: [], stopped: [] } }])
     const w = startExecutorEvents(exec, { retryMs: 1 }); stop = w.stop
     await vi.waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(3))
     expect(calls.slice(0, 3)).toEqual([{ after: null }, { after: null }, { after: { boot: 'b', seq: 1 } }])

@@ -19,7 +19,7 @@ vi.mock('../../../services/holdWrite', async orig => {
   }
 })
 
-import { uploadAhead, stoppedBackup, cancelBackup, recoverHolds, recoverBackups, BusyError, TooLateError, isBusy, type RunDeps } from '../../../services/backup/run'
+import { uploadAhead, stoppedBackup, cancelBackup, recoverHolds, recoverBackups, BusyError, QuietTimeoutError, TooLateError, isBusy, type RunDeps } from '../../../services/backup/run'
 import { backupState, newBackupState } from '../../../services/backup/state'
 import { updateBackupState, writeBackupState } from '../../../services/backup/stateWrite'
 import { ResticError, type Restic } from '../../../services/backup/restic'
@@ -229,6 +229,20 @@ describe('to be stopped before a time', () => {
     expect(d.restic.backup).toHaveBeenCalledTimes(1)
   })
   it('in time', () => stoppedBackup(NAME, late, d))
+  it('the window is handed to the stop; past it there (the wait for quiet), nothing stopped, nothing started, no failure', async () => {
+    d.stop.mockRejectedValueOnce(new TooLateError('It could not be stopped in time'))
+    await expect(stoppedBackup(NAME, late, d)).rejects.toBeInstanceOf(TooLateError)
+    expect(d.stop.mock.calls[0][2]).toEqual(late.stopBefore)
+    expect(d.resume).not.toHaveBeenCalled()
+    expect(holdOf(NAME)).toBeNull()
+    expect(backupState(NAME)!.last).toBeUndefined()
+  })
+  it('put off for want of quiet: a running one is not started again (it never stopped)', async () => {
+    d.stop.mockRejectedValueOnce(new QuietTimeoutError(NAME))
+    await expect(stoppedBackup(NAME, {}, d)).rejects.toBeInstanceOf(QuietTimeoutError)
+    expect(d.resume).not.toHaveBeenCalled()
+    expect(holdOf(NAME)).toBeNull()
+  })
 })
 
 // Purgatorium may be stopped at any time: until the hold its slot is still to be dealt with
@@ -484,7 +498,7 @@ describe('BACKUP_MAX_STOP', () => {
       })
       await stoppedBackup(NAME, {}, d)
       expect(d.resume).toHaveBeenCalledTimes(2)
-      expect(d.stop.mock.calls[0]).toEqual([NAME, since])
+      expect(d.stop.mock.calls[0].slice(0, 2)).toEqual([NAME, since])
       expect(d.stop.mock.calls[1][1]).not.toBe(since)
     })
     it('one that was asleep is left alone', async () => {

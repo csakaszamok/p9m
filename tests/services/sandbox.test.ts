@@ -35,6 +35,7 @@ vi.mock('../../services/compose', () => ({
 // Opening the Sablier session needs Traefik; here only that it is asked for
 vi.mock('../../services/wake', () => ({
   primeSablierSession: vi.fn(async () => {}), cancelSablierPrime: vi.fn(async () => {}), sablierStopDone: vi.fn(),
+  quietForHold: vi.fn(async () => {}), holdQuietEnded: vi.fn(), quietHolds: vi.fn(() => []),
 }))
 // As the real ones, told when they are called
 vi.mock('../../services/executor/busy', async orig => {

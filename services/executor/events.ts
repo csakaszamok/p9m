@@ -37,6 +37,10 @@ export interface Snapshot {
   pendingRemovals: Removal[]
   /** Holds waiting for the web's quiet (services/backup/quiet.ts): a web that resyncs goes quiet for them too */
   activeHolds: Array<{ name: string; holdId: string; deadline: string }>
+  /** Every hold there is (its holdId): the web's pauses for holds that are over end at a resync */
+  holds: Array<{ name: string; holdId: string }>
+  /** Not running, and nothing under way with them (deep sleep too): no route of theirs should be left */
+  stopped: string[]
 }
 
 export type DrainAnswer = Cursor & ({ events: Envelope[] } | { resync: Snapshot })
@@ -72,8 +76,17 @@ export function announceStopped(name: string, dir: string): void {
 
 const parts: Array<(s: Snapshot) => Promise<void>> = [async s => {
   const { listManagedContainers } = await import('../docker')
-  for (const c of await listManagedContainers()) {
-    if (c.status !== 'running') continue
+  const { deepSleepingSandboxes } = await import('../deepSleeping')
+  const { busyOf } = await import('./busy')
+  const { holdOf } = await import('../hold')
+  const live = await listManagedContainers()
+  for (const c of [...live, ...deepSleepingSandboxes(live)]) {
+    const hold = holdOf(c.name)
+    if (hold) s.holds.push({ name: c.name, holdId: hold.since })
+    if (c.status !== 'running') {
+      if (!await busyOf(c.name)) s.stopped.push(c.name)
+      continue
+    }
     const run = runOf(c.name)
     if (run) s.running.push({ name: c.name, ...run })
   }
@@ -83,7 +96,7 @@ const parts: Array<(s: Snapshot) => Promise<void>> = [async s => {
 export function snapshotPart(add: (s: Snapshot) => Promise<void>): void { parts.push(add) }
 
 export async function snapshot(): Promise<Snapshot> {
-  const s: Snapshot = { running: [], pendingRemovals: (await import('./removals')).pendingGone(), activeHolds: (await import('../backup/quiet')).activeHolds() }
+  const s: Snapshot = { running: [], pendingRemovals: (await import('./removals')).pendingGone(), activeHolds: (await import('../backup/quiet')).activeHolds(), holds: [], stopped: [] }
   for (const add of parts) await add(s)
   return s
 }

@@ -118,8 +118,29 @@ export async function cancelSablierPrime(name: string): Promise<void> {
 /** The stop that called cancelSablierPrime is over (its containers stopped, or it failed): probes may run again. */
 export function sablierStopDone(name: string): void { stopping.delete(name) }
 
-/** Whether p9m is stopping the sandbox right now (between cancelSablierPrime and sablierStopDone). */
-export function sablierStopping(name: string): boolean { return stopping.has(name) }
+/**
+ * Per sandbox: the backup hold (its holdId) the web went quiet for (sandbox.holding, services/executorEvents.ts). Apart
+ * from stopping: the end of a hold never lifts a stop's own pause, nor a newer hold's.
+ */
+const heldQuiet = new Map<string, string>()
+
+/** No session probe for this hold from now on; one in flight is waited for */
+export async function quietForHold(name: string, holdId: string): Promise<void> {
+  heldQuiet.set(name, holdId)
+  primeGeneration.set(name, (primeGeneration.get(name) ?? 0) + 1)
+  await Promise.allSettled([...(primeInFlight.get(name) ?? [])])
+}
+
+/** That hold is over (holdId undefined: whatever hold, the sandbox is gone): probes may run again */
+export function holdQuietEnded(name: string, holdId?: string): void {
+  if (holdId === undefined || heldQuiet.get(name) === holdId) heldQuiet.delete(name)
+}
+
+/** The holds the web is quiet for, to set right against the executor's own at a resync */
+export const quietHolds = (): Array<[string, string]> => [...heldQuiet]
+
+/** Whether p9m is stopping the sandbox right now (between cancelSablierPrime and sablierStopDone), or holds it quiet. */
+export function sablierStopping(name: string): boolean { return stopping.has(name) || heldQuiet.has(name) }
 
 /** Opens (or renews) the sandbox's Sablier session; false if it could not within `attempts`, or it was stopped. */
 export async function primeSablierSession(name: string, attempts = 30, delayMs = 1000): Promise<boolean> {
@@ -127,7 +148,7 @@ export async function primeSablierSession(name: string, attempts = 30, delayMs =
   const host = `${raw}-p9m-wake.${appsDomain()}`
   const generation = primeGeneration.get(name) ?? 0
   // Held stopped (a backup, a restore), or locked and asleep: a request to a router Traefik has not dropped yet would start it
-  const stopped = () => stopping.has(name) || (primeGeneration.get(name) ?? 0) !== generation || holdOf(name) !== null || lockOf(name)?.asleep === true
+  const stopped = () => stopping.has(name) || heldQuiet.has(name) || (primeGeneration.get(name) ?? 0) !== generation || holdOf(name) !== null || lockOf(name)?.asleep === true
   for (let i = 0; i < attempts; i++) {
     if (stopped()) return false
     const inFlight = primeInFlight.get(name) ?? new Set<Promise<unknown>>()

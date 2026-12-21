@@ -8,7 +8,7 @@ import type { Cursor } from './executor/journal'
 import type { Executor } from './executor/ops'
 import { lockWatch } from './lockWatch'
 import { forgetRunPrime, primeRun, removeDynamicConfig } from './sleepSession'
-import { cancelSablierPrime, sablierStopDone } from './wake'
+import { holdQuietEnded, quietForHold, quietHolds } from './wake'
 import { forgetSandbox } from './tokens'
 import { forgetWakeTimes } from './wakeTimes'
 
@@ -74,19 +74,20 @@ export function waitForgotten(name: string, since: number, ms: number): Promise<
  */
 async function forgetRemoved(name: string, incarnation: string, deletionId: string, exec: Executor): Promise<void> {
   if (!appliedIds().includes(deletionId)) {
+    // The executor's record is what counts: the name is held until this ACK, so no newer one of it can be there, and
+    // another incarnation the web knows is a record it missed the end of
     const known = current.get(name)
-    if (!known || known === incarnation) {
-      removeDynamicConfig(name)
-      forgetRunPrime(name)
-      // After its directory: a note of its gateway's arriving meanwhile would otherwise keep what it saw
-      forgetSeen(name)
-      forgetWakeTimes(name)
-      // A hold it had never ends with an event now
-      sablierStopDone(name)
-      // A creator token's list lets go of it
-      forgetSandbox(name)
-      current.delete(name)
-    }
+    if (known && known !== incarnation) console.warn(`[events] ${name}: removed as ${incarnation}, the web knew ${known}: forgotten all the same`)
+    removeDynamicConfig(name)
+    forgetRunPrime(name)
+    // After its directory: a note of its gateway's arriving meanwhile would otherwise keep what it saw
+    forgetSeen(name)
+    forgetWakeTimes(name)
+    // A hold it had never ends with an event now
+    holdQuietEnded(name)
+    // A creator token's list lets go of it
+    forgetSandbox(name)
+    current.delete(name)
     forgetGateways()
     markApplied(deletionId)
   }
@@ -98,12 +99,15 @@ async function forgetRemoved(name: string, incarnation: string, deletionId: stri
 /** Does what an event asks of the web. Throws to have it applied again later. */
 export async function applyEvent(e: Envelope, exec: Executor = executor()): Promise<void> {
   switch (e.kind) {
+    // A name's events come in order, and a name is held until its removal is ACKed: another incarnation than the web
+    // knows means the web's record is old (an end it missed), never the event. What was queued before a resync is
+    // fenced off (startExecutorEvents)
     case 'sandbox.started':
       current.set(e.name, e.incarnation)
       if (e.revision) void primeRun(e.name, { incarnation: e.incarnation, revision: e.revision })
       return
     case 'sandbox.stopped':
-      // A sandbox's events come in order: a stop of an earlier one of the name comes before the newer one's start
+      forgetRunPrime(e.name)
       removeDynamicConfig(e.name)
       void lockWatch.look(e.name)
       return
@@ -113,18 +117,29 @@ export async function applyEvent(e: Envelope, exec: Executor = executor()): Prom
     case 'sandbox.holding':
       // Its probes end (a late one waited for), then the executor may stop it. Past its deadline the quiet counts for nothing
       if (!e.holdId) return
-      await cancelSablierPrime(e.name)
+      await quietForHold(e.name, e.holdId)
       await exec.call(CALLER, 'sandbox.quiet', { name: e.name, holdId: e.holdId })
       return
     case 'sandbox.holdEnded':
-      sablierStopDone(e.name)
+      // Only that hold's pause: never a newer hold's, nor a stop's own
+      if (e.holdId) holdQuietEnded(e.name, e.holdId)
       return
   }
 }
 
-/** What is true now: the web takes it as it is. Sessions of running sandboxes the session watch opens (sessionWatch.ts) */
+/**
+ * What is true now: the web takes it as it is, whatever it missed. Sessions of running sandboxes the session watch
+ * opens (sessionWatch.ts); pauses for holds that are over end, those for holds there are begin; a stopped sandbox has no
+ * route left.
+ */
 export async function applySnapshot(s: Snapshot): Promise<void> {
   for (const r of s.running) current.set(r.name, r.incarnation)
+  const holds = new Map((s.holds ?? []).map(h => [h.name, h.holdId]))
+  for (const [name, holdId] of quietHolds()) if (holds.get(name) !== holdId) holdQuietEnded(name, holdId)
+  for (const [name, holdId] of holds) void quietForHold(name, holdId)
+  for (const name of s.stopped ?? []) {
+    try { removeDynamicConfig(name) } catch (err) { console.error(`[events] ${name}: its route not removed:`, err instanceof Error ? err.message : err) }
+  }
 }
 
 /** A pending removal of a snapshot, as its event: applied (and tried again) as any other */
@@ -138,9 +153,11 @@ const holdingEvent = (h: Snapshot['activeHolds'][number], cursor: Cursor): Envel
 /** The incarnation a create of the web made (its answer may come before its event) */
 export function knowIncarnation(name: string, incarnation: string): void { current.set(name, incarnation) }
 
+/** Its abort listener goes either way: a long-running worker does not gather one per retry */
 const sleep = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
-  const t = setTimeout(resolve, ms)
-  signal.addEventListener('abort', () => { clearTimeout(t); resolve() }, { once: true })
+  const done = () => { clearTimeout(t); signal.removeEventListener('abort', done); resolve() }
+  const t = setTimeout(done, ms)
+  signal.addEventListener('abort', done, { once: true })
 })
 
 export interface EventWorker { stop(): Promise<void>; idle(): Promise<void> }
@@ -165,9 +182,12 @@ export function startExecutorEvents(exec: Executor = executor(), o: { retryMs?: 
       await sleep(Math.min(60_000, retryMs * 2 ** attempt), ac.signal)
     }
   }
+  // Raised by each resync: what was queued before it is superseded by its snapshot (which brings back what still counts)
+  let epoch = 0
   const enqueue = (e: Envelope) => {
     queued++
-    const next = (chains.get(e.name) ?? Promise.resolve()).then(() => apply(e)).finally(() => {
+    const mine = epoch
+    const next = (chains.get(e.name) ?? Promise.resolve()).then(() => mine === epoch ? apply(e) : undefined).finally(() => {
       queued--
       if (chains.get(e.name) === next) chains.delete(e.name)
     })
@@ -181,6 +201,7 @@ export function startExecutorEvents(exec: Executor = executor(), o: { retryMs?: 
       try {
         const answer: DrainAnswer = await exec.call(CALLER, 'events.drain', { after: cursor }, { signal: ac.signal })
         if ('resync' in answer) {
+          epoch++
           await applySnapshot(answer.resync)
           for (const r of answer.resync.pendingRemovals) enqueue(removalEvent(r, answer))
           for (const h of answer.resync.activeHolds ?? []) enqueue(holdingEvent(h, answer))

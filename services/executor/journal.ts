@@ -25,12 +25,13 @@ export interface Journal<T extends object> {
   close(): Promise<void>
 }
 
-interface Segment { n: number; first: number; last: number; bytes: number; file: string; lines: string[] | null; out: fs.WriteStream | null; done: Promise<void> }
+interface Segment { n: number; first: number; last: number; bytes: number; file: string; lines: string[] | null; out: fs.WriteStream | null; done: Promise<void>; failed: boolean }
 
 /**
  * An append-only journal in segments of JSONL in its own folder (`<boot>-<n>.jsonl`): a segment is closed at
  * segmentBytes and only the newest `segments` are kept, so it never takes more than about segmentBytes × segments.
- * Each start is a new boot: the files of an earlier one are removed. One writer per segment, in order.
+ * Each start is a new boot: the files of an earlier one are removed. One writer per segment, in order. A segment that
+ * could not be written, or reads back other than it was written, is a gap to its reader: it rebuilds from a snapshot.
  */
 export function createJournal<T extends object>(o: { dir: string; segmentBytes?: number; segments?: number }): Journal<T> {
   const segmentBytes = o.segmentBytes ?? 1024 * 1024
@@ -49,12 +50,27 @@ export function createJournal<T extends object>(o: { dir: string; segmentBytes?:
   const open = (n: number): Segment => {
     const file = path.join(o.dir, `${boot}-${n}.jsonl`)
     const out = fs.createWriteStream(file, { flags: 'a', mode: 0o600 })
-    const done = new Promise<void>(resolve => { out.on('close', resolve); out.on('error', err => { console.error('[journal] writing failed:', err.message); resolve() }) })
-    const s: Segment = { n, first: seq + 1, last: seq, bytes: 0, file, lines: [], out, done }
+    const done = new Promise<void>(resolve => {
+      out.on('close', resolve)
+      out.on('error', err => { s.failed = true; console.error('[journal] writing failed:', err.message); resolve() })
+    })
+    const s: Segment = { n, first: seq + 1, last: seq, bytes: 0, file, lines: [], out, done, failed: false }
     segs.push(s)
     return s
   }
   const seal = (s: Segment) => { s.out?.end(); s.out = null; s.lines = null }
+  /** A sealed segment's lines from its file: each of its events, in order, or null (not written, cut short, changed) */
+  const sealedLines = async (s: Segment): Promise<string[] | null> => {
+    await s.done
+    if (s.failed) return null
+    try {
+      const lines = fs.readFileSync(s.file, 'utf8').split('\n').filter(Boolean)
+      const ok = lines.length === s.last - s.first + 1 && lines.every((l, i) => (JSON.parse(l) as Cursor).seq === s.first + i)
+      if (ok) return lines
+    } catch { /* unreadable: as cut short */ }
+    console.error(`[journal] ${path.basename(s.file)} does not read back as written: its readers rebuild from a snapshot`)
+    return null
+  }
 
   const journal: Journal<T> = {
     boot,
@@ -87,8 +103,8 @@ export function createJournal<T extends object>(o: { dir: string; segmentBytes?:
       let bytes = 0
       for (const s of [...segs]) {
         if (s.last <= from) continue
-        let lines = s.lines
-        if (!lines) { await s.done; lines = fs.readFileSync(s.file, 'utf8').split('\n').filter(Boolean) }
+        const lines = s.lines ?? await sealedLines(s)
+        if (!lines) return { gap: true }
         for (const line of lines) {
           const e = JSON.parse(line) as T & Cursor
           if (e.seq <= from) continue

@@ -22,7 +22,11 @@ export class CleaningUpError extends Error {
 const file = () => executorFile('removals.json')
 let entries: Removal[] | null = null
 
-function save(): void { writeFileDurable(file(), `${JSON.stringify({ entries }, null, 2)}\n`) }
+/** Written first, published after: a phase is never seen that the file does not have (a failed write changes nothing) */
+function commit(next: Removal[]): void {
+  writeFileDurable(file(), `${JSON.stringify({ entries: next }, null, 2)}\n`)
+  entries = next
+}
 
 /** Read once; a removal cut short by a restart is settled first: gone, it is announced; still there, it did not happen */
 function load(): Removal[] {
@@ -31,19 +35,19 @@ function load(): Removal[] {
   try { read = (JSON.parse(fs.readFileSync(file(), 'utf8')) as { entries?: Removal[] }).entries ?? [] } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err // never overwrite a file that cannot be read
   }
-  entries = []
-  let changed = false
+  const next: Removal[] = []
+  const goneNow: Removal[] = []
   for (const r of read) {
-    if (r.phase === 'deleting') {
-      changed = true
-      if (sandboxDir(r.name) !== null) { console.log(`[removals] ${r.name}: its removal was cut short; it is still there`); continue }
-      r.phase = 'gone'
-      entries.push(r)
-      announceRemoved(r)
-    } else entries.push(r)
+    if (r.phase !== 'deleting') { next.push(r); continue }
+    if (sandboxDir(r.name) !== null) { console.log(`[removals] ${r.name}: its removal was cut short; it is still there`); continue }
+    const gone: Removal = { ...r, phase: 'gone' }
+    next.push(gone)
+    goneNow.push(gone)
   }
-  if (changed) save()
-  return entries
+  if (next.length !== read.length || goneNow.length) commit(next)
+  else entries = next
+  for (const r of goneNow) announceRemoved(r)
+  return entries!
 }
 
 const announceRemoved = (r: Removal) => announce({ kind: 'sandbox.removed', name: r.name, incarnation: r.incarnation, deletionId: r.deletionId })
@@ -59,37 +63,32 @@ export function beginRemoval(name: string, incarnation: string): string {
   const known = list.find(r => r.name === name)
   if (known) return known.deletionId
   const r: Removal = { deletionId: randomUUID(), name, incarnation, phase: 'deleting', at: new Date().toISOString() }
-  list.push(r)
-  save()
+  commit([...list, r])
   return r.deletionId
 }
 
 /** Its containers and folder are gone: the web is told */
 export function removalGone(deletionId: string): void {
-  const r = load().find(e => e.deletionId === deletionId)
+  const list = load()
+  const r = list.find(e => e.deletionId === deletionId)
   if (!r || r.phase === 'gone') return
-  r.phase = 'gone'
-  r.at = new Date().toISOString()
-  save()
-  announceRemoved(r)
+  const gone: Removal = { ...r, phase: 'gone', at: new Date().toISOString() }
+  commit(list.map(e => e === r ? gone : e))
+  announceRemoved(gone)
 }
 
 /** The removal failed and it is still there: as if it had not begun */
 export function removalFailed(deletionId: string): void {
   const list = load()
-  const i = list.findIndex(e => e.deletionId === deletionId && e.phase === 'deleting')
-  if (i < 0) return
-  list.splice(i, 1)
-  save()
+  if (!list.some(e => e.deletionId === deletionId && e.phase === 'deleting')) return
+  commit(list.filter(e => !(e.deletionId === deletionId && e.phase === 'deleting')))
 }
 
 /** The web has forgotten it: its name is free. false: not the name's current removal, or not gone yet (nothing changes) */
 export function removalDone(deletionId: string): boolean {
   const list = load()
-  const i = list.findIndex(e => e.deletionId === deletionId && e.phase === 'gone')
-  if (i < 0) return false
-  list.splice(i, 1)
-  save()
+  if (!list.some(e => e.deletionId === deletionId && e.phase === 'gone')) return false
+  commit(list.filter(e => !(e.deletionId === deletionId && e.phase === 'gone')))
   return true
 }
 

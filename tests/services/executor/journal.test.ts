@@ -38,6 +38,26 @@ describe('the event journal', () => {
     expect(read.events.map(e => e.seq)).toEqual(Array.from({ length: 12 - oldest.seq + 1 }, (_, i) => oldest.seq + i))
     expect(j.bytes()).toBeLessThan(60 * 4)
   })
+  it('a sealed segment cut short, changed or gone is a gap (the reader rebuilds); one read past it is not asked again', async () => {
+    for (const harm of [
+      (f: string) => fs.writeFileSync(f, fs.readFileSync(f, 'utf8').split('\n').slice(0, 1).join('\n')),
+      (f: string) => fs.writeFileSync(f, '{"seq":'),
+      (f: string) => fs.rmSync(f),
+    ]) {
+      const { j, dir } = journal({ segmentBytes: 150, segments: 8 }) // two events a segment
+      for (let n = 1; n <= 8; n++) j.append({ kind: 'event', n })
+      await new Promise(r => setTimeout(r, 50))
+      const kept = fs.readdirSync(dir).filter(f => f.endsWith('.jsonl')).sort((x, y) => Number(x.match(/-(\d+)\.jsonl$/)![1]) - Number(y.match(/-(\d+)\.jsonl$/)![1]))
+      expect(kept.length).toBeGreaterThan(1)
+      const first = kept[0] // the oldest kept: sealed
+      harm(path.join(dir, first))
+      expect(await j.read(null, 100, 1e6)).toEqual({ gap: true })
+      // After a resync the reader is at the head: the bad segment is behind it
+      const head = j.head()
+      j.append({ kind: 'after' })
+      expect(await j.read(head, 100, 1e6)).toEqual({ events: [{ kind: 'after', boot: j.boot, seq: head.seq + 1 }] })
+    }
+  })
   it('a cursor older than what is kept, ahead of it, or of another start is a gap', async () => {
     const { j } = journal({ segmentBytes: 60, segments: 2 })
     for (let n = 1; n <= 12; n++) j.append({ kind: 'event', n })

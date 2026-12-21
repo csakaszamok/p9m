@@ -33,8 +33,8 @@ export interface RunDeps {
   /** Its container; null without one */
   state: (name: string) => Promise<Pick<SandboxState, 'status' | 'startedAt'> | null>
   volumes: (name: string) => Promise<string[]>
-  /** For the hold of that time (Hold.since) */
-  stop: (name: string, heldSince: string) => Promise<void>
+  /** For the hold of that time (Hold.since); one that ran is not stopped after stopBefore (TooLateError) */
+  stop: (name: string, heldSince: string, stopBefore?: Date) => Promise<void>
   /** kept: past the limits, since its place was kept; otherwise within them */
   resume: (name: string, kept: boolean) => Promise<void>
 }
@@ -61,10 +61,16 @@ const resumeSandbox: RunDeps['resume'] = async (name, kept) => {
 
 /** Stopped for its hold: not on purpose, so without what a Stop leaves. Only once the web has stopped its session probes
  * (quiet.ts); its route goes after the stop's event, its probes come back with the hold's end */
-export const stopHeld: RunDeps['stop'] = async (name, heldSince) => {
+export const stopHeld: RunDeps['stop'] = async (name, heldSince, stopBefore) => {
   // Not (or no longer) this hold: the stop of that hold does nothing, and says so
   const mine = () => holdOf(name)?.since === heldSince
-  if (mine() && !await waitQuiet(name, heldSince, QUIET_WAIT_MS) && mine()) throw new QuietTimeoutError(name)
+  if (mine()) {
+    // A running one's stop has a window: the wait for quiet ends with it, and it is looked at again after the wait
+    const until = holdOf(name)?.wasRunning ? stopBefore?.getTime() : undefined
+    const quiet = await waitQuiet(name, heldSince, until === undefined ? QUIET_WAIT_MS : Math.max(0, Math.min(QUIET_WAIT_MS, until - Date.now())))
+    if (mine() && until !== undefined && Date.now() > until) throw new TooLateError('It could not be stopped in time: the web did not stop its session probes before the end of its window')
+    if (!quiet && mine()) throw new QuietTimeoutError(name)
+  }
   await sandboxOps.stopSandbox(name, heldSince)
 }
 
@@ -292,7 +298,7 @@ export async function backUpStopped(name: string, opts: { safety?: boolean; keep
   let entry: BackupEntry | null = null
   let failure: unknown
   try {
-    const id = await backUpHeld(name, opts.safety ? 'safety' : 'backup', box, state, held, d, signal)
+    const id = await backUpHeld(name, opts.safety ? 'safety' : 'backup', box, state, held, d, signal, opts.stopBefore)
     const now = Date.now()
     const made: BackupEntry = { id, at: new Date(now).toISOString(), stoppedMs: null, ...(opts.safety ? { safetyUntil: new Date(now + SAFETY_MS).toISOString() } : {}) }
     // Before it is started: a Purgatorium that stops then would not know of it
@@ -307,7 +313,9 @@ export async function backUpStopped(name: string, opts: { safety?: boolean; keep
     return entry
   }
 
-  const stuck = await bringBack(name, box.owner, held, job, d)
+  // Put off or too late before its stop: it runs as it did, nothing to start again unless someone visited it
+  const neverStopped = !entry && (failure instanceof QuietTimeoutError || failure instanceof TooLateError)
+  const stuck = await bringBack(name, box.owner, neverStopped ? { ran: false } : held, job, d)
   const notStarted = stuck && `The sandbox did not start again: ${stuck}`
   if (notStarted) console.error(`[backup] ${name}: ${notStarted}`)
   if (entry) {
@@ -318,6 +326,10 @@ export async function backUpStopped(name: string, opts: { safety?: boolean; keep
     // Put off, neither made nor failed: nothing was stopped
     console.warn(`[backup] ${failure.message}`)
     note(name, backupId, s => ({ ...addUnwanted(s, held.unwanted), ...(dealtWith ? { handledSlot: handledBefore } : {}) }))
+  } else if (failure instanceof TooLateError) {
+    // Nothing was stopped; the scheduler notes the slot as missed
+    console.warn(`[backup] ${name}: ${failure.message}`)
+    if (held.unwanted.length) note(name, backupId, s => addUnwanted(s, held.unwanted))
   } else {
     console.error(`[backup] ${name}: failed:`, textOf(failure))
     note(name, backupId, s => ({ ...addUnwanted(s, held.unwanted), last: ended('failed', [textOf(failure), notStarted].filter(Boolean).join('. ')) }))
@@ -339,7 +351,7 @@ interface Held {
 
 /** Stops the held sandbox and backs it up; once more if it was started meanwhile (Sablier does, for a visit that comes
  * before Traefik has dropped its router). The backup's id. */
-async function backUpHeld(name: string, kind: 'backup' | 'safety', box: Box, state: BackupState, held: Held, d: RunDeps, signal: AbortSignal): Promise<string> {
+async function backUpHeld(name: string, kind: 'backup' | 'safety', box: Box, state: BackupState, held: Held, d: RunDeps, signal: AbortSignal, stopBefore?: Date): Promise<string> {
   let last = box.container
   const look = async (state = orAbort(d.state(name), signal, GRACE_MS)) => {
     const now = await state
@@ -354,7 +366,7 @@ async function backUpHeld(name: string, kind: 'backup' | 'safety', box: Box, sta
   for (let attempt = 1; attempt <= 2; attempt++) {
     signal.throwIfAborted()
     // Also one that is asleep: the stop waits for a start under way
-    const stop = d.stop(name, held.since)
+    const stop = d.stop(name, held.since, stopBefore)
     try { await orAbort(stop, signal, GRACE_MS) } catch (err) {
       if (err === signal.reason) held.lateStop = stop
       await look(within(d.state(name), GRACE_MS)).catch(() => {}) // that start may have come through

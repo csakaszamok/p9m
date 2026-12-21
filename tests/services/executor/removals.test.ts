@@ -3,6 +3,12 @@ import path from 'path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../../services/docker', () => ({ listManagedContainers: vi.fn(async () => []) }))
+// A write that fails once, when a test says so
+const disk = vi.hoisted(() => ({ fail: false }))
+vi.mock('../../../services/atomicWrite', async orig => {
+  const real = await orig<typeof import('../../../services/atomicWrite')>()
+  return { ...real, writeFileDurable: vi.fn((...a: Parameters<typeof real.writeFileDurable>) => { if (disk.fail) { disk.fail = false; throw new Error('disk full') } return real.writeFileDurable(...a) }) }
+})
 
 const removals = await import('../../../services/executor/removals')
 const events = await import('../../../services/executor/events')
@@ -18,6 +24,25 @@ beforeEach(async () => {
   fs.rmSync(file(), { force: true })
   removals.reloadRemovalsForTests()
   await events.resetEventsForTests()
+})
+
+describe('a write that fails', () => {
+  it('leaves nothing seen that the file does not have, at each phase', async () => {
+    disk.fail = true
+    expect(() => removals.beginRemoval('p9m-w1', 'i')).toThrow('disk full')
+    expect(removals.pendingRemoval('p9m-w1')).toBeNull()
+    const id = removals.beginRemoval('p9m-w1', 'i')
+    disk.fail = true
+    expect(() => removals.removalGone(id)).toThrow('disk full')
+    expect(removals.pendingRemoval('p9m-w1')).toMatchObject({ phase: 'deleting' })
+    expect(await removedEvents()).toEqual([])
+    removals.removalGone(id)
+    disk.fail = true
+    expect(() => removals.removalDone(id)).toThrow('disk full')
+    expect(removals.pendingRemoval('p9m-w1')).toMatchObject({ phase: 'gone' })
+    removals.reloadRemovalsForTests()
+    expect(removals.pendingRemoval('p9m-w1')).toMatchObject({ phase: 'gone' })
+  })
 })
 
 describe('a removal in phases', () => {
