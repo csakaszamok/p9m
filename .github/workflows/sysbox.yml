@@ -277,6 +277,11 @@ jobs:
         timeout-minutes: 45
         run: bash tests/backup.sh
 
+      - name: tests/measure-executor.sh
+        if: inputs.only == 'measure-executor.sh'
+        timeout-minutes: 70
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/measure-executor.sh
+
       # In every job: what its scripts did (create, sleep, wake, deep sleep, backup...) needed no Docker call that the
       # filter refuses, from Traefik, Sablier or Purgatorium. The calls they made are printed for the record
       - name: The Docker filter refused nothing in this job
