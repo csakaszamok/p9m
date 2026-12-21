@@ -24,11 +24,11 @@ Or in Claude Code:
 
 Claude Code asks where to install it: **user** (every folder of yours; usually what you want), **project** (this repository, for everyone who uses it, through its `.claude/settings.json`) or **local** (this folder, only you). It asks for nothing else: no address, no token. Updates come with Purgatorium's releases (`/plugin marketplace update p9m`).
 
-Installed the plugin when it was called `p7y` (`/p7y:init`)? Claude Code knows that one by its old name, and `/plugin marketplace update p9m` finds nothing. Remove it and add the new one, in a terminal, in the folder where you installed it:
+Installed the plugin before 0.12.0, under the project's former name? Claude Code knows that one by its old name, and `/plugin marketplace update p9m` finds nothing. Remove it and add the new one, in a terminal, in the folder where you installed it (`claude plugin list` and `claude plugin marketplace list` show the old names):
 
 ```
-claude plugin uninstall p7y@p7y --scope local
-claude plugin marketplace remove p7y
+claude plugin uninstall <old plugin>@<old marketplace> --scope local
+claude plugin marketplace remove <old marketplace>
 claude plugin marketplace add p9m-team/p9m
 claude plugin install p9m@p9m
 ```

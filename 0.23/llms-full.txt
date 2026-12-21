@@ -348,11 +348,11 @@ A new sandbox comes from Purgatorium's default template. For another one, name i
 
 Used the earlier plugin, which asked for an address and a token? Run `/plugin marketplace update p9m` once, then `/p9m:init` in each project.
 
-Installed the plugin when it was called `p7y` (`/p7y:init`)? Claude Code knows that one by its old name, and `/plugin marketplace update p9m` finds nothing. Remove it and add the new one, in a terminal, in the folder where you installed it:
+Installed the plugin before 0.12.0, under the project's former name? Claude Code knows that one by its old name, and `/plugin marketplace update p9m` finds nothing. Remove it and add the new one, in a terminal, in the folder where you installed it (`claude plugin list` and `claude plugin marketplace list` show the old names):
 
 ```
-claude plugin uninstall p7y@p7y --scope local
-claude plugin marketplace remove p7y
+claude plugin uninstall <old plugin>@<old marketplace> --scope local
+claude plugin marketplace remove <old marketplace>
 claude plugin marketplace add p9m-team/p9m
 claude plugin install p9m@p9m
 ```
@@ -1091,12 +1091,12 @@ Who may open an app's **web address** can be limited per app with `p9m.access` (
 
 Each TCP port an inner container publishes on all interfaces gets a web address, `<sandbox>-<project>-<container>-port<host port>.<domain>` (`shop-inner-web-port8080.<domain>`). A label on the container gives it a short one instead:
 
-| Label                                                      | What it does                                                                                                                                                                                                                                                                    |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `p9m.subdomain: web`                                       | The app's address becomes `<sandbox>-web.<domain>`. No other label does (`p7y.subdomain` and `frpc.subdomain` are ignored). `shell` gets no TCP address: that name is the sandbox's own SSH ([Shell and logs](https://csakaszamok.github.io/p9m/0.23/shell-and-logs/index.md)). |
-| `p9m.access`                                               | Who may open the address ([App access](https://csakaszamok.github.io/p9m/0.23/app-access/index.md)).                                                                                                                                                                            |
-| `p9m.connect.user`                                         | The login the **Connect…** recipes use (below).                                                                                                                                                                                                                                 |
-| `p9m.publish`, `p9m.title`, `p9m.description`, `p9m.image` | Lists the app on the [Hub](https://csakaszamok.github.io/p9m/0.23/hub/index.md).                                                                                                                                                                                                |
+| Label                                                      | What it does                                                                                                                                                                                                                                                                                         |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `p9m.subdomain: web`                                       | The app's address becomes `<sandbox>-web.<domain>`. No other label does (`frpc.subdomain` and the labels of versions before 0.12.0 are ignored). `shell` gets no TCP address: that name is the sandbox's own SSH ([Shell and logs](https://csakaszamok.github.io/p9m/0.23/shell-and-logs/index.md)). |
+| `p9m.access`                                               | Who may open the address ([App access](https://csakaszamok.github.io/p9m/0.23/app-access/index.md)).                                                                                                                                                                                                 |
+| `p9m.connect.user`                                         | The login the **Connect…** recipes use (below).                                                                                                                                                                                                                                                      |
+| `p9m.publish`, `p9m.title`, `p9m.description`, `p9m.image` | Lists the app on the [Hub](https://csakaszamok.github.io/p9m/0.23/hub/index.md).                                                                                                                                                                                                                     |
 
 ```
 services:
@@ -1738,11 +1738,11 @@ Or in Claude Code:
 
 Claude Code asks where to install it: **user** (every folder of yours; usually what you want), **project** (this repository, for everyone who uses it, through its `.claude/settings.json`) or **local** (this folder, only you). It asks for nothing else: no address, no token. Updates come with Purgatorium's releases (`/plugin marketplace update p9m`).
 
-Installed the plugin when it was called `p7y` (`/p7y:init`)? Claude Code knows that one by its old name, and `/plugin marketplace update p9m` finds nothing. Remove it and add the new one, in a terminal, in the folder where you installed it:
+Installed the plugin before 0.12.0, under the project's former name? Claude Code knows that one by its old name, and `/plugin marketplace update p9m` finds nothing. Remove it and add the new one, in a terminal, in the folder where you installed it (`claude plugin list` and `claude plugin marketplace list` show the old names):
 
 ```
-claude plugin uninstall p7y@p7y --scope local
-claude plugin marketplace remove p7y
+claude plugin uninstall <old plugin>@<old marketplace> --scope local
+claude plugin marketplace remove <old marketplace>
 claude plugin marketplace add p9m-team/p9m
 claude plugin install p9m@p9m
 ```
@@ -2780,9 +2780,9 @@ Purgatorium 0.14.0 no longer starts with open defaults. Before `docker compose u
 
 `./check-host.sh`, run in the install directory, lists what is still open.
 
-## From Purgatory (p7y)
+## From a version before 0.12.0
 
-There is no upgrade from Purgatory (p7y), the project's former name: [install](https://csakaszamok.github.io/p9m/0.23/install/index.md) Purgatorium afresh, in a new directory called `p9m`. Nothing is carried over: sandboxes, archives, users, tokens and settings start empty, and `P7Y_*` settings and `p7y.*` labels are not read.
+Versions before 0.12.0 were released under the project's former name, and there is no upgrade from them: [install](https://csakaszamok.github.io/p9m/0.23/install/index.md) Purgatorium afresh, in a new directory called `p9m`. Nothing is carried over: sandboxes, archives, users, tokens and settings start empty, and the settings, labels and tokens of those versions are not read.
 
 # Why Purgatorium, and how it compares
 

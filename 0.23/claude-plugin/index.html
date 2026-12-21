@@ -1990,9 +1990,9 @@ claude plugin install p9m@p9m
 /plugin install p9m@p9m
 </code></pre></div>
 <p>Claude Code asks where to install it: <strong>user</strong> (every folder of yours; usually what you want), <strong>project</strong> (this repository, for everyone who uses it, through its <code>.claude/settings.json</code>) or <strong>local</strong> (this folder, only you). It asks for nothing else: no address, no token. Updates come with Purgatorium's releases (<code>/plugin marketplace update p9m</code>).</p>
-<p>Installed the plugin when it was called <code>p7y</code> (<code>/p7y:init</code>)? Claude Code knows that one by its old name, and <code>/plugin marketplace update p9m</code> finds nothing. Remove it and add the new one, in a terminal, in the folder where you installed it:</p>
-<div class="highlight"><pre><span></span><code>claude<span class="w"> </span>plugin<span class="w"> </span>uninstall<span class="w"> </span>p7y@p7y<span class="w"> </span>--scope<span class="w"> </span><span class="nb">local</span>
-claude<span class="w"> </span>plugin<span class="w"> </span>marketplace<span class="w"> </span>remove<span class="w"> </span>p7y
+<p>Installed the plugin before 0.12.0, under the project's former name? Claude Code knows that one by its old name, and <code>/plugin marketplace update p9m</code> finds nothing. Remove it and add the new one, in a terminal, in the folder where you installed it (<code>claude plugin list</code> and <code>claude plugin marketplace list</code> show the old names):</p>
+<div class="highlight"><pre><span></span><code>claude<span class="w"> </span>plugin<span class="w"> </span>uninstall<span class="w"> </span>&lt;old<span class="w"> </span>plugin&gt;@&lt;old<span class="w"> </span>marketplace&gt;<span class="w"> </span>--scope<span class="w"> </span><span class="nb">local</span>
+claude<span class="w"> </span>plugin<span class="w"> </span>marketplace<span class="w"> </span>remove<span class="w"> </span>&lt;old<span class="w"> </span>marketplace&gt;
 claude<span class="w"> </span>plugin<span class="w"> </span>marketplace<span class="w"> </span>add<span class="w"> </span>p9m-team/p9m
 claude<span class="w"> </span>plugin<span class="w"> </span>install<span class="w"> </span>p9m@p9m
 </code></pre></div>
