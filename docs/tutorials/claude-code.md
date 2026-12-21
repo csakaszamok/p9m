@@ -85,11 +85,11 @@ A new sandbox comes from Purgatorium's default template. For another one, name i
 
 Used the earlier plugin, which asked for an address and a token? Run `/plugin marketplace update p9m` once, then `/p9m:init` in each project.
 
-Installed the plugin when it was called `p7y` (`/p7y:init`)? Claude Code knows that one by its old name, and `/plugin marketplace update p9m` finds nothing. Remove it and add the new one, in a terminal, in the folder where you installed it:
+Installed the plugin before 0.12.0, under the project's former name? Claude Code knows that one by its old name, and `/plugin marketplace update p9m` finds nothing. Remove it and add the new one, in a terminal, in the folder where you installed it (`claude plugin list` and `claude plugin marketplace list` show the old names):
 
 ```sh
-claude plugin uninstall p7y@p7y --scope local
-claude plugin marketplace remove p7y
+claude plugin uninstall <old plugin>@<old marketplace> --scope local
+claude plugin marketplace remove <old marketplace>
 claude plugin marketplace add p9m-team/p9m
 claude plugin install p9m@p9m
 ```

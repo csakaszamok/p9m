@@ -5,7 +5,10 @@ export function volumeTarget(v: unknown): string | undefined {
   return typeof t === 'string' ? t : undefined
 }
 
-/** `du` binds: every volume of a sandbox under /d (disk usage). */
-export function measureBinds(volumes: string[]): string[] {
-  return volumes.map(v => `${v}:/d/${v}:ro`)
+/**
+ * `du` binds: every volume of a sandbox under /d (disk usage). An overlay (a sysbox-vm system folder) by its upper
+ * folder (`uppers`: volume → host path): the sandbox's own changes, not the base the sandboxes of its image share.
+ */
+export function measureBinds(volumes: string[], uppers: Map<string, string> = new Map()): string[] {
+  return volumes.map(v => `${uppers.get(v) ?? v}:/d/${v}:ro`)
 }

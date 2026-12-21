@@ -59,6 +59,8 @@ import { MOVE_FILE } from '../egress/state'
 import { rangesStore } from '../egress/ranges'
 import { applyMode, writeState } from './egressFiles'
 import { envoyBeforeStart } from '../egress/beforeStart'
+import { BASES_DIR } from '../dockerFilter/p9mRules'
+import { cleanUnusedBases, ensureBase, ensurePinnedBase, prepareUppers, systemDirsOf, SYSTEM_FOLDER, type Base } from './systemBase'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
 const HOST_KEY_FILES = ['ed25519', 'ecdsa', 'rsa'].flatMap(t => [`ssh_host_${t}_key`, `ssh_host_${t}_key.pub`])
@@ -109,6 +111,8 @@ async function startContainers(name: string, status: string): Promise<void> {
   markWoken(name)
   // Its gateway's Envoy file as its rules say now (they may have been changed behind Purgatorium's back)
   await envoyBeforeStart(name)
+  // A sysbox-vm sandbox's base, made again if it is gone (its overlays would have no lower folder)
+  await ensurePinnedBase(name, () => resolveHostSandboxesDir())
   // Deep sleep removed the containers: recreate them instead of starting
   if (status === 'deep_sleep') await composeUp(composePath)
   // A SLEEP_PRUNE changed while it ran: its container is made anew from the file first (data in volumes)
@@ -196,7 +200,7 @@ export const sandboxOps = {
     if (pendingRemoval(name)) throw new CleaningUpError(name)
     if (!sandboxesMounted()) throw new Error('opt/sandboxes is not mounted from the host (see docker-compose.yml): a sandbox created now would be lost')
     const dir = newSandboxDir(owner, name)
-    const existing = await listManagedContainers()
+    const existing = await listManagedContainers({ fresh: true })
     const rawNames = existingRawNames(existing)
     // Same raw name under another prefix (SANDBOX_PREFIX changed) would share every URL.
     if (rawNames.has(rawName)) throw new Error(`Sandbox already exists: ${rawName}`)
@@ -247,6 +251,16 @@ export const sandboxOps = {
     if (!runsDocker) createInnerStack = false
     const certs = runsDocker ? generateCertBundle(hostAddress, name, 2048, [`${rawName}-docker.${appDomain}`]) : null
     timer.lap('certificates')
+    // System folders as overlays of the image's base (sysbox-vm): the base made the first time its image is used, before
+    // anything is written
+    const systemDirs = systemDirsOf(JSON.stringify(runtime.docker_compose))
+    let base: Base | null = null
+    if (systemDirs.length) {
+      const image = (services.sandbox as { image?: unknown } | undefined)?.image
+      if (typeof image !== 'string') throw new Error(`Runtime ${runtime.name}: its system folders need the sandbox service's image`)
+      base = await ensureBase(image, systemDirs, `${hostSandboxesDir}/${BASES_DIR}`)
+      timer.lap('base')
+    }
     const createdAt = new Date().toISOString()
 
     // 0700: under Kata the guest writes the bound ssh-host-keys dir as host root and can chmod it, but not this
@@ -267,6 +281,7 @@ export const sandboxOps = {
     }
 
     fs.writeFileSync(`${dir}/instance-name`, rawName)
+    if (base) prepareUppers(dir, systemDirs, base)
     // Apps from declared ports: none yet, and frpc's include file for them (the machine mounts ports/)
     if (runtime.capabilities?.apps === 'declared') writePorts(name, [], { dir, instance: rawName, domain: appDomain })
     if (runsDocker) {
@@ -324,6 +339,8 @@ export const sandboxOps = {
       disk_mb: String(Math.round(diskDefault().bytes / 1024 ** 2)),
       // SLEEP_PRUNE=off: the inner Docker keeps its dangling images and build cache when the sandbox stops
       sleep_prune: process.env.SLEEP_PRUNE === 'off' ? 'off' : 'on',
+      // Where the overlays' lower folders are: the base this sandbox is pinned to
+      ...(base ? { system_base: `${hostSandboxesDir}/${BASES_DIR}/${base.key}` } : {}),
     }
     const registryPassword = crypto.randomBytes(16).toString('hex')
     fs.writeFileSync(`${dir}/registry.hash`, await hashPassword(registryPassword))
@@ -504,7 +521,7 @@ export const sandboxOps = {
     let slot: { release: () => void } | null = null
     let begun = false
     try {
-      const live = (await listManagedContainers()).find(c => c.name === name)
+      const live = (await listManagedContainers({ fresh: true })).find(c => c.name === name)
       if (live?.status === 'running') return { result: 'running', wokenAt: wokenAtOf(name) }
       const from = live ? 'asleep' as const : 'deep_sleep' as const
       claim.setFrom(from)
@@ -652,7 +669,8 @@ async function archive(name: string): Promise<string> {
   // be started), and its backups, which go once they were kept long enough
   // after the delete; nor the claude-code container's authorized_keys: deleting took the sandbox off every token's list,
   // and the container would let those keys in until a connection made the file again from claude-code-keys.json
-  copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', HOLD_FILE, LOCK_FILE, STATE_FILE, MANIFEST_FILE, MOVE_FILE, 'inner/claude-code/authorized_keys'])
+  // nor its system folders' upper folders: the volumes' archives hold the whole folders, as the machine saw them
+  copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', SYSTEM_FOLDER, HOLD_FILE, LOCK_FILE, STATE_FILE, MANIFEST_FILE, MOVE_FILE, 'inner/claude-code/authorized_keys'])
   // Its SSH host keys, so one put back by hand is the same machine to the SSH clients that knew it (their known_hosts):
   // the sandbox writes that folder, so only the key files by name, and only regular ones
   copySandboxFiles(`${dir}/ssh-host-keys`, `${dest}/config/ssh-host-keys`, HOST_KEY_FILES)
@@ -691,6 +709,8 @@ async function removeLive(name: string, dir: string, volumes: string[]): Promise
   fs.rmSync(dir, { recursive: true, force: true })
   forgetSandboxDir(name)
   forgetGateways()
+  // Its base, if no other sandbox uses it
+  try { cleanUnusedBases() } catch (err) { console.error('[base] clean-up failed:', err instanceof Error ? err.message : err) }
 }
 
 /** A deleted sandbox's backups are kept for BACKUP_KEEP_DELETED; an upload ahead has to go from the storage too. */

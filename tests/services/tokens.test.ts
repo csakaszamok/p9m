@@ -22,7 +22,7 @@ describe('token store', () => {
     expect(resolveToken('not-a-token', now)).toBeNull()
   })
 
-  it.each(['ldr_', 'p7y_'])('does not resolve %s… tokens (older prefixes), even stored ones', async prefix => {
+  it.each(['ldr_', 'xyz_'])('does not resolve %s… tokens (other prefixes), even stored ones', async prefix => {
     const crypto = await import('crypto')
     const legacy = prefix + 'a'.repeat(43)
     fs.writeFileSync(FILE, JSON.stringify([{ id: 'x', owner: 'bob@example.com', name: 'old', hash: crypto.createHash('sha256').update(legacy).digest('hex'), created_at: '2026-09-01T00:00:00Z', expires_at: null, last_used_at: null }]))

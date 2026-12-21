@@ -42,8 +42,98 @@ async function startsBeforeHold(composePath: string): Promise<void> {
   if (holdIn(path.dirname(composePath))) await Promise.allSettled([...(starts.get(path.resolve(composePath)) ?? [])])
 }
 
-export function composeUp(composePath: string, pull: 'always' | 'missing' | 'never' = 'missing'): Promise<void> {
-  return startUnlessHeld(composePath, () => run(`docker compose -f "${composePath}" up -d --pull ${pull}`))
+/** A shell for composeUp: `run` passes the command's stderr on, `out` gives its stdout. */
+export interface ComposeShell {
+  run(cmd: string): Promise<void>
+  out(cmd: string): Promise<string>
+}
+
+const shell: ComposeShell = {
+  run,
+  async out(cmd) {
+    const { stdout, stderr } = await execAsync(cmd)
+    if (stderr) process.stderr.write(stderr)
+    return stdout
+  },
+}
+
+/**
+ * Creates the sandbox's containers, then starts each as soon as the services it depends on have started; the others
+ * at the same time. `docker compose up -d` started them one after another, ~1 s each, also those that wait for
+ * nothing (frps after the sandbox, socat after frps): ~2 s of every create. A dependency that asks for more than a
+ * start (service_healthy, service_completed_successfully) is left to compose.
+ */
+export function composeUp(composePath: string, pull: 'always' | 'missing' | 'never' = 'missing', sh: ComposeShell = shell): Promise<void> {
+  return startUnlessHeld(composePath, () => upInParallel(composePath, pull, sh))
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** Each service's dependencies; null when one needs more than a start, or the file cannot be read as expected. */
+export function startDependencies(config: unknown): Map<string, string[]> | null {
+  if (!isObj(config) || !isObj(config.services)) return null
+  const deps = new Map<string, string[]>()
+  for (const [service, def] of Object.entries(config.services)) {
+    if (!isObj(def)) return null
+    const on = def.depends_on ?? {}
+    if (Array.isArray(on)) { deps.set(service, on.map(String)); continue }
+    if (!isObj(on)) return null
+    for (const d of Object.values(on)) {
+      const condition = isObj(d) ? d.condition ?? 'service_started' : null
+      if (condition !== 'service_started') return null
+    }
+    deps.set(service, Object.keys(on))
+  }
+  for (const list of deps.values()) if (list.some(d => !deps.has(d))) return null
+  // A cycle (compose refuses one anyway) would never start
+  const done = new Set<string>(), on = new Set<string>()
+  const acyclic = (s: string): boolean => {
+    if (done.has(s)) return true
+    if (on.has(s)) return false
+    on.add(s)
+    const ok = (deps.get(s) ?? []).every(acyclic)
+    on.delete(s); done.add(s)
+    return ok
+  }
+  return [...deps.keys()].every(acyclic) ? deps : null
+}
+
+/** `docker compose ps --format json`: one object per line (compose 2.21 on), or one array before. */
+export function containersByService(text: string): Map<string, string[]> {
+  const trimmed = text.trim()
+  const rows: unknown[] = !trimmed ? [] : trimmed.startsWith('[') ? JSON.parse(trimmed) : trimmed.split('\n').filter(l => l.trim()).map(l => JSON.parse(l))
+  const ids = new Map<string, string[]>()
+  for (const r of rows) {
+    if (!isObj(r) || typeof r.Service !== 'string' || typeof r.ID !== 'string' || !/^[0-9a-f]{12,64}$/.test(r.ID)) continue
+    ids.set(r.Service, [...ids.get(r.Service) ?? [], r.ID])
+  }
+  return ids
+}
+
+const parsed = (text: string): unknown => { try { return JSON.parse(text) } catch { return null } }
+
+async function upInParallel(composePath: string, pull: 'always' | 'missing' | 'never', sh: ComposeShell): Promise<void> {
+  const file = `docker compose -f "${composePath}"`
+  const deps = startDependencies(parsed(await sh.out(`${file} config --format json`)))
+  if (!deps) return sh.run(`${file} up -d --pull ${pull}`)
+  await sh.run(`${file} up --no-start --pull ${pull}`)
+  const ids = containersByService(await sh.out(`${file} ps -a --format json`))
+  const started = new Map<string, Promise<void>>()
+  const start = (service: string): Promise<void> => {
+    let p = started.get(service)
+    if (!p) {
+      p = Promise.all((deps.get(service) ?? []).map(start)).then(async () => {
+        const of = ids.get(service)
+        if (of?.length) await sh.run(`docker start ${of.join(' ')}`)
+      })
+      started.set(service, p)
+    }
+    return p
+  }
+  // allSettled: every start ends before the first failure is passed on, so none runs on after the call
+  const results = await Promise.allSettled([...deps.keys()].map(start))
+  const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+  if (failed) throw failed.reason
 }
 
 /**

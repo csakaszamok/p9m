@@ -14,7 +14,7 @@ import { appsDomain } from '../domains'
 import { isRemoving, refuseIfRemoving } from '../removing'
 import { resourceDefaults, type Limits } from '../resources'
 import { listRuntimes } from '../runtimeLoader'
-import { readSandboxFile } from '../sandboxFs'
+import { readSandboxFile, readSandboxFileIfAny } from '../sandboxFs'
 import { newSandboxDir, sandboxDir } from '../sandboxPaths'
 import { incarnationOf } from '../executor/runs'
 import { sandboxOps } from '../executor/sandboxOps'
@@ -31,6 +31,8 @@ import { asJob, backUpStopped, bringBack, cancel, stillUsing, textOf, tries, upl
 import { backupState, MANIFEST_FILE, type RestoreResult } from './state'
 import { changeDeleted } from './stateWrite'
 import { changeBackupState } from './stateWrite'
+import { BASE_FILE, pinOf, repinBase, toNamedSystemVolumes } from '../executor/systemBase'
+import { resolveHostSandboxesDir } from '../docker'
 
 /**
  * Restoring a backup, in place or as a new sandbox. Nothing is emptied before what it held is saved, and the backup was
@@ -155,6 +157,33 @@ export function volumesToLoad(name: string, volumes: string[], backup: Pick<Back
   const lacks = backup.volumes.filter(suffix => !has(suffix))
   if (lacks.length === backup.volumes.length) throw new Error(`This backup has none of the volumes of ${name}${lacks.length ? `, only ${lacks.join(', ')}` : ''}`)
   return { load: backup.volumes.filter(has).map(suffix => ({ volume: `${name}_${suffix}`, suffix })), lacks }
+}
+
+/** A sysbox-vm sandbox's system folders: overlays (system_etc, …) or, made before them, whole volumes (sandbox_etc, …) */
+const OVERLAY_SUFFIX = /^system_[a-z]{1,16}$/
+const NAMED_SYSTEM_SUFFIX = /^sandbox_(etc|usr|var|opt)$/
+
+/**
+ * A new sandbox made for a backup (as a new sandbox, or on another server), held: its system folders made as the
+ * backup has them, before the backup's volumes are matched with its own. Overlays: on the base the backup's sandbox
+ * was on (made again from its image if it is not here); whole volumes (a backup from before the overlays): named
+ * volumes, as such a sandbox had. Nothing for a sandbox without system folders of its own.
+ */
+export async function matchSystemFolders(name: string, snapshot: string, backupVolumes: string[], d: Pick<RestoreDeps, 'down' | 'restic' | 'volumes'>, signal: AbortSignal): Promise<void> {
+  // From its pin, not from its volumes: a repin that failed half way has removed them, and a retry must still make them
+  const own = (await d.volumes(name)).map(v => v.slice(name.length + 1))
+  const dir = sandboxDir(name)
+  if (!own.some(s => OVERLAY_SUFFIX.test(s)) && !(dir && pinOf(readSandboxFileIfAny(dir, BASE_FILE)))) return
+  if (backupVolumes.some(s => OVERLAY_SUFFIX.test(s))) {
+    const pin = pinOf(await orAbort(d.restic.readConfig(snapshot, BASE_FILE, signal), signal, 0))
+    if (!pin) throw new Error(`This backup does not say which base its system folders are on (${BASE_FILE})`)
+    await orAbort(d.down(name), signal, 0)
+    if (await repinBase(name, pin, await resolveHostSandboxesDir())) console.log(`[backup] ${name}: on the base of its backup, ${pin.ref}`)
+  } else if (backupVolumes.some(s => NAMED_SYSTEM_SUFFIX.test(s))) {
+    await orAbort(d.down(name), signal, 0)
+    const dirs = await toNamedSystemVolumes(name)
+    console.log(`[backup] ${name}: its system folders (${dirs.join(', ')}) are whole volumes, as in its backup`)
+  }
 }
 
 /** Into a held sandbox, whose containers are removed: nothing can start it. emptying: from now on its data is not whole. */
@@ -401,6 +430,7 @@ async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDep
       // Envoy's file for its mode, before it is first started
       if (gatewayOf(name)) await applyMode(name)
     }
+    await matchSystemFolders(name, found.entry.id, backup.volumes, d, signal)
     const volumes = volumesToLoad(name, await orAbort(d.volumes(name), signal, 0), backup)
     if (volumes.lacks.length) throw new Error(`This backup has volumes that a new sandbox does not have: ${volumes.lacks.join(', ')}`)
     await load(name, found.entry.id, volumes.load, job, d)

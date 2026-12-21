@@ -6,8 +6,8 @@ describe('subdomainOf', () => {
   it('reads p9m.subdomain', () => {
     expect(subdomainOf({ 'p9m.subdomain': 'shop' })).toBe('shop')
   })
-  it('ignores the old names p7y.subdomain and frpc.subdomain', () => {
-    expect(subdomainOf({ 'p7y.subdomain': 'shop' })).toBeUndefined()
+  it('ignores other names: frpc.subdomain, another prefix', () => {
+    expect(subdomainOf({ 'xyz.subdomain': 'shop' })).toBeUndefined()
     expect(subdomainOf({ 'frpc.subdomain': 'shop' })).toBeUndefined()
     expect(subdomainOf({ 'frpc.subdomain': 'old', 'p9m.subdomain': 'new' })).toBe('new')
   })

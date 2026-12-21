@@ -6,7 +6,7 @@ import { EGRESS_IMAGE } from '../../../services/egress/image'
 import { loadRuntime, listRuntimes } from '../../../services/runtimeLoader'
 import { allocateSubnet } from '../../../services/subnetPool'
 import { COMPOSE_LOGGING } from '../../../services/logMigration'
-import { checkCreate, checkNetworkCreate, type Host, type Labels } from '../../../services/dockerFilter/p9mRules'
+import { checkCreate, checkNetworkCreate, checkVolumeCreate, type Host, type Labels } from '../../../services/dockerFilter/p9mRules'
 
 const compose = (egress: string, subnet = '10.213.0.16/28') => `
 services:
@@ -62,7 +62,7 @@ const VIA = '10.214.0.1'
 
 type Service = Record<string, unknown> & {
   environment?: Record<string, string>; networks?: Record<string, Record<string, unknown> | null> | string[]
-  sysctls?: Record<string, string>; depends_on?: string[]; dns?: string[]; volumes?: string[]; labels?: Record<string, string>
+  sysctls?: Record<string, string>; depends_on?: string[]; dns?: string[]; volumes?: (string | { type: string; source: string; target: string; volume?: { nocopy?: boolean } })[]; labels?: Record<string, string>
 }
 type Doc = { services: Record<string, Service>; networks: Record<string, Record<string, unknown> | null>; volumes?: Record<string, unknown> }
 
@@ -245,6 +245,7 @@ function concrete(doc: Doc): Doc {
   const vars: Record<string, string> = {
     name: NAME, raw_name: 'X', sandbox_dir: HOST_DIR, host_users_dir: '/srv/p9m/opt/sandboxes/admin', subnet: BLOCK.subnet, ip_range: BLOCK.ip_range,
     dns_ip: BLOCK.dns_ip, cpus: '2', memory: '4g', disk_mb: '10240', owner: 'admin',
+    system_base: `/srv/p9m/opt/sandboxes/.Bases/sha256.${'a'.repeat(64)}.165536.165536`,
   }
   return JSON.parse(JSON.stringify(doc).replace(/\$\{(\w+)\}/g, (_, k: string) => vars[k] ?? 'x')) as Doc
 }
@@ -258,10 +259,13 @@ const mapOf = (v: unknown): Record<string, string> => (v && typeof v === 'object
  * DOCKER_RULES=report, the bodies it recorded replace these.
  */
 function createBody(service: string, s: Service): Record<string, unknown> {
-  const binds = (s.volumes ?? []).map(v => {
+  const binds = (s.volumes ?? []).flatMap(v => {
+    if (typeof v !== 'string') return []
     const [src, dst, mode] = v.replace(/\$\$/g, '$').split(':')
-    return `${src.startsWith('/') ? src : `${NAME}_${src}`}:${dst}:${mode ?? 'rw'}`
+    return [`${src.startsWith('/') ? src : `${NAME}_${src}`}:${dst}:${mode ?? 'rw'}`]
   })
+  // The long syntax (sysbox-vm's system folders, nocopy): compose sends it as Mounts
+  const mounts = (s.volumes ?? []).flatMap(v => typeof v === 'string' ? [] : [{ Type: v.type, Source: `${NAME}_${v.source}`, Target: v.target, ...(v.volume?.nocopy ? { VolumeOptions: { NoCopy: true } } : {}) }])
   const nets = netNames(s)
   const endpoint = (n: string) => {
     const e = Array.isArray(s.networks) ? {} : mapOf(s.networks?.[n])
@@ -274,7 +278,7 @@ function createBody(service: string, s: Service): Record<string, unknown> {
     Env: Object.entries(s.environment ?? {}).map(([k, v]) => `${k}=${v}`),
     Labels: { ...PROJECT_LABELS, 'com.docker.compose.service': service, ...(s.labels ?? {}) },
     HostConfig: {
-      Binds: binds, NetworkMode: netName(nets[0]), RestartPolicy: restart,
+      Binds: binds, ...(mounts.length ? { Mounts: mounts } : {}), NetworkMode: netName(nets[0]), RestartPolicy: restart,
       LogConfig: s.logging ? { Type: (s.logging as { driver: string }).driver, Config: (s.logging as { options: object }).options } : null,
       CapAdd: ((s.cap_add as string[] | undefined) ?? []).map(c => `CAP_${c}`), CapDrop: s.cap_drop ?? null, SecurityOpt: s.security_opt ?? null,
       ReadonlyRootfs: s.read_only === true, Sysctls: s.sysctls ?? null, Dns: s.dns ?? null, Runtime: s.runtime ?? '',
@@ -301,6 +305,13 @@ describe.each(runtimes.map(r => r.name))("what compose makes of it passes the Do
 
   it("the sandbox's network", async () => {
     await expect(checkNetworkCreate(networkBody(doc.networks.default!), fakeHost())).resolves.toBeTruthy()
+  })
+
+  it('its volumes (sysbox-vm: its system folders, overlays over the base)', async () => {
+    for (const [volume, v] of Object.entries(doc.volumes ?? {})) {
+      const opts = (v as { driver_opts?: Record<string, string> } | null)?.driver_opts
+      await expect(checkVolumeCreate({ Name: `${NAME}_${volume}`, Driver: 'local', Labels: { 'com.docker.compose.project': NAME, 'com.docker.compose.volume': volume }, ...(opts ? { DriverOpts: opts } : {}) }, fakeHost()), volume).resolves.toBeTruthy()
+    }
   })
 
   it('every container, the gateway in its closed shape among them', async () => {

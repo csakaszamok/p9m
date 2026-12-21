@@ -19,7 +19,7 @@ Each TCP port an inner container publishes on all interfaces gets a web address,
 
 | Label | What it does |
 |---|---|
-| `p9m.subdomain: web` | The app's address becomes `<sandbox>-web.<domain>`. No other label does (`p7y.subdomain` and `frpc.subdomain` are ignored). `shell` gets no TCP address: that name is the sandbox's own SSH ([Shell and logs](shell-and-logs.md)). |
+| `p9m.subdomain: web` | The app's address becomes `<sandbox>-web.<domain>`. No other label does (`frpc.subdomain` and the labels of versions before 0.12.0 are ignored). `shell` gets no TCP address: that name is the sandbox's own SSH ([Shell and logs](shell-and-logs.md)). |
 | `p9m.access` | Who may open the address ([App access](app-access.md)). |
 | `p9m.connect.user` | The login the **Connect…** recipes use (below). |
 | `p9m.publish`, `p9m.title`, `p9m.description`, `p9m.image` | Lists the app on the [Hub](hub.md). |

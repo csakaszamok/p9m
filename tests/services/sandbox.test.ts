@@ -63,6 +63,9 @@ vi.mock('../../services/project', async (orig) => ({
 }))
 
 // The archive's config copy: steps are recorded in place of copying
+// sysbox-vm's system folders: the base of its image (a helper container) and its upper folders (owned by Sysbox's root)
+const BASE = vi.hoisted(() => ({ ref: 'ghcr.io/csakaszamok/foxglove@sha256:' + 'c'.repeat(64), key: `sha256.${'c'.repeat(64)}.165536.165536`, shift: { uid: 165536, gid: 165536 } }))
+vi.mock('../../services/executor/systemBase', async orig => ({ ...(await orig<typeof import('../../services/executor/systemBase')>()), ensureBase: vi.fn(async () => BASE), prepareUppers: vi.fn(), cleanUnusedBases: vi.fn(() => []) }))
 vi.mock('../../services/sandboxFs', async orig => ({ ...(await orig<typeof import('../../services/sandboxFs')>()), copySandboxDir: vi.fn(), copySandboxFiles: vi.fn() }))
 // Sandbox directories on the mocked fs: /opt/sandboxes/admin; new sandboxes are written to /opt/sandboxes/<owner>/<name>
 vi.mock('../../services/sandboxPaths', async orig => (await import('../helpers/flatSandboxPaths')).flatSandboxPaths(orig))
@@ -461,6 +464,23 @@ describe('sandbox service', () => {
     expect(writes.some(c => String(c[0]).includes('/certs/'))).toBe(false)
     const labels = (yaml.load(written('p9m-vm1', 'docker-compose.yml')!) as { services: { sandbox: { labels: Record<string, string> } } }).services.sandbox.labels
     expect(labels['p9m.docker']).toBe('false')
+  }, 60000)
+
+  it('a VM sandbox\'s system folders are overlays of its image\'s base, pinned, with its own upper folders; /root, /home, /srv stay volumes', async () => {
+    const { ensureBase, prepareUppers } = await import('../../services/executor/systemBase')
+    vi.mocked(ensureBase).mockClear()
+    vi.mocked(prepareUppers).mockClear()
+    await createSandbox('vm2', false, undefined, undefined, 'admin', 'empty', 'sysbox-vm')
+    expect(vi.mocked(ensureBase).mock.calls[0]).toEqual([expect.stringMatching(/\/foxglove:[\d.]+-sysbox-vm$/), ['etc', 'usr', 'var', 'opt'], '/host/opt/sandboxes/.Bases'])
+    expect(String(vi.mocked(prepareUppers).mock.calls[0][0]).replace(/\\/g, '/')).toMatch(/\/admin\/p9m-vm2$/)
+    expect(vi.mocked(prepareUppers).mock.calls[0].slice(1)).toEqual([['etc', 'usr', 'var', 'opt'], BASE])
+    const doc = yaml.load(written('p9m-vm2', 'docker-compose.yml')!) as { services: { sandbox: { volumes: unknown[] } }; volumes: Record<string, { driver_opts?: Record<string, string> } | null> }
+    expect(doc.services.sandbox.volumes).toContainEqual({ type: 'volume', source: 'system_usr', target: '/usr', volume: { nocopy: true } })
+    expect(doc.services.sandbox.volumes).toContain('sandbox_home:/home')
+    expect(doc.volumes.system_usr!.driver_opts).toEqual({ type: 'overlay', device: 'overlay',
+      o: `lowerdir=/host/opt/sandboxes/.Bases/${BASE.key}/usr,upperdir=/host/opt/sandboxes/admin/p9m-vm2/system/usr/upper,workdir=/host/opt/sandboxes/admin/p9m-vm2/system/usr/work` })
+    expect(doc.volumes.sandbox_root).toBeNull()
+    expect(Object.keys(doc.volumes).filter(v => v.startsWith('sandbox_') || v.startsWith('system_')).sort()).toEqual(['sandbox_home', 'sandbox_root', 'sandbox_srv', 'system_etc', 'system_opt', 'system_usr', 'system_var'])
   }, 60000)
 
   it('a Docker sandbox still gets them', async () => {
@@ -1181,7 +1201,7 @@ describe('archiveSandbox', () => {
     // Not the claude-code container's authorized_keys: one put back by hand would let in keys of tokens that no longer
     // reach it, until the next connection made the file again
     // Nor the note of a move behind its egress gateway left half done: one put back by hand would be started by it
-    expect(copySandboxDir).toHaveBeenCalledWith(dir, `${archive}/config`, ['ssh-host-keys', 'hold.json', 'lock.json', 'backup.json', 'backup-manifest.json', 'egress-move.json', 'inner/claude-code/authorized_keys'])
+    expect(copySandboxDir).toHaveBeenCalledWith(dir, `${archive}/config`, ['ssh-host-keys', 'system', 'hold.json', 'lock.json', 'backup.json', 'backup-manifest.json', 'egress-move.json', 'inner/claude-code/authorized_keys'])
     // A sandbox put back by hand keeps its host keys: its SSH clients' known_hosts still fit
     expect(copySandboxFiles).toHaveBeenCalledWith(`${dir}/ssh-host-keys`, `${archive}/config/ssh-host-keys`, [
       'ssh_host_ed25519_key', 'ssh_host_ed25519_key.pub', 'ssh_host_ecdsa_key', 'ssh_host_ecdsa_key.pub', 'ssh_host_rsa_key', 'ssh_host_rsa_key.pub'])

@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto'
+import { forgetContainerList } from '../containerList'
 import { executorFile } from './data'
 import { createJournal, type Cursor, type Journal } from './journal'
 import type { Removal } from './removals'
@@ -51,8 +52,10 @@ export const DRAIN_MAX_BYTES = 1024 * 1024
 let journal: Journal<Omit<Envelope, 'boot' | 'seq'>> | null = null
 const theJournal = () => journal ??= createJournal({ dir: executorFile('events'), segmentBytes: 1024 * 1024, segments: 16 })
 
-/** Adds what has happened to the journal */
+/** Adds what has happened to the journal. The shared container list is from before it: a job in the background (a backup's
+ * stop) is no operation of its own, which would forget it (inProcess.ts) */
 export function announce(e: Omit<Envelope, 'v' | 'eventId' | 'boot' | 'seq' | 'at'>): Cursor {
+  forgetContainerList()
   return theJournal().append({ v: 1, eventId: randomUUID(), at: new Date().toISOString(), ...e })
 }
 
@@ -76,7 +79,7 @@ const parts: Array<(s: Snapshot) => Promise<void>> = [async s => {
   const { listManagedContainers } = await import('../docker')
   const { deepSleepingSandboxes } = await import('../deepSleeping')
   const { holdOf } = await import('../hold')
-  const live = await listManagedContainers()
+  const live = await listManagedContainers({ fresh: true })
   for (const c of [...live, ...deepSleepingSandboxes(live)]) {
     const hold = holdOf(c.name)
     if (hold) s.holds.push({ name: c.name, holdId: hold.since })

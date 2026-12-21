@@ -1,9 +1,9 @@
 # Upgrading
 
-To this version, in the install directory (for another, change `v0.23.6`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
+To this version, in the install directory (for another, change `v0.23.8`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```bash
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.23.6/docker-compose.yml
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.23.8/docker-compose.yml
 docker compose pull && docker compose up -d
 ```
 
@@ -123,6 +123,6 @@ Purgatorium 0.14.0 no longer starts with open defaults. Before `docker compose u
 
 `./check-host.sh`, run in the install directory, lists what is still open.
 
-## From Purgatory (p7y)
+## From a version before 0.12.0
 
-There is no upgrade from Purgatory (p7y), the project's former name: [install](install.md) Purgatorium afresh, in a new directory called `p9m`. Nothing is carried over: sandboxes, archives, users, tokens and settings start empty, and `P7Y_*` settings and `p7y.*` labels are not read.
+Versions before 0.12.0 were released under the project's former name, and there is no upgrade from them: [install](install.md) Purgatorium afresh, in a new directory called `p9m`. Nothing is carried over: sandboxes, archives, users, tokens and settings start empty, and the settings, labels and tokens of those versions are not read.
