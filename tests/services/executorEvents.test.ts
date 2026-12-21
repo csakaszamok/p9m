@@ -66,9 +66,9 @@ describe('what the web knows of a name', () => {
 })
 
 describe('a removed sandbox', () => {
-  const acks = () => {
+  const acks = (pending = true) => {
     const done = vi.fn(async () => ({ done: true }))
-    return { done, exec: createInProcessExecutor({ 'sandbox.removalDone': done as never }) }
+    return { done, exec: createInProcessExecutor({ 'sandbox.removalDone': done as never, 'sandbox.removalPending': (async () => ({ pending })) as never }) }
   }
   beforeEach(() => { vi.mocked(forgetSeen).mockReset(); vi.mocked(forgetSandbox).mockReset() })
 
@@ -102,6 +102,14 @@ describe('a removed sandbox', () => {
     expect(forgetSandbox).toHaveBeenCalledWith('p9m-x3')
     expect(holdQuietEnded).toHaveBeenCalledWith('p9m-x3')
     expect(done).toHaveBeenCalledTimes(1)
+  })
+  it('an old removal delivered again after its ACK, while a new sandbox of the name runs: nothing of the new one goes', async () => {
+    const { done, exec } = acks(false)
+    knowIncarnation('p9m-x5', 'new')
+    await applyEvent(ev('sandbox.removed', 'p9m-x5', 'old', { deletionId: 'd5' }), exec)
+    expect(forgetSeen).not.toHaveBeenCalled()
+    expect(forgetSandbox).not.toHaveBeenCalled()
+    expect(done).not.toHaveBeenCalled()
   })
   it('a delete waits for it: at once when it was forgotten already, else until it is, or its time', async () => {
     const { exec } = acks()

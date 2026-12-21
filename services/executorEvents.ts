@@ -74,10 +74,18 @@ export function waitForgotten(name: string, since: number, ms: number): Promise<
  */
 async function forgetRemoved(name: string, incarnation: string, deletionId: string, exec: Executor): Promise<void> {
   if (!appliedIds().includes(deletionId)) {
-    // The executor's record is what counts: the name is held until this ACK, so no newer one of it can be there, and
-    // another incarnation the web knows is a record it missed the end of
+    // Another incarnation known: either the web missed an end (this removal still holds the name: forgotten whole), or
+    // this is an old removal delivered again after its ACK (lost applied list) while a new sandbox of the name runs:
+    // the executor says which. Nothing of the new one is forgotten
     const known = current.get(name)
-    if (known && known !== incarnation) console.warn(`[events] ${name}: removed as ${incarnation}, the web knew ${known}: forgotten all the same`)
+    if (known && known !== incarnation) {
+      if (!(await exec.call(CALLER, 'sandbox.removalPending', { deletionId })).pending) {
+        console.warn(`[events] ${name}: an old removal (${incarnation}) delivered again; ${known} is left alone`)
+        markApplied(deletionId)
+        return
+      }
+      console.warn(`[events] ${name}: removed as ${incarnation}, the web knew ${known}: forgotten all the same`)
+    }
     removeDynamicConfig(name)
     forgetRunPrime(name)
     // After its directory: a note of its gateway's arriving meanwhile would otherwise keep what it saw

@@ -103,7 +103,7 @@ const ALL_OPS = [
   'backup.run',
   'backup.restore',
   'events.drain',
-  'sandbox.removalDone',
+  'sandbox.removalDone', 'sandbox.removalPending',
   'sandbox.quiet',
   'backup.restoreJob',
   'backup.restoreCreated',

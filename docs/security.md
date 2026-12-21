@@ -57,6 +57,20 @@ What it does not do:
 
 So: a host (or VM) that runs nothing else you care about, its other services and data not on it, its Docker not shared with anything else, and the admin's own access to it kept apart from the sandboxes' users.
 
+## The executor's events: what an answer from the web proves
+
+The part of Purgatorium that does the Docker work (the executor) tells the web what happened: a sandbox started, stopped, was removed, or is held for a backup. Today both run in one process; the split into two is under way, and these answers are written for that. The web answers twice:
+
+- **A removal is done** (`sandbox.removalDone`): the web has forgotten what it knew of the sandbox (its route, tokens, seen addresses), so the name is free for a new sandbox. Until then the executor refuses a new sandbox of that name.
+- **It is quiet for a hold** (`sandbox.quiet`): the web has stopped its Sablier session probes, so the backup may stop the sandbox.
+
+What such an answer proves: only that the web's event worker said so. Only that worker may send them (any other caller, the admin included, is refused), and the executor takes each only for what it names: a removal that is gone and not answered yet, a hold that is the sandbox's current one and not past its deadline. It never proves that the web really did its part. Once the two run apart, a web that is broken into can lie in them, and then:
+
+- a false removal answer frees the name early: what the web still knew of the old sandbox may stay with the web; nothing of the executor's, and no other sandbox's files, are touched;
+- a false quiet makes the backup's stop meet a late probe, which may start the sandbox again; the backup notices and backs up once more.
+
+Neither answer gives the web more than it already has: it is not a way to reach another owner's sandbox, and the executor checks every operation's caller on its own. What the web missed (a restart, a lost answer, a full disk) it gets back from a snapshot of what is true now: its answers are hints that may come twice or late, never the record.
+
 ## Outgoing traffic: what it does not protect from
 
 The [gateway](egress.md) decides where a sandbox may connect to. It does not stop everything that could carry data away:

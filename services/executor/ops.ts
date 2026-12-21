@@ -193,6 +193,8 @@ export interface ExecutorOps {
   'events.drain': { in: { after: Cursor | null; max?: number }; out: DrainAnswer }
   /** The web has forgotten a removed sandbox (its sandbox.removed): its name is free. done: false when it was not the name's current removal */
   'sandbox.removalDone': { in: { deletionId: string }; out: { done: boolean } }
+  /** Whether that removal is gone and not ACKed yet (the name still held for it): the event worker's only */
+  'sandbox.removalPending': { in: { deletionId: string }; out: { pending: boolean } }
   /** The web has stopped the session probes of a held sandbox (its sandbox.holding). counted: false when it was not the hold waited for, or too late */
   'sandbox.quiet': { in: { name: string; holdId: string }; out: { counted: boolean } }
 
