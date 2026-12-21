@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { canAccess } from '../access'
+import { canAccess } from '../canAccess'
 import { isAdminOwner } from '../allowlist'
 import type { Principal } from '../principal'
 import yaml from 'js-yaml'

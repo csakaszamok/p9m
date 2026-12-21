@@ -53,7 +53,7 @@ vi.mock('../../../services/docker', () => ({
   restartIfRunning: vi.fn(async (n: string) => { restarted.push(n) }),
   dockerSubnets: vi.fn(async () => []),
 }))
-vi.mock('../../../services/wake', () => ({ primeSablierSession: vi.fn().mockResolvedValue(true) }))
+vi.mock('../../../services/executor/events', () => ({ announceStarted: vi.fn() }))
 vi.mock('../../../services/executor/busy', async orig => ({ ...await orig<typeof import('../../../services/executor/busy')>(), markWoken: vi.fn(), isCreating: vi.fn(() => false) }))
 vi.mock('../../../services/sleepPrune', async orig => ({ ...await orig<typeof import('../../../services/sleepPrune')>(), keepLastPrune: vi.fn(async (n: string) => { steps.push(`keep-prune:${n}`) }) }))
 // The real one, unless a test makes it fail

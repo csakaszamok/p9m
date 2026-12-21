@@ -6,6 +6,7 @@ import type { Principal } from './principal'
 import type { SandboxMeta } from './docker'
 import { rawNameOf } from './naming'
 import { holdOf } from './hold'
+import { markWaking, waking } from './wakingMarks'
 
 const DEFAULT_QUOTA = 3
 
@@ -135,14 +136,6 @@ export async function wakeRefusal(owner: string, from: string, pending: string[]
   return null
 }
 
-// Sandboxes being woken per owner: a start takes seconds, and two at once must not both pass the running limit
-const waking = new Map<string, Set<string>>()
-function markWaking(owner: string, name: string): () => void {
-  const set = waking.get(owner) ?? new Set<string>()
-  waking.set(owner, set)
-  set.add(name)
-  return () => { set.delete(name); if (!set.size && waking.get(owner) === set) waking.delete(owner) }
-}
 export type WakeReservation = { ok: true; release: () => void } | { ok: false; refusal: WakeRefusal }
 
 /**
@@ -159,10 +152,7 @@ export async function reserveWake(owner: string, name: string, from: string, fre
   return { ok: true, release }
 }
 
-/** A running slot without asking, for a sandbox that is started again after a hold; release() once its start finished. */
-export function keepPlace(owner: string, name: string): () => void {
-  return isAdminOwner(owner) ? () => {} : markWaking(owner, name)
-}
+export { keepPlace } from './wakingMarks'
 
 /** The caller's running sandboxes and their running limit (none for the admin). */
 export async function runningStatus(p: Principal, all?: SandboxMeta[]): Promise<{ max_running: number | null; running: number }> {

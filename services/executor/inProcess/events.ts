@@ -22,4 +22,11 @@ const removalDone: Handler<'sandbox.removalDone'> = async (caller, { deletionId 
   return { done: removalDone(deletionId) }
 }
 
-export const eventOps = { 'events.drain': drain, 'sandbox.removalDone': removalDone }
+const quiet: Handler<'sandbox.quiet'> = async (caller, { name, holdId }) => {
+  onlyEventWorker(caller)
+  if (typeof name !== 'string' || typeof holdId !== 'string') throw new ExecutorError(400, 'name and holdId must be strings')
+  const { quietReceived } = await import('../../backup/quiet')
+  return { counted: quietReceived(name, holdId) }
+}
+
+export const eventOps = { 'events.drain': drain, 'sandbox.removalDone': removalDone, 'sandbox.quiet': quiet }

@@ -8,6 +8,7 @@ import type { Cursor } from './executor/journal'
 import type { Executor } from './executor/ops'
 import { lockWatch } from './lockWatch'
 import { forgetRunPrime, primeRun, removeDynamicConfig } from './sleepSession'
+import { cancelSablierPrime, sablierStopDone } from './wake'
 import { forgetSandbox } from './tokens'
 import { forgetWakeTimes } from './wakeTimes'
 
@@ -80,6 +81,8 @@ async function forgetRemoved(name: string, incarnation: string, deletionId: stri
       // After its directory: a note of its gateway's arriving meanwhile would otherwise keep what it saw
       forgetSeen(name)
       forgetWakeTimes(name)
+      // A hold it had never ends with an event now
+      sablierStopDone(name)
       // A creator token's list lets go of it
       forgetSandbox(name)
       current.delete(name)
@@ -107,6 +110,15 @@ export async function applyEvent(e: Envelope, exec: Executor = executor()): Prom
     case 'sandbox.removed':
       if (e.deletionId) await forgetRemoved(e.name, e.incarnation, e.deletionId, exec)
       return
+    case 'sandbox.holding':
+      // Its probes end (a late one waited for), then the executor may stop it. Past its deadline the quiet counts for nothing
+      if (!e.holdId) return
+      await cancelSablierPrime(e.name)
+      await exec.call(CALLER, 'sandbox.quiet', { name: e.name, holdId: e.holdId })
+      return
+    case 'sandbox.holdEnded':
+      sablierStopDone(e.name)
+      return
   }
 }
 
@@ -118,6 +130,10 @@ export async function applySnapshot(s: Snapshot): Promise<void> {
 /** A pending removal of a snapshot, as its event: applied (and tried again) as any other */
 const removalEvent = (r: Snapshot['pendingRemovals'][number], cursor: Cursor): Envelope =>
   ({ v: 1, kind: 'sandbox.removed', eventId: `snapshot-${r.deletionId}`, ...cursor, at: r.at, name: r.name, incarnation: r.incarnation, deletionId: r.deletionId })
+
+/** A hold of a snapshot that waits for the web's quiet, as its event */
+const holdingEvent = (h: Snapshot['activeHolds'][number], cursor: Cursor): Envelope =>
+  ({ v: 1, kind: 'sandbox.holding', eventId: `snapshot-hold-${h.name}-${h.holdId}`, ...cursor, at: new Date().toISOString(), name: h.name, incarnation: current.get(h.name) ?? 'unknown', holdId: h.holdId, deadline: h.deadline })
 
 /** The incarnation a create of the web made (its answer may come before its event) */
 export function knowIncarnation(name: string, incarnation: string): void { current.set(name, incarnation) }
@@ -167,6 +183,7 @@ export function startExecutorEvents(exec: Executor = executor(), o: { retryMs?: 
         if ('resync' in answer) {
           await applySnapshot(answer.resync)
           for (const r of answer.resync.pendingRemovals) enqueue(removalEvent(r, answer))
+          for (const h of answer.resync.activeHolds ?? []) enqueue(holdingEvent(h, answer))
         }
         else for (const e of answer.events) enqueue(e)
         cursor = { boot: answer.boot, seq: answer.seq }

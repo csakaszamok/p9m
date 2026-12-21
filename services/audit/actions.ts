@@ -187,6 +187,8 @@ export const OTHER_ACTIONS: string[] = [
   'terminal.open', 'terminal.refused', 'terminal.close',
   'registry.login', 'registry.push_token', 'registry.push', 'registry.gc',
   'backup.taken', 'backup.restore.finished', 'backup.pruned',
+  // A scheduled backup put off: the web did not stop its session probes in time, or does not follow the executor's events
+  'backup.deferred',
   // What woke a sleeping sandbox: a web request, an SSH or TCP connection, the session watch
   'sandbox.wake',
   // A locked, sleeping sandbox that something started past Purgatorium was taken down again

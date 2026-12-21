@@ -92,6 +92,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `backup.restore` | A backup of it is restored (`backup_id`, `how`; `as`: the new sandbox, for a restore as a new one): by the admin in the UI or the API, or by `restore-backups.mjs` |
 | `backup.request` | The owner does something on the Backups page: turn on or off, back up now, restore (`do`, `how`, `backup_id`; `refused` when it was not allowed) |
 | `backup.taken` | A backup finished or failed (`backup_id`, `trigger`) |
+| `backup.deferred` | A scheduled or requested backup was put off without stopping the sandbox: the web did not stop its session probes in time, or does not follow the executor's events (`trigger`, `next`, `reason`) |
 | `backup.restore.finished` | A restore finished or failed |
 | `backup.pruned` | Older backups of it were removed (`removed`) |
 | `server.restore.started` | `restore-backups.mjs` starts restoring sandboxes after a lost server |

@@ -50,7 +50,7 @@ const { setLock, markAsleep, removeLock } = await import('../../services/lockWri
 const { composeUp, composeStart, composeCreate, composeUpService, composeStop, startUnderWay } = await import('../../services/compose')
 const { sandboxService } = await import('../../services/sandbox')
 const { holdOf } = await import('../../services/hold')
-const { holdSandbox } = await import('../../services/holdWrite')
+const { holdSandbox, releaseHold } = await import('../../services/holdWrite')
 const { wakeByHost, primeSablierSession } = await import('../../services/wake')
 const { claimStart, startInProgress } = await import('../../services/startClaim')
 const project = await import('../../services/project')
@@ -253,6 +253,9 @@ describe('putting a locked sandbox to sleep by hand', () => {
     const { since } = holdSandbox('p9m-a', 'backup', true)
     await stopHeld('p9m-a', since)
     expect(lockOf('p9m-a')?.asleep).toBeUndefined()
+    // Its end lets the web probe it again
+    releaseHold('p9m-a')
+    await applyAnnounced('p9m-a')
   })
 })
 

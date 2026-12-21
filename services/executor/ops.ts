@@ -180,6 +180,8 @@ export interface ExecutorOps {
   'events.drain': { in: { after: Cursor | null; max?: number }; out: DrainAnswer }
   /** The web has forgotten a removed sandbox (its sandbox.removed): its name is free. done: false when it was not the name's current removal */
   'sandbox.removalDone': { in: { deletionId: string }; out: { done: boolean } }
+  /** The web has stopped the session probes of a held sandbox (its sandbox.holding). counted: false when it was not the hold waited for, or too late */
+  'sandbox.quiet': { in: { name: string; holdId: string }; out: { counted: boolean } }
 
   // The audit log
   'audit.drain': { in: { after: AuditCursor }; out: AuditCursor & { events: EventInput[] } }

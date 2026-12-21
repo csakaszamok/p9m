@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { HeldError, HOLD_FILE, holdIn, holdOf, resumingOf, type Hold } from './hold'
 import { writeSandboxFileAtomic } from './sandboxFs'
+import { announceHoldEnded } from './backup/quiet'
 import { sandboxDir } from './sandboxPaths'
 
 // A sandbox's hold.json, written: the executor's alone (hold.ts reads it)
@@ -55,14 +56,18 @@ export function failHold(name: string, message: string): void {
  * Ends a hold: what it was, null without one. resume: of a sandbox that is now started again; hold.json says so until
  * resumeDone, for the case that Purgatorium stops before that.
  */
+/** The web may probe it again (services/backup/quiet.ts) */
+const ended = (name: string, since: string) => announceHoldEnded(name, since)
+
 export function releaseHold(name: string, resume = false): Hold | null {
   const dir = sandboxDir(name)
   const hold = dir ? holdIn(dir) : null
   if (!hold) return null
   if (resume) {
-    try { write(name, { ...hold, resuming: true }); return hold } catch { /* a full disk: at least it can start */ }
+    try { write(name, { ...hold, resuming: true }); ended(name, hold.since); return hold } catch { /* a full disk: at least it can start */ }
   }
   fs.rmSync(path.join(dir!, HOLD_FILE))
+  ended(name, hold.since)
   return hold
 }
 

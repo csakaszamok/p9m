@@ -201,9 +201,9 @@ async function bringUp(name: string, composePath: string, was: Was): Promise<voi
   if (was === 'running') {
     await composeUp(composePath)
     const { markWoken } = await import('../executor/busy')
-    const { primeSablierSession } = await import('../wake')
     markWoken(name)
-    primeSablierSession(name, 150).catch(() => {})
+    // A new run: the web opens its session from its event
+    ;(await import('../executor/events')).announceStarted(name, path.dirname(composePath))
   } else if (was === 'stopped') await composeCreate(composePath)
 }
 

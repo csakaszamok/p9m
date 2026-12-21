@@ -1,4 +1,3 @@
-import { systemCaller } from '../executor'
 import fs from 'fs'
 import { getSandboxState, type SandboxMeta, type SandboxState } from '../docker'
 import { formatDuration } from '../duration'
@@ -6,12 +5,12 @@ import { HeldError, holdIn, holdOf, resumingIn, resumingOf, type Hold } from '..
 import { failHold, holdSandbox, ranSinceHeld, releaseHold, resumeDone, wakeAfterHold } from '../holdWrite'
 import { parseComposeText } from '../composeCache'
 import { listProjectVolumes } from '../project'
-import { keepPlace } from '../quota'
+import { keepPlace } from '../wakingMarks'
 import { isRemoving, refuseIfRemoving } from '../removing'
 import { limitsOf } from '../resourceSettings'
-import { sandboxService } from '../sandbox'
+import { sandboxStates } from '../executor/list'
 import { sandboxOps } from '../executor/sandboxOps'
-import { removeDynamicConfig, withoutProbes } from '../sleepSession'
+import { QUIET_WAIT_MS, QuietTimeoutError, waitQuiet } from './quiet'
 import { writeSandboxFileAtomic } from '../sandboxFs'
 import { listSandboxDirs, ownerOfCompose, sandboxDir } from '../sandboxPaths'
 import { sleepSettingsOf } from '../sleepSettings'
@@ -54,13 +53,19 @@ const CLEANUP_RETRY_MS = 60_000
 // setTimeout fires at once for a longer time
 const MAX_TIMER_MS = 2 ** 31 - 1
 
-const resumeSandbox: RunDeps['resume'] = (name, kept) => kept ? sandboxService.resumeSandbox(systemCaller('backup'), name) : sandboxService.startSandbox(systemCaller('backup'), name).then(() => {})
+/** Its start announces itself: the web opens its session from that (services/executorEvents.ts) */
+const resumeSandbox: RunDeps['resume'] = async (name, kept) => {
+  if (kept) await sandboxOps.resumeSandbox(name)
+  else await sandboxOps.startSandbox(name)
+}
 
-/** Stopped for its hold: not on purpose, so without what a Stop leaves */
+/** Stopped for its hold: not on purpose, so without what a Stop leaves. Only once the web has stopped its session probes
+ * (quiet.ts); its route goes after the stop's event, its probes come back with the hold's end */
 export const stopHeld: RunDeps['stop'] = async (name, heldSince) => {
-  if (heldSince === undefined) return sandboxService.stopSandbox(systemCaller('backup'), name)
-  await withoutProbes(name, () => sandboxOps.stopSandbox(name, heldSince))
-  removeDynamicConfig(name)
+  // Not (or no longer) this hold: the stop of that hold does nothing, and says so
+  const mine = () => holdOf(name)?.since === heldSince
+  if (mine() && !await waitQuiet(name, heldSince, QUIET_WAIT_MS) && mine()) throw new QuietTimeoutError(name)
+  await sandboxOps.stopSandbox(name, heldSince)
 }
 
 export function withDefaults(deps: Partial<RunDeps>): RunDeps {
@@ -69,7 +74,7 @@ export function withDefaults(deps: Partial<RunDeps>): RunDeps {
   return {
     config,
     restic: deps.restic ?? restic(config),
-    sandbox: deps.sandbox ?? (async name => (await sandboxService.listSandboxStates(systemCaller('backup'))).find(s => s.name === name)),
+    sandbox: deps.sandbox ?? (async name => (await sandboxStates()).find(s => s.name === name)),
     state: deps.state ?? getSandboxState,
     volumes: deps.volumes ?? listProjectVolumes,
     stop: deps.stop ?? stopHeld,
@@ -77,6 +82,7 @@ export function withDefaults(deps: Partial<RunDeps>): RunDeps {
   }
 }
 
+export { QuietTimeoutError }
 export const textOf = (err: unknown) => err instanceof Error ? err.message : String(err)
 const pause = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
@@ -254,6 +260,8 @@ export async function stoppedBackup(name: string, opts: { safety?: boolean; keep
 export async function backUpStopped(name: string, opts: { safety?: boolean; keepHeld?: boolean; slot?: Date; stopBefore?: Date }, job: Job, d: RunDeps): Promise<BackupEntry> {
   const signal = job.abort.signal
   const state = stateToBackUp(name), { backupId } = state
+  // Put back when the backup is put off (QuietTimeoutError): that slot is not dealt with yet
+  const handledBefore = state.handledSlot
   const dealtWith = opts.slot && { handledSlot: opts.slot.toISOString() }
   let box: Box, hold: Hold
   const slow = setTimeout(() => job.abort.abort(new Error(`The storage or Docker did not answer within ${formatDuration(PREPARE_LIMIT_MS)}`)), PREPARE_LIMIT_MS)
@@ -306,6 +314,10 @@ export async function backUpStopped(name: string, opts: { safety?: boolean; keep
     const made: BackupEntry = entry = { ...entry, stoppedMs: held.ran && !stuck && !job.cancelled ? Date.now() - since : null }
     console.log(`[backup] ${name}: backed up${made.stoppedMs === null ? '' : `, stopped for ${Math.round(made.stoppedMs / 1000)} s`}`)
     note(name, backupId, s => ({ ...addUnwanted(s, held.unwanted), last: ended('ok', notStarted ?? undefined), backups: s.backups.map(b => b.id === made.id ? made : b) }))
+  } else if (failure instanceof QuietTimeoutError) {
+    // Put off, neither made nor failed: nothing was stopped
+    console.warn(`[backup] ${failure.message}`)
+    note(name, backupId, s => ({ ...addUnwanted(s, held.unwanted), ...(dealtWith ? { handledSlot: handledBefore } : {}) }))
   } else {
     console.error(`[backup] ${name}: failed:`, textOf(failure))
     note(name, backupId, s => ({ ...addUnwanted(s, held.unwanted), last: ended('failed', [textOf(failure), notStarted].filter(Boolean).join('. ')) }))

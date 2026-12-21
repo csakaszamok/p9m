@@ -1,15 +1,15 @@
-import { systemCaller } from '../executor'
 import { getSandboxState } from '../docker'
 import { holdOf } from '../hold'
 import { lastRunning } from '../lastRunning'
 import { isRemoving } from '../removing'
-import { sandboxService } from '../sandbox'
+import { sandboxStates } from '../executor/list'
 import { listSandboxDirs, sandboxDir } from '../sandboxPaths'
 import { isQemu } from './access'
 import { backupConfig, type BackupConfig } from './config'
 import { GRACE_MS, within } from './limit'
 import { restic, type Restic } from './restic'
-import { isBusy, stoppedBackup, TooLateError, uploadAhead } from './run'
+import { workerLive } from '../executor/events'
+import { isBusy, QuietTimeoutError, stoppedBackup, TooLateError, uploadAhead } from './run'
 import { lastSlot, nextSlot } from './schedule'
 import { backupState, deletedSandboxes, type BackupState } from './state'
 import { changeBackupState } from './stateWrite'
@@ -111,6 +111,8 @@ export interface SchedulerDeps {
   container: (name: string) => Promise<{ startedAt?: string } | null>
   uploadAhead: (name: string) => Promise<unknown>
   stoppedBackup: (name: string, opts: { slot?: Date; stopBefore?: Date }) => Promise<unknown>
+  /** Whether the web follows the executor's events (its worker drained lately): a hold needs its quiet */
+  webLive: () => boolean
 }
 
 interface Job {
@@ -143,6 +145,12 @@ function backupTaken(name: string, trigger: 'schedule' | 'request', outcome: Out
   systemEvent('backup.taken', outcome, name, { ...(typeof id === 'string' ? { backup_id: id } : {}), trigger })
 }
 const ASLEEP = ['exited', 'created', 'dead', 'deep_sleep']
+/** The web's event worker drained within this: it is live */
+const WEB_LIVE_MS = 30_000
+/** A put-off backup is tried again after this, at the soonest */
+const DEFER_MS = 5 * 60_000
+const FIRST_PAUSE_MS = 5 * 60_000
+const MAX_PAUSE_MS = 60 * 60_000
 const GAVE_WAY = new Error('The upkeep gave way to a backup')
 
 export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
@@ -150,11 +158,27 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
     now: () => new Date(),
     config: backupConfig,
     restic,
-    sandboxes: () => sandboxService.listSandboxStates(systemCaller('backup')),
+    sandboxes: sandboxStates,
     container: getSandboxState,
     uploadAhead,
     stoppedBackup,
+    webLive: () => workerLive(WEB_LIVE_MS),
     ...over,
+  }
+  // A web that does not go quiet: after two in a row no hold is taken for a while, longer each time
+  let quietTimeouts = 0
+  let pauses = 0
+  let holdsPausedUntil = 0
+  /** Put off: tried again from next on, neither ok nor failed in the audit log */
+  const deferred = (name: string, trigger: 'schedule' | 'request', next: number, why: string) => {
+    if (trigger === 'schedule') stopsAfter.set(name, next)
+    console.warn(`[backup] ${name}: put off until ${new Date(next).toISOString()}: ${why}`)
+    systemEvent('backup.deferred', 'ok', name, { trigger, next: new Date(next).toISOString(), reason: why })
+  }
+  const quietTimedOut = (now: number) => {
+    if (++quietTimeouts < 2) return
+    holdsPausedUntil = now + Math.min(MAX_PAUSE_MS, FIRST_PAUSE_MS * 2 ** pauses++)
+    quietTimeouts = 0
   }
   let open = false
   let timer: NodeJS.Timeout | undefined
@@ -311,7 +335,8 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
     if (nows.has(name)) {
       // How it went is noted there
       try { backupTaken(name, 'request', 'ok', await d.stoppedBackup(name, {})) } catch (err) {
-        if (isBusy(name, err)) console.warn(`[backup] ${name}: not backed up now: ${textOf(err)}`)
+        if (err instanceof QuietTimeoutError) deferred(name, 'request', d.now().getTime(), err.message)
+        else if (isBusy(name, err)) console.warn(`[backup] ${name}: not backed up now: ${textOf(err)}`)
         else backupTaken(name, 'request', 'failed')
       } finally { nows.delete(name) }
       return
@@ -325,8 +350,19 @@ export function backupScheduler(over: Partial<SchedulerDeps> = {}) {
   }
 
   async function scheduledStop({ name, state }: BoxView, slot: Date): Promise<void> {
-    try { backupTaken(name, 'schedule', 'ok', await d.stoppedBackup(name, { slot, stopBefore: new Date(slot.getTime() + STOP_WITHIN) })) } catch (err) {
-      if (err instanceof TooLateError) noteSlot(d.now(), name, state, slot, 'missed', err.message)
+    const now = d.now().getTime()
+    // No hold the web may not answer: it would cost the whole wait
+    const why = !d.webLive() ? "the web does not follow the executor's events" : now < holdsPausedUntil ? 'the web did not stop its session probes in time, twice: no hold for a while' : null
+    if (why) return deferred(name, 'schedule', Math.max(now + DEFER_MS, holdsPausedUntil), why)
+    try {
+      backupTaken(name, 'schedule', 'ok', await d.stoppedBackup(name, { slot, stopBefore: new Date(slot.getTime() + STOP_WITHIN) }))
+      quietTimeouts = 0; pauses = 0
+    } catch (err) {
+      if (err instanceof QuietTimeoutError) {
+        const at = d.now().getTime()
+        quietTimedOut(at)
+        deferred(name, 'schedule', Math.max(at + DEFER_MS, holdsPausedUntil), err.message)
+      } else if (err instanceof TooLateError) noteSlot(d.now(), name, state, slot, 'missed', err.message)
       // Otherwise noted there
       else if (!isBusy(name, err)) {
         stopsAfter.set(name, d.now().getTime() + RETRY)

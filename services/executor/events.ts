@@ -9,7 +9,7 @@ import { newRun, runOf, type Run } from './runs'
  * sandbox): facts, announced once they are true, in a journal the web drains (events.drain). Each names the sandbox
  * of its name it is about (incarnation), and a start the run: the web never applies one to a newer sandbox.
  */
-export type EventKind = 'sandbox.started' | 'sandbox.stopped' | 'sandbox.removed'
+export type EventKind = 'sandbox.started' | 'sandbox.stopped' | 'sandbox.removed' | 'sandbox.holding' | 'sandbox.holdEnded'
 
 export interface Envelope {
   v: 1
@@ -23,6 +23,9 @@ export interface Envelope {
   revision?: string
   /** sandbox.removed: what the web names when it is done with it (sandbox.removalDone) */
   deletionId?: string
+  /** sandbox.holding, sandbox.holdEnded: the hold (its since), and until when a quiet for it counts */
+  holdId?: string
+  deadline?: string
   requestId?: string
   opId?: string
 }
@@ -32,6 +35,8 @@ export interface Snapshot {
   running: Array<{ name: string } & Run>
   /** Removed, and the web not done with them yet: it forgets each as on its sandbox.removed */
   pendingRemovals: Removal[]
+  /** Holds waiting for the web's quiet (services/backup/quiet.ts): a web that resyncs goes quiet for them too */
+  activeHolds: Array<{ name: string; holdId: string; deadline: string }>
 }
 
 export type DrainAnswer = Cursor & ({ events: Envelope[] } | { resync: Snapshot })
@@ -78,7 +83,7 @@ const parts: Array<(s: Snapshot) => Promise<void>> = [async s => {
 export function snapshotPart(add: (s: Snapshot) => Promise<void>): void { parts.push(add) }
 
 export async function snapshot(): Promise<Snapshot> {
-  const s: Snapshot = { running: [], pendingRemovals: (await import('./removals')).pendingGone() }
+  const s: Snapshot = { running: [], pendingRemovals: (await import('./removals')).pendingGone(), activeHolds: (await import('../backup/quiet')).activeHolds() }
   for (const add of parts) await add(s)
   return s
 }
