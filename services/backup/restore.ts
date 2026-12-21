@@ -278,6 +278,8 @@ export async function runRestoreAsNew(rj: RestoreJob, deps: Partial<RestoreDeps>
     else changeDeleted(rj.backupId, d => ({ ...d, lastRestore }))
   })
   try {
+    // Given up while it waited in the queue: nothing is looked at
+    if (rj.phase !== 'preparing') throw new Error(rj.message ?? 'This restore was given up')
     const found = findBackup(rj.backupId, rj.entryId)
     backupAt = found?.entry.at
     const d = depsOf(deps)
@@ -312,10 +314,12 @@ export function acceptCreated(owner: string, a: { jobId: string; name: string; i
   if (!dir || hold?.reason !== 'restore' || hold.restoreJob !== rj.id || dir !== newSandboxDir(owner, a.name)) {
     throw refused('INVALID', `${a.name} is not the sandbox made for this restore`)
   }
+  // The incarnation its create made (sandboxOps.ts) is the receipt: the web need not send it, and may not send another
   const incarnation = incarnationOf(a.name, dir)
-  if (a.incarnation !== undefined && a.incarnation !== incarnation) throw refused('INVALID', `${a.name} is not the sandbox made for this restore`)
+  if (!rj.incarnation || incarnation !== rj.incarnation || (a.incarnation !== undefined && a.incarnation !== incarnation)) {
+    throw refused('INVALID', `${a.name} is not the sandbox made for this restore`)
+  }
   rj.phase = 'created'
-  rj.incarnation = incarnation ?? undefined
   rj.created.resolve()
 }
 
@@ -360,8 +364,11 @@ async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDep
   try { rules = rulesText === null ? null : forCopy(parseState(rulesText), { mayMonitor: role === 'admin' || admin.ownersMayMonitor, newMode: admin.newMode }) } catch (err) {
     console.error(`[backup] ${name}: the outgoing rules in its backup cannot be read (${textOf(err)}): it has those of a new sandbox`)
   }
-  rj.settings = { name: raw, create_inner_stack: false, ...settingsFor(backup.manifest, owner, await orAbort(d.host(), signal, 0)) }
+  const settings = { name: raw, create_inner_stack: false, ...settingsFor(backup.manifest, owner, await orAbort(d.host(), signal, 0)) }
   signal.throwIfAborted()
+  // Given up while its backup was looked at: never prepared after that
+  if (rj.phase !== 'preparing') throw new Error(rj.message ?? 'This restore was given up')
+  rj.settings = settings
   rj.phase = 'prepared'
   rj.preparedAt = Date.now()
   rj.prepared.resolve()
@@ -369,7 +376,12 @@ async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDep
   // runs out: the web that drove it is gone
   const expire = setTimeout(() => { if (rj.phase === 'prepared') failJob(rj, `The new sandbox was not made within an hour. The name ${name} may be taken now: if that sandbox is there, delete it`) }, PREPARED_FOR_MS)
   try { await orAbort(rj.created.promise, signal, 0) } finally { clearTimeout(expire) }
-  const ours = () => holdOf(name)?.restoreJob === rj.id
+  // Its owner's folder, its hold, the incarnation its create made: anything else of the name is never filled, freed or
+  // discarded by this job
+  const ours = () => {
+    const dir = sandboxDir(name)
+    return holdOf(name)?.restoreJob === rj.id && dir === newSandboxDir(owner, name) && !!rj.incarnation && incarnationOf(name, dir) === rj.incarnation
+  }
   const late = setTimeout(() => failJob(rj, 'Its data was not asked for in time'), COMMIT_WAIT_MS)
   try { await orAbort(rj.committed.promise, signal, 0) } catch (err) {
     // Made, never filled: it stays held and failed for its owner to delete, nothing is discarded unasked

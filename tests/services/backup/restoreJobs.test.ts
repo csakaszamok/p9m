@@ -1,11 +1,12 @@
 import fs from 'fs'
 import path from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { abandonRestore, acceptCreated, commitRestore, restoreJobView } from '../../../services/backup/restore'
-import { MAX_UNFINISHED, newJob, PREPARED_FOR_MS, resetJobsForTests, sweepJobs, type RestoreJob } from '../../../services/backup/restoreJobs'
+import { abandonRestore, acceptCreated, commitRestore, restoreJobView, runRestoreAsNew } from '../../../services/backup/restore'
+import { jobToCreate, MAX_UNFINISHED, newJob, PREPARED_FOR_MS, resetJobsForTests, sweepJobs, type RestoreJob } from '../../../services/backup/restoreJobs'
 import { holdOf } from '../../../services/hold'
-import { holdSandbox } from '../../../services/holdWrite'
-import { forgetSandboxDir, newSandboxDir } from '../../../services/sandboxPaths'
+import { holdSandbox, releaseHold } from '../../../services/holdWrite'
+import { forgetSandboxDir, newSandboxDir, sandboxDir } from '../../../services/sandboxPaths'
+import { newIncarnation } from '../../../services/executor/runs'
 
 const ANN = 'ann@x', BOB = 'bob@x'
 
@@ -15,12 +16,19 @@ function sandbox(name: string, owner = ANN, restoreJob?: string): void {
   fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(path.join(dir, 'docker-compose.yml'), `services: {}\nx-owner: ${owner}\n`)
   forgetSandboxDir()
-  if (restoreJob) holdSandbox(name, 'restore', false, { restoreJob })
+  if (restoreJob) {
+    holdSandbox(name, 'restore', false, { restoreJob })
+    const job = jobOf(restoreJob)
+    if (job) job.incarnation = newIncarnation(dir) // as its create binds it (sandboxOps.ts)
+  }
 }
+const made: RestoreJob[] = []
+const jobOf = (id: string) => made.find(j => j.id === id)
 
 /** A job of ann's, prepared: the web is to make its sandbox */
 function prepared(name = 'p9m-new', owner = ANN): RestoreJob {
   const rj = newJob({ owner, backupId: 'b1', entryId: 'e1', raw: name.replace(/^p9m-/, ''), name })
+  made.push(rj)
   rj.phase = 'prepared'
   rj.preparedAt = Date.now()
   rj.settings = { name: rj.raw, create_inner_stack: false }
@@ -121,3 +129,59 @@ describe('limits', () => {
     expect(waiting.message).toContain('within an hour')
   })
 })
+
+describe('a create that names a job (sandbox.create with restoreJob), checked by the executor', () => {
+  it('only a prepared job of that owner, for that name', () => {
+    const rj = prepared()
+    expect(code(() => jobToCreate(rj.id, BOB, 'p9m-new'))).toBe('NOT_FOUND')
+    expect(code(() => jobToCreate('no-such', ANN, 'p9m-new'))).toBe('NOT_FOUND')
+    expect(code(() => jobToCreate(rj.id, ANN, 'p9m-other'))).toBe('INVALID')
+    expect(jobToCreate(rj.id, ANN, 'p9m-new')).toBe(rj)
+    const looking = newJob({ owner: ANN, backupId: 'b', entryId: 'e', raw: 'look', name: 'p9m-look' })
+    expect(code(() => jobToCreate(looking.id, ANN, 'p9m-look'))).toBe('BUSY')
+    abandonRestore(ANN, rj.id, 'given up')
+    expect(code(() => jobToCreate(rj.id, ANN, 'p9m-new'))).toBe('BUSY')
+  })
+  it('a sandbox of the name made again (another incarnation than its create bound) is not the job\'s', () => {
+    const rj = prepared()
+    sandbox('p9m-new', ANN, rj.id)
+    rj.incarnation = 'an-earlier-one'
+    expect(code(() => acceptCreated(ANN, { jobId: rj.id, name: 'p9m-new' }))).toBe('INVALID')
+  })
+})
+
+describe('a job given up', () => {
+  it('while it waited in the queue: nothing is looked at, never prepared', async () => {
+    const rj = newJob({ owner: ANN, backupId: 'b1', entryId: 'e1', raw: 'q', name: 'p9m-q' })
+    abandonRestore(ANN, rj.id, 'the web gave up')
+    await expect(runRestoreAsNew(rj)).rejects.toThrow('the web gave up')
+    expect(rj.phase).toBe('failed')
+    await expect(rj.prepared.promise).rejects.toThrow()
+  })
+})
+
+// An executor restart: its jobs are in memory and go; what is on the disk stays
+describe('an executor restart during a restore as new', () => {
+  it('after its sandbox was made: held and failed, never started, never discarded; the web\'s next step is refused', async () => {
+    const { recoverHolds } = await import('../../../services/backup/run')
+    const rj = prepared()
+    sandbox('p9m-new', ANN, rj.id)
+    resetJobsForTests()
+    expect(await recoverHolds(['p9m-new'])).toEqual([])
+    expect(holdOf('p9m-new')).toMatchObject({ reason: 'restore', restoreJob: rj.id, failed: 'Purgatorium was stopped meanwhile' })
+    expect(sandboxDir('p9m-new')).not.toBeNull()
+    expect(code(() => acceptCreated(ANN, { jobId: rj.id, name: 'p9m-new' }))).toBe('NOT_FOUND')
+    expect(code(() => commitRestore(ANN, rj.id))).toBe('NOT_FOUND')
+  })
+  it('after its data was in and it was let go: a whole sandbox, left alone', async () => {
+    const { recoverHolds } = await import('../../../services/backup/run')
+    const rj = prepared()
+    sandbox('p9m-new', ANN, rj.id)
+    releaseHold('p9m-new')
+    resetJobsForTests()
+    expect(await recoverHolds(['p9m-new'])).toEqual([])
+    expect(holdOf('p9m-new')).toBeNull()
+    expect(code(() => commitRestore(ANN, rj.id))).toBe('NOT_FOUND')
+  })
+})
+

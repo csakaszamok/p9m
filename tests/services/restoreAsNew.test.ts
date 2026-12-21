@@ -44,10 +44,25 @@ describe('a restore as new, driven by the web', () => {
   it.each<[string, () => Promise<Response>]>([
     ['answers 500', async () => Response.json({ error: 'reason X' }, { status: 500 })],
     ['throws', async () => { throw new Error('reason X') }],
-  ])('the create %s: given up, saying the name may be taken', async (_, make) => {
-    const { exec, calls } = fakeExecutor({ 'backup.restoreJob': [view('prepared', { settings: SETTINGS })], 'backup.restoreAbandon': [undefined] })
-    await driveRestore(ANN, 'j1', 'p9m-new', exec, { ...quick, create: vi.fn(make) })
+  ])('the create %s: the executor is asked whether the job\'s sandbox is there; not: given up, saying the name may be taken', async (_, make) => {
+    const notThere = Object.assign(new Error('p9m-new is not the sandbox made for this restore'), { code: 'INVALID' })
+    const { exec, calls, ops } = fakeExecutor({ 'backup.restoreJob': [view('prepared', { settings: SETTINGS })], 'backup.restoreCreated': [notThere], 'backup.restoreAbandon': [undefined] })
+    const create = vi.fn(make)
+    await driveRestore(ANN, 'j1', 'p9m-new', exec, { ...quick, create })
+    expect(create).toHaveBeenCalledTimes(1) // never made twice
+    expect(ops()).toEqual(['backup.restoreJob', 'backup.restoreCreated', 'backup.restoreAbandon'])
     expect(calls.at(-1)).toEqual(['backup.restoreAbandon', { jobId: 'j1', message: expect.stringMatching(/^reason X\. The name p9m-new may be taken now/) }])
+  })
+  it('the create\'s answer lost, the sandbox made all the same: taken as made, and filled', async () => {
+    const { exec, ops } = fakeExecutor({ 'backup.restoreJob': [view('prepared', { settings: SETTINGS })], 'backup.restoreCreated': [undefined], 'backup.restoreCommit': [{ phase: 'committed' }] })
+    await driveRestore(ANN, 'j1', 'p9m-new', exec, { ...quick, create: vi.fn(async () => { throw new Error('socket hang up') }) })
+    expect(ops()).toEqual(['backup.restoreJob', 'backup.restoreCreated', 'backup.restoreCommit'])
+  })
+  it('a socket\'s error code is no refusal: asked again', async () => {
+    const reset = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+    const { exec, ops } = fakeExecutor({ 'backup.restoreJob': [view('prepared', { settings: SETTINGS })], 'backup.restoreCreated': [reset, undefined], 'backup.restoreCommit': [{ phase: 'committed' }] })
+    await driveRestore(ANN, 'j1', 'p9m-new', exec, { ...quick, create: created() })
+    expect(ops()).toEqual(['backup.restoreJob', 'backup.restoreCreated', 'backup.restoreCreated', 'backup.restoreCommit'])
   })
   it('a job that failed while it was prepared: nothing is made', async () => {
     const { exec, ops } = fakeExecutor({ 'backup.restoreJob': [view('failed', { message: 'no longer in the storage' })] })

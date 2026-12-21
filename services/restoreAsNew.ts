@@ -1,3 +1,4 @@
+import { RefusedError } from './backup/access'
 import { executor } from './executor'
 import type { Executor, OpIn } from './executor/ops'
 import type { Principal } from './principal'
@@ -20,11 +21,21 @@ export interface DriveOpts { pollMs?: number; waitMs?: number; tries?: number; c
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 const textOf = (err: unknown) => err instanceof Error ? err.message : String(err)
 
-/** A step the executor may not have answered (it was busy, or its answer was lost): each answers from the job */
+/** The executor's own answers that refuse (a rule, not a lost answer). A socket's error code (ECONNRESET) is none */
+const REFUSALS = new Set(['OFF', 'NOT_FOUND', 'NO_BACKUP', 'NOT_ALLOWED', 'CONSENT_REQUIRED', 'INVALID', 'BUSY'])
+export function isRefusal(err: unknown): boolean {
+  if (err instanceof RefusedError) return true
+  // The executor's own refusals (ExecutorError) carry their HTTP status
+  const e = err as { code?: unknown; status?: unknown }
+  return (typeof e?.code === 'string' && REFUSALS.has(e.code)) || (typeof e?.status === 'number' && e.status >= 400 && e.status < 500)
+}
+
+/** A step the executor may not have answered (it was busy, or its answer was lost): each answers from the job, so it is
+ * asked again, up to tries; a refusal is an answer */
 async function again<T>(work: () => Promise<T>, tries: number, pauseMs: number): Promise<T> {
   for (let i = 1; ; i++) {
     try { return await work() } catch (err) {
-      if (i >= tries || (err as { code?: unknown }).code !== undefined) throw err // a refusal is an answer
+      if (i >= tries || isRefusal(err)) throw err
       await sleep(pauseMs)
     }
   }
@@ -44,16 +55,23 @@ export async function driveRestore(p: Principal, jobId: string, name: string, ex
       view = await again(() => exec.call(p, 'backup.restoreJob', { jobId }), tries, pollMs)
     }
     if (view.phase !== 'prepared' || !view.settings) return // failed: the executor noted why
-    let made: Response
-    try { made = await create(p, view.settings, { restoreJob: jobId }) } catch (err) {
-      return void await abandon(`${textOf(err)}. The name ${name} may be taken now: if that sandbox is there, delete it`)
+    // Made once, never again: a create's answer that is lost or a failure is not a refusal, so the executor is asked
+    // whether the sandbox made for this job is there (it knows it by its hold and the incarnation its create bound)
+    let unsure: string | null = null
+    try {
+      const made = await create(p, view.settings, { restoreJob: jobId })
+      if (!made.ok) {
+        const { error = `${name} could not be made` } = await made.json().catch(() => ({})) as { error?: string }
+        // Below 500 it was refused (the quota, a name taken): nothing was made
+        if (made.status < 500) return void await abandon(error)
+        unsure = error
+      }
+    } catch (err) { unsure = textOf(err) }
+    try { await again(() => exec.call(p, 'backup.restoreCreated', { jobId, name }), tries, pollMs) } catch (err) {
+      if (unsure === null || !isRefusal(err)) throw err
+      // Not the job's (not made, or made half way without its hold): never cleaned up by name
+      return void await abandon(`${unsure}. The name ${name} may be taken now: if that sandbox is there, delete it`)
     }
-    if (!made.ok) {
-      const { error = `${name} could not be made` } = await made.json().catch(() => ({})) as { error?: string }
-      // Below 500 it was refused (the quota, a name taken); above, it may be there half made
-      return void await abandon(made.status >= 500 ? `${error}. The name ${name} may be taken now: if that sandbox is there, delete it` : error)
-    }
-    await again(() => exec.call(p, 'backup.restoreCreated', { jobId, name }), tries, pollMs)
     await again(() => exec.call(p, 'backup.restoreCommit', { jobId }), tries, pollMs)
   } catch (err) {
     console.error(`[backup] ${name}: its restore as new stopped:`, textOf(err))

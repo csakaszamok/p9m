@@ -32,6 +32,7 @@ vi.mock('../../../services/executor/egressFiles', async orig => ({ ...await orig
 
 import { acceptCreated, commitRestore, abandonRestore, imageRefusal, restoreInPlace, runRestoreAsNew, type RestoreDeps } from '../../../services/backup/restore'
 import { newJob, resetJobsForTests } from '../../../services/backup/restoreJobs'
+import { newIncarnation } from '../../../services/executor/runs'
 import { isAdminOwner } from '../../../services/allowlist'
 import { sandboxName } from '../../../services/naming'
 import { cancelBackup, jobOf, recoverHolds, stoppedBackup, uploadAhead, BusyError } from '../../../services/backup/run'
@@ -158,7 +159,11 @@ function restoreAsNew(from: { backupId: string; entryId: string }, newRawName: s
       return abandonRestore(owner, rj.id, made.status >= 500 ? `${error}. The name ${name} may be taken now: if that sandbox is there, delete it` : error)
     }
     // sandbox.create with restoreJob holds it from its first moment
-    if (sandboxDir(name) && !holdOf(name)) holdSandbox(name, 'restore', false, { restoreJob: rj.id })
+    const dir = sandboxDir(name)
+    if (dir && !holdOf(name)) {
+      holdSandbox(name, 'restore', false, { restoreJob: rj.id })
+      rj.incarnation = newIncarnation(dir) // bound by that create (sandboxOps.ts)
+    }
     try { acceptCreated(owner, { jobId: rj.id, name }); commitRestore(owner, rj.id) } catch { /* the job failed meanwhile */ }
   })()
   return run.then(() => name)
@@ -779,6 +784,20 @@ describe('in place', () => {
 
 describe('as a new sandbox', () => {
   const body = () => d.create.mock.calls[0][1]
+
+  it('given up while its backup is looked at: never prepared after, nothing made', async () => {
+    let read!: () => void
+    d.restic.readConfig.mockImplementationOnce(async () => { await new Promise<void>(r => { read = r }); return JSON.stringify(manifest) })
+    const rj = newJob({ owner: OWNER, backupId: id, entryId: snap(1), raw: 'given', name: 'p9m-given' })
+    const run = runRestoreAsNew(rj, d)
+    await vi.waitFor(() => expect(read).toBeTypeOf('function'))
+    abandonRestore(OWNER, rj.id, 'the web gave up')
+    read()
+    await expect(run).rejects.toThrow('the web gave up')
+    expect(rj.phase).toBe('failed')
+    expect(rj.settings).toBeUndefined()
+    expect(d.create).not.toHaveBeenCalled()
+  })
 
   it('is made as the manifest says, loaded, and left stopped with backups off', async () => {
     expect(await asNew()).toBe(NEW)

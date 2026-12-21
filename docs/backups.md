@@ -45,6 +45,12 @@ Turning them on is also your permission for the data to go to that storage. The 
 
 A restore goes before every backup that waits. While it runs, the sandbox cannot be started. **If it fails half way, the sandbox stays stopped**: the page says so, and offers the same or another backup to restore. A visit then gets *Sandbox is stopped*.
 
+**If Purgatorium is restarted during a restore as a new sandbox**, that restore does not go on (it is not resumed):
+
+- before the new sandbox was made, nothing is made: restore again;
+- once it is made and before its data is in, it stays held, as failed (*Purgatorium was stopped meanwhile*), and does not start. Purgatorium never deletes it by itself: delete it, then restore again;
+- once its data is in, it is a whole sandbox like any other, even if the page did not say so yet.
+
 A backup can be restored only onto the same runtime, and only if this server's sandbox image is the backup's or newer. A sandbox made from a template the server no longer has cannot be restored as new until the administrator puts the template back.
 
 To get a single file back, restore as a new sandbox and take the file from there.

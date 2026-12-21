@@ -104,6 +104,19 @@ export const makingFrom = (backupId: string, owner: string): string[] =>
 /** A job for that sandbox name, not yet finished */
 export const jobFor = (name: string): RestoreJob | undefined => [...jobs.values()].find(j => unfinished(j) && j.name === name)
 
+/**
+ * The job a create names (sandbox.create with restoreJob): only a prepared one, of that owner, for that name. Checked
+ * by the executor itself, whoever asks for the create: a job id alone makes nothing
+ */
+export function jobToCreate(id: string, owner: string, name: string): RestoreJob {
+  sweepJobs()
+  const job = jobs.get(id)
+  if (!job || job.owner !== owner) throw refused('NOT_FOUND', 'There is no such restore')
+  if (job.name !== name) throw refused('INVALID', `This restore makes ${job.name}, not ${name}`)
+  if (job.phase !== 'prepared') throw refused('BUSY', job.phase === 'failed' ? job.message ?? 'This restore failed' : 'This restore is not waiting for its sandbox')
+  return job
+}
+
 export function failJob(job: RestoreJob, message: string): void {
   if (!unfinished(job)) return
   job.phase = 'failed'

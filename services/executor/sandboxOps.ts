@@ -38,7 +38,8 @@ import { diskDefault } from '../diskUsage'
 import { measurementDone } from '../diskSampler'
 import { copySandboxDir, copySandboxFiles } from '../sandboxFs'
 import { assertNotHeld, HeldError, holdOf, HOLD_FILE } from '../hold'
-import { holdSandbox, resumeDone, wakeAfterHold } from '../holdWrite'
+import { failHold, holdSandbox, resumeDone, wakeAfterHold } from '../holdWrite'
+import { jobToCreate } from '../backup/restoreJobs'
 import { claimStart, clearStartClaim, startFrom, startInProgress, type StartClaim } from '../startClaim'
 import { backupState, MANIFEST_FILE, STATE_FILE, type BackupState } from '../backup/state'
 import { recordDeleted } from '../backup/stateWrite'
@@ -189,6 +190,8 @@ export const sandboxOps = {
     const timer = createStepTimer()
 
     if (sandboxDir(name) !== null) throw new Error(`Sandbox already exists: ${name}`)
+    // A restore job's: checked here, whoever asks (a prepared job of this owner, for this name)
+    const job = restoreJob === undefined ? null : jobToCreate(restoreJob, owner, name)
     // Removed, and the web not done forgetting it: a new one would meet what it knew of the old one
     if (pendingRemoval(name)) throw new CleaningUpError(name)
     if (!sandboxesMounted()) throw new Error('opt/sandboxes is not mounted from the host (see docker-compose.yml): a sandbox created now would be lost')
@@ -384,7 +387,13 @@ export const sandboxOps = {
     // For a restore as new: held for its job before the create answers or its start is announced, under the name's
     // create (no other start or delete of it meanwhile), until its data is loaded. Only once it is made: a hold refuses
     // compose (hold.ts), and its folder must be there. A create that fails before this leaves no hold: the job fails
-    if (restoreJob) holdSandbox(name, 'restore', false, { restoreJob })
+    if (job) {
+      holdSandbox(name, 'restore', false, { restoreJob: job.id })
+      // Bound to the incarnation made here: the job's steps after this take only this sandbox of the name
+      job.incarnation = incarnation
+      // Given up while it was made (too late, the web gave up): it stays held and failed for its owner to delete
+      if (job.phase === 'failed') failHold(name, job.message ?? 'Its restore failed')
+    }
     console.log(`[create] ${name} made in ${timer.summary()}`)
     const run = announceStarted(name, dir) ?? { incarnation, revision: '' }
 

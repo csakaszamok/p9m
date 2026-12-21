@@ -510,10 +510,17 @@ describe('a sandbox made for a restore job', () => {
     vi.stubEnv('TEMPLATES_DIR', './templates')
     vi.stubEnv('RUNTIMES_DIR', './runtimes')
     vi.stubEnv('HOST_SANDBOXES_DIR', root)
-    const made = await sandboxOps.createSandbox({ rawName: 'rj1', owner: 'u@x', innerStack: false, ownerKeys: [], restoreJob: 'job-1' })
+    const { newJob } = await import('../../services/backup/restoreJobs')
+    const job = newJob({ owner: 'u@x', backupId: 'b', entryId: 'e', raw: 'rj1', name: 'p9m-rj1' })
+    job.phase = 'prepared'
+    // A job id that is not a prepared job of this owner, for this name, makes nothing
+    await expect(sandboxOps.createSandbox({ rawName: 'rj1', owner: 'other@x', innerStack: false, ownerKeys: [], restoreJob: job.id })).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    expect(docker.commands).toEqual([])
+    const made = await sandboxOps.createSandbox({ rawName: 'rj1', owner: 'u@x', innerStack: false, ownerKeys: [], restoreJob: job.id })
     expect(made.name).toBe('p9m-rj1')
     expect(docker.commands.some(c => / up\b/.test(c))).toBe(true)
-    expect(holdOf('p9m-rj1')).toMatchObject({ reason: 'restore', restoreJob: 'job-1' })
+    expect(holdOf('p9m-rj1')).toMatchObject({ reason: 'restore', restoreJob: job.id })
+    expect(job.incarnation).toBeTruthy() // bound by this create
     // Held from here: nothing starts it
     await expect(composeStart(path.join(root, 'u@x', 'p9m-rj1', 'docker-compose.yml'))).rejects.toThrow(HeldError)
     releaseHold('p9m-rj1')
