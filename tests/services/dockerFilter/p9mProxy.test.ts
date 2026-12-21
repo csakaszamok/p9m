@@ -548,6 +548,7 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
         const labels = (JSON.parse(url.searchParams.get('filters') ?? '{}') as { label?: string[] }).label ?? []
         const project = labels.find(l => l.startsWith('com.docker.compose.project='))?.split('=')[1] ?? ''
         if (labels.includes('com.docker.compose.service=p9m')) return json(200, [{ Id: 'p', Labels: {}, Mounts: [{ Destination: '/app/backup', Source: '/srv/p9m/backup' }] }])
+        asked.push(`list ${project}`)
         return json(200, (projects[project] ?? []).map(Labels => ({ Id: 'x', Labels })))
       }
       if (url.pathname === '/info') return json(200, { Runtimes: { runc: { path: 'runc' }, 'sysbox-runc': { path: '/opt/sysbox/sysbox-runc' }, kata: { runtimeType: 'io.containerd.kata.v2' } } })
@@ -618,6 +619,55 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     const other = dockerHost({ upstream, env: { SANDBOX_PREFIX: 'box' }, sandboxesMount: dir, self: () => 'self' })
     expect(await other.isSandboxProject('p9m-leftover')).toBe(false)
     expect(await other.isSandboxProject('box-leftover')).toBe(true)
+  })
+
+  it('a project\'s container list is asked once for the calls of a moment, again once it is older than listKeep', async () => {
+    const dir = folder()
+    const upstream = await hostDocker({ 'p9m-abc': [ours('p9m-abc')] })
+    let t = 1_000
+    const host = dockerHost({ upstream, env: {}, sandboxesMount: dir, self: () => 'self', listKeep: 2_000, now: () => t })
+    const lists = () => asked.filter(a => a === 'list p9m-abc').length
+    const before = lists()
+    expect(await Promise.all([host.isSandboxProject('p9m-abc'), host.isSandboxProject('p9m-abc'), host.isSandboxProject('p9m-abc')])).toEqual([true, true, true])
+    expect(lists() - before).toBe(1)
+    t += 1_999
+    expect(await host.isSandboxProject('p9m-abc')).toBe(true)
+    expect(lists() - before).toBe(1)
+    t += 1
+    expect(await host.isSandboxProject('p9m-abc')).toBe(true)
+    expect(lists() - before).toBe(2)
+    // The folder is read every time: a list kept does not keep a sandbox whose folder went
+    fs.rmSync(path.join(dir, 'admin', 'p9m-abc'), { recursive: true })
+    expect(await host.isSandboxProject('p9m-abc')).toBe(true)   // still named like one
+    const other = dockerHost({ upstream, env: { SANDBOX_PREFIX: 'box' }, sandboxesMount: dir, self: () => 'self', listKeep: 2_000, now: () => t })
+    expect(await other.isSandboxProject('p9m-abc')).toBe(false)
+  })
+
+  it('listKeep 0: the list is asked every time', async () => {
+    const dir = folder()
+    const host = dockerHost({ upstream: await hostDocker({ 'p9m-abc': [ours('p9m-abc')] }), env: {}, sandboxesMount: dir, self: () => 'self', listKeep: 0 })
+    const before = asked.filter(a => a === 'list p9m-abc').length
+    await host.isSandboxProject('p9m-abc')
+    await host.isSandboxProject('p9m-abc')
+    expect(asked.filter(a => a === 'list p9m-abc').length - before).toBe(2)
+  })
+
+  it('a failed list is not kept', async () => {
+    const dir = folder()
+    let fail = true
+    const at = sock('flaky')
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url ?? '', 'http://d')
+      if (url.pathname === '/containers/self/json') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ Id: 'self', Config: { Labels: { 'com.docker.compose.project': 'stack' } }, Mounts: [] })); return }
+      if (fail) { res.writeHead(500); res.end('{}'); return }
+      res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify([{ Id: 'x', Labels: ours('p9m-abc') }]))
+    })
+    await new Promise<void>(resolve => server.listen(at, resolve))
+    cleanups.push(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) }))
+    const host = dockerHost({ upstream: at, env: {}, sandboxesMount: dir, self: () => 'self', listKeep: 60_000 })
+    await expect(host.isSandboxProject('p9m-abc')).rejects.toThrow('cannot list containers')
+    fail = false
+    expect(await host.isSandboxProject('p9m-abc')).toBe(true)
   })
 
   it.skipIf(WIN)('a path in the sandboxes folder: fine when real or not there yet, refused through a symlink (also a dangling one)', async () => {
