@@ -75,6 +75,7 @@ nav:
   - Using Purgatorium:
       - Web UI and sign-in: web-ui.md
       - Runtimes and templates: runtimes-templates.md
+      - VM system folders: sysbox-vm-system-folders.md
       - Sleep and wake: sleep-wake.md
       - CPU, memory and disk: resources.md
       - Deep sleep: deep-sleep.md
@@ -128,6 +129,7 @@ plugins:
         Using Purgatorium:
           - web-ui.md
           - runtimes-templates.md
+          - sysbox-vm-system-folders.md
           - sleep-wake.md
           - resources.md
           - deep-sleep.md

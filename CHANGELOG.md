@@ -4,6 +4,11 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- **A new `sysbox-vm` sandbox is made in about half the time.** Its `/etc`, `/usr`, `/var` and `/opt` are no longer volumes that Docker fills with a 145 MB copy of the image at every create. They are overlays: the image's folders are copied once per image into a shared, read-only base under `opt/sandboxes/.Bases`, and the sandbox keeps only its own changes in its own directory. On the test host the sandbox container's create and start take about 3 seconds instead of 6, and a new machine's own changes take about 8.5 MB instead of 145 MB. Inside, nothing is different: what you install, change or delete survives sleep, deep sleep and a recreated container. Backups save the sandbox's own changes, with deleted files, attributes and owners; disk use counts them and not the shared base. Bases that no sandbox uses are removed. Sandboxes made before keep their volumes and work as before. A newer image does not change an existing sandbox's system folders, as before ([System folders](docs/sysbox-vm-system-folders.md)).
+- **The Docker filter allows one more shape of volume,** exactly that overlay: its lower folder a base, its upper and work folders in the sandbox's own directory, no other option and no symlink. Of the host's `/etc` it lets a helper read only `/etc/subuid` and `/etc/subgid`, for Sysbox's id range.
+
 ## [0.23.6] - 2026-12-21
 
 Upgrading from 0.23.5: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.6/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.6`), then `docker compose pull && docker compose up -d`. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew. From 0.23.4 or older: read 0.23.5's note too.
