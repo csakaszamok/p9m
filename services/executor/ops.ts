@@ -85,6 +85,8 @@ export interface ExecutorOps {
   'sandbox.usage': { in: { names: string[] }; out: Record<string, Usage | null> }
   'sandbox.disk': { in: { names: string[] }; out: Record<string, DiskInfo> }
   'sandbox.lastPrune': { in: Named; out: Prune }
+  /** What it showed when it last ran (its apps and their levels, TCP ports, Hub list), into <what>.json in its folder */
+  'sandbox.remember': { in: Named & { what: 'apps' | 'access' | 'allow' | 'tcp' | 'hub'; value: unknown }; out: null }
 
   // Sandboxes, their life
   /** Answers once it runs. sleep: one to put to sleep first; unlessUnderWay: nothing while another start is under way */

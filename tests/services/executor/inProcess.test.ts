@@ -51,7 +51,7 @@ const ALL_OPS = [
   'sandbox.stats',
   'sandbox.usage',
   'sandbox.disk',
-  'sandbox.lastPrune',
+  'sandbox.lastPrune', 'sandbox.remember',
   'sandbox.start',
   'sandbox.wake',
   'sandbox.wakeEnded',

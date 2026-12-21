@@ -37,7 +37,7 @@ const ID = '0123456789abcdef'.repeat(4)
 const SAMPLE: Record<OpName, unknown> = {
   'host.info': {}, 'host.webNetworks': {},
   'sandboxes.list': {}, 'sandbox.state': { name: 'p9m-a' }, 'sandbox.busy': { name: 'p9m-a' }, 'sandbox.stats': { name: 'p9m-a' },
-  'sandbox.usage': { names: ['p9m-a'] }, 'sandbox.disk': { names: ['p9m-a'] }, 'sandbox.lastPrune': { name: 'p9m-a' },
+  'sandbox.usage': { names: ['p9m-a'] }, 'sandbox.disk': { names: ['p9m-a'] }, 'sandbox.lastPrune': { name: 'p9m-a' }, 'sandbox.remember': { name: 'p9m-a', what: 'apps', value: [] },
   'sandbox.start': { name: 'p9m-a' }, 'sandbox.wake': { name: 'p9m-a' }, 'sandbox.wakeEnded': { name: 'p9m-a' }, 'sandbox.stop': { name: 'p9m-a' },
   'sandbox.restart': { name: 'p9m-a' }, 'sandbox.resume': { name: 'p9m-a' }, 'sandbox.deepSleep': { name: 'p9m-a' },
   'sandbox.create': { rawName: 'n', innerStack: false, owner: 'ann@x.test', ownerKeys: [KEY] },
@@ -87,7 +87,7 @@ const SYSTEM: Record<Who, Outcome> = { admin: 403, owner: 403, other: 403, token
 const CREATE: Record<Who, Outcome> = { admin: 'ok', owner: 'ok', other: 403, tokenForOther: 403, creatorMadeIt: 'ok', creatorDidNot: 'ok' }
 const KIND: Record<OpName, Record<Who, Outcome>> = {
   'host.info': OPEN, 'host.webNetworks': ADMIN,
-  'sandboxes.list': OPEN, 'sandbox.state': NAMED, 'sandbox.busy': NAMED, 'sandbox.stats': NAMED, 'sandbox.usage': NAMED, 'sandbox.disk': NAMED, 'sandbox.lastPrune': NAMED,
+  'sandboxes.list': OPEN, 'sandbox.state': NAMED, 'sandbox.busy': NAMED, 'sandbox.stats': NAMED, 'sandbox.usage': NAMED, 'sandbox.disk': NAMED, 'sandbox.lastPrune': NAMED, 'sandbox.remember': SYSTEM,
   'sandbox.start': NAMED, 'sandbox.wake': SYSTEM, 'sandbox.wakeEnded': SYSTEM, 'sandbox.stop': NAMED, 'sandbox.restart': NAMED, 'sandbox.resume': NAMED,
   'sandbox.deepSleep': NAMED, 'sandbox.create': CREATE, 'sandbox.created': NAMED, 'sandbox.remove': NAMED,
   'timers.enforceLock': SYSTEM, 'timers.restartCompanions': SYSTEM, 'timers.keepPrune': SYSTEM,

@@ -98,7 +98,7 @@ api() { curl -s -m "${API_TIMEOUT:-30}" -H "Authorization: Bearer $P9M_TOKEN" -H
 
 # Purgatorium's own code, in its container
 # In p9m-executor (the sandboxes' files, Docker), with the ranges its process goes by (services/executor/main.ts)
-p9m_ts() { docker compose exec -T p9m-executor node_modules/.bin/tsx -e "(async () => { const r = await import('./services/egress/ranges'), d = await import('./services/dataPaths'); r.useRangesStore(r.persistedRangesStore(d.executorFile('egress-ranges.json'))); $1 })().catch(e => { console.error(e instanceof Error ? e.message : e); process.exit(1) })"; }
+p9m_ts() { docker compose exec -T p9m-executor node_modules/.bin/tsx -e "(async () => { { const pr = await import('./services/egress/ranges'), pd = await import('./services/dataPaths'); pr.useRangesStore(pr.persistedRangesStore(pd.executorFile('egress-ranges.json'))) } $1 })().catch(e => { console.error(e instanceof Error ? e.message : e); process.exit(1) })"; }
 
 # rules SANDBOX MODE [HOST[:PORT]...]: its egress.json (the base list on), then Envoy's file for the mode (a change of
 # mode restarts its gateway)

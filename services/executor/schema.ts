@@ -133,5 +133,15 @@ export function jsonObject(maxBytes: number): Check<Record<string, unknown>> {
   }
 }
 
+/** Any JSON object or array up to maxBytes (plain data only), for what is only stored as it is */
+export function jsonData(maxBytes: number): Check<unknown> {
+  return (v, at) => {
+    if (!isPlainObject(v) && !Array.isArray(v)) return no(`${at}: not an object or a list`)
+    let text: string
+    try { text = JSON.stringify(v) } catch { return no(`${at}: not plain data`) }
+    return Buffer.byteLength(text) > maxBytes ? no(`${at}: larger than ${maxBytes} bytes`) : ok(JSON.parse(text) as unknown)
+  }
+}
+
 /** A sandbox's full name */
 export const name = str(SANDBOX_NAME, 71)

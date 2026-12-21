@@ -10,7 +10,7 @@ import { SANDBOX_NAME } from '../sandboxPaths'
 import { ExecutorError } from './errors'
 import type { OpIn, OpName } from './ops'
 import { CleaningUpError } from './removals'
-import { arrayOf, bool, int, jsonObject, name, nullable, num, object, oneKeyOf, oneOf, record, str, tagged, type Check } from './schema'
+import { arrayOf, bool, int, jsonData, jsonObject, name, nullable, num, object, oneKeyOf, oneOf, record, str, tagged, type Check } from './schema'
 import type { Caller, SystemTask } from './types'
 
 /**
@@ -21,7 +21,7 @@ import type { Caller, SystemTask } from './types'
 // ---- The caller
 
 /** Every system task: a header naming another is refused */
-export const SYSTEM_TASKS = ['deep-sleep', 'session-watch', 'lock-watch', 'wake', 'tcp', 'egress', 'access', 'audit', 'backup', 'disk', 'hub', 'quota', 'summary', 'web-start', 'events'] as const satisfies readonly SystemTask[]
+export const SYSTEM_TASKS = ['deep-sleep', 'session-watch', 'lock-watch', 'wake', 'tcp', 'egress', 'access', 'audit', 'backup', 'disk', 'hub', 'quota', 'summary', 'web-start', 'events', 'last-seen'] as const satisfies readonly SystemTask[]
 // Each SystemTask is in the list (a task added to types.ts and not here fails to compile)
 const allTasks: Record<SystemTask, true> = Object.fromEntries(SYSTEM_TASKS.map(t => [t, true])) as Record<(typeof SYSTEM_TASKS)[number], true>
 void allTasks
@@ -214,6 +214,7 @@ export const OP_SCHEMAS: Schemas = {
   'sandbox.usage': s(object({ names: NAMES })),
   'sandbox.disk': s(object({ names: NAMES })),
   'sandbox.lastPrune': s(named),
+  'sandbox.remember': s(withName({ what: oneOf('apps', 'access', 'allow', 'tcp', 'hub'), value: jsonData(256 * 1024) })),
 
   'sandbox.start': s(withName({ sleep: name, unlessUnderWay: bool }, ['sleep', 'unlessUnderWay'])),
   'sandbox.wake': s(named),

@@ -18,6 +18,8 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   'sandbox.lastPrune', 'sandbox.wakeEnded', 'egress.dropped', 'egress.gatewayStarted', 'files.list', 'files.readText', 'files.download',
   'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page', 'backup.restoreJob',
   'events.drain', 'sandbox.removalPending', 'audit.drain', 'sandbox.shellResize', 'sandbox.shellExit',
+  // Not a read, but only what the web saw a running sandbox show, kept for while it sleeps: as often as its apps change
+  'sandbox.remember',
 ])
 
 const VIAS: readonly Via[] = ['session', 'token', 'admin-token', 'user-session', 'one-time', 'registry-password']
