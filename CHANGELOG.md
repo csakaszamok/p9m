@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.23.7] - 2026-12-21
+
+Upgrading from 0.23.6: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.7/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.7`), then `docker compose pull && docker compose up -d`. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew. Existing VM (`sysbox-vm`) sandboxes keep their volumes; only new ones get the overlay folders, and the first new one of an image prepares that image's base once. From 0.23.5 or older: read 0.23.6's note too.
+
 ### Changed
 
 - **A sandbox's containers start at the same time now, ~2 seconds faster per create** (and per wake from deep sleep). Docker Compose started them one after another, about a second each, even those that wait for nothing: frps after the sandbox, socat after frps. Purgatorium now creates them all and starts each one as soon as what it depends on has started; the sandbox still starts only after its egress gateway. Measured on one server: the containers of an empty sandbox were up in 3.5 s instead of 5.4–5.9 s.
