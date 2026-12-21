@@ -37,12 +37,14 @@ docker_compose:
         - "${sandbox_dir}/ports:/etc/p9m/ports:ro"
         # These folders survive a deep sleep, a recreated container and an image upgrade, as on a VM (anything outside
         # them is the container's own, gone when it is made anew; a read-only root would refuse such writes, but under
-        # Sysbox it leaves /sys/fs/cgroup read-only too and systemd does not start): seeded from
-        # the image once, then the machine's own (its OS updates too)
-        - sandbox_etc:/etc
-        - sandbox_usr:/usr
-        - sandbox_var:/var
-        - sandbox_opt:/opt
+        # Sysbox it leaves /sys/fs/cgroup read-only too and systemd does not start); then the machine's own (its OS
+        # updates too). The system folders are overlays (the volumes below): the image's folders, copied once per image
+        # into a shared read-only base, below the sandbox's own changes; nocopy, or Docker would copy the image's
+        # folders into them (docs/sysbox-vm-system-folders.md)
+        - { type: volume, source: system_etc, target: /etc, volume: { nocopy: true } }
+        - { type: volume, source: system_usr, target: /usr, volume: { nocopy: true } }
+        - { type: volume, source: system_var, target: /var, volume: { nocopy: true } }
+        - { type: volume, source: system_opt, target: /opt, volume: { nocopy: true } }
         - sandbox_root:/root
         - sandbox_home:/home
         - sandbox_srv:/srv
@@ -142,10 +144,16 @@ docker_compose:
         traefik.docker.network: traefik-net
 
   volumes:
-    sandbox_etc:
-    sandbox_usr:
-    sandbox_var:
-    sandbox_opt:
+    # ${system_base}: the base of the sandbox image's digest (opt/sandboxes/.Bases/<key>), pinned at create; the upper
+    # and work folders in the sandbox's own directory. docker-filter lets exactly this shape through
+    system_etc:
+      driver_opts: { type: overlay, device: overlay, o: "lowerdir=${system_base}/etc,upperdir=${sandbox_dir}/system/etc/upper,workdir=${sandbox_dir}/system/etc/work" }
+    system_usr:
+      driver_opts: { type: overlay, device: overlay, o: "lowerdir=${system_base}/usr,upperdir=${sandbox_dir}/system/usr/upper,workdir=${sandbox_dir}/system/usr/work" }
+    system_var:
+      driver_opts: { type: overlay, device: overlay, o: "lowerdir=${system_base}/var,upperdir=${sandbox_dir}/system/var/upper,workdir=${sandbox_dir}/system/var/work" }
+    system_opt:
+      driver_opts: { type: overlay, device: overlay, o: "lowerdir=${system_base}/opt,upperdir=${sandbox_dir}/system/opt/upper,workdir=${sandbox_dir}/system/opt/work" }
     sandbox_root:
     sandbox_home:
     sandbox_srv:

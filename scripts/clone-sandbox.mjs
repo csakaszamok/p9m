@@ -30,10 +30,15 @@ export const SECRETS_IN_DOCKER_DATA = ['./claude_secrets', './volumes/claude_sec
 /** A VM's apt cache, /var/tmp and journal (sandbox_var): rebuilt or not needed, often large */
 const VM_VAR_CACHES = ['./cache/apt/*', './tmp/*', './log/journal/*']
 
+/** A copy with whole system folders (sandbox_etc, ...) for a runtime whose system folders are overlays (${system_base}) */
+export function oldSystemFolders(suffixes, runtimeFile) {
+  return suffixes.some(s => /^sandbox_(etc|usr|var|opt)$/.test(s)) && fs.existsSync(runtimeFile) && fs.readFileSync(runtimeFile, 'utf8').includes('${system_base}')
+}
+
 /** What a copy leaves out of a volume, by its suffix (as services/project.ts volumeExcludes) */
 export function volumeExcludes(suffix) {
   if (suffix === 'docker_data') return SECRETS_IN_DOCKER_DATA
-  if (suffix === 'sandbox_var') return VM_VAR_CACHES
+  if (suffix === 'sandbox_var' || suffix === 'system_var') return VM_VAR_CACHES
   return []
 }
 
@@ -307,6 +312,9 @@ async function unpack(id, newName, opts) {
   const image = fs.existsSync(runtimeFile) ? imageIn(fs.readFileSync(runtimeFile, 'utf8')) : null
   const problem = imageProblem(manifest.image, image)
   if (problem) die(problem)
+  // A VM sandbox made before its system folders were overlays (whole volumes sandbox_etc, ...): a new one has overlays
+  // (system_etc, ...), which such a copy cannot be loaded into. Its backups can: restore one as a new sandbox
+  if (oldSystemFolders(manifest.files.map(f => f.suffix), runtimeFile)) die(`${manifest.source} keeps its system folders as whole volumes, and a new ${manifest.runtime} sandbox as overlays: copy it from one of its backups instead (Restore as a new sandbox)`)
 
   const m = manifest.limits?.memory
   const created = await apiOk('POST', '/sandboxes', {

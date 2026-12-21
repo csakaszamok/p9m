@@ -17,7 +17,7 @@ import { listSandboxDirs, sandboxDir } from '../sandboxPaths'
 import { parsePublicKey } from '../sshKeys'
 import { backupConfig, hideRepository, type BackupConfig } from './config'
 import { orAbort } from './limit'
-import { assertMakeable, load, readManifest, volumesToLoad, type Manifest } from './restore'
+import { assertMakeable, load, matchSystemFolders, readManifest, volumesToLoad, type Manifest } from './restore'
 import { restic, type Restic, type Snapshot } from './restic'
 import { asJob, SAFETY_MS, textOf, type Job } from './run'
 import { scheduleError, type Schedule } from './schedule'
@@ -365,6 +365,7 @@ async function fill(plan: Plan, job: Job, d: ServerRestoreDeps, signal: AbortSig
       if (!dir) throw new Error(`Sandbox not found: ${name}`)
       for (const { file, text, mode } of plan.files) writeSandboxFileAtomic(dir, file, text, mode)
       if (plan.ports.length) writePorts(name, plan.ports, { dir, instance: rawNameOf(name)!, domain: appsDomain() })
+      await matchSystemFolders(name, plan.snapshot, plan.volumes, d, job.abort.signal)
       const volumes = volumesToLoad(name, await orAbort(d.volumes(name), job.abort.signal, 0), plan)
       if (volumes.lacks.length) throw new Error(`This backup has volumes that a new sandbox does not have: ${volumes.lacks.join(', ')}`)
       say(`${name}: loading ${volumes.load.map(v => v.suffix).join(', ')}`)

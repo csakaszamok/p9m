@@ -68,10 +68,16 @@ describe('the sysbox-vm runtime', () => {
     expect(sb().runtime).toBe('sysbox-runc')
     expectSshMounts('sysbox-vm')
   })
-  it('keeps the whole disk, mounts the declared ports, and has no Docker mounts', () => {
-    expect(sb().volumes).toEqual(expect.arrayContaining(['sandbox_etc:/etc', 'sandbox_usr:/usr', 'sandbox_var:/var', 'sandbox_opt:/opt', 'sandbox_root:/root', 'sandbox_home:/home', 'sandbox_srv:/srv', '${sandbox_dir}/ports:/etc/p9m/ports:ro']))
-    expect(sb().volumes.join(' ')).not.toMatch(/docker_data|certs|\/inner|daemon\.json/)
-    expect(Object.keys(r().docker_compose.volumes as object).sort()).toEqual(['sandbox_etc', 'sandbox_home', 'sandbox_opt', 'sandbox_root', 'sandbox_srv', 'sandbox_usr', 'sandbox_var'])
+  it('keeps the whole disk (its system folders overlays over the base, nocopy), mounts the declared ports, and has no Docker mounts', () => {
+    const dirs = ['etc', 'usr', 'var', 'opt']
+    expect(sb().volumes).toEqual(expect.arrayContaining([...dirs.map(d => ({ type: 'volume', source: `system_${d}`, target: `/${d}`, volume: { nocopy: true } })),
+      'sandbox_root:/root', 'sandbox_home:/home', 'sandbox_srv:/srv', '${sandbox_dir}/ports:/etc/p9m/ports:ro']))
+    expect(JSON.stringify(sb().volumes)).not.toMatch(/docker_data|certs|\/inner|daemon\.json/)
+    const volumes = r().docker_compose.volumes as Record<string, { driver_opts?: Record<string, string> } | null>
+    expect(Object.keys(volumes).sort()).toEqual(['sandbox_home', 'sandbox_root', 'sandbox_srv', 'system_etc', 'system_opt', 'system_usr', 'system_var'])
+    for (const d of dirs) {
+      expect(volumes[`system_${d}`]!.driver_opts).toEqual({ type: 'overlay', device: 'overlay', o: `lowerdir=\${system_base}/${d},upperdir=\${sandbox_dir}/system/${d}/upper,workdir=\${sandbox_dir}/system/${d}/work` })
+    }
   })
   it('stops systemd with its own signal, on tmpfs /run', () => {
     expect(sb().stop_signal).toBe('SIGRTMIN+3')

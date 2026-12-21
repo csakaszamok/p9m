@@ -4,6 +4,11 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- **A new `sysbox-vm` sandbox is made in about half the time.** Its `/etc`, `/usr`, `/var` and `/opt` are no longer volumes that Docker fills with a 145 MB copy of the image at every create. They are overlays: the image's folders are copied once per image into a shared, read-only base under `opt/sandboxes/.Bases`, and the sandbox keeps only its own changes in its own directory. On the test host the sandbox container's create and start take about 3 seconds instead of 6, and a new machine's own changes take about 8.5 MB instead of 145 MB. Inside, nothing is different: what you install, change or delete survives sleep, deep sleep and a recreated container. Backups save the sandbox's own changes, with deleted files, attributes and owners; disk use counts them and not the shared base. Bases that no sandbox uses are removed. Sandboxes made before keep their volumes and work as before. A newer image does not change an existing sandbox's system folders, as before ([System folders](docs/sysbox-vm-system-folders.md)).
+- **The Docker filter allows one more shape of volume,** exactly that overlay: its lower folder a base, its upper and work folders in the sandbox's own directory, no other option and no symlink. Of the host's `/etc` it lets a helper read only `/etc/subuid` and `/etc/subgid`, for Sysbox's id range.
+
 ### Fixed
 
 - **Creating a sandbox took much longer than it should through the Docker filter** (a VM sandbox ~30 s, of which ~20 s were the filter's own lookups): for each volume, network and container of the new sandbox, the filter asked Docker for the project's whole container list again, one after another. A project's list is now kept for 2 seconds and shared by the calls that ask at the same moment. The filter's log names any check that takes longer than half a second (`slow check p9m ...`).

@@ -157,14 +157,14 @@ export function dockerHost(o: HostOptions): Host {
     ownProject: async () => (await own()).project,
     sandboxesDir: (o.env.SANDBOXES_DIR ?? '/opt/sandboxes').replace(/\/$/, ''),
     hostSandboxesDir: async () => (o.env.HOST_SANDBOXES_DIR ? hostPath(o.env.HOST_SANDBOXES_DIR) : mountSource((await own()).mounts, mount)),
-    sandboxPath(p, hostSandboxesDir) {
+    sandboxPath(p, hostSandboxesDir, mustExist = false) {
       // Part by part, never following a link: the first part that is not there ends the walk (nothing can point out of
       // the folder through a name that does not exist)
       let at = mount
       for (const part of p.slice(hostSandboxesDir.length + 1).split('/')) {
         at = path.join(at, part)
         let stat: fs.Stats
-        try { stat = fs.lstatSync(at) } catch (err) { return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'ok' : 'unreadable' }
+        try { stat = fs.lstatSync(at) } catch (err) { return (err as NodeJS.ErrnoException).code !== 'ENOENT' ? 'unreadable' : mustExist ? 'missing' : 'ok' }
         if (stat.isSymbolicLink()) return 'symlink'
       }
       return 'ok'
@@ -197,7 +197,7 @@ export function dockerHost(o: HostOptions): Host {
       const answer = await get(`/volumes/${encodeURIComponent(name)}`)
       if (answer.status === 404) return null
       if (answer.status !== 200 || !isObj(answer.body)) throw new Error('docker-filter cannot read a volume')
-      return { labels: labelsOf(answer.body.Labels) }
+      return { labels: labelsOf(answer.body.Labels), options: isObj(answer.body.Options) ? answer.body.Options : null }
     },
     async volumeUsers(name) {
       const filters = encodeURIComponent(JSON.stringify({ volume: [name] }))
