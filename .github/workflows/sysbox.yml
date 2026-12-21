@@ -86,6 +86,19 @@ jobs:
             sudo systemctl start containerd docker || true
             sudo dpkg --configure -a
           fi
+          # sysbox-fs has hung in its start on a runner now and then: systemd ends it after 10 s, the package installs
+          # all the same, and the first sandbox fails. Started again, at most twice; then the step fails
+          # (one unit at a time: is-active of two is true when either runs)
+          up() { systemctl is-active -q sysbox-fs && systemctl is-active -q sysbox-mgr; }
+          for _ in 1 2; do
+            up && break
+            echo "::warning::sysbox did not start with its install: started again"
+            sudo journalctl -u sysbox-fs -u sysbox-mgr --no-pager | tail -40 || true
+            sudo systemctl reset-failed sysbox-fs sysbox-mgr sysbox || true
+            sudo systemctl restart sysbox-fs sysbox-mgr || true
+            sudo systemctl start sysbox || true
+          done
+          up || { echo "::error::sysbox-fs or sysbox-mgr does not run"; exit 1; }
           docker info --format '{{json .Runtimes}}' | jq -e 'has("sysbox-runc")'
 
       # The egress gateway's image, from this checkout, under the name Purgatorium gives its gateways (EGRESS_IMAGE)

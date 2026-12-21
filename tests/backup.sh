@@ -221,7 +221,7 @@ SB=$(create "{\"name\":\"$SB_RAW\",\"create_inner_stack\":false,\"ssh_keys\":[$(
 wait_docker "$SB"
 docker exec "$SB" docker volume create appdata >/dev/null
 docker exec "$SB" docker run --rm -v appdata:/d ghcr.io/csakaszamok/alpine:3.22 sh -c "echo $MARKER > /d/index.html" >/dev/null 2>&1
-printf 'FROM alpine\nRUN mkdir /o && touch /o/old\nRUN rm -rf /o && mkdir /o && touch /o/new\n' | docker exec -i "$SB" docker build -q -t layered - >/dev/null 2>&1 || fail "build"
+printf 'FROM alpine\nRUN mkdir /o && touch /o/old\nRUN rm -rf /o && mkdir /o && touch /o/new\n' | docker exec -i "$SB" docker build --progress plain -t layered - >"$TMP/build" 2>&1 || { cat "$TMP/build"; fail "build"; }
 docker exec "$SB" docker run -d --restart unless-stopped --name web -l p9m.access=public -p 8080:8080 -v appdata:/www ghcr.io/csakaszamok/python:3-alpine python3 -m http.server 8080 -d /www >/dev/null 2>&1
 docker exec "$SB" docker volume create claude_secrets >/dev/null
 docker exec "$SB" docker run --rm -v claude_secrets:/d ghcr.io/csakaszamok/alpine:3.22 sh -c 'echo secret > /d/key' >/dev/null 2>&1
