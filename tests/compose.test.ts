@@ -181,6 +181,12 @@ describe('docker-compose.yml', () => {
       expect(web.volumes).toContain('p9m_executor:/run/p9m-executor:ro')
       expect(ex.volumes).toContain('p9m_executor:/run/p9m-executor')
     })
+    it("the admin scripts' socket: the web listens, only the executor reaches it, read-only there", () => {
+      expect(mounting('p9m_web:')).toEqual(['p9m', 'p9m-executor'])
+      expect(web.volumes).toContain('p9m_web:/run/p9m-web')
+      expect(ex.volumes).toContain('p9m_web:/run/p9m-web:ro')
+      expect(Object.keys((compose as unknown as { volumes: Record<string, unknown> }).volumes)).toContain('p9m_web')
+    })
     it('the executor: the release image, no network, read-only root, three file capabilities, healthy once its socket answers', () => {
       expect(ex.image).toBe(web.image)
       expect(ex.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/executor/run.ts'])

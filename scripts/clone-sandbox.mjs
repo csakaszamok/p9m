@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Copies a sandbox: its apps, their data and its files, to a new sandbox on this server or on another one.
-// In the Purgatorium container, as the admin (docs: copy-sandbox.md):
-//   docker compose exec p9m node /app/scripts/clone-sandbox.mjs pack <sandbox> [--no-consent --reason "..."]
-//   docker compose exec p9m node /app/scripts/clone-sandbox.mjs unpack <copy> <new name> [--owner <e-mail>]
+// In the p9m-executor container, as the admin (docs: copy-sandbox.md):
+//   docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs pack <sandbox> [--no-consent --reason "..."]
+//   docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs unpack <copy> <new name> [--owner <e-mail>]
 // A new sandbox is made for the copy and only its volumes are replaced, so its addresses, certificates, keys and paths
 // are its own, for its own name and server.
 import { spawn, execFile } from 'node:child_process'
@@ -11,9 +11,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { web } from './web-call.mjs'
 
-const API = process.env.P9M_INTERNAL_API ?? 'http://127.0.0.1:3000'
-const COPIES = process.env.P9M_COPIES_DIR ?? '/app/data/copies'
+const COPIES = process.env.P9M_COPIES_DIR ?? '/app/data/executor/copies'
 const SANDBOXES = process.env.SANDBOXES_DIR ?? '/opt/sandboxes'
 const RUNTIMES = process.env.P9M_RUNTIMES_DIR ?? '/app/runtimes'
 // GNU tar: the overlay layers of a sandbox's Docker keep "opaque directory" marks in trusted.* attributes, which only
@@ -42,42 +42,18 @@ const die = (message, code = 1) => { console.error(`clone-sandbox: ${message}`);
 // No control character from a server's answer reaches the terminal
 const printable = text => String(text).replace(/[\x00-\x1f\x7f-\x9f]/g, '?')
 
-async function api(method, url, body) {
-  const res = await fetch(`${API}${url}`, {
-    method,
-    headers: { authorization: `Bearer ${process.env.ADMIN_TOKEN}`, 'content-type': 'application/json' },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  })
-  return { status: res.status, json: await res.json().catch(() => ({})) }
-}
+const api = (method, url, body) => web(method, url, body)
 
 /**
- * Reports what this script did to the audit log, through the server (POST /audit/events with ADMIN_TOKEN): the script
+ * Reports what this script did to the audit log, through the web (POST /audit/events on its socket for the admin scripts, web-call.mjs): the script
  * never writes the log itself. A failure is said on stderr and never stops or holds up the work for long.
  */
 export async function postAuditEvent(event, timeoutMs = 5000) {
-  const stop = new AbortController()
-  const timer = setTimeout(() => stop.abort(), timeoutMs)
-  const gaveUp = new Promise((_resolve, reject) => stop.signal.addEventListener('abort', () => reject(new Error(`no answer in ${timeoutMs / 1000} s`))))
-  const send = async () => {
-    if (!process.env.ADMIN_TOKEN) throw new Error('ADMIN_TOKEN is not set')
-    const res = await fetch(`${process.env.P9M_INTERNAL_API ?? 'http://127.0.0.1:3000'}/audit/events`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${process.env.ADMIN_TOKEN}`, 'content-type': 'application/json' },
-      body: JSON.stringify(event),
-      signal: stop.signal,
-    })
-    if (!res.ok) {
-      const json = await res.json().catch(() => ({}))
-      throw new Error(typeof json.error === 'string' ? `${res.status}: ${json.error}` : String(res.status))
-    }
-  }
   try {
-    await Promise.race([send(), gaveUp])
+    const { status, json } = await web('POST', '/audit/events', event, { timeoutMs })
+    if (status >= 300) throw new Error(typeof json.error === 'string' ? `${status}: ${json.error}` : String(status))
   } catch (err) {
     console.error(`audit: not recorded (${printable(err instanceof Error ? err.message : String(err))})`)
-  } finally {
-    clearTimeout(timer)
   }
 }
 
@@ -197,19 +173,23 @@ export const egressForPack = text => egressForCopy(text, null)
 
 /**
  * What the copy's owner may have (services/allowlist.ts isAdminOwner, services/egress/settings.ts): the admin (the local
- * one, or OIDC_ADMIN_EMAILS) may use monitor mode, an owner only when the admin's settings say so. The settings file
- * read as the server reads it: none is the defaults (owners may, block for new sandboxes); one that cannot be read
- * gives an owner no monitor mode and new sandboxes block, as the server does with no settings it can trust.
+ * one, or OIDC_ADMIN_EMAILS) may use monitor mode, an owner only when the admin's settings say so. settings: the web's
+ * answer to GET /egress/settings (with no file there, the defaults: owners may, block for new sandboxes); null when it
+ * could not be had, or with a problem (a damaged file): an owner gets no monitor mode and new sandboxes block, as the
+ * server does with no settings it can trust.
  */
-export function copyOwner(owner, env = process.env, read = f => fs.readFileSync(f, 'utf8')) {
+export function copyOwner(owner, env = process.env, settings = null) {
   const admins = new Set((env.OIDC_ADMIN_EMAILS ?? '').split(',').map(v => v.trim().toLowerCase()).filter(Boolean))
   const admin = owner === 'admin' || admins.has(String(owner).trim().toLowerCase())
-  let settings
-  try { settings = JSON.parse(read(env.EGRESS_SETTINGS_FILE ?? '/app/data/egress.json')) } catch (err) {
-    settings = err?.code === 'ENOENT' ? { ownersMayMonitor: true, newMode: 'block' } : null
-  }
-  const newMode = settings?.newMode === 'monitor' ? 'monitor' : 'block'
-  return { mayMonitor: admin || settings?.ownersMayMonitor === true, newMode }
+  const trusted = settings && !settings.problem ? settings : null
+  const newMode = trusted?.new_mode === 'monitor' ? 'monitor' : 'block'
+  return { mayMonitor: admin || trusted?.owners_may_monitor === true, newMode }
+}
+
+/** The web's egress settings, or null when they could not be had */
+async function egressSettings() {
+  const { status, json } = await api('GET', '/egress/settings').catch(() => ({ status: 0, json: null }))
+  return status === 200 ? json : null
 }
 
 /** Why a copy cannot be loaded here (its image is not this server's: a qemu sandbox's copy is refused where it differs), or null */
@@ -286,7 +266,7 @@ async function pack(name, opts) {
     }
   }
   await postAuditEvent({ action: 'sandbox.copy.pack', outcome: 'ok', target: { kind: 'sandbox', name, owner: info.owner }, detail: { copy: id, via: String(claim.json.via ?? ''), volumes: volumes.length } })
-  console.log(`\nCopy made: ${id}\nOn the host: data/copies/${id} (it holds the sandbox's data and passwords: keep it safe, delete it when done)`)
+  console.log(`\nCopy made: ${id}\nOn the host: data/executor/copies/${id} (it holds the sandbox's data and passwords: keep it safe, delete it when done)`)
 }
 
 async function unpack(id, newName, opts) {
@@ -339,7 +319,7 @@ async function unpack(id, newName, opts) {
   }
   // Its outgoing rules, without what the admin gave (forCopy at the pack); read by Purgatorium at each connection.
   // The copy is left stopped: Envoy's file for the mode is written from them when it starts (envoyBeforeStart)
-  const egress = manifest.egress ? egressForCopy(JSON.stringify(manifest.egress), copyOwner(opts.owner ?? manifest.owner ?? 'admin')) : null
+  const egress = manifest.egress ? egressForCopy(JSON.stringify(manifest.egress), copyOwner(opts.owner ?? manifest.owner ?? 'admin', process.env, await egressSettings())) : null
   const targetDir = dirOf(target)
   if (egress && targetDir) {
     const file = path.join(targetDir, 'egress.json'), tmp = `${file}.${process.pid}.tmp`
@@ -368,7 +348,6 @@ const usage = 'usage: clone-sandbox pack <sandbox> [--no-consent --reason "..."]
 // Run as a command, not when a test imports it
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
   const { args: [command, ...rest], opts } = parse(process.argv.slice(2))
-  if (!process.env.ADMIN_TOKEN) die('ADMIN_TOKEN is not set: run this in the Purgatorium container')
   if (command === 'pack' && rest.length === 1) {
     if (opts.noConsent && !opts.reason.trim()) die('--no-consent needs --reason "..."')
     await pack(rest[0], opts)

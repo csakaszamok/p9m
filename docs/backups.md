@@ -147,14 +147,14 @@ The changing ones are the admin's, with `ADMIN_TOKEN` or signed in: a personal a
 On a new server, set up Purgatorium with the old one's `BACKUP_REPOSITORY`, `BACKUP_PASSWORD`, `backup/storage.env` (and `backup/ssh/`) and `SANDBOX_PREFIX`, and the templates the sandboxes were made from. Then, in the folder of `docker-compose.yml`:
 
 ```bash
-docker compose exec p9m node /app/scripts/restore-backups.mjs list
+docker compose exec p9m-executor node /app/scripts/restore-backups.mjs list
 ```
 
 lists the sandboxes the repository has backups of: name, owner, newest backup, backup id, and whether something of it is here already. It never makes a repository.
 
 ```bash
-docker compose exec p9m node /app/scripts/restore-backups.mjs restore p9m-shop p9m-blog
-docker compose exec p9m node /app/scripts/restore-backups.mjs restore --all
+docker compose exec p9m-executor node /app/scripts/restore-backups.mjs restore p9m-shop p9m-blog
+docker compose exec p9m-executor node /app/scripts/restore-backups.mjs restore --all
 ```
 
 restores the newest backup of each one named (by name, name without the prefix, or backup id), or of all of them. Each comes back under its former name and owner, without the owner's permission (it is the same sandbox in its own place), and is left stopped; the owner's sandbox quota is not applied. It refuses a name that exists here. An owner who cannot sign in to this server is refused: add them to `OIDC_ALLOWED_*` first. A name that several sandboxes had (one deleted, then the name used again) needs the backup id from `list`. The exit code is 0 when all were restored, 1 when any was not, 2 for a wrong command line.
@@ -168,14 +168,14 @@ What comes back: the data, the backup id and schedule, the app names it was gran
 **Two servers must never write for one sandbox.** So, without more, a sandbox restored by the script is marked as another server's (`foreign` in its `backup.json`): this server makes and forgets none of its backups, and its backups cannot be turned on, nor can it be restored in place (that begins with a backup; only a restore that failed can be done again), until you confirm that the old server will never run again:
 
 ```bash
-docker compose exec p9m node /app/scripts/restore-backups.mjs old-server-is-gone p9m-shop
-docker compose exec p9m node /app/scripts/restore-backups.mjs old-server-is-gone --all
+docker compose exec p9m-executor node /app/scripts/restore-backups.mjs old-server-is-gone p9m-shop
+docker compose exec p9m-executor node /app/scripts/restore-backups.mjs old-server-is-gone --all
 ```
 
 That takes the mark off, and turns its backups on if they were on at its last backup, with the same schedule. If you already know the old server is gone, restore with the flag instead:
 
 ```bash
-docker compose exec p9m node /app/scripts/restore-backups.mjs restore --all --old-server-is-gone
+docker compose exec p9m-executor node /app/scripts/restore-backups.mjs restore --all --old-server-is-gone
 ```
 
 The repository shows how backups were set at the last backup, not later: if the owner turned them off after it, they come back on. Its owner can turn them off on the page.

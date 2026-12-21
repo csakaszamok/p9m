@@ -26,9 +26,9 @@ COPY sablier-plugin ./assets/sablier-plugin
 COPY registry ./assets/registry
 COPY traefik ./assets/traefik
 COPY scripts/install-assets.sh ./assets/install-assets.sh
-# Run on the server: docker compose exec p9m node /app/scripts/clone-sandbox.mjs
-COPY scripts/clone-sandbox.mjs ./scripts/clone-sandbox.mjs
-# After losing the server: docker compose exec p9m node /app/scripts/restore-backups.mjs list
+# Run on the server: docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs
+COPY scripts/clone-sandbox.mjs scripts/web-call.mjs ./scripts/
+# After losing the server: docker compose exec p9m-executor node /app/scripts/restore-backups.mjs list
 COPY scripts/restore-backups.mjs ./scripts/restore-backups.mjs
 COPY scripts/export-app.mjs scripts/export-compose.mjs scripts/export-restore.sh ./scripts/
 # services/audit/verify.ts imports it; also: docker compose exec p9m node /app/scripts/verify-audit.mjs /app/data/audit

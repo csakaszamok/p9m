@@ -47,6 +47,7 @@ import { resumeScans } from "./services/registryScans";
 import { notifySecret } from "./services/notifySecret";
 import { resourceDefaults } from "./services/resources";
 import { subnetPool } from "./services/subnetPool";
+import { startScriptSocket } from "./services/scriptSocket";
 import { initExecutor, executor, serverWarnings } from "./services/executor/index";
 import { startExecutorDrain } from "./services/executor/drain";
 
@@ -331,6 +332,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
 startTraefikWatch();
 const server = createServer((req, res) => handle(req, res, false));
 server.listen(3000, () => console.log("Listening on :3000"));
+// The admin scripts, from p9m-executor (no network there): the routes they use, as the admin (services/scriptSocket.ts)
+void startScriptSocket(handle).catch(err => console.error("[scripts] socket failed:", err instanceof Error ? err.message : err));
 // Only for Traefik on the internal network (not published, not on traefik-net with the sandboxes' frps and socat): app access
 internalListenAddress().then(addr => {
   if (!addr) console.warn(`[internal] WARNING: not on the ${INTERNAL_NETWORK} network: port ${INTERNAL_PORT} listens on every address, so a sandbox can read every sandbox's name and its apps' access levels. Use the docker-compose.yml of this release.`);

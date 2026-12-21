@@ -25,6 +25,8 @@ services:
       - ./certs:/app/certs:ro
       - ./dynamic:/app/traefik-dynamic
       - p9m_executor:/run/p9m-executor:ro
+      # The admin scripts' way in, from p9m-executor: a socket only their routes pass (services/scriptSocket.ts)
+      - p9m_web:/run/p9m-web
     environment:
       # NOTE: Do NOT set TOKEN here — the base image's global TOKEN gate would block the UI and sign-in.
       # Per-route auth is handled by ADMIN_TOKEN in services/auth.ts instead.
@@ -190,6 +192,8 @@ services:
       # Docker through docker-filter, which checks every call (services/dockerFilter/p9mRules.ts)
       - docker_filter_executor:/run/docker-filter:ro
       - p9m_executor:/run/p9m-executor
+      # The admin scripts run here and reach the web on its socket (scripts/web-call.mjs)
+      - p9m_web:/run/p9m-web:ro
       - ./opt/sandboxes:/opt/sandboxes
       - ./opt/archive:/opt/archive
       - ./data/executor:/app/data/executor
@@ -477,6 +481,7 @@ volumes:
   docker_filter_sablier:
   docker_filter_executor:
   p9m_executor:
+  p9m_web:
 
 networks:
   traefik-net:
