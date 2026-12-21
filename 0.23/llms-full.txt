@@ -617,7 +617,7 @@ All runtimes have the same wiring (FRP tunnel, Traefik route, Sablier sleep/wake
 
 A `sysbox-vm` sandbox (`runtimes/sysbox-vm.yaml`, the image `ghcr.io/csakaszamok/foxglove:0.15.0-sysbox-vm`) is not a Docker host: it is a Debian machine with systemd, isolated by Sysbox as a `sysbox` sandbox is. Use it like a small VM: log in as root over SSH (`<sandbox>-shell-tcp`, [Shell and logs](https://csakaszamok.github.io/p9m/0.23/shell-and-logs/index.md)), `apt install` what you need, run your apps as systemd services.
 
-- **These folders are kept:** `/etc`, `/usr`, `/var`, `/opt`, `/root`, `/home` and `/srv` are volumes, seeded from the image once. What you install survives sleep, deep sleep and a Purgatorium upgrade. **Anything outside them is not kept:** a folder made at the root (`/data`, `/app`) is gone when the machine is made anew (a deep sleep, an image upgrade, a mount added), and is in no backup. Put data under `/srv`, `/opt`, `/var/lib` or a home folder. (The root cannot simply be made read-only: under Sysbox that stops systemd.) Under `/var`, the folders Sysbox keeps for a Docker or Kubernetes inside a container (`/var/lib/docker`, `/var/lib/containerd`, `/var/lib/kubelet`, `/var/lib/buildkit` and the like) are Sysbox's own, not the volume: what is written there is not kept either. For Docker, use the `sysbox` runtime. Its operating system's updates (`apt upgrade`) are then yours, as on any VM; an upgrade of Purgatorium updates only Purgatorium's own parts (the tunnel, the SSH setup, under `/p9m` in the machine).
+- **These folders are kept:** `/etc`, `/usr`, `/var`, `/opt`, `/root`, `/home` and `/srv`. The four system folders are overlays: the image's folders, copied once per image into a shared, read-only base, with the sandbox's own changes on top. A create copies nothing ([System folders](https://csakaszamok.github.io/p9m/0.23/sysbox-vm-system-folders/index.md); sandboxes made before this release keep volumes filled from the image once). `/root`, `/home` and `/srv` are volumes. What you install survives sleep, deep sleep and a Purgatorium upgrade. **Anything outside them is not kept:** a folder made at the root (`/data`, `/app`) is gone when the machine is made anew (a deep sleep, an image upgrade, a mount added), and is in no backup. Put data under `/srv`, `/opt`, `/var/lib` or a home folder. (The root cannot simply be made read-only: under Sysbox that stops systemd.) Under `/var`, the folders Sysbox keeps for a Docker or Kubernetes inside a container (`/var/lib/docker`, `/var/lib/containerd`, `/var/lib/kubelet`, `/var/lib/buildkit` and the like) are Sysbox's own, not the volume: what is written there is not kept either. For Docker, use the `sysbox` runtime. Its operating system's updates (`apt upgrade`) are then yours, as on any VM; an upgrade of Purgatorium updates only Purgatorium's own parts (the tunnel, the SSH setup, under `/p9m` in the machine).
 - **Apps get addresses from the ports you declare**, not from container labels: the **Ports** editor on the **App ports** tab, `PUT /sandboxes/<name>/ports` or the MCP tool `set_ports` ([Declared ports](https://csakaszamok.github.io/p9m/0.23/networking/#declared-ports-vm-sandboxes)). Raw TCP stays off unless you ask for it, as in other sandboxes.
 - **Only the `empty` template:** there is no Docker to run a stack in. The Docker parts of the console and API (Containers, Docker keys, the docker export, `/p9m:init`, the Claude desktop app's sessions) are not offered for it.
 - **Files** shows `/root`, `/home`, `/srv`, `/opt` and `/etc`. Backups, archives and copies take these folders, without the contents of the apt cache, `/var/tmp` and the journal, and with its declared ports.
@@ -663,6 +663,98 @@ capabilities:
 A new template is a new directory; it shows up in `GET /templates` and the form without a restart. In both files Purgatorium fills in `${name}`, `${raw_name}`, `${host_domain}` (the domain of the sandbox's addresses: `APPS_DOMAIN`, or `HOST_DOMAIN` without it), `${template_name}`, `${runtime_name}` and whatever `before_script` returned; any other `${…}` is left for docker compose (write `$$` for a literal `$`). Publish a port on all interfaces (`"5432:5432"`) to give it a link, and add `p9m.tcp: "true"` for a [TLS TCP address](https://csakaszamok.github.io/p9m/0.23/networking/#tls-tcp-addresses) (a public app has one anyway); a port on `127.0.0.1` stays private to the sandbox; a `p9m.connect.user` label puts its login into the **Connect…** commands. Pass passwords through variables whose name contains `PASSWORD` (or `TOKEN`, `SECRET`, `KEY`): **Starter stack…** masks those.
 
 **A template is only the start.** The **New sandbox** dialog shows the chosen template's starter stack, read-only: a sandbox starts with it as it is, and it cannot be changed, neither at the create (the API refuses a `compose` text) nor later. Your own apps, Claude Code added to a sandbox made from `starter`, anything else, go in afterwards like every app: through the sandbox's Docker, with `docker`, SSH or an agent ([Purgatorium for agents](https://csakaszamok.github.io/p9m/0.23/agent-guide/index.md)). Sandboxes created from an edited compose text before 0.17 keep it and still show "(edited)". `docker compose` runs in the sandbox itself, on the sandbox's own Docker, with the file at `/inner/docker-compose.yml`: whatever the file makes it read, build or run (`build`, `env_file`, `include`, `secrets` from a `file`…) is the sandbox's, never the Purgatorium server's. `build` contexts and other relative paths are under `/inner`. The CLI gets an empty environment, so an unknown `${VAR}` is empty.
+
+# The system folders of a `sysbox-vm` sandbox
+
+A `sysbox-vm` sandbox keeps `/etc`, `/usr`, `/var` and `/opt` across sleep, deep sleep and a recreated container, as a VM keeps its disk ([The sysbox-vm runtime](https://csakaszamok.github.io/p9m/0.23/runtimes-templates/#the-sysbox-vm-runtime-vm-no-docker)). How it keeps them changed in this release, for new sandboxes only.
+
+## What it is
+
+- **Before:** each folder was a named volume that Docker filled with the image's folder when the sandbox was created (about 145 MB). The copy made a create take 6 to 6.6 seconds on an idle host for the sandbox container alone, and about 10 seconds under load.
+- **Now:** each folder is an overlay. The image's folders are copied once per image into a **base**, which every sandbox of that image shares and nobody writes to. Each sandbox keeps its own changes in an **upper folder** in its own directory. A create copies nothing: the sandbox container's create and start take about 3 seconds, and the upper folders hold about 8.5 MB after the first boot.
+
+Inside the machine nothing is different: the owners are root's, setuid programs work, and `apt install`, a changed file and a deleted file all survive sleep, deep sleep and a recreated container.
+
+Sandboxes made before this release keep their named volumes and work as before. Nothing moves them.
+
+## Where the files are
+
+```
+opt/sandboxes/.Bases/sha256.<image digest>.<uid>.<gid>/   a base, read-only (0555), shared
+    image                                              the image it was copied from (repository@sha256:…)
+    etc/ usr/ var/ opt/                                the image's folders, owners shifted (below)
+opt/sandboxes/<owner>/<sandbox>/
+    system-base                                        the sandbox's pin: that image reference, then the base's folder name
+    system/<dir>/upper                                 its own changes (overlay's upper folder)
+    system/<dir>/work                                  the kernel's work folder
+```
+
+The compose file of the sandbox names its base in each overlay volume's options (`lowerdir=…/.Bases/<key>/<dir>`). That pins the sandbox to the base it was made on: a recreated container, a wake from deep sleep, a restore in place and a restart of Purgatorium all use the same base. The volumes are mounted with `nocopy`, so Docker copies nothing into them.
+
+The name `.Bases` cannot be an owner's folder: owner folder names are lower case.
+
+## Why the owners are shifted
+
+Sysbox runs every container as the same range of host ids: the `sysbox` line of `/etc/subuid` and `/etc/subgid`, usually from 165536. It maps those ids for the container's bind mounts and volumes, but not for an overlay that Docker mounts for it. A base with the image's owners (host root) would be "nobody's" inside the machine, and systemd fails ("Permission denied" on `/etc`).
+
+So the base is made with every owner moved up by the first id of Sysbox's range (root becomes 165536, a group 42 becomes 165578), and the upper folders belong to the range's first id. The kernel writes the machine's changes into the upper folder as that id, which is root inside. Purgatorium reads the range from the host's `/etc/subuid` and `/etc/subgid` with a short-lived helper (it is never guessed) and names the base after it, so a base made for another range is never used.
+
+## How a base is made
+
+The first create of a sandbox with an image Purgatorium has not seen:
+
+1. Purgatorium looks up the image's digest, and pulls the image first if it is not on the host.
+1. A helper container of that image runs as root, with `runc` (not Sysbox), with no network and only its own new, empty temporary folder under `opt/sandboxes/.Bases` mounted (never the other bases, which other sandboxes run on). GNU tar copies `/etc`, `/usr`, `/var` and `/opt` into it with an owner map and a group map that shift every id. Setuid and setgid bits and file attributes are set after the owners, as tar always does. Docker's own `/etc/hosts`, `/etc/hostname` and `/etc/resolv.conf` are left out (empty files, as in the image).
+1. Purgatorium writes the image reference into the folder, gives the folder its name and makes it read-only.
+
+This takes a few seconds, once per image digest. Two creates at the same time make it once. A copy that fails leaves nothing behind, and the next create tries again. A base that is there is never changed or removed while a sandbox's compose file or pin names it. If a sandbox's base is gone (Purgatorium's folder restored without `.Bases`, say), its next start makes it again from the image reference in its pin.
+
+## Which bases go
+
+A base that no sandbox's compose file or pin names is removed, once it is more than an hour old (a create may have just made it). Purgatorium checks each time a sandbox is deleted, and when it starts. Archives and backups do not need the base:
+
+- An archive holds the whole folders, as the machine saw them (the volumes' archives).
+- A backup holds the upper folders and the sandbox's `system-base`. A restore makes the base again from that image reference if it is gone (by its digest, so the copy is the same). A pin from a backup must name the image by the digest its base is named after: a tag, or another digest, is refused, so a backup cannot make Purgatorium run another image of the repository.
+
+## Backups, restores, archives and copies
+
+- **A backup** saves each upper folder as that folder's volume (`system_etc`, `system_usr`, …), with the overlay's whiteouts (device 0:0, a deleted file), its opaque folders (`trusted.overlay.*` attributes) and the owners, by number. The base is not in the backup. As before, the apt cache, `/var/tmp` and the journal are left out.
+- **A restore in place** empties each upper folder while the sandbox's containers are down, and loads it from the backup.
+- **A restore as a new sandbox, or onto another server,** puts the new sandbox on the base its backup names first. If that base is not on the host, Purgatorium makes it from the image reference in the backup, but only from the repository the runtime uses: a backup cannot make Purgatorium pull and run another image. A backup made where Sysbox's range was different is refused, because the owners in its upper folders would be wrong.
+- **A backup made before this release** (whole volumes `sandbox_etc`, …) restored as a new sandbox gives that sandbox named volumes again, as such a sandbox had.
+- **An archive** exports each folder whole, through the overlay, while the sandbox is stopped. Its upper folders are not copied into the archive's `config`.
+- **A copy** packs each folder whole, through the overlay, while the sandbox is stopped. It unpacks into the new sandbox's overlay, so the copy's upper folders hold the whole folders. A copy works between servers and between images, at the cost of space. A copy of a sandbox made before this release (whole volumes) is refused, since a new sandbox has overlays: restore one of its backups as a new sandbox instead.
+- **Disk use** counts the upper folders, not the shared base.
+
+## The Docker filter
+
+The filter allows a volume with options only in exactly this shape:
+
+```
+type=overlay, device=overlay,
+o=lowerdir=<host opt/sandboxes>/.Bases/<key>/<dir>,upperdir=<host opt/sandboxes>/<owner>/<project>/system/<dir>/upper,workdir=<…same…>/system/<dir>/work
+```
+
+The volume's name must be `<project>_system_<dir>`, and its project must be a sandbox. All three paths must be inside `opt/sandboxes`, already there (Purgatorium makes them before the volume), with no symlink on the way, and `<key>` must have the base's form. Docker looks the paths up again at every mount, so the filter checks a volume's options again at every container made on it: a folder swapped for a symlink since then is refused. Any other option is refused: a bind of a host folder, a second lower folder, `index=off`, another device. Only the helper that reads the id range (label `p9m.helper=subid`, on Purgatorium's helper image) may mount `/etc/subuid` and `/etc/subgid`, read-only, and nothing else of `/etc`.
+
+## An image upgrade: a migration, not yet built
+
+A new `-sysbox-vm` image does not change the system folders of an existing sandbox. The same was true of the named volumes before: they were filled from the image once, and after that they belonged to the machine (`apt upgrade` updates them). Purgatorium's image migration still moves the sandbox's container to the new image. Only the image's root outside the four folders (the `/bin` and `/lib` links, `/boot`, empty mount points) comes from it.
+
+Putting a sandbox on a newer base cannot be done by swapping the lower folder. The upper folder records changes against the old base. dpkg's state in `/var/lib/dpkg` (in the upper folder once anything was installed) would describe the old packages while the files under `/usr` came from the new ones. A migration has to be explicit and per sandbox:
+
+1. Stop the sandbox and take a safety backup.
+1. Make the base of the new image.
+1. Build a new upper folder: for every path that the old upper folder holds, compare it with the old base and the new base. Keep the machine's change when the image did not change that path. Take the new base's version when only the image changed it. Report a conflict when both changed it, for the owner to decide. Whiteouts are kept only where the new base still has the path.
+1. Run `dpkg --configure -a` and `apt-get -f install` in the machine at its next start, and keep the old upper folder until the owner confirms.
+
+An easier alternative, also explicit: run `apt full-upgrade` inside the machine, as on any VM. Only the image's root changes then. Neither is built yet. Until one is, a `sysbox-vm` sandbox stays on its base for its whole life.
+
+## Limits
+
+- **Sysbox's shared id range only.** The design depends on every Sysbox container using the same range, which is Sysbox CE's default. With exclusive per-container ranges, the base's owners would be wrong in every container but one.
+- **Moving the install folder** (Purgatorium's paths migration) moves the base's path and the upper folders' paths in the compose file too, and makes the overlay volumes again.
+- The upper folder and the work folder must be on the same file system, which they are: both are in the sandbox's directory. The base may be elsewhere, but it is kept under `opt/sandboxes` so that the filter can check its path for symlinks.
 
 # Sleep and wake
 
@@ -749,7 +841,7 @@ The admin's **Overview** has the whole host under *Host resources*: a CPU and a 
 
 ## Disk
 
-Disk use is everything a sandbox keeps on the host: every volume of its compose project and the writable layers of its containers. The volumes are `docker_data` (the inner Docker's images, containers and volumes; for a `qemu` sandbox one disk image file, counted by the blocks it takes, not its size) and the sandbox's own folders `/opt`, `/root`, `/home` and `/srv` (a `sysbox-vm` sandbox: `/etc`, `/usr`, `/var`, `/opt`, `/root`, `/home`, `/srv`, and no `docker_data`); the writable layers are what its containers (the sandbox container and the helpers next to it, such as frps) wrote outside those volumes, `/tmp` or installed packages say. The base images its containers start from are shared by all sandboxes and not counted. Purgatorium measures the volumes from outside with `du`, all of them in one short-lived container, and reads the writable layers from Docker (one container list with sizes for all sandboxes in a round): a running sandbox every 15 minutes, an asleep one once after it stopped (its size does not change while it sleeps); the results are kept in `data/disk-usage.json`. The **Resources** tab shows the total against the sandbox's disk limit, `SANDBOX_DISK` (20 GB by default); the admin can set another one per sandbox (**Change limits…**, or `PATCH /sandboxes/:name` with `disk`). The limit applies to the total. In the API `disk.used` is the total and `disk.parts` what it is made of (each volume under its name in the compose file, and `containers`), `disk.paths` where the sandbox sees each volume.
+Disk use is everything a sandbox keeps on the host: every volume of its compose project and the writable layers of its containers. The volumes are `docker_data` (the inner Docker's images, containers and volumes; for a `qemu` sandbox one disk image file, counted by the blocks it takes, not its size) and the sandbox's own folders `/opt`, `/root`, `/home` and `/srv` (a `sysbox-vm` sandbox: `/etc`, `/usr`, `/var`, `/opt`, `/root`, `/home`, `/srv`, and no `docker_data`; its system folders by their upper folders, its own changes, since the base its image's sandboxes share is not counted); the writable layers are what its containers (the sandbox container and the helpers next to it, such as frps) wrote outside those volumes, `/tmp` or installed packages say. The base images its containers start from are shared by all sandboxes and not counted. Purgatorium measures the volumes from outside with `du`, all of them in one short-lived container, and reads the writable layers from Docker (one container list with sizes for all sandboxes in a round): a running sandbox every 15 minutes, an asleep one once after it stopped (its size does not change while it sleeps); the results are kept in `data/disk-usage.json`. The **Resources** tab shows the total against the sandbox's disk limit, `SANDBOX_DISK` (20 GB by default); the admin can set another one per sandbox (**Change limits…**, or `PATCH /sandboxes/:name` with `disk`). The limit applies to the total. In the API `disk.used` is the total and `disk.parts` what it is made of (each volume under its name in the compose file, and `containers`), `disk.paths` where the sandbox sees each volume.
 
 The sandbox list has a **Disk** column with the last measurement (hover: the limit, how long ago it was measured and the parts, e.g. *1.2 GB: inner Docker 143 MB, /root 900 MB, /home 150 MB, containers 10 MB*; the Resources tab's Disk row says the same); the list never waits for `du`, and a new sandbox says *measuring…* until its first one. Above the limit the panel and the sandbox list show ⚠ and suggest cleaning up (`docker system prune` in the sandbox, or what is kept in its folders). It is **only a warning**: nothing is stopped or refused, and a sandbox can use more until the host's disk is full. A hard limit (a fixed-size disk per sandbox) is on the [roadmap](https://csakaszamok.github.io/p9m/0.23/roadmap/index.md). For a qemu sandbox the disk limit is a hard one: it sizes the VM's inner Docker disk, and a raised limit applies when the container is next created anew (a wake from deep sleep), not on a plain wake or restart.
 
@@ -2226,6 +2318,7 @@ What it does not do:
   - A sandbox's egress gateway is the one container with `NET_ADMIN` (and `SETUID`, `SETGID`) outside Kata, and its shape is fixed: the `p9m-egress` image of this release in a sandbox's project, on `runc` (or, when the call names no runtime, the daemon's default); exactly those three capabilities, every other dropped; a read-only root, no new privileges, IP forwarding and IPv6 off, restart `unless-stopped`; the image's own command and user; exactly its four addresses as its environment; the `envoy.yaml` in its own sandbox's folder, read-only, as its only mount; exactly two networks, `egress-net` and one of its own sandbox's project. Any other field that holds a value is refused. No command runs in it but the reading of what its rules dropped (`nft -j list set inet egress dropped`, word for word, with no input, terminal, user, folder or environment of its own), nothing attaches to it, and no anonymous volume it holds can be mounted into another container. No other container joins `egress-net`, and the filter never creates or removes it. Purgatorium writes its `envoy.yaml` from the sandbox's rules before every start and wake it makes; a start of the gateway that does not go through Purgatorium (Sablier's own, Docker's restart policy, one by hand) runs the file from the last time Purgatorium wrote it (what is allowed is still decided by Purgatorium at every connection), and a change of mode through Purgatorium writes it again and restarts the gateway.
   - Kernel settings: only IP forwarding off and IPv6 off. Networks: a bridge (its one option `inhibit_ipv4`) or an internal `macvlan` without a parent.
   - Only containers that are a sandbox's (its compose project has a folder under `opt/sandboxes`) or one of Purgatorium's helpers can be created. Purgatorium cannot stop, remove or run commands in any other container of the host (its own Traefik and filter included), nor remove or mount their volumes.
+  - A volume with driver options is refused, except a `sysbox-vm` sandbox's system folder: an overlay whose lower folder is a base under `opt/sandboxes/.Bases` and whose upper and work folders are in that sandbox's own directory, with no other option and no symlink on any path, checked when the volume is made and again at every container made on it ([System folders](https://csakaszamok.github.io/p9m/0.23/sysbox-vm-system-folders/#the-docker-filter)). Of the host's `/etc`, only `/etc/subuid` and `/etc/subgid` can be mounted, read-only, and only by the helper that reads Sysbox's id range.
   - Calls Purgatorium never makes are refused: build, commit, image load, push and delete, plugins, swarm, file upload and download, every prune, the event stream.
   - A refused call gets `403` with the rule and the field in its message, changes nothing, and is one line in `docker compose logs docker-filter` (without the request's body). A field the rules do not know is refused when it holds a value.
   - `DOCKER_RULES=report` in `.env` refuses nothing and logs what it would have refused (`would refuse ...`); `off` checks nothing. Either is for finding out why something is refused, or for a [custom runtime](https://csakaszamok.github.io/p9m/0.23/runtimes-templates/index.md) that asks for more than the rules allow; Purgatorium warns in its log at each start while one is set, and `check-host.sh` lists it. Change it with `docker compose up -d`.

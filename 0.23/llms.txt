@@ -23,6 +23,7 @@ Purgatorium (p9m) gives each user of a team their own Docker daemon on demand: a
 
 - [Web UI and sign-in](https://csakaszamok.github.io/p9m/0.23/web-ui/index.md)
 - [Runtimes and templates](https://csakaszamok.github.io/p9m/0.23/runtimes-templates/index.md)
+- [VM system folders](https://csakaszamok.github.io/p9m/0.23/sysbox-vm-system-folders/index.md)
 - [Sleep and wake](https://csakaszamok.github.io/p9m/0.23/sleep-wake/index.md)
 - [CPU, memory and disk](https://csakaszamok.github.io/p9m/0.23/resources/index.md)
 - [Deep sleep](https://csakaszamok.github.io/p9m/0.23/deep-sleep/index.md)

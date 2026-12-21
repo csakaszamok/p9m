@@ -16,7 +16,7 @@
         <link rel="prev" href="../web-ui/">
       
       
-        <link rel="next" href="../sleep-wake/">
+        <link rel="next" href="../sysbox-vm-system-folders/">
       
       
         
@@ -963,6 +963,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sysbox-vm-system-folders/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    VM system folders
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -1941,7 +1969,7 @@
 <h2 id="the-sysbox-vm-runtime-vm-no-docker">The <code>sysbox-vm</code> runtime (VM (no Docker))<a class="headerlink" href="#the-sysbox-vm-runtime-vm-no-docker" title="Permanent link">&para;</a></h2>
 <p>A <code>sysbox-vm</code> sandbox (<code>runtimes/sysbox-vm.yaml</code>, the image <code>ghcr.io/csakaszamok/foxglove:0.15.0-sysbox-vm</code>) is not a Docker host: it is a Debian machine with systemd, isolated by Sysbox as a <code>sysbox</code> sandbox is. Use it like a small VM: log in as root over SSH (<code>&lt;sandbox&gt;-shell-tcp</code>, <a href="../shell-and-logs/">Shell and logs</a>), <code>apt install</code> what you need, run your apps as systemd services.</p>
 <ul>
-<li><strong>These folders are kept:</strong> <code>/etc</code>, <code>/usr</code>, <code>/var</code>, <code>/opt</code>, <code>/root</code>, <code>/home</code> and <code>/srv</code> are volumes, seeded from the image once. What you install survives sleep, deep sleep and a Purgatorium upgrade. <strong>Anything outside them is not kept:</strong> a folder made at the root (<code>/data</code>, <code>/app</code>) is gone when the machine is made anew (a deep sleep, an image upgrade, a mount added), and is in no backup. Put data under <code>/srv</code>, <code>/opt</code>, <code>/var/lib</code> or a home folder. (The root cannot simply be made read-only: under Sysbox that stops systemd.) Under <code>/var</code>, the folders Sysbox keeps for a Docker or Kubernetes inside a container (<code>/var/lib/docker</code>, <code>/var/lib/containerd</code>, <code>/var/lib/kubelet</code>, <code>/var/lib/buildkit</code> and the like) are Sysbox's own, not the volume: what is written there is not kept either. For Docker, use the <code>sysbox</code> runtime. Its operating system's updates (<code>apt upgrade</code>) are then yours, as on any VM; an upgrade of Purgatorium updates only Purgatorium's own parts (the tunnel, the SSH setup, under <code>/p9m</code> in the machine).</li>
+<li><strong>These folders are kept:</strong> <code>/etc</code>, <code>/usr</code>, <code>/var</code>, <code>/opt</code>, <code>/root</code>, <code>/home</code> and <code>/srv</code>. The four system folders are overlays: the image's folders, copied once per image into a shared, read-only base, with the sandbox's own changes on top. A create copies nothing (<a href="../sysbox-vm-system-folders/">System folders</a>; sandboxes made before this release keep volumes filled from the image once). <code>/root</code>, <code>/home</code> and <code>/srv</code> are volumes. What you install survives sleep, deep sleep and a Purgatorium upgrade. <strong>Anything outside them is not kept:</strong> a folder made at the root (<code>/data</code>, <code>/app</code>) is gone when the machine is made anew (a deep sleep, an image upgrade, a mount added), and is in no backup. Put data under <code>/srv</code>, <code>/opt</code>, <code>/var/lib</code> or a home folder. (The root cannot simply be made read-only: under Sysbox that stops systemd.) Under <code>/var</code>, the folders Sysbox keeps for a Docker or Kubernetes inside a container (<code>/var/lib/docker</code>, <code>/var/lib/containerd</code>, <code>/var/lib/kubelet</code>, <code>/var/lib/buildkit</code> and the like) are Sysbox's own, not the volume: what is written there is not kept either. For Docker, use the <code>sysbox</code> runtime. Its operating system's updates (<code>apt upgrade</code>) are then yours, as on any VM; an upgrade of Purgatorium updates only Purgatorium's own parts (the tunnel, the SSH setup, under <code>/p9m</code> in the machine).</li>
 <li><strong>Apps get addresses from the ports you declare</strong>, not from container labels: the <strong>Ports</strong> editor on the <strong>App ports</strong> tab, <code>PUT /sandboxes/&lt;name&gt;/ports</code> or the MCP tool <code>set_ports</code> (<a href="../networking/#declared-ports-vm-sandboxes">Declared ports</a>). Raw TCP stays off unless you ask for it, as in other sandboxes.</li>
 <li><strong>Only the <code>empty</code> template:</strong> there is no Docker to run a stack in. The Docker parts of the console and API (Containers, Docker keys, the docker export, <code>/p9m:init</code>, the Claude desktop app's sessions) are not offered for it.</li>
 <li><strong>Files</strong> shows <code>/root</code>, <code>/home</code>, <code>/srv</code>, <code>/opt</code> and <code>/etc</code>. Backups, archives and copies take these folders, without the contents of the apt cache, <code>/var/tmp</code> and the journal, and with its declared ports.</li>
@@ -2032,13 +2060,13 @@
         
         
           
-          <a href="../sleep-wake/" class="md-footer__link md-footer__link--next" aria-label="Next: Sleep and wake">
+          <a href="../sysbox-vm-system-folders/" class="md-footer__link md-footer__link--next" aria-label="Next: VM system folders">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Sleep and wake
+                VM system folders
               </div>
             </div>
             <div class="md-footer__button md-icon">

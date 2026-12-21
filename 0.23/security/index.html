@@ -901,6 +901,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../sysbox-vm-system-folders/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    VM system folders
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../sleep-wake/" class="md-nav__link">
         
   
@@ -1929,6 +1957,7 @@
 <li>A sandbox's egress gateway is the one container with <code>NET_ADMIN</code> (and <code>SETUID</code>, <code>SETGID</code>) outside Kata, and its shape is fixed: the <code>p9m-egress</code> image of this release in a sandbox's project, on <code>runc</code> (or, when the call names no runtime, the daemon's default); exactly those three capabilities, every other dropped; a read-only root, no new privileges, IP forwarding and IPv6 off, restart <code>unless-stopped</code>; the image's own command and user; exactly its four addresses as its environment; the <code>envoy.yaml</code> in its own sandbox's folder, read-only, as its only mount; exactly two networks, <code>egress-net</code> and one of its own sandbox's project. Any other field that holds a value is refused. No command runs in it but the reading of what its rules dropped (<code>nft -j list set inet egress dropped</code>, word for word, with no input, terminal, user, folder or environment of its own), nothing attaches to it, and no anonymous volume it holds can be mounted into another container. No other container joins <code>egress-net</code>, and the filter never creates or removes it. Purgatorium writes its <code>envoy.yaml</code> from the sandbox's rules before every start and wake it makes; a start of the gateway that does not go through Purgatorium (Sablier's own, Docker's restart policy, one by hand) runs the file from the last time Purgatorium wrote it (what is allowed is still decided by Purgatorium at every connection), and a change of mode through Purgatorium writes it again and restarts the gateway.</li>
 <li>Kernel settings: only IP forwarding off and IPv6 off. Networks: a bridge (its one option <code>inhibit_ipv4</code>) or an internal <code>macvlan</code> without a parent.</li>
 <li>Only containers that are a sandbox's (its compose project has a folder under <code>opt/sandboxes</code>) or one of Purgatorium's helpers can be created. Purgatorium cannot stop, remove or run commands in any other container of the host (its own Traefik and filter included), nor remove or mount their volumes.</li>
+<li>A volume with driver options is refused, except a <code>sysbox-vm</code> sandbox's system folder: an overlay whose lower folder is a base under <code>opt/sandboxes/.Bases</code> and whose upper and work folders are in that sandbox's own directory, with no other option and no symlink on any path, checked when the volume is made and again at every container made on it (<a href="../sysbox-vm-system-folders/#the-docker-filter">System folders</a>). Of the host's <code>/etc</code>, only <code>/etc/subuid</code> and <code>/etc/subgid</code> can be mounted, read-only, and only by the helper that reads Sysbox's id range.</li>
 <li>Calls Purgatorium never makes are refused: build, commit, image load, push and delete, plugins, swarm, file upload and download, every prune, the event stream.</li>
 <li>A refused call gets <code>403</code> with the rule and the field in its message, changes nothing, and is one line in <code>docker compose logs docker-filter</code> (without the request's body). A field the rules do not know is refused when it holds a value.</li>
 <li><code>DOCKER_RULES=report</code> in <code>.env</code> refuses nothing and logs what it would have refused (<code>would refuse ...</code>); <code>off</code> checks nothing. Either is for finding out why something is refused, or for a <a href="../runtimes-templates/">custom runtime</a> that asks for more than the rules allow; Purgatorium warns in its log at each start while one is set, and <code>check-host.sh</code> lists it. Change it with <code>docker compose up -d</code>.</li>
