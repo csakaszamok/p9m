@@ -1,0 +1,158 @@
+import { describe, it, expect } from 'vitest'
+import { RefusedError } from '../../../services/backup/access'
+import { BusyError, TooLateError } from '../../../services/backup/errors'
+import { QuietTimeoutError } from '../../../services/backup/quiet'
+import { ResticError } from '../../../services/backup/restic'
+import { EgressError } from '../../../services/egress/rules'
+import { ExecutorError } from '../../../services/executor/errors'
+import type { OpName } from '../../../services/executor/ops'
+import { CleaningUpError } from '../../../services/executor/removals'
+import type { Caller } from '../../../services/executor/types'
+import { decodeCaller, encodeCaller, ERROR_CLASSES, fromWireError, OP_SCHEMAS, toWireError, type WireError } from '../../../services/executor/wire'
+import { HeldError } from '../../../services/hold'
+import { MountError } from '../../../services/hostMounts'
+import { LockedError } from '../../../services/lock'
+
+/** What the server sends, as the client reads it back */
+const across = (err: unknown) => fromWireError(JSON.parse(JSON.stringify(toWireError(err))) as WireError)
+
+describe('errors across the wire', () => {
+  const cases: Array<[keyof typeof ERROR_CLASSES, Error]> = [
+    ['HeldError', new HeldError('p9m-a', { reason: 'backup', since: '2026-12-21T00:00:00Z' } as never)],
+    ['LockedError', new LockedError('p9m-a', { by: 'x', role: 'admin', at: '2026-12-21T00:00:00Z' } as never)],
+    ['RefusedError', new RefusedError('CONSENT_REQUIRED', 'the owner has not allowed it', 'https://p9m.test/x')],
+    ['TooLateError', new TooLateError('too late to stop it')],
+    ['EgressError', new EgressError(422, 'bad rule', { field: 'host', max: 3 })],
+    ['MountError', new MountError('not under a mount root', 403)],
+    ['BusyError', new BusyError('a restore runs')],
+    ['ExecutorError', new ExecutorError(403, 'system: wake may not sandbox.remove')],
+    ['CleaningUpError', new CleaningUpError('p9m-a')],
+    ['QuietTimeoutError', new QuietTimeoutError('p9m-a')],
+    ['ResticError', new ResticError('locked', 'repository is locked')],
+  ]
+
+  it('every registered error class survives the wire', () => {
+    expect(cases.map(([n]) => n).sort()).toEqual(Object.keys(ERROR_CLASSES).sort())
+    for (const [cls, err] of cases) {
+      const back = across(err) as Error & Record<string, unknown>
+      expect(back, cls).toBeInstanceOf(ERROR_CLASSES[cls])
+      expect(back.message, cls).toBe(err.message)
+      expect(back.name, cls).toBe(cls)
+      const own = err as Error & Record<string, unknown>
+      expect(back.code, cls).toBe(own.code)
+      for (const k of Object.keys(own)) if (k !== 'stack' && k !== 'name') expect(back[k], `${cls}.${k}`).toEqual(own[k])
+    }
+  })
+
+  it('answers with the status the routes expect', () => {
+    const status = (e: unknown) => toWireError(e).status
+    expect(status(cases[0][1])).toBe(409)
+    expect(status(cases[1][1])).toBe(409)
+    expect(status(new BusyError('x'))).toBe(409)
+    expect(status(new CleaningUpError('p9m-a'))).toBe(409)
+    expect(status(new ExecutorError(403, 'x'))).toBe(403)
+    expect(status(new Error('Sandbox not found: p9m-x'))).toBe(404)
+    expect(status(new Error('boom'))).toBe(500)
+  })
+
+  it('a not found keeps its message, and coded plain errors their code and fields', () => {
+    const nf = across(new Error('Sandbox not found: p9m-x'))
+    expect(nf.message).toBe('Sandbox not found: p9m-x')
+    expect(nf).toBeInstanceOf(Error)
+    const limit = across(Object.assign(new Error('over your limit'), { code: 'LIMIT', refusal: { reason: 'running', max: 2 } })) as Error & { code: string; refusal: unknown }
+    expect(limit.code).toBe('LIMIT')
+    expect(limit.refusal).toEqual({ reason: 'running', max: 2 })
+    const missing = across(Object.assign(new Error('no such container'), { statusCode: 404 })) as Error & { statusCode: number }
+    expect(missing.statusCode).toBe(404)
+  })
+
+  it('an unknown name is a plain Error; what is not plain data stays behind', () => {
+    const back = fromWireError({ name: 'Object', message: 'x', status: 500, fields: { constructor: 1 } as never })
+    expect(Object.getPrototypeOf(back)).toBe(Error.prototype)
+    const w = toWireError(Object.assign(new Error('x'), { cause: new Error('inner'), fn: () => 1, big: 'y'.repeat(20_000) }))
+    expect(w.fields).toBeUndefined()
+    expect(toWireError('just a string')).toEqual({ name: 'Error', message: 'just a string', status: 500 })
+  })
+})
+
+describe('the caller header', () => {
+  it('a creator token with 1000 names round-trips', () => {
+    const c: Caller = { sub: 'a@x.test', role: 'user', via: 'token', tokenId: 'tok_1', creator: Array.from({ length: 1000 }, (_, i) => `p9m-${'a'.repeat(60)}-${i}`) }
+    expect(decodeCaller(encodeCaller(c))).toEqual(c)
+  })
+
+  it('the system and an admin round-trip', () => {
+    const sys: Caller = { sub: 'system', role: 'system', via: 'system', task: 'wake' }
+    expect(decodeCaller(encodeCaller(sys))).toEqual(sys)
+    const admin: Caller = { sub: 'admin', role: 'admin', via: 'admin-token' }
+    expect(decodeCaller(encodeCaller(admin))).toEqual(admin)
+  })
+
+  it('refuses what is not a caller, naming the rule only', () => {
+    expect(decodeCaller('{"sub":"a","role":"root"}')).toEqual({ rule: 'principal.role' })
+    expect(decodeCaller(undefined)).toEqual({ rule: 'principal: missing' })
+    expect(decodeCaller('not json')).toEqual({ rule: 'principal: not JSON' })
+    expect(decodeCaller('{"sub":"system","role":"system","via":"system","task":"root"}')).toEqual({ rule: 'principal.task: not one of what it may be' })
+    expect(decodeCaller('{"sub":"a","role":"user","via":"token","extra":1}')).toEqual({ rule: 'principal: unknown key extra' })
+    expect(decodeCaller('{"sub":"a","role":"user","via":"token","sandbox":"../x"}')).toEqual({ rule: 'principal.sandbox: not of its form' })
+    expect(decodeCaller('{"sub":"a\\n","role":"user","via":"session"}')).toEqual({ rule: 'principal.sub: not of its form' })
+  })
+})
+
+describe('what each operation takes', () => {
+  const check = (op: OpName, v: unknown) => OP_SCHEMAS[op](v, 'args')
+
+  it('refuses an unknown key', () => {
+    expect(check('sandbox.start', { name: 'p9m-a', cmd: ['sh'] })).toEqual({ ok: false, rule: 'args: unknown key cmd' })
+  })
+
+  it('refuses a backup entry that could be an option', () => {
+    const r = check('backup.restore', { of: { sandbox: 'p9m-a' }, entryId: '--option=x', way: { how: 'restore_in_place', typed: null } })
+    expect(r).toEqual({ ok: false, rule: 'args.entryId: not of its form' })
+    expect(check('backup.restore', { of: { sandbox: 'p9m-a' }, entryId: 'a'.repeat(64), way: { how: 'restore_as_new', name: 'b' } }).ok).toBe(true)
+  })
+
+  it('refuses a path longer than 4096', () => {
+    expect(check('files.list', { name: 'p9m-a', path: '/'.repeat(4097) })).toEqual({ ok: false, rule: 'args.path: longer than 4096' })
+    expect(check('files.list', { name: 'p9m-a', path: '/root/x' }).ok).toBe(true)
+  })
+
+  it('refuses a name not of a sandbox, a missing key, a wrong type', () => {
+    expect(check('sandbox.stop', { name: 'P9M A' })).toEqual({ ok: false, rule: 'args.name: not of its form' })
+    expect(check('sandbox.remove', { name: 'p9m-a' })).toEqual({ ok: false, rule: 'args.archive: missing' })
+    expect(check('sandbox.setDiskLimit', { name: 'p9m-a', bytes: '1' })).toEqual({ ok: false, rule: 'args.bytes: not a whole number' })
+    expect(check('host.webNetworks', { x: 1 })).toEqual({ ok: false, rule: 'args: unknown key x' })
+    expect(check('sandbox.stop', ['p9m-a'])).toEqual({ ok: false, rule: 'args: not an object' })
+  })
+
+  it('a union takes exactly one of its kinds', () => {
+    expect(check('egress.change', { name: 'p9m-a', change: { expire: true } }).ok).toBe(true)
+    expect(check('egress.change', { name: 'p9m-a', change: { allow: { host: 'x' }, remove: {} } })).toEqual({ ok: false, rule: 'args.change: not exactly one of its keys' })
+    expect(check('egress.ping', { name: 'p9m-a', set: { flush: false } })).toEqual({ ok: false, rule: 'args.set.flush: not one of what it may be' })
+    expect(check('backup.restore', { of: { sandbox: 'p9m-a' }, entryId: 'a'.repeat(64), way: { how: 'other' } })).toEqual({ ok: false, rule: 'args.way.how: not one of what it may be' })
+  })
+
+  it('takes what the web sends today', () => {
+    const good: Partial<Record<OpName, unknown>> = {
+      'host.info': { want: ['resources', 'runtimes'] },
+      'sandbox.create': { rawName: 'a', innerStack: false, owner: 'a@x.test', ownerKeys: ['ssh-ed25519 AAAA a'], limits: { cpus: 1.5, memory: 2 ** 30 }, restoreJob: crypto.randomUUID() },
+      'sandbox.setLimits': { name: 'p9m-a', limits: { cpus: 2 } },
+      'sandbox.setMounts': { name: 'p9m-a', mounts: [{ host: '/srv/data', target: '/data', readonly: true }] },
+      'sandbox.setPorts': { name: 'p9m-a', ports: [{ port: 8080, name: 'web', type: 'http', access: 'public' }], reload: true },
+      'claudeCode.keys': { name: 'p9m-a', move: { from: 'a', to: 'b' }, liveTokens: ['b'] },
+      // A pasted key with a second line: its handler says what is wrong with it
+      'sandbox.addExtraKey': { name: 'p9m-a', key: 'ssh-ed25519 AAAA a\nssh-ed25519 AAAA b', ownerKeys: [] },
+      'copyConsent.set': { name: 'p9m-a', grant: null },
+      'backup.setSchedule': { name: 'p9m-a', schedule: { cron: '0 3 * * *', timeZone: 'Europe/Budapest' }, page: true },
+      'events.drain': { after: null, max: 100 },
+      'audit.event': { event: { action: 'sandbox.start', outcome: 'ok', channel: 'api', actor: { sub: 'a@x.test', role: 'user', via: 'session' }, target: { kind: 'sandbox', name: 'p9m-a' }, detail: { ms: 3 } } },
+    }
+    for (const [op, v] of Object.entries(good)) expect(check(op as OpName, v), op).toEqual({ ok: true, value: v })
+  })
+
+  it('a large rule body is refused, and only optional keys may be left out', () => {
+    expect(check('egress.change', { name: 'p9m-a', change: { allow: { host: 'x'.repeat(70_000) } } })).toEqual({ ok: false, rule: 'args.change.allow: larger than 65536 bytes' })
+    expect(check('sandbox.start', { name: 'p9m-a' }).ok).toBe(true)
+    expect(check('sandbox.start', { name: 'p9m-a', sleep: undefined }).ok).toBe(true)
+  })
+})

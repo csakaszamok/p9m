@@ -92,13 +92,12 @@ export { QuietTimeoutError }
 export const textOf = (err: unknown) => err instanceof Error ? err.message : String(err)
 const pause = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
-/** Something else is done with the sandbox: no failed backup. */
-export class BusyError extends Error {}
+// BusyError (something else is done with it) and TooLateError (it runs, its time to stop has passed): in errors.ts
+export { BusyError, TooLateError } from './errors'
+import { BusyError, TooLateError } from './errors'
 /** Whether that is what err says. */
 export const isBusy = (name: string, err: unknown): boolean => err instanceof BusyError || err instanceof HeldError || isRemoving(name)
 
-/** It runs, and the time to stop it has passed. */
-export class TooLateError extends Error {}
 
 // ---- One at a time per sandbox
 

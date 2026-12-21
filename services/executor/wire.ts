@@ -1,0 +1,300 @@
+import { RefusedError } from '../backup/access'
+import { BusyError, TooLateError } from '../backup/errors'
+import { QuietTimeoutError } from '../backup/quiet'
+import { ResticError } from '../backup/restic'
+import { EgressError } from '../egress/rules'
+import { HeldError } from '../hold'
+import { MountError } from '../hostMounts'
+import { LockedError } from '../lock'
+import { SANDBOX_NAME } from '../sandboxPaths'
+import { ExecutorError } from './errors'
+import type { OpIn, OpName } from './ops'
+import { CleaningUpError } from './removals'
+import { arrayOf, bool, int, jsonObject, name, nullable, num, object, oneKeyOf, oneOf, record, str, tagged, type Check } from './schema'
+import type { Caller, SystemTask } from './types'
+
+/**
+ * What crosses the executor's socket: the caller (X-P9m-Principal), what each operation takes (a schema per operation:
+ * anything else is refused before it is carried out), and errors that keep their class, code and fields.
+ */
+
+// ---- The caller
+
+/** Every system task: a header naming another is refused */
+export const SYSTEM_TASKS = ['deep-sleep', 'session-watch', 'lock-watch', 'wake', 'tcp', 'egress', 'access', 'audit', 'backup', 'disk', 'hub', 'quota', 'summary', 'web-start', 'events'] as const satisfies readonly SystemTask[]
+// Each SystemTask is in the list (a task added to types.ts and not here fails to compile)
+const allTasks: Record<SystemTask, true> = Object.fromEntries(SYSTEM_TASKS.map(t => [t, true])) as Record<(typeof SYSTEM_TASKS)[number], true>
+void allTasks
+
+/** A creator token's sandboxes: 3000 full names (at most 74 bytes each in JSON) stay under the server's header limit, 256 KiB */
+const CREATOR_MAX = 3000
+/** An email address, at most (RFC 5321), or the admin */
+const SUB = str(/^[^\u0000-\u001f\u007f]+$/, 320)
+
+const principal = object<{ sub: string; role: 'user' | 'admin'; via: 'admin-token' | 'token' | 'session'; sandbox?: string; tokenId?: string; creator?: string[] }>({
+  sub: SUB,
+  role: oneOf('user', 'admin'),
+  via: oneOf('admin-token', 'token', 'session'),
+  sandbox: name,
+  tokenId: str(/^[A-Za-z0-9_-]+$/, 64),
+  creator: arrayOf(name, CREATOR_MAX),
+}, { optional: ['sandbox', 'tokenId', 'creator'] })
+
+const systemCallerCheck = object<{ sub: 'system'; role: 'system'; via: 'system'; task: SystemTask }>({
+  sub: oneOf('system'), role: oneOf('system'), via: oneOf('system'), task: oneOf(...SYSTEM_TASKS),
+})
+
+export function encodeCaller(c: Caller): string {
+  return JSON.stringify(c)
+}
+
+/** The header as the server reads it: a caller of a known shape, or the rule it breaks (never its value) */
+export function decodeCaller(h: string | undefined): Caller | { rule: string } {
+  if (h === undefined || h === '') return { rule: 'principal: missing' }
+  let v: unknown
+  try { v = JSON.parse(h) } catch { return { rule: 'principal: not JSON' } }
+  const role = (v as { role?: unknown } | null)?.role
+  if (role === 'system') {
+    const r = systemCallerCheck(v, 'principal')
+    return r.ok ? r.value : { rule: r.rule }
+  }
+  if (role !== 'user' && role !== 'admin') return { rule: 'principal.role' }
+  const r = principal(v, 'principal')
+  return r.ok ? r.value : { rule: r.rule }
+}
+
+// ---- Errors
+
+/** What the routes tell apart by class (instanceof): each crosses the wire as itself */
+export const ERROR_CLASSES = {
+  HeldError, LockedError, RefusedError, TooLateError, EgressError, MountError, BusyError, ExecutorError,
+  CleaningUpError, QuietTimeoutError, ResticError,
+} as const
+type ErrorClassName = keyof typeof ERROR_CLASSES
+
+export interface WireError {
+  /** A key of ERROR_CLASSES, or Error */
+  name: string
+  message: string
+  /** The HTTP status the server answers with */
+  status: number
+  code?: string
+  statusCode?: number
+  /** The error's other own fields that are plain data (a refusal's url, a quota's refusal, an egress error's extra) */
+  fields?: Record<string, unknown>
+}
+
+/** An error's own fields worth keeping are small plain data: anything else (a cause, a socket) stays behind */
+const FIELDS_MAX_BYTES = 16 * 1024
+const NOT_FIELDS = new Set(['name', 'message', 'stack', 'code', 'statusCode', 'cause'])
+
+function plainFields(err: object): Record<string, unknown> | undefined {
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(err)) {
+    if (NOT_FIELDS.has(k) || v === undefined || typeof v === 'function') continue
+    try { if (JSON.stringify(v) === undefined) continue } catch { continue }
+    out[k] = v
+  }
+  if (!Object.keys(out).length) return undefined
+  return Buffer.byteLength(JSON.stringify(out)) > FIELDS_MAX_BYTES ? undefined : out
+}
+
+const classOf = (err: unknown): ErrorClassName | null => {
+  for (const [key, cls] of Object.entries(ERROR_CLASSES) as Array<[ErrorClassName, new (...a: never[]) => Error]>) if (err instanceof cls) return key
+  return null
+}
+
+function statusOf(err: unknown, cls: ErrorClassName | null): number {
+  if (err instanceof ExecutorError) return err.status
+  if (cls === 'HeldError' || cls === 'LockedError' || cls === 'BusyError' || cls === 'CleaningUpError') return 409
+  if (err instanceof Error && err.message.startsWith('Sandbox not found:')) return 404
+  return 500
+}
+
+export function toWireError(err: unknown): WireError {
+  if (!(err instanceof Error)) return { name: 'Error', message: String(err), status: 500 }
+  const cls = classOf(err)
+  const { code, statusCode } = err as { code?: unknown; statusCode?: unknown }
+  const fields = plainFields(err)
+  return {
+    name: cls ?? 'Error',
+    message: err.message,
+    status: statusOf(err, cls),
+    ...(typeof code === 'string' ? { code } : {}),
+    ...(typeof statusCode === 'number' ? { statusCode } : {}),
+    ...(fields ? { fields } : {}),
+  }
+}
+
+/**
+ * The error again, of its class (instanceof holds), with its message, code and fields; its constructor is not run (each
+ * takes other arguments, and would make its message again). A name not registered is a plain Error.
+ */
+export function fromWireError(w: WireError): Error {
+  const cls = Object.hasOwn(ERROR_CLASSES, w.name) ? ERROR_CLASSES[w.name as ErrorClassName] : Error
+  const err = Object.create(cls.prototype) as Error & Record<string, unknown>
+  Object.defineProperty(err, 'message', { value: String(w.message), writable: true, configurable: true, enumerable: false })
+  const errName = cls === Error ? 'Error' : w.name
+  Object.defineProperty(err, 'name', { value: errName, writable: true, configurable: true, enumerable: false })
+  Object.defineProperty(err, 'stack', { value: `${errName}: ${w.message}\n    at (executor)`, writable: true, configurable: true, enumerable: false })
+  for (const [k, v] of Object.entries(w.fields ?? {})) if (!NOT_FIELDS.has(k)) err[k] = v
+  if (w.code !== undefined) err.code = w.code
+  if (w.statusCode !== undefined) err.statusCode = w.statusCode
+  return err
+}
+
+// ---- What each operation takes
+
+const PATH = str(/^[^\u0000]*$/, 4096)
+const ABS_PATH = str(/^\/[^\u0000]*$/, 4096)
+const ID = str(/^[A-Za-z0-9._:-]+$/, 100)
+const UUIDISH = str(/^[A-Za-z0-9-]+$/, 64)
+const TEXT = (max: number) => str(/^[^\u0000]*$/, max)
+const LINE = (max: number) => str(undefined, max)
+/** An SSH public key line */
+const KEY = str(/^[^\u0000\r\n]+$/, 16 * 1024)
+const KEYS = arrayOf(KEY, 1000)
+/** A key someone pasted: its handler checks it and says what is wrong with it (a second line, a private key) */
+const PASTED_KEY = TEXT(16 * 1024)
+const NAMES = arrayOf(name, 10_000)
+const RAW_NAME = str(/^[a-z0-9][a-z0-9_-]{0,62}$/, 63)
+const SNAPSHOT_ID = str(/^[0-9a-f]{64}$/, 64)
+const SLEEP_VALUE = str(/^[0-9a-z]+$/, 20)
+const page = oneOf(true)
+
+const limits = object<{ cpus: number; memory: number }>({ cpus: num(0.01, 4096), memory: int(1, 2 ** 52) })
+const someLimits = object<{ cpus?: number; memory?: number }>({ cpus: num(0.01, 4096), memory: int(1, 2 ** 52) }, { optional: ['cpus', 'memory'] })
+const sleepChanges = object<{ idle_timeout?: string; deep_sleep_after?: string }>({ idle_timeout: SLEEP_VALUE, deep_sleep_after: SLEEP_VALUE }, { optional: ['idle_timeout', 'deep_sleep_after'] })
+const mount = object<{ host: string; target: string; readonly: boolean }>({ host: ABS_PATH, target: ABS_PATH, readonly: bool })
+const declaredPort = object<{ port: number; name: string; type: 'http' | 'tcp'; access?: string; allow?: string[] }>({
+  port: int(1, 65535), name: LINE(63), type: oneOf('http', 'tcp'), access: oneOf('public', 'domain', 'invited', 'owner'), allow: arrayOf(LINE(320), 1000),
+}, { optional: ['access', 'allow'] })
+const cursor = object<{ boot: string; seq: number }>({ boot: UUIDISH, seq: int(0, Number.MAX_SAFE_INTEGER) })
+const pingEntry = object<{ ip: string; timeoutS?: number }>({ ip: LINE(64), timeoutS: int(0, 31 * 24 * 3600) }, { optional: ['timeoutS'] })
+const RULE_BODY = jsonObject(64 * 1024)
+const actor = object<Record<string, unknown>>({
+  sub: SUB, role: oneOf('user', 'admin'), via: oneOf('session', 'token', 'admin-token', 'user-session', 'one-time', 'registry-password'), token_id: LINE(64), scope: LINE(100),
+}, { optional: ['role', 'via', 'token_id', 'scope'] })
+const auditTarget = object<Record<string, unknown>>({ kind: LINE(40), name: LINE(320), owner: SUB }, { optional: ['owner'] })
+const detailValue: Check<string | number | boolean> = (v, at) =>
+  typeof v === 'string' ? (v.length <= 2000 ? { ok: true, value: v } : { ok: false, rule: `${at}: longer than 2000` })
+    : typeof v === 'number' && Number.isFinite(v) ? { ok: true, value: v }
+      : typeof v === 'boolean' ? { ok: true, value: v } : { ok: false, rule: `${at}: not a string, number or true/false` }
+const auditEvent = object<Record<string, unknown>>({
+  action: str(/^[a-z][a-z0-9_.-]*$/, 100), outcome: oneOf('ok', 'denied', 'failed'), status: int(100, 599), channel: oneOf('api', 'mcp', 'script', 'system'),
+  actor, ip: LINE(64), target: auditTarget, detail: record(/^[a-z][a-z0-9_]*$/, detailValue, 50),
+}, { optional: ['status', 'ip', 'target', 'detail'] })
+
+const none = object<Record<string, never>>({})
+const named = object<{ name: string }>({ name })
+/** Its name and these keys (each given, unless listed in optional) */
+const withName = (shape: Record<string, Check<unknown>>, optional: string[] = []) => object<Record<string, unknown>>({ name, ...shape }, { optional })
+
+type Schemas = { [K in OpName]: Check<OpIn<K>> }
+const s = (c: Check<unknown>) => c as Check<never>
+
+export const OP_SCHEMAS: Schemas = {
+  'host.info': s(object({ want: arrayOf(oneOf('resources', 'runtimes', 'defaultRuntime', 'runtimeMissing', 'os', 'apiVersion', 'diskFree', 'desktopWindows', 'kvm'), 20), runtime: LINE(63) }, { optional: ['want', 'runtime'] })),
+  'host.webNetworks': s(none),
+
+  'sandboxes.list': s(object({ name }, { optional: ['name'] })),
+  'sandbox.state': s(withName({ listed: bool }, ['listed'])),
+  'sandbox.busy': s(named),
+  'sandbox.stats': s(named),
+  'sandbox.usage': s(object({ names: NAMES })),
+  'sandbox.disk': s(object({ names: NAMES })),
+  'sandbox.lastPrune': s(named),
+
+  'sandbox.start': s(withName({ sleep: name, unlessUnderWay: bool }, ['sleep', 'unlessUnderWay'])),
+  'sandbox.wake': s(named),
+  'sandbox.wakeEnded': s(named),
+  'sandbox.stop': s(named),
+  'sandbox.restart': s(named),
+  'sandbox.resume': s(named),
+  'sandbox.deepSleep': s(withName({ ifDue: bool }, ['ifDue'])),
+  'sandbox.create': s(object({
+    rawName: RAW_NAME, innerStack: bool, idleTimeout: SLEEP_VALUE, deepSleepAfter: SLEEP_VALUE, owner: SUB, template: LINE(100), runtime: LINE(63),
+    sshKeys: arrayOf(KEY, 100), ownerKeys: KEYS, limits, restoreJob: UUIDISH,
+  }, { optional: ['idleTimeout', 'deepSleepAfter', 'template', 'runtime', 'sshKeys', 'limits', 'restoreJob'] })),
+  'sandbox.created': s(withName({ ms: num(0, 31 * 24 * 3_600_000) })),
+  'sandbox.remove': s(withName({ archive: bool })),
+
+  'timers.enforceLock': s(named),
+  'timers.restartCompanions': s(named),
+  'timers.keepPrune': s(named),
+
+  'sandbox.setLimits': s(withName({ limits: someLimits })),
+  'sandbox.setSleep': s(withName({ changes: sleepChanges })),
+  'sandbox.setDiskLimit': s(withName({ bytes: int(0, Number.MAX_SAFE_INTEGER) })),
+  'sandbox.setMounts': s(withName({ mounts: arrayOf(mount, 50) })),
+
+  'sandbox.setAuthorizedKeys': s(withName({ ownerKeys: KEYS })),
+  'sandbox.addExtraKey': s(withName({ key: PASTED_KEY, ownerKeys: KEYS })),
+  'sandbox.createGeneratedKey': s(named),
+  'claudeCode.keys': s(withName({
+    add: object({ tokenId: str(/^[A-Za-z0-9_-]+$/, 64), key: PASTED_KEY }),
+    move: object({ from: str(/^[A-Za-z0-9_-]+$/, 64), to: str(/^[A-Za-z0-9_-]+$/, 64) }),
+    liveTokens: arrayOf(str(/^[A-Za-z0-9_-]+$/, 64), 10_000),
+  }, ['add', 'move'])),
+  'dockerKeys.rotate': s(withName({ restart: bool })),
+  'copyConsent.set': s(withName({ grant: nullable(object({ by: SUB })) })),
+  'copyConsent.take': s(withName({
+    record: object({ at: LINE(40), by: SUB, via: oneOf('consent', 'own', 'no_consent'), reason: LINE(1000), what: LINE(1000) }, { optional: ['reason', 'what'] }),
+    mustConsent: bool,
+  })),
+  'claudeLogin.forget': s(named),
+  'claudeLogin.refresh': s(named),
+
+  'sandbox.setAppNames': s(withName({ grants: arrayOf(LINE(320), 1000) })),
+  'sandbox.setPorts': s(withName({ ports: arrayOf(declaredPort, 200), reload: bool }, ['ports'])),
+  'sandbox.lock': s(withName({ by: SUB, role: oneOf('user', 'admin') })),
+  'sandbox.unlock': s(withName({ role: oneOf('user', 'admin') })),
+
+  'files.list': s(withName({ path: PATH })),
+  'files.readText': s(withName({ path: PATH })),
+  'files.mkdir': s(withName({ path: PATH })),
+  'files.remove': s(withName({ path: PATH })),
+  'claudeCode.up': s(named),
+
+  'egress.change': s(withName({ change: oneKeyOf({ allow: RULE_BODY, remove: RULE_BODY, mode: RULE_BODY, gateway: RULE_BODY, expire: oneOf(true) }) })),
+  'egress.dropped': s(named),
+  'egress.ping': s(withName({ set: oneKeyOf({ replace: arrayOf(pingEntry, 1000), add: arrayOf(pingEntry, 1000), delete: arrayOf(LINE(64), 1000), flush: oneOf(true) }) })),
+  'egress.gatewayStarted': s(named),
+  'egress.ready': s(object({ status: oneOf('off', 'pending', 'active') })),
+  'egress.setRanges': s(object({
+    never: arrayOf(LINE(64), 10_000), hostRanges: arrayOf(LINE(64), 10_000), closed: bool, newMode: oneOf('block', 'monitor'), ownersMayMonitor: bool,
+  })),
+  'egress.applyAll': s(none),
+
+  'backup.config': s(none),
+  'backup.view': s(named),
+  'backup.brief': s(named),
+  'backup.overview': s(none),
+  'backup.page': s(none),
+  'backup.setSchedule': s(withName({ schedule: nullable(object({ cron: LINE(100), timeZone: LINE(64) })), page }, ['page'])),
+  'backup.run': s(withName({ page }, ['page'])),
+  'backup.restore': s(object({
+    of: oneKeyOf({ sandbox: name, backupId: UUIDISH }),
+    entryId: SNAPSHOT_ID,
+    way: tagged('how', {
+      restore_in_place: object({ how: oneOf('restore_in_place'), typed: nullable(LINE(200)) }),
+      restore_as_new: object({ how: oneOf('restore_as_new'), name: LINE(200) }),
+    }),
+    page,
+  }, { optional: ['page'] })),
+  'backup.restoreJob': s(object({ jobId: UUIDISH })),
+  'backup.restoreCreated': s(object({ jobId: UUIDISH, name, incarnation: UUIDISH }, { optional: ['incarnation'] })),
+  'backup.restoreCommit': s(object({ jobId: UUIDISH })),
+  'backup.restoreAbandon': s(object({ jobId: UUIDISH, message: TEXT(2000) })),
+
+  'events.drain': s(object({ after: nullable(cursor), max: int(1, 500) }, { optional: ['max'] })),
+  'sandbox.removalDone': s(object({ deletionId: ID })),
+  'sandbox.removalPending': s(object({ deletionId: ID })),
+  'sandbox.quiet': s(object({ name, holdId: LINE(64) })),
+
+  'audit.drain': s(object({ after: cursor })),
+  'audit.event': s(object({ event: auditEvent })),
+}
+
+/** For tests and the server: the sandbox name pattern the schemas use */
+export { SANDBOX_NAME }
