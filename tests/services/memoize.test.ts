@@ -19,17 +19,30 @@ describe('memoize', () => {
     expect([await a, await b]).toEqual(['one', 'one'])
   })
 
-  it('kept for keepMs from when it was asked, asked again after', async () => {
+  it('kept for keepMs from when the answer came, however long it took; asked again after', async () => {
     const s = slow()
     const m = memoize(s.fn, { keepMs: 2000, now: s.now })
-    const a = m(); s.pending[0].resolve('one'); await a
+    const a = m()
+    s.tick(3000)
+    s.pending[0].resolve('one'); await a
     s.tick(1999)
     expect(await m()).toBe('one')
+    expect(s.asked).toHaveLength(1)
     s.tick(1)
     const b = m()
     expect(s.asked).toHaveLength(2)
     s.pending[1].resolve('two')
     expect(await b).toBe('two')
+  })
+
+  it('an asking that never ends is not waited for by everyone for ever: asked again after waitMs', () => {
+    const s = slow()
+    const m = memoize(s.fn, { keepMs: 2000, waitMs: 30_000, now: s.now })
+    void m()
+    s.tick(29_999); void m()
+    expect(s.asked).toHaveLength(1)
+    s.tick(1); void m()
+    expect(s.asked).toHaveLength(2)
   })
 
   it('told apart by its arguments (their JSON by default, or by key)', async () => {

@@ -28,6 +28,18 @@ export const BETWEEN_PROCESSES = ['audit.drain', 'audit.event'] as const satisfi
  * called (await import). */
 export const inProcessOps: { [K in Exclude<OpName, typeof BETWEEN_PROCESSES[number]>]: Handler<K> } = { ...hostOps, ...readOps, ...lifecycle, ...timers, ...settingsOps, ...keyOps, ...folderOps, ...fileOps, ...egressOps, ...backupOps }
 
+/**
+ * Not in readOps, and yet they change no container: the console asks most of them with every page and every refresh, and
+ * would otherwise have Docker list everything again each time. One that is in neither forgets the list, so a new
+ * operation is safe before anybody thinks of it here.
+ */
+const KEEPS_LIST: ReadonlySet<OpName> = new Set<OpName>([
+  'host.info', 'host.webNetworks',
+  'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page',
+  'egress.dropped', 'egress.gatewayStarted', 'egress.ping',
+  'claudeLogin.refresh', 'files.list', 'files.readText',
+])
+
 const notWired = (what: string) => new ExecutorError(501, `not wired: ${what}`)
 
 /** The executor inside this process: an operation is a call of its handler. */
@@ -38,8 +50,8 @@ export function createInProcessExecutor(ops: Handlers = inProcessOps): Executor 
       if (!handler) throw notWired(op)
       opts?.signal?.throwIfAborted()
       // What changes something: the shared container list is forgotten before (it may run on it) and after (it may
-      // have changed what it says). A read keeps it
-      if (op in readOps) return handler(caller, args)
+      // have changed what it says). A read keeps it, and so does what changes no container
+      if (op in readOps || KEEPS_LIST.has(op)) return handler(caller, args)
       forgetContainerList()
       try { return await handler(caller, args) } finally { forgetContainerList() }
     },
