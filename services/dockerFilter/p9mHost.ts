@@ -73,7 +73,20 @@ export interface HostOptions {
   self?: () => string
   /** How long an answer of Docker's about the stack itself is kept (ms). */
   keep?: number
+  /** How long a project's container list is kept (ms); 0: asked every time. */
+  listKeep?: number
+  now?: () => number
 }
+
+/**
+ * How long a project's container list is kept. A create makes compose ask about every volume, network and container of
+ * the sandbox, each a full container list in Docker (hundreds of ms on a busy host): a sysbox-vm create took ~20 s more
+ * through the filter than without it. Kept briefly, and shared by the calls that ask at the same moment. What it can
+ * miss is a container that joined the project meanwhile; one made through this socket passed these rules already, and
+ * Traefik's and Sablier's sockets make none, so only someone with the host's own socket could add a foreign one, for
+ * at most this long.
+ */
+export const LIST_KEEP_MS = 2_000
 
 export function dockerHost(o: HostOptions): Host {
   const mount = o.sandboxesMount ?? '/opt/sandboxes'
@@ -103,11 +116,28 @@ export function dockerHost(o: HostOptions): Host {
     return found && typeof found.Source === 'string' ? hostPath(found.Source) : null
   }
 
-  const containersOf = async (project: string): Promise<Labels[]> => {
+  const listContainersOf = async (project: string): Promise<Labels[]> => {
     const filters = encodeURIComponent(JSON.stringify({ label: [`${PROJECT}=${project}`] }))
     const answer = await get(`/containers/json?all=true&filters=${filters}`)
     if (answer.status !== 200 || !Array.isArray(answer.body)) throw new Error('docker-filter cannot list containers')
     return answer.body.filter(isObj).map(c => labelsOf(c.Labels))
+  }
+  // LIST_KEEP_MS: kept from when it was asked; a failed list is not kept
+  const listKeep = o.listKeep ?? LIST_KEEP_MS
+  const now = o.now ?? Date.now
+  const lists = new Map<string, { at: number; list: Promise<Labels[]> }>()
+  const containersOf = (project: string): Promise<Labels[]> => {
+    const at = now()
+    for (const [key, e] of lists) if (at - e.at >= listKeep) lists.delete(key)
+    const hit = lists.get(project)
+    if (hit) return hit.list
+    const list = listContainersOf(project)
+    if (listKeep > 0) {
+      const entry = { at, list }
+      lists.set(project, entry)
+      list.catch(() => { if (lists.get(project) === entry) lists.delete(project) })
+    }
+    return list
   }
 
   /** opt/sandboxes/<owner>/<name> or the older opt/sandboxes/<name>, as a real folder with its compose file. */
