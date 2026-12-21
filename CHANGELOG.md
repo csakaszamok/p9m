@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- **The console answers much faster on a server with many containers.** Nearly every request (the signed-in user's own details too), the CPU and memory sampling every 5 seconds and Traefik's refresh each asked Docker for its whole list of containers, which took 1-3 seconds on a host with ~160 containers, and kept Docker busy. Purgatorium now shares one list for 2 seconds, also with the requests made while it is being asked, and asks again after anything it changed (a create, a start, a stop). A change made outside Purgatorium (Sablier waking or sleeping a sandbox) shows within those 2 seconds.
+
 ## [0.23.7] - 2026-12-21
 
 Upgrading from 0.23.6: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.23.7/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.23` or `0.23.7`), then `docker compose pull && docker compose up -d`. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew. Existing VM (`sysbox-vm`) sandboxes keep their volumes; only new ones get the overlay folders, and the first new one of an image prepares that image's base once. From 0.23.5 or older: read 0.23.6's note too.

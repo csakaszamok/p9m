@@ -10,6 +10,7 @@ import { dockerode } from './dockerClient'
 import { ttyShell } from './ttyShell'
 import { lineSplitter } from './logLines'
 import type { DockerStats, ProjectContainer, SandboxMeta, SandboxState, ShellHandle } from './executor/types'
+import { keptContainerList } from './containerList'
 
 export type { DockerStats, ProjectContainer, SandboxMeta, SandboxState }
 
@@ -117,7 +118,20 @@ function cachedStartError(c: { Id: string; Status: string }): Promise<string | u
   return error
 }
 
-export async function listManagedContainers(): Promise<SandboxMeta[]> {
+/**
+ * The managed containers as Docker lists them. A list costs Docker a lot on a host with many containers (seconds on one
+ * with ~160), and nearly every request, the usage sampler and Traefik's refresh asked for one: the list is shared for
+ * LIST_KEEP_MS (services/containerList.ts), by the calls made meanwhile too. Every executor operation that changes something forgets it before
+ * and after (services/executor/inProcess.ts); `fresh` asks Docker anyway. Each caller gets its own copy.
+ */
+
+export async function listManagedContainers(opts: { fresh?: boolean } = {}): Promise<SandboxMeta[]> {
+  if (opts.fresh) keptContainerList.forget()
+  return (await keptContainerList()).map(m => ({ ...m }))
+}
+
+/** Asks Docker: use listManagedContainers. */
+export async function listManagedContainersAfresh(): Promise<SandboxMeta[]> {
   const lists = await Promise.all(managedLabelFilters().map(label => docker.listContainers({ all: true, filters: { label: [label] } })))
   const seen = new Set<string>()
   const containers = lists.flat().filter(c => !seen.has(c.Id) && seen.add(c.Id))
