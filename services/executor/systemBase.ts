@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { sandboxesDir, sandboxDir, listSandboxDirs } from '../sandboxPaths'
 import { HELPER_IMAGE } from '../helperImage'
 import { BASES_DIR, BASE_KEY } from '../dockerFilter/p9mRules'
+import { writeFileAtomic } from '../atomicWrite'
 
 /**
  * A sysbox-vm sandbox's system folders (/etc, /usr, /var, /opt) as overlays: the image's folders, copied once per image
@@ -130,9 +131,15 @@ export const EXTRACT_SCRIPT = [
   'find "$@" -xdev -printf "%U\\n" | map "$uid" > /tmp/uid-map',
   'find "$@" -xdev -printf "%G\\n" | map "$gid" > /tmp/gid-map',
   'mkdir "$out"',
-  'tar --create --file=- --numeric-owner --owner-map=/tmp/uid-map --group-map=/tmp/gid-map --xattrs --xattrs-include="*" --one-file-system --exclude=etc/hosts --exclude=etc/hostname --exclude=etc/resolv.conf "$@" | tar --extract --file=- --directory="$out" --numeric-owner --same-owner --preserve-permissions --xattrs --xattrs-include="*"',
+  'tar --create --file=- --numeric-owner --owner-map=/tmp/uid-map --group-map=/tmp/gid-map --xattrs --xattrs-include="*" --one-file-system --anchored --exclude=etc/hosts --exclude=etc/hostname --exclude=etc/resolv.conf "$@" | tar --extract --file=- --directory="$out" --numeric-owner --same-owner --preserve-permissions --xattrs --xattrs-include="*"',
   'if [ -d "$out/etc" ]; then for f in hosts hostname resolv.conf; do : > "$out/etc/$f"; chown "$uid:$gid" "$out/etc/$f"; chmod 644 "$out/etc/$f"; done; fi',
 ].join('\n')
+
+/** Used now: its age starts again, so the clean-up leaves it while a create writes the compose file that names it. */
+function touch(dir: string): void {
+  const now = new Date()
+  try { fs.utimesSync(dir, now, now) } catch { /* read-only file system: the hour still holds from its making */ }
+}
 
 /** Bases being made, by key: a second create of the same image waits for the first one's. */
 const making = new Map<string, Promise<void>>()
@@ -155,7 +162,12 @@ export async function ensureBase(image: string, dirs: string[], hostBases: strin
   const key = baseKey(hex, shift)
   const dir = `${basesDir()}/${key}`
   const whole = () => dirs.every(d => fs.existsSync(`${dir}/${d}`))
-  if (fs.existsSync(dir) && whole()) return { ref, key, shift }
+  if (fs.existsSync(dir)) {
+    // A base is never changed once made: sandboxes may run on it
+    if (!whole()) throw new Error(`The base ${key} lacks a folder of ${dirs.join(', ')}: remove it by hand once no sandbox uses it`)
+    touch(dir)
+    return { ref, key, shift }
+  }
   let made = making.get(key)
   if (!made) {
     made = makeBase(ref, key, shift, dirs, hostBases, run).finally(() => making.delete(key))
@@ -171,14 +183,14 @@ async function makeBase(ref: string, key: string, shift: Shift, dirs: string[], 
   const dir = `${bases}/${key}`
   // Only Purgatorium goes in there: the files are the machine's own, as root of a sandbox sees them
   fs.mkdirSync(bases, { recursive: true, mode: 0o700 })
-  // One left half made by an earlier Purgatorium
-  if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true })
   const tmp = `.tmp-${crypto.randomBytes(6).toString('hex')}`
   const t0 = Date.now()
   try {
     await run(['run', '--rm', '--label', 'p9m.helper=system-base', '--network', 'none', '--user', '0:0', '--entrypoint', '/bin/sh',
       '--mount', `type=bind,src=${hostBases},dst=/bases`, ref, '-c', EXTRACT_SCRIPT, 'sh', tmp, String(shift.uid), String(shift.gid), ...dirs])
     fs.writeFileSync(`${bases}/${tmp}/image`, `${ref}\n`)
+    // Another Purgatorium process may have made it meanwhile: theirs stays
+    if (fs.existsSync(dir)) { fs.rmSync(`${bases}/${tmp}`, { recursive: true, force: true }); return }
     fs.renameSync(`${bases}/${tmp}`, dir)
     // Read-only: nothing adds or removes a folder of it
     fs.chmodSync(dir, 0o555)
@@ -202,7 +214,7 @@ export function prepareUppers(dir: string, dirs: string[], base: Base): void {
     fs.chownSync(`${system}/${d}/upper`, base.shift.uid, base.shift.gid)
     fs.mkdirSync(`${system}/${d}/work`, { mode: 0o700 })
   }
-  fs.writeFileSync(`${dir}/${BASE_FILE}`, `${base.ref}\n${base.key}\n`)
+  writeFileAtomic(`${dir}/${BASE_FILE}`, `${base.ref}\n${base.key}\n`)
 }
 
 /** A sandbox's pin, from its directory's file (or that file's text, as a backup holds it); null when it has none. */
@@ -211,13 +223,22 @@ export function pinOf(text: string | null): { ref: string; key: string } | null 
   return ref && BASE_KEY.test(key) && /^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/.test(ref) && ref.length <= 300 ? { ref, key } : null
 }
 
-/** The bases that some sandbox's compose file names (its overlay's lowerdir), by key. */
+/** A file's text; '' when it is not there. Any other failure throws: then nothing can be told unused. */
+function textIfAny(file: string): string {
+  try { return fs.readFileSync(file, 'utf8') } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return ''
+    throw err
+  }
+}
+
+/** The bases that some sandbox's compose file (its overlay's lowerdir) or pin names, by key. */
 export function basesInUse(dirs = listSandboxDirs().map(e => e.dir)): Set<string> {
   const used = new Set<string>()
   for (const dir of dirs) {
-    let text = ''
-    try { text = fs.readFileSync(`${dir}/docker-compose.yml`, 'utf8') } catch { continue }
+    const text = textIfAny(`${dir}/docker-compose.yml`)
     for (const m of text.matchAll(new RegExp(`/${BASES_DIR.replace('.', '\\.')}/(sha256\\.[0-9a-f]{64}\\.\\d+\\.\\d+)/`, 'g'))) used.add(m[1])
+    const pin = pinOf(textIfAny(`${dir}/${BASE_FILE}`))
+    if (pin) used.add(pin.key)
   }
   return used
 }
@@ -228,6 +249,8 @@ export function basesInUse(dirs = listSandboxDirs().map(e => e.dir)): Set<string
  * archive holds the whole folders, and a restore makes the base again from the image (repository@sha256:…).
  */
 export function cleanUnusedBases(now = Date.now(), used = basesInUse()): string[] {
+  // A compose file is written in place (truncated first) by some migrations: one read empty a moment ago would make its
+  // base look unused. The pin file (written atomically) names it too, and the hour covers a create in between
   const bases = basesDir()
   let names: string[]
   try { names = fs.readdirSync(bases) } catch { return [] }
@@ -289,14 +312,55 @@ export async function repinBase(name: string, pin: { ref: string; key: string },
   if (!want || !have || want.uid !== have.uid || want.gid !== have.gid) {
     throw new Error(`This backup was made where Sysbox runs sandboxes as ids from ${want?.uid}, and here it is ${have?.uid}: its system folders' owners would be wrong`)
   }
-  if (repositoryOf(pin.ref) !== repositoryOf(now.ref)) throw new Error(`This backup's system folders are of the image ${pin.ref}, not of ${repositoryOf(now.ref)}`)
+  // An image built here has only its id: no other one than the sandbox's own
+  const local = (ref: string) => ref.startsWith('sha256:')
+  if ((local(pin.ref) || local(now.ref)) ? pin.ref !== now.ref : repositoryOf(pin.ref) !== repositoryOf(now.ref)) {
+    throw new Error(`This backup's system folders are of the image ${pin.ref}, not of ${local(now.ref) ? now.ref : repositoryOf(now.ref)}`)
+  }
   const dirs = [...new Set([...text.matchAll(new RegExp(`/${BASES_DIR.replace('.', '\\.')}/${now.key.replace(/\./g, '\\.')}/([a-z]{1,16})(?=[,"'\\s]|$)`, 'g'))].map(m => m[1]))]
   const base = await ensureBase(pin.ref, dirs, `${hostSandboxes}/${BASES_DIR}`, run)
   if (base.key !== pin.key) throw new Error(`The image ${pin.ref} gives the base ${base.key}, not ${pin.key}`)
   for (const volume of (await overlayVolumes(name, run)).keys()) await run(['volume', 'rm', volume])
-  fs.writeFileSync(composePath, text.split(`/${BASES_DIR}/${now.key}/`).join(`/${BASES_DIR}/${pin.key}/`))
-  fs.writeFileSync(`${dir}/${BASE_FILE}`, `${base.ref}\n${base.key}\n`)
+  const repinned = text.split(`/${BASES_DIR}/${now.key}/`).join(`/${BASES_DIR}/${pin.key}/`)
+  writeFileAtomic(composePath, repinned)
+  writeFileAtomic(`${dir}/${BASE_FILE}`, `${base.ref}\n${base.key}\n`)
+  // Made again at once, as compose would make them: the backup is loaded into their upper folders, and a restore
+  // matches the backup's volumes with the sandbox's own
+  await createOverlayVolumes(name, repinned, run)
   return true
+}
+
+/** The compose file's overlay volumes, made as compose makes them (its labels; the options as the file has them). */
+export async function createOverlayVolumes(name: string, composeText: string, run: Docker = docker): Promise<string[]> {
+  const yaml = (await import('js-yaml')).default
+  const volumes = ((yaml.load(composeText) as { volumes?: Record<string, { driver_opts?: Record<string, string> } | null> } | null)?.volumes) ?? {}
+  const made: string[] = []
+  for (const [key, v] of Object.entries(volumes)) {
+    const opts = v?.driver_opts
+    if (!/^system_[a-z]{1,16}$/.test(key) || opts?.type !== 'overlay' || typeof opts.o !== 'string') continue
+    await run(['volume', 'create', '--driver', 'local', '--opt', 'type=overlay', '--opt', 'device=overlay', '--opt', `o=${opts.o}`,
+      '--label', `com.docker.compose.project=${name}`, '--label', `com.docker.compose.volume=${key}`, `${name}_${key}`])
+    made.push(`${name}_${key}`)
+  }
+  return made
+}
+
+/**
+ * The base a sandbox is pinned to, made again from its image if it is gone (Purgatorium's folder restored without
+ * .Bases, say): before its containers are made or started, or the overlay has no lower folder. Nothing for a sandbox
+ * without one, or whose base is there.
+ */
+export async function ensurePinnedBase(name: string, hostSandboxes: () => Promise<string>, run: Docker = docker): Promise<void> {
+  const dir = sandboxDir(name)
+  const pin = dir ? pinOf(textIfAny(`${dir}/${BASE_FILE}`)) : null
+  if (!dir || !pin) return
+  if (fs.existsSync(`${basesDir()}/${pin.key}`)) { touch(`${basesDir()}/${pin.key}`); return }
+  const text = textIfAny(`${dir}/docker-compose.yml`)
+  const dirs = [...new Set([...text.matchAll(new RegExp(`/${BASES_DIR.replace('.', '\\.')}/${pin.key.replace(/\./g, '\\.')}/([a-z]{1,16})(?=[,"'\\s]|$)`, 'g'))].map(m => m[1]))]
+  if (!dirs.length) return
+  console.warn(`[base] ${name}: its base ${pin.key.slice(0, 19)}… is gone: made again from ${pin.ref}`)
+  const base = await ensureBase(pin.ref, dirs, `${await hostSandboxes()}/${BASES_DIR}`, run)
+  if (base.key !== pin.key) throw new Error(`${name}'s base cannot be made again: ${pin.ref} gives ${base.key}, not ${pin.key}`)
 }
 
 /**

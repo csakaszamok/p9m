@@ -41,11 +41,11 @@ The first create of a sandbox with an image Purgatorium has not seen:
 2. A helper container of that image runs as root, with `runc` (not Sysbox), with no network and only `opt/sandboxes/.Bases` mounted. GNU tar copies `/etc`, `/usr`, `/var` and `/opt` into a temporary folder with an owner map and a group map that shift every id. Setuid and setgid bits and file attributes are set after the owners, as tar always does. Docker's own `/etc/hosts`, `/etc/hostname` and `/etc/resolv.conf` are left out (empty files, as in the image).
 3. Purgatorium writes the image reference into the folder, gives the folder its name and makes it read-only.
 
-This takes a few seconds, once per image digest. Two creates at the same time make it once. A copy that fails leaves nothing behind, and the next create tries again.
+This takes a few seconds, once per image digest. Two creates at the same time make it once. A copy that fails leaves nothing behind, and the next create tries again. A base that is there is never changed or removed while a sandbox's compose file or pin names it. If a sandbox's base is gone (Purgatorium's folder restored without `.Bases`, say), its next start makes it again from the image reference in its pin.
 
 ## Which bases go
 
-A base that no sandbox's compose file names is removed, once it is more than an hour old (a create may have just made it). Purgatorium checks each time a sandbox is deleted, and when it starts. Archives and backups do not need the base:
+A base that no sandbox's compose file or pin names is removed, once it is more than an hour old (a create may have just made it). Purgatorium checks each time a sandbox is deleted, and when it starts. Archives and backups do not need the base:
 
 - An archive holds the whole folders, as the machine saw them (the volumes' archives).
 - A backup holds the upper folders and the sandbox's `system-base`. A restore makes the base again from that image reference if it is gone (by its digest, so the copy is the same).
@@ -57,7 +57,7 @@ A base that no sandbox's compose file names is removed, once it is more than an 
 - **A restore as a new sandbox, or onto another server,** puts the new sandbox on the base its backup names first. If that base is not on the host, Purgatorium makes it from the image reference in the backup, but only from the repository the runtime uses: a backup cannot make Purgatorium pull and run another image. A backup made where Sysbox's range was different is refused, because the owners in its upper folders would be wrong.
 - **A backup made before this release** (whole volumes `sandbox_etc`, …) restored as a new sandbox gives that sandbox named volumes again, as such a sandbox had.
 - **An archive** exports each folder whole, through the overlay, while the sandbox is stopped. Its upper folders are not copied into the archive's `config`.
-- **A copy** packs each folder whole, through the overlay, while the sandbox is stopped. It unpacks into the new sandbox's overlay, so the copy's upper folders hold the whole folders. A copy works between servers and between images, at the cost of space.
+- **A copy** packs each folder whole, through the overlay, while the sandbox is stopped. It unpacks into the new sandbox's overlay, so the copy's upper folders hold the whole folders. A copy works between servers and between images, at the cost of space. A copy of a sandbox made before this release (whole volumes) is refused, since a new sandbox has overlays: restore one of its backups as a new sandbox instead.
 - **Disk use** counts the upper folders, not the shared base.
 
 ## The Docker filter

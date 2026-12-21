@@ -56,7 +56,7 @@ import { rangesStore } from '../egress/ranges'
 import { applyMode, writeState } from './egressFiles'
 import { envoyBeforeStart } from '../egress/beforeStart'
 import { BASES_DIR } from '../dockerFilter/p9mRules'
-import { cleanUnusedBases, ensureBase, prepareUppers, systemDirsOf, SYSTEM_FOLDER, type Base } from './systemBase'
+import { cleanUnusedBases, ensureBase, ensurePinnedBase, prepareUppers, systemDirsOf, SYSTEM_FOLDER, type Base } from './systemBase'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
 const HOST_KEY_FILES = ['ed25519', 'ecdsa', 'rsa'].flatMap(t => [`ssh_host_${t}_key`, `ssh_host_${t}_key.pub`])
@@ -107,6 +107,8 @@ async function startContainers(name: string, status: string): Promise<void> {
   markWoken(name)
   // Its gateway's Envoy file as its rules say now (they may have been changed behind Purgatorium's back)
   await envoyBeforeStart(name)
+  // A sysbox-vm sandbox's base, made again if it is gone (its overlays would have no lower folder)
+  await ensurePinnedBase(name, () => resolveHostSandboxesDir())
   // Deep sleep removed the containers: recreate them instead of starting
   if (status === 'deep_sleep') await composeUp(composePath)
   // A SLEEP_PRUNE changed while it ran: its container is made anew from the file first (data in volumes)

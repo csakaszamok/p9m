@@ -343,6 +343,7 @@ describe('p9m rules: the other bodies', () => {
       expect(await refusal(vol({ type: 'none', device: '/', o: 'bind' }))).toBe('overlay: DriverOpts')
       expect(await refusal(vol({ ...ok, device: '/dev/sda1' }))).toBe('overlay: DriverOpts')
       expect(await refusal(vol({ ...ok, o: `${o()},index=off` }))).toBe('overlay: DriverOpts.o')
+      expect(await refusal(vol({ ...ok, o: o(`${S}/.Bases/${KEY}/e\\tc`) }))).toBe('overlay: DriverOpts.o')
       expect(await refusal(vol({ ...ok, o: `lowerdir=${S}/.Bases/${KEY}/etc:/etc,upperdir=${own}/upper,workdir=${own}/work` }))).toBe('overlay: DriverOpts.o')
       expect(await refusal(vol({ ...ok, o: `upperdir=${own}/upper,lowerdir=${S}/.Bases/${KEY}/etc,workdir=${own}/work` }))).toBe('overlay: DriverOpts.o')
     })

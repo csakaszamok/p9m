@@ -3,7 +3,7 @@ import path from 'path'
 import yaml from 'js-yaml'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import {
-  baseKey, basesDir, basesInUse, cleanUnusedBases, ensureBase, forgetShift, imageDigest, overlayVolumes, pinOf, prepareUppers, repinBase,
+  baseKey, basesDir, basesInUse, cleanUnusedBases, ensureBase, ensurePinnedBase, forgetShift, imageDigest, overlayVolumes, pinOf, prepareUppers, repinBase,
   repositoryOf, shiftOfKey, subidStart, systemDirsOf, toNamedSystemVolumes, upperOf, BASE_FILE, EXTRACT_SCRIPT, type Docker,
 } from '../../../services/executor/systemBase'
 import { forgetSandboxDir, sandboxesDir } from '../../../services/sandboxPaths'
@@ -140,6 +140,22 @@ describe('the base', () => {
     expect(fs.readdirSync(basesDir())).toEqual([KEY])
   })
 
+  it('one that lacks a folder is never removed or changed (sandboxes may run on it)', async () => {
+    await ensureBase(IMAGE, ['etc'], HOST, fakeDocker().run)
+    const { run, calls } = fakeDocker()
+    await expect(ensureBase(IMAGE, ['etc', 'usr'], HOST, run)).rejects.toThrow(/lacks a folder/)
+    expect(calls.filter(c => c[0] === 'run')).toEqual([])
+    expect(fs.existsSync(path.join(basesDir(), KEY, 'etc'))).toBe(true)
+  })
+
+  it('used again: its age starts again, so the clean-up leaves it while a create writes its compose file', async () => {
+    await ensureBase(IMAGE, ['etc'], HOST, fakeDocker().run)
+    const old = new Date(Date.now() - 5 * 3_600_000)
+    fs.utimesSync(path.join(basesDir(), KEY), old, old)
+    await ensureBase(IMAGE, ['etc'], HOST, fakeDocker().run)
+    expect(cleanUnusedBases(Date.now(), new Set())).toEqual([])
+  })
+
   it('without a sysbox line in /etc/subuid none is made', async () => {
     const { run } = fakeDocker(a => a.includes('p9m.helper=subid') ? 'root:100000:65536\n---\n' : undefined)
     await expect(ensureBase(IMAGE, ['etc'], HOST, run)).rejects.toThrow(/no sysbox line/)
@@ -187,6 +203,23 @@ describe("a sandbox's upper folders and its pin", () => {
     expect(() => upperOf('p9m-nope', 'etc', '/srv')).toThrow()
   })
 
+  it('a pin counts as using its base, also when the compose file was read empty', () => {
+    make()
+    fs.writeFileSync(path.join(own(), 'docker-compose.yml'), '')
+    expect([...basesInUse()]).toEqual([KEY])
+  })
+
+  it('made again from its image when it is gone, before a start', async () => {
+    make()
+    const { run, calls } = fakeDocker()
+    await ensurePinnedBase('p9m-vm', async () => '/srv/p9m/opt/sandboxes', run)
+    expect(calls.find(c => c.includes('p9m.helper=system-base'))).toContain(`type=bind,src=/srv/p9m/opt/sandboxes/.Bases,dst=/bases`)
+    expect(fs.existsSync(path.join(basesDir(), KEY, 'etc'))).toBe(true)
+    const again = fakeDocker()
+    await ensurePinnedBase('p9m-vm', async () => { throw new Error('not asked') }, again.run)
+    expect(again.calls).toEqual([])
+  })
+
   it('the bases in use are those a compose file names; the others go after an hour', () => {
     make()
     expect([...basesInUse()]).toEqual([KEY])
@@ -219,6 +252,11 @@ describe("a sandbox's upper folders and its pin", () => {
       expect(await repinBase('p9m-vm', { ref: `${REPO}@sha256:${HEX2}`, key: KEY2 }, '/srv/p9m/opt/sandboxes', run)).toBe(true)
       expect(calls.find(c => c.includes('p9m.helper=system-base'))).toContain(`${REPO}@sha256:${HEX2}`)
       expect(calls).toContainEqual(['volume', 'rm', 'p9m-vm_system_etc'])
+      // Made again with the new lower folder, as compose would, so the restore finds the sandbox's volumes
+      const create = calls.find(c => c[0] === 'volume' && c[1] === 'create')!
+      expect(create.slice(-5)).toEqual(['--label', 'com.docker.compose.project=p9m-vm', '--label', 'com.docker.compose.volume=system_etc', 'p9m-vm_system_etc'])
+      expect(create).toContain(`o=lowerdir=/srv/p9m/opt/sandboxes/.Bases/${KEY2}/etc,upperdir=/srv/p9m/opt/sandboxes/admin/p9m-vm/system/etc/upper,workdir=/srv/p9m/opt/sandboxes/admin/p9m-vm/system/etc/work`)
+      expect(calls.indexOf(create)).toBeGreaterThan(calls.findIndex(c => c[1] === 'rm'))
       const text = fs.readFileSync(path.join(own(), 'docker-compose.yml'), 'utf8')
       expect(text).toContain(`/.Bases/${KEY2}/etc`)
       expect(text).not.toContain(KEY)
@@ -230,6 +268,9 @@ describe("a sandbox's upper folders and its pin", () => {
       const { run, calls } = fakeDocker(volumes)
       await expect(repinBase('p9m-vm', { ref: `evil/x@sha256:${HEX2}`, key: KEY2 }, '/srv', run)).rejects.toThrow(/not of ghcr.io\/csakaszamok\/foxglove/)
       await expect(repinBase('p9m-vm', { ref: `${REPO}@sha256:${HEX2}`, key: baseKey(HEX2, { uid: 231072, gid: 231072 }) }, '/srv', run)).rejects.toThrow(/ids from 231072, and here it is 165536/)
+      // An image built here: only the sandbox's own id
+      fs.writeFileSync(path.join(own(), BASE_FILE), `sha256:${HEX}\n${KEY}\n`)
+      await expect(repinBase('p9m-vm', { ref: `sha256:${HEX2}`, key: KEY2 }, '/srv', run)).rejects.toThrow(/not of sha256:/)
       expect(calls).toEqual([])
     })
   })

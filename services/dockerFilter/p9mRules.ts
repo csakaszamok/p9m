@@ -511,6 +511,8 @@ const SYSTEM_DIR = /^[a-z]{1,16}$/
  */
 async function overlayOptions(v: unknown, name: unknown, project: string, host: Host, at: string): Promise<Obj> {
   if (!isObj(v) || Object.keys(v).sort().join() !== 'device,o,type' || v.type !== 'overlay' || v.device !== 'overlay' || typeof v.o !== 'string') throw new Refused('overlay', at)
+  // The kernel reads a backslash in the options as an escape: none, whatever it would escape
+  if (v.o.includes('\\')) throw new Refused('overlay', `${at}.o`)
   const sandboxes = await host.hostSandboxesDir()
   if (!sandboxes || /[,:=]/.test(sandboxes)) throw new Refused('overlay', at)
   const m = /^lowerdir=([^,:=]+),upperdir=([^,:=]+),workdir=([^,:=]+)$/.exec(v.o)
