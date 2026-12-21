@@ -47,6 +47,12 @@ import { resumeScans } from "./services/registryScans";
 import { notifySecret } from "./services/notifySecret";
 import { resourceDefaults } from "./services/resources";
 import { subnetPool } from "./services/subnetPool";
+import { initExecutor, executor, serverWarnings } from "./services/executor/index";
+import { startExecutorDrain } from "./services/executor/drain";
+
+// Which executor: the p9m-executor container's socket, or with an old docker-compose.yml this process (loudly).
+// Settled before anything else: a call made meanwhile waits for it. No executor at all: exit, the container restarts.
+const executorKind = initExecutor().catch(err => { console.error("[executor]", err instanceof Error ? err.message : err); process.exit(1); });
 
 // Supports both old-style handler.ts (handle(req,res)) and
 // new-style METHOD.ts (default(req: Request): Promise<Response>)
@@ -392,8 +398,19 @@ setInterval(() => { if (egressActive() && !pingRound) pingRound = pingSyncAll().
 // Entries allowed for an hour, when it is over: their addresses wait again
 setInterval(() => { if (egressActive()) void expireEntries(); }, 20_000).unref();
 for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => { try { flushSeen(); } finally { process.exit(0); } });
-// The executor's own work: samplers, the registry's clean-up, the migrations (once the firewall has its answer) and backups
-startExecutorBackground({ egressReady });
+void executorKind.then(kind => {
+  if (kind === "socket") {
+    // Its events, in this log too (the Audit page, AUDIT_SYSLOG); its background work is its own
+    startExecutorDrain(executor());
+    return;
+  }
+  // An old docker-compose.yml: the executor's own work here, as before: samplers, the registry's clean-up, the
+  // migrations (once the firewall has its answer) and backups
+  const say = () => { for (const w of serverWarnings()) console.warn(w); };
+  say();
+  setInterval(say, 3_600_000).unref();
+  startExecutorBackground({ egressReady });
+});
 // The audit log opens at once: it needs nothing the migrations touch
 startAudit();
 for (const warning of [...insecureConfigWarnings(process.env), ...hostMountWarnings(process.env), ...auditWarnings(process.env)]) console.warn(warning);

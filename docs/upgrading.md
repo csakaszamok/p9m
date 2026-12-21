@@ -9,6 +9,10 @@ docker compose pull && docker compose up -d
 
 If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in the [changelog](https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md).
 
+## To 0.24.0: the executor in a container of its own
+
+Purgatorium's Docker work moves out of the web service into `p9m-executor`, which the web reaches through a socket only: the web service holds no Docker access any more. Download this release's `docker-compose.yml` (above). The old one still works with 0.24.x, as before, but with a warning in the log every hour, on every admin page, and in `check-host.sh`; the next release refuses to start with it.
+
 ## To 0.23.4: the gateway image `p9m-egress:0.3.0`
 
 From 0.23.3 nothing is to be done. The gateways' image is now `ghcr.io/csakaszamok/p9m-egress:0.3.0`: it lets ping out to the addresses an admin allowed ping to ([Ping](egress.md#ping-the-admin)), and so forwards packets: it turns forwarding on itself for its two network devices once its rules are in (`net.ipv4.ip_forward` stays `0`); what else it lets through is the same, and with no ping entry it forwards nothing. At Purgatorium's first start every sandbox's gateway is made anew once on it (pulled once): its open outgoing connections drop; the sandboxes themselves are not made anew, and a running one runs on. A sleeping sandbox's gateway is made anew stopped; a deep-sleeping one only gets its compose file rewritten. A held sandbox is moved at the next start, a locked one once it is unlocked; one of them started before that gets its gateway on the new image at that start. From 0.23.2 or before: read 0.23.3's note too.

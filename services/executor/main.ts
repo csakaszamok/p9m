@@ -15,8 +15,8 @@ import { startExecutorServer } from './server'
  * a Unix socket only the web reaches. It has no network: nothing here opens a TCP connection.
  */
 
-export const DEFAULT_SOCKET = '/run/p9m-executor/executor.sock'
-export const socketPath = (env: NodeJS.ProcessEnv = process.env): string => env.EXECUTOR_SOCKET ?? DEFAULT_SOCKET
+export { EXECUTOR_SOCKET as socketPath } from './select'
+import { EXECUTOR_SOCKET as socketPath } from './select'
 
 export interface Running { close(): Promise<void>; egressReady: Promise<void> }
 

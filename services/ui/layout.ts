@@ -5,6 +5,7 @@ import { sandboxPrefix } from '../naming'
 import { repoInfo, type RepoInfo } from '../repoInfo'
 import { viewOf, canSwitchView, themeOf } from '../userPrefs'
 import { recordSeen } from '../userStats'
+import { serverWarnings } from '../executor/index'
 import { brandTitle, faviconTag, githubLinkEnabled, logoImg, titleSuffix } from './brand'
 
 export function escapeHtml(s: string): string {
@@ -178,7 +179,7 @@ ${faviconTag()}
 <div class="shell">
 ${railNav(view, session.role)}
 <div class="rail-backdrop" data-rail-backdrop></div>
-<main>${breadcrumb(view)}${body}</main>
+<main>${session.role === 'admin' ? serverWarningsHtml(serverWarnings()) : ''}${breadcrumb(view)}${body}</main>
 </div>
 <script src="/assets/panel.js" defer></script>
 <script src="/assets/audit.js" defer></script>
@@ -448,3 +449,8 @@ export const EGRESS_VIEW_BODY = `
   <p class="muted">What every sandbox may reach outside, and what only an admin can allow. A sandbox's own rules are on the Outgoing tab of its panel.</p>
   <div data-egress-settings><p class="muted">Loading…</p></div>
 </section>${EGRESS_DIALOG}${CONFIRM_DIALOG}`
+
+/** The admin's warnings about the server itself (an old docker-compose.yml), on every page, until fixed; also in GET /me */
+export function serverWarningsHtml(warnings: string[]): string {
+  return warnings.map(w => `<div class="server-warning" role="alert">${escapeHtml(w.replace(/^\[security\] /, ''))}</div>`).join('')
+}

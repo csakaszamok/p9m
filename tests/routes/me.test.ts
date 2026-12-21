@@ -106,3 +106,17 @@ describe('the light / dark theme', () => {
     expect((await set('blue')).status).toBe(400)
   })
 })
+
+describe('GET /me server_warnings', () => {
+  it("an old docker-compose.yml: the admin is told; a user has no server_warnings", async () => {
+    const { setExecutorForTests, executor } = await import('../../services/executor/index')
+    const { OLD_COMPOSE_WARNING } = await import('../../services/executor/select')
+    const e = executor()
+    setExecutorForTests(e, [OLD_COMPOSE_WARNING])
+    try {
+      expect((await (await me(req('admin-secret'))).json()).server_warnings).toEqual([OLD_COMPOSE_WARNING])
+      expect((await (await me(req('p9m_u'))).json())).not.toHaveProperty('server_warnings')
+    } finally { setExecutorForTests(null) }
+    expect((await (await me(req('admin-secret'))).json()).server_warnings).toEqual([])
+  })
+})
