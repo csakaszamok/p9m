@@ -185,6 +185,11 @@ jobs:
         timeout-minutes: 20
         run: bash tests/audit.sh
 
+      - name: tests/break-in.sh (a break-in into the web service is not root on the host)
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'break-in.sh'
+        timeout-minutes: 15
+        run: bash tests/break-in.sh
+
       # After its job's other scripts: it reads what the filter refused while they ran, then recreates the filter and
       # runs a sleep and a wake again
       - name: tests/docker-filter.sh (Traefik, Sablier and Purgatorium reach Docker only through the filter)

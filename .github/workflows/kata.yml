@@ -237,6 +237,11 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'isolation.sh'
         run: bash tests/isolation.sh
 
+      - name: tests/break-in.sh (a break-in into the web service is not root on the host)
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'break-in.sh'
+        timeout-minutes: 15
+        run: bash tests/break-in.sh
+
       # It sets P9M_CLAUDE_CODE_IMAGE in .env (the image it builds), and puts .env back at the end
       - name: tests/claude-code-container.sh (Claude desktop sessions over SSH in the claude-code container)
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'claude-code-container.sh'
