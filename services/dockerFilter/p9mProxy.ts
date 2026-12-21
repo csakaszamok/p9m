@@ -32,6 +32,8 @@ const MAX_UPGRADE_BODY = 64 * 1024
 const REQUEST_HEADERS = ['content-type', 'accept', 'user-agent', 'x-registry-auth', 'x-registry-config']
 const HOP_HEADERS = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection'])
 const VERSION_PREFIX = /^\/v\d+\.\d+(?=\/)/
+// A check that took longer than this is logged: where a create's time goes (the lookups it asks of Docker)
+const SLOW_MS = 500
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -202,7 +204,10 @@ export function p9mHandler(o: P9mOptions, first: Set<string> = new Set()) {
         // Known before the target is looked up: whether the rules read this call's body
         const reads = routeOf(method, url).route.body !== 'none'
         if (reads) raw = await readBody(req, MAX_BODY)
+        const started = performance.now()
         const decision = await decide(o, method, url, raw)
+        const took = Math.round(performance.now() - started)
+        if (took >= SLOW_MS) o.log(`slow check p9m ${method} ${logPath(url)}: ${took} ms`)
         if ('answer' in decision) { req.resume(); sendJson(res, decision.answer.status, decision.answer.body ?? { message: 'not found' }); return }
         if (!first.has(decision.name)) { first.add(decision.name); o.log(`first p9m ${method} ${decision.name}`) }
         pass(o, req, res, decision.url, decision.body ?? null)

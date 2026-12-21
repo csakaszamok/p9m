@@ -78,7 +78,7 @@ export const DU_COMMAND = 'nice -n 19 du -sk /d/*'
 
 /**
  * `du` of every volume of the sandbox's compose project (whatever its runtime: docker_data, /opt, /root, /home, /srv;
- * sysbox-vm's /etc, /usr, /var) in one short-lived container of our own image (no pull, no network); each under its
+ * sysbox-vm's /etc, /usr, /var: their upper folders when they are overlays) in one short-lived container of our own image (no pull, no network); each under its
  * name in the compose file.
  */
 export async function measureVolumes(name: string): Promise<Record<string, number>> {
@@ -88,13 +88,23 @@ export async function measureVolumes(name: string): Promise<Record<string, numbe
   const partOf = new Map((Volumes ?? []).map(v => [v.Name, v.Labels?.['com.docker.compose.volume'] || v.Name.replace(`${name}_`, '')]))
   const volumes = [...partOf.keys()]
   if (!volumes.length) throw new Error('no volume')
+  const uppers = new Map<string, string>()
+  const overlays = (Volumes ?? []).filter(v => v.Options?.type === 'overlay')
+  if (overlays.length) {
+    const [{ resolveHostSandboxesDir }, { upperOf }] = await Promise.all([import('./docker'), import('./executor/systemBase')])
+    const host = await resolveHostSandboxesDir()
+    for (const v of overlays) {
+      const dir = /_system_([a-z]{1,16})$/.exec(v.Name)?.[1]
+      if (dir) uppers.set(v.Name, upperOf(name, dir, host))
+    }
+  }
   const self = await docker.getContainer(selfContainerId()).inspect()
   const container = await docker.createContainer({
     Image: self.Image,
     Entrypoint: ['sh', '-c', DU_COMMAND],
     Cmd: [],
     NetworkDisabled: true,
-    HostConfig: { Binds: measureBinds(volumes), AutoRemove: false },
+    HostConfig: { Binds: measureBinds(volumes, uppers), AutoRemove: false },
     Labels: { 'p9m.helper': 'disk-usage' },
   })
   try {

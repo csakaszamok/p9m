@@ -1,9 +1,11 @@
 import fs from 'fs'
-import { composeCreate, composeUp } from './compose'
+import { composeCreate, composeDown, composeUp } from './compose'
 import { getSandboxState, resolveHostSandboxesDir } from './docker'
 import path from 'path'
 import { entriesIn, listSandboxDirs } from './sandboxPaths'
 import { skipHeld } from './hold'
+import { BASES_DIR } from './dockerFilter/p9mRules'
+import { overlayVolumes, type Docker } from './executor/systemBase'
 
 // The sandbox files a template bind-mounts from ${sandbox_dir}/ (= <host dir>/<name>/)
 const MOUNTED = '(?:certs|daemon\\.json|frps\\.toml|inner|instance-name)'
@@ -22,6 +24,13 @@ const HOST_MOUNT_LINE = /^\s*(?:-\s+)?(?:source|["']?p9m\.mounts["']?):/
 export function withUsersDir(text: string, name: string, from: string, to: string): string {
   return text.split('\n').map(line => HOST_MOUNT_LINE.test(line) ? line : line.split(`${from}/${name}/`).join(`${to}/${name}/`)).join('\n')
 }
+
+/** The overlay's lower folder (opt/sandboxes/.Bases/…) moved as the sandbox's own folder is: from and to are <sandboxes>/<owner>. */
+export function withBasesDir(text: string, from: string, to: string): string {
+  return text.split(`${path.posix.dirname(from)}/${BASES_DIR}/`).join(`${path.posix.dirname(to)}/${BASES_DIR}/`)
+}
+
+const docker: Docker = async args => (await import('node:util')).promisify((await import('node:child_process')).execFile)('docker', args)
 
 /**
  * Sandbox compose files hold absolute host paths (${sandbox_dir}), so an install directory that was moved or renamed
@@ -48,8 +57,15 @@ export async function migrateHostPaths(flatDir?: string, hostDir?: string): Prom
     if (!from || from === target) continue
     if (skipHeld('paths', name, dir)) continue
     try {
-      fs.writeFileSync(composePath, withUsersDir(original, name, from, target))
+      // A sysbox-vm sandbox's system folders: the base's path moved too, and its overlay volumes are made again (Docker
+      // keeps a volume's options from its create)
+      const overlay = original.includes(`/${BASES_DIR}/`)
       const state = await getSandboxState(name)
+      fs.writeFileSync(composePath, overlay ? withBasesDir(withUsersDir(original, name, from, target), from, target) : withUsersDir(original, name, from, target))
+      if (overlay) {
+        await composeDown(composePath)
+        for (const volume of (await overlayVolumes(name, docker)).keys()) await docker(['volume', 'rm', volume])
+      }
       if (state) {
         if (state.status === 'running' || state.error) await composeUp(composePath)
         else await composeCreate(composePath)
