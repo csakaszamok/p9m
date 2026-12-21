@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { askRestore, driveRestore } from '../../services/restoreAsNew'
+import { abandonMessage, askRestore, driveRestore } from '../../services/restoreAsNew'
+import { OP_SCHEMAS } from '../../services/executor/wire'
 import type { Executor, RestoreJobView } from '../../services/executor/ops'
 import type { Principal } from '../../services/principal'
 
@@ -97,5 +98,15 @@ describe('a restore as new, driven by the web', () => {
     const asNew = fakeExecutor({ 'backup.restore': [{ name: 'p9m-new', jobId: 'j1' }], 'backup.restoreJob': [view('failed')] })
     expect(await askRestore(ANN, { of: { sandbox: 'p9m-shop' }, entryId: 'e', way: { how: 'restore_as_new', name: 'new' } }, asNew.exec)).toEqual({ name: 'p9m-new' })
     await vi.waitFor(() => expect(asNew.ops()).toEqual(['backup.restore', 'backup.restoreJob']))
+  })
+})
+
+describe("a restore's reason to give up", () => {
+  const takes = (message: string) => OP_SCHEMAS['backup.restoreAbandon']({ jobId: '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f', message }, 'args').ok
+  it('always fits what the executor takes: 2000 kept, 2001 cut, NUL taken out, empty given words', () => {
+    expect(abandonMessage('a'.repeat(2000))).toBe('a'.repeat(2000))
+    expect(abandonMessage('a'.repeat(2001))).toHaveLength(2000)
+    expect(takes('a'.repeat(2001))).toBe(false)
+    for (const raw of ['a'.repeat(2001), 'x\u0000y', '', 'b'.repeat(50_000)]) expect(takes(abandonMessage(raw)), raw.slice(0, 10)).toBe(true)
   })
 })

@@ -167,7 +167,7 @@ describe('who may do what', () => {
 describe('the shape comes first', () => {
   it('what is not of its shape is refused (400) before anything else, also for the admin', async () => {
     const { inner, calls } = fakeInner()
-    await expect(checked(inner, deps()).call(CALLERS.admin, 'sandbox.start', { name: 'p9m-a', cmd: ['sh'] } as never)).rejects.toMatchObject({ status: 400, message: 'args: unknown key cmd' })
+    await expect(checked(inner, deps()).call(CALLERS.admin, 'sandbox.start', { name: 'p9m-a', cmd: ['sh'] } as never)).rejects.toMatchObject({ status: 400, message: 'args: an unknown key' })
     expect(calls).toEqual([])
   })
 })
@@ -222,5 +222,33 @@ describe('what may never be done to the host', () => {
     await expect(exec.upload(sys('tcp'), 'p9m-a', '/root/x', Buffer.from('x'))).rejects.toMatchObject({ status: 403 })
     await exec.upload(CALLERS.owner, 'p9m-a', '/root/x', Buffer.from('x'))
     expect(inner.upload).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('the session watch through the checks', () => {
+  it('starts a never-sleep sandbox stopped by something else, after two sightings, once; nothing else it was not given', async () => {
+    const { setExecutorForTests } = await import('../../../services/executor/index')
+    const { createSessionWatch } = await import('../../../services/sessionWatch')
+    const seen: string[] = []
+    const inner: Executor = {
+      call: vi.fn(async (_c: Caller, op: OpName) => {
+        seen.push(op)
+        return op === 'sandbox.start' ? { result: 'started', from: 'sleep', ms: 1 } : null
+      }) as never,
+      shell: vi.fn() as never, download: vi.fn() as never, upload: vi.fn() as never,
+    }
+    setExecutorForTests(checked(inner, deps()))
+    try {
+      const woke: boolean[] = []
+      const watch = createSessionWatch({
+        running: async () => [], sessions: async () => new Map(), stoppedNeverSleep: async () => [{ name: 'p9m-a', since: 't1' }],
+        woke: (_n, ok) => { woke.push(ok) }, log: () => {},
+      })
+      await watch.runOnce()
+      await watch.runOnce()
+      expect(seen.filter(op => op === 'sandbox.start')).toEqual(['sandbox.start'])
+      expect(woke).toEqual([true])
+      await expect(checked(inner, deps()).call({ sub: 'system', role: 'system', via: 'system', task: 'session-watch' }, 'sandbox.stop', { name: 'p9m-a' })).rejects.toMatchObject({ status: 403 })
+    } finally { setExecutorForTests(null) }
   })
 })

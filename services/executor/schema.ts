@@ -64,7 +64,7 @@ export function object<T extends Record<string, unknown>>(shape: { [K in keyof T
   const optional = new Set<keyof T>(o.optional ?? [])
   return (v, at) => {
     if (!isPlainObject(v)) return no(`${at}: not an object`)
-    for (const key of Object.keys(v)) if (!Object.hasOwn(shape, key)) return no(`${at}: unknown key ${key.slice(0, 40)}`)
+    for (const key of Object.keys(v)) if (!Object.hasOwn(shape, key)) return no(`${at}: an unknown key`)
     const out: Record<string, unknown> = {}
     for (const key of Object.keys(shape) as Array<keyof T & string>) {
       if (!Object.hasOwn(v, key) || v[key] === undefined) {
@@ -86,7 +86,7 @@ export function oneKeyOf<T>(shape: Record<string, Check<unknown>>): Check<T> {
     const keys = Object.keys(v)
     if (keys.length !== 1) return no(`${at}: not exactly one of its keys`)
     const [key] = keys
-    if (!Object.hasOwn(shape, key)) return no(`${at}: unknown key ${key.slice(0, 40)}`)
+    if (!Object.hasOwn(shape, key)) return no(`${at}: an unknown key`)
     const r = shape[key](v[key], `${at}.${key}`)
     return r.ok ? ok({ [key]: r.value } as T) : r
   }
@@ -111,7 +111,8 @@ export function record<T>(key: RegExp, value: Check<T>, max: number): Check<Reco
     const out: Record<string, T> = {}
     for (const k of keys) {
       if (k.length > 200 || !key.test(k)) return no(`${at}: a key not of its form`)
-      const r = value(v[k], `${at}.${k}`)
+      // Its key is the caller's text: not in a rule
+      const r = value(v[k], `${at}.<key>`)
       if (!r.ok) return r
       out[k] = r.value
     }

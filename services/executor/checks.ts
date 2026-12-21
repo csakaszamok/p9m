@@ -37,7 +37,8 @@ type Doing = OpName | 'shell'
 /** What each system task may do: what it calls today (services/*: systemCaller), nothing more */
 export const SYSTEM_OPS: Record<SystemTask, readonly Doing[]> = {
   'deep-sleep': ['sandboxes.list', 'sandbox.state', 'sandbox.deepSleep'],
-  'session-watch': ['sandboxes.list', 'sandbox.state', 'timers.keepPrune', 'timers.restartCompanions'],
+  // sandbox.start: a never-sleep sandbox stopped by something else is started again (sessionWatch.ts)
+  'session-watch': ['sandboxes.list', 'sandbox.state', 'sandbox.start', 'timers.keepPrune', 'timers.restartCompanions'],
   'lock-watch': ['sandboxes.list', 'timers.enforceLock'],
   wake: ['sandboxes.list', 'sandbox.state', 'sandbox.busy', 'sandbox.start', 'sandbox.wake', 'sandbox.wakeEnded', 'claudeCode.keys', 'claudeCode.up', 'egress.change'],
   tcp: ['sandbox.state', 'sandbox.busy', 'sandbox.start', 'shell'],

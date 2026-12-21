@@ -88,15 +88,24 @@ export interface WireError {
 const FIELDS_MAX_BYTES = 16 * 1024
 const NOT_FIELDS = new Set(['name', 'message', 'stack', 'code', 'statusCode', 'cause'])
 
+/** Each field kept while they fit, the smallest first: a big one (an EgressError's extra) never takes a status with it */
 function plainFields(err: object): Record<string, unknown> | undefined {
-  const out: Record<string, unknown> = {}
+  const sized: Array<[string, unknown, number]> = []
   for (const [k, v] of Object.entries(err)) {
     if (NOT_FIELDS.has(k) || v === undefined || typeof v === 'function') continue
-    try { if (JSON.stringify(v) === undefined) continue } catch { continue }
-    out[k] = v
+    let json: string | undefined
+    try { json = JSON.stringify(v) } catch { continue }
+    if (json === undefined) continue
+    sized.push([k, v, Buffer.byteLength(json) + Buffer.byteLength(k) + 4])
   }
-  if (!Object.keys(out).length) return undefined
-  return Buffer.byteLength(JSON.stringify(out)) > FIELDS_MAX_BYTES ? undefined : out
+  const out: Record<string, unknown> = {}
+  let used = 2
+  for (const [k, v, size] of sized.sort((a, b) => a[2] - b[2])) {
+    if (used + size > FIELDS_MAX_BYTES) break
+    out[k] = v
+    used += size
+  }
+  return Object.keys(out).length ? out : undefined
 }
 
 const classOf = (err: unknown): ErrorClassName | null => {

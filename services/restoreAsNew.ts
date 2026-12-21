@@ -41,10 +41,17 @@ async function again<T>(work: () => Promise<T>, tries: number, pauseMs: number):
   }
 }
 
+/** What the executor takes as a restore's reason to give up (wire.ts: no NUL, at most 2000): any diagnostic fits */
+export const ABANDON_MAX = 2000
+export function abandonMessage(text: string): string {
+  const clean = text.replace(/\u0000/g, '') || 'The restore could not go on'
+  return clean.length > ABANDON_MAX ? `${clean.slice(0, ABANDON_MAX - 1)}…` : clean
+}
+
 /** The web's steps of a restore as new; never throws */
 export async function driveRestore(p: Principal, jobId: string, name: string, exec: Executor = executor(), o: DriveOpts = {}): Promise<void> {
   const { pollMs = 1000, waitMs = 16 * 60_000, tries = 5, create = createSandboxRequest } = o
-  const abandon = (message: string) => exec.call(p, 'backup.restoreAbandon', { jobId, message }).catch((err: unknown) => console.error(`[backup] ${name}: its restore not given up:`, textOf(err)))
+  const abandon = (message: string) => exec.call(p, 'backup.restoreAbandon', { jobId, message: abandonMessage(message) }).catch((err: unknown) => console.error(`[backup] ${name}: its restore not given up:`, textOf(err)))
   try {
     // Its backup is looked at first (the storage may be slow): then the settings to make it with
     const until = Date.now() + waitMs

@@ -146,7 +146,7 @@ export function runBehaviourSuite(label: string, make: Maker): void {
       expect(other.message).toMatch(/^Sandbox not found: /)
       // Of its shape, or not at all
       const shape = await exec.call(ANN, 'sandbox.stop', { name: 'p9m-l', x: 1 } as never).catch(e => e)
-      expect(shape).toMatchObject({ status: 400, rule: 'args: unknown key x' })
+      expect(shape).toMatchObject({ status: 400, rule: 'args: an unknown key' })
     })
 
     it('a list has only what the caller reaches', async () => {

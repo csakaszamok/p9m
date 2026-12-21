@@ -93,7 +93,7 @@ describe('the caller header', () => {
     expect(decodeCaller(undefined)).toEqual({ rule: 'principal: missing' })
     expect(decodeCaller('not json')).toEqual({ rule: 'principal: not JSON' })
     expect(decodeCaller('{"sub":"system","role":"system","via":"system","task":"root"}')).toEqual({ rule: 'principal.task: not one of what it may be' })
-    expect(decodeCaller('{"sub":"a","role":"user","via":"token","extra":1}')).toEqual({ rule: 'principal: unknown key extra' })
+    expect(decodeCaller('{"sub":"a","role":"user","via":"token","extra":1}')).toEqual({ rule: 'principal: an unknown key' })
     expect(decodeCaller('{"sub":"a","role":"user","via":"token","sandbox":"../x"}')).toEqual({ rule: 'principal.sandbox: not of its form' })
     expect(decodeCaller('{"sub":"a\\n","role":"user","via":"session"}')).toEqual({ rule: 'principal.sub: not of its form' })
   })
@@ -103,7 +103,7 @@ describe('what each operation takes', () => {
   const check = (op: OpName, v: unknown) => OP_SCHEMAS[op](v, 'args')
 
   it('refuses an unknown key', () => {
-    expect(check('sandbox.start', { name: 'p9m-a', cmd: ['sh'] })).toEqual({ ok: false, rule: 'args: unknown key cmd' })
+    expect(check('sandbox.start', { name: 'p9m-a', cmd: ['sh'] })).toEqual({ ok: false, rule: 'args: an unknown key' })
   })
 
   it('refuses a backup entry that could be an option', () => {
@@ -121,7 +121,7 @@ describe('what each operation takes', () => {
     expect(check('sandbox.stop', { name: 'P9M A' })).toEqual({ ok: false, rule: 'args.name: not of its form' })
     expect(check('sandbox.remove', { name: 'p9m-a' })).toEqual({ ok: false, rule: 'args.archive: missing' })
     expect(check('sandbox.setDiskLimit', { name: 'p9m-a', bytes: '1' })).toEqual({ ok: false, rule: 'args.bytes: not a whole number' })
-    expect(check('host.webNetworks', { x: 1 })).toEqual({ ok: false, rule: 'args: unknown key x' })
+    expect(check('host.webNetworks', { x: 1 })).toEqual({ ok: false, rule: 'args: an unknown key' })
     expect(check('sandbox.stop', ['p9m-a'])).toEqual({ ok: false, rule: 'args: not an object' })
   })
 
@@ -154,5 +154,23 @@ describe('what each operation takes', () => {
     expect(check('egress.change', { name: 'p9m-a', change: { allow: { host: 'x'.repeat(70_000) } } })).toEqual({ ok: false, rule: 'args.change.allow: larger than 65536 bytes' })
     expect(check('sandbox.start', { name: 'p9m-a' }).ok).toBe(true)
     expect(check('sandbox.start', { name: 'p9m-a', sleep: undefined }).ok).toBe(true)
+  })
+})
+
+describe('review #2232 follow-ups', () => {
+  const across2 = (err: unknown) => fromWireError(JSON.parse(JSON.stringify(toWireError(err))) as WireError)
+  it("a big extra is left behind alone: the error's status still crosses", () => {
+    const back = across2(new EgressError(422, 'not allowed', { list: 'x'.repeat(20_000) })) as EgressError
+    expect(back).toBeInstanceOf(EgressError)
+    expect(back.status).toBe(422)
+    expect(back.extra).toBeUndefined()
+    const small = across2(new EgressError(409, 'taken', { entry: 'a.example' })) as EgressError
+    expect([small.status, small.extra]).toEqual([409, { entry: 'a.example' }])
+  })
+  it("a rule names no key the caller wrote: unknown keys and a record's keys alike", () => {
+    expect(OP_SCHEMAS['sandbox.start']({ name: 'p9m-a', 'evil\u0000key': 1 }, 'args')).toEqual({ ok: false, rule: 'args: an unknown key' })
+    const r = OP_SCHEMAS['audit.event']({ event: { action: 'backup.restore', outcome: 'ok', channel: 'api', actor: { sub: 'admin' }, detail: { secret_name: { deep: [1] } } } }, 'args')
+    expect(r.ok).toBe(false)
+    expect((r as { rule: string }).rule).not.toContain('secret_name')
   })
 })
