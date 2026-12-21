@@ -4,8 +4,11 @@ import http from 'node:http'
 
 export const WEB_SOCKET = () => process.env.P9M_WEB_SOCKET ?? '/run/p9m-web/web.sock'
 
-/** One request: its status and its JSON answer ({} when it has none). A request that gets no answer in timeoutMs fails */
-export function web(method, url, body, { socket = WEB_SOCKET(), timeoutMs = 120_000 } = {}) {
+/**
+ * One request: its status and its JSON answer ({} when it has none). With timeoutMs, a request quiet that long fails;
+ * without, it waits as long as the web works on it (a stop waits for the sandbox's probes in flight: minutes at worst)
+ */
+export function web(method, url, body, { socket = WEB_SOCKET(), timeoutMs = 0 } = {}) {
   return new Promise((resolve, reject) => {
     const data = body === undefined ? undefined : JSON.stringify(body)
     const req = http.request({
@@ -21,7 +24,7 @@ export function web(method, url, body, { socket = WEB_SOCKET(), timeoutMs = 120_
       })
       res.on('error', reject)
     })
-    req.setTimeout(timeoutMs, () => req.destroy(new Error(`no answer in ${timeoutMs / 1000} s`)))
+    if (timeoutMs > 0) req.setTimeout(timeoutMs, () => req.destroy(new Error(`no answer in ${timeoutMs / 1000} s`)))
     req.on('error', err => reject(err.code === 'ENOENT' || err.code === 'ECONNREFUSED'
       ? new Error(`Purgatorium's web is not listening on ${socket}: run this in the p9m-executor container of 0.24.0 or later, with p9m running`)
       : err))

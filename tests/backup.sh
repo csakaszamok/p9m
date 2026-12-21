@@ -33,7 +33,7 @@ pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
 fail() {
   echo -e "${RED}FAIL${RESET}: $*"
   echo "Purgatorium's log until then:"
-  docker compose logs --no-color --no-log-prefix --timestamps --tail=80 p9m 2>&1 || true
+  docker compose logs --no-color --no-log-prefix --timestamps --tail=80 p9m-executor p9m 2>&1 || true
   docker compose logs --no-color --no-log-prefix --timestamps docker-filter 2>/dev/null | grep ' refused ' | tail -20 || true
   exit 1
 }
@@ -312,7 +312,10 @@ for attempt in 1 2 3; do
   [ -n "$HIT" ] && break
 done
 [ -n "$HIT" ] || fail "never caught it held for a backup"
-docker compose logs p9m 2>/dev/null | grep -q "$SB: Purgatorium was stopped during its backup" && pass "Killed while it was held for a backup" || fail "the restarted Purgatorium found no backup under way"
+# The executor (0.24.0) finds the backup under way, once the web told it the firewall's status
+found=''
+for _ in $(seq 1 60); do docker compose logs p9m-executor 2>/dev/null | grep -q "$SB: Purgatorium was stopped during its backup" && { found=yes; break; }; sleep 2; done
+[ -n "$found" ] && pass "Killed while it was held for a backup" || fail "the restarted Purgatorium found no backup under way"
 wait_for 300 "it did not run again after the restart" sh -c "[ \"\$(curl -sf -H '$A' '$P9M_API/sandboxes/$SB' | jq -r .status)\" = running ]"
 wait_app "$(app "$SB_RAW")" "$MARKER" && pass "After the restart the sandbox runs, and its app answers" || fail "the app after the restart"
 [ -z "$(hold "$SB")" ] && pass "Its hold is gone" || fail "hold.json is left: $(hold "$SB")"

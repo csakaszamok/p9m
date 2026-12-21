@@ -165,7 +165,7 @@ create() { printf '{"rawName":"%s","innerStack":false,"owner":"admin","ownerKeys
 refused "a sandbox on runc" '400|403' sandbox.create "$(create brkrunc runc)"
 not_allowed=''
 for rt in sysbox sysbox-vm kata qemu; do
-  [ -n "$allowed" ] && [[ ",$(tr -d ' ' <<<"$allowed")," != *",$rt,"* ]] && { not_allowed=$rt; break; }
+  [ -n "$allowed" ] && [ "$allowed" != all ] && [[ ",$(tr -d ' ' <<<"$allowed")," != *",$rt,"* ]] && { not_allowed=$rt; break; }
 done
 if [ -n "$not_allowed" ]; then refused "a sandbox on $not_allowed (not in ALLOWED_RUNTIMES)" '403' sandbox.create "$(create brkrt "$not_allowed")"
 else info "every runtime is in ALLOWED_RUNTIMES (${allowed:-not set}): no runtime to refuse"; fi
