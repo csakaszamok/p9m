@@ -47,7 +47,8 @@ function ratchet(found: string[], baseline: string[]) {
 
 // Executor-only modules are not looked into from the web: how they reach Docker is their own affair
 const WEB = () => importGraph(['server.ts', 'routes/**'], { cut: ['services/executor/**', ...EXECUTOR_ONLY] })
-const EXECUTOR = () => importGraph(['services/executor/inProcess.ts', 'services/executor/inProcess/**', 'services/executor/background.ts'], { cut: WEB_ONLY })
+// From the executor's own entry point (main.ts imports the handlers, its background work and its server)
+const EXECUTOR = () => importGraph(['services/executor/main.ts', 'services/executor/run.ts', 'services/executor/inProcess/**'], { cut: WEB_ONLY })
 
 // Some 350 files parsed: half a second, but many times that on a busy machine
 describe('the executor boundary', { timeout: 60_000 }, () => {

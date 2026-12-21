@@ -14,7 +14,7 @@ import { eventOps } from './inProcess/events'
 
 export { ExecutorError }
 
-type Handlers = { [K in OpName]?: Handler<K> }
+export type Handlers = { [K in OpName]?: Handler<K> }
 
 /** Operations that exist only between two processes: the web drains the executor's audit events (stage 1) */
 export const BETWEEN_PROCESSES = ['audit.drain', 'audit.event'] as const satisfies readonly OpName[]
