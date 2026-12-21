@@ -36,8 +36,16 @@ fail() {
   docker compose logs --no-color --no-log-prefix --timestamps --tail=80 p9m-executor p9m 2>&1 || true
   docker compose logs --no-color --no-log-prefix --timestamps docker-filter 2>/dev/null | grep ' refused ' | tail -20 || true
   echo "The sandboxes' containers:"
-  docker ps -a --filter label=p9m.managed=true --format '{{.Names}} {{.Status}}' 2>/dev/null || true
-  for c in $(docker ps -a --filter label=p9m.managed=true --format '{{.Names}}' 2>/dev/null | grep -- '-egress$'); do echo "=== $c"; docker logs --tail=30 "$c" 2>&1 || true; done
+  docker ps -a --filter name=p9m-b --format '{{.Names}} {{.Status}}' 2>/dev/null || true
+  for c in $(docker ps -a --filter name=p9m-b --format '{{.Names}}' 2>/dev/null | grep -- '-egress$'); do
+    echo "=== $c: $(docker inspect --format '{{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{end}}' "$c" 2>&1)"
+    docker inspect --format '{{range .State.Health.Log}}{{.Output}}{{end}}' "$c" 2>/dev/null | tail -5 || true
+    docker logs --tail=30 "$c" 2>&1 || true
+  done
+  echo "The docker-filter's lines for the sandboxes:"
+  docker compose logs --no-color --no-log-prefix --timestamps docker-filter 2>/dev/null | grep -- 'p9m-b' | tail -20 || true
+  echo "The executor's processes:"
+  docker compose exec -T p9m-executor sh -c 'ps -ef 2>/dev/null | grep -v " ps " | tail -15' 2>&1 || true
   exit 1
 }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
