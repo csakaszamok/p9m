@@ -35,6 +35,7 @@ The other images:
 | `p9m-claude-code-ssh:X.Y.Z` | the same `$signer` |
 | `p9m-egress:<its own version>` | the release that first had that version: `--certificate-identity-regexp '^https://github\.com/csakaszamok/p9m/\.github/workflows/release\.yml@refs/tags/v[0-9.]+$'` instead of `--certificate-identity`. A version from before the first signed release is not signed |
 | `p9m-claude-code-minimal`, `p9m-claude-code-ecc` | the weekly workflow: `--certificate-identity https://github.com/csakaszamok/p9m/.github/workflows/claude-code-images.yml@refs/heads/main` |
+| `p9m-codex` | its own weekly workflow: `--certificate-identity https://github.com/csakaszamok/p9m/.github/workflows/codex-image.yml@refs/heads/main`. Its provenance describes the last step only, which signs the image that the same run built and tested before |
 
 The copies of other projects' images under `ghcr.io/csakaszamok` (`alpine`, `node`, `registry`...) are not signed here: they have the digest of the original, and its makers' signature, if any, is with the original.
 

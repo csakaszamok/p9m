@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What the release workflows (release.yml, claude-code-images.yml) sign, and how: Cosign, with the workflow's own
+# What the release workflows (release.yml, claude-code-images.yml, codex-image.yml) sign, and how: Cosign, with the workflow's own
 # identity from GitHub (no key is kept anywhere), each signature checked right after. docs/verify.md is the other end.
 #   scripts/sign-release.sh image <name> <sha256:digest> [<file>]  sign an image; its SBOM into the file
 #   scripts/sign-release.sh tag   <name> <sha256:digest> <tag>...  give the signed image its tags (name:tag)

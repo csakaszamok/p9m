@@ -10,6 +10,7 @@ type Job = { if?: string; permissions?: Record<string, string>; env?: Record<str
 type Workflow = { permissions: Record<string, string>; env?: Record<string, string>; jobs: Record<string, Job> }
 const load = <T>(f: string) => yaml.load(fs.readFileSync(path.join(root, '.github', f), 'utf8')) as T
 const release = load<Workflow>('workflows/release.yml'), weekly = load<Workflow>('workflows/claude-code-images.yml')
+const codex = load<Workflow>('workflows/codex-image.yml')
 const images = load<{ runs: { steps: Step[] } }>('actions/release-images/action.yml').runs.steps
 const files = load<{ runs: { steps: Step[] } }>('actions/release-files/action.yml').runs.steps
 const runs = (steps: Step[]) => steps.map(s => s.run ?? '').join('\n')
@@ -26,16 +27,20 @@ describe('the release workflows', () => {
     })
     expect(weekly.permissions).toEqual({ contents: 'read', packages: 'write', 'id-token': 'write' })
     expect(weekly.jobs.images.permissions).toBeUndefined()
+    expect(codex.permissions).toEqual({ contents: 'read' })
+    expect(codex.jobs.build.permissions).toBeUndefined()
+    expect(codex.jobs.push.permissions).toEqual({ contents: 'read', packages: 'write', 'id-token': 'write' })
   })
 
   it('run a pull request only where nothing can be written, and the weekly one only on main', () => {
     for (const n of ['images', 'release', 'mcp-registry']) expect(release.jobs[n].if, n).toContain("github.event_name == 'push'")
     expect(release.jobs['dry-run'].if).toBe("github.event_name != 'push'")
     expect(weekly.jobs.images.if).toBe("github.ref == 'refs/heads/main'")
+    for (const n of ['build', 'push']) expect(codex.jobs[n].if, n).toContain("github.ref == 'refs/heads/main'")
   })
 
   it('run nothing of npm where they can push or sign', () => {
-    for (const steps of [images, files, release.jobs.images.steps, release.jobs.release.steps, weekly.jobs.images.steps]) expect(runs(steps)).not.toMatch(/\bnp[mx] /)
+    for (const steps of [images, files, release.jobs.images.steps, release.jobs.release.steps, weekly.jobs.images.steps, codex.jobs.push.steps]) expect(runs(steps)).not.toMatch(/\bnp[mx] /)
   })
 
   it('try in the dry run what the release does', () => {
@@ -45,8 +50,8 @@ describe('the release workflows', () => {
   })
 
   it('push each image by its digest only, with its SBOM and provenance; the tags come with the signature', () => {
-    const builds = [...images, ...weekly.jobs.images.steps].filter(s => s.uses?.startsWith('docker/build-push-action@'))
-    expect(builds).toHaveLength(5)
+    const builds = [...images, ...weekly.jobs.images.steps, ...codex.jobs.push.steps].filter(s => s.uses?.startsWith('docker/build-push-action@'))
+    expect(builds).toHaveLength(6)
     for (const { with: w } of builds) {
       expect(w!.outputs).toContain('push-by-digest=true')
       expect(w!.sbom).toBe('${{ env.SBOM }}')
@@ -54,12 +59,19 @@ describe('the release workflows', () => {
       expect(w).not.toHaveProperty('tags')
       expect(w).not.toHaveProperty('push')
     }
-    for (const steps of [images, weekly.jobs.images.steps]) {
+    for (const steps of [images, weekly.jobs.images.steps, codex.jobs.push.steps]) {
       const run = runs(steps)
       expect(run.lastIndexOf('sign image')).toBeGreaterThan(-1)
       expect(run.lastIndexOf('sign image')).toBeLessThan(run.indexOf('sign tag'))
     }
-    for (const k of ['SBOM', 'PROVENANCE']) expect(weekly.jobs.images.env![k]).toBe(release.env![k])
+    for (const j of [weekly.jobs.images, codex.jobs.push]) for (const k of ['SBOM', 'PROVENANCE']) expect(j.env![k]).toBe(release.env![k])
+  })
+
+  it('never run the codex image, or the installer in it, in the job that can push and sign', () => {
+    expect(runs(codex.jobs.push.steps)).not.toMatch(/docker (load|run|exec|start)|codex-image\.sh/)
+    expect(runs(codex.jobs.push.steps)).toContain("echo 'FROM tested' >")
+    expect(codex.jobs.push.steps.find(s => s.id === 'push')!.with!['build-contexts']).toContain('@${{ steps.tested.outputs.digest }}')
+    expect(runs(codex.jobs.build.steps)).toContain('tests/codex-image.sh')
   })
 
   // "Re-run failed jobs" keeps what the check job found out the first time
