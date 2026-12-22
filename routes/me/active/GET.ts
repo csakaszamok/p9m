@@ -1,4 +1,5 @@
-import { getCookie, idleLeft, idleTimeout, readSession, SESSION_COOKIE } from '../../../services/session'
+import { idleTimeout } from '../../../services/session'
+import { provedOf } from '../../../services/login/context'
 import { audited } from '../../../services/audit/audited'
 
 export const openapi = {
@@ -10,7 +11,7 @@ export const openapi = {
 }
 
 export default audited('GET me/active', (req: Request): Response => {
-  const s = readSession(getCookie(req, SESSION_COOKIE))
+  const s = provedOf(req)?.session
   if (!s) return Response.json({ error: 'Unauthorized' }, { status: 401 })
-  return Response.json({ idle_timeout: idleTimeout(), idle_left: idleLeft(s) })
+  return Response.json({ idle_timeout: idleTimeout(), idle_left: s.idleLeft })
 })

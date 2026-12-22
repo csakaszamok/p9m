@@ -1,5 +1,6 @@
 import { sameOrigin } from '../../../services/principal'
-import { getCookie, idleLeft, idleTimeout, readSession, SESSION_COOKIE, touchedSessionCookie } from '../../../services/session'
+import { idleTimeout } from '../../../services/session'
+import { provedOf, renewedCookie } from '../../../services/login/context'
 import { audited } from '../../../services/audit/audited'
 
 export const openapi = {
@@ -12,11 +13,8 @@ export const openapi = {
 
 export default audited('POST me/active', (req: Request): Response => {
   if (!sameOrigin(req)) return Response.json({ error: 'Cross-site request rejected' }, { status: 403 })
-  const value = getCookie(req, SESSION_COOKIE)
-  const cookie = touchedSessionCookie(value)
-  if (!cookie) return Response.json({ error: 'Unauthorized' }, { status: 401 })
-  // The renewed cookie's value: its name is __Host-p9m_session over https (cookieName), so after the first '='
-  const pair = cookie.split(';')[0]
-  const s = readSession(pair.slice(pair.indexOf('=') + 1))!
-  return Response.json({ idle_timeout: idleTimeout(), idle_left: idleLeft(s) }, { headers: { 'set-cookie': cookie } })
+  const s = provedOf(req)?.session
+  const cookie = renewedCookie(req)
+  if (!s || !cookie) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+  return Response.json({ idle_timeout: idleTimeout(), idle_left: s.idleLeft }, { headers: { 'set-cookie': cookie } })
 })

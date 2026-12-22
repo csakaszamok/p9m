@@ -21,8 +21,13 @@ export function cookieName(name: string, secure = publicUrl().startsWith('https:
 }
 
 export function getCookie(req: Request, name: string): string | undefined {
+  return cookieIn(req.headers.get('cookie') ?? '', name)
+}
+
+/** The same, from the header's own text */
+export function cookieIn(cookies: string, name: string): string | undefined {
   name = cookieName(name)
-  for (const part of (req.headers.get('cookie') ?? '').split(';')) {
+  for (const part of cookies.split(';')) {
     const eq = part.indexOf('=')
     if (eq > 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim()
   }

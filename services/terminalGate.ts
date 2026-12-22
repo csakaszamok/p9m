@@ -11,11 +11,12 @@ export function terminalClosed(sub: string): void {
   if (n > 0) open.set(sub, n); else open.delete(sub)
 }
 
-export type GateResult = { ok: true; name: string; container?: string; resume?: TerminalResume; sub: string; release: () => void } | { ok: false; status: 401 | 403 | 404 | 429; reason: string }
+export type GateResult = { ok: true; name: string; container?: string; resume?: TerminalResume; sub: string; release: () => void } | { ok: false; status: 401 | 403 | 404 | 429 | 503; reason: string }
 
 /** Whether this websocket upgrade may open a shell: a browser session (no tokens), same origin, own sandbox.
  * `?container=` opens it in that container of the sandbox's own Docker instead; with `&resume=&dir=` it continues a
- * teleported conversation there (terminalResume.ts). Users and the admin alike: each only their own sandboxes. */
+ * teleported conversation there (terminalResume.ts). Users and the admin alike: each only their own sandboxes.
+ * Throws LoginDownError when nobody can say whose session it is. */
 export async function checkTerminalUpgrade(url: string, headers: Record<string, string | string[] | undefined>): Promise<GateResult> {
   const m = /^\/sandboxes\/([^/]+)\/terminal$/.exec(url.split('?')[0])
   if (!m) return { ok: false, status: 404, reason: 'Not found' }

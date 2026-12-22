@@ -1,9 +1,13 @@
-import type { Server } from 'node:http'
+import type { IncomingMessage, Server } from 'node:http'
+import type { Duplex } from 'node:stream'
 import { WebSocketServer } from 'ws'
 import { checkTerminalUpgrade, type GateResult } from './terminalGate'
 import { runTerminal } from './terminalSession'
 import type { TerminalResume } from './terminalResume'
 import { clientAddress } from './loginGuard'
+import { cookieIn, SESSION_COOKIE } from './cookies'
+import { LoginDownError } from './login/client'
+import { withLogin } from './login/context'
 import { recordEvent, recordUnauthenticated } from './audit/index'
 import { ANONYMOUS, outcomeOf } from './audit/event'
 import type { Actor, Detail, Outcome } from './audit/event'
@@ -18,10 +22,15 @@ interface Deps {
 export function attachTerminals(server: Server, deps: Deps = { check: checkTerminalUpgrade, run: (ws, name, container, resume) => runTerminal(ws, name, {}, container, resume) }): void {
   // Terminal input is keystrokes and resizes: a bigger message is not one of ours
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 })
-  server.on('upgrade', async (req, socket, head) => {
+  server.on('upgrade', (req, socket, head) => {
     // Node takes its own error listener off the socket before 'upgrade': without one, a client
     // resetting the connection would be an unhandled error that takes the whole API down
     socket.on('error', () => socket.destroy())
+    // Only the session cookie: a token opens no terminal. The shell is opened within it too, as the same caller
+    void withLogin({ session: cookieIn(req.headers.cookie ?? '', SESSION_COOKIE) }, () => upgrade(req, socket, head))
+  })
+
+  async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
     const xff = req.headers['x-forwarded-for']
     const ip = clientAddress(req.socket.remoteAddress, Array.isArray(xff) ? xff.join(', ') : xff)
     // The audit log: never awaited, never in the way of the terminal
@@ -41,7 +50,9 @@ export function attachTerminals(server: Server, deps: Deps = { check: checkTermi
       } catch { /* never mind */ }
     }
     const gate = await deps.check(req.url ?? '/', req.headers)
-      .catch(() => ({ ok: false as const, status: 404 as const, reason: 'Not found' }))
+      .catch((err: unknown) => err instanceof LoginDownError
+        ? { ok: false as const, status: 503 as const, reason: err.message }
+        : { ok: false as const, status: 404 as const, reason: 'Not found' })
     if (!gate.ok) {
       console.log(`[terminal] ${req.url}: refused ${gate.status} (${gate.reason}); origin=${req.headers.origin ?? '-'} host=${req.headers.host ?? '-'}`)
       // Only for a terminal's URL: any other upgrade is no terminal refused
@@ -69,7 +80,7 @@ export function attachTerminals(server: Server, deps: Deps = { check: checkTermi
         try { ws.send(JSON.stringify({ type: 'error', text: err instanceof Error ? err.message : String(err) })); ws.close() } catch { /* gone */ }
       })
     })
-  })
+  }
 }
 
 /** The sandbox a terminal upgrade's URL names; undefined for any other URL. */

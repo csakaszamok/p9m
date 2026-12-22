@@ -35,7 +35,7 @@ import { writeWebResponse, readBody } from "./services/http";
 import { bodyLimit } from "./services/bodyLimit";
 import { attachTerminals } from "./services/terminalServer";
 import { CLIENT_IP_HEADER, clientAddress, startTraefikWatch } from "./services/loginGuard";
-import { getCookie, SESSION_COOKIE, setsSessionCookie, touchedSessionCookie } from "./services/session";
+import { answerLoginDown, askedFor, renewSession, withLogin } from "./services/login/context";
 import { repoInfo, p9mVersion } from "./services/repoInfo";
 import { isHubHost } from "./services/hub/config";
 import { handleHub } from "./services/hub/router";
@@ -244,10 +244,9 @@ notifySecret();
 async function handle(req: IncomingMessage, res: ServerResponse, internal: boolean): Promise<void> {
   const asked = requestPath(req.url ?? "/");
   if (asked === null) { res.writeHead(400).end("Bad Request"); return; }
-  let path = asked;
+  const path = asked;
   // The forwardAuth and the HTTP provider only on the internal port; nothing else there
   if (internalOnly(path) !== internal) { res.writeHead(404).end("Not Found"); return; }
-  const method = req.method ?? "GET";
 
   if (path.includes("..")) { res.writeHead(400).end("Bad Request"); return; }
 
@@ -262,12 +261,20 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
     return;
   }
 
+  // Who is asking, asked once, before anything needs it (the body limit is the first)
+  await withLogin(askedFor(path, req), () => answer(req, res, path));
+}
+
+/** The rest of handle, with who is asking known (services/login/context.ts) */
+async function answer(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+  const method = req.method ?? "GET";
+
   // The Hub host: only the Hub's own routes; Purgatorium's API, /mcp and /swagger never answer here
   if (isHubHost(req.headers.host)) {
     try {
       await writeWebResponse(await handleHub(await toWebRequest(req)), res);
     } catch (err) {
-      if (tooLarge(err, res)) return;
+      if (tooLarge(err, res) || answerLoginDown(err, req, res)) return;
       console.error("[hub]", err);
       if (!res.headersSent) res.writeHead(500).end("Internal Server Error");
     }
@@ -289,7 +296,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
           () => createMcpHandler({ name: "p9m", version: repoInfo().version ?? undefined, include: mcpToolsFor(caller) })(webReq));
       await writeWebResponse(out, res);
     } catch (err) {
-      if (tooLarge(err, res)) return;
+      if (tooLarge(err, res) || answerLoginDown(err, req, res)) return;
       console.error("[mcp]", err);
       if (!res.headersSent) res.writeHead(500).end(String(err));
     }
@@ -322,17 +329,13 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
       const webReq = await toWebRequest(req);
       const webRes = await runWithAuditContext({ ip: requestAddress(webReq), channel: "api" }, () => (handler as NewHandlerModule).default(webReq));
       // Opening a page is doing something: the session's idle time starts again (background polls are not pages)
-      if (method === "GET" && req.headers["sec-fetch-mode"] === "navigate" && !setsSessionCookie(webRes.headers.getSetCookie())) {
-        const touched = touchedSessionCookie(getCookie(webReq, SESSION_COOKIE));
-        // A Response.redirect() has immutable headers: that page is not opened, nothing to renew
-        if (touched) try { webRes.headers.append("set-cookie", touched); } catch { /* immutable */ }
-      }
+      renewSession(webReq, webRes);
       await writeWebResponse(webRes, res);
     } else {
       res.writeHead(500).end("Invalid handler module");
     }
   } catch (err) {
-    if (tooLarge(err, res)) return;
+    if (tooLarge(err, res) || answerLoginDown(err, req, res)) return;
     // The path as an argument, not in the format string: a % in the URL is not a format directive
     console.error("Handler hiba [%s]:", path, err);
     if (!res.headersSent) res.writeHead(500).end(String(err));

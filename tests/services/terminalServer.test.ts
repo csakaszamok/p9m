@@ -2,7 +2,13 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import http from 'node:http'
 import net from 'node:net'
 import { attachTerminals } from '../../services/terminalServer'
+import { checkTerminalUpgrade } from '../../services/terminalGate'
+import { setLoginForTests } from '../../services/login/index'
+import { LoginDownError } from '../../services/login/client'
+import { proofFor } from '../../services/login/context'
 import { tempAuditLog } from '../helpers/auditLog'
+
+vi.mock('../../services/access', () => ({ getOwnedSandbox: vi.fn(async (_p: unknown, name: string) => ({ name })) }))
 
 const UPGRADE = 'GET /sandboxes/p9m-a1/terminal HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n'
 let server: http.Server | undefined
@@ -58,6 +64,50 @@ describe('attachTerminals', () => {
       let b = ''; c.on('data', d => { b += d }); c.on('close', () => resolve(b)); c.on('error', () => {})
     })
     expect(reply.split('\r\n')[0]).toBe('HTTP/1.1 403 Cross-site request rejected')
+  })
+
+  describe('who opens it', () => {
+    const ask = vi.fn()
+    beforeEach(() => {
+      vi.stubEnv('PUBLIC_URL', 'http://p9m.lvh.me')
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+      ask.mockReset()
+      setLoginForTests({ call: (async (_op: string, a: unknown) => ask(a)) as never })
+    })
+    afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks() })
+    /** The first line of the answer to an upgrade with these headers, through the real gate */
+    async function upgrade(headers: string, run = vi.fn(async () => {})) {
+      server = http.createServer((_req, res) => res.end('ok'))
+      attachTerminals(server, { check: checkTerminalUpgrade, run })
+      await new Promise<void>(r => server!.listen(0, '127.0.0.1', r))
+      const port = (server.address() as net.AddressInfo).port
+      return new Promise<string>(resolve => {
+        const c = net.connect(port, '127.0.0.1', () => c.write(UPGRADE.replace('Host: a\r\n', `Host: a\r\n${headers}`)))
+        c.on('data', d => { resolve(String(d).split('\r\n')[0]); c.destroy() }); c.on('error', () => {})
+      })
+    }
+    const own = 'Origin: http://a\r\nCookie: p9m_session=s\r\n'
+
+    it('the login service down: 503; from another site it is a 403 all the same', async () => {
+      ask.mockRejectedValue(new LoginDownError())
+      expect(await upgrade(own)).toBe('HTTP/1.1 503 Sign-in is not available just now. Try again in a moment.')
+      await new Promise<void>(r => server!.close(() => r()))
+      expect(await upgrade(own.replace('http://a', 'https://evil.example'))).toBe('HTTP/1.1 403 Cross-site request rejected')
+    })
+
+    it('asks once, for the cookie alone (never the token beside it), and the shell is opened as that caller', async () => {
+      ask.mockResolvedValue({ signedIn: true, proof: 'the-proof', principal: { sub: 'alice', role: 'user', via: 'session' }, session: { exp: 2e9, idleLeft: null } })
+      const run = vi.fn(async () => { await new Promise(r => setTimeout(r, 5)); proofs.push(await proofFor({ sub: 'alice', role: 'user', via: 'session' })) })
+      const proofs: string[] = []
+      expect(await upgrade(`Authorization: Bearer p9m_x\r\n${own}`, run)).toBe('HTTP/1.1 101 Switching Protocols')
+      await vi.waitFor(() => expect(proofs).toEqual(['the-proof']))
+      expect(ask.mock.calls).toEqual([[{ session: 's' }]])
+    })
+
+    it('a token alone opens nothing', async () => {
+      expect(await upgrade('Origin: http://a\r\nAuthorization: Bearer p9m_x\r\n')).toBe('HTTP/1.1 401 Sign in first')
+      expect(ask).not.toHaveBeenCalled()
+    })
   })
 
   describe('the audit log', () => {

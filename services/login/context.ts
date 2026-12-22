@@ -1,0 +1,200 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { internalOnly } from '../appAccess/internal'
+import { cookieHeader, cookieIn, SESSION_COOKIE, setsSessionCookie } from '../cookies'
+import { ExecutorError } from '../executor/errors'
+import type { Principal } from '../principal'
+import { LoginDownError } from './client'
+import { login, proverForTests } from './index'
+import { CallRefused, type LoginOps } from './ops'
+import { PROOF_SECONDS } from './seal'
+
+/**
+ * Who is asking, for one request of the web: the login service is asked once, before the request's work, and its
+ * answer stays with that request alone, so getPrincipal(req) needs no await. Nothing is kept across requests: a
+ * revoked token stops at once. An answer counts only for the credential it was given for, and a proof only for its
+ * own principal: code that runs in another request's context by mistake gets nothing, never that one's rights.
+ */
+
+export interface Asked { authorization?: string; session?: string; renew?: boolean }
+export interface Proved { proof: string; principal: Principal; session?: { value?: string; exp: number; idleLeft: number | null } }
+
+/** A proof older than this is asked for anew: it still has to reach the executor in its 60 seconds */
+const FRESH_MS = 45_000
+
+/** asked: the credential it came from; null for one the login service gave otherwise, which cannot be asked for again */
+interface Held { asked: Asked | null; principal: Principal; proof: string; at: number; stale?: true; renewing?: Promise<void> }
+/** staled: how often staleProofs was called; an answer asked for before the last time does not count as fresh */
+interface Context { key: string | null; proved: Proved | null; failed?: { err: unknown }; held: Held[]; staled: number }
+
+const contexts = new AsyncLocalStorage<Context>()
+/** Handlers the tests call without a request around them; never used where there is no tests' prover */
+const testContext: Context = { key: null, proved: null, held: [], staled: 0 }
+
+function context(): Context {
+  const c = contexts.getStore() ?? (proverForTests() ? testContext : null)
+  if (!c) throw new Error('who is asking, outside a request (services/login/context.ts)')
+  return c
+}
+
+const isBearer = (authorization: string | null | undefined): authorization is string => !!authorization?.startsWith('Bearer ')
+
+/** With a token the cookie does not count (core.ts), so it is not sent either */
+function askedIn(authorization: string | null | undefined, cookie: string | null | undefined, renew: boolean): Asked {
+  if (isBearer(authorization)) return { authorization }
+  const session = cookieIn(cookie ?? '', SESSION_COOKIE)
+  return session ? { session, ...(renew ? { renew } : {}) } : {}
+}
+
+/** Only opening a page and POST /me/active are doing something: a poll never keeps a session alive */
+const renews = (method: string | undefined, path: string, mode: string | string[] | null | undefined): boolean =>
+  (method === 'GET' && mode === 'navigate') || (method === 'POST' && path === '/me/active')
+
+export function askedOf(req: IncomingMessage): Asked {
+  return askedIn(req.headers.authorization, req.headers.cookie, renews(req.method, (req.url ?? '/').split('?')[0], req.headers['sec-fetch-mode']))
+}
+const askedOfWeb = (req: Request): Asked =>
+  askedIn(req.headers.get('authorization'), req.headers.get('cookie'), renews(req.method, new URL(req.url).pathname, req.headers.get('sec-fetch-mode')))
+
+/**
+ * Nobody asks there who it is. Besides the call saved: a login service that hangs holds up no wake, and what a
+ * visitor sends to an app (its own tokens) stays out of it.
+ */
+const NOBODY_ASKS = /^\/(assets\/[^/]+|swagger|swagger\.json|wake|wake\/ready)$/
+
+/** As askedOf, for the server: nothing for a path where nobody asks */
+export function askedFor(path: string, req: IncomingMessage): Asked {
+  return NOBODY_ASKS.test(path) || internalOnly(path) ? {} : askedOf(req)
+}
+
+/** The credential as text, to tell whether two are the same; null: none */
+function keyOf(a: Asked): string | null {
+  if (isBearer(a.authorization)) return `token ${a.authorization.slice(7).trim()}`
+  return a.session ? `session ${a.session}` : null
+}
+
+/** A credential too long for the service is nobody's */
+async function ask(a: Asked): Promise<LoginOps['prove']['out']> {
+  try {
+    return await login().call('prove', a)
+  } catch (err) {
+    if (err instanceof CallRefused) return { signedIn: false }
+    throw err
+  }
+}
+
+const same = (a: Principal, b: Principal): boolean => a.sub === b.sub && a.via === b.via && a.tokenId === b.tokenId
+
+/** Its answer, kept for proofFor. The principal is the service's own word, never read from a proof's text */
+function hold(c: Context, a: Asked, out: LoginOps['prove']['out'], at: number, staled = c.staled): Proved | null {
+  if (!out.signedIn) return null
+  const { proof, principal, session } = out
+  // Without renew: only the request itself keeps its session alive, not what it does later
+  const { renew: _, ...again } = a
+  c.held = [{ asked: again, principal, proof, at, ...(staled === c.staled ? {} : { stale: true as const }) }, ...c.held.filter(h => !same(h.principal, principal))]
+  return { proof, principal, ...(session ? { session } : {}) }
+}
+
+/** Asks once when there is a credential, then runs fn. login down: fn runs, and whoever asks who it is gets LoginDownError */
+export async function withLogin<T>(a: Asked, fn: () => Promise<T>): Promise<T> {
+  const c: Context = { key: keyOf(a), proved: null, held: [], staled: 0 }
+  if (c.key !== null) {
+    const at = Date.now()
+    try { c.proved = hold(c, a, await ask(a), at) } catch (err) { c.failed = { err } }
+  }
+  return contexts.run(c, fn)
+}
+
+/** The answer for this request's own credential; null: not signed in. Throws LoginDownError */
+export function provedOf(req: Request): Proved | null {
+  const c = context()
+  const a = askedOfWeb(req)
+  const key = keyOf(a)
+  if (key === null) return null
+  if (c === testContext) return hold(c, a, proverForTests()!(a), Date.now())
+  if (key !== c.key) return null
+  if (c.failed) throw c.failed.err
+  return c.proved
+}
+
+/** Another credential in the same request (docker login's password). Throws LoginDownError */
+export async function proveAlso(a: Asked): Promise<Proved | null> {
+  const c = context()
+  const at = Date.now(), staled = c.staled
+  return hold(c, a, await ask(a), at, staled)
+}
+
+/** Keeps a proof the login service gave otherwise (grant.use) */
+export function keepProof(proof: string, principal: Principal): void {
+  const c = context()
+  c.held = [{ asked: null, principal, proof, at: Date.now() }, ...c.held.filter(h => !same(h.principal, principal))]
+}
+
+const refused = (why: string) => new ExecutorError(401, `proof: ${why}`)
+
+async function renew(h: Held, asked: Asked): Promise<void> {
+  const at = Date.now()
+  const out = await ask(asked)
+  if (!out.signedIn || !same(out.principal, h.principal)) throw refused('not signed in any more')
+  h.proof = out.proof
+  h.at = at
+  delete h.stale
+}
+
+/**
+ * The proof to send for this caller: the one held, or a new one when it is older than 45 s. Throws ExecutorError(401)
+ * when none fits. The role is not compared: a page may name a lower one than the proof says, and then filters what it
+ * gets back itself.
+ */
+export async function proofFor(p: Principal): Promise<string> {
+  const c = context()
+  for (;;) {
+    const h = c.held.find(x => same(x.principal, p))
+    if (!h) throw refused('none for this caller')
+    const age = Date.now() - h.at
+    if (!h.asked) {
+      // A second less: a proof's times are in whole seconds
+      if (age >= (PROOF_SECONDS - 1) * 1000) throw refused('expired')
+      return h.proof
+    }
+    if (!h.stale && age <= FRESH_MS) return h.proof
+    // Several calls of one request share the question; one that failed is dropped, so the next call asks again
+    await (h.renewing ??= renew(h, h.asked).finally(() => { delete h.renewing }))
+    // Around once more: staleProofs meanwhile has put another entry in this one's place
+  }
+}
+
+/** After tokens.addSandbox: the next proofFor asks again */
+export function staleProofs(): void {
+  const c = context()
+  c.staled++
+  // New entries: an answer already on its way is from before, and goes to the old one
+  c.held = c.held.map(h => h.asked ? { asked: h.asked, principal: h.principal, proof: h.proof, at: h.at, stale: true } : h)
+}
+
+/** The session's cookie, its idle time started again; null unless this request asked for that. For its own browser only */
+export function renewedCookie(req: Request): string | null {
+  const s = provedOf(req)?.session
+  return s?.value ? cookieHeader(SESSION_COOKIE, s.value, s.exp - Math.floor(Date.now() / 1000)) : null
+}
+
+/** A page was opened: its answer starts the session's idle time again. POST /me/active does that itself, once it has checked the origin */
+export function renewSession(req: Request, res: Response): void {
+  if (req.method !== 'GET' || setsSessionCookie(res.headers.getSetCookie())) return
+  let cookie: string | null
+  // The login service is down, and this page did not need it
+  try { cookie = renewedCookie(req) } catch { return }
+  // A Response.redirect() has immutable headers: that page is not opened, nothing to renew
+  if (cookie) try { res.headers.append('set-cookie', cookie) } catch { /* immutable */ }
+}
+
+const DOWN_PAGE = (text: string) => `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign-in is not available</title><link rel="stylesheet" href="/assets/style.css"></head><body class="login"><main class="card"><h1>Sign-in is not available</h1><p>${text}</p></main></body></html>`
+
+/** The request needed the login service, and it did not answer: a 503, a page where one was opened. False: another error */
+export function answerLoginDown(err: unknown, req: IncomingMessage, res: ServerResponse): boolean {
+  if (!(err instanceof LoginDownError) || res.headersSent) return false
+  const page = req.headers['sec-fetch-mode'] === 'navigate'
+  res.writeHead(err.status, { 'Content-Type': page ? 'text/html; charset=utf-8' : 'application/json', 'Cache-Control': 'no-store' })
+    .end(page ? DOWN_PAGE(err.message) : JSON.stringify({ error: err.message }))
+  return true
+}

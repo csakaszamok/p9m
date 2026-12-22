@@ -49,6 +49,8 @@ export const LOGIN_ONLY = [
 
 /** What the web may import of services/executor */
 export const DOORS = ['services/executor/index.ts', 'services/executor/ops.ts', 'services/executor/types.ts',
+  // The class of a refusal alone: the web refuses a caller without a proof as the executor would (login/context.ts)
+  'services/executor/errors.ts',
   // The web's own side: an old docker-compose.yml stops it, and the executor's audit events come into its log
   'services/executor/required.ts', 'services/executor/drain.ts']
 
