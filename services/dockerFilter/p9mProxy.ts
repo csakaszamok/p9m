@@ -15,7 +15,7 @@ import net from 'node:net'
 import type { Duplex } from 'node:stream'
 import {
   Refused, routeOf, checkCreate, checkPull, checkExec, checkRegistryExec, checkGatewayExec, sameWords, gatewayCommand, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin,
-  containerIsOurs, inOwnStack, volumeIsOurs, networkIsOurs, isEgressNet, takesGatewayCommands, mayExec, mayAttach, mayRename, mayCreateAs, mayConnect, RESTIC_CACHE, TRAEFIK_NET, REGISTRY_GC,
+  containerIsOurs, inOwnStack, volumeIsOurs, networkIsOurs, isEgressNet, takesGatewayCommands, mayExec, mayAttach, mayRename, mayCreateAs, mayConnect, checkTraefikJoin, RESTIC_CACHE, TRAEFIK_NET, REGISTRY_GC,
   type Host, type Labels, type Route,
 } from './p9mRules'
 import { dockerGet, type DockerAnswer } from './p9mHost'
@@ -153,6 +153,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     if ('answer' in joining) return joining
     if (!await containerIsOurs(joining.labels, o.host)) throw new Refused('whose', 'Container')
     if (!network || !mayConnect(joining.labels, joining.image, network)) throw new Refused('network', 'Container')
+    if (network.name === TRAEFIK_NET) kept = await checkTraefikJoin(kept, joining.labels, o.host)
     kept.Container = joining.id
   }
   return { url: to(path), body: Buffer.from(JSON.stringify(kept)), name: route.name }

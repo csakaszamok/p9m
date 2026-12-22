@@ -269,6 +269,8 @@ describe('sandbox service', () => {
       sandboxMeta({ name: 'p9m-alice', template: 't', status: 'running', container_id: 'abc', created_at: '' })
     ])
     await expect(createSandbox('alice-inner')).rejects.toThrow('conflicts with an existing sandbox')
+    // Its frps would answer for the cache the sandboxes pull images through
+    await expect(createSandbox('registry-cache')).rejects.toThrow("p9m-registry-cache is one of Purgatorium's own services")
   }, 60000)
 
   it('rejects a new name that an existing longer name would shadow (reverse direction)', async () => {

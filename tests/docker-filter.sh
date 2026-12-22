@@ -217,14 +217,14 @@ pass "Purgatorium creates and removes a plain helper container"
 # Two stand-ins for a sandbox's containers, by the labels compose writes (this script may run where no sandbox is):
 # commands run in the sandbox itself only, and nothing attaches to either
 probe_sandbox="p9m-filter-probe-$$"
-stand_in() { # stand_in <service> <name>
-  docker run -d --name "$2" --network none --label "com.docker.compose.project=$probe_sandbox" --label "com.docker.compose.service=$1" \
+stand_in() { # stand_in <service> <name> [network]
+  docker run -d --name "$2" --network "${3:-none}" --label "com.docker.compose.project=$probe_sandbox" --label "com.docker.compose.service=$1" \
     --label "com.docker.compose.project.working_dir=/opt/sandboxes/admin/$probe_sandbox" "$HELPER_IMAGE" sleep 300 >/dev/null || fail "cannot start the stand-in $2"
 }
 drop_stand_ins() { docker rm -f "$probe_sandbox" "$probe_sandbox-frps" >/dev/null 2>&1 || true; }
 trap drop_stand_ins EXIT
 stand_in sandbox "$probe_sandbox"
-stand_in frps "$probe_sandbox-frps"
+stand_in frps "$probe_sandbox-frps" bridge
 out=$(as_p9m POST "/containers/$probe_sandbox/exec" '{"Cmd":["true"]}')
 [ "$(status_of "$out")" = 201 ] || fail "Purgatorium cannot make a command in a sandbox: ${out:0:300}"
 pass "Purgatorium makes a command in a sandbox"
@@ -263,6 +263,19 @@ other_service=$(beside "admin/$probe_sandbox/Corefile" | sed 's/"com.docker.comp
 out=$(as_p9m POST "/containers/create?name=$probe_sandbox-extra" "$other_service")
 [ "$(status_of "$out")" = 403 ] && has "$out" 'a sandbox has only the containers' || fail "Purgatorium: a container no runtime has was not refused: ${out:0:300}"
 pass "Purgatorium: a sandbox's container that no runtime has is refused, with the reason"
+# What Traefik and Sablier read of it: that same container with a sandbox's Sablier labels passes, with a router it does not
+labelled() { beside "admin/$probe_sandbox/Corefile" | sed "s/\"Labels\":{/&$1,/"; } # labelled <more labels, as JSON>
+out=$(as_p9m POST "/containers/create?name=$probe_sandbox-dns" "$(labelled "\"sablier.enable\":\"true\",\"sablier.group\":\"$probe_sandbox\"")")
+[ "$(status_of "$out")" = 400 ] && has "$out" 'bind source path does not exist' || fail "Purgatorium: a sandbox's own Sablier labels did not get to Docker: ${out:0:300}"
+pass "Purgatorium: a sandbox's own Sablier labels pass the rules"
+not_its_shape "a router of its own on a sandbox's container" 'only the Traefik and Sablier labels' "$(labelled '"traefik.http.routers.x.rule":"PathPrefix(`\/`)"')"
+# Its names on traefik-net, where Purgatorium's services are
+out=$(as_p9m POST /networks/traefik-net/connect "{\"Container\":\"$probe_sandbox-frps\",\"EndpointConfig\":{\"Aliases\":[\"p9m-registry-cache\"]}}")
+[ "$(status_of "$out")" = 403 ] && has "$out" 'on traefik-net a sandbox has only its own names' || fail "Purgatorium: a sandbox's frps under the registry cache's name was not refused: ${out:0:300}"
+pass "Purgatorium: a sandbox's frps under the registry cache's name is refused, with the reason"
+out=$(as_p9m POST /networks/traefik-net/connect "{\"Container\":\"$probe_sandbox-frps\",\"EndpointConfig\":{\"Aliases\":[\"frps\",\"$probe_sandbox\"]}}")
+[ "$(status_of "$out")" = 200 ] || fail "Purgatorium: a sandbox's frps cannot join traefik-net under its own names: ${out:0:300}"
+pass "Purgatorium: a sandbox's frps joins traefik-net under its own names"
 p9m_refused "disconnecting a sandbox from a network" POST /networks/traefik-net/disconnect "{\"Container\":\"$probe_sandbox\"}"
 drop_stand_ins
 trap - EXIT

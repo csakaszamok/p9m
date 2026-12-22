@@ -10,6 +10,7 @@ import path from 'node:path'
 import { runtimeServices } from './images'
 import { ownFoldersOf } from './ownFolders'
 import { containerIsOurs, hostPath, type Host, type Labels } from './p9mRules'
+import { ownHosts } from '../uiHost'
 import { SYS_ADMIN_PROFILE } from '../helperCommands'
 
 export type DockerAnswer = { status: number; body: unknown }
@@ -178,6 +179,7 @@ export function dockerHost(o: HostOptions): Host {
       }
       return 'ok'
     },
+    ownHosts: ownHosts(o.env),
     mountRoots: mountRootsOf(o.env.HOST_MOUNT_ROOTS),
     ownFolders: () => cached('own folders', async () => {
       const filters = encodeURIComponent(JSON.stringify({ label: [`${PROJECT}=${(await own()).project}`] }))

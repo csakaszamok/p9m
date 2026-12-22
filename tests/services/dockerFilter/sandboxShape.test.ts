@@ -91,9 +91,9 @@ describe('what is not the shape of a runtime is refused', () => {
     ['frps on sysbox', 'sysbox', 'frps', b => { b.HostConfig.Runtime = 'sysbox-runc' }, `${RUNTIME_RULE}: HostConfig.Runtime`],
     ['a sandbox image as frps', 'qemu', 'frps', b => { b.Image = 'ghcr.io/csakaszamok/foxglove:0.15.0-qemu' }, `${IMAGE_RULE}: Image`],
     ["socat's image as the sandbox", 'sysbox', 'sandbox', b => { b.Image = 'ghcr.io/csakaszamok/socat:1.8.1.3' }, `${IMAGE_RULE}: Image`],
-    ['a service no runtime has', 'sysbox', 'socat', b => { b.Labels['com.docker.compose.service'] = 'other' }, `${SERVICE_RULE}: Labels.com.docker.compose.service`],
-    ['no service', 'sysbox', 'socat', b => { delete b.Labels['com.docker.compose.service'] }, `${SERVICE_RULE}: Labels.com.docker.compose.service`],
-    ['the service of another kind of object', 'sysbox', 'socat', b => { b.Labels['com.docker.compose.service'] = 'constructor' }, `${SERVICE_RULE}: Labels.com.docker.compose.service`],
+    ['a service no runtime has', 'kata', 'dns', b => { b.Labels['com.docker.compose.service'] = 'other' }, `${SERVICE_RULE}: Labels.com.docker.compose.service`],
+    ['no service', 'kata', 'dns', b => { delete b.Labels['com.docker.compose.service'] }, `${SERVICE_RULE}: Labels.com.docker.compose.service`],
+    ['the service of another kind of object', 'kata', 'dns', b => { b.Labels['com.docker.compose.service'] = 'constructor' }, `${SERVICE_RULE}: Labels.com.docker.compose.service`],
 
     ['a command for the sandbox', 'sysbox', 'sandbox', b => { b.Cmd = ['sh'] }, `${COMMAND_RULE}: Cmd`],
     ['an entrypoint for the sandbox', 'qemu', 'sandbox', b => { b.Entrypoint = ['sh'] }, `${COMMAND_RULE}: Entrypoint`],

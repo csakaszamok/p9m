@@ -13,6 +13,7 @@ import { DROPPED_READ, EGRESS_IMAGE, gatewayCommand } from '../egress/image'
 import { CLONE_IMAGE, helperImageAllowed, OWN_IMAGE_KINDS, pullAllowed, RESTIC_IMAGE, sandboxImageAllowed, type RuntimeService } from './images'
 import { hostPath, ownFolderHit, type OwnFolder } from './ownFolders'
 import { isEmpty, isObj, PROJECT, Refused, SERVICE, type Labels, type Obj } from './refused'
+import { ALIAS_RULE, checkRoutingLabels, checkTraefikEndpoint, traefikAliases } from './sandboxLabels'
 import { checkSandboxShape } from './sandboxShape'
 import { isHelperCommand, isHelperEnv, isHelperTarget, REPOSITORY_FOLDER, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
@@ -30,6 +31,8 @@ export interface Host {
   hostSandboxesDir(): Promise<string | null>
   /** 'ok': inside opt/sandboxes with no symlink on the way (a part that does not exist yet is fine, unless mustExist). */
   sandboxPath(hostPath: string, hostSandboxesDir: string, mustExist?: boolean): 'ok' | 'symlink' | 'unreadable' | 'missing'
+  /** Purgatorium's own addresses (services/uiHost.ts), which no sandbox's router may take. */
+  ownHosts: string[]
   /** HOST_MOUNT_ROOTS, cleaned; never "/". */
   mountRoots: string[]
   /** The host folders with Purgatorium's own files (ownFolders.ts), none of which a mount root opens. */
@@ -197,7 +200,7 @@ export function mayCreateAs(labels: Labels, names: string[]): boolean {
  */
 export const mayConnect = (labels: Labels, image: unknown, network: { name: string; labels: Labels }): boolean =>
   labels[PROJECT] !== undefined && labels[HELPER] === undefined && !takesGatewayCommands(labels, image) &&
-  (network.name === TRAEFIK_NET || network.labels[PROJECT] === labels[PROJECT])
+  (network.name === TRAEFIK_NET ? traefikAliases(labels) !== null : network.labels[PROJECT] === labels[PROJECT])
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Reading an object field by field
@@ -312,13 +315,14 @@ async function allowedNetwork(name: unknown, host: Host, at: string, traefik: bo
   if (!egress && !await networkIsOurs(network.labels, host)) throw new Refused('network', at)
 }
 
-/** A container's networks (NetworkingConfig.EndpointsConfig), each where it may be. */
-const endpoints = (host: Host, gateway: Labels | null): Field => async (v, at) => {
+/** A container's networks (NetworkingConfig.EndpointsConfig), each where it may be, by its labels. */
+const endpoints = (host: Host, labels: Labels, gateway: boolean): Field => async (v, at) => {
   if (isEmpty(v)) return undefined
   if (!isObj(v)) throw new Refused('shape', at)
   const out: Obj = {}
   for (const [name, endpoint] of Object.entries(v)) {
-    await allowedNetwork(name, host, `${at}.${name}`, true, gateway)
+    await allowedNetwork(name, host, `${at}.${name}`, true, gateway ? labels : null)
+    if (name === TRAEFIK_NET) { out[name] = checkTraefikEndpoint(endpoint, labels, await host.ownProject(), `${at}.${name}`); continue }
     out[name] = isEmpty(endpoint) ? {} : await read(endpoint, ENDPOINT, `${at}.${name}`)
   }
   return out
@@ -376,7 +380,7 @@ async function checkGatewayCreate(body: Obj, labels: Labels, host: Host): Promis
       // Compose sends [0, 0]; a size only matters to a terminal, which it has none of
       ConsoleSize: (v, at) => { if (Array.isArray(v) && v.every(n => n === 0)) return undefined; if (!isEmpty(v)) throw new Refused('value', at); return undefined },
     }),
-    NetworkingConfig: object({ EndpointsConfig: endpoints(host, labels) }),
+    NetworkingConfig: object({ EndpointsConfig: endpoints(host, labels, true) }),
   }, '')
   // What its shape needs, there and not only allowed
   if (kept.Env === undefined) throw new Refused('gateway', 'Env')
@@ -561,7 +565,10 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
   const runtime = typeof hostConfig.Runtime === 'string' ? hostConfig.Runtime : ''
   const kata = runtime === 'kata'
   const image = body.Image
-  if (isGateway(labels, image)) return checkGatewayCreate(body, labels, host)
+  if (isGateway(labels, image)) {
+    checkRoutingLabels(labels, host.sandboxPrefix, host.ownHosts)
+    return checkGatewayCreate(body, labels, host)
+  }
   const sysAdminHelper = helper !== null && SYS_ADMIN_HELPERS[helper] !== undefined && SYS_ADMIN_HELPERS[helper] === image
   const sysAdmin = sysAdminHelper && !isEmpty(hostConfig.CapAdd)
   let profiled = false
@@ -651,7 +658,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
     // Anonymous volumes: container paths only
     Volumes: (v, at) => { if (isEmpty(v)) return undefined; if (!isObj(v) || Object.values(v).some(x => !isEmpty(x))) throw new Refused('shape', at); return v },
     HostConfig: object(hostSpec),
-    NetworkingConfig: object({ EndpointsConfig: endpoints(host, null) }),
+    NetworkingConfig: object({ EndpointsConfig: endpoints(host, labels, false) }),
   }, '')
   // Without it SYS_ADMIN is a way to mount the host's disks
   if (sysAdmin && !profiled) throw new Refused('security option', 'HostConfig.SecurityOpt')
@@ -659,7 +666,10 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
   // An empty list is not "none": Docker would run the command's first word instead of the image's entrypoint
   if (isEmpty(kept.Entrypoint)) delete kept.Entrypoint
   await allowedImage(image, helper, labels, host)
+  // Docker's DNS answers for a container's host name too, on every network it is on
+  for (const field of ['Hostname', 'Domainname']) if (helper === null && !isEmpty(kept[field])) throw new Refused(ALIAS_RULE, field)
   if (helper === null) checkSandboxShape(kept, labels, host.runtimeServices, bind => parseBind(bind)?.target)
+  checkRoutingLabels(labels, host.sandboxPrefix, host.ownHosts)
   return kept
 }
 
@@ -801,6 +811,10 @@ export async function checkNetworkCreate(body: unknown, host: Host): Promise<Obj
 /** The body of a network connect: which container, and how it joins. */
 export const checkNetworkJoin = (body: unknown): Promise<Obj> =>
   read(body, { Container: any, EndpointConfig: object(ENDPOINT) }, '')
+
+/** How it joins traefik-net, once Docker said whose container it is: as at its create */
+export const checkTraefikJoin = async (kept: Obj, labels: Labels, host: Host): Promise<Obj> =>
+  ({ ...kept, EndpointConfig: checkTraefikEndpoint(kept.EndpointConfig, labels, await host.ownProject(), 'EndpointConfig') })
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The calls

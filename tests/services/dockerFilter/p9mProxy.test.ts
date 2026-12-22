@@ -1,3 +1,4 @@
+import { ALIAS_RULE } from '../../../services/dockerFilter/sandboxLabels'
 import { describe, it, expect, afterEach } from 'vitest'
 import http from 'node:http'
 import net from 'node:net'
@@ -106,7 +107,7 @@ async function fakeDocker(upgrade?: Upgrade) {
 function fakeHost(): Host {
   return {
     ownProject: async () => 'p9m',
-    sandboxPrefix: 'p9m-', sandboxesDir: '/opt/sandboxes',
+    sandboxPrefix: 'p9m-', ownHosts: [], sandboxesDir: '/opt/sandboxes',
     hostSandboxesDir: async () => '/srv/p9m/opt/sandboxes',
     sandboxPath: () => 'ok',
     mountRoots: [],
@@ -388,8 +389,8 @@ describe('p9m socket: whose container, volume, network', () => {
     const docker = await fakeDocker()
     const f = await filter(docker)
     for (const [network, id, Container, containerId] of [['traefik-net', '8', 'p9m-abc-frps', '02'], ['p9m-abc_default', '9', 'p9m-abc-socat', '03']]) {
-      expect((await call(f.at, 'POST', `/networks/${network}/connect`, { Container, EndpointConfig: { Aliases: ['x'], Links: null } })).status).toBe(200)
-      expect(docker.seen.splice(0).map(s => `${s.method} ${s.url} ${s.body}`)).toEqual([`POST /networks/${ID(id)}/connect ${JSON.stringify({ Container: ID(containerId), EndpointConfig: { Aliases: ['x'] } })}`])
+      expect((await call(f.at, 'POST', `/networks/${network}/connect`, { Container, EndpointConfig: { Aliases: [Container], IPAMConfig: null, Links: null } })).status).toBe(200)
+      expect(docker.seen.splice(0).map(s => `${s.method} ${s.url} ${s.body}`)).toEqual([`POST /networks/${ID(id)}/connect ${JSON.stringify({ Container: ID(containerId), EndpointConfig: { Aliases: [Container] } })}`])
     }
     for (const [network, body, why] of [
       ['egress-net', { Container: 'p9m-abc' }, 'Container (rule: network)'], ['egress-net', { Container: 'p9m-abc-egress' }, 'Container (rule: network)'],
@@ -401,6 +402,9 @@ describe('p9m socket: whose container, volume, network', () => {
       const res = await call(f.at, 'POST', `/networks/${network}/connect`, body)
       expect([res.status, JSON.parse(res.body).message], `${network} ${JSON.stringify(body)}`).toEqual([403, `docker-filter: refused: ${why}`])
     }
+    // Its names on traefik-net are its own, as at its create
+    const taken = await call(f.at, 'POST', '/networks/traefik-net/connect', { Container: 'p9m-abc-frps', EndpointConfig: { Aliases: ['p9m-registry-cache'] } })
+    expect([taken.status, JSON.parse(taken.body).message]).toEqual([403, `docker-filter: refused: EndpointConfig.Aliases (rule: ${ALIAS_RULE})`])
     expect(docker.seen).toEqual([])
   })
 
@@ -913,6 +917,8 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     const other = dockerHost({ upstream, env: { SANDBOX_PREFIX: 'box' }, sandboxesMount: dir, self: () => 'self' })
     expect(await other.isSandboxProject('p9m-leftover')).toBe(false)
     expect(await other.isSandboxProject('box-leftover')).toBe(true)
+    expect(other.sandboxPrefix).toBe('box-')
+    expect(dockerHost({ upstream, env: { HOST_DOMAIN: 'Example.com', USER_HOST: 'off', UI_HOST: 'console.example.com' }, sandboxesMount: dir, self: () => 'self' }).ownHosts).toEqual(['console.example.com', 'registry.example.com', 'hub.example.com'])
     expect(await other.isSandboxProject('p9m-abc')).toBe(false)     // its folder does not help
     expect(await dockerHost({ upstream, env: { SANDBOX_PREFIX: '' }, sandboxesMount: dir, self: () => 'self' }).isSandboxProject('p9m-abc')).toBe(true)
   })

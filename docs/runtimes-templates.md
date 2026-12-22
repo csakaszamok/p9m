@@ -90,6 +90,7 @@ Name it in `.env` (`ALLOWED_RUNTIMES=sysbox,sysbox-vm,my-runtime`), then `docker
 - **Names:** `container_name` is `${name}` for the `sandbox` service and `${name}-<service>` for the others, or left out.
 - **Services:** `sandbox`, `frps`, `socat` and `dns`, no other.
 - **Commands:** `sandbox` has no `command`, `entrypoint`, `user`, `working_dir` or `healthcheck` (put them into its image); the others have exactly those of the shipped files.
+- **Labels and names:** every `traefik.*` and `sablier.*` label exactly as in the shipped files, those of the router all of them and on `socat` only; labels of your own under other names are free. Only `frps` and `socat` are on `traefik-net`, with no alias but `${name}` for `frps`. No `hostname`.
 - **OCI runtime:** the `runtime:` beside the image in the file (`runc` without one). `frps`, `socat` and `dns` have none. A sandbox made with an earlier version of the image runs on it too; when the files of one repository name several OCI runtimes, end the tag as the shipped ones do (`1.2.0-sysbox`, `-sysbox-vm`, `-kata`, `-qemu`).
 - **Mounts on `runc`:** a `sandbox` service without a `runtime:` mounts only below `/vm/rootfs/`; `frps` and `dns` mount only their settings file, `socat` nothing.
 - **Volumes and networks:** without a `name:` of their own (Docker Compose then calls them `<sandbox>_<name>`), or with one that begins with `${name}_`. One that is there already under another name can still be used.

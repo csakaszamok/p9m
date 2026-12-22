@@ -67,6 +67,10 @@ function recorded(): Recorded[] {
 function restored(recorded: Record<string, unknown>): Record<string, unknown> {
   // A base being made: the recording masks its random name
   const body = JSON.parse(JSON.stringify(recorded).replaceAll('/.tmp-HEX', '/.tmp-0123456789ab')) as Record<string, unknown>
+  // Its labels' values too: those Traefik and Sablier read, as the runtimes have them now
+  const labelled = body.Labels as Labels | undefined
+  const now = made[labelled?.['com.docker.compose.service'] ?? '']?.Labels ?? { 'sablier.enable': 'true', 'sablier.group': SANDBOX }
+  for (const key of Object.keys(labelled ?? {})) if (/^(traefik|sablier)/.test(key)) labelled![key] = now[key]
   const remote = !JSON.stringify([body.HostConfig ?? null]).includes('"/repo"')
   const value = (name: string) => (name === 'RESTIC_REPOSITORY' ? (remote ? 's3:s3.example.com/bucket' : '/repo') : GATEWAY_VALUES.includes(name) ? '10.213.0.2' : 'x')
   const env = Array.isArray(body.Env) ? (body.Env as string[]).map(name => `${name}=${value(name)}`) : body.Env
@@ -1207,6 +1211,8 @@ describe('p9m rules: which container a command, an attach and a rename are for',
     const own = { name: 'p9m-X_default', labels: { 'com.docker.compose.project': 'p9m-X' } }, traefik = { name: 'traefik-net', labels: {} }
     for (const network of [own, traefik]) {
       expect(mayConnect(of('frps'), 'x', network)).toBe(true)
+      expect(mayConnect(of('socat'), 'x', network)).toBe(true)
+      expect(mayConnect(of('dns'), 'x', network), 'only frps and socat are on traefik-net').toBe(network === own)
       for (const [labels, image] of [[of('sandbox'), EGRESS_IMAGE], [of(GATEWAY_SERVICE), 'x'], [{ 'p9m.helper': 'restic' }, 'x'], [of('frps', { 'p9m.helper': 'restic' }), 'x']] as [Labels, string][]) expect(mayConnect(labels, image, network)).toBe(false)
     }
     expect(mayConnect(of('frps'), 'x', { name: 'p9m-Y_default', labels: { 'com.docker.compose.project': 'p9m-Y' } })).toBe(false)

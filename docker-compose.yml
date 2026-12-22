@@ -515,6 +515,11 @@ services:
       BACKUP_REPOSITORY: ${BACKUP_REPOSITORY:-}
       SANDBOX_SUBNET_POOL: ${SANDBOX_SUBNET_POOL:-}
       HOST_SANDBOXES_DIR: ${HOST_SANDBOXES_DIR:-}
+      # As p9m gets them: Purgatorium's own addresses, which no sandbox's router may take
+      HOST_DOMAIN: ${HOST_DOMAIN:-lvh.me}
+      UI_HOST: ${UI_HOST:-}
+      USER_HOST: ${USER_HOST:-sbx.${HOST_DOMAIN:-lvh.me}}
+      HUB_HOST: ${HUB_HOST:-}
     network_mode: none
     read_only: true
     # tsx keeps its compile cache there

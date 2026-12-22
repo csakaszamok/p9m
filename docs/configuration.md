@@ -71,5 +71,5 @@ The settings are all in `.env`; `docker-compose.yml` passes each service only th
 
 - **`p9m`** (the web service) gets every setting above but the backup settings (`BACKUP_*`), `DOCKER_RULES` and `HOST_SANDBOXES_DIR`. Only it has `ADMIN_TOKEN`, `SESSION_SECRET`, `ADMIN_PASSWORD`, `OIDC_CLIENT_SECRET`, `APP_ACCESS_SECRET` and `AUDIT_SYSLOG`.
 - **`p9m-executor`** gets what it needs to create, start, limit and back up sandboxes: the runtime, template, resource, sleep, quota and address settings (the same values as the web's), `SANDBOX_PREFIX`, `HOST_MOUNT_ROOTS`, `SANDBOX_SUBNET_POOL`, the egress settings, `OIDC_ADMIN_EMAILS`, `AUDIT_LOG` and `AUDIT_KEEP`, and only it has the backup settings and `BACKUP_PASSWORD`. It has none of the web's secrets.
-- **`docker-filter`** gets `DOCKER_RULES`, `SANDBOX_PREFIX`, `HOST_MOUNT_ROOTS`, `BACKUP_REPOSITORY`, `SANDBOX_SUBNET_POOL` and `HOST_SANDBOXES_DIR`.
+- **`docker-filter`** gets `DOCKER_RULES`, `SANDBOX_PREFIX`, `HOST_MOUNT_ROOTS`, `BACKUP_REPOSITORY`, `SANDBOX_SUBNET_POOL`, `HOST_SANDBOXES_DIR`, and Purgatorium's own addresses (`HOST_DOMAIN`, `UI_HOST`, `USER_HOST`, `HUB_HOST`).
 - **`WEB_USER`** is the user of the `p9m` container itself, and goes to `p9m-web-data`, which gives the web its files before it starts.
