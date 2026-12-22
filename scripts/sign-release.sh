@@ -4,6 +4,8 @@
 #   scripts/sign-release.sh image <name> <sha256:digest> [<file>]  sign an image; its SBOM into the file
 #   scripts/sign-release.sh tag   <name> <sha256:digest> <tag>...  give the signed image its tags (name:tag)
 #   scripts/sign-release.sh files <dir>                           SHA256SUMS of a folder's files, its signature, provenance
+#   scripts/sign-release.sh sbom  <name:tag> <file>               the SBOM of an image that is out, if it has one
+#   scripts/sign-release.sh check-image <name> <sha256:digest> | check-files <dir>   the checks alone
 # DRY_RUN=true signs with a key made on the spot and sends nothing to Sigstore's public log.
 # Needs docker with buildx, and jq.
 set -euo pipefail
@@ -39,15 +41,23 @@ else
     --certificate-github-workflow-sha "$GITHUB_SHA")
 fi
 
+image_sbom() {
+  docker buildx imagetools inspect "$1" --format '{{json .SBOM.SPDX}}' > "$2" \
+    && jq -e '((.spdxVersion // "") | startswith("SPDX-")) and (.packages | length > 0)' "$2" >/dev/null && return
+  rm -f "$2"
+  return 1
+}
+
+check_image() { cosign verify "${check[@]}" "$1@$2" >/dev/null; }
+
 sign_image() {
   local name=$1 digest=$2 sbom=${3:-$work/sbom.json}
   # Both are in the image's index, so the signature on its digest covers them
-  docker buildx imagetools inspect "$name@$digest" --format '{{json .SBOM.SPDX}}' > "$sbom"
-  jq -e '(.spdxVersion | startswith("SPDX-")) and (.packages | length > 0)' "$sbom" >/dev/null || { echo "$name@$digest has no SBOM" >&2; exit 1; }
+  image_sbom "$name@$digest" "$sbom" || { echo "$name@$digest has no SBOM" >&2; exit 1; }
   docker buildx imagetools inspect "$name@$digest" --format '{{json .Provenance.SLSA}}' \
     | jq -e '.buildDefinition and .runDetails' >/dev/null || { echo "$name@$digest has no provenance" >&2; exit 1; }
   cosign sign "${sign[@]}" "$name@$digest"
-  cosign verify "${check[@]}" "$name@$digest" >/dev/null
+  check_image "$name" "$digest"
   echo "signed: $name@$digest"
 }
 
@@ -63,10 +73,9 @@ tag_image() {
 
 sign_files() {
   cd "$1"
-  local files=(*) f
+  local files=(*)
   sha256sum "${files[@]}" > SHA256SUMS
   cosign sign-blob "${sign[@]}" --bundle SHA256SUMS.sigstore.json SHA256SUMS >/dev/null
-  cosign verify-blob "${check[@]}" --bundle SHA256SUMS.sigstore.json SHA256SUMS
   # SLSA provenance v1 of the files, in the form GitHub's own attestations have
   jq -Rn --arg repo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --arg ref "$GITHUB_REF" --arg sha "$GITHUB_SHA" \
     --arg wf "$GITHUB_WORKFLOW_REF" --arg event "$GITHUB_EVENT_NAME" --arg run "$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" '
@@ -83,9 +92,17 @@ sign_files() {
         runDetails: {builder: {id: "https://github.com/\($wf)"}, metadata: {invocationId: "\($repo)/actions/runs/\($run)"}}
       } }' SHA256SUMS > "$work/statement.json"
   cosign attest-blob "${sign[@]}" --statement "$work/statement.json" --bundle provenance.sigstore.json >/dev/null
-  for f in "${files[@]}"; do
-    cosign verify-blob-attestation "${check[@]}" --type slsaprovenance1 --bundle provenance.sigstore.json "$f"
-  done
+  check_files .
+}
+
+check_files() {
+  cd "$1"
+  local f
+  cosign verify-blob "${check[@]}" --bundle SHA256SUMS.sigstore.json SHA256SUMS
+  sha256sum --check --strict SHA256SUMS
+  while read -r _ f; do
+    cosign verify-blob-attestation "${check[@]}" --type slsaprovenance1 --bundle provenance.sigstore.json "${f#\*}"
+  done < SHA256SUMS
 }
 
 cmd=${1:-}
@@ -94,5 +111,8 @@ case "$cmd" in
   image) sign_image "$@" ;;
   tag) tag_image "$@" ;;
   files) sign_files "$@" ;;
-  *) sed -n '2,8p' "$0" >&2; exit 2 ;;
+  sbom) image_sbom "$@" ;;
+  check-image) check_image "$@" ;;
+  check-files) check_files "$@" ;;
+  *) sed -n '2,10p' "$0" >&2; exit 2 ;;
 esac

@@ -5,8 +5,10 @@ import { pathToFileURL } from 'node:url'
 
 /** Cannot change how a sandbox runs: documentation, the web UI's pages, unit tests, what only the repository uses */
 const NONE = [/^docs\//, /\.md$/, /^mkdocs\.yml$/, /^ui\//, /^services\/ui\//, /^tests\/.*\.test\.ts$/, /^plugins\//, /^sablier-themes\//,
-  /^error-pages\//, /^\.github\/(?!workflows\/(sysbox|kata|qemu)\.yml$|actions\/)/, /^\.(git|docker)ignore$/, /^\.gitattributes$/, /^(LICENSE|NOTICE|glama\.json|server\.json|vitest\.config\.ts|tsconfig\.json)$/,
-  /^tests\/e2e-pick\.mjs$/]
+  /^error-pages\//, /^\.github\/(?!workflows\/(sysbox|kata|qemu)\.yml$|actions\/(?!release-))/, /^\.(git|docker)ignore$/, /^\.gitattributes$/, /^(LICENSE|NOTICE|glama\.json|server\.json|vitest\.config\.ts|tsconfig\.json)$/,
+  /^tests\/e2e-pick\.mjs$/,
+  // The releases' own: tried by release.yml's dry run
+  /^(scripts|tests)\/sign-release\.sh$/, /^scripts\/release-state\.sh$/]
 
 /** Files with a script of their own, run besides egress.sh */
 const OWN = [

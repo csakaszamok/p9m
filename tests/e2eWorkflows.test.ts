@@ -145,6 +145,10 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
   it('nothing for documentation, the web UI and unit tests', () => {
     expect(runs('docs/egress.md', 'README.md', 'CHANGELOG.md', 'ui/egress.js', 'services/ui/egressPage.ts', 'tests/ui/egress.test.ts', '.github/workflows/ci.yml', '')).toEqual([])
   })
+  it("nothing for the releases' signing, which has its dry run; another action of ours does", () => {
+    expect(runs('.github/actions/release-images/action.yml', 'scripts/sign-release.sh', 'scripts/release-state.sh', 'tests/sign-release.sh')).toEqual([])
+    expect(runs('.github/actions/kata-stack/action.yml')).toEqual(['sysbox.yml egress.sh'])
+  })
   it('egress.sh on sysbox for the rest, one it does not know included', () => {
     for (const f of ['services/quota.ts', 'routes/logout/POST.ts', 'server.ts', 'package-lock.json', 'something-new.ts']) expect(runs(f, 'ui/app.js'), f).toEqual(['sysbox.yml egress.sh'])
   })

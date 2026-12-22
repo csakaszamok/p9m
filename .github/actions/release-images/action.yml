@@ -1,0 +1,155 @@
+name: The release's images
+description: >-
+  Builds the images of a release, signs them and only then gives them their tags (.github/workflows/release.yml, for the
+  release and for its dry run alike: DRY_RUN in the environment says which). Their SBOMs become the artifact "sboms".
+  Needs a checkout, and SBOM and PROVENANCE in the environment.
+
+inputs:
+  registry:
+    description: Where the images go, ghcr.io or the runner's own registry
+    required: true
+  tag:
+    description: The release's tag, vX.Y.Z
+    required: true
+  github-token:
+    description: For ghcr.io, and to ask whether the release is out
+    required: true
+  dockerhub-username:
+    description: Docker Hub user, for the higher pull limit (skipped when the token is empty)
+    required: false
+    default: ''
+  dockerhub-token:
+    description: Docker Hub token (empty, e.g. a pull request from a fork, skips the login)
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    # A job run again alone: once the release is out its images stay as they are
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        TAG: ${{ inputs.tag }}
+      run: bash scripts/release-state.sh "$TAG" --unreleased
+    - name: A registry on the runner, for a dry run
+      if: env.DRY_RUN == 'true'
+      shell: bash
+      run: docker run -d -p 127.0.0.1:5000:5000 ghcr.io/csakaszamok/registry:3.1.2
+    # Docker Hub's pull limit for anonymous pulls is shared by GitHub's runners (429 on the base image);
+    # logged in it is far higher. Skipped without the secret (e.g. a pull request from a fork).
+    - name: Log in to Docker Hub
+      if: inputs.dockerhub-token != ''
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        username: ${{ inputs.dockerhub-username }}
+        password: ${{ inputs.dockerhub-token }}
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      with:
+        # The builder reaches the runner's own registry
+        driver-opts: ${{ env.DRY_RUN == 'true' && 'network=host' || '' }}
+    - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      if: env.DRY_RUN == 'false'
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ inputs.github-token }}
+    - id: meta
+      uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+      with:
+        images: ${{ inputs.registry }}/${{ github.repository }}
+        # For the labels only: which tags it gets is asked just before it gets them (scripts/release-state.sh)
+        tags: type=semver,pattern={{version}},value=${{ inputs.tag }}
+    - id: p9m
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        # By its digest only: the tags come after the signature
+        outputs: type=image,name=${{ inputs.registry }}/${{ github.repository }},push-by-digest=true,name-canonical=true,push=true
+        sbom: ${{ env.SBOM }}
+        provenance: ${{ env.PROVENANCE }}
+        labels: ${{ steps.meta.outputs.labels }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+
+    # The claude-code-minimal and claude-code-ecc templates' images are not here: claude-code-images.yml refreshes
+    # them weekly, when a new Claude Code is out
+    # The claude-code-ssh image (the Claude desktop app's sessions in a sandbox), with the same tags: Purgatorium pulls
+    # it by its own minor release (services/claudeCode.ts)
+    - id: meta-claude-ssh
+      uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+      with:
+        images: ${{ inputs.registry }}/${{ github.repository_owner }}/p9m-claude-code-ssh
+        tags: type=semver,pattern={{version}},value=${{ inputs.tag }}
+    - id: claude-ssh
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: images/claude-code-ssh
+        # By its digest only: the tags come after the signature
+        outputs: type=image,name=${{ inputs.registry }}/${{ github.repository_owner }}/p9m-claude-code-ssh,push-by-digest=true,name-canonical=true,push=true
+        sbom: ${{ env.SBOM }}
+        provenance: ${{ env.PROVENANCE }}
+        labels: ${{ steps.meta-claude-ssh.outputs.labels }}
+    # The egress gateway's image goes by its own version (images/egress/VERSION, named in services/egress/image.ts):
+    # pushed once, when that tag is new, so a sandbox's gateway never changes under it
+    - id: egress
+      env:
+        IMAGE: ${{ inputs.registry }}/${{ github.repository_owner }}/p9m-egress
+      shell: bash
+      run: |
+        v=$(cat images/egress/VERSION)
+        echo "tag=$IMAGE:$v" >> "$GITHUB_OUTPUT"
+        if out=$(docker buildx imagetools inspect "$IMAGE:$v" 2>&1); then
+          echo "push=false" >> "$GITHUB_OUTPUT"
+        # ghcr.io may say "denied" for a package that is not there yet; without the right to push, the push fails too
+        elif echo "$out" | grep -Eqi 'not found|unknown|denied|403'; then
+          echo "push=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "$out"; exit 1
+        fi
+    - id: egress-build
+      if: steps.egress.outputs.push == 'true'
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: images/egress
+        # By its digest only: the tags come after the signature
+        outputs: type=image,name=${{ inputs.registry }}/${{ github.repository_owner }}/p9m-egress,push-by-digest=true,name-canonical=true,push=true
+        sbom: ${{ env.SBOM }}
+        provenance: ${{ env.PROVENANCE }}
+
+    # All of them signed before the first gets a tag
+    - name: Sign the images, then tag them
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        TAG: ${{ inputs.tag }}
+        P9M: ${{ inputs.registry }}/${{ github.repository }}
+        P9M_DIGEST: ${{ steps.p9m.outputs.digest }}
+        CLAUDE_SSH: ${{ inputs.registry }}/${{ github.repository_owner }}/p9m-claude-code-ssh
+        CLAUDE_SSH_DIGEST: ${{ steps.claude-ssh.outputs.digest }}
+        EGRESS: ${{ inputs.registry }}/${{ github.repository_owner }}/p9m-egress
+        # Empty when this version of it is out already
+        EGRESS_DIGEST: ${{ steps.egress-build.outputs.digest }}
+        EGRESS_TAG: ${{ steps.egress.outputs.tag }}
+      run: |
+        mkdir sboms
+        sign() { bash scripts/sign-release.sh "$@"; }
+        sign image "$P9M" "$P9M_DIGEST" sboms/p9m.spdx.json
+        sign image "$CLAUDE_SSH" "$CLAUDE_SSH_DIGEST" sboms/p9m-claude-code-ssh.spdx.json
+        if [ -n "$EGRESS_DIGEST" ]; then
+          sign image "$EGRESS" "$EGRESS_DIGEST" sboms/p9m-egress.spdx.json
+        else
+          # One from before the signed releases has none
+          sign sbom "$EGRESS_TAG" sboms/p9m-egress.spdx.json || echo "$EGRESS_TAG has no SBOM"
+        fi
+        # Which tags they get, as things are now: a newer version may have come out since this run began
+        state=$(bash scripts/release-state.sh "$TAG" --unreleased)
+        read -ra names <<<"$(sed -n 's/^image_tags=//p' <<<"$state")"
+        if [ -n "$EGRESS_DIGEST" ]; then sign tag "$EGRESS" "$EGRESS_DIGEST" "$EGRESS_TAG"; fi
+        sign tag "$CLAUDE_SSH" "$CLAUDE_SSH_DIGEST" "${names[@]/#/$CLAUDE_SSH:}"
+        sign tag "$P9M" "$P9M_DIGEST" "${names[@]/#/$P9M:}"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: sboms
+        path: sboms/
+        overwrite: true

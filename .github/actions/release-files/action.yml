@@ -1,0 +1,38 @@
+name: The release's files
+description: >-
+  Puts the files of a release into dist/, with the SBOMs of this run's images, their SHA256SUMS, its signature and the
+  files' provenance (.github/workflows/release.yml, for the release and for its dry run alike). Needs a checkout.
+
+inputs:
+  tag:
+    description: The release's tag, vX.Y.Z
+    required: true
+  github-token:
+    description: To download this run's artifact "sboms" (actions read)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # A job run again alone: once the release is out nothing of it is signed again
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        TAG: ${{ inputs.tag }}
+      run: bash scripts/release-state.sh "$TAG" --unreleased
+    - name: The release's files, signed
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        TAG: ${{ inputs.tag }}
+      run: |
+        # The install files of this release: the compose file, the scripts, and env.example (no leading dot in an asset name)
+        mkdir dist
+        cp docker-compose.yml check-host.sh scripts/install-kata.sh dist/
+        cp .env.example dist/env.example
+        sed "s/^P9M_RELEASE=.*/P9M_RELEASE=$TAG/" setup.sh > dist/setup.sh
+        grep -q "^P9M_RELEASE=$TAG\$" dist/setup.sh
+        # and what is in its images
+        gh run download "$GITHUB_RUN_ID" --name sboms --dir dist
+        bash scripts/sign-release.sh files dist
+        ls -l dist

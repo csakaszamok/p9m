@@ -1,0 +1,50 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+// scripts/release-state.sh with a gh and a git that say what GitHub would
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-release-'))
+const script = path.join(__dirname, '../scripts/release-state.sh')
+
+beforeAll(() => {
+  fs.writeFileSync(path.join(dir, 'gh'), '#!/bin/sh\n[ -z "$GH_FAILS" ] || { echo "$GH_FAILS" >&2; exit 1; }\necho "$GH_DRAFT"\n', { mode: 0o755 })
+  fs.writeFileSync(path.join(dir, 'git'), '#!/bin/sh\nfor t in $TAGS; do printf "0123\\trefs/tags/%s\\n" "$t"; done\n', { mode: 0o755 })
+})
+afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
+
+const NONE = { GH_FAILS: 'release not found' }
+const TAGS = 'v0.9.0 v0.10.0 v0.10.1 v0.10.2-rc1 v0.2.10 v0.2.9 v0.20.0'
+function state(args: string[], env: Record<string, string>) {
+  const r = spawnSync('bash', [script, ...args], { encoding: 'utf8', env: { ...process.env, DRY_RUN: '', TAGS, PATH: `${dir}:${process.env.PATH}`, ...env } })
+  return r.status === 0 ? Object.fromEntries(r.stdout.trim().split('\n').map(l => l.split('='))) : r.stderr
+}
+
+describe('release-state.sh', () => {
+  it.each([
+    ['v0.20.0', '0.20.0 0.20 latest', 'true'],
+    ['v0.10.1', '0.10.1 0.10', 'false'],
+    // Run again after a newer one of its series came out: neither 0.10 nor latest goes back
+    ['v0.10.0', '0.10.0', 'false'],
+    ['v0.2.10', '0.2.10 0.2', 'false'],
+  ])('%s gets the tags %s', (tag, tags, latest) => {
+    expect(state([tag], NONE)).toEqual({ released: 'false', is_latest: latest, image_tags: tags })
+  })
+
+  it('stops for a release that is out; a draft is not', () => {
+    expect(state(['v0.20.0'], { GH_DRAFT: 'false' })).toMatchObject({ released: 'true' })
+    expect(state(['v0.20.0', '--unreleased'], { GH_DRAFT: 'false' })).toContain('v0.20.0 is out already')
+    expect(state(['v0.20.0', '--unreleased'], { GH_DRAFT: 'true' })).toMatchObject({ released: 'false' })
+  })
+
+  it('stops when GitHub does not answer, or has no such tag', () => {
+    expect(state(['v0.20.0'], { GH_FAILS: 'HTTP 502' })).toContain('HTTP 502')
+    expect(state(['v0.30.0'], NONE)).toContain('no tag v0.30.0')
+    expect(state(['main'], NONE)).toContain('not a release')
+  })
+
+  it('a dry run asks nobody and moves no other tag', () => {
+    expect(state(['v0.30.0', '--unreleased'], { DRY_RUN: 'true', GH_FAILS: 'asked' })).toEqual({ released: 'false', is_latest: 'false', image_tags: '0.30.0' })
+  })
+})

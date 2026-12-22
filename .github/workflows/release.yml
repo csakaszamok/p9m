@@ -1,8 +1,8 @@
 # A release: a tag vX.Y.Z builds the images and the GitHub release. Nothing gets a tag, and nothing is announced, before
 # it is signed and the signature checked (scripts/sign-release.sh; how a user checks one: docs/verify.md).
 # A dry run does the same without publishing: the images go to a registry on the runner, the signatures are made with a
-# key of the moment and are in no public log, no release is made. It runs on a pull request that changes this file or
-# the script, and by hand: gh workflow run release.yml --ref <branch>.
+# key of the moment and are in no public log, no release is made. It runs on a pull request that changes this
+# file, its actions or its scripts, and by hand: gh workflow run release.yml --ref <branch>.
 # A run that failed can be run again. Once the release is out its images are never built again: only what comes after
 # it (the MCP Registry) runs.
 name: Release
@@ -14,7 +14,10 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - .github/actions/release-*/**
       - scripts/sign-release.sh
+      - scripts/release-state.sh
+      - tests/sign-release.sh
 
 permissions: {}
 
@@ -24,7 +27,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}
   DRY_RUN: ${{ github.event_name != 'push' }}
   # What each image carries in its index: the list of its packages (SPDX) and how it was built (SLSA provenance)
   SBOM: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
@@ -38,32 +40,17 @@ jobs:
       contents: read
     outputs:
       tag: ${{ steps.release.outputs.tag }}
-      is_latest: ${{ steps.release.outputs.is_latest }}
       released: ${{ steps.release.outputs.released }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
       - id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [ "$DRY_RUN" = true ]; then
-            { echo "tag=v$(jq -r .version package.json)"; echo is_latest=false; echo released=false; } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
-          # A fix for an older series (v0.3.2 after v0.4.0) must not become `latest`
-          newest=$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
-          if [ "$newest" = "$GITHUB_REF_NAME" ]; then echo "is_latest=true" >> "$GITHUB_OUTPUT"; else echo "is_latest=false" >> "$GITHUB_OUTPUT"; fi
-          # A draft left by a failed run does not count
-          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft 2>err.txt); then
-            if [ "$draft" = false ]; then echo "released=true" >> "$GITHUB_OUTPUT"; else echo "released=false" >> "$GITHUB_OUTPUT"; fi
-          elif grep -qi 'not found' err.txt; then
-            echo "released=false" >> "$GITHUB_OUTPUT"
-          else
-            cat err.txt; exit 1
-          fi
+          tag=$GITHUB_REF_NAME
+          if [ "$DRY_RUN" = true ]; then tag=v$(jq -r .version package.json); fi
+          state=$(bash scripts/release-state.sh "$tag")
+          printf '%s\n' "tag=$tag" "$state" >> "$GITHUB_OUTPUT"
       # Before anything is pushed: the compose file attached to the release must run this tag's image
       - env:
           TAG: ${{ steps.release.outputs.tag }}
@@ -79,141 +66,26 @@ jobs:
 
   images:
     needs: check
-    if: needs.check.outputs.released == 'false'
+    if: github.event_name == 'push' && needs.check.outputs.released == 'false'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
       # Who the signatures are from: this workflow's identity at GitHub
       id-token: write
-    env:
-      REGISTRY: ${{ github.event_name == 'push' && 'ghcr.io' || 'localhost:5000' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: A registry on the runner, for a dry run
-        if: env.DRY_RUN == 'true'
-        run: docker run -d -p 127.0.0.1:5000:5000 ghcr.io/csakaszamok/registry:3.1.2
-      # Docker Hub's pull limit for anonymous pulls is shared by GitHub's runners (429 on the base image);
-      # logged in it is far higher. Skipped without the secret (e.g. a pull request from a fork).
-      - name: Log in to Docker Hub
-        if: env.HAS_DOCKERHUB == 'true'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          # The builder reaches the runner's own registry
-          driver-opts: ${{ github.event_name != 'push' && 'network=host' || '' }}
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: env.DRY_RUN == 'false'
+      - uses: ./.github/actions/release-images
         with:
           registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.REGISTRY }}/${{ github.repository }}
-          # v0.1.0 → 0.1.0, 0.1 and (the highest version only) latest
-          tags: |
-            type=semver,pattern={{version}},value=${{ needs.check.outputs.tag }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ needs.check.outputs.tag }}
-            type=raw,value=latest,enable=${{ needs.check.outputs.is_latest }}
-          # The action would add latest to any version by itself
-          flavor: latest=false
-      - id: p9m
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          # By its digest only: the tags come after the signature
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ github.repository }},push-by-digest=true,name-canonical=true,push=true
-          sbom: ${{ env.SBOM }}
-          provenance: ${{ env.PROVENANCE }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      # The claude-code-minimal and claude-code-ecc templates' images are not here: claude-code-images.yml refreshes
-      # them weekly, when a new Claude Code is out
-      # The claude-code-ssh image (the Claude desktop app's sessions in a sandbox), with the same tags: Purgatorium pulls
-      # it by its own minor release (services/claudeCode.ts)
-      - id: meta-claude-ssh
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/p9m-claude-code-ssh
-          tags: |
-            type=semver,pattern={{version}},value=${{ needs.check.outputs.tag }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ needs.check.outputs.tag }}
-            type=raw,value=latest,enable=${{ needs.check.outputs.is_latest }}
-          # The action would add latest to any version by itself
-          flavor: latest=false
-      - id: claude-ssh
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: images/claude-code-ssh
-          # By its digest only: the tags come after the signature
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ github.repository_owner }}/p9m-claude-code-ssh,push-by-digest=true,name-canonical=true,push=true
-          sbom: ${{ env.SBOM }}
-          provenance: ${{ env.PROVENANCE }}
-          labels: ${{ steps.meta-claude-ssh.outputs.labels }}
-      # The egress gateway's image goes by its own version (images/egress/VERSION, named in services/egress/image.ts):
-      # pushed once, when that tag is new, so a sandbox's gateway never changes under it
-      - id: egress
-        env:
-          IMAGE: ${{ env.REGISTRY }}/${{ github.repository_owner }}/p9m-egress
-        run: |
-          v=$(cat images/egress/VERSION)
-          echo "tag=$IMAGE:$v" >> "$GITHUB_OUTPUT"
-          if out=$(docker buildx imagetools inspect "$IMAGE:$v" 2>&1); then
-            echo "push=false" >> "$GITHUB_OUTPUT"
-          # ghcr.io may say "denied" for a package that is not there yet; without the right to push, the push fails too
-          elif echo "$out" | grep -Eqi 'not found|unknown|denied|403'; then
-            echo "push=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "$out"; exit 1
-          fi
-      - id: egress-build
-        if: steps.egress.outputs.push == 'true'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: images/egress
-          # By its digest only: the tags come after the signature
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ github.repository_owner }}/p9m-egress,push-by-digest=true,name-canonical=true,push=true
-          sbom: ${{ env.SBOM }}
-          provenance: ${{ env.PROVENANCE }}
-
-      # All of them signed before the first gets a tag
-      - name: Sign the images, then tag them
-        env:
-          P9M: ${{ env.REGISTRY }}/${{ github.repository }}
-          P9M_DIGEST: ${{ steps.p9m.outputs.digest }}
-          P9M_TAGS: ${{ steps.meta.outputs.tags }}
-          CLAUDE_SSH: ${{ env.REGISTRY }}/${{ github.repository_owner }}/p9m-claude-code-ssh
-          CLAUDE_SSH_DIGEST: ${{ steps.claude-ssh.outputs.digest }}
-          CLAUDE_SSH_TAGS: ${{ steps.meta-claude-ssh.outputs.tags }}
-          EGRESS: ${{ env.REGISTRY }}/${{ github.repository_owner }}/p9m-egress
-          # Empty when this version of it is out already
-          EGRESS_DIGEST: ${{ steps.egress-build.outputs.digest }}
-          EGRESS_TAG: ${{ steps.egress.outputs.tag }}
-        run: |
-          mkdir sboms
-          sign() { bash scripts/sign-release.sh "$@"; }
-          sign image "$P9M" "$P9M_DIGEST" sboms/p9m.spdx.json
-          sign image "$CLAUDE_SSH" "$CLAUDE_SSH_DIGEST" sboms/p9m-claude-code-ssh.spdx.json
-          [ -z "$EGRESS_DIGEST" ] || sign image "$EGRESS" "$EGRESS_DIGEST" sboms/p9m-egress.spdx.json
-          # One tag a line
-          [ -z "$EGRESS_DIGEST" ] || sign tag "$EGRESS" "$EGRESS_DIGEST" "$EGRESS_TAG"
-          sign tag "$CLAUDE_SSH" "$CLAUDE_SSH_DIGEST" $CLAUDE_SSH_TAGS
-          sign tag "$P9M" "$P9M_DIGEST" $P9M_TAGS
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: sboms
-          path: sboms/
-          overwrite: true
+          tag: ${{ needs.check.outputs.tag }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
+          dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
 
   release:
     needs: [check, images]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -225,23 +97,12 @@ jobs:
       TAG: ${{ needs.check.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: The release's files, signed
-        run: |
-          # The install files of this release: the compose file, the scripts, and env.example (no leading dot in an asset name)
-          mkdir dist
-          cp docker-compose.yml check-host.sh scripts/install-kata.sh dist/
-          cp .env.example dist/env.example
-          sed "s/^P9M_RELEASE=.*/P9M_RELEASE=$TAG/" setup.sh > dist/setup.sh
-          grep -q "^P9M_RELEASE=$TAG\$" dist/setup.sh
-          # and what is in its images
-          gh run download "$GITHUB_RUN_ID" --name sboms --dir dist
-          bash scripts/sign-release.sh files dist
-          ls -l dist
+      - uses: ./.github/actions/release-files
+        with:
+          tag: ${{ needs.check.outputs.tag }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       # A draft first: it is seen by nobody until all its files are there
       - name: GitHub release from CHANGELOG.md
-        if: env.DRY_RUN == 'false'
-        env:
-          LATEST: ${{ needs.check.outputs.is_latest }}
         run: |
           version=${TAG#v}
           # The section of CHANGELOG.md for this version, without its heading
@@ -257,7 +118,34 @@ jobs:
             f=${f#dist/}
             echo "$assets" | grep -qxF "$f" || { echo "missing release asset: $f"; exit 1; }
           done
-          gh release edit "$TAG" --draft=false --latest="$LATEST"
+          # Asked now: a newer version may have come out since this run began
+          state=$(bash scripts/release-state.sh "$TAG" --unreleased)
+          gh release edit "$TAG" --draft=false --latest="$(sed -n 's/^is_latest=//p' <<<"$state")"
+
+  # The same steps in a job of its own, which runs a pull request's code: it can neither push, nor sign as this workflow
+  dry-run:
+    needs: check
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # This run's own artifact
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/release-images
+        with:
+          registry: localhost:5000
+          tag: ${{ needs.check.outputs.tag }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
+          dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: ./.github/actions/release-files
+        with:
+          tag: ${{ needs.check.outputs.tag }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      # and what must be refused: a changed file, another key, an image without its SBOM or provenance
+      - run: bash tests/sign-release.sh localhost:5000
 
   # The newest version on the MCP Registry, as io.github.p9m-team/p9m: the name belongs to the p9m-team GitHub user,
   # which the repository's OIDC token cannot prove, so it signs in with that user's token (a classic PAT, no scopes),
@@ -265,7 +153,7 @@ jobs:
   mcp-registry:
     needs: [check, release]
     # Also when the release was out before this run
-    if: ${{ !cancelled() && needs.check.outputs.is_latest == 'true' && (needs.release.result == 'success' || needs.check.outputs.released == 'true') }}
+    if: ${{ !cancelled() && github.event_name == 'push' && (needs.release.result == 'success' || needs.check.outputs.released == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -274,13 +162,20 @@ jobs:
       PUBLISHER_SHA256: a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: now
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/release-state.sh "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
       - name: mcp-publisher
+        if: steps.now.outputs.is_latest == 'true'
         run: |
           curl -fsSL -o mcp-publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz"
           echo "$PUBLISHER_SHA256  mcp-publisher.tar.gz" | sha256sum -c -
           tar -xzf mcp-publisher.tar.gz mcp-publisher
-      - run: bash scripts/check-release-version.sh "${{ github.ref_name }}"
+      - if: steps.now.outputs.is_latest == 'true'
+        run: bash scripts/check-release-version.sh "$GITHUB_REF_NAME"
       - name: Sign in as p9m-team
+        if: steps.now.outputs.is_latest == 'true'
         env:
           MCP_REGISTRY_TOKEN: ${{ secrets.MCP_REGISTRY_TOKEN }}
         run: |
@@ -289,4 +184,5 @@ jobs:
             exit 1
           fi
           ./mcp-publisher login github --token "$MCP_REGISTRY_TOKEN"
-      - run: ./mcp-publisher publish
+      - if: steps.now.outputs.is_latest == 'true'
+        run: ./mcp-publisher publish
