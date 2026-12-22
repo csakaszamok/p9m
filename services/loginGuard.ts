@@ -1,6 +1,6 @@
 // Sign-in against guessing: the admin's password sign-in is off unless ADMIN_LOGIN=on (an emergency door, not the
 // everyday way in), and failed sign-ins are limited per client address, with a cap on the admin's across all of them.
-import { checkAdminLogin } from './principal'
+import { checkAdminLogin } from './login/adminSecret'
 import { recordEvent, recordUnauthenticated } from './audit/index'
 import { auditContext } from './audit/context'
 import { ANONYMOUS } from './audit/event'

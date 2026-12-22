@@ -1,0 +1,72 @@
+import type { Principal } from '../principal'
+import type { Role } from '../session'
+import type { SshKeyInfo } from '../sshKeys'
+import type { TokenExpiry, TokenInfo } from '../tokens'
+import type { SealRefusal } from './seal'
+
+/**
+ * What the web may ask of the login service: name → what is given and what comes back. A refusal is an answer, never an
+ * exception; only a bad proof throws (ProofRefused), and what is broken: an unreadable file, no answer from the
+ * provider. A cookie here is its value, never a Set-Cookie header: the web makes those (services/cookies.ts).
+ */
+
+export type Site = 'admin' | 'user' | 'hub'
+
+export interface LoginOps {
+  info: { in: {}; out: { oidc: boolean; provider: string; adminLogin: boolean; idleTimeout: number | null } }
+  /** authorization: the header as it came; with a Bearer in it the session is not looked at. exp in seconds */
+  prove: {
+    in: { authorization?: string; session?: string; renew?: boolean }
+    out: { signedIn: false } | { signedIn: true; proof: string; principal: Principal; session?: { value?: string; exp: number; idleLeft: number | null } }
+  }
+  /** For the Hub's pages; never a proof. iat in ms */
+  'hub.session': { in: { cookie: string }; out: { sub: string; name: string | null; iat: number } | null }
+  adminSignIn: {
+    in: { user: string; password: string; address: string; site: 'admin' | 'hub' }
+    out: { ok: true; cookie: string } | { ok: false; why: 'off' | 'throttled' | 'bad password' | 'unknown user'; waitMs?: number }
+  }
+  'oidc.begin': { in: { site: Site }; out: { url: string; flow: string } }
+  /** query: the callback's, as the provider made it */
+  'oidc.finish': {
+    in: { site: Site; query: string; flow?: string }
+    out: { ok: true; cookie: string; email: string; name: string | null; role: Role } | { ok: false; message: string }
+  }
+  /** sub: who was signed in; null when nobody was (any more) */
+  signOut: { in: { session?: string; hub?: string }; out: { sub: string | null } }
+  signOutAll: { in: { proof: string }; out: { at: number } | null }
+  'tokens.list': { in: { proof: string }; out: TokenInfo[] }
+  'tokens.create': { in: { proof: string; name: string; expiresIn: TokenExpiry; sandbox: string | null }; out: { token: string; info: TokenInfo } }
+  /** The sandboxes a creator token reached; null when there is no such token for them */
+  'tokens.revoke': { in: { proof: string; id: string }; out: { sandboxes: string[] } | null }
+  'tokens.reach': { in: { sandbox: string }; out: string[] }
+  'tokens.forget': { in: { sandbox: string }; out: null }
+  'tokens.addSandbox': { in: { proof: string; tokenId: string; sandbox: string }; out: boolean }
+  'sshKeys.list': { in: { proof: string }; out: SshKeyInfo[] }
+  'sshKeys.add': { in: { proof: string; key: string; name?: string }; out: { info: SshKeyInfo } | { error: string; status: 400 | 409 } }
+  'sshKeys.remove': { in: { proof: string; id: string }; out: boolean }
+  'sshKeys.signed': { in: { owner: string }; out: string }
+  'grant.make': {
+    in: { proof: string; for: GrantFor; owner?: string }
+    out: { code: string } | null
+  }
+  'grant.use': {
+    in: { code: string; replaces?: string; tokenName?: string }
+    out: { ok: true; token: string; info: TokenInfo; replaced: { id: string; sandboxes: string[] } | null; proof: string; principal: Principal } | { ok: false }
+  }
+}
+
+/** The token someone agreed to: one for a sandbox, or a creator token (with a sandbox: it reaches that one from the start) */
+export type GrantFor = { kind: 'sandbox'; sandbox: string } | { kind: 'creator'; sandbox: string | null }
+
+export interface LoginApi {
+  call<K extends keyof LoginOps>(op: K, args: LoginOps[K]['in']): Promise<LoginOps[K]['out']>
+}
+
+/** The proof does not hold, or is one of a token too narrow for the call. A 401 on the wire; never says what was given */
+export class ProofRefused extends Error {
+  readonly status = 401
+  constructor(readonly why: SealRefusal | 'limited token') {
+    super(`the proof is refused: ${why}`)
+    this.name = 'ProofRefused'
+  }
+}

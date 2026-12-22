@@ -2,21 +2,22 @@ import * as client from 'openid-client'
 import { signValue, verifyValue } from './session'
 import { requestUrl } from './userHost'
 
-export const OIDC_FLOW_COOKIE = 'p9m_oidc'
+export { OIDC_FLOW_COOKIE } from './cookies'
 const FLOW_TTL_SEC = 600
 
 export class LoginError extends Error {}
 
 interface Flow { verifier: string; state: string; nonce: string; exp: number }
 
-let configPromise: Promise<client.Configuration> | undefined
+/** The provider's discovered settings, and the environment's values they were asked with */
+let configured: { of: string[]; config: Promise<client.Configuration> } | undefined
 
-export function oidcEnabled(): boolean {
-  return !!(process.env.OIDC_ISSUER && process.env.OIDC_CLIENT_ID && process.env.OIDC_CLIENT_SECRET)
+export function oidcEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !!(env.OIDC_ISSUER && env.OIDC_CLIENT_ID && env.OIDC_CLIENT_SECRET)
 }
 
-export function providerName(): string {
-  return process.env.OIDC_PROVIDER_NAME ?? 'Google'
+export function providerName(env: NodeJS.ProcessEnv = process.env): string {
+  return env.OIDC_PROVIDER_NAME ?? 'Google'
 }
 
 /** Purgatorium's own callback address, on the host the sign-in started on (UI_HOST or USER_HOST). */
@@ -24,18 +25,20 @@ export function purgatoriumRedirectUri(req: Request): string {
   return `${requestUrl(req)}/auth/callback`
 }
 
-function config(): Promise<client.Configuration> {
-  if (!configPromise) {
-    const issuer = new URL(process.env.OIDC_ISSUER!)
+function config(env: NodeJS.ProcessEnv): Promise<client.Configuration> {
+  const of = [env.OIDC_ISSUER!, env.OIDC_CLIENT_ID!, env.OIDC_CLIENT_SECRET!]
+  if (!configured || configured.of.some((v, i) => v !== of[i])) {
+    const issuer = new URL(of[0])
     const options = issuer.protocol === 'http:' ? { execute: [client.allowInsecureRequests] } : undefined
-    configPromise = client.discovery(issuer, process.env.OIDC_CLIENT_ID!, process.env.OIDC_CLIENT_SECRET!, undefined, options)
-    configPromise.catch(() => { configPromise = undefined }) // retry discovery on the next login
+    const asked = { of, config: client.discovery(issuer, of[1], of[2], undefined, options) }
+    configured = asked
+    asked.config.catch(() => { if (configured === asked) configured = undefined }) // retry discovery on the next login
   }
-  return configPromise
+  return configured.config
 }
 
-export async function beginLogin(redirectUri: string): Promise<{ url: string; flow: string }> {
-  const cfg = await config()
+export async function beginLogin(redirectUri: string, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<{ url: string; flow: string }> {
+  const cfg = await config(env)
   const verifier = client.randomPKCECodeVerifier()
   const state = client.randomState()
   const nonce = client.randomNonce()
@@ -48,7 +51,7 @@ export async function beginLogin(redirectUri: string): Promise<{ url: string; fl
     state,
     nonce
   })
-  const flow = signValue({ verifier, state, nonce, exp: Math.floor(Date.now() / 1000) + FLOW_TTL_SEC })
+  const flow = signValue({ verifier, state, nonce, exp: Math.floor(now / 1000) + FLOW_TTL_SEC }, env)
   return { url: url.href, flow }
 }
 
@@ -56,12 +59,12 @@ export async function beginLogin(redirectUri: string): Promise<{ url: string; fl
  * @param callbackUrl the callback as the provider sees it (its redirect URI + query)
  * @param allow null to let the e-mail in, else the message to refuse it with
  */
-export async function finishLogin(callbackUrl: URL, flowValue: string | undefined, allow: (email: string) => string | null): Promise<{ email: string; name: string | null }> {
-  const flow = verifyValue<Flow>(flowValue)
-  if (!flow || flow.exp < Math.floor(Date.now() / 1000)) throw new LoginError('Sign-in expired, please try again')
+export async function finishLogin(callbackUrl: URL, flowValue: string | undefined, allow: (email: string) => string | null, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<{ email: string; name: string | null }> {
+  const flow = verifyValue<Flow>(flowValue, env)
+  if (!flow || flow.exp < Math.floor(now / 1000)) throw new LoginError('Sign-in expired, please try again')
   let claims: Record<string, unknown> | undefined
   try {
-    const tokens = await client.authorizationCodeGrant(await config(), callbackUrl, {
+    const tokens = await client.authorizationCodeGrant(await config(env), callbackUrl, {
       pkceCodeVerifier: flow.verifier,
       expectedState: flow.state,
       expectedNonce: flow.nonce

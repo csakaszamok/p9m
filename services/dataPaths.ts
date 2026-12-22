@@ -7,3 +7,6 @@ export function executorDataDir(env: NodeJS.ProcessEnv = process.env): string {
 
 /** A file of the executor's folder */
 export const executorFile = (...parts: string[]): string => path.join(executorDataDir(), ...parts)
+
+/** A file of the login service's own folder: what only it reads and writes (data/login; LOGIN_DATA_DIR) */
+export const loginFile = (name: string, env: NodeJS.ProcessEnv = process.env): string => path.join(env.LOGIN_DATA_DIR || '/app/data/login', name)

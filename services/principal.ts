@@ -1,11 +1,12 @@
-import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import bcrypt from 'bcryptjs'
+import { isAdminToken } from './login/adminSecret'
 import { readSession, getCookie, SESSION_COOKIE, publicUrl } from './session'
 import { resolveToken } from './tokens'
 import { subAllowed, sessionRole } from './allowlist'
 import { onUserConsole, userConsoleMode } from './userHost'
+
+export { isAdminToken, checkAdminLogin } from './login/adminSecret'
 
 export interface Principal {
   sub: string
@@ -164,13 +165,6 @@ export function getPrincipal(req: Request): Principal | null {
   return subAllowed(session.sub, role) ? { sub: session.sub, role, via: 'session' } : null
 }
 
-/** Timing-safe admin token comparison using SHA256 hashes. */
-export function isAdminToken(token: string, adminToken: string): boolean {
-  const tokenHash = crypto.createHash('sha256').update(token).digest()
-  const adminHash = crypto.createHash('sha256').update(adminToken).digest()
-  return crypto.timingSafeEqual(tokenHash, adminHash)
-}
-
 /** Origin (or Referer) host must be this request's Host or the public URL's host. */
 export function sameOrigin(req: Request): boolean {
   const source = req.headers.get('origin') ?? req.headers.get('referer')
@@ -214,12 +208,3 @@ export function requirePrincipal(req: Request): Principal | Response {
   return principal
 }
 
-export async function checkAdminLogin(user: string, password: string): Promise<boolean> {
-  const expectedUser = process.env.ADMIN_USER
-  const expected = process.env.ADMIN_PASSWORD
-  if (!expectedUser || !expected || user !== expectedUser) return false
-  if (/^\$2[aby]\$/.test(expected)) return bcrypt.compare(password, expected)
-  const a = Buffer.from(password)
-  const b = Buffer.from(expected)
-  return a.length === b.length && crypto.timingSafeEqual(a, b)
-}

@@ -27,27 +27,25 @@ export type TokenExpiry = '30d' | '90d' | 'never'
 const EXPIRY_DAYS: Record<TokenExpiry, number | null> = { '30d': 30, '90d': 90, never: null }
 const LAST_USED_RESOLUTION_MS = 60_000
 
-function file(): string {
-  return process.env.ACCESS_TOKENS_FILE ?? '/app/data/access-tokens.json'
-}
+/** The web's file; the login service gives its own */
+const webFile = (env: NodeJS.ProcessEnv = process.env): string => env.ACCESS_TOKENS_FILE ?? '/app/data/access-tokens.json'
 
 /** Missing file = no tokens; a corrupt file throws so it is never silently overwritten. */
-function load(): TokenRecord[] {
-  const f = file()
+function load(f: string): TokenRecord[] {
   if (!fs.existsSync(f)) return []
   return JSON.parse(fs.readFileSync(f, 'utf8')) as TokenRecord[]
 }
 
-function save(list: TokenRecord[]): void {
-  writeFileAtomic(file(), JSON.stringify(list, null, 2))
+function save(list: TokenRecord[], f: string): void {
+  writeFileAtomic(f, JSON.stringify(list, null, 2))
 }
 
 const expired = (t: TokenRecord, now: Date) => !!t.expires_at && Date.parse(t.expires_at) <= now.getTime()
 const sha256 = (t: string) => crypto.createHash('sha256').update(t).digest('hex')
 const toInfo = ({ hash: _hash, sandbox, hint, kind, sandboxes, ...rest }: TokenRecord): TokenInfo => ({ ...rest, sandbox: sandbox ?? null, hint: hint ?? null, kind: kind ?? null, sandboxes: sandboxes ? [...sandboxes] : null })
 
-export function createToken(owner: string, name: string, expiresIn: TokenExpiry, now = new Date(), sandbox: string | null = null): { token: string; info: TokenInfo } {
-  const list = load()
+export function createToken(owner: string, name: string, expiresIn: TokenExpiry, now = new Date(), sandbox: string | null = null, file = webFile()): { token: string; info: TokenInfo } {
+  const list = load(file)
   const token = `p9m_${crypto.randomBytes(32).toString('base64url')}`
   const days = EXPIRY_DAYS[expiresIn]
   const record: TokenRecord = {
@@ -61,17 +59,23 @@ export function createToken(owner: string, name: string, expiresIn: TokenExpiry,
     sandbox,
     hint: `${token.slice(0, 8)}…${token.slice(-4)}`
   }
-  save([...list, record])
+  save([...list, record], file)
   return { token, info: toInfo(record) }
 }
 
-export function createCreatorToken(owner: string, now = new Date(), inherit: string[] = []): { token: string; info: TokenInfo } {
-  const list = load()
+export function createCreatorToken(owner: string, now = new Date(), inherit: string[] = [], file = webFile()): { token: string; info: TokenInfo } {
+  const list = load(file)
+  const { token, record } = creatorRecord(owner, inherit, now)
+  save([...list, record], file)
+  return { token, info: toInfo(record) }
+}
+
+function creatorRecord(owner: string, sandboxes: string[], now: Date, name = `Claude desktop ${now.toISOString().slice(0, 10)}`): { token: string; record: TokenRecord } {
   const token = `p9m_${crypto.randomBytes(32).toString('base64url')}`
-  const record: TokenRecord = {
+  return { token, record: {
     id: crypto.randomBytes(8).toString('hex'),
     owner,
-    name: `Claude desktop ${now.toISOString().slice(0, 10)}`,
+    name,
     hash: sha256(token),
     created_at: now.toISOString(),
     expires_at: new Date(now.getTime() + 90 * 86_400_000).toISOString(),
@@ -79,25 +83,38 @@ export function createCreatorToken(owner: string, now = new Date(), inherit: str
     sandbox: null,
     hint: `${token.slice(0, 8)}…${token.slice(-4)}`,
     kind: 'creator',
-    sandboxes: [...inherit]
-  }
-  save([...list, record])
-  return { token, info: toInfo(record) }
+    sandboxes: [...sandboxes]
+  } }
 }
 
-export function addCreatedSandbox(tokenId: string, sandbox: string): void {
-  const list = load()
+/**
+ * A creator token in the place of an older one of the same owner: it takes that one's sandboxes and the old one goes,
+ * in one write, so that never both or neither count. Any other `replaces` (someone else's, an ordinary token, one
+ * that has expired) is ignored.
+ */
+export function replaceCreatorToken(o: { owner: string; sandbox: string | null; replaces?: string; name?: string }, now = new Date(), file = webFile()): { token: string; info: TokenInfo; replaced: { id: string; sandboxes: string[] } | null } {
+  const list = load(file)
+  const hash = o.replaces ? sha256(o.replaces) : null
+  const old = list.find(t => t.hash === hash && t.kind === 'creator' && t.owner === o.owner && !expired(t, now))
+  const inherited = old?.sandboxes ?? []
+  const { token, record } = creatorRecord(o.owner, [...new Set([...inherited, ...(o.sandbox ? [o.sandbox] : [])])], now, o.name)
+  save([...list.filter(t => t !== old), record], file)
+  return { token, info: toInfo(record), replaced: old ? { id: old.id, sandboxes: [...inherited] } : null }
+}
+
+export function addCreatedSandbox(tokenId: string, sandbox: string, file = webFile()): void {
+  const list = load(file)
   const record = list.find(t => t.id === tokenId)
   if (!record) return
   const names = record.sandboxes ?? []
   if (names.includes(sandbox)) return
   record.sandboxes = [...names, sandbox]
-  save(list)
+  save(list, file)
 }
 
 /** Drops a deleted sandbox from every creator token's list. */
-export function forgetSandbox(sandbox: string): void {
-  const list = load()
+export function forgetSandbox(sandbox: string, file = webFile()): void {
+  const list = load(file)
   let changed = false
   for (const t of list) {
     if (t.sandboxes?.includes(sandbox)) {
@@ -105,41 +122,46 @@ export function forgetSandbox(sandbox: string): void {
       changed = true
     }
   }
-  if (changed) save(list)
+  if (changed) save(list, file)
 }
 
 /**
  * The ids of the creator tokens that reach this sandbox now: unexpired, with it on their list. Whose keys its
  * claude-code container takes. An unreadable store throws, so that no key list is ever made from nothing.
  */
-export function creatorTokensOf(sandbox: string, now = new Date()): Set<string> {
-  return new Set(load()
+export function creatorTokensOf(sandbox: string, now = new Date(), file = webFile()): Set<string> {
+  return new Set(load(file)
     .filter(t => t.kind === 'creator' && t.sandboxes?.includes(sandbox) && !expired(t, now))
     .map(t => t.id))
 }
 
 /** The token is there and unexpired (revoked ones are gone from the store) */
-export function tokenIsLive(id: string, now = new Date()): boolean {
-  const t = load().find(r => r.id === id)
+export function tokenIsLive(id: string, now = new Date(), file = webFile()): boolean {
+  const t = load(file).find(r => r.id === id)
   return !!t && !expired(t, now)
 }
 
-export function listTokens(owner?: string): TokenInfo[] {
-  return load().filter(t => owner === undefined || t.owner === owner).map(toInfo)
+export function listTokens(owner?: string, file = webFile()): TokenInfo[] {
+  return load(file).filter(t => owner === undefined || t.owner === owner).map(toInfo)
 }
 
-export function revokeToken(id: string, owner?: string): boolean {
-  const list = load()
+export function revokeToken(id: string, owner?: string, file = webFile()): boolean {
+  return takeToken(id, owner, file) !== null
+}
+
+/** Revokes it, and says what it was; null when it is not there, or not this owner's */
+export function takeToken(id: string, owner?: string, file = webFile()): TokenInfo | null {
+  const list = load(file)
   const i = list.findIndex(t => t.id === id && (owner === undefined || t.owner === owner))
-  if (i < 0) return false
-  list.splice(i, 1)
-  save(list)
-  return true
+  if (i < 0) return null
+  const [taken] = list.splice(i, 1)
+  save(list, file)
+  return toInfo(taken)
 }
 
-export function resolveToken(token: string, now = new Date()): ResolvedToken | null {
+export function resolveToken(token: string, now = new Date(), file = webFile()): ResolvedToken | null {
   if (!token.startsWith('p9m_')) return null
-  const list = load()
+  const list = load(file)
   const hash = sha256(token)
   const record = list.find(t => t.hash === hash)
   if (!record) return null
@@ -147,7 +169,7 @@ export function resolveToken(token: string, now = new Date()): ResolvedToken | n
   const last = record.last_used_at ? Date.parse(record.last_used_at) : 0
   if (now.getTime() - last >= LAST_USED_RESOLUTION_MS) {
     record.last_used_at = now.toISOString()
-    save(list)
+    save(list, file)
   }
   return { id: record.id, owner: record.owner, sandbox: record.sandbox ?? null, creator: record.kind === 'creator' ? [...(record.sandboxes ?? [])] : null }
 }

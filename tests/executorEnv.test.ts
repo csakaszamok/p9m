@@ -49,6 +49,7 @@ const WEB_ONLY_READS: Record<string, string> = {
   HUB_ALLOWED_DOMAINS: 'hub/config.ts: who may view the Hub',
   HUB_ALLOWED_EMAILS: 'hub/config.ts: who may view the Hub',
   HUB_TITLE: "hub/config.ts: the Hub's pages",
+  LOGIN_DATA_DIR: "dataPaths.ts: the login service's own folder, which the executor never opens",
   SSH_KEYS_FILE: 'sshKeys.ts: the keys file the web keeps; the executor gets keys in calls',
   EGRESS_SETTINGS_FILE: 'egress/settings.ts: the web works out the ranges and sets them (egress.setRanges)',
   REGISTRY_AUTH_DIR: "registryAuth.ts: the registry's keys; the executor uses only hashPassword",
