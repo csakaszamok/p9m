@@ -100,6 +100,9 @@ function fakeHost(): Host {
     backupSshDir: async () => null,
     runtimeBinaries: async () => [],
     subnetPool: '10.213.0.0/16',
+    ownImageId: async () => `sha256:${ID('b')}`,
+    runtimeImages: ['ghcr.io/csakaszamok/foxglove:0.15.0-sysbox'],
+    projectImages: async () => [],
     isSandboxProject: async p => p === 'p9m-abc',
     volume: async name => (name === 'p9m-abc_data' ? { labels: { 'com.docker.compose.project': 'p9m-abc' } } : null),
     volumeUsers: async () => [],
@@ -134,18 +137,19 @@ function call(at: string, method: string, url: string, body?: string | object, h
   })
 }
 
-const sandboxBody = (hostConfig: object = {}) => ({ Image: 'foxglove', Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox' }, HostConfig: hostConfig })
+const FOXGLOVE = 'ghcr.io/csakaszamok/foxglove:0.15.0-sysbox'
+const sandboxBody = (hostConfig: object = {}) => ({ Image: FOXGLOVE, Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox' }, HostConfig: hostConfig })
 
 describe('p9m socket: creating a container', () => {
   it('sends Docker its own writing of the body, and only the name of the query', async () => {
     const docker = await fakeDocker()
     const f = await filter(docker)
-    const raw = `{"Image":"foxglove","Labels":${JSON.stringify(sandboxBody().Labels)},"HostConfig":{"Privileged":true},"HostConfig":{"Runtime":"sysbox-runc","PidMode":""}}`
+    const raw = `{"Image":"${FOXGLOVE}","Labels":${JSON.stringify(sandboxBody().Labels)},"HostConfig":{"Privileged":true},"HostConfig":{"Runtime":"sysbox-runc","PidMode":""}}`
     const res = await call(f.at, 'POST', '/v1.54/containers/create?name=p9m-abc&Privileged=true&HostConfig=x', raw)
     expect(res.status).toBe(200)
     expect(docker.seen).toHaveLength(1)
     expect(docker.seen[0].url).toBe('/v1.54/containers/create?name=p9m-abc')
-    expect(JSON.parse(docker.seen[0].body)).toEqual({ Image: 'foxglove', Labels: sandboxBody().Labels, HostConfig: { Runtime: 'sysbox-runc' } })
+    expect(JSON.parse(docker.seen[0].body)).toEqual({ Image: FOXGLOVE, Labels: sandboxBody().Labels, HostConfig: { Runtime: 'sysbox-runc' } })
     expect(docker.seen[0].headers['content-length']).toBe(String(Buffer.byteLength(docker.seen[0].body)))
   })
 
@@ -373,9 +377,25 @@ describe('p9m socket: calls and headers', () => {
     }
     expect(docker.seen).toEqual([])
     expect((await call(f.at, 'GET', '/v1.54/containers/json?all=1')).body).toBe('{"ok":true}')
-    expect((await call(f.at, 'POST', '/images/create?fromImage=alpine&tag=3', undefined, { 'x-registry-auth': 'e30=' })).status).toBe(200)
-    expect(docker.seen.map(s => s.url)).toEqual(['/v1.54/containers/json?all=1', '/images/create?fromImage=alpine&tag=3'])
+    expect((await call(f.at, 'POST', '/images/create?fromImage=alpine%2Fsocat&tag=3', undefined, { 'x-registry-auth': 'e30=' })).status).toBe(200)
+    expect(docker.seen.map(s => s.url)).toEqual(['/v1.54/containers/json?all=1', '/images/create?fromImage=alpine%2Fsocat&tag=3'])
     expect(docker.seen[1].headers['x-registry-auth']).toBe('e30=')
+  })
+
+  it('a pull of an image Purgatorium does not run: refused by its field, never its name; report lets it through', async () => {
+    for (const url of ['/images/create?fromImage=ghcr.io%2Fevil%2Fx&tag=1', '/images/create?tag=1', '/images/create', '/v1.54/images/create?fromImage=ghcr.io%2Fevil%2Fx&fromImage=alpine%2Fsocat&tag=1']) {
+      const docker = await fakeDocker()
+      const f = await filter(docker)
+      const res = await call(f.at, 'POST', url)
+      expect([res.status, JSON.parse(res.body)], url).toEqual([403, { message: 'docker-filter: refused: fromImage (rule: image)' }])
+      expect(docker.seen).toEqual([])
+      expect(f.logs.join()).toContain('/images/create: image: fromImage')
+      expect(f.logs.join()).not.toContain('evil')
+    }
+    const docker = await fakeDocker()
+    const f = await filter(docker, 'report')
+    expect((await call(f.at, 'POST', '/images/create?fromImage=ghcr.io%2Fevil%2Fx&tag=1')).status).toBe(200)
+    expect(f.logs).toContain('would refuse p9m POST /images/create: image: fromImage')
   })
 
   it('only what describes the request goes on, never the connection', async () => {
@@ -553,7 +573,7 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     const server = http.createServer((req, res) => {
       const url = new URL(req.url ?? '', 'http://d')
       const json = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
-      if (url.pathname === '/containers/self/json') return json(200, { Id: 'self', Config: { Labels: { 'com.docker.compose.project': 'stack' } }, Mounts: [{ Destination: '/opt/sandboxes', Source: '/srv/p9m/opt/sandboxes' }, { Destination: '/var/run/docker.sock', Source: '/var/run/docker.sock' }] })
+      if (url.pathname === '/containers/self/json') return json(200, { Id: 'self', Image: 'sha256:own', Config: { Labels: { 'com.docker.compose.project': 'stack' } }, Mounts: [{ Destination: '/opt/sandboxes', Source: '/srv/p9m/opt/sandboxes' }, { Destination: '/var/run/docker.sock', Source: '/var/run/docker.sock' }] })
       if (url.pathname === '/containers/json' && url.searchParams.get('filters')?.includes('"volume"')) {
         asked.push(`${url.searchParams.get('all')} ${url.searchParams.get('filters')}`)
         // As Docker answers the filter: by the volume's name, and by a mount's path in the container too
@@ -605,6 +625,7 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
   it('its own project, the host\'s paths, the runtimes\' binaries', async () => {
     const host = dockerHost({ upstream: await hostDocker(), env: {}, sandboxesMount: '/opt/sandboxes', self: () => 'self' })
     expect(await host.ownProject()).toBe('stack')
+    expect(await host.ownImageId()).toBe('sha256:own')
     expect(await host.hostSandboxesDir()).toBe('/srv/p9m/opt/sandboxes')
     expect(await host.backupSshDir()).toBe('/srv/p9m/backup/ssh')
     expect(await host.runtimeBinaries()).toEqual(['/opt/sysbox/sysbox-runc', '/usr/bin/sysbox-runc', '/usr/bin/containerd-shim-kata-v2', '/usr/local/bin/containerd-shim-kata-v2'])
@@ -687,6 +708,26 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     expect(await host.isSandboxProject('p9m-abc')).toBe(true)   // still named like one
     const other = dockerHost({ upstream, env: { SANDBOX_PREFIX: 'box' }, sandboxesMount: dir, self: () => 'self', listKeep: 2_000, now: () => t })
     expect(await other.isSandboxProject('p9m-abc')).toBe(false)
+  })
+
+  it('the images of a project: from the list kept already; by name where Docker lists the id of one whose tag has moved', async () => {
+    const at = sock('images')
+    const urls: string[] = []
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url ?? '', 'http://d')
+      const json = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
+      if (url.pathname === '/containers/self/json') return json(200, { Id: 'self', Config: { Labels: { 'com.docker.compose.project': 'stack' } }, Mounts: [] })
+      urls.push(url.pathname)
+      if (url.pathname === '/containers/json') return json(200, [{ Id: 'x', Image: 'a/b:1', Labels: ours('p9m-abc') }, { Id: 'moved', Image: `sha256:${ID('c')}`, Labels: ours('p9m-abc') }, { Id: 'gone', Image: `sha256:${ID('d')}`, Labels: ours('p9m-abc') }])
+      if (url.pathname === '/containers/moved/json') return json(200, { Id: 'moved', Config: { Image: 'c/d:latest' } })
+      return json(404, { message: 'no such container' })
+    })
+    await new Promise<void>(resolve => server.listen(at, resolve))
+    cleanups.push(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) }))
+    const host = dockerHost({ upstream: at, env: {}, sandboxesMount: folder(), self: () => 'self', listKeep: 60_000 })
+    expect(await host.isSandboxProject('p9m-abc')).toBe(true)
+    expect(await host.projectImages('p9m-abc')).toEqual(['a/b:1', 'c/d:latest'])
+    expect(urls).toEqual(['/containers/json', '/containers/moved/json', '/containers/gone/json'])
   })
 
   it('listKeep 0: the list is asked every time', async () => {

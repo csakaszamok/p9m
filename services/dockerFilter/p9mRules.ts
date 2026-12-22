@@ -11,9 +11,10 @@
  */
 import { DROPPED_READ, EGRESS_IMAGE, gatewayCommand } from '../egress/image'
 import { HELPER_IMAGE } from '../helperImage'
+import { CLONE_IMAGE, helperImageAllowed, pullAllowed, RESTIC_IMAGE, sandboxImageAllowed } from './images'
 import { isHelperCommand, isHelperEnv, isHelperTarget, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
-export { DROPPED_READ, gatewayCommand }
+export { CLONE_IMAGE, DROPPED_READ, gatewayCommand, RESTIC_IMAGE }
 
 /** A refusal: the rule that said no and the field (or call) it was about. Never holds a value. */
 export class Refused extends Error {
@@ -42,6 +43,12 @@ export interface Host {
   runtimeBinaries(): Promise<string[]>
   /** SANDBOX_SUBNET_POOL. */
   subnetPool: string
+  /** The filter's own image, from its own inspect; it is the executor's too. */
+  ownImageId(): Promise<string>
+  /** The runtimes' images, read once at the start. */
+  runtimeImages: string[]
+  /** The images the containers of this project were made on, as they were named. */
+  projectImages(project: string): Promise<string[]>
   /** A compose project that is a sandbox of this Purgatorium: not the own stack, no foreign container in it. */
   isSandboxProject(project: string): Promise<boolean>
   /** A volume's labels, and its driver's options (null: none). */
@@ -53,10 +60,6 @@ export interface Host {
 
 export const RESTIC_CACHE = 'p9m-restic-cache'
 export const TRAEFIK_NET = 'traefik-net'
-/** The same image services/backup/restic.ts runs (a test holds the two together). */
-export const RESTIC_IMAGE = 'ghcr.io/csakaszamok/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a'
-/** scripts/clone-sandbox.mjs's tar image. */
-export const CLONE_IMAGE = 'debian:13-slim'
 /** services/registryGc.ts: the one command Purgatorium runs in its own stack. */
 export const REGISTRY_GC = ['registry', 'garbage-collect', '--delete-untagged', '/etc/docker/registry/config.yml']
 /** The network of the sandboxes' egress gateways and Purgatorium, made by Purgatorium's own docker-compose.yml. */
@@ -409,6 +412,21 @@ async function checkHelper(helper: string, body: Obj, host: Host): Promise<void>
   }
 }
 
+/** Only the images Purgatorium runs (images.ts). A sandbox's container may also have the image one of its project has */
+async function allowedImage(image: unknown, helper: string | null, labels: Labels, host: Host): Promise<void> {
+  const allowed = helper !== null
+    ? helperImageAllowed(helper, image, host.runtimeImages, await host.ownImageId())
+    // Compose makes a sandbox's container again on the image it had: one from before today's list. Docker is asked only then
+    : sandboxImageAllowed(image, host.runtimeImages) || (typeof image === 'string' && image !== '' && (await host.projectImages(labels[PROJECT])).includes(image))
+  if (!allowed) throw new Refused('image', 'Image')
+}
+
+/** POST /images/create */
+export function checkPull(query: URLSearchParams, host: Host): void {
+  // The first of each, as Docker reads them
+  if (!pullAllowed(query.get('fromImage'), query.get('tag'), host.runtimeImages)) throw new Refused('image', 'fromImage')
+}
+
 /**
  * A container Purgatorium asks for. Returns what goes to Docker: the same request, without the fields that were empty
  * and not listed. Throws Refused.
@@ -514,6 +532,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
     // An empty list is not "none": Docker would run the command's first word instead of the image's entrypoint
     if (isEmpty(kept.Entrypoint)) delete kept.Entrypoint
   }
+  await allowedImage(image, helper, labels, host)
   return kept
 }
 

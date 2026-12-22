@@ -13,7 +13,7 @@ import http from 'node:http'
 import net from 'node:net'
 import type { Duplex } from 'node:stream'
 import {
-  Refused, routeOf, checkCreate, checkExec, checkRegistryExec, checkGatewayExec, sameWords, gatewayCommand, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin,
+  Refused, routeOf, checkCreate, checkPull, checkExec, checkRegistryExec, checkGatewayExec, sameWords, gatewayCommand, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin,
   containerIsOurs, inOwnStack, volumeIsOurs, networkIsOurs, isEgressNet, isGateway, mayConnect, RESTIC_CACHE, TRAEFIK_NET, REGISTRY_GC,
   type Host, type Labels, type Route,
 } from './p9mRules'
@@ -119,6 +119,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     path = `/networks/${found.id}${route.rest}`
   }
 
+  if (route.name === '/images/create') checkPull(query, o.host)
   if (route.body === 'none') return { url: to(path), name: route.name }
   if (!rawBody) throw new Refused('shape', 'body')
   const given = parse(rawBody)

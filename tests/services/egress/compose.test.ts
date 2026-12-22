@@ -6,6 +6,7 @@ import { EGRESS_IMAGE } from '../../../services/egress/image'
 import { loadRuntime, listRuntimes } from '../../../services/runtimeLoader'
 import { allocateSubnet } from '../../../services/subnetPool'
 import { COMPOSE_LOGGING } from '../../../services/logMigration'
+import { runtimeImages } from '../../../services/dockerFilter/images'
 import { checkCreate, checkNetworkCreate, checkVolumeCreate, type Host, type Labels } from '../../../services/dockerFilter/p9mRules'
 
 const compose = (egress: string, subnet = '10.213.0.16/28') => `
@@ -228,6 +229,9 @@ function fakeHost(): Host {
     backupSshDir: async () => null,
     runtimeBinaries: async () => [],
     subnetPool: '10.213.0.0/16',
+    ownImageId: async () => '',
+    runtimeImages: runtimeImages('runtimes'),
+    projectImages: async () => [],
     isSandboxProject: async p => p === NAME,
     volume: async name => (name.startsWith(`${NAME}_`) ? { labels: { 'com.docker.compose.project': NAME } } : null),
     volumeUsers: async () => [],

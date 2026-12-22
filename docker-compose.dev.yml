@@ -37,6 +37,8 @@ services:
     build: .
     volumes:
       - ./services:/app/services:ro
+      # The images it lets a sandbox have, read when it starts
+      - ./runtimes:/app/runtimes:ro
   p9m-init:
     build: .
     volumes:

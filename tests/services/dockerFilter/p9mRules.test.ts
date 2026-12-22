@@ -5,6 +5,7 @@ import {
   checkCreate, checkExec, checkRegistryExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf,
   containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, mayConnect, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, type Host, type Labels,
 } from '../../../services/dockerFilter/p9mRules'
+import { runtimeImages } from '../../../services/dockerFilter/images'
 import { EGRESS_IMAGE } from '../../../services/egress/image'
 import { RESTIC_IMAGE as RESTIC_IMAGE_USED } from '../../../services/backup/restic'
 import { helperCommand, emptyScript, DROP_DEVICES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED } from '../../../services/helperCommands'
@@ -13,6 +14,9 @@ import { VM_VAR_CACHES } from '../../../services/project'
 import { packArgs } from '../../../scripts/clone-sandbox.mjs'
 
 const SANDBOX = 'p9m-X'
+/** docker-filter's own image, as the recording has it (its digests are taken out) */
+const OWN_IMAGE = 'sha256:HEX'
+const RUNTIME_IMAGES = runtimeImages('runtimes')
 const SANDBOX_LABELS: Labels = { 'com.docker.compose.project': SANDBOX, 'com.docker.compose.project.working_dir': `/opt/sandboxes/admin/${SANDBOX}`, 'com.docker.compose.service': 'sandbox' }
 
 function fakeHost(over: Partial<Host> = {}): Host {
@@ -26,6 +30,9 @@ function fakeHost(over: Partial<Host> = {}): Host {
     backupSshDir: async () => '/srv/p9m/backup/ssh',
     runtimeBinaries: async () => ['/usr/bin/sysbox-runc', '/usr/local/bin/containerd-shim-kata-v2'],
     subnetPool: '10.213.0.0/16',
+    ownImageId: async () => OWN_IMAGE,
+    runtimeImages: RUNTIME_IMAGES,
+    projectImages: async () => [],
     isSandboxProject: async p => p === SANDBOX,
     volume: async name => {
       if (name.startsWith(`${SANDBOX}_`)) return { labels: { 'com.docker.compose.project': SANDBOX } }
@@ -49,7 +56,8 @@ function fakeHost(over: Partial<Host> = {}): Host {
 const sandbox = (hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) =>
   ({ Image: 'ghcr.io/csakaszamok/foxglove:0.13.3-sysbox', Labels: SANDBOX_LABELS, HostConfig: { Runtime: 'sysbox-runc', ...hostConfig }, ...more })
 const helper = (kind: string, hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) =>
-  ({ Image: 'ghcr.io/csakaszamok/alpine:3.22', Labels: { 'p9m.helper': kind }, HostConfig: hostConfig, ...more })
+  ({ Image: ['disk-free', 'disk-usage', 'kvm-probe'].includes(kind) ? OWN_IMAGE : kind === 'system-base' ? `ghcr.io/csakaszamok/foxglove@sha256:${'a'.repeat(64)}` : 'ghcr.io/csakaszamok/alpine:3.22',
+    Labels: { 'p9m.helper': kind }, HostConfig: hostConfig, ...more })
 /** A command as the create body has it */
 const runs = ({ entrypoint, cmd }: { entrypoint: string[] | null; cmd: string[] }) => ({ Entrypoint: entrypoint, Cmd: cmd })
 const SNAPSHOTS = { Entrypoint: null, Cmd: ['snapshots', '--json'] }
@@ -369,6 +377,34 @@ describe('p9m rules: a helper runs its own command and no other', () => {
   })
 })
 
+describe('p9m rules: only the images Purgatorium runs', () => {
+  it('a sandbox an older release made is made again on the image it had', async () => {
+    for (const Image of ['csakaszamok/foxglove:0.9.1', 'alpine/socat:1.7.4.4', 'fatedier/frps:v0.62.1', 'ghcr.io/csakaszamok/foxglove:0.13.0-sysbox']) await checkCreate(sandbox({}, { Image }), fakeHost())
+  })
+  it('any other is refused', async () => {
+    for (const Image of ['ghcr.io/evil/foxglove:1', 'alpine', 'ghcr.io/csakaszamok/foxglove.evil/x:1', null, undefined, 'ghcr.io/csakaszamok/alpine:3.22', OWN_IMAGE]) {
+      expect(await refusal(checkCreate(sandbox({}, { Image }), fakeHost())), String(Image)).toBe('image: Image')
+    }
+  })
+  it('but the exact one a container of that project has: compose makes that container again', async () => {
+    const asked: string[] = []
+    const host = fakeHost({ projectImages: async project => { asked.push(project); return ['registry.example/box:1'] } })
+    await checkCreate(sandbox(), host)
+    expect(asked, 'an image on the list asks Docker nothing').toEqual([])
+    await checkCreate(sandbox({}, { Image: 'registry.example/box:1' }), host)
+    expect(asked).toEqual([SANDBOX])
+    expect(await refusal(checkCreate(sandbox({}, { Image: 'registry.example/box:2' }), host))).toBe('image: Image')
+    // A helper is of no project
+    expect(await refusal(checkCreate(helper('nudge', {}, { Cmd: ['true'], Image: 'registry.example/box:1' }), host))).toBe('image: Image')
+  })
+  it('a helper runs on its kind\'s image', async () => {
+    for (const [body, Image] of [
+      [helper('nudge', {}, { Cmd: ['true'] }), 'alpine'], [helper('disk-free', {}, runs(helperCommand('disk-free'))), 'ghcr.io/csakaszamok/alpine:3.22'],
+      [helper('system-base', {}, runs(helperCommand('system-base', ['1', '1', 'etc']))), 'ghcr.io/evil/foxglove:1'], [helper('restic', {}, SNAPSHOTS), 'ghcr.io/csakaszamok/restic:latest'],
+    ] as const) expect(await refusal(checkCreate({ ...body, Image }, fakeHost())), Image).toBe('image: Image')
+  })
+})
+
 describe('p9m rules: what a sandbox and a helper do get', () => {
   const host = fakeHost()
 
@@ -393,7 +429,7 @@ describe('p9m rules: what a sandbox and a helper do get', () => {
       { Type: 'bind', Source: '/srv/backups', Target: '/repo' },
       { Type: 'bind', Source: '/srv/p9m/backup/ssh', Target: '/root/.ssh', ReadOnly: true },
       { Type: 'bind', Source: '/srv/p9m/opt/sandboxes/admin/p9m-X', Target: '/data/_config', ReadOnly: true },
-    ] }, SNAPSHOTS), host)
+    ] }, { ...SNAPSHOTS, Image: RESTIC_IMAGE }), host)
     await checkCreate(helper('sysbox-version', { Binds: ['/usr/bin/sysbox-runc:/sysbox-runc:ro'] }, runs(helperCommand('sysbox-version'))), host)
     // Sysbox's id range (services/executor/systemBase.ts)
     await checkCreate(helper('subid', { Mounts: [{ Type: 'bind', Source: '/etc/subuid', Target: '/subuid', ReadOnly: true }, { Type: 'bind', Source: '/etc/subgid', Target: '/subgid', ReadOnly: true }] }, runs(helperCommand('subid'))), host)
@@ -414,7 +450,7 @@ describe('p9m rules: what a sandbox and a helper do get', () => {
 
   it('what it returns is what it read: a second HostConfig cannot ride along', async () => {
     // JSON.parse keeps the last of two keys; Docker would merge both. The filter sends its own writing of what it read
-    const parsed = JSON.parse(`{"Image":"x","Labels":${JSON.stringify(SANDBOX_LABELS)},"HostConfig":{"Privileged":true},"HostConfig":{"Runtime":"sysbox-runc"}}`) as unknown
+    const parsed = JSON.parse(`{"Image":"ghcr.io/csakaszamok/foxglove:0.13.3-sysbox","Labels":${JSON.stringify(SANDBOX_LABELS)},"HostConfig":{"Privileged":true},"HostConfig":{"Runtime":"sysbox-runc"}}`) as unknown
     expect(JSON.stringify(await checkCreate(parsed, host))).not.toContain('Privileged')
   })
 })

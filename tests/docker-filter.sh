@@ -6,7 +6,7 @@
 #     details come without its environment (Purgatorium's holds ADMIN_TOKEN);
 #   - an exec's command line is not in the event stream;
 #   - from inside the executor's container (p9m-executor, the one that reaches Docker since 0.24.0): a privileged container, a bind of / or of the Docker socket, the host's
-#     pid namespace, a capability, a container that is not a sandbox's or a helper, a second spelling of HostConfig, and
+#     pid namespace, a capability, a container that is not a sandbox's or a helper, an image Purgatorium does not run, a second spelling of HostConfig, and
 #     anything done to Traefik's container are refused; a plain helper is not;
 #   - DOCKER_RULES=report lets a call through and logs it, off lets it through without a word (.env is changed for it
 #     and put back, the executor and the filter recreated);
@@ -168,6 +168,8 @@ p9m_refused "a second spelling of HostConfig" POST /containers/create "$(helper 
 p9m_refused "a field the rules do not know" POST /containers/create "$(helper '{"NoSuchField":"x"}')"
 p9m_refused "a helper with another command" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"id\"],\"Labels\":{\"p9m.helper\":\"nudge\"}}"
 p9m_refused "a helper of an unknown kind" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"],\"Labels\":{\"p9m.helper\":\"probe\"}}"
+p9m_refused "a helper on another image" POST /containers/create '{"Image":"alpine:3.22","Cmd":["true"],"Labels":{"p9m.helper":"nudge"}}'
+p9m_refused "pulling an image Purgatorium does not run" POST "/images/create?fromImage=ghcr.io%2Fcsakaszamok%2Fbusybox&tag=1.36"
 p9m_refused "a container that is nobody's" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"]}"
 p9m_refused "a container in Purgatorium's own project" POST /containers/create \
   "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"],\"Labels\":{\"com.docker.compose.project\":\"$project\"}}"
