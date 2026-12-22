@@ -191,6 +191,20 @@ made=$(sed -n 's/.*"Id":"\([0-9a-f]*\)".*/\1/p' <<<"$out")
 out=$(as_p9m DELETE "/containers/$made")
 [ "$(status_of "$out")" = 204 ] || fail "Purgatorium cannot remove its helper container: ${out:0:300}"
 pass "Purgatorium creates and removes a plain helper container"
+
+# The SSH keys of an sftp backup (services/backup/restic.ts): ./backup/ssh as the host names it, read-only and no other way
+backup_dir=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/app/backup"}}{{.Source}}{{end}}{{end}}' "$executor_id")
+[ -n "$backup_dir" ] || fail "p9m-executor does not mount ./backup"
+keys() { helper "{\"NetworkMode\":\"none\",\"Mounts\":[{\"Type\":\"bind\",\"Source\":\"$backup_dir/ssh\",\"Target\":\"/root/.ssh\"$1}]}"; }
+had_keys=1; [ -d "$backup_dir/ssh" ] || { had_keys=0; docker run --rm --network none -v "$backup_dir:/b" "$HELPER_IMAGE" mkdir /b/ssh; }
+out=$(as_p9m POST /containers/create "$(keys ',"ReadOnly":true')")
+[ "$(status_of "$out")" = 201 ] || fail "an sftp backup cannot mount backup/ssh: ${out:0:300}"
+made=$(sed -n 's/.*"Id":"\([0-9a-f]*\)".*/\1/p' <<<"$out")
+out=$(as_p9m DELETE "/containers/$made")
+[ "$(status_of "$out")" = 204 ] || fail "Purgatorium cannot remove its helper container: ${out:0:300}"
+pass "an sftp backup mounts backup/ssh, read-only"
+p9m_refused "backup/ssh, writable" POST /containers/create "$(keys '')"
+[ "$had_keys" = 1 ] || docker run --rm --network none -v "$backup_dir:/b" "$HELPER_IMAGE" rmdir /b/ssh
 log=$(filter_log)
 has "$log" 'refused p9m POST /containers/create: ' || fail "the filter's log does not name the refused create and its rule"
 if has "$log" '"Image"\|"Labels"'; then fail "the filter's log holds a request body"; fi

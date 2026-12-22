@@ -529,7 +529,7 @@ describe('p9m socket: a call that becomes a stream', () => {
 describe('p9m host: from Docker and the sandboxes folder', () => {
   /** A Docker that knows the filter's own container, the stack's p9m container and some projects' containers. */
   const asked: string[] = []
-  async function hostDocker(projects: Record<string, Record<string, string>[]> = {}) {
+  async function hostDocker(projects: Record<string, Record<string, string>[]> = {}, backupOf: Record<string, string> = { 'p9m-executor': '/srv/p9m/backup' }) {
     const at = sock('hostdocker')
     const server = http.createServer((req, res) => {
       const url = new URL(req.url ?? '', 'http://d')
@@ -547,7 +547,9 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
       if (url.pathname === '/containers/json') {
         const labels = (JSON.parse(url.searchParams.get('filters') ?? '{}') as { label?: string[] }).label ?? []
         const project = labels.find(l => l.startsWith('com.docker.compose.project='))?.split('=')[1] ?? ''
-        if (labels.includes('com.docker.compose.service=p9m')) return json(200, [{ Id: 'p', Labels: {}, Mounts: [{ Destination: '/app/backup', Source: '/srv/p9m/backup' }] }])
+        // ./backup is the executor's; p9m has none since the split
+        const service = labels.find(l => l.startsWith('com.docker.compose.service='))?.split('=')[1]
+        if (service) return json(200, backupOf[service] ? [{ Id: service, Labels: {}, Mounts: [{ Destination: '/app/backup', Source: backupOf[service] }] }] : [])
         asked.push(`list ${project}`)
         return json(200, (projects[project] ?? []).map(Labels => ({ Id: 'x', Labels })))
       }
@@ -578,6 +580,13 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     const host = dockerHost({ upstream: await hostDocker(), env: {}, sandboxesMount: '/opt/sandboxes', self: () => 'self' })
     expect(await host.volumeUsers('f'.repeat(64))).toEqual([{ labels: { 'p9m.helper': 'x' }, image: 'img' }, { labels: {}, image: undefined }])
     expect(asked.at(-1)).toBe(`true {"volume":["${'f'.repeat(64)}"]}`)
+  })
+
+  it('./backup/ssh: from p9m-executor, or from p9m with the docker-compose.yml of before it', async () => {
+    const of = async (backupOf?: Record<string, string>) => dockerHost({ upstream: await hostDocker({}, backupOf), env: {}, sandboxesMount: '/opt/sandboxes', self: () => 'self' }).backupSshDir()
+    expect(await of()).toBe('/srv/p9m/backup/ssh')
+    expect(await of({ p9m: '/srv/old/backup' })).toBe('/srv/old/backup/ssh')
+    expect(await of({})).toBeNull()
   })
 
   it('its own project, the host\'s paths, the runtimes\' binaries', async () => {
