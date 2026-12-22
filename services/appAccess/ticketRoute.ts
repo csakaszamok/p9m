@@ -10,6 +10,8 @@ import type { Principal } from '../principal'
  * for an agent, a script or CI. The ticket is the browser sign-in's (single-use, 60 s); its cookie lasts 1 h. The
  * viewer is always the sandbox's owner, and only its owner may ask, the admin included: a token already writes the
  * sandbox's files and runs its containers, so this gives it nothing more. The proxy never sees the token.
+ * asked: when the login service said who p is (ms). The ticket counts from then: "Sign everyone out" while the request
+ * waited ends it too.
  */
 export interface TicketDeps {
   access: (host: string) => Promise<HostAccess | null>
@@ -35,7 +37,7 @@ function parseApp(app: unknown): { host: string; path: string } | null {
   return HOST.test(host) ? { host, path: `${u.pathname}${u.search}` } : null
 }
 
-export async function appTicket(p: Principal, name: string, app: unknown, deps: Partial<TicketDeps> = {}):
+export async function appTicket(p: Principal, name: string, app: unknown, asked: number, deps: Partial<TicketDeps> = {}):
   Promise<{ status: number; body: object }> {
   const d = { ...defaults, ...deps }
   const notFound = { status: 404, body: { error: `Sandbox not found: ${name}` } }
@@ -50,7 +52,7 @@ export async function appTicket(p: Principal, name: string, app: unknown, deps: 
   const a = await d.access(target.host)
   if (!a || a.sandbox !== name) return { status: 404, body: { error: `not an app of ${name}: ${target.host}` } }
   if (a.access === 'public') return { status: 404, body: { error: 'a public app needs no ticket' } }
-  const ticket = issueTicket(target.host, { sub: owner, role: p.role }, Date.now(), ROUTE_COOKIE_S)
+  const ticket = issueTicket(target.host, { sub: owner, role: p.role }, asked, ROUTE_COOKIE_S)
   // Over Purgatorium's own scheme, as /auth/app/start
   const scheme = publicUrl().startsWith('https://') ? 'https:' : 'http:'
   const url = new URL(`${scheme}//${target.host}${LANDING}`)

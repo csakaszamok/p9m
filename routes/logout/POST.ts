@@ -16,12 +16,17 @@ export default audited('POST logout', async (req: Request): Promise<Response> =>
   const known = pageSession(req)
   // Ends this user's app cookies too. Before the session: should that answer be lost, a second try finds the session
   // over, and nobody's name to end them by
-  if (known) recordSignOut(known.sub)
+  if (known) {
+    // Named in the audit log also when the login service does not answer
+    setAuditActor({ sub: known.sub, role: known.role, via: 'session' })
+    recordSignOut(known.sub)
+  }
   const sub = await endSession(getCookie(req, SESSION_COOKIE))
   // A session past its idle timeout is still theirs, though it no longer says who is asking
-  if (sub && !known) recordSignOut(sub)
-  const who = known?.sub ?? sub
-  if (who) setAuditActor({ sub: who, role: known?.role ?? (isAdminOwner(who) ? 'admin' : 'user'), via: 'session' })
+  if (sub && !known) {
+    recordSignOut(sub)
+    setAuditActor({ sub, role: isAdminOwner(sub) ? 'admin' : 'user', via: 'session' })
+  }
   const headers = new Headers({ location: '/login' })
   headers.append('set-cookie', cookieHeader(SESSION_COOKIE, '', 0))
   // The Claude session page's Sign out (another account's request): back there after the next sign-in, signed like its own

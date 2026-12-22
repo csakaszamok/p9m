@@ -21,6 +21,14 @@ describe('sign-outs (they end the app cookies)', () => {
     _resetSignOuts()
     expect([signedOutAt('bob@example.com'), signedOutAt('ann@example.com')]).toEqual([3000, 2000])
   })
+  it('everyone: says whether it could be kept; it counts until a restart either way', () => {
+    expect(recordSignOutAll(1000)).toBe(true)
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.stubEnv('APP_SIGNOUTS_FILE', path.join(file, 'not-a-folder', 'x.json'))
+    expect(recordSignOutAll(2000)).toBe(false)
+    expect(signedOutAt('ann@example.com')).toBe(2000)
+    vi.restoreAllMocks()
+  })
   it('recorded per user, whatever the case; kept in the file', () => {
     recordSignOut('Bob@Example.com', 1000)
     expect(signedOutAt('bob@example.com')).toBe(1000)

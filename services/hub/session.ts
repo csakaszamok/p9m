@@ -17,11 +17,12 @@ export function hubCookieHeader(name: string, value: string, maxAgeSec: number):
 /**
  * The signed-in Hub user, as the login service says at every request: taken off a list, or signed out since (of the Hub
  * or of Purgatorium, on any device), it is nobody. The web's own dates count too: a sign-out from before 0.26 is only
- * there. Throws LoginDownError.
+ * there. at: when it was asked (ms). Throws LoginDownError.
  */
-export async function hubViewer(req: Request): Promise<HubSession | null> {
+export async function hubViewer(req: Request): Promise<(HubSession & { at: number }) | null> {
   const cookie = getCookie(req, HUB_COOKIE)
   if (!cookie) return null
+  const at = Date.now()
   let s: LoginOps['hub.session']['out']
   try { s = await login().call('hub.session', { cookie }) } catch (err) {
     // Too long to be one of ours
@@ -31,5 +32,5 @@ export async function hubViewer(req: Request): Promise<HubSession | null> {
   if (!s) return null
   const out = signedOutAt(s.sub)
   if (out !== null && s.iat < out) return null
-  return { ...s, exp: Math.floor(s.iat / 1000) + SESSION_MAX_AGE }
+  return { ...s, exp: Math.floor(s.iat / 1000) + SESSION_MAX_AGE, at }
 }

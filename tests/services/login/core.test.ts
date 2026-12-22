@@ -334,6 +334,17 @@ describe('oidc', () => {
     expect(await core.call('oidc.finish', { site: 'user', query: '?code=c&state=state-1', flow })).toEqual({ ok: false, message: 'Sign-in expired, please try again' })
   })
 
+  it('a sign-in begun on one site is not finished on another; one begun before the upgrade starts again', async () => {
+    const again = { ok: false, message: 'Sign-in expired, please try again' }
+    for (const [from, to] of [['hub', 'user'], ['hub', 'admin'], ['user', 'hub'], ['user', 'admin'], ['admin', 'user']] as const) {
+      const { flow } = await core.call('oidc.begin', { site: from })
+      expect(await core.call('oidc.finish', { site: to, query: '?code=c&state=state-1', flow }), `${from} to ${to}`).toEqual(again)
+    }
+    const old = signValue({ verifier: 'v', state: 'state-1', nonce: 'n', exp: Math.floor(now / 1000) + 600 }, env)
+    expect(await core.call('oidc.finish', { site: 'user', query: '?code=c&state=state-1', flow: old })).toEqual(again)
+    expect(redirects).toEqual([])
+  })
+
   it('info: what the sign-in page shows', async () => {
     env.OIDC_PROVIDER_NAME = 'Company'
     expect(await core.call('info', {})).toEqual({ oidc: true, provider: 'Company', adminLogin: true, idleTimeout: 1800 })

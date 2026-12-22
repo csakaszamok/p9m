@@ -43,18 +43,22 @@ export function recordSignOut(sub: string, now = Date.now()): void {
   save(m)
 }
 
-/** Everyone was signed out at this time (ms). It never goes back: a clock set back brings no cookie back */
-export function recordSignOutAll(at: number): void {
+/** Everyone was signed out at this time (ms). It never goes back: a clock set back brings no cookie back. False: it counts now, but could not be kept for the next start */
+export function recordSignOutAll(at: number): boolean {
   const m = load()
   m.set(EVERYONE, Math.max(at, m.get(EVERYONE) ?? 0))
-  save(m)
+  return save(m)
 }
 
-function save(m: Map<string, number>): void {
+function save(m: Map<string, number>): boolean {
   try {
     fs.mkdirSync(path.dirname(file()), { recursive: true })
     writeFileAtomic(file(), JSON.stringify(Object.fromEntries(m)))
-  } catch (e) { console.warn(`[app-access] could not keep a sign-out in ${file()}: ${(e as Error).message}`) }
+    return true
+  } catch (e) {
+    console.warn(`[app-access] could not keep a sign-out in ${file()}: ${(e as Error).message}`)
+    return false
+  }
 }
 
 /** When this user last signed out, or was signed out with everyone: the later one */

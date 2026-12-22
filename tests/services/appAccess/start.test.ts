@@ -5,7 +5,7 @@ import { redeemTicket, signNext, _resetSign } from '../../../services/appAccess/
 
 const levels: Record<string, 'public' | 'domain' | 'owner'> = { 'shop-pub.example.com': 'public', 'shop-dom.example.com': 'domain', 'shop-own.example.com': 'owner' }
 const deps = (viewer: { sub: string; role: 'user' | 'admin'; exp?: number } | null) => ({
-  session: () => viewer ? { exp: Math.floor(Date.now() / 1000) + 7 * 24 * 3600, ...viewer } : null,
+  session: () => viewer ? { exp: Math.floor(Date.now() / 1000) + 7 * 24 * 3600, at: Date.now(), ...viewer } : null,
   access: async (h: string) => levels[h.replace(/:\d+$/, '')] ? { sandbox: 'p9m-shop', owner: 'bob@example.com', access: levels[h] } : null,
   env: { HOST_DOMAIN: 'example.com' } as NodeJS.ProcessEnv,
 })

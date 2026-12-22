@@ -40,7 +40,8 @@ function signInEvent(action: string, address: string, actor: Actor, outcome: Out
       ...(address && address !== 'unknown' ? { ip: address.slice(0, 100) } : {}),
       ...(why ? { detail: { why: why.slice(0, 200) } } : {}),
     }
-    if (outcome === 'ok') void recordEvent(event)
+    // One who signs out was signed in: never counted among those
+    if (outcome === 'ok' || action === 'logout') void recordEvent(event)
     else recordUnauthenticated(event)
   } catch { /* the audit log never fails a sign-in */ }
 }
@@ -50,9 +51,9 @@ export function oidcSignedIn(address: string, email: string, role?: 'user' | 'ad
   signInEvent('login.oidc', address, { sub: email, ...(role ? { role } : {}), via: 'session' }, 'ok')
 }
 
-/** A sign-out of the Hub, for the audit log (the portal's is its route's event). */
-export function hubSignedOut(address: string, sub: string): void {
-  signInEvent('logout', address, sub === 'admin' ? { sub, role: 'admin', via: 'session' } : { sub, via: 'session' }, 'ok')
+/** A sign-out of the Hub, done or not (the login service did not answer), for the audit log (the portal's is its route's event). */
+export function hubSignedOut(address: string, sub: string, done: boolean): void {
+  signInEvent('logout', address, sub === 'admin' ? { sub, role: 'admin', via: 'session' } : { sub, via: 'session' }, done ? 'ok' : 'failed')
 }
 
 /**

@@ -17,7 +17,8 @@ import { PROOF_SECONDS } from './seal'
  */
 
 export interface Asked { authorization?: string; session?: string; renew?: boolean }
-export interface Proved { proof: string; principal: Principal; session?: { value?: string; exp: number; idleLeft: number | null } }
+/** at: when it was asked (ms). What is made of the answer and lasts carries this time, so a sign-out since then ends it too */
+export interface Proved { proof: string; principal: Principal; at: number; session?: { value?: string; exp: number; idleLeft: number | null } }
 
 /** A proof older than this is asked for anew: it still has to reach the executor in its 60 seconds */
 const FRESH_MS = 45_000
@@ -97,7 +98,7 @@ function hold(c: Context, a: Asked, out: LoginOps['prove']['out'], at: number, s
   // Without renew: only the request itself keeps its session alive, not what it does later
   const { renew: _, ...again } = a
   c.held = [{ asked: again, principal, proof, at, ...(staled === c.staled ? {} : { stale: true as const }) }, ...c.held.filter(h => !same(h.principal, principal))]
-  return { proof, principal, ...(session ? { session } : {}) }
+  return { proof, principal, at, ...(session ? { session } : {}) }
 }
 
 /** Asks once when there is a credential, then runs fn. login down: fn runs, and whoever asks who it is gets LoginDownError */

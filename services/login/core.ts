@@ -145,7 +145,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
 
     'oidc.begin': async ({ site }) => {
       if (!oidcEnabled(env)) throw new Error('OIDC is not set up')
-      return beginLogin(callback(site), env, now())
+      return beginLogin(site, callback(site), env, now())
     },
     'oidc.finish': async ({ site, query, flow }) => {
       if (!oidcEnabled(env)) return { ok: false, message: 'Sign-in failed, please try again' }
@@ -154,7 +154,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       const refusal = (email: string) => site !== 'hub' ? purgatoriumSignInRefusal(email, env)
         : hubAllowed(email, env) ? null : 'Your account is not allowed to use the Hub.'
       try {
-        const { email, name } = await finishLogin(url, flow, refusal, env, now())
+        const { email, name } = await finishLogin(site, url, flow, refusal, env, now())
         const role = oidcAdmin(email, env) ? 'admin' : 'user'
         return { ok: true, email, name, role, cookie: site === 'hub' ? createHubSession(email, name, now(), env) : createSession(email, role, now(), env) }
       } catch (err) {

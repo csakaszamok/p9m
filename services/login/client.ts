@@ -23,7 +23,7 @@ function parsed(text: string): unknown {
 
 const TIMEOUT_MS = 5_000
 /** The provider is asked meanwhile */
-const OIDC_TIMEOUT_MS = 30_000
+export const OIDC_TIMEOUT_MS = 30_000
 /** An unused connection goes after this long: before the server closes it (LIMITS.keepAliveMs), so no call is sent into one that is closing */
 const UNUSED_MS = 4_000
 

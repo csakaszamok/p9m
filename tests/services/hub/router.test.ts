@@ -79,6 +79,19 @@ describe('handleHub', () => {
       expect(calls).toEqual([['info', {}], ['oidc.begin', { site: 'hub' }], ['oidc.finish', { site: 'hub', query: '?code=c&state=s', flow: 'f' }]])
     } finally { setLoginForTests(usual) }
   })
+  it('signing out is in the audit log also when the login service does not answer', async () => {
+    const { login, proverForTests, setLoginForTests } = await import('../../../services/login/index')
+    const { LoginDownError } = await import('../../../services/login/client')
+    const { tempAuditLog } = await import('../../helpers/auditLog')
+    process.env.APP_SIGNOUTS_FILE = path.join(dir, 'signouts.json')
+    const usual = { ...login(), proveNow: proverForTests()! }
+    const log = tempAuditLog()
+    setLoginForTests({ ...usual, call: (async (op: string, a: never) => { if (op === 'signOut') throw new LoginDownError(); return usual.call(op as never, a) }) as never })
+    try {
+      await expect(send('POST', '/logout', as('leaver@example.com'))).rejects.toBeInstanceOf(LoginDownError)
+      expect((await log.events()).map(e => [e.action, e.outcome, e.actor.sub])).toEqual([['logout', 'failed', 'leaver@example.com']])
+    } finally { setLoginForTests(usual); log.close() }
+  })
   it('signs the admin in with the password', async () => {
     process.env.ADMIN_USER = 'admin'; process.env.ADMIN_PASSWORD = 'pw'; process.env.ADMIN_LOGIN = 'on'
     const r = await handleHub(new Request('https://hub.example.com/login', { method: 'POST', headers: { origin: 'https://hub.example.com', host: 'hub.example.com', 'content-type': 'application/x-www-form-urlencoded' }, body: 'username=admin&password=pw' }), deps)

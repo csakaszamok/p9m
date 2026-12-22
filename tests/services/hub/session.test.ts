@@ -51,7 +51,7 @@ describe('signing out ends the Hub sign-in on every device', () => {
     expect(await hubViewer(at(createHubSession('anna@example.com', null, t - 2000)))).toBeNull()
     // Of 0.21.7 and older, without its time
     expect(await hubViewer(at(signValue({ hub: true, sub: 'anna@example.com', name: null, exp })))).toBeNull()
-    expect(await hubViewer(at(createHubSession('anna@example.com', 'Anna', t)))).toEqual({ sub: 'anna@example.com', name: 'Anna', iat: t, exp: Math.floor(t / 1000) + 7 * 86400 })
+    expect(await hubViewer(at(createHubSession('anna@example.com', 'Anna', t)))).toEqual({ sub: 'anna@example.com', name: 'Anna', iat: t, at: expect.any(Number), exp: Math.floor(t / 1000) + 7 * 86400 })
   })
   it('everyone signed out: over for whoever signed in before', async () => {
     const t = Date.now()

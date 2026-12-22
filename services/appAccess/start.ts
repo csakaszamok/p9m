@@ -13,7 +13,7 @@ import { hubEnabled } from '../hub/config'
  */
 export const NEXT_COOKIE = 'p9m_next'
 const START = '/auth/app/start?'
-export interface StartDeps { session: (req: Request) => Session | null; access: (host: string) => Promise<HostAccess | null>; env: NodeJS.ProcessEnv }
+export interface StartDeps { session: (req: Request) => (Session & { at: number }) | null; access: (host: string) => Promise<HostAccess | null>; env: NodeJS.ProcessEnv }
 const defaults: StartDeps = { session: req => pageSession(req), access: h => accessOfHost(h), env: process.env }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
@@ -47,8 +47,9 @@ export async function startResponse(req: Request, deps: Partial<StartDeps> = {})
   // as /auth/app reads it
   const scheme = publicUrl().startsWith('https://') ? 'https:' : target.protocol
   const landing = new URL(`${scheme}//${target.hostname}${LANDING}`)
-  // The cookie lasts APP_COOKIE_HOURS, never past this session's end
-  landing.searchParams.set('ticket', issueTicket(target.hostname, { sub: viewer.sub, role: viewer.role }, Date.now(), appCookieSeconds(viewer.exp)))
+  // The cookie lasts APP_COOKIE_HOURS, never past this session's end. From when the login service was asked, not now:
+  // signed out while this request waited, its ticket is refused
+  landing.searchParams.set('ticket', issueTicket(target.hostname, { sub: viewer.sub, role: viewer.role }, viewer.at, appCookieSeconds(viewer.exp)))
   landing.searchParams.set('rd', `${target.pathname}${target.search}`)
   return new Response(null, { status: 302, headers: { location: landing.toString(), 'cache-control': 'no-store' } })
 }

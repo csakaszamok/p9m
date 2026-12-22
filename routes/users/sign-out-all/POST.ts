@@ -12,9 +12,10 @@ export const openapi = {
   mcp: false,
   summary: 'Sign everyone out (admin, in the browser): all sessions of Purgatorium, the Hub and the apps made until now, your own too; access tokens keep working',
   tags: ['users'],
-  responses: { 200: { description: '{ at }: when, in ms' }, 401: { description: 'Not signed in (any more)' }, 403: { description: "Only the administrator, signed in with a browser, from Purgatorium's own pages" } },
+  responses: { 200: { description: '{ at }: when, in ms' }, 401: { description: 'Not signed in (any more)' }, 403: { description: "Only the administrator, signed in with a browser, from Purgatorium's own pages" }, 500: { description: 'Everyone is signed out, but for the apps it could not be saved' } },
 }
 
+const NOT_KEPT = 'Everyone is signed out, but for the apps this could not be saved: after a restart of Purgatorium, app sign-ins from before would work again. Look at the disk of the data folder, then sign in and sign everyone out again.'
 const unauthorized = () => Response.json({ error: 'Unauthorized' }, { status: 401 })
 
 export default audited('POST users/sign-out-all', async (req: Request): Promise<Response> => {
@@ -39,6 +40,8 @@ export default audited('POST users/sign-out-all', async (req: Request): Promise<
     throw err
   }
   if (!done) return Response.json({ error: 'Only the administrator' }, { status: 403 })
-  recordSignOutAll(done.at)
-  return Response.json({ at: done.at }, { headers: { 'set-cookie': cookieHeader(SESSION_COOKIE, '', 0) } })
+  // The admin's own session is over in both cases
+  const headers = { 'set-cookie': cookieHeader(SESSION_COOKIE, '', 0) }
+  if (!recordSignOutAll(done.at)) return Response.json({ error: NOT_KEPT }, { status: 500, headers })
+  return Response.json({ at: done.at }, { headers })
 })

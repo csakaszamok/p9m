@@ -100,6 +100,21 @@ describe('POST /users/sign-out-all', () => {
     expect((await ask(admin)).status).toBe(401)
   })
 
+  it('done, but not kept for the apps: an error that says so, the cookie gone all the same', async () => {
+    const good = process.env.APP_SIGNOUTS_FILE!
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    // Under a file: no folder can be made there
+    vi.stubEnv('APP_SIGNOUTS_FILE', path.join(good, 'x', 'signouts.json'))
+    const t = Date.now()
+    setLoginForTests({ ...usual!, call: (async () => ({ at: t })) as never })
+    try {
+      const res = await ask(session('admin', 'admin', t + 1000))
+      expect(res.status).toBe(500)
+      expect((await res.json()).error).toMatch(/^Everyone is signed out, but .*could not be saved/)
+      expect(res.headers.getSetCookie()).toEqual([expect.stringMatching(/^p9m_session=; .*Max-Age=0/)])
+    } finally { vi.stubEnv('APP_SIGNOUTS_FILE', good); warn.mockRestore() }
+  })
+
   it('the answer lost: the error goes on, asked once, and the apps\' sign-ins are over all the same', async () => {
     const call = vi.fn(async () => { throw new LoginDownError() })
     const t = Date.now()

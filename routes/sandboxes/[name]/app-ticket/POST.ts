@@ -1,3 +1,4 @@
+import { provedOf } from '../../../../services/login/context'
 import { requirePrincipal } from '../../../../services/principal'
 import { appTicket } from '../../../../services/appAccess/ticketRoute'
 import { audited } from '../../../../services/audit/audited'
@@ -27,6 +28,6 @@ export default audited('POST sandboxes/[name]/app-ticket', async (req: Request):
   const name = new URL(req.url).pathname.split('/')[2]
   const body = await req.json().catch(() => null) as { app?: unknown } | null
   addAuditDetail({ app: body?.app })
-  const r = await appTicket(p, name, body?.app)
+  const r = await appTicket(p, name, body?.app, provedOf(req)!.at)
   return Response.json(r.body, { status: r.status, headers: { 'Cache-Control': 'no-store' } })
 })

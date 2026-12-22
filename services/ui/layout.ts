@@ -12,10 +12,10 @@ export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
 }
 
-/** The browser session of a page's request, as the login service knows it (login/context.ts). Throws LoginDownError */
-export function pageSession(req: Request): Session | null {
+/** The browser session of a page's request, as the login service knows it (login/context.ts); at: when it was asked (ms). Throws LoginDownError */
+export function pageSession(req: Request): (Session & { at: number }) | null {
   const p = provedOf(req)
-  return p?.session ? { sub: p.principal.sub, role: p.principal.role, exp: p.session.exp } : null
+  return p?.session ? { sub: p.principal.sub, role: p.principal.role, exp: p.session.exp, at: p.at } : null
 }
 
 export function redirect(location: string): Response {

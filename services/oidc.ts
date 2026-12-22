@@ -2,10 +2,16 @@ import * as client from 'openid-client'
 import { signValue, verifyValue } from './session'
 
 const FLOW_TTL_SEC = 600
+/**
+ * For one call to the provider (openid-client's own is 30 s). Finishing a sign-in may take two, and both must end before
+ * the web stops waiting for the login service (OIDC_TIMEOUT_MS): it is the provider that is down then, not sign-in.
+ */
+const PROVIDER_TIMEOUT_S = 10
 
 export class LoginError extends Error {}
 
-interface Flow { verifier: string; state: string; nonce: string; exp: number }
+/** site: where it began (ops.ts Site), the only one that may finish it */
+interface Flow { site: string; verifier: string; state: string; nonce: string; exp: number }
 
 /** The provider's discovered settings, and the environment's values they were asked with */
 let configured: { of: string[]; config: Promise<client.Configuration> } | undefined
@@ -22,7 +28,8 @@ function config(env: NodeJS.ProcessEnv): Promise<client.Configuration> {
   const of = [env.OIDC_ISSUER!, env.OIDC_CLIENT_ID!, env.OIDC_CLIENT_SECRET!]
   if (!configured || configured.of.some((v, i) => v !== of[i])) {
     const issuer = new URL(of[0])
-    const options = issuer.protocol === 'http:' ? { execute: [client.allowInsecureRequests] } : undefined
+    // It holds for the later calls with this configuration too
+    const options = { timeout: PROVIDER_TIMEOUT_S, ...(issuer.protocol === 'http:' ? { execute: [client.allowInsecureRequests] } : {}) }
     const asked = { of, config: client.discovery(issuer, of[1], of[2], undefined, options) }
     configured = asked
     asked.config.catch(() => { if (configured === asked) configured = undefined }) // retry discovery on the next login
@@ -35,7 +42,7 @@ export async function checkIssuer(env: NodeJS.ProcessEnv = process.env): Promise
   await config(env)
 }
 
-export async function beginLogin(redirectUri: string, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<{ url: string; flow: string }> {
+export async function beginLogin(site: string, redirectUri: string, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<{ url: string; flow: string }> {
   const cfg = await config(env)
   const verifier = client.randomPKCECodeVerifier()
   const state = client.randomState()
@@ -49,17 +56,19 @@ export async function beginLogin(redirectUri: string, env: NodeJS.ProcessEnv = p
     state,
     nonce
   })
-  const flow = signValue({ verifier, state, nonce, exp: Math.floor(now / 1000) + FLOW_TTL_SEC }, env)
+  const flow = signValue({ site, verifier, state, nonce, exp: Math.floor(now / 1000) + FLOW_TTL_SEC }, env)
   return { url: url.href, flow }
 }
 
 /**
+ * @param site the one the browser came back to
  * @param callbackUrl the callback as the provider sees it (its redirect URI + query)
  * @param allow null to let the e-mail in, else the message to refuse it with
  */
-export async function finishLogin(callbackUrl: URL, flowValue: string | undefined, allow: (email: string) => string | null, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<{ email: string; name: string | null }> {
+export async function finishLogin(site: string, callbackUrl: URL, flowValue: string | undefined, allow: (email: string) => string | null, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<{ email: string; name: string | null }> {
   const flow = verifyValue<Flow>(flowValue, env)
-  if (!flow || flow.exp < Math.floor(now / 1000)) throw new LoginError('Sign-in expired, please try again')
+  // A flow cookie from before 0.26 names no site: that sign-in starts again
+  if (!flow || flow.site !== site || flow.exp < Math.floor(now / 1000)) throw new LoginError('Sign-in expired, please try again')
   let claims: Record<string, unknown> | undefined
   try {
     const tokens = await client.authorizationCodeGrant(await config(env), callbackUrl, {

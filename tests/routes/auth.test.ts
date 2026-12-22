@@ -146,6 +146,16 @@ describe('admin login', () => {
     expect(signedOutAt('erik@example.com')).toBe(at)
   })
 
+  it('logout, the login service down: the audit log still names who tried', async () => {
+    const log = tempAuditLog()
+    try {
+      await withCalls({ signOut: () => { throw new LoginDownError() } }, async () => {
+        await expect(logout(new Request('http://p9m.lvh.me/logout', { method: 'POST', headers: { origin: 'http://p9m.lvh.me', host: 'p9m.lvh.me', cookie: `p9m_session=${createSession('gina@example.com', 'user')}` } }))).rejects.toBeInstanceOf(LoginDownError)
+      })
+      expect((await log.events()).map(e => [e.action, e.outcome, e.actor.sub])).toEqual([['logout', 'failed', 'gina@example.com']])
+    } finally { log.close() }
+  })
+
   it("logout: the audit log names who, also past the idle time; one too long is nobody's", async () => {
     const log = tempAuditLog()
     const post = (session: string) => logout(new Request('http://p9m.lvh.me/logout', { method: 'POST', headers: { origin: 'http://p9m.lvh.me', host: 'p9m.lvh.me', cookie: `p9m_session=${session}` } }))
@@ -197,6 +207,21 @@ describe('a refused admin sign-in', () => {
       denied('203.0.113.1', 'off'), ...Array(5).fill(denied('203.0.113.2', 'bad password')), denied('203.0.113.2', 'throttled'), denied('203.0.113.3', 'unknown user', { sub: 'anonymous' }),
     ])
     expect(await log.text()).not.toMatch(/hunter2|typed-here/)
+  })
+
+  it("failures on the Hub's sign-in count on Purgatorium's own, for that address only", async () => {
+    vi.stubEnv('HUB_ENABLED', 'true')
+    vi.stubEnv('HUB_ALLOWED_DOMAINS', 'example.com')
+    const { handleHub } = await import('../../services/hub/router')
+    const onHub = async (address: string, password: string) => handleHub(new Request('http://hub.lvh.me/login', {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'http://hub.lvh.me', host: 'hub.lvh.me', 'x-p9m-client-ip': address }, body: new URLSearchParams({ username: 'admin', password }).toString(),
+    }))
+    try {
+      for (let i = 0; i < 5; i++) expect(said(await onHub('203.0.113.6', 'wrong'))).toBe('Invalid username or password')
+      expect(said(await from('203.0.113.6', { username: 'admin', password: 'pw' }))).toBe('Too many failed sign-ins: try again in 1 minute')
+      const other = await onHub('203.0.113.7', 'pw')
+      expect([other.status, other.headers.get('location'), cookieValue(other, 'p9m_hub')]).toEqual([303, '/', expect.stringMatching(/./)])
+    } finally { vi.stubEnv('HUB_ENABLED', '') }
   })
 
   it('a password too long for the login service: as a wrong one', async () => {

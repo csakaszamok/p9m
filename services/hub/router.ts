@@ -82,8 +82,11 @@ export async function handleHub(req: Request, deps: Deps = {}): Promise<Response
     if (leaving) {
       // Ends this person's app cookies too (invited apps, and their others). First, as in Purgatorium's own sign-out
       recordSignOut(leaving.sub)
-      await login().call('signOut', { hub: getCookie(req, HUB_COOKIE) })
-      hubSignedOut(req.headers.get(CLIENT_IP_HEADER) ?? 'unknown', leaving.sub)
+      let done = false
+      try {
+        await login().call('signOut', { hub: getCookie(req, HUB_COOKIE) })
+        done = true
+      } finally { hubSignedOut(req.headers.get(CLIENT_IP_HEADER) ?? 'unknown', leaving.sub, done) }
     }
     return new Response(null, { status: 303, headers: { location: '/login', 'set-cookie': hubCookieHeader(HUB_COOKIE, '', 0) } })
   }
