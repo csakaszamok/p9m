@@ -19,13 +19,21 @@ const PROFILE = path.join(ROOT, 'seccomp', 'sys-admin-helpers.json')
 const CAP = 'CAP_SYS_ADMIN'
 
 /**
- * ioctl, for a terminal's requests (0x54xx) only: programs ask with one whether they write to a terminal. Docker allows
- * all, and with CAP_SYS_ADMIN some reach past what is mounted: XFS_IOC_OPEN_BY_HANDLE opens any file of the filesystem
- * by its inode number, FIFREEZE and XFS_IOC_GOINGDOWN stop it. `value` is the mask, `valueTwo` what must be left: the
- * request's type, its second byte. The kernel takes the request as 32 bits of a 64-bit argument; the mask leaves the
- * high half out too, and compares the byte the kernel uses, so nothing put there makes another request pass.
+ * The ioctl requests that are left: what programs and their libc ask of a terminal or a descriptor. Docker allows all,
+ * and with CAP_SYS_ADMIN some reach past what is mounted (XFS_IOC_OPEN_BY_HANDLE opens any file of the filesystem by its
+ * inode number, FIFREEZE and XFS_IOC_GOINGDOWN stop it) or into a terminal that is not the caller's (TIOCSTI types).
  */
-const TERMINAL_IOCTL = { names: ['ioctl'], action: 'SCMP_ACT_ALLOW', args: [{ index: 1, value: 0xff00, valueTwo: 0x5400, op: 'SCMP_CMP_MASKED_EQ' }] }
+const IOCTLS = [
+  0x5401, 0x5402, 0x5403, 0x5404, // TCGETS, TCSETS, TCSETSW, TCSETSF
+  0x540f, 0x5413, // TIOCGPGRP, TIOCGWINSZ
+  0x541b, 0x5421, 0x5450, 0x5451, // FIONREAD, FIONBIO, FIONCLEX, FIOCLEX
+  0x802c542a, // TCGETS2
+]
+/**
+ * A rule for each: one that matches is enough. `value` is the mask, `valueTwo` what must be left. The kernel takes the
+ * request as the low 32 bits of the argument, and so do these: musl fills the high ones with the request's sign.
+ */
+const IOCTL_RULES = IOCTLS.map(request => ({ names: ['ioctl'], action: 'SCMP_ACT_ALLOW', args: [{ index: 1, value: 0xffffffff, valueTwo: request, op: 'SCMP_CMP_MASKED_EQ' }] }))
 
 /**
  * Docker's default as it is for a container without CAP_SYS_ADMIN, whatever the container has: no rule that needs the
@@ -40,7 +48,7 @@ export function profileFrom(dockerDefault) {
     return { ...rule, excludes: others.length ? { ...excludes, caps: others } : excludes }
   })
   const withoutIoctl = syscalls.map(rule => ({ ...rule, names: rule.names.filter(n => n !== 'ioctl') })).filter(rule => rule.names.length)
-  return { ...dockerDefault, syscalls: [...withoutIoctl, TERMINAL_IOCTL] }
+  return { ...dockerDefault, syscalls: [...withoutIoctl, ...IOCTL_RULES] }
 }
 
 // Run as a command, not when a test imports it
