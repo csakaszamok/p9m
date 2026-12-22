@@ -23,8 +23,11 @@ function parts(ref: string): { repository: string; version: string } {
   const name = at < 0 ? ref : ref.slice(0, at)
   const colon = name.lastIndexOf(':')
   const tagged = colon > name.lastIndexOf('/')
+  // Taken off only where Docker adds them itself: docker.io/ghcr.io/a/b is a/b's namesake on Docker Hub, not ghcr.io's
+  const repository = (tagged ? name.slice(0, colon) : name)
+    .replace(/^docker\.io\/(?!localhost(?:\/|$)|[^/]*[.:])/, '').replace(/^library\/(?=[^/]+$)/, '')
   return {
-    repository: (tagged ? name.slice(0, colon) : name).replace(/^docker\.io\//, '').replace(/^library\//, ''),
+    repository,
     version: at >= 0 ? ref.slice(at + 1) : tagged ? name.slice(colon + 1) : '',
   }
 }
@@ -38,7 +41,10 @@ export function runtimeImages(dir = '/app/runtimes'): string[] {
   try { files = fs.readdirSync(dir).filter(f => f.endsWith('.yaml')) } catch { return [] }
   const images = files.flatMap(f => {
     let text: string
-    try { text = fs.readFileSync(path.join(dir, f), 'utf8') } catch { return [] }
+    try { text = fs.readFileSync(path.join(dir, f), 'utf8') } catch (err) {
+      console.error(`[docker-filter] cannot read the runtime file ${JSON.stringify(f)} (${(err as NodeJS.ErrnoException).code ?? 'error'}): its images are not allowed`)
+      return []
+    }
     return [...text.matchAll(/^[ \t]*image:[ \t]+(["']?)([^\s"'#]+)\1[ \t]*(?:#.*)?\r?$/gm)].map(m => m[2])
   })
   return [...new Set(images)].sort()
@@ -51,11 +57,14 @@ export function sandboxImageAllowed(image: unknown, runtimes: string[]): boolean
   return (OLD_REPOSITORIES as readonly string[]).includes(repository) || runtimes.some(r => repositoryOf(r) === repository)
 }
 
+/** The helpers that run on Purgatorium's own image */
+export const OWN_IMAGE_KINDS: readonly string[] = ['disk-free', 'disk-usage', 'kvm-probe']
+
 /** ownImageId: docker-filter's own image, which is the executor's too; '' when not known */
 export function helperImageAllowed(kind: string, image: unknown, runtimes: string[], ownImageId: string): boolean {
   if (typeof image !== 'string' || !image) return false
+  if (OWN_IMAGE_KINDS.includes(kind)) return image === ownImageId
   switch (kind) {
-    case 'disk-free': case 'disk-usage': case 'kvm-probe': return image === ownImageId
     case 'restic': return image === RESTIC_IMAGE
     case 'clone': return image === CLONE_IMAGE
     // By its id: an image built on the host, which has no digest of a registry

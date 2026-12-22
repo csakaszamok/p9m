@@ -230,6 +230,7 @@ function fakeHost(): Host {
     runtimeBinaries: async () => [],
     subnetPool: '10.213.0.0/16',
     ownImageId: async () => '',
+    executorImageId: async () => null,
     runtimeImages: runtimeImages('runtimes'),
     projectImages: async () => [],
     isSandboxProject: async p => p === NAME,

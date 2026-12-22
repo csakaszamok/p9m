@@ -53,13 +53,13 @@ via() {
     req.end()' "$2" "$3"
 }
 status_of() { head -1 <<<"$1"; }
-# as_p9m <METHOD> <path> [json body]: the call from inside the executor's container, on the socket its Docker clients
+# as_p9m <METHOD> <path> [body] [its type, JSON when not given]: the call from inside the executor's container, on the socket its Docker clients
 # use (DOCKER_HOST). Prints the status, then the body.
 as_p9m() {
   docker compose exec -T p9m-executor node -e '
     const http = require("http")
-    const [method, path, body] = process.argv.slice(1)
-    const headers = body ? { "content-type": "application/json", "content-length": Buffer.byteLength(body) } : {}
+    const [method, path, body, type] = process.argv.slice(1)
+    const headers = body ? { "content-type": type || "application/json", "content-length": Buffer.byteLength(body) } : {}
     const socketPath = (process.env.DOCKER_HOST || "unix:///var/run/docker.sock").replace(/^unix:\/\//, "")
     const req = http.request({ socketPath, method, path, headers }, res => {
       let text = ""
@@ -69,7 +69,7 @@ as_p9m() {
     req.on("error", e => { console.log("ERR " + e.message) })
     req.end(body || undefined)' "$@"
 }
-p9m_refused() { # p9m_refused <what> <METHOD> <path> [json body]
+p9m_refused() { # p9m_refused <what> <METHOD> <path> [body] [its type]
   local what=$1 out; shift
   out=$(as_p9m "$@")
   [ "$(status_of "$out")" = 403 ] || fail "Purgatorium: $what was not refused: ${out:0:300}"
@@ -170,6 +170,8 @@ p9m_refused "a helper with another command" POST /containers/create "{\"Image\":
 p9m_refused "a helper of an unknown kind" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"],\"Labels\":{\"p9m.helper\":\"probe\"}}"
 p9m_refused "a helper on another image" POST /containers/create '{"Image":"alpine:3.22","Cmd":["true"],"Labels":{"p9m.helper":"nudge"}}'
 p9m_refused "pulling an image Purgatorium does not run" POST "/images/create?fromImage=ghcr.io%2Fcsakaszamok%2Fbusybox&tag=1.36"
+p9m_refused "a pull whose form body names another image" POST "/images/create?fromImage=ghcr.io%2Fcsakaszamok%2Falpine&tag=3.22" \
+  "fromImage=ghcr.io/csakaszamok/busybox&tag=1.36" application/x-www-form-urlencoded
 p9m_refused "a container that is nobody's" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"]}"
 p9m_refused "a container in Purgatorium's own project" POST /containers/create \
   "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"],\"Labels\":{\"com.docker.compose.project\":\"$project\"}}"

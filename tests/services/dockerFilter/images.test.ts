@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -31,6 +31,16 @@ describe('the images of the runtimes', () => {
       expect(runtimeImages(dir)).toEqual(['a/b:1', 'c/d:2'])
     } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   })
+  it('a file that cannot be read is named in the log, and the others still count', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-runtimes-'))
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      fs.mkdirSync(path.join(dir, 'broken.yaml'))
+      fs.writeFileSync(path.join(dir, 'a.yaml'), 'image: a/b:1\n')
+      expect(runtimeImages(dir)).toEqual(['a/b:1'])
+      expect(said.mock.calls).toEqual([[expect.stringMatching(/^\[docker-filter\] .*broken\.yaml/)]])
+    } finally { said.mockRestore(); fs.rmSync(dir, { recursive: true, force: true }) }
+  })
   it('no folder: none', () => { expect(runtimeImages('/no/such/folder')).toEqual([]) })
 })
 
@@ -38,6 +48,9 @@ describe('repositoryOf', () => {
   it.each([
     ['a/b:1', 'a/b'], [`a/b@sha256:${HEX}`, 'a/b'], [`a/b:1@sha256:${HEX}`, 'a/b'], ['reg:5000/a/b:1', 'reg:5000/a/b'], ['reg:5000/a/b', 'reg:5000/a/b'],
     ['docker.io/library/alpine', 'alpine'], ['library/alpine:3', 'alpine'], ['docker.io/a/b:1', 'a/b'], ['alpine', 'alpine'], ['reg:5000/library/x', 'reg:5000/library/x'],
+    // Docker looks these up on Docker Hub, whatever the rest looks like
+    [`docker.io/${FOXGLOVE}:1`, `docker.io/${FOXGLOVE}`], [`library/${FOXGLOVE}:1`, `library/${FOXGLOVE}`], [`docker.io/library/${FOXGLOVE}`, `library/${FOXGLOVE}`],
+    ['docker.io/reg:5000/a/b:1', 'docker.io/reg:5000/a/b'], ['docker.io/localhost/a', 'docker.io/localhost/a'], ['library/a/b', 'library/a/b'],
   ])('%s', (ref, repository) => { expect(repositoryOf(ref)).toBe(repository) })
 })
 
@@ -49,7 +62,7 @@ describe('a sandbox\'s image', () => {
     for (const image of OLD_REPOSITORIES) expect(sandboxImageAllowed(`${image}:1`, []), image).toBe(true)
   })
   it('no other', () => {
-    for (const image of ['ghcr.io/evil/foxglove:1', 'alpine', `${FOXGLOVE}.evil/x:1`, `${FOXGLOVE}-evil:1`, `evil.io/${FOXGLOVE}:1`, `evil/x:1@${FOXGLOVE}`, OWN, HELPER_IMAGE, EGRESS_IMAGE, '', null, undefined, 1, [`${FOXGLOVE}:1`]]) {
+    for (const image of ['ghcr.io/evil/foxglove:1', 'alpine', `${FOXGLOVE}.evil/x:1`, `${FOXGLOVE}-evil:1`, `evil.io/${FOXGLOVE}:1`, `docker.io/${FOXGLOVE}:1`, `library/${FOXGLOVE}:1`, `docker.io/library/${FOXGLOVE}:1`, 'library/csakaszamok/foxglove:1', `evil/x:1@${FOXGLOVE}`, OWN, HELPER_IMAGE, EGRESS_IMAGE, '', null, undefined, 1, [`${FOXGLOVE}:1`]]) {
       expect(sandboxImageAllowed(image, RUNTIMES), String(image)).toBe(false)
     }
   })

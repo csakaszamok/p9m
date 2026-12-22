@@ -11,7 +11,7 @@
  */
 import { DROPPED_READ, EGRESS_IMAGE, gatewayCommand } from '../egress/image'
 import { HELPER_IMAGE } from '../helperImage'
-import { CLONE_IMAGE, helperImageAllowed, pullAllowed, RESTIC_IMAGE, sandboxImageAllowed } from './images'
+import { CLONE_IMAGE, helperImageAllowed, OWN_IMAGE_KINDS, pullAllowed, RESTIC_IMAGE, sandboxImageAllowed } from './images'
 import { isHelperCommand, isHelperEnv, isHelperTarget, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
 export { CLONE_IMAGE, DROPPED_READ, gatewayCommand, RESTIC_IMAGE }
@@ -45,6 +45,8 @@ export interface Host {
   subnetPool: string
   /** The filter's own image, from its own inspect; it is the executor's too. */
   ownImageId(): Promise<string>
+  /** The image of p9m-executor's container: another than the filter's while only one of them was made anew. Null: none. */
+  executorImageId(): Promise<string | null>
   /** The runtimes' images, read once at the start. */
   runtimeImages: string[]
   /** The images the containers of this project were made on, as they were named. */
@@ -415,7 +417,8 @@ async function checkHelper(helper: string, body: Obj, host: Host): Promise<void>
 /** Only the images Purgatorium runs (images.ts). A sandbox's container may also have the image one of its project has */
 async function allowedImage(image: unknown, helper: string | null, labels: Labels, host: Host): Promise<void> {
   const allowed = helper !== null
-    ? helperImageAllowed(helper, image, host.runtimeImages, await host.ownImageId())
+    ? helperImageAllowed(helper, image, host.runtimeImages, await host.ownImageId()) ||
+      (OWN_IMAGE_KINDS.includes(helper) && helperImageAllowed(helper, image, host.runtimeImages, await host.executorImageId() ?? ''))
     // Compose makes a sandbox's container again on the image it had: one from before today's list. Docker is asked only then
     : sandboxImageAllowed(image, host.runtimeImages) || (typeof image === 'string' && image !== '' && (await host.projectImages(labels[PROJECT])).includes(image))
   if (!allowed) throw new Refused('image', 'Image')
@@ -681,6 +684,8 @@ export interface Route {
   query: string[]
   /** Others are dropped, not refused (dockerode repeats its body's fields in the query of a create). */
   dropQuery?: boolean
+  /** Its body goes on as it came, unread; any other call whose body is 'none' goes on without one. */
+  rawBody?: boolean
   /** May turn into a raw stream (attach, exec start). */
   upgrade?: boolean
   /** Also allowed on a container of Purgatorium's own stack. */
@@ -721,7 +726,7 @@ const ROWS: Row[] = [
   row('POST', `/containers/${ID}/update`, 'container', [], { body: 'update' }),
   row('POST', `/containers/${ID}/exec`, 'container', [], { body: 'exec', ownStack: 'registry' }),
   row('DELETE', `/containers/${ID}`, 'container', ['force', 'v'], { removes: true }),
-  row('POST', `/exec/${ID}/start`, 'exec', [], { upgrade: true, ownStack: 'registry' }),
+  row('POST', `/exec/${ID}/start`, 'exec', [], { upgrade: true, rawBody: true, ownStack: 'registry' }),
   row('POST', `/exec/${ID}/resize`, 'exec', ['h', 'w']),
   row('GET', `/exec/${ID}/json`, 'exec', [], { ownStack: 'registry' }),
   row('POST', '/volumes/create', 'none', [], { body: 'volume' }),

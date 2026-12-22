@@ -153,6 +153,14 @@ export function dockerHost(o: HostOptions): Host {
     return owners.some(owner => owner.isDirectory() && isSandbox(path.join(mount, owner.name, name)))
   }
 
+  /** A container of the own stack, by its service; null: none. Throws when Docker does not say. */
+  const serviceContainer = async (service: string): Promise<Obj | null> => {
+    const filters = encodeURIComponent(JSON.stringify({ label: [`${PROJECT}=${(await own()).project}`, `com.docker.compose.service=${service}`] }))
+    const list = await get(`/containers/json?all=true&filters=${filters}`)
+    if (list.status !== 200 || !Array.isArray(list.body)) throw new Error('docker-filter cannot list containers')
+    return list.body.filter(isObj)[0] ?? null
+  }
+
   const prefix = `${o.env.SANDBOX_PREFIX ?? 'p9m'}-`
 
   const host: Host = {
@@ -176,11 +184,8 @@ export function dockerHost(o: HostOptions): Host {
     backupSshDir: () => cached('backup', async () => {
       // The executor has ./backup; p9m itself with the docker-compose.yml of before the executor
       for (const service of ['p9m-executor', 'p9m']) {
-        const filters = encodeURIComponent(JSON.stringify({ label: [`${PROJECT}=${(await own()).project}`, `com.docker.compose.service=${service}`] }))
-        const list = await get(`/containers/json?all=true&filters=${filters}`)
-        // Not kept as "none": every backup over sftp would be refused meanwhile
-        if (list.status !== 200 || !Array.isArray(list.body)) throw new Error('docker-filter cannot list containers')
-        const first = list.body.filter(isObj)[0]
+        // A failed list is not kept as "none": every backup over sftp would be refused meanwhile
+        const first = await serviceContainer(service)
         const mounts = first && Array.isArray(first.Mounts) ? first.Mounts.filter(isObj) : []
         const backup = mountSource(mounts, '/app/backup')
         if (backup) return `${backup}/ssh`
@@ -197,6 +202,10 @@ export function dockerHost(o: HostOptions): Host {
     }),
     subnetPool: o.env.SANDBOX_SUBNET_POOL || '10.213.0.0/16',
     ownImageId: async () => (await own()).image,
+    executorImageId: () => cached('executor image', async () => {
+      const id = (await serviceContainer('p9m-executor'))?.ImageID
+      return typeof id === 'string' ? id : null
+    }),
     runtimeImages: runtimeImages(),
     async projectImages(project) {
       const images: string[] = []

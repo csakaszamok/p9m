@@ -13,8 +13,8 @@ import { helperCommand, emptyScript, DROP_DEVICES, RESTIC_COMMANDS, RESTIC_ENV_R
 import { packArgs } from '../../../scripts/clone-sandbox.mjs'
 
 const SANDBOX = 'p9m-X'
-/** docker-filter's own image, as the recording has it (its digests are taken out) */
-const OWN_IMAGE = 'sha256:HEX'
+/** docker-filter's own image: Purgatorium's of the CI build that was recorded */
+const OWN_IMAGE = 'sha256:02e482e085a44877d22b7a36d19fd561d97e13307434d63b832bb539dd3576ca'
 const RUNTIME_IMAGES = runtimeImages('runtimes')
 const SANDBOX_LABELS: Labels = { 'com.docker.compose.project': SANDBOX, 'com.docker.compose.project.working_dir': `/opt/sandboxes/admin/${SANDBOX}`, 'com.docker.compose.service': 'sandbox' }
 
@@ -30,6 +30,7 @@ function fakeHost(over: Partial<Host> = {}): Host {
     runtimeBinaries: async () => ['/usr/bin/sysbox-runc', '/usr/local/bin/containerd-shim-kata-v2'],
     subnetPool: '10.213.0.0/16',
     ownImageId: async () => OWN_IMAGE,
+    executorImageId: async () => null,
     runtimeImages: RUNTIME_IMAGES,
     projectImages: async () => [],
     isSandboxProject: async p => p === SANDBOX,
@@ -400,6 +401,19 @@ describe('p9m rules: only the images Purgatorium runs', () => {
     expect(await refusal(checkCreate(sandbox({}, { Image: 'registry.example/box:2' }), host))).toBe('image: Image')
     // A helper is of no project
     expect(await refusal(checkCreate(helper('nudge', {}, { Cmd: ['true'], Image: 'registry.example/box:1' }), host))).toBe('image: Image')
+  })
+  it('disk-free, disk-usage and kvm-probe also on the executor\'s image, when it runs another build; asked only then', async () => {
+    const other = `sha256:${'e'.repeat(64)}`
+    let asked = 0
+    const host = fakeHost({ executorImageId: async () => { asked++; return other } })
+    for (const kind of ['disk-free', 'disk-usage', 'kvm-probe'] as const) await checkCreate(helper(kind, {}, runs(helperCommand(kind))), host)
+    expect(await refusal(checkCreate(helper('nudge', {}, { Cmd: ['true'], Image: other }), host))).toBe('image: Image')
+    expect(asked).toBe(0)
+    for (const kind of ['disk-free', 'disk-usage', 'kvm-probe'] as const) {
+      await checkCreate(helper(kind, {}, { ...runs(helperCommand(kind)), Image: other }), host)
+      expect(await refusal(checkCreate(helper(kind, {}, { ...runs(helperCommand(kind)), Image: `sha256:${'f'.repeat(64)}` }), host))).toBe('image: Image')
+      expect(await refusal(checkCreate(helper(kind, {}, { ...runs(helperCommand(kind)), Image: other }), fakeHost()))).toBe('image: Image')
+    }
   })
   it('a helper runs on its kind\'s image', async () => {
     for (const [body, Image] of [

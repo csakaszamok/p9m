@@ -100,6 +100,7 @@ function fakeHost(): Host {
     backupSshDir: async () => null,
     runtimeBinaries: async () => [],
     subnetPool: '10.213.0.0/16',
+    executorImageId: async () => null,
     ownImageId: async () => `sha256:${ID('b')}`,
     runtimeImages: ['ghcr.io/csakaszamok/foxglove:0.15.0-sysbox'],
     projectImages: async () => [],
@@ -398,6 +399,61 @@ describe('p9m socket: calls and headers', () => {
     expect(f.logs).toContain('would refuse p9m POST /images/create: image: fromImage')
   })
 
+  /** A POST with a body of that type, with a content-length or in chunks */
+  function post(at: string, url: string, type: string | undefined, body: string, chunked: boolean, headers: http.OutgoingHttpHeaders = {}): Promise<{ status: number; body: string }> {
+    return new Promise((resolve, reject) => {
+      const req = http.request({ socketPath: at, method: 'POST', path: url, agent: false, headers: {
+        ...(type === undefined ? {} : { 'content-type': type }), ...(chunked ? { 'transfer-encoding': 'chunked' } : { 'content-length': Buffer.byteLength(body) }), ...headers,
+      } }, res => { let text = ''; res.on('data', c => { text += c }); res.on('end', () => resolve({ status: res.statusCode ?? 0, body: text })) })
+      req.on('error', reject)
+      req.end(body)
+    })
+  }
+  const PULL = '/images/create?fromImage=alpine%2Fsocat&tag=1'
+
+  it('a form body is refused on every call: Docker would read its values before the query\'s', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    for (const url of [PULL, '/containers/p9m-abc/stop?t=1', '/exec/ours/start', '/containers/create']) for (const chunked of [false, true]) {
+      for (const type of ['application/x-www-form-urlencoded', 'Application/X-WWW-Form-URLencoded ; charset=utf-8', 'multipart/form-data; boundary=x', 'multipart/mixed']) {
+        const res = await post(f.at, url, type, 'fromImage=ghcr.io/evil/x&tag=1', chunked)
+        expect([res.status, JSON.parse(res.body)], `${url} ${type}`).toEqual([403, { message: 'docker-filter: refused: Content-Type (rule: form)' }])
+      }
+    }
+    expect(docker.seen).toEqual([])
+    expect(f.logs.join()).not.toContain('evil')
+  })
+
+  it('a call whose body the rules do not read goes on without it and its type; a pull keeps its registry sign-in', async () => {
+    for (const url of [PULL, '/containers/p9m-abc/stop?t=1', '/containers/p9m-abc/start', '/containers/p9m-abc/wait']) for (const chunked of [false, true]) {
+      for (const [type, body] of [['application/json', '{"t":1}'], ['text/plain', ''], ['text/plain', 'fromImage=ghcr.io/evil/x'], [undefined, 'fromImage=ghcr.io/evil/x'], ['application/json', '']] as const) {
+        const docker = await fakeDocker()
+        const f = await filter(docker)
+        expect((await post(f.at, url, type, body, chunked, { 'x-registry-auth': 'e30=' })).status, url).toBe(200)
+        expect(docker.seen).toHaveLength(1)
+        expect([docker.seen[0].body, docker.seen[0].headers['content-type'], docker.seen[0].headers['content-length'], docker.seen[0].headers['transfer-encoding']]).toEqual(['', undefined, '0', undefined])
+        expect(docker.seen[0].headers['x-registry-auth']).toBe('e30=')
+      }
+    }
+  })
+
+  it('an exec\'s start keeps its JSON body; one the filter wrote goes as JSON', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    for (const chunked of [false, true]) expect((await post(f.at, '/exec/ours/start', 'application/json', '{"Detach":true}', chunked)).status).toBe(200)
+    expect(docker.seen.map(s => [s.body, s.headers['content-type']])).toEqual([['{"Detach":true}', 'application/json'], ['{"Detach":true}', 'application/json']])
+    await post(f.at, '/containers/create', 'text/plain', JSON.stringify(sandboxBody()), false)
+    expect(docker.seen[2].headers['content-type']).toBe('application/json')
+  })
+
+  it('report lets a form body through as it came, and says so', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker, 'report')
+    expect((await post(f.at, PULL, 'application/x-www-form-urlencoded', 'fromImage=x', false)).status).toBe(200)
+    expect([docker.seen[0].body, docker.seen[0].headers['content-type']]).toEqual(['fromImage=x', 'application/x-www-form-urlencoded'])
+    expect(f.logs).toContain('would refuse p9m POST /images/create: form: Content-Type')
+  })
+
   it('only what describes the request goes on, never the connection', async () => {
     const docker = await fakeDocker()
     const f = await filter(docker)
@@ -539,6 +595,24 @@ describe('p9m socket: a call that becomes a stream', () => {
     expect(reached).toEqual([])
   })
 
+  it('a form body is refused on an attach and an exec\'s start; an attach\'s other body stays here', async () => {
+    const reached: { headers: http.IncomingHttpHeaders }[] = []
+    const docker = await fakeDocker((req, socket, head) => { reached.push({ headers: req.headers }); echo(req, socket, head) })
+    const f = await filter(docker)
+    for (const url of ['/exec/ours/start', '/containers/p9m-abc/attach?stream=1']) {
+      const c = rawClient(f.at)
+      c.socket.write(upgradeRequest(url, 'stdin=1').replace('application/json', 'application/x-www-form-urlencoded; a=b'))
+      await c.until(s => s.startsWith('HTTP/1.1 403 Forbidden') && s.includes('Content-Type (rule: form)'))
+      await c.ended
+    }
+    expect(reached).toEqual([])
+    const c = rawClient(f.at)
+    c.socket.write(upgradeRequest('/containers/p9m-abc/attach?stream=1&stdin=1', '{"a":1}') + 'early')
+    await c.until(s => s.endsWith('EARLY'))
+    expect(c.text()).not.toContain('{"A":1}')
+    expect([reached[0].headers['content-length'], reached[0].headers['content-type']]).toEqual(['0', undefined])
+  })
+
   it('an unknown exec gets Docker\'s 404', async () => {
     const docker = await fakeDocker(echo)
     const f = await filter(docker)
@@ -588,7 +662,7 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
         const project = labels.find(l => l.startsWith('com.docker.compose.project='))?.split('=')[1] ?? ''
         const service = labels.find(l => l.startsWith('com.docker.compose.service='))?.split('=')[1]
         if (service && broken) return json(...broken)
-        if (service) return json(200, [{ Id: 'p', Labels: {}, Mounts: service === backupOn ? [{ Destination: '/app/backup', Source: '/srv/p9m/backup' }] : [] }])
+        if (service) return json(200, [{ Id: 'p', ImageID: `sha256:${service}`, Labels: {}, Mounts: service === backupOn ? [{ Destination: '/app/backup', Source: '/srv/p9m/backup' }] : [] }])
         asked.push(`list ${project}`)
         return json(200, (projects[project] ?? []).map(Labels => ({ Id: 'x', Labels })))
       }
@@ -651,6 +725,15 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
       for (broken of [[500, { message: 'x' }], [200, { message: 'x' }]] as [number, unknown][]) await expect(host.backupSshDir()).rejects.toThrow('cannot list containers')
     } finally { broken = null }
     expect(await host.backupSshDir()).toBe('/srv/p9m/backup/ssh')
+  })
+
+  it('the executor\'s image: from the list of its service; a list Docker fails to give is an error, not kept', async () => {
+    const host = dockerHost({ upstream: await hostDocker(), env: {}, self: () => 'self' })
+    broken = [500, { message: 'x' }]
+    try { await expect(host.executorImageId()).rejects.toThrow('cannot list containers') } finally { broken = null }
+    expect(await host.executorImageId()).toBe('sha256:p9m-executor')
+    broken = [200, []]
+    try { expect(await dockerHost({ upstream: await hostDocker(), env: {}, self: () => 'self' }).executorImageId()).toBeNull() } finally { broken = null }
   })
 
   it('the runtimes\' binaries: an /info Docker fails to give is an error, and is asked again, not kept as "the usual places"', async () => {

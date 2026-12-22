@@ -14,7 +14,7 @@ services:
       - ./services:/app/services
       - ./ui:/app/ui
       - ./templates:/app/templates
-      - ./runtimes:/app/runtimes
+      - ./runtimes:/app/runtimes:ro
       - ./error-pages:/app/error-pages:ro
       - ./package.json:/app/p9m/package.json:ro
       # services/audit imports it: an image built before it was there starts with it too
