@@ -101,17 +101,28 @@ function closeKey(dir: number, folders: string[], name: string): void {
     if (!st.isFile() || !(st.mode & 0o077)) return
     const key = fs.openSync(inside(at, name), O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     fds.push(key)
-    if (fs.fstatSync(key).isFile()) fs.fchmodSync(key, 0o600)
+    if (!fs.fstatSync(key).isFile()) return
+    fs.fchmodSync(key, 0o600)
+    // Some file systems take it and do nothing (Docker Desktop's folders)
+    if (fs.fstatSync(key).mode & 0o077) throw new Error('the chmod had no effect')
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err // not every sandbox has both
   } finally { for (const fd of fds) fs.closeSync(fd) }
 }
 
-/** Each of them, also when another cannot be closed; what went wrong */
-function closeKeys(dir: number): unknown[] {
-  const failed: unknown[] = []
-  for (const key of CLOSED) try { closeKey(dir, key.slice(0, -1), key.at(-1)!) } catch (err) { failed.push(err) }
-  return failed
+const text = (err: unknown) => err instanceof Error ? err.message : String(err)
+
+/** files: the keys in a sandbox's folder that could not be closed. also: what else went wrong there */
+export class KeysOpenError extends Error {
+  constructor(readonly files: string[], readonly why: string, public also?: unknown) { super(`others on the host may read its private keys (${files.join(', ')}): ${why}`) }
+}
+
+/** Each of them, also when another cannot be closed; null when all are */
+function closeKeys(dir: number): KeysOpenError | null {
+  const files: string[] = []
+  let why = ''
+  for (const key of CLOSED) try { closeKey(dir, key.slice(0, -1), key.at(-1)!) } catch (err) { files.push(key.join('/')); why ||= text(err) }
+  return files.length ? new KeysOpenError(files, why) : null
 }
 
 /**
@@ -126,11 +137,16 @@ export function letWebRead(dir: string): void {
   const fd = openFolder(dir)
   try {
     const open = closeKeys(fd)
-    const st = fs.fstatSync(fd)
-    if (st.gid !== WEB_GID) fs.fchownSync(fd, st.uid, WEB_GID)
-    if ((st.mode & 0o7777) !== 0o750) fs.fchmodSync(fd, 0o750)
-    letReadIn(fd, tree)
-    if (open.length) throw open[0]
+    try {
+      const st = fs.fstatSync(fd)
+      if (st.gid !== WEB_GID) fs.fchownSync(fd, st.uid, WEB_GID)
+      if ((st.mode & 0o7777) !== 0o750) fs.fchmodSync(fd, 0o750)
+      letReadIn(fd, tree)
+    } catch (err) {
+      if (!open) throw err
+      open.also = err
+    }
+    if (open) throw open
   } finally { fs.closeSync(fd) }
 }
 
@@ -140,9 +156,16 @@ export function letWebRead(dir: string): void {
  */
 export function letWebReadAll(sandboxesDir: string, log: (s: string) => void = s => console.warn(s)): void {
   if (process.platform !== 'linux') return
-  const failed: string[] = []
-  let why = ''
-  const attempt = (p: string, work: () => void) => { try { work() } catch (err) { failed.push(p); why ||= err instanceof Error ? err.message : String(err) } }
+  const failed: string[] = [], keys: string[] = []
+  let why = '', whyKeys = ''
+  const attempt = (p: string, work: () => void) => {
+    try { work() } catch (err) {
+      if (err instanceof KeysOpenError) { keys.push(...err.files.map(f => path.join(p, f))); whyKeys ||= err.why }
+      const other = err instanceof KeysOpenError ? err.also : err
+      if (other !== undefined) { failed.push(p); why ||= text(other) }
+    }
+  }
+  const some = (list: string[]) => `${list.slice(0, 3).join(', ')}${list.length > 3 ? ', ...' : ''}`
   const folders = (p: string): string[] => {
     // Names with a dot first are the executor's own (the system folders' bases)
     try { return fs.readdirSync(p, { withFileTypes: true }).filter(d => d.isDirectory() && !d.name.startsWith('.')).map(d => path.join(p, d.name)) } catch { return [] }
@@ -152,5 +175,6 @@ export function letWebReadAll(sandboxesDir: string, log: (s: string) => void = s
     attempt(owner, () => giveRead(owner, fs.lstatSync(owner)))
     for (const dir of folders(owner)) attempt(dir, () => letWebRead(dir))
   }
-  if (failed.length) log(`[executor] ${failed.length} of the sandboxes' folders could not be given to the web's group ${WEB_GID} (${failed.slice(0, 3).join(', ')}${failed.length > 3 ? ', ...' : ''}: ${why}): the web may not be able to read them. Fix their owner or mode on the host, then docker compose up -d`)
+  if (failed.length) log(`[executor] ${failed.length} of the sandboxes' folders could not be given to the web's group ${WEB_GID} (${some(failed)}: ${why}): the web may not be able to read them. Fix their owner or mode on the host, then docker compose up -d`)
+  if (keys.length) log(`[executor] ${keys.length} private keys in the sandboxes' folders could not be closed (${some(keys)}: ${whyKeys}): others on the host may read them. Set their mode to 600 on the host; on a file system without modes, let no one else reach the folder`)
 }

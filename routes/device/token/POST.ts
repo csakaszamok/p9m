@@ -95,7 +95,8 @@ export default audited('POST device/token', async (req: Request): Promise<Respon
   // The item's key in claude-code containers goes over to the new token
   if (got.replaced) await moveClaudeCodeKeys(principal, got.replaced.id, info.id, got.replaced.sandboxes)
   // That took a while: deleted meanwhile, no key goes to a later one of the name. The old token is gone by now, so the new
-  // one is given all the same, without that sandbox: its removal took it off the token's list before the name was free
+  // one is given all the same, and the answer leaves that sandbox out. A removal also takes it off the tokens' lists, as
+  // soon as the web hears of it
   let failed = sandbox && ssh_key !== undefined && same() ? await addKey(principal, sandbox, ssh_key) : null
   const there = same()
   if (sandbox && !there) failed = 'the sandbox was deleted since'

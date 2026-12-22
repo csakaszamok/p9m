@@ -118,8 +118,8 @@ export function readManifest(text: string | null): Manifest {
 /** A backup in the storage. volumes: by their suffix */
 interface Backup { manifest: Manifest; volumes: string[] }
 
-/** Manifests made in deep sleep before 0.26.0 have the owner as the compose file has it: each $ as $$ */
-const plain = (owner: string) => owner.replaceAll('$$', '$')
+/** Manifests made in deep sleep before 0.26.0 have the owner as the compose file has it: each $ as $$. Never the other way round */
+const isOwner = (written: string, owner: string) => written === owner || written.replaceAll('$$', '$') === owner
 
 /** Everything about the backup that can be wrong, before anything is done. */
 async function look({ backupId, owner, entry }: FoundBackup, d: RestoreDeps, signal: AbortSignal): Promise<Backup> {
@@ -128,8 +128,7 @@ async function look({ backupId, owner, entry }: FoundBackup, d: RestoreDeps, sig
   const there = snapshots.some(s => s.id === entry.id && s.host === backupId && (s.tags.includes('p9m:backup') || s.tags.includes('p9m:safety')))
   if (!there) throw new Error('This backup is no longer in the storage')
   const manifest = readManifest(await orAbort(d.restic.readConfig(entry.id, MANIFEST_FILE, signal), signal, 0))
-  // Two owners that differ only in that are not told apart here: the backup id, which is one sandbox's, does it
-  if (manifest.backupId !== backupId || plain(manifest.owner) !== plain(owner)) throw new Error('This backup is of another sandbox')
+  if (manifest.backupId !== backupId || !isOwner(manifest.owner, owner)) throw new Error('This backup is of another sandbox')
   return { manifest, volumes: await orAbort(d.restic.volumesIn(entry.id, signal), signal, 0) }
 }
 

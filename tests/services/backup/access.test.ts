@@ -9,7 +9,7 @@ vi.stubEnv('BACKUPS_DELETED_FILE', path.join(root, 'backups-deleted.json'))
 vi.stubEnv('OIDC_ADMIN_EMAILS', 'boss@x')
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
-import { mayBackup, sourceOf, type Actor, type BackupAction } from '../../../services/backup/access'
+import { deletedFor, mayBackup, sourceFor, sourceOf, type Actor, type BackupAction } from '../../../services/backup/access'
 import { claimRestore } from '../../../services/backup/claim'
 import { newBackupState } from '../../../services/backup/state'
 import { recordDeleted } from '../../../services/backup/stateWrite'
@@ -120,6 +120,27 @@ describe('a backup to restore', () => {
     deleted({ owner: undefined })
     refused('NOT_FOUND', () => claim(ann, { backupId: 'old', entryId: snap(9) }))
     refused('NOT_FOUND', () => claim(adminSession, { backupId: 'old', entryId: snap(9) }))
+  })
+  it("a deleted one's owner with $$ in it: written so by an earlier release it may be another's, so only the admin sees it", () => {
+    const actors = (sub: string): Actor[] => [{ kind: 'session', sub }, { kind: 'principal', p: { sub, role: 'user', via: 'session' } }, { kind: 'principal', p: { sub, role: 'user', via: 'token' } }]
+    deleted({ owner: 'a$$b@x' })
+    for (const actor of [...actors('a$$b@x'), ...actors('a$b@x')]) {
+      expect(deletedFor(actor)).toEqual([])
+      refused('NOT_FOUND', () => sourceFor(actor, 'old'))
+      refused('NOT_FOUND', () => claim(actor, { backupId: 'old', entryId: snap(9) }))
+    }
+    expect(deletedFor(adminSession).map(d => d.backupId)).toEqual(['old'])
+    expect(sourceFor(adminSession, 'old').name).toBe('p9m-shop')
+    // Whose it is is for the admin to say, on the server: never a sandbox of the admin's own
+    expect(() => claim(adminSession, { backupId: 'old', entryId: snap(9) })).toThrow(/restore-backups/)
+    // One $ is as it is
+    deleted({ owner: 'a$b@x' })
+    expect(claim(actors('a$b@x')[0], { backupId: 'old', entryId: snap(9) }).owner).toBe('a$b@x')
+  })
+  it("a live one's owner is from its own file: with $$ in it too, theirs", () => {
+    const its = make('p9m-dollar', 'a$$$$b@x', snap(5))
+    expect(claim({ kind: 'session', sub: 'a$$b@x' }, { backupId: its, entryId: snap(5) }).owner).toBe('a$$b@x')
+    refused('NOT_FOUND', () => claim({ kind: 'session', sub: 'a$b@x' }, { backupId: its, entryId: snap(5) }))
   })
   it("an id that two sandboxes have is nobody's; one that a sandbox has is not a deleted one's", () => {
     deleted({ backupId: id, owner: 'bob@x' })

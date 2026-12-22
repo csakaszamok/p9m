@@ -13,6 +13,7 @@ import type { Handlers } from './inProcess'
 import type { Handler } from './ops'
 import { proofCheck, useProofs, type ProofCheck } from './proof'
 import { startExecutorServer } from './server'
+import { rewriteDollarOwners } from './sshKeys'
 
 /**
  * The executor as a process of its own (the p9m-executor container): Docker, compose and the sandbox folders, behind
@@ -56,6 +57,7 @@ export async function startExecutor(o: { path?: string; background?: boolean; pr
   }
   // Before the web can ask or read anything: a lock or a hold it cannot read counts as one
   letWebReadAll(sandboxesDir())
+  rewriteDollarOwners()
   const at = o.path ?? socketPath()
   const server = await startExecutorServer({ path: at, exec: checked(createInProcessExecutor(ops)), proofs, onCall: recordCall, maxUpload: filesMaxUpload() })
   console.log(`[executor] listening on ${at}`)

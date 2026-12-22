@@ -56,7 +56,7 @@ import { markAsleepNow } from '../lockWrite'
 import { egressNet, egressPendingWhy, egressStatusSettled, forgetGateways, freeEgressIp } from '../egress/gateways'
 import { withGateway } from '../egress/compose'
 import { MOVE_FILE } from '../egress/state'
-import { letWebRead, WEB_READS } from '../webUser'
+import { KeysOpenError, letWebRead, WEB_READS } from '../webUser'
 import { rangesStore } from '../egress/ranges'
 import { applyMode, writeState } from './egressFiles'
 import { envoyBeforeStart } from '../egress/beforeStart'
@@ -284,7 +284,7 @@ export const sandboxOps = {
       fs.writeFileSync(path.join(clientCertsDir, 'key.pem'), certs.clientKey, { mode: WEB_READS })
       fs.writeFileSync(path.join(clientCertsDir, 'ca.pem'), certs.caCert)
     }
-    try { letWebRead(dir) } catch (err) { console.warn(`[create] ${name}: its folder could not be given to the web's group: ${err instanceof Error ? err.message : err}`) }
+    try { letWebRead(dir) } catch (err) { console.warn(`[create] ${name}: ${err instanceof KeysOpenError ? '' : "its folder could not be given to the web's group: "}${err instanceof Error ? err.message : err}`) }
 
     fs.writeFileSync(`${dir}/instance-name`, rawName)
     if (base) prepareUppers(dir, systemDirs, base)

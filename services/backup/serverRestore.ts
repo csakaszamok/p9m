@@ -11,7 +11,7 @@ import { listProjectVolumes } from '../project'
 import type { Limits } from '../resources'
 import { writeSandboxFileAtomic } from '../sandboxFs'
 import { EGRESS_FILE, parseState } from '../egress/state'
-import { listSandboxDirs, sandboxDir } from '../sandboxPaths'
+import { listSandboxDirs, sandboxDir, unsureOwner } from '../sandboxPaths'
 import { parsePublicKey } from '../sshKeyFormat'
 import { WEB_READS } from '../webUser'
 import { NoProof, web } from '../../scripts/web-call.mjs'
@@ -132,11 +132,11 @@ export interface Outcome { asked: string; name?: string; ok: boolean; message: s
 /**
  * Restores the newest backup of each sandbox asked for (its name, raw name or backup id), or of all of them, the newest
  * first. One that cannot be restored does not keep the others from it. oldServerIsGone: backups are turned on for those
- * whose backups were on. signal: the admin stops it; the one being loaded stays held, as failed. say: progress.
+ * whose backups were on. owner: whose it is, where the backup leaves it open (ownerFor). signal: the admin stops it; the one being loaded stays held, as failed. say: progress.
  */
 export async function restoreServerBackups(
   which: { names: string[] } | { all: true },
-  opts: { oldServerIsGone: boolean; signal?: AbortSignal; say?: (line: string) => void },
+  opts: { oldServerIsGone: boolean; owner?: string; signal?: AbortSignal; say?: (line: string) => void },
   deps: Partial<ServerRestoreDeps> = {},
 ): Promise<Outcome[]> {
   const d = depsOf(deps), signal = opts.signal ?? new AbortController().signal, say = opts.say ?? (() => {})
@@ -148,7 +148,7 @@ export async function restoreServerBackups(
   for (const a of asked) {
     if (!a.found) outcomes.push({ asked: a.asked, ok: false, message: a.refusal, notes: [] })
     else if (signal.aborted) outcomes.push({ asked: a.asked, ok: false, message: 'Not restored: stopped by the administrator', notes: [] })
-    else outcomes.push(await restoreOne(a.asked, a.found, opts.oldServerIsGone, d, signal, say))
+    else outcomes.push(await restoreOne(a.asked, a.found, opts, d, signal, say))
   }
   return outcomes
 }
@@ -182,10 +182,10 @@ interface Plan {
   notes: string[]
 }
 
-async function restoreOne(asked: string, found: Found, oldServerIsGone: boolean, d: ServerRestoreDeps, signal: AbortSignal, say: (line: string) => void): Promise<Outcome> {
+async function restoreOne(asked: string, found: Found, opts: LookOpts, d: ServerRestoreDeps, signal: AbortSignal, say: (line: string) => void): Promise<Outcome> {
   say(`${found.name || found.backupId}: reading its backup of ${found.at}`)
   let plan: Plan
-  try { plan = await look(found, oldServerIsGone, d, signal) } catch (err) {
+  try { plan = await look(found, opts, d, signal) } catch (err) {
     return { asked, ok: false, message: `Not restored: ${hidden(err, d.config)}`, notes: [] }
   }
   const { name, notes } = plan
@@ -204,8 +204,23 @@ async function restoreOne(asked: string, found: Found, oldServerIsGone: boolean,
   return { asked, name, ok: true, message: `Restored from its backup of ${found.at}, and left stopped`, notes }
 }
 
+interface LookOpts { oldServerIsGone: boolean; owner?: string }
+
+/** The backup's owner; where that may be one of two users (unsureOwner), the one of them the admin named */
+function ownerFor(written: string, named: string | undefined): string {
+  if (!unsureOwner(written)) {
+    if (named !== undefined && named !== written) throw new Error(`Its owner is ${JSON.stringify(written)}: --owner gives it to nobody else`)
+    return written
+  }
+  const either = [written, written.replaceAll('$$', '$')]
+  const which = `${either.map(o => JSON.stringify(o)).join(' or ')} (before 0.26 a $ could be written as $$)`
+  if (named === undefined) throw new Error(`Its owner may be ${which}: restore it alone, with --owner='<address>'`)
+  if (!either.includes(named)) throw new Error(`${JSON.stringify(named)} is not one of those who may be its owner: ${which}`)
+  return named
+}
+
 /** What can be wrong with the backup, or with this server for it. Nothing is made. */
-async function look(found: Found, oldServerIsGone: boolean, d: ServerRestoreDeps, signal: AbortSignal): Promise<Plan> {
+async function look(found: Found, { oldServerIsGone, owner: named }: LookOpts, d: ServerRestoreDeps, signal: AbortSignal): Promise<Plan> {
   const { backupId, snapshot } = found
   const read = (file: string) => d.restic.readConfig(snapshot, file, signal)
   const text = await read(MANIFEST_FILE)
@@ -216,9 +231,10 @@ async function look(found: Found, oldServerIsGone: boolean, d: ServerRestoreDeps
   const raw = rawNameOf(name)
   if (!raw || !RAW_NAME.test(raw)) throw new Error(`Its manifest names it ${JSON.stringify(name)}, not a sandbox name of this server (SANDBOX_PREFIX=${sandboxPrefix()}): set SANDBOX_PREFIX as on the old server`)
   if (name !== found.name) throw new Error(`Its manifest names it ${JSON.stringify(name)}, and its backup ${JSON.stringify(found.name)}`)
-  const { owner } = manifest
-  if (!owner || owner !== owner.trim() || /[\x00-\x1f\x7f-\x9f]/.test(owner)) throw new Error(`Its owner in the manifest, ${JSON.stringify(owner)}, is not one`)
-  if (owner !== found.owner) throw new Error(`Its manifest says its owner is ${JSON.stringify(owner)}, and its backup ${JSON.stringify(found.owner)}`)
+  const written = manifest.owner
+  if (!written || written !== written.trim() || /[\x00-\x1f\x7f-\x9f]/.test(written)) throw new Error(`Its owner in the manifest, ${JSON.stringify(written)}, is not one`)
+  if (written !== found.owner) throw new Error(`Its manifest says its owner is ${JSON.stringify(written)}, and its backup ${JSON.stringify(found.owner)}`)
+  const owner = ownerFor(written, named)
   const schedule = scheduleOf(more.schedule)
   const here = hereOf(backupId, name)
   if (here) throw new Error(here)

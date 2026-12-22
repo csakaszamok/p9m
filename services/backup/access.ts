@@ -5,7 +5,7 @@ import { isAdminOwner } from '../allowlist'
 import type { Principal } from '../principal'
 import yaml from 'js-yaml'
 import { composePathOf } from '../sleepSettings'
-import { listSandboxDirs, type SandboxDirEntry } from '../sandboxPaths'
+import { listSandboxDirs, unsureOwner, type SandboxDirEntry } from '../sandboxPaths'
 import { backupState, deletedSandboxes, type BackupEntry, type DeletedSandbox } from './state'
 
 /** Who may do what with a sandbox's backups, and whose a backup is. */
@@ -40,6 +40,9 @@ export function mayBackup(actor: Actor, owner: string, action: BackupAction, san
   return action === 'see' && canAccess(actor.p, owner, sandbox)
 }
 
+/** The same of a deleted sandbox's. One that may be another's (unsureOwner) is the admin's alone */
+export const mayDeleted = (actor: Actor, owner: string, action: BackupAction): boolean => (!unsureOwner(owner) || adminOf(actor) !== null) && mayBackup(actor, owner, action)
+
 /** The sandbox with a backup id. live: it is there; otherwise it was deleted, and `name` may be another's by now. */
 export interface BackupSource { backupId: string; name: string; owner: string; live: boolean; backups: BackupEntry[] }
 
@@ -57,6 +60,9 @@ export function sourceOf(backupId: string): BackupSource | null {
   if (!deleted || typeof deleted.owner !== 'string' || !deleted.owner) return null
   return { backupId, name: deleted.name, owner: deleted.owner, live: false, backups: deleted.backups }
 }
+
+export const maySource = (actor: Actor, s: Pick<BackupSource, 'owner' | 'name' | 'live'>, action: BackupAction): boolean =>
+  s.live ? mayBackup(actor, s.owner, action, s.name) : mayDeleted(actor, s.owner, action)
 
 /** A backup that is offered, and whose it is. */
 export type FoundBackup = Omit<BackupSource, 'backups'> & { entry: BackupEntry }
@@ -84,7 +90,7 @@ export function sandboxesFor(actor: Actor): SandboxDirEntry[] {
 
 /** The same of those that were deleted, with backups left. */
 export function deletedFor(actor: Actor): DeletedSandbox[] {
-  return deletedSandboxes().filter(d => typeof d.owner === 'string' && d.owner !== '' && mayBackup(actor, d.owner, 'see') && d.backups.length > 0)
+  return deletedSandboxes().filter(d => typeof d.owner === 'string' && d.owner !== '' && mayDeleted(actor, d.owner, 'see') && d.backups.length > 0)
 }
 
 /** One of them; someone else's is reported exactly like a missing one. */
@@ -98,6 +104,6 @@ export function sandboxFor(actor: Actor, name: string, action: BackupAction): Sa
 /** Whose backups have this id, deleted or not; the same. */
 export function sourceFor(actor: Actor, backupId: string): BackupSource {
   const source = sourceOf(backupId)
-  if (!source || !mayBackup(actor, source.owner, 'see', source.live ? source.name : undefined)) throw new RefusedError('NOT_FOUND', NO_SANDBOX)
+  if (!source || !maySource(actor, source, 'see')) throw new RefusedError('NOT_FOUND', NO_SANDBOX)
   return source
 }

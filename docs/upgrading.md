@@ -13,6 +13,17 @@ If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in t
 
 **A new image for `qemu` sandboxes.** Only on Docker Desktop for Windows, where sandboxes run on `qemu`; other sandboxes are not touched. Their image is now foxglove 0.15.1, and Purgatorium moves each one to it at its first start: a running sandbox is restarted once, and the containers in it come back only if they have a [restart policy](https://docs.docker.com/engine/containers/start-containers-automatically/); start the others again yourself. Its files and volumes stay. An asleep one is made anew without being started, a deep-sleeping one gets the image when it wakes, and one held for a backup is moved at the next start.
 
+**Owners with a `$` in their address** (no others are touched). Releases before this one could take a sandbox of `a$b@example.com` for one of `a$$b@example.com`, another user:
+
+- The first start takes the owner's own SSH keys out of these sandboxes once, since the other user's may be among them; `docker compose logs p9m-executor` names each. The keys given to one sandbox only and its generated key stay. The owner's come back when they add or delete a key on their SSH keys page.
+- Backups of a deleted sandbox whose owner is recorded with `$$` may be either user's. Neither sees them on the Backups page any more, also when the address really has `$$`; the admin's overview still lists them. Once you know whose it is, bring it back on the server under its old name, with its backup id from `restore-backups.mjs list` and the address in single quotes:
+
+    ```bash
+    docker compose exec p9m-executor node /app/scripts/restore-backups.mjs restore <backup id> --owner='a$b@example.com' --old-server-is-gone
+    ```
+
+    `--old-server-is-gone` is right when the backups are this server's own. After losing a server the same choice is asked for each such sandbox, and `restore --all` leaves them out.
+
 ## To 0.25.0: the web service with fewer rights
 
 Download the new `docker-compose.yml` **first** (above), then `docker compose pull && docker compose up -d`. If `.env` sets `P9M_VERSION`, set it to `0.25` or `0.25.0`: the new file does not start with an older image.

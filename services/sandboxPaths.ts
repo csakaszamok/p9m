@@ -26,6 +26,11 @@ export function ownerOfCompose(text: string): string {
   // The create writes a $ as $$: undone, so the owner is as in Docker's label and in a proof
   return ownerAsWritten(text).replaceAll('$$', '$')
 }
+/**
+ * An owner kept outside a compose file (the list of deleted sandboxes, a backup's manifest and tags) by a release before
+ * 0.26, which may have written each $ as $$: whether it is a$$b's or a$b's cannot be told.
+ */
+export const unsureOwner = (owner: string): boolean => owner.includes('$$')
 function ownerAsWritten(text: string): string {
   const v = /^\s*p9m\.owner:\s*(.+?)\s*$/m.exec(text)?.[1]
   if (!v) return 'admin'

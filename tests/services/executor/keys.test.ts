@@ -69,6 +69,40 @@ describe('the operations', () => {
     expect(keys()).toBe(`${KEY} mine\n`)
     forgetSandboxDir()
   })
+  it("the first start: where the file's owner has $$, the owner's lines (an earlier release put another's there) go, once; no other sandbox is touched", async () => {
+    vi.stubEnv('EXECUTOR_DATA_DIR', path.join(root, 'exec'))
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    fs.mkdirSync(path.join(root, 'exec'), { recursive: true })
+    const { rewriteDollarOwners } = await import('../../../services/executor/sshKeys')
+    const dollar = path.join(root, 'sb', 'al__ice', 'p9m-d'), file = path.join(dollar, 'authorized_keys')
+    fs.mkdirSync(dollar, { recursive: true })
+    fs.writeFileSync(path.join(dollar, 'docker-compose.yml'), 'services:\n  sandbox:\n    labels:\n      p9m.ssh: "true"\n      p9m.owner: "al$$ice"\n')
+    fs.writeFileSync(path.join(dollar, 'ssh-extra-keys'), `${KEY} extra\n`)
+    fs.writeFileSync(file, `${KEY2} theirs\n${KEY} extra\n`)
+    fs.writeFileSync(path.join(dir, 'authorized_keys'), 'as it was\n')
+    forgetSandboxDir()
+    const ino = fs.statSync(file).ino
+    try {
+      // One that fails is tried again at the next start
+      const real = fs.writeFileSync
+      const write = vi.spyOn(fs, 'writeFileSync').mockImplementation((f, ...a) => { if (f === file) throw new Error('EIO'); return real(f, ...a) })
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      rewriteDollarOwners()
+      expect(warn.mock.calls.join()).toMatch(/p9m-d.*EIO/)
+      write.mockRestore(); warn.mockRestore()
+      rewriteDollarOwners()
+      expect(fs.readFileSync(file, 'utf8')).toBe(`${KEY} extra\n`)
+      expect(fs.statSync(file).ino).toBe(ino) // the sandbox has this file mounted
+      expect(keys()).toBe('as it was\n')
+      // The right owner's, written since, stay
+      addSshKey('al$ice', KEY2, 'mine')
+      await refreshOwnerSandboxes(admin, 'al$ice')
+      const after = fs.readFileSync(file, 'utf8')
+      expect(after).toContain(' mine\n')
+      rewriteDollarOwners()
+      expect(fs.readFileSync(file, 'utf8')).toBe(after)
+    } finally { fs.rmSync(path.join(root, 'sb', 'al__ice'), { recursive: true, force: true }); forgetSandboxDir(); vi.mocked(console.log).mockRestore() }
+  })
   it('sandbox.createGeneratedKey: after the keys there are, and it stays when they are written again', async () => {
     addSshKey('alice', KEY, 'one')
     await executor().call(admin, 'sandbox.setAuthorizedKeys', { name: A, ownerKeys: await signedKeys() })

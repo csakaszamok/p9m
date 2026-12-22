@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { MIXED_READS } from '../../services/executor/boundary'
+import { appFiles, ROOT } from '../helpers/importGraph'
 import { letWebRead, letWebReadAll, READ_IN_SANDBOX, WEB_GID, webCanRead } from '../../services/webUser'
 
 const root = process.getuid?.() === 0
@@ -24,11 +25,11 @@ describe('what the web reads in a sandbox folder', () => {
     const names = new Set<string>()
     const modules = ['lock.ts', 'hold.ts', 'egress/state.ts', 'egress/gateways.ts', 'copyConsent.ts', 'backup/state.ts', 'innerDocker.ts', 'sandboxView.ts', 'sandboxSsh.ts',
       'projectLink.ts', 'agentExport.ts', 'dockerAccess.ts', 'appNames.ts', 'appUrls.ts', 'appLinks.ts', 'tcpNames.ts', 'composeView.ts', 'claudeLogin.ts', 'declaredPorts.ts', 'lastRunning.ts', 'sleptByHand.ts']
-    for (const m of modules) for (const x of text(m).matchAll(/['"`/]([a-z][\w-]*\.(?:json|jsonl|yml|toml)|ssh-key|authorized_keys|instance-name|created-in)['"`]/g)) names.add(x[1])
+    // ssh-key: its place, in sandboxSsh.ts, only to see whether it is there (hasGeneratedKey)
+    const mayName = (m: string, n: string) => n === 'ssh-key' && m === 'sandboxSsh.ts'
+    for (const m of modules) for (const x of text(m).matchAll(/['"`/]([a-z][\w-]*\.(?:json|jsonl|yml|toml)|ssh-key|authorized_keys|instance-name|created-in)['"`]/g)) if (!mayName(m, x[1])) names.add(x[1])
     // Not the web's to read, though a module it shares with the executor names them
     for (const n of ['backup-manifest.json', 'egress-move.json', 'backups-deleted.json', 'compose.yml', 'p9m.toml']) names.delete(n)
-    // Only whether it is there (hasGeneratedKey), which its folder says
-    names.delete('ssh-key')
     const listed = new Set(READ_IN_SANDBOX.map(f => path.basename(f)))
     expect(names.size).toBeGreaterThan(12)
     expect([...names].filter(n => !listed.has(n))).toEqual([])
@@ -66,6 +67,9 @@ describe('what the web reads in a sandbox folder', () => {
     // What gives its place, and what reads it, is the executor's (services/executor/boundary.ts)
     expect(MIXED_READS['services/sandboxSsh.ts']).not.toContain('keyFile')
     expect(await import('../../services/sandboxSsh')).not.toHaveProperty('readGeneratedKey')
+    // Nobody else names the file; a route's path, the audit log's kind and a rule's name are not it
+    const files = appFiles().filter(f => /['"`/]ssh-key['"`]/.test(fs.readFileSync(path.join(ROOT, f), 'utf8').replaceAll('sandboxes/[name]/ssh-key', '').replaceAll("kind: 'ssh-key'", '')))
+    expect(files.sort()).toEqual(['services/sandboxSsh.ts', 'services/secretRules.ts', 'services/webUser.ts'])
   })
 })
 
@@ -128,6 +132,33 @@ describe.skipIf(!root || process.platform !== 'linux')('letWebRead', () => {
     expect(() => letWebRead(box())).toThrow('EPERM')
     expect([mode(ssh), mode(server)]).toEqual([0o640, 0o600])
     expect(mode(`${box()}/lock.json`)).toBe(0o640) // the web still gets what is its own
+  })
+
+  it('a key that cannot be closed, or whose chmod does nothing: said as that, not as a folder the web cannot read', () => {
+    const real = fs.fchmodSync
+    for (const [why, chmod] of [[/EPERM/, () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }) }], [/no effect/, () => {}]] as const) {
+      put(`${box()}/ssh-key`, 0o640); put(`${box()}/lock.json`, 0o600)
+      fs.chmodSync(top, 0o755)
+      vi.spyOn(fs, 'fchmodSync').mockImplementation((fd, m) => { if (m === 0o600) return chmod(); real(fd, m) })
+      const said: string[] = []
+      letWebReadAll(top, s => said.push(s))
+      vi.restoreAllMocks()
+      expect(said).toHaveLength(1)
+      expect(said[0]).toMatch(/p9m-a\/ssh-key/)
+      expect(said[0]).toMatch(/others on the host may read/)
+      expect(said[0]).toMatch(why)
+      expect(said[0]).not.toMatch(/may not be able to read them/)
+      expect(mode(`${box()}/lock.json`)).toBe(0o640)
+    }
+  })
+
+  it('both wrong: both are said', () => {
+    put(`${box()}/ssh-key`, 0o640); put(`${box()}/lock.json`, 0o600)
+    const no = () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }) }
+    vi.spyOn(fs, 'fchmodSync').mockImplementation(no); vi.spyOn(fs, 'fchownSync').mockImplementation(no)
+    const said: string[] = []
+    letWebReadAll(top, s => said.push(s))
+    expect(said.map(s => /others on the host may read/.test(s) ? 'key' : 'folder').sort()).toEqual(['folder', 'key'])
   })
 
   it('a second time changes nothing', () => {

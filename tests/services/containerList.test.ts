@@ -48,6 +48,14 @@ describe('the shared container list', () => {
     expect(asked).toBe(2)
   })
 
+  it('giving out a sandbox\'s generated key keeps it', async () => {
+    const ex = createInProcessExecutor({ 'sandboxes.list': async () => { await keptContainerList(); return [] }, 'sandbox.generatedKey': async () => null } as never)
+    await ex.call(sys, 'sandboxes.list', {})
+    await ex.call(sys, 'sandbox.generatedKey', { name: 'p9m-a' })
+    await ex.call(sys, 'sandboxes.list', {})
+    expect(asked).toBe(1)
+  })
+
   it('a failing operation forgets it too', async () => {
     const ex = createInProcessExecutor({
       'sandboxes.list': async () => { await keptContainerList(); return [] },
