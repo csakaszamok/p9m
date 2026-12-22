@@ -13,12 +13,10 @@ import { p9mHandler, p9mUpgrade, type Mode } from './p9mProxy'
 import type { Host } from './p9mRules'
 
 /**
- * path: a Unix socket path (a named pipe in tests on Windows). Purgatorium's own sockets (p9mProxy.ts) have its rules'
- * view of the host and its mode with it.
+ * path: a Unix socket path (a named pipe in tests on Windows). The executor's socket (Purgatorium's Docker calls,
+ * p9mProxy.ts) has its rules' view of the host and its mode with it.
  */
-/** Purgatorium's Docker calls, under its rules: the executor's socket, and the web's of an old docker-compose.yml */
-export type P9mClient = 'executor' | 'p9m'
-export type Listener = ({ client: Client; path: string } | { client: P9mClient; path: string; host: Host; mode: Mode }) & {
+export type Listener = ({ client: Client; path: string } | { client: 'executor'; path: string; host: Host; mode: Mode }) & {
   /** Left out, with a line in the log, when the folder of its socket is not there (an older docker-compose.yml). */
   optional?: boolean
 }
@@ -163,7 +161,7 @@ export async function startFilter(o: FilterOptions): Promise<{ close(): Promise<
       // A socket file left by an earlier run (the volume outlives the container) would keep this one from listening
       if (process.platform !== 'win32') fs.rmSync(l.path, { force: true })
       let server: http.Server
-      if (l.client === 'executor' || l.client === 'p9m') {
+      if (l.client === 'executor') {
         const p9m = { upstream: o.upstream, host: l.host, mode: l.mode, log: o.log }
         const first = new Set<string>()
         // Node's http server takes half-open connections, and after an upgrade the socket is the filter's alone: a client

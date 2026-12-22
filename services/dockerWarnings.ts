@@ -20,9 +20,9 @@ export async function mountRootWarnings(env: NodeJS.ProcessEnv, ownMount: (desti
   const roots = hostMountRoots(env).filter(r => r !== '/')
   if (!roots.length) return []
   const sandboxes = env.HOST_SANDBOXES_DIR?.replace(/\\/g, '/').replace(/\/$/, '') || await ownMount('/opt/sandboxes')
-  // The executor has only its own part of data/; Purgatorium with an old docker-compose.yml has it whole
+  // The executor has only its own part of data/
   const executorData = await ownMount('/app/data/executor')
-  const data = executorData ? path.posix.dirname(executorData) : await ownMount('/app/data')
+  const data = executorData && path.posix.dirname(executorData)
   const places: [string | null, string][] = [
     [sandboxes, "every sandbox's files and keys"], [data, "Purgatorium's own data"], [data && path.posix.dirname(data), "Purgatorium's .env with its secrets"],
   ]

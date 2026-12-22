@@ -188,15 +188,12 @@ export function dockerHost(o: HostOptions): Host {
     mountRoots: mountRootsOf(o.env.HOST_MOUNT_ROOTS),
     backupFolder: backupFolderOf(o.env.BACKUP_REPOSITORY),
     backupSshDir: () => cached('backup', async () => {
-      // The executor has ./backup; p9m itself with the docker-compose.yml of before the executor
-      for (const service of ['p9m-executor', 'p9m']) {
-        // A failed list is not kept as "none": every backup over sftp would be refused meanwhile
-        const first = await serviceContainer(service)
-        const mounts = first && Array.isArray(first.Mounts) ? first.Mounts.filter(isObj) : []
-        const backup = mountSource(mounts, '/app/backup')
-        if (backup) return `${backup}/ssh`
-      }
-      return null
+      // Of all services only the executor has ./backup. A failed list is not kept as "none": every backup over sftp
+      // would be refused meanwhile
+      const first = await serviceContainer('p9m-executor')
+      const mounts = first && Array.isArray(first.Mounts) ? first.Mounts.filter(isObj) : []
+      const backup = mountSource(mounts, '/app/backup')
+      return backup ? `${backup}/ssh` : null
     }),
     runtimeBinaries: () => cached('runtimes', async () => {
       const info = await get('/info')

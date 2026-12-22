@@ -89,7 +89,7 @@ If a folder cannot be given to it (some file systems have no owners, such as Win
 
 ## The executor's events: what an answer from the web proves
 
-The part of Purgatorium that does the Docker work (the executor) tells the web what happened: a sandbox started, stopped, was removed, or is held for a backup. Since 0.24.0 they are two containers (with an older `docker-compose.yml`, still one process). The web answers twice:
+The part of Purgatorium that does the Docker work (the executor) tells the web what happened: a sandbox started, stopped, was removed, or is held for a backup. Since 0.24.0 they are two containers. The web answers twice:
 
 - **A removal is done** (`sandbox.removalDone`): the web has forgotten what it knew of the sandbox (its route, tokens, seen addresses), so the name is free for a new sandbox. Until then the executor refuses a new sandbox of that name.
 - **It is quiet for a hold** (`sandbox.quiet`): the web has stopped its Sablier session probes, so the backup may stop the sandbox.

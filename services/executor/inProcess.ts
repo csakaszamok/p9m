@@ -40,7 +40,7 @@ const KEEPS_LIST: ReadonlySet<OpName> = new Set<OpName>([
 
 const notWired = (what: string) => new ExecutorError(501, `not wired: ${what}`)
 
-/** The executor inside this process: an operation is a call of its handler. */
+/** The executor inside this process (p9m-executor's own, and the tests'): an operation is a call of its handler. */
 export function createInProcessExecutor(ops: Handlers = inProcessOps): Executor {
   return {
     async call(caller, op, args, opts) {

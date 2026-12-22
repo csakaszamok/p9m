@@ -154,9 +154,8 @@ describe('mountRootWarnings: a root that holds the sandboxes or Purgatorium itse
     expect(data).not.toContain('.env')
     expect(await warn('/opt/p9m,/opt/p9m/data')).toHaveLength(2)
   })
-  it('HOST_SANDBOXES_DIR says where the sandboxes are; an old docker-compose.yml mounts data whole', async () => {
+  it('HOST_SANDBOXES_DIR says where the sandboxes are', async () => {
     expect((await warn('/big', { HOST_SANDBOXES_DIR: '/big/sandboxes/' }))[0]).toContain('every sandbox\'s files and keys')
-    expect((await warn('/x/data', {}, async d => (d === '/app/data' ? '/x/data' : null)))[0]).toContain('Purgatorium\'s own data')
   })
   it('/ has its own warning, and nothing is said when Docker does not tell', async () => {
     expect(await warn('/')).toEqual([])

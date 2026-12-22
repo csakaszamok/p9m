@@ -60,7 +60,7 @@ export async function startExecutor(o: { path?: string; background?: boolean } =
   const late = setTimeout(() => console.warn(`[executor] WARNING: no word from the web about the firewall ${READY_WARN_MS / 1000} s after the start: migrations and backups wait (is p9m running?)`), READY_WARN_MS)
   late.unref()
   void egressReady.then(() => { clearTimeout(late); console.log('[executor] ready: the firewall\'s status taken; migrations and backups go on') })
-  if (o.background !== false) startExecutorBackground({ egressReady, copyData: false })
+  if (o.background !== false) startExecutorBackground({ egressReady })
   return { egressReady, close: async () => { await server.close(); await audit.stop() } }
 }
 

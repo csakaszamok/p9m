@@ -104,6 +104,7 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
   it('the script of the part that changed, and a changed script itself', () => {
     expect(runs('services/backup/scheduler.ts')).toEqual(['sysbox.yml backup.sh', 'sysbox.yml egress.sh'])
     expect(runs('seccomp/sys-admin-helpers.json')).toEqual(['sysbox.yml egress.sh', 'sysbox.yml seccomp.sh'])
+    for (const f of ['services/executor/select.ts', 'services/executor/required.ts', 'services/dockerFilter/check.cjs']) expect(runs(f), f).toContain('sysbox.yml old-compose.sh')
     expect(runs('tests/archive.sh')).toEqual(['sysbox.yml archive.sh', 'sysbox.yml egress.sh'])
     expect(runs('tests/egress-load.sh')).toEqual(['sysbox.yml egress.sh'])
   })

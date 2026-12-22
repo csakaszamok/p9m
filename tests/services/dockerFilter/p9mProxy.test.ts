@@ -133,9 +133,9 @@ function fakeHost(): Host {
 }
 
 async function filter(docker: { at: string }, mode: Mode = 'enforce') {
-  const at = sock('p9m')
+  const at = sock('executor')
   const logs: string[] = []
-  const f = await startFilter({ upstream: docker.at, listeners: [{ client: 'p9m', path: at, host: fakeHost(), mode }], log: l => logs.push(l) })
+  const f = await startFilter({ upstream: docker.at, listeners: [{ client: 'executor', path: at, host: fakeHost(), mode }], log: l => logs.push(l) })
   cleanups.push(() => f.close())
   return { at, logs }
 }
@@ -835,9 +835,9 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     expect(await host.network('missing')).toBeNull()
   })
 
-  it('backup/ssh: from the executor, which has ./backup, or from p9m with the docker-compose.yml of before it; else none', async () => {
+  it('backup/ssh: from the executor, which has ./backup; from no other service, the web neither', async () => {
     try {
-      for (const [service, dir] of [['p9m-executor', '/srv/p9m/backup/ssh'], ['p9m', '/srv/p9m/backup/ssh'], ['other', null]] as const) {
+      for (const [service, dir] of [['p9m-executor', '/srv/p9m/backup/ssh'], ['p9m', null], ['other', null]] as const) {
         backupOn = service
         expect(await dockerHost({ upstream: await hostDocker(), env: {}, self: () => 'self' }).backupSshDir(), service).toBe(dir)
       }
@@ -1002,29 +1002,25 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
 })
 
 describe('the executor socket (0.24.0)', () => {
-  it('listens for executor and, for an old compose file, p9m: the same rules and host', async () => {
+  it('only the executor has Purgatorium\'s socket: none for the web (an old docker-compose.yml mounts a folder for one)', async () => {
     const { listeners } = await import('../../../services/dockerFilter/listeners')
     const l = listeners({ DOCKER_RULES: 'report' })
-    expect(l.map(x => x.client)).toEqual(['traefik', 'sablier', 'executor', 'p9m'])
-    const [executor, p9m] = [l[2], l[3]] as Array<{ mode: Mode; host: Host; optional?: boolean; path: string }>
+    expect(l.map(x => x.client)).toEqual(['traefik', 'sablier', 'executor'])
+    const executor = l[2] as { mode: Mode; host: Host; optional?: boolean; path: string }
     expect(executor.path).toBe('/run/docker-filter/executor/docker.sock')
     expect(executor.mode).toBe('report')
-    expect(p9m.mode).toBe(executor.mode)
-    expect(executor.optional && p9m.optional).toBe(true)
+    // Traefik and Sablier keep theirs with an old file, which has no folder for it
+    expect(executor.optional).toBe(true)
   })
 
-  it('with only the executor folder: says there is no socket for p9m, and serves the executor under the rules', async () => {
+  it('serves the executor under the rules', async () => {
     const docker = await fakeDocker()
     const at = sock('executor')
-    const missing = path.join(os.tmpdir(), `p9m-test-missing-${crypto.randomBytes(6).toString('hex')}`, 'docker.sock')
-    const logs: string[] = []
-    const f = await startFilter({ upstream: docker.at, log: l => logs.push(l), listeners: [
+    const f = await startFilter({ upstream: docker.at, log: () => {}, listeners: [
       { client: 'executor', path: at, host: fakeHost(), mode: 'enforce', optional: true },
-      { client: 'p9m', path: missing, host: fakeHost(), mode: 'enforce', optional: true },
     ] })
     cleanups.push(() => f.close())
     expect(f.clients).toEqual(['executor'])
-    expect(logs[0]).toMatch(/^no socket for p9m: /)
     const res = await call(at, 'POST', '/containers/create?name=x', sandboxBody({ Privileged: true }))
     expect(res.status).toBe(403)
     expect(docker.seen).toEqual([])

@@ -13,7 +13,7 @@ For a team that outgrows one server. It builds on [backups](backups.md): moving 
 
 ## Open, not yet scheduled
 
-- **The executor, stage 2.** Since 0.24.0 the web service holds no Docker access: `p9m-executor` does the Docker work and checks each call ([Security](security.md#the-executor)). Next: narrow what `docker-filter` lets the executor do to what its operations need, so that the executor is no longer root on the host in effect; and refuse the old `docker-compose.yml`.
+- **The executor, stage 2.** Since 0.24.0 the web service holds no Docker access: `p9m-executor` does the Docker work and checks each call ([Security](security.md#the-executor)). Next: narrow what `docker-filter` lets the executor do to what its operations need, so that the executor is no longer root on the host in effect.
 
 - **A gVisor runtime, for hosts without KVM.** The `kata` runtime (done: see [Runtimes](runtimes-templates.md) and [Security](security.md#the-kata-runtime-a-vm-per-sandbox)) needs `/dev/kvm`, so a plain VPS (Hetzner Cloud and similar) cannot run it. gVisor intercepts a sandbox's system calls in user space without hardware virtualization: weaker than a VM, stronger than a shared kernel. To work out: running dockerd inside it, the `docker_data` volume, and the same wiring as the other runtimes. Also open for Kata: ARM hosts (the runtime is x86_64 only today), and the isolation shown as a badge next to a sandbox's name (`sysbox` container, `kata` microVM).
 - **Kata follow-ups.** Left open by the first release of the `kata` runtime:

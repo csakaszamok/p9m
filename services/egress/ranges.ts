@@ -19,7 +19,7 @@ export function serverRanges(): ServerRanges {
 
 export interface RangesStore { get(): ServerRanges; set(r: ServerRanges): void }
 
-/** In one process with the web: always what they are now, so there is nothing to set */
+/** Where they are known (the web, the tests): always what they are now, so there is nothing to set */
 const live: RangesStore = { get: serverRanges, set: () => {} }
 
 /** What nothing has said yet: closed, as policyOf's CLOSED (nothing may be added, the base list holds) */
