@@ -7,9 +7,9 @@ import type { DrainAnswer, Envelope, Snapshot } from './executor/events'
 import type { Cursor } from './executor/journal'
 import type { Executor } from './executor/ops'
 import { lockWatch } from './lockWatch'
+import { login } from './login/index'
 import { forgetRunPrime, primeRun, removeDynamicConfig } from './sleepSession'
 import { holdQuietEnded, quietForHold, quietHolds } from './wake'
-import { forgetSandbox } from './tokens'
 import { forgetWakeTimes } from './wakeTimes'
 
 /**
@@ -98,8 +98,8 @@ async function forgetRemoved(name: string, incarnation: string, deletionId: stri
     forgetWakeTimes(name)
     // A hold it had never ends with an event now
     holdQuietEnded(name)
-    // A creator token's list lets go of it
-    forgetSandbox(name)
+    // A creator token's list lets go of it: until the login service has done it, the name is not free for another
+    await login().call('tokens.forget', { sandbox: name })
     current.delete(name)
     forgetGateways()
     markApplied(deletionId)

@@ -34,7 +34,7 @@ import { pathToFileURL } from "node:url";
 import { readBody } from "./services/http";
 import { bodyLimit } from "./services/bodyLimit";
 import { attachTerminals } from "./services/terminalServer";
-import { clientAddress, startTraefikWatch } from "./services/loginGuard";
+import { clientAddress, startTraefikWatch } from "./services/clientAddress";
 import { askedFor, withLogin } from "./services/login/context";
 import { answerWith } from "./services/webAnswer";
 import { repoInfo, p9mVersion } from "./services/repoInfo";

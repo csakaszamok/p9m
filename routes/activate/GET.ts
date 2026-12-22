@@ -1,6 +1,6 @@
 import { escapeHtml, pageSession } from '../../services/ui/layout'
 import { activatePage, displayCode, expiredPage, fullSandboxName, messagePage, newSandboxTemplate, statusPage } from '../../services/ui/activatePage'
-import { cookieHeader } from '../../services/session'
+import { cookieHeader } from '../../services/cookies'
 import { NEXT_COOKIE } from '../../services/appAccess/start'
 import { signNext } from '../../services/appAccess/sign'
 import { deviceByUserCode } from '../../services/deviceAuth'

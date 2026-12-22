@@ -9,7 +9,7 @@ import { rawNameOf } from '../naming'
 import { readSandboxFile, writeSandboxFile, writeSandboxFileAtomic } from '../sandboxFs'
 import { sandboxParent } from '../sandboxPaths'
 import { generateSshKeyPair } from '../sshKeygen'
-import { parsePublicKey } from '../sshKeys'
+import { parsePublicKey } from '../sshKeyFormat'
 import { p9mVersion } from '../version'
 
 /**

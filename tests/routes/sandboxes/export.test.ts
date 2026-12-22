@@ -31,7 +31,7 @@ describe('POST /sandboxes/:name/export', () => {
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toBe('application/zip')
     expect(res.headers.get('content-disposition')).toBe('attachment; filename="p9m-shop.zip"')
-    expect(createToken).toHaveBeenCalledWith('u@example.com', 'laptop agent', '30d', expect.any(Date), 'p9m-shop')
+    expect(createToken).toHaveBeenCalledWith('u@example.com', 'laptop agent', '30d', expect.any(Date), 'p9m-shop', expect.anything())
     const text = Buffer.from(await res.arrayBuffer()).toString('latin1')
     // A .p9m folder for the project's folder, kept out of git by its own .gitignore
     for (const f of ['.p9m/.gitignore', '.p9m/p9m.env', '.p9m/docker/ca.pem', '.p9m/docker/cert.pem', '.p9m/docker/key.pem', '.p9m/README.md']) expect(text).toContain(f)

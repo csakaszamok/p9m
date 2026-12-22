@@ -5,7 +5,7 @@ import { appsDomain } from './domains'
 import { rawNameOf } from './naming'
 import { readSandboxFileIfAny } from './sandboxFs'
 import { sandboxParent } from './sandboxPaths'
-import { parsePublicKey } from './sshKeys'
+import { parsePublicKey } from './sshKeyFormat'
 
 /** What the web reads of a sandbox's claude-code container; its files are written in executor/claudeCode.ts. */
 

@@ -2,6 +2,10 @@ import { pageSession } from '../../services/ui/layout'
 import { confirmPage, expiredPage, fullSandboxName, messagePage, statusPage } from '../../services/ui/activatePage'
 import { sameOrigin, type Principal } from '../../services/principal'
 import { approveDevice, claimDevice, denyDevice, deviceByUserCode, releaseDevice } from '../../services/deviceAuth'
+import { signedOut, stillSignedIn, toSignIn } from '../../services/login/asCaller'
+import { proofFor } from '../../services/login/context'
+import { login } from '../../services/login/index'
+import type { GrantFor } from '../../services/login/ops'
 import { getOwnedSandbox } from '../../services/access'
 import { dockerAccessState } from '../../services/dockerAccess'
 import { sandboxService } from '../../services/sandbox'
@@ -13,7 +17,7 @@ import { addAuditDetail, setAuditActor, setAuditTarget } from '../../services/au
 
 export default audited('POST activate', async (req: Request): Promise<Response> => {
   const session = pageSession(req)
-  if (!session) return new Response(null, { status: 303, headers: { location: '/login' } })
+  if (!session) return toSignIn()
   setAuditActor({ sub: session.sub, role: session.role, via: 'user-session' })
   // A page on another site must not approve a code for the signed-in user
   if (!sameOrigin(req)) return messagePage('Cross-site request rejected.', 403, 'error')
@@ -28,10 +32,13 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
   if (form.get('decision') === 'deny') return denyDevice(code) ? messagePage('Denied.') : expiredPage()
   if (form.get('decision') !== 'approve') return messagePage('Bad request.', 400, 'error')
 
+  const p: Principal = { sub: session.sub, role: session.role, via: 'session' }
+  // The form may have taken long: nothing is made for someone signed out meanwhile
+  if (!await stillSignedIn(p)) return toSignIn()
   // A second click while the first one still works finds it taken
   if (!claimDevice(code)) return statusPage('working', 409)
-  const p: Principal = { sub: session.sub, role: session.role, via: 'session' }
-  let grant: { sandbox: string | null; owner: string }
+  let approval: { sandbox: string | null; owner: string }
+  let made: { code: string } | null
   try {
     if (device.desktop && device.sandbox) {
       // A sandbox of the user's (the admin's: any) for the desktop's token; its key goes in when the token is handed out
@@ -40,10 +47,10 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
         releaseDevice(code)
         return messagePage('You cannot give the Claude desktop app access to this sandbox.', 403, 'error')
       }
-      grant = { sandbox: sandbox.name, owner: session.sub }
+      approval = { sandbox: sandbox.name, owner: session.sub }
     } else if (device.desktop) {
       // Only a creator token: nothing is created and no sandbox is touched here
-      grant = { sandbox: null, owner: session.sub }
+      approval = { sandbox: null, owner: session.sub }
     } else if (device.sandbox) {
       // Checked again here, not only on the page: this is what hands out a token
       let sandbox
@@ -54,7 +61,7 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
       const failed = await withDockerAccess(p, sandbox.name, sandbox.status)
       if (failed) { releaseDevice(code); return failed }
       // The token is the owner's, also when the admin approves a user's sandbox
-      grant = { sandbox: sandbox.name, owner: sandbox.owner }
+      approval = { sandbox: sandbox.name, owner: sandbox.owner }
     } else {
       // The same create as POST /sandboxes: the user's limits and the server's room apply
       const res = await createSandboxRequest(p, device.template ? { template: device.template } : {})
@@ -67,14 +74,22 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
       addAuditDetail({ new: true })
       const failed = await withDockerAccess(p, name, 'running')
       if (failed) { releaseDevice(code); return failed }
-      grant = { sandbox: name, owner: session.sub }
+      approval = { sandbox: name, owner: session.sub }
     }
+    // What the program gets its token for later, agreed to now, with the approver's own proof
+    const what: GrantFor = device.desktop ? { kind: 'creator', sandbox: approval.sandbox } : { kind: 'sandbox', sandbox: approval.sandbox! }
+    made = await login().call('grant.make', { proof: await proofFor(p), for: what, ...(approval.owner !== session.sub ? { owner: approval.owner } : {}) })
   } catch (err) {
     releaseDevice(code)
+    if (signedOut(err)) return toSignIn()
     throw err
   }
-  if (grant.sandbox) setAuditTarget({ kind: 'sandbox', name: grant.sandbox })
-  const confirm = approveDevice(code, grant)
+  if (approval.sandbox) setAuditTarget({ kind: 'sandbox', name: approval.sandbox })
+  if (!made) {
+    releaseDevice(code)
+    return messagePage('Too many approvals wait to be used: try again in 15 minutes.', 503, 'error')
+  }
+  const confirm = approveDevice(code, { ...approval, grant: made.code })
   return confirm ? confirmPage(confirm) : expiredPage()
 })
 

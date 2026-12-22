@@ -6,6 +6,9 @@ import type { CreateArgs, OpIn } from './executor/ops'
 import type { Caller, CreateSandboxResult, StartAnswer } from './executor/types'
 import { whileFinishing } from './finishingCreates'
 import { forgetClock, knowIncarnation, waitForgotten } from './executorEvents'
+import { LoginDownError } from './login/client'
+import { proofFor, staleProofs } from './login/context'
+import { login } from './login/index'
 import { ownerKeysOf, refreshSshKeys } from './sandboxKeys'
 import { getSandbox, listSandboxes, listSandboxStates, suggestName, type SandboxInfo } from './sandboxView'
 import { openSleepSession, primeRun, withoutProbes } from './sleepSession'
@@ -25,6 +28,20 @@ function started(name: string, a: StartAnswer): StartAnswer['result'] {
  * that a new one of its name can be made right after it; not in the way for long. */
 const forgotten = (name: string, since: number) => waitForgotten(name, since, 5000)
 
+/** A creator token reaches what it made: that list is all it reaches. The sandbox is there either way, so a failure is only logged */
+async function onCreatorsList(caller: Caller, name: string): Promise<void> {
+  if (!('creator' in caller) || !caller.creator || !caller.tokenId) return
+  try {
+    const proof = await proofFor(caller)
+    try {
+      if (!await login().call('tokens.addSandbox', { proof, tokenId: caller.tokenId, sandbox: name })) throw new Error('the login service did not add it')
+      // Also after a lost answer: it may be on the list
+    } finally { staleProofs() }
+  } catch (err) { console.error(`[create] ${name}: not on its token's list:`, err instanceof Error ? err.message : err) }
+  // From now on in this request too
+  if (!caller.creator.includes(name)) caller.creator.push(name)
+}
+
 /** The sandboxes, as the web uses them: the executor's operations, with what needs the network around them. */
 export const sandboxService = {
   // What the web shows of the sandboxes: sandboxView.ts
@@ -35,17 +52,17 @@ export const sandboxService = {
     const timer = createStepTimer()
     // An unreadable key store stops it before anything is made
     let ownerKeys: string[]
-    try { ownerKeys = ownerKeysOf(args.owner) } catch (err) {
+    try { ownerKeys = (await ownerKeysOf(args.owner)).lines } catch (err) {
+      if (err instanceof LoginDownError) throw err
       throw new Error(`SSH key store unreadable (data/ssh-keys.json): ${err instanceof Error ? err.message : err}`)
     }
     const { expected, tunnel, run, ...made } = await executor().call(caller, 'sandbox.create', { ...args, ownerKeys })
     const { name } = made
     knowIncarnation(name, run.incarnation)
-    // A creator token reaches what it made: from now on in this request too (the executor checks its list)
-    if ('creator' in caller && caller.creator && !caller.creator.includes(name)) caller.creator.push(name)
+    await onCreatorsList(caller, name)
     // A key added or taken away while it was being made
     try {
-      if (ownerKeysOf(args.owner).join() !== ownerKeys.join()) await refreshSshKeys(caller, name, args.owner)
+      if ((await ownerKeysOf(args.owner)).lines.join() !== ownerKeys.join()) await refreshSshKeys(caller, name, args.owner)
     } catch (err) { console.error(`[ssh-keys] ${name}: could not update authorized_keys:`, err instanceof Error ? err.message : err) }
     return whileFinishing(name, async () => {
       timer.lap('made')

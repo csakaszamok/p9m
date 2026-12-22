@@ -41,6 +41,7 @@ vi.mock('../../services/claudeCode', () => ({
 
 const { createSession } = await import('../../services/session')
 const { createToken, createCreatorToken, resolveToken, revokeToken } = await import('../../services/tokens')
+const { CREATOR_MAX } = await import('../../services/login/seal')
 const { sessionById, _resetSessions } = await import('../../services/desktopSessions')
 const { nextAfterSignIn } = await import('../../services/appAccess/start')
 const { sandboxService } = await import('../../services/sandbox')
@@ -284,6 +285,21 @@ describe('POST /desktop/choose', () => {
     fs.writeFileSync(TOKENS, JSON.stringify(list))
     expect((await choose({ id: t2.id, sandbox: 'p9m-shop' })).status).toBe(410)
     expect(addClaudeCodeKey).not.toHaveBeenCalled()
+  })
+
+  it("the token's list is full: 409, the request goes on waiting; one that is on it already opens", async () => {
+    const s = await started()
+    const list = JSON.parse(fs.readFileSync(TOKENS, 'utf8')) as Array<{ id: string; sandboxes: string[] }>
+    list.find(t => t.id === s.tokenId)!.sandboxes = Array.from({ length: CREATOR_MAX }, (_, i) => i ? `p9m-s${i}` : 'p9m-shop')
+    fs.writeFileSync(TOKENS, JSON.stringify(list))
+    vi.mocked(createSandboxRequest).mockClear()
+    for (const pick of [{ new: '1' }, { sandbox: 'p9m-off' }] as Array<Record<string, string>>) {
+      const res = await choose({ id: s.id, ...pick })
+      expect([res.status, sessionById(s.id)?.status]).toEqual([409, 'pending'])
+      expect(await res.text()).toContain('delete one first')
+    }
+    expect(createSandboxRequest).not.toHaveBeenCalled()
+    expect((await choose({ id: s.id, sandbox: 'p9m-shop' })).status).toBe(200)
   })
 
   it('approved before the key goes in and the token gains the sandbox', async () => {

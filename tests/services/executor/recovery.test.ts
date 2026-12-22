@@ -96,7 +96,7 @@ it('recovers after directory loss, after gone, and after ACK', async () => {
   } finally { await worker.stop() }
   await restart()
   expect(app.rm.pendingRemoval(name)).toBeNull()
-  expect(f.forget).toHaveBeenCalledExactlyOnceWith(name)
+  expect(f.forget).toHaveBeenCalledExactlyOnceWith(name, expect.anything())
 })
 it('persists cleanup before ACK, retries only ACK after restart, protects reuse', async () => {
   const event = await gone()
@@ -112,7 +112,7 @@ it('persists cleanup before ACK, retries only ACK after restart, protects reuse'
   await app.web.applyEvent(event, app.exec)
   expect(app.rm.pendingRemoval(name)?.deletionId).toBe(next)
   expect(f.seen).toHaveBeenCalledExactlyOnceWith(name)
-  expect(f.forget).toHaveBeenCalledExactlyOnceWith(name)
+  expect(f.forget).toHaveBeenCalledExactlyOnceWith(name, expect.anything())
 })
 it('guards reused names even without the applied-ID cache', async () => {
   const event = await gone()

@@ -6,15 +6,15 @@ import { normalizeIdleTimeout, normalizeDeepSleepAfter, sleepLimitError } from '
 import type { Principal } from './principal'
 import { listTemplates, loadTemplate } from './templateLoader'
 import { listRuntimes } from './runtimeLoader'
-import { parsePublicKey } from './sshKeys'
+import { parsePublicKey } from './sshKeyFormat'
 import { checkLimits, resourceDefaults, clampToHost } from './resources'
 import { hostInfo } from './hostInfo'
 import { memoryTooSmall } from './capacity'
 import { recordSandboxCreated } from './userStats'
 import { isAdminOwner, signInAllowed } from './allowlist'
 import { defaultTemplateName } from './defaultTemplate'
-import { addCreatedSandbox } from './tokens'
-import { fullSandboxName } from './ui/activatePage'
+import { LoginDownError } from './login/client'
+import { CREATOR_MAX } from './login/seal'
 
 /** POST /sandboxes for this principal and body; /activate creates a new sandbox for Claude Code through it too.
  * restoreJob: a restore as new's (services/restoreAsNew.ts), never from a request's body */
@@ -32,6 +32,9 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
 
   // The desktop app's token makes sandboxes with generated names only
   if (p.creator && name !== undefined && name !== null) return Response.json({ error: 'this token makes sandboxes with generated names: leave out name' }, { status: 400 })
+
+  // It could not reach one more, so none is made
+  if (p.creator && p.creator.length >= CREATOR_MAX) return Response.json({ error: `this token's list of sandboxes is full (${CREATOR_MAX}): delete one first` }, { status: 409 })
 
   // No name (omitted or null): one is generated right before the create
   const given = name === undefined || name === null ? undefined : name
@@ -135,10 +138,6 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
       try {
         const result = await sandboxService.createSandbox(p, { rawName: chosen, innerStack, idleTimeout: idle, deepSleepAfter: deep, owner, template: templateName, runtime: runtimeName, sshKeys, limits, ...(restoreJob ? { restoreJob } : {}) })
         recordSandboxCreated(owner)
-        // A creator token keeps what it made: that list is all it reaches
-        if (p.creator && p.tokenId) {
-          try { addCreatedSandbox(p.tokenId, fullSandboxName(result.name)) } catch (e) { console.error('[POST /sandboxes] token list not updated:', e instanceof Error ? e.message : e) }
-        }
         return Response.json(result, { status: 201 })
       } catch (err) {
         const msg = err instanceof Error ? err.message : ''
@@ -147,6 +146,8 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
       }
     }
   } catch (err) {
+    // Before anything was made: a 503 (server.ts)
+    if (err instanceof LoginDownError) throw err
     const msg = err instanceof Error ? err.message : 'Unknown error'
     console.error('[POST /sandboxes] error:', err instanceof Error ? err.stack : err)
     if (msg.includes('already exists') || msg.includes('conflicts with an existing sandbox') || msg.includes("would take Purgatorium's own address") || (err as { code?: unknown } | null)?.code === 'CLEANING_UP') return Response.json({ error: msg }, { status: 409 })

@@ -1,11 +1,13 @@
-import { redeemDevice } from '../../../services/deviceAuth'
+import { lookDevice, redeemDevice } from '../../../services/deviceAuth'
 import { issueProjectLink, projectLinkAnswer } from '../../../services/projectLink'
-import { createCreatorToken, resolveToken, revokeToken } from '../../../services/tokens'
+import { keepProof, proveAlso } from '../../../services/login/context'
+import { login } from '../../../services/login/index'
+import { CREATOR_MAX } from '../../../services/login/seal'
 import { rawNameOf } from '../../../services/naming'
 import type { Principal } from '../../../services/principal'
 import { addSandboxKey, moveClaudeCodeKeys } from '../../../services/sandboxKeys'
 import { sandboxOwner } from '../../../services/sandboxSsh'
-import { MAX_SSH_KEY } from '../../../services/sshKeys'
+import { MAX_SSH_KEY, parsePublicKey } from '../../../services/sshKeyFormat'
 import { isAdminOwner } from '../../../services/allowlist'
 import { audited } from '../../../services/audit/audited'
 import { addAuditDetail, setAuditActor, setAuditTarget } from '../../../services/audit/context'
@@ -16,15 +18,29 @@ export const openapi = {
   summary: 'Hand in the confirmation code the user got on the approval page: a single-use link to the .p9m folder',
   tags: ['device'],
   responses: {
-    200: { description: '{ status: approved, sandbox, name, url, expires_in, command, context_commands }, once; name: the sandbox as the user knows it (in its addresses, in /p9m:init). For a desktop request: { status: approved, token, expires_at, name }, once: a creator token. previous_token (optional): the desktop\'s old creator token, which the new one replaces, keeping its sandboxes. A desktop request for a sandbox (to open it): previous_token is required, the new token reaches that sandbox too, ssh_key (optional, the desktop\'s public key) gets into it, and the answer adds sandbox (its full name)' },
-    400: { description: 'device_code or code missing, previous_token or ssh_key not a string, ssh_key not a public key or over 8192 bytes, a desktop request for a sandbox without the desktop\'s own previous_token, or { status: wrong, tries_left }: not the code (5 wrong ones end the request)' },
+    200: { description: '{ status: approved, sandbox, name, url, expires_in, command, context_commands }, once; name: the sandbox as the user knows it (in its addresses, in /p9m:init). For a desktop request: { status: approved, token, expires_at, name }, once: a creator token. previous_token (optional): the desktop\'s old creator token, which the new one replaces, keeping its sandboxes. A desktop request for a sandbox (to open it): previous_token is required, the new token reaches that sandbox too, ssh_key (optional, the desktop\'s public key) gets into it, and the answer adds sandbox (its full name), and ssh_key_error when the key could not be added: the token works all the same' },
+    400: { description: 'device_code or code missing, previous_token or ssh_key not a string, ssh_key not a public key or over 8192 bytes, a desktop request for a sandbox without the desktop\'s own previous_token (none of these uses the approval up: ask again with the same codes), or { status: wrong, tries_left }: not the code (5 wrong ones end the request)' },
     403: { description: '{ status: denied }' },
-    409: { description: '{ status: pending }: not approved yet' },
-    410: { description: '{ status: expired }: unknown, expired, used, or too many wrong codes' },
+    409: { description: '{ status: pending }: not approved yet; { error }: previous_token\'s list of sandboxes is full' },
+    410: { description: '{ status: expired }: unknown, expired, used, too many wrong codes, or everyone was signed out since the approval' },
   },
 }
 
 const headers = { 'Cache-Control': 'no-store' }
+
+const reason = (err: unknown) => err instanceof Error ? err.message : String(err)
+
+/** The desktop's key into the sandbox it opens; why not, or null. The token is made by then, so this fails nothing */
+async function addKey(p: Principal, sandbox: string, key: string): Promise<string | null> {
+  try {
+    const owner = sandboxOwner(sandbox)
+    const added = owner ? await addSandboxKey(p, sandbox, owner, key) : { error: 'the sandbox has no owner' }
+    return 'error' in added ? added.error : null
+  } catch (err) {
+    console.error(`[device] ${sandbox}: the desktop app's key did not go in:`, reason(err))
+    return reason(err)
+  }
+}
 
 export default audited('POST device/token', async (req: Request): Promise<Response> => {
   let body: unknown
@@ -35,45 +51,45 @@ export default audited('POST device/token', async (req: Request): Promise<Respon
   if (previous_token !== undefined && typeof previous_token !== 'string') return Response.json({ error: 'previous_token must be a string' }, { status: 400, headers })
   if (ssh_key !== undefined && typeof ssh_key !== 'string') return Response.json({ error: 'ssh_key must be a string' }, { status: 400, headers })
   if (typeof ssh_key === 'string' && Buffer.byteLength(ssh_key) > MAX_SSH_KEY) return Response.json({ error: `ssh_key: longer than ${MAX_SSH_KEY} bytes` }, { status: 400, headers })
-  const r = redeemDevice(device_code, code)
+  // Before the approval is used up: with a key of a wrong shape it still counts
+  const key = ssh_key === undefined ? null : parsePublicKey(ssh_key)
+  if (key && 'error' in key) return Response.json({ error: `ssh_key: ${key.error}` }, { status: 400, headers })
+  const r = lookDevice(device_code, code)
   if (r.status === 'expired') return Response.json(r, { status: 410, headers })
   if (r.status === 'denied') return Response.json(r, { status: 403, headers })
   if (r.status === 'pending') return Response.json(r, { status: 409, headers })
   if (r.status === 'wrong') return Response.json(r, { status: 400, headers })
-  const role = isAdminOwner(r.owner) ? 'admin' : 'user'
-  setAuditActor({ sub: r.owner, role, via: 'one-time' })
-  // They approved it signed in
-  const p: Principal = { sub: r.owner, role, via: 'session' }
+  const { sandbox, owner, grant } = r
+  setAuditActor({ sub: owner, role: isAdminOwner(owner) ? 'admin' : 'user', via: 'one-time' })
   addAuditDetail({ desktop: r.desktop })
-  if (r.sandbox) setAuditTarget({ kind: 'sandbox', name: r.sandbox })
-  if (r.desktop && r.sandbox) {
+  if (sandbox) setAuditTarget({ kind: 'sandbox', name: sandbox })
+  const gone = () => Response.json({ status: 'expired' }, { status: 410, headers })
+  if (!r.desktop) {
+    redeemDevice(device_code, code)
+    if (!sandbox) return gone()
+    return Response.json({ status: 'approved', sandbox, name: rawNameOf(sandbox) ?? sandbox, ...projectLinkAnswer(sandbox, issueProjectLink(sandbox, Date.now(), grant)) }, { headers })
+  }
+
+  // The desktop's own token, which the new one takes the place of; any other previous_token is ignored
+  const before = previous_token?.trim() ?? ''
+  const previous = before ? (await proveAlso({ authorization: `Bearer ${before}` }))?.principal : undefined
+  const mine = previous?.creator && previous.sub === owner ? previous.creator : null
+  if (sandbox) {
     // Opening one more sandbox: the desktop's own token goes on with that one added; the approval alone hands out nothing
-    const previous = previous_token ? resolveToken(previous_token) : null
-    if (!previous?.creator || previous.owner !== r.owner) return Response.json({ error: "previous_token: the Claude desktop app's own token is needed (run its install line first)" }, { status: 400, headers })
-    if (ssh_key !== undefined) {
-      const owner = sandboxOwner(r.sandbox)
-      const added = owner ? await addSandboxKey(p, r.sandbox, owner, ssh_key) : { error: 'the sandbox has no owner' }
-      if ('error' in added) return Response.json({ error: `ssh_key: ${added.error}` }, { status: 400, headers })
-    }
-    const { token, info } = createCreatorToken(r.owner, new Date(), [...new Set([...previous.creator, r.sandbox])])
-    addAuditDetail({ token_id: info.id })
-    // The item's key in claude-code containers goes over to the new token before the old one is revoked
-    await moveClaudeCodeKeys(p, previous.id, info.id, previous.creator)
-    revokeToken(previous.id)
-    return Response.json({ status: 'approved', token, expires_at: info.expires_at, name: info.name, sandbox: r.sandbox }, { headers })
+    if (!mine) return Response.json({ error: "previous_token: the Claude desktop app's own token is needed (run its install line first)" }, { status: 400, headers })
+    if (mine.length >= CREATOR_MAX && !mine.includes(sandbox)) return Response.json({ error: `previous_token already reaches ${CREATOR_MAX} sandboxes: delete one first` }, { status: 409, headers })
   }
-  if (r.desktop) {
-    // The desktop app renews: the old creator token of this owner hands its sandboxes on and goes; any other previous_token is ignored
-    const previous = previous_token ? resolveToken(previous_token) : null
-    const mine = previous?.creator && previous.owner === r.owner ? previous : null
-    const { token, info } = createCreatorToken(r.owner, new Date(), mine?.creator ?? [])
-    setAuditTarget({ kind: 'token', name: info.id, owner: r.owner })
-    if (mine) {
-      await moveClaudeCodeKeys(p, mine.id, info.id, mine.creator ?? [])
-      revokeToken(mine.id)
-    }
-    return Response.json({ status: 'approved', token, expires_at: info.expires_at, name: info.name }, { headers })
-  }
-  if (!r.sandbox) return Response.json({ status: 'expired' }, { status: 410, headers })
-  return Response.json({ status: 'approved', sandbox: r.sandbox, name: rawNameOf(r.sandbox) ?? r.sandbox, ...projectLinkAnswer(r.sandbox, issueProjectLink(r.sandbox, Date.now(), { owner: r.owner })) }, { headers })
+  // Asked twice at once: the other one has it
+  if (redeemDevice(device_code, code).status !== 'approved') return gone()
+  const got = await login().call('grant.use', { code: grant, ...(mine ? { replaces: before } : {}) })
+  // Everyone was signed out since the approval, or its time is over
+  if (!got.ok) return gone()
+  const { token, info, principal } = got
+  keepProof(got.proof, principal, { authorization: `Bearer ${token}` })
+  if (sandbox) addAuditDetail({ token_id: info.id })
+  else setAuditTarget({ kind: 'token', name: info.id, owner })
+  // The item's key in claude-code containers goes over to the new token
+  if (got.replaced) await moveClaudeCodeKeys(principal, got.replaced.id, info.id, got.replaced.sandboxes)
+  const failed = sandbox && ssh_key !== undefined ? await addKey(principal, sandbox, ssh_key) : null
+  return Response.json({ status: 'approved', token, expires_at: info.expires_at, name: info.name, ...(sandbox ? { sandbox } : {}), ...(failed ? { ssh_key_error: failed } : {}) }, { headers })
 })

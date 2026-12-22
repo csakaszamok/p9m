@@ -1,5 +1,5 @@
 import { parseHostMountRoots } from './hostMounts'
-import { adminLoginEnabled } from './loginGuard'
+import { adminLoginEnabled } from './adminLogin'
 import { openSignInWarning } from './allowlist'
 import { publicPullOn } from './registryAccess'
 import { backupWarnings } from './backup/config'

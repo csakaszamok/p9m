@@ -29,7 +29,7 @@ vi.mock('../../services/sandbox', async orig => ({
 }))
 vi.mock('../../services/tokens', async orig => {
   const real = await orig<typeof import('../../services/tokens')>()
-  return { ...real, resolveToken: (t: string) => t === 'p9m_bob' ? { id: 'tb', owner: 'bob@example.com', sandbox: null } : real.resolveToken(t) }
+  return { ...real, tokenIsLive: (id: string, ...a: []) => id === 'tb' || real.tokenIsLive(id, ...a), resolveToken: (t: string) => t === 'p9m_bob' ? { id: 'tb', owner: 'bob@example.com', sandbox: null } : real.resolveToken(t) }
 })
 // No Docker at all, on a machine that has one too: every call to it fails, the same for the token and the session
 const noDocker = vi.hoisted(() => {

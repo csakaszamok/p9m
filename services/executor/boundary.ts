@@ -35,7 +35,7 @@ export const MIXED_READS: Record<string, string[]> = {
 export const WEB_ONLY = [
   'services/appLinks.ts', 'services/appProbe.ts', 'services/repoInfo.ts', 'services/registryScans.ts',
   'services/portainerToken.ts', 'services/tokens.ts', 'services/session.ts', 'services/oidc.ts', 'services/principal.ts',
-  'services/tcpGateway.ts', 'services/tcpRoutes.ts', 'services/loginGuard.ts', 'services/terminalServer.ts', 'services/wake.ts',
+  'services/tcpGateway.ts', 'services/tcpRoutes.ts', 'services/clientAddress.ts', 'services/loginGuard.ts', 'services/terminalServer.ts', 'services/wake.ts',
   'services/egress/dns.ts', 'services/egress/server.ts', 'services/egress/seen.ts', 'services/audit/syslog.ts', 'services/audit/forward.ts', 'services/ui/**',
   // The Hub but its settings (hub/config.ts reads only the environment)
   'services/hub/appStart.ts', 'services/hub/apps.ts', 'services/hub/feed.ts', 'services/hub/feedKey.ts', 'services/hub/images.ts', 'services/hub/list.ts', 'services/hub/names.ts', 'services/hub/page.ts', 'services/hub/router.ts', 'services/hub/session.ts', 'services/hub/votes.ts',
@@ -44,7 +44,7 @@ export const WEB_ONLY = [
 /** The login service's own: who a credential is and what makes one. Reached only through services/login/index.ts */
 export const LOGIN_ONLY = [
   'services/tokens.ts', 'services/sshKeys.ts', 'services/session.ts', 'services/oidc.ts', 'services/loginGuard.ts',
-  'services/login/adminSecret.ts', 'services/login/core.ts', 'services/login/sessions.ts', 'services/login/grants.ts', 'services/login/server.ts', 'services/login/main.ts', 'services/login/run.ts',
+  'services/login/adminSecret.ts', 'services/login/core.ts', 'services/login/files.ts', 'services/login/sessions.ts', 'services/login/grants.ts', 'services/login/server.ts', 'services/login/main.ts', 'services/login/run.ts',
 ]
 
 /** What the web may import of services/executor */

@@ -23,7 +23,9 @@ const USER_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ'
 type Status = 'pending' | 'working' | 'approved' | 'denied'
 /** sandbox: one of the user's to tie to; null: a new one, from template (null: the default). desktop: the Claude desktop app asks for a creator token (no sandbox, no template) */
 export interface DeviceRequest { sandbox: string | null; template: string | null; desktop: boolean; ip: string | null }
-interface Entry extends DeviceRequest { userCode: string; status: Status; expires: number; tries: number; confirm?: string; grant?: { sandbox: string | null; owner: string } }
+/** grant: the login service's code for the token the approval gives, which works once */
+export interface Approval { sandbox: string | null; owner: string; grant: string }
+interface Entry extends DeviceRequest { userCode: string; status: Status; expires: number; tries: number; confirm?: string; approval?: Approval }
 
 const devices = new Map<string, Entry>()
 const userCodes = new Map<string, string>()
@@ -104,12 +106,12 @@ export function releaseDevice(userCode: string, now = Date.now()): void {
 }
 
 /** Approves a claimed code: the confirmation code to show the user (XXXX-XXXX); null when unknown, expired or not claimed */
-export function approveDevice(userCode: string, grant: { sandbox: string | null; owner: string }, now = Date.now()): string | null {
+export function approveDevice(userCode: string, approval: Approval, now = Date.now()): string | null {
   const f = byUserCode(userCode, now)
   if (!f || f[1].status !== 'working') return null
   const e = f[1]
   e.status = 'approved'
-  e.grant = { sandbox: grant.sandbox, owner: grant.owner }
+  e.approval = { sandbox: approval.sandbox, owner: approval.owner, grant: approval.grant }
   e.confirm = newCode()
   // The time to paste it starts now (a create can take a while)
   e.expires = now + DEVICE_TTL_MS
@@ -133,22 +135,29 @@ function sameCode(a: string, b: string): boolean {
 export type Redeemed =
   | { status: 'pending' } | { status: 'denied' } | { status: 'expired' }
   | { status: 'wrong'; tries_left: number }
-  | { status: 'approved'; sandbox: string | null; owner: string; desktop: boolean }
+  | { status: 'approved'; sandbox: string | null; owner: string; desktop: boolean; grant: string }
 
 /** The agent hands in the confirmation code the user pasted; approved and denied are told once, then the entry is gone */
 export function redeemDevice(deviceCode: string, confirm: string, now = Date.now()): Redeemed {
+  const r = lookDevice(deviceCode, confirm, now)
+  const e = r.status === 'approved' && devices.get(deviceCode)
+  if (e) drop(deviceCode, e)
+  return r
+}
+
+/** The same, but an approved entry stays: what else the request needs is checked before the approval is used up */
+export function lookDevice(deviceCode: string, confirm: string, now = Date.now()): Redeemed {
   const e = devices.get(deviceCode)
   if (!e) return { status: 'expired' }
   if (e.expires <= now) { drop(deviceCode, e); return { status: 'expired' } }
   if (e.status === 'denied') { drop(deviceCode, e); return { status: 'denied' } }
-  if (e.status !== 'approved' || !e.confirm || !e.grant) return { status: 'pending' }
+  if (e.status !== 'approved' || !e.confirm || !e.approval) return { status: 'pending' }
   if (!sameCode(normalizeUserCode(confirm), e.confirm)) {
     e.tries++
     if (e.tries >= DEVICE_MAX_TRIES) { drop(deviceCode, e); return { status: 'expired' } }
     return { status: 'wrong', tries_left: DEVICE_MAX_TRIES - e.tries }
   }
-  drop(deviceCode, e)
-  return { status: 'approved', sandbox: e.grant.sandbox, owner: e.grant.owner, desktop: e.desktop }
+  return { status: 'approved', ...e.approval, desktop: e.desktop }
 }
 
 /** For tests */

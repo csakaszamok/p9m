@@ -1,6 +1,7 @@
 import { requirePrincipal } from '../../services/principal'
 import { listUserStats } from '../../services/userStats'
-import { listTokens } from '../../services/tokens'
+import { asCaller } from '../../services/login/asCaller'
+import { login } from '../../services/login/index'
 import { sandboxService } from '../../services/sandbox'
 import { audited } from '../../services/audit/audited'
 
@@ -20,8 +21,10 @@ export default audited('GET users', async (req: Request): Promise<Response> => {
   const stats = listUserStats()
   const owned = new Map<string, number>()
   for (const s of await sandboxService.listSandboxStates(p)) owned.set(s.owner.toLowerCase(), (owned.get(s.owner.toLowerCase()) ?? 0) + 1)
+  const tokens = await asCaller(p, proof => login().call('tokens.list', { proof }), 'tokens')
+  if (tokens instanceof Response) return tokens
   const lastApi = new Map<string, string>()
-  for (const t of listTokens()) {
+  for (const t of tokens) {
     const o = t.owner.toLowerCase()
     if (t.last_used_at && (lastApi.get(o) ?? '') < t.last_used_at) lastApi.set(o, t.last_used_at)
   }

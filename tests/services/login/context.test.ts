@@ -1,8 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import fs from 'node:fs'
 import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
 import type { AddressInfo } from 'node:net'
 
 vi.stubEnv('PUBLIC_URL', 'http://p9m.lvh.me')
+vi.stubEnv('APP_SIGNOUTS_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'context-out-')), 's.json'))
 const SANDBOXES = [
   { name: 'p9m-mine', owner: 'root@example.com', status: 'running' },
   { name: 'p9m-other', owner: 'bob@example.com', status: 'running' },
@@ -13,6 +17,7 @@ vi.mock('../../../services/desktopSessions', async orig => ({ ...(await orig<obj
 vi.mock('../../../services/wake', async orig => ({ ...(await orig<object>()), movedAppHost: () => null, wakeByHost: vi.fn(async () => ({ result: 'started', name: 'p9m-mine', from: 'asleep' })) }))
 vi.mock('../../../services/appAccess/decide', async orig => ({ ...(await orig<object>()), decide: vi.fn(async () => ({ status: 200, headers: { Cookie: '', 'X-P9m-User': '' } })) }))
 
+import { _resetSignOuts, recordSignOut, recordSignOutAll } from '../../../services/appAccess/signouts'
 import type { Principal } from '../../../services/principal'
 import type { LoginOps } from '../../../services/login/ops'
 import { CallRefused } from '../../../services/login/ops'
@@ -322,6 +327,38 @@ describe('proofs', () => {
       await expect(proofFor(granted)).rejects.toMatchObject({ status: 401 })
     })
     expect(fake.asked).toEqual([])
+  })
+
+  it('kept with the credential of its token: asked for anew with it after 45 s', async () => {
+    start()
+    await withLogin({}, async () => {
+      keepProof('granted', alice, { authorization: 'Bearer p9m_a' })
+      after(45)
+      expect(await proofFor(alice)).toBe('granted')
+      after(1)
+      expect(await proofFor(alice)).toBe('proof-1')
+    })
+    expect(fake.asked).toEqual([{ authorization: 'Bearer p9m_a' }])
+  })
+
+  it("after its user signed out, or everyone was: a session's proof is asked for anew, once; a token's is not", async () => {
+    start()
+    const boss: Principal = { sub: 'admin', role: 'admin', via: 'session' }
+    try {
+      await withLogin({ session: 's' }, async () => {
+        after(1)
+        recordSignOut('someone@example.com')
+        expect(await proofFor(boss)).toBe('proof-1')
+        recordSignOut('admin')
+        after(1)
+        expect([await proofFor(boss), await proofFor(boss)]).toEqual(['proof-2', 'proof-2'])
+        // A date ahead of the clock (it was set back): each call asks once, none for ever
+        recordSignOutAll(Date.now() + 60_000)
+        expect(await proofFor(boss)).toBe('proof-3')
+        expect(await proofFor(boss)).toBe('proof-4')
+      })
+      await withLogin({ authorization: 'Bearer p9m_a' }, async () => { expect(await proofFor(alice)).toBe('proof-5') })
+    } finally { fs.rmSync(process.env.APP_SIGNOUTS_FILE!, { force: true }); _resetSignOuts() }
   })
 
   it('another credential in the same request: its own proof, and the request stays who it is', async () => {

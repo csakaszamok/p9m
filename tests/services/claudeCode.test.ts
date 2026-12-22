@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import yaml from 'js-yaml'
+import type { Principal } from '../../services/principal'
 import { passageOf } from '../helpers/passage'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-claudecode-'))
@@ -10,6 +11,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-claudecode-'))
 const users = path.join(root, 'sb', 'admin')
 process.env.SANDBOXES_DIR = path.join(root, 'sb')
 process.env.ACCESS_TOKENS_FILE = path.join(root, 'access-tokens.json')
+process.env.ADMIN_TOKEN = 'admin-secret'
 process.env.APPS_DOMAIN = 'p9m.example.com'
 process.env.PUBLIC_URL = 'https://p9m.example.com'
 process.env.P9M_PACKAGE_JSON = path.resolve('package.json')
@@ -18,8 +20,13 @@ const { claudeCodeInfo } = await import('../../services/claudeCode')
 const { ensureClaudeCode, prepareClaudeCode } = await import('../../services/executor/claudeCode')
 const { systemCaller } = await import('../../services/executor')
 const { addClaudeCodeKey, moveClaudeCodeKeys, refreshClaudeCodeKeys, revokeTokenAndKeys } = await import('../../services/sandboxKeys')
-const { createCreatorToken, revokeToken } = await import('../../services/tokens')
+const { withLogin } = await import('../../services/login/context')
+const { createCreatorToken, createToken, revokeToken } = await import('../../services/tokens')
 const SELF = systemCaller('wake')
+const BOSS: Principal = { sub: 'admin', role: 'admin', via: 'admin-token' }
+/** As this token's request */
+const revokeAs = (token: string, id: string, p: Principal) => withLogin({ authorization: `Bearer ${token}` }, () => revokeTokenAndKeys(p, id))
+const revoke = (id: string) => revokeAs('admin-secret', id, BOSS)
 /** As claudeCodeUp does it: the keys of the tokens that live now, then the files */
 const prepare = async () => { await refreshClaudeCodeKeys(SELF, 'p9m-shop'); prepareClaudeCode('p9m-shop', users) }
 const addKey = (tokenId: string, key: string) => addClaudeCodeKey(SELF, 'p9m-shop', tokenId, key)
@@ -124,7 +131,7 @@ describe('claude-code container files', () => {
     const t = item()
     await addKey(t, KEY)
     expect(keyLines()).toEqual([KEY])
-    expect(await revokeTokenAndKeys(SELF, t)).toBe(true)
+    expect(await revoke(t)).toBe(true)
     expect(read('authorized_keys')).toBe('')
     expect(fs.existsSync(path.join(dir, 'authorized_keys.tmp'))).toBe(false)
     // Its entry goes from the record too
@@ -137,9 +144,10 @@ describe('claude-code container files', () => {
     await addKey(a, KEY)
     await addKey(b, KEY2)
     expect(keyLines()).toEqual([KEY, KEY2])
-    expect(await revokeTokenAndKeys(SELF, b, 'bob@example.com')).toBe(false)
+    const bobs = createToken('bob@example.com', 'laptop', '30d')
+    expect(await revokeAs(bobs.token, b, { sub: 'bob@example.com', role: 'user', via: 'token', tokenId: bobs.info.id })).toBe(false)
     expect(keyLines()).toEqual([KEY, KEY2])
-    expect(await revokeTokenAndKeys(SELF, b, 'admin')).toBe(true)
+    expect(await revoke(b)).toBe(true)
     expect(keyLines()).toEqual([KEY])
   })
 
@@ -174,7 +182,7 @@ describe('claude-code container files', () => {
     const old = item(), fresh = item()
     await addKey(old, KEY)
     await moveClaudeCodeKeys(SELF, old, fresh, ['p9m-shop', 'p9m-never-prepared'])
-    expect(await revokeTokenAndKeys(SELF, old)).toBe(true)
+    expect(await revoke(old)).toBe(true)
     expect(keyLines()).toEqual([KEY])
     expect(JSON.parse(fs.readFileSync(RECORD, 'utf8'))).toEqual({ [fresh]: KEY })
   })
@@ -201,7 +209,7 @@ describe('claude-code container files', () => {
       await expect(prepare()).rejects.toThrow()
       expect(keyLines()).toEqual([KEY])
       // A revoke throws as revokeToken does (the route answers 500)
-      await expect(revokeTokenAndKeys(SELF, 'x')).rejects.toThrow()
+      await expect(revoke('x')).rejects.toThrow()
     } finally { errors.mockRestore() }
   })
 

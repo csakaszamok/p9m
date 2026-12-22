@@ -1,7 +1,7 @@
 import { accessOfHost, type HostAccess } from './hosts'
 import { issueTicket, ROUTE_COOKIE_S } from './sign'
 import { LANDING } from './decide'
-import { publicUrl } from '../session'
+import { publicUrl } from '../publicUrl'
 import { getOwnedSandbox } from '../access'
 import type { Principal } from '../principal'
 

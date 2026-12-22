@@ -1,5 +1,7 @@
 import { requirePrincipal } from '../../services/principal'
-import { createToken, type TokenExpiry } from '../../services/tokens'
+import { asCaller } from '../../services/login/asCaller'
+import { login } from '../../services/login/index'
+import type { TokenExpiry } from '../../services/tokens'
 import { getOwnedSandbox } from '../../services/access'
 import { audited } from '../../services/audit/audited'
 import { addAuditDetail, setAuditTarget } from '../../services/audit/context'
@@ -39,12 +41,8 @@ export default audited('POST tokens', async (req: Request): Promise<Response> =>
     const found = await getOwnedSandbox(p, sandbox).catch(() => null)
     if (!found || found.owner !== p.sub) return Response.json({ error: `Sandbox not found: ${sandbox}` }, { status: 404 })
   }
-  try {
-    const { token, info } = createToken(p.sub, name, expiresIn, new Date(), sandbox)
-    setAuditTarget({ kind: 'token', name: info.id, owner: p.sub })
-    return Response.json({ token, ...info }, { status: 201 })
-  } catch (err) {
-    console.error('[tokens] store unreadable:', err instanceof Error ? err.message : err)
-    return Response.json({ error: 'Token store unreadable' }, { status: 500 })
-  }
+  const made = await asCaller(p, proof => login().call('tokens.create', { proof, name, expiresIn, sandbox }), 'tokens')
+  if (made instanceof Response) return made
+  setAuditTarget({ kind: 'token', name: made.info.id, owner: p.sub })
+  return Response.json({ token: made.token, ...made.info }, { status: 201 })
 })

@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { internalOnly } from '../appAccess/internal'
+import { signedOutAt } from '../appAccess/signouts'
 import { cookieHeader, cookieIn, SESSION_COOKIE, setsSessionCookie } from '../cookies'
 import { ExecutorError } from '../executor/errors'
 import type { Principal } from '../principal'
@@ -130,10 +131,17 @@ export async function proveAlso(a: Asked): Promise<Proved | null> {
   return hold(c, a, await ask(a), at, staled)
 }
 
-/** Keeps a proof the login service gave otherwise (grant.use) */
-export function keepProof(proof: string, principal: Principal): void {
+/** Keeps a proof the login service gave otherwise (grant.use). again: the credential it is asked for anew with; without one it ends with its 60 seconds */
+export function keepProof(proof: string, principal: Principal, again: Asked | null = null): void {
   const c = context()
-  c.held = [{ asked: null, principal, proof, at: Date.now() }, ...c.held.filter(h => !same(h.principal, principal))]
+  c.held = [{ asked: again, principal, proof, at: Date.now() }, ...c.held.filter(h => !same(h.principal, principal))]
+}
+
+/** A session's answer from before its user signed out, or everyone was: this session may be over */
+function beforeSignOut(h: Held): boolean {
+  if (!h.asked?.session) return false
+  const at = signedOutAt(h.principal.sub)
+  return at !== null && h.at <= at
 }
 
 const refused = (why: string) => new ExecutorError(401, `proof: ${why}`)
@@ -148,12 +156,14 @@ async function renew(h: Held, asked: Asked): Promise<void> {
 }
 
 /**
- * The proof to send for this caller: the one held, or a new one when it is older than 45 s. Throws ExecutorError(401)
- * when none fits. The role is not compared: a page may name a lower one than the proof says, and then filters what it
+ * The proof to send for this caller: the one held, or a new one when it is older than 45 s, or its user signed out since
+ * (in this browser: refused; in another: goes on). Throws ExecutorError(401) when none fits. The role is not compared: a page may name a lower one than the proof says, and then filters what it
  * gets back itself.
  */
 export async function proofFor(p: Principal): Promise<string> {
   const c = context()
+  // Once a call: with a clock set back, every new answer would be from before the sign-out too
+  let askedAnew = false
   for (;;) {
     const h = c.held.find(x => same(x.principal, p))
     if (!h) throw refused('none for this caller')
@@ -163,8 +173,10 @@ export async function proofFor(p: Principal): Promise<string> {
       if (age >= (PROOF_SECONDS - 1) * 1000) throw refused('expired')
       return h.proof
     }
-    if (!h.stale && age <= FRESH_MS) return h.proof
+    if (!h.stale && age <= FRESH_MS && (askedAnew || !beforeSignOut(h))) return h.proof
     // Several calls of one request share the question; one that failed is dropped, so the next call asks again
+    // (one already on its way may be from before the sign-out)
+    if (!h.renewing) askedAnew = true
     await (h.renewing ??= renew(h, h.asked).finally(() => { delete h.renewing }))
     // Around once more: staleProofs meanwhile has put another entry in this one's place
   }

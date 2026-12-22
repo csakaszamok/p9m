@@ -1,5 +1,5 @@
 import { pageSession } from '../../../../services/ui/layout'
-import { cookieHeader } from '../../../../services/session'
+import { cookieHeader } from '../../../../services/cookies'
 import { NEXT_COOKIE } from '../../../../services/appAccess/start'
 import { signNext } from '../../../../services/appAccess/sign'
 import { onAdminHost, userUrl } from '../../../../services/userHost'

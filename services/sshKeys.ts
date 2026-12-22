@@ -1,6 +1,7 @@
 import fs from 'fs'
 import crypto from 'node:crypto'
-import { writeFileAtomic, type ListFile } from './atomicWrite'
+import type { ListFile } from './atomicWrite'
+import { keysFile } from './login/files'
 import { parsePublicKey } from './sshKeyFormat'
 
 export { parsePublicKey, MAX_SSH_KEY, type ParsedKey } from './sshKeyFormat'
@@ -11,9 +12,6 @@ const CONTROL_ALL = /[\x00-\x1f\x7f]/g
 
 interface KeyRecord { id: string; owner: string; name: string; key: string; type: string; fingerprint: string; created_at: string }
 export type SshKeyInfo = Pick<KeyRecord, 'id' | 'name' | 'type' | 'fingerprint' | 'created_at'>
-
-/** The web's file; the login service gives its own */
-const webFile = (env: NodeJS.ProcessEnv = process.env): ListFile => ({ file: env.SSH_KEYS_FILE ?? '/app/data/ssh-keys.json', write: writeFileAtomic })
 
 /** Missing file = no keys; a corrupt file throws so it is never silently overwritten. */
 function load({ file: f }: ListFile): KeyRecord[] {
@@ -27,11 +25,11 @@ function save(list: KeyRecord[], to: ListFile): void {
 
 const info = (r: KeyRecord): SshKeyInfo => ({ id: r.id, name: r.name, type: r.type, fingerprint: r.fingerprint, created_at: r.created_at })
 
-export function listSshKeys(owner: string, file = webFile()): SshKeyInfo[] {
+export function listSshKeys(owner: string, file = keysFile()): SshKeyInfo[] {
   return load(file).filter(r => r.owner === owner).map(info)
 }
 
-export function addSshKey(owner: string, key: string, name?: string, now = new Date(), file = webFile()): { info: SshKeyInfo } | { error: string; status: 400 | 409 } {
+export function addSshKey(owner: string, key: string, name?: string, now = new Date(), file = keysFile()): { info: SshKeyInfo } | { error: string; status: 400 | 409 } {
   const parsed = parsePublicKey(key)
   if ('error' in parsed) return { error: parsed.error, status: 400 }
   // The name follows the key in authorized_keys: a line break there would add a line of its own
@@ -47,7 +45,7 @@ export function addSshKey(owner: string, key: string, name?: string, now = new D
   return { info: info(rec) }
 }
 
-export function removeSshKey(id: string, owner: string, file = webFile()): boolean {
+export function removeSshKey(id: string, owner: string, file = keysFile()): boolean {
   const list = load(file)
   const next = list.filter(r => !(r.id === id && r.owner === owner))
   if (next.length === list.length) return false
@@ -56,6 +54,6 @@ export function removeSshKey(id: string, owner: string, file = webFile()): boole
 }
 
 /** The owner's keys for an authorized_keys file. */
-export function sshKeysOf(owner: string, file = webFile()): Array<{ line: string; name: string }> {
+export function sshKeysOf(owner: string, file = keysFile()): Array<{ line: string; name: string }> {
   return load(file).filter(r => r.owner === owner).map(r => ({ line: r.key, name: r.name }))
 }

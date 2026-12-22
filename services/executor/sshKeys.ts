@@ -5,7 +5,7 @@ import { sandboxParent } from '../sandboxPaths'
 import { WEB_READS } from '../webUser'
 import { hasGeneratedKey, keyFile, sandboxHasSsh } from '../sandboxSsh'
 import { generateSshKeyPair } from '../sshKeygen'
-import { parsePublicKey } from '../sshKeys'
+import { parsePublicKey } from '../sshKeyFormat'
 
 /** Which keys open a sandbox with SSH. The owner's own come with the call: their store is the web's. */
 

@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import yaml from 'js-yaml'
 import { readLabel } from './naming'
-import { parsePublicKey } from './sshKeys'
+import { parsePublicKey } from './sshKeyFormat'
 import { sandboxParent } from './sandboxPaths'
 
 function labelsOf(name: string, usersDir: string): Record<string, string> {

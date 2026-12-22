@@ -1,4 +1,4 @@
-import { publicUrl } from '../../services/session'
+import { publicUrl } from '../../services/publicUrl'
 import { userUrl } from '../../services/userHost'
 import { requirePrincipal } from '../../services/principal'
 import { quotaStatus, serverLimit, serverUsed, runningStatus } from '../../services/quota'

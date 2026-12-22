@@ -1,11 +1,10 @@
 import { createPublicKey } from 'node:crypto'
+import { adminLoginEnabled } from '../adminLogin'
 import { hubAllowed, isAdminOwner, oidcAdmin, purgatoriumSignInRefusal, sessionRole, subAllowed } from '../allowlist'
-import { loginFile } from '../dataPaths'
 import type { Check } from '../executor/schema'
-import { writeFileDurable, type ListFile } from '../atomicWrite'
 import { hubUrl } from '../hub/config'
 import { turns } from '../inTurn'
-import { adminLoginEnabled, LoginLimiter } from '../loginGuard'
+import { LoginLimiter } from '../loginGuard'
 import { beginLogin, finishLogin, LoginError, oidcEnabled, providerName } from '../oidc'
 import type { Principal } from '../principal'
 import { publicUrl } from '../publicUrl'
@@ -15,6 +14,7 @@ import { addSshKey, listSshKeys, removeSshKey, sshKeysOf } from '../sshKeys'
 import { addCreatedSandbox, createToken, creatorTokensOf, forgetSandbox, listTokens, replaceCreatorToken, resolveToken, takeToken, tokenIsLive } from '../tokens'
 import { userUrl } from '../userHost'
 import { checkAdminLogin, isAdminToken } from './adminSecret'
+import * as files from './files'
 import { createGrants } from './grants'
 import { CallRefused, ProofRefused, type LoginApi, type LoginOps, type Site } from './ops'
 import { CREATOR_MAX, newKeyPair, PROOF_SECONDS, signKeys, signProof, verifyProof } from './seal'
@@ -46,7 +46,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
   scriptProof(): string
 } {
   const env = o.env ?? process.env
-  const now = o.now ?? Date.now
+  const now = o.now ?? (() => Date.now())
   checkSessions(env)
   const { privateKey, publicPem } = newKeyPair()
   const publicKey = createPublicKey(publicPem)
@@ -56,9 +56,8 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
   /** Replaced token → the one in its place, and the sandboxes it had */
   const replaced = new Map<string, { by: string; sandboxes: string[]; until: number }>()
 
-  const list = (file: string): ListFile => ({ file, write: writeFileDurable })
-  const tokensFile = () => list(env.ACCESS_TOKENS_FILE ?? loginFile('access-tokens.json', env))
-  const keysFile = () => list(env.SSH_KEYS_FILE ?? loginFile('ssh-keys.json', env))
+  const tokensFile = () => files.tokensFile(env)
+  const keysFile = () => files.keysFile(env)
   const today = () => new Date(now())
   const sign = (p: Principal) => signProof(p, privateKey, now())
 

@@ -2,9 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { waitText } from '../../services/loginEvents'
 
 vi.stubEnv('SESSION_SECRET', 'test-secret')
-const { LoginLimiter, adminLoginEnabled, clientAddress,
-  FREE_FAILURES, ADMIN_FAILURES_PER_HOUR, refreshTraefikAddresses, traefikLookupDone, _resetTraefikAddresses,
-  TRAEFIK_LOOKUP_EVERY_MS } = await import('../../services/loginGuard')
+const { LoginLimiter, FREE_FAILURES, ADMIN_FAILURES_PER_HOUR } = await import('../../services/loginGuard')
+const { adminLoginEnabled } = await import('../../services/adminLogin')
+const { clientAddress, refreshTraefikAddresses, traefikLookupDone, _resetTraefikAddresses, TRAEFIK_LOOKUP_EVERY_MS } = await import('../../services/clientAddress')
 // No lookup of the real name in these tests
 const noTraefik = async (_name: string): Promise<string[]> => { throw new Error('no Traefik here') }
 _resetTraefikAddresses(noTraefik)

@@ -5,11 +5,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { generateCertBundle } from '../../services/tls'
 import { readTarEntries } from '../../services/tarReader'
+import { approvalOf } from '../helpers/approval'
 
 const good = generateCertBundle('127.0.0.1', 'p9m-shop', 1024, ['shop-docker.lvh.me'])
 const other = generateCertBundle('127.0.0.1', 'p9m-x', 1024)
 
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
+vi.stubEnv('SESSION_SECRET', 'test-secret')
 vi.stubEnv('ACCESS_TOKENS_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-link-')), 'access-tokens.json'))
 vi.stubEnv('PUBLIC_URL', 'https://p9m.example.com')
 vi.mock('../../services/access', () => ({
@@ -28,6 +30,8 @@ vi.mock('../../services/agentExport', async (orig) => {
   return { ...o, prepareExport: (n: string, opts = {}) => o.prepareExport(n, { ...opts, readCert: (f: string) => ({ 'ca.pem': good.caCert, 'cert.pem': good.clientCert, 'key.pem': n === 'p9m-bad' ? other.clientKey : good.clientKey })[f]! }) }
 })
 const { issueProjectLink } = await import('../../services/projectLink')
+const { login, proverForTests, setLoginForTests } = await import('../../services/login/index')
+const { LoginDownError } = await import('../../services/login/client')
 const { listTokens } = await import('../../services/tokens')
 const { default: post } = await import('../../routes/sandboxes/[name]/project-link/POST')
 const { default: download } = await import('../../routes/project-dir/[token]/GET')
@@ -71,7 +75,7 @@ describe('project_dir_link', () => {
 
   it("a link with a token gives the export's .p9m and makes the token only then", async () => {
     const owner = 'alice@example.com'
-    const url = `https://p9m.example.com/project-dir/${issueProjectLink('p9m-shop', Date.now(), { owner })}`
+    const url = `https://p9m.example.com/project-dir/${issueProjectLink('p9m-shop', Date.now(), await approvalOf(owner, { kind: 'sandbox', sandbox: 'p9m-shop' }))}`
     expect(listTokens(owner).filter(t => t.name.startsWith('Claude Code init'))).toHaveLength(0)
     const res = await fetchDir(url)
     expect(res.status).toBe(200)
@@ -89,9 +93,19 @@ describe('project_dir_link', () => {
 
   it('a link with a token and broken keys: 500, no token', async () => {
     const owner = 'bob@example.com'
-    const res = await fetchDir(`https://p9m.example.com/project-dir/${issueProjectLink('p9m-bad', Date.now(), { owner })}`)
+    const grant = await approvalOf(owner, { kind: 'sandbox', sandbox: 'p9m-bad' })
+    const res = await fetchDir(`https://p9m.example.com/project-dir/${issueProjectLink('p9m-bad', Date.now(), grant)}`)
     expect(res.status).toBe(500)
     expect(listTokens(owner)).toHaveLength(0)
+    // What they agreed to is not used up either
+    expect(await login().call('grant.use', { code: grant })).toMatchObject({ ok: true })
+  })
+
+  it('the login service down: thrown on for the 503, nothing given', async () => {
+    const usual = { ...login(), proveNow: proverForTests()! }
+    const url = `https://p9m.example.com/project-dir/${issueProjectLink('p9m-shop', Date.now(), 'code')}`
+    setLoginForTests({ ...usual, call: async () => { throw new LoginDownError() } })
+    try { await expect(fetchDir(url)).rejects.toBeInstanceOf(LoginDownError) } finally { setLoginForTests(usual) }
   })
 
   it('Docker access off: 409; not the caller\'s: 404; keys that do not belong together: 500, no link', async () => {
@@ -109,7 +123,7 @@ describe('project_dir_link, the audit log', () => {
     const log = tempAuditLog()
     try {
       const owner = 'carol@example.com'
-      expect((await fetchDir(`https://p9m.example.com/project-dir/${issueProjectLink('p9m-shop', Date.now(), { owner })}`)).status).toBe(200)
+      expect((await fetchDir(`https://p9m.example.com/project-dir/${issueProjectLink('p9m-shop', Date.now(), await approvalOf(owner, { kind: 'sandbox', sandbox: 'p9m-shop' }))}`)).status).toBe(200)
       const [made] = listTokens(owner)
       const [ev] = await log.events()
       expect(ev).toMatchObject({

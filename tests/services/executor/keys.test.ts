@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-keys-'))
+vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.stubEnv('SANDBOXES_DIR', path.join(root, 'sb'))
 vi.stubEnv('SSH_KEYS_FILE', path.join(root, 'ssh-keys.json'))
 vi.stubEnv('ACCESS_TOKENS_FILE', path.join(root, 'access-tokens.json'))
@@ -11,6 +12,7 @@ const { createInProcessExecutor } = await import('../../../services/executor/inP
 const { executor, setExecutorForTests } = await import('../../../services/executor')
 const { copyConsent, copyHistory } = await import('../../../services/copyConsent')
 const { addClaudeCodeKey, refreshClaudeCodeKeys, refreshOwnerSandboxes, revokeTokenAndKeys } = await import('../../../services/sandboxKeys')
+const { withLogin } = await import('../../../services/login/context')
 const { addSshKey, listSshKeys, removeSshKey } = await import('../../../services/sshKeys')
 const { createCreatorToken } = await import('../../../services/tokens')
 
@@ -100,7 +102,7 @@ describe('the web: a list read before a key was taken away is never written afte
     const go = slowFirst()
     const adding = addClaudeCodeKey(admin, A, info.id, KEY)
     await new Promise(r => setTimeout(r, 5))
-    const revoking = revokeTokenAndKeys(admin, info.id)
+    const revoking = withLogin({ authorization: 'Bearer admin-secret' }, () => revokeTokenAndKeys(admin, info.id))
     go()
     expect(await Promise.all([adding, revoking])).toEqual([{ added: true, count: 1 }, true])
     expect(containerKeys()).toBe('')
