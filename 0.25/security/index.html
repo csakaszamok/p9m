@@ -1,0 +1,2251 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Self-hosted sandboxes for your team and their AI agents">
+      
+      
+      
+        <link rel="canonical" href="https://csakaszamok.github.io/p9m/0.25/security/">
+      
+      
+        <link rel="prev" href="../api/">
+      
+      
+        <link rel="next" href="../audit-log/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../media/logo.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Security - Purgatorium (p9m)</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../media/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="deep-orange">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#security" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Purgatorium (p9m)" class="md-header__button md-logo" aria-label="Purgatorium (p9m)" data-md-component="logo">
+      
+  <img src="../media/logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Purgatorium (p9m)
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Security
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="deep-orange"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="deep-orange"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/csakaszamok/p9m" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    csakaszamok/p9m
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../install/" class="md-tabs__link">
+          
+  
+  
+  Getting started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../tutorials/" class="md-tabs__link">
+          
+  
+  
+  Tutorials
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../web-ui/" class="md-tabs__link">
+          
+  
+  
+  Using Purgatorium
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../agents/" class="md-tabs__link">
+          
+  
+  
+  Agents
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../api/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Purgatorium (p9m)" class="md-nav__button md-logo" aria-label="Purgatorium (p9m)" data-md-component="logo">
+      
+  <img src="../media/logo.svg" alt="logo">
+
+    </a>
+    Purgatorium (p9m)
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/csakaszamok/p9m" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    csakaszamok/p9m
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-sandbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    First sandbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../https/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTPS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutorials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/claude-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    With Claude Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/claude-code-cheatsheet/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code on one page
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/other-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    With any agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/hub/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Share on the Hub
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using Purgatorium
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Using Purgatorium
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../web-ui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web UI and sign-in
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runtimes-templates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtimes and templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sysbox-vm-system-folders/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    VM system folders
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sleep-wake/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sleep and wake
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../resources/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CPU, memory and disk
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deep-sleep/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deep sleep
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../archive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Delete = archive
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../copy-sandbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Copy a sandbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../export-app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Export an app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../networking/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Isolation and TCP addresses
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../egress/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Outgoing traffic
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../shell-and-logs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SSH, terminal and logs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../files/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hub/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hub
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../app-access/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    App access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Let your agent deploy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../claude-plugin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code plugin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../claude-desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude desktop app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#where-to-run-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where to run it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-web-service" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The web service
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-executor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The executor
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-executors-events-what-an-answer-from-the-web-proves" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The executor's events: what an answer from the web proves
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#outgoing-traffic-what-it-does-not-protect-from" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Outgoing traffic: what it does not protect from
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#docker-desktop-on-windows-qemu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Docker Desktop on Windows: qemu
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-kata-runtime-a-vm-per-sandbox" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The kata runtime: a VM per sandbox
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../audit-log/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Comparison
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#where-to-run-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where to run it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-web-service" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The web service
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-executor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The executor
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-executors-events-what-an-answer-from-the-web-proves" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The executor's events: what an answer from the web proves
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#outgoing-traffic-what-it-does-not-protect-from" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Outgoing traffic: what it does not protect from
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#docker-desktop-on-windows-qemu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Docker Desktop on Windows: qemu
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-kata-runtime-a-vm-per-sandbox" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The kata runtime: a VM per sandbox
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h1>
+<p>Purgatorium is built for a team that trusts each other's intentions but not each other's mistakes: it keeps one person's broken compose file, runaway container or exposed port from affecting everyone else. It is <strong>not</strong> a boundary against hostile code.</p>
+<p>What it does:</p>
+<ul>
+<li>each user gets their own Docker daemon, so their containers, images, volumes and networks are separate from everyone else's and from the host's Docker;</li>
+<li>an app's private addresses are reachable only inside its own sandbox, and ports published on <code>127.0.0.1</code> only through its tunnel (see <a href="../networking/#isolation-between-sandboxes">Isolation between sandboxes</a>);</li>
+<li>everything a sandbox sends out goes through its own gateway, which root in the sandbox cannot go round: in block mode (the default for new sandboxes) only the addresses allowed get out, in monitor mode everything but private addresses and the never list, and either way the owner sees where it talked to (<a href="../egress/">Outgoing traffic</a>; what it does not protect from is <a href="#outgoing-traffic-what-it-does-not-protect-from">below</a>);</li>
+<li>users see and change only their own sandboxes, through the UI, the API or a personal access token; the admin sees all;</li>
+<li>a sandbox's web apps open only for its owner (and the admin) unless labelled <code>domain</code> or <code>public</code> (<a href="../app-access/">App access</a>);</li>
+<li>a browser sign-in reaches the API only from Purgatorium's own pages (or an address typed in): a request the browser marks as from another site, a sandbox's app on a sibling address included (<code>Sec-Fetch-Site</code>), is refused, reads too, and a change needs the page's own origin; tokens are not affected;</li>
+<li>with an <code>https://</code> <code>PUBLIC_URL</code>, Purgatorium refuses to start with default secrets; <code>docker compose</code> does not start without an <code>ADMIN_TOKEN</code>, and Purgatorium does not start with OIDC open to anyone (<code>OIDC_ALLOW_ANYONE=true</code> aside);</li>
+<li>the direct plain-HTTP API port <code>8081</code> listens on the host only (<code>P9M_API_BIND</code>): from elsewhere everything goes through Traefik;</li>
+<li>the <a href="../audit-log/">audit log</a> records who got access, who lost it and who moved data, refused attempts included, in a hash-chained file the admin can check, export and forward to a syslog collector (<code>AUDIT_LOG</code>, on by default). Whoever is root on the host can rewrite it: only a copy forwarded elsewhere, or a hash noted elsewhere, shows that;</li>
+<li><a href="../backups/">backups</a> are encrypted before they leave the server, and listed by a random id, never by name, so a new sandbox with a deleted one's name sees none of its backups; only the owner, signed in in the browser, and the admin turn them on or off or restore one: no token and no agent in a sandbox can switch them off or destroy them. Keep <code>BACKUP_PASSWORD</code> off the server, and use storage the server cannot erase.</li>
+</ul>
+<p><strong>On every server</strong>: install <a href="https://github.com/nestybox/sysbox">sysbox</a> on the host. Only <code>sysbox</code> and <code>qemu</code> are allowed by default (<code>ALLOWED_RUNTIMES</code>), and <code>qemu</code> only on Docker Desktop for Windows; on a Linux server without sysbox no sandbox can be created at all. No runtime runs a sandbox <code>privileged</code>: the <code>dind</code> runtime, which did, was removed. For code you do not trust, add the <a href="#the-kata-runtime-a-vm-per-sandbox"><code>kata</code> runtime</a>. <code>check-host.sh</code> tells whether sysbox works on the machine, and, run in the <code>p9m</code> folder, lists what else is not secure. A sandbox made with <code>dind</code> before its removal keeps running as it is, privileged (Purgatorium names it in its log at start): export its app or archive it, and make a new one (its backups and copies can only be restored into itself).</p>
+<p>What it does not do:</p>
+<ul>
+<li><strong>Without sysbox, Kata or <code>qemu</code>, no sandbox can be created.</strong> <code>sysbox</code> runs Docker in an unprivileged container. Docker Desktop cannot run sysbox: on Windows with KVM its sandboxes run under <a href="#docker-desktop-on-windows-qemu"><code>qemu</code></a>, and without KVM none can run there (run Purgatorium in a Linux virtual machine with sysbox, see <a href="../install/">Install</a>).</li>
+<li><strong><code>sysbox</code> is not a VM:</strong> its sandboxes run unprivileged, in their own user namespace, but share the host's kernel, so a kernel exploit would still reach the host. The <code>kata</code> runtime below is the one with a VM.</li>
+<li>There is no hard disk quota per sandbox: only a warning above its disk limit (see <a href="../resources/#disk">Disk</a>), except on the <code>qemu</code> runtime, whose inner Docker disk is a hard limit for its Docker (<a href="../runtimes-templates/#the-qemu-runtime">Runtimes</a>); CPU and memory limits exist (see <a href="../resources/#cpu-and-memory">CPU and memory</a>).</li>
+<li><strong>No container that faces a user holds the Docker socket.</strong> That socket is root on the host. Only <code>docker-filter</code> mounts it, a container with no network, a read-only root and no capability; Purgatorium, Traefik and Sablier reach Docker through it, each over its own Unix socket in a volume no other container mounts.</li>
+<li><strong>What Purgatorium asks Docker is checked</strong> (<code>DOCKER_RULES=enforce</code>, the default). A break-in into Purgatorium (a bug in the web service, a dependency) used to be root on the host with one call. Now the web service has no way to Docker (<code>tests/break-in.sh</code>), and <code>docker-filter</code> reads every call of <code>p9m-executor</code> first. The tests named below without a folder are in <code>tests/services/dockerFilter/</code>; <code>tests/docker-filter.sh</code> asks for the main refusals on a running stack, from inside the executor's container:<ul>
+<li>No privileged container; no host network, pid or ipc namespace; no device but <code>/dev/kvm</code>; no capability outside the listed cases; never the Docker socket; a host folder or file only from the lists below (<code>p9mRules.test.ts</code>, <code>tests/docker-filter.sh</code>).</li>
+<li>A sandbox's containers mount, of the sandboxes folder, only their own sandbox's files, by name: <code>certs/server</code>, <code>instance-name</code>, <code>authorized_keys</code>, <code>inner</code>, <code>daemon.json</code>, <code>frps.toml</code>, <code>Corefile</code> and <code>ports</code> read-only, <code>ssh-host-keys</code> writable. The container of the sandbox itself may also have <code>certs</code> and <code>inner</code> writable, at <code>/certs</code> and <code>/inner</code>: sandboxes from before 0.12.22 had them so until Purgatorium moved them to read-only mounts, but the rule allows it for any sandbox, at any time. Outside it, only <code>HOST_MOUNT_ROOTS</code> folders. The exception: a <code>HOST_MOUNT_ROOTS</code> folder that is the sandboxes folder, or holds it or Purgatorium's own folder, can be mounted whole, and with it every sandbox's keys, or Purgatorium's <code>.env</code> and <code>data/</code>. Purgatorium warns in its log at each start while there is one. (<code>p9mRules.test.ts</code>, <code>tests/docker-filter.sh</code>; the warning: <code>tests/services/configWarnings.test.ts</code>.)</li>
+<li>A helper mounts only the host folders of its kind: the backup's a sandbox's folder (read-only), the upper folders of a <code>sysbox-vm</code> sandbox's system folders, the local <code>BACKUP_REPOSITORY</code> and <code>backup/ssh</code> (read-only); the disk measurement those upper folders (read-only); the copy of an image's system folders the new folder it fills; the check of a host mount a <code>HOST_MOUNT_ROOTS</code> folder (read-only); the version checks an installed runtime's binary (read-only). The others mount none. No path in the sandboxes folder may have a symlink on the way when the container is made (<code>p9mRules.test.ts</code>, <code>p9mProxy.test.ts</code>; <code>backup/ssh</code> read-only: <code>tests/docker-filter.sh</code>).</li>
+<li>A sandbox's egress gateway is the one container with <code>NET_ADMIN</code> (and <code>SETUID</code>, <code>SETGID</code>) outside Kata, and its shape is fixed: the <code>p9m-egress</code> image of this release in a sandbox's project, on <code>runc</code> (or, when the call names no runtime, the daemon's default); exactly those three capabilities, every other dropped; a read-only root, no new privileges, IP forwarding and IPv6 off, restart <code>unless-stopped</code>; the image's own command and user; exactly its four addresses as its environment; the <code>envoy.yaml</code> in its own sandbox's folder, read-only, as its only mount; exactly two networks, <code>egress-net</code> and one of its own sandbox's project. Any other field that holds a value is refused. No command runs in it but Purgatorium's own few, checked word by word (<code>services/egress/image.ts</code>): the reading of what its rules dropped, and the adding, deleting and emptying of the addresses <a href="../egress/#ping-the-admin">ping</a> may go to; each with no input, terminal, user, folder or environment of its own. Nothing attaches to it, and no anonymous volume it holds can be mounted into another container. No other container joins <code>egress-net</code>, and the filter never creates or removes it. Purgatorium writes its <code>envoy.yaml</code> from the sandbox's rules before every start and wake it makes; a start of the gateway that does not go through Purgatorium (Sablier's own, Docker's restart policy, one by hand) runs the file from the last time Purgatorium wrote it (what is allowed is still decided by Purgatorium at every connection), and a change of mode through Purgatorium writes it again and restarts the gateway. (Its shape and commands: <code>p9mRules.test.ts</code>, <code>p9mProxy.test.ts</code>; at work: <code>tests/egress.sh</code>.)</li>
+<li>Kernel settings: only IP forwarding off and IPv6 off. Networks: a bridge (its one option <code>inhibit_ipv4</code>) or an internal <code>macvlan</code> without a parent (<code>p9mRules.test.ts</code>).</li>
+<li>Only containers that are a sandbox's (its compose project has a folder under <code>opt/sandboxes</code>) or one of Purgatorium's helpers can be created. Purgatorium cannot stop, remove or run commands in any other container of the host (its own Traefik and filter included), nor remove or mount their volumes (<code>p9mProxy.test.ts</code>, <code>tests/docker-filter.sh</code>); the exception is a compose project that is down (see <em>What the rules do not cover</em>).</li>
+<li>A volume or network can be made only under its sandbox's own name (<code>&lt;sandbox&gt;_&lt;name&gt;</code>, as Docker Compose gives it), never under one of Purgatorium's own stack (<code>p9mRules.test.ts</code>).</li>
+<li>Of a sandbox's containers, commands run only in the sandbox itself: not in those beside it (frps, socat, the DNS sidecar; in the egress gateway only as said above), nor in a helper. Purgatorium attaches to and kills only its helpers (a stop is allowed for both). A sandbox's container can be made or renamed only under the names Docker Compose gives it, its own or that name behind the old container's id while it is made anew; a helper has no name of its own, but the backup's <code>p9m-restic-&lt;id&gt;</code> (<code>p9mRules.test.ts</code>, <code>p9mProxy.test.ts</code>, <code>tests/docker-filter.sh</code>).</li>
+<li>Only the images Purgatorium runs can be pulled or made into a container: for a sandbox, those the runtimes' files name and of the sandboxes older releases made (by repository, whatever the tag), or the exact image a container of that sandbox already has; for a helper, the one image of its kind (for the copy of a <code>sysbox-vm</code> image's system folders, any image of the host named by its id too) (<code>images.test.ts</code>, <code>p9mRules.test.ts</code>, <code>tests/docker-filter.sh</code>).</li>
+<li>A helper runs its own command and no other, checked word by word: restic only the commands and options a backup or restore uses. Volumes and folders are mounted in it only at the paths its kind uses, never over its programs, and at restic's <code>~/.ssh</code> only <code>backup/ssh</code>, read-only. Its environment may hold only proxy settings; restic's may hold the storage's credentials, but no name on a list of those that choose a program or a library to run (<code>PATH</code>, <code>LD_*</code>, <code>RESTIC_PASSWORD_COMMAND</code> and others), and no <code>rclone:</code> repository (<code>tests/services/helperCommands.test.ts</code>, <code>p9mRules.test.ts</code>).</li>
+<li>A volume with driver options is refused, except a <code>sysbox-vm</code> sandbox's system folder: an overlay whose lower folder is a base under <code>opt/sandboxes/.Bases</code> and whose upper and work folders are in that sandbox's own directory, with no other option and no symlink on any path, checked when the volume is made and again at every container made on it, but not when such a container is started again (see <em>What the rules do not cover</em>; <a href="../sysbox-vm-system-folders/#the-docker-filter">System folders</a>). Of the host's <code>/etc</code>, only <code>/etc/subuid</code> and <code>/etc/subgid</code> can be mounted, read-only, and only by the helper that reads Sysbox's id range. (<code>p9mRules.test.ts</code>.)</li>
+<li>A call with a form as its body is refused, whatever the call: Docker would read the form's values before those of the address, which are the ones checked. A body the rules do not read is not passed on, except the start of a command (<code>p9mProxy.test.ts</code>).</li>
+<li>Calls Purgatorium never makes are refused: build, commit, image load, push and delete, plugins, swarm, file upload and download, every prune, the event stream, disconnecting a container from a network. Connecting one is allowed only as Docker Compose does on Docker Engine 24: a sandbox's container, never its gateway, to its own sandbox's network or <code>traefik-net</code>. (<code>p9mRules.test.ts</code>, <code>p9mProxy.test.ts</code>, <code>tests/docker-filter.sh</code>.)</li>
+<li>A refused call gets <code>403</code> with the rule and the field in its message, changes nothing, and is one line in <code>docker compose logs docker-filter</code> (without the request's body). A field the rules do not know is refused when it holds a value (<code>p9mRules.test.ts</code>, <code>tests/docker-filter.sh</code>).</li>
+<li><code>DOCKER_RULES=report</code> in <code>.env</code> refuses nothing and logs what it would have refused (<code>would refuse ...</code>); <code>off</code> checks nothing. Either is for finding out why something is refused, or for a <a href="../runtimes-templates/#adding-a-runtime">runtime of your own</a> that asks for more than the rules allow; Purgatorium warns in its log at each start while one is set, and <code>check-host.sh</code> lists it. Change it with <code>docker compose up -d</code>. (<code>p9mProxy.test.ts</code>, <code>tests/docker-filter.sh</code>.)</li>
+</ul>
+</li>
+<li><strong>What the rules do not cover:</strong><ul>
+<li>Purgatorium still owns the sandboxes: it can run commands in them, read and delete their data. Whoever controls Purgatorium controls every sandbox.</li>
+<li>The backup helpers (restic's backup and restore, the tar of <a href="../copy-sandbox/">a copy</a>) keep <code>CAP_SYS_ADMIN</code>: they need it for the <code>trusted.*</code> attributes of a sandbox's Docker layers. Their image is fixed, they get no host namespace, and they run only the commands of the backup and the copy. The capability alone would let a container mount the host's disks, so they run with a seccomp profile of their own: Docker's default without mounting, unmounting and namespaces, and with only the few <code>ioctl</code> requests that programs ask of their terminal: others can open any file of an XFS filesystem by its number, freeze a filesystem, or type into another terminal. <code>docker-filter</code> lets no container on the host's own kernel have the capability without exactly that profile (a <code>kata</code> sandbox has it in its VM). <code>tests/seccomp.sh</code> tries it both ways: with the profile a mount, the host's root disk included, a new namespace, typing into a terminal, and on XFS opening a file that is not mounted and freezing the filesystem fail, with Docker's own they work, and backups and copies keep everything they need. It passes on Ubuntu (kernel 7.0), with AppArmor and with AppArmor off for the container, the XFS part on a filesystem in an image file. A host of the RHEL family has not been tried. On a host whose Docker has no seccomp, backups and copies do not run (<code>tests/services/backup/restic.test.ts</code>, <code>tests/services/cloneSandbox.test.ts</code>).</li>
+<li>Purgatorium can write in the sandboxes folder, and Docker follows a symlink in a bind's source. The filter refuses a bind with a symlink on its way, and an overlay with one on any of its folders, but it checks only when the container (or the volume) is made. Docker looks the folders up again at every start and restart, which the filter does not check, whoever asks for it: a link put there since then is followed, and a swap between the check and the mount cannot be ruled out either. <strong>So whoever controls <code>p9m-executor</code>, which writes that folder, can reach the whole host as root.</strong> The web service cannot write there.</li>
+<li>The filter does not see into the folders you name (<code>HOST_MOUNT_ROOTS</code>, a local <code>BACKUP_REPOSITORY</code>): a symlink placed in one (a sandbox with a read-write host mount can place one) leads where it points. With <code>HOST_MOUNT_ROOTS</code> set the rules protect less. <code>/</code> as a root counts for Purgatorium but not for the filter: with <code>DOCKER_RULES=enforce</code> a mount that no other root covers is refused.</li>
+<li>A compose project of yours that is down (it has volumes or networks, but no container): the filter tells a sandbox by its folder under <code>opt/sandboxes</code>, which <code>p9m-executor</code> writes, and by there being no foreign container in the project. Whoever controls the executor can pass such a project off as a sandbox, and read, change or delete its volumes. A project whose containers exist, running or stopped, is safe from that.</li>
+<li>The labels of the executor's containers, and their names (aliases) on <code>traefik-net</code>, are not checked. Whoever controls the executor can have a container answer in place of the web's address, and see the sign-ins sent there, or in place of <code>p9m-registry-cache</code>, and change the images the sandboxes pull through it.</li>
+<li>The lists of containers, volumes and networks are not narrowed: Purgatorium sees the names and labels of everything on the host.</li>
+<li>A sandbox left from the removed <code>dind</code> runtime sleeps and wakes as before, but once its containers are removed (deep sleep) it cannot be made again while the rules are enforced: it ran privileged.</li>
+</ul>
+</li>
+<li>That is why Purgatorium is still built as if it held the host: a sandbox's starter stack is always its template's (no compose text of the user's goes through Purgatorium), and is run by <code>docker compose</code> inside the sandbox, not in the Purgatorium container; the files Purgatorium reads and writes in a sandbox's directory are mounted into the sandbox read-only (<code>/inner</code>, and of <code>/certs</code> only its dockerd's certificate), and read and written without following a symlink; and Purgatorium's internal port (app access for Traefik) listens only on a network no sandbox is on. Traefik's API is not served.</li>
+<li><strong>Traefik and Sablier</strong> get far less than Purgatorium, so a break-in into either does not give the host:<ul>
+<li>Traefik can read the list of containers, one container's details, the event stream and Docker's version. Sablier can do the same, and start and stop a container and wait until it has stopped. Every other call is refused and logged (<code>docker compose logs docker-filter</code>): no create, exec, logs, file download, images, volumes or networks.</li>
+<li>What they read holds no secrets: of a container only its labels, state, image name and network settings pass, never its environment (Purgatorium's holds <code>ADMIN_TOKEN</code> and the other secrets of <code>.env</code>), its command line, its mounts, or a health check's command and output. Of the events only a container's life events pass (start, die, health...), never an exec with its command line.</li>
+<li>What this does not cover: Traefik terminates TLS, so a compromised Traefik would still see and change the traffic that passes through it, sign-ins included, and reach every sandbox's apps. Sablier can stop any container of the host, the stack's own too: an outage, not a takeover.</li>
+</ul>
+</li>
+<li>A <code>docker-compose.yml</code> without <code>p9m-executor</code> (from before 0.24.0) is refused since 0.25.0: Purgatorium does not start with it, and says in its log what to do. See <a href="../upgrading/#to-0250-the-web-service-with-fewer-rights">Upgrading</a>.</li>
+<li>A sandbox is on its own network only, with its frps, its socat and its gateway: Purgatorium and Traefik reach it through its frp tunnel (frpc connects out of it), so no sandbox reaches another one's ports past <a href="../app-access/">app access</a>.</li>
+<li><strong>A login kept in a sandbox can be read by everything in it</strong>: the agent, the packages it installs, the containers it starts. Purgatorium shows when a long-lived Claude login is stored in one, and removes it on request (<a href="../claude-desktop/#a-claude-login-in-a-sandbox">A Claude login in a sandbox</a>); that is a notice, not a protection.</li>
+<li>A <a href="../web-ui/#host-folders">host folder</a> the admin mounts into a sandbox (<code>HOST_MOUNT_ROOTS</code>) is the sandbox owner's, as root, and every app's and agent's in it: read-only only limits writing. Keep the roots narrow.</li>
+</ul>
+<h2 id="where-to-run-it">Where to run it<a class="headerlink" href="#where-to-run-it" title="Permanent link">&para;</a></h2>
+<p><strong>Give Purgatorium a server of its own, and pin its version.</strong> Two reasons:</p>
+<ul>
+<li>
+<p><strong>Something in its stack is still root on the host in effect.</strong> From the outside in:</p>
+<ul>
+<li>The internet-facing web service (<code>p9m</code>) is not: it has no way to Docker and cannot write the sandboxes' folders (<code>tests/break-in.sh</code> tries it from a shell in its container). Whoever breaks into it still controls every sandbox (<a href="#the-executor">below</a>).</li>
+<li><code>p9m-executor</code> reaches Docker only within the lists above: these images, these commands, these folders (<code>tests/docker-filter.sh</code> asks for what is not on them, from inside its container). But it writes the sandboxes' folders, which Docker mounts from, and the lists have the gaps named above under <em>What the rules do not cover</em>: whoever takes it over is a few calls away from root on the host. <strong>Count it as root on the host.</strong> What protects it is that it has no network and only the web service can call it, over one socket, with a fixed list of operations it checks (<a href="#the-executor">below</a>).</li>
+<li><code>docker-filter</code> is root on the host too: it alone holds the Docker socket. A mistake in it is a way to the host. That is why it has no network and no capability, and of the host only the socket and, read-only, the sandboxes' folders (<code>tests/compose.test.ts</code>).</li>
+<li>With <code>kata</code>, virtiofsd also runs as root on the host (<a href="#the-kata-runtime-a-vm-per-sandbox">below</a>); with <code>sysbox</code> the sandboxes share the host's kernel.</li>
+</ul>
+<p>On a server of its own, a way through all of that reaches the sandboxes and Purgatorium, and nothing else of yours.
+- <strong>It is before 1.0 and changes fast.</strong> A release can change the compose file, the gateway image or what the API answers. The install and upgrade commands name one release on purpose (<a href="../install/">Install</a>): what runs stays the same until you choose another, and <a href="../upgrading/">Upgrading</a> says what each step does. Read it before you move, and keep <code>P9M_VERSION</code> in <code>.env</code> unset or set to a full version (such as <code>0.23.3</code>), not to a moving tag.</p>
+</li>
+</ul>
+<p>So: a host (or VM) that runs nothing else you care about, its other services and data not on it, its Docker not shared with anything else, and the admin's own access to it kept apart from the sandboxes' users.</p>
+<h2 id="the-web-service">The web service<a class="headerlink" href="#the-web-service" title="Permanent link">&para;</a></h2>
+<p>The internet-facing web service (<code>p9m</code>) can write only its own files: <code>data/</code> (without <code>data/executor</code>), <code>dynamic/</code> and <code>/tmp</code>. The rest of its container is read-only, no program in it can gain rights (<code>no-new-privileges</code>), and it has two capabilities at most: <code>DAC_OVERRIDE</code> (its files whatever their owner) and <code>NET_BIND_SERVICE</code> (port 53, the gateways' DNS).</p>
+<p><strong>With <code>WEB_USER=10001:10001</code> in <code>.env</code> it runs without root and without any capability.</strong> Set it, then <code>docker compose up -d</code>; <code>WEB_USER=0:0</code> and <code>docker compose up -d</code> goes back. It becomes the default in the next release. What changes on the host, at each <code>docker compose up -d</code> and only where it is not so yet:</p>
+<ul>
+<li><code>data/</code> (without <code>data/executor</code>) and <code>dynamic/</code> belong to <code>10001:10001</code>, by the one-shot service <code>p9m-web-data</code>. Back on <code>0:0</code>, what belongs to <code>10001</code> becomes root's, also a file that belonged to someone else before.</li>
+<li>Nothing in <code>certs/</code> is changed. <code>p9m-web-data</code> copies <code>certs/tls.crt</code> and <code>certs/tls.key</code>, and nothing else from there, into the Docker volume <code>p9m_certs</code>, readable to <code>10001</code> alone; only the web service (read-only) and <code>p9m-web-data</code> mount it, and no backup of Purgatorium's takes it. The web uses the files in <code>certs/</code> when it can read both, else the copy, so a key only root reads, or a <code>certs/</code> closed to others, is fine. The copy is made anew at each <code>docker compose up -d</code> (two files that do not belong together do not replace a good copy), and removed when the certificate is, or with <code>WEB_USER=0:0</code>. After a renewal see <a href="../https/">HTTPS</a>.</li>
+<li>With either setting, a sandbox's folder is <code>0750</code> with the group <code>10001</code>, and in it what the web reads (its settings, its lock, its Docker client key) is readable to that group; the private key of its Docker server is not. So are the executor's lists in <code>data/executor</code>, but not its audit log, copies and exports.</li>
+</ul>
+<p>If a folder cannot be given to it (some file systems have no owners, such as Windows folders under Docker Desktop), <code>docker compose logs p9m-web-data</code> names it. The web still starts when it can write there; when it cannot, <code>docker compose logs p9m</code> names the folder and what to do.</p>
+<h2 id="the-executor">The executor<a class="headerlink" href="#the-executor" title="Permanent link">&para;</a></h2>
+<p><code>p9m-executor</code> is the one service that reaches Docker (through <code>docker-filter</code>) and writes the sandboxes' folders, the archive and the backups. It has no network (<code>network_mode: none</code>), a read-only root, no capability but <code>CHOWN</code>, <code>DAC_OVERRIDE</code> and <code>FOWNER</code> (for the sandboxes' files whatever their owner), and none of the web's secrets (<code>ADMIN_TOKEN</code>, <code>SESSION_SECRET</code>, the sign-in secrets, <code>APP_ACCESS_SECRET</code>); the backup password is its own. The web reaches it over a Unix socket in a volume only the two of them mount, read-only in the web.</p>
+<ul>
+<li><strong>Its operations</strong> are a fixed list (<code>services/executor/ops.ts</code>), each with a shape the executor checks before anything else: an unknown field, a wrong type or a name that is not a sandbox's is refused.</li>
+<li><strong>Its checks</strong> do not trust the web: each call carries who it is for, and the executor decides again whether that caller may do it (their own sandbox, the admin, or one of Purgatorium's own background tasks, each limited to the operations it needs), whether the runtime and the template are allowed, whether the limits are within the user's and the host's, and whether a host folder to mount is under <code>HOST_MOUNT_ROOTS</code> without a symlink. A shell is never opened into a sandbox's helper containers.</li>
+<li><strong>The admin scripts</strong> (copy, export, restore from backups) run in <code>p9m-executor</code>, where Docker and the folders are. What they ask of the web (make a sandbox for the copy's owner, start or stop one, use up an owner's copy permission, record an event) goes to a Unix socket the web listens on in a volume only the two of them mount, read-only in the executor. On it the web takes only the routes the scripts use (<code>services/scriptSocket.ts</code>), each as the admin's; anything else is refused before a route sees it. Whoever is in the executor could already do these through Docker: this gives it nothing new, and the executor still holds no admin token.</li>
+<li><strong>Its log</strong> is an audit log of its own (<code>data/executor/audit</code>, same format and chain): every call that changed something and every call it refused, with the web request's id (<a href="../audit-log/">Audit log</a>). The web copies its events into its own log.</li>
+</ul>
+<p><strong>What a break-in into the web still reaches:</strong> whatever a signed-in admin could do through the web, since the web may say a call is the admin's: create, start, stop and remove sandboxes, change their settings, open a shell in them, read and write their files, run backups and restores, within the executor's checks (no privileged container, no host folder outside <code>HOST_MOUNT_ROOTS</code>, nothing done to containers that are not Purgatorium's). It no longer reaches the Docker socket, the host's other containers or the host's files, and it cannot write a sandbox's compose file to give it what the checks refuse.</p>
+<h2 id="the-executors-events-what-an-answer-from-the-web-proves">The executor's events: what an answer from the web proves<a class="headerlink" href="#the-executors-events-what-an-answer-from-the-web-proves" title="Permanent link">&para;</a></h2>
+<p>The part of Purgatorium that does the Docker work (the executor) tells the web what happened: a sandbox started, stopped, was removed, or is held for a backup. Since 0.24.0 they are two containers. The web answers twice:</p>
+<ul>
+<li><strong>A removal is done</strong> (<code>sandbox.removalDone</code>): the web has forgotten what it knew of the sandbox (its route, tokens, seen addresses), so the name is free for a new sandbox. Until then the executor refuses a new sandbox of that name.</li>
+<li><strong>It is quiet for a hold</strong> (<code>sandbox.quiet</code>): the web has stopped its Sablier session probes, so the backup may stop the sandbox.</li>
+</ul>
+<p>What such an answer proves: only that the web's event worker said so. Only that worker may send them (any other caller, the admin included, is refused), and the executor takes each only for what it names: a removal that is gone and not answered yet, a hold that is the sandbox's current one and not past its deadline. It never proves that the web really did its part. Once the two run apart, a web that is broken into can lie in them, and then:</p>
+<ul>
+<li>a false removal answer frees the name early: what the web still knew of the old sandbox may stay with the web; nothing of the executor's, and no other sandbox's files, are touched;</li>
+<li>a false quiet makes the backup's stop meet a late probe, which may start the sandbox again; the backup notices and backs up once more.</li>
+</ul>
+<p>Neither answer gives the web more than it already has: it is not a way to reach another owner's sandbox, and the executor checks every operation's caller on its own. What the web missed (a restart, a lost answer, a full disk) it gets back from a snapshot of what is true now: its answers are hints that may come twice or late, never the record.</p>
+<h2 id="outgoing-traffic-what-it-does-not-protect-from">Outgoing traffic: what it does not protect from<a class="headerlink" href="#outgoing-traffic-what-it-does-not-protect-from" title="Permanent link">&para;</a></h2>
+<p>The <a href="../egress/">gateway</a> decides where a sandbox may connect to. It does not stop everything that could carry data away:</p>
+<ul>
+<li><strong>Data can still be fetched from outside.</strong> An app labelled <code>public</code> can hand out data to whoever asks; the firewall only sees what goes out.</li>
+<li><strong>An allowed place can receive data.</strong> With GitHub on the base list a program can push to any GitHub account.</li>
+<li><strong>Purgatorium's own services stay reachable</strong>: its UI, registry and image caches, and through them other sandboxes' public apps. The name of an image asked from a cache can carry a little data.</li>
+<li><strong>Shared addresses.</strong> Sites behind the same CDN share addresses, and inside TLS a program can name another site than in its greeting. Without TLS the name is known only from the lookup before.</li>
+<li><strong>Another sandbox</strong> in monitor mode that the same agent has the keys of.</li>
+<li><strong>A few milliseconds at each start of a gateway.</strong> A new network namespace copies the host's IPv4 settings, and on a Docker host forwarding is on. Until Docker writes the gateway's <code>net.ipv4.ip_forward=0</code>, a moment after the container's network is there and before its rules are loaded, root in a running sandbox could have a packet forwarded through it, one way and unfiltered. This holds since 0.23.0, at every start of a gateway: a wake, a change of mode, a new image, a restart after a crash. On a Linux host, <code>sysctl -w net.core.devconf_inherit_init_net=2</code> (Linux 5.1 or newer; keep it in <code>/etc/sysctl.d/</code>) makes every new namespace start from the kernel's defaults instead, forwarding off, and closes it; it changes nothing for the host's own namespace, and Docker sets what its containers need. Check afterwards that sandboxes with an inner Docker (<code>sysbox</code>, <code>kata</code>) still reach the internet, as their Docker turns forwarding on in their own namespace. <code>check-host.sh</code> shows a hint while it is not set. (Purgatorium could stop the sandbox while it makes its gateway anew, for a change of mode or a new image, but not when Docker or Sablier starts the gateway on its own; that is not done.)</li>
+</ul>
+<p>A sandbox an admin turned the firewall off for (<strong>Firewall off</strong>), one on a custom runtime, one left from the removed <code>dind</code> runtime, and every sandbox while <code>EGRESS_FIREWALL=off</code> is not filtered at all: its panel says so.</p>
+<h2 id="docker-desktop-on-windows-qemu">Docker Desktop on Windows: <code>qemu</code><a class="headerlink" href="#docker-desktop-on-windows-qemu" title="Permanent link">&para;</a></h2>
+<p>On Docker Desktop, sysbox cannot run and Kata cannot be installed. A privileged container there would be root in Docker Desktop's VM, one step from every other container's data and the Windows drives Docker Desktop shares into its VM (<code>/run/desktop/mnt/host/c</code>), which is why the <code>dind</code> runtime was removed.</p>
+<p>The <a href="../runtimes-templates/#the-qemu-runtime"><code>qemu</code> runtime</a> runs the sandbox on a kernel of its own, in a VM. To touch anything outside, code in it has to break, in order:</p>
+<ol>
+<li><strong>The VM boundary</strong>: KVM and QEMU's emulated devices (virtio network through user-mode networking, virtio-serial, the balloon, the random number generator, the shared-files front end) and virtiofsd's handling of the shared files. This is the boundary Kata relies on too.</li>
+<li><strong>What it would land in</strong>: through QEMU, the user <code>qemu</code> (not root) in an unprivileged container, under QEMU's own seccomp filter; through virtiofsd, root in the container, chrooted to the guest's root, under virtiofsd's seccomp filter and without the capabilities to create device nodes or set file capabilities. Unlike Kata's virtiofsd, it is root only inside a container with Docker's default capabilities, not on the host.</li>
+<li><strong>The container boundary</strong>: Docker's default capabilities (no <code>SYS_ADMIN</code>, <code>NET_ADMIN</code>, <code>SYS_PTRACE</code>…), its default seccomp profile and AppArmor, <code>/dev/kvm</code> the only device added, no Windows drive mounted. Getting out needs a kernel or container runtime bug, as from any ordinary container.</li>
+</ol>
+<p>What the container can reach: <code>/dev/kvm</code> (the guest gets no nested virtualization); through user-mode networking in its own network namespace, its own compose network, and through the sandbox's gateway what its rules let out, nothing more; its own volumes and bind mounts, the same set a sandbox of any runtime gets. The inner Docker's disk is a file QEMU reads and writes; the guest sees a block device, not the file. Purgatorium reaches into the guest with a key the container makes at each start, which the guest's sshd accepts only from the container side and which never leaves the container.</p>
+<p>In short: <code>qemu</code> moves a sandbox from root in Docker Desktop's VM to behind a VM boundary and then an unprivileged container, roughly Kata's model without installing anything. It is for Windows; on Linux use <code>kata</code>.</p>
+<h2 id="the-kata-runtime-a-vm-per-sandbox">The <code>kata</code> runtime: a VM per sandbox<a class="headerlink" href="#the-kata-runtime-a-vm-per-sandbox" title="Permanent link">&para;</a></h2>
+<p>With <code>kata</code>, each sandbox runs in a hardware virtual machine (Kata Containers with Cloud Hypervisor) with its own guest kernel. Root inside a sandbox is root of the guest only: the sandbox container is not privileged on the host, and a kernel exploit inside it reaches the guest's kernel, not the host's. This is the runtime to use for code from people you do not trust. It is opt-in (<code>kata</code> in <code>ALLOWED_RUNTIMES</code>, see <a href="../install/#kata-containers-the-microvm-runtime">Install</a>), and the <code>sudo scripts/install-kata.sh</code> script sets the host up for it.</p>
+<p>What is left, and what the host must do about it:</p>
+<ul>
+<li><strong>virtiofsd runs as root on the host.</strong> The sandbox's volumes are shared into the VM by virtiofsd, a host process that runs as root, behind the VM boundary, in its own sandbox and with a seccomp filter. A bug in it that a guest could reach would act with host root's rights. The installer starts it with the capabilities to create device nodes and file capabilities dropped, and keeps Kata's annotations locked down, so a sandbox cannot change the VM's configuration. <code>check-host.sh</code> verifies this, and keep Kata up to date.</li>
+<li><strong>Device nodes do not cross.</strong> virtiofsd refuses to create a device node on the paths it shares (the root filesystem and the volumes): guest root's <code>mknod</code> there fails with <code>Operation not permitted</code>, except for the 0:0 whiteouts overlay filesystems use. Only the guest's own memory (its <code>/tmp</code>, a tmpfs) can hold one, and it never reaches the host. <code>check-host.sh</code> looks for device nodes left in the volumes from before the host switched to Kata.</li>
+<li><strong>Setuid files are inert on the data root.</strong> Docker's data root (and <code>/var/lib/containerd</code>) is mounted <code>nosuid,nodev</code>, so a setuid file the guest writes does nothing if something on the host runs it. A Kata sandbox also gets a read-write <a href="../web-ui/#host-folders">host folder</a> only on a mount that is <code>nosuid,nodev</code>.</li>
+<li><strong>One read-write folder is outside the data root: <code>ssh-host-keys</code>.</strong> It lives in the sandbox's directory under <code>opt/sandboxes</code> and is bound read-write, so the sandbox keeps its SSH host keys. Guest root can leave a root-owned setuid file there and change the folder's mode, but not its parent's: Purgatorium makes every sandbox directory <code>0750</code> with group <code>10001</code> (the web service's; no user of the host should be in it, <code>check-host.sh</code> warns), so only root on the host can reach such a file. Mounting <code>opt/sandboxes</code> <code>nosuid,nodev</code> as well makes it inert; <code>check-host.sh</code> warns when it is not.</li>
+<li><strong>The running container's root filesystem is visible on the host,</strong> and is protected only by directory permissions (<code>/var/lib/docker</code> is <code>0710</code>, and <code>/run/kata-containers</code> <code>0750</code>). Keep other users off the host, and do not loosen those modes.</li>
+<li><strong>Host tools must treat sandbox data as untrusted.</strong> A backup, restore or scan tool that runs as root over a sandbox's volumes should not follow its symlinks, trust its permission bits, or open its device files.</li>
+<li><strong>On a host that also runs <code>sysbox</code> sandboxes,</strong> the <code>nosuid,nodev</code> data root disables setuid programs in their <code>/opt</code>, <code>/home</code>, <code>/root</code> and <code>/srv</code> volumes too (a setuid program such as <code>sudo</code> there stops working). <code>check-host.sh</code> notes this as information.</li>
+</ul>
+<p>On every runtime, <code>kata</code> or not, Purgatorium treats what it copies out of a sandbox as untrusted. An archive (a <code>0700</code> directory) keeps the sandbox's configuration as regular files only: no device nodes, no links, and of the <code>ssh-host-keys</code> folder only the key files by name. Its volumes, though, are tarballs of the volumes as they were, setuid bits and device nodes included: restore them only onto a <code>nosuid,nodev</code> target, or strip setuid bits and device nodes right after extracting, as export-restore does (see <a href="../archive/">Delete = archive</a>). Cloning, and restoring a backup, drop device nodes other than whiteouts. Export-restore strips setuid and setgid bits and device nodes after each extract.</p>
+<p>Limits of the runtime itself: x86_64 only, and the host needs KVM (bare metal, or a VM with nested virtualization; not Hetzner Cloud or a similar plain VPS).</p>
+<p>In short, run it for a team, on a server you can rebuild, best behind a VPN or with the sign-in limited to your domain. For untrusted code (public sign-up, code from strangers), use the <code>kata</code> runtime on a KVM host, or a microVM-based service; on a host without KVM a gVisor runtime is on the <a href="../roadmap/">roadmap</a>.</p>
+<p>Found a vulnerability? See <a href="https://github.com/csakaszamok/p9m/blob/main/SECURITY.md">SECURITY.md</a>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../api/" class="md-footer__link md-footer__link--prev" aria-label="Previous: API">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                API
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../audit-log/" class="md-footer__link md-footer__link--next" aria-label="Next: Audit log">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Audit log
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      AGPL-3.0 · Based on Purgatorium (p9m)
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.footer", "search.suggest", "search.highlight", "content.code.copy", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
