@@ -56,7 +56,8 @@ function open(text: string | undefined, use: Use, pub: KeyObject, nowMs: number)
   if (text === undefined || text === '') return { refused: 'missing' }
   const parts = typeof text === 'string' ? split(text) : null
   if (!parts) return { refused: 'malformed' }
-  if (!verify(null, Buffer.from(parts.payload), pub, parts.signature)) return { refused: 'signature' }
+  // verify() throws without a key and takes one of another kind by that kind's rules
+  if (pub?.asymmetricKeyType !== 'ed25519' || !verify(null, Buffer.from(parts.payload), pub, parts.signature)) return { refused: 'signature' }
   const said = parse(parts.payload)
   if (!said) return { refused: 'malformed' }
   const { iat, exp, for: saidUse, ...body } = said
@@ -91,8 +92,11 @@ export function verifyKeys(text: string, pub: KeyObject, nowMs = Date.now()): { 
     : { refused: 'malformed' }
 }
 
-/** What a sealed text says, unchecked: for the web, which has no key and decides nothing by it */
+/**
+ * What a sealed text says, with nothing checked: not the signature, nor its use, time and shape. For the web, which
+ * has no key and decides nothing by it.
+ */
 export function peek<T>(text: string): T | null {
-  const parts = split(text)
+  const parts = typeof text === 'string' ? split(text) : null
   return parts ? parse(parts.payload) as T | null : null
 }

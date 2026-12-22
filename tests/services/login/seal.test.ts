@@ -1,4 +1,4 @@
-import { createPublicKey, sign } from 'node:crypto'
+import { createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
 import { describe, it, expect } from 'vitest'
 import { newKeyPair, signProof, verifyProof, signKeys, verifyKeys, peek, PROOF_SECONDS } from '../../../services/login/seal'
 import { principalCheck } from '../../../services/executor/wire'
@@ -54,6 +54,16 @@ describe('a proof', () => {
     expect(check(signProof(ANN, newKeyPair().privateKey, T))).toEqual({ refused: 'signature' })
   })
 
+  it('refuses a key that is not Ed25519, or none, instead of throwing', () => {
+    const t = signProof(ANN, k.privateKey, T)
+    const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey
+    const x25519 = generateKeyPairSync('x25519').publicKey
+    for (const key of [rsa, x25519, undefined as unknown as KeyObject]) {
+      expect(verifyProof(t, key, principalCheck, T)).toEqual({ refused: 'signature' })
+      expect(verifyKeys(signKeys('ann@x.test', LINES, k.privateKey, T), key, T)).toEqual({ refused: 'signature' })
+    }
+  })
+
   it('looks at nothing before the signature', () => {
     const forged = `${JSON.stringify({ for: 'ssh-keys', exp: 0 })}.${'A'.repeat(86)}`
     expect(check(forged)).toEqual({ refused: 'signature' })
@@ -63,7 +73,7 @@ describe('a proof', () => {
   it('may be from up to 5 s ahead of this clock, not more', () => {
     const t = signProof(ANN, k.privateKey, T)
     expect(check(t, -5_000)).toEqual({ principal: ANN, exp: S + 60 })
-    expect(check(t, -6_000)).toEqual({ refused: 'expired' })
+    expect(check(t, -5_001)).toEqual({ refused: 'expired' })
   })
 
   it.each([
@@ -73,11 +83,22 @@ describe('a proof', () => {
     ['no `for`', () => said({ for: undefined }), 'wrong use'],
     ['no time', () => said({ exp: undefined }), 'malformed'],
     ['a time that is text', () => said({ iat: String(S) }), 'malformed'],
+    ['an end that is text', () => said({ exp: String(S + 60) }), 'malformed'],
+    ['times that are no whole seconds', () => said({ iat: S + 0.5, exp: S + 60.5 }), 'malformed'],
     ['a longer life than a proof has', () => said({ exp: S + 3600 }), 'malformed'],
     ['an unknown role', () => said({ role: 'system' }), 'malformed'],
     ['a key of its own', () => said({ extra: 1 }), 'malformed'],
   ])('refuses, though signed: %s', (_n, make, refused) => {
     expect(check(make())).toEqual({ refused })
+  })
+
+  it('says the first thing that is wrong: the use, then the time, then the shape', () => {
+    expect(verifyKeys(signProof(ANN, k.privateKey, T), pub, T + 60_000)).toEqual({ refused: 'wrong use' })
+    expect(check(said({ role: 'system' }), 60_000)).toEqual({ refused: 'expired' })
+  })
+
+  it('refuses what is not a text', () => {
+    for (const v of [1, null, {}, ['a.b']]) expect(check(v as unknown as string)).toEqual({ refused: 'malformed' })
   })
 
   it('keeps its own times and use whatever the principal carries', () => {
@@ -123,6 +144,7 @@ describe('a key statement', () => {
 
   it.each([
     ['no owner', { lines: LINES }],
+    ['an empty owner', { owner: '', lines: LINES }],
     ['lines that are no list', { owner: 'ann@x.test', lines: 'x' }],
     ['a line that is no text', { owner: 'ann@x.test', lines: [1] }],
   ])('refuses, though signed: %s', (_n, body) => {
@@ -142,5 +164,9 @@ describe('peek', () => {
 
   it.each(['', 'x', 'x.y', `hello.${'A'.repeat(86)}`, `1.${'A'.repeat(86)}`])('is null for %j', text => {
     expect(peek(text)).toBeNull()
+  })
+
+  it('is null for what is not a text', () => {
+    for (const v of [undefined, null, 1, {}]) expect(peek(v as unknown as string)).toBeNull()
   })
 })
