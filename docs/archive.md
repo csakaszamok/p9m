@@ -13,7 +13,7 @@ If the sandbox had [backups](backups.md), they are kept as well, for `BACKUP_KEE
 
 The volume tarballs are the volumes as they were, so whatever root in the sandbox put there is in them too: setuid files and, from a `sysbox` sandbox, device nodes. Treat them as untrusted. Restore them only onto a `nosuid,nodev` filesystem, or, as below, strip setuid and setgid bits and device nodes (other than the 0:0 overlay whiteouts) right after extracting, the sweep export-restore runs.
 
-Restoring by hand:
+Restoring by hand, an archive of any release:
 
 ```bash
 A=opt/archive/alice@example.com/p9m-alice-2026-09-26T21-47-01-401Z
@@ -23,10 +23,16 @@ chmod 700 opt/sandboxes/alice@example.com/p9m-alice   # as Purgatorium makes a s
 for f in $A/volumes/*.tar.gz; do
   v=$(basename $f .tar.gz)
   docker volume create --label com.docker.compose.project=p9m-alice $v
-  docker run --rm --network none -v $v:/data -v "$PWD/$A/volumes":/archive alpine sh -ec '
-    tar xzf /archive/$1.tar.gz -C /data
+  docker run --rm --network none -v $v:/data -v "$PWD/$A/volumes":/archive:ro debian:13-slim sh -ec '
+    tar --numeric-owner -xzf /archive/$1.tar.gz -C /data
+    [ ! -f /data/p9m-docker.img ] || fallocate --dig-holes /data/p9m-docker.img
     find /data \( -perm -4000 -o -perm -2000 \) -exec chmod ug-s {} +
     find /data \( -type b -o -type c \) -exec sh -c "for f; do [ \"\$(stat -c %t:%T \"\$f\")\" = 0:0 ] || rm -f \"\$f\"; done" _ {} +' _ $v
 done
 docker compose -f opt/sandboxes/alice@example.com/p9m-alice/docker-compose.yml up -d
 ```
+
+A `qemu` sandbox's `docker_data` keeps the inner Docker in one file, `p9m-docker.img`, as large as the disk limit and mostly empty. From 0.25.1 on its archive leaves the empty parts out, which makes the delete much faster, and **needs GNU tar or bsdtar to unpack**: BusyBox's tar, the one in `alpine`, stops with `unknown typeflag: 0x53` and leaves the file out. Hence `debian` above. Every other volume's archive, and all from before 0.25.1, unpack with any tar.
+
+- `--numeric-owner` keeps the files' owners: the archives hold user names too, and the same name can be another number in another image.
+- `fallocate --dig-holes` is for a `qemu` archive from before 0.25.1, which has the empty parts written out: the file takes its whole size on the disk until that line has run. A newer one is unpacked without them.

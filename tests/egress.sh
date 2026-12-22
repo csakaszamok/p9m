@@ -105,7 +105,7 @@ sablier_back() { docker compose unpause sablier >/dev/null 2>&1; SABLIER_HELD=; 
 
 api() { curl -s -m "${API_TIMEOUT:-30}" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$@"; }
 
-# A delete archives the sandbox first, minutes on qemu, and nothing here looks at the archive: the test goes on
+# A delete stops and archives the sandbox first, and nothing here looks at the archive: the test goes on
 # meanwhile. delete_later SANDBOX...: waits for the deletes before it, so the disk never holds more than the last ones
 DELETING=()
 delete_later() {
