@@ -481,6 +481,8 @@ a.ov-card:hover { border-color: #ea580c; transform: translateY(-1px) }
   .list-toolbar { flex-wrap: wrap }
   /* The table scrolls sideways on its own instead of widening the page */
   .list { overflow-x: auto }
+  /* The admin's waiting and refused lists scroll in their box, not over its edge */
+  .egress-page .egress-box[data-egress-waiting] { overflow-x: auto }
   table.grid th { position: static }
   .drawer { box-shadow: none }
 }

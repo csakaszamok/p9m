@@ -114,11 +114,11 @@ const USER_SESSION_ALLOWED: Array<[string, RegExp]> = [
   ['GET', /^\/sandboxes\/[^/]+\/backups$/],
   ['PUT', /^\/sandboxes\/[^/]+\/backups$/],
   ['POST', /^\/sandboxes\/[^/]+\/backups(\/[^/]+\/restore)?$/],
-  // The Outgoing tab: see, ask, allow, refuse, remove, the mode (requirePrincipal checks the origin)
+  // The Outgoing tab: see, ask, allow, refuse and take that back, remove, the mode (requirePrincipal checks the origin)
   ['GET', /^\/sandboxes\/[^/]+\/egress$/],
   ['PATCH', /^\/sandboxes\/[^/]+\/egress$/],
   ['POST', /^\/sandboxes\/[^/]+\/egress\/(entries|refuse|requests)$/],
-  ['DELETE', /^\/sandboxes\/[^/]+\/egress\/entries$/],
+  ['DELETE', /^\/sandboxes\/[^/]+\/egress\/(entries|refuse)$/],
 ]
 
 export function userSessionAllows(method: string, urlPath: string, staticRoutes = staticSandboxRoutes()): boolean {

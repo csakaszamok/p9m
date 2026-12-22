@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **What was refused stays visible, under "Refused" on the Outgoing tab.** An address taken off the waiting list with **Refuse** was gone for good: not listed, not counted, and brought back only by a new request. It is now listed with when it was refused, and how often and when the sandbox tried it since, with **Allow** and **Remove**, which forgets the refusal: the next try waits again. Also on the owner's own page, and for an admin under Settings → **Outgoing traffic**. Addresses refused before are there too, counted from now on. In the API `refused` in `GET /sandboxes/:name/egress`, and `DELETE /sandboxes/:name/egress/refuse`; in the audit log `egress.unrefuse`.
+
 ### Security
 
 - **A link to a project's `.p9m` folder is for the sandbox it was made for only.** The link of `/p9m:init` and `project_dir_link` held only the sandbox's name: when that sandbox was deleted and another user made one of the same name within the link's few minutes, the old link gave the new sandbox's Docker keys. It now answers `410` then, before any key is read. So does an approval, also the Claude desktop app's, whose sandbox was deleted before the confirmation code was typed in.

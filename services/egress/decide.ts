@@ -134,7 +134,7 @@ export function carefulRanges(p: Policy): string[] {
 }
 
 /** An address or range that overlaps one of `ranges`. */
-function overlaps(t: Target, ranges: readonly string[]): boolean {
+export function overlaps(t: Target, ranges: readonly string[]): boolean {
   if (!isAddress(t.host)) return false
   const base = t.host.split('/')[0]
   return ranges.some(r => isAddress(r) && (inRanges(base, [r]) || inRanges(r.split('/')[0], [t.host])))

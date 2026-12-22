@@ -83,6 +83,7 @@ const patch = (await import('../../routes/sandboxes/[name]/egress/PATCH')).defau
 const addEntries = (await import('../../routes/sandboxes/[name]/egress/entries/POST')).default
 const removeEntry = (await import('../../routes/sandboxes/[name]/egress/entries/DELETE')).default
 const refuse = (await import('../../routes/sandboxes/[name]/egress/refuse/POST')).default
+const unrefuse = (await import('../../routes/sandboxes/[name]/egress/refuse/DELETE')).default
 const requests = (await import('../../routes/sandboxes/[name]/egress/requests/POST')).default
 const getSettings = (await import('../../routes/egress/settings/GET')).default
 const putSettings = (await import('../../routes/egress/settings/PUT')).default
@@ -113,7 +114,7 @@ function makeSandbox(name: string, owner: string, state = true): void {
   if (state) writeState(name, { mode: 'block', baseList: true, gateway: true, entries: [] })
 }
 /** Everything a refused change could have written: the sandbox's rules, what it saw, the admin's settings */
-const written = () => [stateOf('p9m-a'), stateOf('p9m-b'), seen.waitingOf('p9m-a'), fs.existsSync(`${root}/data/egress.json`) ? fs.readFileSync(`${root}/data/egress.json`, 'utf8') : null]
+const written = () => [stateOf('p9m-a'), stateOf('p9m-b'), seen.waitingOf('p9m-a'), seen.refusedOf('p9m-a'), fs.existsSync(`${root}/data/egress.json`) ? fs.readFileSync(`${root}/data/egress.json`, 'utf8') : null]
 
 beforeEach(() => {
   fs.rmSync(root, { recursive: true, force: true })
@@ -137,12 +138,14 @@ const WRITES: Array<[string, Handler, string, string, unknown]> = [
   ['POST entries', addEntries, 'POST', '/sandboxes/p9m-a/egress/entries', { entries: [{ host: 'example.org' }] }],
   ['DELETE entries', removeEntry, 'DELETE', '/sandboxes/p9m-a/egress/entries', { host: 'kept.example.org' }],
   ['POST refuse', refuse, 'POST', '/sandboxes/p9m-a/egress/refuse', { host: 'waiting.example.org' }],
+  ['DELETE refuse', unrefuse, 'DELETE', '/sandboxes/p9m-a/egress/refuse', { host: 'refused.example.org' }],
 ]
 
 describe('who may change the rules: the owner and the admin, signed in, from this site', () => {
   beforeEach(() => {
     writeState('p9m-a', { mode: 'block', baseList: true, gateway: true, entries: [{ host: 'kept.example.org', by: 'alice@example.com', role: 'user', at: new Date().toISOString() }] })
     seen.noteRefused('p9m-a', { host: 'waiting.example.org' }, 'not-allowed')
+    seen.hide('p9m-a', { host: 'refused.example.org' })
   })
   for (const [what, h, method, p, body] of WRITES) {
     it(`${what}: no token, ADMIN_TOKEN, a user's, a scoped or a creator one (MCP calls with these): 403, nothing written`, async () => {
@@ -162,6 +165,7 @@ describe('who may change the rules: the owner and the admin, signed in, from thi
       expect((await call(h, method, p, ALICE, body)).status).toBe(200)
       writeState('p9m-a', { mode: 'block', baseList: true, gateway: true, entries: [{ host: 'kept.example.org', by: 'alice@example.com', role: 'user', at: new Date().toISOString() }] })
       seen.noteRefused('p9m-a', { host: 'waiting.example.org' }, 'not-allowed')
+      seen.hide('p9m-a', { host: 'refused.example.org' })
       expect((await call(h, method, p, ADMIN, body)).status).toBe(200)
     })
   }
@@ -237,7 +241,7 @@ describe('the view', () => {
     expect(v).toEqual({
       filtered: 'yes', mode: 'block', private_open: false, base_list: { on: true, entries: BASE_LIST },
       entries: [{ host: 'example.org', until: expect.any(String), by_admin: false }],
-      waiting: [expect.objectContaining({ host: 'other.example.org' })], destinations: [],
+      waiting: [expect.objectContaining({ host: 'other.example.org' })], refused: [], destinations: [],
       may: { change: true, monitor: true, admin: false },
     })
     expect(Date.parse(v.entries[0].until) - Date.now()).toBeGreaterThan(59 * 60_000)
@@ -524,6 +528,52 @@ describe('removing and refusing', () => {
   })
 })
 
+describe('the refused list', () => {
+  const at = '/sandboxes/p9m-a/egress/refuse'
+  const REFUSED = { host: 'nag.example.org', port: 443 }
+  beforeEach(async () => {
+    seen.noteRefused('p9m-a', REFUSED, 'not-allowed')
+    await call(refuse, 'POST', at, ALICE, REFUSED)
+    seen.noteRefused('p9m-a', REFUSED, 'not-allowed')
+    events.length = 0
+  })
+  it('is in the view, with its tries, for whoever may read it, a token too', async () => {
+    for (const h of [ALICE, ADMIN, bearer('p9m_scoped')]) {
+      const v = await json(call(view, 'GET', '/sandboxes/p9m-a/egress', h))
+      expect(v.refused).toEqual([{ ...REFUSED, at: expect.any(String), last: expect.any(String), count: 1, needs: 'owner' }])
+      expect(v.waiting).toEqual([])
+    }
+  })
+  it('Remove forgets the refusal, the next try waits; audit egress.unrefuse; not refused: 404; not a target: 400', async () => {
+    const res = await call(unrefuse, 'DELETE', at, ALICE, REFUSED)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ refused: [], waiting: [] })
+    seen.noteRefused('p9m-a', REFUSED, 'not-allowed')
+    expect(seen.waitingOf('p9m-a')).toEqual([expect.objectContaining(REFUSED)])
+    await vi.waitFor(() => expect(events).toEqual([expect.objectContaining({ action: 'egress.unrefuse', outcome: 'ok', detail: { host: 'nag.example.org:443' } })]))
+    expect((await call(unrefuse, 'DELETE', at, ALICE, REFUSED)).status).toBe(404)
+    expect((await call(unrefuse, 'DELETE', at, ALICE, { host: 'a b' })).status).toBe(400)
+  })
+  it('Allow takes it off, with the checks of a waiting line: what was private only an admin', async () => {
+    const add = (h: Record<string, string>, t: unknown) => call(addEntries, 'POST', '/sandboxes/p9m-a/egress/entries', h, { entries: [t] })
+    expect((await add(ALICE, REFUSED)).status).toBe(200)
+    expect(seen.refusedOf('p9m-a')).toEqual([])
+    const db = { host: 'db.corp.example', port: 5432 }
+    seen.noteRefused('p9m-a', db, 'private')
+    await call(refuse, 'POST', at, ALICE, db)
+    expect((await add(ALICE, db)).status).toBe(403)
+    expect(seen.refusedOf('p9m-a')).toEqual([expect.objectContaining({ ...db, needs: 'admin' })])
+    expect((await add(ADMIN, db)).status).toBe(200)
+    expect(seen.refusedOf('p9m-a')).toEqual([])
+  })
+  it("the admin's list: the refused lines only an admin can open, of every sandbox", async () => {
+    seen.hide('p9m-b', { host: '192.168.1.9', port: 22 })
+    const w = await json(call(waiting, 'GET', '/egress/waiting', ADMIN))
+    expect(w).toMatchObject({ waiting: [], more: false, refused_more: false })
+    expect(w.refused).toEqual([expect.objectContaining({ sandbox: 'p9m-b', owner: 'bob@example.com', host: '192.168.1.9', port: 22, count: 0 })])
+  })
+})
+
 describe('the mode', () => {
   const set = (headers: Record<string, string>, body: unknown) => call(patch, 'PATCH', '/sandboxes/p9m-a/egress', headers, body)
   it('the owner switches it and the base list; the gateway is told of a new mode', async () => {
@@ -732,6 +782,7 @@ describe('a damaged settings file', () => {
     await plain(await call(addEntries, 'POST', '/sandboxes/p9m-a/egress/entries', ALICE, { entries: [{ host: 'example.org' }] }))
     await plain(await call(patch, 'PATCH', '/sandboxes/p9m-a/egress', ALICE, { mode: 'monitor' }))
     await plain(await call(refuse, 'POST', '/sandboxes/p9m-a/egress/refuse', ALICE, { host: 'waiting.example.org' }))
+    await plain(await call(unrefuse, 'DELETE', '/sandboxes/p9m-a/egress/refuse', ALICE, { host: 'waiting.example.org' }))
     await plain(await call(requests, 'POST', '/sandboxes/p9m-a/egress/requests', ALICE, { host: 'x.example.org', reason: 'r' }))
     for (const t of ['admin-secret', 'p9m_alice', 'p9m_scoped']) {
       await plain(await call(requests, 'POST', '/sandboxes/p9m-a/egress/requests', bearer(t), { host: 'x.example.org', reason: 'r' }))

@@ -53,6 +53,7 @@ const SHARED_ACTIONS: Record<string, string[]> = {
   'egress.allow': ['POST sandboxes/[name]/egress/entries', 'POST sandboxes/[name]/egress-page/allow'],
   'egress.remove': ['DELETE sandboxes/[name]/egress/entries', 'POST sandboxes/[name]/egress-page/remove'],
   'egress.refuse': ['POST sandboxes/[name]/egress/refuse', 'POST sandboxes/[name]/egress-page/refuse'],
+  'egress.unrefuse': ['DELETE sandboxes/[name]/egress/refuse', 'POST sandboxes/[name]/egress-page/unrefuse'],
   'egress.mode': ['PATCH sandboxes/[name]/egress', 'POST sandboxes/[name]/egress-page/mode'],
 }
 

@@ -301,6 +301,68 @@ describe('the Outgoing tab, as the spec sketches it', () => {
   })
 })
 
+describe('the refused ones', () => {
+  const nag = { host: 'nag.example.org', port: 443, at: at(2 * 86_400_000), count: 41, last: at(300_000), needs: 'owner' }
+  const quiet = { host: 'quiet.example.org', at: at(9 * 86_400_000), count: 0, needs: 'owner' }
+  const priv = { ...nag, host: '10.3.0.1', needs: 'admin' }
+  const ads = { ...quiet, host: '*.ads.test', folded: 30 }
+  const v = (over: Record<string, unknown> = {}) => view({ refused: [nag, quiet, priv, ads], ...over })
+  it('a section of their own: when refused, how often and when last tried, Allow, 1 hour and Remove', () => {
+    const html = tab(v())
+    expect(html).toContain('Waiting (2)')
+    expect(html).toContain('<h3>Refused (4)</h3>')
+    expect(html.indexOf('Refused (4)')).toBeGreaterThan(html.indexOf('Waiting (2)'))
+    const line = lineOf(html, 'nag.example.org')
+    expect(line).toContain('refused 2 d ago')
+    expect(line).toContain('41×')
+    expect(line).toContain('5 min ago')
+    expect(acts(line)).toEqual(['allow', 'hour', 'unrefuse'])
+    expect(line).toMatch(/data-egress-act="unrefuse" data-host="nag\.example\.org" data-port="443">Remove</)
+    expect(lineOf(html, 'quiet.example.org')).toContain('not tried since')
+  })
+  it('as in Waiting: what needs an admin has no Allow for an owner, a folded one for nobody; a token nothing', () => {
+    expect(acts(lineOf(tab(v()), '10.3.0.1'))).toEqual(['unrefuse'])
+    expect(lineOf(tab(v()), '10.3.0.1')).toContain('needs an admin')
+    expect(acts(lineOf(tab(v({ may: ADMIN })), '10.3.0.1'))).toEqual(['allow', 'hour', 'unrefuse'])
+    expect(lineOf(tab(v({ refused: [{ ...priv, host: 'db.corp.example' }], may: ADMIN })), 'db.corp.example')).toContain('data-confirm="name"')
+    for (const may of [OWNER, ADMIN]) expect(acts(lineOf(tab(v({ may })), '*.ads.test'))).toEqual(['unrefuse'])
+    expect(acts(tab(v({ may: { change: false, monitor: false, admin: false } })))).toEqual([])
+  })
+  it('none: no section; monitor mode says that they get out', () => {
+    expect(tab(view())).not.toContain('Refused (')
+    expect(tab(view({ refused: [] }))).not.toContain('Refused (')
+    expect(tab(v())).not.toContain('Monitor mode lets them out')
+    expect(tab(v({ mode: 'monitor' }))).toContain('Monitor mode lets them out')
+  })
+  it('escaped, on the tab and on the admin\'s page', () => {
+    const bad = { ...nag, host: HOSTILE_HOST, count: '<b>', at: '<i>', last: '<u>' }
+    for (const html of [tab(v({ refused: [bad] })), plain(E.adminWaiting({ waiting: [], more: false, refused: [{ sandbox: 'p9m-shop', owner: '<s>', ...bad }], refused_more: false }, owner))]) {
+      expect(html).not.toContain(HOSTILE_HOST)
+      expect(html).not.toMatch(/<b>|<i>|<u>|<s>/)
+      expect(html).toContain('data-host="a&quot;b&#39;c&lt;d&gt;.test"')
+    }
+  })
+  it('a poll changes the numbers in place; a line more, or one that now needs an admin, is a new shape', () => {
+    expect(E.shapeOf(v({ refused: [{ ...nag, count: 42, last: at(0) }] }))).toBe(E.shapeOf(v({ refused: [nag] })))
+    expect(E.shapeOf(v({ refused: [{ ...nag, needs: 'admin' }] }))).not.toBe(E.shapeOf(v({ refused: [nag] })))
+    expect(E.shapeOf(v({ refused: [] }))).not.toBe(E.shapeOf(v({ refused: [nag] })))
+    const keys = (h: string) => [...h.matchAll(/data-egress-live="([^"]*)"/g)].map(m => m[1])
+    expect(keys(tab(v({ refused: [quiet] })))).toEqual(keys(tab(v({ refused: [{ ...quiet, count: 1, last: at(0) }] }))))
+  })
+  it("the admin's page: those of every sandbox, under what waits, each acting on its own sandbox", () => {
+    const w = { waiting: [], more: false, refused: [{ sandbox: 'p9m-shop', owner: 'ann@x.test', ...priv }, { sandbox: 'p9m-x"><b>', owner: 'a', ...nag }], refused_more: true }
+    const html = plain(E.adminWaiting(w, owner))
+    expect(html).toContain('Refused (2)')
+    const line = lineOf(html, '10.3.0.1')
+    expect(line).toContain('shop')
+    expect(acts(line)).toEqual(['allow', 'hour', 'unrefuse'])
+    expect(line.match(/data-sandbox="p9m-shop"/g)).toHaveLength(3)
+    expect(acts(lineOf(html, 'nag.example.org'))).toEqual([])
+    expect(html).toContain('Only the newest 1000 are shown')
+    expect(plain(E.adminWaiting({ waiting: [], more: false }, owner))).not.toContain('Refused (')
+  })
+})
+
 describe('a refused name lookup on the waiting list', () => {
   it('a line that was an entry says so', () => {
     const line = (was: string) => plain(lineOf(tab(view({ waiting: [{ host: 'old.example', port: 443, count: 0, first: at(1), last: at(1), needs: 'owner', was }] })), 'old.example'))

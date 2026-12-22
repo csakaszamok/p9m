@@ -22,7 +22,7 @@ vi.mock('node:os', async orig => {
 type Seen = typeof import('../../../services/egress/seen')
 let seen: Seen
 const { writeState } = await import('../../../services/executor/egressFiles')
-const { writeSettings, BASE_LIST } = await import('../../../services/egress/settings')
+const { writeSettings, BASE_LIST, policyOf } = await import('../../../services/egress/settings')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 
 const S = 'p9m-a'
@@ -113,7 +113,10 @@ describe('the waiting list', () => {
     const small = timed(worst('p9m-b', 1000))
     const big = timed(worst(S, 10_000))
     for (let i = 0; i < 20; i++) seen.ask(S, { host: long(20_000 + i), port: 65535 }, '"\\é'.repeat(70), 'inside')
-    for (let i = 0; i < 2000; i++) seen.hide(S, { host: long(30_000 + i), port: 65535 })
+    for (let i = 0; i < 2000; i++) {
+      seen.hide(S, { host: long(30_000 + i), port: 65535 })
+      seen.noteRefused(S, { host: long(30_000 + i), port: 65535 }, 'private')
+    }
     for (const spy of spies) { expect(spy).not.toHaveBeenCalled(); spy.mockRestore() }
     seen.flushSeen()
     expect(fs.statSync(file).size).toBeLessThan(1024 * 1024)
@@ -149,6 +152,105 @@ describe('the waiting list', () => {
     seen.hide(S, { host: '*.x.example' })
     seen.noteRefused(S, { host: 'other.x.example' }, 'not-allowed')
     expect(hosts()).toEqual([])
+  })
+})
+
+describe('the refused ones', () => {
+  const later = (ms: number) => vi.advanceTimersByTime(ms)
+  beforeEach(() => { vi.useFakeTimers({ now: Date.parse('2026-12-22T12:00:00Z'), toFake: ['Date'] }) })
+  it('are listed, the newest refusal first, with how often and when each was tried since', () => {
+    seen.noteRefused(S, { host: 'nag.example.com', port: 443 }, 'not-allowed')
+    seen.hide(S, { host: 'nag.example.com', port: 443 })
+    later(1000)
+    seen.hide(S, { host: 'quiet.example.com' })
+    later(1000)
+    for (let i = 0; i < 3; i++) seen.noteRefused(S, { host: 'nag.example.com', port: 443 }, 'not-allowed')
+    expect(seen.refusedOf(S)).toEqual([
+      { host: 'quiet.example.com', at: '2026-12-22T12:00:01.000Z', count: 0, needs: 'owner' },
+      { host: 'nag.example.com', port: 443, at: '2026-12-22T12:00:00.000Z', count: 3, last: '2026-12-22T12:00:02.000Z', needs: 'owner' },
+    ])
+    expect(seen.waitingCount(S)).toBe(0)
+  })
+  it('refused again: the count and the time stay', () => {
+    seen.hide(S, { host: 'nag.example.com' })
+    seen.noteRefused(S, { host: 'nag.example.com' }, 'not-allowed')
+    later(1000)
+    seen.hide(S, { host: 'nag.example.com' })
+    expect(seen.refusedOf(S)).toEqual([expect.objectContaining({ at: '2026-12-22T12:00:00.000Z', count: 1 })])
+  })
+  it('a folded line counts the tries of every name under it, and makes no line of them', () => {
+    for (let i = 0; i < 21; i++) seen.noteRefused(S, { host: `h${i}.x.example` }, 'not-allowed')
+    seen.hide(S, { host: '*.x.example' })
+    for (let i = 0; i < 3000; i++) seen.noteRefused(S, { host: `n${i}.x.example` }, 'not-allowed')
+    expect(seen.refusedOf(S)).toEqual([expect.objectContaining({ host: '*.x.example', folded: 21, count: 3000 })])
+    expect(hosts()).toEqual([])
+  })
+  it('what only an admin can open stays so: from its line, a later try, or its address', () => {
+    seen.noteRefused(S, { host: 'db.corp.example', port: 5432 }, 'private')
+    seen.hide(S, { host: 'db.corp.example', port: 5432 })
+    seen.hide(S, { host: 'turns.example.com' })
+    seen.noteRefused(S, { host: 'turns.example.com' }, 'private')
+    seen.hide(S, { host: '10.2.0.0/16' })
+    expect(seen.refusedOf(S).map(x => x.needs)).toEqual(['admin', 'admin', 'admin'])
+    // As for a waiting line: an owner's entry would open nothing, its addresses forgotten or not
+    expect(seen.needsAdminIn(S, { host: 'db.corp.example', port: 5432 }, policyOf(S))).toBe(true)
+  })
+  it('unhide forgets the refusal: nothing waits until the next try, which waits from one', () => {
+    seen.hide(S, { host: 'nag.example.com' })
+    seen.noteRefused(S, { host: 'nag.example.com' }, 'not-allowed')
+    expect(seen.unhide(S, { host: 'other.example.com' })).toBe(false)
+    expect(seen.unhide(S, { host: 'nag.example.com', port: 443 })).toBe(false)
+    expect(seen.unhide(S, { host: 'NAG.example.com' })).toBe(true)
+    expect(seen.unhide(S, { host: 'nag.example.com' })).toBe(false)
+    expect(seen.refusedOf(S)).toEqual([])
+    expect(hosts()).toEqual([])
+    seen.noteRefused(S, { host: 'nag.example.com' }, 'not-allowed')
+    expect(seen.waitingOf(S)).toEqual([expect.objectContaining({ host: 'nag.example.com', count: 1 })])
+  })
+  it('what is allowed is refused no more; the others stay, in monitor mode too', () => {
+    for (const mode of ['block', 'monitor'] as const) {
+      seen.hide(S, { host: 'lookup.example.com' })
+      seen.hide(S, { host: 'a.example.com', port: 443 })
+      seen.hide(S, { host: 'a.example.com', port: 22 })
+      seen.hide(S, { host: 'other.example.com' })
+      writeState(S, { mode, baseList: false, gateway: true, entries: ['lookup.example.com', 'a.example.com'].map(host => ({ host, port: 443, by: 'u', role: 'user' as const, at: new Date().toISOString() })) })
+      seen.dropAllowed(S, ['lookup.example.com', 'a.example.com'])
+      expect(seen.refusedOf(S).map(x => `${x.host}:${x.port ?? ''}`).sort(), mode).toEqual(['a.example.com:22', 'other.example.com:'])
+    }
+  })
+  it('at most 200: the one neither refused nor tried for the longest goes first', () => {
+    for (let i = 0; i < 200; i++) { seen.hide(S, { host: `h${i}.s${i}.com` }); later(1) }
+    seen.noteRefused(S, { host: 'h0.s0.com' }, 'not-allowed')
+    later(1)
+    seen.hide(S, { host: 'one.more.com' })
+    const left = seen.refusedOf(S).map(x => x.host)
+    expect(left).toHaveLength(200)
+    expect(left).toContain('h0.s0.com')
+    expect(left).toContain('one.more.com')
+    expect(left).not.toContain('h1.s1.com')
+  })
+  it('there after a restart; a file from before is read as it is', async () => {
+    for (let i = 0; i < 21; i++) seen.noteRefused(S, { host: `h${i}.x.example` }, 'not-allowed')
+    seen.hide(S, { host: '*.x.example' })
+    seen.noteRefused(S, { host: 'y.x.example' }, 'private')
+    const before = seen.refusedOf(S)
+    seen.flushSeen()
+    vi.resetModules()
+    seen = await import('../../../services/egress/seen')
+    expect(seen.refusedOf(S)).toEqual(before)
+
+    const at = '2026-12-01T00:00:00.000Z'
+    fs.writeFileSync(file, JSON.stringify({ waiting: [], destinations: [], names: [], hidden: [
+      { host: 'old.example.com', port: 443, at }, { host: '10.2.0.15', at },
+      { host: 'odd.example.com', at, count: -1, last: 7, needs: 'root', folded: 'x' },
+    ] }))
+    vi.resetModules()
+    seen = await import('../../../services/egress/seen')
+    expect(seen.refusedOf(S)).toEqual([
+      { host: 'odd.example.com', at, count: 0, needs: 'owner' },
+      { host: '10.2.0.15', at, count: 0, needs: 'admin' },
+      { host: 'old.example.com', port: 443, at, count: 0, needs: 'owner' },
+    ])
   })
 })
 

@@ -1555,6 +1555,7 @@ async function egressAct(b, name) {
       })
     }
     case 'refuse': return call('POST', '/refuse', t)
+    case 'unrefuse': return call('DELETE', '/refuse', t)
     case 'remove': return call('DELETE', '/entries', t)
     case 'ask': return redraw({ note: P9mEgress.ASK_TEXT })
     case 'base': return call('PATCH', '', { base_list: b.dataset.on === 'true' })

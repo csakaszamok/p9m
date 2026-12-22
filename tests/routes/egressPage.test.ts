@@ -64,6 +64,7 @@ const page = (await import('../../routes/sandboxes/[name]/egress-page/GET')).def
 const allow = (await import('../../routes/sandboxes/[name]/egress-page/allow/POST')).default
 const remove = (await import('../../routes/sandboxes/[name]/egress-page/remove/POST')).default
 const refuse = (await import('../../routes/sandboxes/[name]/egress-page/refuse/POST')).default
+const unrefuse = (await import('../../routes/sandboxes/[name]/egress-page/unrefuse/POST')).default
 const mode = (await import('../../routes/sandboxes/[name]/egress-page/mode/POST')).default
 const settingsPage = (await import('../../routes/settings/egress/GET')).default
 const asset = (await import('../../routes/assets/[file]/GET')).default
@@ -87,9 +88,10 @@ const FORMS: Array<[string, Handler, Record<string, string>]> = [
   ['allow', allow, { host: 'waiting.example.org' }],
   ['remove', remove, { host: 'kept.example.org' }],
   ['refuse', refuse, { host: 'waiting.example.org' }],
+  ['unrefuse', unrefuse, { host: 'refused.example.org' }],
   ['mode', mode, { mode: 'monitor' }],
 ]
-const written = () => [stateOf('p9m-a'), seen.waitingOf('p9m-a')]
+const written = () => [stateOf('p9m-a'), seen.waitingOf('p9m-a'), seen.refusedOf('p9m-a')]
 
 function makeSandbox(name: string, owner: string): void {
   fs.mkdirSync(`${root}/sandboxes/${owner}/${name}`, { recursive: true })
@@ -109,6 +111,7 @@ beforeEach(() => {
   ] })
   writeState('p9m-b', { mode: 'block', baseList: true, gateway: true, entries: [] })
   seen.noteRefused('p9m-a', { host: 'waiting.example.org' }, 'not-allowed')
+  seen.hide('p9m-a', { host: 'refused.example.org' })
   vi.clearAllMocks()
   events.length = 0
 })
@@ -170,7 +173,7 @@ describe("the owner's page: what it shows", () => {
     const html = await (await get(ALICE)).text()
     expect(html).toMatch(/<code>ping prog\.hu<\/code> <span class="muted">until removed · by an admin<\/span><\/li>/)
     expect(html).not.toMatch(/name="host" value="prog\.hu"/)
-    const v = { filtered: 'yes' as const, mode: 'block' as const, private_open: false, base_list: { on: false, entries: [] }, waiting: [], destinations: [],
+    const v = { filtered: 'yes' as const, mode: 'block' as const, private_open: false, base_list: { on: false, entries: [] }, waiting: [], refused: [], destinations: [],
       entries: [{ host: 'prog.hu', ping: true as const, by_admin: true }], may: { change: true, monitor: true, admin: true } }
     expect(egressPageBody('p9m-a', v)).toContain('<input type="hidden" name="host" value="prog.hu"><input type="hidden" name="ping" value="true"><button>Remove</button>')
   })
@@ -200,6 +203,7 @@ describe("the owner's page: what it shows", () => {
     const v = { filtered: 'yes', mode: 'block', private_open: false, base_list: { on: true, entries: [] }, may: { change: true, monitor: true, admin: false },
       entries: [{ host: 'e.test', port: '<i>' as unknown as number, by_admin: false }],
       waiting: [{ host: 'w.test', count: '<b>' as unknown as number, first: '', last: '', needs: 'owner' as const, folded: '<u>' as unknown as number }],
+      refused: [{ host: '<b>r.test', at: '<i>', count: '<b>' as unknown as number, last: '<u>', needs: 'owner' as const }],
       destinations: [{ host: 'd.test', port: 443, first: '', last: '', connections: '<s>' as unknown as number, sent: 0, received: 0 }] }
     const html = egressPageBody('p9m-a', v as never)
     expect(html).not.toMatch(/<b>|<u>|<s>|<i>/)
@@ -252,6 +256,23 @@ describe("the owner's page: the four forms", () => {
     expect((await post(refuse, 'refuse', ALICE, { host: 'waiting.example.org' })).status).toBe(200)
     expect(seen.waitingOf('p9m-a')).toEqual([])
     expect(events.map(e => e.action)).toEqual(['egress.refuse'])
+  })
+  it('the refused ones: how often tried, Allow and Remove; an admin-only or a folded one only Remove', async () => {
+    seen.noteRefused('p9m-a', { host: 'refused.example.org' }, 'not-allowed')
+    seen.hide('p9m-a', { host: '10.2.0.15', port: 5432 })
+    const html = await (await get(ALICE)).text()
+    expect(html).toContain('<h2>Refused (2)</h2>')
+    expect(html).toMatch(/<code>refused\.example\.org<\/code> refused just now · tried 1× since, just now/)
+    expect(html).toMatch(/<code>10\.2\.0\.15:5432<\/code> refused just now · not tried since/)
+    expect(html).toContain('egress-page/allow"><input type="hidden" name="host" value="refused.example.org"')
+    expect(html).not.toContain('egress-page/allow"><input type="hidden" name="host" value="10.2.0.15"')
+    expect(html).toContain('egress-page/unrefuse"><input type="hidden" name="host" value="10.2.0.15"')
+    expect((await post(unrefuse, 'unrefuse', ALICE, { host: 'refused.example.org' })).status).toBe(200)
+    expect((await post(unrefuse, 'unrefuse', ALICE, { host: 'refused.example.org' })).status).toBe(409)
+    expect((await post(unrefuse, 'unrefuse', ALICE, { host: '10.2.0.15', port: '5432' })).status).toBe(200)
+    expect(seen.refusedOf('p9m-a')).toEqual([])
+    expect(events.map(e => e.action).filter(a => a !== 'egress.blocked')).toEqual(['egress.unrefuse', 'egress.unrefuse', 'egress.unrefuse'])
+    expect(await (await get(ALICE)).text()).not.toContain('<h2>Refused')
   })
   it('the mode and the base list', async () => {
     expect((await post(mode, 'mode', ALICE, { mode: 'monitor' })).status).toBe(200)
