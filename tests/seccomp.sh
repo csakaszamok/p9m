@@ -2,8 +2,8 @@
 # Integration test: the seccomp profile of the helpers with CAP_SYS_ADMIN (seccomp/sys-admin-helpers.json: restic's
 # backup and restore, the tar of a copy), on this host's kernel and Docker:
 #   - a container with SYS_ADMIN and the profile cannot mount a tmpfs, a folder or the host's root disk, unmount, or
-#     make a namespace, nor (an ioctl) open a file of an XFS filesystem that is not mounted in it, or freeze that
-#     filesystem; the same container with Docker's own profile can, so it is the profile that says no;
+#     make a namespace, nor (an ioctl) type into its terminal, open a file of an XFS filesystem that is not mounted in
+#     it, or freeze that filesystem; the same container with Docker's own profile can, so it is the profile that says no;
 #   - restic (the pinned image) and tar still carry all of a sandbox's Docker layers: trusted.overlay.* attributes, 0:0
 #     devices, owners, setuid, file capabilities, links;
 #   - all of it with AppArmor on and off for the container: off stands for a host without AppArmor (the RHEL family);
@@ -36,14 +36,22 @@ TAR=$(sed -n "s/^export const CLONE_IMAGE = '\(.*\)'\r\{0,1\}$/\1/p" services/do
 id="p9m-seccomp-$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 TOOLS="$id-tools"
 tmp=$(mktemp -d)
-loop=''
+# Every container has the label, so that an interrupted run finds them all
+run() { docker run --label "$id" "$@"; }
 # In this order: the filesystem's user, the filesystem, its loop device, the volume with its image. What stays is named
 cleanup() {
-  local left=() name
-  for name in $(docker ps -aq --filter "name=$id"); do docker rm -f "$name" >/dev/null 2>&1 || left+=("container $name"); done
+  local left=() name loops
+  for name in $(docker ps -aq --filter "label=$id"); do docker rm -f "$name" >/dev/null 2>&1 || left+=("container $name"); done
   if docker volume inspect "$id-xfs" >/dev/null 2>&1; then docker volume rm "$id-xfs" >/dev/null 2>&1 || left+=("volume $id-xfs"); fi
-  if [ -n "$loop" ]; then
-    docker run --rm --privileged -v /dev:/dev "$TOOLS" losetup -d "$loop" >/dev/null 2>&1 || left+=("loop device $loop (losetup -d $loop)")
+  # Asked of the kernel, by the image: an interrupted run may have attached it without knowing its name
+  if docker volume inspect "$id-disk" >/dev/null 2>&1; then
+    if loops=$(run --rm --privileged -v /dev:/dev -v "$id-disk:/disk" "$TOOLS" sh -c '[ ! -e /disk/image ] || losetup -n -O NAME -j /disk/image' 2>/dev/null); then
+      for name in $loops; do
+        run --rm --privileged -v /dev:/dev "$TOOLS" losetup -d "$name" >/dev/null 2>&1 || left+=("loop device $name (losetup -d $name)")
+      done
+    else
+      left+=("a loop device, if there is one (losetup -l shows an image in the volume $id-disk)")
+    fi
   fi
   for name in $(docker volume ls -q --filter "name=$id"); do
     [ "$name" = "$id-xfs" ] || docker volume rm "$name" >/dev/null 2>&1 || left+=("volume $name")
@@ -73,7 +81,7 @@ cat >"$tmp/tools/ask.py" <<'EOF'
 import ctypes, fcntl, os, struct, sys
 
 XFS_IOC_PATH_TO_HANDLE, XFS_IOC_OPEN_BY_HANDLE = 0xC038586A, 0xC038586B
-FIFREEZE, FITHAW, FIGETBSZ = 0xC0045877, 0xC0045878, 2
+FIFREEZE, FITHAW, FIGETBSZ, TIOCSTI = 0xC0045877, 0xC0045878, 2, 0x5412
 
 def handle_request(path, given, given_length, out, out_length):
     # struct xfs_fsop_handlereq on a 64-bit kernel
@@ -93,8 +101,14 @@ elif what == 'open':  # reads the file of that handle, through any folder of its
     print(os.read(fd, 100).decode())
 elif what == 'freeze':  # and lets it go at once
     fd = os.open(where, os.O_RDONLY)
+    # 7: a loop device, the image's. Never the host's own filesystem; 125: not taken for a refusal
+    if os.major(os.fstat(fd).st_dev) != 7:
+        print('ask.py: not frozen, ' + where + ' is not on a loop device', file=sys.stderr)
+        sys.exit(125)
     fcntl.ioctl(fd, FIFREEZE, 0)
     fcntl.ioctl(fd, FITHAW, 0)
+elif what == 'type':  # a character into its own terminal
+    fcntl.ioctl(os.open(where, os.O_RDWR), TIOCSTI, b'x')
 elif what == 'block-size':
     print(struct.unpack('i', fcntl.ioctl(os.open(where, os.O_RDONLY), FIGETBSZ, struct.pack('i', 0)))[0])
 else:
@@ -126,7 +140,7 @@ try() {
   shift 2
   while [ "$1" != -- ]; do options+=("$1"); shift; done
   shift
-  out=$(docker run --rm --cap-add SYS_ADMIN "${options[@]}" "$TOOLS" sh -c "$1" 2>&1) || rc=$?
+  out=$(run --rm --cap-add SYS_ADMIN "${options[@]}" "$TOOLS" sh -c "$1" 2>&1) || rc=$?
   if [ "$rc" -ge 125 ]; then fail "$what: the container did not run ($rc): $out"; fi
   if [ "$want" = yes ] && [ "$rc" != 0 ]; then fail "$what: it failed ($rc), so a refusal proves nothing: $out"; fi
   if [ "$want" = no ] && [ "$rc" = 0 ]; then fail "$what: it worked"; fi
@@ -153,32 +167,35 @@ else
   skip "mounting the host's root disk: its filesystem ($root_type) is not on a disk of its own"
 fi
 
-# ioctl: a terminal's requests only
+# ioctl: only what a program asks of its terminal or a descriptor
 both_ways "an ioctl request that is not a terminal's (FIGETBSZ)" 'python3 /ask.py block-size /etc'
-docker run --rm -t --cap-add SYS_ADMIN "${PROFILE[@]}" "$TOOLS" stty size >/dev/null || fail "a terminal's ioctl request is refused with the helpers' profile"
+both_ways "typing into the container's own terminal (TIOCSTI)" 'python3 /ask.py type /dev/tty' -t
+run --rm -t --cap-add SYS_ADMIN "${PROFILE[@]}" "$TOOLS" stty size >/dev/null || fail "a terminal's ioctl request is refused with the helpers' profile"
 pass "the helpers' profile: a terminal's ioctl request (TIOCGWINSZ) works"
 
 # A filesystem with a file beside the folder that the container gets, as Docker's data beside the host's /etc
 xfs_made() {
-  docker run --rm -v "$id-disk:/disk" "$TOOLS" sh -ec 'truncate -s 400M /disk/image; mkfs.xfs -q -i nrext64=0 /disk/image' &&
-    loop=$(docker run --rm --privileged -v /dev:/dev -v "$id-disk:/disk" "$TOOLS" losetup -f --show /disk/image) &&
+  local loop
+  run --rm -v "$id-disk:/disk" "$TOOLS" sh -ec 'truncate -s 400M /disk/image; mkfs.xfs -q -i nrext64=0 /disk/image' &&
+    loop=$(run --rm --privileged -v /dev:/dev -v "$id-disk:/disk" "$TOOLS" losetup -f --show /disk/image) &&
     docker volume create --driver local -o type=xfs -o device="$loop" "$id-xfs" >/dev/null &&
-    docker run -d --name "$id-holder" "${MAC_OFF[@]}" -v "$id-xfs:/fs" "$TOOLS" sleep 3600 >/dev/null
+    run -d --name "$id-holder" "${MAC_OFF[@]}" -v "$id-xfs:/fs" "$TOOLS" sleep 3600 >/dev/null
 }
 if xfs_made; then
   docker exec "$id-holder" sh -ec 'mkdir /fs/given; echo not-for-the-container >/fs/beside'
   handle=$(docker exec "$id-holder" python3 /ask.py handle /fs/beside)
   [ -n "$handle" ] || fail "the file beside has no handle"
-  given="$(docker volume inspect -f '{{.Mountpoint}}' "$id-xfs")/given"
+  # --mount: a missing folder is an error. -v would make one, on the host's own filesystem
+  GIVEN=(--mount "type=bind,src=$(docker volume inspect -f '{{.Mountpoint}}' "$id-xfs")/given,dst=/given")
   both_ways "opening a file of an XFS filesystem that is not mounted in the container" \
-    "python3 /ask.py open /given $handle | grep -x not-for-the-container" -v "$given:/given"
-  both_ways "freezing the filesystem of a mounted folder" 'python3 /ask.py freeze /given' -v "$given:/given"
+    "python3 /ask.py open /given $handle | grep -x not-for-the-container" "${GIVEN[@]}"
+  both_ways "freezing the filesystem of a mounted folder" 'python3 /ask.py freeze /given' "${GIVEN[@]}"
 else
   skip "opening a file by its number and freezing, on XFS: no such filesystem could be made here"
 fi
 
 # ── 3. What it is there for ──────────────────────────────────────────────────
-docker run --rm --cap-add SYS_ADMIN -v "$id-src:/d" "$TOOLS" sh -ec '
+run --rm --cap-add SYS_ADMIN -v "$id-src:/d" "$TOOLS" sh -ec '
   mkdir -p /d/overlay2/a/diff/opaque; cd /d/overlay2/a/diff
   setfattr -n trusted.overlay.opaque -v y opaque; setfattr -n trusted.overlay.redirect -v /x/y opaque
   mknod whiteout c 0 0
@@ -186,7 +203,7 @@ docker run --rm --cap-add SYS_ADMIN -v "$id-src:/d" "$TOOLS" sh -ec '
   cp /bin/busybox su; chmod 4755 su; cp /bin/busybox cap; setcap cap_net_raw+ep cap'
 # Every file's name, mode, owner, type, device numbers, links and attributes, and what is in them
 state() {
-  docker run --rm --cap-add SYS_ADMIN -v "$1:/d:ro" "$TOOLS" sh -ec 'cd /d
+  run --rm --cap-add SYS_ADMIN -v "$1:/d:ro" "$TOOLS" sh -ec 'cd /d
     find . | sort | while read -r f; do
       stat -c "%n %a %u:%g %F %t:%T %h" "$f"; getfattr -h -d -m - "$f" 2>/dev/null || true
       if [ -f "$f" ] && [ ! -L "$f" ]; then sha256sum "$f"; fi
@@ -206,19 +223,19 @@ for mac in on off; do
   options=(--cap-add SYS_ADMIN "${PROFILE[@]}")
   if [ "$mac" = off ]; then options+=("${MAC_OFF[@]}"); fi
 
-  restic() { docker run --rm --network none "${options[@]}" -e RESTIC_PASSWORD=x -e RESTIC_REPOSITORY=/repo -v "$id-repo-$mac:/repo" "$@"; }
+  restic() { run --rm --network none "${options[@]}" -e RESTIC_PASSWORD=x -e RESTIC_REPOSITORY=/repo -v "$id-repo-$mac:/repo" "$@"; }
   restic "$RESTIC" init >/dev/null || fail "restic init, AppArmor $mac"
   restic -v "$id-src:/data/docker_data:ro" "$RESTIC" backup --quiet /data || fail "restic backup, AppArmor $mac"
   restic -v "$id-restored-$mac:/data/docker_data" "$RESTIC" restore latest --target / --include /data/docker_data >/dev/null || fail "restic restore, AppArmor $mac"
   same "$id-restored-$mac" "backed up and restored by restic with the profile, AppArmor $mac"
 
-  docker run --rm -i --network none "${options[@]}" -v "$id-src:/data:ro" "$TAR" tar "${TAR_FLAGS[@]}" --sparse -czf - -C /data . |
-    docker run --rm -i --network none "${options[@]}" -v "$id-copied-$mac:/data" "$TAR" tar "${TAR_FLAGS[@]}" -xzf - -C /data || fail "tar, AppArmor $mac"
+  run --rm -i --network none "${options[@]}" -v "$id-src:/data:ro" "$TAR" tar "${TAR_FLAGS[@]}" --sparse -czf - -C /data . |
+    run --rm -i --network none "${options[@]}" -v "$id-copied-$mac:/data" "$TAR" tar "${TAR_FLAGS[@]}" -xzf - -C /data || fail "tar, AppArmor $mac"
   same "$id-copied-$mac" "copied by tar with the profile, AppArmor $mac"
 done
 
 # Why they have SYS_ADMIN at all
-docker run --rm --network none -v "$id-src:/data:ro" "$TAR" tar "${TAR_FLAGS[@]}" -cf - -C /data . >"$tmp/without" 2>/dev/null || true
+run --rm --network none -v "$id-src:/data:ro" "$TAR" tar "${TAR_FLAGS[@]}" -cf - -C /data . >"$tmp/without" 2>/dev/null || true
 [ -s "$tmp/without" ] || fail "tar without SYS_ADMIN wrote nothing"
 if grep -a -q 'trusted.overlay' "$tmp/without"; then fail "tar reads the overlay marks without SYS_ADMIN: the helpers do not need it"; fi
 pass "without SYS_ADMIN the overlay marks are lost: the helpers need it"

@@ -56,21 +56,25 @@ describe('the seccomp profile of the helpers with CAP_SYS_ADMIN', () => {
 
   describe('ioctl', () => {
     const rules = profile.syscalls.filter(r => r.names.includes('ioctl'))
-    const [arg] = (rules[0].args ?? []) as { index: number; value: number; valueTwo: number; op: string }[]
-    const passes = (request: number) => (BigInt(request) & BigInt(arg.value)) === BigInt(arg.valueTwo)
+    const args = rules.flatMap(r => (r.args ?? []) as { index: number; value: number; valueTwo: number; op: string }[])
+    const passes = (request: bigint) => args.some(a => (request & BigInt(a.value)) === BigInt(a.valueTwo))
 
-    it("one rule of its own, for the terminal's requests", () => {
-      expect(rules).toEqual([{ names: ['ioctl'], action: 'SCMP_ACT_ALLOW', args: [{ index: 1, value: 0xff00, valueTwo: 0x5400, op: 'SCMP_CMP_MASKED_EQ' }] }])
+    it('these requests and no other, a rule for each', () => {
+      const requests = [0x5401, 0x5402, 0x5403, 0x5404, 0x540f, 0x5413, 0x541b, 0x5421, 0x5450, 0x5451, 0x802c542a]
+      expect(rules).toEqual(requests.map(r => ({ names: ['ioctl'], action: 'SCMP_ACT_ALLOW', args: [{ index: 1, value: 0xffffffff, valueTwo: r, op: 'SCMP_CMP_MASKED_EQ' }] })))
       expect(allows(dockers, 'ioctl').map(r => r.args)).toEqual([undefined])
     })
-    it.each([['TCGETS', 0x5401], ['TIOCGWINSZ', 0x5413], ['FIONREAD', 0x541b], ['FIONBIO', 0x5421], ['FIOCLEX', 0x5451], ['TCGETS2', 0x802c542a]])('%s passes', (_, request) => {
-      expect(passes(request)).toBe(true)
+    it('TCGETS2 passes as musl sends it too, its sign in the high half', () => {
+      expect(passes(0x802c542an)).toBe(true)
+      expect(passes(0xffffffff802c542an)).toBe(true)
     })
     it.each([
-      ['XFS_IOC_OPEN_BY_HANDLE', 0xc038586b], ['XFS_IOC_FSBULKSTAT', 0xc0205865], ['XFS_IOC_GOINGDOWN', 0x8004587d], ['FIFREEZE', 0xc0045877], ['FITHAW', 0xc0045878],
-      ['FICLONE', 0x40049409], ['FS_IOC_SETFLAGS', 0x40086602], ['LOOP_SET_FD', 0x4c00], ['FIGETBSZ', 2],
-      // What the kernel drops of the argument does not make another request a terminal's
-      ['XFS_IOC_OPEN_BY_HANDLE with high bits', 0x5400_c038586b],
+      // A terminal's, which CAP_SYS_ADMIN makes stronger
+      ['TIOCSTI', 0x5412n], ['TIOCLINUX', 0x541cn], ['TIOCCONS', 0x541dn], ['TIOCSCTTY', 0x540en], ['TIOCSETD', 0x5423n], ['TIOCSSERIAL', 0x541fn], ['TIOCVHANGUP', 0x5437n], ['TIOCSLCKTRMIOS', 0x5457n],
+      ['XFS_IOC_OPEN_BY_HANDLE', 0xc038586bn], ['XFS_IOC_FSBULKSTAT', 0xc0205865n], ['XFS_IOC_GOINGDOWN', 0x8004587dn], ['FIFREEZE', 0xc0045877n], ['FITHAW', 0xc0045878n],
+      ['FICLONE', 0x40049409n], ['FS_IOC_SETFLAGS', 0x40086602n], ['LOOP_SET_FD', 0x4c00n], ['FIGETBSZ', 2n],
+      // What the kernel drops of the argument does not make another request pass
+      ['TIOCSTI with high bits', 0x5401_00005412n], ['a request whose low half is TCGETS', 0xc0385401n],
     ])('%s does not', (_, request) => {
       expect(passes(request)).toBe(false)
     })
