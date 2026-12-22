@@ -50,6 +50,7 @@ export function startTcpGateway(opts: {
     noTargetLogged.set(sni, Date.now())
     log(`${sni}: no such address`)
   }
+  const noTls = new Set<string>() // the causes logged
   const maxPending = opts.maxPending ?? 256
   let pending = 0
 
@@ -132,7 +133,14 @@ export function startTcpGateway(opts: {
   }
 
   function terminate(raw: Duplex, handshakeTimer: NodeJS.Timeout, ip: string | null) {
-    const secure = new tls.TLSSocket(raw, { isServer: true, key: opts.key, cert: opts.cert })
+    // Throws for a certificate it cannot use, in a data handler: it would end the process
+    let secure: tls.TLSSocket
+    try { secure = new tls.TLSSocket(raw, { isServer: true, key: opts.key, cert: opts.cert }) } catch (err) {
+      const why = err instanceof Error ? err.message : String(err)
+      if (!noTls.has(why)) { noTls.add(why); log(`TLS: no connection can be taken with this certificate: ${why}`) }
+      raw.destroy()
+      return
+    }
     secure.on('error', err => { log(`TLS: ${err.message}`); secure.destroy() })
     secure.once('secure', async () => {
       clearTimeout(handshakeTimer)

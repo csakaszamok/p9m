@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { certsUnreadable, copyCerts, giveWebItsFiles, unusable } from '../../services/webData'
-import { certsPresent, tlsPair } from '../../services/tlsConfig'
+import { certsPresent, syncTlsConfig, tlsPair } from '../../services/tlsConfig'
+import { certPair } from '../helpers/certPair'
 
 const root = process.getuid?.() === 0
 const WEB = { uid: 10001, gid: 10001 }, ROOT = { uid: 0, gid: 0 }
@@ -116,11 +117,12 @@ describe.skipIf(!root || process.platform !== 'linux')('copyCerts: the TLS files
   const state = (dir: string): string[] => (fs.readdirSync(dir, { recursive: true }) as string[]).concat('.').sort().map(f => { const s = fs.lstatSync(path.join(dir, f)); return `${f} ${s.uid}:${s.gid} ${s.mode.toString(8)} ${s.mtimeMs} ${s.ctimeMs}` })
 
   it("a closed certs/: the web's user alone reads the copy, and nothing in certs/ changed", () => {
-    closed('C', 'K')
+    const a = certPair('a.test')
+    closed(a.cert, a.key)
     const before = state(certs)
     expect(() => web()).toThrow(/EACCES/)
     run()
-    expect(web()).toEqual({ cert: 'C', key: 'K' })
+    expect(web()).toEqual(a)
     expect(state(certs)).toEqual(before)
     expect([own(box), fs.statSync(box).mode & 0o7777, own(copy), fs.statSync(copy).mode & 0o7777]).toEqual(['10001:10001', 0o700, '10001:10001', 0o400])
     expect(fs.readdirSync(box)).toEqual(['tls.json']) // no temporary file left
@@ -172,6 +174,49 @@ describe.skipIf(!root || process.platform !== 'linux')('copyCerts: the TLS files
     fs.rmSync(`${certs}/tls.key`); run(); closed('C', 'K'); fails()
     expect(asWeb(() => certsPresent(certs, copy))).toBe(true)
     expect(asWeb(() => certsUnreadable(certs, copy)).join('\n')).toMatch(/EACCES.*docker compose up -d.*p9m-web-data.*WEB_USER=0:0/)
+  })
+  it('an older "none" is not believed when the web sees both names: HTTPS stays on, and the web says why it stops', () => {
+    run() // the last up found nothing
+    closed('C', 'K'); fs.chmodSync(certs, 0o755); fs.chmodSync(`${certs}/live`, 0o755) // a renewal: only the key is closed
+    expect(fs.readFileSync(copy, 'utf8')).toBe('null')
+    expect(() => web()).toThrow(/EACCES/)
+    expect(asWeb(() => certsPresent(certs, copy))).toBe(true)
+    expect(asWeb(() => certsUnreadable(certs, copy))).toHaveLength(1)
+  })
+  it('a certs/ it cannot look into and an older "none": HTTPS that was on stays on, and the log says what to do; off stays off', () => {
+    const dynamic = `${top}/dynamic`, yml = `${dynamic}/tls.yml`
+    fs.mkdirSync(dynamic); fs.chownSync(dynamic, 10001, 10001)
+    fs.chownSync(certs, 1000, 1000); fs.chmodSync(certs, 0o750); run() // not group 0: this process keeps that one
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const sync = () => asWeb(() => [syncTlsConfig(certs, dynamic, copy), certsPresent(certs, copy, dynamic)])
+    expect(sync()).toEqual(['disabled', false])
+    expect(warned).not.toHaveBeenCalled()
+    fs.writeFileSync(yml, 'x'); fs.chownSync(yml, 10001, 10001)
+    expect(sync()).toEqual(['enabled', true])
+    expect(fs.existsSync(yml)).toBe(true)
+    expect(warned.mock.calls.flat().join('\n')).toMatch(/docker compose up -d.*docker compose restart p9m.*dynamic\/tls\.yml/)
+    fs.chmodSync(certs, 0o755) // it can look: there is none
+    expect(sync()).toEqual(['disabled', false])
+    expect(fs.existsSync(yml)).toBe(false)
+  })
+  it('two files that do not belong together, or one caught empty: a good older copy stays, said why', () => {
+    const a = certPair('a.test'), b = certPair('b.test')
+    closed(a.cert, a.key); run()
+    for (const [cert, key, why] of [[b.cert, a.key, /does not belong/], [b.cert, '', /tls\.key/], ['', b.key, /tls\.crt/]] as const) {
+      said.length = 0
+      closed(cert, key); run()
+      expect(web()).toEqual(a)
+      expect(said.join('\n')).toMatch(why)
+    }
+    closed(b.cert, b.key); run()
+    expect(web()).toEqual(b)
+  })
+  it('such files with no good older copy: copied as they are (HTTPS is on all the same, the web can start), and said', () => {
+    const a = certPair('a.test'), b = certPair('b.test')
+    run()
+    closed(b.cert, a.key); run()
+    expect(web()).toEqual({ cert: b.cert, key: a.key })
+    expect(said.join('\n')).toMatch(/does not belong/)
   })
   it('a copy that cannot be written whole: the older one stays as it was', () => {
     closed('C', 'K'); run()

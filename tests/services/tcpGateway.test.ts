@@ -106,6 +106,29 @@ describe('startTcpGateway', () => {
     }
   })
 
+  it('a certificate it cannot use closes each connection, said once, and nothing is thrown', async () => {
+    const lines: string[] = [], thrown: unknown[] = []
+    const onThrow = (e: unknown) => { thrown.push(e) }
+    const before = process.listeners('uncaughtException')
+    process.removeAllListeners('uncaughtException'); process.on('uncaughtException', onThrow)
+    try {
+      const g = await startTcpGateway({ port: 0, host: '127.0.0.1', cert: creds.cert, key: selfSigned('other').key, resolve: async () => null, log: l => lines.push(l), firstBytesTimeoutMs: 1000 })
+      closers.push(() => g.close())
+      const port = (g.address() as net.AddressInfo).port
+      for (const first of [null, SSL_REQUEST]) {
+        await new Promise<void>(r => {
+          const start = Date.now()
+          const raw = net.connect(port, '127.0.0.1', () => { if (first) raw.write(first); else tls.connect({ socket: raw, servername: 'a-tcp.lvh.me' }).on('error', () => {}) })
+          raw.on('data', () => { tls.connect({ socket: raw, servername: 'a-tcp.lvh.me' }).on('error', () => {}) })
+          raw.on('error', () => {}); raw.on('close', () => { expect(Date.now() - start).toBeLessThan(900); r() })
+        })
+      }
+    } finally { process.removeListener('uncaughtException', onThrow); for (const l of before) process.on('uncaughtException', l) }
+    expect(thrown).toEqual([])
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(/key values mismatch/)
+  })
+
   it('reports a port it cannot listen on instead of crashing', async () => {
     const taken = net.createServer(); await new Promise<void>(r => taken.listen(0, '127.0.0.1', r)); closers.push(() => taken.close())
     const port = (taken.address() as net.AddressInfo).port

@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { CERTS_COPY, tlsFiles, tlsPair } from './tlsConfig'
+import { CERTS_COPY, pairProblem, tlsFiles, tlsPair, type TlsPair } from './tlsConfig'
 import { inside, openFolder, WEB_GID, WEB_UID } from './webUser'
 
 /**
@@ -86,7 +86,8 @@ export function giveWebItsFiles(o: { roots: string[]; skip: string[]; user: User
  * certs/ is the admin's: nothing in it is changed. A web without root gets a copy of the two files it reads there
  * (tlsPair in tlsConfig.ts), in a volume that only it and this one-shot mount, readable to its user alone. One file for
  * both, so that a key never stands beside another one's certificate; `null` in it: there was no certificate. When
- * certs/ cannot be read, an older copy stays, but not an older "none": the web must not take that for HTTPS off.
+ * certs/ cannot be read, an older copy stays, but not an older "none": the web must not take that for HTTPS off. Two
+ * files that do not fit (the admin halfway through replacing them) do not take the place of a pair that does.
  */
 export function copyCerts(o: { certDir?: string; copy?: string; user: User; log?: Log }): void {
   const { user: { uid, gid }, copy = CERTS_COPY, log = say } = o
@@ -95,19 +96,31 @@ export function copyCerts(o: { certDir?: string; copy?: string; user: User; log?
   try { old = fs.readFileSync(copy, 'utf8') } catch { /* none yet */ }
   const tmp = `${copy}.tmp`
   try {
-    const text = JSON.stringify(tlsFiles(o.certDir))
+    const pair = tlsFiles(o.certDir)
+    const problem = pair && pairProblem(pair)
+    if (problem) {
+      const keep = usable(old)
+      log(`[web-data] ${problem}. The web service ${keep ? 'keeps the older copy of the certificate' : "uses a self-signed one for the sandboxes' TCP and SSH addresses"}. Once both files are right: docker compose up -d, then docker compose restart p9m`)
+      if (keep) return
+    }
+    const text = JSON.stringify(pair)
     fs.chownSync(path.dirname(copy), uid, gid)
     fs.chmodSync(path.dirname(copy), 0o700)
     fs.rmSync(tmp, { force: true })
     const fd = fs.openSync(tmp, 'wx', 0o400)
     try { fs.writeFileSync(fd, text); fs.fchownSync(fd, uid, gid); fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
     fs.renameSync(tmp, copy)
-    if (text !== old && text !== 'null') log('[web-data] certs/tls.crt and certs/tls.key copied for the web service, readable to it alone (docker compose restart p9m if it runs already)')
+    if (text !== old && pair && !problem) log('[web-data] certs/tls.crt and certs/tls.key copied for the web service, readable to it alone (docker compose restart p9m if it runs already)')
   } catch (err) {
     fs.rmSync(tmp, { force: true })
     if (old === 'null') fs.rmSync(copy, { force: true })
     log(`[web-data] the certificate in certs/ could not be copied for the web service (${err instanceof Error ? err.message : err})${old && old !== 'null' ? ': it uses the copy it has, unless it can read certs/ itself' : ''}`)
   }
+}
+
+/** An older copy that a TLS server can use */
+function usable(copy: string): boolean {
+  try { const pair = JSON.parse(copy) as TlsPair | null; return pair !== null && !pairProblem(pair) } catch { return false }
 }
 
 /** The web's own check at its start: a certificate that neither it nor its copy gives, as a sentence with what to do */
