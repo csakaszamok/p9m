@@ -1,6 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { resetJobsForTests } from '../../../services/backup/restoreJobs'
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-backups-api-'))
@@ -25,7 +26,7 @@ const scheduler = vi.hoisted(() => {
 vi.mock('../../../services/backup/scheduler', () => scheduler)
 const run = vi.hoisted(() => ({ jobOf: vi.fn<(name: string) => 'ahead' | 'stopped' | 'restore' | null>() }))
 vi.mock('../../../services/backup/run', () => run)
-vi.mock('../../../services/backup/restore', () => ({ restoreInPlace: vi.fn(async () => {}), restoreAsNew: vi.fn(async () => 'p9m-new') }))
+vi.mock('../../../services/backup/restore', () => ({ restoreInPlace: vi.fn(async () => {}), runRestoreAsNew: vi.fn(async () => {}) }))
 vi.mock('../../../services/tokens', () => ({
   resolveToken: vi.fn((t: string) => t === 'p9m_ann' ? { owner: 'ann@x', sandbox: null }
     : t === 'p9m_shop' ? { owner: 'ann@x', sandbox: 'p9m-shop' } : null),
@@ -84,6 +85,7 @@ const restoreOf = (name: string, id: string, body: unknown, h: Record<string, st
 const answer = async (res: Response) => [res.status, await res.json()]
 
 beforeEach(() => {
+  resetJobsForTests()
   vi.stubEnv('BACKUP_REPOSITORY', STORAGE)
   vi.stubEnv('BACKUP_PASSWORD', 'hunter2')
   for (const f of ['log', 'warn', 'error'] as const) vi.spyOn(console, f).mockImplementation(() => {})

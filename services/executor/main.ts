@@ -1,0 +1,72 @@
+import { startAudit } from '../audit/index'
+import { backupWarnings } from '../backup/config'
+import { persistedRangesStore, useRangesStore } from '../egress/ranges'
+import { filesMaxUpload } from '../sandboxFiles'
+import { recordCall, startExecutorAudit } from './audit'
+import { startExecutorBackground } from './background'
+import { checked } from './checks'
+import { executorFile } from './data'
+import { createInProcessExecutor, inProcessOps } from './inProcess'
+import type { Handlers } from './inProcess'
+import type { Handler } from './ops'
+import { startExecutorServer } from './server'
+
+/**
+ * The executor as a process of its own (the p9m-executor container): Docker, compose and the sandbox folders, behind
+ * a Unix socket only the web reaches. It has no network: nothing here opens a TCP connection.
+ */
+
+export { EXECUTOR_SOCKET as socketPath } from './select'
+import { EXECUTOR_SOCKET as socketPath } from './select'
+
+/** How long the executor waits for the web's word about the firewall before its log says so */
+export const READY_WARN_MS = 120_000
+
+export interface Running { close(): Promise<void>; egressReady: Promise<void> }
+
+/**
+ * Starts it: its audit log, the socket, then its background work (after the web's egress.ready). Its files were copied
+ * from data/ before, by the one-shot p9m-executor-data (moveData.ts): it never mounts data/ itself.
+ */
+export async function startExecutor(o: { path?: string; background?: boolean } = {}): Promise<Running> {
+  // Its own log, apart from the web's
+  process.env.AUDIT_DIR ??= executorFile('audit')
+  startAudit()
+  useRangesStore(persistedRangesStore(executorFile('egress-ranges.json')))
+  const audit = startExecutorAudit({ dir: executorFile('audit-journal') })
+
+  let ready!: () => void
+  const egressReady = new Promise<void>(r => { ready = r })
+  const ops: Handlers = {
+    ...inProcessOps,
+    ...audit.ops,
+    // Ready once the web's answer was taken: a failure is the web's to send again (drain.ts, egress/server.ts)
+    'egress.ready': async (caller: Parameters<Handler<'egress.ready'>>[0], args: Parameters<Handler<'egress.ready'>>[1]) => {
+      const out = await inProcessOps['egress.ready']!(caller, args)
+      ready()
+      return out
+    },
+  }
+  const at = o.path ?? socketPath()
+  const server = await startExecutorServer({ path: at, exec: checked(createInProcessExecutor(ops)), onCall: recordCall, maxUpload: filesMaxUpload() })
+  console.log(`[executor] listening on ${at}`)
+  // The backup settings are its own now (the web, with this docker-compose.yml, no longer has them to warn about)
+  for (const w of backupWarnings(process.env)) console.warn(w)
+  // Readiness is said in its log, and late readiness too: the socket answers before (the web needs it to say it)
+  const late = setTimeout(() => console.warn(`[executor] WARNING: no word from the web about the firewall ${READY_WARN_MS / 1000} s after the start: migrations and backups wait (is p9m running?)`), READY_WARN_MS)
+  late.unref()
+  void egressReady.then(() => { clearTimeout(late); console.log('[executor] ready: the firewall\'s status taken; migrations and backups go on') })
+  if (o.background !== false) startExecutorBackground({ egressReady, copyData: false })
+  return { egressReady, close: async () => { await server.close(); await audit.stop() } }
+}
+
+/** As PID 1: SIGTERM and SIGINT close the socket and exit 0 */
+export function runAsProcess(): void {
+  void startExecutor().then(running => {
+    for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => { void running.close().finally(() => process.exit(0)) })
+  }, err => {
+    console.error('[executor] failed to start:', err instanceof Error ? err.message : err)
+    process.exit(1)
+  })
+}
+

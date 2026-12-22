@@ -1,0 +1,254 @@
+import { describe, it, expect, vi } from 'vitest'
+import { ACCESS, checked, SYSTEM_OPS, type CheckDeps } from '../../../services/executor/checks'
+import type { Executor, OpName } from '../../../services/executor/ops'
+import type { Caller, SystemTask } from '../../../services/executor/types'
+
+/** Ann has p9m-a and p9m-b; Bob has p9m-c */
+const OWNERS: Record<string, string> = { 'p9m-a': 'ann@x.test', 'p9m-b': 'ann@x.test', 'p9m-c': 'bob@x.test', 'p9m-a-frps': 'ann@x.test' }
+const HOST = { cpus: 8, memory: 16 * 2 ** 30 }
+const deps = (more: Partial<CheckDeps> = {}): Partial<CheckDeps> => ({
+  ownerOf: n => OWNERS[n] ?? null,
+  allowedRuntimes: () => ['sysbox', 'qemu'],
+  templates: () => ['starter'],
+  hostLimits: async () => HOST,
+  userMax: () => ({ cpus: 4, memory: 8 * 2 ** 30 }),
+  mountRoots: () => ['/srv'],
+  realpath: p => p,
+  ...more,
+})
+
+function fakeInner() {
+  const calls: string[] = []
+  const inner: Executor = {
+    call: vi.fn(async (_c: Caller, op: OpName) => {
+      calls.push(op)
+      return op === 'sandboxes.list' ? Object.entries(OWNERS).filter(([n]) => !n.endsWith('-frps')).map(([name, owner]) => ({ name, owner })) : null
+    }) as never,
+    shell: vi.fn(async () => ({}) as never),
+    download: vi.fn(async () => ({}) as never),
+    upload: vi.fn(async () => undefined),
+  }
+  return { inner, calls }
+}
+
+const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA a'
+const ID = '0123456789abcdef'.repeat(4)
+/** Arguments of the right shape for each operation, about p9m-a where one is named */
+const SAMPLE: Record<OpName, unknown> = {
+  'host.info': {}, 'host.webNetworks': {},
+  'sandboxes.list': {}, 'sandbox.state': { name: 'p9m-a' }, 'sandbox.busy': { name: 'p9m-a' }, 'sandbox.stats': { name: 'p9m-a' },
+  'sandbox.usage': { names: ['p9m-a'] }, 'sandbox.disk': { names: ['p9m-a'] }, 'sandbox.lastPrune': { name: 'p9m-a' }, 'sandbox.remember': { name: 'p9m-a', what: 'apps', value: [] },
+  'sandbox.start': { name: 'p9m-a' }, 'sandbox.wake': { name: 'p9m-a' }, 'sandbox.wakeEnded': { name: 'p9m-a' }, 'sandbox.stop': { name: 'p9m-a' },
+  'sandbox.restart': { name: 'p9m-a' }, 'sandbox.resume': { name: 'p9m-a' }, 'sandbox.deepSleep': { name: 'p9m-a' },
+  'sandbox.create': { rawName: 'n', innerStack: false, owner: 'ann@x.test', ownerKeys: [KEY] },
+  'sandbox.created': { name: 'p9m-a', ms: 10 }, 'sandbox.remove': { name: 'p9m-a', archive: true },
+  'timers.enforceLock': { name: 'p9m-a' }, 'timers.restartCompanions': { name: 'p9m-a' }, 'timers.keepPrune': { name: 'p9m-a' },
+  'sandbox.setLimits': { name: 'p9m-a', limits: { cpus: 1 } }, 'sandbox.setSleep': { name: 'p9m-a', changes: { idle_timeout: '1h' } },
+  'sandbox.setDiskLimit': { name: 'p9m-a', bytes: 2 ** 30 }, 'sandbox.setMounts': { name: 'p9m-a', mounts: [{ host: '/srv/data', target: '/data', readonly: true }] },
+  'sandbox.setAuthorizedKeys': { name: 'p9m-a', ownerKeys: [KEY] }, 'sandbox.addExtraKey': { name: 'p9m-a', key: KEY, ownerKeys: [] },
+  'sandbox.createGeneratedKey': { name: 'p9m-a' }, 'claudeCode.keys': { name: 'p9m-a', liveTokens: [] }, 'dockerKeys.rotate': { name: 'p9m-a', restart: false },
+  'copyConsent.set': { name: 'p9m-a', grant: null }, 'copyConsent.take': { name: 'p9m-a', record: { at: '2026-12-21T00:00:00Z', by: 'admin', via: 'own' }, mustConsent: false },
+  'claudeLogin.forget': { name: 'p9m-a' }, 'claudeLogin.refresh': { name: 'p9m-a' },
+  'sandbox.setAppNames': { name: 'p9m-a', grants: [] }, 'sandbox.setPorts': { name: 'p9m-a', reload: false },
+  'sandbox.lock': { name: 'p9m-a', by: 'ann@x.test', role: 'user' }, 'sandbox.unlock': { name: 'p9m-a', role: 'user' },
+  'files.list': { name: 'p9m-a', path: '/root' }, 'files.readText': { name: 'p9m-a', path: '/root/a' }, 'files.mkdir': { name: 'p9m-a', path: '/root/d' },
+  'files.remove': { name: 'p9m-a', path: '/root/a' }, 'claudeCode.up': { name: 'p9m-a' },
+  'egress.change': { name: 'p9m-a', change: { expire: true } }, 'egress.dropped': { name: 'p9m-a' }, 'egress.ping': { name: 'p9m-a', set: { flush: true } },
+  'egress.gatewayStarted': { name: 'p9m-a' }, 'egress.ready': { status: 'off' },
+  'egress.setRanges': { never: [], hostRanges: [], closed: false, newMode: 'block', ownersMayMonitor: false }, 'egress.applyAll': {},
+  'backup.config': {}, 'backup.view': { name: 'p9m-a' }, 'backup.brief': { name: 'p9m-a' }, 'backup.overview': {}, 'backup.page': {},
+  'backup.setSchedule': { name: 'p9m-a', schedule: null }, 'backup.run': { name: 'p9m-a' },
+  'backup.restore': { of: { sandbox: 'p9m-a' }, entryId: ID, way: { how: 'restore_in_place', typed: null } },
+  'backup.restoreJob': { jobId: 'j1' }, 'backup.restoreCreated': { jobId: 'j1', name: 'p9m-a' }, 'backup.restoreCommit': { jobId: 'j1' },
+  'backup.restoreAbandon': { jobId: 'j1', message: 'x' },
+  'events.drain': { after: null }, 'sandbox.removalDone': { deletionId: 'd1' }, 'sandbox.removalPending': { deletionId: 'd1' },
+  'sandbox.quiet': { name: 'p9m-a', holdId: 'h1' },
+  'audit.drain': { after: { boot: 'b', seq: 0 } },
+  'audit.event': { event: { action: 'x.y', outcome: 'ok', channel: 'script', actor: { sub: 'admin' } } },
+}
+
+const CALLERS = {
+  admin: { sub: 'admin', role: 'admin', via: 'admin-token' },
+  owner: { sub: 'ann@x.test', role: 'user', via: 'session' },
+  other: { sub: 'bob@x.test', role: 'user', via: 'session' },
+  tokenForOther: { sub: 'ann@x.test', role: 'user', via: 'token', tokenId: 't1', sandbox: 'p9m-b' },
+  creatorMadeIt: { sub: 'ann@x.test', role: 'user', via: 'token', tokenId: 't2', creator: ['p9m-a'] },
+  creatorDidNot: { sub: 'ann@x.test', role: 'user', via: 'token', tokenId: 't3', creator: ['p9m-b'] },
+} as const satisfies Record<string, Caller>
+type Who = keyof typeof CALLERS
+type Outcome = 'ok' | 403 | 404
+
+// Who may do what, said again here: a change of services/executor/checks.ts's ACCESS must be made here too
+const NAMED: Record<Who, Outcome> = { admin: 'ok', owner: 'ok', other: 404, tokenForOther: 404, creatorMadeIt: 'ok', creatorDidNot: 404 }
+const OPEN: Record<Who, Outcome> = { admin: 'ok', owner: 'ok', other: 'ok', tokenForOther: 'ok', creatorMadeIt: 'ok', creatorDidNot: 'ok' }
+const ADMIN: Record<Who, Outcome> = { admin: 'ok', owner: 403, other: 403, tokenForOther: 403, creatorMadeIt: 403, creatorDidNot: 403 }
+const SYSTEM: Record<Who, Outcome> = { admin: 403, owner: 403, other: 403, tokenForOther: 403, creatorMadeIt: 403, creatorDidNot: 403 }
+// Ann's sandbox made by each: Bob may not make one for her, a token for one sandbox makes none
+const CREATE: Record<Who, Outcome> = { admin: 'ok', owner: 'ok', other: 403, tokenForOther: 403, creatorMadeIt: 'ok', creatorDidNot: 'ok' }
+const KIND: Record<OpName, Record<Who, Outcome>> = {
+  'host.info': OPEN, 'host.webNetworks': ADMIN,
+  'sandboxes.list': OPEN, 'sandbox.state': NAMED, 'sandbox.busy': NAMED, 'sandbox.stats': NAMED, 'sandbox.usage': NAMED, 'sandbox.disk': NAMED, 'sandbox.lastPrune': NAMED, 'sandbox.remember': SYSTEM,
+  'sandbox.start': NAMED, 'sandbox.wake': SYSTEM, 'sandbox.wakeEnded': SYSTEM, 'sandbox.stop': NAMED, 'sandbox.restart': NAMED, 'sandbox.resume': NAMED,
+  'sandbox.deepSleep': NAMED, 'sandbox.create': CREATE, 'sandbox.created': NAMED, 'sandbox.remove': NAMED,
+  'timers.enforceLock': SYSTEM, 'timers.restartCompanions': SYSTEM, 'timers.keepPrune': SYSTEM,
+  'sandbox.setLimits': NAMED, 'sandbox.setSleep': NAMED, 'sandbox.setDiskLimit': NAMED, 'sandbox.setMounts': ADMIN,
+  'sandbox.setAuthorizedKeys': NAMED, 'sandbox.addExtraKey': NAMED, 'sandbox.createGeneratedKey': NAMED, 'claudeCode.keys': NAMED, 'dockerKeys.rotate': NAMED,
+  'copyConsent.set': NAMED, 'copyConsent.take': ADMIN, 'claudeLogin.forget': NAMED, 'claudeLogin.refresh': NAMED,
+  'sandbox.setAppNames': NAMED, 'sandbox.setPorts': NAMED, 'sandbox.lock': NAMED, 'sandbox.unlock': NAMED,
+  'files.list': NAMED, 'files.readText': NAMED, 'files.mkdir': NAMED, 'files.remove': NAMED, 'claudeCode.up': NAMED,
+  'egress.change': NAMED, 'egress.dropped': NAMED, 'egress.ping': SYSTEM, 'egress.gatewayStarted': SYSTEM, 'egress.ready': SYSTEM, 'egress.setRanges': ADMIN, 'egress.applyAll': ADMIN,
+  'backup.config': OPEN, 'backup.view': OPEN, 'backup.brief': NAMED, 'backup.overview': OPEN, 'backup.page': OPEN, 'backup.setSchedule': OPEN, 'backup.run': OPEN,
+  'backup.restore': OPEN, 'backup.restoreJob': OPEN, 'backup.restoreCreated': OPEN, 'backup.restoreCommit': OPEN, 'backup.restoreAbandon': OPEN,
+  'events.drain': SYSTEM, 'sandbox.removalDone': SYSTEM, 'sandbox.removalPending': SYSTEM, 'sandbox.quiet': SYSTEM,
+  'audit.drain': SYSTEM, 'audit.event': ADMIN,
+}
+
+async function outcome(exec: Executor, caller: Caller, op: OpName, args: unknown): Promise<Outcome | 400 | string> {
+  try { await exec.call(caller, op, args as never); return 'ok' } catch (err) {
+    const e = err as { status?: number; message: string }
+    if (e.status === 403 || e.status === 400) return e.status
+    if (/^Sandbox not found: /.test(e.message)) return 404
+    return e.message
+  }
+}
+
+const TASKS = Object.keys(SYSTEM_OPS) as SystemTask[]
+const sys = (task: SystemTask): Caller => ({ sub: 'system', role: 'system', via: 'system', task })
+
+describe('who may do what', () => {
+  const table = (Object.keys(SAMPLE) as OpName[]).flatMap(op => [
+    ...(Object.keys(CALLERS) as Who[]).map(who => ({ op, who: who as string, caller: CALLERS[who] as Caller, want: KIND[op][who] as Outcome })),
+    // A system task that may, and one that may not
+    ...TASKS.filter(t => SYSTEM_OPS[t].includes(op)).slice(0, 1).map(t => ({ op, who: `system:${t}`, caller: sys(t), want: 'ok' as Outcome })),
+    ...TASKS.filter(t => !SYSTEM_OPS[t].includes(op)).slice(0, 1).map(t => ({ op, who: `system:${t}`, caller: sys(t), want: 403 as Outcome })),
+  ])
+
+  it('every operation is in the table, for every caller', () => {
+    expect(Object.keys(ACCESS).sort()).toEqual(Object.keys(SAMPLE).sort())
+    expect((Object.keys(ACCESS) as OpName[]).every(op => table.some(r => r.op === op))).toBe(true)
+  })
+
+  it('each caller gets what the table says', async () => {
+    const wrong: string[] = []
+    for (const r of table) {
+      const { inner, calls } = fakeInner()
+      const got = await outcome(checked(inner, deps()), r.caller, r.op, SAMPLE[r.op])
+      if (got !== r.want) wrong.push(`${r.op} as ${r.who}: ${got}, not ${r.want}`)
+      // Nothing refused reaches the executor's handlers
+      if (got !== 'ok' && calls.length) wrong.push(`${r.op} as ${r.who}: refused, yet called`)
+    }
+    expect(wrong).toEqual([])
+  })
+
+  it('a list has only what the caller reaches', async () => {
+    const { inner } = fakeInner()
+    const list = async (c: Caller) => (await checked(inner, deps()).call(c, 'sandboxes.list', {})).map(s => s.name).sort()
+    expect(await list(CALLERS.owner)).toEqual(['p9m-a', 'p9m-b'])
+    expect(await list(CALLERS.other)).toEqual(['p9m-c'])
+    expect(await list(CALLERS.tokenForOther)).toEqual(['p9m-b'])
+    expect(await list(CALLERS.creatorMadeIt)).toEqual(['p9m-a'])
+    expect(await list(CALLERS.admin)).toEqual(['p9m-a', 'p9m-b', 'p9m-c'])
+    expect(await list(sys('quota'))).toEqual(['p9m-a', 'p9m-b', 'p9m-c'])
+  })
+
+  it('a sandbox that is not there is not found, for anyone but Purgatorium', async () => {
+    const { inner } = fakeInner()
+    const exec = checked(inner, deps())
+    expect(await outcome(exec, CALLERS.admin, 'sandbox.stop', { name: 'p9m-gone' })).toBe(404)
+    expect(await outcome(exec, sys('wake'), 'sandbox.wake', { name: 'p9m-gone' })).toBe('ok')
+  })
+
+  it('names the system task and what it may not do', async () => {
+    const { inner } = fakeInner()
+    await expect(checked(inner, deps()).call(sys('summary'), 'sandbox.remove', { name: 'p9m-a', archive: true })).rejects.toMatchObject({ status: 403, message: 'system: summary may not sandbox.remove' })
+  })
+})
+
+describe('the shape comes first', () => {
+  it('what is not of its shape is refused (400) before anything else, also for the admin', async () => {
+    const { inner, calls } = fakeInner()
+    await expect(checked(inner, deps()).call(CALLERS.admin, 'sandbox.start', { name: 'p9m-a', cmd: ['sh'] } as never)).rejects.toMatchObject({ status: 400, message: 'args: an unknown key' })
+    expect(calls).toEqual([])
+  })
+})
+
+describe('what may never be done to the host', () => {
+  it('a runtime that is not allowed, or a template not there, is refused even to the admin', async () => {
+    const { inner } = fakeInner()
+    const exec = checked(inner, deps())
+    await expect(exec.call(CALLERS.admin, 'sandbox.create', { ...SAMPLE['sandbox.create'] as object, runtime: 'runc' } as never)).rejects.toMatchObject({ status: 403, message: 'runtime not allowed' })
+    await expect(exec.call(CALLERS.admin, 'sandbox.create', { ...SAMPLE['sandbox.create'] as object, template: '../etc' } as never)).rejects.toMatchObject({ status: 403, message: 'template not known' })
+    expect(await outcome(exec, CALLERS.admin, 'sandbox.create', { ...SAMPLE['sandbox.create'] as object, runtime: 'qemu', template: 'starter' })).toBe('ok')
+  })
+
+  it("limits: a user up to SANDBOX_MAX_*, the admin up to the host's", async () => {
+    const { inner } = fakeInner()
+    const exec = checked(inner, deps())
+    await expect(exec.call(CALLERS.admin, 'sandbox.setLimits', { name: 'p9m-a', limits: { cpus: HOST.cpus + 1 } })).rejects.toMatchObject({ status: 400 })
+    expect(await outcome(exec, CALLERS.admin, 'sandbox.setLimits', { name: 'p9m-a', limits: { cpus: HOST.cpus } })).toBe('ok')
+    await expect(exec.call(CALLERS.owner, 'sandbox.setLimits', { name: 'p9m-a', limits: { cpus: 5 } })).rejects.toMatchObject({ status: 400 })
+    await expect(exec.call(CALLERS.owner, 'sandbox.setLimits', { name: 'p9m-a', limits: { memory: 9 * 2 ** 30 } })).rejects.toMatchObject({ status: 400 })
+    await expect(exec.call(CALLERS.owner, 'sandbox.create', { ...SAMPLE['sandbox.create'] as object, limits: { cpus: 5, memory: 2 ** 30 } } as never)).rejects.toMatchObject({ status: 400 })
+  })
+
+  it('mounts: only a real folder under HOST_MOUNT_ROOTS', async () => {
+    const { inner } = fakeInner()
+    const mount = (host: string, more: Partial<CheckDeps> = {}) => checked(inner, deps(more)).call(CALLERS.admin, 'sandbox.setMounts', { name: 'p9m-a', mounts: [{ host, target: '/data', readonly: false }] })
+    await expect(mount('/')).rejects.toMatchObject({ status: 403 })
+    await expect(mount('/etc')).rejects.toMatchObject({ status: 403 })
+    await expect(mount('/srv/../etc')).rejects.toMatchObject({ status: 403 })
+    await expect(mount('/srv/link', { realpath: p => p === '/srv/link' ? '/etc' : p })).rejects.toMatchObject({ status: 403 })
+    await expect(mount('/srv/gone', { realpath: () => { throw new Error('ENOENT') } })).rejects.toMatchObject({ status: 403 })
+    await expect(mount('/srv/data')).resolves.toBeNull()
+  })
+
+  it("a shell: only a sandbox's own container, and only Purgatorium's terminal task of the system", async () => {
+    const { inner } = fakeInner()
+    const exec = checked(inner, deps())
+    const size = { cols: 80, rows: 24 }
+    await expect(exec.shell(CALLERS.owner, 'p9m-a-frps', size)).rejects.toThrow(/^Sandbox not found: /)
+    await expect(exec.shell(CALLERS.admin, 'p9m-a-egress', size)).rejects.toThrow(/^Sandbox not found: /)
+    await expect(exec.shell(CALLERS.other, 'p9m-a', size)).rejects.toThrow(/^Sandbox not found: /)
+    await expect(exec.shell(sys('wake'), 'p9m-a', size)).rejects.toMatchObject({ status: 403 })
+    await exec.shell(sys('tcp'), 'p9m-a', size)
+    await exec.shell(CALLERS.owner, 'p9m-a', size)
+    expect(inner.shell).toHaveBeenCalledTimes(2)
+  })
+
+  it('files: whoever reaches the sandbox; no system task', async () => {
+    const { inner } = fakeInner()
+    const exec = checked(inner, deps())
+    await expect(exec.download(CALLERS.other, 'p9m-a', '/root/x')).rejects.toThrow(/^Sandbox not found: /)
+    await expect(exec.upload(sys('tcp'), 'p9m-a', '/root/x', Buffer.from('x'))).rejects.toMatchObject({ status: 403 })
+    await exec.upload(CALLERS.owner, 'p9m-a', '/root/x', Buffer.from('x'))
+    expect(inner.upload).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('the session watch through the checks', () => {
+  it('starts a never-sleep sandbox stopped by something else, after two sightings, once; nothing else it was not given', async () => {
+    const { setExecutorForTests } = await import('../../../services/executor/index')
+    const { createSessionWatch } = await import('../../../services/sessionWatch')
+    const seen: string[] = []
+    const inner: Executor = {
+      call: vi.fn(async (_c: Caller, op: OpName) => {
+        seen.push(op)
+        return op === 'sandbox.start' ? { result: 'started', from: 'sleep', ms: 1 } : null
+      }) as never,
+      shell: vi.fn() as never, download: vi.fn() as never, upload: vi.fn() as never,
+    }
+    setExecutorForTests(checked(inner, deps()))
+    try {
+      const woke: boolean[] = []
+      const watch = createSessionWatch({
+        running: async () => [], sessions: async () => new Map(), stoppedNeverSleep: async () => [{ name: 'p9m-a', since: 't1' }],
+        woke: (_n, ok) => { woke.push(ok) }, log: () => {},
+      })
+      await watch.runOnce()
+      await watch.runOnce()
+      expect(seen.filter(op => op === 'sandbox.start')).toEqual(['sandbox.start'])
+      expect(woke).toEqual([true])
+      await expect(checked(inner, deps()).call({ sub: 'system', role: 'system', via: 'system', task: 'session-watch' }, 'sandbox.stop', { name: 'p9m-a' })).rejects.toMatchObject({ status: 403 })
+    } finally { setExecutorForTests(null) }
+  })
+})

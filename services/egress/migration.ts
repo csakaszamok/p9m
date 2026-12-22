@@ -143,7 +143,7 @@ export function outOfStep(list: ProjectContainer[], gatewayInFile: boolean): boo
  * gateway gone before socat), and a heal would bring back what a delete takes away.
  */
 async function beingMadeOrRemoved(name: string): Promise<boolean> {
-  const { isCreating } = await import('../wake')
+  const { isCreating } = await import('../executor/busy')
   return isCreating(name) || isRemoving(name)
 }
 
@@ -200,9 +200,10 @@ async function bringUp(name: string, composePath: string, was: Was): Promise<voi
   }
   if (was === 'running') {
     await composeUp(composePath)
-    const { markWoken, primeSablierSession } = await import('../wake')
+    const { markWoken } = await import('../executor/busy')
     markWoken(name)
-    primeSablierSession(name, 150).catch(() => {})
+    // A new run: the web opens its session from its event
+    ;(await import('../executor/events')).announceStarted(name, path.dirname(composePath))
   } else if (was === 'stopped') await composeCreate(composePath)
 }
 

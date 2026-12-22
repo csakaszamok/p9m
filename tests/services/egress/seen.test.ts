@@ -470,12 +470,10 @@ describe('forget and flushSeen', () => {
     seen.flushSeen()
     expect(fs.existsSync(path.join(seenDir, 'p9m-nosuch.json'))).toBe(false)
   })
-  it('forget does not throw when the file cannot be removed', () => {
+  it('forget throws when the file cannot be removed (the web tries again), its memory gone all the same', () => {
     fs.mkdirSync(path.join(file, 'x'), { recursive: true }) // a folder where the file would be
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
-    expect(() => seen.forget(S)).not.toThrow()
-    expect(log).toHaveBeenCalled()
-    log.mockRestore()
+    expect(() => seen.forget(S)).toThrow()
+    fs.rmSync(file, { recursive: true })
   })
   it.runIf(process.platform !== 'win32')('writes its files 0600 in a 0700 folder', () => {
     seen.noteRefused(S, { host: 'a.example.com' }, 'not-allowed')

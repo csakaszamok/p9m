@@ -51,8 +51,8 @@ export function ensureKeyPair(): KeyPair {
 
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
 
-// Initialize at module load so the cert file is ready before the registry container starts
-try { ensureKeyPair() } catch (err) { console.error('[registry-auth] init error:', err) }
+// The web makes the key pair at its start (server.ts), before the registry container starts: not at import, which the
+// executor does too (hashPassword) without access to data/
 function base32Encode(buf: Buffer): string {
   let result = ''
   let bits = 0

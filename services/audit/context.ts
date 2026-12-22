@@ -1,8 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomUUID } from 'node:crypto'
 import type { Actor, Target } from './event'
 import { requestAddress } from '../clientIp'
 
-export interface AuditRequestContext { ip: string | null; channel: 'api' | 'mcp' }
+/** requestId: one per request, in every audit event it causes, the executor's too (X-P9m-Request) */
+export interface AuditRequestContext { ip: string | null; channel: 'api' | 'mcp'; requestId?: string }
 /** What one audited call's handler adds to its event. */
 export interface AuditScratch { detail: Record<string, unknown>; actor?: Actor; target?: Target; skip?: true; action?: string }
 
@@ -11,7 +13,7 @@ const requests = new AsyncLocalStorage<AuditRequestContext>()
 const calls = new AsyncLocalStorage<AuditScratch>()
 
 export function runWithAuditContext<T>(ctx: AuditRequestContext, fn: () => T): T {
-  return requests.run({ ip: ctx.ip, channel: ctx.channel }, fn)
+  return requests.run({ ip: ctx.ip, channel: ctx.channel, requestId: ctx.requestId ?? randomUUID() }, fn)
 }
 
 export function auditContext(): AuditRequestContext | undefined {

@@ -1,4 +1,5 @@
 import fs from 'fs'
+import path from 'path'
 import yaml from 'js-yaml'
 import { composeCreate, composeUp } from './compose'
 import { getSandboxState } from './docker'
@@ -148,9 +149,10 @@ export async function migrateSandboxImage(flatDir?: string, allImages: Record<st
           // The sandbox container is new: Sablier has no session for it, and the old session of its frps and socat
           // runs out and stops them while it keeps running, out of reach (no router) and never asleep. A session
           // opened now covers the whole group, as after any other start.
-          const { markWoken, primeSablierSession } = await import('./wake')
+          const { markWoken } = await import('./executor/busy')
           markWoken(name)
-          primeSablierSession(name, 150).catch(() => {})
+          // A new run: the web opens its session from its event
+          ;(await import('./executor/events')).announceStarted(name, path.dirname(composePath))
         } else await composeCreate(composePath)
       }
       migrated.push(name)

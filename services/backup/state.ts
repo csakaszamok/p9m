@@ -1,4 +1,5 @@
 import fs from 'fs'
+import { executorFile } from '../dataPaths'
 import crypto from 'node:crypto'
 import { readSandboxFile } from '../sandboxFs'
 import { sandboxDir } from '../sandboxPaths'
@@ -115,7 +116,7 @@ export function newBackupState(schedule: Schedule, now = new Date()): BackupStat
 /** A sandbox Purgatorium deleted and whose backups are still kept. */
 export interface DeletedSandbox { backupId: string; name: string; owner: string; runtime: string; deletedAt: string; backups: BackupEntry[]; lastRestore?: RestoreResult }
 
-export const deletedFile = () => process.env.BACKUPS_DELETED_FILE ?? '/app/data/backups-deleted.json'
+export const deletedFile = () => process.env.BACKUPS_DELETED_FILE ?? executorFile('backups-deleted.json')
 
 /** A damaged file is an error: taken for none, the next deletion would overwrite it. */
 export function deletedSandboxes(): DeletedSandbox[] {
@@ -125,6 +126,6 @@ export function deletedSandboxes(): DeletedSandbox[] {
     return list
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
-    throw new Error(`data/backups-deleted.json cannot be read: ${err instanceof Error ? err.message : err}`)
+    throw new Error(`data/executor/backups-deleted.json cannot be read: ${err instanceof Error ? err.message : err}`)
   }
 }

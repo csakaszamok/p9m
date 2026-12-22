@@ -1,17 +1,17 @@
-import { systemCaller } from '../executor'
 import fs from 'fs'
 import { getSandboxState, type SandboxMeta, type SandboxState } from '../docker'
 import { formatDuration } from '../duration'
 import { HeldError, holdIn, holdOf, resumingIn, resumingOf, type Hold } from '../hold'
 import { failHold, holdSandbox, ranSinceHeld, releaseHold, resumeDone, wakeAfterHold } from '../holdWrite'
 import { parseComposeText } from '../composeCache'
+import { composeStop } from '../compose'
 import { listProjectVolumes } from '../project'
-import { keepPlace } from '../quota'
+import { keepPlace } from '../wakingMarks'
 import { isRemoving, refuseIfRemoving } from '../removing'
 import { limitsOf } from '../resourceSettings'
-import { sandboxService } from '../sandbox'
+import { sandboxStates } from '../executor/list'
 import { sandboxOps } from '../executor/sandboxOps'
-import { removeDynamicConfig, withoutProbes } from '../sleepSession'
+import { QUIET_WAIT_MS, QuietTimeoutError, waitQuiet } from './quiet'
 import { writeSandboxFileAtomic } from '../sandboxFs'
 import { listSandboxDirs, ownerOfCompose, sandboxDir } from '../sandboxPaths'
 import { sleepSettingsOf } from '../sleepSettings'
@@ -34,8 +34,8 @@ export interface RunDeps {
   /** Its container; null without one */
   state: (name: string) => Promise<Pick<SandboxState, 'status' | 'startedAt'> | null>
   volumes: (name: string) => Promise<string[]>
-  /** For the hold of that time (Hold.since) */
-  stop: (name: string, heldSince: string) => Promise<void>
+  /** For the hold of that time (Hold.since); one that ran is not stopped after stopBefore (TooLateError) */
+  stop: (name: string, heldSince: string, stopBefore?: Date) => Promise<void>
   /** kept: past the limits, since its place was kept; otherwise within them */
   resume: (name: string, kept: boolean) => Promise<void>
 }
@@ -54,13 +54,25 @@ const CLEANUP_RETRY_MS = 60_000
 // setTimeout fires at once for a longer time
 const MAX_TIMER_MS = 2 ** 31 - 1
 
-const resumeSandbox: RunDeps['resume'] = (name, kept) => kept ? sandboxService.resumeSandbox(systemCaller('backup'), name) : sandboxService.startSandbox(systemCaller('backup'), name).then(() => {})
+/** Its start announces itself: the web opens its session from that (services/executorEvents.ts) */
+const resumeSandbox: RunDeps['resume'] = async (name, kept) => {
+  if (kept) await sandboxOps.resumeSandbox(name)
+  else await sandboxOps.startSandbox(name)
+}
 
-/** Stopped for its hold: not on purpose, so without what a Stop leaves */
-export const stopHeld: RunDeps['stop'] = async (name, heldSince) => {
-  if (heldSince === undefined) return sandboxService.stopSandbox(systemCaller('backup'), name)
-  await withoutProbes(name, () => sandboxOps.stopSandbox(name, heldSince))
-  removeDynamicConfig(name)
+/** Stopped for its hold: not on purpose, so without what a Stop leaves. Only once the web has stopped its session probes
+ * (quiet.ts); its route goes after the stop's event, its probes come back with the hold's end */
+export const stopHeld: RunDeps['stop'] = async (name, heldSince, stopBefore) => {
+  // Not (or no longer) this hold: the stop of that hold does nothing, and says so
+  const mine = () => holdOf(name)?.since === heldSince
+  if (mine()) {
+    // A running one's stop has a window: the wait for quiet ends with it, and it is looked at again after the wait
+    const until = holdOf(name)?.wasRunning ? stopBefore?.getTime() : undefined
+    const quiet = await waitQuiet(name, heldSince, until === undefined ? QUIET_WAIT_MS : Math.max(0, Math.min(QUIET_WAIT_MS, until - Date.now())))
+    if (mine() && until !== undefined && Date.now() > until) throw new TooLateError('It could not be stopped in time: the web did not stop its session probes before the end of its window')
+    if (!quiet && mine()) throw new QuietTimeoutError(name)
+  }
+  await sandboxOps.stopSandbox(name, heldSince)
 }
 
 export function withDefaults(deps: Partial<RunDeps>): RunDeps {
@@ -69,7 +81,7 @@ export function withDefaults(deps: Partial<RunDeps>): RunDeps {
   return {
     config,
     restic: deps.restic ?? restic(config),
-    sandbox: deps.sandbox ?? (async name => (await sandboxService.listSandboxStates(systemCaller('backup'))).find(s => s.name === name)),
+    sandbox: deps.sandbox ?? (async name => (await sandboxStates()).find(s => s.name === name)),
     state: deps.state ?? getSandboxState,
     volumes: deps.volumes ?? listProjectVolumes,
     stop: deps.stop ?? stopHeld,
@@ -77,16 +89,16 @@ export function withDefaults(deps: Partial<RunDeps>): RunDeps {
   }
 }
 
+export { QuietTimeoutError }
 export const textOf = (err: unknown) => err instanceof Error ? err.message : String(err)
 const pause = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
-/** Something else is done with the sandbox: no failed backup. */
-export class BusyError extends Error {}
+// BusyError (something else is done with it) and TooLateError (it runs, its time to stop has passed): in errors.ts
+export { BusyError, TooLateError } from './errors'
+import { BusyError, TooLateError } from './errors'
 /** Whether that is what err says. */
 export const isBusy = (name: string, err: unknown): boolean => err instanceof BusyError || err instanceof HeldError || isRemoving(name)
 
-/** It runs, and the time to stop it has passed. */
-export class TooLateError extends Error {}
 
 // ---- One at a time per sandbox
 
@@ -254,6 +266,8 @@ export async function stoppedBackup(name: string, opts: { safety?: boolean; keep
 export async function backUpStopped(name: string, opts: { safety?: boolean; keepHeld?: boolean; slot?: Date; stopBefore?: Date }, job: Job, d: RunDeps): Promise<BackupEntry> {
   const signal = job.abort.signal
   const state = stateToBackUp(name), { backupId } = state
+  // Put back when the backup is put off (QuietTimeoutError): that slot is not dealt with yet
+  const handledBefore = state.handledSlot
   const dealtWith = opts.slot && { handledSlot: opts.slot.toISOString() }
   let box: Box, hold: Hold
   const slow = setTimeout(() => job.abort.abort(new Error(`The storage or Docker did not answer within ${formatDuration(PREPARE_LIMIT_MS)}`)), PREPARE_LIMIT_MS)
@@ -284,7 +298,7 @@ export async function backUpStopped(name: string, opts: { safety?: boolean; keep
   let entry: BackupEntry | null = null
   let failure: unknown
   try {
-    const id = await backUpHeld(name, opts.safety ? 'safety' : 'backup', box, state, held, d, signal)
+    const id = await backUpHeld(name, opts.safety ? 'safety' : 'backup', box, state, held, d, signal, opts.stopBefore)
     const now = Date.now()
     const made: BackupEntry = { id, at: new Date(now).toISOString(), stoppedMs: null, ...(opts.safety ? { safetyUntil: new Date(now + SAFETY_MS).toISOString() } : {}) }
     // Before it is started: a Purgatorium that stops then would not know of it
@@ -299,13 +313,23 @@ export async function backUpStopped(name: string, opts: { safety?: boolean; keep
     return entry
   }
 
-  const stuck = await bringBack(name, box.owner, held, job, d)
+  // Put off or too late before its stop: it runs as it did, nothing to start again unless someone visited it
+  const neverStopped = !entry && (failure instanceof QuietTimeoutError || failure instanceof TooLateError)
+  const stuck = await bringBack(name, box.owner, neverStopped ? { ran: false } : held, job, d)
   const notStarted = stuck && `The sandbox did not start again: ${stuck}`
   if (notStarted) console.error(`[backup] ${name}: ${notStarted}`)
   if (entry) {
     const made: BackupEntry = entry = { ...entry, stoppedMs: held.ran && !stuck && !job.cancelled ? Date.now() - since : null }
     console.log(`[backup] ${name}: backed up${made.stoppedMs === null ? '' : `, stopped for ${Math.round(made.stoppedMs / 1000)} s`}`)
     note(name, backupId, s => ({ ...addUnwanted(s, held.unwanted), last: ended('ok', notStarted ?? undefined), backups: s.backups.map(b => b.id === made.id ? made : b) }))
+  } else if (failure instanceof QuietTimeoutError) {
+    // Put off, neither made nor failed: nothing was stopped
+    console.warn(`[backup] ${failure.message}`)
+    note(name, backupId, s => ({ ...addUnwanted(s, held.unwanted), ...(dealtWith ? { handledSlot: handledBefore } : {}) }))
+  } else if (failure instanceof TooLateError) {
+    // Nothing was stopped; the scheduler notes the slot as missed
+    console.warn(`[backup] ${name}: ${failure.message}`)
+    if (held.unwanted.length) note(name, backupId, s => addUnwanted(s, held.unwanted))
   } else {
     console.error(`[backup] ${name}: failed:`, textOf(failure))
     note(name, backupId, s => ({ ...addUnwanted(s, held.unwanted), last: ended('failed', [textOf(failure), notStarted].filter(Boolean).join('. ')) }))
@@ -327,7 +351,7 @@ interface Held {
 
 /** Stops the held sandbox and backs it up; once more if it was started meanwhile (Sablier does, for a visit that comes
  * before Traefik has dropped its router). The backup's id. */
-async function backUpHeld(name: string, kind: 'backup' | 'safety', box: Box, state: BackupState, held: Held, d: RunDeps, signal: AbortSignal): Promise<string> {
+async function backUpHeld(name: string, kind: 'backup' | 'safety', box: Box, state: BackupState, held: Held, d: RunDeps, signal: AbortSignal, stopBefore?: Date): Promise<string> {
   let last = box.container
   const look = async (state = orAbort(d.state(name), signal, GRACE_MS)) => {
     const now = await state
@@ -342,7 +366,7 @@ async function backUpHeld(name: string, kind: 'backup' | 'safety', box: Box, sta
   for (let attempt = 1; attempt <= 2; attempt++) {
     signal.throwIfAborted()
     // Also one that is asleep: the stop waits for a start under way
-    const stop = d.stop(name, held.since)
+    const stop = d.stop(name, held.since, stopBefore)
     try { await orAbort(stop, signal, GRACE_MS) } catch (err) {
       if (err === signal.reason) held.lateStop = stop
       await look(within(d.state(name), GRACE_MS)).catch(() => {}) // that start may have come through
@@ -456,14 +480,21 @@ const NO_STORAGE: BackupConfig = { repository: '', password: '', minIntervalMs: 
  */
 export async function recoverBackups(
   migrate: () => Promise<unknown>,
-  deps: { config?: BackupConfig | null; restic?: Pick<Restic, 'cleanUp'>; resume?: RunDeps['resume'] } = {},
+  deps: { config?: BackupConfig | null; restic?: Pick<Restic, 'cleanUp'>; resume?: RunDeps['resume']; settle?: (name: string) => Promise<void> } = {},
 ): Promise<void> {
   const config = deps.config === undefined ? backupConfig() : deps.config
   const left = heldSandboxes()
   if (!config && !left.length) { await migrate(); return }
   // A container that cannot be removed (restic on a dead NFS) keeps no sandbox down: a backup only reads its data
   try { await within(cleanUp(deps.restic ?? restic(config ?? NO_STORAGE)), CLEANUP_LIMIT_MS) } catch (err) { cleanUpFailed(err) }
+  const forBackup = new Set(left.filter(name => { try { return holdOf(name)?.reason === 'backup' } catch { return false } }))
   const start = (await recoverHolds(left)).map(name => ({ name, since: resumingOf(name)?.since }))
+  // Docker goes on with a stop the killed Purgatorium asked for (its backup's): a start meanwhile finds the sandbox's
+  // container still running and starts only the rest, and the container then stops, for good. Stopped first, to the end
+  const settle = deps.settle ?? settleStop
+  await Promise.all(start.filter(s => forBackup.has(s.name)).map(async ({ name }) => {
+    try { await within(settle(name), CLEANUP_LIMIT_MS) } catch (err) { console.warn(`[backup] ${name}: stopping it before its start again: ${textOf(err)}`) }
+  }))
   await migrate()
   await Promise.all(start.map(async ({ name, since }) => {
     const stuck = await startReleased(name, ownerOf(name), true, since, deps.resume ?? resumeSandbox)
@@ -472,6 +503,12 @@ export async function recoverBackups(
     const state = (() => { try { return backupState(name) } catch { return null } })()
     if (state) note(name, state.backupId, s => ({ ...s, last: ended(s.last?.result === 'ok' ? 'ok' : 'failed', [s.last?.message, `The sandbox did not start again: ${stuck}`].filter(Boolean).join('. ')) }))
   }))
+}
+
+/** Ends a stop that may still be under way: compose's stop waits for it (or stops what still runs). */
+async function settleStop(name: string): Promise<void> {
+  const dir = sandboxDir(name)
+  if (dir) await composeStop(`${dir}/docker-compose.yml`)
 }
 
 const cleanUpFailed = (err: unknown) => console.warn(`[backup] cleaning up after an earlier Purgatorium: ${textOf(err)}`)

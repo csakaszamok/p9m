@@ -18,7 +18,7 @@ describe('the in-process executor', () => {
     const stop = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(err)
     const e = createInProcessExecutor({ 'sandbox.stop': stop })
     await expect(e.call(admin, 'sandbox.stop', { name: 'p9m-a' })).resolves.toBeUndefined()
-    expect(stop).toHaveBeenCalledWith(admin, { name: 'p9m-a' })
+    expect(stop).toHaveBeenCalledWith(admin, { name: 'p9m-a' }, undefined)
     await expect(e.call(admin, 'sandbox.stop', { name: 'p9m-a' })).rejects.toBe(err)
   })
   it('does not begin what was given up already', async () => {
@@ -51,7 +51,7 @@ const ALL_OPS = [
   'sandbox.stats',
   'sandbox.usage',
   'sandbox.disk',
-  'sandbox.lastPrune',
+  'sandbox.lastPrune', 'sandbox.remember',
   'sandbox.start',
   'sandbox.wake',
   'sandbox.wakeEnded',
@@ -102,6 +102,13 @@ const ALL_OPS = [
   'backup.setSchedule',
   'backup.run',
   'backup.restore',
+  'events.drain',
+  'sandbox.removalDone', 'sandbox.removalPending',
+  'sandbox.quiet',
+  'backup.restoreJob',
+  'backup.restoreCreated',
+  'backup.restoreCommit',
+  'backup.restoreAbandon',
   'audit.drain', 'audit.event',
 ] as const satisfies readonly OpName[]
 type Missing = Exclude<OpName, typeof ALL_OPS[number]>

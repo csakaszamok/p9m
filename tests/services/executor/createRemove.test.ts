@@ -16,6 +16,8 @@ vi.mock('../../../services/egress/seen', () => ({ forget: note('seen') }))
 vi.mock('../../../services/egress/gateways', () => ({ forgetGateways: note('gateways') }))
 vi.mock('../../../services/wakeTimes', () => ({ forgetWakeTimes: note('times'), recordWake: vi.fn() }))
 vi.mock('../../../services/lockWatch', () => ({ lockWatch: { look: vi.fn() } }))
+// What the web knew of it the event worker forgets (tests/services/executorEvents.test.ts); a delete waits for that
+vi.mock('../../../services/executorEvents', () => ({ forgetClock: () => 0, knowIncarnation: vi.fn(), waitForgotten: vi.fn(async (n: string) => { calls.push(`forgotten ${n}`) }) }))
 vi.mock('../../../services/docker', () => ({ listManagedContainers: vi.fn(async () => [{ name: 'p9m-shop', status: 'running', owner: 'a@x' }]), getSandboxState: vi.fn(async () => null) }))
 vi.mock('../../../services/deepSleeping', () => ({ deepSleepingSandboxes: () => [], deepSleepMeta: () => null }))
 let frps: () => Promise<string[]> = async () => ['shop-web.lvh.me']
@@ -27,13 +29,14 @@ vi.mock('../../../services/appLinks', () => ({
 const { sandboxService } = await import('../../../services/sandbox')
 const admin = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
 const ARGS = { rawName: 'shop', owner: 'a@x', innerStack: true, sshKeys: ['ssh-ed25519 AAAA'] }
-const MADE = { name: 'p9m-shop', docker_host: '', ca_cert: '', client_cert: '', client_key: '', registry_url: 'r', registry_username: 'shop', registry_password: 'x', extras: {}, expected: ['shop-web.lvh.me'], tunnel: true }
+const MADE = { name: 'p9m-shop', docker_host: '', ca_cert: '', client_cert: '', client_key: '', registry_url: 'r', registry_username: 'shop', registry_password: 'x', extras: {}, expected: ['shop-web.lvh.me'], tunnel: true, run: { incarnation: 'i1', revision: 'r1' } }
 
 beforeEach(() => {
   calls.length = 0
   frps = async () => ['shop-web.lvh.me']
   tokens.forgetSandbox.mockReset().mockImplementation(note('token'))
-  ops.createSandbox.mockReset().mockResolvedValue(MADE)
+  // A new run each time: a run's session is primed once (primeRun)
+  ops.createSandbox.mockReset().mockImplementation(async () => ({ ...MADE, run: { incarnation: 'i1', revision: `r${Math.random()}` } }))
   ops.noteCreatedIn.mockReset().mockResolvedValue(undefined)
   ops.archiveSandbox.mockReset().mockResolvedValue({ archiveDir: '/opt/archive/a@x/p9m-shop-1', archived: true })
   ops.discardSandbox.mockReset().mockResolvedValue(undefined)
@@ -46,6 +49,7 @@ describe('create', () => {
     expect(r).toMatchObject({ name: 'p9m-shop', tunnel_urls: ['shop-web.lvh.me'], registry_password: 'x' })
     expect(r).not.toHaveProperty('expected')
     expect(r).not.toHaveProperty('tunnel')
+    expect(r).not.toHaveProperty('run')
     expect(calls).toEqual(['gateways', 'session p9m-shop 40'])
     expect(ops.noteCreatedIn).toHaveBeenCalledWith('p9m-shop', expect.any(Number))
   })
@@ -72,8 +76,8 @@ describe('create', () => {
 })
 
 describe('remove', () => {
-  const AFTER = ['seen p9m-shop', 'times p9m-shop', 'gateways', 'token p9m-shop']
-  it('a delete: what the web knew of it goes after it, and the audit log says it was archived', async () => {
+  const AFTER = ['forgotten p9m-shop']
+  it('a delete answers once the web has forgotten it, and the audit log says it was archived', async () => {
     const scratch = { detail: {} }
     expect(await runAuditCall(scratch, () => sandboxService.archiveSandbox(admin, 'p9m-shop'))).toBe('/opt/archive/a@x/p9m-shop-1')
     expect(calls).toEqual(['cancel p9m-shop', 'done p9m-shop', ...AFTER])
@@ -95,7 +99,7 @@ describe('remove', () => {
       expect(scratch.detail).toEqual(detail)
     }
   })
-  it('one made for a restore that failed: gone without an archive, forgotten the same', async () => {
+  it('one made for a restore that failed: gone without an archive, waited for the same', async () => {
     await sandboxService.discardSandbox(admin, 'p9m-shop')
     expect(ops.discardSandbox).toHaveBeenCalledWith('p9m-shop')
     expect(ops.archiveSandbox).not.toHaveBeenCalled()

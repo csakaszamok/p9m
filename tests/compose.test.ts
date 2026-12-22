@@ -23,24 +23,28 @@ describe('docker-compose.yml', () => {
   it('passes the claude-code image setting to Purgatorium (empty: the release image)', () => {
     expect(compose.services.p9m.environment?.P9M_CLAUDE_CODE_IMAGE).toBe('${P9M_CLAUDE_CODE_IMAGE:-}')
   })
-  it('passes the backup settings to Purgatorium, with the credentials folder read-only', () => {
-    const p9m = compose.services.p9m as { environment?: Record<string, string>; volumes?: string[] }
-    const env = p9m.environment ?? {}
+  it('passes the backup settings to the executor only, with the credentials folder read-only', () => {
+    const ex = compose.services['p9m-executor'] as { environment?: Record<string, string>; volumes?: string[] }
+    const env = ex.environment ?? {}
     expect(env.BACKUP_REPOSITORY).toBe('${BACKUP_REPOSITORY:-}')
     expect(env.BACKUP_PASSWORD).toBe('${BACKUP_PASSWORD:-}')
     expect(env.BACKUP_MIN_INTERVAL).toBe('${BACKUP_MIN_INTERVAL:-24h}')
     expect(env.BACKUP_KEEP).toBe('${BACKUP_KEEP:-7}')
     expect(env.BACKUP_KEEP_DELETED).toBe('${BACKUP_KEEP_DELETED:-30d}')
     expect(env.BACKUP_MAX_STOP).toBe('${BACKUP_MAX_STOP:-30m}')
-    expect(p9m.volumes).toContain('./backup:/app/backup:ro')
+    expect(ex.volumes).toContain('./backup:/app/backup:ro')
+    const others = Object.entries(compose.services).filter(([, s]) => 'BACKUP_PASSWORD' in (s.environment ?? {})).map(([name]) => name)
+    expect(others).toEqual(['p9m-executor'])
   })
   // An older docker-compose.yml without them gets the same defaults: services/audit reads them so
-  it('passes the audit log settings to Purgatorium, and to no other service', () => {
+  it('passes the audit log settings to Purgatorium and its executor (its own log; forwarding is the web\'s), and to no other service', () => {
     const env = compose.services.p9m.environment ?? {}
     expect(env.AUDIT_LOG).toBe('${AUDIT_LOG:-on}')
     expect(env.AUDIT_KEEP).toBe('${AUDIT_KEEP:-365d}')
     expect(env.AUDIT_SYSLOG).toBe('${AUDIT_SYSLOG:-}')
-    const others = Object.entries(compose.services).filter(([name]) => name !== 'p9m')
+    const ex = compose.services['p9m-executor'].environment ?? {}
+    expect([ex.AUDIT_LOG, ex.AUDIT_KEEP, ex.AUDIT_DIR, ex.AUDIT_SYSLOG]).toEqual([env.AUDIT_LOG, env.AUDIT_KEEP, '/app/data/executor/audit', undefined])
+    const others = Object.entries(compose.services).filter(([name]) => name !== 'p9m' && name !== 'p9m-executor')
       .filter(([, s]) => Object.keys(s.environment ?? {}).some(k => k.startsWith('AUDIT_')))
       .map(([name]) => name)
     expect(others).toEqual([])
@@ -106,7 +110,7 @@ describe('docker-compose.yml', () => {
       expect(f.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/dockerFilter/main.ts'])
       // Plain node, no tsx: it runs every few seconds on every server, and Traefik's start waits for it
       expect(f.healthcheck?.test).toEqual(['CMD', 'node', 'services/dockerFilter/check.cjs',
-        '/run/docker-filter/traefik/docker.sock', '/run/docker-filter/sablier/docker.sock', '/run/docker-filter/p9m/docker.sock'])
+        '/run/docker-filter/traefik/docker.sock', '/run/docker-filter/sablier/docker.sock', '/run/docker-filter/executor/docker.sock'])
       expect(f.restart).toBe('unless-stopped')
       expect(f.tmpfs).toEqual(['/tmp'])
     })
@@ -128,30 +132,97 @@ describe('docker-compose.yml', () => {
       // Sablier does not reopen its event stream by itself: recreated with the filter, it would no longer hear a stop
       expect((services.sablier.depends_on?.['docker-filter'] as { restart?: boolean }).restart).toBe(true)
     })
-    // Over /run, where /var/run points: the socket is where every Docker client in the image looks for it, so no
-    // call site changes, and an older image works with this file
-    it("Purgatorium gets the filter's socket where the host's was: its own volume over /run, read-only", () => {
-      expect(mounting('docker_filter_p9m:')).toEqual(['docker-filter', 'p9m'])
-      expect(services['docker-filter'].volumes).toContain('docker_filter_p9m:/run/docker-filter/p9m')
-      expect(services.p9m.volumes).toContain('docker_filter_p9m:/run:ro')
-      expect(services.p9m.environment?.DOCKER_HOST).toBeUndefined()
-      expect(Object.keys((compose as unknown as { volumes: Record<string, unknown> }).volumes)).toContain('docker_filter_p9m')
-      expect(services.p9m.depends_on?.['docker-filter']?.condition).toBe('service_healthy')
+    it("only the executor gets Purgatorium's filter socket, read-only, pointed at by DOCKER_HOST; it starts after the filter is healthy", () => {
+      expect(mounting('docker_filter_executor:')).toEqual(['docker-filter', 'p9m-executor'])
+      expect(services['docker-filter'].volumes).toContain('docker_filter_executor:/run/docker-filter/executor')
+      expect(services['p9m-executor'].volumes).toContain('docker_filter_executor:/run/docker-filter:ro')
+      expect(services['p9m-executor'].environment?.DOCKER_HOST).toBe('unix:///run/docker-filter/docker.sock')
+      expect(services['p9m-executor'].depends_on?.['docker-filter']?.condition).toBe('service_healthy')
+      const volumes = Object.keys((compose as unknown as { volumes: Record<string, unknown> }).volumes)
+      expect(volumes).toEqual(expect.arrayContaining(['docker_filter_executor', 'p9m_executor']))
+      expect(volumes).not.toContain('docker_filter_p9m')
     })
     it('the filter sees the sandboxes folder read-only (whose a container is, and no symlink in a bind), and no other folder of the host', () => {
       expect(services['docker-filter'].volumes).toEqual(['/var/run/docker.sock:/var/run/docker.sock',
         'docker_filter_traefik:/run/docker-filter/traefik', 'docker_filter_sablier:/run/docker-filter/sablier',
-        'docker_filter_p9m:/run/docker-filter/p9m', './opt/sandboxes:/opt/sandboxes:ro'])
+        'docker_filter_executor:/run/docker-filter/executor', './opt/sandboxes:/opt/sandboxes:ro'])
     })
-    it('the filter is told what Purgatorium is told about the folders it may mount, and DOCKER_RULES (both hear it: Purgatorium warns when it is not enforce)', () => {
+    it('the filter is told what the executor is told about the folders it may mount, and DOCKER_RULES (both hear it: the executor warns when it is not enforce)', () => {
       const f = services['docker-filter'].environment ?? {}
       expect(f.DOCKER_RULES).toBe('${DOCKER_RULES:-enforce}')
-      expect(services.p9m.environment?.DOCKER_RULES).toBe(f.DOCKER_RULES)
+      expect(services['p9m-executor'].environment?.DOCKER_RULES).toBe(f.DOCKER_RULES)
       for (const key of ['HOST_MOUNT_ROOTS', 'BACKUP_REPOSITORY', 'SANDBOX_SUBNET_POOL', 'HOST_SANDBOXES_DIR']) {
-        expect(f[key], key).toBe(services.p9m.environment?.[key])
+        expect(f[key], key).toBe(services['p9m-executor'].environment?.[key])
       }
       // Nothing else of Purgatorium's settings: no token, no sign-in secret
       expect(Object.keys(f).sort()).toEqual(['BACKUP_REPOSITORY', 'DOCKER_RULES', 'HOST_MOUNT_ROOTS', 'HOST_SANDBOXES_DIR', 'SANDBOX_SUBNET_POOL'])
+    })
+  })
+  describe('the web holds no Docker access (0.24.0)', () => {
+    type Service = { image?: string; volumes?: string[]; network_mode?: string; read_only?: boolean; cap_drop?: string[]; cap_add?: string[]; security_opt?: string[]
+      tmpfs?: string[]; entrypoint?: string[]; environment?: Record<string, string>; depends_on?: Record<string, { condition?: string }>; healthcheck?: { test?: string[]; interval?: string; retries?: number }; restart?: string }
+    const services = compose.services as unknown as Record<string, Service>
+    const web = services.p9m, ex = services['p9m-executor']
+    const mounting = (prefix: string) => Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith(prefix))).sort()
+
+    it('web mounts ./data/executor read-only over its ./data', () => {
+      expect(web.volumes).toEqual(expect.arrayContaining(['./data:/app/data', './data/executor:/app/data/executor:ro']))
+      expect(web.volumes!.indexOf('./data/executor:/app/data/executor:ro')).toBeGreaterThan(web.volumes!.indexOf('./data:/app/data'))
+    })
+    it('the web has no filter socket, no cgroups, no backup credentials, no archive, and the sandboxes only read-only', () => {
+      const v = web.volumes ?? []
+      expect(v.filter(x => x.startsWith('docker_filter_') || x.includes('/sys/fs/cgroup') || x.startsWith('./backup') || x.startsWith('./opt/archive'))).toEqual([])
+      expect(v.filter(x => x.startsWith('./opt/sandboxes'))).toEqual(['./opt/sandboxes:/opt/sandboxes:ro'])
+      expect(web.depends_on?.['p9m-executor']?.condition).toBe('service_healthy')
+      expect(web.depends_on?.['docker-filter']).toBeUndefined()
+    })
+    it("the executor's socket: only the web and the executor mount it, read-only in the web", () => {
+      expect(mounting('p9m_executor:')).toEqual(['p9m', 'p9m-executor'])
+      expect(web.volumes).toContain('p9m_executor:/run/p9m-executor:ro')
+      expect(ex.volumes).toContain('p9m_executor:/run/p9m-executor')
+    })
+    it("the admin scripts' socket: the web listens, only the executor reaches it, read-only there", () => {
+      expect(mounting('p9m_web:')).toEqual(['p9m', 'p9m-executor'])
+      expect(web.volumes).toContain('p9m_web:/run/p9m-web')
+      expect(ex.volumes).toContain('p9m_web:/run/p9m-web:ro')
+      expect(Object.keys((compose as unknown as { volumes: Record<string, unknown> }).volumes)).toContain('p9m_web')
+    })
+    it("the upgrade step: data/ read-only in a one-shot without network, the executor starts after it and never mounts data/", () => {
+      const once = services['p9m-executor-data']
+      expect(once.image).toBe(web.image)
+      expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/executor/moveData.ts'])
+      expect(once.volumes).toEqual(['./data:/app/legacy-data:ro', './data/executor:/app/data/executor'])
+      expect(once.environment).toEqual({ LEGACY_DATA_DIR: '/app/legacy-data' })
+      expect([once.network_mode, once.read_only, once.restart]).toEqual(['none', true, 'no'])
+      expect(once.cap_drop).toEqual(['ALL'])
+      expect(ex.depends_on?.['p9m-executor-data']?.condition).toBe('service_completed_successfully')
+      expect((ex.volumes ?? []).filter(v => v.startsWith('./data:') || v.startsWith('./data/:'))).toEqual([])
+      expect(mounting('./data:')).not.toContain('p9m-executor')
+    })
+    it('the executor: the release image, no network, read-only root, three file capabilities, healthy once its socket answers', () => {
+      expect(ex.image).toBe(web.image)
+      expect(ex.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/executor/run.ts'])
+      expect(ex.network_mode).toBe('none')
+      expect(ex.read_only).toBe(true)
+      expect(ex.tmpfs).toEqual(['/tmp'])
+      expect(ex.cap_drop).toEqual(['ALL'])
+      expect(ex.cap_add).toEqual(['CHOWN', 'DAC_OVERRIDE', 'FOWNER'])
+      expect(ex.security_opt).toContain('no-new-privileges:true')
+      expect(ex.healthcheck?.test).toEqual(['CMD', 'node', 'services/dockerFilter/check.cjs', '/run/p9m-executor/executor.sock'])
+      expect([ex.healthcheck?.interval, ex.healthcheck?.retries]).toEqual(['2s', 60])
+      expect(ex.restart).toBe('unless-stopped')
+      expect(ex.volumes).toEqual(expect.arrayContaining(['./opt/sandboxes:/opt/sandboxes', './opt/archive:/opt/archive', './data/executor:/app/data/executor',
+        './backup:/app/backup:ro', '/sys/fs/cgroup:/host/sys/fs/cgroup:ro']))
+    })
+    it("the secrets are split: the web's never reach the executor; the backup password only the executor has", () => {
+      const env = ex.environment ?? {}
+      for (const k of ['ADMIN_TOKEN', 'SESSION_SECRET', 'ADMIN_PASSWORD', 'OIDC_CLIENT_SECRET', 'APP_ACCESS_SECRET', 'AUDIT_SYSLOG']) expect(env[k], k).toBeUndefined()
+      expect(web.environment?.BACKUP_PASSWORD).toBeUndefined()
+      expect(env.BACKUP_PASSWORD).toBe('${BACKUP_PASSWORD:-}')
+    })
+    it('what both have, they have alike', () => {
+      const w = web.environment ?? {}, e = ex.environment ?? {}
+      for (const k of Object.keys(e).filter(k => k in w)) expect(e[k], k).toBe(w[k])
     })
   })
 })

@@ -1,12 +1,15 @@
 import { appsDomain } from "./services/domains";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { startAudit } from "./services/audit";
+// The web forwards every audit event to AUDIT_SYSLOG (the executor has no network)
+import "./services/audit/forward";
 import { startDeepSleepScheduler } from "./services/deepSleep";
 import { startAccessRefresher } from "./services/appAccess/traefik";
 import { internalOnly, internalListenAddress, INTERNAL_NETWORK, INTERNAL_PORT } from "./services/appAccess/internal";
 import { errorPage, ERROR_PAGE_PATH } from "./services/errorPage";
 import { startSessionWatch } from "./services/sessionWatch";
 import { startLockWatch } from "./services/lockWatch";
+import { startExecutorEvents } from "./services/executorEvents";
 import { startTrafficKeepAlive } from "./services/trafficKeepAlive";
 import { openSignInWarning } from "./services/allowlist";
 import { requestPath } from "./services/requestPath";
@@ -14,7 +17,7 @@ import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, auditW
 import { egressActive, gatewayAddresses } from "./services/egress/gateways";
 import { expireEntries } from "./services/egress/actions";
 import { pingSyncAll } from "./services/egress/ping";
-import { startEgressServer } from "./services/egress/server";
+import { startEgressServer, announceToExecutor } from "./services/egress/server";
 import { flushSeen } from "./services/egress/seen";
 import { syncTlsConfig } from "./services/tlsConfig";
 import { raiseConnectTimeout } from "./services/outboundNet";
@@ -44,6 +47,13 @@ import { resumeScans } from "./services/registryScans";
 import { notifySecret } from "./services/notifySecret";
 import { resourceDefaults } from "./services/resources";
 import { subnetPool } from "./services/subnetPool";
+import { startScriptSocket } from "./services/scriptSocket";
+import { initExecutor, executor, serverWarnings } from "./services/executor/index";
+import { startExecutorDrain } from "./services/executor/drain";
+
+// Which executor: the p9m-executor container's socket, or with an old docker-compose.yml this process (loudly).
+// Settled before anything else: a call made meanwhile waits for it. No executor at all: exit, the container restarts.
+const executorKind = initExecutor().catch(err => { console.error("[executor]", err instanceof Error ? err.message : err); process.exit(1); });
 
 // Supports both old-style handler.ts (handle(req,res)) and
 // new-style METHOD.ts (default(req: Request): Promise<Response>)
@@ -322,6 +332,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
 startTraefikWatch();
 const server = createServer((req, res) => handle(req, res, false));
 server.listen(3000, () => console.log("Listening on :3000"));
+// The admin scripts, from p9m-executor (no network there): the routes they use, as the admin (services/scriptSocket.ts)
+void startScriptSocket(handle).catch(err => console.error("[scripts] socket failed:", err instanceof Error ? err.message : err));
 // Only for Traefik on the internal network (not published, not on traefik-net with the sandboxes' frps and socat): app access
 internalListenAddress().then(addr => {
   if (!addr) console.warn(`[internal] WARNING: not on the ${INTERNAL_NETWORK} network: port ${INTERNAL_PORT} listens on every address, so a sandbox can read every sandbox's name and its apps' access levels. Use the docker-compose.yml of this release.`);
@@ -365,6 +377,9 @@ startAccessRefresher();
 startSessionWatch();
 // A locked sandbox that fell asleep: its containers go, so that nothing starts it
 startLockWatch();
+
+// What the web does after the executor's work: sessions, routes (services/executorEvents.ts)
+startExecutorEvents();
 // The topbar's GitHub star and fork counts: fetched now, so the first page has them
 repoInfo();
 // OIDC with no OIDC_ALLOWED_DOMAINS / OIDC_ALLOWED_EMAILS (only with OIDC_ALLOW_ANYONE=true): anyone with an account at the provider gets in
@@ -386,8 +401,20 @@ setInterval(() => { if (egressActive() && !pingRound) pingRound = pingSyncAll().
 // Entries allowed for an hour, when it is over: their addresses wait again
 setInterval(() => { if (egressActive()) void expireEntries(); }, 20_000).unref();
 for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => { try { flushSeen(); } finally { process.exit(0); } });
-// The executor's own work: samplers, the registry's clean-up, the migrations (once the firewall has its answer) and backups
-startExecutorBackground({ egressReady });
+void executorKind.then(kind => {
+  if (kind === "socket") {
+    // Its events, in this log too (the Audit page, AUDIT_SYSLOG); its background work is its own. Each new start of it
+    // (an executor restarted alone) is told the ranges and the firewall's status again: its background work waits for them
+    startExecutorDrain(executor(), { onBoot: async () => { await egressReady; await announceToExecutor(); } });
+    return;
+  }
+  // An old docker-compose.yml: the executor's own work here, as before: samplers, the registry's clean-up, the
+  // migrations (once the firewall has its answer) and backups
+  const say = () => { for (const w of serverWarnings()) console.warn(w); };
+  say();
+  setInterval(say, 3_600_000).unref();
+  startExecutorBackground({ egressReady });
+});
 // The audit log opens at once: it needs nothing the migrations touch
 startAudit();
 for (const warning of [...insecureConfigWarnings(process.env), ...hostMountWarnings(process.env), ...auditWarnings(process.env)]) console.warn(warning);

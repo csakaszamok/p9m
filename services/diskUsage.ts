@@ -1,4 +1,5 @@
 import fs from 'fs'
+import { executorFile } from './dataPaths'
 import yaml from 'js-yaml'
 import { parseMemory } from './resources'
 import { writeFileAtomic } from './atomicWrite'
@@ -23,7 +24,7 @@ export interface DiskInfo { limit: number; used: number | null; parts: Record<st
 export interface Measured { used: number; parts?: Record<string, number>; at: string; running: boolean }
 
 function file(): string {
-  return process.env.DISK_USAGE_FILE ?? '/app/data/disk-usage.json'
+  return process.env.DISK_USAGE_FILE ?? executorFile('disk-usage.json')
 }
 
 let cache: Map<string, Measured> | null = null

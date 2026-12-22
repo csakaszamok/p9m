@@ -20,6 +20,8 @@ export interface Hold {
   /** Of a restore: the backup of what the sandbox held before it. Without one nothing in it is emptied. NOTHING_HELD: it
    * held nothing to keep (a sandbox brought back on a new server whose restore failed: scripts/restore-backups.mjs) */
   safety?: string
+  /** Of a restore as new: the job (services/backup/restoreJobs.ts) the web made it for; held from its first moment */
+  restoreJob?: string
   /** No hold any more: it is over, and the sandbox is still to be started again (releaseHold) */
   resuming?: true
   /** Of a restore: the sandbox was made anew from its backup by scripts/restore-backups.mjs */

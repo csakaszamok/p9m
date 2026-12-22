@@ -1,4 +1,3 @@
-import { systemCaller } from './executor'
 import { selfContainerId } from './selfContainer'
 import { measureBinds } from './dataVolumes'
 import { holdOf } from './hold'
@@ -140,8 +139,8 @@ export function startDiskSampler(): void {
   const tick = () => {
     if (busy) return
     busy = true
-    Promise.all([import('./sandbox'), import('./executor/busy')])
-      .then(([{ sandboxService }, { changing }]) => measureOnce({ list: () => sandboxService.listSandboxStates(systemCaller('disk')), measure: measureVolumes, layers: containerLayers, busy: changing }))
+    Promise.all([import('./executor/list'), import('./executor/busy')])
+      .then(([{ sandboxStates }, { changing }]) => measureOnce({ list: sandboxStates, measure: measureVolumes, layers: containerLayers, busy: changing }))
       .catch(err => console.error('[disk]', err instanceof Error ? err.message : err))
       .finally(() => { busy = false })
   }

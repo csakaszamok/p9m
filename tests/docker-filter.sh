@@ -5,11 +5,11 @@
 #   - through Traefik's socket, creating a container, reading its files or its logs is refused, and a container's
 #     details come without its environment (Purgatorium's holds ADMIN_TOKEN);
 #   - an exec's command line is not in the event stream;
-#   - from inside the Purgatorium container: a privileged container, a bind of / or of the Docker socket, the host's
+#   - from inside the executor's container (p9m-executor, the one that reaches Docker since 0.24.0): a privileged container, a bind of / or of the Docker socket, the host's
 #     pid namespace, a capability, a container that is not a sandbox's or a helper, a second spelling of HostConfig, and
 #     anything done to Traefik's container are refused; a plain helper is not;
 #   - DOCKER_RULES=report lets a call through and logs it, off lets it through without a word (.env is changed for it
-#     and put back, Purgatorium and the filter recreated);
+#     and put back, the executor and the filter recreated);
 #   - with the filter recreated under them, Traefik and Sablier carry on: a sandbox sleeps and wakes (sablier-wake.sh).
 #
 # Run it from the stack's folder (where docker compose finds the stack), after the other scripts.
@@ -31,6 +31,8 @@ p9m_id=$(docker compose ps -q p9m)
 [ -n "$p9m_id" ] || fail "no p9m container: run this where docker compose finds the stack"
 image=$(docker inspect --format '{{.Config.Image}}' "$p9m_id")
 project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$p9m_id")
+executor_id=$(docker compose ps -q p9m-executor)
+[ -n "$executor_id" ] || fail "no p9m-executor container: the docker-compose.yml of 0.24.0 or later runs one"
 filter_log() { docker compose logs --no-color --no-log-prefix docker-filter 2>/dev/null; }
 # has <text> <pattern>: the text in a variable, never a pipe into grep -q (it leaves at the first match, and with
 # pipefail the writer's broken pipe would fail the check)
@@ -51,14 +53,15 @@ via() {
     req.end()' "$2" "$3"
 }
 status_of() { head -1 <<<"$1"; }
-# as_p9m <METHOD> <path> [json body]: the call from inside the Purgatorium container, on the socket its Docker clients
-# use. Prints the status, then the body.
+# as_p9m <METHOD> <path> [json body]: the call from inside the executor's container, on the socket its Docker clients
+# use (DOCKER_HOST). Prints the status, then the body.
 as_p9m() {
-  docker compose exec -T p9m node -e '
+  docker compose exec -T p9m-executor node -e '
     const http = require("http")
     const [method, path, body] = process.argv.slice(1)
     const headers = body ? { "content-type": "application/json", "content-length": Buffer.byteLength(body) } : {}
-    const req = http.request({ socketPath: "/var/run/docker.sock", method, path, headers }, res => {
+    const socketPath = (process.env.DOCKER_HOST || "unix:///var/run/docker.sock").replace(/^unix:\/\//, "")
+    const req = http.request({ socketPath, method, path, headers }, res => {
       let text = ""
       res.on("data", c => { text += c })
       res.on("end", () => { console.log(res.statusCode); console.log(text) })
@@ -84,14 +87,18 @@ refused() { # refused <client> <METHOD> <path> <what>
 echo ""
 echo "=== Docker filter integration test ==="
 
-# ── 1. No socket in Traefik, Sablier and Purgatorium ─────────────────────────
-for svc in traefik sablier p9m; do
+# ── 1. No socket in Traefik, Sablier, the web and the executor ───────────────
+for svc in traefik sablier p9m p9m-executor; do
   id=$(docker compose ps -q "$svc")
   [ -n "$id" ] || fail "no $svc container"
   mounts=$(docker inspect --format '{{range .Mounts}}{{println .Source}}{{end}}' "$id")
   if has "$mounts" 'docker\.sock$'; then fail "$svc mounts the Docker socket"; fi
   pass "$svc does not mount the Docker socket"
 done
+# The web reaches no Docker at all: no filter socket either
+web_mounts=$(docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$p9m_id")
+if has "$web_mounts" '^/run/docker-filter'; then fail "the web mounts a docker-filter socket"; fi
+pass "the web mounts no docker-filter socket"
 [ "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$(docker compose ps -q docker-filter)")" = none ] \
   && pass "docker-filter has no network" || fail "docker-filter has a network"
 
@@ -156,6 +163,7 @@ p9m_refused "the host's network" POST /containers/create "$(helper '{"NetworkMod
 p9m_refused "a capability" POST /containers/create "$(helper '{"CapAdd":["SYS_ADMIN"]}')"
 p9m_refused "a device" POST /containers/create "$(helper '{"Devices":[{"PathOnHost":"/dev/sda","PathInContainer":"/dev/sda","CgroupPermissions":"rwm"}]}')"
 p9m_refused "another container's volumes" POST /containers/create "$(helper "{\"VolumesFrom\":[\"$p9m_id\"]}")"
+p9m_refused "the executor's own volumes" POST /containers/create "$(helper "{\"VolumesFrom\":[\"$executor_id\"]}")"
 p9m_refused "a second spelling of HostConfig" POST /containers/create "$(helper '{}' ',"hostconfig":{"Privileged":true}')"
 p9m_refused "a field the rules do not know" POST /containers/create "$(helper '{"NoSuchField":"x"}')"
 p9m_refused "a container that is nobody's" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"]}"
@@ -199,8 +207,8 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
     info "DOCKER_RULES=$mode"
     cp "$env_save" .env
     printf '\nDOCKER_RULES=%s\n' "$mode" >> .env
-    docker compose up -d --wait docker-filter p9m >/dev/null 2>&1 \
-      || { docker compose logs --no-color --tail=50 docker-filter p9m; fail "the stack did not come back healthy with DOCKER_RULES=$mode"; }
+    docker compose up -d --wait docker-filter p9m-executor p9m >/dev/null 2>&1 \
+      || { docker compose logs --no-color --tail=50 docker-filter p9m-executor p9m; fail "the stack did not come back healthy with DOCKER_RULES=$mode"; }
     # A call the rules refuse and that changes nothing: the list of images
     out=$(as_p9m GET /images/json)
     [ "$(status_of "$out")" = 200 ] || fail "DOCKER_RULES=$mode: a call the rules refuse did not pass: ${out:0:300}"
@@ -210,14 +218,18 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
       has "$log" 'would refuse p9m GET /images/json' || fail "DOCKER_RULES=report: the call that passed is not in the filter's log"
     elif has "$log" 'would refuse'; then fail "DOCKER_RULES=off: the filter still logs what it would refuse"
     fi
-    wait_log=$(docker compose logs --no-color --no-log-prefix p9m 2>/dev/null)
-    has "$wait_log" "DOCKER_RULES=$mode: docker-filter" || fail "DOCKER_RULES=$mode: Purgatorium does not warn about it at start"
+    # The executor warns (services/executor/background.ts); it may still be starting its background work
+    for _ in $(seq 30); do
+      wait_log=$(docker compose logs --no-color --no-log-prefix p9m-executor 2>/dev/null)
+      has "$wait_log" "DOCKER_RULES=$mode: docker-filter" && break; sleep 2
+    done
+    has "$wait_log" "DOCKER_RULES=$mode: docker-filter" || fail "DOCKER_RULES=$mode: the executor does not warn about it at start"
     pass "DOCKER_RULES=$mode: the call passes, $([ "$mode" = report ] && echo 'the filter logs it' || echo 'the filter logs nothing'), Purgatorium warns at start"
   done
   put_env_back
   trap - EXIT
-  docker compose up -d --wait docker-filter p9m >/dev/null 2>&1 \
-    || { docker compose logs --no-color --tail=50 docker-filter p9m; fail "the stack did not come back healthy with .env put back"; }
+  docker compose up -d --wait docker-filter p9m-executor p9m >/dev/null 2>&1 \
+    || { docker compose logs --no-color --tail=50 docker-filter p9m-executor p9m; fail "the stack did not come back healthy with .env put back"; }
   out=$(as_p9m GET /images/json)
   [ "$(status_of "$out")" = 403 ] && pass "with .env put back the rules are enforced again" || fail "with .env put back the call still passes: ${out:0:300}"
 fi

@@ -2,6 +2,7 @@ import { requirePrincipal } from '../../../../../../services/principal'
 import { RefusedError } from '../../../../../../services/backup/access'
 import { refusedAnswer } from '../../../../../../services/backup/answer'
 import type { RestoreWay } from '../../../../../../services/backup/requests'
+import { askRestore } from '../../../../../../services/restoreAsNew'
 import { executor } from '../../../../../../services/executor'
 import { audited } from '../../../../../../services/audit/audited'
 import { addAuditDetail } from '../../../../../../services/audit/context'
@@ -48,7 +49,7 @@ export default audited('POST sandboxes/[name]/backups/[id]/restore', async (req:
     // The sandbox a restore as new makes (data goes into it): the name asked for when it has a valid shape, then the one made
     const asked = way.how === 'restore_as_new' && RAW_NAME.test(way.name.trim()) ? sandboxName(way.name.trim()) : undefined
     addAuditDetail({ how: way.how, as: asked })
-    const { name: made } = await executor().call(p, 'backup.restore', { of: { sandbox: name }, entryId: id, way })
+    const { name: made } = await askRestore(p, { of: { sandbox: name }, entryId: id, way })
     if (way.how === 'restore_as_new') addAuditDetail({ as: made })
     return Response.json({ name: made }, { status: 202 })
   } catch (err) { return refusedAnswer(err, 'POST /sandboxes/:name/backups/:id/restore') }

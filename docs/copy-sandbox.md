@@ -9,18 +9,18 @@ A new sandbox is made for the copy and only its data is replaced, so its name, a
 On the source server, in the folder of Purgatorium's `docker-compose.yml`:
 
 ```bash
-docker compose exec p9m node /app/scripts/clone-sandbox.mjs pack p9m-shop
+docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs pack p9m-shop
 ```
 
 A running sandbox that is [locked](sleep-wake.md#locking-a-sandbox) is not copied: unlock it first.
 
-This writes the copy to `data/copies/<copy>`. For another server, copy that folder to `data/copies/` there, with its files as they are (`scp -rp`, as root). Then, on the server that gets it:
+This writes the copy to `data/executor/copies/<copy>`. For another server, copy that folder to `data/executor/copies/` there, with its files as they are (`scp -rp`, as root). Then, on the server that gets it:
 
 ```bash
-docker compose exec p9m node /app/scripts/clone-sandbox.mjs unpack <copy> shop-uat
+docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs unpack <copy> shop-uat
 ```
 
-The sandbox belongs to the source's owner, who must be able to sign in to this server; `--owner <e-mail>` names another. **Delete `data/copies/<copy>` when you are done**: it holds the sandbox's data and passwords.
+The sandbox belongs to the source's owner, who must be able to sign in to this server; `--owner <e-mail>` names another. **Delete `data/executor/copies/<copy>` when you are done**: it holds the sandbox's data and passwords.
 
 Both servers must run the same Purgatorium version and the sandbox's runtime must be allowed on the target: the copy says so and stops otherwise. A damaged copy is refused before anything is made.
 
@@ -31,7 +31,7 @@ A user's sandbox is copied only with its owner's permission. Without it, `pack` 
 If the owner cannot give it (they have left, say), the copy can go without it, with a reason that is recorded:
 
 ```bash
-docker compose exec p9m node /app/scripts/clone-sandbox.mjs pack p9m-shop --no-consent --reason "owner left, handover to the team"
+docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs pack p9m-shop --no-consent --reason "owner left, handover to the team"
 ```
 
 !!! warning "A rule and a trace, not a lock"

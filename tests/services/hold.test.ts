@@ -5,6 +5,7 @@ import path from 'path'
 import yaml from 'js-yaml'
 import { sandboxMeta } from '../helpers/sandboxMeta'
 import type { SandboxMeta } from '../../services/docker'
+import { applyAnnounced, runEventWorker } from '../helpers/executorEvents'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-hold-'))
 vi.stubEnv('SANDBOXES_DIR', root)
@@ -29,6 +30,8 @@ vi.mock('../../services/project', async orig => ({
   ...(await orig<typeof import('../../services/project')>()), removeProjectContainers: vi.fn(async () => {}), nudgeTraefik: vi.fn(async () => {}),
   stopProjectContainers: vi.fn(async () => { throw new Error('docker down') }), listProjectVolumes: vi.fn(),
 }))
+// A create (a restore job's): no egress firewall here
+vi.mock('../../services/egress/gateways', async orig => ({ ...(await orig<typeof import('../../services/egress/gateways')>()), egressStatusSettled: vi.fn(async () => 'off') }))
 vi.mock('../../services/sysboxVersion', async orig => ({ ...(await orig<typeof import('../../services/sysboxVersion')>()), sysboxVersion: async () => null }))
 vi.mock('../../services/kataVersion', async orig => ({ ...(await orig<typeof import('../../services/kataVersion')>()), kataVersion: async () => null }))
 // Requests through Traefik (the Sablier session probes): frps answers, so the first one is enough
@@ -52,7 +55,7 @@ const project = await import('../../services/project')
 const { deepSleepNow } = await import('../../services/executor/takeDown')
 const { wakeByHost, primeSablierSession } = await import('../../services/wake')
 const { getSandboxState } = await import('../../services/docker')
-const { stopHeld } = await import('../../services/backup/run')
+const { stopHeld, TooLateError } = await import('../../services/backup/run')
 /** The module as a new Purgatorium has it, without what this one remembers; the other modules stay as they are */
 let restarts = 0
 const afterRestart = () => vi.importActual<typeof import('../../services/hold')>(`../../services/hold.ts?restart=${++restarts}`)
@@ -95,6 +98,9 @@ beforeEach(() => {
   docker.gate = undefined
   probes.length = 0
 })
+
+// A delete waits for the web to forget it (services/executorEvents.ts)
+runEventWorker()
 
 describe('a hold', () => {
   it('is written next to the compose file, and says why and since when', () => {
@@ -251,6 +257,22 @@ describe('the stop of a hold', () => {
     await stopHeld('p9m-a', holdOf('p9m-a')!.since)
     expect(docker.commands).toEqual([expect.stringMatching(/ stop$/)])
   })
+  it('a running one past its window is not stopped, however the quiet went (looked at again after the wait)', async () => {
+    live = [container('p9m-a', 'running')]
+    holdSandbox('p9m-a', 'backup', true)
+    await expect(stopHeld('p9m-a', holdOf('p9m-a')!.since, new Date(Date.now() - 1))).rejects.toThrow(TooLateError)
+    expect(docker.commands).toEqual([])
+
+    releaseHold('p9m-a') // its end lifts the web's pause for it
+  })
+  it('an asleep one has no window: stopped (nothing runs that the stop could cut)', async () => {
+    live = [container('p9m-a', 'exited')]
+    holdSandbox('p9m-a', 'backup', false)
+    await stopHeld('p9m-a', holdOf('p9m-a')!.since, new Date(Date.now() - 1))
+    expect(holdOf('p9m-a')).not.toBeNull()
+
+    releaseHold('p9m-a')
+  })
 })
 
 describe('docker compose on a held sandbox', () => {
@@ -404,8 +426,8 @@ describe('resumeSandbox', () => {
     live = [container('p9m-b', 'running')]
     await sandboxService.resumeSandbox(ADMIN, 'p9m-a')
     expect(docker.commands).toEqual([expect.stringContaining(' config --format json'), expect.stringContaining(' up -d')])
-    // It sleeps again by itself
-    await vi.waitFor(() => expect(probes).toContain('a-p9m-wake.lvh.me'))
+    // It sleeps again by itself: the event worker opens its session
+    await vi.waitFor(async () => { await applyAnnounced('p9m-a'); expect(probes).toContain('a-p9m-wake.lvh.me') })
     vi.stubEnv('SANDBOX_QUOTA', '')
   })
   it('not while it is held', async () => {
@@ -479,4 +501,29 @@ describe('the limits while a sandbox is held', () => {
     expect(await quotaStatus(p)).toEqual({ quota: 1, sandbox_count: 1 })
     expect(await reserveSandboxSlot(p)).toEqual({ ok: false, limit: 1, scope: 'running' })
   })
+})
+
+describe('a sandbox made for a restore job', () => {
+  it('is made (its folder, its compose up) and only then held for that job, before its create answers', async () => {
+    const { sandboxOps } = await import('../../services/executor/sandboxOps')
+    live = []
+    docker.commands.length = 0
+    vi.stubEnv('TEMPLATES_DIR', './templates')
+    vi.stubEnv('RUNTIMES_DIR', './runtimes')
+    vi.stubEnv('HOST_SANDBOXES_DIR', root)
+    const { newJob } = await import('../../services/backup/restoreJobs')
+    const job = newJob({ owner: 'u@x', backupId: 'b', entryId: 'e', raw: 'rj1', name: 'p9m-rj1' })
+    job.phase = 'prepared'
+    // A job id that is not a prepared job of this owner, for this name, makes nothing
+    await expect(sandboxOps.createSandbox({ rawName: 'rj1', owner: 'other@x', innerStack: false, ownerKeys: [], restoreJob: job.id })).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    expect(docker.commands).toEqual([])
+    const made = await sandboxOps.createSandbox({ rawName: 'rj1', owner: 'u@x', innerStack: false, ownerKeys: [], restoreJob: job.id })
+    expect(made.name).toBe('p9m-rj1')
+    expect(docker.commands.some(c => / up\b/.test(c))).toBe(true)
+    expect(holdOf('p9m-rj1')).toMatchObject({ reason: 'restore', restoreJob: job.id })
+    expect(job.incarnation).toBeTruthy() // bound by this create
+    // Held from here: nothing starts it
+    await expect(composeStart(path.join(root, 'u@x', 'p9m-rj1', 'docker-compose.yml'))).rejects.toThrow(HeldError)
+    releaseHold('p9m-rj1')
+  }, 60_000)
 })

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Packs one compose project of a sandbox so that it runs on a plain Docker, without Purgatorium. In the Purgatorium
+// Packs one compose project of a sandbox so that it runs on a plain Docker, without Purgatorium. In the p9m-executor
 // container, as the admin (docs: export-app.md):
-//   docker compose exec p9m node /app/scripts/export-app.mjs <sandbox> <project> [--stop] [--no-consent --reason "..."]
+//   docker compose exec p9m-executor node /app/scripts/export-app.mjs <sandbox> <project> [--stop] [--no-consent --reason "..."]
 import { spawn, execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -9,17 +9,14 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import yaml from 'js-yaml'
 import { composeFromInspect, execPrefixFromLabel } from './export-compose.mjs'
+import { web } from './web-call.mjs'
 
-const API = process.env.P9M_INTERNAL_API ?? 'http://127.0.0.1:3000'
-const EXPORTS = process.env.P9M_EXPORTS_DIR ?? '/app/data/exports'
+const EXPORTS = process.env.P9M_EXPORTS_DIR ?? '/app/data/executor/exports'
 const ROOT = path.dirname(new URL(import.meta.url).pathname)
 const run = promisify(execFile)
 const die = (message, code = 1) => { console.error(`export-app: ${message}`); process.exit(code) }
 
-async function api(method, url, body) {
-  const res = await fetch(`${API}${url}`, { method, headers: { authorization: `Bearer ${process.env.ADMIN_TOKEN}`, 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
-  return { status: res.status, json: await res.json().catch(() => ({})) }
-}
+const api = (method, url, body) => web(method, url, body)
 
 const big = { maxBuffer: 256 * 1024 * 1024 }
 /** A command in the sandbox's own Docker. */
@@ -76,7 +73,6 @@ async function main() {
   const { args, opts } = parse(process.argv.slice(2))
   if (args.length !== 2) die('usage: export-app <sandbox> <project> [--stop] [--no-consent --reason "..."]', 2)
   const [sandbox, project] = args
-  if (!process.env.ADMIN_TOKEN) die('ADMIN_TOKEN is not set: run this in the Purgatorium container')
   if (opts.noConsent && !opts.reason.trim()) die('--no-consent needs --reason "..."')
   if (!/^[a-z0-9][a-z0-9_-]*$/.test(project)) die(`not a compose project's name: ${project}`)
 
@@ -150,7 +146,7 @@ async function main() {
   fs.writeFileSync(path.join(dir, 'WARNINGS.txt'), model.warnings.map(w => `${w}\n`).join(''), { mode: 0o600 })
   fs.writeFileSync(path.join(dir, 'SHA256SUMS'), sums.map(([h, f]) => `${h}  ${f}\n`).join(''), { mode: 0o600 })
   for (const w of model.warnings) console.warn(`Note: ${w}`)
-  console.log(`\nExported: ${id}\nOn the host: data/exports/${id} (it holds the app's data and passwords: keep it safe, delete it when done)`)
+  console.log(`\nExported: ${id}\nOn the host: data/executor/exports/${id} (it holds the app's data and passwords: keep it safe, delete it when done)`)
 }
 
 function parse(argv) {

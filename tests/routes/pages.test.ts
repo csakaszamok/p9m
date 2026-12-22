@@ -10,6 +10,9 @@ vi.mock('../../services/sandbox', () => ({
     }),
   },
 }))
+// The server's sandboxes cannot be counted here, whether or not the machine running the tests has Docker
+const allStates = vi.hoisted(() => vi.fn(async () => { throw new Error('no Docker') }))
+vi.mock('../../services/quotaLists', async original => ({ ...await original<object>(), allStates }))
 vi.stubEnv('OIDC_ISSUER', 'https://accounts.example.com')
 vi.stubEnv('OIDC_CLIENT_ID', 'cid')
 vi.stubEnv('OIDC_CLIENT_SECRET', 'cs')
@@ -273,10 +276,11 @@ describe('pages', () => {
     expect(page.indexOf('class="capacity')).toBeLessThan(page.indexOf('Sign in with Google'))
   })
 
-  // Counting needs Docker; without it (here: no listSandboxes) the page still comes, without the line
+  // Counting needs Docker; without it (here: allStates fails) the page still comes, without the line
   it('the sign-in page without the sandbox places when they cannot be counted', async () => {
     const page = await (await login(r('/login'))).text()
     expect(page).toContain('Sign in with Google')
+    expect(allStates).toHaveBeenCalled()
     expect(page).not.toContain('class="capacity')
   })
 

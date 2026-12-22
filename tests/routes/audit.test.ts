@@ -2,6 +2,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { createServer } from 'node:http'
+import { startScriptSocket } from '../../services/scriptSocket'
+import { fakeWeb } from '../helpers/fakeWeb'
+import { testSocket } from '../helpers/testSocket'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-api-'))
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
@@ -295,27 +299,38 @@ describe('POST /audit/events', () => {
 })
 
 describe('the scripts post their events', () => {
-  // fetch, as the scripts call it, answered by the route itself
-  const throughRoute = vi.fn(async (url: string | URL | Request, init?: RequestInit) => postEvent(new Request(String(url), init)))
+  // The web's socket for the admin scripts, answered by the route itself
+  async function throughSocket(): Promise<() => Promise<void>> {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-web-'))
+    const at = path.join(dir, 'web.sock')
+    const server = await startScriptSocket(async (req, res) => {
+      const chunks: Buffer[] = []
+      for await (const c of req) chunks.push(c as Buffer)
+      const headers = { authorization: String(req.headers.authorization), 'content-type': 'application/json' }
+      const r = await postEvent(new Request(`http://p9m.test${req.url}`, { method: req.method, headers, body: Buffer.concat(chunks) }))
+      res.writeHead(r.status, { 'content-type': 'application/json' }).end(await r.text())
+    }, { path: at, log: () => {} })
+    process.env.P9M_WEB_SOCKET = at
+    return async () => { server?.close(); fs.rmSync(dir, { recursive: true, force: true }) }
+  }
+  afterEach(() => { delete process.env.P9M_WEB_SOCKET })
 
-  it('restore-backups and clone-sandbox: through POST /audit/events with the admin token', async () => {
-    vi.stubEnv('P9M_INTERNAL_API', 'http://p9m.test')
-    vi.stubGlobal('fetch', throughRoute)
+  it.skipIf(process.platform === 'win32')("restore-backups and clone-sandbox: through POST /audit/events on the web's socket, as the admin", async () => {
+    const done = await throughSocket()
     try {
       await restoreBackups.postAuditEvent({ action: 'server.restore.finished', outcome: 'ok', detail: { restored: 2, failed: 0 } })
       await cloneSandbox.postAuditEvent({ action: 'sandbox.copy.pack', outcome: 'ok', target: { kind: 'sandbox', name: 'p9m-a', owner: 'a@x.test' } })
-    } finally { vi.unstubAllGlobals() }
+    } finally { await done() }
     expect((await events()).map(e => [e.action, e.channel, e.actor.sub])).toEqual([
       ['server.restore.finished', 'script', 'admin'], ['sandbox.copy.pack', 'script', 'admin'],
     ])
   })
 
-  it('restore-backups: a detail value that is not a string, number or boolean is sent as text, an empty one left out', async () => {
-    vi.stubEnv('P9M_INTERNAL_API', 'http://p9m.test')
-    vi.stubGlobal('fetch', throughRoute)
+  it.skipIf(process.platform === 'win32')('restore-backups: a detail value that is not a string, number or boolean is sent as text, an empty one left out', async () => {
+    const done = await throughSocket()
     try {
       await restoreBackups.postAuditEvent({ action: 'backup.restore', outcome: 'failed', target: { kind: 'sandbox', name: 'p9m-a' }, detail: { how: 'lost server', message: new Error('restic: no snapshot'), gone: undefined, n: null } })
-    } finally { vi.unstubAllGlobals() }
+    } finally { await done() }
     const [ev] = await events()
     expect(ev).toMatchObject({ action: 'backup.restore', outcome: 'failed', detail: { how: 'lost server', message: 'Error: restic: no snapshot' } })
     expect(Object.keys(ev.detail!)).toEqual(['how', 'message'])
@@ -323,26 +338,30 @@ describe('the scripts post their events', () => {
 
   it('a failed post says so on stderr, never with the token, and the script goes on', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('connect ECONNREFUSED') }))
+    process.env.P9M_WEB_SOCKET = path.join(os.tmpdir(), 'p9m-no-such-web.sock')
+    await expect(restoreBackups.postAuditEvent({ action: 'server.restore.started', outcome: 'ok' })).resolves.toBeUndefined()
+    const { socket, close } = await fakeWeb(() => [400, { error: 'nope' }])
+    process.env.P9M_WEB_SOCKET = socket
     try {
-      await expect(restoreBackups.postAuditEvent({ action: 'server.restore.started', outcome: 'ok' })).resolves.toBeUndefined()
-      vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'nope' }, { status: 400 })))
       await expect(cloneSandbox.postAuditEvent({ action: 'sandbox.copy.unpack', outcome: 'ok' })).resolves.toBeUndefined()
-    } finally { vi.unstubAllGlobals() }
-    expect(err.mock.calls.map(c => c[0])).toEqual(['audit: not recorded (connect ECONNREFUSED)', 'audit: not recorded (400: nope)'])
+    } finally { await close() }
+    const said = err.mock.calls.map(c => c[0])
+    expect(said[0]).toMatch(/^audit: not recorded \(Purgatorium's web is not listening on .*p9m-executor/)
+    expect(said[1]).toBe('audit: not recorded (400: nope)')
     expect(JSON.stringify(err.mock.calls)).not.toContain('admin-secret')
   })
 
-  it('a server that does not answer is given up after the timeout', async () => {
+  it('a web that does not answer is given up after the timeout', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
-    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise((_resolve, reject) => {
-      init?.signal?.addEventListener('abort', () => reject(new Error('timed out')))
-    })))
+    const socket = testSocket()
+    const silent = createServer(() => { /* never answers */ })
+    await new Promise<void>(r => silent.listen(socket, r))
+    process.env.P9M_WEB_SOCKET = socket
     try {
       const t = Date.now()
       await restoreBackups.postAuditEvent({ action: 'server.restore.started', outcome: 'ok' }, 50)
       expect(Date.now() - t).toBeLessThan(2000)
-    } finally { vi.unstubAllGlobals() }
+    } finally { silent.closeAllConnections(); silent.close() }
     expect(err.mock.calls).toEqual([['audit: not recorded (no answer in 0.05 s)']])
   })
 })

@@ -26,7 +26,7 @@ ID=$(printf '%x' $((RANDOM * RANDOM)) | tail -c 6)
 SRC_RAW="cs$ID"; DST_RAW="cd$ID"; OTHER_RAW="co$ID"
 MARKER="copied-$RANDOM"
 A="Authorization: Bearer $P9M_TOKEN"
-clone() { docker compose exec -T p9m node /app/scripts/clone-sandbox.mjs "$@"; }
+clone() { docker compose exec -T p9m-executor node /app/scripts/clone-sandbox.mjs "$@"; }
 create() { curl -sf -X POST -H "Content-Type: application/json" -H "$A" -d "$1" "$P9M_API/sandboxes" | grep -o '"name":"[^"]*"' | head -1 | cut -d'"' -f4; }
 status() { curl -sf -H "$A" "$P9M_API/sandboxes/$1" | grep -o '"status":"[^"]*"' | head -1 | cut -d'"' -f4; }
 del() { [ -n "${1:-}" ] && curl -sf -X DELETE -H "$A" "$P9M_API/sandboxes/$1" >/dev/null 2>&1 || true; }
@@ -38,7 +38,7 @@ SRC=""; DST=""; OTHER=""; COPY=""
 cleanup() {
   info "Cleanup"
   del "$SRC"; del "$OTHER"; del "$DST"
-  [ -n "$COPY" ] && docker compose exec -T p9m rm -rf "/app/data/copies/$COPY" || true
+  [ -n "$COPY" ] && docker compose exec -T p9m-executor rm -rf "/app/data/executor/copies/$COPY" || true
 }
 trap cleanup EXIT
 
@@ -57,7 +57,7 @@ docker run --rm --cap-add SYS_ADMIN -v "${SRC}_sandbox_srv:/d" ghcr.io/csakaszam
 docker run --rm -v "${SRC}_sandbox_srv:/d" ghcr.io/csakaszamok/alpine:3.22 sh -c 'mknod /d/blk b 8 0 && mknod /d/wh c 0 0 && cp /bin/busybox /d/suid && chmod 4755 /d/suid' || fail "mknod"
 wait_app "$SRC_RAW-web-port8080.$HOST_DOMAIN" "$MARKER" || fail "the source's app never answered"
 # Its outgoing rules: an owner's entry and an admin's, private addresses open (written with Purgatorium's own code)
-docker compose exec -T p9m node_modules/.bin/tsx -e "(async () => {
+docker compose exec -T p9m-executor node_modules/.bin/tsx -e "(async () => {
   const s = await import('./services/executor/egressFiles'), at = new Date().toISOString()
   s.writeState('$SRC', { mode: 'monitor', privateOpen: true, baseList: false, gateway: true, entries: [
     { host: 'example.org', by: 'tests/clone-sandbox.sh', role: 'user', at }, { host: '10.0.0.5', port: 5432, by: 'admin', role: 'admin', at }] })
@@ -79,9 +79,9 @@ pass "Packed: $COPY"
 wait_app "$SRC_RAW-web-port8080.$HOST_DOMAIN" "$MARKER" && pass "The source's app answers again" || fail "the source's app is gone"
 
 info "A damaged copy..."
-docker compose exec -T p9m sh -c "cd /app/data/copies/$COPY && cp sandbox_srv.tar.gz /tmp/keep && echo x >> sandbox_srv.tar.gz"
+docker compose exec -T p9m-executor sh -c "cd /app/data/executor/copies/$COPY && cp sandbox_srv.tar.gz /tmp/keep && echo x >> sandbox_srv.tar.gz"
 set +e; OUT=$(clone unpack "$COPY" "$DST_RAW" 2>&1); CODE=$?; set -e
-docker compose exec -T p9m sh -c "cd /app/data/copies/$COPY && mv /tmp/keep sandbox_srv.tar.gz"
+docker compose exec -T p9m-executor sh -c "cd /app/data/executor/copies/$COPY && mv /tmp/keep sandbox_srv.tar.gz"
 [ "$CODE" != 0 ] && echo "$OUT" | grep -q damaged && pass "A damaged copy is refused" || fail "got $CODE: $OUT"
 
 info "Unpacking under another name..."
@@ -90,7 +90,7 @@ DST=$(echo "$OUT" | sed -n 's/^Made \([^.]*\)\. .*/\1/p'); [ -n "$DST" ] || fail
 [ "$(status "$DST")" != running ] && pass "The copy is left stopped" || fail "the copy runs"
 NODES=$(docker run --rm -v "${DST}_sandbox_srv:/d" ghcr.io/csakaszamok/alpine:3.22 sh -c 'test -e /d/blk && echo blk; test -c /d/wh && echo wh; stat -c %a /d/suid' | tr '\n' ' ')
 [ "$NODES" = "wh 4755 " ] && pass "The block device was dropped; the whiteout and the setuid file's mode came" || fail "srv after unpack: $NODES"
-RULES=$(docker compose exec -T p9m sh -c "cat \$(ls -d /opt/sandboxes/*/$DST)/egress.json" | jq -c '{mode, privateOpen, baseList, gateway, hosts: [.entries[].host]}')
+RULES=$(docker compose exec -T p9m-executor sh -c "cat \$(ls -d /opt/sandboxes/*/$DST)/egress.json" | jq -c '{mode, privateOpen, baseList, gateway, hosts: [.entries[].host]}')
 [ "$RULES" = '{"mode":"monitor","privateOpen":null,"baseList":false,"gateway":true,"hosts":["example.org"]}' ] \
   && pass "Its outgoing rules came without the admin's entry and private open" || fail "the copy's egress.json: $RULES"
 set +e; OUT=$(clone unpack "$COPY" "$DST_RAW" 2>&1); CODE=$?; set -e

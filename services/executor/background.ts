@@ -1,4 +1,5 @@
 import { recoverBackups } from '../backup/run'
+import { moveExecutorData } from './data'
 import { startBackupScheduler } from '../backup/scheduler'
 import { KVM_UNCHECKED, runtimeAllowed } from '../allowedRuntimes'
 import { dockerRulesWarning, leftoverDindWarning } from '../dockerWarnings'
@@ -65,7 +66,12 @@ function sayRuntime(): void {
  * them sandboxes an earlier Purgatorium had stopped for a backup are let go, and started again once migrated; only then
  * new backups, since until then one could be taken for such a one.
  */
-export function startExecutorBackground(o: { egressReady: Promise<unknown> }): void {
+export function startExecutorBackground(o: { egressReady: Promise<unknown>; copyData?: boolean }): void {
+  // Its files from before it had a folder of its own, copied there before anything reads them: here only with an old
+  // docker-compose.yml (in the web's process); p9m-executor has them from the one-shot p9m-executor-data
+  if (o.copyData !== false) {
+    try { moveExecutorData() } catch (err) { console.error(`[executor] ${err instanceof Error ? err.message : err}: the backup state may be missing until it is fixed`) }
+  }
   startUsageSampler(10_000)
   startDiskSampler()
   // A docker-compose.yml from before docker-filter: Traefik (on the internet) and Sablier, or Purgatorium itself, still

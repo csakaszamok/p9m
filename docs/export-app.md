@@ -5,12 +5,12 @@ The admin can pack one compose project of a sandbox so that it runs on a plain D
 The sandbox must be awake. On the server, in the folder of Purgatorium's `docker-compose.yml`:
 
 ```bash
-docker compose exec p9m node /app/scripts/export-app.mjs p9m-shop shop --stop
+docker compose exec p9m-executor node /app/scripts/export-app.mjs p9m-shop shop --stop
 ```
 
 `shop` is the compose project (a wrong name lists the sandbox's projects). `--stop` stops the app for the copy and starts it again: use it for anything with a database, whose files copied while it runs may not be consistent. It needs the [owner's permission](copy-sandbox.md#the-owners-permission), like a copy, and `--no-consent --reason "..."` works the same way.
 
-It writes a folder, `data/exports/<export>`, with `compose.yaml`, one settings file per service in `env/`, the images, the data, `restore.sh` and a `README.md`. **It holds the app's data and passwords: keep it safe, delete it when done.**
+It writes a folder, `data/executor/exports/<export>`, with `compose.yaml`, one settings file per service in `env/`, the images, the data, `restore.sh` and a `README.md`. **It holds the app's data and passwords: keep it safe, delete it when done.**
 
 Copy the folder to the other machine (it needs Docker with the compose plugin) and run:
 

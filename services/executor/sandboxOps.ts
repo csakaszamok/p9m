@@ -21,6 +21,9 @@ import { stampCapabilities } from '../capabilities'
 import { writePorts } from '../declaredPorts'
 import { appHostsFromCompose } from '../appUrls'
 import { creatingDone, isCreating, markCreating, markWoken, wokenAtOf } from './busy'
+import { announceStarted, announceStopped } from './events'
+import { CleaningUpError, beginRemoval, pendingRemoval, removalFailed, removalGone } from './removals'
+import { incarnationOf, newIncarnation } from './runs'
 import { writeAuthorizedKeys, createGeneratedKey } from './sshKeys'
 import { resourceDefaults, memoryForCompose } from '../resources'
 import { sandboxName } from '../naming'
@@ -35,7 +38,8 @@ import { diskDefault } from '../diskUsage'
 import { measurementDone } from '../diskSampler'
 import { copySandboxDir, copySandboxFiles } from '../sandboxFs'
 import { assertNotHeld, HeldError, holdOf, HOLD_FILE } from '../hold'
-import { resumeDone, wakeAfterHold } from '../holdWrite'
+import { failHold, holdSandbox, resumeDone, wakeAfterHold } from '../holdWrite'
+import { jobToCreate } from '../backup/restoreJobs'
 import { claimStart, clearStartClaim, startFrom, startInProgress, type StartClaim } from '../startClaim'
 import { backupState, MANIFEST_FILE, STATE_FILE, type BackupState } from '../backup/state'
 import { recordDeleted } from '../backup/stateWrite'
@@ -113,6 +117,8 @@ async function startContainers(name: string, status: string): Promise<void> {
   if (status === 'deep_sleep') await composeUp(composePath)
   // A SLEEP_PRUNE changed while it ran: its container is made anew from the file first (data in volumes)
   else { await keepLastPrune(name); await recreateIfSleepPruneChanged(name, composePath); await composeStart(composePath) }
+  // The web opens its session from this (services/executorEvents.ts)
+  announceStarted(name, dirOf(name))
 }
 
 /** The sandbox's containers' logs, rotated: an app that logs without end must not fill the sandbox's disk. */
@@ -145,6 +151,7 @@ async function restartWithClaim(name: string, own: StartClaim | null): Promise<S
     throw err
   }
   markWoken(name)
+  announceStarted(name, dirOf(name))
   return { result: 'running' }
 }
 
@@ -172,7 +179,7 @@ export const sandboxOps = {
     try { return await this.createSandboxUnmarked(args) } finally { creatingDone(name) }
   },
 
-  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits }: CreateArgs): Promise<CreatedSandbox> {
+  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits, restoreJob }: CreateArgs): Promise<CreatedSandbox> {
     let createInnerStack = innerStack
     // || : an empty variable (DEFAULT_TEMPLATE= in .env) means unset, as in POST /sandboxes
     const resolvedTemplateName = templateName ?? defaultTemplateName()
@@ -187,6 +194,10 @@ export const sandboxOps = {
     const timer = createStepTimer()
 
     if (sandboxDir(name) !== null) throw new Error(`Sandbox already exists: ${name}`)
+    // A restore job's: checked here, whoever asks (a prepared job of this owner, for this name)
+    const job = restoreJob === undefined ? null : jobToCreate(restoreJob, owner, name)
+    // Removed, and the web not done forgetting it: a new one would meet what it knew of the old one
+    if (pendingRemoval(name)) throw new CleaningUpError(name)
     if (!sandboxesMounted()) throw new Error('opt/sandboxes is not mounted from the host (see docker-compose.yml): a sandbox created now would be lost')
     const dir = newSandboxDir(owner, name)
     const existing = await listManagedContainers({ fresh: true })
@@ -371,6 +382,8 @@ export const sandboxOps = {
     fs.mkdirSync(`${dir}/ssh-host-keys`, { recursive: true })
     if (sshKeys?.length) fs.writeFileSync(`${dir}/ssh-extra-keys`, sshKeys.map(k => `${k}\n`).join(''))
     writeAuthorizedKeys(name, ownerKeys)
+    // Which sandbox of this name it is: the web never takes an event of an earlier one for it
+    const incarnation = newIncarnation(dir)
     const runtimeLabels = ((runtime.docker_compose.services as Record<string, { labels?: Record<string, string> }> | undefined)?.sandbox?.labels) ?? {}
     const sshPrivateKey = String(runtimeLabels['p9m.ssh']) === 'true' ? createGeneratedKey(name) : undefined
 
@@ -388,10 +401,22 @@ export const sandboxOps = {
     // The apps the inner compose publishes: none without a starter stack
     const expected = !createInnerStack || innerText === undefined ? [] : appHostsFromCompose(innerText, { instance: rawName, project: template.inner_project_name ?? 'inner', domain: appDomain })
     fs.writeFileSync(`${dir}/extras.json`, JSON.stringify(extras))
+    // For a restore as new: held for its job before the create answers or its start is announced, under the name's
+    // create (no other start or delete of it meanwhile), until its data is loaded. Only once it is made: a hold refuses
+    // compose (hold.ts), and its folder must be there. A create that fails before this leaves no hold: the job fails
+    if (job) {
+      holdSandbox(name, 'restore', false, { restoreJob: job.id })
+      // Bound to the incarnation made here: the job's steps after this take only this sandbox of the name
+      job.incarnation = incarnation
+      // Given up while it was made (too late, the web gave up): it stays held and failed for its owner to delete
+      if (job.phase === 'failed') failHold(name, job.message ?? 'Its restore failed')
+    }
     console.log(`[create] ${name} made in ${timer.summary()}`)
+    const run = announceStarted(name, dir) ?? { incarnation, revision: '' }
 
     return {
       name,
+      run,
       docker_host: '',
       ca_cert: certs?.caCert ?? '',
       client_cert: certs?.clientCert ?? '',
@@ -417,6 +442,7 @@ export const sandboxOps = {
     if (heldSince === undefined) resumeDone(name)
     await this.getSandbox(name)
     await composeStop(`${dirOf(name)}/docker-compose.yml`, heldSince)
+    announceStopped(name, dirOf(name))
     // On purpose: a sandbox that never sleeps stays asleep (the session watch starts one stopped any other way)
     if (heldSince === undefined) {
       markSleptByHand(name)
@@ -559,7 +585,7 @@ export const sandboxOps = {
    * too.
    */
   async archiveSandbox(name: string): Promise<Removed> {
-    const archiveDir = await removeOnce(name, async () => {
+    const archiveDir = await removeOnce(name, () => inPhases(name, async () => {
       // Its backup or restore lets it go first: not only when its turn comes
       await (await import('../backup/run')).cancelBackup(name)
       resumeDone(name)
@@ -572,21 +598,35 @@ export const sandboxOps = {
         wakes.delete(name)
         return dir
       })
-    })
+    }))
     return { archiveDir, archived: archiveDir !== '' }
   },
 
   /** Removes a sandbox without an archive: one made a moment ago for a restore that failed. */
   async discardSandbox(name: string): Promise<void> {
-    await removeOnce(name, async () => {
+    await removeOnce(name, () => inPhases(name, async () => {
       await measurementDone(name)
       const dir = sandboxDir(name)
       if (!dir) throw new Error(`Sandbox not found: ${name}`)
       await removeLive(name, dir, await listProjectVolumes(name))
       removeEmptyOwnerDir(dir)
       return ''
-    })
+    }))
   },
+}
+
+/** A removal, recorded before it begins and announced once it is done (removals.ts); one that failed with its folder
+ * still there did not happen. */
+async function inPhases(name: string, remove: () => Promise<string>): Promise<string> {
+  const id = beginRemoval(name, incarnationOf(name) ?? 'unknown')
+  let result: string
+  try { result = await remove() } catch (err) {
+    if (sandboxDir(name) === null) removalGone(id)
+    else removalFailed(id)
+    throw err
+  }
+  removalGone(id) // its remove takes its folder away, or throws
+  return result
 }
 
 /** A visit to a held sandbox: it waits, and the sandbox is woken once it is no longer held. Null when it is not held. */

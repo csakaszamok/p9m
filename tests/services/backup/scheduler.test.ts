@@ -10,7 +10,7 @@ vi.stubEnv('BACKUP_UPKEEP_FILE', path.join(root, 'backup-upkeep.json'))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
 import { backupScheduler, dueActions, startBackupScheduler, type BoxView, type SchedulerDeps } from '../../../services/backup/scheduler'
-import { BusyError, recoverHolds, stoppedBackup, TooLateError, type RunDeps } from '../../../services/backup/run'
+import { BusyError, QuietTimeoutError, recoverHolds, stoppedBackup, TooLateError, type RunDeps } from '../../../services/backup/run'
 import { backupState, newBackupState, type BackupEntry, type BackupState } from '../../../services/backup/state'
 import { recordDeleted } from '../../../services/backup/stateWrite'
 import { updateBackupState, writeBackupState } from '../../../services/backup/stateWrite'
@@ -207,6 +207,7 @@ beforeEach(async () => {
     sandboxes: vi.fn(async () => [...boxes].map(([name, b]) => ({ name, status: b.status }))),
     container: vi.fn(async (name: string) => boxes.get(name) ?? null),
     uploadAhead: ups.fn,
+    webLive: () => true,
     // As in run.ts: whoever is held, busy or too late has not had its slot
     stoppedBackup: vi.fn(async (name: string, { slot }: { slot?: Date }) => {
       const had = () => { if (slot) updateBackupState(name, x => ({ ...x, handledSlot: slot.toISOString() })) }
@@ -1093,6 +1094,31 @@ describe('the audit log', () => {
       ['backup.taken', 'ok', 'system', 'system', { kind: 'sandbox', name: 'p9m-1', owner: 'admin' }, { backup_id: snap(7), trigger: 'schedule' }],
       ['backup.taken', 'failed', 'system', 'system', { kind: 'sandbox', name: 'p9m-2', owner: 'admin' }, { trigger: 'schedule' }],
     ])
+  })
+  it("a web that does not follow the executor's events: put off, nothing held or stopped", async () => {
+    s.stop()
+    s = backupScheduler({ ...deps, webLive: () => false })
+    s.start()
+    await settle()
+    make('p9m-1', READY)
+    await round()
+    expect(deps.stoppedBackup).not.toHaveBeenCalled()
+    expect((await log.events()).map(e => [e.action, e.outcome, e.target?.name, (e.detail as { trigger?: string })?.trigger])).toEqual([['backup.deferred', 'ok', 'p9m-1', 'schedule']])
+  })
+  it('a web that does not go quiet: put off; twice in a row, no hold for a while (5 min, then longer)', async () => {
+    make('p9m-1', READY)
+    make('p9m-2', READY)
+    await round()
+    await stops.fail('p9m-1', new QuietTimeoutError('p9m-1'))
+    await settle()
+    await stops.fail('p9m-2', new QuietTimeoutError('p9m-2'))
+    await settle()
+    make('p9m-3', READY)
+    await round()
+    // The third is put off without a hold: the pause after two timeouts
+    expect(vi.mocked(deps.stoppedBackup).mock.calls.map(c => c[0])).not.toContain('p9m-3')
+    expect((await log.events()).filter(e => e.action === 'backup.deferred').map(e => e.target?.name).sort()).toEqual(['p9m-1', 'p9m-2', 'p9m-3'])
+    expect((await log.events()).some(e => e.action === 'backup.taken')).toBe(false)
   })
   it('backup.taken for Back up now: trigger request; one too late or busy: nothing', async () => {
     make('p9m-1', {}, 'exited', iso('7 12:00'))

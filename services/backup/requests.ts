@@ -6,7 +6,8 @@ import { sandboxDir } from '../sandboxPaths'
 import { isQemu, RefusedError, sandboxFor, sourceFor, sourceOf, type Actor, type BackupAction, type BackupSource } from './access'
 import { claimRestore } from './claim'
 import { backupConfig, type BackupConfig } from './config'
-import { restoreAsNew, restoreInPlace } from './restore'
+import { restoreInPlace, runRestoreAsNew } from './restore'
+import { failJob, jobFor, makingFrom, newJob } from './restoreJobs'
 import { jobOf } from './run'
 import { scheduleError, type Schedule } from './schedule'
 import { askedOf, backUpNow, queueRestore } from './scheduler'
@@ -99,11 +100,8 @@ export function askBackup(actor: Actor, name: string): void {
 /** typed: its name, as the owner typed it; null where nobody is asked for that. name: the new one's, without the prefix */
 export type RestoreWay = { how: 'restore_in_place'; typed: string | null } | { how: 'restore_as_new'; name: string }
 
-/** The restores as a new sandbox that wait or are under way, by the new one's name. owner: the new one's */
-const asNew = new Map<string, { backupId: string; owner: string }>()
-
 /** The new sandboxes being made for this owner from the backups with this id. */
-export const beingMade = (backupId: string, owner: string): string[] => [...asNew].filter(([, r]) => r.backupId === backupId && r.owner === owner).map(([name]) => name)
+export const beingMade = makingFrom
 
 const gone = () => new RefusedError('NO_BACKUP', 'This backup is no longer there')
 
@@ -117,9 +115,10 @@ function sourceOfSandbox(actor: Actor, name: string, action: BackupAction): Back
 
 /**
  * Begins a restore, of a sandbox's backup or of one found by its backup id (a deleted sandbox's). The name of the sandbox
- * that is restored, or made. How it went is in lastRestore (state.ts).
+ * that is restored, or made; jobId: of a restore as new, which the web goes on with (restoreJobs.ts). How it went is in
+ * lastRestore (state.ts).
  */
-export function askRestore(actor: Actor, of: { sandbox: string } | { backupId: string }, entryId: string, way: RestoreWay): string {
+export function askRestore(actor: Actor, of: { sandbox: string } | { backupId: string }, entryId: string, way: RestoreWay): { name: string; jobId?: string } {
   config()
   const source = 'sandbox' in of ? sourceOfSandbox(actor, of.sandbox, way.how === 'restore_in_place' ? way.how : 'see') : sourceFor(actor, of.backupId)
   if (!source.backups.some(b => b.id === entryId)) throw gone()
@@ -134,7 +133,7 @@ export function askRestore(actor: Actor, of: { sandbox: string } | { backupId: s
     raw = way.name.trim()
     if (!RAW_NAME.test(raw)) throw new RefusedError('INVALID', 'A name is 1 to 63 lower-case letters, digits, - and _, and begins with a letter or a digit')
     name = sandboxName(raw)
-    if (sandboxDir(name) || isRemoving(name) || jobOf(name) || askedOf(name)) throw new RefusedError('INVALID', `There is a sandbox named ${raw} already`)
+    if (sandboxDir(name) || isRemoving(name) || jobOf(name) || askedOf(name) || jobFor(name)) throw new RefusedError('INVALID', `There is a sandbox named ${raw} already`)
   } else if (source.live && backupState(name)?.foreign && !restoreFailed(name)) {
     // It begins with a backup of what the sandbox holds; after a failed one there is none
     throw new RefusedError('NOT_ALLOWED', FOREIGN_TEXT)
@@ -143,16 +142,22 @@ export function askRestore(actor: Actor, of: { sandbox: string } | { backupId: s
     const short = rawNameOf(name) ?? name
     if (![name, short].includes(way.typed.trim())) throw new RefusedError('INVALID', `Type its name, ${short}, to restore it in place`)
   }
-  // Last, since it uses up the owner's permission
-  const { backupId } = claimRestore(actor, { backupId: source.backupId, entryId }, way.how)
   const owner = actor.kind === 'session' ? actor.sub : actor.p.sub
-  const job = inPlace
-    ? () => restoreInPlace(name, backupId, entryId)
-    : () => restoreAsNew({ backupId, entryId }, raw, owner).finally(() => asNew.delete(name))
-  if (!inPlace) asNew.set(name, { backupId, owner })
-  if (queueRestore(name, job) === 'already') {
-    if (!inPlace) asNew.delete(name)
+  // Before the claim: a full list of jobs refuses without using up the permission
+  const rj = inPlace ? null : newJob({ owner, backupId: source.backupId, entryId, raw, name })
+  let backupId: string
+  // Last, since it uses up the owner's permission
+  try { ({ backupId } = claimRestore(actor, { backupId: source.backupId, entryId }, way.how)) } catch (err) {
+    if (rj) failJob(rj, err instanceof Error ? err.message : String(err))
+    throw err
+  }
+  if (inPlace) {
+    if (queueRestore(name, () => restoreInPlace(name, backupId, entryId)) === 'already') throw busy('restore')
+    return { name }
+  }
+  if (queueRestore(name, () => runRestoreAsNew(rj!)) === 'already') {
+    failJob(rj!, 'It is being restored already')
     throw busy('restore')
   }
-  return name
+  return { name, jobId: rj!.id }
 }

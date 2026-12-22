@@ -1,45 +1,29 @@
 import { appLinks, frpsDomains } from './appLinks'
 import { addAuditDetail } from './audit/context'
 import { forgetGateways } from './egress/gateways'
-import { forget as forgetSeen } from './egress/seen'
 import { executor } from './executor'
 import type { CreateArgs, OpIn } from './executor/ops'
 import type { Caller, CreateSandboxResult, StartAnswer } from './executor/types'
 import { whileFinishing } from './finishingCreates'
-import { lockWatch } from './lockWatch'
+import { forgetClock, knowIncarnation, waitForgotten } from './executorEvents'
 import { ownerKeysOf, refreshSshKeys } from './sandboxKeys'
 import { getSandbox, listSandboxes, listSandboxStates, suggestName, type SandboxInfo } from './sandboxView'
-import { openSleepSession, primeSablierSession, removeDynamicConfig, withoutProbes } from './sleepSession'
+import { openSleepSession, primeRun, withoutProbes } from './sleepSession'
 import { createStepTimer } from './stepTimer'
-import { forgetSandbox } from './tokens'
 import { waitForTunnels } from './tunnelWait'
-import { forgetWakeTimes, recordWake } from './wakeTimes'
+import { recordWake } from './wakeTimes'
 
 export type { SandboxInfo }
 
-/** After a start: how long it took, and its Sablier session. */
+/** After a start: how long it took. Its session the event worker opens (executorEvents.ts), its route goes after a stop the same way */
 function started(name: string, a: StartAnswer): StartAnswer['result'] {
   if (a.result === 'started') recordWake(name, a.from === 'deep_sleep' ? 'deep_sleep' : 'sleep', a.ms)
-  if (a.result !== 'under_way') openSleepSession(name)
   return a.result
 }
 
-/** After a stop: its own route goes, and a locked one's containers do (the watch looks). */
-function stopped(name: string): void {
-  removeDynamicConfig(name)
-  void lockWatch.look(name)
-}
-
-/** It is gone: what the web knew of it goes too, so that a new one of its name starts with nothing of it. */
-function removed(name: string): void {
-  removeDynamicConfig(name)
-  // After its directory: a note of its gateway's arriving meanwhile would otherwise keep what it saw
-  forgetSeen(name)
-  forgetWakeTimes(name)
-  forgetGateways()
-  // A creator token's list lets go of it. An unreadable token file must not turn a done delete into an error
-  try { forgetSandbox(name) } catch (err) { console.error('[sandbox] token list not updated:', err instanceof Error ? err.message : err) }
-}
+/** It is gone: the event worker forgets what the web knew of it (executorEvents.ts). A delete answers once it has, so
+ * that a new one of its name can be made right after it; not in the way for long. */
+const forgotten = (name: string, since: number) => waitForgotten(name, since, 5000)
 
 /** The sandboxes, as the web uses them: the executor's operations, with what needs the network around them. */
 export const sandboxService = {
@@ -54,8 +38,11 @@ export const sandboxService = {
     try { ownerKeys = ownerKeysOf(args.owner) } catch (err) {
       throw new Error(`SSH key store unreadable (data/ssh-keys.json): ${err instanceof Error ? err.message : err}`)
     }
-    const { expected, tunnel, ...made } = await executor().call(caller, 'sandbox.create', { ...args, ownerKeys })
+    const { expected, tunnel, run, ...made } = await executor().call(caller, 'sandbox.create', { ...args, ownerKeys })
     const { name } = made
+    knowIncarnation(name, run.incarnation)
+    // A creator token reaches what it made: from now on in this request too (the executor checks its list)
+    if ('creator' in caller && caller.creator && !caller.creator.includes(name)) caller.creator.push(name)
     // A key added or taken away while it was being made
     try {
       if (ownerKeysOf(args.owner).join() !== ownerKeys.join()) await refreshSshKeys(caller, name, args.owner)
@@ -75,8 +62,8 @@ export const sandboxService = {
       // work then, instead of landing on the waiting page. Not there within ~10 s: the session is opened in the background.
       // With no app there is no link to wait for, and its router comes only after frpc's readiness marker has been
       // online for 15 s (socat's health check): the session is opened in the background
-      if (!expected.length) openSleepSession(name)
-      else if (!await primeSablierSession(name, 40, 250).catch(() => false)) openSleepSession(name)
+      // Its session's prime is its run's, the one its event starts (primeRun): waited for here up to its quick tries
+      if (expected.length) await Promise.race([primeRun(name, run), new Promise(resolve => setTimeout(resolve, 12_000).unref())])
       timer.lap('router')
       console.log(`[create] ${name} ready in ${timer.summary()}`)
       // Only a detail of it: never in the way of the answer
@@ -88,10 +75,11 @@ export const sandboxService = {
   /** A delete: its volumes and config are saved first. The archive's folder, empty when there was nothing to save. */
   async archiveSandbox(caller: Caller, name: string): Promise<string> {
     try {
+      const since = forgetClock()
       const { archiveDir, archived } = await withoutProbes(name, () => executor().call(caller, 'sandbox.remove', { name, archive: true }))
       // The request's sandbox.delete event
       if (archived) addAuditDetail({ archived: true })
-      removed(name)
+      await forgotten(name, since)
       return archiveDir
     } catch (err) {
       if ((err as { archived?: unknown } | null)?.archived === true) addAuditDetail({ archived: true })
@@ -101,13 +89,13 @@ export const sandboxService = {
 
   /** Removes a sandbox without an archive: one made a moment ago for a restore that failed. */
   async discardSandbox(caller: Caller, name: string): Promise<void> {
+    const since = forgetClock()
     await executor().call(caller, 'sandbox.remove', { name, archive: false })
-    removed(name)
+    await forgotten(name, since)
   },
 
   async stopSandbox(caller: Caller, name: string): Promise<void> {
     await withoutProbes(name, () => executor().call(caller, 'sandbox.stop', { name }))
-    stopped(name)
   },
 
   /**
@@ -123,18 +111,15 @@ export const sandboxService = {
       // Refused: the other runs on, with its session. Else it was stopped before the start failed
       const s = await executor().call(caller, 'sandbox.state', { name: other }).catch(() => null)
       if (s?.status === 'running') openSleepSession(other)
-      else if (s) stopped(other)
       throw err
     }
-    if (answer.result === 'started') stopped(other)
-    else openSleepSession(other)
+    if (answer.result !== 'started') openSleepSession(other)
     return started(name, answer)
   },
 
   /** Starts a sandbox that was held, once it no longer is. */
   async resumeSandbox(caller: Caller, name: string): Promise<void> {
     await executor().call(caller, 'sandbox.resume', { name })
-    openSleepSession(name)
   },
 
   async restartSandbox(caller: Caller, name: string): Promise<void> {

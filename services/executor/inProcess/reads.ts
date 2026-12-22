@@ -8,14 +8,7 @@ async function withBusy<T extends { name: string }>(s: T): Promise<T & { busy?: 
   return busy ? { ...s, busy } : s
 }
 
-const list: Handler<'sandboxes.list'> = async (_caller, { name }) => {
-  const { listManagedContainers } = await import('../../docker')
-  const { deepSleepingSandboxes, deepSleepMeta } = await import('../../deepSleeping')
-  const live = await listManagedContainers()
-  if (name === undefined) return Promise.all([...live, ...deepSleepingSandboxes(live)].map(withBusy))
-  const one = live.find(s => s.name === name) ?? deepSleepMeta(name)
-  return one ? [await withBusy(one)] : []
-}
+const list: Handler<'sandboxes.list'> = async (_caller, { name }) => (await import('../list')).listSandboxes(name)
 
 const state: Handler<'sandbox.state'> = async (_caller, { name, listed }) => {
   const docker = await import('../../docker')
@@ -37,9 +30,18 @@ const disk: Handler<'sandbox.disk'> = async (_caller, { names }) => {
   return Object.fromEntries(names.map(n => [n, diskOf(n)]))
 }
 
+const remember: Handler<'sandbox.remember'> = async (_caller, { name, what, value }) => {
+  const { sandboxParent } = await import('../../sandboxPaths')
+  const fs = await import('node:fs')
+  const dir = `${sandboxParent(name)}/${name}`
+  if (!fs.existsSync(dir)) return null // gone meanwhile
+  ;(await import('../../atomicWrite')).writeFileAtomic(`${dir}/${what}.json`, JSON.stringify(value))
+  return null
+}
+
 const lastPrune: Handler<'sandbox.lastPrune'> = async (_caller, { name }) => (await import('../../sleepPrune')).pruneOf(name)
 
 export const readOps = {
   'sandboxes.list': list, 'sandbox.state': state, 'sandbox.busy': busy, 'sandbox.stats': stats,
-  'sandbox.usage': usage, 'sandbox.disk': disk, 'sandbox.lastPrune': lastPrune,
+  'sandbox.usage': usage, 'sandbox.disk': disk, 'sandbox.lastPrune': lastPrune, 'sandbox.remember': remember,
 }

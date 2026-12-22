@@ -1,3 +1,4 @@
+import { fakeWeb } from '../helpers/fakeWeb'
 import { describe, it, expect, vi } from 'vitest'
 import { CLONE_IMAGE } from '../../services/dockerFilter/p9mRules'
 // @ts-expect-error a plain .mjs script
@@ -82,15 +83,15 @@ describe('the outgoing rules of a copy', () => {
     expect(egressForCopy(JSON.stringify(packed), { mayMonitor: false, newMode: 'block' })!.mode).toBe('block')
     expect(egressForPack('')).toBeNull()
   })
-  it('copyOwner: the admin may use monitor mode; an owner as the settings file says (none: may; unreadable: may not)', () => {
-    const file = (text: string | null) => () => { if (text === null) throw Object.assign(new Error('no file'), { code: 'ENOENT' }); return text }
-    const off = JSON.stringify({ base: [], never: [], newMode: 'monitor', ownersMayMonitor: false })
-    expect(copyOwner('admin', {}, file(off))).toEqual({ mayMonitor: true, newMode: 'monitor' })
-    expect(copyOwner('Boss@X.test', { OIDC_ADMIN_EMAILS: 'boss@x.test' }, file(off))).toEqual({ mayMonitor: true, newMode: 'monitor' })
-    expect(copyOwner('a@x.test', {}, file(off))).toEqual({ mayMonitor: false, newMode: 'monitor' })
-    expect(copyOwner('a@x.test', {}, file(JSON.stringify({ newMode: 'block', ownersMayMonitor: true })))).toEqual({ mayMonitor: true, newMode: 'block' })
-    expect(copyOwner('a@x.test', {}, file(null))).toEqual({ mayMonitor: true, newMode: 'block' })
-    expect(copyOwner('a@x.test', {}, file('{damaged'))).toEqual({ mayMonitor: false, newMode: 'block' })
+  it("copyOwner: the admin may use monitor mode; an owner as the web's settings say (none had, or a problem: may not)", () => {
+    const off = { base: [], never: [], new_mode: 'monitor', owners_may_monitor: false }
+    expect(copyOwner('admin', {}, off)).toEqual({ mayMonitor: true, newMode: 'monitor' })
+    expect(copyOwner('Boss@X.test', { OIDC_ADMIN_EMAILS: 'boss@x.test' }, off)).toEqual({ mayMonitor: true, newMode: 'monitor' })
+    expect(copyOwner('a@x.test', {}, off)).toEqual({ mayMonitor: false, newMode: 'monitor' })
+    expect(copyOwner('a@x.test', {}, { new_mode: 'block', owners_may_monitor: true })).toEqual({ mayMonitor: true, newMode: 'block' })
+    expect(copyOwner('a@x.test', {}, null)).toEqual({ mayMonitor: false, newMode: 'block' })
+    expect(copyOwner('a@x.test', {}, { new_mode: 'monitor', owners_may_monitor: true, problem: 'damaged' })).toEqual({ mayMonitor: false, newMode: 'block' })
+    expect(copyOwner('admin', {}, null)).toEqual({ mayMonitor: true, newMode: 'block' })
   })
   it('none, or damaged: null (the copy keeps those of a new sandbox)', () => {
     for (const t of ['', '{"mode":', 'null', '[]', '{"mode":"open","baseList":true,"entries":[]}', '{"mode":"block","entries":[]}', '{"mode":"block","baseList":true,"entries":{}}']) expect(egressForCopy(t, { mayMonitor: true, newMode: 'block' }), t).toBeNull()
@@ -100,14 +101,14 @@ describe('the outgoing rules of a copy', () => {
 describe('a copy that fails on the way', () => {
   it('is reported as failed with why (a full disk, a tar that fails), and the error goes on', async () => {
     const sent: unknown[] = []
-    vi.stubEnv('ADMIN_TOKEN', 'x')
-    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => { sent.push(JSON.parse(String(init.body))); return Response.json({}) }))
+    const { socket, close } = await fakeWeb((req, body) => { if (req.url === '/audit/events') sent.push(JSON.parse(body)); return [200, {}] })
+    vi.stubEnv('P9M_WEB_SOCKET', socket)
     try {
       const target = { kind: 'sandbox', name: 'p9m-a', owner: 'a@x.test' }
       await expect(reportFailure({ action: 'sandbox.copy.pack', target, detail: { copy: 'c1' } }, async () => { throw new Error('tar: write error: No space left on device') }))
         .rejects.toThrow('No space left')
       expect(await reportFailure({ action: 'sandbox.copy.unpack', target }, async () => 7)).toBe(7)
-    } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs() }
+    } finally { vi.unstubAllEnvs(); await close() }
     expect(sent).toEqual([{ action: 'sandbox.copy.pack', outcome: 'failed', target: { kind: 'sandbox', name: 'p9m-a', owner: 'a@x.test' }, detail: { copy: 'c1', why: 'tar: write error: No space left on device' } }])
   })
 })

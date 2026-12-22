@@ -6,7 +6,8 @@ export type Via = 'session' | 'token' | 'admin-token' | 'user-session' | 'one-ti
 export interface Actor { sub: string; role?: 'user' | 'admin'; via?: Via; token_id?: string; scope?: string }
 export interface Target { kind: string; name: string; owner?: string }
 export type Detail = Record<string, string | number | boolean>
-export interface EventInput { action: string; outcome: Outcome; status?: number; channel: Channel; actor: Actor; ip?: string; target?: Target; detail?: Detail }
+/** request: the id of the web's request that caused it (also in the executor's log) */
+export interface EventInput { action: string; outcome: Outcome; status?: number; channel: Channel; actor: Actor; ip?: string; target?: Target; detail?: Detail; request?: string }
 export interface AuditEvent extends EventInput { v: 1; seq: number; at: string; prev: string; hash: string }
 
 export const ZERO_HASH = '0'.repeat(64)

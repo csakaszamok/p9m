@@ -1,6 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { finishJob, resetJobsForTests, type RestoreJob } from '../../services/backup/restoreJobs'
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-backups-page-'))
@@ -21,7 +22,7 @@ const scheduler = vi.hoisted(() => ({
 vi.mock('../../services/backup/scheduler', () => scheduler)
 const run = vi.hoisted(() => ({ jobOf: vi.fn<(name: string) => 'ahead' | 'stopped' | 'restore' | null>() }))
 vi.mock('../../services/backup/run', () => run)
-const restore = vi.hoisted(() => ({ restoreInPlace: vi.fn<(...args: unknown[]) => Promise<void>>(), restoreAsNew: vi.fn<(...args: unknown[]) => Promise<string>>() }))
+const restore = vi.hoisted(() => ({ restoreInPlace: vi.fn<(...args: unknown[]) => Promise<void>>(), runRestoreAsNew: vi.fn<(rj: RestoreJob) => Promise<void>>() }))
 vi.mock('../../services/backup/restore', () => restore)
 
 const { createSession } = await import('../../services/session')
@@ -106,7 +107,9 @@ beforeEach(() => {
   scheduler.askedOf.mockReset().mockReturnValue(null)
   run.jobOf.mockReset().mockReturnValue(null)
   restore.restoreInPlace.mockReset().mockResolvedValue()
-  restore.restoreAsNew.mockReset().mockResolvedValue('p9m-new')
+  // As the real one: the job is over once it ends
+  restore.runRestoreAsNew.mockReset().mockImplementation(async rj => finishJob(rj))
+  resetJobsForTests()
 })
 afterEach(async () => {
   // What was queued ends: it is not under way in the next test
@@ -415,7 +418,7 @@ describe('what the page shows', () => {
   it('a restore as a new one shows with what it is of, until it is over', async () => {
     make('p9m-shop')
     let end!: (name: string) => void
-    restore.restoreAsNew.mockReturnValue(new Promise(r => { end = r }))
+    restore.runRestoreAsNew.mockImplementation(rj => new Promise(r => { end = () => { finishJob(rj); r() } }))
     await send(NEW)
     expect(part(await text(), 'p9m-shop')).toContain('Being restored as <b>shop2</b>')
     const over = scheduler.queueRestore.mock.calls[0][1]()
@@ -423,6 +426,7 @@ describe('what the page shows', () => {
     end('p9m-shop2')
     await over
     expect(await text()).not.toContain('Being restored as')
+    restore.runRestoreAsNew.mockImplementation(async rj => finishJob(rj)) // afterEach runs it again
   })
 
   it('everything is escaped', async () => {
@@ -612,9 +616,9 @@ describe('Restore', () => {
   it("as new: its owner's", async () => {
     expect(await told(NEW)).toContain('shop2')
     expect(scheduler.queueRestore).toHaveBeenCalledWith('p9m-shop2', expect.any(Function))
-    expect(restore.restoreAsNew).not.toHaveBeenCalled()
+    expect(restore.runRestoreAsNew).not.toHaveBeenCalled()
     await scheduler.queueRestore.mock.calls[0][1]()
-    expect(restore.restoreAsNew.mock.calls).toEqual([[{ backupId: backupState('p9m-shop')!.backupId, entryId: snap(7) }, 'shop2', ANN]])
+    expect(restore.runRestoreAsNew.mock.calls).toEqual([[expect.objectContaining({ backupId: backupState('p9m-shop')!.backupId, entryId: snap(7), raw: 'shop2', name: 'p9m-shop2', owner: ANN })]])
   })
   it.each([
     ['', 'letters'], ['Shop', 'letters'], ['a b', 'letters'], ['-a', 'letters'], ['../x', 'letters'], ['x'.repeat(64), 'letters'], ['shop', 'already'], ['taken', 'already'],
@@ -628,7 +632,7 @@ describe('Restore', () => {
     const form = { deleted: 'old-id', do: 'restore', entry: snap(4), how: 'new', name: 'again' }
     expect(await told(form)).toContain('again')
     await scheduler.queueRestore.mock.calls[0][1]()
-    expect(restore.restoreAsNew.mock.calls).toEqual([[{ backupId: 'old-id', entryId: snap(4) }, 'again', ANN]])
+    expect(restore.runRestoreAsNew.mock.calls).toEqual([[expect.objectContaining({ backupId: 'old-id', entryId: snap(4), raw: 'again', owner: ANN })]])
     for (const name of ['gone', '']) expect(await told({ ...form, how: 'in_place', name })).toContain('was deleted')
     expect(await told({ ...form, entry: snap(8) })).toContain('no longer there')
     expect(await told({ ...form, how: 'other' })).toContain('form')

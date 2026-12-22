@@ -89,6 +89,12 @@ export function sandboxDir(name: string): string | null {
   return cache.get(name) ?? null
 }
 
+/** Whose sandbox it is, from its own folder; null when there is no such sandbox. */
+export function ownerOfSandbox(name: string): string | null {
+  const dir = sandboxDir(name)
+  return dir ? ownerOfDir(dir) : null
+}
+
 /** The directory holding the sandbox's directory; for an unknown sandbox opt/sandboxes (its paths then do not exist). */
 export function sandboxParent(name: string): string {
   const d = sandboxDir(name)

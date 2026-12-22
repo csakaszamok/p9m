@@ -35,3 +35,26 @@ export function writeFileAtomic(file: string, data: string | Buffer, deps: { ren
     }
   }
 }
+
+/**
+ * As writeFileAtomic, and on the disk before it answers: the file is synced before the rename, its folder after it.
+ * For a record something else is done on the strength of (a pending removal, a hold, a restore's step).
+ */
+export function writeFileDurable(file: string, data: string | Buffer, mode = 0o600): void {
+  writeFileAtomic(file, data, {
+    mode,
+    rename: (from, to) => {
+      const fd = fs.openSync(from, 'r+')
+      try { fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
+      fs.renameSync(from, to)
+    },
+  })
+  syncFolder(path.dirname(file))
+}
+
+/** A folder's entries on the disk (a rename in it). Windows cannot open a folder for this: nothing to do there. */
+export function syncFolder(dir: string): void {
+  if (process.platform === 'win32') return
+  const fd = fs.openSync(dir, 'r')
+  try { fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
+}

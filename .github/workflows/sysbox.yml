@@ -86,6 +86,19 @@ jobs:
             sudo systemctl start containerd docker || true
             sudo dpkg --configure -a
           fi
+          # sysbox-fs has hung in its start on a runner now and then: systemd ends it after 10 s, the package installs
+          # all the same, and the first sandbox fails. Started again, at most twice; then the step fails
+          # (one unit at a time: is-active of two is true when either runs)
+          up() { systemctl is-active -q sysbox-fs && systemctl is-active -q sysbox-mgr; }
+          for _ in 1 2; do
+            up && break
+            echo "::warning::sysbox did not start with its install: started again"
+            sudo journalctl -u sysbox-fs -u sysbox-mgr --no-pager | tail -40 || true
+            sudo systemctl reset-failed sysbox-fs sysbox-mgr sysbox || true
+            sudo systemctl restart sysbox-fs sysbox-mgr || true
+            sudo systemctl start sysbox || true
+          done
+          up || { echo "::error::sysbox-fs or sysbox-mgr does not run"; exit 1; }
           docker info --format '{{json .Runtimes}}' | jq -e 'has("sysbox-runc")'
 
       # The egress gateway's image, from this checkout, under the name Purgatorium gives its gateways (EGRESS_IMAGE)
@@ -128,7 +141,7 @@ jobs:
       - name: Purgatorium reads the host's sysbox version
         if: inputs.only == '' && matrix.shard == 1
         run: |
-          docker compose exec -T p9m node_modules/.bin/tsx -e "import('./services/sysboxVersion').then(async m => { const v = await m.sysboxVersion(); console.log('sysbox', v); process.exit(v && m.sysboxNewEnough(v) ? 0 : 1) })"
+          docker compose exec -T p9m-executor node_modules/.bin/tsx -e "import('./services/sysboxVersion').then(async m => { const v = await m.sysboxVersion(); console.log('sysbox', v); process.exit(v && m.sysboxNewEnough(v) ? 0 : 1) })"
 
       - name: A sandbox runs on sysbox-runc, not privileged
         if: inputs.only == '' && matrix.shard == 1
@@ -184,6 +197,18 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'audit.sh'
         timeout-minutes: 20
         run: bash tests/audit.sh
+
+      - name: tests/break-in.sh (a break-in into the web service is not root on the host)
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'break-in.sh'
+        timeout-minutes: 15
+        run: bash tests/break-in.sh
+
+      # This release with the previous release's docker-compose.yml: in one process, with its warning; the stack is put
+      # back with this checkout's compose files at the end
+      - name: tests/old-compose.sh (with the previous docker-compose.yml it runs in-process and warns)
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'old-compose.sh'
+        timeout-minutes: 20
+        run: bash tests/old-compose.sh
 
       # After its job's other scripts: it reads what the filter refused while they ran, then recreates the filter and
       # runs a sleep and a wake again

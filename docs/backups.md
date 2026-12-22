@@ -45,6 +45,13 @@ Turning them on is also your permission for the data to go to that storage. The 
 
 A restore goes before every backup that waits. While it runs, the sandbox cannot be started. **If it fails half way, the sandbox stays stopped**: the page says so, and offers the same or another backup to restore. A visit then gets *Sandbox is stopped*.
 
+**If Purgatorium is restarted during a restore as a new sandbox**, that restore does not go on (it is not resumed):
+
+- before the new sandbox was made, nothing is made: restore again;
+- while it was being made (a short moment: it is held only once it is made), it may be left as an ordinary new sandbox, empty, without any mark of the restore. Delete it, then restore again;
+- once it is made and before its data is in, it stays held, as failed (*Purgatorium was stopped meanwhile*), and does not start. Purgatorium never deletes it by itself: delete it, then restore again;
+- once its data is in and it is let go, it is a whole sandbox like any other, even if the page did not say so yet. Its data in but not let go yet: it stays held, as failed, like the case above.
+
 A backup can be restored only onto the same runtime, and only if this server's sandbox image is the backup's or newer. A sandbox made from a template the server no longer has cannot be restored as new until the administrator puts the template back.
 
 To get a single file back, restore as a new sandbox and take the file from there.
@@ -91,7 +98,7 @@ AWS_SECRET_ACCESS_KEY=<secret key>
 
 **Use storage the server cannot erase.** Whoever takes over the server has `storage.env`, and could delete the backups with it. Turn on S3 versioning with a lifecycle rule that removes old versions after a while, or S3 Object Lock, so that deleted backups can be brought back; give the server's key no right to delete versions. A folder on the server's own disk is lost with the server: use it only for another machine's disk mounted there.
 
-Purgatorium remembers, in `data/backup-repositories.json`, every repository it has reached (as a hash: `BACKUP_REPOSITORY` may hold a password). If one of them is later empty or missing (a disk that is not mounted, an emptied bucket), backups fail instead of starting a fresh repository there. To start a new one on purpose, delete that file: **it forgets every remembered repository**.
+Purgatorium remembers, in `data/executor/backup-repositories.json`, every repository it has reached (as a hash: `BACKUP_REPOSITORY` may hold a password). If one of them is later empty or missing (a disk that is not mounted, an emptied bucket), backups fail instead of starting a fresh repository there. To start a new one on purpose, delete that file: **it forgets every remembered repository**.
 
 `check-host.sh`, run in the Purgatorium folder, warns while backups are off.
 
@@ -116,7 +123,7 @@ Not in it:
 - **If Purgatorium stops during a backup**, at its next start it removes restic's leftover container and starts the sandboxes it had stopped. A sandbox being restored stays stopped, as a failed restore.
 - Deleting a sandbox ends its backup or restore first.
 
-After each backup the older ones go: `BACKUP_KEEP` per sandbox, and a deleted sandbox's after `BACKUP_KEEP_DELETED`. Deleted means that this Purgatorium recorded its deletion (in `data/backups-deleted.json`): the backups of a sandbox that merely is not on this server are never removed. Weekly, when no backup is due for three hours, the **upkeep** frees space (`restic prune`) and checks the repository and 5% of its data (`restic check`). One that failed is tried again after a day; after 14 days without one that went well it waits only for 30 quiet minutes. How the last one went is in `data/backup-upkeep.json`. After each upkeep that went well, and once when none is known yet (after the first backup, or after upgrading), the size of the whole storage is measured (`restic stats --mode raw-data`) and kept there too, with its time: a measurement that fails keeps the last size and is logged, and fails neither the upkeep nor a backup.
+After each backup the older ones go: `BACKUP_KEEP` per sandbox, and a deleted sandbox's after `BACKUP_KEEP_DELETED`. Deleted means that this Purgatorium recorded its deletion (in `data/executor/backups-deleted.json`): the backups of a sandbox that merely is not on this server are never removed. Weekly, when no backup is due for three hours, the **upkeep** frees space (`restic prune`) and checks the repository and 5% of its data (`restic check`). One that failed is tried again after a day; after 14 days without one that went well it waits only for 30 quiet minutes. How the last one went is in `data/executor/backup-upkeep.json`. After each upkeep that went well, and once when none is known yet (after the first backup, or after upgrading), the size of the whole storage is measured (`restic stats --mode raw-data`) and kept there too, with its time: a measurement that fails keeps the last size and is logged, and fails neither the upkeep nor a backup.
 
 ### The admin's panel and overview
 
@@ -140,14 +147,14 @@ The changing ones are the admin's, with `ADMIN_TOKEN` or signed in: a personal a
 On a new server, set up Purgatorium with the old one's `BACKUP_REPOSITORY`, `BACKUP_PASSWORD`, `backup/storage.env` (and `backup/ssh/`) and `SANDBOX_PREFIX`, and the templates the sandboxes were made from. Then, in the folder of `docker-compose.yml`:
 
 ```bash
-docker compose exec p9m node /app/scripts/restore-backups.mjs list
+docker compose exec p9m-executor node /app/scripts/restore-backups.mjs list
 ```
 
 lists the sandboxes the repository has backups of: name, owner, newest backup, backup id, and whether something of it is here already. It never makes a repository.
 
 ```bash
-docker compose exec p9m node /app/scripts/restore-backups.mjs restore p9m-shop p9m-blog
-docker compose exec p9m node /app/scripts/restore-backups.mjs restore --all
+docker compose exec p9m-executor node /app/scripts/restore-backups.mjs restore p9m-shop p9m-blog
+docker compose exec p9m-executor node /app/scripts/restore-backups.mjs restore --all
 ```
 
 restores the newest backup of each one named (by name, name without the prefix, or backup id), or of all of them. Each comes back under its former name and owner, without the owner's permission (it is the same sandbox in its own place), and is left stopped; the owner's sandbox quota is not applied. It refuses a name that exists here. An owner who cannot sign in to this server is refused: add them to `OIDC_ALLOWED_*` first. A name that several sandboxes had (one deleted, then the name used again) needs the backup id from `list`. The exit code is 0 when all were restored, 1 when any was not, 2 for a wrong command line.
@@ -161,14 +168,14 @@ What comes back: the data, the backup id and schedule, the app names it was gran
 **Two servers must never write for one sandbox.** So, without more, a sandbox restored by the script is marked as another server's (`foreign` in its `backup.json`): this server makes and forgets none of its backups, and its backups cannot be turned on, nor can it be restored in place (that begins with a backup; only a restore that failed can be done again), until you confirm that the old server will never run again:
 
 ```bash
-docker compose exec p9m node /app/scripts/restore-backups.mjs old-server-is-gone p9m-shop
-docker compose exec p9m node /app/scripts/restore-backups.mjs old-server-is-gone --all
+docker compose exec p9m-executor node /app/scripts/restore-backups.mjs old-server-is-gone p9m-shop
+docker compose exec p9m-executor node /app/scripts/restore-backups.mjs old-server-is-gone --all
 ```
 
 That takes the mark off, and turns its backups on if they were on at its last backup, with the same schedule. If you already know the old server is gone, restore with the flag instead:
 
 ```bash
-docker compose exec p9m node /app/scripts/restore-backups.mjs restore --all --old-server-is-gone
+docker compose exec p9m-executor node /app/scripts/restore-backups.mjs restore --all --old-server-is-gone
 ```
 
 The repository shows how backups were set at the last backup, not later: if the owner turned them off after it, they come back on. Its owner can turn them off on the page.

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest'
 import { sandboxMeta } from '../helpers/sandboxMeta'
 
 const ADMIN = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
@@ -35,6 +35,7 @@ vi.mock('../../services/compose', () => ({
 // Opening the Sablier session needs Traefik; here only that it is asked for
 vi.mock('../../services/wake', () => ({
   primeSablierSession: vi.fn(async () => {}), cancelSablierPrime: vi.fn(async () => {}), sablierStopDone: vi.fn(),
+  quietForHold: vi.fn(async () => {}), holdQuietEnded: vi.fn(), quietHolds: vi.fn(() => []),
 }))
 // As the real ones, told when they are called
 vi.mock('../../services/executor/busy', async orig => {
@@ -69,6 +70,8 @@ vi.mock('../../services/sandboxFs', async orig => ({ ...(await orig<typeof impor
 // Sandbox directories on the mocked fs: /opt/sandboxes/admin; new sandboxes are written to /opt/sandboxes/<owner>/<name>
 vi.mock('../../services/sandboxPaths', async orig => (await import('../helpers/flatSandboxPaths')).flatSandboxPaths(orig))
 
+// Its removals file in memory: readFileSync is faked here. The web's event worker runs (a delete waits for its forget)
+vi.mock('../../services/executor/removals', async orig => (await import('../helpers/memoryRemovals')).memoryRemovals(orig))
 vi.mock('fs', async (orig) => {
   const actual = await orig<typeof import('fs')>()
   const mocked = {
@@ -148,6 +151,13 @@ import { applyMode, writeState } from '../../services/executor/egressFiles'
 import { settings as egressSettings } from '../../services/egress/settings'
 import { forget as forgetSeen } from '../../services/egress/seen'
 import { withoutGateway, type ComposeDoc } from '../../services/egress/compose'
+import { announced } from '../helpers/executorEvents'
+import { startExecutorEvents, type EventWorker } from '../../services/executorEvents'
+
+// The web's event worker, as in the server: what it does after the executor's work happens here too
+let worker: EventWorker
+beforeAll(() => { worker = startExecutorEvents(undefined, { retryMs: 10 }) })
+afterAll(async () => { await worker.stop() })
 
 describe('sandbox service', () => {
   beforeEach(() => {
@@ -172,6 +182,13 @@ describe('sandbox service', () => {
     // The starter has no Portainer
     expect(result.extras).toEqual({})
     expect(result.tunnel_urls).toEqual(['p9m-u1-inner-http-echo-port5678.my.local'])
+  }, 60000)
+
+  // The executor checks a creator token's list on every call: what it made is on it for the rest of the request
+  it("a creator token's caller reaches the sandbox it made at once", async () => {
+    const creator = { sub: 'admin', role: 'admin' as const, via: 'token' as const, tokenId: 't1', creator: ['p9m-old'] }
+    await sandboxService.createSandbox(creator, { rawName: 'u1c', innerStack: true, owner: 'admin', template: 'starter' })
+    expect(creator.creator).toEqual(['p9m-old', 'p9m-u1c'])
   }, 60000)
 
   // How long it took, for its Details (Created in): the time the log's "[create] … ready in" line gives
@@ -528,15 +545,19 @@ describe('sandbox service', () => {
     vi.mocked(primeSablierSession).mockResolvedValueOnce(false as never)
     await createSandbox('ps2', true, undefined, undefined, 'admin', 'starter')
     expect(primeSablierSession).toHaveBeenCalledWith('p9m-ps2', 40, 250)
-    await vi.waitFor(() => expect(primeSablierSession).toHaveBeenCalledWith('p9m-ps2', 150))
+    // The same prime of its run goes on with slower tries (primeRun)
+    await vi.waitFor(() => expect(primeSablierSession).toHaveBeenCalledWith('p9m-ps2', 140, 1000))
   }, 60000)
 
   // No app, no link to wait for; its router would come only after frpc's readiness marker's 15 s
   it.each([['ps3', true, 'empty'], ['ps4', false, 'starter']])('no app to answer (%s): answers without waiting for the router', async (raw, stack, template) => {
     vi.mocked(primeSablierSession).mockClear()
-    await createSandbox(raw, stack, undefined, undefined, 'admin', template)
-    expect(primeSablierSession).not.toHaveBeenCalledWith(`p9m-${raw}`, 40, 250)
-    expect(primeSablierSession).toHaveBeenCalledWith(`p9m-${raw}`, 150)
+    await announced()
+    // A router that never comes: the create answers all the same
+    vi.mocked(primeSablierSession).mockImplementation(() => new Promise(() => {}))
+    try { await createSandbox(raw, stack, undefined, undefined, 'admin', template) } finally { vi.mocked(primeSablierSession).mockReset().mockResolvedValue(true as never) }
+    // Its session: the event worker's, from its start's event
+    expect(await announced()).toContainEqual(expect.objectContaining({ kind: 'sandbox.started', name: `p9m-${raw}` }))
   }, 60000)
 
   it('skips the inner stack and the before_script when createInnerStack is false', async () => {
@@ -1399,13 +1420,14 @@ describe('deep-sleeping sandboxes in the API', () => {
 
   // Sablier only puts a sandbox to sleep once it has a session, and only an HTTP request opens one:
   // without this a sandbox woken from the panel or the API would run until someone opens it.
-  it('opens the Sablier session after a start or a restart, so the sandbox sleeps again on its own', async () => {
-    vi.mocked(primeSablierSession).mockClear()
+  it('announces a start and a restart, each a run of its own: the event worker opens its session, so it sleeps again on its own', async () => {
+    await announced()
     await sandboxService.startSandbox(ADMIN, name)
-    expect(primeSablierSession).toHaveBeenCalledWith(name, 150)
-    vi.mocked(primeSablierSession).mockClear()
     await sandboxService.restartSandbox(ADMIN, name)
-    expect(primeSablierSession).toHaveBeenCalledWith(name, 150)
+    const runs = (await announced()).filter(e => e.kind === 'sandbox.started' && e.name === name)
+    expect(runs).toHaveLength(2)
+    expect(runs[0].incarnation).toBe(runs[1].incarnation)
+    expect(runs[0].revision).not.toBe(runs[1].revision)
   })
 })
 

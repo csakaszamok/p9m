@@ -16,13 +16,13 @@ info() { echo -e "${YELLOW}----${RESET} $*"; }
 
 ID=$(printf '%x' $((RANDOM * RANDOM)) | tail -c 6); RAW="ex$ID"; TARGET="p9m-export-target-$ID"; MARKER="exported-$RANDOM"
 A="Authorization: Bearer $P9M_TOKEN"
-exportapp() { docker compose exec -T p9m node /app/scripts/export-app.mjs "$@"; }
+exportapp() { docker compose exec -T p9m-executor node /app/scripts/export-app.mjs "$@"; }
 SB=""; EXPORT=""
 cleanup() {
   info "Cleanup"
   [ -n "$SB" ] && curl -sf -X DELETE -H "$A" "$P9M_API/sandboxes/$SB" >/dev/null 2>&1 || true
   docker rm -f "$TARGET" >/dev/null 2>&1 || true
-  [ -n "$EXPORT" ] && docker compose exec -T p9m rm -rf "/app/data/exports/$EXPORT" || true
+  [ -n "$EXPORT" ] && docker compose exec -T p9m-executor rm -rf "/app/data/executor/exports/$EXPORT" || true
 }
 trap cleanup EXIT
 
@@ -67,7 +67,7 @@ OUT=$(exportapp "$SB" shop --stop 2>&1) || fail "export: $OUT"
 EXPORT=$(echo "$OUT" | sed -n 's/^Exported: //p'); [ -n "$EXPORT" ] || fail "no name in: $OUT"
 pass "Exported: $EXPORT"
 [ -n "$(sbx "$SB" docker ps -q --filter name=shop-web)" ] && pass "The app runs again after --stop" || fail "the app did not start again"
-C=$(docker compose exec -T p9m cat "/app/data/exports/$EXPORT/compose.yaml")
+C=$(docker compose exec -T p9m-executor cat "/app/data/executor/exports/$EXPORT/compose.yaml")
 echo "$C" | grep -q 'p9m\.' && fail "p9m labels in compose.yaml" || pass "No p9m labels"
 echo "$C" | grep -q 'mine: kept' && pass "The app's own labels are kept" || fail "own label lost"
 echo "$C" | grep -q 'NASTY\|a\$b' && fail "a setting in compose.yaml" || pass "Settings are not in compose.yaml"
@@ -76,7 +76,7 @@ info "Restoring on a plain Docker..."
 docker run -d --privileged --name "$TARGET" -e DOCKER_TLS_CERTDIR= ghcr.io/csakaszamok/docker:29-dind >/dev/null
 for _ in $(seq 1 30); do docker exec "$TARGET" docker info >/dev/null 2>&1 && break; sleep 2; done
 docker pull -q ghcr.io/csakaszamok/alpine:3.22 >/dev/null && docker save ghcr.io/csakaszamok/alpine:3.22 | docker exec -i "$TARGET" docker load -q >/dev/null
-docker compose exec -T p9m tar cf - -C /app/data/exports "$EXPORT" | docker exec -i "$TARGET" tar xf - -C /root
+docker compose exec -T p9m-executor tar cf - -C /app/data/executor/exports "$EXPORT" | docker exec -i "$TARGET" tar xf - -C /root
 OUT=$(docker exec "$TARGET" sh "/root/$EXPORT/restore.sh" 2>&1) || fail "restore: $OUT"
 pass "restore.sh ran"
 T() { docker exec "$TARGET" "$@"; }

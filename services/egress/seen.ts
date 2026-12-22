@@ -533,15 +533,14 @@ export function lookedUp(name: string, since: number): Array<{ ip: string; host:
   return out
 }
 
-/** The sandbox was deleted: nothing of it stays for a new one of the same name. */
+/** The sandbox was deleted: nothing of it stays for a new one of the same name. Throws when its file stays (the web
+ * tries again: services/executorEvents.ts). */
 export function forget(name: string): void {
   if (typeof name !== 'string' || !SANDBOX_NAME.test(name)) return
   records.delete(name)
   dirty.delete(name)
   forgetBlocked(name)
-  try { fs.rmSync(fileOf(name), { force: true }) } catch (err) {
-    console.error(`[egress] ${name}: could not remove ${fileOf(name)} (${err instanceof Error ? err.message : err})`)
-  }
+  fs.rmSync(fileOf(name), { force: true })
 }
 
 /** Writes what changed since the last time; to be called every 60 s and at shutdown. */

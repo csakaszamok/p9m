@@ -1,5 +1,4 @@
 import http from 'node:http'
-import https from 'node:https'
 import { inactiveGrants, parseGrant } from '../appNames'
 import { takeDownNow } from '../executor/takeDown'
 import { hostResources } from '../docker'
@@ -61,15 +60,17 @@ function depsOf(deps: Partial<ServerRestoreDeps>): ServerRestoreDeps {
   }
 }
 
-/** Not fetch: it gives up after five minutes without an answer, and a first create may pull the sandbox image for longer. */
+/**
+ * Through the web's socket for the admin scripts (services/scriptSocket.ts: it makes the request the admin's), from
+ * p9m-executor. Not fetch: it gives up after five minutes without an answer, and a first create may pull the sandbox
+ * image for longer.
+ */
 function createByApi(body: Record<string, unknown>, signal: AbortSignal): ReturnType<ServerRestoreDeps['create']> {
-  const token = process.env.ADMIN_TOKEN
-  if (!token) return Promise.reject(new Error('ADMIN_TOKEN is not set: run this in the Purgatorium container'))
-  const url = new URL('/sandboxes', process.env.P9M_INTERNAL_API ?? 'http://127.0.0.1:3000')
+  const socketPath = process.env.P9M_WEB_SOCKET ?? '/run/p9m-web/web.sock'
   const data = JSON.stringify(body)
   return new Promise((resolve, reject) => {
-    const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) }
-    const req = (url.protocol === 'https:' ? https : http).request(url, { method: 'POST', headers, signal }, res => {
+    const headers = { host: 'p9m', 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) }
+    const req = http.request({ socketPath, path: '/sandboxes', method: 'POST', headers, signal }, res => {
       let text = ''
       res.setEncoding('utf8').on('data', chunk => { text += chunk }).on('error', reject).on('end', () => {
         let json: Record<string, unknown> = {}
@@ -77,7 +78,8 @@ function createByApi(body: Record<string, unknown>, signal: AbortSignal): Return
         resolve({ status: res.statusCode ?? 500, json })
       })
     })
-    req.on('error', reject)
+    req.on('error', (err: NodeJS.ErrnoException) => reject(err.code === 'ENOENT' || err.code === 'ECONNREFUSED'
+      ? new Error(`Purgatorium's web is not listening on ${socketPath}: run this in the p9m-executor container, with p9m running`) : err))
     req.end(data)
   })
 }

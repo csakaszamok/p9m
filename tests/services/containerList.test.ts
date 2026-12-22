@@ -5,6 +5,7 @@ vi.mock('../../services/docker', () => ({ listManagedContainersAfresh: vi.fn(asy
 
 const { keptContainerList, forgetContainerList } = await import('../../services/containerList')
 const { createInProcessExecutor } = await import('../../services/executor/inProcess')
+const { announce } = await import('../../services/executor/events')
 const sys = { sub: 'system', role: 'system', via: 'system', task: 'wake' } as const
 
 beforeEach(() => { forgetContainerList(); asked = 0 })
@@ -32,6 +33,21 @@ describe('the shared container list', () => {
     expect(asked).toBe(3)
   })
 
+  it('the web\'s drains keep it; an event announced forgets it (a job in the background is no operation)', async () => {
+    const ex = createInProcessExecutor({
+      'sandboxes.list': async () => { await keptContainerList(); return [] },
+      'audit.drain': async () => ({}), 'events.drain': async () => ({}),
+    } as never)
+    await ex.call(sys, 'sandboxes.list', {})
+    await ex.call(sys, 'audit.drain', {} as never)
+    await ex.call(sys, 'events.drain', {} as never)
+    await ex.call(sys, 'sandboxes.list', {})
+    expect(asked).toBe(1)
+    announce({ kind: 'sandbox.stopped', name: 'p9m-a', incarnation: 'i' })
+    await ex.call(sys, 'sandboxes.list', {})
+    expect(asked).toBe(2)
+  })
+
   it('a failing operation forgets it too', async () => {
     const ex = createInProcessExecutor({
       'sandboxes.list': async () => { await keptContainerList(); return [] },
@@ -43,7 +59,7 @@ describe('the shared container list', () => {
     expect(asked).toBe(2)
   })
 
-  it.each(['host.info', 'host.webNetworks', 'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page', 'egress.dropped', 'egress.gatewayStarted', 'egress.ping', 'claudeLogin.refresh', 'files.list', 'files.readText'] as const)(
+  it.each(['host.info', 'host.webNetworks', 'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page', 'egress.dropped', 'egress.gatewayStarted', 'egress.ping', 'claudeLogin.refresh', 'files.list', 'files.readText', 'audit.drain', 'events.drain', 'sandbox.removalPending'] as const)(
     '%s changes no container: it keeps the list', async op => {
       const ex = createInProcessExecutor({
         'sandboxes.list': async () => { await keptContainerList(); return [] },

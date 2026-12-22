@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Brings sandboxes back from their backups after the server was lost: on a new server with the old one's BACKUP_*
-// settings. In the Purgatorium container, as the admin (docs: backups.md):
-//   docker compose exec p9m node /app/scripts/restore-backups.mjs list
-//   docker compose exec p9m node /app/scripts/restore-backups.mjs restore <sandbox>... | --all [--old-server-is-gone]
-//   docker compose exec p9m node /app/scripts/restore-backups.mjs old-server-is-gone <sandbox>... | --all
+// settings. In the p9m-executor container, as the admin (docs: backups.md):
+//   docker compose exec p9m-executor node /app/scripts/restore-backups.mjs list
+//   docker compose exec p9m-executor node /app/scripts/restore-backups.mjs restore <sandbox>... | --all [--old-server-is-gone]
+//   docker compose exec p9m-executor node /app/scripts/restore-backups.mjs old-server-is-gone <sandbox>... | --all
 // Each comes back under its former name and owner, left stopped. Unless --old-server-is-gone says that the old server
 // will never write to the repository again, this server makes and forgets none of their backups, until old-server-is-gone
 // says so later. The work is done by services/backup/serverRestore.ts.
@@ -11,6 +11,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { web } from './web-call.mjs'
 
 const SELF = fileURLToPath(import.meta.url)
 // Purgatorium's code is TypeScript: run through tsx, as the server is (ecosystem.config.cjs)
@@ -23,7 +24,7 @@ const die = (message, code = 1) => { console.error(`restore-backups: ${printable
 const say = text => console.log(printable(text))
 
 /**
- * Reports what this script did to the audit log, through the server (POST /audit/events with ADMIN_TOKEN): the script
+ * Reports what this script did to the audit log, through the web (POST /audit/events on its socket for the admin scripts, web-call.mjs): the script
  * never writes the log itself. A failure is said on stderr and never stops or holds up the work for long.
  */
 export async function postAuditEvent(event, timeoutMs = 5000) {
@@ -33,28 +34,11 @@ export async function postAuditEvent(event, timeoutMs = 5000) {
     event = { ...event, detail: Object.fromEntries(Object.entries(event.detail).filter(([, v]) => v !== undefined && v !== null)
       .map(([k, v]) => [k, ['string', 'number', 'boolean'].includes(typeof v) ? v : String(v)])) }
   }
-  const stop = new AbortController()
-  const timer = setTimeout(() => stop.abort(), timeoutMs)
-  const gaveUp = new Promise((_resolve, reject) => stop.signal.addEventListener('abort', () => reject(new Error(`no answer in ${timeoutMs / 1000} s`))))
-  const send = async () => {
-    if (!process.env.ADMIN_TOKEN) throw new Error('ADMIN_TOKEN is not set')
-    const res = await fetch(`${process.env.P9M_INTERNAL_API ?? 'http://127.0.0.1:3000'}/audit/events`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${process.env.ADMIN_TOKEN}`, 'content-type': 'application/json' },
-      body: JSON.stringify(event),
-      signal: stop.signal,
-    })
-    if (!res.ok) {
-      const json = await res.json().catch(() => ({}))
-      throw new Error(typeof json.error === 'string' ? `${res.status}: ${json.error}` : String(res.status))
-    }
-  }
   try {
-    await Promise.race([send(), gaveUp])
+    const { status, json } = await web('POST', '/audit/events', event, { timeoutMs })
+    if (status >= 300) throw new Error(typeof json.error === 'string' ? `${status}: ${json.error}` : String(status))
   } catch (err) {
     console.error(`audit: not recorded (${printable(err instanceof Error ? err.message : String(err))})`)
-  } finally {
-    clearTimeout(timer)
   }
 }
 

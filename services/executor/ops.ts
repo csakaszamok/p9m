@@ -1,4 +1,4 @@
-import type { EventInput } from '../audit/event'
+import type { AuditEvent, EventInput } from '../audit/event'
 import type { RestoreWay } from '../backup/requests'
 import type { Schedule } from '../backup/schedule'
 import type { BackupPage, backupOverview, backupView, BackupBrief } from '../backup/view'
@@ -16,9 +16,14 @@ import type { FileEntry } from '../sandboxFiles'
 import type { Prune } from '../sleepPrune'
 import type { SleepSettings } from '../sleepSettings'
 import type { Usage } from '../usageSampler'
+import type { DrainAnswer } from './events'
+import type { Cursor } from './journal'
 import type { Busy, Caller, CreatedSandbox, DockerStats, Download, HostInfo, Removed, SandboxMeta, SandboxState, ShellHandle, StartAnswer, WakeAnswer } from './types'
 
 type None = Record<string, never>
+export type RestoreJobPhase = 'preparing' | 'prepared' | 'created' | 'committed' | 'done' | 'failed'
+/** making: a create of its name is under way (the web's own, whose answer may have been lost): ask again once it is not */
+export interface RestoreJobView { phase: RestoreJobPhase; name: string; settings?: Record<string, unknown>; message?: string; making?: boolean }
 type Named = { name: string }
 
 export interface CreateArgs {
@@ -34,6 +39,8 @@ export interface CreateArgs {
   /** The owner's own, a line each */
   ownerKeys: string[]
   limits?: Limits
+  /** A restore as new's job: the sandbox is held for it from its first moment, before any route exists */
+  restoreJob?: string
 }
 
 /** One change of a sandbox's outgoing rules, a browser session's; each body is checked where it is carried out. expire: Purgatorium's own, what ran out goes */
@@ -78,6 +85,8 @@ export interface ExecutorOps {
   'sandbox.usage': { in: { names: string[] }; out: Record<string, Usage | null> }
   'sandbox.disk': { in: { names: string[] }; out: Record<string, DiskInfo> }
   'sandbox.lastPrune': { in: Named; out: Prune }
+  /** What it showed when it last ran (its apps and their levels, TCP ports, Hub list), into <what>.json in its folder */
+  'sandbox.remember': { in: Named & { what: 'apps' | 'access' | 'allow' | 'tcp' | 'hub'; value: unknown }; out: null }
 
   // Sandboxes, their life
   /** Answers once it runs. sleep: one to put to sleep first; unlessUnderWay: nothing while another start is under way */
@@ -171,17 +180,38 @@ export interface ExecutorOps {
   /** schedule: on, from now on; null: off. The schedule it has then */
   'backup.setSchedule': { in: Named & { schedule: Schedule | null; page?: true }; out: Schedule | null }
   'backup.run': { in: Named & { page?: true }; out: void }
-  'backup.restore': { in: { of: { sandbox: string } | { backupId: string }; entryId: string; way: RestoreWay; page?: true }; out: { name: string } }
+  /** jobId: of a restore as new, which the web goes on with: it makes the sandbox (sandbox.create with restoreJob), then restoreCreated and restoreCommit */
+  'backup.restore': { in: { of: { sandbox: string } | { backupId: string }; entryId: string; way: RestoreWay; page?: true }; out: { name: string; jobId?: string } }
+  /** Where a restore as new is: settings once prepared (for its create); only its owner's */
+  'backup.restoreJob': { in: { jobId: string }; out: RestoreJobView }
+  /** The web made the restore's sandbox: it must be the one held for that job */
+  'backup.restoreCreated': { in: { jobId: string; name: string; incarnation?: string }; out: void }
+  /** Load its data. Asked again: the first answer */
+  'backup.restoreCommit': { in: { jobId: string }; out: { phase: RestoreJobPhase } }
+  /** The web could not make its sandbox: why */
+  'backup.restoreAbandon': { in: { jobId: string; message: string }; out: void }
+
+  // What the web follows up (services/executorEvents.ts): the event worker's only
+  /** after: null when it has nothing (its start): a snapshot of what is true now. Waits up to 25 s for an event */
+  'events.drain': { in: { after: Cursor | null; max?: number }; out: DrainAnswer }
+  /** The web has forgotten a removed sandbox (its sandbox.removed): its name is free. done: false when it was not the name's current removal */
+  'sandbox.removalDone': { in: { deletionId: string }; out: { done: boolean } }
+  /** Whether that removal is gone and not ACKed yet (the name still held for it): the event worker's only */
+  'sandbox.removalPending': { in: { deletionId: string }; out: { pending: boolean } }
+  /** The web has stopped the session probes of a held sandbox (its sandbox.holding). counted: false when it was not the hold waited for, or too late */
+  'sandbox.quiet': { in: { name: string; holdId: string }; out: { counted: boolean } }
 
   // The audit log
-  'audit.drain': { in: { after: AuditCursor }; out: AuditCursor & { events: EventInput[] } }
+  /** The executor's audit events after the cursor, as written in its log; gap: some were missed (another start, or older than kept) */
+  /** seqs: each event's place in the executor's journal (a cursor), not the event's own seq in its log */
+  'audit.drain': { in: { after: AuditCursor }; out: AuditCursor & { events: AuditEvent[]; seqs: number[]; gap?: true } }
   'audit.event': { in: { event: EventInput }; out: void }
 }
 
 export type OpName = keyof ExecutorOps
 export type OpIn<K extends OpName> = ExecutorOps[K]['in']
 export type OpOut<K extends OpName> = ExecutorOps[K]['out']
-export type Handler<K extends OpName> = (caller: Caller, args: OpIn<K>) => Promise<OpOut<K>>
+export type Handler<K extends OpName> = (caller: Caller, args: OpIn<K>, opts?: { requestId?: string; signal?: AbortSignal }) => Promise<OpOut<K>>
 
 /** The only way from the web to Docker and to writing a sandbox's folder. */
 export interface Executor {

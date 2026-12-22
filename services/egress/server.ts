@@ -509,12 +509,30 @@ export async function startEgressServer(opts: { inspect?: SelfInspect; serve?: (
     throw err
   } finally {
     egressStartEnds(end, why)
-    // The ranges before the status: what is made once it is active goes by them
-    try {
-      await executor().call(systemCaller('egress'), 'egress.setRanges', serverRanges())
-      await executor().call(systemCaller('egress'), 'egress.ready', { status: egressStatus() })
-    } catch (err) {
-      console.error(`[egress] the executor could not be told of the firewall (${err instanceof Error ? err.message : err}): no sandbox is made and none is moved until Purgatorium is restarted`)
+    try { await announceToExecutor() } catch (err) {
+      console.error(`[egress] the executor could not be told of the firewall (${err instanceof Error ? err.message : err}): asked again every ${ANNOUNCE_RETRY_MS / 1000} s; meanwhile no sandbox is made and none is moved`)
+      announceAgain()
     }
   }
+}
+
+/**
+ * Tells the executor the ranges, then the firewall's status (what is made once it is active goes by them): once the
+ * firewall's start has ended, and again for each new start of the executor (drain.ts sees it), whose readiness
+ * waits for it. Each may come twice: both are the same again.
+ */
+export async function announceToExecutor(): Promise<void> {
+  await executor().call(systemCaller('egress'), 'egress.setRanges', serverRanges())
+  await executor().call(systemCaller('egress'), 'egress.ready', { status: egressStatus() })
+}
+
+export const ANNOUNCE_RETRY_MS = 5000
+let retrying: ReturnType<typeof setTimeout> | null = null
+function announceAgain(): void {
+  if (retrying) return
+  retrying = setTimeout(() => {
+    retrying = null
+    announceToExecutor().then(() => console.log('[egress] the executor was told of the firewall'), () => announceAgain())
+  }, ANNOUNCE_RETRY_MS)
+  retrying.unref?.()
 }

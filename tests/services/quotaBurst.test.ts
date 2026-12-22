@@ -4,8 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // above the guarantee a sandbox that takes a new place must leave every other owner (and one newcomer) room for theirs
 type S = { name: string; owner: string; status: string }
 let server: S[] = []
-vi.mock('../../services/sandbox', () => ({ sandboxService: { listSandboxStates: vi.fn(async () => server) } }))
-vi.mock('../../services/access', () => ({ ownerView: (p: unknown) => p, visibleSandboxStates: vi.fn(async (p: { sub: string }) => server.filter(s => s.owner === p.sub)) }))
+vi.mock('../../services/quotaLists', () => ({ allStates: vi.fn(async () => server), visibleStates: vi.fn(async (p: { sub: string }) => server.filter(s => s.owner === p.sub)) }))
 
 const { quotaMax, reservedFor, reserveSandboxSlot, wakeRefusal, runningLimit } = await import('../../services/quota')
 const user = (sub: string) => ({ sub, role: 'user' as const, via: 'session' as const })

@@ -62,3 +62,11 @@ Main settings in `.env`:
 | `AUDIT_LOG` | `on` | The [audit log](audit-log.md) in `data/audit/`: who did what on the server. `off` writes nothing; Purgatorium warns at start while it is off, and `check-host.sh` lists it |
 | `AUDIT_KEEP` | `365d` | How long the audit log's month files are kept: a duration (`730d`) or `forever`. Whole months go, once the month ended more than this long ago; the newest file stays. Anything else counts as `365d`, with a warning at start. See [Retention](audit-log.md#retention-and-personal-data) |
 | `AUDIT_SYSLOG` | (empty: off) | A copy of each audit event to your syslog collector: `udp://host:514`, `tcp://host:601` or `tls://host:6514` (the certificate must be from a public CA: `NODE_EXTRA_CA_CERTS` is not passed). A value that does not parse is named in the log at start, and nothing is forwarded. See [Forwarding](audit-log.md#forwarding) |
+
+## Which service gets which
+
+The settings are all in `.env`; `docker-compose.yml` passes each service only the ones it uses.
+
+- **`p9m`** (the web service) gets every setting above but the backup settings (`BACKUP_*`), `DOCKER_RULES` and `HOST_SANDBOXES_DIR`. Only it has `ADMIN_TOKEN`, `SESSION_SECRET`, `ADMIN_PASSWORD`, `OIDC_CLIENT_SECRET`, `APP_ACCESS_SECRET` and `AUDIT_SYSLOG`.
+- **`p9m-executor`** gets what it needs to create, start, limit and back up sandboxes: the runtime, template, resource, sleep, quota and address settings (the same values as the web's), `HOST_MOUNT_ROOTS`, `SANDBOX_SUBNET_POOL`, the egress settings, `OIDC_ADMIN_EMAILS`, `AUDIT_LOG` and `AUDIT_KEEP`, and only it has the backup settings and `BACKUP_PASSWORD`. It has none of the web's secrets.
+- **`docker-filter`** gets `DOCKER_RULES`, `HOST_MOUNT_ROOTS`, `BACKUP_REPOSITORY`, `SANDBOX_SUBNET_POOL` and `HOST_SANDBOXES_DIR`.

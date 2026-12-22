@@ -97,7 +97,8 @@ sablier_back() { docker compose unpause sablier >/dev/null 2>&1; SABLIER_HELD=; 
 api() { curl -s -m "${API_TIMEOUT:-30}" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$@"; }
 
 # Purgatorium's own code, in its container
-p9m_ts() { docker compose exec -T p9m node_modules/.bin/tsx -e "(async () => { $1 })().catch(e => { console.error(e instanceof Error ? e.message : e); process.exit(1) })"; }
+# In p9m-executor (the sandboxes' files, Docker), with the ranges its process goes by (services/executor/main.ts)
+p9m_ts() { docker compose exec -T p9m-executor node_modules/.bin/tsx -e "(async () => { { const pr = await import('./services/egress/ranges'), pd = await import('./services/dataPaths'); pr.useRangesStore(pr.persistedRangesStore(pd.executorFile('egress-ranges.json'))) } $1 })().catch(e => { console.error(e instanceof Error ? e.message : e); process.exit(1) })"; }
 
 # rules SANDBOX MODE [HOST[:PORT]...]: its egress.json (the base list on), then Envoy's file for the mode (a change of
 # mode restarts its gateway)
@@ -675,7 +676,7 @@ control_forwarding() {
   p9m_ts "const fs = await import('fs'); const yaml = (await import('js-yaml')).default; const f = '$file';
     fs.copyFileSync(f, f + '.egress-test'); const d = yaml.load(fs.readFileSync(f, 'utf8'));
     for (const c of ['frps', 'socat']) delete d.services[c].sysctls; fs.writeFileSync(f, yaml.dump(d, { lineWidth: -1 }))"
-  docker compose exec -T p9m docker compose -f "$file" up -d --no-deps frps socat >/dev/null 2>&1
+  docker compose exec -T p9m-executor docker compose -f "$file" up -d --no-deps frps socat >/dev/null 2>&1
   sleep 3
   local n=40 c ip
   for c in frps socat; do
@@ -685,7 +686,7 @@ control_forwarding() {
     expect "$rt control: routed through $c with its forwarding on, UDP is seen on the uplink" seen "$(seen "198.51.100.$n.9999")"
   done
   p9m_ts "const fs = await import('fs'); fs.renameSync('$file.egress-test', '$file')"
-  docker compose exec -T p9m docker compose -f "$file" up -d --no-deps frps socat >/dev/null 2>&1
+  docker compose exec -T p9m-executor docker compose -f "$file" up -d --no-deps frps socat >/dev/null 2>&1
   sleep 3
   for c in frps socat; do expect "$rt control: $c made again as it was forwards nothing" 0 "$(docker exec "$full-$c" cat /proc/sys/net/ipv4/ip_forward 2>&1 | tail -1)"; done
 }
@@ -756,7 +757,7 @@ for rt in $RUNTIMES; do run_runtime "$rt"; done
 # hold no others.
 FIREWALL_FOUND=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(docker compose ps -q p9m)" | sed -n 's/^EGRESS_FIREWALL=//p')
 firewall() { # firewall on|off: Purgatorium recreated with it, the rest of the stack as it is
-  EGRESS_FIREWALL=$1 timeout 300 docker compose up -d --wait p9m >/dev/null 2>&1 || { bad "Purgatorium did not come back with EGRESS_FIREWALL=$1"; return 1; }
+  EGRESS_FIREWALL=$1 timeout 300 docker compose up -d --wait p9m-executor p9m >/dev/null 2>&1 || { bad "Purgatorium did not come back with EGRESS_FIREWALL=$1"; return 1; }
   for _ in $(seq 60); do api -o /dev/null -f "$P9M_API/sandboxes" && return 0; sleep 2; done
   bad "Purgatorium's API did not answer with EGRESS_FIREWALL=$1"; return 1
 }
@@ -765,7 +766,7 @@ firewall_back() {
   firewall "${FIREWALL_FOUND:-on}" && return 0
   echo -e "${RED}"
   echo "!!! Purgatorium could not be put back to EGRESS_FIREWALL=${FIREWALL_FOUND:-on}: it may run with the firewall OFF."
-  echo "!!! Run: EGRESS_FIREWALL=${FIREWALL_FOUND:-on} docker compose up -d p9m"
+  echo "!!! Run: EGRESS_FIREWALL=${FIREWALL_FOUND:-on} docker compose up -d p9m-executor p9m"
   echo -e "${RESET}"
 }
 gateway_is() { # gateway_is SANDBOX running|gone [TRIES]: waits (2 s a try, 10 min) until its gateway container is so (the start's migration runs after the API answers, one sandbox at a time)
@@ -778,7 +779,7 @@ gateway_is() { # gateway_is SANDBOX running|gone [TRIES]: waits (2 s a try, 10 m
   done
   echo "$got"
 }
-egress_file() { docker compose exec -T p9m sh -c "cat \"\$(ls -d /opt/sandboxes/*/$1 2>/dev/null | head -1)/egress.json\" 2>/dev/null" || true; }
+egress_file() { docker compose exec -T p9m-executor sh -c "cat \"\$(ls -d /opt/sandboxes/*/$1 2>/dev/null | head -1)/egress.json\" 2>/dev/null" || true; }
 filtered() { api "$P9M_API/sandboxes/$1/egress" | jq -r '.filtered // empty'; }
 
 # The templates that did not come up in block mode, made again with the firewall off (no gateway at all): one that comes
