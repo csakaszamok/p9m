@@ -1323,7 +1323,7 @@ describe('archiveSandbox', () => {
     const known = vi.mocked(sandboxDir).getMockImplementation()!
     vi.mocked(sandboxDir).mockReturnValue(null)
     vi.mocked(listManagedContainers).mockResolvedValue([{ name, template: 't', status: 'exited', container_id: 'abc', created_at: '1', owner: 'ann@x.io' } as never])
-    vi.mocked(forgetSeen).mockClear()
+    vi.mocked(forgetSeen).mockClear(); vi.mocked(exportVolume).mockClear()
     try {
       const archive = await sandboxService.archiveSandbox(ADMIN, name)
       // What its gateway saw, kept outside its directory, goes too
@@ -1332,10 +1332,12 @@ describe('archiveSandbox', () => {
     } finally {
       vi.mocked(sandboxDir).mockImplementation(known)
     }
+    // A teleported project's secrets stay out of this archive too
+    expect(vi.mocked(exportVolume).mock.calls.map(c => c[2])).toEqual([['./claude_secrets', './volumes/claude_secrets']])
     // no config to copy, no directory to remove
     expect(steps).toEqual(['stop', `export:${vol}`, 'manifest', 'rmcontainers', `rmvol:${vol}`])
     const manifest = JSON.parse(vi.mocked(fs.writeFileSync).mock.calls.find(c => String(c[0]).endsWith('manifest.json'))![1] as string)
-    expect(manifest).toMatchObject({ name, owner: 'ann@x.io', leftover: true, volumes: [vol] })
+    expect(manifest).toMatchObject({ name, owner: 'ann@x.io', leftover: true, secrets_excluded: true, volumes: [vol] })
   })
 })
 

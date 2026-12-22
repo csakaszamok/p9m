@@ -754,8 +754,8 @@ async function removeLeftover(name: string): Promise<string> {
     fs.mkdirSync(dest, { mode: 0o700 })
     await wholeOrGone(dest, async () => {
       fs.mkdirSync(`${dest}/volumes`)
-      for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, [], holdsDiskFile(meta?.runtime, volume))
-      fs.writeFileSync(`${dest}/manifest.json`, JSON.stringify({ name, owner: meta?.owner || 'admin', leftover: true, archived_at: archivedAt.toISOString(), volumes }, null, 2))
+      for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volumeExcludes(volume), holdsDiskFile(meta?.runtime, volume))
+      fs.writeFileSync(`${dest}/manifest.json`, JSON.stringify({ name, owner: meta?.owner || 'admin', leftover: true, archived_at: archivedAt.toISOString(), volumes, secrets_excluded: true }, null, 2))
     })
   }
   const remove = async () => {
