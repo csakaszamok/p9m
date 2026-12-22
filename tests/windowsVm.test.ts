@@ -87,7 +87,8 @@ describe.skipIf(process.platform === 'win32')('the setup script, run', () => {
         fs.writeFileSync(path.join(dir, 'bin', name), `#!/bin/bash\necho "${name} $*" >> "${dir}/calls"\n${body.replaceAll('DIR', dir)}\n`, { mode: 0o755 })
       }
       before(dir)
-      const moved = script.replace(/(^|[ =(])\/(etc|home)\//gm, `$1${dir}/$2/`)
+      // A new VM: neither Docker nor sysbox is there, whatever the machine that runs the tests has
+      const moved = 'command() { return 1; }\n' + script.replace(/(^|[ =(])\/(etc|home)\//gm, `$1${dir}/$2/`)
       const r = spawnSync('bash', ['-c', moved], { encoding: 'utf8', env: { PATH: `${dir}/bin:${process.env.PATH}` } })
       const p9m = path.join(dir, 'home/ubuntu/p9m')
       return { status: r.status, out: r.stdout.trim(), err: r.stderr.trim(), calls: fs.readFileSync(path.join(dir, 'calls'), 'utf8'), files: fs.existsSync(p9m) ? fs.readdirSync(p9m).sort() : [] }
