@@ -49,8 +49,13 @@ else fail "Codex's own sandbox failed for another reason than namespaces: $out";
 # A made-up MCP server that takes one made-up token, in the same network namespace; it prints the methods it answered
 token=p9m_made-up-for-this-test
 all=p9m_made-up-for-all-sandboxes
-srv=$(docker run -d --rm --init --label p9m.purpose=unit-tests --network "container:$cid" -e "ONE=$token" -e "ALL=$all" ghcr.io/csakaszamok/node:22.23.4-alpine node -e '
-require("http").createServer((q, r) => { let b = ""; q.on("data", d => b += d).on("end", () => {
+# With TLS too, its certificate from a CA made here that nothing else trusts
+in_c 'cd /tmp && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=p9m test CA" -keyout ca.key -out ca.pem &&
+  openssl req -newkey rsa:2048 -nodes -subj /CN=localhost -keyout tls.key -out tls.csr &&
+  printf "subjectAltName=DNS:localhost\n" > ext && openssl x509 -req -in tls.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile ext -out tls.pem &&
+  cat /etc/ssl/certs/ca-certificates.crt ca.pem > bundle.pem' >/dev/null 2>&1 || fail "no test certificate"
+srv=$(docker run -d --rm --init --label p9m.purpose=unit-tests --network "container:$cid" -e "ONE=$token" -e "ALL=$all" -e "KEY=$(in_c 'cat /tmp/tls.key')" -e "CERT=$(in_c 'cat /tmp/tls.pem')" ghcr.io/csakaszamok/node:22.23.4-alpine node -e '
+const serve = (q, r) => { let b = ""; q.on("data", d => b += d).on("end", () => {
   const all = q.headers.authorization === "Bearer " + process.env.ALL
   if (!all && q.headers.authorization !== "Bearer " + process.env.ONE) { r.writeHead(401).end(); return }
   if (q.method !== "POST") { r.writeHead(405).end(); return }
@@ -62,7 +67,9 @@ require("http").createServer((q, r) => { let b = ""; q.on("data", d => b += d).o
   // Both forms an MCP server may answer in
   if (all) r.writeHead(200, { "content-type": "text/event-stream" }).end("event: message\ndata: " + answer + "\n\n")
   else r.writeHead(200, { "content-type": "application/json" }).end(answer)
-}) }).listen(9000, "127.0.0.1", () => console.log("listening"))')
+}) }
+require("https").createServer({ key: process.env.KEY, cert: process.env.CERT }, serve).listen(9443, "127.0.0.1", () =>
+  require("http").createServer(serve).listen(9000, "127.0.0.1", () => console.log("listening")))')
 for _ in $(seq 20); do docker logs "$srv" 2>&1 | grep -q listening && break; sleep 0.5; done
 
 for bad in nonsense p9m_wrong; do
@@ -92,6 +99,25 @@ out=$(in_c 'p9m-mcp http://127.0.0.1:9000' <<<"$token" 2>&1) && fail "p9m-mcp we
 grep -q 'cannot read its settings' <<<"$out" && untouched && [ "$(in_c 'cat ~/.codex/config.toml')" = "broken = [" ] || fail "p9m-mcp, broken settings: $out"
 ok "p9m-mcp: settings Codex cannot read are left alone"
 
+# An older entry, written the other ways TOML has. In a table it is replaced; in one line nothing can be added after it:
+# then the settings are as they were, the older entry too, and no token is kept
+in_c 'printf "[mcp_servers]\np9m = { url = \"http://127.0.0.1:9000/old\" }\n" > ~/.codex/config.toml'
+out=$(in_c 'p9m-mcp http://127.0.0.1:9000' <<<"$token" 2>&1) || fail "p9m-mcp over an entry in a table: $out"
+in_c '! grep -q /old ~/.codex/config.toml && codex mcp get p9m | grep -q "url: http://127.0.0.1:9000/mcp"' || fail "the older entry was not replaced: $(in_c 'cat ~/.codex/config.toml')"
+in_c 'p9m-mcp remove' >/dev/null && in_c '! codex mcp get p9m' >/dev/null 2>&1 || fail "p9m-mcp remove"
+was='mcp_servers = { p9m = { url = "http://127.0.0.1:9000/old" } }'
+in_c 'cat > ~/.codex/config.toml' <<<"$was"
+out=$(in_c 'p9m-mcp http://127.0.0.1:9000' <<<"$token" 2>&1) && fail "p9m-mcp added to servers written in one line"
+grep -q 'it is as it was' <<<"$out" && [ "$(in_c 'cat ~/.codex/config.toml')" = "$was" ] && in_c '[ ! -e ~/.codex/p9m-token ] && ! ls ~/.codex/.config.* 2>/dev/null' ||
+  fail "p9m-mcp, servers in one line: $out; $(in_c 'ls -A ~/.codex; cat ~/.codex/config.toml')"
+in_c 'p9m-mcp remove' >/dev/null && in_c '! codex mcp get p9m' >/dev/null 2>&1 || fail "p9m-mcp remove left an entry written in one line"
+# One that p9m-mcp cannot take out: for the whole machine
+in_c 'rm ~/.codex/config.toml; sudo cp /etc/codex/config.toml /tmp/etc.toml; printf "[mcp_servers.p9m]\nurl = \"http://127.0.0.1:9000/old\"\n" | sudo tee -a /etc/codex/config.toml' >/dev/null
+out=$(in_c 'p9m-mcp http://127.0.0.1:9000' <<<"$token" 2>&1) && fail "p9m-mcp went on beside an entry of the whole machine"
+in_c '[ ! -e ~/.codex/p9m-token ] && [ ! -e ~/.codex/config.toml ]' || fail "p9m-mcp, an entry of the whole machine: $out"
+in_c 'sudo cp /tmp/etc.toml /etc/codex/config.toml'
+ok "p9m-mcp: an older entry is replaced however it is written, or everything is as it was"
+
 # Twice: the second time takes the first one's place. A setting of the user's stays
 in_c 'echo "model_reasoning_effort = \"low\"" > ~/.codex/config.toml'
 for _ in 1 2; do out=$(in_c 'p9m-mcp http://127.0.0.1:9000/' <<<"$token" 2>&1) || fail "p9m-mcp: $out"; ! grep -q 'not limited' <<<"$out" || fail "a token for one sandbox is taken for one for all"; ! grep -qF "$token" <<<"$out" || fail "p9m-mcp printed the token"; done
@@ -100,9 +126,21 @@ in_c 'grep -q "^model_reasoning_effort" ~/.codex/config.toml' || fail "the user'
 [ "$(in_c 'grep -rlF p9m_made-up ~ /tmp /etc/codex 2>/dev/null; stat -c %a ~/.codex/p9m-token' | paste -sd' ')" = "/home/agent/.codex/p9m-token 600" ] || fail "the token is elsewhere too, or others can read it"
 ok "p9m-mcp: the token is only in ~/.codex/p9m-token, for the agent"
 
-tools=$(in_c '(echo "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"test\",\"version\":\"1\"},\"capabilities\":{\"experimentalApi\":true}}}"; sleep 1; echo "{\"method\":\"initialized\"}"; echo "{\"id\":2,\"method\":\"mcpServerStatus/list\",\"params\":{}}"; sleep 10) | timeout 30 codex app-server 2>/dev/null' || true)
+asked=$(cat <<'EOS'
+(echo "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"test\",\"version\":\"1\"},\"capabilities\":{\"experimentalApi\":true}}}"; sleep 1; echo "{\"method\":\"initialized\"}"; echo "{\"id\":2,\"method\":\"mcpServerStatus/list\",\"params\":{}}"; sleep 10) | timeout 30 codex app-server 2>/dev/null
+EOS
+)
+tools=$(in_c "$asked" || true)
 grep -q '"list_sandboxes"' <<<"$tools" && docker logs "$srv" 2>&1 | grep -q initialize || fail "Codex did not reach the MCP server: $(cut -c1-600 <<<"$tools")"
 ok "Codex lists the MCP server's tools, not signed in"
+
+# A CA of one's own: only with SSL_CERT_FILE, for p9m-mcp and for Codex's MCP connection
+out=$(in_c 'p9m-mcp https://localhost:9443' <<<"$token" 2>&1) && fail "p9m-mcp trusted an unknown CA"
+grep -q SSL_CERT_FILE <<<"$out" || fail "p9m-mcp, an unknown CA: $out"
+out=$(in_c 'SSL_CERT_FILE=/tmp/bundle.pem p9m-mcp https://localhost:9443' <<<"$token" 2>&1) || fail "p9m-mcp with SSL_CERT_FILE: $out"
+! grep -q '"list_sandboxes"' <<<"$(in_c "$asked" || true)" || fail "Codex trusted an unknown CA"
+grep -q '"list_sandboxes"' <<<"$(in_c "export SSL_CERT_FILE=/tmp/bundle.pem; $asked" || true)" || fail "Codex did not reach the MCP server with SSL_CERT_FILE"
+ok "a CA of one's own: with SSL_CERT_FILE, for p9m-mcp and for Codex"
 
 in_c 'p9m-mcp remove' >/dev/null
 in_c '[ ! -e ~/.codex/p9m-token ] && ! grep -q mcp_servers.p9m ~/.codex/config.toml && grep -q "^model_reasoning_effort" ~/.codex/config.toml' || fail "p9m-mcp remove: $(in_c 'cat ~/.codex/config.toml')"

@@ -12,8 +12,8 @@ file=$dir/p9m-token
 config=$dir/config.toml
 
 stop() { echo "$*" >&2; exit 1; }
-# Looked for in the file: codex mcp get fails just the same when it cannot read its settings
-has_server() { [ -f "$config" ] && grep -Eq "^[[:space:]]*\[?[[:space:]]*[\"']?mcp_servers[\"']?[[:space:]]*\.[[:space:]]*[\"']?p9m[\"']?[[:space:]]*[].=]" "$config"; }
+# As Codex reads it, however it is written. Only after check_config: it fails just the same on settings Codex cannot read
+has_server() { codex mcp get p9m >/dev/null 2>&1; }
 check_config() {
   local err
   err=$(codex mcp list 2>&1 >/dev/null) || stop "Codex cannot read its settings ($config):"$'\n'"$err"$'\n'"Put them right first: ${1:-nothing changed}"
@@ -21,7 +21,14 @@ check_config() {
 remove_server() {
   has_server || return 0
   codex mcp remove p9m >/dev/null || stop "Codex could not take p9m out of $config"
-  ! has_server || stop "p9m is still in $config: take it out by hand"
+  ! has_server || stop "Codex still has a server named p9m, from $config or /etc/codex/config.toml: take it out by hand"
+}
+# config.toml as it was before the first change, unless the change is done (before is emptied then)
+before=
+put_back() {
+  [ -n "$before" ] || return 0
+  if [ -s "$before" ]; then cat "$before" > "$config"; else rm -f "$config"; fi
+  rm -f "$before"
 }
 
 case "${1:-}" in
@@ -59,16 +66,16 @@ If its certificate is from a CA of your own, set SSL_CERT_FILE to a file with th
       [ "$sure" = yes ] || stop "Nothing changed. Make a token for this sandbox only"
     fi
     mkdir -p "$dir"
+    copy=$(mktemp "$dir/.config.XXXXXX")
+    [ ! -f "$config" ] || cat "$config" > "$copy"
+    before=$copy
+    trap put_back EXIT
     remove_server
-    before=$(mktemp "$dir/.config.XXXXXX")
-    [ ! -f "$config" ] || cat "$config" > "$before"
     printf '\n[mcp_servers.p9m]\nurl = "%s/mcp"\nhttp_headers_helper = "/usr/local/bin/p9m-mcp headers"\n' "$url" >> "$config"
-    if ! codex mcp get p9m >/dev/null 2>&1; then
-      cat "$before" > "$config"; rm -f "$before"
-      stop "The server could not be added to $config: it is as it was"
-    fi
-    rm -f "$before"
+    has_server || stop "The server could not be added to $config: it is as it was. If it has a line mcp_servers = {…}, write each server as a table of its own, [mcp_servers.<name>]"
     printf '%s' "$token" > "$file"
+    before=
+    rm -f "$copy"
     echo "Added: /mcp in Codex lists its tools. A running Codex has to be started again." ;;
   *)
     echo "Usage: p9m-mcp <Purgatorium's address, https://…> | remove" >&2; exit 2 ;;
