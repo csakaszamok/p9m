@@ -7,6 +7,7 @@ import { appsDomain } from './domains'
 import { executor } from './executor'
 import type { Caller, SandboxMeta, SandboxState } from './executor/types'
 import { conflictingRawName, existingRawNames, generateSandboxName } from './sandboxNames'
+import { readSandboxFileIfAny } from './sandboxFs'
 import { sandboxDir, sandboxParent } from './sandboxPaths'
 import { loadTemplate } from './templateLoader'
 import { ownHostTaken } from './uiHost'
@@ -43,9 +44,12 @@ function createdInMs(dir: string): number | undefined {
   return Number.isSafeInteger(ms) && ms >= 0 ? ms : undefined
 }
 
-/** Empty for a sandbox whose directory is gone (a leftover): its panel still opens, so it can be deleted. */
+/**
+ * Empty for a sandbox whose directory is gone (a leftover): its panel still opens, so it can be deleted. No link is
+ * followed: the sandbox could write its certs folder before 0.12.22.
+ */
 function readClientCerts(name: string): { ca_cert: string; client_cert: string; client_key: string } {
-  const read = (f: string) => { try { return fs.readFileSync(`${dirOf(name)}/certs/${f}`, 'utf8') } catch { return '' } }
+  const read = (f: string) => readSandboxFileIfAny(dirOf(name), `certs/${f}`, 64 * 1024) ?? ''
   return { ca_cert: read('server/ca.pem'), client_cert: read('client/cert.pem'), client_key: read('client/key.pem') }
 }
 
