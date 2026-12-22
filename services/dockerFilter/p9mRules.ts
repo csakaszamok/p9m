@@ -11,7 +11,7 @@
  */
 import { DROPPED_READ, EGRESS_IMAGE, gatewayCommand } from '../egress/image'
 import { HELPER_IMAGE } from '../helperImage'
-import { isHelperCommand, RESTIC_ENV_REFUSED } from '../helperCommands'
+import { isHelperCommand, isHelperEnv, isHelperTarget, SSH_TARGET } from '../helperCommands'
 
 export { DROPPED_READ, gatewayCommand }
 
@@ -375,13 +375,34 @@ function wordsOf(v: unknown, at: string): string[] {
   return v as string[]
 }
 
-/** A helper runs its kind's command and nothing else (services/helperCommands.ts) */
-function checkHelper(helper: string, body: Obj): void {
-  if (!isHelperCommand(helper, { entrypoint: wordsOf(body.Entrypoint, 'Cmd'), cmd: wordsOf(body.Cmd, 'Cmd') })) throw new Refused('helper', 'Cmd')
+/**
+ * A helper runs its kind's command and nothing else, whatever its environment and mounts (services/helperCommands.ts).
+ * body: read already, so each mount is of a known shape and its source is allowed.
+ */
+async function checkHelper(helper: string, body: Obj, host: Host): Promise<void> {
+  const entrypoint = wordsOf(body.Entrypoint, 'Cmd')
+  if (!isHelperCommand(helper, { entrypoint, cmd: wordsOf(body.Cmd, 'Cmd') })) throw new Refused('helper', 'Cmd')
   // Docker runs a health check in the container too
   if (!isEmpty(body.Healthcheck)) throw new Refused('helper', 'Healthcheck')
-  // Its other names are the storage's credentials (storage.env): any
-  if (helper === 'restic' && wordsOf(body.Env, 'Env').some(e => (RESTIC_ENV_REFUSED as readonly string[]).includes(e.split('=')[0]))) throw new Refused('helper', 'Env')
+  if (!isHelperEnv(helper, entrypoint.length > 0, wordsOf(body.Env, 'Env'))) throw new Refused('helper', 'Env')
+
+  const hc = isObj(body.HostConfig) ? body.HostConfig : {}
+  const target = (t: unknown, at: string) => { if (typeof t !== 'string' || !isHelperTarget(helper, t)) throw new Refused('helper', at) }
+  // backup/ssh comes only as a mount: see below
+  const plain = (t: unknown, at: string) => { target(t, at); if (t === SSH_TARGET) throw new Refused('helper', at) }
+  for (const [i, bind] of (Array.isArray(hc.Binds) ? hc.Binds : []).entries()) plain(parseBind(bind)?.target, `HostConfig.Binds[${i}]`)
+  for (const t of isObj(body.Volumes) ? Object.keys(body.Volumes) : []) plain(t, 'Volumes')
+  if (!isEmpty(hc.Tmpfs)) {
+    if (!isObj(hc.Tmpfs)) throw new Refused('helper', 'HostConfig.Tmpfs')
+    for (const t of Object.keys(hc.Tmpfs)) plain(t, 'HostConfig.Tmpfs')
+  }
+  for (const [i, mount] of (Array.isArray(hc.Mounts) ? hc.Mounts as Obj[] : []).entries()) {
+    const at = `HostConfig.Mounts[${i}].Target`
+    target(mount.Target, at)
+    if (mount.Target !== SSH_TARGET) continue
+    const source = hostPath(mount.Source)
+    if (mount.Type !== 'bind' || mount.ReadOnly !== true || !source || source !== await host.backupSshDir()) throw new Refused('helper', at)
+  }
 }
 
 /**
@@ -485,7 +506,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
     NetworkingConfig: object({ EndpointsConfig: endpoints(host, null) }),
   }, '')
   if (helper !== null) {
-    checkHelper(helper, body)
+    await checkHelper(helper, kept, host)
     // An empty list is not "none": Docker would run the command's first word instead of the image's entrypoint
     if (isEmpty(kept.Entrypoint)) delete kept.Entrypoint
   }

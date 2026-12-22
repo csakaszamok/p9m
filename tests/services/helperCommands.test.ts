@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  helperCommand, isHelperCommand, emptyScript, DROP_DEVICES, EXTRACT_SCRIPT, BACKUP_EXCLUDES, RESTIC_COMMANDS, type HelperCommand,
+  helperCommand, isHelperCommand, isHelperEnv, isHelperTarget, isRepository, resticEnvRefused, SSH_TARGET, emptyScript, DROP_DEVICES, EXTRACT_SCRIPT, BACKUP_EXCLUDES, RESTIC_COMMANDS, type HelperCommand,
 } from '../../services/helperCommands'
 import { HOLD_FILE } from '../../services/hold'
 import { LOCK_FILE } from '../../services/lock'
@@ -136,6 +136,64 @@ describe('restic', () => {
     expect(shell('-ec', emptyScript('sandbox_opt').replaceAll('sandbox_opt', 'docker_data'))).toBe(false)
     expect(isHelperCommand('restic', { entrypoint: ['/bin/sh'], cmd: ['-ec', DROP_DEVICES] })).toBe(false)
     expect(isHelperCommand('restic', { entrypoint: ['restic'], cmd: ['snapshots', '--json'] })).toBe(false)
+  })
+})
+
+describe('the environment', () => {
+  const PROXIES = ['HTTP_PROXY', 'HTTPS_PROXY', 'FTP_PROXY', 'NO_PROXY', 'ALL_PROXY'].flatMap(n => [`${n}=http://proxy:3128`, `${n.toLowerCase()}=x`])
+  it('none of ours but restic has any: only the proxy the docker CLI adds from its own settings', () => {
+    for (const kind of [...FIXED, 'export', 'system-base', 'clone']) {
+      expect(isHelperEnv(kind, false, []), kind).toBe(true)
+      expect(isHelperEnv(kind, false, PROXIES), kind).toBe(true)
+      for (const e of ['PATH=/data/bin', 'LD_PRELOAD=/data/x.so', 'AWS_ACCESS_KEY_ID=x', 'X=1', 'PATH', '', 'HTTP_PROXY2=x']) expect(isHelperEnv(kind, false, [...PROXIES, e]), `${kind} ${e}`).toBe(false)
+    }
+    expect(isHelperEnv('probe', false, ['PATH=/x'])).toBe(false)
+  })
+  it('nor restic\'s shell, which works on untrusted data', () => {
+    expect(isHelperEnv('restic', true, PROXIES)).toBe(true)
+    for (const e of ['RESTIC_PASSWORD=x', 'AWS_ACCESS_KEY_ID=x', 'PATH=/data']) expect(isHelperEnv('restic', true, [e]), e).toBe(false)
+  })
+  it('restic: any provider\'s, none that names a program, or a file that can name one', () => {
+    for (const n of ['B2_ACCOUNT_ID', 'AZURE_ACCOUNT_KEY', 'GOOGLE_PROJECT_ID', 'GOOGLE_APPLICATION_CREDENTIALS', 'OS_PASSWORD', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'ST_KEY', 'RESTIC_REST_PASSWORD', 'RESTIC_COMPRESSION']) {
+      expect(resticEnvRefused(n), n).toBe(false)
+      expect(isHelperEnv('restic', false, [`${n}=a=b`]), n).toBe(true)
+    }
+    for (const n of ['RESTIC_PASSWORD_COMMAND', 'RESTIC_FROM_PASSWORD_COMMAND', 'RESTIC_REPOSITORY_FILE', 'PATH', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'HOME', 'ENV', 'BASH_ENV', 'RCLONE_CONFIG', 'RCLONE_X',
+      'AWS_SHARED_CREDENTIALS_FILE', 'AWS_CONFIG_FILE', 'GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'OPENSSL_CONF']) {
+      expect(resticEnvRefused(n), n).toBe(true)
+      for (const e of [`${n}=x`, n, `${n}=`]) expect(isHelperEnv('restic', false, ['B2_ACCOUNT_ID=x', e]), e).toBe(false)
+    }
+  })
+  it('its repository: the forms restic.ts sends, and no other', () => {
+    for (const r of ['/repo', 's3:https://s3.x.io/b', 'sftp:me@host:/x', 'sftp:host:x', 'sftp://me@host:22//x', 'rest:https://me:pw@x.io/', 'b2:b:p', 'azure:c:/', 'gs:b:/', 'swift:c:/p']) {
+      expect(isRepository(r), r).toBe(true)
+      expect(isHelperEnv('restic', false, [`RESTIC_REPOSITORY=${r}`]), r).toBe(true)
+    }
+    // The last: ssh would take such a host for an option
+    for (const r of ['', 'rclone:x:y', 'local:/repo', '/repo2', '/', '/data/x', 'RCLONE:x', ' s3:x', 'x\ns3:y', 'sftp:-oProxyCommand=id:/x', 'sftp:me@-oProxyCommand=id:/x', 'sftp:a/b@-oProxyCommand=id:/x', 'sftp://me@-oProxyCommand=id/x', 'sftp://-oX/x']) {
+      expect(isRepository(r), r).toBe(false)
+      expect(isHelperEnv('restic', false, ['RESTIC_REPOSITORY=/repo', `RESTIC_REPOSITORY=${r}`]), r).toBe(false)
+    }
+    expect(isHelperEnv('restic', false, ['RESTIC_REPOSITORY'])).toBe(false)
+  })
+})
+
+describe('where something may be mounted', () => {
+  const OK: Record<string, string[]> = {
+    'disk-free': ['/d'], 'disk-usage': ['/d/p9m-a_docker_data', `/d/${'a'.repeat(64)}`], 'mount-options': ['/m'], subid: ['/subuid', '/subgid'], 'system-base': ['/out'],
+    'kata-version': ['/kata-shim'], 'sysbox-version': ['/sysbox-runc'], export: ['/data'], clone: ['/data'], nudge: [], 'kvm-probe': [],
+    restic: ['/cache', '/repo', SSH_TARGET, '/data/docker_data', '/data/system_etc', '/data/My.data-1', '/data/_config'],
+  }
+  it('each kind its own, and no other\'s', () => {
+    const all = [...new Set(Object.values(OK).flat())]
+    for (const [kind, own] of Object.entries(OK)) for (const t of all) expect(isHelperTarget(kind, t), `${kind} ${t}`).toBe(own.includes(t))
+  })
+  it('never over a program, and only in the plain form', () => {
+    for (const kind of [...Object.keys(OK), 'probe', 'constructor']) {
+      for (const t of ['', '/', '/usr/bin', '/usr/bin/restic', '/bin', '/lib', '/etc', '/root', '/root/.ssh/config', '/data/', '/data//x', '/data/..', '/data/../usr/bin', '/data/a/b', '/data/_config/x', '/data/_x', '/d/', '/d/..', '/d/../bin', '/d/a/b', '/cache/', '/cache/../bin', '/out/x', 'data', '/data\n']) {
+        expect(isHelperTarget(kind, t), `${kind} ${JSON.stringify(t)}`).toBe(false)
+      }
+    }
   })
 })
 

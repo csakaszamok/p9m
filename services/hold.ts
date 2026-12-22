@@ -28,6 +28,7 @@ export interface Hold {
   remade?: true
 }
 
+/** services/helperCommands.ts has this name too, in what a backup leaves out */
 export const HOLD_FILE = 'hold.json'
 export const NOTHING_HELD = 'nothing'
 

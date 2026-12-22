@@ -1,7 +1,7 @@
 import { fakeWeb } from '../helpers/fakeWeb'
 import { describe, it, expect, vi } from 'vitest'
 import { CLONE_IMAGE } from '../../services/dockerFilter/p9mRules'
-import { isHelperCommand } from '../../services/helperCommands'
+import { isHelperCommand, isHelperEnv, isHelperTarget } from '../../services/helperCommands'
 // @ts-expect-error a plain .mjs script
 import { unpackScript, packArgs, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, reportFailure, egressForCopy, egressForPack, copyOwner } from '../../scripts/clone-sandbox.mjs'
 import { forCopy, parseState } from '../../services/egress/state'
@@ -56,6 +56,13 @@ describe('what docker-filter lets the clone helper run', () => {
   it('the script\'s own pack and unpack', () => {
     for (const suffix of ['docker_data', 'sandbox_var', 'system_var', 'sandbox_opt']) expect(clone(packed(volumeExcludes(suffix))), suffix).toBe(true)
     expect(clone(['sh', '-c', unpackScript()])).toBe(true)
+  })
+  it('with its volume where it puts it, and no environment', () => {
+    const args: string[] = packArgs('p9m-a_docker_data', [])
+    expect(args.filter((_, i) => args[i - 1] === '-v')).toEqual(['p9m-a_docker_data:/data:ro'])
+    expect(isHelperTarget('clone', '/data')).toBe(true)
+    expect(args).not.toContain('-e')
+    expect(isHelperEnv('clone', false, ['PATH=/data/bin'])).toBe(false)
   })
   it('nothing else', () => {
     for (const cmd of [

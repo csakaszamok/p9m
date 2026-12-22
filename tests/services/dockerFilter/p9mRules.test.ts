@@ -289,12 +289,56 @@ describe('p9m rules: a helper runs its own command and no other', () => {
     // A sandbox's container keeps what compose sent
     expect(await checkCreate(sandbox({}, { Entrypoint: [] }), host)).toHaveProperty('Entrypoint', [])
   })
+  it('the environment does not choose the program: PATH and LD_PRELOAD, on restic, its shell and another kind', async () => {
+    for (const e of ['PATH=/data/bin', 'LD_PRELOAD=/data/x.so']) for (const body of [
+      restic({ Env: [e] }), restic({ Entrypoint: ['sh'], Cmd: ['-ec', DROP_DEVICES], Env: [e] }), helper('nudge', {}, { Cmd: ['true'], Env: [e] }), helper('clone', {}, { ...CLONE_PACK, Env: [e] }),
+    ]) expect(await refusal(checkCreate(body, host)), e).toBe('helper: Env')
+    await checkCreate(helper('nudge', {}, { Cmd: ['true'], Env: ['HTTP_PROXY=http://proxy:3128', 'no_proxy=x'] }), host)
+  })
+  it('restic\'s repository is one restic.ts sends', async () => {
+    for (const r of ['/repo', 's3:https://x.io/b', 'sftp:me@host:/x']) await checkCreate(restic({ Env: [`RESTIC_REPOSITORY=${r}`] }), host)
+    expect(await refusal(checkCreate(restic({ Env: ['RESTIC_REPOSITORY=rclone:x:y'] }), host))).toBe('helper: Env')
+  })
+  it('nothing is mounted over its program, by any of the four ways', async () => {
+    const volume = `${SANDBOX}_x`
+    const nudge = (hc: Record<string, unknown>, more = {}) => helper('nudge', hc, { Cmd: ['true'], ...more })
+    const cases: [unknown, string][] = [
+      [nudge({ Binds: [`${volume}:/bin`] }), 'HostConfig.Binds[0]'],
+      [nudge({ Mounts: [{ Type: 'volume', Source: volume, Target: '/bin' }] }), 'HostConfig.Mounts[0].Target'],
+      [nudge({ Mounts: [{ Type: 'tmpfs', Target: '/bin' }] }), 'HostConfig.Mounts[0].Target'],
+      [nudge({ Tmpfs: { '/bin': '' } }), 'HostConfig.Tmpfs'],
+      [nudge({}, { Volumes: { '/bin': {} } }), 'Volumes'],
+      [restic({ HostConfig: { Binds: ['p9m-restic-cache:/cache', `${volume}:/usr/bin`] } }), 'HostConfig.Binds[1]'],
+      [restic({ HostConfig: { Mounts: [{ Type: 'bind', Source: '/srv/p9m/opt/sandboxes/admin/p9m-X', Target: '/usr/bin/restic' }] } }), 'HostConfig.Mounts[0].Target'],
+      [restic({ HostConfig: { Mounts: [{ Type: 'volume', Source: volume, Target: ['/data/x'] }] } }), 'HostConfig.Mounts[0].Target'],
+      [restic({ HostConfig: { Tmpfs: ['/usr/bin'] } }), 'HostConfig.Tmpfs'],
+    ]
+    for (const [body, at] of cases) expect(await refusal(checkCreate(body, host))).toBe(`helper: ${at}`)
+    await checkCreate(helper('disk-free', {}, { ...runs(helperCommand('disk-free')), Volumes: { '/d': {} } }), host)
+    await checkCreate(helper('disk-usage', { Binds: [`${volume}:/d/${volume}:ro`] }, runs(helperCommand('disk-usage'))), host)
+  })
+  it('restic\'s /root/.ssh is backup/ssh, as a read-only bind, and nothing else (an ssh config names programs)', async () => {
+    const T = '/root/.ssh'
+    const ssh = (hc: Record<string, unknown>, more = {}) => refusal(checkCreate(restic({ HostConfig: hc, ...more }), host))
+    const bind = (Source: string, ReadOnly = true) => ({ Mounts: [{ Type: 'bind', Source, Target: T, ReadOnly }] })
+    expect(await ssh(bind('/srv/p9m/backup/ssh'))).toBe('passed')
+    expect(await ssh(bind('/srv/p9m/opt/sandboxes/admin/p9m-X'))).toBe('helper: HostConfig.Mounts[0].Target')
+    expect(await ssh(bind('/var/lib/docker/x'))).toBe('helper: HostConfig.Mounts[0].Target')
+    expect(await ssh({ Mounts: [{ Type: 'volume', Source: `${SANDBOX}_x`, Target: T, ReadOnly: true }] })).toBe('helper: HostConfig.Mounts[0].Target')
+    expect(await ssh({ Mounts: [{ Type: 'tmpfs', Target: T }] })).toBe('helper: HostConfig.Mounts[0].Target')
+    expect(await ssh({ Binds: [`${SANDBOX}_x:${T}:ro`] })).toBe('helper: HostConfig.Binds[0]')
+    expect(await ssh({ Tmpfs: { [T]: '' } })).toBe('helper: HostConfig.Tmpfs')
+    expect(await ssh({}, { Volumes: { [T]: {} } })).toBe('helper: Volumes')
+    // Under a HOST_MOUNT_ROOTS folder, backup/ssh passes the bind rule writable: not here
+    const rooted = fakeHost({ mountRoots: ['/srv/p9m'] })
+    expect(await refusal(checkCreate(restic({ HostConfig: bind('/srv/p9m/backup/ssh', false) }), rooted))).toBe('helper: HostConfig.Mounts[0].Target')
+  })
   it('restic\'s environment names no program to run', async () => {
     for (const name of RESTIC_ENV_REFUSED) for (const Env of [[`${name}=sh -c id`], ['RESTIC_PASSWORD=x', name]]) expect(await refusal(checkCreate(restic({ Env }), host))).toBe('helper: Env')
     for (const Env of ['RESTIC_PASSWORD_COMMAND=id', [1], { a: 1 }]) expect(await refusal(checkCreate(restic({ Env }), host))).toBe('helper: Env')
   })
   it('the credentials of any storage (storage.env) pass', async () => {
-    const Env = ['B2_ACCOUNT_ID', 'AZURE_ACCOUNT_KEY', 'GOOGLE_PROJECT_ID', 'OS_PASSWORD', 'AWS_SECRET_ACCESS_KEY', 'RESTIC_PASSWORD', 'RESTIC_REPOSITORY', 'RESTIC_CACHE_DIR'].map(n => `${n}=x=y`)
+    const Env = ['B2_ACCOUNT_ID', 'AZURE_ACCOUNT_KEY', 'GOOGLE_PROJECT_ID', 'OS_PASSWORD', 'AWS_SECRET_ACCESS_KEY', 'RESTIC_PASSWORD', 'RESTIC_CACHE_DIR'].map(n => `${n}=x=y`).concat('RESTIC_REPOSITORY=b2:bucket:p9m')
     expect((await checkCreate(restic({ Env }), host)).Env).toEqual(Env)
   })
   it('restic\'s list holds no command that mounts, updates or serves', () => {

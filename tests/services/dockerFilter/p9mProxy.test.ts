@@ -543,6 +543,8 @@ describe('p9m socket: a call that becomes a stream', () => {
 describe('p9m host: from Docker and the sandboxes folder', () => {
   /** A Docker that knows the filter's own container, the stack's p9m container and some projects' containers. */
   const asked: string[] = []
+  /** The service of Purgatorium's stack that has ./backup */
+  let backupOn = 'p9m-executor'
   async function hostDocker(projects: Record<string, Record<string, string>[]> = {}) {
     const at = sock('hostdocker')
     const server = http.createServer((req, res) => {
@@ -561,7 +563,8 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
       if (url.pathname === '/containers/json') {
         const labels = (JSON.parse(url.searchParams.get('filters') ?? '{}') as { label?: string[] }).label ?? []
         const project = labels.find(l => l.startsWith('com.docker.compose.project='))?.split('=')[1] ?? ''
-        if (labels.includes('com.docker.compose.service=p9m')) return json(200, [{ Id: 'p', Labels: {}, Mounts: [{ Destination: '/app/backup', Source: '/srv/p9m/backup' }] }])
+        const service = labels.find(l => l.startsWith('com.docker.compose.service='))?.split('=')[1]
+        if (service) return json(200, [{ Id: 'p', Labels: {}, Mounts: service === backupOn ? [{ Destination: '/app/backup', Source: '/srv/p9m/backup' }] : [] }])
         asked.push(`list ${project}`)
         return json(200, (projects[project] ?? []).map(Labels => ({ Id: 'x', Labels })))
       }
@@ -605,6 +608,15 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     expect(await host.volume('missing')).toBeNull()
     expect(await host.network('there')).toEqual({ id: 'nid', name: 'there', labels: {} })
     expect(await host.network('missing')).toBeNull()
+  })
+
+  it('backup/ssh: from the executor, which has ./backup, or from p9m with the docker-compose.yml of before it; else none', async () => {
+    try {
+      for (const [service, dir] of [['p9m-executor', '/srv/p9m/backup/ssh'], ['p9m', '/srv/p9m/backup/ssh'], ['other', null]] as const) {
+        backupOn = service
+        expect(await dockerHost({ upstream: await hostDocker(), env: {}, self: () => 'self' }).backupSshDir(), service).toBe(dir)
+      }
+    } finally { backupOn = 'p9m-executor' }
   })
 
   it('HOST_SANDBOXES_DIR wins over the mount (Docker Desktop)', async () => {

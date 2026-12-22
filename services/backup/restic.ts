@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { writeFileAtomic } from '../atomicWrite'
 import { ownMountSource, resolveHostSandboxesDir } from '../docker'
-import { BACKUP_EXCLUDES, BACKUP_ID, BACKUP_TAG, DROP_DEVICES, RESTIC_WAIT, SNAPSHOT_ID, VOLUME_SUFFIX, emptyScript } from '../helperCommands'
+import { BACKUP_EXCLUDES, BACKUP_ID, BACKUP_TAG, DROP_DEVICES, REMOTE, REPOSITORY_FOLDER, RESTIC_WAIT, SNAPSHOT_ID, SSH_TARGET, VOLUME_SUFFIX, emptyScript } from '../helperCommands'
 import { sandboxDir, sandboxesDir } from '../sandboxPaths'
 import { SYSTEM_FOLDER } from '../executor/systemBase'
 import type { BackupConfig } from './config'
@@ -59,7 +59,6 @@ export type Exec = (args: string[], env?: Record<string, string>) => Promise<Exe
 
 const LABEL = 'p9m.helper=restic'
 const CACHE = 'p9m-restic-cache'
-const REMOTE = /^(s3|sftp|rest|b2|azure|gs|swift):/
 const HOST_FOLDER = /^(?:local:)?(\/.*|[A-Za-z]:[\\/].*)$/
 const SSH_DIR = '/app/backup/ssh'
 // restic itself goes on trying for 15 minutes
@@ -214,13 +213,13 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
     }
     const mounts = ['-v', `${CACHE}:/cache`]
     // --mount, not -v: a missing folder is an error, instead of an empty one
-    if (folder) mounts.push('--mount', `type=bind,src=${folder},dst=/repo`, '--network', 'none')
+    if (folder) mounts.push('--mount', `type=bind,src=${folder},dst=${REPOSITORY_FOLDER}`, '--network', 'none')
     if (cfg.repository.startsWith('sftp:') && fs.existsSync(SSH_DIR)) {
       const host = await ownMountSource('/app/backup')
       if (!host) throw new ResticError('other', 'Purgatorium cannot tell where ./backup is on the host (it could not inspect its own container)')
-      mounts.push('--mount', `type=bind,src=${host}/ssh,dst=/root/.ssh,readonly`)
+      mounts.push('--mount', `type=bind,src=${host}/ssh,dst=${SSH_TARGET},readonly`)
     }
-    const env = { ...cfg.env, RESTIC_PASSWORD: cfg.password, RESTIC_REPOSITORY: folder ? '/repo' : cfg.repository, RESTIC_CACHE_DIR: '/cache' }
+    const env = { ...cfg.env, RESTIC_PASSWORD: cfg.password, RESTIC_REPOSITORY: folder ? REPOSITORY_FOLDER : cfg.repository, RESTIC_CACHE_DIR: '/cache' }
     return container([...Object.keys(env).flatMap(name => ['-e', name]), ...mounts, ...args, RESTIC_IMAGE, ...command], env, signal)
   }
 

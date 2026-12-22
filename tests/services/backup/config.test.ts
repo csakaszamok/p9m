@@ -41,6 +41,20 @@ describe('backupConfig', () => {
     expect(c?.env).toEqual({ AWS_ACCESS_KEY_ID: 'abc', AWS_SECRET_ACCESS_KEY: 's=ecret' })
   })
 
+  it('warns of a name in storage.env that docker-filter refuses: the name, never the value', () => {
+    const file = 'AWS_ACCESS_KEY_ID=fine\nRESTIC_PASSWORD_COMMAND=cat /secret-value\nLD_PRELOAD=/secret-value\n'
+    let read = ''
+    const w = backupWarnings(on, p => { read = p; return file })
+    expect(read).toBe('/app/backup/storage.env')
+    expect(w).toHaveLength(1)
+    expect(w[0]).toContain('RESTIC_PASSWORD_COMMAND, LD_PRELOAD')
+    expect(w[0]).toContain('backup/storage.env')
+    expect(w[0]).not.toMatch(/secret-value|AWS_ACCESS_KEY_ID/)
+    expect(backupWarnings(on, () => 'AWS_ACCESS_KEY_ID=x\n')).toEqual([])
+    expect(backupWarnings(on, () => null)).toEqual([])
+    expect(backupWarnings({}, () => file)).toEqual([])
+  })
+
   it('works without storage.env', () => {
     expect(backupConfig(on, () => null)?.env).toEqual({})
   })

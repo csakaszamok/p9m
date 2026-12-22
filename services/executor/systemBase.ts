@@ -32,7 +32,7 @@ const docker: Docker = args => execFileAsync('docker', args, { maxBuffer: 16 * 1
 export const SYSTEM_BASE = '${system_base}'
 /** The file in a sandbox's directory that pins it to its base: the image reference, then the base's folder name. */
 export const BASE_FILE = 'system-base'
-/** The sandbox directory's folder of upper and work folders. */
+/** The sandbox directory's folder of upper and work folders. services/helperCommands.ts has this name too, in what a backup leaves out. */
 export const SYSTEM_FOLDER = 'system'
 /** A base being made: `.tmp-<random>`, renamed to its key when whole. */
 const TMP = /^\.tmp-[0-9a-f]{12}$/

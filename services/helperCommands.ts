@@ -1,7 +1,8 @@
 /**
  * The commands of Purgatorium's short-lived helper containers (label p9m.helper=<kind>). The code that starts a helper
- * takes its command from here, and docker-filter lets a helper run nothing else (isHelperCommand): it runs as root with
- * folders of the host. Only Node's standard library here: the filter loads this beside the Docker socket.
+ * takes its command from here, and docker-filter lets a helper run nothing else (isHelperCommand), nor lets its
+ * environment (isHelperEnv) or a mount (isHelperTarget) put another program in its place: it runs as root with folders
+ * of the host. Only Node's standard library here: the filter loads this beside the Docker socket.
  */
 
 export type HelperKind = 'disk-free' | 'disk-usage' | 'mount-options' | 'subid' | 'system-base' | 'kata-version'
@@ -61,8 +62,19 @@ export function emptyScript(suffix: string): string {
 }
 
 export const RESTIC_COMMANDS = ['cat', 'init', 'backup', 'snapshots', 'restore', 'ls', 'dump', 'forget', 'prune', 'check', 'unlock', 'stats'] as const
-/** Environment names restic's container may not get: they name a program to run */
-export const RESTIC_ENV_REFUSED = ['RESTIC_PASSWORD_COMMAND', 'RESTIC_FROM_PASSWORD_COMMAND'] as const
+/**
+ * Environment names restic's container may not get (LD_*: all that begin so): they name a program or a library to run, or
+ * a file that can name one. Any other passes, since storage.env may hold any provider's
+ */
+export const RESTIC_ENV_REFUSED = ['RESTIC_PASSWORD_COMMAND', 'RESTIC_FROM_PASSWORD_COMMAND', 'RESTIC_REPOSITORY_FILE', 'PATH', 'LD_*', 'HOME',
+  'ENV', 'BASH_ENV', 'RCLONE_*', 'AWS_SHARED_CREDENTIALS_FILE', 'AWS_CONFIG_FILE', 'GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES',
+  'SSH_ASKPASS*', 'OPENSSL_*'] as const
+/** The storages over the network a repository may be on. Not rclone: it runs a program */
+export const REMOTE = /^(s3|sftp|rest|b2|azure|gs|swift):/
+/** Where the repository's folder is in restic's container, when it is one of the host */
+export const REPOSITORY_FOLDER = '/repo'
+/** Where restic's container has backup/ssh. An ssh config there may name programs: nothing else goes there */
+export const SSH_TARGET = '/root/.ssh'
 /** Another command may hold the repository for a moment (forget, prune) */
 export const RESTIC_WAIT = ['--retry-lock', '2m']
 // A VM sandbox's apt cache, /var/tmp and journal (its sandbox_var volume): rebuilt or not needed, often large. Their
@@ -70,7 +82,8 @@ export const RESTIC_WAIT = ['--retry-lock', '2m']
 const VM_CACHES = ['sandbox_var', 'system_var'].flatMap(v => [`/data/${v}/cache/apt/*`, `/data/${v}/tmp/*`, `/data/${v}/log/journal/*`])
 /**
  * What a backup leaves out: a teleported project's secrets (never backed up, emptied or loaded), a VM's caches, and of
- * the sandbox's directory what is this server's (services/hold.ts, lock.ts) or is backed up as its volumes (system)
+ * the sandbox's directory what is this server's (HOLD_FILE in services/hold.ts, LOCK_FILE in lock.ts) or is backed up as
+ * its volumes (SYSTEM_FOLDER in executor/systemBase.ts)
  */
 export const BACKUP_EXCLUDES = ['/data/docker_data/volumes/claude_secrets', ...VM_CACHES,
   '/data/_config/ssh-host-keys', '/data/_config/hold.json', '/data/_config/lock.json', '/data/_config/system']
@@ -172,3 +185,49 @@ export function isHelperCommand(kind: string, c: HelperCommand): boolean {
     }
   }
 }
+
+// ---- What else could choose the program
+
+/** What the docker CLI adds to a container on its own, from the proxies of its config.json. Ours are given nothing else */
+const PROXY_ENV = ['HTTP_PROXY', 'HTTPS_PROXY', 'FTP_PROXY', 'NO_PROXY', 'ALL_PROXY'].flatMap(n => [n, n.toLowerCase()])
+
+/** Whether docker-filter refuses this name in restic's environment */
+export const resticEnvRefused = (name: string): boolean =>
+  RESTIC_ENV_REFUSED.some(r => (r.endsWith('*') ? name.startsWith(r.slice(0, -1)) : name === r))
+
+/** Whether this is a RESTIC_REPOSITORY restic.ts sends */
+export function isRepository(value: string): boolean {
+  if (value === REPOSITORY_FOLDER) return true
+  if (!REMOTE.test(value)) return false
+  if (!value.startsWith('sftp:')) return true
+  // ssh takes a host that begins with - for an option, which can name a program. sftp://user@host/… or sftp:user@host:…
+  const place = value.slice('sftp:'.length)
+  const host = (place.startsWith('//') ? place.slice(2).split('/')[0] : place.split(':')[0]).split('@').pop()!
+  return !host.startsWith('-')
+}
+
+/** Whether a helper of that kind may have this environment (NAME=value). shell: restic's image with sh as its entrypoint */
+export function isHelperEnv(kind: string, shell: boolean, env: string[]): boolean {
+  return env.every(e => {
+    const at = e.indexOf('='), name = at < 0 ? e : e.slice(0, at)
+    if (kind !== 'restic' || shell) return PROXY_ENV.includes(name)
+    return !resticEnvRefused(name) && (name !== 'RESTIC_REPOSITORY' || isRepository(at < 0 ? '' : e.slice(at + 1)))
+  })
+}
+
+/** Where a kind's container has something mounted: whole paths */
+const TARGETS: ReadonlyMap<string, (t: string) => boolean> = new Map(Object.entries({
+  'disk-free': t => t === '/d',
+  'disk-usage': t => t.startsWith('/d/') && VOLUME_SUFFIX.test(t.slice('/d/'.length)),
+  'mount-options': t => t === '/m',
+  subid: t => t === '/subuid' || t === '/subgid',
+  'system-base': t => t === '/out',
+  'kata-version': t => t === '/kata-shim',
+  'sysbox-version': t => t === '/sysbox-runc',
+  export: t => t === '/data',
+  clone: t => t === '/data',
+  restic: t => ['/cache', REPOSITORY_FOLDER, SSH_TARGET, '/data/_config'].includes(t) || isVolumePath(t),
+} satisfies Record<string, (t: string) => boolean>))
+
+/** Whether a helper of that kind may have something mounted there. A kind without a list: nowhere */
+export const isHelperTarget = (kind: string, target: string): boolean => TARGETS.get(kind)?.(target) ?? false
