@@ -7,6 +7,7 @@ import type { DrainAnswer, Envelope, Snapshot } from './executor/events'
 import type { Cursor } from './executor/journal'
 import type { Executor } from './executor/ops'
 import { lockWatch } from './lockWatch'
+import { forgetSandboxDir } from './sandboxPaths'
 import { forgetRunPrime, primeRun, removeDynamicConfig } from './sleepSession'
 import { holdQuietEnded, quietForHold, quietHolds } from './wake'
 import { forgetSandbox } from './tokens'
@@ -101,6 +102,8 @@ async function forgetRemoved(name: string, incarnation: string, deletionId: stri
     // A creator token's list lets go of it
     forgetSandbox(name)
     current.delete(name)
+    // Whose it was: a new one's folder can be the same one, also another user's (ownerDirName)
+    forgetSandboxDir(name)
     forgetGateways()
     markApplied(deletionId)
   }

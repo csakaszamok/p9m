@@ -107,6 +107,7 @@ export const archiveRoot = (owner: string) => `${archiveDir()}/${ownerDirName(ow
 
 /** Drops a cached lookup (all of them without a name). */
 export function forgetSandboxDir(name?: string): void {
-  if (name) { const d = cache.get(name); if (d) owners.delete(d); cache.delete(name) }
+  // Its owner by its folder's name: a listing since its removal has dropped it from the cache already
+  if (name) { for (const d of owners.keys()) if (d.endsWith(`/${name}`)) owners.delete(d); cache.delete(name) }
   else { cache = new Map(); owners.clear() }
 }
