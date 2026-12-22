@@ -65,10 +65,11 @@ const SORT_KEY = 'p9m.sorts'
 const sorts = (() => { try { return JSON.parse(localStorage.getItem(SORT_KEY)) || {} } catch { return {} } })()
 // What draws a view's tables again from what was last loaded, without asking the server
 let redraw = () => {}
-/** A table drawn again gets a new head: the focus goes back to the sort button that had it. */
+/** A table drawn again gets a new head and new rows: the focus goes back to the sort button or the sandbox that had it. */
 function keepingSortFocus(draw) {
-  const { sort, sortKey } = document.activeElement?.dataset ?? {}
+  const { sort, sortKey, open } = document.activeElement?.dataset ?? {}
   draw()
+  if (open) rowLink(open)?.focus({ preventScroll: true })
   if (sort) [...document.querySelectorAll('[data-sort]')].find(b => b.dataset.sort === sort && b.dataset.sortKey === sortKey)?.focus({ preventScroll: true })
 }
 document.addEventListener('click', e => {
@@ -82,7 +83,7 @@ document.addEventListener('click', e => {
 })
 
 // ---------- sandboxes ----------
-let sandboxes = []
+let sandboxes = [], listLoaded = false
 let selected = null
 // Being created from this page: name → when it was asked for (ms), for its stopwatch
 const pending = new Map()
@@ -99,6 +100,7 @@ function filtered() {
   return list.filter(s => P9mPanel.matchesFilter(s, text) && (!status || (s.status === 'created' ? 'exited' : s.status) === status))
 }
 
+const rowLink = name => [...document.querySelectorAll('[data-rows] [data-open]')].find(a => a.dataset.open === name)
 function renderRows() { keepingSortFocus(drawRows) }
 function drawRows() {
   const cols = P9mPanel.sandboxColumns(view, shortName)
@@ -112,19 +114,19 @@ function drawRows() {
   const filtering = !!($('[data-filter-text]')?.value.trim() || $('[data-filter-status]')?.value)
   for (const name of pending.keys()) if (!rows.some(s => s.name === name)) rows.unshift({ name, status: 'creating', runtime: '', template: '', created_at: '' })
   $('[data-rows]').innerHTML = rows.length ? rows.map(s => `
-    <tr data-name="${esc(s.name)}" class="${s.name === selected ? 'selected' : ''}">
-      <td><strong>${esc(shortName(s.name))}</strong></td>
+    <tr data-name="${esc(s.name)}">
+      <td><a href="${esc(P9mDetails.address(location.pathname, s.name))}" data-open="${esc(s.name)}"><strong>${esc(shortName(s.name))}</strong></a></td>
       ${view === 'all' ? `<td>${esc(s.owner === 'admin' ? 'admin API' : s.owner)}</td>` : ''}
       <td>${busy.has(s.name)
         ? `<span class="status starting">${waking.has(s.name) ? P9mPanel.wakingHtml(waking.get(s.name).from, waking.get(s.name).since) : esc(ACTIONS[busy.get(s.name)].row)}</span>`
         : `<span class="status ${esc(statusClass(s))}">${esc(s.start_error ? 'failed to start' : statusLabel(s.status))}</span>${pending.has(s.name) ? ` ${P9mPanel.stopwatch(pending.get(s.name))}` : ''}`}${s.apps_stale ? (s.starting ? ` <span class="muted" title="${esc(P9mPanel.STARTING_APPS)}">⏳</span><span class="sr-only">${esc(P9mPanel.STARTING_APPS)}</span>`
           : ` <span class="warn" title="${esc(P9mPanel.STALE_APPS)}">⚠</span><span class="sr-only">${esc(P9mPanel.STALE_APPS)}</span>`) : ''}${s.locked ? ` ${P9mPanel.lockMark(s)}` : ''}${P9mPanel.backupMark(s)}${P9mEgress.waitingMark(s)}</td>
       <td>${sleepCell(s)}</td>
-      <td class="adv side">${deepSleepCell(s)}</td>
-      <td class="adv side">${usageCell(s)}</td>
+      <td class="adv">${deepSleepCell(s)}</td>
+      <td class="adv">${usageCell(s)}</td>
       <td>${diskCell(s)}</td>
-      <td class="adv side">${esc([s.runtime, s.template].filter(Boolean).join(' · '))}${s.compose === 'edited' ? ' <span class="muted">(edited)</span>' : ''}</td>
-      <td class="side">${esc(age(s.created_at))}</td>
+      <td class="adv">${esc([s.runtime, s.template].filter(Boolean).join(' · '))}${s.compose === 'edited' ? ' <span class="muted">(edited)</span>' : ''}</td>
+      <td>${esc(age(s.created_at))}</td>
     </tr>`).join('') : `<tr><td class="muted" colspan="${cols.length}">${filtering ? 'No sandbox matches the filter.' : 'No sandboxes yet — create one.'}</td></tr>`
 }
 
@@ -196,6 +198,7 @@ function initHubFeed() {
 async function loadList() {
   try {
     sandboxes = (await api('/sandboxes')).map(onLocalClock)
+    listLoaded = true
     void egressNotices(sandboxes)
     // Listed while still being created (creating): its stopwatch runs on until the create answers
     for (const s of sandboxes) if (s.status !== 'creating') pending.delete(s.name)
@@ -239,6 +242,9 @@ function selectTab(tab, focus = false) {
     if (on && focus) t.focus()
   }
   for (const p of panel.querySelectorAll('[role="tabpanel"]')) p.hidden = p.dataset.tabpanel !== tab
+  // Beside it, not what the tab shows itself
+  const side = panel.querySelector('.details-side')
+  if (side) { for (const b of side.children) b.hidden = b.dataset.side === tab; side.hidden = [...side.children].every(b => b.hidden) }
   if (tab === 'registry' && selected) void loadRegistry(selected)
   if (tab === 'containers' && selected) void loadContainers(selected)
   if (tab === 'files' && selected) void loadFiles(selected)
@@ -319,7 +325,7 @@ async function deleteVersion(b) {
   const { deleteApp: app, deleteDigest: digest } = b.dataset
   if (!name || !await confirmDialog(`Delete ${app} (${digest.slice(7, 19)}) from the registry?`, 'Delete')) return
   try { await api(`/sandboxes/${encodeURIComponent(name)}/registry/${encodeURIComponent(app)}/${encodeURIComponent(digest)}`, { method: 'DELETE' }); await loadRegistry(name) }
-  catch (e) { const err = $('[data-act-error]'); err.textContent = e.message; err.hidden = false }
+  catch (e) { actError(e.message) }
 }
 
 // ---------- the Details tab's Backups (only while backups are on on the server): read and changed through the API ----------
@@ -666,44 +672,97 @@ async function copyText(b) {
   }
 }
 
-// The details drawer beside the list, and the breadcrumb's last part: the sandbox shown
+/** An action's error, on the page it was asked on; that page may be gone by now. */
+function actError(text) {
+  const err = $('[data-act-error]')
+  if (err) { err.textContent = text; err.hidden = false }
+}
+
+// The details page in place of the list (ui/details.js keeps the address), and the breadcrumb's last part: the sandbox shown
 function setCrumb(name) {
   const crumbs = $('[data-crumbs]'); if (!crumbs) return
   for (const el of crumbs.querySelectorAll('[data-crumb-name], [data-crumb-sep]')) el.remove()
-  if (name) crumbs.insertAdjacentHTML('beforeend', `<span data-crumb-sep> › </span><span data-crumb-name>${esc(shortName(name))}</span>`)
+  if (name) crumbs.insertAdjacentHTML('beforeend', `<span data-crumb-sep> › </span><span data-crumb-name aria-current="page">${esc(shortName(name))}</span>`)
 }
-function openDrawer(name) {
-  $('[data-drawer]').hidden = false
-  $('.split').classList.add('has-drawer')
-  if ($('[data-crumb-name]')?.textContent !== shortName(name)) setCrumb(name)
+const listTitle = document.title
+/** Draws the page's content; the heading or the tab that had the focus gets it back. */
+function drawPanel(html) {
+  const panel = $('[data-panel]')
+  const id = panel.contains(document.activeElement) ? document.activeElement.id : ''
+  panel.innerHTML = html
+  if (id) document.getElementById(id)?.focus({ preventScroll: true })
 }
-function closeDrawer() {
+function forgetPanel() {
   selected = null
   activityRead = null
   activityFailed = null
   renderedName = null
   renderedJSON = null
-  $('[data-drawer]').hidden = true
+}
+function showGone(name, text) {
+  forgetPanel()
+  drawPanel(P9mPanel.gonePanel(name, text, { shortName }))
+}
+/** The page of a sandbox. One not in the list: said so, the same for a name that does not exist and another user's. */
+function showDetails(name) {
+  forgetPanel()
+  $('[data-list]').hidden = true
+  $('[data-details]').hidden = false
+  setCrumb(name)
+  document.title = `${shortName(name)} · ${listTitle}`
+  let drawn
+  // Opened by its address: the list is on its way (initSandboxes shows it then)
+  if (!firstList) drawPanel(P9mPanel.loadingPanel({ name, status: '' }, { shortName }))
+  else if (listLoaded && !pending.has(name) && !sandboxes.some(s => s.name === name)) showGone(name, `${shortName(name)} is not in this list: it may be archived.`)
+  else { selected = name; drawn = showPanel(name) }
+  // Not away from a search begun while the list was loading
+  if (document.activeElement !== $('[data-filter-text]')) document.getElementById('details-title')?.focus({ preventScroll: true })
+  return drawn
+}
+function hideDetails(name) {
+  forgetPanel()
+  $('[data-details]').hidden = true
   $('[data-panel]').innerHTML = ''
-  $('.split').classList.remove('has-drawer')
+  $('[data-list]').hidden = false
   setCrumb(null)
+  document.title = listTitle
   renderRows()
+  // Back to its row; the search keeps the focus when Enter in it led here
+  if (document.activeElement !== $('[data-filter-text]')) (rowLink(name) ?? $('[data-title]')).focus({ preventScroll: true })
+}
+/** Whether the details may go: the browser's Back closes an open dialog first; what was typed is not lost without asking. */
+async function mayLeaveDetails() {
+  const open = [...document.querySelectorAll('dialog[open]')]
+  if (open.length) { for (const d of open) d.close(); return false }
+  if (!P9mPanel.hasTyped($('[data-panel]').querySelectorAll('input, textarea'))) return true
+  return confirmDialog('Leave this page? What you typed in it is not saved.', 'Leave')
+}
+const details = P9mDetails.pages({ win: window, show: showDetails, hide: hideDetails, mayLeave: mayLeaveDetails })
+let firstList = false // the list's first answer is here (or its error)
+/** To a sandbox's page; on it already, only what it shows is read again. */
+async function openDetails(name) {
+  if (details.shown() !== name) return details.open(name)
+  selected = name
+  await showPanel(name)
+  return true
 }
 
+/** Reads the shown sandbox again and draws what changed. Its page left meanwhile: nothing (openDetails goes to one). */
 async function showPanel(name) {
-  selected = name
-  renderRows()
-  openDrawer(name)
+  if (selected !== name) return
   const panel = $('[data-panel]')
-  if (pending.has(name)) { panel.innerHTML = P9mPanel.creatingPanel(name, pending.get(name), { shortName }); renderedName = name; renderedJSON = null; return }
+  if (pending.has(name)) { drawPanel(P9mPanel.creatingPanel(name, pending.get(name), { shortName })); renderedName = name; renderedJSON = null; return }
   // Another sandbox than the one shown: its name and status at once, never the previous one's details while its load
   if (renderedName !== name) {
-    panel.innerHTML = P9mPanel.loadingPanel(sandboxes.find(s => s.name === name) ?? { name, status: '' }, { shortName })
+    drawPanel(P9mPanel.loadingPanel(sandboxes.find(s => s.name === name) ?? { name, status: '' }, { shortName }))
     renderedName = name
     renderedJSON = null
   }
   let s
-  try { s = await api(`/sandboxes/${encodeURIComponent(name)}`) } catch (e) { panel.innerHTML = `<p class="error">${esc(e.message)}</p>`; renderedJSON = null; return }
+  try { s = await api(`/sandboxes/${encodeURIComponent(name)}`) } catch (e) {
+    if (selected === name) { drawPanel(P9mPanel.gonePanel(name, e.message, { shortName })); renderedJSON = null }
+    return
+  }
   if (selected !== name) return
   // Re-render only when something else changed than what changes on every poll (P9mPanel.panelKey)
   const sJSON = P9mPanel.panelKey(s)
@@ -716,8 +775,8 @@ async function showPanel(name) {
       else if (renderedTimes.deep_sleep_at && el.dataset.until === renderedTimes.deep_sleep_at) el.dataset.until = times.deep_sleep_at
     }
     renderedTimes = times
-    const cell = panel.querySelector('[data-resources]') // only the use changed: update just its meters
-    if (cell) cell.innerHTML = P9mPanel.resourcesTable(s)
+    // Only the use changed: update just its meters (the tab's and those beside it)
+    for (const cell of panel.querySelectorAll('[data-resources]')) cell.innerHTML = P9mPanel.resourcesTable(s)
     if (panelTab === 'settings') void loadBackups(name)
     if (panelTab === 'egress') void loadEgress(name)
     return
@@ -725,7 +784,7 @@ async function showPanel(name) {
   renderedName = name
   renderedJSON = sJSON
   renderedTimes = times
-  panel.innerHTML = P9mPanel.renderPanel(s, { isAdmin, me, shortName, tab: panelTab, protocol: location.protocol, simple: simpleView(), docker: s.docker !== false, apps: s.app_source })
+  drawPanel(P9mPanel.renderPanel(s, { isAdmin, me, shortName, tab: panelTab, protocol: location.protocol, simple: simpleView(), docker: s.docker !== false, apps: s.app_source }))
   if (s.app_source === 'declared') void loadPorts(name)
   if (panelTab === 'registry') void loadRegistry(name)
   if (panelTab === 'containers') void loadContainers(name)
@@ -792,14 +851,14 @@ async function act(action) {
   if (action === 'logs') return void window.open(`/sandboxes/${encodeURIComponent(name)}/logs`, '_blank')
   if (action === 'ssh-key') {
     try { await api(`/sandboxes/${encodeURIComponent(name)}/ssh-key`, { method: 'POST' }); renderedJSON = null; showPanel(name) }
-    catch (e) { const err = $('[data-act-error]'); err.textContent = e.message; err.hidden = false }
+    catch (e) { actError(e.message) }
     return
   }
   if (action === 'keep-awake') {
     const btn = $('[data-panel] [data-act="keep-awake"]')
     if (btn) { btn.disabled = true; btn.textContent = 'Resetting…' }
     try { await api(`/sandboxes/${encodeURIComponent(name)}/keep-awake`, { method: 'POST' }); renderedJSON = null; await showPanel(name) }
-    catch (e) { const err = $('[data-act-error]'); err.textContent = e.message; err.hidden = false; if (btn) { btn.disabled = false; btn.textContent = 'Reset' } }
+    catch (e) { actError(e.message); if (btn) { btn.disabled = false; btn.textContent = 'Reset' } }
     return
   }
   if (action === 'export') return openExportDialog(name)
@@ -811,7 +870,7 @@ async function act(action) {
       : `Enable Docker access for ${shortName(name)}? The sandbox restarts (~30 s).`
     if (!await confirmDialog(q, rotate ? 'Rotate' : 'Enable')) return
     try { await api(`/sandboxes/${encodeURIComponent(name)}/docker-keys`, { method: 'POST' }); renderedJSON = null; await showPanel(name) }
-    catch (e) { const err = $('[data-act-error]'); err.textContent = e.message; err.hidden = false }
+    catch (e) { actError(e.message) }
     return
   }
   if (action === 'sleep') return openSleepDialog()
@@ -836,7 +895,10 @@ async function act(action) {
     else await api(`/sandboxes/${encodeURIComponent(name)}/${action}`, { method: 'POST' })
     busy.delete(name); waking.delete(name)
     // The user may have moved on to another sandbox meanwhile: its panel is not ours to change
-    if (action === 'delete' && selected === name) { selected = null; panel.innerHTML = `<p class="muted">${esc(shortName(name))} is archived.</p>`; renderedName = null; renderedJSON = null; setCrumb(null) }
+    if (action === 'delete' && selected === name) {
+      showGone(name, `${shortName(name)} is archived.`)
+      document.getElementById('details-title').focus()
+    }
     await loadList()
     if (selected === name) { renderedJSON = null; await showPanel(name) }
     const err = $('[data-act-error]')
@@ -849,8 +911,9 @@ async function act(action) {
     if (selected !== name) {
       // shown in the panel the user is on now, saying which sandbox it is about
       await loadList()
-      const err = $('[data-act-error]')
-      if (err) { err.textContent = `${shortName(name)}: ${e.message}`; err.hidden = false }
+      const text = `${shortName(name)}: ${e.message}`
+      if (selected) actError(text)
+      else alert(text) // the list has no place for it
       return
     }
     renderedJSON = null
@@ -1140,14 +1203,14 @@ async function submitNew(ev) {
   pending.set(full, Date.now())
   $('[data-new-dialog]').close()
   renderRows()
-  showPanel(full)
+  void openDetails(full)
   try {
     await api('/sandboxes', { method: 'POST', body: JSON.stringify(body) })
   } catch (e) {
     pending.delete(full)
     renderRows()
-    // Moved on to another sandbox meanwhile: its drawer stays
-    if (selected === full) closeDrawer()
+    // Moved on to another sandbox meanwhile: its page stays
+    if (selected === full) await details.leave(true)
     const dlg = $('[data-new-dialog]')
     const err = $('[data-new-error]')
     // Opened again meanwhile for another sandbox: say what failed, leave what is being typed alone
@@ -1172,6 +1235,9 @@ async function submitNew(ev) {
   if (selected === full) showPanel(full)
 }
 
+/** A click on a link that asks for a tab or window of its own: the browser's. */
+const ownTab = e => e.ctrlKey || e.metaKey || e.shiftKey || e.altKey
+
 function initSandboxes() {
   redraw = renderRows
   // Defaults and ceilings for the resource fields, in every view (loadQuota only runs in "mine")
@@ -1189,21 +1255,21 @@ function initSandboxes() {
     if (q.get('owner')) $('[data-filter-text]').value = q.get('owner')
     if (q.get('status')) $('[data-filter-status]').value = q.get('status')
   }
-  $('[data-drawer-close]').addEventListener('click', closeDrawer)
-  $('[data-crumb-root]')?.addEventListener('click', e => { if (!$('[data-drawer]').hidden) { e.preventDefault(); closeDrawer() } })
-  // Esc closes the drawer, but not while a dialog is open or when the account menu or the rail used it (ui/shell.js)
+  $('[data-details-back]').addEventListener('click', () => details.leave())
+  $('[data-crumb-root]')?.addEventListener('click', e => { if (details.shown() && !ownTab(e)) { e.preventDefault(); void details.leave() } })
+  // The app bar search is the list's: Enter in it goes there
+  $('[data-filter-text]').addEventListener('keydown', e => { if (e.key === 'Enter' && details.shown()) void details.leave() })
+  // Esc goes back to the list, but not while a dialog is open or when the account menu or the rail used it (ui/shell.js)
   document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape' || e.defaultPrevented || $('[data-drawer]').hidden || document.querySelector('dialog[open]') || P9mShell.typing(e.target)) return
-    closeDrawer()
+    if (e.key !== 'Escape' || e.defaultPrevented || !details.shown() || document.querySelector('dialog[open]') || P9mShell.typing(e.target)) return
+    void details.leave()
   })
-  $('[data-rows]').addEventListener('click', e => { const tr = e.target.closest('tr[data-name]'); if (tr) showPanel(tr.dataset.name) })
-  // So does a click beside it, unless something typed in it would be lost. The press must be outside too: text selected
-  // in the drawer with the button let go beside it ends in a click there
-  let pressedAway = false
-  document.addEventListener('pointerdown', e => { pressedAway = P9mPanel.clicksAway(e.composedPath()) })
-  document.addEventListener('click', e => {
-    if (!pressedAway || e.defaultPrevented || $('[data-drawer]').hidden || document.querySelector('dialog[open]') || !P9mPanel.clicksAway(e.composedPath())) return
-    if (!String(getSelection() ?? '') && !P9mPanel.hasTyped($('[data-panel]').querySelectorAll('input, textarea'))) closeDrawer()
+  // The whole row opens it; its name is a link, for the keyboard and for a tab of its own
+  $('[data-rows]').addEventListener('click', e => {
+    const tr = e.target.closest('tr[data-name]')
+    if (!tr || (e.target.closest('a') && ownTab(e))) return
+    e.preventDefault()
+    void openDetails(tr.dataset.name)
   })
   $('[data-connect-login]')?.addEventListener('click', e => {
     const b = e.target.closest('button[data-show]'); if (!b) return
@@ -1281,14 +1347,17 @@ function initSandboxes() {
   $('[data-new-form] input[name=name]').addEventListener('input', showNameHint)
   $('[data-new-name]').addEventListener('click', suggestName)
   initSwapDialog()
-  loadList().then(() => { openFromLink(); if (view === 'mine') wakeFromLink() })
+  details.start()
+  loadList().then(() => {
+    firstList = true
+    if (details.shown()) void showDetails(details.shown())
+    if (view === 'mine') wakeFromLink()
+  })
   setInterval(async () => {
     await loadList()
     // Archived elsewhere: say so once, as after Archive here, instead of asking for it (404) every 5 s
     if (P9mPanel.vanished(selected, sandboxes, pending) && !busy.has(selected)) {
-      $('[data-panel]').innerHTML = `<p class="muted">${esc(shortName(selected))} is archived.</p>`
-      selected = null; renderedName = null; renderedJSON = null; setCrumb(null); renderRows()
-      return
+      return showGone(selected, `${shortName(selected)} is archived.`)
     }
     if (selected && !pending.has(selected) && !busy.has(selected)) showPanel(selected)
   }, 5000)
@@ -1314,25 +1383,16 @@ function initSwapDialog() {
     try {
       await api(`/sandboxes/${encodeURIComponent(name)}/start`, { method: 'POST', body: JSON.stringify({ sleep: new FormData(form).get('sleep') }) })
       dlg.close()
-      await loadList(); renderedJSON = null; await showPanel(name)
+      await loadList(); renderedJSON = null; await openDetails(name)
     } catch (e) { const err = $('[data-swap-error]'); err.textContent = e.message; err.hidden = false } finally { btn.disabled = false }
   })
 }
 // From the limit page of an asleep app: /?wake=<name>
-/** ?open=<name> (the Audit log's links): that sandbox's panel, when it is in this list; the address loses the query. */
-function openFromLink() {
-  const name = new URLSearchParams(location.search).get('open')
-  if (!name) return
-  history.replaceState(null, '', location.pathname)
-  if (sandboxes.some(s => s.name === name)) void showPanel(name)
-  else alert(`${name} is not in this list: it may be archived.`)
-}
-
 async function wakeFromLink() {
   const name = new URLSearchParams(location.search).get('wake')
   if (!name) return
   history.replaceState(null, '', location.pathname)
-  try { await api(`/sandboxes/${encodeURIComponent(name)}/start`, { method: 'POST' }); await loadList(); await showPanel(name) }
+  try { await api(`/sandboxes/${encodeURIComponent(name)}/start`, { method: 'POST' }); await loadList(); await openDetails(name) }
   catch (e) { if (e.body?.reason === 'running' || e.body?.reason === 'room') openSwapDialog(name, e.body.running, e.body.limit); else alert(e.message) }
 }
 
@@ -1443,15 +1503,15 @@ const egressPath = name => `/sandboxes/${encodeURIComponent(name)}/egress`
 let egressShown = { name: null, shape: null, view: null }
 let egressSaid = {}
 const egressDialogOpen = () => !!($('[data-egress-dialog]')?.open || $('[data-confirm-dialog]')?.open)
-/** Draws the tab anew, keeping the focused control (by its key), the open base list and where the drawer was scrolled */
+/** Draws the tab anew, keeping the focused control (by its key), the open base list and where the page was scrolled */
 function drawEgress(box, html) {
   const focused = box.contains(document.activeElement) && document.activeElement.dataset.egressAct ? P9mEgress.controlKey(document.activeElement.dataset) : null
   const open = new Set([...box.querySelectorAll('details[open][data-egress-keep]')].map(d => d.dataset.egressKeep))
-  const scrollers = [box.closest('[data-drawer]'), box.closest('[data-panel]')].filter(Boolean).map(el => [el, el.scrollTop])
+  const top = window.scrollY
   box.innerHTML = html
   for (const d of box.querySelectorAll('details[data-egress-keep]')) if (open.has(d.dataset.egressKeep)) d.open = true
   if (focused) [...box.querySelectorAll('[data-egress-act]')].find(el => P9mEgress.controlKey(el.dataset) === focused)?.focus({ preventScroll: true })
-  for (const [el, top] of scrollers) el.scrollTop = top
+  if (window.scrollY !== top) window.scrollTo(window.scrollX, top)
 }
 /** Only the numbers of a drawing of the same shape: counts, times, sizes, each in its keyed cell */
 function updateEgressNumbers(box, html) {
@@ -1635,8 +1695,7 @@ function initEgressNotice() {
     const b = e.target.closest('button'); if (!b) return
     box.hidden = true
     if (b.dataset.egressOpen && sandboxes.some(s => s.name === b.dataset.egressOpen)) {
-      await showPanel(b.dataset.egressOpen)
-      selectTab('egress', true)
+      if (await openDetails(b.dataset.egressOpen)) selectTab('egress', true)
     }
   })
 }

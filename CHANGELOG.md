@@ -16,6 +16,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Changed
 
+- **A sandbox's details open as a page of their own**, as wide as the Overview, with **← Back** at the top, in place of the drawer beside the list. The tabs are the same; beside the open one are always in view its CPU, memory and disk use, its sleep times, warnings and last backup. The address stays `/?open=<name>`: the browser's Back and Forward, a reload and a link to it work, and Back gives the list filtered and scrolled as it was. A sandbox's name in the list is a link now, so the keyboard can open it, also in a tab of its own. Leaving asks first when something you typed is not saved.
 - **`p9m` and `p9m-executor` are checked every 10 seconds instead of every 2**, which takes some of the constant load off Docker. After an update the page can take a few seconds longer to answer (longer still on a Docker older than 25). In the new `docker-compose.yml`.
 
 ### Fixed

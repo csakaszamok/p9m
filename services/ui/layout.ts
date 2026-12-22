@@ -183,6 +183,7 @@ ${railNav(view, session.role)}
 <script src="/assets/panel.js" defer></script>
 <script src="/assets/audit.js" defer></script>
 <script src="/assets/egress.js" defer></script>
+<script src="/assets/details.js" defer></script>
 <script src="/assets/shell.js" defer></script>
 <script src="/assets/app.js" defer></script>
 <script src="/assets/idle.js" defer></script>
@@ -302,16 +303,16 @@ export const OVERVIEW_BODY = `
 </div>${CONFIRM_DIALOG}`
 
 export const SANDBOX_VIEW_BODY = `
-<section class="split">
-  <div class="list">
-    <div class="list-head"><h1 data-title></h1><span class="muted quota" data-quota></span></div>
+<section>
+  <div class="list" data-list>
+    <div class="list-head"><h1 data-title tabindex="-1"></h1><span class="muted quota" data-quota></span></div>
     <div class="list-toolbar">
       <button class="primary" data-new>+ New sandbox</button>
       <span class="filters" data-filters hidden><select data-filter-status aria-label="Status"><option value="">All statuses</option><option value="running">running</option><option value="exited">asleep</option><option value="deep_sleep">deep sleep</option></select></span>
     </div>
     <table class="grid"><thead data-head></thead><tbody data-rows><tr><td class="muted">Loading…</td></tr></tbody></table>
   </div>
-  <aside class="drawer" data-drawer hidden aria-label="Sandbox details"><button type="button" class="drawer-close" data-drawer-close aria-label="Close details">✕</button><div class="panel" data-panel></div></aside>
+  <div class="details" data-details hidden><button type="button" class="details-back" data-details-back>← Back</button><div class="panel" data-panel></div></div>
 </section>
 <div class="egress-notice" data-egress-notice role="status" aria-live="polite" hidden></div>
 <dialog data-new-dialog class="wide">

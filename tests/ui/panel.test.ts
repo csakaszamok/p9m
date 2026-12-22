@@ -640,6 +640,41 @@ describe('header: going to sleep', () => {
   })
 })
 
+describe('beside the open tab: what is always in view', () => {
+  const side = (s: object, c: object = ctx) => /<aside class="details-side"[\s\S]*<\/aside>/.exec(P.renderPanel(s, c))![0]
+  const shown = (html: string) => [...html.matchAll(/data-side="(\w+)">(?:<div class="warnings">)?<h[23]>(\w+)/g)].map(m => m[2])
+  const warned = { ...running, hub: { published: [], unlinked: ['worker'] }, backup: { enabled: true, last_success: '2026-10-04T03:00:00Z', problem: null } }
+
+  it('use, sleep times, warnings and the last backup', () => {
+    const html = side(warned)
+    expect(shown(html)).toEqual(['Resources', 'Sleep', 'Warnings', 'Backups'])
+    expect(html).toContain('sleeps after 30m')
+    expect(html).toContain('deep sleep after 7d')
+    expect(html).toContain('12 h ago')
+    expect(shown(side(running))).toEqual(['Resources', 'Sleep'])
+    expect(side({ ...running, idle_timeout: 'off', deep_sleep_after: 'off' })).toMatch(/never sleeps[\s\S]*no deep sleep/)
+  })
+  it('not what the open tab shows itself', () => {
+    expect(shown(side(warned, { ...ctx, tab: 'resources' }))).toEqual(['Sleep', 'Warnings', 'Backups'])
+    expect(shown(side(warned, { ...ctx, tab: 'settings' }))).toEqual(['Resources'])
+  })
+  it('Simple: no resources; nothing left beside Details: no column', () => {
+    expect(shown(side(warned, { ...ctx, simple: true }))).toEqual(['Sleep', 'Warnings', 'Backups'])
+    expect(side(warned, { ...ctx, simple: true, tab: 'settings' })).toContain('aria-label="At a glance" hidden>')
+  })
+  it('no button there: changing is on the tabs', () => {
+    expect(side(warned)).not.toContain('<button')
+  })
+})
+
+describe('gonePanel: a name with nothing to show', () => {
+  it('a heading for the focus, the reason read out, both escaped', () => {
+    const html = P.gonePanel('p9m-<b>', 'x & y', ctx)
+    expect(html).toContain('<h1 id="details-title" tabindex="-1">&lt;b&gt;</h1>')
+    expect(html).toContain('<p class="muted" role="status">x &amp; y</p>')
+  })
+})
+
 describe('Simple view', () => {
   const simple = { ...ctx, simple: true }
   const asleep = { ...running, status: 'exited' }
@@ -771,7 +806,7 @@ describe('App names (granted by the admin)', () => {
 describe('loadingPanel', () => {
   it("right after a click: the new sandbox's name and status at once, its details loading (no tabs yet)", () => {
     const html = P.loadingPanel({ name: 'p9m-shop', status: 'exited' }, ctx)
-    expect(html).toContain('<h2>shop</h2>')
+    expect(html).toContain('<h1 id="details-title" tabindex="-1">shop</h1>')
     expect(html).toContain('asleep')
     expect(html).toContain('Loading')
     expect(html).not.toContain('role="tab"')
@@ -954,7 +989,7 @@ describe('while it wakes', () => {
   })
 })
 
-describe('vanished: the sandbox shown in the drawer is gone from the list (archived elsewhere)', () => {
+describe('vanished: the sandbox whose details are shown is gone from the list (archived elsewhere)', () => {
   const list = [{ name: 'p9m-a' }]
   it('gone: not in the list, not being created', () => {
     expect(P.vanished('p9m-x', list, new Map())).toBe(true)

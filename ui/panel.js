@@ -44,7 +44,11 @@
   }
   const stopwatch = (since, now) => `<span data-since="${Number(since)}">${elapsed(since, now)}</span>`
   /** The panel of a sandbox being created from this page: a stopwatch from when it was asked for. */
-  const creatingPanel = (name, since, ctx) => `<h2>${esc(ctx.shortName(name))}</h2><p class="muted">Creating… ${stopwatch(since, ctx.now)}</p>`
+  // The details page's heading: gets the focus when it opens, and again when it is drawn anew (ui/app.js)
+  const title = (name, ctx) => `<h1 id="details-title" tabindex="-1">${esc(ctx.shortName(name))}</h1>`
+  /** Nothing (more) to show of it: archived meanwhile, or a name not in this list. */
+  const gonePanel = (name, text, ctx) => `<div class="panel-head">${title(name, ctx)}</div><p class="muted" role="status">${esc(text)}</p>`
+  const creatingPanel = (name, since, ctx) => `${title(name, ctx)}<p class="muted">Creating… ${stopwatch(since, ctx.now)}</p>`
   // How long a create took: 42 s, 1 min 5 s
   function duration(ms) {
     const sec = Math.round(ms / 1000)
@@ -153,15 +157,8 @@
       .map(([row]) => row)
   }
 
-  // What does something of its own when clicked: a click on it is not one beside the details
-  const OWN_CLICK = 'a, button, input, select, textarea, label, summary, dialog, tr[data-name], [role="menu"], [data-drawer]'
-  /**
-   * Whether a click closes the details: on nothing in particular, outside them. path: the elements it went through
-   * (composedPath, so also one its own handler has since removed).
-   */
-  const clicksAway = path => !path.some(n => typeof n.matches === 'function' && n.matches(OWN_CLICK))
-  /** Whether one of these fields holds something typed and not saved. */
-  const hasTyped = fields => [...fields].some(f => !['checkbox', 'radio', 'file', 'hidden'].includes(f.type) && f.value !== f.defaultValue)
+  /** Whether one of these fields holds something typed that leaving would lose (the Ports editor keeps a draft). */
+  const hasTyped = fields => [...fields].some(f => !['checkbox', 'radio', 'file', 'hidden'].includes(f.type) && f.value !== f.defaultValue && !f.closest('[data-ports-form]'))
 
   /** After a click on a column's head: its own direction first, then the other way round, then the table's own order. */
   function nextSort(sort, key, descFirst) {
@@ -186,7 +183,7 @@
   }
   const ownerName = o => (o || 'admin') === 'admin' ? 'admin API' : o
   const diskValue = s => s.disk ? s.disk.used : null
-  /** The sandbox list's columns. Simple view hides those of class adv, the open drawer those of class side (style.css) */
+  /** The sandbox list's columns. Simple view hides those of class adv (style.css) */
   function sandboxColumns(view, shortName) {
     return [
       { label: 'Name', value: s => shortName(s.name) },
@@ -194,11 +191,11 @@
       { label: 'Status', value: statusValue },
       // The soonest first; never (off) after every time
       { label: 'Sleeps in', value: s => s.idle_timeout === 'off' ? Infinity : s.status !== 'running' ? null : s.stops_at ? timeValue(s.stops_at) : s.going_to_sleep ? 0 : null },
-      { label: 'Deep sleep in', cls: 'adv side', value: s => s.deep_sleep_after === 'off' ? Infinity : s.status === 'exited' || s.status === 'created' ? timeValue(s.deep_sleep_at) : null },
-      { label: 'CPU · Mem', cls: 'adv side', desc: true, title: 'Sorts by CPU', value: s => s.status === 'running' && s.usage && s.limits ? s.usage.cpu / s.limits.cpus : null },
+      { label: 'Deep sleep in', cls: 'adv', value: s => s.deep_sleep_after === 'off' ? Infinity : s.status === 'exited' || s.status === 'created' ? timeValue(s.deep_sleep_at) : null },
+      { label: 'CPU · Mem', cls: 'adv', desc: true, title: 'Sorts by CPU', value: s => s.status === 'running' && s.usage && s.limits ? s.usage.cpu / s.limits.cpus : null },
       { label: 'Disk', desc: true, value: diskValue },
-      { label: 'Template', cls: 'adv side', value: s => [s.runtime, s.template].filter(Boolean).join(' · ') },
-      { label: 'Created', cls: 'side', desc: true, value: s => timeValue(s.created_at) },
+      { label: 'Template', cls: 'adv', value: s => [s.runtime, s.template].filter(Boolean).join(' · ') },
+      { label: 'Created', desc: true, value: s => timeValue(s.created_at) },
     ]
   }
   function tokenColumns(isAdmin, shortName) {
@@ -299,7 +296,7 @@
       : st === 'exited' || st === 'created'
         ? (s.start_error ? '' : 'Asleep · opening an app wakes it')
         : ''
-    return `<div class="panel-head"><h2>${esc(ctx.shortName(s.name))}</h2><span class="status ${esc(statusClass(s))}">${esc(s.start_error ? 'failed to start' : statusLabel(st))}</span>${lockMark(s)}
+    return `<div class="panel-head">${title(s.name, ctx)}<span class="status ${esc(statusClass(s))}">${esc(s.start_error ? 'failed to start' : statusLabel(st))}</span>${lockMark(s)}
       <div class="actions head-actions">${buttons}${lock}</div></div>
       ${line ? `<p class="panel-sub">${line}</p>` : ''}
       ${s.locked ? `<p class="panel-sub">${lockLine(s)}</p>` : ''}
@@ -763,8 +760,29 @@
   /** Right after a click, from the list's row: the new sandbox's name and status at once, never the previous one's
    * details while its own load (on a slow or busy server that takes seconds) */
   function loadingPanel(s, ctx) {
-    return `<div class="panel-head"><h2>${esc(ctx.shortName(s.name))}</h2><span class="status ${esc(statusClass(s))}">${esc(statusLabel(s.status))}</span></div>
+    return `<div class="panel-head">${title(s.name, ctx)}<span class="status ${esc(statusClass(s))}">${esc(statusLabel(s.status))}</span></div>
       <p class="muted">Loading…</p>`
+  }
+
+  /**
+   * Beside the open tab, always in view: what is looked at often and changed seldom. Each box is a part of a tab (data-side:
+   * its id), where it can be changed; with that tab open it is not shown twice (ui/app.js, selectTab).
+   */
+  function sideColumn(s, ctx, tab) {
+    const never = v => v === 'off'
+    const backup = s.backup && (s.backup.enabled || s.backup.problem) ? s.backup : null
+    const boxes = [
+      // Simple has no Resources tab
+      ...(!ctx.simple && (s.limits || s.disk) ? [['resources', `<h2>Resources</h2><div data-resources>${resourcesTable(s)}</div>`]] : []),
+      ['settings', `<h2>Sleep</h2>${table(null, [
+        kv('Without traffic', never(s.idle_timeout) ? 'never sleeps' : `sleeps after ${esc(s.idle_timeout || '—')}`),
+        kv('Asleep', never(s.deep_sleep_after) ? 'no deep sleep' : `deep sleep after ${esc(s.deep_sleep_after || '—')}`),
+      ])}`],
+      ...(warnings(s) ? [['settings', warnings(s)]] : []),
+      ...(backup ? [['settings', `<h2>Backups</h2>${table(null, [kv('Last', `${backup.last_success ? `<span title="${esc(new Date(backup.last_success).toLocaleString())}">${esc(ago(backup.last_success, ctx.now))}</span>` : '<span class="muted">none yet</span>'}${backupMark(s)}`)])}`]] : []),
+    ]
+    return `<aside class="details-side" aria-label="At a glance"${boxes.every(([id]) => id === tab) ? ' hidden' : ''}>${boxes.map(([id, html]) =>
+      `<div class="ov-box" data-side="${id}"${id === tab ? ' hidden' : ''}>${html}</div>`).join('')}</aside>`
   }
 
   function renderPanel(s, ctx) {
@@ -788,8 +806,10 @@
     }
     return `${header(s, ctx)}
       <div class="tabs" role="tablist" aria-label="Sandbox details">${tabs}</div>
+      <p class="error" data-act-error hidden></p>
+      <div class="details-cols"><div class="ov-box details-main">
       ${shown.map(([id]) => `<div role="tabpanel" id="tabpanel-${id}" aria-labelledby="tab-${id}" data-tabpanel="${id}"${id === tab ? '' : ' hidden'}>${body[id]}</div><!--/${id}-->`).join('')}
-      <p class="error" data-act-error hidden></p>`
+      </div>${sideColumn(s, ctx, tab)}</div>`
   }
 
   // ---------- overview (GET /sandboxes/summary + the list) ----------
@@ -965,7 +985,7 @@
     return `/p9m:init ${u} ${sandboxShort}`
   }
 
-  /** The sandbox shown in the drawer is gone from the list (archived in another tab or by the admin): not one being created. */
+  /** The sandbox whose details are shown is gone from the list (archived in another tab or by the admin): not one being created. */
   /**
    * What the panel is drawn from, without what changes on every poll: the seconds left and when it sleeps (a session
    * kept alive moves stops_at on every request), the CPU/memory use, when the Claude login was looked for. Only whether
@@ -976,7 +996,7 @@
     usage: undefined, claude_login: s.claude_login?.stored })
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { alsoUnmounted, clicksAway, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, TCP_WARNING, backupsSection, backupsOverview, backupMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  const api = { alsoUnmounted, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, TCP_WARNING, backupsSection, backupsOverview, backupMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

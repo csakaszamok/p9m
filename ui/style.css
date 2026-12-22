@@ -16,7 +16,6 @@
   --btn-hover: light-dark(#e5e5e9, #2e2e2e);
   --pressed: light-dark(#e6e6eb, #2a2a2a);
   --hover: light-dark(#f1f3f5, #202226);
-  --selected: light-dark(rgba(234,88,12,.08), rgba(234,88,12,.14));
   --code-bg: light-dark(#f4f4f6, #0c0c0d);
   --code-fg: light-dark(#2a2a30, #d6d6da);
   --border: light-dark(#cfcfd6, #333);
@@ -179,16 +178,25 @@ body:not([data-mode="simple"]) .simple-only { display: none !important }
 .update-notice:hover { background: color-mix(in srgb, var(--ok-2) 13%, transparent) }
 .update-notice.later { border-color: var(--border-strong); color: var(--dim) }
 main { flex: 1; min-width: 0; padding: 16px 24px 32px }
-.split { display: flex; gap: 0; align-items: flex-start }
 /* clip, not hidden: hidden would make it a scroll container, and the table's sticky header would stop sticking */
-.list { flex: 1; min-width: 0; overflow-x: clip }
-.split.has-drawer .list { padding-right: 16px }
-/* The drawer beside the list: the list drops the columns the drawer shows (class side), so it fits its half */
-@media (min-width: 1200px) { .split.has-drawer table.grid .side { display: none } }
-/* The selected sandbox's details: a drawer beside the table, its own scroll; the close button or Esc closes it */
-.drawer { position: sticky; top: 64px; z-index: 2; flex: 0 0 44%; min-width: 420px; max-height: calc(100vh - 80px); overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px }
-.drawer-close { float: right; width: 32px; height: 32px; padding: 0; margin: -6px -8px 0 8px; border: 0; border-radius: 50%; color: var(--dim); font-size: 15px }
-.drawer-close:hover { background: var(--hover); color: var(--strong) }
+.list { min-width: 0; overflow-x: clip }
+/* A sandbox's details, in place of the list, as wide as the Overview: the open tab, and beside it what is always in view */
+.details { max-width: 1240px }
+.details-back { float: left; margin: 0 12px 6px 0 }
+.panel-head ~ * { clear: left }
+.details-cols { display: flex; gap: 14px; align-items: flex-start }
+/* A wide table scrolls in its box instead of widening the page */
+.details-main { flex: 1; min-width: 0; overflow-x: auto; margin-bottom: 14px }
+.details-side { flex: 0 0 320px; min-width: 0 }
+.details-side .ov-box { margin-bottom: 14px }
+.details-side .panel-table { margin-bottom: 0 }
+.details-side .panel-table tr:last-child td { border-bottom: 0 }
+.details-side .warnings h3 { margin-top: 0 }
+/* Not room for both: below the tab */
+@media (max-width: 1199px) {
+  .details-cols { flex-direction: column; align-items: stretch; gap: 0 }
+  .details-side { flex-basis: auto }
+}
 .list-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px }
 .list-toolbar { display: flex; align-items: center; gap: 10px; padding: 0 0 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line-2) }
 .list-toolbar select { width: 150px }
@@ -207,10 +215,11 @@ th[aria-sort] button.sort::after { opacity: 1 }
 th[aria-sort=descending] button.sort::after { content: '↓' }
 table.grid td { padding: 7px 10px; border-bottom: 1px solid var(--line-3) }
 table.grid td strong { font-weight: 500; color: var(--accent-text) }
+table.grid td a[data-open] { text-decoration: none }
+table.grid td a[data-open]:hover { text-decoration: underline; color: var(--accent-text) }
 table.grid td strong, table.grid td .status { white-space: nowrap }
 table.grid tbody tr[data-name] { cursor: pointer }
 table.grid tbody tr[data-name]:hover { background: var(--hover) }
-table.grid tbody tr.selected { background: var(--selected) }
 /* Status: an ember dot in the list (running flickers, asleep breathes, deep sleep is ash),
    a glowing pill at the top of the details panel. Failed stays plainly red. */
 .status { display: inline-flex; align-items: center; gap: 8px }
@@ -276,7 +285,9 @@ body.login .egress-list input[name=port] { width: 110px }
 @keyframes ember-flicker { 0%,100% { transform: scale(1) } 30% { transform: scale(1.14); box-shadow: 0 0 9px 3px rgba(255,150,40,.8) } 60% { transform: scale(.94) } }
 @keyframes ember-breathe { 0%,100% { opacity: .5; box-shadow: 0 0 2px 0 rgba(230,90,20,.3) } 50% { opacity: 1; box-shadow: 0 0 7px 2px rgba(240,100,20,.6) } }
 @media (prefers-reduced-motion: reduce) { .status::before { animation: none !important } }
-.panel h2 { margin: 0 0 4px; font-size: 18px; font-weight: 500 }
+.panel h1 { margin: 0; font-size: 20px; font-weight: 500; overflow-wrap: anywhere }
+/* Focused by the page itself when it opens: read out, no ring */
+h1[tabindex="-1"]:focus { outline: none }
 .panel .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px }
 button:disabled { opacity: .55; cursor: wait }
 button.busy { opacity: 1; display: inline-flex; align-items: center; gap: 8px; border-color: rgba(255,140,60,.45); color: var(--ember-text) }
@@ -320,12 +331,7 @@ body.login .capacity.full .bar span { background: #ef4444 }
 body.login .user-code { margin: 14px 0 6px; font: 600 1.9em ui-monospace, Consolas, monospace; letter-spacing: .12em }
 body.login .confirm-line { gap: 14px; margin: 14px 0 6px }
 body.login .confirm-line .user-code { margin: 0 }
-/* Not room for the list and the drawer side by side: the drawer slides over the list from the right */
-@media (max-width: 1199px) {
-  .drawer { position: fixed; top: 48px; right: 0; bottom: 0; z-index: 25; width: min(560px, 100vw); min-width: 0; max-height: none; border-radius: 0; border-width: 0 0 0 1px; box-shadow: -8px 0 28px rgba(0,0,0,.22) }
-  .split.has-drawer .list { padding-right: 0 }
-}
-/* Narrow screens: the rail slides in over the page; the drawer covers the list */
+/* Narrow screens: the rail slides in over the page */
 @media (max-width: 800px) {
   .rail { position: fixed; left: 0; top: 48px; z-index: 35; transform: translateX(-100%); visibility: hidden; transition: transform .15s, visibility .15s; box-shadow: 0 8px 28px rgba(0,0,0,.25) }
   body.rail-open .rail { transform: none; visibility: visible }
@@ -333,7 +339,6 @@ body.login .confirm-line .user-code { margin: 0 }
   body.rail-collapsed .rail { width: 220px; padding-right: 8px }
   body.rail-collapsed .rail-item { justify-content: flex-start; padding: 0 16px; margin: 0; border-radius: 0 18px 18px 0 }
   body.rail-collapsed .rail-item span, body.rail-collapsed .rail-sec { display: revert }
-  .drawer { position: fixed; inset: 48px 0 0 0; z-index: 25; min-width: 0; max-height: none; border-radius: 0; border: 0 }
 }
 @media (prefers-reduced-motion: reduce) { .rail { transition: none } }
 
@@ -368,11 +373,10 @@ body.logs-page [data-log] { flex: 1; min-height: 0; overflow-y: auto; padding: 6
 
 /* details panel: header + tabs + tables */
 .panel-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
-.panel-head h2 { margin: 0 }
 .panel-head .head-actions { margin: 0 0 0 auto; display: flex; gap: 6px }
 .panel-sub { margin: 8px 0 0; color: var(--muted); font-size: 13px }
 .panel-error { margin: 8px 0 0 }
-/* Every tab in view: too many for the drawer's width, they wrap onto a second row (no hidden tab behind a scrollbar) */
+/* Every tab in view: too many for a phone's width, they wrap onto a second row (no hidden tab behind a scrollbar) */
 .tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--line); margin: 14px 0 10px }
 .tabs [role="tab"] { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); font-weight: 500; padding: 8px 12px; white-space: nowrap; cursor: pointer }
 .tabs [role="tab"]:hover { color: var(--fg-2); background: var(--hover) }
@@ -486,7 +490,6 @@ a.ov-card:hover { border-color: #ea580c; transform: translateY(-1px) }
   /* The admin's waiting and refused lists scroll in their box, not over its edge */
   .egress-page .egress-box[data-egress-waiting] { overflow-x: auto }
   table.grid th { position: static }
-  .drawer { box-shadow: none }
 }
 /* Apps tab: an app published to the Hub */
 .tag { font-size: 12px; padding: 1px 6px; border: 1px solid #ea580c; border-radius: 10px; color: var(--ember-text-2); text-decoration: none; margin-left: 4px }

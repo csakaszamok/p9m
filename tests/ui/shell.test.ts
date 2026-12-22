@@ -25,7 +25,7 @@ describe('shell.js', () => {
   })
 })
 
-describe('typing: Esc in a field belongs to the field, not to the drawer', () => {
+describe('typing: Esc in a field belongs to the field, not to the details', () => {
   it('text fields, text areas and selects are typing', () => {
     expect(S.typing({ tagName: 'INPUT', type: 'text' })).toBe(true)
     expect(S.typing({ tagName: 'INPUT', type: 'search' })).toBe(true)
