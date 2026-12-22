@@ -112,4 +112,19 @@ agent "$work/client2" true || fail "key added after start does not log in"
 agent "$work/client" true || fail "first key stopped working"
 ok "key added after start works without a restart"
 
+# An RSA key under 2048 bits, also when it is in the file
+ssh-keygen -q -t rsa -b 1024 -N '' -f "$work/short"
+ssh-keygen -q -t rsa -b 2048 -N '' -f "$work/rsa"
+cat "$work/short.pub" "$work/rsa.pub" >> "$work/p9m/authorized_keys"
+agent "$work/rsa" true || fail "a 2048 bit RSA key does not log in"
+# The client's own minimum is lowered, so that it offers the key and it is sshd that refuses it, for its length
+if agent "$work/short" -v -o RequiredRSASize=1024 true 2>"$work/ssh.log"; then fail "a 1024 bit RSA key logged in"; fi
+grep -q "Offering public key: $work/short " "$work/ssh.log" || { cat "$work/ssh.log" >&2; fail "ssh did not offer the 1024 bit key"; }
+# Into a file first: grep -q ends at the first match, and what still writes into the pipe then fails (pipefail)
+docker logs "$cid" > "$work/sshd.log" 2>&1
+grep -q 'refusing RSA key: Invalid key length' "$work/sshd.log" || { cat "$work/sshd.log" >&2; fail "sshd did not refuse the 1024 bit key for its length"; }
+docker exec "$cid" /usr/sbin/sshd -T > "$work/sshd.conf"
+grep -qix 'requiredrsasize 2048' "$work/sshd.conf" || fail "sshd takes RSA keys under 2048 bits"
+ok "RSA from 2048 bits only"
+
 echo "claude-code-ssh image: all checks passed"

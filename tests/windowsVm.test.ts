@@ -14,7 +14,8 @@ const file = (p: string) => config.write_files.find(f => f.path === p)!
 const script = file('/usr/local/sbin/p9m-vm-setup').content
 const pinned = (name: string) => new RegExp(`^${name}='?([^'\n]+)'?$`, 'm').exec(script)?.[1] ?? ''
 const page = read('docs/windows-vm.md')
-const release = read('.github/workflows/release.yml')
+// What makes the release's files (release.yml uses it)
+const release = read('.github/actions/release-files/action.yml')
 
 describe('the cloud-init file', () => {
   // users or ssh_authorized_keys would take the place of Multipass's own: it could not reach the VM

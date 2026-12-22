@@ -5,7 +5,7 @@ import type { Caller } from './executor/types'
 import { turns } from './inTurn'
 import { entriesIn } from './sandboxPaths'
 import { sandboxHasSsh, sandboxOwner } from './sandboxSsh'
-import { sshKeysOf } from './sshKeys'
+import { ownersWithShortKeys, sshKeysOf } from './sshKeys'
 import { creatorTokensOf, listTokens, revokeToken } from './tokens'
 
 /** Who gets into a sandbox with a key, as the web does it: it has the users' keys and the tokens, the executor writes them. */
@@ -30,6 +30,11 @@ export async function refreshOwnerSandboxes(caller: Caller, owner: string): Prom
     return sandboxHasSsh(e.name, usersDir) && sandboxOwner(e.name, usersDir) === owner
   }).map(e => e.name)
   await Promise.all(names.map(name => refreshSshKeys(caller, name, owner).catch(err => console.error(`[ssh-keys] ${name}: could not update authorized_keys: ${why(err)}`))))
+}
+
+/** At the start: RSA keys too short, from before they were refused, out of their owners' sandboxes too. Never throws. */
+export async function dropShortKeys(caller: Caller): Promise<void> {
+  try { for (const owner of ownersWithShortKeys()) await refreshOwnerSandboxes(caller, owner) } catch (err) { console.error(`[ssh-keys] ${why(err)}`) }
 }
 
 /** One more key for this sandbox only. */

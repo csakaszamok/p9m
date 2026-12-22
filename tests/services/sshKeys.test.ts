@@ -5,7 +5,7 @@ import path from 'path'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-sshkeys-'))
 process.env.SSH_KEYS_FILE = path.join(dir, 'ssh-keys.json')
-const { parsePublicKey, listSshKeys, addSshKey, removeSshKey, sshKeysOf } = await import('../../services/sshKeys')
+const { parsePublicKey, listSshKeys, addSshKey, removeSshKey, sshKeysOf, isShortRsa, ownersWithShortKeys } = await import('../../services/sshKeys')
 
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILQbLq+klAOn7bvdZ+bf7t83dWYc3AfKM/YVFsjF6tLa test@p9m'
 const FP = 'SHA256:U+jnkCtA+IdjCA4MWWszk3VnBbSII8CpK7D8bzNUWXU'
@@ -33,6 +33,35 @@ describe('parsePublicKey', () => {
       [KEY.replace('ssh-ed25519', 'ssh-rsa'), 'not a public key: its data does not match its type'],
     ]
     for (const [text, error] of cases) expect(parsePublicKey(text), JSON.stringify(text)).toEqual({ error })
+  })
+})
+
+/** An ssh-rsa line with a modulus of that many bits (no real key: making one is slow) */
+function rsaLine(bits: number): string {
+  const field = (b: Buffer) => { const len = Buffer.alloc(4); len.writeUInt32BE(b.length); return Buffer.concat([len, b]) }
+  const hex = ((1n << BigInt(bits - 1)) + 1n).toString(16)
+  const n = Buffer.from(hex.length % 2 ? `0${hex}` : hex, 'hex')
+  // A number whose first bit is set gets a zero byte before it (else it would be negative)
+  const modulus = n[0] & 0x80 ? Buffer.concat([Buffer.from([0]), n]) : n
+  return `ssh-rsa ${Buffer.concat([field(Buffer.from('ssh-rsa')), field(Buffer.from([1, 0, 1])), field(modulus)]).toString('base64')}`
+}
+
+describe('the length of an RSA key', () => {
+  it('takes 2048 bits and more, refuses less', () => {
+    for (const bits of [2048, 3072]) {
+      expect(parsePublicKey(rsaLine(bits)), String(bits)).toMatchObject({ type: 'ssh-rsa' })
+      expect(isShortRsa(rsaLine(bits))).toBe(false)
+    }
+    for (const bits of [1024, 2040, 2047]) {
+      expect(parsePublicKey(rsaLine(bits))).toEqual({ error: `the RSA key has ${bits} bits, at least 2048 are needed: make a new one (ssh-keygen -t ed25519)` })
+      expect(isShortRsa(`${rsaLine(bits)} laptop`)).toBe(true)
+    }
+    expect(isShortRsa(KEY)).toBe(false)
+  })
+
+  it('refuses one that is cut off', () => {
+    const blob = Buffer.from(rsaLine(2048).split(' ')[1], 'base64')
+    expect(parsePublicKey(`ssh-rsa ${blob.subarray(0, 100).toString('base64')}`)).toEqual({ error: 'not a public key: its data is broken' })
   })
 })
 
@@ -70,6 +99,14 @@ describe('the per-user key store', () => {
     expect(addSshKey('n', KEY, 'a\nssh-ed25519 AAAA hidden')).toEqual({ error: 'name must not contain line breaks or control characters', status: 400 })
     expect(addSshKey('n', KEY, 'tab\there')).toEqual({ error: 'name must not contain line breaks or control characters', status: 400 })
     expect(addSshKey('n', KEY.replace('test@p9m', 'bell\u0007me'))).toMatchObject({ info: { name: 'bellme' } })
+  })
+
+  it('marks an RSA key too short from before such a key was refused', () => {
+    addSshKey('a', KEY); addSshKey('b', KEY)
+    const store = JSON.parse(fs.readFileSync(process.env.SSH_KEYS_FILE!, 'utf8'))
+    fs.writeFileSync(process.env.SSH_KEYS_FILE!, JSON.stringify([...store, { ...store[0], id: 'old', key: rsaLine(1024), type: 'ssh-rsa', fingerprint: 'SHA256:x' }]))
+    expect(listSshKeys('a').map(k => k.problem)).toEqual([undefined, 'too short, not used'])
+    expect(ownersWithShortKeys()).toEqual(['a'])
   })
 
   it('throws on a corrupt store instead of overwriting it', () => {
