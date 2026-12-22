@@ -4,7 +4,7 @@ import path from 'node:path'
 import yaml from 'js-yaml'
 import {
   checkCreate, checkExec, checkRegistryExec, checkGatewayExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf, mayExec, mayAttach, mayRename, mayCreateAs, mayConnect, takesGatewayCommands,
-  containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, type Host, type Labels,
+  containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, STACK_NAMES, type Host, type Labels,
 } from '../../../services/dockerFilter/p9mRules'
 import { runtimeImages } from '../../../services/dockerFilter/images'
 import { sysAdminProfile } from '../../../services/dockerFilter/p9mHost'
@@ -749,6 +749,35 @@ describe('p9m rules: the other bodies', () => {
     expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_x`, Labels: labels, Driver: 'nfs' }, host))).toBe('value: Driver')
     expect(await refusal(checkVolumeCreate({ Name: 'x', Labels: { 'com.docker.compose.project': 'nextcloud' } }, host))).toBe('whose: Labels.com.docker.compose.project')
     expect(await refusal(checkVolumeCreate({ Name: 'x' }, host))).toBe('whose: Labels.com.docker.compose.project')
+  })
+
+  it('a volume and a network are made only under their project\'s own name, as compose gives it', async () => {
+    const make = { volume: checkVolumeCreate, network: checkNetworkCreate }
+    for (const [kind, create] of Object.entries(make)) {
+      const as = (Name: unknown, project = SANDBOX, h = host) => refusal(create({ Name, Labels: { 'com.docker.compose.project': project } }, h))
+      expect(await as(`${SANDBOX}_x`), kind).toBe('passed')
+      for (const name of ['p9m_p9m_certs', 'nextcloud_data', 'x', SANDBOX, `${SANDBOX}_`, `${SANDBOX}-2_x`, `${SANDBOX.toUpperCase()}_x`, `x${SANDBOX}_x`, `/${SANDBOX}_x`, '', undefined, [`${SANDBOX}_x`]]) {
+        expect(await as(name), `${kind} ${String(name)}`).toBe('whose: Name')
+      }
+      // A project whose name goes on where the stack's ends: its prefix is the stack's own names' too
+      const odd = fakeHost({ isSandboxProject: async p => ['p9m_p9m', 'p9m_registry', 'p9m_x'].includes(p) })
+      expect(await as('p9m_p9m_certs', 'p9m_p9m', odd), kind).toBe('whose: Name')
+      expect(await as('p9m_registry_data', 'p9m_registry', odd), kind).toBe('whose: Name')
+      expect(await as('p9m_x_docker_data', 'p9m_x', odd), kind).toBe('passed')
+    }
+  })
+
+  it('STACK_NAMES: every volume and network of docker-compose.yml', () => {
+    const doc = yaml.load(fs.readFileSync('docker-compose.yml', 'utf8')) as { volumes: object; networks: object }
+    expect([...STACK_NAMES].sort()).toEqual([...Object.keys(doc.volumes), ...Object.keys(doc.networks), 'default'].sort())
+  })
+
+  it('one that is there under another name stays its project\'s: used and removed as before', async () => {
+    const labels = { 'com.docker.compose.project': SANDBOX }
+    const named = fakeHost({ volume: async name => (name === 'my-data' ? { labels } : null), network: async name => (name === 'my-net' ? { id: 'n9', name, labels } : null) })
+    expect(await volumeIsOurs('my-data', labels, named)).toBe(true)
+    expect(await networkIsOurs(labels, named)).toBe(true)
+    await checkCreate(sandbox({ Binds: ['my-data:/data'], NetworkMode: 'my-net' }), named)
   })
 
   describe('a sysbox-vm system folder: an overlay volume of exactly one shape', () => {

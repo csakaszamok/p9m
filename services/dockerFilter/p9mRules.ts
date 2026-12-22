@@ -67,6 +67,12 @@ export const TRAEFIK_NET = 'traefik-net'
 export const REGISTRY_GC = ['registry', 'garbage-collect', '--delete-untagged', '/etc/docker/registry/config.yml']
 /** The network of the sandboxes' egress gateways and Purgatorium, made by Purgatorium's own docker-compose.yml. */
 export const EGRESS_NETWORK = 'egress-net'
+/** The volumes and networks of Purgatorium's own docker-compose.yml, as named there (a test holds the two together) */
+export const STACK_NAMES: readonly string[] = [
+  'registry_data', 'sablier_data', 'registry_cache_data', 'registry_cache_ghcr_data', 'sablier_themes', 'sablier_plugin', 'registry_conf',
+  'docker_filter_traefik', 'docker_filter_sablier', 'docker_filter_executor', 'p9m_executor', 'p9m_web', 'p9m_certs',
+  'default', TRAEFIK_NET, 'sablier-net', EGRESS_NETWORK,
+]
 
 const PROJECT = 'com.docker.compose.project'
 const SERVICE = 'com.docker.compose.service'
@@ -739,10 +745,21 @@ async function overlayOptions(v: unknown, name: unknown, project: string, host: 
   return { type: 'overlay', device: 'overlay', o: v.o }
 }
 
+/**
+ * The name of a volume or network being made: its project's, as compose names it (<project>_<key>). Under another one
+ * it would be ready, and a sandbox's by its label, for whoever makes theirs of that name later. The own stack's are
+ * looked at by themselves: a project may be called <stack>_p9m. One that is there already is told by its label alone.
+ */
+async function projectsName(name: unknown, project: string, host: Host): Promise<void> {
+  const own = await host.ownProject()
+  if (typeof name !== 'string' || !name.startsWith(`${project}_`) || name === `${project}_` || STACK_NAMES.some(key => name === `${own}_${key}`)) throw new Refused('whose', 'Name')
+}
+
 export async function checkVolumeCreate(body: unknown, host: Host): Promise<Obj> {
   const kept = await read(body, { Name: any, Labels: any, Driver: oneOf('local'), DriverOpts: v => (isEmpty(v) ? undefined : v) }, '')
   const labels = isObj(kept.Labels) ? kept.Labels as Labels : {}
-  if (typeof kept.Name !== 'string' || labels[PROJECT] === undefined || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
+  if (labels[PROJECT] === undefined || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
+  await projectsName(kept.Name, labels[PROJECT], host)
   if (kept.DriverOpts !== undefined) kept.DriverOpts = await overlayOptions(kept.DriverOpts, kept.Name, labels[PROJECT], host, 'DriverOpts')
   return kept
 }
@@ -785,10 +802,9 @@ export async function checkNetworkCreate(body: unknown, host: Host): Promise<Obj
     if (kept.Internal !== true) throw new Refused('macvlan', 'Internal')
     if (kept.Options !== undefined) throw new Refused('macvlan', 'Options')
   }
-  // Made by Purgatorium's own stack only: one made here first would hold its name
-  if (kept.Name === EGRESS_NETWORK) throw new Refused('whose', 'Name')
   const labels = isObj(kept.Labels) ? kept.Labels as Labels : {}
-  if (typeof kept.Name !== 'string' || labels[PROJECT] === undefined || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
+  if (labels[PROJECT] === undefined || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
+  await projectsName(kept.Name, labels[PROJECT], host)
   return kept
 }
 
