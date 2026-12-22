@@ -37,9 +37,9 @@ export function pick(files, onSysbox) {
     if (NONE.some(r => r.test(f))) continue
     out.add('sysbox.yml egress.sh')
     for (const [r, script] of OWN) if (r.test(f)) out.add(`sysbox.yml ${script}`)
-    // A changed script is run itself (a measurement is not: egress-load.sh)
+    // A changed script is run itself (a measurement or a rehearsal by hand is not)
     const own = /^tests\/([a-z0-9-]+\.sh)$/.exec(f)?.[1]
-    if (own && own !== 'egress-load.sh' && onSysbox.has(own)) out.add(`sysbox.yml ${own}`)
+    if (own && !['egress-load.sh', 'sysbox-upgrade.sh'].includes(own) && onSysbox.has(own)) out.add(`sysbox.yml ${own}`)
   }
   return [...out].sort().map(l => l.split(' '))
 }

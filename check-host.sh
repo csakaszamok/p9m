@@ -83,7 +83,7 @@ sysbox_allowed=false kata_allowed=false kata_wanted=false
 
 section "System"
 if [ "$(uname -s)" != Linux ]; then
-  fail "Not Linux ($(uname -s))" "Purgatorium runs on a Linux host (Docker Desktop on Windows with KVM works for trying it, not for a server)"
+  fail "Not Linux ($(uname -s))" "Purgatorium runs on a Linux host (Docker Desktop on Windows with KVM works for trying it, not for a server; Windows without KVM: a Linux VM, https://csakaszamok.github.io/p9m/latest/windows-vm/)"
 else
   # shellcheck disable=SC1091
   os=$( (. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME") || echo Linux)
@@ -150,7 +150,7 @@ if $docker_ok; then
            "install sysbox (https://github.com/nestybox/sysbox), or take sysbox out of ALLOWED_RUNTIMES (e.g. ALLOWED_RUNTIMES=kata)"
     else
       fail "sysbox is not installed: new sandboxes cannot be created (only sysbox is allowed)" \
-           "install sysbox: https://github.com/nestybox/sysbox (on a laptop: run Purgatorium in a Linux VM with Docker and sysbox)"
+           "install sysbox: https://github.com/nestybox/sysbox (on a laptop: run Purgatorium in a Linux VM with Docker and sysbox; on Windows: https://csakaszamok.github.io/p9m/latest/windows-vm/)"
     fi
   else
     inactive=""
@@ -165,6 +165,9 @@ if $docker_ok; then
       fail "sysbox $sysbox_version is too old: new sandboxes cannot be created" "upgrade sysbox to 0.7.0 or newer: https://github.com/nestybox/sysbox/releases"
     elif out=$(timeout 120 docker run --rm --runtime=sysbox-runc ghcr.io/csakaszamok/alpine:3.22 true 2>&1); then
       ok "sysbox works (new sandboxes use it: no privileged containers)"
+      if [ -n "$sysbox_version" ] && ! version_ge "$sysbox_version" 0.7.2; then
+        warn "sysbox $sysbox_version has known security holes, closed in 0.7.2 (writing to read-only mounts, host files through links)" "update sysbox: https://csakaszamok.github.io/p9m/latest/install/#update-sysbox"
+      fi
     else
       fail "sysbox is installed, but a test container did not start" "$(echo "$out" | tail -1)"
     fi

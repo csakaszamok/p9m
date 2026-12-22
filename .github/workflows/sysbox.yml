@@ -20,6 +20,10 @@ on:
         type: choice
         options: [split, swapped, 'on', 'off']
         default: split
+      sysbox_from:
+        description: 'sysbox-upgrade.sh only: the sysbox it updates from, its version and the SHA-256 of its amd64 .deb'
+        type: string
+        default: '0.7.1 9d6d5484f980d0a17f86c492c1262015c2afb66280bdb97215b79fde6a0261c5'
   pull_request:
     types: [opened, synchronize, reopened, labeled]
 
@@ -32,7 +36,8 @@ concurrency:
 
 env:
   HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}
-  SYSBOX_VERSION: 0.7.1
+  SYSBOX_VERSION: 0.7.2
+  SYSBOX_SHA256: 50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9
   P9M_TOKEN: abc123
 
 # Read-only GITHUB_TOKEN: these jobs only check out and test
@@ -75,10 +80,18 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Install sysbox
+        env:
+          # sysbox-upgrade.sh starts from an older one
+          FROM: ${{ inputs.only == 'sysbox-upgrade.sh' && inputs.sysbox_from || '' }}
         run: |
+          if [ -n "$FROM" ]; then
+            [[ "$FROM" =~ ^[0-9]+\.[0-9]+\.[0-9]+\ [0-9a-f]{64}$ ]] || { echo "::error::sysbox_from is not a version and a SHA-256"; exit 1; }
+            read -r SYSBOX_VERSION SYSBOX_SHA256 <<<"$FROM"
+          fi
           # From GitHub: downloads.nestybox.com redirects there now, where the file has no "-0" in its name
           deb="sysbox-ce_${SYSBOX_VERSION}.linux_amd64.deb"
           wget -q "https://github.com/nestybox/sysbox/releases/download/v${SYSBOX_VERSION}/$deb"
+          echo "$SYSBOX_SHA256  $deb" | sha256sum -c -
           # The installer restarts dockerd and refuses to while containers run
           docker rm -f $(docker ps -aq) 2>/dev/null || true
           sudo apt-get update -q
@@ -300,6 +313,13 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'seccomp.sh'
         timeout-minutes: 15
         run: bash tests/seccomp.sh
+
+      # Only by hand (inputs.only), never in the shards: a rehearsal of docs/install.md's "Update sysbox" on a runner that
+      # starts with an older sysbox (inputs.sysbox_from)
+      - name: tests/sysbox-upgrade.sh (the documented update of sysbox, with sandboxes and other containers on the host)
+        if: inputs.only == 'sysbox-upgrade.sh'
+        timeout-minutes: 40
+        run: bash tests/sysbox-upgrade.sh
 
       # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
       - name: tests/backup.sh (backed up, restored in place and as new, Purgatorium killed meanwhile, a lost server restored)

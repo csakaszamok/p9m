@@ -19,7 +19,7 @@ What it does:
 
 What it does not do:
 
-- **Without sysbox, Kata or `qemu`, no sandbox can be created.** `sysbox` runs Docker in an unprivileged container. Docker Desktop cannot run sysbox: on Windows with KVM its sandboxes run under [`qemu`](#docker-desktop-on-windows-qemu), and without KVM none can run there (run Purgatorium in a Linux virtual machine with sysbox, see [Install](install.md)).
+- **Without sysbox, Kata or `qemu`, no sandbox can be created.** `sysbox` runs Docker in an unprivileged container. Docker Desktop cannot run sysbox: on Windows with KVM its sandboxes run under [`qemu`](#docker-desktop-on-windows-qemu), and without KVM none can run there (run Purgatorium in a [Linux virtual machine with sysbox](windows-vm.md), whose sandboxes share its kernel).
 - **`sysbox` is not a VM:** its sandboxes run unprivileged, in their own user namespace, but share the host's kernel, so a kernel exploit would still reach the host. The `kata` runtime below is the one with a VM.
 - There is no hard disk quota per sandbox: only a warning above its disk limit (see [Disk](resources.md#disk)), except on the `qemu` runtime, whose inner Docker disk is a hard limit for its Docker ([Runtimes](runtimes-templates.md#the-qemu-runtime)); CPU and memory limits exist (see [CPU and memory](resources.md#cpu-and-memory)).
 - **No container that faces a user holds the Docker socket.** That socket is root on the host. Only `docker-filter` mounts it, a container with no network, a read-only root and no capability; Purgatorium, Traefik and Sablier reach Docker through it, each over its own Unix socket in a volume no other container mounts.

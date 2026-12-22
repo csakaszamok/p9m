@@ -18,7 +18,9 @@ less check-host.sh
 bash check-host.sh dev.example.com
 ```
 
-Then, on a Linux host with Docker Engine, the compose plugin (Compose 2.17 or newer) and [sysbox](https://github.com/nestybox/sysbox) 0.7.0 or newer (without it no sandbox can be created, unless you use the [Kata runtime](#kata-containers-the-microvm-runtime) instead):
+On Windows, read [Docker Desktop](#windows-docker-desktop-and-the-qemu-runtime), or [Windows without KVM](windows-vm.md), first.
+
+Then, on a Linux host with Docker Engine, the compose plugin (Compose 2.17 or newer) and [sysbox](https://github.com/nestybox/sysbox) 0.7.0 or newer, better 0.7.2 ([why, and how to update](#update-sysbox); without sysbox no sandbox can be created, unless you use the [Kata runtime](#kata-containers-the-microvm-runtime) instead):
 
 ```bash
 mkdir p9m && cd p9m
@@ -85,9 +87,55 @@ A line for `/dev/kvm` means it works: with `DEFAULT_RUNTIME=auto` (the default) 
 - virtualization turned on in the machine's firmware (BIOS or UEFI: Intel VT-x or AMD-V);
 - nested virtualization in WSL 2, on by default on Windows 11 (`nestedVirtualization=true` under `[wsl2]` in `%UserProfile%\.wslconfig`; Windows 10 does not have it). After changing it, run `wsl --shutdown` and start Docker Desktop again.
 
-Without KVM, Purgatorium says so at start, in its log and on the runtime picker, and no sandbox can be created on Docker Desktop: the privileged `dind` runtime, which ran there, was removed. Run Purgatorium in a Linux virtual machine instead (VirtualBox, VMware, Hyper-V): install Docker Engine and sysbox in it and follow the Linux steps above. Sysbox needs no KVM.
+Without KVM, Purgatorium says so at start, in its log and on the runtime picker, and no sandbox can be created on Docker Desktop: the privileged `dind` runtime, which ran there, was removed. Run Purgatorium in a Linux virtual machine instead: [Windows without KVM](windows-vm.md) makes one with Multipass and a ready file, step by step. In a VM of your own (VirtualBox, VMware, Hyper-V), install Docker Engine and sysbox and follow the Linux steps above. Sysbox needs no KVM.
 
 An `.env` that sets `ALLOWED_RUNTIMES` itself (`sysbox,dind` on earlier Windows installs) keeps it: replace `dind` with `qemu` (`ALLOWED_RUNTIMES=sysbox,qemu`) and run `docker compose up -d`. A sandbox made with `dind` earlier keeps running as it is, privileged, and gets no more updates (Purgatorium names it in its log at start): its inner Docker's data does not move to `qemu`. To move its work to a new sandbox, [export its app](export-app.md) or archive it: a backup or a copy of a `dind` sandbox can only be restored into itself, not as a new sandbox.
+
+## Update sysbox
+
+Purgatorium needs sysbox 0.7.0 or newer; **use 0.7.2**, the version its tests run on. It closes ways for root in a sandbox to write to what is mounted read-only into it ([GHSA-2m3j-rq9r-wgjr](https://github.com/nestybox/sysbox/security/advisories/GHSA-2m3j-rq9r-wgjr), [GHSA-j5mr-7rj2-7p5x](https://github.com/nestybox/sysbox/security/advisories/GHSA-j5mr-7rj2-7p5x)) and to get at files of the host through symbolic links ([GHSA-x9jv-fw95-9w3q](https://github.com/nestybox/sysbox/security/advisories/GHSA-x9jv-fw95-9w3q)). `sysbox-runc --version` says what a server has, and `check-host.sh` warns below 0.7.2.
+
+On a running server (x86_64, Ubuntu or Debian), in the `p9m` folder, and not while a backup runs. sysbox can be replaced only while no container uses it, so **every sandbox and Purgatorium itself are down between steps 2 and 3**. Plan half an hour (an estimate for a server with many sandboxes), and tell your users.
+
+**1. Get ready.** Everything still runs. This downloads the package, checks it, and writes into Docker's settings the address its bridge has now (`bip`), if it is not there; Docker is not restarted, and nothing changes for it:
+
+```bash
+curl -fsSLO https://github.com/nestybox/sysbox/releases/download/v0.7.2/sysbox-ce_0.7.2.linux_amd64.deb
+echo "50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9  sysbox-ce_0.7.2.linux_amd64.deb" | sha256sum -c -
+sudo cp /etc/docker/daemon.json /etc/docker/daemon.json.before-sysbox
+sudo jq --indent 4 --arg bip "$(ip -4 -o addr show docker0 | awk '{print $4; exit}')" '{bip: $bip} + .' /etc/docker/daemon.json > daemon.json.new && sudo cp daemon.json.new /etc/docker/daemon.json
+grep -E '^ +"(bip": "[0-9]|default-address-pools")' /etc/docker/daemon.json
+```
+
+Go on only if the second line said `OK` and the last one shows **two** lines, `bip` and `default-address-pools`. With one of them missing, sysbox's installer wants to restart Docker, and refuses to install while there is any container at all, stopped ones too.
+
+**2. Stop** Purgatorium, then the sandboxes. Nothing is removed. A sandbox may take up to 3 minutes to stop, all of them at about the same time:
+
+```bash
+docker compose stop
+docker ps --format '{{.ID}} {{.Label "com.docker.compose.project"}}' | awk '$2 ~ /^p9m-/ {print $1}' | xargs -r docker stop
+docker ps -q | xargs -r docker inspect -f '{{.HostConfig.Runtime}} {{.Name}}' | grep sysbox-runc
+```
+
+The last line must show nothing: a container it names still runs on sysbox, so stop it too (`docker stop <name>`).
+
+**3. Replace sysbox** and start Purgatorium:
+
+```bash
+sudo NEEDRESTART_MODE=l apt-get remove -y sysbox-ce
+sudo NEEDRESTART_MODE=l apt-get install -y ./sysbox-ce_0.7.2.linux_amd64.deb
+sysbox-runc --version
+systemctl is-active sysbox-mgr sysbox-fs
+docker compose up -d
+```
+
+It must say version 0.7.2 and `active` twice. If one is not active: `sudo systemctl restart sysbox`, and look again.
+
+**What has to be stopped, and what not.** Only containers that run on sysbox must be stopped, and Purgatorium, which would wake the sandboxes meanwhile. No container has to be removed: the `docker rm` in sysbox's own instructions, and in its installer's message, is for a Docker that has to be restarted, which step 1 avoids. Your other containers run on. Use `remove`, not `purge`, which takes sysbox out of Docker's settings, and do not delete the user `sysbox`.
+
+**What comes back.** Purgatorium, by the last command. A sandbox that never sleeps is started by Purgatorium by itself within some minutes. Every other one is asleep, and wakes as always: at a visit to one of its addresses, by SSH or with **Start**. The containers in a sandbox start again only if they have a [restart policy](sleep-wake.md). Another container of yours on sysbox that you stopped is yours to start.
+
+If it does not work with the new version, step 3 with the older version's package goes back.
 
 ## Kata Containers, the microVM runtime
 

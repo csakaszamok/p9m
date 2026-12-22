@@ -63,6 +63,7 @@ nav:
   - Home: index.md
   - Getting started:
       - Install: install.md
+      - Windows without KVM: windows-vm.md
       - First sandbox: first-sandbox.md
       - Configuration: configuration.md
       - HTTPS: https.md
@@ -117,6 +118,7 @@ plugins:
       sections:
         Getting started:
           - install.md
+          - windows-vm.md
           - first-sandbox.md
           - configuration.md
           - https.md

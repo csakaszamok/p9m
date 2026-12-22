@@ -160,7 +160,7 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     expect(runs('seccomp/sys-admin-helpers.json')).toEqual(['sysbox.yml egress.sh', 'sysbox.yml seccomp.sh'])
     for (const f of ['services/executor/select.ts', 'services/executor/required.ts', 'services/dockerFilter/check.cjs']) expect(runs(f), f).toContain('sysbox.yml old-compose.sh')
     expect(runs('tests/archive.sh')).toEqual(['sysbox.yml archive.sh', 'sysbox.yml egress.sh'])
-    expect(runs('tests/egress-load.sh')).toEqual(['sysbox.yml egress.sh'])
+    for (const f of ['tests/egress-load.sh', 'tests/sysbox-upgrade.sh']) expect(runs(f), f).toEqual(['sysbox.yml egress.sh'])
   })
   it('names only scripts the workflow can run alone', () => {
     const files = fs.readdirSync(path.join(root, 'tests')).map(f => `tests/${f}`)
