@@ -46,7 +46,7 @@ import { recordDeleted } from '../backup/stateWrite'
 import { hashPassword } from '../registryAuth'
 import { ownHostTaken, uiHost } from '../uiHost'
 import { userHost } from '../userHost'
-import { listProjectVolumes, exportVolume, volumeExcludes, removeVolume, stopProjectContainers, removeProjectContainers } from '../project'
+import { listProjectVolumes, exportVolume, holdsDiskFile, volumeExcludes, removeVolume, stopProjectContainers, removeProjectContainers } from '../project'
 import { freeSubnet, subnetLock } from '../sandboxSubnet'
 import { LOG_ROTATION, withLogLimits } from '../logMigration'
 import { defaultTemplateName } from '../defaultTemplate'
@@ -666,7 +666,7 @@ async function archive(name: string): Promise<string> {
   fs.mkdirSync(dest, { mode: 0o700 })
   fs.mkdirSync(`${dest}/volumes`)
   // A project teleported into the sandbox keeps its secrets in the inner Docker's claude_secrets volume: never archived
-  for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volumeExcludes(volume))
+  for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volumeExcludes(volume), holdsDiskFile(meta?.runtime, volume))
   // Regular files only, nothing the sandbox could have planted (setuid files, devices, links). Nor what would not fit a
   // sandbox put back by hand: a hold or a lock (it could not start), a half-done move behind its egress gateway (it would
   // be started), and its backups, which go once they were kept long enough
@@ -743,7 +743,7 @@ async function removeLeftover(name: string): Promise<string> {
     fs.mkdirSync(path.dirname(dest), { recursive: true })
     fs.mkdirSync(dest, { mode: 0o700 })
     fs.mkdirSync(`${dest}/volumes`)
-    for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`)
+    for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, [], holdsDiskFile(meta?.runtime, volume))
     fs.writeFileSync(`${dest}/manifest.json`, JSON.stringify({ name, owner: meta?.owner || 'admin', leftover: true, archived_at: archivedAt.toISOString(), volumes }, null, 2))
   }
   const remove = async () => {

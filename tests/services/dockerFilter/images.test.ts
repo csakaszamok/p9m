@@ -84,7 +84,7 @@ describe('a helper\'s image', () => {
   const allowed = (kind: string, image: unknown, own = OWN) => helperImageAllowed(kind, image, RUNTIMES, own)
   it('its kind\'s own, word for word, and no other kind\'s', () => {
     const images: Record<string, string> = {
-      'disk-free': OWN, 'disk-usage': OWN, 'kvm-probe': OWN, restic: RESTIC_IMAGE, clone: CLONE_IMAGE,
+      'disk-free': OWN, 'disk-usage': OWN, 'kvm-probe': OWN, 'export-sparse': OWN, restic: RESTIC_IMAGE, clone: CLONE_IMAGE,
       'mount-options': HELPER_IMAGE, subid: HELPER_IMAGE, 'kata-version': HELPER_IMAGE, 'sysbox-version': HELPER_IMAGE, export: HELPER_IMAGE, nudge: HELPER_IMAGE,
     }
     for (const [kind, own] of Object.entries(images)) for (const image of [OWN, RESTIC_IMAGE, CLONE_IMAGE, HELPER_IMAGE, `${FOXGLOVE}:1`, 'alpine', 'ghcr.io/csakaszamok/alpine:latest', null]) {

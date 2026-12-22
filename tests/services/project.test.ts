@@ -24,9 +24,12 @@ vi.mock('node:child_process', async (orig) => {
   return { ...actual, execFile, spawn }
 })
 
+vi.mock('../../services/selfContainer', () => ({ selfContainerId: () => 'me' }))
+vi.mock('../../services/dockerClient', () => ({ dockerode: () => ({ getContainer: (id: string) => ({ inspect: async () => ({ Image: `sha256:image-of-${id}` }) }) }) }))
+
 import os from 'node:os'
 import path from 'node:path'
-import { stopProjectContainers, removeProjectContainers, listProjectVolumes, nudgeTraefik, exportVolume } from '../../services/project'
+import { stopProjectContainers, removeProjectContainers, listProjectVolumes, nudgeTraefik, exportVolume, holdsDiskFile } from '../../services/project'
 
 describe('project helpers', () => {
   beforeEach(() => { calls.length = 0; psOutput = '' })
@@ -68,5 +71,20 @@ describe('project helpers', () => {
     expect(calls.at(-1)!.slice(0, 5)).toEqual(['docker', 'run', '--rm', '--label', 'p9m.helper=export'])
     await exportVolume('p9m-a_frps', dest)
     expect(calls.at(-1)!.slice(-6)).toEqual(['tar', 'czf', '-', '-C', '/data', '.'])
+  })
+
+  // Its holes, up to the whole disk limit, were read and compressed: minutes
+  it("exports a VM's disk file with GNU tar, without its holes, on Purgatorium's own image: nothing to pull", async () => {
+    const dest = path.join(os.tmpdir(), `p9m-export-sparse-${process.pid}.tgz`)
+    await exportVolume('p9m-a_docker_data', dest, ['./claude_secrets'], true)
+    expect(calls).toEqual([['docker', 'run', '--rm', '--pull', 'never', '--label', 'p9m.helper=export-sparse', '--network', 'none', '-v', 'p9m-a_docker_data:/data:ro',
+      '--entrypoint', 'tar', 'sha256:image-of-me', '--sparse', '-czf', '-', '--exclude=./claude_secrets', '-C', '/data', '.']])
+  })
+
+  it("only a qemu sandbox's docker_data holds such a file: every other archive stays readable by any tar", () => {
+    expect(holdsDiskFile('qemu', 'p9m-a_docker_data')).toBe(true)
+    for (const [runtime, volume] of [['qemu', 'p9m-a_frps'], ['qemu', 'p9m-a_sandbox_srv'], ['sysbox', 'p9m-a_docker_data'], ['kata', 'p9m-a_docker_data'], ['sysbox-vm', 'p9m-a_system_var'], ['', 'p9m-a_docker_data'], [undefined, 'p9m-a_docker_data']] as const) {
+      expect(holdsDiskFile(runtime, volume), `${runtime} ${volume}`).toBe(false)
+    }
   })
 })

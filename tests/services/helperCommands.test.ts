@@ -56,6 +56,23 @@ describe('export', () => {
     expect(isHelperCommand('export', { entrypoint: null, cmd: cmd.map(w => (w === '/data' ? '/' : w)) })).toBe(false)
     expect(isHelperCommand('export', { entrypoint: ['sh'], cmd })).toBe(false)
   })
+  it('export-sparse: the same for a VM\'s disk file, with GNU tar; neither is the other', () => {
+    for (const excludes of [[], SECRETS_IN_DOCKER_DATA]) {
+      const c = helperCommand('export-sparse', excludes)
+      expect(c).toEqual({ entrypoint: ['tar'], cmd: ['--sparse', '-czf', '-', ...excludes.map(e => `--exclude=${e}`), '-C', '/data', '.'] })
+      expect(isHelperCommand('export-sparse', c)).toBe(true)
+      expect(isHelperCommand('export', c)).toBe(false)
+      expect(isHelperCommand('export-sparse', helperCommand('export', excludes))).toBe(false)
+    }
+    const { entrypoint, cmd } = helperCommand('export-sparse', ['./a'])
+    const at = cmd.indexOf('--exclude=./a')
+    for (const word of ['--exclude=./../x', '--to-command=sh', '--checkpoint-action=exec=sh', '--use-compress-program=sh', '-I', './x', '--exclude=./a\n']) {
+      expect(isHelperCommand('export-sparse', { entrypoint, cmd: cmd.map((w, i) => (i === at ? word : w)) }), word).toBe(false)
+    }
+    expect(isHelperCommand('export-sparse', { entrypoint, cmd: [...cmd, '/etc'] })).toBe(false)
+    expect(isHelperCommand('export-sparse', { entrypoint: null, cmd: ['tar', ...cmd] })).toBe(false)
+    expect(isHelperCommand('export-sparse', { entrypoint: ['sh'], cmd })).toBe(false)
+  })
 })
 
 describe('system-base', () => {
@@ -142,7 +159,7 @@ describe('restic', () => {
 describe('the environment', () => {
   const PROXIES = ['HTTP_PROXY', 'HTTPS_PROXY', 'FTP_PROXY', 'NO_PROXY', 'ALL_PROXY'].flatMap(n => [`${n}=http://proxy:3128`, `${n.toLowerCase()}=x`])
   it('none of ours but restic has any: only the proxy the docker CLI adds from its own settings', () => {
-    for (const kind of [...FIXED, 'export', 'system-base', 'clone']) {
+    for (const kind of [...FIXED, 'export', 'export-sparse', 'system-base', 'clone']) {
       expect(isHelperEnv(kind, false, []), kind).toBe(true)
       expect(isHelperEnv(kind, false, PROXIES), kind).toBe(true)
       for (const e of ['PATH=/data/bin', 'LD_PRELOAD=/data/x.so', 'AWS_ACCESS_KEY_ID=x', 'X=1', 'PATH', '', 'HTTP_PROXY2=x']) expect(isHelperEnv(kind, false, [...PROXIES, e]), `${kind} ${e}`).toBe(false)
@@ -187,7 +204,7 @@ describe('the environment', () => {
 describe('where something may be mounted', () => {
   const OK: Record<string, string[]> = {
     'disk-free': ['/d'], 'disk-usage': ['/d/p9m-a_docker_data', `/d/${'a'.repeat(64)}`], 'mount-options': ['/m'], subid: ['/subuid', '/subgid'], 'system-base': ['/out'],
-    'kata-version': ['/kata-shim'], 'sysbox-version': ['/sysbox-runc'], export: ['/data'], clone: ['/data'], nudge: [], 'kvm-probe': [],
+    'kata-version': ['/kata-shim'], 'sysbox-version': ['/sysbox-runc'], export: ['/data'], 'export-sparse': ['/data'], clone: ['/data'], nudge: [], 'kvm-probe': [],
     restic: ['/cache', '/repo', SSH_TARGET, '/data/docker_data', '/data/system_etc', '/data/My.data-1', '/data/_config'],
   }
   it('each kind its own, and no other\'s', () => {

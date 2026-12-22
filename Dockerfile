@@ -1,7 +1,8 @@
 # 0.3.x: mcp-core.ts (the API routes as MCP tools at /mcp)
 # 0.5.0: Alpine's security fixes, no MCP Inspector, pm2 7
 FROM ghcr.io/csakaszamok/rododentron:0.5.0
-RUN apk upgrade --no-cache && apk add --no-cache docker-cli docker-cli-compose
+# GNU tar: the archive of a VM's disk file, without its holes (services/project.ts); BusyBox tar cannot
+RUN apk upgrade --no-cache && apk add --no-cache docker-cli docker-cli-compose tar
 WORKDIR /app
 # Node resolves names (and reads files) on this many threads, 4 by default: a few slow lookups held up the rest
 ENV UV_THREADPOOL_SIZE=16

@@ -53,9 +53,10 @@ vi.mock('../../services/appLinks', async orig => {
 vi.mock('../../services/appNames', async orig => ({ ...(await orig<typeof import('../../services/appNames')>()), allGrants: vi.fn(() => []) }))
 vi.mock('../../services/executor/sshKeys', () => ({ writeAuthorizedKeys: vi.fn(() => 0), createGeneratedKey: vi.fn(() => '-----BEGIN OPENSSH PRIVATE KEY-----\nx\n') }))
 vi.mock('../../services/sshKeys', () => ({ sshKeysOf: vi.fn(() => []) }))
-// volumeExcludes as it is: what an archive leaves out is part of what these tests check
+// volumeExcludes and holdsDiskFile as they are: what an archive leaves out is part of what these tests check
 vi.mock('../../services/project', async (orig) => ({
   volumeExcludes: (await orig<typeof import('../../services/project')>()).volumeExcludes,
+  holdsDiskFile: (await orig<typeof import('../../services/project')>()).holdsDiskFile,
   stopProjectContainers: vi.fn().mockResolvedValue(undefined),
   removeProjectContainers: vi.fn().mockResolvedValue(undefined),
   listProjectVolumes: vi.fn().mockResolvedValue([]),
@@ -1226,6 +1227,17 @@ describe('archiveSandbox', () => {
     expect(vi.mocked(exportVolume).mock.calls.map(c => [c[0], c[2]])).toEqual([[vol, ['./claude_secrets', './volumes/claude_secrets']], [`${name}_frps`, []]])
     const manifest = JSON.parse(vi.mocked(fs.writeFileSync).mock.calls.find(c => String(c[0]).endsWith('manifest.json'))![1] as string)
     expect(manifest.secrets_excluded).toBe(true)
+  })
+
+  it("only a qemu sandbox's docker_data is archived without its holes, a leftover's too", async () => {
+    vi.mocked(listProjectVolumes).mockImplementation(async n => n === name ? [vol, `${name}_frps`] : [])
+    for (const [runtime, gone] of [['qemu', false], ['sysbox', false], ['qemu', true]] as const) {
+      vi.mocked(listManagedContainers).mockResolvedValue([sandboxMeta({ name, template: 'starter', status: 'exited', container_id: 'abc', created_at: '1', runtime })])
+      if (gone) vi.mocked(fs.existsSync).mockImplementation(p => String(p).startsWith(dir) ? false : realExists(p))
+      vi.mocked(exportVolume).mockClear()
+      await sandboxService.archiveSandbox(ADMIN, name)
+      expect(vi.mocked(exportVolume).mock.calls.map(c => [c[0], c[3]]), `${runtime} ${gone}`).toEqual([[vol, runtime === 'qemu'], [`${name}_frps`, false]])
+    }
   })
 
   it('stops and removes containers even when the sandbox has no compose file', async () => {
