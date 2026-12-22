@@ -143,6 +143,9 @@ describe('what each operation takes', () => {
     expect(check('sandbox.lock', { name: 'p9m-a', by: 'a@x.test', role: 'admin' }).ok).toBe(false)
     expect(check('copyConsent.set', { name: 'p9m-a', grant: { by: 'a@x.test' } }).ok).toBe(false)
     expect(check('sandbox.setAuthorizedKeys', { name: 'p9m-a', ownerKeys: ['ssh-ed25519 AAAA a'] }).ok).toBe(false)
+    for (const more of [{ by: 'a@x.test' }, { via: 'own' }, { mustConsent: false }, { record: { at: '1', by: 'admin', via: 'own' } }]) expect(check('copyConsent.take', { name: 'p9m-a', ...more }), JSON.stringify(more)).toEqual({ ok: false, rule: 'args: an unknown key' })
+    // A copy without the owner's permission says why
+    for (const reason of ['', '  ', 'a\nb', true]) expect(check('copyConsent.take', { name: 'p9m-a', reason }).ok, JSON.stringify(reason)).toBe(false)
   })
 
   it('takes what the web sends today', () => {
@@ -156,6 +159,7 @@ describe('what each operation takes', () => {
       // A pasted key with a second line: its handler says what is wrong with it
       'sandbox.addExtraKey': { name: 'p9m-a', key: 'ssh-ed25519 AAAA a\nssh-ed25519 AAAA b', ownerKeys: '{}.sig' },
       'copyConsent.set': { name: 'p9m-a', grant: false },
+      'copyConsent.take': { name: 'p9m-a', reason: 'left the company', what: 'an export' },
       'backup.setSchedule': { name: 'p9m-a', schedule: { cron: '0 3 * * *', timeZone: 'Europe/Budapest' }, own: true },
       'events.drain': { after: null, max: 100 },
       'audit.event': { event: { action: 'sandbox.start', outcome: 'ok', channel: 'api', actor: { sub: 'a@x.test', role: 'user', via: 'session' }, target: { kind: 'sandbox', name: 'p9m-a' }, detail: { ms: 3 } } },

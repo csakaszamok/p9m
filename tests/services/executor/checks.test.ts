@@ -49,7 +49,7 @@ const SAMPLE: Record<OpName, unknown> = {
   'sandbox.setDiskLimit': { name: 'p9m-a', bytes: 2 ** 30 }, 'sandbox.setMounts': { name: 'p9m-a', mounts: [{ host: '/srv/data', target: '/data', readonly: true }] },
   'sandbox.setAuthorizedKeys': { name: 'p9m-a', ownerKeys: SIGNED }, 'sandbox.addExtraKey': { name: 'p9m-a', key: KEY, ownerKeys: SIGNED },
   'sandbox.createGeneratedKey': { name: 'p9m-a' }, 'claudeCode.keys': { name: 'p9m-a', liveTokens: [] }, 'dockerKeys.rotate': { name: 'p9m-a', restart: false },
-  'copyConsent.set': { name: 'p9m-a', grant: true }, 'copyConsent.take': { name: 'p9m-a', record: { at: '2026-12-21T00:00:00Z', by: 'admin', via: 'own' }, mustConsent: false },
+  'copyConsent.set': { name: 'p9m-a', grant: true }, 'copyConsent.take': { name: 'p9m-a' },
   'claudeLogin.forget': { name: 'p9m-a' }, 'claudeLogin.refresh': { name: 'p9m-a' },
   'sandbox.setAppNames': { name: 'p9m-a', grants: [] }, 'sandbox.setPorts': { name: 'p9m-a', reload: false },
   'sandbox.lock': { name: 'p9m-a' }, 'sandbox.unlock': { name: 'p9m-a' },

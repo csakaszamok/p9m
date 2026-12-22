@@ -27,6 +27,8 @@ vi.mock('../../../services/appLinks', () => ({
 }))
 
 const { sandboxService } = await import('../../../services/sandbox')
+const { executor } = await import('../../../services/executor')
+const { ownerKeysOf } = await import('../../../services/sandboxKeys')
 const admin = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
 const ARGS = { rawName: 'shop', owner: 'a@x', innerStack: true, sshKeys: ['ssh-ed25519 AAAA'] }
 const MADE = { name: 'p9m-shop', docker_host: '', ca_cert: '', client_cert: '', client_key: '', registry_url: 'r', registry_username: 'shop', registry_password: 'x', extras: {}, expected: ['shop-web.lvh.me'], tunnel: true, run: { incarnation: 'i1', revision: 'r1' } }
@@ -52,6 +54,18 @@ describe('create', () => {
     expect(r).not.toHaveProperty('run')
     expect(calls).toEqual(['gateways', 'session p9m-shop 40'])
     expect(ops.noteCreatedIn).toHaveBeenCalledWith('p9m-shop', expect.any(Number))
+  })
+  it("the owner's keys are of that owner and signed, else nothing is made, not even for the admin", async () => {
+    const create = (ownerKeys: string) => executor().call(admin, 'sandbox.create', { ...ARGS, ownerKeys })
+    const { signed } = await ownerKeysOf('a@x')
+    for (const [keys, rule] of [
+      [(await ownerKeysOf('mallet@x')).signed, "ownerKeys: another owner's"],
+      [JSON.stringify({ owner: 'a@x', lines: ['ssh-ed25519 AAAA'] }), 'ownerKeys: malformed'],
+      [signed.replace('"lines":[]', '"lines":["ssh-ed25519 AAAA mallet"]'), 'ownerKeys: signature'],
+    ]) await expect(create(keys)).rejects.toMatchObject({ status: 403, rule })
+    expect(ops.createSandbox).not.toHaveBeenCalled()
+    await create(signed)
+    expect(ops.createSandbox).toHaveBeenCalledTimes(1)
   })
   it('its time not kept (a full disk, say): the create answers all the same', async () => {
     ops.noteCreatedIn.mockRejectedValue(new Error('ENOSPC'))

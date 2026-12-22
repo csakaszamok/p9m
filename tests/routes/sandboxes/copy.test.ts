@@ -37,7 +37,7 @@ const form = (decision: string, c: string, origin = 'http://p9m.lvh.me') => new 
 })
 
 describe('copying a sandbox', () => {
-  beforeEach(() => { vi.clearAllMocks(); consent.takeCopy.mockImplementation((_n, _r, mustConsent) => !mustConsent) })
+  beforeEach(() => { vi.clearAllMocks(); consent.takeCopy.mockImplementation((_n, _by, { reason }) => reason === undefined ? null : 'no_consent') })
 
   describe('POST copy-claim', () => {
     it('only for the admin: the owner\'s own token cannot', async () => {
@@ -61,16 +61,19 @@ describe('copying a sandbox', () => {
       expect(body.url).toMatch(/\/sandboxes\/p9m-a\/copy-consent$/)
     })
     it('with it: goes ahead and records it', async () => {
-      consent.takeCopy.mockReturnValue(true)
+      consent.takeCopy.mockReturnValue('consent')
       const res = await claim(claimReq('p9m-a'))
       expect(res.status).toBe(200)
       expect((await res.json()).via).toBe('consent')
-      expect(consent.takeCopy).toHaveBeenCalledWith('p9m-a', expect.objectContaining({ by: 'admin', via: 'consent' }), true)
+      expect(consent.takeCopy).toHaveBeenCalledWith('p9m-a', 'admin', {})
     })
-    it('an admin\'s own sandbox needs none', async () => {
+    it('an admin\'s own sandbox needs none: the executor says so, not the web', async () => {
+      consent.takeCopy.mockReturnValue('own')
       const res = await claim(claimReq('p9m-admin'))
       expect((await res.json()).via).toBe('own')
-      expect(consent.takeCopy).toHaveBeenCalledWith('p9m-admin', expect.objectContaining({ via: 'own' }), false)
+      expect(consent.takeCopy).toHaveBeenCalledWith('p9m-admin', 'admin', {})
+      consent.takeCopy.mockReturnValue(null)
+      expect((await claim(claimReq('p9m-admin'))).status).toBe(403)
     })
     it('no_consent needs a reason, and the reason is recorded', async () => {
       expect((await claim(claimReq('p9m-a', { no_consent: true }))).status).toBe(400)
@@ -78,7 +81,7 @@ describe('copying a sandbox', () => {
       expect(consent.takeCopy).not.toHaveBeenCalled()
       const res = await claim(claimReq('p9m-a', { no_consent: true, reason: 'left the company' }))
       expect((await res.json()).via).toBe('no_consent')
-      expect(consent.takeCopy).toHaveBeenCalledWith('p9m-a', expect.objectContaining({ via: 'no_consent', reason: 'left the company' }), false)
+      expect(consent.takeCopy).toHaveBeenCalledWith('p9m-a', 'admin', { reason: 'left the company' })
     })
     it('an unknown sandbox is 404', async () => {
       expect((await claim(claimReq('p9m-none'))).status).toBe(404)

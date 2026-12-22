@@ -36,7 +36,7 @@ const setConsent: Handler<'copyConsent.set'> = async (caller, { name, grant }) =
   withdrawCopyConsent(name)
   return null
 }
-const takeConsent: Handler<'copyConsent.take'> = async (_caller, { name, record, mustConsent }) => ({ taken: (await copies()).takeCopy(name, record, mustConsent) })
+const takeConsent: Handler<'copyConsent.take'> = async (caller, { name, ...more }) => ({ via: (await copies()).takeCopy(name, caller.sub, more) })
 
 const forgetLogin: Handler<'claudeLogin.forget'> = async (_caller, { name }) => (await claudeLogin()).removeClaudeLogin(name)
 const refreshLogin: Handler<'claudeLogin.refresh'> = async (_caller, { name }) => (await claudeLogin()).refreshClaudeLogin(name)

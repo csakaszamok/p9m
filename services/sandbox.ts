@@ -9,7 +9,7 @@ import { forgetClock, knowIncarnation, waitForgotten } from './executorEvents'
 import { LoginDownError } from './login/client'
 import { proofFor, staleProofs } from './login/context'
 import { login } from './login/index'
-import { ownerKeysOf, refreshSshKeys } from './sandboxKeys'
+import { ownerKeysOf, refreshSshKeys, withOwnerKeys, type OwnerKeys } from './sandboxKeys'
 import { getSandbox, listSandboxes, listSandboxStates, suggestName, type SandboxInfo } from './sandboxView'
 import { openSleepSession, primeRun, withoutProbes } from './sleepSession'
 import { createStepTimer } from './stepTimer'
@@ -51,12 +51,16 @@ export const sandboxService = {
   async createSandbox(caller: Caller, args: Omit<CreateArgs, 'ownerKeys'>): Promise<CreateSandboxResult> {
     const timer = createStepTimer()
     // An unreadable key store stops it before anything is made
-    let keys: Awaited<ReturnType<typeof ownerKeysOf>>
+    let keys: OwnerKeys
     try { keys = await ownerKeysOf(args.owner) } catch (err) {
       if (err instanceof LoginDownError) throw err
       throw new Error(`SSH key store unreadable: ${err instanceof Error ? err.message : err}`)
     }
-    const { expected, tunnel, run, ...made } = await executor().call(caller, 'sandbox.create', { ...args, ownerKeys: keys.signed })
+    const { expected, tunnel, run, ...made } = await withOwnerKeys(keys, args.owner, sent => {
+      // Those it is made with: what is compared below
+      keys = sent
+      return executor().call(caller, 'sandbox.create', { ...args, ownerKeys: sent.signed })
+    })
     const { name } = made
     knowIncarnation(name, run.incarnation)
     await onCreatorsList(caller, name)

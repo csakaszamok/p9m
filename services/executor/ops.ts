@@ -136,8 +136,8 @@ export interface ExecutorOps {
   'dockerKeys.rotate': { in: Named & { restart: boolean }; out: StartAnswer | null }
   /** grant: false takes it back; only from a browser session, whose sub is who gave it */
   'copyConsent.set': { in: Named & { grant: boolean }; out: CopyConsent | null }
-  /** taken: false when it must have the owner's permission and has none: nothing is recorded then */
-  'copyConsent.take': { in: Named & { record: CopyRecord; mustConsent: boolean }; out: { taken: boolean } }
+  /** reason: why it is copied without the owner's permission. via: what allows it; null when it needs the permission and has none: nothing is recorded then */
+  'copyConsent.take': { in: Named & { reason?: string; what?: string }; out: { via: CopyRecord['via'] | null } }
   'claudeLogin.forget': { in: Named; out: ClaudeLogin | null }
   'claudeLogin.refresh': { in: Named; out: void }
 

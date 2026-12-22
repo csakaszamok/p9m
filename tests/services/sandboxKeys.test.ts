@@ -7,18 +7,20 @@ import path from 'node:path'
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.mock('../../services/claudeCode', async orig => ({ ...(await orig<object>()), claudeCodePrepared: () => true }))
 
-const { ownerKeysOf, refreshClaudeCodeKeys, refreshSshKeys, revokeTokenAndKeys } = await import('../../services/sandboxKeys')
+const { addSandboxKey, ownerKeysOf, refreshClaudeCodeKeys, refreshSshKeys, revokeTokenAndKeys } = await import('../../services/sandboxKeys')
 const { sandboxService } = await import('../../services/sandbox')
 const { setExecutorForTests, systemCaller } = await import('../../services/executor')
 const { withLogin, proofFor, provedOf } = await import('../../services/login/context')
 const { login, proverForTests, setLoginForTests } = await import('../../services/login/index')
 const { LoginDownError } = await import('../../services/login/client')
+const { ExecutorError } = await import('../../services/executor/errors')
 const { peek } = await import('../../services/login/seal')
 const { createCreatorToken, createToken, listTokens } = await import('../../services/tokens')
 const { addSshKey } = await import('../../services/sshKeys')
 import type { Principal } from '../../services/principal'
 
 const ANN = 'ann@example.com'
+const ADMIN = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILQbLq+klAOn7bvdZ+bf7t83dWYc3AfKM/YVFsjF6tLa'
 const MADE = { docker_host: '', ca_cert: '', client_cert: '', client_key: '', extras: {}, expected: [], tunnel: false, run: { incarnation: 'i1', revision: 'r1' } }
 const calls: Array<[string, Record<string, unknown>]> = []
@@ -52,6 +54,65 @@ describe("the owner's SSH keys", () => {
     await expect(refreshSshKeys(systemCaller('access'), 'p9m-a', ANN)).rejects.toBeInstanceOf(LoginDownError)
     expect(calls).toEqual([])
   })
+})
+
+describe("the keys' statement the executor does not take", () => {
+  const doing: Record<string, () => Promise<unknown>> = {
+    'sandbox.create': () => sandboxService.createSandbox(ADMIN, { rawName: 'new', owner: ANN, innerStack: false }),
+    'sandbox.setAuthorizedKeys': () => refreshSshKeys(ADMIN, 'p9m-a', ANN),
+    'sandbox.addExtraKey': () => addSandboxKey(ADMIN, 'p9m-a', ANN, KEY),
+  }
+  /** Refuses the operation this often; each statement it was given */
+  function refusing(op: string, times: number, rule: string): string[] {
+    const given: string[] = []
+    setExecutorForTests({ call: async (_c: unknown, o: string, a: Record<string, string>) => {
+      if (o === op && given.push(a.ownerKeys) <= times) throw new ExecutorError(403, rule)
+      return o === 'sandbox.create' ? { ...MADE, name: `p9m-${a.rawName}` } : {}
+    } } as never)
+    return given
+  }
+  /** Each statement another text */
+  const numbered = () => {
+    let n = 0
+    setLoginForTests({ ...usual!, call: (async (o: string, a: never) => o === 'sshKeys.signed' ? `{"lines":[],"n":${++n}}.${'A'.repeat(86)}` : usual!.call(o as never, a)) as never })
+  }
+
+  for (const [op, run] of Object.entries(doing)) {
+    it(`${op}: is asked for anew, once (p9m-login started again meanwhile, or it waited too long)`, async () => {
+      for (const rule of ['ownerKeys: signature', 'ownerKeys: expired']) {
+        numbered()
+        const given = refusing(op, 1, rule)
+        await run()
+        expect(given, rule).toHaveLength(2)
+        expect(given[0]).not.toBe(given[1])
+      }
+    })
+    it(`${op}: refused again, sign-in is not available now (503)`, async () => {
+      numbered()
+      const given = refusing(op, 9, 'ownerKeys: signature')
+      await expect(run()).rejects.toBeInstanceOf(LoginDownError)
+      expect(given).toHaveLength(2)
+    })
+    it(`${op}: another refusal is not asked again`, async () => {
+      numbered()
+      const given = refusing(op, 9, "ownerKeys: another owner's")
+      await expect(run()).rejects.toMatchObject({ status: 403 })
+      expect(given).toHaveLength(1)
+    })
+  }
+})
+
+it('a create sent again, and its key taken away meanwhile: the sandbox gets the keys as they are now', async () => {
+  const lists = [[], [KEY], []]
+  setLoginForTests({ ...usual!, call: (async (o: string, a: never) => o === 'sshKeys.signed' ? `${JSON.stringify({ lines: lists.shift() ?? [] })}.${'A'.repeat(86)}` : usual!.call(o as never, a)) as never })
+  const given: string[] = []
+  setExecutorForTests({ call: async (_c: unknown, o: string, a: Record<string, string>) => {
+    if (a.ownerKeys) given.push(`${o} ${JSON.parse(a.ownerKeys.slice(0, -87)).lines.length}`)
+    if (o === 'sandbox.create' && given.length === 1) throw new ExecutorError(403, 'ownerKeys: expired')
+    return o === 'sandbox.create' ? { ...MADE, name: 'p9m-new' } : {}
+  } } as never)
+  await sandboxService.createSandbox(ADMIN, { rawName: 'new', owner: ANN, innerStack: false })
+  expect(given).toEqual(['sandbox.create 0', 'sandbox.create 1', 'sandbox.setAuthorizedKeys 0'])
 })
 
 describe('a creator token', () => {

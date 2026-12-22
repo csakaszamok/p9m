@@ -108,6 +108,26 @@ describe('a proof the executor does not take', () => {
   })
 })
 
+describe('more calls than go at once', () => {
+  it("a user's proof is asked for when their call's turn comes, not when it began to wait; a system task does not wait for users", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    let go!: () => void
+    const gate = new Promise<void>(r => { go = r })
+    const { exec, calls, inner } = await setup({ call: vi.fn(async (_c: Caller, op: string) => { if (op === 'sandbox.start') await gate; return {} }) as never })
+    const long = Array.from({ length: 64 }, (_, i) => signedIn(() => exec.call(ANN, 'sandbox.start', { name: `p9m-${i}` })))
+    await vi.waitFor(() => expect(inner.call).toHaveBeenCalledTimes(64), 15_000)
+    const waits = signedIn(() => exec.call(ANN, 'sandbox.stop', { name: 'p9m-a' }))
+    await vi.waitFor(() => expect(asked).toHaveLength(65), 15_000)
+    expect(await exec.call(systemCaller('wake'), 'sandbox.wake', { name: 'p9m-b' })).toEqual({})
+    vi.setSystemTime(Date.now() + 90_000)
+    expect(calls.map(c => c.op)).toEqual(['sandbox.wake'])
+    go()
+    await Promise.all([...long, waits])
+    expect(calls.filter(c => c.status !== 200)).toEqual([])
+    expect(asked).toHaveLength(66)
+  }, 30_000)
+})
+
 describe('long work', () => {
   it('a create that takes 5 minutes, then keys changed meanwhile: setAuthorizedKeys carries a proof made after the create', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })

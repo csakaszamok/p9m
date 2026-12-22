@@ -1,5 +1,6 @@
 import http from 'node:http'
 import { addAuditDetail, auditContext } from '../audit/context'
+import { concurrency } from '../concurrency'
 import type { Duplex } from 'node:stream'
 import { LoginDownError } from '../login/client'
 import { proofFor } from '../login/context'
@@ -12,7 +13,8 @@ import { encodeCaller, fromWireError, type WireError } from './wire'
 /**
  * The web's executor over the executor's socket (server.ts): the same Executor as the in-process one, so the web does not
  * know which it has. Errors come back of their class (wire.ts). No timeout of its own: callers keep their own. A user's
- * call carries their proof, asked for as it is sent: one after a long create has a new one.
+ * call carries their proof, asked for as it is sent: one after a long create has a new one, and so has one that waited
+ * for its turn.
  */
 
 export interface SocketExecutorOptions {
@@ -27,6 +29,9 @@ export interface SocketExecutorOptions {
 
 /** How long a list is answered from the client's cache, per caller (each wake request lists) */
 export const LIST_CACHE_MS = 1000
+
+/** Calls under way at once, of the users and of the system tasks each: a user's long work holds up no wake */
+const AT_ONCE = 64
 
 class Unreadable extends Error {}
 
@@ -52,7 +57,9 @@ const proofRefused = (err: unknown): err is ExecutorError => err instanceof Exec
 const ofItsRequest = (err: unknown): boolean => err instanceof LoginDownError || (err instanceof ExecutorError && err.status === 401)
 
 export function createSocketExecutor(o: SocketExecutorOptions): Executor {
-  const agent = new http.Agent({ keepAlive: true, maxSockets: 64 })
+  // Without a limit: a call waits for its turn before its proof is asked for, never after, with a proof that gets old
+  const agent = new http.Agent({ keepAlive: true, maxFreeSockets: AT_ONCE })
+  const users = concurrency(AT_ONCE), system = concurrency(AT_ONCE)
   const lists = new Map<string, { at: number; answer: Promise<unknown> }>()
   const detail = o.onAuditDetail ?? addAuditDetail
   const proofOf = o.proofFor ?? proofFor
@@ -67,7 +74,10 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
    * key) is asked for anew, once. Refused again, or the executor has no key yet: the user may well be signed in, so that
    * is a login service that is not there just now, not a user who is not.
    */
-  async function as<T>(caller: Caller, send: (who: Record<string, string>) => Promise<T>): Promise<T> {
+  const as = <T>(caller: Caller, send: (who: Record<string, string>) => Promise<T>, signal?: AbortSignal): Promise<T> =>
+    (caller.role === 'system' ? system : users)(() => inTurn(caller, send), signal)
+
+  async function inTurn<T>(caller: Caller, send: (who: Record<string, string>) => Promise<T>): Promise<T> {
     const told = async (who: Record<string, string>) => {
       try { return await send(who) } catch (err) {
         if (err instanceof ExecutorError && err.status === 503) throw new LoginDownError({ cause: err })
@@ -113,7 +123,7 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
       // As it is sent: asking for the proof may have taken a while
       if (op !== 'sandboxes.list') lists.clear()
       return json(`/v1/${op}`, who, args, opts)
-    })
+    }, opts?.signal)
     if (op !== 'sandboxes.list') { lists.clear(); return await ask() as OpOut<K> }
     const key = `${encodeCaller(caller)}\n${JSON.stringify(args ?? {})}`
     const hit = lists.get(key)

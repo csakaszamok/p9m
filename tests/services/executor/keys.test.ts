@@ -76,18 +76,28 @@ describe('the operations', () => {
     expect(containerKeys()).toBe(`${KEY}\n`)
   })
   it('copyConsent.take: without the permission it needs, nothing is taken or recorded; with it, once', async () => {
-    const take = (mustConsent: boolean) => executor().call(admin, 'copyConsent.take', { name: A, record: { at: '1', by: 'admin', via: mustConsent ? 'consent' : 'own' }, mustConsent })
-    expect(await take(true)).toEqual({ taken: false })
+    const boss = { sub: 'boss@x.test', role: 'admin', via: 'session' } as const
+    const take = (more: { reason?: string; what?: string } = {}) => executor().call(boss, 'copyConsent.take', { name: A, ...more })
+    expect(await take({ what: 'export' })).toEqual({ via: null })
     expect(copyHistory(A)).toEqual([])
     expect(await executor().call(alice, 'copyConsent.set', { name: A, grant: true })).toMatchObject({ by: 'alice' })
-    expect(await take(false)).toEqual({ taken: true })
+    // With a reason: it needs none, and leaves it
+    expect(await take({ reason: 'left the company' })).toEqual({ via: 'no_consent' })
     expect(copyConsent(A)).not.toBeNull()
-    expect(await take(true)).toEqual({ taken: true })
-    expect(await take(true)).toEqual({ taken: false })
-    expect(copyHistory(A).map(r => r.via)).toEqual(['consent', 'own'])
+    expect(await take({ what: 'export' })).toEqual({ via: 'consent' })
+    expect(await take()).toEqual({ via: null })
+    // Who made it is the caller, and when is the executor's clock
+    const at = expect.stringMatching(/^20\d\d-.*Z$/)
+    expect(copyHistory(A)).toEqual([{ at, by: 'boss@x.test', via: 'consent', what: 'export' }, { at, by: 'boss@x.test', via: 'no_consent', reason: 'left the company' }])
     await executor().call(alice, 'copyConsent.set', { name: A, grant: true })
     expect(await executor().call(alice, 'copyConsent.set', { name: A, grant: false })).toBeNull()
     expect(copyConsent(A)).toBeNull()
+  })
+  it("copyConsent.take: an admin's own sandbox needs no permission, by the owner in the sandbox's own file", async () => {
+    vi.stubEnv('OIDC_ADMIN_EMAILS', 'Alice, other@x.test')
+    try { expect(await executor().call(admin, 'copyConsent.take', { name: A })).toEqual({ via: 'own' }) } finally { vi.stubEnv('OIDC_ADMIN_EMAILS', '') }
+    expect(await executor().call(admin, 'copyConsent.take', { name: A })).toEqual({ via: null })
+    expect(copyHistory(A).map(r => [r.by, r.via])).toEqual([['admin', 'own']])
   })
 })
 

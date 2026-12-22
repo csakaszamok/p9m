@@ -233,10 +233,7 @@ export const OP_SCHEMAS: Schemas = {
   }, ['add', 'move'])),
   'dockerKeys.rotate': s(withName({ restart: bool })),
   'copyConsent.set': s(withName({ grant: bool })),
-  'copyConsent.take': s(withName({
-    record: object({ at: LINE(40), by: SUB, via: oneOf('consent', 'own', 'no_consent'), reason: LINE(1000), what: LINE(1000) }, { optional: ['reason', 'what'] }),
-    mustConsent: bool,
-  })),
+  'copyConsent.take': s(withName({ reason: str(/^(?=.*\S)[^\u0000-\u001f\u007f]*$/, 1000), what: LINE(1000) }, ['reason', 'what'])),
   'claudeLogin.forget': s(named),
   'claudeLogin.refresh': s(named),
 

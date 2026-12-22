@@ -20,4 +20,19 @@ describe('concurrency', () => {
     // Free again: the next one starts at once
     expect(await limit(async () => 'after')).toBe('after')
   })
+  it('one that is given up while it waits goes at once, never runs, and takes nobody\'s turn', async () => {
+    const limit = concurrency(1)
+    let free!: () => void
+    const first = limit(() => new Promise<void>(r => { free = r }))
+    const gone = new AbortController(), ran: string[] = []
+    const second = limit(async () => { ran.push('second') }, gone.signal)
+    const third = limit(async () => { ran.push('third') })
+    gone.abort(new Error('given up'))
+    await expect(second).rejects.toThrow('given up')
+    await expect(limit(async () => { ran.push('fourth') }, gone.signal)).rejects.toThrow('given up')
+    free()
+    await Promise.all([first, third])
+    expect(ran).toEqual(['third'])
+    expect(await limit(async () => 'after')).toBe('after')
+  })
 })
