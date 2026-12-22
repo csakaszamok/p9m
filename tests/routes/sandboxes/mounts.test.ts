@@ -30,7 +30,9 @@ vi.mock('../../../services/sandboxPaths', async orig => ({ ...(await orig<typeof
 vi.mock('../../../services/docker', async orig => ({ ...(await orig<typeof import('../../../services/docker')>()), listManagedContainers: vi.fn(async () => sandboxes.filter(s => s.status !== 'deep_sleep')) }))
 vi.mock('../../../services/compose', async orig => ({ ...(await orig<typeof import('../../../services/compose')>()), composeUpService: vi.fn((f: string, _service: string, start: boolean) => recreate(f, start)) }))
 const openSleepSession = vi.fn()
+vi.mock('../../../services/executor/ownFolders', () => ({ ownFolders: async () => [{ path: '/data/projects/p9m', what: "Purgatorium's own folder" }] }))
 vi.mock('../../../services/sleepSession', async orig => ({ ...(await orig<typeof import('../../../services/sleepSession')>()), openSleepSession: (n: string) => openSleepSession(n) }))
+const { withMounts } = await import('../../../services/hostMounts')
 const { default: get } = await import('../../../routes/sandboxes/[name]/mounts/GET')
 const { default: post } = await import('../../../routes/sandboxes/[name]/mounts/POST')
 const { default: del } = await import('../../../routes/sandboxes/[name]/mounts/DELETE')
@@ -61,7 +63,7 @@ describe('/sandboxes/<name>/mounts', () => {
     expect(JSON.parse(sb.labels['p9m.mounts'])).toEqual([m])
     expect(recreate).toHaveBeenCalledWith(`${dir}/p9m-a1/docker-compose.yml`, true)
     // A second one is added next to it; the same target again is refused
-    expect((await post(req('POST', 'p9m-a1', 'admin-secret', { host: '/data/projects', target: '/work' }))).status).toBe(200)
+    expect((await post(req('POST', 'p9m-a1', 'admin-secret', { host: '/data/projects/w', target: '/work' }))).status).toBe(200)
     const dup = await post(req('POST', 'p9m-a1', 'admin-secret', { host: '/data/projects/x', target: '/work/' }))
     expect(dup.status).toBe(400)
     expect((await dup.json()).error).toMatch(/already/)
@@ -77,13 +79,52 @@ describe('/sandboxes/<name>/mounts', () => {
     expect(recreate).not.toHaveBeenCalled()
   })
 
+  it("a folder that is, holds or is in Purgatorium's own is refused under a wide root (400, with the reason); one beside it is not", async () => {
+    for (const host of ['/data/projects', '/data/projects/p9m', '/data/projects/p9m/data']) {
+      const res = await post(req('POST', 'p9m-a1', 'admin-secret', { host }))
+      expect(res.status, host).toBe(400)
+      expect((await res.json()).error).toContain('/data/projects')
+    }
+    expect(recreate).not.toHaveBeenCalled()
+    expect((await post(req('POST', 'p9m-a1', 'admin-secret', { host: '/data/projects/media' }))).status).toBe(200)
+  })
+
+  it('one from before that was refused: DELETE takes it away, asleep or not', async () => {
+    const mounts = [{ host: '/data/projects', target: '/mnt/all', readonly: false }]
+    for (const name of ['p9m-a1', 'p9m-b1']) {
+      const file = `${dir}/${name}/docker-compose.yml`
+      fs.writeFileSync(file, withMounts(fs.readFileSync(file, 'utf8'), mounts))
+      const res = await del(req('DELETE', name, 'admin-secret', undefined, '?target=/mnt/all'))
+      expect(res.status, name).toBe(200)
+      expect((await res.json()).mounts).toEqual([])
+      expect(composeOf(name).services.sandbox.labels?.['p9m.mounts']).toBeUndefined()
+    }
+  })
+
+  it('the others that go with it are named, in the answer and in the audit event', async () => {
+    const m = (host: string, target: string) => ({ host, target, readonly: false })
+    const file = `${dir}/p9m-a1/docker-compose.yml`
+    fs.writeFileSync(file, withMounts(fs.readFileSync(file, 'utf8'), [m('/srv/shared', '/mnt/s'), m('/data/projects', '/mnt/all'), m('/data/projects/p9m/data', '/mnt/d'), m('/data/projects/w', '/mnt/w')]))
+    const { cleanDetail } = await import('../../../services/audit/audited')
+    const context = await import('../../../services/audit/context')
+    const { ACTIONS } = await import('../../../services/audit/actions')
+    const detail: Record<string, unknown> = {}
+    const add = vi.spyOn(context, 'addAuditDetail').mockImplementation(d => { Object.assign(detail, d) })
+    try {
+      const res = await del(req('DELETE', 'p9m-a1', 'admin-secret', undefined, '?target=/mnt/s'))
+      expect(await res.json()).toEqual({ name: 'p9m-a1', mounts: [m('/data/projects/w', '/mnt/w')], also_removed: [m('/data/projects', '/mnt/all'), m('/data/projects/p9m/data', '/mnt/d')] })
+    } finally { add.mockRestore() }
+    const entry = ACTIONS['DELETE sandboxes/[name]/mounts'] as { detail: string[] }
+    expect(cleanDetail(detail, entry.detail)).toEqual({ target: '/mnt/s', also: '/mnt/all, /mnt/d' })
+  })
+
   it('the admin removes one by its target; an unknown target is a 404', async () => {
     await post(req('POST', 'p9m-a1', 'admin-secret', { host: '/srv/shared' }))
-    await post(req('POST', 'p9m-a1', 'admin-secret', { host: '/data/projects' }))
+    await post(req('POST', 'p9m-a1', 'admin-secret', { host: '/data/projects/w' }))
     recreate.mockClear()
     const res = await del(req('DELETE', 'p9m-a1', 'admin-secret', undefined, '?target=%2Fmnt%2Fshared'))
     expect(res.status).toBe(200)
-    expect((await res.json()).mounts).toEqual([{ host: '/data/projects', target: '/mnt/projects', readonly: false }])
+    expect((await res.json()).mounts).toEqual([{ host: '/data/projects/w', target: '/mnt/w', readonly: false }])
     expect(recreate).toHaveBeenCalledWith(`${dir}/p9m-a1/docker-compose.yml`, true)
     expect(composeOf('p9m-a1').services.sandbox.volumes.filter(v => typeof v === 'object')).toHaveLength(1)
     expect((await del(req('DELETE', 'p9m-a1', 'admin-secret', undefined, '?target=/mnt/shared'))).status).toBe(404)

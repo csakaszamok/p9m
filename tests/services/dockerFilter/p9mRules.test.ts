@@ -4,7 +4,7 @@ import path from 'node:path'
 import yaml from 'js-yaml'
 import {
   checkCreate, checkExec, checkRegistryExec, checkGatewayExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf, mayExec, mayAttach, mayRename, mayCreateAs, mayConnect, takesGatewayCommands,
-  containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, STACK_NAMES, type Host, type Labels,
+  containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, STACK_NAMES, OWN_FOLDER_RULE, type Host, type Labels,
 } from '../../../services/dockerFilter/p9mRules'
 import { runtimeImages } from '../../../services/dockerFilter/images'
 import { sysAdminProfile } from '../../../services/dockerFilter/p9mHost'
@@ -31,7 +31,8 @@ function fakeHost(over: Partial<Host> = {}): Host {
     sandboxesDir: '/opt/sandboxes',
     hostSandboxesDir: async () => '/srv/p9m/opt/sandboxes',
     sandboxPath: p => (p.includes('/link') ? 'symlink' : 'ok'),
-    mountRoots: ['/var/lib/docker'],
+    mountRoots: ['/mnt/disk'],
+    ownFolders: async () => [{ path: '/srv/p9m/opt/sandboxes', what: 'the sandboxes' }, { path: '/srv/p9m', what: 'its own' }],
     backupFolder: '/srv/backups',
     backupSshDir: async () => '/srv/p9m/backup/ssh',
     runtimeBinaries: async () => ['/usr/bin/sysbox-runc', '/usr/local/bin/containerd-shim-kata-v2'],
@@ -151,7 +152,8 @@ describe('p9m rules: what CI recorded passes', () => {
   })
 
   it('every recorded container passes, and loses nothing that was set', async () => {
-    const host = fakeHost()
+    // Recorded with a root in Docker's folder, which is refused since (ownFolders.test.ts)
+    const host = fakeHost({ mountRoots: ['/var/lib/docker'] })
     for (const r of all.filter(x => x.kind === 'body' && x.path === '/containers/create')) {
       const body = restored(r.body!)
       const kept = await checkCreate(body, host)
@@ -242,7 +244,7 @@ describe('p9m rules: a container that reaches the host is refused', () => {
 
     ['a bind of /', sandbox({ Binds: ['/:/host'] }), 'bind: HostConfig.Binds[0]'],
     ['a bind of the Docker socket', sandbox({ Binds: ['/var/run/docker.sock:/var/run/docker.sock'] }), 'bind: HostConfig.Binds[0]'],
-    ['the Docker socket under a mount root', sandbox({ Binds: ['/var/lib/docker/docker.sock:/s'] }), 'bind: HostConfig.Binds[0]'],
+    ['the Docker socket under a mount root', sandbox({ Binds: ['/mnt/disk/docker.sock:/s'] }), 'bind: HostConfig.Binds[0]'],
     ['a bind of /etc', sandbox({ Binds: ['/etc:/e:ro'] }), 'bind: HostConfig.Binds[0]'],
     ['out of the sandboxes folder with ..', sandbox({ Binds: ['/srv/p9m/opt/sandboxes/../../../etc:/e'] }), 'bind: HostConfig.Binds[0]'],
     ['the sandboxes folder itself', sandbox({ Binds: ['/srv/p9m/opt/sandboxes:/all'] }), 'bind: HostConfig.Binds[0]'],
@@ -430,7 +432,7 @@ describe('p9m rules: a helper runs its own command and no other', () => {
     const bind = (Source: string, ReadOnly = true) => ({ Mounts: [{ Type: 'bind', Source, Target: T, ReadOnly }] })
     expect(await ssh(bind('/srv/p9m/backup/ssh'))).toBe('passed')
     expect(await ssh(bind('/srv/p9m/opt/sandboxes/admin/p9m-X'))).toBe('bind: HostConfig.Mounts[0].Source')
-    expect(await ssh(bind('/var/lib/docker/x'))).toBe('bind: HostConfig.Mounts[0].Source')
+    expect(await ssh(bind('/mnt/disk/x'))).toBe('bind: HostConfig.Mounts[0].Source')
     expect(await ssh({ Mounts: [{ Type: 'volume', Source: `${SANDBOX}_x`, Target: T, ReadOnly: true }] })).toBe('helper: HostConfig.Mounts[0].Target')
     expect(await ssh({ Mounts: [{ Type: 'tmpfs', Target: T }] })).toBe('helper: HostConfig.Mounts[0].Target')
     expect(await ssh({ Binds: [`${SANDBOX}_x:${T}:ro`] })).toBe('helper: HostConfig.Binds[0]')
@@ -552,14 +554,19 @@ describe('p9m rules: a sandbox mounts its own files, by name', () => {
   })
   it('of the host: the folders of HOST_MOUNT_ROOTS, not a runtime\'s binary, the backups or their keys', async () => {
     const real = fakeHost()
-    expect(await both('/var/lib/docker/shared', '/mnt/shared', false, SANDBOX_LABELS, real)).toBe('passed')
+    expect(await both('/mnt/disk/shared', '/mnt/shared', false, SANDBOX_LABELS, real)).toBe('passed')
     for (const p of ['/usr/bin/sysbox-runc', '/srv/backups', '/srv/p9m/backup/ssh', '/etc/subuid']) expect(await both(p, '/x', true, SANDBOX_LABELS, real), p).toBe('bind')
-    // A root that holds the sandboxes folder opens no single path in it. The folder whole, or one above it, still passes:
-    // existing mounts would stop otherwise (the executor warns at its start, mountRootWarnings)
+    // A wide root opens its other folders only: not the sandboxes folder or Purgatorium's own, what is in them, or what
+    // holds them
     const wide = fakeHost({ mountRoots: ['/srv'] })
     expect(await both(`${S}/admin/p9m-Y/inner`, '/x', true, SANDBOX_LABELS, wide)).toBe('bind')
     expect(await both('/srv/shared', '/x', false, SANDBOX_LABELS, wide)).toBe('passed')
-    for (const p of [S, '/srv/p9m']) expect(await both(p, '/x', true, SANDBOX_LABELS, wide), p).toBe('passed')
+    for (const p of [S, '/srv/p9m', '/srv/p9m/data', '/srv/p9m/shared', '/srv']) expect(await both(p, '/x', true, SANDBOX_LABELS, wide), p).toBe(OWN_FOLDER_RULE)
+    expect(OWN_FOLDER_RULE).toContain('unmount it')
+  })
+  it('no host folder while the sandboxes folder is not known, or Docker does not tell the own ones', async () => {
+    expect(await both('/mnt/disk/shared', '/x', true, SANDBOX_LABELS, fakeHost({ hostSandboxesDir: async () => null }))).toBe('bind')
+    await expect(both('/mnt/disk/shared', '/x', true, SANDBOX_LABELS, fakeHost({ ownFolders: async () => { throw new Error('no list') } }))).rejects.toThrow('no list')
   })
 })
 
@@ -593,23 +600,24 @@ describe('p9m rules: a helper mounts the host folders of its kind', () => {
   it('restic: the backup folder at /repo, and no other folder of the host', async () => {
     expect(await mount('restic', '/srv/backups', '/repo', false)).toBe('passed')
     expect(await mount('restic', '/srv/backups', '/data/x', false)).toBe('bind')
-    for (const p of ['/srv/backups/x', '/srv', '/var/lib/docker', '/usr/bin/sysbox-runc', '/srv/p9m/backup/ssh']) expect(await mount('restic', p, '/repo', true), p).toBe('bind')
+    for (const p of ['/srv/backups/x', '/srv', '/mnt/disk', '/usr/bin/sysbox-runc', '/srv/p9m/backup/ssh']) expect(await mount('restic', p, '/repo', true), p).toBe('bind')
     expect(await mount('restic', '/srv/backups', '/repo', false, fakeHost({ backupFolder: null }))).toBe('bind')
   })
   it('disk-usage: the uppers, read-only', async () => {
     const at = `/d/${SANDBOX}_system_etc`
     expect(await mount('disk-usage', `${OWN}/system/etc/upper`, at, true)).toBe('passed')
     expect(await mount('disk-usage', `${OWN}/system/etc/upper`, at, false)).toBe('bind')
-    for (const p of [OWN, `${OWN}/inner`, '/var/lib/docker', '/srv/backups']) expect(await mount('disk-usage', p, at, true), p).toBe('bind')
+    for (const p of [OWN, `${OWN}/inner`, '/mnt/disk', '/srv/backups']) expect(await mount('disk-usage', p, at, true), p).toBe('bind')
   })
   it('system-base: only a base being made', async () => {
     expect(await mount('system-base', TMP, '/out', false)).toBe('passed')
     for (const p of [BASE, `${S}/.Bases`, `${S}/.Bases/.tmp-x`, `${TMP}/etc`, `${TMP}0`, OWN, `${OWN}/system/etc/upper`]) expect(await mount('system-base', p, '/out', false), p).toBe('bind')
   })
   it('mount-options: a HOST_MOUNT_ROOTS folder, read-only', async () => {
-    expect(await mount('mount-options', '/var/lib/docker/x', '/m', true)).toBe('passed')
-    expect(await mount('mount-options', '/var/lib/docker/x', '/m', false)).toBe('bind')
+    expect(await mount('mount-options', '/mnt/disk/x', '/m', true)).toBe('passed')
+    expect(await mount('mount-options', '/mnt/disk/x', '/m', false)).toBe('bind')
     for (const p of ['/etc', '/srv/backups', OWN]) expect(await mount('mount-options', p, '/m', true), p).toBe('bind')
+    expect(await mount('mount-options', '/srv/p9m/data', '/m', true, fakeHost({ mountRoots: ['/srv'] }))).toBe(OWN_FOLDER_RULE)
   })
   it('subid: its two files, each at its place', async () => {
     expect(await mount('subid', '/etc/subgid', '/subgid', true)).toBe('passed')
@@ -617,7 +625,7 @@ describe('p9m rules: a helper mounts the host folders of its kind', () => {
     expect(await mount('subid', '/etc/subuid-', '/subuid', true)).toBe('bind')
   })
   it('every other kind: none', async () => {
-    const everywhere = [OWN, `${OWN}/inner`, `${OWN}/system/etc/upper`, TMP, '/var/lib/docker/x', '/srv/backups', '/srv/p9m/backup/ssh', '/usr/bin/sysbox-runc', '/etc/subuid']
+    const everywhere = [OWN, `${OWN}/inner`, `${OWN}/system/etc/upper`, TMP, '/mnt/disk/x', '/srv/backups', '/srv/p9m/backup/ssh', '/usr/bin/sysbox-runc', '/etc/subuid']
     for (const kind of ['export', 'clone', 'disk-free', 'nudge', 'kvm-probe', 'probe']) for (const p of everywhere) expect(await mount(kind, p, '/data', true), `${kind} ${p}`).toBe('bind')
   })
   it('through a symlink: refused, for a helper too', async () => {
@@ -688,7 +696,7 @@ describe('p9m rules: what a sandbox and a helper do get', () => {
   })
 
   it('the listed host folders', async () => {
-    await checkCreate(sandbox({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/inner:/inner:ro', '/var/lib/docker/shared:/mnt/shared:rw', `${SANDBOX}_docker_data:/var/lib/docker:rw`] }), host)
+    await checkCreate(sandbox({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/inner:/inner:ro', '/mnt/disk/shared:/mnt/shared:rw', `${SANDBOX}_docker_data:/var/lib/docker:rw`] }), host)
     await checkCreate(helper('restic', { Binds: ['p9m-restic-cache:/cache'], Mounts: [
       { Type: 'bind', Source: '/srv/backups', Target: '/repo' },
       { Type: 'bind', Source: '/srv/p9m/backup/ssh', Target: '/root/.ssh', ReadOnly: true },

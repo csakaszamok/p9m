@@ -13,7 +13,7 @@ const deps = (more: Partial<CheckDeps> = {}): Partial<CheckDeps> => ({
   hostLimits: async () => HOST,
   userMax: () => ({ cpus: 4, memory: 8 * 2 ** 30 }),
   mountRoots: () => ['/srv'],
-  realpath: p => p,
+  mountsNow: () => [],
   ...more,
 })
 
@@ -191,15 +191,24 @@ describe('what may never be done to the host', () => {
     await expect(exec.call(CALLERS.owner, 'sandbox.create', { ...SAMPLE['sandbox.create'] as object, limits: { cpus: 5, memory: 2 ** 30 } } as never)).rejects.toMatchObject({ status: 400 })
   })
 
-  it('mounts: only a real folder under HOST_MOUNT_ROOTS', async () => {
+  it('mounts: only a folder under HOST_MOUNT_ROOTS', async () => {
     const { inner } = fakeInner()
-    const mount = (host: string, more: Partial<CheckDeps> = {}) => checked(inner, deps(more)).call(CALLERS.admin, 'sandbox.setMounts', { name: 'p9m-a', mounts: [{ host, target: '/data', readonly: false }] })
+    const mount = (host: string) => checked(inner, deps()).call(CALLERS.admin, 'sandbox.setMounts', { name: 'p9m-a', mounts: [{ host, target: '/data', readonly: false }] })
     await expect(mount('/')).rejects.toMatchObject({ status: 403 })
     await expect(mount('/etc')).rejects.toMatchObject({ status: 403 })
     await expect(mount('/srv/../etc')).rejects.toMatchObject({ status: 403 })
-    await expect(mount('/srv/link', { realpath: p => p === '/srv/link' ? '/etc' : p })).rejects.toMatchObject({ status: 403 })
-    await expect(mount('/srv/gone', { realpath: () => { throw new Error('ENOENT') } })).rejects.toMatchObject({ status: 403 })
-    await expect(mount('/srv/data')).resolves.toBeNull()
+    // Docker says whether it is there: the executor has none of the host's folders
+    await expect(mount('/srv/not-here')).resolves.toBeNull()
+  })
+
+  it('mounts: one it has already is not asked about again, so another can be taken away; changed, it is a new one', async () => {
+    const { inner } = fakeInner()
+    const has = { host: '/old', target: '/old', readonly: true }
+    const exec = checked(inner, deps({ mountsNow: () => [has] }))
+    const set = (m: typeof has) => exec.call(CALLERS.admin, 'sandbox.setMounts', { name: 'p9m-a', mounts: [m] })
+    await expect(set(has)).resolves.toBeNull()
+    await expect(set({ ...has, readonly: false })).rejects.toMatchObject({ status: 403 })
+    await expect(set({ ...has, target: '/new' })).rejects.toMatchObject({ status: 403 })
   })
 
   it("a shell: only a sandbox's own container, and only Purgatorium's terminal task of the system", async () => {

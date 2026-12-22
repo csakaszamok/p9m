@@ -18,7 +18,7 @@ const SANDBOX = {
 const PS = Object.entries(ID).map(([Service, i]) => JSON.stringify({ ID: i, Service, State: 'created' })).join('\n')
 
 /** A shell whose `docker start`s end only when the test lets them (release). */
-function fakeShell(config: unknown, opts: { failStart?: string } = {}) {
+function fakeShell(config: unknown, opts: { failStart?: string; ps?: string } = {}) {
   const cmds: string[] = []
   const waiting = new Map<string, () => void>()
   const sh: ComposeShell = {
@@ -32,7 +32,7 @@ function fakeShell(config: unknown, opts: { failStart?: string } = {}) {
     async out(cmd) {
       cmds.push(cmd)
       if (cmd === `${F} config --format json`) return JSON.stringify(config)
-      if (cmd === `${F} ps -a --format json`) return PS
+      if (cmd === `${F} ps -a --format json`) return opts.ps ?? PS
       throw new Error(`unexpected: ${cmd}`)
     },
   }
@@ -88,13 +88,25 @@ describe('composeUp', () => {
     expect(f.startsAsked()).not.toContain('sandbox')
   })
 
-  it('a service with no container (a profile not chosen) is passed over', async () => {
-    const f = fakeShell({ services: { frps: {}, debug: {} } })
-    const up = composeUp(FILE, 'missing', f.sh)
-    await f.settle()
-    await f.release('frps')
-    await up
-    expect(f.startsAsked()).toEqual(['frps'])
+  // A profile not chosen is no such service: `docker compose config` leaves it out
+  it('a service without a container in the list, or an empty list: compose starts them all, no docker start before it', async () => {
+    const row = (s: string) => JSON.stringify({ ID: ID[s], Service: s })
+    for (const ps of [row('socat'), [row('egress'), row('sandbox'), row('socat')].join('\n'), '', '[]']) {
+      const f = fakeShell(SANDBOX, { ps })
+      let done = false
+      void composeUp(FILE, 'never', f.sh).then(() => { done = true })
+      await f.settle()
+      expect(f.startsAsked(), ps).toEqual([])
+      expect(f.cmds.slice(1), ps).toEqual([`${F} up --no-start --pull never`, `${F} ps -a --format json`, `${F} up -d --pull never`])
+      expect(done).toBe(true)
+    }
+  })
+
+  it('a compose file that `config` refuses is an error, nothing is started', async () => {
+    const f = fakeShell(SANDBOX)
+    const sh: ComposeShell = { ...f.sh, out: async () => { throw new Error('bad file') } }
+    await expect(composeUp(FILE, 'missing', sh)).rejects.toThrow('bad file')
+    expect(f.cmds).toEqual([])
   })
 })
 

@@ -8,6 +8,7 @@ import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import { runtimeImages } from './images'
+import { ownFoldersOf } from './ownFolders'
 import { containerIsOurs, hostPath, type Host, type Labels } from './p9mRules'
 import { SYS_ADMIN_PROFILE } from '../helperCommands'
 
@@ -186,6 +187,14 @@ export function dockerHost(o: HostOptions): Host {
       return 'ok'
     },
     mountRoots: mountRootsOf(o.env.HOST_MOUNT_ROOTS),
+    ownFolders: () => cached('own folders', async () => {
+      const filters = encodeURIComponent(JSON.stringify({ label: [`${PROJECT}=${(await own()).project}`] }))
+      const answer = await get(`/containers/json?all=true&filters=${filters}`)
+      // Nor is "none" kept from a list that failed
+      if (answer.status !== 200 || !Array.isArray(answer.body)) throw new Error('docker-filter cannot list containers')
+      const info = await get('/info')
+      return ownFoldersOf(answer.body, await host.hostSandboxesDir(), host.backupFolder, info.status === 200 && isObj(info.body) ? info.body.DockerRootDir : null)
+    }),
     backupFolder: backupFolderOf(o.env.BACKUP_REPOSITORY),
     backupSshDir: () => cached('backup', async () => {
       // Of all services only the executor has ./backup. A failed list is not kept as "none": every backup over sftp

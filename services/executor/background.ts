@@ -1,11 +1,11 @@
 import { recoverBackups } from '../backup/run'
 import { startBackupScheduler } from '../backup/scheduler'
 import { KVM_UNCHECKED, runtimeAllowed } from '../allowedRuntimes'
-import { ownMountSource } from '../docker'
-import { dockerRulesWarning, leftoverDindWarning, mountRootWarnings } from '../dockerWarnings'
+import { dockerRulesWarning, leftoverDindWarning, refusedMountWarnings } from '../dockerWarnings'
 import { startDiskSampler } from '../diskSampler'
 import { migrateEgress } from '../egress/migration'
 import { hostInfo } from '../hostInfo'
+import { mountsOf } from '../hostMounts'
 import { migrateSandboxImage, reconcileSleepPrune } from '../imageMigration'
 import { leftoverDindSandboxes } from '../leftoverDind'
 import { migrateLogLimits } from '../logMigration'
@@ -17,7 +17,9 @@ import { startRegistryGc } from '../registryGc'
 import { directSocketWarning, ownSocketWarning, projectContainers } from '../socketMounts'
 import { migrateVhostTimeout } from '../uploadTimeoutMigration'
 import { startUsageSampler } from '../usageSampler'
+import { listSandboxDirs } from '../sandboxPaths'
 import { systemCaller } from './index'
+import { ownFolders } from './ownFolders'
 import { cleanUnusedBases } from './systemBase'
 
 /** The migrations, in this order: each one's failure is logged, and the next goes on. */
@@ -74,8 +76,9 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
   void projectContainers().then(containers => { for (const warning of [directSocketWarning(containers), ownSocketWarning(containers)]) if (warning) console.warn(warning) })
   // The filter is told to let everything through
   { const rules = dockerRulesWarning(process.env); if (rules) console.warn(rules) }
-  // A root for host mounts that opens the sandboxes' folder or Purgatorium's own
-  void mountRootWarnings(process.env, ownMountSource).then(warnings => { for (const w of warnings) console.warn(w) })
+  // Sandboxes with a host folder from before it was refused
+  const mounted = listSandboxDirs().map(({ name, dir }) => ({ name, mounts: mountsOf(name, `${dir}/docker-compose.yml`) })).filter(s => s.mounts.length)
+  if (mounted.length) void ownFolders().then(own => { for (const w of refusedMountWarnings(mounted, own)) console.warn(w) }).catch(err => console.error('[mounts] the host folders could not be checked:', err instanceof Error ? err.message : err))
   // Sandboxes made with the removed dind runtime keep running, privileged: name them
   { const left = leftoverDindWarning(leftoverDindSandboxes()); if (left) console.warn(left) }
   sayRuntime()

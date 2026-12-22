@@ -18,6 +18,8 @@ import { claimStart } from '../startClaim'
 import { allocateSubnet } from '../subnetPool'
 import { serial } from '../executor/egress'
 import { applyMode, writeState } from '../executor/egressFiles'
+import { readMounts, withMounts } from '../hostMounts'
+import { assertMountsAllowed } from '../executor/ownFolders'
 import { EgressError, NOT_FILTERED } from './rules'
 import { GATEWAY_SERVICE, hasGateway, sandboxAddressesIn, withGateway, withoutGateway, type ComposeDoc } from './compose'
 import { egressNet, egressPendingWhy, egressStatus, firewallOn, forgetGateways, freeEgressIp } from './gateways'
@@ -167,6 +169,15 @@ async function claimed<T>(name: string, dir: string, fn: () => Promise<T>): Prom
   } finally { claim.release() }
 }
 
+/**
+ * The note's compose file with the host mounts the sandbox has now: one the admin took away (or added) since the note was
+ * made stays so when the file is put back.
+ */
+function withMountsOfNow(dir: string, compose: string): string {
+  const now = readMounts(fs.readFileSync(path.join(dir, COMPOSE), 'utf8'))
+  return JSON.stringify(readMounts(compose)) === JSON.stringify(now) ? compose : withMounts(compose, now)
+}
+
 /** null: no note; throws for one that cannot be read (nothing tells what the sandbox was: it is left alone) */
 function readNote(dir: string): Note | null {
   if (!fs.existsSync(path.join(dir, MOVE_FILE))) return null
@@ -175,10 +186,16 @@ function readNote(dir: string): Note | null {
   if (!n || !['running', 'stopped', 'none'].includes(n.was as string) || typeof n.compose !== 'string' || !text(n.daemon) || !text(n.egress)) {
     throw new Error(`its ${MOVE_FILE} cannot be read`)
   }
-  return n as Note
+  return { ...n as Note, compose: withMountsOfNow(dir, n.compose) }
 }
 const writeNote = (dir: string, note: Note) => writeSandboxFileAtomic(dir, MOVE_FILE, JSON.stringify(note), 0o600)
 const removeNote = (dir: string) => fs.rmSync(path.join(dir, MOVE_FILE), { force: true })
+
+/** Before its containers are taken down: throws when they could not be made again from this file. */
+async function assertComesBack(name: string, composePath: string): Promise<void> {
+  assertEnvoyFile(composePath)
+  await assertMountsAllowed(name, fs.readFileSync(composePath, 'utf8'))
+}
 
 /** Every container of it gone, the file's and those the file no longer names (the gateway on the way back). */
 async function takeDown(name: string, composePath: string, was: Was): Promise<void> {
@@ -251,6 +268,9 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
     // A new gateway image: only the gateway's container is made anew (its address is fixed in the file, the sandbox's
     // route goes on to it); the sandbox runs on
     const gateway = plan.kind === 'image' ? list?.find(c => c.service === GATEWAY_SERVICE) : undefined
+    if (was !== 'none' && !gateway) {
+      try { await assertMountsAllowed(name, fs.readFileSync(composePath, 'utf8')) } catch (e) { throw new EgressError(409, messageOf(e)) }
+    }
     let noted = false
     try {
       await subnetLock(async () => {
@@ -287,7 +307,7 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
 function heal(name: string, dir: string, text: string, list: ProjectContainer[]): Promise<void> {
   return claimed(name, dir, async () => {
     // Not taken down when it could not be brought up again
-    assertEnvoyFile(path.join(dir, COMPOSE))
+    await assertComesBack(name, path.join(dir, COMPOSE))
     const note: Note = { was: wasOf(list), compose: text, daemon: readSandboxFileIfAny(dir, DAEMON), egress: readSandboxFileIfAny(dir, EGRESS_FILE) }
     writeNote(dir, note)
     await finish(name, dir, note)
@@ -297,7 +317,7 @@ function heal(name: string, dir: string, text: string, list: ProjectContainer[])
 /** A move a stopped Purgatorium left half done, whose file is already right: its containers as they were. */
 async function finish(name: string, dir: string, note: Note): Promise<void> {
   const composePath = path.join(dir, COMPOSE)
-  if (note.was !== 'none') assertEnvoyFile(composePath)
+  if (note.was !== 'none') await assertComesBack(name, composePath)
   await takeDown(name, composePath, note.was)
   await bringUp(name, composePath, note.was)
   removeNote(dir)

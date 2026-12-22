@@ -5,6 +5,7 @@ import path from 'path'
 import { entriesIn, listSandboxDirs } from './sandboxPaths'
 import { skipHeld } from './hold'
 import { BASES_DIR } from './dockerFilter/p9mRules'
+import { assertMountsAllowed } from './executor/ownFolders'
 import { overlayVolumes, type Docker } from './executor/systemBase'
 
 // The sandbox files a template bind-mounts from ${sandbox_dir}/ (= <host dir>/<name>/)
@@ -61,6 +62,13 @@ export async function migrateHostPaths(flatDir?: string, hostDir?: string): Prom
       // keeps a volume's options from its create)
       const overlay = original.includes(`/${BASES_DIR}/`)
       const state = await getSandboxState(name)
+      // Not taken down when it could not be brought up again
+      if (state) {
+        try { await assertMountsAllowed(name, original) } catch (err) {
+          // Its file still has the old paths: made anew by the unmount it would be refused for those, so not while it is up
+          throw new Error(`${err instanceof Error ? err.message : err}. The install folder has moved, so put the sandbox into deep sleep before you unmount it, then restart Purgatorium`)
+        }
+      }
       fs.writeFileSync(composePath, overlay ? withBasesDir(withUsersDir(original, name, from, target), from, target) : withUsersDir(original, name, from, target))
       if (overlay) {
         await composeDown(composePath)
