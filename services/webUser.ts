@@ -33,7 +33,8 @@ export function toWebGroup(fd: number): boolean {
 /** The web can read it (a folder: list and enter it) by its mode, whether as its group or as anyone */
 export function webCanRead(st: fs.Stats): boolean {
   const need = st.isDirectory() ? 5 : 4
-  return (st.mode & need) === need || (st.gid === WEB_GID && ((st.mode >> 3) & need) === need)
+  // For its own group the group's bits decide, whatever everyone else may
+  return ((st.gid === WEB_GID ? st.mode >> 3 : st.mode) & need) === need
 }
 
 /**

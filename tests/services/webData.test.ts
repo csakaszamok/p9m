@@ -139,6 +139,74 @@ describe.skipIf(!root || process.platform !== 'linux')('letWebReadCerts', () => 
     letWebReadCerts(certs, log)
     expect(said).toEqual([])
   })
+  const KEY = '-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n', CERT = '-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n'
+  const NOBODY = { uid: 65534, gid: 65534 }
+  const file = (p: string, text: string | Buffer, mode: number, id = 1000) => { fs.writeFileSync(p, text); fs.chownSync(p, id, id); fs.chmodSync(p, mode) }
+  const modes = (dir: string, ...names: string[]) => names.map(n => (fs.statSync(path.join(dir, n)).mode & 0o7777).toString(8))
+  /** certs/ 0750 of user 1000, with a key and a certificate anyone may read in it, and more keys around */
+  const closedCerts = () => {
+    const certs = `${top}/certs`
+    fs.mkdirSync(`${certs}/open/deep`, { recursive: true }); fs.mkdirSync(`${certs}/shut`)
+    file(`${certs}/tls.key`, KEY, 0o644); file(`${certs}/tls.crt`, CERT, 0o644)
+    file(`${certs}/open/deep/old.pem`, CERT + KEY, 0o644); file(`${certs}/open/big`, Buffer.alloc(2 * 1024 * 1024, 97), 0o644); file(`${certs}/open/key.der`, Buffer.from([0x30, 0x82, 0, 1]), 0o644)
+    file(`${certs}/shut/x.key`, KEY, 0o644); fs.chmodSync(`${certs}/shut`, 0o700)
+    fs.chownSync(certs, 1000, 1000); fs.chmodSync(certs, 0o750)
+    return certs
+  }
+
+  it('before a closed certs/ is opened, every key in it that anyone could then read is closed; certificates are not', () => {
+    const certs = closedCerts()
+    const order: string[] = [], real = fs.fchmodSync
+    vi.spyOn(fs, 'fchmodSync').mockImplementation((fd, m) => { order.push(fs.readlinkSync(`/proc/self/fd/${fd}`)); real(fd, m) })
+    expect(letWebReadCerts(certs, log)).toEqual([`${certs}/tls.key`]) // group 1000 may read it: left to that group
+    expect(order.at(-1)).toBe(certs) // the folder last
+    expect([own(certs), own(`${certs}/tls.key`)]).toEqual(['1000:1000', '1000:1000'])
+    expect(modes(certs, '', 'tls.key', 'tls.crt', 'open/deep/old.pem', 'open/big', 'open/key.der')).toEqual(['755', '640', '644', '640', '640', '640'])
+    expect(modes(certs, 'shut', 'shut/x.key')).toEqual(['700', '644']) // nobody can enter that one still
+    for (const f of ['tls.key', 'open/deep/old.pem', 'shut/x.key']) expect(as(NOBODY, `cat ${certs}/${f}`), f).toBe('refused')
+    expect(as(NOBODY, `cat ${certs}/tls.crt`)).toBe(CERT)
+    expect(said.join('\n')).toContain('sudo chgrp 10001 certs/tls.key && docker compose restart p9m')
+    order.length = 0
+    letWebReadCerts(certs, log)
+    expect(order).toEqual([])
+  })
+  it("root's own key in a closed certs/: closed to others, then the web's group reads it", () => {
+    const certs = `${top}/certs`
+    fs.mkdirSync(certs); file(`${certs}/tls.key`, KEY, 0o644, 0); file(`${certs}/tls.crt`, CERT, 0o644, 0); fs.chmodSync(certs, 0o700)
+    expect(letWebReadCerts(certs, log)).toEqual([])
+    expect([own(`${certs}/tls.key`), ...modes(certs, '', 'tls.key')]).toEqual(['0:10001', '705', '640'])
+  })
+  it("a closed certs/ of the web's own group: opened to that group only", () => {
+    const certs = `${top}/certs`
+    fs.mkdirSync(certs); file(`${certs}/tls.key`, KEY, 0o644, 0); fs.chownSync(certs, 0, 10001); fs.chmodSync(certs, 0o705)
+    expect(as(WEB, `ls ${certs}`)).toBe('refused') // the group's bits count for it, not everyone's
+    fs.chmodSync(certs, 0o700)
+    expect(letWebReadCerts(certs, log)).toEqual([])
+    expect(modes(certs, '', 'tls.key')).toEqual(['750', '644'])
+    expect(as(WEB, `cat ${certs}/tls.key`)).toBe(KEY)
+  })
+  it.each([
+    ['fails', () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }) }],
+    ['does nothing', () => {}],
+  ])('a key whose chmod %s: the folder stays closed, the log says what to do, nothing is thrown', (_, act) => {
+    const certs = closedCerts()
+    const real = fs.fchmodSync
+    vi.spyOn(fs, 'fchmodSync').mockImplementation((fd, m) => { if (fs.readlinkSync(`/proc/self/fd/${fd}`).endsWith('tls.key')) act(); else real(fd, m) })
+    expect(letWebReadCerts(certs, log)).toContain(certs)
+    expect(modes(certs, '')).toEqual(['750'])
+    expect(as(NOBODY, `cat ${certs}/tls.key`)).toBe('refused')
+    expect(said.join('\n')).toContain('sudo chmod o-rwx certs/tls.key')
+  })
+  it('a certs/ that was open all along with a key anyone reads: said, nothing changed', () => {
+    const certs = `${top}/certs`
+    fs.mkdirSync(certs); file(`${certs}/tls.key`, KEY, 0o644); file(`${certs}/tls.crt`, CERT, 0o644)
+    const chmod = vi.spyOn(fs, 'fchmodSync'), chown = vi.spyOn(fs, 'fchownSync')
+    expect(letWebReadCerts(certs, log)).toEqual([])
+    expect([chmod.mock.calls.length, chown.mock.calls.length]).toEqual([0, 0])
+    expect(modes(certs, '', 'tls.key')).toEqual(['755', '644'])
+    expect(said).toHaveLength(1)
+    expect(said[0]).toMatch(/every user of the host can read certs\/tls\.key.*sudo chmod o-rwx certs\/tls\.key && docker compose up -d/)
+  })
   it('a link that leads out of certs/ is not followed', () => {
     fs.mkdirSync(`${top}/certs`); fs.writeFileSync(`${top}/shadow`, 'S', { mode: 0o600 }); fs.symlinkSync(`${top}/shadow`, `${top}/certs/tls.key`)
     letWebReadCerts(`${top}/certs`, log)
