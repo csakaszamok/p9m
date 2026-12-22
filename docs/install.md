@@ -95,33 +95,47 @@ An `.env` that sets `ALLOWED_RUNTIMES` itself (`sysbox,dind` on earlier Windows 
 
 Purgatorium needs sysbox 0.7.0 or newer; **use 0.7.2**, the version its tests run on. It closes ways for root in a sandbox to write to what is mounted read-only into it ([GHSA-2m3j-rq9r-wgjr](https://github.com/nestybox/sysbox/security/advisories/GHSA-2m3j-rq9r-wgjr), [GHSA-j5mr-7rj2-7p5x](https://github.com/nestybox/sysbox/security/advisories/GHSA-j5mr-7rj2-7p5x)) and to get at files of the host through symbolic links ([GHSA-x9jv-fw95-9w3q](https://github.com/nestybox/sysbox/security/advisories/GHSA-x9jv-fw95-9w3q)). `sysbox-runc --version` says what a server has, and `check-host.sh` warns below 0.7.2.
 
-On a running server (x86_64, Ubuntu or Debian), in the `p9m` folder. sysbox can be replaced only while no container uses it, so **every sandbox and Purgatorium itself are down meanwhile**: plan a quarter of an hour (an estimate, not measured), and tell your users.
+On a running server (x86_64, Ubuntu or Debian), in the `p9m` folder, and not while a backup runs. sysbox can be replaced only while no container uses it, so **every sandbox and Purgatorium itself are down between steps 2 and 3**. Plan half an hour (an estimate for a server with many sandboxes), and tell your users.
 
-First the package, while everything still runs. The second line must end with `OK`:
+**1. Get ready.** Everything still runs. This downloads the package, checks it, and writes into Docker's settings the address its bridge has now (`bip`), if it is not there; Docker is not restarted, and nothing changes for it:
 
 ```bash
 curl -fsSLO https://github.com/nestybox/sysbox/releases/download/v0.7.2/sysbox-ce_0.7.2.linux_amd64.deb
 echo "50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9  sysbox-ce_0.7.2.linux_amd64.deb" | sha256sum -c -
+sudo cp /etc/docker/daemon.json /etc/docker/daemon.json.before-sysbox
+sudo jq --indent 4 --arg bip "$(ip -4 -o addr show docker0 | awk '{print $4; exit}')" '{bip: $bip} + .' /etc/docker/daemon.json > daemon.json.new && sudo cp daemon.json.new /etc/docker/daemon.json
+grep -E '^ +"(bip": "[0-9]|default-address-pools")' /etc/docker/daemon.json
 ```
 
-Then take Purgatorium and the sandboxes' containers down (their data stays):
+Go on only if the second line said `OK` and the last one shows **two** lines, `bip` and `default-address-pools`. With one of them missing, sysbox's installer wants to restart Docker, and refuses to install while there is any container at all, stopped ones too.
+
+**2. Stop** Purgatorium, then the sandboxes. Nothing is removed. A sandbox may take up to 3 minutes to stop, all of them at about the same time:
 
 ```bash
-docker compose down
-for p in $(docker ps -a --format '{{.Label "com.docker.compose.project"}}' | sort -u | grep '^p9m-'); do docker compose -p "$p" down; done
-docker ps
+docker compose stop
+docker ps --format '{{.ID}} {{.Label "com.docker.compose.project"}}' | awk '$2 ~ /^p9m-/ {print $1}' | xargs -r docker stop
+docker ps -q | xargs -r docker inspect -f '{{.HostConfig.Runtime}} {{.Name}}' | grep sysbox-runc
 ```
 
-`docker ps` must list nothing now: stop what is left, as sysbox's installer may restart Docker and does not while containers run. Then the new sysbox in place of the old one, and Purgatorium again:
+The last line must show nothing: a container it names still runs on sysbox, so stop it too (`docker stop <name>`).
+
+**3. Replace sysbox** and start Purgatorium:
 
 ```bash
-sudo apt-get remove -y sysbox-ce
-sudo apt-get install -y jq ./sysbox-ce_0.7.2.linux_amd64.deb
+sudo NEEDRESTART_MODE=l apt-get remove -y sysbox-ce
+sudo NEEDRESTART_MODE=l apt-get install -y ./sysbox-ce_0.7.2.linux_amd64.deb
 sysbox-runc --version
+systemctl is-active sysbox-mgr sysbox-fs
 docker compose up -d
 ```
 
-What comes back: Purgatorium by the last command. A sandbox wakes as from a [deep sleep](deep-sleep.md), at the next visit to one of its addresses or with **Start**; start those that must be up without a visit yourself. The containers in a sandbox start again only if they have a [restart policy](https://docs.docker.com/engine/containers/start-containers-automatically/). Other containers of yours that you stopped are yours to start.
+It must say version 0.7.2 and `active` twice. If one is not active: `sudo systemctl restart sysbox`, and look again.
+
+**What has to be stopped, and what not.** Only containers that run on sysbox must be stopped, and Purgatorium, which would wake the sandboxes meanwhile. No container has to be removed: the `docker rm` in sysbox's own instructions, and in its installer's message, is for a Docker that has to be restarted, which step 1 avoids. Your other containers run on. Use `remove`, not `purge`, which takes sysbox out of Docker's settings, and do not delete the user `sysbox`.
+
+**What comes back.** Purgatorium, by the last command. A sandbox that never sleeps is started by Purgatorium by itself within some minutes. Every other one is asleep, and wakes as always: at a visit to one of its addresses, by SSH or with **Start**. The containers in a sandbox start again only if they have a [restart policy](sleep-wake.md). Another container of yours on sysbox that you stopped is yours to start.
+
+If it does not work with the new version, step 3 with the older version's package goes back.
 
 ## Kata Containers, the microVM runtime
 

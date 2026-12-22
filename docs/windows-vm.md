@@ -140,29 +140,39 @@ sudo apt-mark hold docker-ce docker-ce-cli containerd.io docker-compose-plugin
 
 sysbox, when a newer one is recommended in [Install](install.md#update-sysbox) (the version below is the one a new VM gets). In `~/p9m`; every sandbox is down meanwhile, and wakes at its next visit.
 
-First the package, while everything still runs. The second line must end with `OK`:
+**1. Get ready.** Everything still runs. This downloads the package, checks it, and writes into Docker's settings the address its bridge has now (`bip`), if it is not there; Docker is not restarted, and nothing changes for it:
 
 ```bash
 curl -fsSLO https://github.com/nestybox/sysbox/releases/download/v0.7.2/sysbox-ce_0.7.2.linux_amd64.deb
 echo "50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9  sysbox-ce_0.7.2.linux_amd64.deb" | sha256sum -c -
+sudo cp /etc/docker/daemon.json /etc/docker/daemon.json.before-sysbox
+sudo jq --indent 4 --arg bip "$(ip -4 -o addr show docker0 | awk '{print $4; exit}')" '{bip: $bip} + .' /etc/docker/daemon.json > daemon.json.new && sudo cp daemon.json.new /etc/docker/daemon.json
+grep -E '^ +"(bip": "[0-9]|default-address-pools")' /etc/docker/daemon.json
 ```
 
-Then take Purgatorium and the sandboxes' containers down (their data stays):
+Go on only if the second line said `OK` and the last one shows **two** lines, `bip` and `default-address-pools`. With one of them missing, sysbox's installer wants to restart Docker, and refuses to install while there is any container at all, stopped ones too.
+
+**2. Stop** Purgatorium, then the sandboxes. Nothing is removed. A sandbox may take up to 3 minutes to stop, all of them at about the same time:
 
 ```bash
-docker compose down
-for p in $(docker ps -a --format '{{.Label "com.docker.compose.project"}}' | sort -u | grep '^p9m-'); do docker compose -p "$p" down; done
-docker ps
+docker compose stop
+docker ps --format '{{.ID}} {{.Label "com.docker.compose.project"}}' | awk '$2 ~ /^p9m-/ {print $1}' | xargs -r docker stop
+docker ps -q | xargs -r docker inspect -f '{{.HostConfig.Runtime}} {{.Name}}' | grep sysbox-runc
 ```
 
-`docker ps` must list nothing now: stop what is left, as sysbox's installer may restart Docker and does not while containers run. Then the new sysbox in place of the old one, and Purgatorium again:
+The last line must show nothing: a container it names still runs on sysbox, so stop it too (`docker stop <name>`).
+
+**3. Replace sysbox** and start Purgatorium:
 
 ```bash
-sudo apt-get remove -y sysbox-ce
-sudo apt-get install -y jq ./sysbox-ce_0.7.2.linux_amd64.deb
+sudo NEEDRESTART_MODE=l apt-get remove -y sysbox-ce
+sudo NEEDRESTART_MODE=l apt-get install -y ./sysbox-ce_0.7.2.linux_amd64.deb
 sysbox-runc --version
+systemctl is-active sysbox-mgr sysbox-fs
 docker compose up -d
 ```
+
+It must say version 0.7.2 and `active` twice. If one is not active: `sudo systemctl restart sysbox`, and look again.
 
 The cloud-init file works at the VM's first boot only: a newer one changes nothing in a VM you have.
 

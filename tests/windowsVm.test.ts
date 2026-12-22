@@ -130,6 +130,10 @@ describe.skipIf(process.platform === 'win32')('the setup script, run', () => {
 
 describe('docs/windows-vm.md', () => {
   it('updates sysbox to the pinned version, as the install page does', () => {
+    // The same commands on both pages; tests/sysbox-upgrade.sh runs the install page's
+    const steps = (doc: string) => [.../\*\*1\. Get ready[\s\S]*?look again\.\n/.exec(doc)![0].matchAll(/```bash\n[\s\S]*?```/g)].map(m => m[0])
+    expect(steps(page)).toHaveLength(3)
+    expect(steps(page)).toEqual(steps(read('docs/install.md')))
     for (const doc of [page, read('docs/install.md')]) {
       expect(doc).toContain(`/v${pinned('SYSBOX_VERSION')}/sysbox-ce_${pinned('SYSBOX_VERSION')}.linux_amd64.deb\n`)
       expect(doc).toContain(`echo "${pinned('SYSBOX_SHA256')}  sysbox-ce_`)
