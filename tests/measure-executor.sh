@@ -14,5 +14,6 @@ up() { dc "$1" up -d --wait --remove-orphans >/dev/null 2>"$OUT/up" || { cat "$O
   docker inspect -f '{{.Name}} {{.Config.Image}}' $(dc "$1" ps -q p9m $([ "$1" = new ] && echo p9m-executor)); }
 trap 'for v in old new; do dc $v logs --tail=60 p9m 2>/dev/null; done; docker logs --tail=60 p9m-p9m-executor-1 2>&1 || true' ERR
 up old; date -u; node "$OUT/m.mjs" fill; date -u; docker ps -aq | wc -l
-i=0; for v in old new old new; do i=$((i+1)); [ $i = 1 ] || up $v; echo "== round $i: $v"; sleep 75; LABEL=$i-$v node "$OUT/m.mjs" round; done
+ORDER='old new'; [ $((${SHARD:-1} % 2)) = 1 ] || ORDER='new old'
+i=0; for v in $ORDER; do i=$((i+1)); up $v; echo "== round $i: $v"; sleep 75; LABEL=$i-$v node "$OUT/m.mjs" round; date -u; done
 node "$OUT/m.mjs" table | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"

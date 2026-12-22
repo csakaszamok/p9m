@@ -12,10 +12,15 @@ async function api(method, p, body) {
 const timed = async f => { const t = now(); await f(); return now() - t }
 const q = (a, p) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))] }
 const make = name => api('POST', '/sandboxes', { name, create_inner_stack: false, idle_timeout: '4h' })
+// Stopped before its init listens, a sandbox takes the whole 3 minutes of its grace period: its own Docker up first
+const ready = async n => {
+  for (let i = 0; i < 120; i++) { try { execFileSync('docker', ['exec', `p9m-${n}`, 'docker', 'info'], { stdio: 'ignore', timeout: 10_000 }); await sleep(4000); return } catch { await sleep(500) } }
+  throw new Error(`${n}: not ready`)
+}
 const step = process.argv[2]
 if (step === 'fill') {
   const names = Array.from({ length: N }, (_, i) => `ms${String(i).padStart(3, '0')}`)
-  await Promise.all([0, 1, 2, 3].map(async () => { for (let n; (n = names.shift());) { await make(n); if (n > 'ms003') await api('POST', `/sandboxes/p9m-${n}/stop`) } }))
+  await Promise.all([0, 1, 2, 3].map(async () => { for (let n; (n = names.shift());) { await make(n); await ready(n); if (n > 'ms003') await api('POST', `/sandboxes/p9m-${n}/stop`) } }))
   sh('docker', 'exec', 'p9m-ms000', 'sh', '-c', 'head -c 1000000000 /dev/zero > /root/big')
 } else if (step === 'round') {
   const r = {}, one = '/sandboxes/p9m-ms001'
@@ -29,8 +34,8 @@ if (step === 'fill') {
   r.create = []; r.stop = []; r.start = []; r.delete = []
   for (let i = 0; i < 5; i++) {
     const n = `mx${LABEL.replace(/\W/g, '')}${i}`, p = `/sandboxes/p9m-${n}`
-    r.create.push(await timed(() => make(n))); r.stop.push(await timed(() => api('POST', `${p}/stop`)))
-    r.start.push(await timed(() => api('POST', `${p}/start`))); r.delete.push(await timed(() => api('DELETE', p)))
+    r.create.push(await timed(() => make(n))); await ready(n); r.stop.push(await timed(() => api('POST', `${p}/stop`)))
+    r.start.push(await timed(() => api('POST', `${p}/start`))); await ready(n); r.delete.push(await timed(() => api('DELETE', p)))
   }
   r['download 1 GB'] = []
   for (let i = 0; i < 3; i++) r['download 1 GB'].push(await timed(async () => {

@@ -47,7 +47,7 @@ jobs:
         # holds two of the long ones); one job when inputs.only names a script. backup.sh stays last in its job (it
         # turns backups on and changes .env)
         # egress.sh alone: two jobs, sysbox in one and sysbox-vm in the other
-        shard: ${{ inputs.only == 'egress.sh' && fromJSON('[1, 2]') || inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4]') }}
+        shard: ${{ inputs.only == 'egress.sh' && fromJSON('[1, 2]') || inputs.only && fromJSON('[1, 2, 3, 4]') || fromJSON('[1, 2, 3, 4]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # A script named by hand must be one this workflow runs (and a plain file name): else no job would run anything
@@ -280,7 +280,7 @@ jobs:
       - name: tests/measure-executor.sh
         if: inputs.only == 'measure-executor.sh'
         timeout-minutes: 70
-        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/measure-executor.sh
+        run: SHARD=${{ matrix.shard }} P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/measure-executor.sh
 
       # In every job: what its scripts did (create, sleep, wake, deep sleep, backup...) needed no Docker call that the
       # filter refuses, from Traefik, Sablier or Purgatorium. The calls they made are printed for the record
