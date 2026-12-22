@@ -39,7 +39,7 @@ With curl through the [API](https://csakaszamok.github.io/p9m/latest/api/), by a
 
 ## Try it on your laptop
 
-With Docker Desktop on Windows where KVM works (WSL 2 with nested virtualization), or on Linux with Docker Engine, the compose plugin and [sysbox](https://github.com/nestybox/sysbox); ports 80 and 443 free (on Windows, in Git Bash or WSL). On a Mac, or on Windows without KVM, Purgatorium starts but no sandbox can be created: use a Linux virtual machine with Docker and sysbox.
+With Docker Desktop on Windows where KVM works (WSL 2 with nested virtualization), or on Linux with Docker Engine, the compose plugin and [sysbox](https://github.com/nestybox/sysbox); ports 80 and 443 free (on Windows, in Git Bash or WSL). On a Mac, or on Windows without KVM, Purgatorium starts but no sandbox can be created: use a Linux virtual machine with Docker and sysbox ([on Windows, step by step](https://csakaszamok.github.io/p9m/latest/windows-vm/)).
 
 ```bash
 mkdir p9m && cd p9m

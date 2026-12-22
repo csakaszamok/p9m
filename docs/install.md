@@ -18,6 +18,8 @@ less check-host.sh
 bash check-host.sh dev.example.com
 ```
 
+On Windows, read [Docker Desktop](#windows-docker-desktop-and-the-qemu-runtime), or [Windows without KVM](windows-vm.md), first.
+
 Then, on a Linux host with Docker Engine, the compose plugin (Compose 2.17 or newer) and [sysbox](https://github.com/nestybox/sysbox) 0.7.0 or newer (without it no sandbox can be created, unless you use the [Kata runtime](#kata-containers-the-microvm-runtime) instead):
 
 ```bash
@@ -85,7 +87,7 @@ A line for `/dev/kvm` means it works: with `DEFAULT_RUNTIME=auto` (the default) 
 - virtualization turned on in the machine's firmware (BIOS or UEFI: Intel VT-x or AMD-V);
 - nested virtualization in WSL 2, on by default on Windows 11 (`nestedVirtualization=true` under `[wsl2]` in `%UserProfile%\.wslconfig`; Windows 10 does not have it). After changing it, run `wsl --shutdown` and start Docker Desktop again.
 
-Without KVM, Purgatorium says so at start, in its log and on the runtime picker, and no sandbox can be created on Docker Desktop: the privileged `dind` runtime, which ran there, was removed. Run Purgatorium in a Linux virtual machine instead (VirtualBox, VMware, Hyper-V): install Docker Engine and sysbox in it and follow the Linux steps above. Sysbox needs no KVM.
+Without KVM, Purgatorium says so at start, in its log and on the runtime picker, and no sandbox can be created on Docker Desktop: the privileged `dind` runtime, which ran there, was removed. Run Purgatorium in a Linux virtual machine instead: [Windows without KVM](windows-vm.md) makes one with Multipass and a ready file, step by step. In a VM of your own (VirtualBox, VMware, Hyper-V), install Docker Engine and sysbox and follow the Linux steps above. Sysbox needs no KVM.
 
 An `.env` that sets `ALLOWED_RUNTIMES` itself (`sysbox,dind` on earlier Windows installs) keeps it: replace `dind` with `qemu` (`ALLOWED_RUNTIMES=sysbox,qemu`) and run `docker compose up -d`. A sandbox made with `dind` earlier keeps running as it is, privileged, and gets no more updates (Purgatorium names it in its log at start): its inner Docker's data does not move to `qemu`. To move its work to a new sandbox, [export its app](export-app.md) or archive it: a backup or a copy of a `dind` sandbox can only be restored into itself, not as a new sandbox.
 

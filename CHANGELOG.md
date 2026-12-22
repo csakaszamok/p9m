@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **Purgatorium on Windows without KVM, step by step.** Where Docker Desktop has no KVM (Windows 10, some Windows 11 machines) no sandbox can be created. A new page, [Windows without KVM](docs/windows-vm.md), makes an Ubuntu VM for it with Multipass: the release now has a cloud-init file, `windows-vm-cloud-init.yaml`, that puts Docker, sysbox and Purgatorium's files in it. All sandboxes share that VM's kernel, so it is for your own work, not for code from strangers. Not yet tried on a real Windows machine.
+
 ### Security
 
 - **A link to a project's `.p9m` folder is for the sandbox it was made for only.** The link of `/p9m:init` and `project_dir_link` held only the sandbox's name: when that sandbox was deleted and another user made one of the same name within the link's few minutes, the old link gave the new sandbox's Docker keys. It now answers `410` then, before any key is read. So does an approval, also the Claude desktop app's, whose sandbox was deleted before the confirmation code was typed in.

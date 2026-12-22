@@ -11,7 +11,7 @@ grep -q "^  \"version\": \"$v\"," package.json || { echo "package.json is not ve
 grep -q "^  \"version\": \"$v\"," server.json || { echo "server.json (MCP Registry) is not version $v" >&2; exit 1; }
 grep -q "^  \"version\": \"$v\"," plugins/p9m/.claude-plugin/plugin.json || { echo "plugins/p9m/.claude-plugin/plugin.json (Claude Code plugin) is not version $v" >&2; exit 1; }
 # The install commands download the files of this release, never of whatever is newest
-for f in README.md docs/install.md docs/upgrading.md setup.sh check-host.sh; do
+for f in README.md docs/install.md docs/upgrading.md docs/windows-vm.md setup.sh check-host.sh scripts/windows-vm/cloud-init.yaml; do
   links=$(grep -oE 'github\.com/csakaszamok/p9m/releases/(latest/download|download/[^/]+)/' "$f" | sort -u || true)
   [ "$links" = "github.com/csakaszamok/p9m/releases/download/v$v/" ] || { echo "$f: its install links do not all name v$v: ${links//$'\n'/ }" >&2; exit 1; }
 done

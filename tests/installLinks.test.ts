@@ -6,7 +6,7 @@ import path from 'node:path'
 
 // Install commands download the files of one given release, never of whatever is newest at that moment
 const root = path.join(__dirname, '..')
-const FILES = ['README.md', 'docs/install.md', 'docs/upgrading.md', 'setup.sh', 'check-host.sh']
+const FILES = ['README.md', 'docs/install.md', 'docs/upgrading.md', 'docs/windows-vm.md', 'setup.sh', 'check-host.sh', 'scripts/windows-vm/cloud-init.yaml']
 const version = (JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { version: string }).version
 const CHECKED = [...FILES, 'docker-compose.yml', 'package.json', 'server.json', 'plugins/p9m/.claude-plugin/plugin.json', 'scripts/check-release-version.sh']
 
@@ -14,7 +14,7 @@ describe('the install links', () => {
   it.each(FILES)("%s: this version's files, not the latest", file => {
     const text = fs.readFileSync(path.join(root, file), 'utf8')
     expect(text).not.toContain('releases/latest/download')
-    const named = [...text.matchAll(/releases\/download\/v([^/]+)\//g)].map(m => m[1])
+    const named = [...text.matchAll(/csakaszamok\/p9m\/releases\/download\/v([^/]+)\//g)].map(m => m[1])
     expect(named.length).toBeGreaterThan(0)
     expect(new Set(named)).toEqual(new Set([version]))
   })
