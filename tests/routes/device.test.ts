@@ -248,6 +248,15 @@ describe('POST /device/token', () => {
       }
     })
 
+    it('the sandbox another one by the time its key went in: 410, no token, the old one kept', async () => {
+      vi.mocked(addSandboxKey).mockImplementationOnce(async () => { box = { ...box!, created: '2026-12-22T10:01:00.000Z' }; return { added: true } })
+      const mine = createCreatorToken('alice@example.com')
+      const res = await open({ previous_token: mine.token, ssh_key: KEY })
+      expect(res.status).toBe(410)
+      expect(await res.json()).toEqual({ status: 'expired' })
+      expect(resolveToken(mine.token)!.creator).toEqual([])
+    })
+
     it('without the desktop\'s own token, or with another owner\'s, nothing is handed out', async () => {
       expect((await open({})).status).toBe(400)
       const plain = createToken('alice@example.com', 'laptop', '30d')

@@ -16,9 +16,9 @@ const BOXES = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-link-boxes-'))
 vi.stubEnv('SANDBOXES_DIR', BOXES)
 vi.stubEnv('PUBLIC_URL', 'https://p9m.example.com')
 /** Whose sandbox the list says it is */
-let listed = 'admin'
+let listed = 'admin', status = 'running'
 vi.mock('../../services/access', () => ({
-  getOwnedSandbox: vi.fn(async (_p: unknown, n: string) => { if (n === 'p9m-none') throw new Error('Sandbox not found'); return { name: n, owner: listed } }),
+  getOwnedSandbox: vi.fn(async (_p: unknown, n: string) => { if (n === 'p9m-none') throw new Error('Sandbox not found'); return { name: n, owner: listed, status } }),
 }))
 vi.mock('../../services/dockerAccess', () => ({
   dockerAccessState: vi.fn((n: string) => n === 'p9m-off' ? 'needs-certs' : 'ready'),
@@ -47,7 +47,7 @@ function which(name: string, owner: string, created = '2026-12-22T10:00:00.000Z'
   forgetSandboxDir()
   return whichSandbox(name)!
 }
-beforeEach(() => { listed = 'admin'; vi.mocked(readDockerKeys).mockClear(); which('p9m-shop', 'admin'); which('p9m-bad', 'admin') })
+beforeEach(() => { listed = 'admin'; status = 'running'; vi.mocked(readDockerKeys).mockClear(); which('p9m-shop', 'admin'); which('p9m-bad', 'admin') })
 const ask = (n: string) => post(new Request(`http://localhost/sandboxes/${n}/project-link`, { method: 'POST', headers: { Authorization: 'Bearer admin-secret' } }))
 const fetchDir = (url: string) => download(new Request(url.replace('https://p9m.example.com', 'http://localhost')))
 
@@ -157,10 +157,20 @@ describe('project_dir_link', () => {
     })
 
     it("a $ in the owner's address, which the file has as $$: the link works, awake (Docker's label) and in deep sleep (the file's)", async () => {
-      which('p9m-shop', 'an$n@example.com')
-      for (const owner of ['an$n@example.com', 'an$$n@example.com']) {
-        listed = owner
-        expect((await fetchDir((await (await ask('p9m-shop')).json()).url)).status).toBe(200)
+      for (const [owner, inFile] of [['an$n@example.com', 'an$$n@example.com'], ['an$$n@example.com', 'an$$$$n@example.com']]) {
+        expect(which('p9m-shop', owner).owner).toBe(inFile)
+        for ([listed, status] of [[owner, 'running'], [owner, 'exited'], [inFile, 'deep_sleep']]) {
+          expect((await fetchDir((await (await ask('p9m-shop')).json()).url)).status, `${listed} ${status}`).toBe(200)
+        }
+      }
+    })
+
+    it('owners that differ only in how many $ they have are never taken for each other', async () => {
+      const owners = ['ann@x.test', 'an$n@x.test', 'an$$n@x.test', 'an$$$n@x.test', 'an$$$$n@x.test']
+      for (const real of owners) for (const other of owners.filter(o => o !== real)) {
+        const asFile = which('p9m-shop', other).owner
+        which('p9m-shop', real)
+        for ([listed, status] of [[other, 'running'], [asFile, 'deep_sleep']]) expect((await ask('p9m-shop')).status, `${real}: ${listed} ${status}`).toBe(404)
       }
     })
 

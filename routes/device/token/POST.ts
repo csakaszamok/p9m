@@ -52,11 +52,15 @@ export default audited('POST device/token', async (req: Request): Promise<Respon
     const previous = previous_token ? resolveToken(previous_token) : null
     if (!previous?.creator || previous.owner !== r.owner) return Response.json({ error: "previous_token: the Claude desktop app's own token is needed (run its install line first)" }, { status: 400, headers })
     // Deleted since the approval, and the name may be another sandbox's: the token and the key are not for that one
-    if (!r.of || !stillTheOne(r.sandbox, r.of)) return gone()
+    const { sandbox, of } = r
+    const same = () => !!of && stillTheOne(sandbox, of)
+    if (!same()) return gone()
     if (ssh_key !== undefined) {
       const owner = sandboxOwner(r.sandbox)
       const added = owner ? await addSandboxKey(p, r.sandbox, owner, ssh_key) : { error: 'the sandbox has no owner' }
       if ('error' in added) return Response.json({ error: `ssh_key: ${added.error}` }, { status: 400, headers })
+      // That took a while
+      if (!same()) return gone()
     }
     const { token, info } = createCreatorToken(r.owner, new Date(), [...new Set([...previous.creator, r.sandbox])])
     addAuditDetail({ token_id: info.id })

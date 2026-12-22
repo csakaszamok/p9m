@@ -31,12 +31,14 @@ export function takeProjectLink(token: string, now = Date.now()): { sandbox: str
   return l.expires > now ? { sandbox: l.sandbox, of: l.of, withToken: l.withToken } : null
 }
 
-const plain = (owner: string) => owner.replace(/\$\$/g, '$')
-
-/** Which sandbox of this name the owner's is; null: it is another user's by now, or gone. Its owner is known with a $ as $$ or not: from Docker's label or from the file (in deep sleep) */
-export function sandboxOfOwner(sandbox: string, owner: string): WhichSandbox | null {
+/**
+ * Which sandbox of this name the owner's is; null: it is another user's by now, or gone. status: that of the listing the
+ * owner is from. In deep sleep it is the compose file's owner, where a $ is $$; else the label's, as it is. Told apart,
+ * not tried both ways: a$$b is one user's address, and another one's in the file.
+ */
+export function sandboxOfOwner(sandbox: string, owner: string, status: string): WhichSandbox | null {
   const is = whichSandbox(sandbox)
-  return is && plain(is.owner) === plain(owner) ? is : null
+  return is?.owner === (status === 'deep_sleep' ? owner : owner.replaceAll('$', '$$$$')) ? is : null
 }
 
 /** The sandbox of this name is still the one the link or the approval was made for */
