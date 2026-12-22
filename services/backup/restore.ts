@@ -118,6 +118,9 @@ export function readManifest(text: string | null): Manifest {
 /** A backup in the storage. volumes: by their suffix */
 interface Backup { manifest: Manifest; volumes: string[] }
 
+/** A live sandbox's owner is read from its compose file, with each $ as $$; so are manifests made in deep sleep before 0.25.1 */
+const plain = (owner: string) => owner.replaceAll('$$', '$')
+
 /** Everything about the backup that can be wrong, before anything is done. */
 async function look({ backupId, owner, entry }: FoundBackup, d: RestoreDeps, signal: AbortSignal): Promise<Backup> {
   await orAbort(d.restic.ready(), signal, 0)
@@ -125,7 +128,8 @@ async function look({ backupId, owner, entry }: FoundBackup, d: RestoreDeps, sig
   const there = snapshots.some(s => s.id === entry.id && s.host === backupId && (s.tags.includes('p9m:backup') || s.tags.includes('p9m:safety')))
   if (!there) throw new Error('This backup is no longer in the storage')
   const manifest = readManifest(await orAbort(d.restic.readConfig(entry.id, MANIFEST_FILE, signal), signal, 0))
-  if (manifest.backupId !== backupId || manifest.owner !== owner) throw new Error('This backup is of another sandbox')
+  // Two owners that differ only in that are not told apart here: the backup id, which is one sandbox's, does it
+  if (manifest.backupId !== backupId || plain(manifest.owner) !== plain(owner)) throw new Error('This backup is of another sandbox')
   return { manifest, volumes: await orAbort(d.restic.volumesIn(entry.id, signal), signal, 0) }
 }
 
