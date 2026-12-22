@@ -102,6 +102,9 @@ PROBE="echo started; cat $P/m/* 2>/dev/null; echo x > $P/m/written-\$NAME; trap 
 POLICY=no BOOT='' COPY='' NAME=''
 body() {
   local mode=$1 s src dst ro mounts='[]' m vol; shift
+  # start-vm.sh keeps the inner Docker's disk in the docker_data volume, and refuses to start when that folder is not
+  # there (the image has none): every sandbox mounts it (runtimes/qemu.yaml), so a booting container here does too
+  if [ "$RT" = qemu ] && [ -n "$BOOT" ] && [[ " $* " != *:/var/lib/docker* ]]; then set -- "$@" "@subt-vm-$NAME:/var/lib/docker"; fi
   for s in "$@"; do
     IFS=: read -r src dst ro <<<"$s"
     dst=$P$dst; [ "$ro" = ro ] && ro=true || ro=false
@@ -188,7 +191,7 @@ compose_file() { # the create request on stdin, as a compose file (JSON is YAML)
         + (if .VolumeOptions then {volume:{nocopy:true, subpath:.VolumeOptions.Subpath}} else {} end)]}
       + (if .Entrypoint then {entrypoint:(.Entrypoint | map(gsub("\\$"; "$$"))), network_mode:"none"} else {} end)
       + (if .HostConfig.Devices then {devices:["/dev/kvm"], mem_limit:"2g"} else {} end))},
-    volumes:{"subt-vol":{external:true},"subt-opt":{external:true}}}'
+    volumes:([.HostConfig.Mounts[] | select(.Type == "volume") | {key:.Source, value:{external:true}}] | from_entries)}'
 }
 reads() { [ "$(inside "$1" cat "$2" 2>/dev/null)" = "$3" ]; }
 refused_write() { # NAME PATH
@@ -213,6 +216,7 @@ if has 1; then
   inside api grep ' /t' /proc/self/mountinfo | sed 's/^/  mountinfo: /'
   echo "  as Docker names them:"; docker inspect -f '{{json .Mounts}}' subt-api | jq -c '.[]' | head -3 | sed 's/^/  /'
   gone api
+  NAME=compose; [ "$RT" != qemu ] || docker volume create subt-vm-compose >/dev/null
   body vol "${SIX[@]}" "${NESTED[@]}" | compose_file > "$W/compose.json"
   if o=$(timeout 90 docker compose -p subt-c -f "$W/compose.json" up -d 2>&1) && await 120 inside compose true; then
     part1_checks compose compose
@@ -494,17 +498,50 @@ if has 5; then
 fi
 
 # --- 6. sysbox-vm's overlays: the upper and work folders in a plain volume, where the executor cannot write --------------
+# Sysbox maps the ids of a container's volumes, but not of an overlay Docker mounts for it: there the container's root is
+# the first id of Sysbox's range, so the files below must have shifted owners (services/executor/systemBase.ts does that)
+over_case() { # NAME UPPER-FOLDERS'-PARENT: an overlay volume over $V/base/etc, used as a machine would; WHY is what failed
+  local n=$1 at=$2 o
+  WHY=''
+  docker volume create --opt type=overlay --opt device=overlay --opt "o=lowerdir=$V/base/etc,upperdir=$at/upper,workdir=$at/work" "subt-$n" >/dev/null || { WHY="no volume"; return 1; }
+  create "$n" vol "@subt-$n:/m" && start "$n" || { WHY="$(short)"; return 1; }
+  o=$(timeout 20 docker exec "subt-$n" sh -c 'cd /m && cat secret && stat -c "%u:%g" . secret && echo new > new && echo more >> secret && rm gone && echo done' 2>&1 | tr '\n' ' ')
+  WHY="inside: $o"
+  [ "$o" = "lower 0:0 0:0 done " ] || return 1
+  WHY="$WHY; on the host $(stat -c '%n %u:%g' "$at/upper/new" "$at/upper/secret" | sed "s,$at/,,g" | tr '\n' ' ')"
+  [ "$(stat -c '%u:%g' "$at/upper/new")" = "$SHIFT:$SHIFT" ] && [ -c "$at/upper/gone" ] && [ "$(cat "$V/base/etc/secret")" = lower ] || return 1
+  # A container made anew on the same volume
+  gone "$n"; create "$n" vol "@subt-$n:/m" && start "$n" || { WHY="made anew: $(short)"; return 1; }
+  o=$(timeout 20 docker exec "subt-$n" sh -c 'cd /m && cat new secret; ls' 2>&1 | tr '\n' ' ')
+  WHY="$WHY; made anew: $o"; [[ $o == "new lower more new secret "* && $o != *gone* ]]
+}
 if has 6; then
-  if [ "$RT" = runc ] || [ "$RT" = sysbox-runc ]; then
-    docker volume create subt-upper >/dev/null; u=$(docker volume inspect -f '{{.Mountpoint}}' subt-upper)
-    mkdir -p "$u/etc/upper" "$u/etc/work" "$V/base"; echo lower > "$V/base/f"
-    docker volume create --opt type=overlay --opt device=overlay --opt "o=lowerdir=$V/base,upperdir=$u/etc/upper,workdir=$u/etc/work" subt-over >/dev/null
-    if create over vol @subt-over:/m && start over; then
-      await 10 settled over 1; o=$(docker logs subt-over 2>&1 | tr '\n' ' ')
-      [[ $o == *lower* && -e $u/etc/upper/written-over && ! -e $V/base/written-over ]]; ok $? 6 "an overlay volume whose upper folder is in a plain volume" "$o; on the host $(ls -ln "$u/etc/upper" | tail -1)"
-    else ok 1 6 "an overlay volume whose upper folder is in a plain volume" "$(short)"; fi
-    gone over
-  else row INFO 6 "overlay volumes" "only sysbox-vm has them"; fi
+  SHIFT=${SHIFT:-}
+  case $RT in
+    runc) SHIFT=${SHIFT:-0} ;;
+    sysbox-runc) SHIFT=${SHIFT:-$(awk -F: '$1 == "sysbox" && $3 >= 65536 { print $2; exit }' /etc/subuid)} ;;
+  esac
+  if [ "$RT" != runc ] && [ "$RT" != sysbox-runc ]; then row INFO 6 "overlay volumes" "only sysbox-vm has them"
+  elif [ -z "$SHIFT" ]; then ok 1 6 "Sysbox's range in /etc/subuid" "none"
+  else
+    mkdir -p "$V/base/etc"; echo lower > "$V/base/etc/secret"; echo x > "$V/base/etc/gone"; chmod 600 "$V/base/etc/secret"
+    chown -R "$SHIFT:$SHIFT" "$V/base/etc"
+    if [ "$SHIFT" != 0 ]; then
+      mkdir -p "$W/plain/upper" "$W/plain/work"
+      over_case over-root "$W/plain" && o="works" || o="does not work"
+      row INFO 6 "upper folder owned by the host's root (ids not shifted)" "$o: $WHY"; gone over-root
+    fi
+    # As p9m has it today (prepareUppers): in the sandbox's folder
+    t=$V/u/over/system/etc; mkdir -p "$t"/{upper,work}; chown "$SHIFT:$SHIFT" "$t/upper"; chmod 700 "$V/u/over/system" "$t" "$t/work"
+    over_case over-today "$t"; ok $? 6 "today's: upper in the sandbox's folder, its owner Sysbox's first id ($SHIFT)" "$WHY"; gone over-today
+    # In a plain volume, made by a short helper under runc with the host's ids
+    docker volume create subt-upper >/dev/null; t0=${EPOCHREALTIME/./}
+    o=$(timeout 60 docker run --rm --name subt-helper --runtime runc --userns host --network none -v subt-upper:/s "$ALPINE" \
+      sh -c "mkdir -p /s/etc/upper /s/etc/work && chown $SHIFT:$SHIFT /s/etc/upper && chmod 700 /s/etc /s/etc/work" 2>&1); rc=$?
+    row INFO 6 "the helper that makes a plain volume's folders" "$(( (${EPOCHREALTIME/./} - t0) / 1000 )) ms $o"
+    if [ $rc = 0 ]; then over_case over-plain "$(docker volume inspect -f '{{.Mountpoint}}' subt-upper)/etc"; else WHY=$o; false; fi
+    ok $? 6 "upper in a plain volume, its owner Sysbox's first id ($SHIFT)" "$WHY"; gone over-plain
+  fi
 fi
 
 # --- 8. The sandbox's own image with its six mounts as subpaths ----------------------------------------------------------
