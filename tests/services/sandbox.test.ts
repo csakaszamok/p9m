@@ -36,6 +36,7 @@ vi.mock('../../services/compose', () => ({
 vi.mock('../../services/wake', () => ({
   primeSablierSession: vi.fn(async () => {}), cancelSablierPrime: vi.fn(async () => {}), sablierStopDone: vi.fn(),
   quietForHold: vi.fn(async () => {}), holdQuietEnded: vi.fn(), quietHolds: vi.fn(() => []),
+  findSandboxDirByHost: vi.fn(() => null),
 }))
 // As the real ones, told when they are called
 vi.mock('../../services/executor/busy', async orig => {
