@@ -233,13 +233,21 @@
   /** A control of the tab, the same over a redraw: its act and what it acts on (a dataset) */
   const controlKey = d => [d.egressAct, d.sandbox, d.host, d.port, d.mode, d.ping, d.names].map(x => x ?? '').join('|')
 
-  /** Does the refused line x cover the destination d: its host, name pattern or range, on its port (none: any) */
-  function refusedOver(x, d) {
-    if (x.port !== undefined && x.port !== null && Number(x.port) !== Number(d.port)) return false
-    const line = normal(x.host), host = normal(d.host)
+  /** Does the line's host (a name, *.name, an address or range) cover this one? */
+  function hostOver(of, dest) {
+    const line = normal(of), host = normal(dest)
     if (line.startsWith('*.')) return host.endsWith(line.slice(1))
     const ip = line.includes('/') ? ipv4(host) : null
     return line === host || (ip !== null && ipv4(line) !== null && inRange(ip, line))
+  }
+  const noPort = t => t.port === undefined || t.port === null
+  /** Does the refused line x cover the destination d, on its port (none: any)? */
+  const refusedOver = (x, d) => (noPort(x) || Number(x.port) === Number(d.port)) && hostOver(x.host, d.host)
+  /** Is d allowed already, by an entry or the base list while it is on? Without a port these are 80 and 443. */
+  function allowedAlready(v, d) {
+    const base = v.base_list.on ? v.base_list.entries.map(b => { const [host, port] = String(b).split(':'); return { host, port } }) : []
+    return [...v.entries.filter(e => !e.ping), ...base]
+      .some(e => (noPort(e) ? [80, 443].includes(Number(d.port)) : Number(e.port) === Number(d.port)) && hostOver(e.host, d.host))
   }
 
   /**
@@ -254,9 +262,11 @@
       if (seen.has(keyOf(d))) continue
       seen.add(keyOf(d))
       const t = { host: d.host, port: d.port }
-      // Allowed by an entry of its own meanwhile (one name under a refused *.name): it stays
-      const kept = v.entries.some(e => !e.ping && keyOf(e) === keyOf(d))
-      if (!kept && (v.refused ?? []).some(x => refusedOver(x, d))) refused.push(t)
+      const over = (v.refused ?? []).filter(x => refusedOver(x, d))
+      // Allowed meanwhile (one name under a refused *.name): it stays. Not one itself refused as private: an owner's
+      // entry never opened that, and an admin's here would
+      const isPrivateNow = over.some(x => x.needs === 'admin' && normal(x.host) === normal(d.host))
+      if (over.length && (isPrivateNow || !allowedAlready(v, d))) refused.push(t)
       else (!v.may.admin && (isPrivate(d.host) || needsAdmin.has(keyOf(d))) ? admin : allow).push(t)
     }
     return { allow, admin, refused }

@@ -230,6 +230,26 @@ describe('the Outgoing tab, as the spec sketches it', () => {
     expect(E.listDialog({ allow: [], admin: [], refused: [] })).not.toContain('refused by hand')
     expect(plain(E.listDialog({ allow: [], admin: [], refused: [to(HOSTILE_HOST)] }))).not.toContain(HOSTILE_HOST)
   })
+  it('Make these the allow list: a name allowed already stays under a wider refusal; one refused as private does not', () => {
+    const to = (host: string, port = 443) => ({ host, port, first: at(1), last: at(1), connections: 1, sent: 1, received: 1 })
+    const no = (host: string, over: Record<string, unknown> = {}) => ({ host, at: at(1), count: 0, needs: 'owner', ...over })
+    const plan = (over: Record<string, unknown>) => {
+      const p = E.listPlan(view({ mode: 'monitor', waiting: [], entries: [], base_list: { on: false, entries: [] }, ...over }))
+      return [p.allow, p.refused].map(l => l.map((t: { host: string; port: number }) => `${t.host}:${t.port}`))
+    }
+    // An owner's entry, then refused as private: allowing it would open what only an admin may, and forget the refusal
+    for (const may of [OWNER, ADMIN]) for (const refused of [no('db.corp.test', { port: 443, needs: 'admin' }), no('db.corp.test', { needs: 'admin' })]) {
+      expect(plan({ may, entries: [{ host: 'db.corp.test', port: 443, by_admin: false }], refused: [refused], destinations: [to('db.corp.test')] })).toEqual([[], ['db.corp.test:443']])
+    }
+    // An entry without a port is 80 and 443, no other; a wildcard entry covers the names under it, a ping entry none
+    const ads = { refused: [no('*.ads.test', { folded: 21 })] }
+    expect(plan({ ...ads, entries: [{ host: 'ok.ads.test', by_admin: false }], destinations: [to('ok.ads.test'), to('ok.ads.test', 80), to('ok.ads.test', 8443)] })).toEqual([['ok.ads.test:443', 'ok.ads.test:80'], ['ok.ads.test:8443']])
+    expect(plan({ ...ads, entries: [{ host: '*.cdn.ads.test', port: 443, by_admin: false }, { host: 'p.ads.test', ping: true, by_admin: true }], destinations: [to('a.cdn.ads.test'), to('p.ads.test')] })).toEqual([['a.cdn.ads.test:443'], ['p.ads.test:443']])
+    // The base list, while it is on
+    const base = { ...ads, destinations: [to('b.ads.test'), to('c.ads.test', 22), to('c.ads.test')] }
+    expect(plan({ ...base, base_list: { on: true, entries: ['b.ads.test', 'c.ads.test:22'] } })).toEqual([['b.ads.test:443', 'c.ads.test:22'], ['c.ads.test:443']])
+    expect(plan({ ...base, base_list: { on: false, entries: ['b.ads.test', 'c.ads.test:22'] } })[0]).toEqual([])
+  })
   it('the mode: a switch with words, Monitor only where it may be chosen', () => {
     const html = tab(view())
     expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*data-mode="block"[^>]*>Block<\/button>/)
