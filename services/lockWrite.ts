@@ -3,13 +3,14 @@ import path from 'path'
 import { LOCK_FILE, LockedError, lockOf, type Lock } from './lock'
 import { writeSandboxFileAtomic } from './sandboxFs'
 import { sandboxDir } from './sandboxPaths'
+import { WEB_READS } from './webUser'
 
 // A sandbox's lock.json, written: the executor's alone (lock.ts reads it)
 
 function write(name: string, lock: Lock): void {
   const dir = sandboxDir(name)
   if (!dir) throw new Error(`Sandbox not found: ${name}`)
-  writeSandboxFileAtomic(dir, LOCK_FILE, JSON.stringify(lock, null, 2), 0o600)
+  writeSandboxFileAtomic(dir, LOCK_FILE, JSON.stringify(lock, null, 2), WEB_READS)
 }
 
 /** Locks a sandbox. Locked already: an admin's lock takes the place of the owner's, never the other way (LockedError). */

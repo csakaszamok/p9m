@@ -56,6 +56,7 @@ import { markAsleepNow } from '../lockWrite'
 import { egressNet, egressPendingWhy, egressStatusSettled, forgetGateways, freeEgressIp } from '../egress/gateways'
 import { withGateway } from '../egress/compose'
 import { MOVE_FILE } from '../egress/state'
+import { letWebRead } from '../webUser'
 import { rangesStore } from '../egress/ranges'
 import { applyMode, writeState } from './egressFiles'
 import { envoyBeforeStart } from '../egress/beforeStart'
@@ -263,10 +264,12 @@ export const sandboxOps = {
     }
     const createdAt = new Date().toISOString()
 
-    // 0700: under Kata the guest writes the bound ssh-host-keys dir as host root and can chmod it, but not this
-    // parent, so a setuid file it plants there stays out of reach of unprivileged host users
+    // 0750 with the web's group (letWebRead), closed to others: under Kata the guest writes the bound ssh-host-keys dir
+    // as host root and can chmod it, but not this parent, so a setuid file it plants there stays out of reach of
+    // unprivileged host users
     fs.mkdirSync(path.dirname(dir), { recursive: true })
     fs.mkdirSync(dir, { mode: 0o700 })
+    try { letWebRead(dir) } catch (err) { console.warn(`[create] ${name}: its folder could not be given to the web's group: ${err instanceof Error ? err.message : err}`) }
     if (certs) {
       const serverCertsDir = `${dir}/certs/server`
       const clientCertsDir = `${dir}/certs/client`

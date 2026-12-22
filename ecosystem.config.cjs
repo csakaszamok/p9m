@@ -7,6 +7,9 @@ module.exports = {
       name: "api",
       script: "node_modules/.bin/tsx",
       args: "server.ts",
+      // Its output goes to the container's log; pm2 would also keep it in files without end, in memory now (/tmp)
+      out_file: "/dev/null",
+      error_file: "/dev/null",
     },
   ],
 };

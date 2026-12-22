@@ -10,6 +10,7 @@ import { imageKind, isDindSandbox, runtimeImages, runtimeLabelOf } from '../netw
 import { isRemoving } from '../removing'
 import { loadRuntime, type RuntimeEgress } from '../runtimeLoader'
 import { readSandboxFileIfAny, writeSandboxFileAtomic } from '../sandboxFs'
+import { WEB_READS } from '../webUser'
 import { listSandboxDirs, sandboxDir, sandboxesDir } from '../sandboxPaths'
 import { freeSubnet, subnetLock } from '../sandboxSubnet'
 import { keepLastPrune } from '../sleepPrune'
@@ -222,7 +223,7 @@ async function undo(name: string, dir: string, note: Note): Promise<boolean> {
     writeCompose(dir, note.compose)
     forgetGateways()
     putBack(dir, DAEMON, note.daemon, 0o644)
-    putBack(dir, EGRESS_FILE, note.egress, 0o600)
+    putBack(dir, EGRESS_FILE, note.egress, WEB_READS)
     if (note.was !== 'none') assertEnvoyFile(composePath)
     await takeDown(name, composePath, note.was)
     await bringUp(name, composePath, note.was)

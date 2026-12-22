@@ -48,6 +48,8 @@ import { notifySecret } from "./services/notifySecret";
 import { resourceDefaults } from "./services/resources";
 import { subnetPool } from "./services/subnetPool";
 import { startScriptSocket } from "./services/scriptSocket";
+import { unusable } from "./services/webData";
+import { sandboxesDir } from "./services/sandboxPaths";
 import { initExecutor, executor, serverWarnings } from "./services/executor/index";
 import { startExecutorDrain } from "./services/executor/drain";
 
@@ -223,6 +225,13 @@ if (configErrors.length) {
   for (const e of configErrors) console.error(`FATAL: ${e}`);
   console.error("FATAL: refusing to start — fix the settings above in .env, then docker compose up -d.");
   process.exit(1);
+}
+// What it writes and reads, tried before anything needs it (WEB_USER: without root, one closed folder stops it)
+const closed = unusable({ write: ["/app/data", process.env.TRAEFIK_DYNAMIC_DIR ?? "/app/traefik-dynamic"], read: ["/app/certs", sandboxesDir()] });
+if (closed.length) {
+  const root = process.getuid?.() === 0;
+  for (const c of closed) console.error(`${root ? "WARNING" : "FATAL"}: ${c}`);
+  if (!root) process.exit(1);
 }
 console.log(`[tls] HTTPS ${syncTlsConfig()} (certs/tls.crt + certs/tls.key)`);
 // The registry mounts the certificate and the healthcheck waits for it, so on a

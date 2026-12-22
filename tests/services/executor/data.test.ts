@@ -14,16 +14,31 @@ function data() {
 const quiet = () => {}
 
 describe("the executor's data", () => {
-  it('first start: copies all five, leaves the originals byte for byte, makes its folder 0700', () => {
+  it('first start: copies all five, leaves the originals byte for byte, makes its folder 0750 and the closed ones in it 0700', () => {
     const { from, to } = data()
     const before = MOVED_FILES.map(f => fs.readFileSync(path.join(from, f)))
     expect(moveExecutorData({ from, to, log: quiet }).copied).toEqual([...MOVED_FILES])
     expect(MOVED_FILES.map(f => fs.readFileSync(path.join(from, f)))).toEqual(before)
     expect(MOVED_FILES.map(f => fs.readFileSync(path.join(to, f)))).toEqual(before)
     if (process.platform !== 'win32') {
-      expect(fs.statSync(to).mode & 0o777).toBe(0o700)
+      expect(fs.statSync(to).mode & 0o777).toBe(0o750)
+      for (const d of ['audit', 'copies', 'exports']) expect(fs.statSync(path.join(to, d)).mode & 0o777, d).toBe(0o700)
       expect(fs.statSync(path.join(to, MOVED_FILES[0])).mode & 0o777).toBe(0o640)
     }
+  })
+
+  it.skipIf(process.getuid?.() !== 0)("the web's group reads the folder and what is copied into it, without root", () => {
+    const { from, to } = data()
+    moveExecutorData({ from, to, log: quiet })
+    expect(fs.statSync(to).gid).toBe(10001)
+    expect(fs.statSync(path.join(to, MOVED_FILES[0])).gid).toBe(10001)
+  })
+
+  it('audit/ left open by an earlier hand is closed again', () => {
+    const { from, to } = data()
+    fs.mkdirSync(path.join(to, 'audit'), { recursive: true, mode: 0o755 })
+    moveExecutorData({ from, to, log: quiet })
+    if (process.platform !== 'win32') expect(fs.statSync(path.join(to, 'audit')).mode & 0o777).toBe(0o700)
   })
 
   it('a second start copies nothing', () => {

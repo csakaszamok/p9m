@@ -8,7 +8,13 @@ export function tcpTlsCredentials(opts: { certDir?: string; dataDir?: string; do
   const dataDir = opts.dataDir ?? '/app/data'
   const domain = (opts.domain ?? appsDomain()).toLowerCase()
   if (fs.existsSync(`${certDir}/tls.crt`) && fs.existsSync(`${certDir}/tls.key`)) {
-    return { cert: fs.readFileSync(`${certDir}/tls.crt`, 'utf8'), key: fs.readFileSync(`${certDir}/tls.key`, 'utf8'), source: 'certs' }
+    try {
+      return { cert: fs.readFileSync(`${certDir}/tls.crt`, 'utf8'), key: fs.readFileSync(`${certDir}/tls.key`, 'utf8'), source: 'certs' }
+    } catch (err) {
+      // Renewed with a key only root reads, and the web is not root (WEB_USER): the rest of the web still starts
+      if (!['EACCES', 'EPERM'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err
+      console.error(`[tcp] certs/ has a certificate the web service may not read (${(err as Error).message}): the sandboxes' TCP and SSH addresses use a self-signed one until docker compose up -d makes it readable, then docker compose restart p9m`)
+    }
   }
   const certPath = `${dataDir}/tcp-tls.crt`, keyPath = `${dataDir}/tcp-tls.key`
   if (!fs.existsSync(certPath) || !fs.existsSync(keyPath)) {

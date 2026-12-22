@@ -5,6 +5,7 @@ import type { Duplex } from 'node:stream'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { runAuditCall } from '../audit/context'
+import { WEB_GID } from '../webUser'
 import { ExecutorError } from './errors'
 import type { Executor, OpName } from './ops'
 import type { Caller, ShellHandle } from './types'
@@ -246,7 +247,11 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
   const pipe = process.platform === 'win32' && o.path.startsWith('\\\\')
   if (!pipe) { try { fs.unlinkSync(o.path) } catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err } }
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(o.path, () => { server.off('error', reject); resolve() }) })
-  if (!pipe) fs.chmodSync(o.path, 0o660)
+  if (!pipe) {
+    // The web connects as root, or as its own user (WEB_USER) through this group
+    try { fs.chownSync(o.path, fs.statSync(o.path).uid, WEB_GID) } catch (err) { console.warn(`[executor] its socket could not be given to the web's group ${WEB_GID} (${err instanceof Error ? err.message : err}): only a web running as root reaches it`) }
+    fs.chmodSync(o.path, 0o660)
+  }
 
   return {
     async close() {

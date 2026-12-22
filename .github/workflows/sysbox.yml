@@ -15,6 +15,11 @@ on:
         description: 'One script in tests/ to run alone, e.g. backup.sh (empty: all of them, in four jobs)'
         type: string
         default: ''
+      web_user:
+        description: 'The web service without root (WEB_USER): split = in jobs 1 and 2, swapped = in jobs 3 and 4 (before a release), or on / off in all'
+        type: choice
+        options: [split, swapped, 'on', 'off']
+        default: split
   pull_request:
     types: [opened, synchronize, reopened, labeled]
 
@@ -109,9 +114,14 @@ jobs:
           docker build -q -t "$image" images/egress
 
       - name: Start the stack (DEFAULT_RUNTIME=sysbox)
+        env:
+          # Both settings pass every script: half of the jobs with each, the halves swapped by hand before a release
+          WEB_USER: ${{ (inputs.web_user == 'on' || (inputs.web_user == 'swapped' && matrix.shard > 2) || ((inputs.web_user || 'split') == 'split' && matrix.shard < 3)) && '10001:10001' || '0:0' }}
         run: |
+          echo "WEB_USER=$WEB_USER"
           cat > .env <<EOF
           ADMIN_TOKEN=$P9M_TOKEN
+          WEB_USER=$WEB_USER
           DEFAULT_RUNTIME=sysbox
           # partial-session.sh waits for the session watch, every 15 s here instead of the default
           DEEP_SLEEP_CHECK_INTERVAL=15s
@@ -270,6 +280,12 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'claude-code-container.sh'
         timeout-minutes: 30
         run: bash tests/claude-code-container.sh
+
+      # It switches WEB_USER in .env on, off and on again, and puts .env back at the end
+      - name: tests/web-user.sh (the web service without root, back to root and without again; an upgrade from root's files)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'web-user.sh'
+        timeout-minutes: 20
+        run: bash tests/web-user.sh
 
       - name: tests/seccomp.sh (a backup's container can keep a sandbox's Docker layers whole, and cannot mount)
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'seccomp.sh'

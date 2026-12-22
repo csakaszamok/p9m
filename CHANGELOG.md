@@ -10,6 +10,8 @@ Upgrading: download this release's `docker-compose.yml` (it adds the `p9m-execut
 
 - **The web service holds no Docker access any more.** A new service, `p9m-executor`, does everything Purgatorium does to Docker and to the sandboxes' folders, behind a Unix socket only the web reaches. It has no network and none of the web's secrets, checks every call again (who may do what, runtime, template, limits, host folders), and keeps its own audit log, whose events reach the Audit page. A break-in into the internet-facing web service no longer reaches the Docker socket or the host's files.
 
+- **The web service has fewer rights in its container, and can run without root.** Its root file system is read-only, it has two capabilities (`DAC_OVERRIDE`, `NET_BIND_SERVICE`) and no program in it can gain more. With `WEB_USER=10001:10001` in `.env` it runs without root and without any capability; a one-shot service, `p9m-web-data`, gives it its files before each start, and back with `WEB_USER=0:0`. The default stays `0:0` in this release and becomes `10001:10001` in the next one. A sandbox's folder is now `0750` with the group `10001` (it was `0700`). See [Security](docs/security.md#the-web-service).
+
 ### Changed
 
 - **The executor's files are in `data/executor`**, copied there from `data/` by the one-shot `p9m-executor-data` before the executor starts (the originals stay, for a rollback; the executor never mounts `data/`). The backup settings go to `p9m-executor` only.

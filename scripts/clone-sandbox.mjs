@@ -352,7 +352,9 @@ async function unpack(id, newName, opts) {
   const targetDir = dirOf(target)
   if (egress && targetDir) {
     const file = path.join(targetDir, 'egress.json'), tmp = `${file}.${process.pid}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(egress, null, 2), { mode: 0o600 })
+    fs.writeFileSync(tmp, JSON.stringify(egress, null, 2), { mode: 0o640 })
+    // The web reads it, as the group it runs with (services/webUser.ts); refused on a file system without owners
+    try { fs.chownSync(tmp, fs.statSync(tmp).uid, 10001) } catch { /* the web runs as root there, or sees every file */ }
     fs.renameSync(tmp, file)
     console.log(`Its outgoing rules: ${egress.mode}, ${egress.entries.length} allowed entr${egress.entries.length === 1 ? 'y' : 'ies'} (an admin's are not copied)`)
   }

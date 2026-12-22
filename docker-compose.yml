@@ -15,6 +15,16 @@ services:
       # Direct plain-HTTP API port (scripts, local dev): on this machine only. P9M_API_BIND=0.0.0.0 opens it
       # to every network, without TLS; everyone else goes through Traefik (PUBLIC_URL)
       - "${P9M_API_BIND:-127.0.0.1}:8081:3000"
+    # Who it runs as: root with two capabilities, or no root at all with WEB_USER=10001:10001 (services/webUser.ts). The
+    # rest holds either way: nothing but its mounts can be written, no program gives it more rights
+    user: "${WEB_USER:-0:0}"
+    read_only: true
+    # pm2's and tsx's own files
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    # Only root has them in effect: its files whatever their owner, and port 53 (the gateways' DNS)
+    cap_add: [DAC_OVERRIDE, NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
     # No Docker access, and the sandbox folders read-only: Docker and every change to a sandbox go through
     # p9m-executor (its socket below; docs/security.md)
     volumes:
@@ -30,6 +40,9 @@ services:
     environment:
       # NOTE: Do NOT set TOKEN here — the base image's global TOKEN gate would block the UI and sign-in.
       # Per-route auth is handled by ADMIN_TOKEN in services/auth.ts instead.
+      # /tmp is the only place of its own it can write
+      HOME: /tmp
+      PM2_HOME: /tmp/.pm2
       # No default: setup.sh writes a random one into .env
       ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN is not set in .env - run ./setup.sh, it fills in a random one}
       DEFAULT_RUNTIME: ${DEFAULT_RUNTIME:-auto}
@@ -145,6 +158,9 @@ services:
     depends_on:
       p9m-executor:
         condition: service_healthy
+      # Its files belong to who it runs as (a WEB_USER it does not know stops the start here)
+      p9m-web-data:
+        condition: service_completed_successfully
     labels:
       traefik.enable: "true"
       # The UI, and the users' address (USER_HOST, sbx.<HOST_DOMAIN> when empty)
@@ -180,6 +196,29 @@ services:
       timeout: 2s
       retries: 30
       start_period: 5s
+
+  # One-shot, on every up, before p9m: data/ (without data/executor), dynamic/ and the scripts' socket folder belong to
+  # WEB_USER, and it can read certs/ (services/webData.ts). Changes only what is not so yet, both ways
+  p9m-web-data:
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.23.9}
+    entrypoint: ["node_modules/.bin/tsx", "services/webDataRun.ts"]
+    volumes:
+      - ./data:/app/data
+      # Never the executor's files, whatever the web puts in data/
+      - ./data/executor:/app/data/executor:ro
+      - ./dynamic:/app/traefik-dynamic
+      - ./certs:/app/certs
+      - p9m_web:/run/p9m-web
+    environment:
+      WEB_USER: ${WEB_USER:-0:0}
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    logging: *logging
 
   # Docker, compose and the sandbox folders: what Purgatorium does to the host, behind one Unix socket only the web
   # service mounts. Every call is checked again here (who may do what, which runtime, template, limits and folders),

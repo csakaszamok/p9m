@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { readSandboxFileIfAny, writeSandboxFileAtomic } from '../sandboxFs'
 import { sandboxDir } from '../sandboxPaths'
+import { WEB_READS } from '../webUser'
 import { carefulRanges } from '../egress/decide'
 import { envoyConfig } from '../egress/envoyConfig'
 import { clearEnvoyPlace, ENVOY_FILE, GATEWAY_SERVICE } from '../egress/envoyFile'
@@ -16,7 +17,7 @@ export function writeState(name: string, s: EgressState, now = Date.now()): void
   if (!dir) throw new Error(`Sandbox not found: ${name}`)
   const state = checked(s)
   state.entries = state.entries.filter(e => e.until === undefined || Date.parse(e.until) > now)
-  writeSandboxFileAtomic(dir, EGRESS_FILE, JSON.stringify(state, null, 2), 0o600)
+  writeSandboxFileAtomic(dir, EGRESS_FILE, JSON.stringify(state, null, 2), WEB_READS)
   forgetState(name)
 }
 

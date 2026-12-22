@@ -2,6 +2,8 @@ import { startAudit } from '../audit/index'
 import { backupWarnings } from '../backup/config'
 import { persistedRangesStore, useRangesStore } from '../egress/ranges'
 import { filesMaxUpload } from '../sandboxFiles'
+import { sandboxesDir } from '../sandboxPaths'
+import { letWebReadAll } from '../webUser'
 import { recordCall, startExecutorAudit } from './audit'
 import { startExecutorBackground } from './background'
 import { checked } from './checks'
@@ -47,6 +49,8 @@ export async function startExecutor(o: { path?: string; background?: boolean } =
       return out
     },
   }
+  // Before the web can ask or read anything: a lock or a hold it cannot read counts as one
+  letWebReadAll(sandboxesDir())
   const at = o.path ?? socketPath()
   const server = await startExecutorServer({ path: at, exec: checked(createInProcessExecutor(ops)), onCall: recordCall, maxUpload: filesMaxUpload() })
   console.log(`[executor] listening on ${at}`)
