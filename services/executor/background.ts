@@ -2,7 +2,8 @@ import { recoverBackups } from '../backup/run'
 import { moveExecutorData } from './data'
 import { startBackupScheduler } from '../backup/scheduler'
 import { KVM_UNCHECKED, runtimeAllowed } from '../allowedRuntimes'
-import { dockerRulesWarning, leftoverDindWarning } from '../dockerWarnings'
+import { ownMountSource } from '../docker'
+import { dockerRulesWarning, leftoverDindWarning, mountRootWarnings } from '../dockerWarnings'
 import { startDiskSampler } from '../diskSampler'
 import { migrateEgress } from '../egress/migration'
 import { hostInfo } from '../hostInfo'
@@ -79,6 +80,8 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown>; copy
   void projectContainers().then(containers => { for (const warning of [directSocketWarning(containers), ownSocketWarning(containers)]) if (warning) console.warn(warning) })
   // The filter is told to let everything through
   { const rules = dockerRulesWarning(process.env); if (rules) console.warn(rules) }
+  // A root for host mounts that opens the sandboxes' folder or Purgatorium's own
+  void mountRootWarnings(process.env, ownMountSource).then(warnings => { for (const w of warnings) console.warn(w) })
   // Sandboxes made with the removed dind runtime keep running, privileged: name them
   { const left = leftoverDindWarning(leftoverDindSandboxes()); if (left) console.warn(left) }
   sayRuntime()

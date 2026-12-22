@@ -554,10 +554,12 @@ describe('p9m rules: a sandbox mounts its own files, by name', () => {
     const real = fakeHost()
     expect(await both('/var/lib/docker/shared', '/mnt/shared', false, SANDBOX_LABELS, real)).toBe('passed')
     for (const p of ['/usr/bin/sysbox-runc', '/srv/backups', '/srv/p9m/backup/ssh', '/etc/subuid']) expect(await both(p, '/x', true, SANDBOX_LABELS, real), p).toBe('bind')
-    // A root that holds the sandboxes folder does not open what is in it
+    // A root that holds the sandboxes folder opens no single path in it. The folder whole, or one above it, still passes:
+    // existing mounts would stop otherwise (the executor warns at its start, mountRootWarnings)
     const wide = fakeHost({ mountRoots: ['/srv'] })
     expect(await both(`${S}/admin/p9m-Y/inner`, '/x', true, SANDBOX_LABELS, wide)).toBe('bind')
     expect(await both('/srv/shared', '/x', false, SANDBOX_LABELS, wide)).toBe('passed')
+    for (const p of [S, '/srv/p9m']) expect(await both(p, '/x', true, SANDBOX_LABELS, wide), p).toBe('passed')
   })
 })
 

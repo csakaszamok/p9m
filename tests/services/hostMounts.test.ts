@@ -5,7 +5,7 @@ import path from 'path'
 import yaml from 'js-yaml'
 import {
   MOUNTS_LABEL, SYSTEM_DIRS, guestRootOf, hostMountRoots, parseHostMountRoots, cleanPath, underRoot, ownTargets,
-  validateMount, readMounts, withMounts, mountsOf, MountError, type HostMount,
+  hostSandboxesOf, validateMount, readMounts, withMounts, mountsOf, MountError, type HostMount,
 } from '../../services/hostMounts'
 import { setMounts, type MountDeps } from '../../services/executor/settings'
 import { withUsersDir, mountedUsersDir } from '../../services/pathMigration'
@@ -58,6 +58,26 @@ describe('ownTargets', () => {
     for (const t of ['/var/lib/docker', '/opt', '/root', '/home', '/srv', '/certs/server', '/inner', '/etc/docker/daemon.json']) expect(own).toContain(t)
     const mounted = withMounts(compose(), [{ host: '/srv/shared', target: '/mnt/shared', readonly: false }])
     expect(ownTargets(mounted)).not.toContain('/mnt/shared')
+  })
+})
+
+describe('a folder of the sandboxes', () => {
+  const wide = (text = compose()) => ({ roots: ['/data', '/opt'], existing: [], own: ownTargets(text), sandboxes: hostSandboxesOf(text) })
+  it('is told from the compose file of any runtime', () => {
+    for (const file of fs.readdirSync('runtimes').filter(f => f.endsWith('.yaml'))) {
+      const doc = yaml.load(fs.readFileSync(path.join('runtimes', file), 'utf8')) as { docker_compose: unknown }
+      const text = (dir: string) => yaml.dump(doc.docker_compose, { lineWidth: -1 }).split('${sandbox_dir}').join(dir)
+      expect(hostSandboxesOf(text(`${HOST}/p9m-shop`)), file).toBe('/data/p9m/opt/sandboxes')
+      expect(hostSandboxesOf(text('C:/p9m/opt/sandboxes/admin/p9m-shop')), file).toBe('C:/p9m/opt/sandboxes')
+    }
+    expect(hostSandboxesOf('services: {}')).toBeNull()
+    // The admin's own mount of a file so named does not count
+    expect(hostSandboxesOf(withMounts('services: { sandbox: {} }', [{ host: '/a/b/c/instance-name', target: '/x', readonly: true }]))).toBeNull()
+  })
+  it('is refused under a wide root, with the reason', () => {
+    for (const host of [`${HOST}/p9m-other/certs`, HOST, `${HOST}/p9m-shop/inner`]) expect(validateMount({ host, target: '/mnt/x' }, wide()), host).toMatch(/sandboxes' own files/)
+    expect(validateMount({ host: '/data/p9m/opt/sandboxes2/x', target: '/mnt/x' }, wide())).toMatchObject({ host: '/data/p9m/opt/sandboxes2/x' })
+    expect(validateMount({ host: '/data/shared' }, wide())).toMatchObject({ host: '/data/shared' })
   })
 })
 

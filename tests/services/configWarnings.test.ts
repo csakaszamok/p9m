@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { mountRootWarnings } from '../../services/dockerWarnings'
 import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings, egressEngineWarning, egressNetMovedWarnings, hostAddressesWarning } from '../../services/configWarnings'
 
 describe('backups', () => {
@@ -126,6 +127,40 @@ describe('hostMountWarnings', () => {
     const w = hostMountWarnings({ HOST_MOUNT_ROOTS: 'srv/shared,/a/../b,/' })
     expect(w.some(l => l.includes('srv/shared') && l.includes('/a/../b'))).toBe(true)
     expect(w.some(l => l.includes('whole host'))).toBe(true)
+  })
+})
+
+describe('mountRootWarnings: a root that holds the sandboxes or Purgatorium itself', () => {
+  // As docker-compose.yml mounts them into the executor
+  const at = (own = '/opt/p9m') => async (destination: string): Promise<string | null> => ({ '/opt/sandboxes': `${own}/opt/sandboxes`, '/app/data/executor': `${own}/data/executor` } as Record<string, string>)[destination] ?? null
+  const warn = (roots: string, more: NodeJS.ProcessEnv = {}, source = at()) => mountRootWarnings({ HOST_MOUNT_ROOTS: roots, ...more }, source)
+
+  it('nothing for folders elsewhere, below the sandboxes folder, or with a like name', async () => {
+    expect(await mountRootWarnings({}, at())).toEqual([])
+    expect(await warn('/srv/shared,/opt/p9m2,/opt/p9m/shared,/opt/p9m/opt/sandboxes/admin')).toEqual([])
+  })
+  it('names each such root and what it opens', async () => {
+    const [all, ...rest] = await warn('/srv/shared,/opt')
+    expect(rest).toEqual([])
+    expect(all).toContain('HOST_MOUNT_ROOTS: /opt ')
+    expect(all).toContain('every sandbox\'s files and keys')
+    expect(all).toContain('.env')
+    expect(await warn('/opt/p9m')).toHaveLength(1)
+    const [only] = await warn('/opt/p9m/opt/sandboxes/')
+    expect(only).toContain('every sandbox\'s files and keys')
+    expect(only).not.toContain('.env')
+    const [data] = await warn('/opt/p9m/data')
+    expect(data).toContain('Purgatorium\'s own data')
+    expect(data).not.toContain('.env')
+    expect(await warn('/opt/p9m,/opt/p9m/data')).toHaveLength(2)
+  })
+  it('HOST_SANDBOXES_DIR says where the sandboxes are; an old docker-compose.yml mounts data whole', async () => {
+    expect((await warn('/big', { HOST_SANDBOXES_DIR: '/big/sandboxes/' }))[0]).toContain('every sandbox\'s files and keys')
+    expect((await warn('/x/data', {}, async d => (d === '/app/data' ? '/x/data' : null)))[0]).toContain('Purgatorium\'s own data')
+  })
+  it('/ has its own warning, and nothing is said when Docker does not tell', async () => {
+    expect(await warn('/')).toEqual([])
+    expect(await warn('/opt', {}, async () => null)).toEqual([])
   })
 })
 

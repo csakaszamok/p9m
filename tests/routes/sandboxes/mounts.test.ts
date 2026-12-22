@@ -68,6 +68,15 @@ describe('/sandboxes/<name>/mounts', () => {
     expect((await (await get(req('GET', 'p9m-a1', 'admin-secret'))).json()).mounts).toHaveLength(2)
   })
 
+  it('a folder in the sandboxes folder is refused, whatever the roots, and nothing is recreated', async () => {
+    vi.stubEnv('HOST_MOUNT_ROOTS', '/h')
+    fs.writeFileSync(`${dir}/p9m-a1/docker-compose.yml`, COMPOSE.replace('/h/p9m-a1/certs:/certs', '/h/sandboxes/alice/p9m-a1/instance-name:/etc/instance/name:ro'))
+    const res = await post(req('POST', 'p9m-a1', 'admin-secret', { host: '/h/sandboxes/bob/p9m-b1/certs' }))
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toMatch(/sandboxes' own files/)
+    expect(recreate).not.toHaveBeenCalled()
+  })
+
   it('the admin removes one by its target; an unknown target is a 404', async () => {
     await post(req('POST', 'p9m-a1', 'admin-secret', { host: '/srv/shared' }))
     await post(req('POST', 'p9m-a1', 'admin-secret', { host: '/data/projects' }))

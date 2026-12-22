@@ -1,5 +1,7 @@
 // Start-up warnings about Docker, which the executor logs (background.ts): nothing of the web's in here
+import path from 'node:path'
 import { modeOf } from './dockerFilter/p9mProxy'
+import { hostMountRoots, underRoot } from './hostMounts'
 
 /** DOCKER_RULES=report or off: docker-filter lets through everything Purgatorium asks Docker. Null: enforced. */
 export function dockerRulesWarning(env: NodeJS.ProcessEnv = process.env): string | null {
@@ -7,6 +9,27 @@ export function dockerRulesWarning(env: NodeJS.ProcessEnv = process.env): string
   if (mode === 'enforce') return null
   const what = mode === 'report' ? 'refuses nothing Purgatorium asks Docker, it only logs what it would refuse' : 'checks nothing Purgatorium asks Docker'
   return `[security] WARNING: DOCKER_RULES=${mode}: docker-filter ${what} (a break-in into Purgatorium gives the host). Set DOCKER_RULES=enforce (or remove the line) once you no longer need it.`
+}
+
+/**
+ * A HOST_MOUNT_ROOTS folder that is, or holds, the sandboxes folder or Purgatorium's own: mounted whole, it gives a
+ * sandbox's owner what is in it, and docker-filter lets that through. / has its own warning (hostMountWarnings).
+ * ownMount: the host path of a mount of Purgatorium's own container; null: Docker did not tell.
+ */
+export async function mountRootWarnings(env: NodeJS.ProcessEnv, ownMount: (destination: string) => Promise<string | null>): Promise<string[]> {
+  const roots = hostMountRoots(env).filter(r => r !== '/')
+  if (!roots.length) return []
+  const sandboxes = env.HOST_SANDBOXES_DIR?.replace(/\\/g, '/').replace(/\/$/, '') || await ownMount('/opt/sandboxes')
+  // The executor has only its own part of data/; Purgatorium with an old docker-compose.yml has it whole
+  const executorData = await ownMount('/app/data/executor')
+  const data = executorData ? path.posix.dirname(executorData) : await ownMount('/app/data')
+  const places: [string | null, string][] = [
+    [sandboxes, "every sandbox's files and keys"], [data, "Purgatorium's own data"], [data && path.posix.dirname(data), "Purgatorium's .env with its secrets"],
+  ]
+  return roots.flatMap(root => {
+    const opens = places.filter(([place]) => place && underRoot(place, [root])).map(([, what]) => what)
+    return opens.length ? [`[security] WARNING: HOST_MOUNT_ROOTS: ${root} holds ${opens.join(', ')}: mounted whole into a sandbox, it gives them to the sandbox's owner. Name narrower folders.`] : []
+  })
 }
 
 /** Sandboxes made with the removed dind runtime: they keep running from their own compose file, privileged. Null: none. */
