@@ -32,7 +32,8 @@ concurrency:
 
 env:
   HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}
-  SYSBOX_VERSION: 0.7.1
+  SYSBOX_VERSION: 0.7.2
+  SYSBOX_SHA256: 50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9
   P9M_TOKEN: abc123
 
 # Read-only GITHUB_TOKEN: these jobs only check out and test
@@ -79,6 +80,7 @@ jobs:
           # From GitHub: downloads.nestybox.com redirects there now, where the file has no "-0" in its name
           deb="sysbox-ce_${SYSBOX_VERSION}.linux_amd64.deb"
           wget -q "https://github.com/nestybox/sysbox/releases/download/v${SYSBOX_VERSION}/$deb"
+          echo "$SYSBOX_SHA256  $deb" | sha256sum -c -
           # The installer restarts dockerd and refuses to while containers run
           docker rm -f $(docker ps -aq) 2>/dev/null || true
           sudo apt-get update -q
