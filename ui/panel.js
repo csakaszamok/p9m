@@ -443,6 +443,13 @@
     ]) + (s.disk?.over ? '<p class="warn">⚠ Over its disk limit: clean up unused images and volumes in the sandbox (<code>docker system prune</code>). Nothing is stopped.</p>' : '')
   }
 
+  /** After an unmount: the others that went with it (the answer's also_removed); '' for none */
+  function alsoUnmounted(gone) {
+    if (!gone || !gone.length) return ''
+    const [they, them] = gone.length === 1 ? ['it is', 'it'] : ['they are', 'them']
+    return `Unmounted too, since ${they} no longer allowed (Purgatorium's or Docker's own files are in ${them}): ${gone.map(m => `${m.host} on ${m.target}`).join(', ')}.`
+  }
+
   /**
    * Host folders mounted into the sandbox (HOST_MOUNT_ROOTS): the admin adds and removes them (s.host_mount_roots
    * set: the feature is on), the owner sees them, read-only, when there are any.
@@ -969,7 +976,7 @@
     usage: undefined, claude_login: s.claude_login?.stored })
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { clicksAway, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, TCP_WARNING, backupsSection, backupsOverview, backupMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  const api = { alsoUnmounted, clicksAway, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, TCP_WARNING, backupsSection, backupsOverview, backupMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

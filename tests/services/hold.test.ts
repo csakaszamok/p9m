@@ -32,6 +32,7 @@ vi.mock('../../services/project', async orig => ({
 }))
 // A create (a restore job's): no egress firewall here
 vi.mock('../../services/egress/gateways', async orig => ({ ...(await orig<typeof import('../../services/egress/gateways')>()), egressStatusSettled: vi.fn(async () => 'off') }))
+vi.mock('../../services/executor/ownFolders', () => ({ ownFolders: async () => [], assertMountsAllowed: async () => {} }))
 vi.mock('../../services/sysboxVersion', async orig => ({ ...(await orig<typeof import('../../services/sysboxVersion')>()), sysboxVersion: async () => null }))
 vi.mock('../../services/kataVersion', async orig => ({ ...(await orig<typeof import('../../services/kataVersion')>()), kataVersion: async () => null }))
 // Requests through Traefik (the Sablier session probes): frps answers, so the first one is enough

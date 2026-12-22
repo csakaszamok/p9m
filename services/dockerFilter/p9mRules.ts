@@ -11,9 +11,10 @@
  */
 import { DROPPED_READ, EGRESS_IMAGE, gatewayCommand } from '../egress/image'
 import { CLONE_IMAGE, helperImageAllowed, OWN_IMAGE_KINDS, pullAllowed, RESTIC_IMAGE, sandboxImageAllowed } from './images'
+import { hostPath, ownFolderHit, type OwnFolder } from './ownFolders'
 import { isHelperCommand, isHelperEnv, isHelperTarget, REPOSITORY_FOLDER, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
-export { CLONE_IMAGE, DROPPED_READ, gatewayCommand, RESTIC_IMAGE }
+export { CLONE_IMAGE, DROPPED_READ, gatewayCommand, hostPath, RESTIC_IMAGE }
 
 /** A refusal: the rule that said no and the field (or call) it was about. Never holds a value. */
 export class Refused extends Error {
@@ -34,6 +35,8 @@ export interface Host {
   sandboxPath(hostPath: string, hostSandboxesDir: string, mustExist?: boolean): 'ok' | 'symlink' | 'unreadable' | 'missing'
   /** HOST_MOUNT_ROOTS, cleaned; never "/". */
   mountRoots: string[]
+  /** The host folders with Purgatorium's own files (ownFolders.ts), none of which a mount root opens. */
+  ownFolders(): Promise<OwnFolder[]>
   /** BACKUP_REPOSITORY when it is a folder on the host. */
   backupFolder: string | null
   /** The host's path of ./backup/ssh; null when it cannot be told. */
@@ -88,19 +91,6 @@ const isEmpty = (v: unknown): boolean =>
 
 const inside = (p: string, dir: string) => p.startsWith(`${dir}/`)
 const atOrInside = (p: string, dir: string) => p === dir || inside(p, dir)
-
-/** A host path as text: forward slashes, no trailing slash, a lower-case drive letter. Null: "..", ".", an empty part. */
-export function hostPath(raw: unknown): string | null {
-  if (typeof raw !== 'string' || /[\x00-\x1f\x7f]/.test(raw)) return null
-  let p = raw.replace(/\\/g, '/')
-  const drive = /^[A-Za-z]:\//.test(p)
-  if (!drive && !p.startsWith('/')) return null
-  if (drive) p = p[0].toLowerCase() + p.slice(1)
-  if (p.length > 1) p = p.replace(/\/$/, '')
-  const parts = p.split('/').slice(1)
-  if (p !== '/' && parts.some(part => part === '' || part === '.' || part === '..')) return null
-  return p
-}
 
 /** `source:target[:options]` of HostConfig.Binds; the source may be a Windows drive path (C:/x or C:\x). */
 export function parseBind(bind: unknown): { source: string; target: string; options: string[] } | null {
@@ -448,10 +438,19 @@ function ownFolder(labels: Labels, host: Host): string | null {
   return parts.length <= 2 && parts[parts.length - 1] === labels[PROJECT] && parts[0] !== BASES_DIR ? dir : null
 }
 
+/** What a sandbox's owner or the admin reads when its container cannot be made: what to do is in it */
+export const OWN_FOLDER_RULE = "a host folder with Purgatorium's or Docker's own files, unmount it on the sandbox's Resources tab"
+
+/** The admin's host mounts (services/hostMounts.ts): at or under a root, but never Purgatorium's own folders */
+async function mayMountHost(p: string, host: Host, at: string): Promise<boolean> {
+  if (!host.mountRoots.some(root => atOrInside(p, root)) || await host.hostSandboxesDir() === null) return false
+  if (ownFolderHit(p, await host.ownFolders())) throw new Refused(OWN_FOLDER_RULE, at)
+  return true
+}
+
 /** below: the path under the sandboxes folder; null: it is not there */
-function sandboxMayBind(labels: Labels, p: string, below: string | null, readOnly: boolean, target: unknown, host: Host): boolean {
-  // The admin's host mounts (services/hostMounts.ts)
-  if (below === null) return host.mountRoots.some(root => atOrInside(p, root))
+async function sandboxMayBind(labels: Labels, p: string, below: string | null, readOnly: boolean, target: unknown, host: Host, at: string): Promise<boolean> {
+  if (below === null) return mayMountHost(p, host, at)
   const own = ownFolder(labels, host)
   if (own === null || !inside(below, own)) return false
   const name = below.slice(own.length + 1)
@@ -467,7 +466,7 @@ const SANDBOX_FOLDER = /^[^/]+\/[\w-]+$/
 const UPPER_FOLDER = /^[^/]+\/[\w-]+\/system\/([a-z]{1,16})\/upper$/
 
 /** The host folders of each kind; one that is not here has none */
-async function helperMayBind(helper: string, p: string, below: string | null, readOnly: boolean, target: unknown, host: Host): Promise<boolean> {
+async function helperMayBind(helper: string, p: string, below: string | null, readOnly: boolean, target: unknown, host: Host, at: string): Promise<boolean> {
   const upper = below === null ? undefined : UPPER_FOLDER.exec(below)?.[1]
   switch (helper) {
     case 'restic':
@@ -478,7 +477,7 @@ async function helperMayBind(helper: string, p: string, below: string | null, re
       return upper !== undefined && target === `/data/system_${upper}`
     case 'disk-usage': return readOnly && upper !== undefined
     case 'system-base': return below !== null && inside(below, BASES_DIR) && BASE_TMP.test(below.slice(BASES_DIR.length + 1))
-    case 'mount-options': return readOnly && below === null && host.mountRoots.some(root => atOrInside(p, root))
+    case 'mount-options': return readOnly && below === null && mayMountHost(p, host, at)
     // It is the program: only an installed runtime
     case 'kata-version': case 'sysbox-version': return readOnly && (await host.runtimeBinaries()).includes(p)
     case 'subid': return readOnly && typeof target === 'string' && has(SUBID_FILES, target) && SUBID_FILES[target] === p
@@ -499,8 +498,8 @@ async function allowedBind(source: unknown, readOnly: boolean, host: Host, at: s
   const below = sandboxes && inside(p, sandboxes) ? p.slice(sandboxes.length + 1) : null
   if (sandboxes && below !== null) noLink(p, sandboxes, host, at)
   const may = who.kind === 'sandbox'
-    ? sandboxMayBind(who.labels, p, below, readOnly, who.target, host)
-    : await helperMayBind(who.helper, p, below, readOnly, who.target, host)
+    ? await sandboxMayBind(who.labels, p, below, readOnly, who.target, host, at)
+    : await helperMayBind(who.helper, p, below, readOnly, who.target, host, at)
   if (!may) throw new Refused('bind', at)
 }
 

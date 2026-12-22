@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { mountRootWarnings } from '../../services/dockerWarnings'
+import { refusedMountWarnings } from '../../services/dockerWarnings'
 import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings, egressEngineWarning, egressNetMovedWarnings, hostAddressesWarning } from '../../services/configWarnings'
 
 describe('backups', () => {
@@ -128,44 +128,22 @@ describe('hostMountWarnings', () => {
     expect(w.some(l => l.includes('srv/shared') && l.includes('/a/../b'))).toBe(true)
     const all = w.find(l => l.includes('includes /:'))
     expect(all).toContain('DOCKER_RULES=enforce (the default) docker-filter does not count it, and refuses a mount that no other entry covers')
-    expect(all).toContain('with report or off the admin can mount any folder of the whole host')
+    expect(all).toContain("with report or off the admin can mount any folder of the host but those with Purgatorium's own files")
   })
 })
 
-describe('mountRootWarnings: a root that holds the sandboxes or Purgatorium itself', () => {
-  // As docker-compose.yml mounts them into the executor
-  const at = (own = '/opt/p9m') => async (destination: string): Promise<string | null> => ({ '/opt/sandboxes': `${own}/opt/sandboxes`, '/app/data/executor': `${own}/data/executor` } as Record<string, string>)[destination] ?? null
-  const warn = (roots: string, more: NodeJS.ProcessEnv = {}, source = at()) => mountRootWarnings({ HOST_MOUNT_ROOTS: roots, ...more }, source)
-
-  it('nothing for folders elsewhere, below the sandboxes folder, or with a like name', async () => {
-    expect(await mountRootWarnings({}, at())).toEqual([])
-    expect(await warn('/srv/shared,/opt/p9m2,/opt/p9m/shared,/opt/p9m/opt/sandboxes/admin')).toEqual([])
-  })
-  it('names each such root and what it opens', async () => {
-    const [all, ...rest] = await warn('/srv/shared,/opt')
-    expect(rest).toEqual([])
-    expect(all).toContain('HOST_MOUNT_ROOTS: /opt ')
-    expect(all).toContain('every sandbox\'s files and keys')
-    expect(all).toContain('.env')
-    expect(await warn('/opt/p9m')).toHaveLength(1)
-    const [only] = await warn('/opt/p9m/opt/sandboxes/')
-    expect(only).toContain('every sandbox\'s files and keys')
-    expect(only).not.toContain('.env')
-    const [data] = await warn('/opt/p9m/data')
-    expect(data).toContain('Purgatorium\'s own data')
-    expect(data).not.toContain('.env')
-    expect(await warn('/opt/p9m,/opt/p9m/data')).toHaveLength(2)
-    const [executor] = await warn('/opt/p9m/data/executor')
-    expect(executor).toContain('HOST_MOUNT_ROOTS: /opt/p9m/data/executor ')
-    expect(executor).toContain('the executor\'s own files')
-    expect(executor).not.toContain('Purgatorium\'s own data')
-  })
-  it('HOST_SANDBOXES_DIR says where the sandboxes are', async () => {
-    expect((await warn('/big', { HOST_SANDBOXES_DIR: '/big/sandboxes/' }))[0]).toContain('every sandbox\'s files and keys')
-  })
-  it('/ has its own warning, and nothing is said when Docker does not tell', async () => {
-    expect(await warn('/')).toEqual([])
-    expect(await warn('/opt', {}, async () => null)).toEqual([])
+describe("refusedMountWarnings: sandboxes that have a folder with Purgatorium's own files", () => {
+  const folders = [{ path: '/srv/p9m', what: "Purgatorium's own folder" }]
+  const m = (host: string) => ({ host, target: '/mnt/x', readonly: true })
+  it('names each, the folder, and what to do; nothing for the others', () => {
+    const w = refusedMountWarnings([{ name: 'p9m-a', mounts: [m('/srv/media'), m('/srv')] }, { name: 'p9m-b', mounts: [m('/srv/media')] }], folders)
+    expect(w).toHaveLength(1)
+    expect(w[0]).toContain('p9m-a')
+    expect(w[0]).toContain('/srv holds /srv/p9m')
+    expect(w[0]).toContain('Unmount it')
+    // True with DOCKER_RULES=report or off too, where docker-filter refuses nothing
+    expect(w[0]).toContain('with DOCKER_RULES=enforce (the default) docker-filter refuses to make the container anew')
+    expect(refusedMountWarnings([], folders)).toEqual([])
   })
 })
 

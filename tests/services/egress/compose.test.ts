@@ -224,7 +224,7 @@ function fakeHost(): Host {
     sandboxesDir: '/opt/sandboxes',
     hostSandboxesDir: async () => '/srv/p9m/opt/sandboxes',
     sandboxPath: () => 'ok',
-    mountRoots: [],
+    mountRoots: [], ownFolders: async () => [],
     backupFolder: null,
     backupSshDir: async () => null,
     runtimeBinaries: async () => [],

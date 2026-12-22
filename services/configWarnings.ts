@@ -62,7 +62,7 @@ export function hostMountWarnings(env: NodeJS.ProcessEnv = process.env): string[
   const { roots, invalid } = parseHostMountRoots(env.HOST_MOUNT_ROOTS)
   const warnings: string[] = []
   if (invalid.length) warnings.push(`WARNING: HOST_MOUNT_ROOTS: ignored (not absolute, or with ..): ${invalid.join(', ')}`)
-  if (roots.includes('/')) warnings.push('WARNING: HOST_MOUNT_ROOTS includes /: with DOCKER_RULES=enforce (the default) docker-filter does not count it, and refuses a mount that no other entry covers; with report or off the admin can mount any folder of the whole host into a sandbox. Name the folders themselves.')
+  if (roots.includes('/')) warnings.push('WARNING: HOST_MOUNT_ROOTS includes /: with DOCKER_RULES=enforce (the default) docker-filter does not count it, and refuses a mount that no other entry covers; with report or off the admin can mount any folder of the host but those with Purgatorium\'s own files into a sandbox. Name the folders themselves.')
   return warnings
 }
 

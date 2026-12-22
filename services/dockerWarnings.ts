@@ -1,7 +1,7 @@
 // Start-up warnings about Docker, which the executor logs (background.ts): nothing of the web's in here
-import path from 'node:path'
 import { modeOf } from './dockerFilter/p9mProxy'
-import { hostMountRoots, underRoot } from './hostMounts'
+import { ownFolderProblem, type OwnFolder } from './dockerFilter/ownFolders'
+import type { HostMount } from './hostMounts'
 
 /** DOCKER_RULES=report or off: docker-filter lets through everything Purgatorium asks Docker. Null: enforced. */
 export function dockerRulesWarning(env: NodeJS.ProcessEnv = process.env): string | null {
@@ -11,26 +11,12 @@ export function dockerRulesWarning(env: NodeJS.ProcessEnv = process.env): string
   return `[security] WARNING: DOCKER_RULES=${mode}: docker-filter ${what} (a break-in into Purgatorium gives the host). Set DOCKER_RULES=enforce (or remove the line) once you no longer need it.`
 }
 
-/**
- * A HOST_MOUNT_ROOTS folder that is, or holds, the sandboxes folder or Purgatorium's own: mounted whole, it gives a
- * sandbox's owner what is in it, and docker-filter lets that through. / has its own warning (hostMountWarnings).
- * ownMount: the host path of a mount of Purgatorium's own container; null: Docker did not tell.
- */
-export async function mountRootWarnings(env: NodeJS.ProcessEnv, ownMount: (destination: string) => Promise<string | null>): Promise<string[]> {
-  const roots = hostMountRoots(env).filter(r => r !== '/')
-  if (!roots.length) return []
-  const sandboxes = env.HOST_SANDBOXES_DIR?.replace(/\\/g, '/').replace(/\/$/, '') || await ownMount('/opt/sandboxes')
-  // The executor has only its own part of data/
-  const executorData = await ownMount('/app/data/executor')
-  const data = executorData && path.posix.dirname(executorData)
-  const places: [string | null, string][] = [
-    [sandboxes, "every sandbox's files and keys"], [data, "Purgatorium's own data"], [data && path.posix.dirname(data), "Purgatorium's .env with its secrets"],
-    [executorData, "the executor's own files (its log, copies and exports of sandboxes)"],
-  ]
-  return roots.flatMap(root => {
-    const opens = places.filter(([place]) => place && underRoot(place, [root]) && !(place === executorData && data && underRoot(data, [root]))).map(([, what]) => what)
-    return opens.length ? [`[security] WARNING: HOST_MOUNT_ROOTS: ${root} holds ${opens.join(', ')}: mounted whole into a sandbox, it gives them to the sandbox's owner. Name narrower folders.`] : []
-  })
+/** Sandboxes with a host folder that is refused now: they run on with it until their container is to be made anew. */
+export function refusedMountWarnings(sandboxes: { name: string; mounts: HostMount[] }[], own: OwnFolder[]): string[] {
+  return sandboxes.flatMap(({ name, mounts }) => mounts.flatMap(m => {
+    const problem = ownFolderProblem(m.host, own)
+    return problem ? [`[security] WARNING: ${name} has a host folder on ${m.target} that is no longer allowed: ${problem}. It keeps it while its container stays; with DOCKER_RULES=enforce (the default) docker-filter refuses to make the container anew (a wake from deep sleep, a newer image). Unmount it on the sandbox's Resources tab; its data stays.`] : []
+  }))
 }
 
 /** Sandboxes made with the removed dind runtime: they keep running from their own compose file, privileged. Null: none. */

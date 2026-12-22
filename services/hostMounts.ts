@@ -3,6 +3,7 @@ import path from 'path'
 import yaml from 'js-yaml'
 import { composePathOf } from './sleepSettings'
 import { volumeTarget } from './dataVolumes'
+import { ownFolderProblem } from './dockerFilter/ownFolders'
 
 /**
  * Host folders the admin mounts into a sandbox (its outer container, so the apps in its own Docker can bind them
@@ -20,6 +21,8 @@ export interface HostMount {
   target: string
   readonly: boolean
 }
+
+export const sameMount = (a: HostMount) => (b: HostMount): boolean => a.host === b.host && a.target === b.target && a.readonly === b.readonly
 
 export const MOUNTS_LABEL = 'p9m.mounts'
 const GUEST_ROOT_LABEL = 'p9m.guest-root'
@@ -132,8 +135,9 @@ export function validateMount(body: unknown, ctx: { roots: string[]; existing: H
   const host = cleanPath(b.host)
   if (!host) return 'host must be an absolute path, without .., $, a comma, a backslash or a control character'
   if (!underRoot(host, ctx.roots)) return `${host} is not under HOST_MOUNT_ROOTS (${ctx.roots.join(', ')})`
-  // docker-filter refuses it too, but only once the container is made anew
-  if (ctx.sandboxes && host !== ctx.sandboxes && within(host, ctx.sandboxes)) return `${host} is in ${ctx.sandboxes}, which holds the sandboxes' own files: choose a folder outside it`
+  // The one own folder the web knows; the executor asks about all of them (executor/settings.ts), and docker-filter
+  const problem = ctx.sandboxes ? ownFolderProblem(host, [{ path: ctx.sandboxes, what: "the sandboxes' own files and keys" }]) : null
+  if (problem) return `${problem}: choose another folder`
   const defaultTarget = b.target === undefined || b.target === ''
   if (defaultTarget && host === '/') return 'give a target for the host folder /'
   const target = defaultTarget ? `/mnt/${path.posix.basename(host)}` : cleanPath(b.target)

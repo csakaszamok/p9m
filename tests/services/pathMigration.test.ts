@@ -6,12 +6,18 @@ import path from 'path'
 vi.mock('../../services/compose', () => ({
   composeUp: vi.fn().mockResolvedValue(undefined),
   composeCreate: vi.fn().mockResolvedValue(undefined),
+  composeDown: vi.fn().mockResolvedValue(undefined),
 }))
+vi.mock('../../services/executor/ownFolders', async orig => {
+  const real = await orig<typeof import('../../services/executor/ownFolders')>()
+  return { ...real, assertMountsAllowed: (name: string, text: string) => real.assertMountsAllowed(name, text, async () => [{ path: '/srv/p9m', what: "Purgatorium's own folder" }]) }
+})
 vi.mock('../../services/docker', () => ({ getSandboxState: vi.fn(), resolveHostSandboxesDir: vi.fn() }))
 
 import { mountedUsersDir, withUsersDir, migrateHostPaths } from '../../services/pathMigration'
-import { composeUp, composeCreate } from '../../services/compose'
+import { composeUp, composeCreate, composeDown } from '../../services/compose'
 import { getSandboxState } from '../../services/docker'
+import { withMounts } from '../../services/hostMounts'
 
 const OLD = '/srv/old/p9m/opt/sandboxes/admin'
 const NEW = '/data/p9m/opt/sandboxes/admin'
@@ -93,6 +99,34 @@ describe('migrateHostPaths', () => {
     vi.mocked(composeUp).mockRejectedValueOnce(new Error('boom'))
     expect((await migrateHostPaths(dir, NEW)).length).toBe(1)
     expect(['p9m-a', 'p9m-b'].map(n => mountedUsersDir(read(dir, n), n)).sort()).toEqual([OLD, NEW].sort())
+  })
+})
+
+describe("migrateHostPaths: a sandbox with a host folder that is refused now", () => {
+  const BASE = '      - /srv/old/p9m/opt/sandboxes/.Bases/x/etc:/etc\n'
+  const put = (host: string) => {
+    const dir = usersDir({ 'p9m-m': OLD })
+    const file = `${dir}/p9m-m/docker-compose.yml`
+    fs.writeFileSync(file, withMounts(read(dir, 'p9m-m').replace('  frps:', `${BASE}  frps:`), [{ host, target: '/mnt/x', readonly: true }]))
+    return dir
+  }
+  it('is not taken down, since it could not come back: left as it is, and the log says to unmount it', async () => {
+    vi.mocked(getSandboxState).mockResolvedValue(state('running'))
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const dir = put('/srv'), before = read(dir, 'p9m-m')
+    try {
+      expect(await migrateHostPaths(dir, NEW)).toEqual([])
+      expect(err.mock.calls.flat().join(' ')).toMatch(/p9m-m.*\/mnt\/x.*unmount it.*install folder has moved.*deep sleep.*restart Purgatorium/)
+    } finally { err.mockRestore() }
+    expect(composeDown).not.toHaveBeenCalled()
+    expect(composeUp).not.toHaveBeenCalled()
+    expect(read(dir, 'p9m-m')).toBe(before)
+  })
+  it('in deep sleep it has nothing to take down: its file is moved', async () => {
+    vi.mocked(getSandboxState).mockResolvedValue(null)
+    const dir = usersDir({ 'p9m-m': OLD })
+    fs.writeFileSync(`${dir}/p9m-m/docker-compose.yml`, withMounts(read(dir, 'p9m-m'), [{ host: '/srv', target: '/mnt/x', readonly: true }]))
+    expect(await migrateHostPaths(dir, NEW)).toEqual(['p9m-m'])
   })
 })
 

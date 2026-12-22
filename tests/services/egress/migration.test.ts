@@ -61,6 +61,10 @@ vi.mock('../../../services/executor/egressFiles', async orig => {
   const real = await orig<typeof import('../../../services/executor/egressFiles')>()
   return { ...real, applyMode: vi.fn(real.applyMode) }
 })
+vi.mock('../../../services/executor/ownFolders', async orig => {
+  const real = await orig<typeof import('../../../services/executor/ownFolders')>()
+  return { ...real, assertMountsAllowed: (name: string, text: string) => real.assertMountsAllowed(name, text, async () => [{ path: '/srv/p9m', what: "Purgatorium's own folder" }]) }
+})
 let sysbox: number[] | null = [0, 7, 1]
 vi.mock('../../../services/sysboxVersion', async orig => ({ ...await orig<typeof import('../../../services/sysboxVersion')>(), sysboxVersion: vi.fn(async () => sysbox) }))
 vi.mock('../../../services/kataVersion', async orig => ({ ...await orig<typeof import('../../../services/kataVersion')>(), kataVersion: vi.fn(async () => [4, 3, 1]) }))
@@ -76,6 +80,7 @@ const { EgressError } = await import('../../../services/egress/actions')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 const { subnetLock, freeSubnet } = await import('../../../services/sandboxSubnet')
 const { subnetsInCompose } = await import('../../../services/subnetPool')
+const { readMounts, withMounts } = await import('../../../services/hostMounts')
 const { composeUp, composeDown } = await import('../../../services/compose')
 const { projectContainers } = await import('../../../services/docker')
 const { claimStart, startInProgress } = await import('../../../services/startClaim')
@@ -237,6 +242,79 @@ describe('migrateEgress', () => {
         expect(steps).toEqual([])
       })
     }
+  })
+
+  describe('with a host folder that is refused now', () => {
+    const mounted = (name: string, host = '/srv') => withMounts(rendered('sysbox', name, NEW), [{ host, target: '/mnt/x', readonly: true }])
+    const said = () => err.mock.calls.flat().join(' ')
+    it('it is not taken down, since it could not come back: left as it is, the log says to unmount it; the others are moved', async () => {
+      put('p9m-a', mounted('p9m-a'))
+      put('p9m-b', mounted('p9m-b', '/srv/media'))
+      for (const n of ['p9m-a', 'p9m-b']) states.set(n, state('running'))
+      const before = fileOf(composeOf('p9m-a'))
+      expect(await m.migrateEgress()).toEqual(['p9m-b'])
+      expect(steps).toEqual(['down:p9m-b:orphans', 'up:p9m-b:gateway'])
+      expect(fileOf(composeOf('p9m-a'))).toBe(before)
+      expect(stateOf('p9m-a')).toBeNull()
+      expect(there('p9m-a', MOVE_FILE)).toBe(false)
+      expect(said()).toMatch(/p9m-a.*\/mnt\/x.*unmount it/)
+    })
+    it('in deep sleep it has nothing to take down: its file is moved', async () => {
+      put('p9m-a', mounted('p9m-a'))
+      expect(await m.migrateEgress()).toEqual(['p9m-a'])
+      expect(steps).toEqual([])
+    })
+    it('containers not made from its file: not taken down to be healed either', async () => {
+      put('p9m-a', mounted('p9m-a', '/srv/media'))
+      await m.migrateEgress() // deep sleep: the file only
+      fs.writeFileSync(composeOf('p9m-a'), withMounts(fileOf(composeOf('p9m-a')), [{ host: '/srv', target: '/mnt/x', readonly: true }]))
+      projects.set('p9m-a', [{ service: 'sandbox', state: 'running', error: '' }])
+      await m.migrateEgress()
+      expect(steps).toEqual([])
+      expect(there('p9m-a', MOVE_FILE)).toBe(false)
+      expect(said()).toMatch(/unmount it/)
+    })
+    it('a move left half done: its containers are left as they are, and its note stays', async () => {
+      put('p9m-a', mounted('p9m-a', '/srv/media'))
+      await m.migrateEgress()
+      const text = withMounts(fileOf(composeOf('p9m-a')), [{ host: '/srv', target: '/mnt/x', readonly: true }])
+      put('p9m-a', text, { [MOVE_FILE]: JSON.stringify({ was: 'running', compose: text, daemon: null, egress: null }) })
+      await m.migrateEgress()
+      expect(steps).toEqual([])
+      expect(there('p9m-a', MOVE_FILE)).toBe(true)
+    })
+    describe('a move left half done, its folder unmounted since', () => {
+      const keep = { host: '/srv/media', target: '/mnt/m', readonly: true }
+      /** Its note has the folder, its file does not (but one mounted since) */
+      const left = () => {
+        put('p9m-a', withMounts(rendered('sysbox', 'p9m-a', NEW), [keep]), { [MOVE_FILE]: JSON.stringify({ was: 'running', compose: mounted('p9m-a'), daemon: null, egress: null }) })
+      }
+      it('is finished: behind its gateway, up again', async () => {
+        left()
+        expect(await m.migrateEgress()).toEqual(['p9m-a'])
+        expect(steps).toEqual(['down:p9m-a:orphans', 'up:p9m-a:gateway'])
+        expect(readMounts(fileOf(composeOf('p9m-a')))).toEqual([keep])
+        expect(there('p9m-a', MOVE_FILE)).toBe(false)
+      })
+      it('put back after a failure: without that folder, with what was mounted since', async () => {
+        left()
+        vi.mocked(composeUp).mockRejectedValueOnce(new Error('no'))
+        expect(await m.migrateEgress()).toEqual([])
+        expect(has('p9m-a')).toBe(false)
+        expect(readMounts(fileOf(composeOf('p9m-a')))).toEqual([keep])
+        expect(fileOf(composeOf('p9m-a'))).not.toContain('/mnt/x')
+        expect(steps.at(-1)).toBe('up:p9m-a:plain')
+      })
+    })
+    it('No gateway by an admin: refused, saying what to do', async () => {
+      put('p9m-a', mounted('p9m-a', '/srv/media'))
+      await m.migrateEgress()
+      fs.writeFileSync(composeOf('p9m-a'), withMounts(fileOf(composeOf('p9m-a')), [{ host: '/srv', target: '/mnt/x', readonly: true }]))
+      states.set('p9m-a', state('running'))
+      await expect(m.setGateway('p9m-a', false)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('unmount it') })
+      expect(steps).toEqual([])
+      expect(stateOf('p9m-a')?.gateway).toBe(true)
+    })
   })
 
   it('a locked one is moved once it is unlocked (migrateEgressOf)', async () => {

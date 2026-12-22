@@ -421,7 +421,7 @@ services:
     logging: *logging
 
   traefik:
-    image: ghcr.io/traefik/traefik:v3.6.25
+    image: ghcr.io/traefik/traefik:v3.7.23
     command:
       # From this image (sablier-plugin/, via p9m-init): v1.3.0, changed so that streamed responses are not held back
       - --experimental.localPlugins.sablier.moduleName=github.com/sablierapp/sablier-traefik-plugin

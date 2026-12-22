@@ -65,12 +65,14 @@ export async function addMount(caller: Caller, name: string, status: string, inp
   })
 }
 
-/** Removes the mount on this target (also with the feature off: taking access away is always allowed): the new list. */
-export async function removeMount(caller: Caller, name: string, status: string, target: string): Promise<HostMount[]> {
+/** Removes the mount on this target (also with the feature off: taking access away is always allowed): the new list, and the others that went with it. */
+export async function removeMount(caller: Caller, name: string, status: string, target: string): Promise<{ mounts: HostMount[]; also: HostMount[] }> {
   return inTurn(name, async () => {
     const existing = mountsOf(name)
     const t = cleanPath(target) ?? target
     if (!existing.some(m => m.target === t)) throw new MountError(`no mount on ${target}`, 404)
-    return setMounts(caller, name, status, existing.filter(m => m.target !== t))
+    const rest = existing.filter(m => m.target !== t)
+    const mounts = await setMounts(caller, name, status, rest)
+    return { mounts, also: rest.filter(m => !mounts.some(k => k.target === m.target)) }
   })
 }

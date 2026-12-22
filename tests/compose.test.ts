@@ -195,6 +195,9 @@ describe('docker-compose.yml', () => {
     })
     it('the web, root or not: a read-only root with /tmp, all capabilities dropped but two, no new privileges', () => {
       expect(web.user).toBe('${WEB_USER:-0:0}')
+      // Not set in what setup.sh makes .env from: a new server follows the default when a later release changes it
+      expect(fs.readFileSync('.env.example', 'utf8')).toMatch(/^# WEB_USER=10001:10001$/m)
+      expect(fs.readFileSync('.env.example', 'utf8')).not.toMatch(/^WEB_USER=/m)
       expect([web.read_only, web.tmpfs]).toEqual([true, ['/tmp']])
       expect(web.cap_drop).toEqual(['ALL'])
       expect(web.cap_add).toEqual(['DAC_OVERRIDE', 'NET_BIND_SERVICE'])

@@ -564,9 +564,12 @@ async function changeMount(form, target) {
   try {
     const url = `/sandboxes/${encodeURIComponent(name)}/mounts`
     if (form) await api(url, { method: 'POST', body: JSON.stringify(body) })
-    else await api(`${url}?target=${encodeURIComponent(target)}`, { method: 'DELETE' })
+    const done = form ? null : await api(`${url}?target=${encodeURIComponent(target)}`, { method: 'DELETE' })
     renderedJSON = null
     if (selected === name) await showPanel(name)
+    // A dialog: the panel's own line would go with its next refresh
+    const also = P9mPanel.alsoUnmounted(done?.also_removed)
+    if (also) await confirmDialog(also, 'OK', true)
   } catch (e) {
     // The form keeps what was typed, to correct it (Docker's own words for a host folder it cannot mount)
     for (const el of controls) el.disabled = false
@@ -753,11 +756,14 @@ const ACTIONS = {
   'gateway-on': { label: 'Firewall on', busy: 'Turning its firewall on…', status: 'turning its firewall on… (its containers are made anew)', row: 'firewall on…' },
 }
 
-// Resolves true for OK, false for Cancel, Esc or a click outside the buttons
-function confirmDialog(text, okLabel) {
+// Resolves true for OK, false for Cancel, Esc or a click outside the buttons. notice: something to read, only OK
+function confirmDialog(text, okLabel, notice = false) {
   const dlg = $('[data-confirm-dialog]')
   dlg.querySelector('[data-confirm-text]').textContent = text
-  dlg.querySelector('[data-confirm-ok]').textContent = okLabel
+  const ok = dlg.querySelector('[data-confirm-ok]')
+  ok.textContent = okLabel
+  ok.classList.toggle('danger', !notice)
+  dlg.querySelector('[value="cancel"]').hidden = notice
   dlg.returnValue = ''
   return new Promise(resolve => {
     dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok'), { once: true })
