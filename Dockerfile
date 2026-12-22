@@ -31,6 +31,8 @@ COPY sablier-plugin ./assets/sablier-plugin
 COPY registry ./assets/registry
 COPY traefik ./assets/traefik
 COPY scripts/install-assets.sh ./assets/install-assets.sh
+# services/project.ts and the scripts below import it
+COPY scripts/save-output.mjs ./scripts/
 # Run on the server: docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs
 COPY scripts/clone-sandbox.mjs scripts/web-call.mjs ./scripts/
 # After losing the server: docker compose exec p9m-executor node /app/scripts/restore-backups.mjs list

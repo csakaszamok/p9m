@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const calls: string[][] = []
 let psOutput = ''
+let exit = 0
 
 vi.mock('node:child_process', async (orig) => {
   const actual = await orig<typeof import('node:child_process')>()
@@ -17,8 +18,8 @@ vi.mock('node:child_process', async (orig) => {
     calls.push([cmd, ...args])
     const { PassThrough } = require('node:stream') as typeof import('node:stream')
     const { EventEmitter } = require('node:events') as typeof import('node:events')
-    const proc = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() })
-    setImmediate(() => { proc.stdout.end(); proc.emit('close', 0) })
+    const proc = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), kill: () => true })
+    setImmediate(() => { proc.stdout.end(); proc.emit('close', exit) })
     return proc
   }
   return { ...actual, execFile, spawn }
@@ -27,12 +28,13 @@ vi.mock('node:child_process', async (orig) => {
 vi.mock('../../services/selfContainer', () => ({ selfContainerId: () => 'me' }))
 vi.mock('../../services/dockerClient', () => ({ dockerode: () => ({ getContainer: (id: string) => ({ inspect: async () => ({ Image: `sha256:image-of-${id}` }) }) }) }))
 
+import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { stopProjectContainers, removeProjectContainers, listProjectVolumes, nudgeTraefik, exportVolume, holdsDiskFile } from '../../services/project'
 
 describe('project helpers', () => {
-  beforeEach(() => { calls.length = 0; psOutput = '' })
+  beforeEach(() => { calls.length = 0; psOutput = ''; exit = 0 })
 
   it('stops all containers carrying the compose project label', async () => {
     psOutput = 'aaa\nbbb\n'
@@ -68,7 +70,7 @@ describe('project helpers', () => {
     const dest = path.join(os.tmpdir(), `p9m-export-${process.pid}.tgz`)
     await exportVolume('p9m-a_docker_data', dest, ['./volumes/claude_secrets'])
     expect(calls.at(-1)!.slice(-7)).toEqual(['tar', 'czf', '-', '--exclude=./volumes/claude_secrets', '-C', '/data', '.'])
-    expect(calls.at(-1)!.slice(0, 5)).toEqual(['docker', 'run', '--rm', '--label', 'p9m.helper=export'])
+    expect(calls.at(-1)!.slice(0, 8)).toEqual(['docker', 'run', '--rm', '--init', '--log-driver', 'none', '--label', 'p9m.helper=export'])
     await exportVolume('p9m-a_frps', dest)
     expect(calls.at(-1)!.slice(-6)).toEqual(['tar', 'czf', '-', '-C', '/data', '.'])
   })
@@ -77,8 +79,16 @@ describe('project helpers', () => {
   it("exports a VM's disk file with GNU tar, without its holes, on Purgatorium's own image: nothing to pull", async () => {
     const dest = path.join(os.tmpdir(), `p9m-export-sparse-${process.pid}.tgz`)
     await exportVolume('p9m-a_docker_data', dest, ['./claude_secrets'], true)
-    expect(calls).toEqual([['docker', 'run', '--rm', '--pull', 'never', '--label', 'p9m.helper=export-sparse', '--network', 'none', '-v', 'p9m-a_docker_data:/data:ro',
+    expect(calls).toEqual([['docker', 'run', '--rm', '--init', '--log-driver', 'none', '--pull', 'never', '--label', 'p9m.helper=export-sparse', '--network', 'none', '-v', 'p9m-a_docker_data:/data:ro',
       '--entrypoint', 'tar', 'sha256:image-of-me', '--sparse', '-czf', '-', '--exclude=./claude_secrets', '-C', '/data', '.']])
+  })
+
+  it('a failed export names the volume, and leaves no file', async () => {
+    exit = 2
+    const dest = path.join(os.tmpdir(), `p9m-export-failed-${process.pid}.tgz`)
+    await expect(exportVolume('p9m-a_docker_data', dest)).rejects.toThrow('export of volume p9m-a_docker_data failed: exit 2')
+    expect(fs.existsSync(dest)).toBe(false)
+    await expect(exportVolume('p9m-a_docker_data', '/no/such/folder/x.tgz')).rejects.toThrow(/p9m-a_docker_data failed: ENOENT/)
   })
 
   it("only a qemu sandbox's docker_data holds such a file: every other archive stays readable by any tar", () => {

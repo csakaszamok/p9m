@@ -1,9 +1,9 @@
-import fs from 'fs'
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { HELPER_IMAGE } from './helperImage'
 import { helperCommand } from './helperCommands'
 import { selfContainerId } from './selfContainer'
+import { saveOutput } from '../scripts/save-output.mjs'
 
 const execFileAsync = promisify(execFile)
 
@@ -37,6 +37,10 @@ export function volumeExcludes(volume: string): string[] {
 export const holdsDiskFile = (runtime: string | undefined, volume: string): boolean =>
   runtime === 'qemu' && volume.endsWith('_docker_data')
 
+// No log: Docker would write the whole archive into it as well. --init: tar as a container's first process would ignore
+// the signal that ends an export early
+const EXPORT_RUN = ['run', '--rm', '--init', '--log-driver', 'none']
+
 /**
  * GNU tar, in Purgatorium's own image: surely on the host, so a delete never waits for a pull. Reading the holes of a
  * VM's disk file took minutes
@@ -45,24 +49,16 @@ async function sparseExport(volume: string, exclude: string[]): Promise<string[]
   const { dockerode } = await import('./dockerClient')
   const self = await dockerode().getContainer(selfContainerId()).inspect()
   const { entrypoint, cmd } = helperCommand('export-sparse', exclude)
-  return ['run', '--rm', '--pull', 'never', '--label', 'p9m.helper=export-sparse', '--network', 'none', '-v', `${volume}:/data:ro`, '--entrypoint', ...entrypoint!, self.Image, ...cmd]
+  return [...EXPORT_RUN, '--pull', 'never', '--label', 'p9m.helper=export-sparse', '--network', 'none', '-v', `${volume}:/data:ro`, '--entrypoint', ...entrypoint!, self.Image, ...cmd]
 }
 
 /** A volume as a .tar.gz, by a throwaway container; `exclude`: paths in it (./…) left out; `sparse`: see holdsDiskFile */
 export async function exportVolume(volume: string, destFile: string, exclude: string[] = [], sparse = false): Promise<void> {
   const args = sparse ? await sparseExport(volume, exclude)
-    : ['run', '--rm', '--label', 'p9m.helper=export', '-v', `${volume}:/data:ro`, HELPER_IMAGE, ...helperCommand('export', exclude).cmd]
-  return new Promise((resolve, reject) => {
-    const out = fs.createWriteStream(destFile)
-    const proc = spawn('docker', args)
-    let stderr = ''
-    proc.stderr.on('data', d => { stderr += d })
-    proc.stdout.pipe(out)
-    proc.on('error', reject)
-    proc.on('close', code => {
-      out.close(() => code === 0 ? resolve() : reject(new Error(`export of volume ${volume} failed (${code}): ${stderr.trim()}`)))
-    })
-  })
+    : [...EXPORT_RUN, '--label', 'p9m.helper=export', '-v', `${volume}:/data:ro`, HELPER_IMAGE, ...helperCommand('export', exclude).cmd]
+  try { await saveOutput(spawn('docker', args), destFile) } catch (err) {
+    throw new Error(`export of volume ${volume} failed: ${err instanceof Error ? err.message : err}`)
+  }
 }
 
 export async function removeVolume(volume: string): Promise<void> {

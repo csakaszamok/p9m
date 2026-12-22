@@ -3,6 +3,7 @@
 // container, as the admin (docs: export-app.md):
 //   docker compose exec p9m-executor node /app/scripts/export-app.mjs <sandbox> <project> [--stop] [--no-consent --reason "..."]
 import { spawn, execFile, execFileSync } from 'node:child_process'
+import { saveOutput } from './save-output.mjs'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -31,22 +32,18 @@ function execIn(sb) {
 }
 
 /** The output of a command in the sandbox, into a file: its checksum for SHA256SUMS. */
-function saveOutput(file, args, gzip = false) {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256'), out = fs.createWriteStream(file, { mode: 0o600 })
-    const proc = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] })
-    const zip = gzip ? spawn('gzip', ['-c'], { stdio: ['pipe', 'pipe', 'inherit'] }) : null
-    const source = zip ? zip.stdout : proc.stdout
-    if (zip) proc.stdout.pipe(zip.stdin)
-    let stderr = ''
-    proc.stderr.on('data', d => { stderr += d })
-    source.on('data', d => hash.update(d))
-    source.pipe(out)
-    proc.on('error', reject)
-    // Whichever comes first: the file closed, or the command's exit code
-    const closed = Promise.all([new Promise(r => out.on('close', r)), new Promise(r => proc.on('close', r)), zip ? new Promise(r => zip.on('close', r)) : 0])
-    closed.then(([, code, zipped]) => code === 0 && (zipped === 0 || !zip) ? resolve(hash.digest('hex')) : reject(new Error(stderr.trim() || `exit ${code}`)))
-  })
+async function saveHashed(file, args, gzip = false) {
+  const hash = createHash('sha256')
+  const proc = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] })
+  const zip = gzip ? spawn('gzip', ['-c'], { stdio: ['pipe', 'pipe', 'inherit'] }) : null
+  const source = zip ? zip.stdout : proc.stdout
+  const zipped = zip ? new Promise(r => zip.on('close', r)) : 0
+  if (zip) proc.stdout.pipe(zip.stdin)
+  source.on('data', d => hash.update(d))
+  await saveOutput(proc, file, source)
+  const code = await zipped
+  if (code !== 0) throw new Error(`gzip: exit ${code}`)
+  return hash.digest('hex')
 }
 
 const README = (project, sandbox, warnings) => `# ${project}
@@ -119,20 +116,20 @@ async function main() {
   try {
     console.log('Saving the images...')
     await keepAwake()
-    sums.push([await saveOutput(path.join(dir, 'images.tar.gz'), [...execIn(sandbox), 'docker', 'save', ...model.images], true), 'images.tar.gz'])
+    sums.push([await saveHashed(path.join(dir, 'images.tar.gz'), [...execIn(sandbox), 'docker', 'save', ...model.images], true), 'images.tar.gz'])
     for (const volume of model.volumes) {
       console.log(`Saving volume ${volume}...`)
       await keepAwake()
-      sums.push([await saveOutput(path.join(dir, 'volumes', `${volume}.tar.gz`), [...execIn(sandbox), 'tar', 'czf', '-', '-C', `/var/lib/docker/volumes/${volume}/_data`, '.']), `volumes/${volume}.tar.gz`])
+      sums.push([await saveHashed(path.join(dir, 'volumes', `${volume}.tar.gz`), [...execIn(sandbox), 'tar', 'czf', '-', '-C', `/var/lib/docker/volumes/${volume}/_data`, '.']), `volumes/${volume}.tar.gz`])
     }
     for (const b of model.binds) {
       console.log(`Saving folder ${b.source}...`)
       await keepAwake()
       if (b.dir) {
-        sums.push([await saveOutput(path.join(dir, 'binds', `${b.n}.tar.gz`), [...execIn(sandbox), 'tar', 'czf', '-', '-C', b.source, '.']), `binds/${b.n}.tar.gz`])
+        sums.push([await saveHashed(path.join(dir, 'binds', `${b.n}.tar.gz`), [...execIn(sandbox), 'tar', 'czf', '-', '-C', b.source, '.']), `binds/${b.n}.tar.gz`])
       } else {
         fs.mkdirSync(path.join(dir, 'binds', String(b.n)), { mode: 0o700 })
-        sums.push([await saveOutput(path.join(dir, 'binds', String(b.n), 'file'), [...execIn(sandbox), 'cat', b.source]), `binds/${b.n}/file`])
+        sums.push([await saveHashed(path.join(dir, 'binds', String(b.n), 'file'), [...execIn(sandbox), 'cat', b.source]), `binds/${b.n}/file`])
       }
     }
   } finally {

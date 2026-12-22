@@ -79,7 +79,7 @@ async function refusal(run: Promise<unknown>): Promise<string> {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // What CI recorded Purgatorium, compose and the docker CLI asking (fixtures/recorded.txt: Sysbox, Kata and QEMU e2e).
-// export-sparse came later: its body is what docker CLI sent to a stand-in for Docker, for exportVolume's own command
+// export-sparse, and export without a log, came later: what the docker CLI sent to a stand-in for Docker, for exportVolume's commands
 // ---------------------------------------------------------------------------------------------------------------------
 
 type Recorded = { kind: 'call' | 'upgrade' | 'body'; method: string; path: string; query: string[]; body?: Record<string, unknown> }

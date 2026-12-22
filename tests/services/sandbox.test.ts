@@ -1229,6 +1229,20 @@ describe('archiveSandbox', () => {
     expect(manifest.secrets_excluded).toBe(true)
   })
 
+  it('a failed archive leaves no half of itself, and the sandbox as it was; a leftover\'s too', async () => {
+    for (const gone of [false, true]) for (const at of ['export', 'manifest']) {
+      if (gone) vi.mocked(fs.existsSync).mockImplementation(p => String(p).startsWith(dir) ? false : realExists(p))
+      steps.length = 0
+      vi.mocked(fs.rmSync).mockClear(); vi.mocked(fs.mkdirSync).mockClear()
+      if (at === 'export') vi.mocked(exportVolume).mockRejectedValueOnce(new Error('disk full'))
+      else vi.mocked(fs.writeFileSync).mockImplementation(p => { if (String(p).endsWith('/manifest.json')) throw new Error('disk full') })
+      await expect(sandboxService.archiveSandbox(ADMIN, name), `${gone} ${at}`).rejects.toThrow('disk full')
+      const made = vi.mocked(fs.mkdirSync).mock.calls.map(c => String(c[0])).filter(p => p.startsWith(`/opt/archive/admin/${name}-`))
+      expect(vi.mocked(fs.rmSync).mock.calls, `${gone} ${at}`).toEqual([[made[0], { recursive: true, force: true }]])
+      expect(steps.some(s => /^(down|rm)/.test(s)), steps.join()).toBe(false)
+    }
+  })
+
   it("only a qemu sandbox's docker_data is archived without its holes, a leftover's too", async () => {
     vi.mocked(listProjectVolumes).mockImplementation(async n => n === name ? [vol, `${name}_frps`] : [])
     for (const [runtime, gone] of [['qemu', false], ['sysbox', false], ['qemu', true]] as const) {
