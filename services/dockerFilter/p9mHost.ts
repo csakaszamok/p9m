@@ -172,12 +172,16 @@ export function dockerHost(o: HostOptions): Host {
     mountRoots: mountRootsOf(o.env.HOST_MOUNT_ROOTS),
     backupFolder: backupFolderOf(o.env.BACKUP_REPOSITORY),
     backupSshDir: () => cached('backup', async () => {
-      const filters = encodeURIComponent(JSON.stringify({ label: [`${PROJECT}=${(await own()).project}`, 'com.docker.compose.service=p9m'] }))
-      const list = await get(`/containers/json?all=true&filters=${filters}`)
-      const first = Array.isArray(list.body) ? list.body.filter(isObj)[0] : undefined
-      const mounts = first && Array.isArray(first.Mounts) ? first.Mounts.filter(isObj) : []
-      const backup = mountSource(mounts, '/app/backup')
-      return backup ? `${backup}/ssh` : null
+      // The executor has ./backup; p9m itself with the docker-compose.yml of before the executor
+      for (const service of ['p9m-executor', 'p9m']) {
+        const filters = encodeURIComponent(JSON.stringify({ label: [`${PROJECT}=${(await own()).project}`, `com.docker.compose.service=${service}`] }))
+        const list = await get(`/containers/json?all=true&filters=${filters}`)
+        const first = Array.isArray(list.body) ? list.body.filter(isObj)[0] : undefined
+        const mounts = first && Array.isArray(first.Mounts) ? first.Mounts.filter(isObj) : []
+        const backup = mountSource(mounts, '/app/backup')
+        if (backup) return `${backup}/ssh`
+      }
+      return null
     }),
     runtimeBinaries: () => cached('runtimes', async () => {
       const info = await get('/info')

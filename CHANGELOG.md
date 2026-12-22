@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Fixed
+
+- **Backups over sftp with keys in `backup/ssh` work again.** Since 0.24.0 `docker-filter` looked for that folder at the web service, which no longer has it, and refused every such backup. Other storages were not affected.
+
 ## [0.24.0] - 2026-12-22
 
 Upgrading from 0.23.9: read [Upgrading](docs/upgrading.md#to-0240-the-executor-the-web-service-without-docker) first. Download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.24.0/docker-compose.yml` (it adds the `p9m-executor` service; if `.env` sets `P9M_VERSION`, set it to `0.24` or `0.24.0`), then `docker compose pull && docker compose up -d`. The old `docker-compose.yml` still works for 0.24.x, with a warning; 0.25.0 refuses it. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew.
