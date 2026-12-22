@@ -1,3 +1,4 @@
+import { createPrivateKey, X509Certificate } from 'node:crypto'
 import fs from 'fs'
 import path from 'path'
 
@@ -28,6 +29,7 @@ http:
 }
 
 const CERTS = () => process.env.CERTS_DIR ?? '/app/certs'
+const DYNAMIC = () => process.env.TRAEFIK_DYNAMIC_DIR ?? '/app/traefik-dynamic'
 /** The copy for a web without root, from the one-shot p9m-web-data (copyCerts in webData.ts) */
 export const CERTS_COPY = '/run/p9m-certs/tls.json'
 
@@ -51,26 +53,53 @@ export function tlsFiles(certDir = CERTS()): TlsPair | null {
 
 /**
  * The certificate as the web gets at it: the admin's files when it can read both, else the copy, never one of each.
- * null: there is none. Throws, with why the admin's cannot be read, when there is no copy either.
+ * null: there is none. Throws, with why the admin's cannot be read, when there is no copy either. The copy's "none" is
+ * as old as the last `up`: with both names there now, it does not count.
  */
 export function tlsPair(certDir = CERTS(), copy = CERTS_COPY): TlsPair | null {
   try { return tlsFiles(certDir) } catch (err) {
-    try { return JSON.parse(fs.readFileSync(copy, 'utf8')) as TlsPair | null } catch { throw err }
+    let pair: TlsPair | null
+    try { pair = JSON.parse(fs.readFileSync(copy, 'utf8')) as TlsPair | null } catch { throw err }
+    if (!pair && bothNamed(certDir)) throw err
+    return pair
   }
 }
 
-/** There is a certificate, i.e. HTTPS is (or will be, after sync) on; also one the web cannot read: Traefik does. */
-export function certsPresent(certDir = CERTS(), copy = CERTS_COPY): boolean {
-  try { return tlsPair(certDir, copy) !== null } catch { return true }
+/** Both names are in certs/, whatever they lead to; false too when the web cannot look into it */
+function bothNamed(certDir: string): boolean {
+  try { fs.lstatSync(`${certDir}/tls.crt`); fs.lstatSync(`${certDir}/tls.key`); return true } catch { return false }
 }
 
-/** HTTPS on iff both certificate files exist; returns the resulting mode. */
-export function syncTlsConfig(
-  certDir = CERTS(),
-  dynamicDir = process.env.TRAEFIK_DYNAMIC_DIR ?? '/app/traefik-dynamic'
-): 'enabled' | 'disabled' {
+/** Why no TLS server can use the two; null when one can. A chain has its own certificate first. */
+export function pairProblem(pair: TlsPair): string | null {
+  const why = (err: unknown) => err instanceof Error ? err.message : String(err)
+  let cert: X509Certificate, key: ReturnType<typeof createPrivateKey>
+  try { cert = new X509Certificate(pair.cert) } catch (err) { return `certs/tls.crt is not a PEM certificate (${why(err)})` }
+  try { key = createPrivateKey(pair.key) } catch (err) {
+    return /ENCRYPTED/.test(pair.key) // both PEM forms say so; Node's error codes differ
+      ? 'certs/tls.key has a passphrase: it must be there without one'
+      : `certs/tls.key is not a PEM private key (${why(err)})`
+  }
+  return cert.checkPrivateKey(key) ? null : 'certs/tls.key does not belong to the certificate in certs/tls.crt (in a chain, the first one)'
+}
+
+/** HTTPS was on, and the web can only guess that the certificate is gone: it cannot look into certs/ */
+function maybeStillOn(certDir: string, dynamicDir: string): boolean {
+  try { tlsFiles(certDir); return false } catch { return fs.existsSync(path.join(dynamicDir, 'tls.yml')) }
+}
+
+/** There is a certificate, i.e. HTTPS is (or will be, after sync) on; also one the web cannot read: Traefik does. */
+export function certsPresent(certDir = CERTS(), copy = CERTS_COPY, dynamicDir = DYNAMIC()): boolean {
+  try { return tlsPair(certDir, copy) !== null || maybeStillOn(certDir, dynamicDir) } catch { return true }
+}
+
+/** HTTPS on iff both certificate files exist (or may: maybeStillOn); returns the resulting mode. */
+export function syncTlsConfig(certDir = CERTS(), dynamicDir = DYNAMIC(), copy = CERTS_COPY): 'enabled' | 'disabled' {
   const target = path.join(dynamicDir, 'tls.yml')
-  if (certsPresent(certDir)) {
+  if (certsPresent(certDir, copy, dynamicDir)) {
+    let none = false
+    try { none = tlsPair(certDir, copy) === null } catch { /* there, not readable: said at the start (certsUnreadable) */ }
+    if (none) console.warn('[tls] HTTPS stays on, though the last docker compose up -d found no certificate in certs/: the web service cannot look into that folder to see whether there is one now. If there is: docker compose up -d, then docker compose restart p9m. If you removed it, to go back to plain HTTP: delete dynamic/tls.yml, then docker compose restart p9m')
     const content = tlsYaml()
     if (!fs.existsSync(target) || fs.readFileSync(target, 'utf8') !== content) fs.writeFileSync(target, content)
     return 'enabled'

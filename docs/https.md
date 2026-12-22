@@ -6,7 +6,9 @@ Purgatorium serves HTTPS with a certificate you copy in (no automatic issuing):
 2. Set `PUBLIC_URL=https://p9m.<HOST_DOMAIN>` and strong `ADMIN_TOKEN`, `SESSION_SECRET` and `ADMIN_PASSWORD` in `.env`.
 3. `docker compose up -d p9m traefik`. At startup Purgatorium writes `dynamic/tls.yml` (the certificate + an HTTP→HTTPS redirect for every host); Traefik serves the UI, API, registry and every sandbox app on port 443.
 
-To renew, overwrite the two files and run `docker compose restart traefik p9m` (`p9m` serves the certificate on the sandboxes' TCP and SSH addresses, and reads it when it starts). With [`WEB_USER=10001:10001`](security.md#the-web-service) and files only root reads, run `docker compose up -d` before that: it copies them for the web service, which uses the older copy until then. To go back to plain HTTP, remove them, then `docker compose up -d` and `docker compose restart p9m`.
+To renew, overwrite the two files and run `docker compose restart traefik p9m` (`p9m` serves the certificate on the sandboxes' TCP and SSH addresses, and reads it when it starts). With [`WEB_USER=10001:10001`](security.md#the-web-service) and files only root reads, run `docker compose up -d` before that: it copies them for the web service, which uses the older copy until then. To go back to plain HTTP, remove them, then `docker compose up -d` and `docker compose restart p9m`. A web service without root that may not look into `certs/` keeps HTTPS on then, and its log says so: delete `dynamic/tls.yml` too, before the restart.
+
+The two files must belong together, the server's own certificate first in `tls.crt`, and the key must have no passphrase. Otherwise the sandboxes' TCP and SSH addresses use a self-signed certificate (`docker compose logs p9m` says why).
 
 ## Trying it locally with HTTPS (e.g. on Windows)
 

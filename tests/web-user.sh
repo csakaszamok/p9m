@@ -162,10 +162,14 @@ pass "certs/ 0750 of a foreign group, its key 0600: the web serves that certific
 
 oncerts 'rm -rf /c/*' || fail "could not empty certs/"
 restart "without a certificate"
+docker compose exec -T p9m test -f /app/traefik-dynamic/tls.yml || fail "HTTPS went off, though the web cannot look into certs/"
+docker compose logs --no-color p9m 2>&1 | grep -q 'HTTPS stays on.*dynamic/tls.yml' || fail "the log does not say that HTTPS stays on, and what to do"
+docker compose exec -T p9m rm /app/traefik-dynamic/tls.yml
+docker compose restart p9m >/dev/null 2>&1; wait_api || fail "the web does not answer without a certificate"
 works 10001
 if docker compose exec -T p9m test -f /app/traefik-dynamic/tls.yml; then fail "HTTPS is still on without a certificate"; fi
 [ "$(docker compose exec -T p9m cat /run/p9m-certs/tls.json)" = null ] || fail "the copy is still there"
-pass "the certificate removed, certs/ still closed: the web runs, HTTPS off, no copy left"
+pass "the certificate removed, certs/ still closed: no copy left, HTTPS stays on until dynamic/tls.yml is deleted, then off"
 
 out=$(docker compose run --rm --no-deps -T p9m-web-data 2>&1) || fail "the one-shot fails the second time: $out"
 ! grep -q '\[web-data\]' <<<"$out" || fail "it changed something, or could not, with nothing to do: $out"

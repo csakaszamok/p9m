@@ -1,7 +1,7 @@
 import { appsDomain } from './domains'
 import fs from 'fs'
 import forge from 'node-forge'
-import { tlsPair } from './tlsConfig'
+import { pairProblem, tlsPair } from './tlsConfig'
 
 /** The certificate the TCP gateway serves: the copied-in one, or a self-signed *.<domain> kept in data/. */
 export function tcpTlsCredentials(opts: { certDir?: string; dataDir?: string; domain?: string } = {}): { key: string; cert: string; source: 'certs' | 'generated' } {
@@ -9,7 +9,9 @@ export function tcpTlsCredentials(opts: { certDir?: string; dataDir?: string; do
   const domain = (opts.domain ?? appsDomain()).toLowerCase()
   try {
     const pair = tlsPair(opts.certDir)
-    if (pair) return { ...pair, source: 'certs' }
+    const problem = pair && pairProblem(pair)
+    if (pair && !problem) return { ...pair, source: 'certs' }
+    if (problem) console.error(`[tcp] ${problem}: the sandboxes' TCP and SSH addresses use a self-signed one. Put both files right, then docker compose up -d and docker compose restart p9m`)
   } catch (err) {
     // Only as root (a file system that refuses root too): without root the web has stopped by now (server.ts)
     console.error(`[tcp] certs/ has a certificate the web service cannot read (${err instanceof Error ? err.message : err}): the sandboxes' TCP and SSH addresses use a self-signed one. Make it readable, then docker compose restart p9m`)
