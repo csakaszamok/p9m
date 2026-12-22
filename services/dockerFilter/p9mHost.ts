@@ -7,7 +7,7 @@
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
-import { runtimeImages } from './images'
+import { runtimeServices } from './images'
 import { ownFoldersOf } from './ownFolders'
 import { containerIsOurs, hostPath, type Host, type Labels } from './p9mRules'
 import { SYS_ADMIN_PROFILE } from '../helperCommands'
@@ -170,6 +170,8 @@ export function dockerHost(o: HostOptions): Host {
 
   const prefix = `${o.env.SANDBOX_PREFIX ?? 'p9m'}-`
 
+  const services = runtimeServices()
+
   const host: Host = {
     ownProject: async () => (await own()).project,
     sandboxesDir: (o.env.SANDBOXES_DIR ?? '/opt/sandboxes').replace(/\/$/, ''),
@@ -218,7 +220,8 @@ export function dockerHost(o: HostOptions): Host {
       const id = (await serviceContainer('p9m-executor'))?.ImageID
       return typeof id === 'string' ? id : null
     }),
-    runtimeImages: runtimeImages(),
+    runtimeServices: services,
+    runtimeImages: [...new Set(services.map(s => s.image))].sort(),
     sysAdminProfile: sysAdminProfile(),
     async projectImages(project) {
       const images: string[] = []

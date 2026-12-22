@@ -14,8 +14,9 @@ export const RESTIC_IMAGE = 'ghcr.io/csakaszamok/restic:0.20.0@sha256:93999df80d
 /** scripts/clone-sandbox.mjs's tar image. */
 export const CLONE_IMAGE = 'debian:13-slim'
 
-/** Repositories of the sandboxes older releases made */
-export const OLD_REPOSITORIES = ['csakaszamok/foxglove', 'alpine/socat', 'fatedier/frps'] as const
+/** Repositories of the sandboxes older releases made, each with the service it was for */
+export const OLD_IMAGES: Record<string, string> = { 'csakaszamok/foxglove': 'sandbox', 'alpine/socat': 'socat', 'fatedier/frps': 'frps' }
+export const OLD_REPOSITORIES = Object.keys(OLD_IMAGES)
 
 /** A reference's repository, and its digest or else its tag ('' without either), read as Docker reads them */
 function parts(ref: string): { repository: string; version: string } {
@@ -35,26 +36,59 @@ function parts(ref: string): { repository: string; version: string } {
 /** Repository of a reference, without tag or digest; docker.io/ and library/ taken off */
 export const repositoryOf = (ref: string): string => parts(ref).repository
 
-/** The image: lines of the runtimes' YAMLs, read line by line (no YAML parser here). No folder: none */
-export function runtimeImages(dir = '/app/runtimes'): string[] {
+/** Its tag, also beside a digest; '' without one */
+export function tagOf(ref: string): string {
+  const name = ref.split('@')[0]
+  return name.lastIndexOf(':') > name.lastIndexOf('/') ? name.slice(name.lastIndexOf(':') + 1) : ''
+}
+
+/** A service of a runtime file: its key, its image, and its OCI runtime (runc when the file names none) */
+export interface RuntimeService { service: string; image: string; runtime: string }
+
+const valueOf = (key: string) => new RegExp(`^([ \\t]*)${key}:[ \\t]+(["']?)([^\\s"'#]+)\\2[ \\t]*(?:#.*)?$`)
+const IMAGE = valueOf('image'), RUNTIME = valueOf('runtime')
+const KEY = /^[ \t]*(["']?)([\w.-]+)\1:[ \t]*(?:#.*)?$/
+
+/**
+ * The services in a runtime file's text, read line by line (no YAML parser here): each image: line, the runtime: line
+ * beside it at the same indent, and the key above both.
+ */
+export function servicesIn(text: string): RuntimeService[] {
+  // Without the empty and the comment lines, which may be indented anyhow
+  const lines = text.split(/\r?\n/).filter(l => !/^[ \t]*(#|$)/.test(l))
+  const indent = (l: string) => /^[ \t]*/.exec(l)![0].length
+  return lines.flatMap((line, i) => {
+    const image = IMAGE.exec(line)
+    if (!image) return []
+    const depth = image[1].length
+    let first = i, last = i
+    while (first > 0 && indent(lines[first - 1]) >= depth) first--
+    while (last + 1 < lines.length && indent(lines[last + 1]) >= depth) last++
+    const runtime = lines.slice(first, last + 1).map(l => RUNTIME.exec(l)).find(m => m?.[1].length === depth)
+    return [{ service: (first > 0 && KEY.exec(lines[first - 1])?.[2]) || '', image: image[3], runtime: runtime?.[3] ?? 'runc' }]
+  })
+}
+
+/** The services of every runtime file. No folder: none */
+export function runtimeServices(dir = '/app/runtimes'): RuntimeService[] {
   let files: string[]
   try { files = fs.readdirSync(dir).filter(f => f.endsWith('.yaml')) } catch { return [] }
-  const images = files.flatMap(f => {
-    let text: string
-    try { text = fs.readFileSync(path.join(dir, f), 'utf8') } catch (err) {
+  return files.flatMap(f => {
+    try { return servicesIn(fs.readFileSync(path.join(dir, f), 'utf8')) } catch (err) {
       console.error(`[docker-filter] cannot read the runtime file ${JSON.stringify(f)} (${(err as NodeJS.ErrnoException).code ?? 'error'}): its images are not allowed`)
       return []
     }
-    return [...text.matchAll(/^[ \t]*image:[ \t]+(["']?)([^\s"'#]+)\1[ \t]*(?:#.*)?\r?$/gm)].map(m => m[2])
   })
-  return [...new Set(images)].sort()
 }
+
+/** Their images, each once */
+export const runtimeImages = (dir?: string): string[] => [...new Set(runtimeServices(dir).map(s => s.image))].sort()
 
 /** By repository, not by tag: a sandbox keeps the tag of the release that made it until it is moved to a newer one */
 export function sandboxImageAllowed(image: unknown, runtimes: string[]): boolean {
   if (typeof image !== 'string') return false
   const repository = repositoryOf(image)
-  return (OLD_REPOSITORIES as readonly string[]).includes(repository) || runtimes.some(r => repositoryOf(r) === repository)
+  return OLD_REPOSITORIES.includes(repository) || runtimes.some(r => repositoryOf(r) === repository)
 }
 
 /** The helpers that run on Purgatorium's own image */

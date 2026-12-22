@@ -6,7 +6,9 @@ import {
   checkCreate, checkExec, checkRegistryExec, checkGatewayExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf, mayExec, mayAttach, mayRename, mayCreateAs, mayConnect, takesGatewayCommands,
   containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, STACK_NAMES, OWN_FOLDER_RULE, type Host, type Labels,
 } from '../../../services/dockerFilter/p9mRules'
-import { runtimeImages } from '../../../services/dockerFilter/images'
+import { createBodies } from '../../helpers/composeBodies'
+import { newCompose } from '../../helpers/sandboxCompose'
+import { fakeHost, OWN_IMAGE, PROFILE, SANDBOX, SANDBOX_LABELS } from '../../helpers/filterHost'
 import { sysAdminProfile } from '../../../services/dockerFilter/p9mHost'
 import { EGRESS_IMAGE } from '../../../services/egress/image'
 import { GATEWAY_SERVICE } from '../../../services/egress/envoyFile'
@@ -16,54 +18,18 @@ import { helperCommand, emptyScript, DROP_DEVICES, RESTIC_COMMANDS, RESTIC_ENV_R
 // @ts-expect-error a plain .mjs script
 import { packArgs } from '../../../scripts/clone-sandbox.mjs'
 
-const SANDBOX = 'p9m-X'
-/** docker-filter's own image: Purgatorium's of the CI build that was recorded */
-const OWN_IMAGE = 'sha256:02e482e085a44877d22b7a36d19fd561d97e13307434d63b832bb539dd3576ca'
-const RUNTIME_IMAGES = runtimeImages('runtimes')
-/** The profile as the docker CLI sends it: the file, without its spaces */
-const PROFILE = sysAdminProfile('seccomp/sys-admin-helpers.json')!
 const WITH_PROFILE = [`seccomp=${PROFILE}`]
-const SANDBOX_LABELS: Labels = { 'com.docker.compose.project': SANDBOX, 'com.docker.compose.project.working_dir': `/opt/sandboxes/admin/${SANDBOX}`, 'com.docker.compose.service': 'sandbox' }
 
-function fakeHost(over: Partial<Host> = {}): Host {
-  return {
-    ownProject: async () => 'p9m',
-    sandboxesDir: '/opt/sandboxes',
-    hostSandboxesDir: async () => '/srv/p9m/opt/sandboxes',
-    sandboxPath: p => (p.includes('/link') ? 'symlink' : 'ok'),
-    mountRoots: ['/mnt/disk'],
-    ownFolders: async () => [{ path: '/srv/p9m/opt/sandboxes', what: 'the sandboxes' }, { path: '/srv/p9m', what: 'its own' }],
-    backupFolder: '/srv/backups',
-    backupSshDir: async () => '/srv/p9m/backup/ssh',
-    runtimeBinaries: async () => ['/usr/bin/sysbox-runc', '/usr/local/bin/containerd-shim-kata-v2'],
-    subnetPool: '10.213.0.0/16',
-    ownImageId: async () => OWN_IMAGE,
-    executorImageId: async () => null,
-    runtimeImages: RUNTIME_IMAGES,
-    sysAdminProfile: PROFILE,
-    projectImages: async () => [],
-    isSandboxProject: async p => p === SANDBOX,
-    volume: async name => {
-      if (name.startsWith(`${SANDBOX}_`)) return { labels: { 'com.docker.compose.project': SANDBOX } }
-      if (name === 'nextcloud_data') return { labels: { 'com.docker.compose.project': 'nextcloud' } }
-      if (name === 'p9m_registry_data') return { labels: { 'com.docker.compose.project': 'p9m' } }
-      return null
-    },
-    volumeUsers: async () => [],
-    network: async name => {
-      if (name === `${SANDBOX}_default`) return { id: 'n1', name, labels: { 'com.docker.compose.project': SANDBOX } }
-      if (name === 'nextcloud_default') return { id: 'n2', name, labels: { 'com.docker.compose.project': 'nextcloud' } }
-      if (name === 'traefik-net') return { id: 'n3', name, labels: { 'com.docker.compose.project': 'p9m' } }
-      if (name === 'egress-net' || name === 'n4') return { id: 'n4', name: 'egress-net', labels: { 'com.docker.compose.project': 'p9m' } }
-      if (name === 'p9m-Y_default') return { id: 'n5', name, labels: { 'com.docker.compose.project': 'p9m-Y' } }
-      return null
-    },
-    ...over,
-  }
-}
-
+/** The image goes with the OCI runtime (sandboxShape.ts) */
+const KIND: Record<string, string> = { kata: 'kata', '': 'qemu' }
 const sandbox = (hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) =>
-  ({ Image: 'ghcr.io/csakaszamok/foxglove:0.13.3-sysbox', Labels: SANDBOX_LABELS, HostConfig: { Runtime: 'sysbox-runc', ...hostConfig }, ...more })
+  ({ Image: `ghcr.io/csakaszamok/foxglove:0.13.3-${KIND[String(hostConfig.Runtime ?? 'sysbox-runc')] ?? 'sysbox'}`, Labels: SANDBOX_LABELS, HostConfig: { Runtime: 'sysbox-runc', ...hostConfig }, ...more })
+/** The containers beside a sandbox as compose asks for them, without their networks and mounts */
+const made = createBodies(newCompose('kata', SANDBOX), SANDBOX)
+const beside = (service: 'frps' | 'socat' | 'dns', hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) => {
+  const { Image, Labels, Cmd, Entrypoint, Healthcheck } = made[service]
+  return { Image, Labels, Cmd, Entrypoint, ...(Healthcheck ? { Healthcheck } : {}), HostConfig: hostConfig, ...more }
+}
 const helper = (kind: string, hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) =>
   ({ Image: ['disk-free', 'disk-usage', 'kvm-probe'].includes(kind) ? OWN_IMAGE : kind === 'system-base' ? `ghcr.io/csakaszamok/foxglove@sha256:${'a'.repeat(64)}` : 'ghcr.io/csakaszamok/alpine:3.22',
     Labels: { 'p9m.helper': kind }, HostConfig: hostConfig, ...more })
@@ -104,13 +70,21 @@ function restored(recorded: Record<string, unknown>): Record<string, unknown> {
   const remote = !JSON.stringify([body.HostConfig ?? null]).includes('"/repo"')
   const value = (name: string) => (name === 'RESTIC_REPOSITORY' ? (remote ? 's3:s3.example.com/bucket' : '/repo') : GATEWAY_VALUES.includes(name) ? '10.213.0.2' : 'x')
   const env = Array.isArray(body.Env) ? (body.Env as string[]).map(name => `${name}=${value(name)}`) : body.Env
-  const words = (v: unknown) => (typeof v === 'string' && /^\[\d+\]$/.test(v) ? ['x'] : v)
+  // By service: what the runtimes give it now (only their number was recorded)
+  const its = made[(body.Labels as Labels | undefined)?.['com.docker.compose.service'] ?? '']
+  const words = (v: unknown, field: 'Cmd' | 'Entrypoint' | 'Test') => {
+    if (typeof v !== 'string' || !/^\[\d+\]$/.test(v)) return v
+    const own = its && (field === 'Test' ? (its.Healthcheck as { Test: string[] } | undefined)?.Test : its[field] as string[] | null)
+    if (!own) return ['x']
+    expect(`[${own.length}]`, `${field} of ${body.Image as string}`).toBe(v)
+    return own
+  }
   const check = body.Healthcheck as { Test?: unknown } | undefined
   const hc = body.HostConfig as { CapAdd?: string[] | null } | undefined
   const sysAdmin = ['restic', 'clone'].includes((body.Labels as Labels | undefined)?.['p9m.helper'] ?? '') && !!hc?.CapAdd?.length
   return {
-    ...body, ...(sysAdmin ? { HostConfig: { ...hc, SecurityOpt: WITH_PROFILE } } : {}), ...(body.Env === undefined ? {} : { Env: env }), ...(body.Cmd === undefined ? {} : { Cmd: words(body.Cmd) }),
-    ...(body.Entrypoint === undefined ? {} : { Entrypoint: words(body.Entrypoint) }), ...(check ? { Healthcheck: { ...check, Test: words(check.Test) } } : {}),
+    ...body, ...(sysAdmin ? { HostConfig: { ...hc, SecurityOpt: WITH_PROFILE } } : {}), ...(body.Env === undefined ? {} : { Env: env }), ...(body.Cmd === undefined ? {} : { Cmd: words(body.Cmd, 'Cmd') }),
+    ...(body.Entrypoint === undefined ? {} : { Entrypoint: words(body.Entrypoint, 'Entrypoint') }), ...(check ? { Healthcheck: { ...check, Test: words(check.Test, 'Test') } } : {}),
   }
 }
 const GATEWAY_VALUES = ['OUT_IP', 'OUT_VIA', 'SB_IP', 'VIP']
@@ -395,8 +369,7 @@ describe('p9m rules: a helper runs its own command and no other', () => {
   })
   it('no entrypoint as an empty list: left out, so the image\'s own runs and not the first word', async () => {
     expect(await checkCreate(restic({ Entrypoint: [] }), host)).not.toHaveProperty('Entrypoint')
-    // A sandbox's container keeps what compose sent
-    expect(await checkCreate(sandbox({}, { Entrypoint: [] }), host)).toHaveProperty('Entrypoint', [])
+    expect(await checkCreate(sandbox({}, { Entrypoint: [] }), host)).not.toHaveProperty('Entrypoint')
   })
   it('the environment does not choose the program: PATH and LD_PRELOAD, on restic, its shell and another kind', async () => {
     for (const e of ['PATH=/data/bin', 'LD_PRELOAD=/data/x.so']) for (const body of [
@@ -485,8 +458,11 @@ describe('p9m rules: a sandbox mounts its own files, by name', () => {
   const never = async (): Promise<never> => { throw new Error('a bind of a sandbox asks Docker nothing') }
   const host = fakeHost({ backupSshDir: never, runtimeBinaries: never, projectImages: never, volumeUsers: never, volume: never })
   const both = async (source: string, target: string, ro: boolean, labels: Labels = SANDBOX_LABELS, on = host) => {
-    const asBind = await refusal(checkCreate(sandbox({ Binds: [`${source}:${target}:${ro ? 'ro' : 'rw'}`] }, { Labels: labels }), on))
-    const asMount = await refusal(checkCreate(sandbox({ Mounts: [{ Type: 'bind', Source: source, Target: target, ReadOnly: ro }] }, { Labels: labels }), on))
+    const service = labels['com.docker.compose.service']
+    const body = (hc: Record<string, unknown>) => (service === 'frps' || service === 'dns' ? beside(service, hc, { Labels: labels })
+      : sandbox({ ...(target.startsWith('/vm/') ? { Runtime: '' } : {}), ...hc }, { Labels: labels }))
+    const asBind = await refusal(checkCreate(body({ Binds: [`${source}:${target}:${ro ? 'ro' : 'rw'}`] }), on))
+    const asMount = await refusal(checkCreate(body({ Mounts: [{ Type: 'bind', Source: source, Target: target, ReadOnly: ro }] }), on))
     expect(asMount.split(':')[0], `${source} as a mount`).toBe(asBind.split(':')[0])
     return asBind.split(':')[0]
   }
@@ -638,7 +614,9 @@ describe('p9m rules: a helper mounts the host folders of its kind', () => {
 
 describe('p9m rules: only the images Purgatorium runs', () => {
   it('a sandbox an older release made is made again on the image it had', async () => {
-    for (const Image of ['csakaszamok/foxglove:0.9.1', 'alpine/socat:1.7.4.4', 'fatedier/frps:v0.62.1', 'ghcr.io/csakaszamok/foxglove:0.13.0-sysbox']) await checkCreate(sandbox({}, { Image }), fakeHost())
+    for (const Image of ['csakaszamok/foxglove:0.9.1', 'ghcr.io/csakaszamok/foxglove:0.13.0-sysbox']) await checkCreate(sandbox({}, { Image }), fakeHost())
+    await checkCreate(beside('socat', {}, { Image: 'alpine/socat:1.7.4.4' }), fakeHost())
+    await checkCreate(beside('frps', {}, { Image: 'fatedier/frps:v0.62.1' }), fakeHost())
   })
   it('any other is refused', async () => {
     for (const Image of ['ghcr.io/evil/foxglove:1', 'alpine', 'ghcr.io/csakaszamok/foxglove.evil/x:1', null, undefined, 'ghcr.io/csakaszamok/alpine:3.22', OWN_IMAGE]) {
@@ -1041,9 +1019,7 @@ describe('p9m rules: the egress gateway', () => {
   })
 
   it('egress-net is the gateway\'s only: refused for a sandbox, frps, socat, a helper', async () => {
-    const frps = { Image: 'ghcr.io/fatedier/frps:v0.62.1', Labels: { ...SANDBOX_LABELS, 'com.docker.compose.service': 'frps' }, HostConfig: {} }
-    const socat = { Image: 'ghcr.io/csakaszamok/socat:1', Labels: { ...SANDBOX_LABELS, 'com.docker.compose.service': 'socat' }, HostConfig: {} }
-    for (const [what, body] of [['sandbox', sandbox()], ['frps', frps], ['socat', socat], ['helper', helper('probe')]] as [string, Record<string, unknown>][]) {
+    for (const [what, body] of [['sandbox', sandbox()], ['frps', beside('frps')], ['socat', beside('socat')], ['helper', helper('probe')]] as [string, Record<string, unknown>][]) {
       expect(await refusal(checkCreate(onNets(body, [EGRESS_NETWORK]), host)), what).toBe(`network: NetworkingConfig.EndpointsConfig.${EGRESS_NETWORK}`)
       expect(await refusal(checkCreate(onNets(body, [], EGRESS_NETWORK), host)), what).toBe('network: HostConfig.NetworkMode')
       // By its id too

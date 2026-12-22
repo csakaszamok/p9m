@@ -117,7 +117,7 @@ function fakeHost(): Host {
     subnetPool: '10.213.0.0/16',
     executorImageId: async () => null,
     ownImageId: async () => `sha256:${ID('b')}`,
-    runtimeImages: ['ghcr.io/csakaszamok/foxglove:0.15.0-sysbox'],
+    runtimeImages: ['ghcr.io/csakaszamok/foxglove:0.15.0-sysbox'], runtimeServices: [],
     sysAdminProfile: null,
     projectImages: async () => [],
     isSandboxProject: async p => p === 'p9m-abc',
@@ -155,7 +155,7 @@ function call(at: string, method: string, url: string, body?: string | object, h
 }
 
 const FOXGLOVE = 'ghcr.io/csakaszamok/foxglove:0.15.0-sysbox'
-const sandboxBody = (hostConfig: object = {}) => ({ Image: FOXGLOVE, Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox' }, HostConfig: hostConfig })
+const sandboxBody = (hostConfig: object = {}) => ({ Image: FOXGLOVE, Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox' }, HostConfig: { Runtime: 'sysbox-runc', ...hostConfig } })
 
 describe('p9m socket: creating a container', () => {
   it('sends Docker its own writing of the body, and only the name of the query', async () => {

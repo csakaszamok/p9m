@@ -10,18 +10,13 @@
  * Only Node's standard library: this runs in the docker-filter container, beside the Docker socket.
  */
 import { DROPPED_READ, EGRESS_IMAGE, gatewayCommand } from '../egress/image'
-import { CLONE_IMAGE, helperImageAllowed, OWN_IMAGE_KINDS, pullAllowed, RESTIC_IMAGE, sandboxImageAllowed } from './images'
+import { CLONE_IMAGE, helperImageAllowed, OWN_IMAGE_KINDS, pullAllowed, RESTIC_IMAGE, sandboxImageAllowed, type RuntimeService } from './images'
 import { hostPath, ownFolderHit, type OwnFolder } from './ownFolders'
+import { isEmpty, isObj, PROJECT, Refused, SERVICE, type Labels, type Obj } from './refused'
+import { checkSandboxShape } from './sandboxShape'
 import { isHelperCommand, isHelperEnv, isHelperTarget, REPOSITORY_FOLDER, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
-export { CLONE_IMAGE, DROPPED_READ, gatewayCommand, hostPath, RESTIC_IMAGE }
-
-/** A refusal: the rule that said no and the field (or call) it was about. Never holds a value. */
-export class Refused extends Error {
-  constructor(public readonly rule: string, public readonly field: string) { super(`refused: ${field} (rule: ${rule})`) }
-}
-
-export type Labels = Record<string, string>
+export { CLONE_IMAGE, DROPPED_READ, gatewayCommand, hostPath, Refused, RESTIC_IMAGE, type Labels }
 
 /** What the rules must know about the host; services/dockerFilter/p9mHost.ts answers from Docker and the folder. */
 export interface Host {
@@ -51,6 +46,8 @@ export interface Host {
   executorImageId(): Promise<string | null>
   /** The runtimes' images, read once at the start. */
   runtimeImages: string[]
+  /** The same files' services, each with its image and OCI runtime. */
+  runtimeServices: RuntimeService[]
   /** The seccomp profile of the helpers with SYS_ADMIN as JSON.stringify writes it, read once at the start. Null: not there. */
   sysAdminProfile: string | null
   /** The images the containers of this project were made on, as they were named. */
@@ -77,17 +74,10 @@ export const STACK_NAMES: readonly string[] = [
   'default', TRAEFIK_NET, 'sablier-net', 'login-net', EGRESS_NETWORK,
 ]
 
-const PROJECT = 'com.docker.compose.project'
-const SERVICE = 'com.docker.compose.service'
 const WORKING_DIR = 'com.docker.compose.project.working_dir'
 const HELPER = 'p9m.helper'
 /** The helpers that may have SYS_ADMIN, each on its own image, and only with the seccomp profile of Host.sysAdminProfile */
 const SYS_ADMIN_HELPERS: Record<string, string> = { restic: RESTIC_IMAGE, clone: CLONE_IMAGE }
-
-type Obj = Record<string, unknown>
-const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
-const isEmpty = (v: unknown): boolean =>
-  v === null || v === undefined || v === '' || v === 0 || v === false || (Array.isArray(v) && v.length === 0) || (isObj(v) && Object.keys(v).length === 0)
 
 const inside = (p: string, dir: string) => p.startsWith(`${dir}/`)
 const atOrInside = (p: string, dir: string) => p === dir || inside(p, dir)
@@ -663,12 +653,11 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
   }, '')
   // Without it SYS_ADMIN is a way to mount the host's disks
   if (sysAdmin && !profiled) throw new Refused('security option', 'HostConfig.SecurityOpt')
-  if (helper !== null) {
-    checkHelper(helper, kept)
-    // An empty list is not "none": Docker would run the command's first word instead of the image's entrypoint
-    if (isEmpty(kept.Entrypoint)) delete kept.Entrypoint
-  }
+  if (helper !== null) checkHelper(helper, kept)
+  // An empty list is not "none": Docker would run the command's first word instead of the image's entrypoint
+  if (isEmpty(kept.Entrypoint)) delete kept.Entrypoint
   await allowedImage(image, helper, labels, host)
+  if (helper === null) checkSandboxShape(kept, labels, host.runtimeServices, bind => parseBind(bind)?.target)
   return kept
 }
 

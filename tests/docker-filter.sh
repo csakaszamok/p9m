@@ -9,7 +9,7 @@
 #     pid namespace, a capability, a backup's SYS_ADMIN without its seccomp profile, a container that is not a sandbox's or a helper, an image Purgatorium does not run, a second spelling of HostConfig, and
 #     anything done to Traefik's container are refused; a plain helper is not; a command runs in a sandbox itself, not in
 #     its frps, and nothing attaches to either; a sandbox's container mounts its own files by name, not another
-#     sandbox's folder nor its own docker-compose.yml;
+#     sandbox's folder nor its own docker-compose.yml, and has the command and the OCI runtime of its runtime;
 #   - DOCKER_RULES=report lets a call through and logs it, off lets it through without a word (.env is changed for it
 #     and put back, the executor and the filter recreated);
 #   - a runtime of one's own, added as docs/runtimes-templates.md says (its docker-compose.override.yml, word for word):
@@ -237,9 +237,11 @@ p9m_refused "killing a sandbox's container" POST "/containers/$probe_sandbox/kil
 # What it mounts of the sandboxes folder: its own files, by name
 sandboxes=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/opt/sandboxes"}}{{.Source}}{{end}}{{end}}' "$(docker compose ps -q docker-filter)")
 [ -n "$sandboxes" ] || fail "docker-filter does not mount the sandboxes folder"
-beside() { # beside <path below the sandboxes folder>: the create body of a container of that sandbox that mounts it read-only
-  printf '{"Image":"%s","Cmd":["true"],"Labels":{"com.docker.compose.project":"%s","com.docker.compose.service":"dns","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/%s"},"HostConfig":{"NetworkMode":"none","Mounts":[{"Type":"bind","Source":"%s/%s","Target":"/x","ReadOnly":true}]}}' \
-    "$HELPER_IMAGE" "$probe_sandbox" "$probe_sandbox" "$sandboxes" "$1"
+# beside <path below the sandboxes folder> [command] [more of HostConfig, with a leading comma]: the create body of that
+# sandbox's dns container (on the stand-ins' image), which mounts it read-only where its settings file goes
+beside() {
+  printf '{"Image":"%s","Cmd":%s,"Labels":{"com.docker.compose.project":"%s","com.docker.compose.service":"dns","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/%s"},"HostConfig":{"NetworkMode":"none","Mounts":[{"Type":"bind","Source":"%s/%s","Target":"/etc/coredns/Corefile","ReadOnly":true}]%s}}' \
+    "$HELPER_IMAGE" "${2:-[\"-conf\",\"/etc/coredns/Corefile\"]}" "$probe_sandbox" "$probe_sandbox" "$sandboxes" "$1" "${3:-}"
 }
 p9m_refused "a bind of another sandbox's folder" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox-other")"
 p9m_refused "a bind of another sandbox's certificate" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox-other/certs/server")"
@@ -248,6 +250,19 @@ p9m_refused "a bind of a sandbox's docker-compose.yml" POST "/containers/create?
 out=$(as_p9m POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox/Corefile")")
 [ "$(status_of "$out")" = 400 ] && has "$out" 'bind source path does not exist' || fail "Purgatorium: a sandbox's own Corefile did not get to Docker: ${out:0:300}"
 pass "Purgatorium: a sandbox's own Corefile passes the rules"
+# Its shape: that same container (accepted just now) with another command, on another OCI runtime, or as a service no
+# runtime has
+not_its_shape() { # not_its_shape <what> <the rule's words> <body>
+  local out; out=$(as_p9m POST "/containers/create?name=$probe_sandbox-dns" "$3")
+  [ "$(status_of "$out")" = 403 ] && has "$out" "$2" || fail "Purgatorium: $1 was not refused for its shape: ${out:0:300}"
+  pass "Purgatorium: $1 is refused, with the reason"
+}
+not_its_shape "a sandbox's dns with a command of its own" 'only the command, user and health check' "$(beside "admin/$probe_sandbox/Corefile" '["sh"]')"
+not_its_shape "a sandbox's dns on Kata" 'only on the OCI runtime' "$(beside "admin/$probe_sandbox/Corefile" '' ',"Runtime":"kata"')"
+other_service=$(beside "admin/$probe_sandbox/Corefile" | sed 's/"com.docker.compose.service":"dns"/"com.docker.compose.service":"extra"/')
+out=$(as_p9m POST "/containers/create?name=$probe_sandbox-extra" "$other_service")
+[ "$(status_of "$out")" = 403 ] && has "$out" 'a sandbox has only the containers' || fail "Purgatorium: a container no runtime has was not refused: ${out:0:300}"
+pass "Purgatorium: a sandbox's container that no runtime has is refused, with the reason"
 p9m_refused "disconnecting a sandbox from a network" POST /networks/traefik-net/disconnect "{\"Container\":\"$probe_sandbox\"}"
 drop_stand_ins
 trap - EXIT
@@ -369,15 +384,15 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
 
   # Host folders. From inside the executor's container, as a container of that sandbox
   with_folder() { # with_folder <host folder>: the create body of a container of the sandbox that mounts it read-only
-    printf '{"Image":"%s","Cmd":["true"],"Labels":{"com.docker.compose.project":"p9m-%s","com.docker.compose.service":"dns","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/p9m-%s"},"HostConfig":{"NetworkMode":"none","Mounts":[{"Type":"bind","Source":"%s","Target":"/x","ReadOnly":true}]}}' \
+    printf '{"Image":"%s","Labels":{"com.docker.compose.project":"p9m-%s","com.docker.compose.service":"sandbox","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/p9m-%s"},"HostConfig":{"Runtime":"sysbox-runc","NetworkMode":"none","Mounts":[{"Type":"bind","Source":"%s","Target":"/x","ReadOnly":true}]}}' \
       "$own_image" "$own_sandbox" "$own_sandbox" "$1"
   }
   for folder in "$above" "$install" "$install/data" "$install/certs" "$sandboxes"; do
-    out=$(as_p9m POST "/containers/create?name=p9m-$own_sandbox-dns" "$(with_folder "$folder")")
+    out=$(as_p9m POST "/containers/create?name=p9m-$own_sandbox" "$(with_folder "$folder")")
     [ "$(status_of "$out")" = 403 ] && has "$out" "Purgatorium's or Docker's own files" || fail "a mount of $folder was not refused for what is in it: ${out:0:300}"
     pass "Purgatorium: a mount of $folder is refused, with the reason"
   done
-  out=$(as_p9m POST "/containers/create?name=p9m-$own_sandbox-dns" "$(with_folder "$beside_dir-none")")
+  out=$(as_p9m POST "/containers/create?name=p9m-$own_sandbox" "$(with_folder "$beside_dir-none")")
   [ "$(status_of "$out")" = 400 ] && has "$out" 'bind source path does not exist' || fail "a folder beside Purgatorium's did not get to Docker: ${out:0:300}"
   pass "Purgatorium: a folder beside its own passes the rules"
   # And through the API
