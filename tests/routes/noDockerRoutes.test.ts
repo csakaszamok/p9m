@@ -26,7 +26,7 @@ vi.mock('../../services/projectLink', () => ({
   issueProjectLink: vi.fn(() => 'link'), sandboxOfOwner: vi.fn(() => ({ owner: 'admin', created: null })), projectLinkAnswer: vi.fn(() => ({ url: 'u' })),
 }))
 vi.mock('../../services/claudeCode', () => ({ claudeCodeInfo: vi.fn(() => ({ address: 'a', user: 'agent', host_keys: [] })) }))
-vi.mock('../../services/claudeCodeUp', () => ({ claudeCodeUp: vi.fn(async () => {}), errorTail: vi.fn(() => '') }))
+vi.mock('../../services/claudeCodeUp', () => ({ claudeCodeUp: vi.fn(async () => ({})), errorTail: vi.fn(() => '') }))
 vi.mock('../../services/sandboxContainers', () => ({ sandboxContainers: vi.fn(async () => []) }))
 vi.mock('../../services/sandboxVolumes', () => ({ sandboxVolumes: vi.fn(async () => []) }))
 vi.mock('../../services/sandboxLogs', () => ({

@@ -26,6 +26,7 @@ Upgrading from 0.24: read [Upgrading](docs/upgrading.md#to-0250-the-web-service-
 
 - **Host folders can be mounted again.** Since 0.24.0 the executor looked for the folder in its own container, which has none of the host's, and refused every one.
 - **A sandbox no longer counts as started with a part of it left down.** When Docker's list left out one of the containers just made, that one was not started and nothing said so. `docker compose` now starts the whole sandbox then, or gives the error.
+- **A Claude desktop session no longer waits at each connection for an image its sandbox cannot pull.** After an upgrade to a new minor release a sandbox pulls the new claude-code image; where its outgoing firewall refused the registry, each connection waited about 20 seconds and left a failed event in the audit log, though the container it had worked. That container now goes on, only the first connection waits, and the pull is tried again after an hour. The log and the answer say what to allow: `ghcr.io` and `pkg-containers.githubusercontent.com` ([Claude desktop app](docs/claude-desktop.md#the-claude-code-container)).
 
 ## [0.24.2] - 2026-12-22
 

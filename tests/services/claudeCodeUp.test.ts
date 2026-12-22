@@ -10,7 +10,7 @@ vi.mock('../../services/sandbox', () => ({
 }))
 const order: string[] = []
 vi.mock('../../services/sandboxKeys', () => ({ refreshClaudeCodeKeys: vi.fn(async () => { order.push('keys') }) }))
-vi.mock('../../services/executor/claudeCode', () => ({ ensureClaudeCode: vi.fn(async () => { order.push('up') }) }))
+vi.mock('../../services/executor/claudeCode', () => ({ ensureClaudeCode: vi.fn(async () => { order.push('up'); return {} }) }))
 const { claudeCodeUp } = await import('../../services/claudeCodeUp')
 
 describe('claudeCodeUp', () => {

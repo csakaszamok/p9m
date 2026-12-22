@@ -3,7 +3,7 @@ import path from 'path'
 import yaml from 'js-yaml'
 import { CLAUDE_CODE_DIR } from '../claudeCode'
 import { CLAUDE_CODE_SUBDOMAIN } from '../claudeCodeName'
-import { composeUpInner, type SandboxExec } from '../compose'
+import { composeUpInner, innerDockerCmd, runInner, type SandboxExec } from '../compose'
 import { appsDomain } from '../domains'
 import { rawNameOf } from '../naming'
 import { readSandboxFile, writeSandboxFile, writeSandboxFileAtomic } from '../sandboxFs'
@@ -18,6 +18,7 @@ import { p9mVersion } from '../version'
  */
 
 const PROJECT = 'p9m-claude'
+const CONTAINER = 'p9m-claude-code'
 const COMPOSE_IN_SANDBOX = '/inner/claude-code/compose.yml'
 
 const folder = (name: string, usersDir: string) => path.join(usersDir, name, 'inner', 'claude-code')
@@ -34,7 +35,7 @@ function composeText(): string {
     services: {
       'p9m-claude-code': {
         image: image(),
-        container_name: 'p9m-claude-code',
+        container_name: CONTAINER,
         // sshd is PID 1 and does not reap children
         init: true,
         restart: 'unless-stopped',
@@ -163,8 +164,46 @@ export function updateClaudeCodeKeys(
   return { ...(add ? { added } : {}), count: lines.size }
 }
 
-/** The files, then the container up on the sandbox's Docker (brings it back after `docker rm -f`). */
-export async function ensureClaudeCode(name: string, opts: { exec: SandboxExec }): Promise<void> {
+/** How long a container goes on with the image it has before the pull of the new one is tried again */
+const PULL_AGAIN_MS = 60 * 60_000
+/** The image each sandbox's Docker could not pull, and when that was last tried. In memory: a restart tries again. */
+const notPulled = new Map<string, { image: string; at: number }>()
+
+const RUNNING = innerDockerCmd(['ps', '-q', '--filter', `label=com.docker.compose.project=${PROJECT}`, '--filter', `name=^/?${CONTAINER}$`, '--filter', 'status=running'])
+const runs = (r: { code: number; stdout: string }) => r.code === 0 && !!r.stdout.trim()
+
+/** What was not pulled, and what to allow: ghcr.io's layers come from another host of GitHub's. */
+function pullNote(ref: string): string {
+  const registry = ref.split('/')[0]
+  const hosts = registry === 'ghcr.io' ? 'ghcr.io and pkg-containers.githubusercontent.com'
+    : ref.includes('/') && /[.:]/.test(registry) ? registry : "the image's registry"
+  return `The image ${ref} could not be pulled in the sandbox. If its outgoing connections are filtered, allow ${hosts} under Outgoing on the sandbox's page in Purgatorium.`
+}
+
+/**
+ * The files, then the container up on the sandbox's Docker (brings it back after `docker rm -f`). After an upgrade its
+ * image is a new one, which the sandbox may not be able to pull (its firewall): a container that runs then goes on as it
+ * is, and note says what to allow. Compose pulls before it touches a container, so it is still there after a failed pull.
+ */
+export async function ensureClaudeCode(name: string, opts: { exec: SandboxExec; now?: () => number }): Promise<{ note?: string }> {
   prepareClaudeCode(name)
-  await composeUpInner(name, PROJECT, opts, COMPOSE_IN_SANDBOX)
+  const now = opts.now ?? Date.now
+  const ref = image()
+  const note = pullNote(ref)
+  const last = notPulled.get(name)
+  const known = last?.image === ref
+  // Every new connection asks: not each of them waits for a pull that fails
+  if (known && now() - last.at < PULL_AGAIN_MS && runs(await runInner(name, RUNNING, opts))) return { note }
+  try { await composeUpInner(name, PROJECT, opts, COMPOSE_IN_SANDBOX) } catch (err) {
+    // By what the sandbox's Docker has, not by the error's words: a pull fails in many ways. Asked once, without waiting
+    const ask = (cmd: string[]) => opts.exec(name, cmd).catch(() => ({ code: -1, stdout: '', stderr: '' }))
+    const there = await ask(innerDockerCmd(['image', 'inspect', '--format', '{{.Id}}', ref]))
+    if (there.code === 0 || !/no such image/i.test(there.stderr)) throw err
+    if (!runs(await ask(RUNNING))) throw new Error(`${err instanceof Error ? err.message : err}\n${note}`)
+    if (!known) console.warn(`[claude-code] ${name}: its container goes on with the image it has. ${note}`)
+    notPulled.set(name, { image: ref, at: now() })
+    return { note }
+  }
+  notPulled.delete(name)
+  return {}
 }

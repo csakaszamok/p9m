@@ -209,9 +209,10 @@ export type SandboxExec = (name: string, cmd: string[], limits?: { maxBytes?: nu
  * environment either: an unknown ${VAR} is empty, as it was.
  */
 function innerComposeCmd(project: string, args: string[], seconds?: number, file = '/inner/docker-compose.yml'): string[] {
-  return [...(seconds ? ['timeout', String(seconds)] : []), 'env', '-i', 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'HOME=/root',
-    'docker', 'compose', '-f', file, '--project-name', project, ...args]
+  return [...(seconds ? ['timeout', String(seconds)] : []), ...innerDockerCmd(['compose', '-f', file, '--project-name', project, ...args])]
 }
+/** The docker command in the sandbox, with none of its environment */
+export const innerDockerCmd = (args: string[]): string[] => ['env', '-i', 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'HOME=/root', 'docker', ...args]
 
 type InnerOpts = { exec: SandboxExec; sleep?: (ms: number) => Promise<void> }
 
@@ -219,18 +220,18 @@ type InnerOpts = { exec: SandboxExec; sleep?: (ms: number) => Promise<void> }
  * Runs it, again every half second while the sandbox's dockerd is starting (it answers ~1.5 s after its container
  * starts, and the container may not be running yet); the result and how many tries it took.
  */
-async function runInner(name: string, cmd: string[], opts: InnerOpts): Promise<{ code: number; stderr: string; tries: number }> {
+export async function runInner(name: string, cmd: string[], opts: InnerOpts): Promise<{ code: number; stdout: string; stderr: string; tries: number }> {
   if (!hasDocker(name)) throw new Error(NO_DOCKER)
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
   const deadline = Date.now() + 90000
   let tries = 0
   while (Date.now() < deadline) {
     tries++
-    let r: { code: number; stderr: string }
+    let r: { code: number; stdout: string; stderr: string }
     try { r = await opts.exec(name, cmd) } catch (err) {
       // e.g. 409 "container ... is not running" while it starts; a VM sandbox's p9m-vm-exec says "container is not
       // running" (exit 126) while its guest boots
-      r = { code: -1, stderr: err instanceof Error ? err.message : String(err) }
+      r = { code: -1, stdout: '', stderr: err instanceof Error ? err.message : String(err) }
     }
     // Exit 255 with nothing said: a VM sandbox's ssh to its guest dropped before the guest's sshd answered (p9m-vm-exec
     // passes ssh's 255 on and prints ssh's log only when there is one)

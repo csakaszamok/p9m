@@ -12,7 +12,7 @@ const createGeneratedKey: Handler<'sandbox.createGeneratedKey'> = async (_caller
 const claudeCodeKeys: Handler<'claudeCode.keys'> = async (_caller, { name, ...keys }) => (await claudeCode()).updateClaudeCodeKeys(name, keys)
 const claudeCodeUp: Handler<'claudeCode.up'> = async (_caller, { name }) => {
   const { execRun } = await import('../../docker')
-  await (await claudeCode()).ensureClaudeCode(name, { exec: execRun })
+  return (await claudeCode()).ensureClaudeCode(name, { exec: execRun })
 }
 
 const rotate: Handler<'dockerKeys.rotate'> = async (_caller, { name, restart }) => (await import('../dockerKeys')).rotateDockerKeys(name, restart)
