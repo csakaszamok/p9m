@@ -159,18 +159,18 @@ describe('the environment', () => {
       expect(isHelperEnv('restic', false, [`${n}=a=b`]), n).toBe(true)
     }
     for (const n of ['RESTIC_PASSWORD_COMMAND', 'RESTIC_FROM_PASSWORD_COMMAND', 'RESTIC_REPOSITORY_FILE', 'PATH', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'HOME', 'ENV', 'BASH_ENV', 'RCLONE_CONFIG', 'RCLONE_X',
-      'AWS_SHARED_CREDENTIALS_FILE', 'AWS_CONFIG_FILE', 'GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'OPENSSL_CONF']) {
+      'AWS_SHARED_CREDENTIALS_FILE', 'AWS_CONFIG_FILE', 'GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'SSH_SK_HELPER', 'SSH_PKCS11_HELPER', 'OPENSSL_CONF']) {
       expect(resticEnvRefused(n), n).toBe(true)
       for (const e of [`${n}=x`, n, `${n}=`]) expect(isHelperEnv('restic', false, ['B2_ACCOUNT_ID=x', e]), e).toBe(false)
     }
   })
   it('its repository: the forms restic.ts sends, and no other', () => {
-    for (const r of ['/repo', 's3:https://s3.x.io/b', 'sftp:me@host:/x', 'sftp:host:x', 'sftp://me@host:22//x', 'rest:https://me:pw@x.io/', 'b2:b:p', 'azure:c:/', 'gs:b:/', 'swift:c:/p']) {
+    for (const r of ['/repo', 's3:https://s3.x.io/b', 'sftp:me@host:/x', 'sftp:host:x', 'sftp://me@host:22//x', 'sftp://me@[2001:db8::7]:22/x', 'rest:https://me:pw@x.io/', 'b2:b:p', 'azure:c:/', 'gs:b:/', 'swift:c:/p']) {
       expect(isRepository(r), r).toBe(true)
       expect(isHelperEnv('restic', false, [`RESTIC_REPOSITORY=${r}`]), r).toBe(true)
     }
     // The last: ssh would take such a host for an option
-    for (const r of ['', 'rclone:x:y', 'local:/repo', '/repo2', '/', '/data/x', 'RCLONE:x', ' s3:x', 'x\ns3:y', 'sftp:-oProxyCommand=id:/x', 'sftp:me@-oProxyCommand=id:/x', 'sftp:a/b@-oProxyCommand=id:/x', 'sftp://me@-oProxyCommand=id/x', 'sftp://-oX/x']) {
+    for (const r of ['', 'rclone:x:y', 'local:/repo', '/repo2', '/', '/data/x', 'RCLONE:x', ' s3:x', 'x\ns3:y', 'sftp:-oProxyCommand=id:/x', 'sftp:me@-oProxyCommand=id:/x', 'sftp:a/b@-oProxyCommand=id:/x', 'sftp://me@-oProxyCommand=id/x', 'sftp://-oX/x', 'sftp://[-oX=y]/d', 'sftp://me@[-oX=y]:22/d', 'sftp:[-oX=y]:/d']) {
       expect(isRepository(r), r).toBe(false)
       expect(isHelperEnv('restic', false, ['RESTIC_REPOSITORY=/repo', `RESTIC_REPOSITORY=${r}`]), r).toBe(false)
     }

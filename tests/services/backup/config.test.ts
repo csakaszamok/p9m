@@ -49,6 +49,8 @@ describe('backupConfig', () => {
     expect(w).toHaveLength(1)
     expect(w[0]).toContain('RESTIC_PASSWORD_COMMAND, LD_PRELOAD')
     expect(w[0]).toContain('backup/storage.env')
+    // Not with report or off
+    expect(w[0]).toContain('while DOCKER_RULES is enforce')
     expect(w[0]).not.toMatch(/secret-value|AWS_ACCESS_KEY_ID/)
     expect(backupWarnings(on, () => 'AWS_ACCESS_KEY_ID=x\n')).toEqual([])
     expect(backupWarnings(on, () => null)).toEqual([])

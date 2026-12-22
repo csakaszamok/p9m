@@ -11,7 +11,7 @@
  */
 import { DROPPED_READ, EGRESS_IMAGE, gatewayCommand } from '../egress/image'
 import { HELPER_IMAGE } from '../helperImage'
-import { isHelperCommand, isHelperEnv, isHelperTarget, SSH_TARGET } from '../helperCommands'
+import { isHelperCommand, isHelperEnv, isHelperTarget, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
 export { DROPPED_READ, gatewayCommand }
 
@@ -387,21 +387,25 @@ async function checkHelper(helper: string, body: Obj, host: Host): Promise<void>
   if (!isHelperEnv(helper, entrypoint.length > 0, wordsOf(body.Env, 'Env'))) throw new Refused('helper', 'Env')
 
   const hc = isObj(body.HostConfig) ? body.HostConfig : {}
-  const target = (t: unknown, at: string) => { if (typeof t !== 'string' || !isHelperTarget(helper, t)) throw new Refused('helper', at) }
-  // backup/ssh comes only as a mount: see below
-  const plain = (t: unknown, at: string) => { target(t, at); if (t === SSH_TARGET) throw new Refused('helper', at) }
-  for (const [i, bind] of (Array.isArray(hc.Binds) ? hc.Binds : []).entries()) plain(parseBind(bind)?.target, `HostConfig.Binds[${i}]`)
-  for (const t of isObj(body.Volumes) ? Object.keys(body.Volumes) : []) plain(t, 'Volumes')
+  /** bind: the host folder or file bound there read-only; null for anything else */
+  const target = async (t: unknown, bind: string | null, at: string) => {
+    if (typeof t !== 'string' || !isHelperTarget(helper, t)) throw new Refused('helper', at)
+    // What is there is the program, or (an ssh config) may name one: only the host's own, never a file Purgatorium can write
+    const runtime = (RUNTIME_TARGETS as readonly string[]).includes(t)
+    if (!runtime && t !== SSH_TARGET) return
+    if (bind === null || !(runtime ? await host.runtimeBinaries() : [await host.backupSshDir()]).includes(bind)) throw new Refused('helper', at)
+  }
+  for (const [i, raw] of (Array.isArray(hc.Binds) ? hc.Binds : []).entries()) {
+    const bind = parseBind(raw)
+    await target(bind?.target, bind?.options.includes('ro') ? hostPath(bind.source) : null, `HostConfig.Binds[${i}]`)
+  }
+  for (const t of isObj(body.Volumes) ? Object.keys(body.Volumes) : []) await target(t, null, 'Volumes')
   if (!isEmpty(hc.Tmpfs)) {
     if (!isObj(hc.Tmpfs)) throw new Refused('helper', 'HostConfig.Tmpfs')
-    for (const t of Object.keys(hc.Tmpfs)) plain(t, 'HostConfig.Tmpfs')
+    for (const t of Object.keys(hc.Tmpfs)) await target(t, null, 'HostConfig.Tmpfs')
   }
   for (const [i, mount] of (Array.isArray(hc.Mounts) ? hc.Mounts as Obj[] : []).entries()) {
-    const at = `HostConfig.Mounts[${i}].Target`
-    target(mount.Target, at)
-    if (mount.Target !== SSH_TARGET) continue
-    const source = hostPath(mount.Source)
-    if (mount.Type !== 'bind' || mount.ReadOnly !== true || !source || source !== await host.backupSshDir()) throw new Refused('helper', at)
+    await target(mount.Target, mount.Type === 'bind' && mount.ReadOnly === true ? hostPath(mount.Source) : null, `HostConfig.Mounts[${i}].Target`)
   }
 }
 

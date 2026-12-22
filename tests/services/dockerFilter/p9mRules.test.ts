@@ -333,6 +333,24 @@ describe('p9m rules: a helper runs its own command and no other', () => {
     const rooted = fakeHost({ mountRoots: ['/srv/p9m'] })
     expect(await refusal(checkCreate(restic({ HostConfig: bind('/srv/p9m/backup/ssh', false) }), rooted))).toBe('helper: HostConfig.Mounts[0].Target')
   })
+  it('the runtime whose version is asked is the program itself: only an installed one, read-only', async () => {
+    const roots = fakeHost({ mountRoots: ['/srv/shared', '/usr'] })
+    for (const [kind, T, own] of [['kata-version', '/kata-shim', '/usr/local/bin/containerd-shim-kata-v2'], ['sysbox-version', '/sysbox-runc', '/usr/bin/sysbox-runc']] as const) {
+      const run = (hc: Record<string, unknown>, more = {}) => refusal(checkCreate(helper(kind, hc, { ...runs(helperCommand(kind)), ...more }), roots))
+      expect(await run({ Binds: [`${own}:${T}:ro`] })).toBe('passed')
+      expect(await run({ Mounts: [{ Type: 'bind', Source: own, Target: T, ReadOnly: true }] })).toBe('passed')
+      // A file of a sandbox's folder, of a HOST_MOUNT_ROOTS folder, and the runtime itself but writable
+      for (const [source, ro] of [['/srv/p9m/opt/sandboxes/admin/p9m-X/evil', true], ['/srv/shared/evil', true], ['/usr/bin/id', true], [own, false]] as const) {
+        expect(await run({ Binds: [`${source}:${T}${ro ? ':ro' : ''}`] }), source).toBe('helper: HostConfig.Binds[0]')
+        expect(await run({ Mounts: [{ Type: 'bind', Source: source, Target: T, ReadOnly: ro }] }), source).toBe('helper: HostConfig.Mounts[0].Target')
+      }
+      expect(await run({ Binds: [`${SANDBOX}_x:${T}:ro`] })).toBe('helper: HostConfig.Binds[0]')
+      expect(await run({ Mounts: [{ Type: 'volume', Source: `${SANDBOX}_x`, Target: T, ReadOnly: true }] })).toBe('helper: HostConfig.Mounts[0].Target')
+      expect(await run({ Mounts: [{ Type: 'tmpfs', Target: T, ReadOnly: true }] })).toBe('helper: HostConfig.Mounts[0].Target')
+      expect(await run({ Tmpfs: { [T]: '' } })).toBe('helper: HostConfig.Tmpfs')
+      expect(await run({}, { Volumes: { [T]: {} } })).toBe('helper: Volumes')
+    }
+  })
   it('restic\'s environment names no program to run', async () => {
     for (const name of RESTIC_ENV_REFUSED) for (const Env of [[`${name}=sh -c id`], ['RESTIC_PASSWORD=x', name]]) expect(await refusal(checkCreate(restic({ Env }), host))).toBe('helper: Env')
     for (const Env of ['RESTIC_PASSWORD_COMMAND=id', [1], { a: 1 }]) expect(await refusal(checkCreate(restic({ Env }), host))).toBe('helper: Env')

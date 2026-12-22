@@ -545,6 +545,8 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
   const asked: string[] = []
   /** The service of Purgatorium's stack that has ./backup */
   let backupOn = 'p9m-executor'
+  /** What Docker says to the list of a service, when it fails */
+  let broken: [number, unknown] | null = null
   async function hostDocker(projects: Record<string, Record<string, string>[]> = {}) {
     const at = sock('hostdocker')
     const server = http.createServer((req, res) => {
@@ -564,6 +566,7 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
         const labels = (JSON.parse(url.searchParams.get('filters') ?? '{}') as { label?: string[] }).label ?? []
         const project = labels.find(l => l.startsWith('com.docker.compose.project='))?.split('=')[1] ?? ''
         const service = labels.find(l => l.startsWith('com.docker.compose.service='))?.split('=')[1]
+        if (service && broken) return json(...broken)
         if (service) return json(200, [{ Id: 'p', Labels: {}, Mounts: service === backupOn ? [{ Destination: '/app/backup', Source: '/srv/p9m/backup' }] : [] }])
         asked.push(`list ${project}`)
         return json(200, (projects[project] ?? []).map(Labels => ({ Id: 'x', Labels })))
@@ -617,6 +620,14 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
         expect(await dockerHost({ upstream: await hostDocker(), env: {}, self: () => 'self' }).backupSshDir(), service).toBe(dir)
       }
     } finally { backupOn = 'p9m-executor' }
+  })
+
+  it('backup/ssh: a list Docker fails to give is an error, and is asked again, not kept as "none"', async () => {
+    const host = dockerHost({ upstream: await hostDocker(), env: {}, self: () => 'self' })
+    try {
+      for (broken of [[500, { message: 'x' }], [200, { message: 'x' }]] as [number, unknown][]) await expect(host.backupSshDir()).rejects.toThrow('cannot list containers')
+    } finally { broken = null }
+    expect(await host.backupSshDir()).toBe('/srv/p9m/backup/ssh')
   })
 
   it('HOST_SANDBOXES_DIR wins over the mount (Docker Desktop)', async () => {

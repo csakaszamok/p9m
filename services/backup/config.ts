@@ -82,6 +82,6 @@ export function backupWarnings(env: NodeJS.ProcessEnv = process.env, readFile: (
   }
   if (keepOf(env) === null) warnings.push(`WARNING: BACKUP_KEEP is not a whole number above 0: the default ${DEFAULTS.BACKUP_KEEP} is used.`)
   const refused = Object.keys(parseEnvFile(readFile(STORAGE_ENV))).filter(resticEnvRefused)
-  if (refused.length) warnings.push(`WARNING: backup/storage.env sets ${refused.join(', ')}, which docker-filter refuses (it could name a program to run): backups fail until it is removed.`)
+  if (refused.length) warnings.push(`WARNING: backup/storage.env sets ${refused.join(', ')}, which could name a program to run: docker-filter refuses the backups while DOCKER_RULES is enforce (the default). Remove it.`)
   return warnings
 }

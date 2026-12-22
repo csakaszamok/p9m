@@ -68,7 +68,7 @@ export const RESTIC_COMMANDS = ['cat', 'init', 'backup', 'snapshots', 'restore',
  */
 export const RESTIC_ENV_REFUSED = ['RESTIC_PASSWORD_COMMAND', 'RESTIC_FROM_PASSWORD_COMMAND', 'RESTIC_REPOSITORY_FILE', 'PATH', 'LD_*', 'HOME',
   'ENV', 'BASH_ENV', 'RCLONE_*', 'AWS_SHARED_CREDENTIALS_FILE', 'AWS_CONFIG_FILE', 'GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES',
-  'SSH_ASKPASS*', 'OPENSSL_*'] as const
+  'SSH_ASKPASS*', 'SSH_SK_HELPER', 'SSH_PKCS11_HELPER', 'OPENSSL_*'] as const
 /** The storages over the network a repository may be on. Not rclone: it runs a program */
 export const REMOTE = /^(s3|sftp|rest|b2|azure|gs|swift):/
 /** Where the repository's folder is in restic's container, when it is one of the host */
@@ -200,10 +200,11 @@ export function isRepository(value: string): boolean {
   if (value === REPOSITORY_FOLDER) return true
   if (!REMOTE.test(value)) return false
   if (!value.startsWith('sftp:')) return true
-  // ssh takes a host that begins with - for an option, which can name a program. sftp://user@host/… or sftp:user@host:…
+  // ssh takes a host that begins with - for an option, which can name a program. sftp://user@host/… (the
+  // host may be in [ ], which restic takes off) or sftp:user@host:…
   const place = value.slice('sftp:'.length)
   const host = (place.startsWith('//') ? place.slice(2).split('/')[0] : place.split(':')[0]).split('@').pop()!
-  return !host.startsWith('-')
+  return !/^\[*-/.test(host)
 }
 
 /** Whether a helper of that kind may have this environment (NAME=value). shell: restic's image with sh as its entrypoint */
@@ -215,6 +216,9 @@ export function isHelperEnv(kind: string, shell: boolean, env: string[]): boolea
   })
 }
 
+/** Where a version helper has the host's runtime, which is its program: only an installed runtime goes there */
+export const RUNTIME_TARGETS = ['/kata-shim', '/sysbox-runc'] as const
+
 /** Where a kind's container has something mounted: whole paths */
 const TARGETS: ReadonlyMap<string, (t: string) => boolean> = new Map(Object.entries({
   'disk-free': t => t === '/d',
@@ -222,8 +226,8 @@ const TARGETS: ReadonlyMap<string, (t: string) => boolean> = new Map(Object.entr
   'mount-options': t => t === '/m',
   subid: t => t === '/subuid' || t === '/subgid',
   'system-base': t => t === '/out',
-  'kata-version': t => t === '/kata-shim',
-  'sysbox-version': t => t === '/sysbox-runc',
+  'kata-version': t => t === RUNTIME_TARGETS[0],
+  'sysbox-version': t => t === RUNTIME_TARGETS[1],
   export: t => t === '/data',
   clone: t => t === '/data',
   restic: t => ['/cache', REPOSITORY_FOLDER, SSH_TARGET, '/data/_config'].includes(t) || isVolumePath(t),

@@ -176,7 +176,9 @@ export function dockerHost(o: HostOptions): Host {
       for (const service of ['p9m-executor', 'p9m']) {
         const filters = encodeURIComponent(JSON.stringify({ label: [`${PROJECT}=${(await own()).project}`, `com.docker.compose.service=${service}`] }))
         const list = await get(`/containers/json?all=true&filters=${filters}`)
-        const first = Array.isArray(list.body) ? list.body.filter(isObj)[0] : undefined
+        // Not kept as "none": every backup over sftp would be refused meanwhile
+        if (list.status !== 200 || !Array.isArray(list.body)) throw new Error('docker-filter cannot list containers')
+        const first = list.body.filter(isObj)[0]
         const mounts = first && Array.isArray(first.Mounts) ? first.Mounts.filter(isObj) : []
         const backup = mountSource(mounts, '/app/backup')
         if (backup) return `${backup}/ssh`
