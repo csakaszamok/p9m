@@ -54,7 +54,7 @@ export const sandboxService = {
     let ownerKeys: string[]
     try { ownerKeys = (await ownerKeysOf(args.owner)).lines } catch (err) {
       if (err instanceof LoginDownError) throw err
-      throw new Error(`SSH key store unreadable (data/ssh-keys.json): ${err instanceof Error ? err.message : err}`)
+      throw new Error(`SSH key store unreadable: ${err instanceof Error ? err.message : err}`)
     }
     const { expected, tunnel, run, ...made } = await executor().call(caller, 'sandbox.create', { ...args, ownerKeys })
     const { name } = made

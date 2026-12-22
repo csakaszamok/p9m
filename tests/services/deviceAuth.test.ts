@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { startDevice, normalizeUserCode, deviceByUserCode, claimDevice, releaseDevice, approveDevice, denyDevice, lookDevice, redeemDevice, _resetDevices, DEVICE_TTL_MS, DEVICE_MAX_PENDING, DEVICE_MAX_PER_ADDRESS, DEVICE_MAX_TRIES } from '../../services/deviceAuth'
 
 const T = 1_000_000
-const grant = { sandbox: 'p9m-shop', owner: 'alice', grant: 'code-1' }
+const grant = { sandbox: 'p9m-shop', owner: 'alice', created: null, grant: 'code-1' }
 const CODE = /^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/
 
 beforeEach(() => _resetDevices())
@@ -62,6 +62,9 @@ describe('device codes', () => {
     releaseDevice(user_code, T)
     expect(deviceByUserCode(user_code, T)).toMatchObject({ template: 'starter', status: 'pending' })
     expect(claimDevice(user_code, T)).toBe(true)
+    // What it made stays with it: the next approval is for that one
+    releaseDevice(user_code, T, 'p9m-made')
+    expect(deviceByUserCode(user_code, T)).toMatchObject({ sandbox: 'p9m-made', template: null, status: 'pending' })
   })
 
   it('deny, denied once, then expired', () => {
@@ -117,7 +120,7 @@ describe('device codes', () => {
   it('an approved code of the flooding address stays: only pending ones are pushed out', () => {
     const mine = startDevice({ ip: '198.51.100.1' }, T)
     claimDevice(mine.user_code, T)
-    approveDevice(mine.user_code, { sandbox: 'p9m-a', owner: 'a@x', grant: 'code-2' }, T)
+    approveDevice(mine.user_code, { sandbox: 'p9m-a', owner: 'a@x', created: null, grant: 'code-2' }, T)
     for (let i = 0; i < DEVICE_MAX_PER_ADDRESS + 5; i++) startDevice({ ip: '198.51.100.1' }, T + 1)
     expect(deviceByUserCode(mine.user_code, T + 2)?.status).toBe('approved')
   })
@@ -126,7 +129,7 @@ describe('device codes', () => {
     const { device_code, user_code } = startDevice({ desktop: true, ip: '203.0.113.5' }, T)
     expect(deviceByUserCode(user_code, T)).toEqual({ sandbox: null, template: null, desktop: true, ip: '203.0.113.5', status: 'pending' })
     claimDevice(user_code, T)
-    const confirm = approveDevice(user_code, { sandbox: null, owner: 'alice', grant: 'code-3' }, T)!
-    expect(redeemDevice(device_code, confirm, T)).toEqual({ status: 'approved', sandbox: null, owner: 'alice', grant: 'code-3', desktop: true })
+    const confirm = approveDevice(user_code, { sandbox: null, owner: 'alice', created: null, grant: 'code-3' }, T)!
+    expect(redeemDevice(device_code, confirm, T)).toEqual({ status: 'approved', sandbox: null, owner: 'alice', created: null, grant: 'code-3', desktop: true })
   })
 })

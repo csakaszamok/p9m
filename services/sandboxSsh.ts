@@ -21,6 +21,15 @@ export function sandboxOwner(name: string, usersDir = sandboxParent(name)): stri
   return readLabel(labelsOf(name, usersDir), 'owner') ?? null
 }
 
+/** Which sandbox of a name it is: a name can be another one's later, also another user's */
+export interface WhichSandbox { owner: string; created: string | null }
+/** From its compose file, which it cannot write; null: there is none of this name (or it cannot be told) */
+export function whichSandbox(name: string, usersDir = sandboxParent(name)): WhichSandbox | null {
+  const labels = labelsOf(name, usersDir)
+  if (!Object.keys(labels).length) return null
+  return { owner: readLabel(labels, 'owner') ?? 'admin', created: readLabel(labels, 'created_at') ?? null }
+}
+
 export function sshKeyCount(name: string, usersDir = sandboxParent(name)): number {
   try { return fs.readFileSync(path.join(usersDir, name, 'authorized_keys'), 'utf8').split('\n').filter(l => l.trim()).length } catch { return 0 }
 }

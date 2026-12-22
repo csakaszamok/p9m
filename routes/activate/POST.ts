@@ -8,6 +8,7 @@ import { login } from '../../services/login/index'
 import type { GrantFor } from '../../services/login/ops'
 import { getOwnedSandbox } from '../../services/access'
 import { dockerAccessState } from '../../services/dockerAccess'
+import { whichSandbox } from '../../services/sandboxSsh'
 import { sandboxService } from '../../services/sandbox'
 import { createSandboxRequest } from '../../services/sandboxCreate'
 import { hasDocker } from '../../services/capabilities'
@@ -37,6 +38,9 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
   if (!await stillSignedIn(p)) return toSignIn()
   // A second click while the first one still works finds it taken
   if (!claimDevice(code)) return statusPage('working', 409)
+  // Created here before something else failed: kept with the code, so that the next Approve does not make another
+  let created: string | undefined
+  const release = () => releaseDevice(code, Date.now(), created)
   let approval: { sandbox: string | null; owner: string }
   let made: { code: string } | null
   try {
@@ -44,7 +48,7 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
       // A sandbox of the user's (the admin's: any) for the desktop's token; its key goes in when the token is handed out
       let sandbox
       try { sandbox = await getOwnedSandbox(p, fullSandboxName(device.sandbox)) } catch {
-        releaseDevice(code)
+        release()
         return messagePage('You cannot give the Claude desktop app access to this sandbox.', 403, 'error')
       }
       approval = { sandbox: sandbox.name, owner: session.sub }
@@ -55,11 +59,11 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
       // Checked again here, not only on the page: this is what hands out a token
       let sandbox
       try { sandbox = await getOwnedSandbox(p, fullSandboxName(device.sandbox)) } catch {
-        releaseDevice(code)
+        release()
         return messagePage('You cannot give Claude Code access to this sandbox.', 403, 'error')
       }
       const failed = await withDockerAccess(p, sandbox.name, sandbox.status)
-      if (failed) { releaseDevice(code); return failed }
+      if (failed) { release(); return failed }
       // The token is the owner's, also when the admin approves a user's sandbox
       approval = { sandbox: sandbox.name, owner: sandbox.owner }
     } else {
@@ -67,29 +71,29 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
       const res = await createSandboxRequest(p, device.template ? { template: device.template } : {})
       const body = await res.json().catch(() => ({})) as { name?: string; error?: string }
       if (res.status !== 201 || !body.name) {
-        releaseDevice(code)
+        release()
         return messagePage(`The sandbox could not be created: ${body.error ?? `error ${res.status}`}`, res.status === 201 ? 500 : res.status, 'error')
       }
-      const name = fullSandboxName(body.name)
+      const name = created = fullSandboxName(body.name)
       addAuditDetail({ new: true })
       const failed = await withDockerAccess(p, name, 'running')
-      if (failed) { releaseDevice(code); return failed }
+      if (failed) { release(); return failed }
       approval = { sandbox: name, owner: session.sub }
     }
     // What the program gets its token for later, agreed to now, with the approver's own proof
     const what: GrantFor = device.desktop ? { kind: 'creator', sandbox: approval.sandbox } : { kind: 'sandbox', sandbox: approval.sandbox! }
     made = await login().call('grant.make', { proof: await proofFor(p), for: what, ...(approval.owner !== session.sub ? { owner: approval.owner } : {}) })
   } catch (err) {
-    releaseDevice(code)
+    release()
     if (signedOut(err)) return toSignIn()
     throw err
   }
   if (approval.sandbox) setAuditTarget({ kind: 'sandbox', name: approval.sandbox })
   if (!made) {
-    releaseDevice(code)
+    release()
     return messagePage('Too many approvals wait to be used: try again in 15 minutes.', 503, 'error')
   }
-  const confirm = approveDevice(code, { ...approval, grant: made.code })
+  const confirm = approveDevice(code, { ...approval, created: approval.sandbox ? whichSandbox(approval.sandbox)?.created ?? null : null, grant: made.code })
   return confirm ? confirmPage(confirm) : expiredPage()
 })
 

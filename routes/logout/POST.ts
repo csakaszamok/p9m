@@ -22,10 +22,11 @@ export default audited('POST logout', async (req: Request): Promise<Response> =>
     recordSignOut(known.sub)
   }
   const sub = await endSession(getCookie(req, SESSION_COOKIE))
-  // A session past its idle timeout is still theirs, though it no longer says who is asking
-  if (sub && !known) {
+  if (sub) {
+    // Again: a request under way may have asked who it is between the first date and the session's end
     recordSignOut(sub)
-    setAuditActor({ sub, role: isAdminOwner(sub) ? 'admin' : 'user', via: 'session' })
+    // A session past its idle timeout is still theirs, though it no longer says who is asking
+    if (!known) setAuditActor({ sub, role: isAdminOwner(sub) ? 'admin' : 'user', via: 'session' })
   }
   const headers = new Headers({ location: '/login' })
   headers.append('set-cookie', cookieHeader(SESSION_COOKIE, '', 0))

@@ -34,6 +34,11 @@ export function createGrants(now: () => number = Date.now) {
       live.set(keyOf(code), { grant: { owner: g.owner, admin: g.admin, for: g.for }, made: now() })
       return code
     },
+    /** What the code stands for, and it still works after */
+    look(code: string): Grant | null {
+      const g = live.get(keyOf(code))
+      return g && !over(g.made) ? g.grant : null
+    },
     /** What the code stands for, once: gone before anything is done with it, so a second use finds nothing */
     take(code: string): Grant | null {
       const key = keyOf(code)

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { AsyncResource } from 'node:async_hooks'
 
 /**
  * The web asks who it is before it reads a request's body, and a body can be held open for long. What lasts longer than
@@ -29,9 +30,11 @@ vi.mock('../../services/agentExport', () => ({ prepareExport: () => (token: stri
 vi.mock('../../services/portainerToken', () => ({ portainerAccess: async () => ({ skipped: 'none' }) }))
 vi.mock('../../services/claudeCodeUp', () => ({ claudeCodeUp: vi.fn(async () => {}), errorTail: (e: Error) => e.message }))
 vi.mock('../../services/copyConsent', () => ({ copyConsent: () => null, copyHistory: () => [], CONSENT_HOURS: 24 }))
+vi.mock('../../services/sandboxSsh', async orig => ({ ...(await orig<object>()), whichSandbox: () => ({ owner: ANN, created: 'c1' }) }))
 vi.mock('../../services/projectLink', async orig => ({ ...(await orig<object>()), readDockerKeys: () => ({ ca_cert: '', client_cert: '', client_key: '' }), checkDockerKeys: () => 'ok' }))
 
-const { withLogin } = await import('../../services/login/context')
+const { proofFor, withLogin } = await import('../../services/login/context')
+const { login, proverForTests, setLoginForTests } = await import('../../services/login/index')
 const { createSession } = await import('../../services/session')
 const { createCreatorToken, listTokens } = await import('../../services/tokens')
 const { listSshKeys } = await import('../../services/sshKeys')
@@ -140,6 +143,24 @@ describe('a request held open while its sign-in ends', () => {
     const res = await send(await route('activate/POST'), createSession(ANN, 'user'), '/activate', `code=${user_code}&decision=approve`, FORM)
     expect([res.status, res.headers.get('location')]).toEqual([303, '/login'])
     expect(deviceByUserCode(user_code)?.status).toBe('pending')
+  })
+})
+
+describe('a proof made while its browser signs out', () => {
+  it('counts no longer once that is done', async () => {
+    const usual = { ...login(), proveNow: proverForTests()! }
+    const session = createSession(ANN, 'user')
+    const p = { sub: ANN, role: 'user', via: 'session' } as const
+    let between!: () => Promise<void>
+    setLoginForTests({ ...usual, call: (async (op: string, a: never) => { if (op === 'signOut') { await wait(5); await between(); await wait(5) } return usual.call(op as never, a) }) as never })
+    try {
+      await withLogin({ session }, async () => {
+        // Not in the sign-out's own request: this one's
+        between = AsyncResource.bind(async () => { expect(await proofFor(p)).toBeTruthy() })
+        await signOut(session)
+        await expect(proofFor(p)).rejects.toMatchObject({ status: 401 })
+      })
+    } finally { setLoginForTests(usual) }
   })
 })
 

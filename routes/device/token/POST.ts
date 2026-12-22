@@ -38,7 +38,8 @@ async function addKey(p: Principal, sandbox: string, key: string): Promise<strin
     return 'error' in added ? added.error : null
   } catch (err) {
     console.error(`[device] ${sandbox}: the desktop app's key did not go in:`, reason(err))
-    return reason(err)
+    // The reason is for the log: it may name what is not the caller's to know
+    return 'could not be added now'
   }
 }
 
@@ -59,7 +60,7 @@ export default audited('POST device/token', async (req: Request): Promise<Respon
   if (r.status === 'denied') return Response.json(r, { status: 403, headers })
   if (r.status === 'pending') return Response.json(r, { status: 409, headers })
   if (r.status === 'wrong') return Response.json(r, { status: 400, headers })
-  const { sandbox, owner, grant } = r
+  const { sandbox, owner, created, grant } = r
   setAuditActor({ sub: owner, role: isAdminOwner(owner) ? 'admin' : 'user', via: 'one-time' })
   addAuditDetail({ desktop: r.desktop })
   if (sandbox) setAuditTarget({ kind: 'sandbox', name: sandbox })
@@ -67,7 +68,7 @@ export default audited('POST device/token', async (req: Request): Promise<Respon
   if (!r.desktop) {
     redeemDevice(device_code, code)
     if (!sandbox) return gone()
-    return Response.json({ status: 'approved', sandbox, name: rawNameOf(sandbox) ?? sandbox, ...projectLinkAnswer(sandbox, issueProjectLink(sandbox, Date.now(), grant)) }, { headers })
+    return Response.json({ status: 'approved', sandbox, name: rawNameOf(sandbox) ?? sandbox, ...projectLinkAnswer(sandbox, issueProjectLink(sandbox, { owner, created }, Date.now(), grant)) }, { headers })
   }
 
   // The desktop's own token, which the new one takes the place of; any other previous_token is ignored

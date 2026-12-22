@@ -421,6 +421,18 @@ describe('grants', () => {
     expect(r).toMatchObject({ ok: true, replaced: null, principal: { creator: [] } })
   })
 
+  it('one that opens a sandbox and names an old token that does not work any more: refused, and the grant still works', async () => {
+    const gone = await creator(ann(), 'p9m-a')
+    await core.call('tokens.revoke', { proof: ann(), id: gone.info.id })
+    const { token: bobs } = await creator(bob(), 'p9m-b')
+    const live = await creator(ann(), 'p9m-c')
+    const code = await grantOf(ann(), { kind: 'creator', sandbox: 'p9m-new' })
+    const before = (await core.call('tokens.list', { proof: admin() })).map(t => t.id)
+    for (const replaces of [gone.token, bobs, await newToken(bob()), '']) expect(await core.call('grant.use', { code, replaces })).toEqual({ ok: false })
+    expect((await core.call('tokens.list', { proof: admin() })).filter(t => t.kind === 'creator').map(t => t.id)).toEqual(before)
+    expect(await core.call('grant.use', { code, replaces: live.token })).toMatchObject({ ok: true, principal: { creator: ['p9m-c', 'p9m-new'] } })
+  })
+
   it("a scoped grant's proof reaches that sandbox only", async () => {
     const old = await creator(ann(), 'p9m-z')
     const r = await core.call('grant.use', { code: await grantOf(ann(), { kind: 'sandbox', sandbox: 'p9m-a' }), tokenName: 'Claude Code init', replaces: old.token })

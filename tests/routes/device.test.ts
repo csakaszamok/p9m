@@ -17,7 +17,7 @@ vi.mock('../../services/templateLoader', () => ({ listTemplates: vi.fn(() => [{ 
 const { approveDevice, claimDevice, denyDevice, deviceByUserCode, startDevice, _resetDevices, DEVICE_MAX_PENDING } = await import('../../services/deviceAuth')
 const { default: code } = await import('../../routes/device/code/POST')
 const { default: token } = await import('../../routes/device/token/POST')
-const { createToken, createCreatorToken, addCreatedSandbox, resolveToken } = await import('../../services/tokens')
+const { createToken, createCreatorToken, addCreatedSandbox, listTokens, resolveToken } = await import('../../services/tokens')
 const { login } = await import('../../services/login/index')
 const { CREATOR_MAX } = await import('../../services/login/seal')
 const { refreshClaudeCodeKeys } = await import('../../services/sandboxKeys')
@@ -31,7 +31,7 @@ const ask = (b?: unknown, headers?: Record<string, string>) => post(code, b === 
 const redeem = (d: unknown, c: unknown) => post(token, JSON.stringify({ device_code: d, code: c }))
 const agreed = async (userCode: string, sandbox: string | null, kind: 'sandbox' | 'creator') => {
   claimDevice(userCode)
-  return approveDevice(userCode, { sandbox, owner: ALICE, grant: await approvalOf(ALICE, { kind, sandbox } as Parameters<typeof approvalOf>[1]) })!
+  return approveDevice(userCode, { sandbox, owner: ALICE, created: null, grant: await approvalOf(ALICE, { kind, sandbox } as Parameters<typeof approvalOf>[1]) })!
 }
 const approve = (userCode: string) => agreed(userCode, 'p9m-shop', 'sandbox')
 const desktopApprove = (userCode: string) => agreed(userCode, null, 'creator')
@@ -286,7 +286,7 @@ describe('POST /device/token', () => {
     })
 
     it('a key that cannot be added: the token all the same, and why', async () => {
-      for (const [adding, why] of [[async () => ({ error: 'the sandbox has no SSH' }), 'the sandbox has no SSH'], [async () => { throw new Error('busy') }, 'busy']] as const) {
+      for (const [adding, why] of [[async () => ({ error: 'the sandbox has no SSH' }), 'the sandbox has no SSH'], [async () => { throw new Error('busy: /opt/sandboxes') }, 'could not be added now']] as const) {
         exec.adding = adding
         const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
         try {
@@ -298,6 +298,15 @@ describe('POST /device/token', () => {
         } finally { errors.mockRestore() }
       }
     })
+  })
+
+  it('the same codes twice at once: one gets the token, the other 410', async () => {
+    const mine = createCreatorToken(ALICE, new Date(), ['p9m-a'])
+    const d = await (await ask({ desktop: true })).json()
+    const body = JSON.stringify({ device_code: d.device_code, code: await desktopApprove(d.user_code), previous_token: mine.token })
+    const both = await Promise.all([post(token, body), post(token, body)])
+    expect(both.map(r => r.status).sort()).toEqual([200, 410])
+    expect(listTokens().map(t => t.sandboxes)).toEqual([['p9m-a']])
   })
 
   const renew = async (previous: string) => {
@@ -327,7 +336,7 @@ describe('POST /device/token', () => {
   it("the admin approves a user's sandbox: the token is the user's", async () => {
     const d = await (await ask({ sandbox: 'shop' })).json()
     claimDevice(d.user_code)
-    const confirm = approveDevice(d.user_code, { sandbox: 'p9m-shop', owner: ALICE, grant: await approvalOf('admin', { kind: 'sandbox', sandbox: 'p9m-shop' }, { role: 'admin', owner: ALICE }) })!
+    const confirm = approveDevice(d.user_code, { sandbox: 'p9m-shop', owner: ALICE, created: null, grant: await approvalOf('admin', { kind: 'sandbox', sandbox: 'p9m-shop' }, { role: 'admin', owner: ALICE }) })!
     expect((await redeem(d.device_code, confirm)).status).toBe(200)
   })
 

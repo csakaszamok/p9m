@@ -85,6 +85,16 @@ function creatorRecord(owner: string, sandboxes: string[], now: Date, name = `Cl
   } }
 }
 
+const liveCreator = (list: TokenRecord[], token: string, owner: string, now: Date) => {
+  const hash = sha256(token)
+  return list.find(t => t.hash === hash && t.kind === 'creator' && t.owner === owner && !expired(t, now))
+}
+
+/** replaceCreatorToken would take this one's place: a live creator token of this owner */
+export function isLiveCreator(token: string, owner: string, now = new Date(), file = tokensFile()): boolean {
+  return !!liveCreator(load(file), token, owner, now)
+}
+
 /**
  * A creator token in the place of an older one of the same owner: it takes that one's sandboxes and the old one goes,
  * in one write, so that never both or neither count. Any other `replaces` (someone else's, an ordinary token, one
@@ -92,8 +102,7 @@ function creatorRecord(owner: string, sandboxes: string[], now: Date, name = `Cl
  */
 export function replaceCreatorToken(o: { owner: string; sandbox: string | null; replaces?: string; name?: string; max: number }, now = new Date(), file = tokensFile()): { token: string; info: TokenInfo; replaced: { id: string; sandboxes: string[] } | null } | null {
   const list = load(file)
-  const hash = o.replaces ? sha256(o.replaces) : null
-  const old = list.find(t => t.hash === hash && t.kind === 'creator' && t.owner === o.owner && !expired(t, now))
+  const old = o.replaces ? liveCreator(list, o.replaces, o.owner, now) : undefined
   const inherited = old?.sandboxes ?? []
   const sandboxes = [...new Set([...inherited, ...(o.sandbox ? [o.sandbox] : [])])]
   if (sandboxes.length > o.max) return null

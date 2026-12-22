@@ -170,6 +170,17 @@ describe('the worker', () => {
     expect(order.indexOf('p9m-ok')).toBeLessThan(order.lastIndexOf('p9m-bad'))
     expect(order.slice(-1)).toEqual(['p9m-bad'])
   })
+  it('the login service does not forget a removed one yet: its name stays held until it does, another sandbox goes on', async () => {
+    const order: string[] = []
+    vi.mocked(forgetSandbox).mockReset().mockImplementationOnce(() => { order.push('failed'); throw new Error('down') }).mockImplementation(name => { order.push(`forgot ${name}`) })
+    vi.mocked(removeDynamicConfig).mockImplementation((name: string) => { if (name === 'p9m-other') order.push('other') })
+    const done = vi.fn(async () => { order.push('done'); return { done: true } })
+    const { exec } = fakeExecutor([{ boot: 'b', seq: 2, events: [ev('sandbox.removed', 'p9m-gone', 'i', { deletionId: 'dg' }), ev('sandbox.stopped', 'p9m-other', 'i')] }], { 'sandbox.removalDone': done, 'sandbox.removalPending': async () => ({ pending: true }) })
+    const w = startExecutorEvents(exec, { retryMs: 20 }); stop = w.stop
+    await vi.waitFor(() => expect(done).toHaveBeenCalled())
+    expect(order.filter(o => o !== 'other')).toEqual(['failed', 'forgot p9m-gone', 'done'])
+    expect(order.indexOf('other')).toBeLessThan(order.indexOf('forgot p9m-gone'))
+  })
   it('the removals of a snapshot are forgotten as their events are', async () => {
     const done = vi.fn(async () => ({ done: true }))
     const { exec } = fakeExecutor([{ boot: 'b', seq: 1, resync: { running: [], pendingRemovals: [{ deletionId: 'ds', name: 'p9m-snap', incarnation: 'i', phase: 'gone', at: '' }], activeHolds: [], holds: [] } }], { 'sandbox.removalDone': done })

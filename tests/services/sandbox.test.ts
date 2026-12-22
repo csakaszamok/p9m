@@ -947,7 +947,8 @@ describe('sandbox service', () => {
   it('refuses to create with an unreadable SSH key store before writing anything for the sandbox', async () => {
     ownerLines.mockImplementationOnce(() => { throw new SyntaxError('Unexpected token n in JSON') })
     vi.mocked(fs.writeFileSync).mockClear(); vi.mocked(fs.mkdirSync).mockClear()
-    await expect(createSandbox('ssh3', false)).rejects.toThrow('SSH key store unreadable')
+    // Where the login service keeps it is not the web's to say
+    await expect(createSandbox('ssh3', false)).rejects.toThrow(/^SSH key store unreadable: /)
     const touched = [...vi.mocked(fs.writeFileSync).mock.calls, ...vi.mocked(fs.mkdirSync).mock.calls].map(c => String(c[0]))
     expect(touched.filter(p => p.includes('p9m-ssh3'))).toEqual([])
   }, 60000)

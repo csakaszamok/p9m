@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Readable } from 'node:stream'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -13,6 +13,8 @@ const other = generateCertBundle('127.0.0.1', 'p9m-x', 1024)
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.stubEnv('SESSION_SECRET', 'test-secret')
 vi.stubEnv('ACCESS_TOKENS_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-link-')), 'access-tokens.json'))
+const BOXES = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-link-boxes-'))
+vi.stubEnv('SANDBOXES_DIR', BOXES)
 vi.stubEnv('PUBLIC_URL', 'https://p9m.example.com')
 vi.mock('../../services/access', () => ({
   getOwnedSandbox: vi.fn(async (_p: unknown, n: string) => { if (n === 'p9m-none') throw new Error('Sandbox not found'); return { name: n, owner: 'admin' } }),
@@ -29,12 +31,23 @@ vi.mock('../../services/agentExport', async (orig) => {
   const o = await orig<typeof import('../../services/agentExport')>()
   return { ...o, prepareExport: (n: string, opts = {}) => o.prepareExport(n, { ...opts, readCert: (f: string) => ({ 'ca.pem': good.caCert, 'cert.pem': good.clientCert, 'key.pem': n === 'p9m-bad' ? other.clientKey : good.clientKey })[f]! }) }
 })
-const { issueProjectLink } = await import('../../services/projectLink')
+const { issueProjectLink, readDockerKeys } = await import('../../services/projectLink')
+const { forgetSandboxDir } = await import('../../services/sandboxPaths')
 const { login, proverForTests, setLoginForTests } = await import('../../services/login/index')
 const { LoginDownError } = await import('../../services/login/client')
 const { listTokens } = await import('../../services/tokens')
 const { default: post } = await import('../../routes/sandboxes/[name]/project-link/POST')
 const { default: download } = await import('../../routes/project-dir/[token]/GET')
+/** A sandbox of this name and owner, in the place of the one there was */
+function which(name: string, owner: string, created = '2026-12-22T10:00:00.000Z') {
+  for (const e of fs.readdirSync(BOXES)) fs.rmSync(path.join(BOXES, e, name), { recursive: true, force: true })
+  const dir = path.join(BOXES, owner, name)
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'docker-compose.yml'), JSON.stringify({ services: { sandbox: { labels: { 'p9m.owner': owner, 'p9m.created_at': created } } } }))
+  forgetSandboxDir()
+  return { owner, created }
+}
+beforeEach(() => { vi.mocked(readDockerKeys).mockClear(); which('p9m-shop', 'admin'); which('p9m-bad', 'admin') })
 const ask = (n: string) => post(new Request(`http://localhost/sandboxes/${n}/project-link`, { method: 'POST', headers: { Authorization: 'Bearer admin-secret' } }))
 const fetchDir = (url: string) => download(new Request(url.replace('https://p9m.example.com', 'http://localhost')))
 
@@ -75,7 +88,7 @@ describe('project_dir_link', () => {
 
   it("a link with a token gives the export's .p9m and makes the token only then", async () => {
     const owner = 'alice@example.com'
-    const url = `https://p9m.example.com/project-dir/${issueProjectLink('p9m-shop', Date.now(), await approvalOf(owner, { kind: 'sandbox', sandbox: 'p9m-shop' }))}`
+    const url = `https://p9m.example.com/project-dir/${issueProjectLink('p9m-shop', which('p9m-shop', owner), Date.now(), await approvalOf(owner, { kind: 'sandbox', sandbox: 'p9m-shop' }))}`
     expect(listTokens(owner).filter(t => t.name.startsWith('Claude Code init'))).toHaveLength(0)
     const res = await fetchDir(url)
     expect(res.status).toBe(200)
@@ -94,16 +107,41 @@ describe('project_dir_link', () => {
   it('a link with a token and broken keys: 500, no token', async () => {
     const owner = 'bob@example.com'
     const grant = await approvalOf(owner, { kind: 'sandbox', sandbox: 'p9m-bad' })
-    const res = await fetchDir(`https://p9m.example.com/project-dir/${issueProjectLink('p9m-bad', Date.now(), grant)}`)
+    const res = await fetchDir(`https://p9m.example.com/project-dir/${issueProjectLink('p9m-bad', which('p9m-bad', owner), Date.now(), grant)}`)
     expect(res.status).toBe(500)
     expect(listTokens(owner)).toHaveLength(0)
     // What they agreed to is not used up either
     expect(await login().call('grant.use', { code: grant })).toMatchObject({ ok: true })
   })
 
+  describe('the sandbox is another one by the time of the download: 410, no key read, no token', () => {
+    const later = '2026-12-22T10:01:00.000Z'
+    const changes: Array<[string, () => void]> = [
+      ["another user's of that name", () => { which('p9m-shop', 'bob@example.com', later) }],
+      ["its owner's new one of that name", () => { which('p9m-shop', 'admin', later) }],
+      ['none', () => { fs.rmSync(path.join(BOXES, 'admin', 'p9m-shop'), { recursive: true }); forgetSandboxDir() }],
+    ]
+    it.each(changes)('project_dir_link: %s', async (_what, change) => {
+      const { url } = await (await ask('p9m-shop')).json()
+      vi.mocked(readDockerKeys).mockClear()
+      change()
+      expect((await fetchDir(url)).status).toBe(410)
+      expect(readDockerKeys).not.toHaveBeenCalled()
+    })
+    it.each(changes)('an approval of /p9m:init: %s', async (_what, change) => {
+      const before = listTokens().length
+      const grant = await approvalOf('admin', { kind: 'sandbox', sandbox: 'p9m-shop' }, { role: 'admin' })
+      const url = `https://p9m.example.com/project-dir/${issueProjectLink('p9m-shop', which('p9m-shop', 'admin'), Date.now(), grant)}`
+      change()
+      expect((await fetchDir(url)).status).toBe(410)
+      expect(readDockerKeys).not.toHaveBeenCalled()
+      expect(listTokens()).toHaveLength(before)
+    })
+  })
+
   it('the login service down: thrown on for the 503, nothing given', async () => {
     const usual = { ...login(), proveNow: proverForTests()! }
-    const url = `https://p9m.example.com/project-dir/${issueProjectLink('p9m-shop', Date.now(), 'code')}`
+    const url = `https://p9m.example.com/project-dir/${issueProjectLink('p9m-shop', which('p9m-shop', 'admin'), Date.now(), 'code')}`
     setLoginForTests({ ...usual, call: async () => { throw new LoginDownError() } })
     try { await expect(fetchDir(url)).rejects.toBeInstanceOf(LoginDownError) } finally { setLoginForTests(usual) }
   })
@@ -123,7 +161,7 @@ describe('project_dir_link, the audit log', () => {
     const log = tempAuditLog()
     try {
       const owner = 'carol@example.com'
-      expect((await fetchDir(`https://p9m.example.com/project-dir/${issueProjectLink('p9m-shop', Date.now(), await approvalOf(owner, { kind: 'sandbox', sandbox: 'p9m-shop' }))}`)).status).toBe(200)
+      expect((await fetchDir(`https://p9m.example.com/project-dir/${issueProjectLink('p9m-shop', which('p9m-shop', owner), Date.now(), await approvalOf(owner, { kind: 'sandbox', sandbox: 'p9m-shop' }))}`)).status).toBe(200)
       const [made] = listTokens(owner)
       const [ev] = await log.events()
       expect(ev).toMatchObject({

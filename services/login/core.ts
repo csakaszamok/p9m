@@ -11,7 +11,7 @@ import { publicUrl } from '../publicUrl'
 import { SANDBOX_NAME } from '../sandboxPaths'
 import { activeSession, createHubSession, createSession, idleLeft, idleTimeout, readHubSession, renewedSession } from '../session'
 import { addSshKey, listSshKeys, removeSshKey, sshKeysOf } from '../sshKeys'
-import { addCreatedSandbox, createToken, creatorTokensOf, forgetSandbox, listTokens, replaceCreatorToken, resolveToken, takeToken, tokenIsLive } from '../tokens'
+import { addCreatedSandbox, createToken, creatorTokensOf, forgetSandbox, isLiveCreator, listTokens, replaceCreatorToken, resolveToken, takeToken, tokenIsLive } from '../tokens'
 import { userUrl } from '../userHost'
 import { checkAdminLogin, isAdminToken } from './adminSecret'
 import * as files from './files'
@@ -228,6 +228,9 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       return code === null ? null : { code }
     },
     'grant.use': ({ code, replaces, tokenName }) => {
+      // One more sandbox for a token that is gone meanwhile: refused before the grant is used up
+      const asked = grants.look(code)
+      if (asked?.for.kind === 'creator' && asked.for.sandbox !== null && replaces !== undefined && !isLiveCreator(replaces, asked.owner, today(), tokensFile())) return { ok: false }
       const g = grants.take(code)
       // Taken off the lists since they agreed: their token would not work, and this answer's proof must not either
       if (!g || !subAllowed(g.owner, 'user', env)) return { ok: false }

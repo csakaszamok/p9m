@@ -1,4 +1,4 @@
-import { checkDockerKeys, projectDirFiles, readDockerKeys, takeProjectLink } from '../../../services/projectLink'
+import { checkDockerKeys, projectDirFiles, readDockerKeys, stillTheOne, takeProjectLink } from '../../../services/projectLink'
 import { prepareExport } from '../../../services/agentExport'
 import { LoginDownError } from '../../../services/login/client'
 import { login } from '../../../services/login/index'
@@ -15,7 +15,7 @@ export const openapi = {
   tags: ['sandboxes'],
   responses: {
     200: { description: 'application/x-tar' },
-    410: { description: 'The link has expired or was used' },
+    410: { description: 'The link has expired or was used, or its sandbox is gone' },
   },
 }
 
@@ -26,8 +26,10 @@ export default audited('GET project-dir/[token]', async (req: Request): Promise<
   const token = new URL(req.url).pathname.split('/')[2] ?? ''
   const link = takeProjectLink(token)
   if (!link) return over()
-  const { sandbox: name, grant } = link
+  const { sandbox: name, of, grant } = link
   setAuditTarget({ kind: 'sandbox', name })
+  // Deleted since, and the name is another sandbox's: its keys are not this link's
+  if (!stillTheOne(name, of)) return over()
   let files: Array<{ name: string; data: string; mode?: number }>
   try {
     if (grant) {
