@@ -373,14 +373,14 @@ if has 2; then
   # dockerd restarts them by itself: asked to stop, and killed
   for by in restart kill; do
     POLICY=unless-stopped
-    list=()
+    list=() late=''
     for kind in folder file middle; do for mode in vol bind; do
-      n=d-$by-$kind-$mode; scene $kind "u/$n"; create "$n" $mode "$SUB:$TARGET" && start "$n" && await 20 settled "$n" 1 && list+=("$kind $mode")
+      n=d-$by-$kind-$mode; scene $kind "u/$n"; create "$n" $mode "$SUB:$TARGET" && start "$n" && await 20 settled "$n" 1 && list+=("$kind $mode") || late="$late $kind/$mode: $(short) $(how "$n");"
     done; done
     for mode in vol bind; do
       n=d-$by-plain-$mode; scene folder "u/$n"; create "$n" $mode "$SUB:$TARGET" && start "$n" && await 20 settled "$n" 1
     done
-    ok "$(same "${#list[@]}" 6)" 2 "the containers run before dockerd's $by" "${#list[@]} of 6 $(short)"
+    ok "$(same "${#list[@]}" 6)" 2 "the containers run before dockerd's $by" "${#list[@]} of 6$late"
     for l in "${list[@]}"; do read -r kind mode <<<"$l"; swap "$kind" "u/d-$by-$kind-$mode"; done
     dockerd $by || break
     # A Docker that brings nothing back by itself after this makes the next checks prove nothing: compared with a bind mount
