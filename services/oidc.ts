@@ -37,6 +37,11 @@ function config(env: NodeJS.ProcessEnv): Promise<client.Configuration> {
   return configured.config
 }
 
+/** Asks the provider for its settings, as the first sign-in would; rejects when it cannot be reached */
+export async function checkIssuer(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  await config(env)
+}
+
 export async function beginLogin(redirectUri: string, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<{ url: string; flow: string }> {
   const cfg = await config(env)
   const verifier = client.randomPKCECodeVerifier()

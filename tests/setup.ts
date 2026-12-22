@@ -17,6 +17,7 @@ const defaults: Record<string, string> = {
   DISK_USAGE_FILE: path.join(dir, 'disk-usage.json'),
   USER_STATS_FILE: path.join(dir, 'user-stats.json'),
   AUDIT_DIR: path.join(dir, 'audit'),
+  LOGIN_DATA_DIR: path.join(dir, 'login'),
   EXECUTOR_DATA_DIR: path.join(dir, 'executor'),
   EXECUTOR_APPLIED_FILE: path.join(dir, 'executor-applied.json'),
   WAKE_TIMES_FILE: path.join(dir, 'wake-times.json'),
@@ -29,3 +30,18 @@ const defaults: Record<string, string> = {
   USER_HOST: 'off',
 }
 for (const [k, v] of Object.entries(defaults)) if (process.env[k] === undefined) process.env[k] = v
+
+/**
+ * The web's login service in the tests: a core of this process. Loaded after the test file, whose vi.mock then counts
+ * for it too, and made at its first use. A file whose mocks it cannot be loaded with (half a node:fs) hears of it only
+ * when something in it asks who is there.
+ */
+beforeAll(async () => {
+  try {
+    const { setLoginForTests } = await import('../services/login/index')
+    const { createLoginCore } = await import('../services/login/core')
+    let made: ReturnType<typeof createLoginCore> | undefined
+    const core = () => made ??= createLoginCore()
+    setLoginForTests({ call: async (op, args) => core().call(op, args), proveNow: a => core().proveNow(a) })
+  } catch { /* its own import of services/login then fails with the reason */ }
+})

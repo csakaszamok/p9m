@@ -41,6 +41,12 @@ export const WEB_ONLY = [
   'services/hub/appStart.ts', 'services/hub/apps.ts', 'services/hub/feed.ts', 'services/hub/feedKey.ts', 'services/hub/images.ts', 'services/hub/list.ts', 'services/hub/names.ts', 'services/hub/page.ts', 'services/hub/router.ts', 'services/hub/session.ts', 'services/hub/votes.ts',
 ]
 
+/** The login service's own: who a credential is and what makes one. Reached only through services/login/index.ts */
+export const LOGIN_ONLY = [
+  'services/tokens.ts', 'services/sshKeys.ts', 'services/session.ts', 'services/oidc.ts', 'services/loginGuard.ts',
+  'services/login/core.ts', 'services/login/sessions.ts', 'services/login/grants.ts', 'services/login/server.ts', 'services/login/main.ts', 'services/login/run.ts',
+]
+
 /** What the web may import of services/executor */
 export const DOORS = ['services/executor/index.ts', 'services/executor/ops.ts', 'services/executor/types.ts',
   // The web's own side: an old docker-compose.yml stops it, and the executor's audit events come into its log

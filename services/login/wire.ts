@@ -1,0 +1,46 @@
+import { bool, name, nullable, object, oneOf, str, tagged, type Check } from '../executor/schema'
+import { MAX_PROOF, type GrantFor, type LoginOps } from './ops'
+
+/**
+ * What each call takes on the login service's socket: anything else is refused before the core sees it. Texts a user
+ * typed are taken as they are, whatever is in them: what is wrong with one is the core's to say.
+ */
+
+const text = (max: number) => str(/^[^]*$/, max)
+/** What came in a header or an address of the web's: Node takes 16 KiB of headers */
+const LONG = text(16 * 1024)
+const NAME = text(200)
+const ID = text(200)
+/** An email address, at most (RFC 5321), or the admin; as the executor takes one */
+const SUB = str(/^[^\u0000-\u001f\u007f]+$/, 320)
+const PROOF = str(/^[\x20-\x7e]*$/, MAX_PROOF)
+const proofOnly = object<{ proof: string }>({ proof: PROOF })
+const sandboxOnly = object<{ sandbox: string }>({ sandbox: name })
+
+const grantFor = tagged<GrantFor>('kind', {
+  sandbox: object<{ kind: 'sandbox'; sandbox: string }>({ kind: oneOf('sandbox'), sandbox: name }),
+  creator: object<{ kind: 'creator'; sandbox: string | null }>({ kind: oneOf('creator'), sandbox: nullable(name) }),
+})
+
+export const LOGIN_SCHEMAS: { [K in keyof LoginOps]: Check<LoginOps[K]['in']> } = {
+  info: object<{}>({}),
+  prove: object<LoginOps['prove']['in']>({ authorization: LONG, session: LONG, renew: bool }, { optional: ['authorization', 'session', 'renew'] }),
+  'hub.session': object<LoginOps['hub.session']['in']>({ cookie: LONG }),
+  adminSignIn: object<LoginOps['adminSignIn']['in']>({ user: LONG, password: LONG, address: text(200), site: oneOf('admin', 'hub') }),
+  'oidc.begin': object<LoginOps['oidc.begin']['in']>({ site: oneOf('admin', 'user', 'hub') }),
+  'oidc.finish': object<LoginOps['oidc.finish']['in']>({ site: oneOf('admin', 'user', 'hub'), query: LONG, flow: LONG }, { optional: ['flow'] }),
+  signOut: object<LoginOps['signOut']['in']>({ session: LONG, hub: LONG }, { optional: ['session', 'hub'] }),
+  signOutAll: proofOnly,
+  'tokens.list': proofOnly,
+  'tokens.create': object<LoginOps['tokens.create']['in']>({ proof: PROOF, name: NAME, expiresIn: oneOf('30d', '90d', 'never'), sandbox: nullable(name), owner: SUB }, { optional: ['owner'] }),
+  'tokens.revoke': object<LoginOps['tokens.revoke']['in']>({ proof: PROOF, id: ID }),
+  'tokens.reach': sandboxOnly,
+  'tokens.forget': sandboxOnly,
+  'tokens.addSandbox': object<LoginOps['tokens.addSandbox']['in']>({ proof: PROOF, tokenId: ID, sandbox: name }),
+  'sshKeys.list': proofOnly,
+  'sshKeys.add': object<LoginOps['sshKeys.add']['in']>({ proof: PROOF, key: LONG, name: text(1000) }, { optional: ['name'] }),
+  'sshKeys.remove': object<LoginOps['sshKeys.remove']['in']>({ proof: PROOF, id: ID }),
+  'sshKeys.signed': object<LoginOps['sshKeys.signed']['in']>({ owner: SUB }),
+  'grant.make': object<LoginOps['grant.make']['in']>({ proof: PROOF, for: grantFor, owner: SUB }, { optional: ['owner'] }),
+  'grant.use': object<LoginOps['grant.use']['in']>({ code: text(200), replaces: LONG, tokenName: NAME }, { optional: ['replaces', 'tokenName'] }),
+}

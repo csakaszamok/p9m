@@ -66,6 +66,19 @@ export interface LoginApi {
   call<K extends keyof LoginOps>(op: K, args: LoginOps[K]['in']): Promise<LoginOps[K]['out']>
 }
 
+/** The calls that carry a proof (the compiler keeps the list whole) */
+type ProofOp = { [K in keyof LoginOps]: LoginOps[K]['in'] extends { proof: string } ? K : never }[keyof LoginOps]
+const WITH_PROOF: Record<ProofOp, true> = {
+  signOutAll: true, 'tokens.list': true, 'tokens.create': true, 'tokens.revoke': true, 'tokens.addSandbox': true,
+  'sshKeys.list': true, 'sshKeys.add': true, 'sshKeys.remove': true, 'grant.make': true,
+}
+
+/** A call's body at most, in bytes; and a proof's length: as long as the executor takes one (its header limit) */
+export const MAX_BODY = 64 * 1024
+export const MAX_PROOF = 256 * 1024
+/** With a proof, room for that too: a creator token's names all its sandboxes */
+export const bodyLimit = (op: string): number => MAX_BODY + (Object.hasOwn(WITH_PROOF, op) ? MAX_PROOF : 0)
+
 /** The proof does not hold any more, or is not enough for the call. A 401 on the wire; never says what was given */
 export class ProofRefused extends Error {
   readonly status = 401

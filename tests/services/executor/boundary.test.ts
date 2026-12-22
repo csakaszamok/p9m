@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
-import { DOORS, EXECUTOR_ONLY, EXECUTOR_PACKAGES, MIXED_READS, WEB_ONLY, WEB_PACKAGES } from '../../../services/executor/boundary'
+import { DOORS, EXECUTOR_ONLY, EXECUTOR_PACKAGES, LOGIN_ONLY, MIXED_READS, WEB_ONLY, WEB_PACKAGES } from '../../../services/executor/boundary'
 import { appFiles, importGraph, isNodeBuiltin, matches, parseImports, ROOT, type Edge } from '../../helpers/importGraph'
-import { EXECUTOR_BASELINE, WEB_BASELINE } from './boundaryBaseline'
+import { EXECUTOR_BASELINE, LOGIN_BASELINE, WEB_BASELINE } from './boundaryBaseline'
 
 /**
  * The web reaches Docker and writes the sandboxes' folders only through services/executor. What still goes past it is
@@ -39,9 +39,14 @@ function executorCrossings(edges: Edge[]): string[] {
   }))
 }
 
+/** From anywhere, the executor too: only services/login/index.ts, and the login service's own modules, may */
+function loginCrossings(edges: Edge[]): string[] {
+  return sorted(edges.filter(e => e.to !== null && matches(e.to, LOGIN_ONLY) && e.from !== 'services/login/index.ts' && !matches(e.from, LOGIN_ONLY)).map(e => line(e)))
+}
+
 function ratchet(found: string[], baseline: string[]) {
   if (process.env.BOUNDARY_PRINT) console.log(found.map(c => `  ${JSON.stringify(c).replace(/^"|"$/g, "'")},`).join('\n'))
-  expect(found.filter(c => !baseline.includes(c)), 'a new crossing: go through services/executor').toEqual([])
+  expect(found.filter(c => !baseline.includes(c)), 'a new crossing: go through services/executor, or services/login for who is asking').toEqual([])
   expect(baseline.filter(c => !found.includes(c)), 'gone: delete it from boundaryBaseline.ts').toEqual([])
 }
 
@@ -57,6 +62,13 @@ describe('the executor boundary', { timeout: 60_000 }, () => {
   })
   it('the executor side reaches no web-only module and only allowed packages', () => {
     ratchet(executorCrossings(EXECUTOR()), EXECUTOR_BASELINE)
+  })
+  it('who a credential is, and what makes one, is reached only through services/login/index.ts', () => {
+    ratchet(loginCrossings(importGraph(['server.ts', 'routes/**', 'services/**'])), LOGIN_BASELINE)
+    const from = (f: string, to = 'services/tokens.ts') => loginCrossings([{ from: f, to, names: ['x'] }])
+    expect(from('routes/a/GET.ts')).toEqual(['routes/a/GET.ts -> services/tokens.ts'])
+    expect(from('services/login/client.ts', 'services/login/core.ts')).toEqual(['services/login/client.ts -> services/login/core.ts'])
+    expect([from('services/login/index.ts', 'services/login/core.ts'), from('services/login/core.ts'), from('routes/a/GET.ts', 'services/login/index.ts')]).toEqual([[], [], []])
   })
   it('finds each kind of crossing', () => {
     const web = (to: string | null, names = ['x'], from = 'routes/a/GET.ts') => webCrossings([{ from, to, names }])
@@ -77,7 +89,7 @@ describe('the executor boundary', { timeout: 60_000 }, () => {
     expect([exec('pkg:fs'), exec('pkg:js-yaml'), exec('services/docker.ts')]).toEqual([[], [], []])
   })
   it('names only modules and exports that are there', () => {
-    for (const p of [...EXECUTOR_ONLY, ...WEB_ONLY, ...DOORS]) expect(appFiles().some(f => matches(f, [p])), p).toBe(true)
+    for (const p of [...EXECUTOR_ONLY, ...WEB_ONLY, ...LOGIN_ONLY, ...DOORS]) expect(appFiles().some(f => matches(f, [p])), p).toBe(true)
     for (const [file, names] of Object.entries(MIXED_READS)) {
       const text = fs.readFileSync(path.join(ROOT, file), 'utf8')
       for (const n of names) expect(text, `${file}: ${n}`).toMatch(new RegExp(`^export (async )?(function|const|class) ${n}\\b`, 'm'))
@@ -98,7 +110,7 @@ describe('the executor boundary', { timeout: 60_000 }, () => {
     expect(hub.filter(f => matches(f, WEB_ONLY) === (f === 'services/hub/config.ts'))).toEqual([])
   })
   it('the lists hold no line twice, in order', () => {
-    for (const list of [WEB_BASELINE, EXECUTOR_BASELINE]) expect(list).toEqual(sorted(list))
+    for (const list of [WEB_BASELINE, EXECUTOR_BASELINE, LOGIN_BASELINE]) expect(list).toEqual(sorted(list))
   })
 })
 
