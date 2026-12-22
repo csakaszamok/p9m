@@ -9,7 +9,8 @@ import { containerStats, updateResources } from '../docker'
 import { HELPER_IMAGE } from '../helperImage'
 import { helperCommand } from '../helperCommands'
 import { assertNotHeld } from '../hold'
-import { MountError, readMounts, withMounts, type HostMount } from '../hostMounts'
+import { ownFolderProblem, type OwnFolder } from '../dockerFilter/ownFolders'
+import { MountError, readMounts, sameMount, withMounts, type HostMount } from '../hostMounts'
 import { nudgeTraefik } from '../project'
 import { formatBytes, readLimits, resourceDefaults, withLimits, type Limits } from '../resources'
 import { runtimeOf } from '../resourceSettings'
@@ -87,6 +88,8 @@ export interface MountDeps {
   recreate?: (composePath: string, start: boolean) => Promise<void>
   /** The mount options of the host filesystem a folder is on (Kata check) */
   mountOptions?: (host: string) => Promise<string[]>
+  /** The host folders with Purgatorium's own files */
+  ownFolders?: () => Promise<OwnFolder[]>
 }
 
 const execFileAsync = promisify(execFile)
@@ -124,6 +127,32 @@ async function checkKataMounts(text: string, mounts: HostMount[], mountOptions: 
   }
 }
 
+/**
+ * These mounts without any that has Purgatorium's own files. A new one of those is refused. One the sandbox has from
+ * before that was refused goes with whatever is taken away (its container is made with none of them), and is to be
+ * unmounted first when something is added.
+ */
+async function withoutOwnFolders(name: string, text: string, mounts: HostMount[], ownFolders: () => Promise<OwnFolder[]>): Promise<HostMount[]> {
+  if (!mounts.length) return mounts
+  const has = readMounts(text)
+  const isNew = (m: HostMount) => !has.some(sameMount(m))
+  const adds = mounts.some(isNew)
+  let own: OwnFolder[]
+  try { own = await ownFolders() } catch (err) {
+    if (adds) throw err
+    return mounts // taking one away is always allowed; docker-filter still looks at the rest
+  }
+  const kept: HostMount[] = []
+  for (const m of mounts) {
+    const problem = ownFolderProblem(m.host, own)
+    if (!problem) { kept.push(m); continue }
+    if (isNew(m)) throw new MountError(`${problem}: choose another folder`, 400)
+    if (adds) throw new MountError(`the sandbox has a mount on ${m.target} that is no longer allowed (${problem}): unmount it first`, 400)
+    console.log(`[mounts] ${name}: ${m.target} unmounted too: ${problem}`)
+  }
+  return kept
+}
+
 /** A running sandbox's container recreated: its address shows the waiting page meanwhile. */
 async function recreateSandbox(name: string, composePath: string, start: boolean): Promise<void> {
   if (start) markWoken(name)
@@ -137,10 +166,11 @@ async function recreateSandbox(name: string, composePath: string, start: boolean
  * If Docker refuses (e.g. the host folder does not exist) the file goes back as it was, the container is recreated
  * from it, and the error says what Docker said.
  */
-export async function setMounts(name: string, status: string, mounts: HostMount[], deps: MountDeps = {}): Promise<HostMount[]> {
+export async function setMounts(name: string, status: string, asked: HostMount[], deps: MountDeps = {}): Promise<HostMount[]> {
   const file = (deps.composePath ?? composePathOf)(name)
   const recreate = deps.recreate ?? ((f: string, start: boolean) => recreateSandbox(name, f, start))
   const text = fs.readFileSync(file, 'utf8')
+  const mounts = await withoutOwnFolders(name, text, asked, deps.ownFolders ?? (await import('./ownFolders')).ownFolders)
   if (isKata(text)) await checkKataMounts(text, mounts, deps.mountOptions ?? hostMountOptions)
   if (status === 'running') assertNotHeld(file) // before anything is changed
   // Read again: that check can take a minute, and the file may have changed since

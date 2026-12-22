@@ -7,7 +7,7 @@ import { addAuditDetail } from '../../../../services/audit/context'
 export const openapi = {
   mcp: { name: 'remove_sandbox_mount' },
   summary: 'Unmount a host folder from the sandbox (admin)',
-  description: 'Admin only: removes the host mount on this target (also when HOST_MOUNT_ROOTS is no longer set). The sandbox container is recreated as for adding one.',
+  description: 'Admin only: removes the host mount on this target (also when HOST_MOUNT_ROOTS is no longer set). The sandbox container is recreated as for adding one. Its other mounts with Purgatorium\'s own files, no longer allowed, go with it.',
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   parameters: [{ name: 'target', in: 'query', required: true, description: 'The mount\'s path inside the sandbox, e.g. /mnt/team', schema: { type: 'string' } }],

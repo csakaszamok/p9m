@@ -110,6 +110,7 @@ function fakeHost(): Host {
     hostSandboxesDir: async () => '/srv/p9m/opt/sandboxes',
     sandboxPath: () => 'ok',
     mountRoots: [],
+    ownFolders: async () => [],
     backupFolder: null,
     backupSshDir: async () => null,
     runtimeBinaries: async () => [],
@@ -767,6 +768,7 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
   /** What Docker says to the list of a service, when it fails */
   let broken: [number, unknown] | null = null
   let infoFails = false
+  let listFails = false
   async function hostDocker(projects: Record<string, Record<string, string>[]> = {}) {
     const at = sock('hostdocker')
     const server = http.createServer((req, res) => {
@@ -788,6 +790,7 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
         const service = labels.find(l => l.startsWith('com.docker.compose.service='))?.split('=')[1]
         if (service && broken) return json(...broken)
         if (service) return json(200, [{ Id: 'p', ImageID: `sha256:${service}`, Labels: {}, Mounts: service === backupOn ? [{ Destination: '/app/backup', Source: '/srv/p9m/backup' }] : [] }])
+        if (listFails) return json(500, { message: 'x' })
         asked.push(`list ${project}`)
         return json(200, (projects[project] ?? []).map(Labels => ({ Id: 'x', Labels })))
       }
@@ -866,6 +869,14 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     infoFails = true
     try { await expect(host.runtimeBinaries()).rejects.toThrow('cannot read the runtimes') } finally { infoFails = false }
     expect(await host.runtimeBinaries()).toContain('/opt/sysbox/sysbox-runc')
+  })
+
+  it('Purgatorium\'s own folders: from its stack\'s containers and its own settings; a list Docker fails to give is an error, not kept', async () => {
+    const dir = { 'com.docker.compose.project.working_dir': '/srv/p9m' }
+    const host = dockerHost({ upstream: await hostDocker({ stack: [dir] }), env: { BACKUP_REPOSITORY: '/nas/backups', HOST_SANDBOXES_DIR: '/big/sandboxes' }, self: () => 'self' })
+    listFails = true
+    try { await expect(host.ownFolders()).rejects.toThrow('cannot list containers') } finally { listFails = false }
+    expect((await host.ownFolders()).map(f => f.path)).toEqual(['/big/sandboxes', '/nas/backups', '/srv/p9m'])
   })
 
   it('HOST_SANDBOXES_DIR wins over the mount (Docker Desktop)', async () => {

@@ -4,7 +4,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
-Upgrading from 0.24: read [Upgrading](docs/upgrading.md#to-0250-the-web-service-with-fewer-rights) first, above all with a runtime of your own, a `backup/storage.env` with unusual names, or a host folder mounted from inside `opt/sandboxes`. Coming from 0.23.9 or older: read 0.24.0's note too.
+Upgrading from 0.24: read [Upgrading](docs/upgrading.md#to-0250-the-web-service-with-fewer-rights) first, above all with a runtime of your own, a `backup/storage.env` with unusual names, or a host folder with Purgatorium's own files mounted into a sandbox. Coming from 0.23.9 or older: read 0.24.0's note too.
 
 ### Security
 
@@ -16,7 +16,11 @@ Upgrading from 0.24: read [Upgrading](docs/upgrading.md#to-0250-the-web-service-
 
 - **A `docker-compose.yml` from before 0.24.0 (without `p9m-executor`) is refused.** The web service no longer does the Docker work itself: with such a file it does not start, says in its log what to do, and changes nothing in `data/`. Download the new file before `docker compose up -d`: until it is there, the sandboxes' apps cannot be reached, and running sandboxes, also those in use, fall asleep when their idle timeout is over and are not woken. `GET /me` no longer has `server_warnings`. See [Upgrading](docs/upgrading.md#to-0250-the-web-service-with-fewer-rights).
 - **Names in `backup/storage.env` that could choose a program to run are refused** (`PATH`, `LD_*`, `RESTIC_PASSWORD_COMMAND` and others, [the list](docs/backups.md)): backups fail until they are removed, and the log of `p9m-executor` names them.
-- **A host folder from inside `opt/sandboxes` can no longer be mounted into a sandbox**, and a folder in `HOST_MOUNT_ROOTS` that holds `opt/sandboxes` or Purgatorium's own folder gives a warning at each start.
+- **A host folder with Purgatorium's own files can no longer be mounted into a sandbox:** one that is, holds or is inside `opt/sandboxes`, Purgatorium's own folder or a local `BACKUP_REPOSITORY`. A sandbox that has one keeps it until its container is made anew, which is refused until you unmount it; the log of `p9m-executor` names it at each start. See [Upgrading](docs/upgrading.md#to-0250-the-web-service-with-fewer-rights).
+
+### Fixed
+
+- **Host folders can be mounted again.** Since 0.24.0 the executor looked for the folder in its own container, which has none of the host's, and refused every one.
 
 ## [0.24.2] - 2026-12-22
 

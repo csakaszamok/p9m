@@ -14,6 +14,7 @@ const deps = (more: Partial<CheckDeps> = {}): Partial<CheckDeps> => ({
   userMax: () => ({ cpus: 4, memory: 8 * 2 ** 30 }),
   mountRoots: () => ['/srv'],
   realpath: p => p,
+  mountsNow: () => [],
   ...more,
 })
 
@@ -198,8 +199,27 @@ describe('what may never be done to the host', () => {
     await expect(mount('/etc')).rejects.toMatchObject({ status: 403 })
     await expect(mount('/srv/../etc')).rejects.toMatchObject({ status: 403 })
     await expect(mount('/srv/link', { realpath: p => p === '/srv/link' ? '/etc' : p })).rejects.toMatchObject({ status: 403 })
-    await expect(mount('/srv/gone', { realpath: () => { throw new Error('ENOENT') } })).rejects.toMatchObject({ status: 403 })
     await expect(mount('/srv/data')).resolves.toBeNull()
+  })
+
+  it("mounts: a folder of the host that the executor's own container does not show is Docker's to find", async () => {
+    const { inner } = fakeInner()
+    const failing = (code: string) => ({ realpath: () => { throw Object.assign(new Error(code), { code }) } })
+    const mount = (more: Partial<CheckDeps>, host = '/srv/media') => checked(inner, deps(more)).call(CALLERS.admin, 'sandbox.setMounts', { name: 'p9m-a', mounts: [{ host, target: '/data', readonly: false }] })
+    await expect(mount(failing('ENOENT'))).resolves.toBeNull()
+    await expect(mount(failing('ENOENT'), '/etc')).rejects.toMatchObject({ status: 403 })
+    await expect(mount(failing('EACCES'))).rejects.toMatchObject({ status: 403 })
+    await expect(mount(failing('ELOOP'))).rejects.toMatchObject({ status: 403 })
+  })
+
+  it('mounts: one it has already is not asked about again, so another can be taken away; changed, it is a new one', async () => {
+    const { inner } = fakeInner()
+    const has = { host: '/old', target: '/old', readonly: true }
+    const exec = checked(inner, deps({ mountsNow: () => [has] }))
+    const set = (m: typeof has) => exec.call(CALLERS.admin, 'sandbox.setMounts', { name: 'p9m-a', mounts: [m] })
+    await expect(set(has)).resolves.toBeNull()
+    await expect(set({ ...has, readonly: false })).rejects.toMatchObject({ status: 403 })
+    await expect(set({ ...has, target: '/new' })).rejects.toMatchObject({ status: 403 })
   })
 
   it("a shell: only a sandbox's own container, and only Purgatorium's terminal task of the system", async () => {

@@ -1,0 +1,90 @@
+/**
+ * The host folders with Purgatorium's own files: no sandbox gets a host folder that is one of them, holds one or is in
+ * one, whatever HOST_MOUNT_ROOTS allows. docker-filter and the executor each ask Docker for them, and compare here.
+ *
+ * As text: a link on the host that leads to one is not seen (neither container has the host's files).
+ *
+ * Only Node's standard library: this runs in the docker-filter container, beside the Docker socket.
+ */
+export interface OwnFolder {
+  path: string
+  /** What is in it, for the refusal */
+  what: string
+}
+
+/** A host path as text: forward slashes, no trailing slash, a lower-case drive letter. Null: "..", ".", an empty part. */
+export function hostPath(raw: unknown): string | null {
+  if (typeof raw !== 'string' || /[\x00-\x1f\x7f]/.test(raw)) return null
+  let p = raw.replace(/\\/g, '/')
+  const drive = /^[A-Za-z]:\//.test(p)
+  if (!drive && !p.startsWith('/')) return null
+  if (drive) p = p[0].toLowerCase() + p.slice(1)
+  if (p.length > 1) p = p.replace(/\/$/, '')
+  const parts = p.split('/').slice(1)
+  if (p !== '/' && parts.some(part => part === '' || part === '.' || part === '..')) return null
+  return p
+}
+
+const SANDBOXES = "the sandboxes' own files and keys"
+/** Where docker-compose.yml mounts them: service, path in it, what it is. The narrower first (ownFolderHit) */
+const PLACES: [string, string, string][] = [
+  ['p9m-executor', '/opt/sandboxes', SANDBOXES],
+  ['p9m-executor', '/opt/archive', 'the archived sandboxes'],
+  ['p9m-executor', '/app/backup', "the backups' settings and keys"],
+  ['p9m-executor', '/app/data/executor', "the executor's own files"],
+  ['p9m', '/app/data', "Purgatorium's data"],
+  ['p9m', '/app/certs', "Purgatorium's certificates and their keys"],
+  ['p9m', '/app/traefik-dynamic', "Traefik's settings"],
+]
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
+const text = (o: unknown, key: string) => (isObj(o) && typeof o[key] === 'string' ? o[key] as string : null)
+
+/**
+ * containers: those of Purgatorium's own compose project, as GET /containers/json lists them. sandboxes: the host's
+ * path of opt/sandboxes. repository: a local BACKUP_REPOSITORY. The narrower first, the install folder last.
+ */
+export function ownFoldersOf(containers: unknown[], sandboxes: string | null, repository: string | null): OwnFolder[] {
+  const found: [string | null, string][] = [[sandboxes, SANDBOXES]]
+  for (const [service, destination, what] of PLACES) {
+    for (const c of containers) {
+      if (!isObj(c) || text(c.Labels, 'com.docker.compose.service') !== service || !Array.isArray(c.Mounts)) continue
+      for (const m of c.Mounts) if (text(m, 'Destination') === destination) found.push([text(m, 'Source'), what])
+    }
+  }
+  found.push([repository, 'the backups'])
+  // Where docker-compose.yml is, by the label compose writes
+  for (const c of containers) if (isObj(c)) found.push([text(c.Labels, 'com.docker.compose.project.working_dir'), "Purgatorium's own folder, with its .env, data and certificates"])
+  const own: OwnFolder[] = []
+  for (const [raw, what] of found) {
+    const path = hostPath(raw)
+    // Installed at /: everything would be in it; its folders are listed by themselves
+    if (path && path !== '/' && !own.some(f => f.path === path)) own.push({ path, what })
+  }
+  return own
+}
+
+/** Docker Desktop has a Windows folder under several names: the one its VM uses, in lower case as Windows takes any */
+function desktopPath(p: string): string {
+  const m = /^(?:\/run\/desktop\/mnt\/host\/|\/host_mnt\/|(?=[a-z]:))([a-z])(?::|(?=\/|$))(.*)$/i.exec(p)
+  return m ? `/run/desktop/mnt/host/${m[1]}${m[2]}`.toLowerCase() : p
+}
+
+const within = (p: string, dir: string) => dir === '/' || p === dir || p.startsWith(`${dir}/`)
+const isIn = (p: string, dir: string) => within(p, dir) || within(desktopPath(p), desktopPath(dir))
+
+/** The own folder this one is, is in, or (then the widest) holds; null: it has nothing to do with them. */
+export function ownFolderHit(host: string, folders: OwnFolder[]): OwnFolder | null {
+  const p = hostPath(host)
+  if (!p) return null
+  return folders.find(f => isIn(p, f.path)) ?? folders.filter(f => isIn(f.path, p)).pop() ?? null
+}
+
+/** Why this folder is not mounted: which own folder it is about and what is there; null: it may be. */
+export function ownFolderProblem(host: string, folders: OwnFolder[]): string | null {
+  const own = ownFolderHit(host, folders)
+  if (!own) return null
+  const p = hostPath(host)!
+  if (isIn(p, own.path) && isIn(own.path, p)) return `${host} is ${own.what}`
+  return `${host} ${isIn(p, own.path) ? 'is in' : 'holds'} ${own.path} (${own.what})`
+}

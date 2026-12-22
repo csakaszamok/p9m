@@ -7,7 +7,7 @@ import { addAuditDetail } from '../../../../services/audit/context'
 export const openapi = {
   mcp: { name: 'add_sandbox_mount' },
   summary: 'Mount a host folder into the sandbox (admin)',
-  description: "Admin only, with HOST_MOUNT_ROOTS set: bind-mounts a host folder at or under one of those roots into the sandbox container (its own Docker's apps can bind it from there too). The sandbox's owner gets that folder as root. The sandbox container is recreated: a running sandbox restarts (its apps are unreachable for a few seconds), an asleep one stays asleep, one in deep sleep gets it when it wakes. A host folder that does not exist is an error from Docker, not an empty new folder.",
+  description: "Admin only, with HOST_MOUNT_ROOTS set: bind-mounts a host folder at or under one of those roots into the sandbox container (its own Docker's apps can bind it from there too). The sandbox's owner gets that folder as root. The sandbox container is recreated: a running sandbox restarts (its apps are unreachable for a few seconds), an asleep one stays asleep, one in deep sleep gets it when it wakes. A folder that is, holds or is inside Purgatorium's own folder, opt/sandboxes or the local backups is refused. A host folder that does not exist is an error from Docker, not an empty new folder.",
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   requestBody: {
