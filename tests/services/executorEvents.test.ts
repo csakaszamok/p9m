@@ -18,6 +18,8 @@ const { lockWatch } = await import('../../services/lockWatch')
 const { forget: forgetSeen } = await import('../../services/egress/seen')
 const { forgetSandbox } = await import('../../services/tokens')
 const { listSandboxDirs, ownerDirName, ownerOfSandbox } = await import('../../services/sandboxPaths')
+const { accessOfHost } = await import('../../services/appAccess/hosts')
+const { rebuildAccessIndex } = await import('../../services/appAccess/traefik')
 const { createInProcessExecutor } = await import('../../services/executor/inProcess')
 const { quietForHold, holdQuietEnded, quietHolds } = await import('../../services/wake')
 import type { DrainAnswer, Envelope } from '../../services/executor/events'
@@ -139,6 +141,7 @@ describe('whose sandbox it is, after a removal', () => {
   it("a new one of its name in the same folder (ann+x@ and ann_x@ share one) is its new owner's, also when the folders were listed in between", async () => {
     const boxes = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-events-'))
     vi.stubEnv('SANDBOXES_DIR', boxes)
+    vi.stubEnv('APPS_DOMAIN', 'apps.test')
     try {
       const make = (owner: string) => {
         const dir = path.join(boxes, ownerDirName(owner), 'p9m-o1')
@@ -147,12 +150,18 @@ describe('whose sandbox it is, after a removal', () => {
         return dir
       }
       const dir = make('ann+x@x.test')
+      // Its private app was just opened: known from the last round, and another address of it from a look at its files
+      fs.writeFileSync(path.join(dir, 'access.json'), JSON.stringify({ 'o1-web': 'owner' }))
+      rebuildAccessIndex()
+      const ownersOf = async () => [(await accessOfHost('o1-web.apps.test'))?.owner, (await accessOfHost('o1-api.apps.test'))?.owner]
+      expect(await ownersOf()).toEqual(['ann+x@x.test', 'ann+x@x.test'])
       expect(ownerOfSandbox('p9m-o1')).toBe('ann+x@x.test')
       fs.rmSync(dir, { recursive: true })
       expect(listSandboxDirs()).toEqual([])
       await applyEvent(ev('sandbox.removed', 'p9m-o1', 'i', { deletionId: 'o1' }), createInProcessExecutor({ 'sandbox.removalDone': (async () => ({})) as never, 'sandbox.removalPending': (async () => ({ pending: true })) as never }))
       expect(make('ann_x@x.test')).toBe(dir)
       expect(ownerOfSandbox('p9m-o1')).toBe('ann_x@x.test')
+      expect(await ownersOf()).toEqual(['ann_x@x.test', 'ann_x@x.test'])
     } finally { vi.unstubAllEnvs(); fs.rmSync(boxes, { recursive: true, force: true }) }
   })
 })

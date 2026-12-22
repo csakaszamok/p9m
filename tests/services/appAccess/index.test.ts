@@ -17,8 +17,8 @@ const zero = () => { for (const k of Object.keys(count) as (keyof typeof count)[
 
 describe('the in-memory access index', () => {
   beforeEach(async () => {
-    const { _resetHostCache } = await import('../../../services/appAccess/hosts')
-    _resetHostCache()
+    const { forgetHosts } = await import('../../../services/appAccess/hosts')
+    forgetHosts()
   })
   it('a request for an indexed address reads nothing: no sandbox directories, no Docker, no files', async () => {
     const { rebuildIndex } = await import('../../../services/appAccess/index')

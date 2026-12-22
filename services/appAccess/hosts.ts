@@ -44,7 +44,8 @@ const defaults: HostDeps = {
  * up from the sandbox's files, then kept a few seconds. */
 const CACHE_MS = 3_000
 const cache = new Map<string, { at: number; value: HostAccess | null }>()
-export function _resetHostCache(): void { cache.clear(); freshAt.clear() }
+/** Also when a sandbox is removed: a new one of its name may be another's */
+export function forgetHosts(): void { cache.clear(); freshAt.clear() }
 
 /** The strictest level of a sandbox's apps; null when none is known (so: not public). */
 export function sandboxAccess(map: AccessMap | null): Access | null {

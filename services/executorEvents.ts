@@ -1,5 +1,7 @@
 import fs from 'fs'
 import { writeFileAtomic } from './atomicWrite'
+import { forgetHosts } from './appAccess/hosts'
+import { rebuildAccessIndex } from './appAccess/traefik'
 import { forgetGateways } from './egress/gateways'
 import { forget as forgetSeen } from './egress/seen'
 import { executor, systemCaller } from './executor'
@@ -104,6 +106,9 @@ async function forgetRemoved(name: string, incarnation: string, deletionId: stri
     current.delete(name)
     // Whose it was: a new one's folder can be the same one, also another user's (ownerDirName)
     forgetSandboxDir(name)
+    // After that: who may open its apps
+    rebuildAccessIndex()
+    forgetHosts()
     forgetGateways()
     markApplied(deletionId)
   }
