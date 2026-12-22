@@ -6,8 +6,9 @@ import type { SealRefusal } from './seal'
 
 /**
  * What the web may ask of the login service: name → what is given and what comes back. A refusal is an answer, never an
- * exception; only a bad proof throws (ProofRefused), a call that makes no sense (CallRefused), and what is broken: an unreadable file, no answer from the
- * provider. A cookie here is its value, never a Set-Cookie header: the web makes those (services/cookies.ts).
+ * exception; only a bad proof throws (ProofRefused), a call that makes no sense (CallRefused), and what is broken: an
+ * unreadable file, no answer from the provider. A cookie here is its value, never a Set-Cookie header: the web makes
+ * those (services/cookies.ts).
  */
 
 export type Site = 'admin' | 'user' | 'hub'

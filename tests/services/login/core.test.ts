@@ -624,6 +624,18 @@ describe('tokens', () => {
     expect((await core.call('tokens.create', { proof: ann(), name: 'x', expiresIn: '90d', sandbox: null })).info.owner).toBe(ANN)
   })
 
+  it.each([['in time', 0], ['by a clock that was an hour ahead', 60 * MIN]])('"sign everyone out", %s: earlier proofs of tokens and of ADMIN_TOKEN still write, a session\'s does not', async (_n, ahead) => {
+    const write = (proof: string) => core.call('tokens.create', { proof, name: 'x', expiresIn: '90d', sandbox: null })
+    const ofToken = proofOf({ authorization: `Bearer ${await newToken(ann())}` })
+    const ofAdminToken = admin(), scripts = core.scriptProof()
+    const sessions = [ann(), adminHere()]
+    now += 1000 + ahead
+    await core.call('signOutAll', { proof: adminHere() })
+    now -= ahead
+    for (const [proof, owner] of [[ofToken, ANN], [ofAdminToken, 'admin'], [scripts, 'admin']]) expect((await write(proof)).info.owner).toBe(owner)
+    for (const proof of sessions) await expect(write(proof)).rejects.toThrow(/signed out/)
+  })
+
   it('signing out of one browser: a proof given just before still counts for its 60 seconds', async () => {
     const s = session(ANN), proof = proofOf({ session: s })
     await core.call('signOut', { session: s })

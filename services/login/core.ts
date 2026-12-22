@@ -70,13 +70,14 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
   /** Who a proof is for: enough to read */
   const proved = (proof: string): Principal => verified(proof).principal
   /**
-   * The same, for what stays after it: not with a proof from before everyone was signed out (its time is in whole
-   * seconds, so one from the rest of that second is refused too), nor of a token that is gone since. After one
-   * browser's sign-out a proof still counts for its 60 seconds: it does not say which session it came from.
+   * The same, for what stays after it: not with a session's proof from before everyone was signed out (its time is in
+   * whole seconds, so one from the rest of that second is refused too), nor of a token that is gone since. Tokens and
+   * ADMIN_TOKEN outlive "Sign everyone out", and so do their proofs. After one browser's sign-out a proof still counts
+   * for its 60 seconds: it does not say which session it came from.
    */
   function provedToWrite(proof: string): Principal {
     const { principal: p, exp } = verified(proof)
-    if ((exp - PROOF_SECONDS) * 1000 <= everyoneOutAt(env)) throw new ProofRefused('signed out')
+    if (p.via === 'session' && (exp - PROOF_SECONDS) * 1000 <= everyoneOutAt(env)) throw new ProofRefused('signed out')
     if (p.tokenId !== undefined && !tokenIsLive(p.tokenId, today(), tokensFile())) throw new ProofRefused('revoked token')
     return p
   }
