@@ -68,6 +68,7 @@ export const REGISTRY_GC = ['registry', 'garbage-collect', '--delete-untagged', 
 export const EGRESS_NETWORK = 'egress-net'
 
 const PROJECT = 'com.docker.compose.project'
+const SERVICE = 'com.docker.compose.service'
 const WORKING_DIR = 'com.docker.compose.project.working_dir'
 const HELPER = 'p9m.helper'
 const SYS_ADMIN_HELPERS: Record<string, string> = { restic: RESTIC_IMAGE, clone: CLONE_IMAGE }
@@ -152,11 +153,42 @@ export const isGateway = (labels: Labels, image: unknown): boolean => labels[PRO
 export const gatewayMayJoin = (gateway: boolean, egress: boolean, network: Labels, container: Labels): boolean =>
   gateway ? egress || (network[PROJECT] !== undefined && network[PROJECT] === container[PROJECT]) : !egress
 
+// Whose the container is, these do not check: containerIsOurs runs first. One labelled as both a sandbox's and a
+// helper is neither to them.
+
+/** Commands run in the sandbox itself, never in the containers beside it (frps, socat, dns) nor in a helper. */
+export const mayExec = (labels: Labels): boolean =>
+  labels[PROJECT] !== undefined && labels[SERVICE] === 'sandbox' && labels[HELPER] === undefined
+
 /**
- * A network connect or disconnect. Compose makes the gateway with both its networks in one create and never connects
- * it: one would only take it off its sandbox's network or put it beside another. Nothing is connected to egress-net.
+ * Where only the gateway's own commands run (checkGatewayExec): by its service too, since a gateway of an earlier
+ * release has an older image until it is made anew.
  */
-export const mayConnect = (gateway: boolean, egress: boolean): boolean => !gateway && !egress
+export const takesGatewayCommands = (labels: Labels, image: unknown): boolean =>
+  isGateway(labels, image) || (labels[PROJECT] !== undefined && labels[SERVICE] === 'egress')
+
+/** Only `docker run` attaches, and Purgatorium runs its helpers with it. */
+export const mayAttach = (labels: Labels): boolean => !!labels[HELPER] && labels[PROJECT] === undefined
+
+/** Compose's name for a container it makes in another's place: the old one's short id, then the name */
+export const RENAME = /^[0-9a-f]{12}_[A-Za-z0-9][A-Za-z0-9_.-]*$/
+
+/** Compose makes a container anew under such a name, and gives it its own back once the old one is gone. */
+export function mayRename(labels: Labels, name: string | null): boolean {
+  const project = labels[PROJECT], service = labels[SERVICE]
+  if (project === undefined || !name) return false
+  // The runtimes' container_name: the project for the sandbox, <project>-<service> beside it; compose's own adds a number
+  return RENAME.test(name) || name === project || (!!service && (name === `${project}-${service}` || name === `${project}-${service}-1`))
+}
+
+/**
+ * Below Docker Engine 25 (API 1.44) compose makes a container on its first network and connects it to the others after:
+ * frps and socat, on their sandbox's network and traefik-net. Never a gateway (it needs both at its create), and
+ * nothing to egress-net. Nothing is ever disconnected.
+ */
+export const mayConnect = (labels: Labels, image: unknown, network: { name: string; labels: Labels }): boolean =>
+  labels[PROJECT] !== undefined && labels[HELPER] === undefined && !takesGatewayCommands(labels, image) &&
+  (network.name === TRAEFIK_NET || network.labels[PROJECT] === labels[PROJECT])
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Reading an object field by field
@@ -545,7 +577,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
 
 const EXEC: Spec = { AttachStdin: any, AttachStdout: any, AttachStderr: any, Tty: any, Cmd: any, Env: any, WorkingDir: any, User: any, DetachKeys: any, ConsoleSize: any }
 
-/** A command in one of Purgatorium's containers (never privileged: the field is not listed). */
+/** A command in a sandbox (never privileged: the field is not listed). */
 export const checkExec = (body: unknown): Promise<Obj> => read(body, EXEC, '')
 
 /** In Purgatorium's own stack: the registry's garbage collection, word for word, and nothing with it. */
@@ -662,9 +694,9 @@ export async function checkNetworkCreate(body: unknown, host: Host): Promise<Obj
   return kept
 }
 
-/** The body of a network connect or disconnect: which container, and how it joins. */
+/** The body of a network connect: which container, and how it joins. */
 export const checkNetworkJoin = (body: unknown): Promise<Obj> =>
-  read(body, { Container: any, Force: any, EndpointConfig: object(ENDPOINT) }, '')
+  read(body, { Container: any, EndpointConfig: object(ENDPOINT) }, '')
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The calls
@@ -718,7 +750,6 @@ const ROWS: Row[] = [
   row('POST', `/containers/${ID}/start`, 'container'),
   row('POST', `/containers/${ID}/stop`, 'container', ['t', 'signal']),
   row('POST', `/containers/${ID}/restart`, 'container', ['t', 'signal']),
-  row('POST', `/containers/${ID}/kill`, 'container', ['signal']),
   row('POST', `/containers/${ID}/wait`, 'container', ['condition']),
   row('POST', `/containers/${ID}/rename`, 'container', ['name']),
   row('POST', `/containers/${ID}/resize`, 'container', ['h', 'w']),
@@ -736,7 +767,6 @@ const ROWS: Row[] = [
   row('GET', `/networks/${ID}`, 'network', ['verbose', 'scope']),
   row('DELETE', `/networks/${ID}`, 'network', [], { removes: true }),
   row('POST', `/networks/${ID}/connect`, 'network', [], { body: 'join' }),
-  row('POST', `/networks/${ID}/disconnect`, 'network', [], { body: 'join' }),
 ]
 
 const VERSION_PREFIX = /^\/v\d+\.\d+(?=\/)/

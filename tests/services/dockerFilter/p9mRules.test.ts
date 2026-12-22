@@ -2,11 +2,13 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  checkCreate, checkExec, checkRegistryExec, checkGatewayExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf,
-  containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, mayConnect, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, type Host, type Labels,
+  checkCreate, checkExec, checkRegistryExec, checkGatewayExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf, mayExec, mayAttach, mayRename, mayConnect, takesGatewayCommands,
+  containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, type Host, type Labels,
 } from '../../../services/dockerFilter/p9mRules'
 import { runtimeImages } from '../../../services/dockerFilter/images'
 import { EGRESS_IMAGE } from '../../../services/egress/image'
+import { GATEWAY_SERVICE } from '../../../services/egress/envoyFile'
+import { loadRuntime } from '../../../services/runtimeLoader'
 import { RESTIC_IMAGE as RESTIC_IMAGE_USED } from '../../../services/backup/restic'
 import { helperCommand, emptyScript, DROP_DEVICES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED } from '../../../services/helperCommands'
 // @ts-expect-error a plain .mjs script
@@ -118,7 +120,7 @@ describe('p9m rules: what CI recorded passes', () => {
     expect(all.filter(r => r.kind === 'call').length).toBeGreaterThan(30)
   })
 
-  it('the calls the executor never makes are not in the recording', () => {
+  it('a kill, a network\'s connect and disconnect are not in the recording (Docker Engine 25 or newer)', () => {
     const names = all.map(r => r.path)
     for (const p of ['/containers/{id}/kill', '/networks/{id}/connect', '/networks/{id}/disconnect']) expect(names).not.toContain(p)
   })
@@ -599,6 +601,7 @@ describe('p9m rules: the other bodies', () => {
   it('joining a network', async () => {
     expect(await checkNetworkJoin({ Container: 'abc', EndpointConfig: { Aliases: ['a'] } })).toEqual({ Container: 'abc', EndpointConfig: { Aliases: ['a'] } })
     expect(await refusal(checkNetworkJoin({ Container: 'abc', EndpointConfig: { DriverOpts: { a: 'b' } } }))).toBe('not allowed: EndpointConfig.DriverOpts')
+    expect(await refusal(checkNetworkJoin({ Container: 'abc', Force: true }))).toBe('not allowed: Force')
   })
 
   it('inPool', () => {
@@ -767,15 +770,6 @@ describe('p9m rules: the egress gateway', () => {
     }
   })
 
-  // Compose makes the gateway with both networks in one create and never connects it: a connect or a disconnect
-  // could only take it off its sandbox's network or put it on another; egress-net holds the gateways only
-  it('a connect or disconnect: never for a gateway, never to egress-net', () => {
-    expect(mayConnect(false, false)).toBe(true)
-    expect(mayConnect(true, false)).toBe(false)
-    expect(mayConnect(true, true)).toBe(false)
-    expect(mayConnect(false, true)).toBe(false)
-  })
-
   it('an egress-net that is not Purgatorium\'s own is no egress-net', async () => {
     const foreign = fakeHost({ network: async name => (name === EGRESS_NETWORK ? { id: 'n9', name, labels: { 'com.docker.compose.project': 'nextcloud' } } : fakeHost().network(name)) })
     expect(await refusal(checkCreate(gateway(), foreign))).toBe(`network: NetworkingConfig.EndpointsConfig.${EGRESS_NETWORK}`)
@@ -890,6 +884,11 @@ describe('p9m rules: the calls', () => {
     expect(name('GET', '/containers/a b/json')).toMatch(/^call: /)
   })
 
+  it('calls Purgatorium never makes: a kill, a network\'s disconnect', () => {
+    for (const url of ['/containers/abc/kill', '/networks/n/disconnect']) expect(name('POST', url)).toBe(`call: POST ${url}`)
+    expect(name('POST', '/containers/abc/kill?signal=TERM')).toBe('call: POST /containers/abc/kill')
+  })
+
   it('a query parameter that is not listed is refused', () => {
     expect(name('POST', '/images/create?fromImage=alpine&tag=3')).toBe('/images/create')
     expect(name('POST', '/images/create?fromSrc=http://x/y.tar')).toBe('query: fromSrc')
@@ -910,6 +909,56 @@ describe('p9m rules: the calls', () => {
     expect(routeOf('DELETE', '/volumes/p9m-abc_data').route).toMatchObject({ target: 'volume', id: 'p9m-abc_data', rest: '', removes: true })
     expect(routeOf('POST', '/exec/abc/start').route).toMatchObject({ target: 'exec', upgrade: true })
     expect(routeOf('GET', '/images/ghcr.io/a/b:1.2@sha256:abc/json?manifests=1').route.name).toBe('/images/{ref}/json')
+  })
+})
+
+describe('p9m rules: which container a command, an attach and a rename are for', () => {
+  const of = (service?: string, more: Labels = {}): Labels => ({ 'com.docker.compose.project': 'p9m-X', ...(service === undefined ? {} : { 'com.docker.compose.service': service }), ...more })
+
+  it('a command: the sandbox\'s own container only', () => {
+    expect(mayExec(of('sandbox'))).toBe(true)
+    for (const service of ['frps', 'socat', 'dns', 'egress', 'Sandbox', '', undefined]) expect(mayExec(of(service)), service).toBe(false)
+    expect(mayExec({ 'p9m.helper': 'restic' })).toBe(false)
+    expect(mayExec({ 'com.docker.compose.service': 'sandbox' })).toBe(false)
+    for (const kind of ['restic', '']) expect(mayExec(of('sandbox', { 'p9m.helper': kind }))).toBe(false)
+  })
+
+  it('an attach: a helper only', () => {
+    expect(mayAttach({ 'p9m.helper': 'restic' })).toBe(true)
+    for (const labels of [{}, { 'p9m.helper': '' }, of('sandbox'), of('frps'), of('sandbox', { 'p9m.helper': 'restic' })]) expect(mayAttach(labels)).toBe(false)
+  })
+
+  it('the gateway\'s commands: by its service too, whatever its image\'s tag; never in a helper', () => {
+    expect(takesGatewayCommands(of(GATEWAY_SERVICE), 'ghcr.io/csakaszamok/p9m-egress:0.1.0')).toBe(true)
+    expect(takesGatewayCommands(of('sandbox'), EGRESS_IMAGE)).toBe(true)
+    expect(takesGatewayCommands(of('sandbox'), 'x')).toBe(false)
+    expect(takesGatewayCommands({ 'p9m.helper': 'egress', 'com.docker.compose.service': GATEWAY_SERVICE }, EGRESS_IMAGE)).toBe(false)
+  })
+
+  it('a rename: compose\'s name for one it makes anew, or the container\'s own', () => {
+    for (const name of ['0123456789ab_p9m-X', '0123456789ab_p9m-X-frps', 'p9m-X']) expect(mayRename(of('sandbox'), name), name).toBe(true)
+    for (const name of ['p9m-X-frps', 'p9m-X-frps-1']) expect(mayRename(of('frps'), name), name).toBe(true)
+    for (const name of ['traefik', 'p9m-Y', 'p9m-X-socat', 'p9m-X-frps-x', '', null, '0123456789ab_', '0123456789AB_x', '0123456789ab_../x', '0123456789ab_x\n', '/p9m-X']) expect(mayRename(of('frps'), name), String(name)).toBe(false)
+    expect(mayRename({ 'p9m.helper': 'restic' }, '0123456789ab_x')).toBe(false)
+  })
+
+  it('a connect: a sandbox\'s container, to its own project\'s network or traefik-net', () => {
+    const own = { name: 'p9m-X_default', labels: { 'com.docker.compose.project': 'p9m-X' } }, traefik = { name: 'traefik-net', labels: {} }
+    for (const network of [own, traefik]) {
+      expect(mayConnect(of('frps'), 'x', network)).toBe(true)
+      for (const [labels, image] of [[of('sandbox'), EGRESS_IMAGE], [of(GATEWAY_SERVICE), 'x'], [{ 'p9m.helper': 'restic' }, 'x'], [of('frps', { 'p9m.helper': 'restic' }), 'x']] as [Labels, string][]) expect(mayConnect(labels, image, network)).toBe(false)
+    }
+    expect(mayConnect(of('frps'), 'x', { name: 'p9m-Y_default', labels: { 'com.docker.compose.project': 'p9m-Y' } })).toBe(false)
+    expect(mayConnect(of('frps'), 'x', { name: EGRESS_NETWORK, labels: { 'com.docker.compose.project': 'p9m' } })).toBe(false)
+  })
+
+  it('every shipped runtime: its sandbox takes commands, and compose may name each container back', () => {
+    const dir = path.join(__dirname, '../../../runtimes')
+    for (const file of fs.readdirSync(dir)) {
+      const { services } = loadRuntime(path.basename(file, '.yaml'), dir).docker_compose as { services: Record<string, { container_name: string }> }
+      expect(Object.keys(services).filter(s => mayExec(of(s))), file).toEqual(['sandbox'])
+      for (const [service, { container_name }] of Object.entries(services)) expect(mayRename(of(service), container_name.replace('${name}', 'p9m-X')), `${file} ${service}`).toBe(true)
+    }
   })
 })
 

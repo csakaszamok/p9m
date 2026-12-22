@@ -7,7 +7,8 @@
 #   - an exec's command line is not in the event stream;
 #   - from inside the executor's container (p9m-executor, the one that reaches Docker since 0.24.0): a privileged container, a bind of / or of the Docker socket, the host's
 #     pid namespace, a capability, a container that is not a sandbox's or a helper, an image Purgatorium does not run, a second spelling of HostConfig, and
-#     anything done to Traefik's container are refused; a plain helper is not;
+#     anything done to Traefik's container are refused; a plain helper is not; a command runs in a sandbox itself, not in
+#     its frps, and nothing attaches to either;
 #   - DOCKER_RULES=report lets a call through and logs it, off lets it through without a word (.env is changed for it
 #     and put back, the executor and the filter recreated);
 #   - with the filter recreated under them, Traefik and Sablier carry on: a sandbox sleeps and wakes (sablier-wake.sh).
@@ -197,6 +198,28 @@ made=$(sed -n 's/.*"Id":"\([0-9a-f]*\)".*/\1/p' <<<"$out")
 out=$(as_p9m DELETE "/containers/$made")
 [ "$(status_of "$out")" = 204 ] || fail "Purgatorium cannot remove its helper container: ${out:0:300}"
 pass "Purgatorium creates and removes a plain helper container"
+# Two stand-ins for a sandbox's containers, by the labels compose writes (this script may run where no sandbox is):
+# commands run in the sandbox itself only, and nothing attaches to either
+probe_sandbox="p9m-filter-probe-$$"
+stand_in() { # stand_in <service> <name>
+  docker run -d --name "$2" --network none --label "com.docker.compose.project=$probe_sandbox" --label "com.docker.compose.service=$1" \
+    --label "com.docker.compose.project.working_dir=/opt/sandboxes/admin/$probe_sandbox" "$HELPER_IMAGE" sleep 300 >/dev/null || fail "cannot start the stand-in $2"
+}
+drop_stand_ins() { docker rm -f "$probe_sandbox" "$probe_sandbox-frps" >/dev/null 2>&1 || true; }
+trap drop_stand_ins EXIT
+stand_in sandbox "$probe_sandbox"
+stand_in frps "$probe_sandbox-frps"
+out=$(as_p9m POST "/containers/$probe_sandbox/exec" '{"Cmd":["true"]}')
+[ "$(status_of "$out")" = 201 ] || fail "Purgatorium cannot make a command in a sandbox: ${out:0:300}"
+pass "Purgatorium makes a command in a sandbox"
+p9m_refused "running a command in a sandbox's frps" POST "/containers/$probe_sandbox-frps/exec" '{"Cmd":["true"]}'
+p9m_refused "attaching to a sandbox" POST "/containers/$probe_sandbox/attach?stream=1&stdin=1"
+p9m_refused "attaching to a sandbox's frps" POST "/containers/$probe_sandbox-frps/attach?stream=1&stdin=1"
+p9m_refused "renaming a sandbox to another name" POST "/containers/$probe_sandbox/rename?name=traefik"
+p9m_refused "killing a sandbox's container" POST "/containers/$probe_sandbox/kill"
+p9m_refused "disconnecting a sandbox from a network" POST /networks/traefik-net/disconnect "{\"Container\":\"$probe_sandbox\"}"
+drop_stand_ins
+trap - EXIT
 log=$(filter_log)
 has "$log" 'refused p9m POST /containers/create: ' || fail "the filter's log does not name the refused create and its rule"
 if has "$log" '"Image"\|"Labels"'; then fail "the filter's log holds a request body"; fi
