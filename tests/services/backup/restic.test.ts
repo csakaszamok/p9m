@@ -233,6 +233,23 @@ describe('ready', () => {
     expect(f.commands().map(c => c[0])).toEqual(['cat'])
   })
 
+  it('a Docker that never answers: given up after 30 s, and the next backup asks again', async () => {
+    vi.useFakeTimers()
+    try {
+      let hangs = true
+      const f = fake()
+      const r = restic(cfg(), (args, env, timeout) => (args[0] === 'info' && hangs ? new Promise(() => {}) : f.exec(args, env, timeout)))
+      const failed = caught(r.ready())
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect((await failed).message).toBe('Docker did not say whether it has seccomp: it did not answer in 30 s')
+      expect(f.calls).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
+      hangs = false
+      await r.ready()
+      expect(f.commands().map(c => c[0])).toEqual(['cat'])
+    } finally { vi.useRealTimers() }
+  })
+
   it('no repository (10): makes it', async () => {
     const f = fake(args => isRestic(args, 'cat') ? { code: 10 } : undefined)
     await restic(cfg(), f.exec).ready()
@@ -435,6 +452,19 @@ describe('the docker command', () => {
     p.emit('close', code)
   }
   const list = (p: ReturnType<typeof proc>) => { const r = restic(cfg()).snapshots(); return { r, p } }
+
+  it('ends a `docker info` that takes too long, and no other command', async () => {
+    const p = proc()
+    const r = caught(restic(cfg()).ready())
+    await close(p, 1)
+    await r
+    expect(spawn.mock.lastCall![1][0]).toBe('info')
+    expect(spawn.mock.lastCall![2]).toMatchObject({ timeout: 30_000, killSignal: 'SIGKILL' })
+    const l = list(proc())
+    await close(l.p, 1)
+    await caught(l.r)
+    expect(spawn.mock.lastCall![2]).not.toHaveProperty('timeout')
+  })
 
   it('gives what it prints', async () => {
     const { r, p } = list(proc())

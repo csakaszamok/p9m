@@ -54,6 +54,28 @@ describe('the seccomp profile of the helpers with CAP_SYS_ADMIN', () => {
     expect(profile.syscalls.filter(r => r.names.includes('clone3'))).toEqual([{ names: ['clone3'], action: 'SCMP_ACT_ERRNO', errnoRet: 38, excludes: {} }])
   })
 
+  describe('ioctl', () => {
+    const rules = profile.syscalls.filter(r => r.names.includes('ioctl'))
+    const [arg] = (rules[0].args ?? []) as { index: number; value: number; valueTwo: number; op: string }[]
+    const passes = (request: number) => (BigInt(request) & BigInt(arg.value)) === BigInt(arg.valueTwo)
+
+    it("one rule of its own, for the terminal's requests", () => {
+      expect(rules).toEqual([{ names: ['ioctl'], action: 'SCMP_ACT_ALLOW', args: [{ index: 1, value: 0xff00, valueTwo: 0x5400, op: 'SCMP_CMP_MASKED_EQ' }] }])
+      expect(allows(dockers, 'ioctl').map(r => r.args)).toEqual([undefined])
+    })
+    it.each([['TCGETS', 0x5401], ['TIOCGWINSZ', 0x5413], ['FIONREAD', 0x541b], ['FIONBIO', 0x5421], ['FIOCLEX', 0x5451], ['TCGETS2', 0x802c542a]])('%s passes', (_, request) => {
+      expect(passes(request)).toBe(true)
+    })
+    it.each([
+      ['XFS_IOC_OPEN_BY_HANDLE', 0xc038586b], ['XFS_IOC_FSBULKSTAT', 0xc0205865], ['XFS_IOC_GOINGDOWN', 0x8004587d], ['FIFREEZE', 0xc0045877], ['FITHAW', 0xc0045878],
+      ['FICLONE', 0x40049409], ['FS_IOC_SETFLAGS', 0x40086602], ['LOOP_SET_FD', 0x4c00], ['FIGETBSZ', 2],
+      // What the kernel drops of the argument does not make another request a terminal's
+      ['XFS_IOC_OPEN_BY_HANDLE with high bits', 0x5400_c038586b],
+    ])('%s does not', (_, request) => {
+      expect(passes(request)).toBe(false)
+    })
+  })
+
   it.each(['getxattr', 'setxattr', 'lsetxattr', 'mknod', 'mknodat', 'chown', 'execve'])('%s is allowed to all: restic and tar need it', name => {
     expect(allows(profile, name).some(r => !r.args && !r.includes?.caps && !r.includes?.arches)).toBe(true)
   })

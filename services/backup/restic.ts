@@ -54,8 +54,8 @@ export interface Restic {
 
 /** tooLong: stdout is only the beginning of what it printed. */
 export interface ExecResult { code: number; stdout: string; stderr: string; tooLong?: boolean }
-/** Runs `docker <args>`, with `env` on top of Purgatorium's environment; any exit code resolves. */
-export type Exec = (args: string[], env?: Record<string, string>) => Promise<ExecResult>
+/** Runs `docker <args>`, with `env` on top of Purgatorium's environment; any exit code resolves. timeout: killed after that many ms */
+export type Exec = (args: string[], env?: Record<string, string>, timeout?: number) => Promise<ExecResult>
 
 const LABEL = 'p9m.helper=restic'
 const CACHE = 'p9m-restic-cache'
@@ -64,6 +64,7 @@ const SSH_DIR = '/app/backup/ssh'
 // restic itself goes on trying for 15 minutes
 const READY_TIMEOUT = 5 * 60_000
 const FORGET_TIMEOUT = 30_000
+const INFO_TIMEOUT = 30_000
 const MAX_STDOUT = 16 * 1024 * 1024
 const STOP = ['stop', '-t', '20']
 const MAX_FILE = 1024 * 1024
@@ -73,8 +74,8 @@ const SYS_ADMIN = ['--cap-add', 'SYS_ADMIN', '--security-opt', `seccomp=${SYS_AD
 
 const UNREACHABLE = /unable to open (config file|repository)|returned error, retrying|dial tcp|no such host|no route to host|connection (refused|reset|timed out)|i\/o timeout|TLS handshake|bind source path does not exist/i
 
-const docker: Exec = (args, env) => new Promise((resolve, reject) => {
-  const proc = spawn('docker', args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
+const docker: Exec = (args, env, timeout) => new Promise((resolve, reject) => {
+  const proc = spawn('docker', args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], ...(timeout ? { timeout, killSignal: 'SIGKILL' as const } : {}) })
   let stdout = '', stderr = '', tooLong = false
   // Some of it is up to a sandbox, e.g. how many files a folder has
   proc.stdout.setEncoding('utf8').on('data', d => {
@@ -277,7 +278,12 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
 
   /** Docker itself refuses to run a container with a profile where it has no seccomp: said here, before a sandbox is stopped. */
   async function seccompThere(): Promise<void> {
-    const r = await exec(['info', '--format', '{{json .SecurityOptions}}'])
+    let timer: NodeJS.Timeout | undefined
+    // Not left to the kill alone: every later backup waits for this one too (readying)
+    const late = new Promise<ExecResult>(resolve => {
+      timer = setTimeout(() => resolve({ code: 1, stdout: '', stderr: `it did not answer in ${INFO_TIMEOUT / 1000} s` }), INFO_TIMEOUT)
+    })
+    const r = await Promise.race([exec(['info', '--format', '{{json .SecurityOptions}}'], undefined, INFO_TIMEOUT), late]).finally(() => clearTimeout(timer))
     let options: unknown
     try { options = JSON.parse(r.stdout) } catch { /* it did not say */ }
     // null: none at all

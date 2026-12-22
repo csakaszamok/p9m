@@ -19,9 +19,18 @@ const PROFILE = path.join(ROOT, 'seccomp', 'sys-admin-helpers.json')
 const CAP = 'CAP_SYS_ADMIN'
 
 /**
+ * ioctl, for a terminal's requests (0x54xx) only: programs ask with one whether they write to a terminal. Docker allows
+ * all, and with CAP_SYS_ADMIN some reach past what is mounted: XFS_IOC_OPEN_BY_HANDLE opens any file of the filesystem
+ * by its inode number, FIFREEZE and XFS_IOC_GOINGDOWN stop it. `value` is the mask, `valueTwo` what must be left: the
+ * request's type, its second byte. The kernel takes the request as 32 bits of a 64-bit argument; the mask leaves the
+ * high half out too, and compares the byte the kernel uses, so nothing put there makes another request pass.
+ */
+const TERMINAL_IOCTL = { names: ['ioctl'], action: 'SCMP_ACT_ALLOW', args: [{ index: 1, value: 0xff00, valueTwo: 0x5400, op: 'SCMP_CMP_MASKED_EQ' }] }
+
+/**
  * Docker's default as it is for a container without CAP_SYS_ADMIN, whatever the container has: no rule that needs the
  * capability (mount, umount2, unshare, setns, bpf...), and those for containers without it are for all (clone makes no
- * namespace, clone3 answers ENOSYS, so that libc takes clone).
+ * namespace, clone3 answers ENOSYS, so that libc takes clone). And ioctl only as above.
  */
 export function profileFrom(dockerDefault) {
   const syscalls = dockerDefault.syscalls.filter(rule => !rule.includes?.caps?.includes(CAP)).map(rule => {
@@ -30,7 +39,8 @@ export function profileFrom(dockerDefault) {
     const others = caps.filter(c => c !== CAP)
     return { ...rule, excludes: others.length ? { ...excludes, caps: others } : excludes }
   })
-  return { ...dockerDefault, syscalls }
+  const withoutIoctl = syscalls.map(rule => ({ ...rule, names: rule.names.filter(n => n !== 'ioctl') })).filter(rule => rule.names.length)
+  return { ...dockerDefault, syscalls: [...withoutIoctl, TERMINAL_IOCTL] }
 }
 
 // Run as a command, not when a test imports it

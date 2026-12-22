@@ -227,7 +227,7 @@ export function seccompProblem(text) {
 
 /** Before a sandbox is stopped or made: without seccomp Docker refuses the tar's container */
 async function needSeccomp() {
-  const text = await run('docker', ['info', '--format', '{{json .SecurityOptions}}']).then(r => r.stdout).catch(() => '')
+  const text = await run('docker', ['info', '--format', '{{json .SecurityOptions}}'], { timeout: 30_000, killSignal: 'SIGKILL' }).then(r => r.stdout).catch(() => '')
   const problem = seccompProblem(text)
   if (problem) die(problem)
 }
