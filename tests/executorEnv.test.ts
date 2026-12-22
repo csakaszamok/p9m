@@ -29,7 +29,6 @@ const INTERNAL_ENV: Record<string, string> = {
   HOST_CGROUP_ROOT: '/host/sys/fs/cgroup',
   P9M_PACKAGE_JSON: '/app/p9m/package.json',
   FILES_MAX_UPLOAD: '100 MB',
-  SANDBOX_PREFIX: 'p9m',
   SANDBOX_QUOTA_MAX: 'none',
   REGISTRY_CACHE_HOST: 'p9m-registry-cache',
   REGISTRY_CACHE_GHCR_HOST: 'p9m-registry-cache-ghcr',

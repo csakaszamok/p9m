@@ -267,6 +267,26 @@ p9m_refused "disconnecting a sandbox from a network" POST /networks/traefik-net/
 drop_stand_ins
 trap - EXIT
 
+# A sandbox is told by its name's beginning, never by a folder: someone's compose project that is down, with a folder of
+# its name beside the sandboxes (the executor writes there), stays theirs. The same under a sandbox's name is one's own
+prefix=$(docker compose exec -T p9m-executor printenv SANDBOX_PREFIX | tr -d '\r')
+[ -n "$prefix" ] || fail "p9m-executor has no SANDBOX_PREFIX: is docker-compose.yml this release's?"
+theirs="filterprobe$$"; ours="$prefix-filterprobe$$"
+name_probe() { docker compose exec -T p9m-executor sh -c "$1" || fail "the executor cannot write in the sandboxes folder"; }
+drop_name_probe() {
+  docker volume rm "${theirs}_data" "${ours}_data" >/dev/null 2>&1 || true
+  docker compose exec -T p9m-executor sh -c "rm -f /opt/sandboxes/admin/$theirs/docker-compose.yml; rmdir /opt/sandboxes/admin/$theirs; rmdir /opt/sandboxes/admin" >/dev/null 2>&1 || true
+}
+trap drop_name_probe EXIT
+name_probe "mkdir -p /opt/sandboxes/admin/$theirs && echo 'services: {}' > /opt/sandboxes/admin/$theirs/docker-compose.yml"
+for of in "$theirs" "$ours"; do docker volume create --label "com.docker.compose.project=$of" "${of}_data" >/dev/null; done
+p9m_refused "removing a volume of someone's project that is down, with a folder of its name" DELETE "/volumes/${theirs}_data"
+out=$(as_p9m DELETE "/volumes/${ours}_data")
+[ "$(status_of "$out")" = 204 ] || fail "Purgatorium cannot remove a volume under a sandbox's name: ${out:0:300}"
+pass "Purgatorium removes a volume under a sandbox's name"
+drop_name_probe
+trap - EXIT
+
 # The SSH keys of an sftp backup: ./backup/ssh as the host names it, read-only and no other way, in a create as
 # services/backup/restic.ts sends it. Made, never started: nothing is asked of a storage
 backup_dir=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/app/backup"}}{{.Source}}{{end}}{{end}}' "$executor_id")

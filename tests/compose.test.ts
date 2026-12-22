@@ -151,11 +151,12 @@ describe('docker-compose.yml', () => {
       const f = services['docker-filter'].environment ?? {}
       expect(f.DOCKER_RULES).toBe('${DOCKER_RULES:-enforce}')
       expect(services['p9m-executor'].environment?.DOCKER_RULES).toBe(f.DOCKER_RULES)
-      for (const key of ['HOST_MOUNT_ROOTS', 'BACKUP_REPOSITORY', 'SANDBOX_SUBNET_POOL', 'HOST_SANDBOXES_DIR']) {
+      expect(services.p9m.environment?.SANDBOX_PREFIX).toBe('${SANDBOX_PREFIX:-p9m}')
+      for (const key of ['HOST_MOUNT_ROOTS', 'BACKUP_REPOSITORY', 'SANDBOX_SUBNET_POOL', 'HOST_SANDBOXES_DIR', 'SANDBOX_PREFIX']) {
         expect(f[key], key).toBe(services['p9m-executor'].environment?.[key])
       }
       // Nothing else of Purgatorium's settings: no token, no sign-in secret
-      expect(Object.keys(f).sort()).toEqual(['BACKUP_REPOSITORY', 'DOCKER_RULES', 'HOST_MOUNT_ROOTS', 'HOST_SANDBOXES_DIR', 'SANDBOX_SUBNET_POOL'])
+      expect(Object.keys(f).sort()).toEqual(['BACKUP_REPOSITORY', 'DOCKER_RULES', 'HOST_MOUNT_ROOTS', 'HOST_SANDBOXES_DIR', 'SANDBOX_PREFIX', 'SANDBOX_SUBNET_POOL'])
     })
   })
   describe('the web holds no Docker access (0.24.0)', () => {

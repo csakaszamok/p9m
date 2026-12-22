@@ -149,17 +149,6 @@ export function dockerHost(o: HostOptions): Host {
     return list
   }
 
-  /** opt/sandboxes/<owner>/<name> or the older opt/sandboxes/<name>, as a real folder with its compose file. */
-  const hasFolder = (name: string): boolean => {
-    const isSandbox = (dir: string) => {
-      try { return fs.lstatSync(dir).isDirectory() && fs.lstatSync(path.join(dir, 'docker-compose.yml')).isFile() } catch { return false }
-    }
-    if (isSandbox(path.join(mount, name))) return true
-    let owners: fs.Dirent[] = []
-    try { owners = fs.readdirSync(mount, { withFileTypes: true }) } catch { return false }
-    return owners.some(owner => owner.isDirectory() && isSandbox(path.join(mount, owner.name, name)))
-  }
-
   /** A container of the own stack, by its service; null: none. Throws when Docker does not say. */
   const serviceContainer = async (service: string): Promise<Obj | null> => {
     const filters = encodeURIComponent(JSON.stringify({ label: [`${PROJECT}=${(await own()).project}`, `com.docker.compose.service=${service}`] }))
@@ -168,12 +157,13 @@ export function dockerHost(o: HostOptions): Host {
     return list.body.filter(isObj)[0] ?? null
   }
 
-  const prefix = `${o.env.SANDBOX_PREFIX ?? 'p9m'}-`
-
+  // As services/naming.ts reads it: empty is not set
+  const prefix = `${o.env.SANDBOX_PREFIX || 'p9m'}-`
   const services = runtimeServices()
 
   const host: Host = {
     ownProject: async () => (await own()).project,
+    sandboxPrefix: prefix,
     sandboxesDir: (o.env.SANDBOXES_DIR ?? '/opt/sandboxes').replace(/\/$/, ''),
     hostSandboxesDir: async () => (o.env.HOST_SANDBOXES_DIR ? hostPath(o.env.HOST_SANDBOXES_DIR) : mountSource((await own()).mounts, mount)),
     sandboxPath(p, hostSandboxesDir, mustExist = false) {
@@ -236,11 +226,11 @@ export function dockerHost(o: HostOptions): Host {
       return images
     },
     async isSandboxProject(project) {
-      if (!SANDBOX_NAME.test(project) || project === (await own()).project) return false
+      // By its name alone, never by a folder: whoever writes the sandboxes folder could make any project one
+      if (!SANDBOX_NAME.test(project) || !project.startsWith(prefix) || project === prefix || project === (await own()).project) return false
       // A project that holds anything foreign is not a sandbox, whatever it is called
       for (const { labels } of await containersOf(project)) if (!await containerIsOurs(labels, host)) return false
-      // Its folder; or, for what a broken-off create or delete left behind without one, its name
-      return hasFolder(project) || project.startsWith(prefix)
+      return true
     },
     async volume(name) {
       const answer = await get(`/volumes/${encodeURIComponent(name)}`)

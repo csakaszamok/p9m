@@ -3,8 +3,9 @@
  */
 const LABEL_NS = 'p9m'
 
+/** Empty is not set, as compose passes it on */
 export function sandboxPrefix(): string {
-  return process.env.SANDBOX_PREFIX ?? 'p9m'
+  return process.env.SANDBOX_PREFIX || 'p9m'
 }
 
 export function sandboxName(raw: string): string {

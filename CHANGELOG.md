@@ -13,6 +13,8 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 - **A sandbox's containers are held to the shape of their runtime.** `docker-filter` lets `p9m-executor` make only the containers the runtimes have, each image only on its own OCI runtime, and with no command, user or health check but the runtimes' own. Sandboxes made by earlier releases work on; a runtime file of your own with other services or commands is refused ([Upgrading](docs/upgrading.md#to-0260-the-login-service)).
 
+- **A sandbox is known by its name only (`SANDBOX_PREFIX`), not by a folder.** A folder in `opt/sandboxes` made `docker-filter` take any compose project of that name that was down for a sandbox, and let `p9m-executor` read and delete its volumes. `SANDBOX_PREFIX` can now be set in `.env`; with sandboxes made under another prefix `p9m-executor` does not start, and names them ([Upgrading](docs/upgrading.md#to-0260-the-login-service)).
+
 ### Changed
 
 - **`p9m` and `p9m-executor` are checked every 10 seconds instead of every 2**, which takes some of the constant load off Docker. After an update the page can take a few seconds longer to answer (longer still on a Docker older than 25). In the new `docker-compose.yml`.

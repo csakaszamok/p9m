@@ -1079,6 +1079,8 @@ describe('p9m rules: whose is it', () => {
   it('a container: a sandbox\'s by where compose says its project lives, or a helper', async () => {
     expect(await containerIsOurs(SANDBOX_LABELS, host)).toBe(true)
     expect(await containerIsOurs({ 'p9m.helper': 'restic' }, host)).toBe(true)
+    // Without the prefix it is no sandbox, wherever it says it lives
+    expect(await containerIsOurs({ 'com.docker.compose.project': 'nextcloud', 'com.docker.compose.project.working_dir': '/opt/sandboxes/admin/nextcloud' }, host)).toBe(false)
     expect(await containerIsOurs({}, host)).toBe(false)
     expect(await containerIsOurs({ 'com.docker.compose.project': 'nextcloud', 'com.docker.compose.project.working_dir': '/srv/nextcloud' }, host)).toBe(false)
     // Purgatorium's own stack, even if it were installed inside the sandboxes folder

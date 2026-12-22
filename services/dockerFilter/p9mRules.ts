@@ -22,6 +22,8 @@ export { CLONE_IMAGE, DROPPED_READ, gatewayCommand, hostPath, Refused, RESTIC_IM
 export interface Host {
   /** The compose project docker-filter itself runs in (Purgatorium's own stack). */
   ownProject(): Promise<string>
+  /** SANDBOX_PREFIX with its -: what every sandbox's compose project begins with. */
+  sandboxPrefix: string
   /** opt/sandboxes as Purgatorium's compose sees it (the working directory compose writes on its containers). */
   sandboxesDir: string
   /** The host's path of opt/sandboxes; null when it cannot be told (no bind from it passes then). */
@@ -97,12 +99,12 @@ const isPath = (source: string) => /^([A-Za-z]:)?[\\/]/.test(source)
 // Whose is it
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** A container of a sandbox (compose wrote where its project lives) or one of Purgatorium's helpers. */
+/** A container of a sandbox (by its project's name, and where compose says it lives) or one of Purgatorium's helpers. */
 export async function containerIsOurs(labels: Labels, host: Host): Promise<boolean> {
   const project = labels[PROJECT]
   if (project === undefined) return typeof labels[HELPER] === 'string'
   const dir = labels[WORKING_DIR]
-  return typeof dir === 'string' && inside(dir, host.sandboxesDir) && project !== await host.ownProject()
+  return project.startsWith(host.sandboxPrefix) && typeof dir === 'string' && inside(dir, host.sandboxesDir) && project !== await host.ownProject()
 }
 
 export async function inOwnStack(labels: Labels, host: Host): Promise<boolean> {

@@ -106,7 +106,7 @@ async function fakeDocker(upgrade?: Upgrade) {
 function fakeHost(): Host {
   return {
     ownProject: async () => 'p9m',
-    sandboxesDir: '/opt/sandboxes',
+    sandboxPrefix: 'p9m-', sandboxesDir: '/opt/sandboxes',
     hostSandboxesDir: async () => '/srv/p9m/opt/sandboxes',
     sandboxPath: () => 'ok',
     mountRoots: [],
@@ -812,6 +812,8 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     fs.writeFileSync(path.join(dir, 'admin', 'p9m-abc', 'docker-compose.yml'), 'services: {}\n')
     fs.mkdirSync(path.join(dir, 'old-flat'))
     fs.writeFileSync(path.join(dir, 'old-flat', 'docker-compose.yml'), 'services: {}\n')
+    fs.mkdirSync(path.join(dir, 'admin', 'nextcloud'))
+    fs.writeFileSync(path.join(dir, 'admin', 'nextcloud', 'docker-compose.yml'), 'services: {}\n')
     fs.mkdirSync(path.join(dir, 'admin', 'empty'))
     return dir
   }
@@ -886,7 +888,7 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     expect(await host.hostSandboxesDir()).toBe('c:/p9m/opt/sandboxes')
   })
 
-  it('a sandbox project: its folder, or for leftovers its name; never the own stack, never one that holds a foreign container', async () => {
+  it('a sandbox project: by SANDBOX_PREFIX only, whatever folder is there; never the own stack, never one that holds a foreign container', async () => {
     const dir = folder()
     const upstream = await hostDocker({
       'p9m-abc': [ours('p9m-abc')],
@@ -894,9 +896,13 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
       'p9m-mixed': [ours('p9m-mixed'), { 'com.docker.compose.project': 'p9m-mixed' }],
     })
     const host = dockerHost({ upstream, env: {}, sandboxesMount: dir, self: () => 'self' })
-    expect(await host.isSandboxProject('p9m-abc')).toBe(true)       // folder
-    expect(await host.isSandboxProject('old-flat')).toBe(true)      // the older layout, another prefix
-    expect(await host.isSandboxProject('p9m-leftover')).toBe(true)  // no folder, no container: by its name
+    expect(await host.isSandboxProject('p9m-abc')).toBe(true)
+    // Whoever writes the sandboxes folder makes no other project a sandbox: one of someone else's that is down, say
+    expect(await host.isSandboxProject('old-flat')).toBe(false)
+    expect(await host.isSandboxProject('nextcloud')).toBe(false)
+    expect(await host.isSandboxProject('p9m-leftover')).toBe(true)  // no folder, no container
+    expect(await host.isSandboxProject('p9m')).toBe(false)
+    expect(await host.isSandboxProject('p9m-')).toBe(false)
     expect(await host.isSandboxProject('nextcloud')).toBe(false)
     expect(await host.isSandboxProject('empty')).toBe(false)        // a folder without a compose file
     expect(await host.isSandboxProject('stack')).toBe(false)        // the own stack
@@ -907,6 +913,8 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     const other = dockerHost({ upstream, env: { SANDBOX_PREFIX: 'box' }, sandboxesMount: dir, self: () => 'self' })
     expect(await other.isSandboxProject('p9m-leftover')).toBe(false)
     expect(await other.isSandboxProject('box-leftover')).toBe(true)
+    expect(await other.isSandboxProject('p9m-abc')).toBe(false)     // its folder does not help
+    expect(await dockerHost({ upstream, env: { SANDBOX_PREFIX: '' }, sandboxesMount: dir, self: () => 'self' }).isSandboxProject('p9m-abc')).toBe(true)
   })
 
   it('a project\'s container list is asked once for the calls of a moment, again once it is older than listKeep', async () => {
@@ -924,11 +932,6 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     t += 1
     expect(await host.isSandboxProject('p9m-abc')).toBe(true)
     expect(lists() - before).toBe(2)
-    // The folder is read every time: a list kept does not keep a sandbox whose folder went
-    fs.rmSync(path.join(dir, 'admin', 'p9m-abc'), { recursive: true })
-    expect(await host.isSandboxProject('p9m-abc')).toBe(true)   // still named like one
-    const other = dockerHost({ upstream, env: { SANDBOX_PREFIX: 'box' }, sandboxesMount: dir, self: () => 'self', listKeep: 2_000, now: () => t })
-    expect(await other.isSandboxProject('p9m-abc')).toBe(false)
   })
 
   it('the images of a project: from the list kept already; by name where Docker lists the id of one whose tag has moved', async () => {

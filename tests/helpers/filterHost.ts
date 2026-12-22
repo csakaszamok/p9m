@@ -14,6 +14,7 @@ export const SANDBOX_LABELS: Labels = { 'com.docker.compose.project': SANDBOX, '
 export function fakeHost(over: Partial<Host> = {}): Host {
   return {
     ownProject: async () => 'p9m',
+    sandboxPrefix: 'p9m-',
     sandboxesDir: '/opt/sandboxes',
     hostSandboxesDir: async () => '/srv/p9m/opt/sandboxes',
     sandboxPath: p => (p.includes('/link') ? 'symlink' : 'ok'),
