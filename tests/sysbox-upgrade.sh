@@ -86,7 +86,7 @@ others() { docker inspect -f '{{.Id}} {{.State.Status}} {{.State.StartedAt}} {{.
 ids() { docker ps -a --filter label=com.docker.compose.project --format '{{.Label "com.docker.compose.project"}} {{.Names}} {{.ID}}' | grep "$id " | sort; }
 others > "$TMP/others"; ids > "$TMP/ids"
 grep -q "p9m-vm$id" "$TMP/ids" || fail "the sandboxes' containers are not in the list: $(cat "$TMP/ids")"
-dockerd=$(pidof dockerd)
+dockerd=$(systemctl show -p MainPID --value docker)  # not pidof: it finds the sandboxes' own dockerds too
 # The worst daemon.json there is on a real server: on one line, as docs/install.md once gave it, and without bip. The
 # installer takes neither for set, and would refuse to install beside other containers
 sudo jq -c 'del(.bip)' /etc/docker/daemon.json > "$TMP/daemon.json" && sudo cp "$TMP/daemon.json" /etc/docker/daemon.json
@@ -154,7 +154,7 @@ ids > "$TMP/ids-after"
 diff "$TMP/ids" "$TMP/ids-after" && pass "No container of a sandbox was made anew" || fail "containers of the sandboxes were made anew"
 others > "$TMP/others-after"
 diff "$TMP/others" "$TMP/others-after" && pass "The other containers ran on, not restarted" || fail "the update touched the other containers"
-[ "$(pidof dockerd)" = "$dockerd" ] && pass "Docker was not restarted" || fail "Docker was restarted"
+[ "$(systemctl show -p MainPID --value docker)" = "$dockerd" ] && pass "Docker was not restarted" || fail "Docker was restarted"
 create new '"runtime":"sysbox","template":"starter"'
 wait_for 240 "a new sandbox's app answers" hello new
 pass "A new sandbox works"
