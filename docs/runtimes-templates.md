@@ -88,6 +88,7 @@ Name it in `.env` (`ALLOWED_RUNTIMES=sysbox,sysbox-vm,my-runtime`), then `docker
 
 - **Images:** those the files in `docker-filter`'s folder name in their `image:` lines, by repository, whatever the tag. An image from another repository is refused while `docker-filter` does not have the file.
 - **Names:** `container_name` is `${name}` for the `sandbox` service and `${name}-<service>` for the others, or left out.
+- **Volumes and networks:** without a `name:` of their own (Docker Compose then calls them `<sandbox>_<name>`), or with one that begins with `${name}_`. One that is there already under another name can still be used.
 - **Files of `${sandbox_dir}`:** those the shipped runtimes mount, and writable only where they do.
 - **Not allowed, whatever the file says:** a capability (but under `kata`), a device other than `/dev/kvm`, a host folder outside `HOST_MOUNT_ROOTS`, an OCI runtime other than `runc`, `sysbox-runc` and `kata`. For these set `DOCKER_RULES=report` or `off` ([Configuration](configuration.md)), which takes the protection away for everything Purgatorium asks Docker.
 
