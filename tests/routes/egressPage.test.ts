@@ -175,7 +175,7 @@ describe("the owner's page: what it shows", () => {
     expect(html).not.toMatch(/name="host" value="prog\.hu"/)
     const v = { filtered: 'yes' as const, mode: 'block' as const, private_open: false, base_list: { on: false, entries: [] }, waiting: [], refused: [], destinations: [],
       entries: [{ host: 'prog.hu', ping: true as const, by_admin: true }], may: { change: true, monitor: true, admin: true } }
-    expect(egressPageBody('p9m-a', v)).toContain('<input type="hidden" name="host" value="prog.hu"><input type="hidden" name="ping" value="true"><button>Remove</button>')
+    expect(egressPageBody('p9m-a', v)).toContain('<input type="hidden" name="host" value="prog.hu"><input type="hidden" name="ping" value="true"><button aria-label="Remove ping prog.hu from allowed">Remove</button>')
   })
   it("a line only an admin can open: \"needs an admin\", ask the admin, no Allow", async () => {
     seen.forget('p9m-a')
@@ -249,8 +249,8 @@ describe("the owner's page: the four forms", () => {
     expect((await post(remove, 'remove', ALICE, { host: 'kept.example.org' })).status).toBe(200)
     expect(stateOf('p9m-a')!.entries.map(e => e.host)).toEqual(['10.9.9.9'])
     expect((await post(remove, 'remove', ALICE, { host: '10.9.9.9' })).status).toBe(403)
-    expect((await post(remove, 'remove', ALICE, { host: 'gone.example.org' })).status).toBe(409)
-    expect(events.map(e => e.action)).toEqual(['egress.remove', 'egress.remove', 'egress.remove'])
+    expect((await post(remove, 'remove', ALICE, { host: 'gone.example.org' })).status).toBe(200)
+    expect(events.map(e => e.action)).toEqual(['egress.remove', 'egress.remove'])
   })
   it('refuse a waiting line', async () => {
     expect((await post(refuse, 'refuse', ALICE, { host: 'waiting.example.org' })).status).toBe(200)
@@ -267,11 +267,12 @@ describe("the owner's page: the four forms", () => {
     expect(html).toContain('egress-page/allow"><input type="hidden" name="host" value="refused.example.org"')
     expect(html).not.toContain('egress-page/allow"><input type="hidden" name="host" value="10.2.0.15"')
     expect(html).toContain('egress-page/unrefuse"><input type="hidden" name="host" value="10.2.0.15"')
+    expect(html).toContain('<button aria-label="Forget the refusal of 10.2.0.15:5432">Remove</button>')
     expect((await post(unrefuse, 'unrefuse', ALICE, { host: 'refused.example.org' })).status).toBe(200)
-    expect((await post(unrefuse, 'unrefuse', ALICE, { host: 'refused.example.org' })).status).toBe(409)
+    expect((await post(unrefuse, 'unrefuse', ALICE, { host: 'refused.example.org' })).status).toBe(200)
     expect((await post(unrefuse, 'unrefuse', ALICE, { host: '10.2.0.15', port: '5432' })).status).toBe(200)
     expect(seen.refusedOf('p9m-a')).toEqual([])
-    expect(events.map(e => e.action).filter(a => a !== 'egress.blocked')).toEqual(['egress.unrefuse', 'egress.unrefuse', 'egress.unrefuse'])
+    expect(events.map(e => e.action).filter(a => a !== 'egress.blocked')).toEqual(['egress.unrefuse', 'egress.unrefuse'])
     expect(await (await get(ALICE)).text()).not.toContain('<h2>Refused')
   })
   it('the mode and the base list', async () => {

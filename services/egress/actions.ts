@@ -103,18 +103,25 @@ export async function allow(name: string, who: Principal, body: Record<string, u
 
 /**
  * DELETE entries: {host, port?} or {host, ping: true}. The owner removes their own entry; an admin's only an admin.
- * Its address then waits again (waitAgain), unless something else allows it.
+ * Its address then waits again (waitAgain), unless something else allows it. false: there is no such entry (removed
+ * already, in another window): done, with no event. Not a 404, whose text Traefik's not-found page would replace.
  */
-export async function remove(name: string, who: Principal, body: Record<string, unknown>): Promise<void> {
+export async function remove(name: string, who: Principal, body: Record<string, unknown>): Promise<boolean> {
   const t = wantOf(body)
-  await inTurn(name, async () => {
+  const removed = await inTurn(name, async () => {
     settingsReadable(who.role === 'admin')
     await dropExpired(name)
-    await change(name, who, { remove: body })
+    try { await change(name, who, { remove: body }) } catch (err) {
+      if (!(err instanceof EgressError) || err.status !== 404) throw err
+      skipAuditEvent()
+      return false
+    }
     if (!t.ping) waitAgain(name, t, 'removed')
     addAuditDetail({ host: text(t) })
+    return true
   })
-  if (t.ping) void pingChanged(name)
+  if (removed && t.ping) void pingChanged(name)
+  return removed
 }
 
 /**
@@ -135,14 +142,15 @@ export async function refuse(name: string, body: Record<string, unknown>, who?: 
 /**
  * DELETE refuse: {host, port?}: the refusal is forgotten, nothing is opened: the next try waits again. Whoever may
  * refuse may do it, for a line only an admin could open too (it then waits in the admin's list again).
+ * One that is not refused (forgotten already, in another window) is done too, with no event.
  */
 export async function unrefuse(name: string, body: Record<string, unknown>, who?: Principal): Promise<void> {
   const t = targetOf(body)
   await inTurn(name, async () => {
     settingsReadable(who?.role === 'admin')
     filteredState(name)
-    addAuditDetail({ host: text(t) })
-    if (!unhide(name, t)) throw new EgressError(404, `Not refused here: ${text(t)}`)
+    if (unhide(name, t)) addAuditDetail({ host: text(t) })
+    else skipAuditEvent()
   })
 }
 

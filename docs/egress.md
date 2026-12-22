@@ -83,7 +83,7 @@ The **Outgoing** tab of a sandbox's panel shows its mode (**Block | Monitor**), 
 - **Refuse** takes a line off the waiting list and puts it under **Refused**, until it is asked for again with a reason. It stays refused, is not counted in the sandbox list's mark, and makes no notice.
 - **Refused**, under what waits (left out when there is none): when each was refused, and how often and when the sandbox tried it since. **Allow** and **1 hour** as on a waiting line (one only an admin can allow says *needs an admin*; a folded one has neither). **Remove** forgets the refusal and opens nothing: the next time the sandbox tries it, it waits again. Allowing an address takes it off this list. In monitor mode a refusal holds nothing back: those addresses get out, but private ones.
 - A line only an admin can allow says *needs an admin*, and has **Ask**: it then waits in the admin's list.
-- In monitor mode, **Make these the allow list** shows the places the sandbox talked to, allows each on its port and switches to block mode.
+- In monitor mode, **Make these the allow list** shows the places the sandbox talked to, allows each on its port and switches to block mode. What was refused by hand is left out, and stays refused.
 
 Changing anything needs a browser session: the owner's or an admin's, signed in. No token can, `ADMIN_TOKEN` included, and no MCP tool, so an agent cannot allow itself an address. An owner without the web UI uses a page of their own, `https://<USER_HOST>/sandboxes/<name>/egress-page` (`egress_page` in `GET /sandboxes/:name`), signed in in the browser.
 

@@ -448,7 +448,9 @@ describe('ping (an admin\'s entry to a name or an address)', () => {
     expect(stateOf('p9m-a')!.entries).toEqual([expect.objectContaining({ host: 'prog.hu', role: 'user' })])
     expect(stateOf('p9m-a')!.entries[0].ping).toBeUndefined()
     expect(pg.pingChanged).toHaveBeenCalledWith('p9m-a')
-    expect((await del(ADMIN, { host: 'prog.hu', ping: true })).status).toBe(404)
+    pg.pingChanged.mockClear()
+    expect((await del(ADMIN, { host: 'prog.hu', ping: true })).status).toBe(200) // gone already
+    expect(pg.pingChanged).not.toHaveBeenCalled()
     expect((await del(ADMIN, { host: 'prog.hu', ping: 'yes' })).status).toBe(400)
     // Removing the connection entry does not touch ping's set
     pg.pingChanged.mockClear()
@@ -509,8 +511,10 @@ describe('removing and refusing', () => {
     await call(addEntries, 'POST', '/sandboxes/p9m-a/egress/entries', ALICE, { entries: [{ host: 'x.example.org' }] })
     expect(seen.waitingOf('p9m-a')[0]).toMatchObject({ host: 'change.example.org', was: 'expired' })
   })
-  it('no such entry: 404; a body that is not one: 400', async () => {
-    expect((await del(ALICE, { host: 'nothing.example.org' })).status).toBe(404)
+  it('no such entry (removed already): done, nothing waits, no event; a body that is not one: 400', async () => {
+    expect((await del(ALICE, { host: 'nothing.example.org' })).status).toBe(200)
+    expect(seen.waitingOf('p9m-a')).toEqual([])
+    expect(events).toEqual([])
     expect((await del(ALICE, { host: 'a b' })).status).toBe(400)
     expect((await del(ALICE, { host: 'x.org', port: 'x' })).status).toBe(400)
   })
@@ -544,15 +548,17 @@ describe('the refused list', () => {
       expect(v.waiting).toEqual([])
     }
   })
-  it('Remove forgets the refusal, the next try waits; audit egress.unrefuse; not refused: 404; not a target: 400', async () => {
+  it('Remove forgets the refusal, the next try waits; audit egress.unrefuse; gone already: done, no event; not a target: 400', async () => {
     const res = await call(unrefuse, 'DELETE', at, ALICE, REFUSED)
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({ refused: [], waiting: [] })
     seen.noteRefused('p9m-a', REFUSED, 'not-allowed')
     expect(seen.waitingOf('p9m-a')).toEqual([expect.objectContaining(REFUSED)])
     await vi.waitFor(() => expect(events).toEqual([expect.objectContaining({ action: 'egress.unrefuse', outcome: 'ok', detail: { host: 'nag.example.org:443' } })]))
-    expect((await call(unrefuse, 'DELETE', at, ALICE, REFUSED)).status).toBe(404)
+    expect((await call(unrefuse, 'DELETE', at, ALICE, REFUSED)).status).toBe(200)
+    expect(seen.waitingOf('p9m-a')).toHaveLength(1)
     expect((await call(unrefuse, 'DELETE', at, ALICE, { host: 'a b' })).status).toBe(400)
+    await vi.waitFor(() => expect(events.map(e => e.outcome)).toEqual(['ok', 'failed']))
   })
   it('Allow takes it off, with the checks of a waiting line: what was private only an admin', async () => {
     const add = (h: Record<string, string>, t: unknown) => call(addEntries, 'POST', '/sandboxes/p9m-a/egress/entries', h, { entries: [t] })

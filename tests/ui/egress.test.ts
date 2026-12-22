@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { createRequire } from 'module'
 import fs from 'node:fs'
 import path from 'node:path'
+import vm from 'node:vm'
 import { PRIVATE_RANGES } from '../../services/egress/addresses'
 const E = createRequire(import.meta.url)('../../ui/egress.js')
 const P = createRequire(import.meta.url)('../../ui/panel.js')
@@ -140,7 +141,7 @@ describe('the Outgoing tab, as the spec sketches it', () => {
       for (const m of html.matchAll(/data-host="([^"]*)"/g)) expect(m[1]).toBe('a&quot;b&#39;c&lt;d&gt;.test')
     }
     expect(E.allowDialog({ host: HOSTILE_HOST })).not.toContain(HOSTILE_HOST)
-    expect(plain(E.listDialog({ allow: [{ host: HOSTILE_HOST, port: 443 }], admin: [{ host: HOSTILE_HOST }] }))).not.toContain(HOSTILE_HOST)
+    expect(plain(E.listDialog({ allow: [{ host: HOSTILE_HOST, port: 443 }], admin: [{ host: HOSTILE_HOST }], refused: [] }))).not.toContain(HOSTILE_HOST)
   })
   it('a reason is cut at 200 characters', () => {
     const long = 'x'.repeat(500)
@@ -205,13 +206,29 @@ describe('the Outgoing tab, as the spec sketches it', () => {
     // 203.0.113.9:5432 is public, but the waiting list says only an admin can open it (the host's own address)
     const v = view({ mode: 'monitor', waiting: [{ host: '203.0.113.9', port: 5432, count: 1, first: at(1), last: at(1), needs: 'admin' }],
       destinations: [...view().destinations, { host: '203.0.113.9', port: 5432, first: at(1), last: at(1), connections: 1, sent: 1, received: 1 }] })
-    expect(E.listPlan(v)).toEqual({ allow: [{ host: 'github.com', port: 443 }, { host: 'api.anthropic.com', port: 443 }], admin: [{ host: '192.168.5.5', port: 5432 }, { host: '203.0.113.9', port: 5432 }] })
+    expect(E.listPlan(v)).toEqual({ allow: [{ host: 'github.com', port: 443 }, { host: 'api.anthropic.com', port: 443 }], admin: [{ host: '192.168.5.5', port: 5432 }, { host: '203.0.113.9', port: 5432 }], refused: [] })
     expect(E.listPlan({ ...v, may: ADMIN }).admin).toEqual([])
     expect(E.listPlan({ ...v, may: ADMIN }).allow).toHaveLength(4)
     const dlg = plain(E.listDialog(E.listPlan(v)))
     expect(dlg).toMatch(/will be allowed[\s\S]*github\.com:443[\s\S]*api\.anthropic\.com:443[\s\S]*needs an admin[\s\S]*192\.168\.5\.5:5432[\s\S]*203\.0\.113\.9:5432/)
     expect(dlg).toMatch(/switches to block/i)
     expect(dlg).toContain('the mode stays')
+  })
+  it('Make these the allow list leaves out what was refused by hand, an admin too, and says so', () => {
+    const to = (host: string, port = 443) => ({ host, port, first: at(1), last: at(1), connections: 1, sent: 1, received: 1 })
+    const no = (host: string, over: Record<string, unknown> = {}) => ({ host, at: at(1), count: 0, needs: 'owner', ...over })
+    const v = view({ mode: 'monitor', waiting: [], entries: [{ host: 'ok.ads.test', port: 443, by_admin: false }],
+      refused: [no('exact.test', { port: 443 }), no('port.test', { port: 22 }), no('lookup.test'), no('*.ads.test', { folded: 21 }), no('198.51.100.0/24'), no('10.3.0.1', { port: 443, needs: 'admin' })],
+      destinations: ['exact.test', 'port.test', 'lookup.test', 'a.ads.test', 'ok.ads.test', 'ads.test', 'badads.test', '198.51.100.7', '198.51.101.7', '10.3.0.1'].map(h => to(h)) })
+    for (const may of [OWNER, ADMIN]) {
+      const plan = E.listPlan({ ...v, may })
+      expect(plan.allow.map((t: { host: string }) => t.host)).toEqual(['port.test', 'ok.ads.test', 'ads.test', 'badads.test', '198.51.101.7'])
+      expect(plan.refused.map((t: { host: string }) => t.host)).toEqual(['exact.test', 'lookup.test', 'a.ads.test', '198.51.100.7', '10.3.0.1'])
+      expect(plan.admin).toEqual([])
+      expect(plain(E.listDialog(plan))).toMatch(/will be allowed[\s\S]*port\.test:443[\s\S]*refused by hand, left out[\s\S]*exact\.test:443[\s\S]*10\.3\.0\.1:443/)
+    }
+    expect(E.listDialog({ allow: [], admin: [], refused: [] })).not.toContain('refused by hand')
+    expect(plain(E.listDialog({ allow: [], admin: [], refused: [to(HOSTILE_HOST)] }))).not.toContain(HOSTILE_HOST)
   })
   it('the mode: a switch with words, Monitor only where it may be chosen', () => {
     const html = tab(view())
@@ -314,10 +331,11 @@ describe('the refused ones', () => {
     expect(html.indexOf('Refused (4)')).toBeGreaterThan(html.indexOf('Waiting (2)'))
     const line = lineOf(html, 'nag.example.org')
     expect(line).toContain('refused 2 d ago')
-    expect(line).toContain('41×')
+    expect(line).toContain('41× since')
     expect(line).toContain('5 min ago')
     expect(acts(line)).toEqual(['allow', 'hour', 'unrefuse'])
-    expect(line).toMatch(/data-egress-act="unrefuse" data-host="nag\.example\.org" data-port="443">Remove</)
+    expect(line).toMatch(/data-egress-act="unrefuse" data-host="nag\.example\.org" data-port="443" aria-label="Forget the refusal of nag\.example\.org:443">Remove</)
+    expect(html).toContain('aria-label="Remove api.stripe.com:443 from allowed">Remove<')
     expect(lineOf(html, 'quiet.example.org')).toContain('not tried since')
   })
   it('as in Waiting: what needs an admin has no Allow for an owner, a folded one for nobody; a token nothing', () => {
@@ -340,6 +358,7 @@ describe('the refused ones', () => {
       expect(html).not.toContain(HOSTILE_HOST)
       expect(html).not.toMatch(/<b>|<i>|<u>|<s>/)
       expect(html).toContain('data-host="a&quot;b&#39;c&lt;d&gt;.test"')
+      expect(html).toContain('aria-label="Forget the refusal of a&quot;b&#39;c&lt;d&gt;.test:443"')
     }
   })
   it('a poll changes the numbers in place; a line more, or one that now needs an admin, is a new shape', () => {
@@ -357,9 +376,30 @@ describe('the refused ones', () => {
     expect(line).toContain('shop')
     expect(acts(line)).toEqual(['allow', 'hour', 'unrefuse'])
     expect(line.match(/data-sandbox="p9m-shop"/g)).toHaveLength(3)
+    expect(line).toContain('41× since')
     expect(acts(lineOf(html, 'nag.example.org'))).toEqual([])
     expect(html).toContain('Only the newest 1000 are shown')
     expect(plain(E.adminWaiting({ waiting: [], more: false }, owner))).not.toContain('Refused (')
+  })
+})
+
+describe('the clicks (ui/app.js egressAct)', () => {
+  const src = fs.readFileSync(path.join(process.cwd(), 'ui/app.js'), 'utf8').replace(/\r\n/g, '\n')
+  const from = src.indexOf('async function egressAct(')
+  const code = `${/^const egressPath = .*$/m.exec(src)![0]}\n${src.slice(from, src.indexOf('\n}\n', from) + 2)}\negressAct`
+  const click = async (dataset: Record<string, string>, view = 'panel') => {
+    const calls: unknown[] = []
+    const act = vm.runInNewContext(code, { view, P9mEgress: E, loadEgress: async () => {}, loadEgressSettings: async () => {},
+      api: async (p: string, o: { method: string; body: string }) => { calls.push([o.method, p, JSON.parse(o.body)]); return {} } })
+    await act({ dataset }, view === 'egress' ? null : 'p9m-demo')
+    return calls
+  }
+  it('Remove on a refused line: DELETE refuse, of its own sandbox on the admin\'s page; Refuse and an entry\'s Remove as before', async () => {
+    const t = { host: 'nag.example.org', port: '443' }, body = { host: 'nag.example.org', port: 443 }
+    expect(await click({ egressAct: 'unrefuse', ...t })).toEqual([['DELETE', '/sandboxes/p9m-demo/egress/refuse', body]])
+    expect(await click({ egressAct: 'unrefuse', sandbox: 'p9m-shop', ...t }, 'egress')).toEqual([['DELETE', '/sandboxes/p9m-shop/egress/refuse', body]])
+    expect(await click({ egressAct: 'refuse', ...t })).toEqual([['POST', '/sandboxes/p9m-demo/egress/refuse', body]])
+    expect(await click({ egressAct: 'remove', ...t })).toEqual([['DELETE', '/sandboxes/p9m-demo/egress/entries', body]])
   })
 })
 

@@ -43,8 +43,8 @@ function forms(name: string) {
     allow: (t: Target) => `<form method="post" action="${to('allow')}">${hidden(t)}${t.port === undefined ? port : ''}<button>Allow</button> <button name="for" value="1h">1 hour</button></form>`,
     add: () => `<form method="post" action="${to('allow')}"><input name="host" required maxlength="300" placeholder="api.example.com" aria-label="Name, address or range">${port}<button>Allow</button> <button name="for" value="1h">1 hour</button></form>`,
     refuse: (t: Target) => `<form method="post" action="${to('refuse')}">${hidden(t)}<button>Refuse</button></form>`,
-    unrefuse: (t: Target) => `<form method="post" action="${to('unrefuse')}">${hidden(t)}<button>Remove</button></form>`,
-    remove: (t: Target) => `<form method="post" action="${to('remove')}">${hidden(t)}<button>Remove</button></form>`,
+    unrefuse: (t: Target) => `<form method="post" action="${to('unrefuse')}">${hidden(t)}<button aria-label="${escapeHtml(`Forget the refusal of ${text(t)}`)}">Remove</button></form>`,
+    remove: (t: Target) => `<form method="post" action="${to('remove')}">${hidden(t)}<button aria-label="${escapeHtml(`Remove ${text(t)} from allowed`)}">Remove</button></form>`,
     mode: (field: string, value: string, label: string) => `<form method="post" action="${to('mode')}"><button name="${field}" value="${value}">${label}</button></form>`,
   }
 }
@@ -116,7 +116,7 @@ const PAGE_ACTIONS: Record<'allow' | 'remove' | 'refuse' | 'unrefuse' | 'mode', 
   },
   async remove(name, who, q) {
     const t = targetIn(q)
-    await remove(name, who, t)
+    if (!await remove(name, who, t)) return `Not in the allowed list any more: ${said(t)}.`
     return `Removed: ${said(t)}. Connections open stay open.${t.ping === true ? '' : ' It waits again, unless something else allows it.'}`
   },
   async refuse(name, who, q) {

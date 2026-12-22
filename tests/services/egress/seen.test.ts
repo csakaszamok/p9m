@@ -242,12 +242,16 @@ describe('the refused ones', () => {
     const at = '2026-12-01T00:00:00.000Z'
     fs.writeFileSync(file, JSON.stringify({ waiting: [], destinations: [], names: [], hidden: [
       { host: 'old.example.com', port: 443, at }, { host: '10.2.0.15', at },
+      { host: '*.old.example', at }, { host: '*.new.example', at, count: 0 },
       { host: 'odd.example.com', at, count: -1, last: 7, needs: 'root', folded: 'x' },
     ] }))
     vi.resetModules()
     seen = await import('../../../services/egress/seen')
     expect(seen.refusedOf(S)).toEqual([
       { host: 'odd.example.com', at, count: 0, needs: 'owner' },
+      { host: '*.new.example', at, count: 0, needs: 'owner' },
+      // It may be a folded line, which the old file did not say: only Remove, as for those
+      { host: '*.old.example', at, count: 0, needs: 'owner', folded: 0 },
       { host: '10.2.0.15', at, count: 0, needs: 'admin' },
       { host: 'old.example.com', port: 443, at, count: 0, needs: 'owner' },
     ])

@@ -225,6 +225,8 @@ body[data-mode="simple"] .rail .rail-item.adv.has-mark { display: flex !importan
 .egress-subhead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
 .egress-subhead h3 { margin-right: auto }
 .egress-table td.num { white-space: nowrap; text-align: right; color: var(--dim) }
+/* 41× since: in two lines in a narrow panel */
+.egress-table td.egress-since { white-space: normal }
 /* The buttons wrap below each other rather than leave a narrow panel; each stays whole */
 .egress-table td.egress-acts { text-align: right }
 .egress-table td.egress-acts > * { white-space: nowrap; display: inline-block }

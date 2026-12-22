@@ -213,7 +213,8 @@ function waitingFrom(x: Partial<Waiting>, now: number): Waiting | null {
   }
 }
 
-/** A refused line from the file, or null when it is not one. A file from before the count holds only its target and when. */
+/** A refused line from the file, or null when it is not one. A file from before the count holds only its
+ * target and when: a pattern in it may be a folded line, so it is taken for one (Remove only, no Allow). */
 function refusedFrom(x: Partial<Refused>, now: number): Refused | null {
   const t = target(x)
   if (!t || !validTime(x.at)) return null
@@ -221,7 +222,7 @@ function refusedFrom(x: Partial<Refused>, now: number): Refused | null {
     host: t.host, ...(t.port !== undefined ? { port: t.port } : {}), at: notLater(x.at, now), count: byteCount(x.count),
     ...(validTime(x.last) ? { last: notLater(x.last, now) } : {}),
     needs: x.needs === 'admin' || overlaps(t, PRIVATE_RANGES) ? 'admin' : 'owner',
-    ...(Number.isInteger(x.folded) && x.folded! >= 0 ? { folded: x.folded } : {}),
+    ...(Number.isInteger(x.folded) && x.folded! >= 0 ? { folded: x.folded } : x.count === undefined && t.host.startsWith('*.') ? { folded: 0 } : {}),
   }
 }
 
