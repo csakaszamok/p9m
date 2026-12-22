@@ -168,13 +168,20 @@ out=$(docker compose run --rm --no-deps -T p9m-web-data 2>&1) || fail "the one-s
 ! grep -q '\[web-data\]' <<<"$out" || fail "it changed something, or could not, with nothing to do: $out"
 pass "with nothing to change it changes nothing"
 
+# Stopped first: a running web writes in data/ all the time
+data_state() { onfiles "find /app/data -exec stat -c '%n %F %u:%g %a %Y %Z' {} + | sort"; }
+docker compose stop p9m p9m-login p9m-executor >/dev/null 2>&1
+before=$(data_state) || fail "could not list data/"
+[[ "$before" == */app/data/login* ]] || fail "data/ was not listed whole: $before"
 { cat "$work/env"; echo; echo 'WEB_USER=0:0'; } > .env
 if docker compose up -d --wait > "$work/up" 2>&1; then fail "WEB_USER=0:0 was accepted"; fi
 log=$(docker compose logs --no-color --tail 5 p9m-login-data p9m-executor-data 2>&1)
 grep -q 'WEB_USER=0:0.*[Rr]emove the WEB_USER line from .env, then docker compose up -d' <<<"$log" || fail "the log does not say what to do with WEB_USER: $log"
+after=$(data_state) || fail "could not list data/"
+[ "$after" = "$before" ] || fail "data/ changed although the start was refused: $(diff <(echo "$before") <(echo "$after") || true)"
 up
 works
-pass "WEB_USER=0:0 stops the start, and the log says which line to remove; without it all is well again"
+pass "WEB_USER=0:0 stops the start before anything in data/ changed, and the log says which line to remove; without it all is well again"
 
 echo ""
 echo -e "${GREEN}The web service without root: passed${RESET}"

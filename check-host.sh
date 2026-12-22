@@ -24,6 +24,18 @@ section() { printf '\n\033[1m%s\033[0m\n' "$1"; }
 insecure() { printf '  \033[1;31m!\033[0m %s\n' "$1"; [ -n "${2:-}" ] && printf '      → %s\n' "$2"; risks+=("$1"$'\t'"${2:-}"); }
 # A setting of .env (none before setup.sh)
 env_get() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -1; }
+# The same as docker compose reads it: without a comment after it, spaces around it and one pair of quotes
+env_bare() {
+  local v
+  v=$(env_get "$1"); v=${v%$'\r'}
+  v=${v#"${v%%[![:space:]]*}"}
+  case "$v" in
+    \"*\"*) v=${v#\"}; v=${v%%\"*} ;;
+    \'*\'*) v=${v#\'}; v=${v%%\'*} ;;
+    *) v=${v%% #*}; v=${v%"${v##*[![:space:]]}"} ;;
+  esac
+  printf '%s\n' "$v"
+}
 has() { command -v "$1" >/dev/null 2>&1; }
 # docker ...: at most 30 s, so a daemon that does not answer is reported instead of hanging the check
 dk() { if has timeout; then timeout 30 docker "$@"; else docker "$@"; fi; }
@@ -617,9 +629,10 @@ if [ -f .env ]; then
     esac
   fi
   # Whatever docker-compose.yml is here: best known before the upgrade
-  case "$(env_get WEB_USER)" in
+  web_user=$(env_bare WEB_USER)
+  case "$web_user" in
     ""|10001:10001) ;;
-    *) fail "WEB_USER=$(env_get WEB_USER): Purgatorium 0.26.0 or later does not start with it, its web service always runs without root" "remove the WEB_USER line from .env, then docker compose up -d" ;;
+    *) fail "WEB_USER=$web_user: Purgatorium 0.26.0 or later does not start with it, its web service always runs without root" "remove the WEB_USER line from .env, then docker compose up -d" ;;
   esac
   web_name=$(getent passwd 10001 2>/dev/null | cut -d: -f1 || true)
   [ -z "$web_name" ] || warn "user 10001 on this host is $web_name: it can read and change the web service's files in data/ (its keys)" "give $web_name another id (usermod -u), then docker compose up -d"

@@ -467,6 +467,8 @@ services:
       - registry_data:/var/lib/registry
       - registry_conf:/etc/p9m:ro
       - ./data:/auth:ro
+    # Nothing where the login service keeps its lists
+    tmpfs: [/auth/login]
     networks:
       - traefik-net
     labels:

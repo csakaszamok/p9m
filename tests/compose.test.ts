@@ -298,6 +298,11 @@ describe('docker-compose.yml', () => {
     it('an empty tmpfs hides data/login from the web', () => {
       expect(web.tmpfs).toContain('/app/data/login')
       expect((web.volumes ?? []).filter(v => v.includes('data/login'))).toEqual([])
+      // Nor does any other service that has data/, but the one-shots which start before it and end
+      const seeing = Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith('./data:') && !(services[n].tmpfs ?? []).includes(`${v.split(':')[1]}/login`)))
+      expect(seeing.sort()).toEqual(['p9m-executor-data', 'p9m-login-data', 'p9m-web-data'])
+      // The folder a tmpfs is put over is there by then: the registry starts after the web, the web after the one-shot that makes it
+      expect((services.registry as { depends_on?: Record<string, { condition?: string }> }).depends_on?.p9m?.condition).toBe('service_healthy')
       // The login service itself sees that folder and no more of data/
       expect(lg.volumes!.filter(v => v.startsWith('./'))).toEqual(['./data/login:/app/data/login'])
     })
