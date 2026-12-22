@@ -16,6 +16,9 @@ const linux = process.platform === 'linux'
 const code = (err: unknown) => (err as NodeJS.ErrnoException).code ?? (err instanceof Error ? err.message : String(err))
 const gone = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT'
 
+/** The web's own folders are two or three deep. Deeper is somebody's who took it over, to break this walk */
+const MAX_DEPTH = 32
+
 /**
  * data/ (never data/executor), dynamic/ and the p9m_web volume belong to that user: only what does not yet is changed.
  * For 0:0 that is what the web wrote as 10001 and nothing else: root writes any file, and an admin's own keep their
@@ -44,7 +47,8 @@ export function giveWebItsFiles(o: { roots: string[]; skip: string[]; user: User
     }
     return false
   }
-  const walk = (dir: string, shown: string) => {
+  const walk = (dir: string, shown: string, depth = 0) => {
+    if (depth > MAX_DEPTH) { failed.push(`${shown} (folders too deep)`); return }
     let fd: number
     try { fd = openFolder(dir) } catch (err) { if (!gone(err)) failed.push(shown); return }
     try {
@@ -55,7 +59,7 @@ export function giveWebItsFiles(o: { roots: string[]; skip: string[]; user: User
         let st: fs.Stats
         try { st = fs.lstatSync(at(name)) } catch (err) { if (!gone(err)) failed.push(full); continue }
         give(at(name), full, st)
-        if (st.isDirectory()) walk(at(name), full)
+        if (st.isDirectory()) walk(at(name), full, depth + 1)
       }
     } finally { fs.closeSync(fd) }
   }
@@ -79,7 +83,8 @@ export function giveWebItsFiles(o: { roots: string[]; skip: string[]; user: User
 
 /**
  * certs/ is the admin's and stays so: a private key only root reads (0600) is given to the web's group to read, its
- * owner stays. Only what the web could not read is touched. What could not be changed, by path.
+ * owner stays. One that another group reads (ssl-cert, say) keeps it: another service on the host may live by it. Only
+ * what the web could not read is touched. What it still cannot read, by path.
  */
 export function letWebReadCerts(dir: string, log: Log = say): string[] {
   const failed: string[] = []
@@ -87,6 +92,11 @@ export function letWebReadCerts(dir: string, log: Log = say): string[] {
     try {
       const st = fs.statSync(p)
       if (webCanRead(st) || st.uid === WEB_UID) return
+      if (st.gid !== 0 && st.gid !== WEB_GID && st.mode & 0o040) {
+        failed.push(p)
+        log(`[web-data] ${p} is left as it is: group ${st.gid} on the host reads it, the web service (group ${WEB_GID}) does not. Put a copy of the certificate and its key in certs/ instead, owned by root, or set WEB_USER=0:0 in .env, then docker compose up -d`)
+        return
+      }
       fs.chownSync(p, st.uid, WEB_GID)
       fs.chmodSync(p, (st.mode & 0o7777) | (st.isDirectory() ? 0o050 : 0o040))
       if (!webCanRead(fs.statSync(p))) throw new Error('its mode stayed as it was')

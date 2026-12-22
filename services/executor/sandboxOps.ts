@@ -56,7 +56,7 @@ import { markAsleepNow } from '../lockWrite'
 import { egressNet, egressPendingWhy, egressStatusSettled, forgetGateways, freeEgressIp } from '../egress/gateways'
 import { withGateway } from '../egress/compose'
 import { MOVE_FILE } from '../egress/state'
-import { letWebRead } from '../webUser'
+import { letWebRead, WEB_READS } from '../webUser'
 import { rangesStore } from '../egress/ranges'
 import { applyMode, writeState } from './egressFiles'
 import { envoyBeforeStart } from '../egress/beforeStart'
@@ -269,7 +269,6 @@ export const sandboxOps = {
     // unprivileged host users
     fs.mkdirSync(path.dirname(dir), { recursive: true })
     fs.mkdirSync(dir, { mode: 0o700 })
-    try { letWebRead(dir) } catch (err) { console.warn(`[create] ${name}: its folder could not be given to the web's group: ${err instanceof Error ? err.message : err}`) }
     if (certs) {
       const serverCertsDir = `${dir}/certs/server`
       const clientCertsDir = `${dir}/certs/client`
@@ -277,11 +276,12 @@ export const sandboxOps = {
       fs.mkdirSync(clientCertsDir, { recursive: true })
       fs.writeFileSync(path.join(serverCertsDir, 'ca.pem'), certs.caCert)
       fs.writeFileSync(path.join(serverCertsDir, 'cert.pem'), certs.serverCert)
-      fs.writeFileSync(path.join(serverCertsDir, 'key.pem'), certs.serverKey)
+      fs.writeFileSync(path.join(serverCertsDir, 'key.pem'), certs.serverKey, { mode: 0o600 }) // the sandbox's dockerd reads it as root
       fs.writeFileSync(path.join(clientCertsDir, 'cert.pem'), certs.clientCert)
-      fs.writeFileSync(path.join(clientCertsDir, 'key.pem'), certs.clientKey)
+      fs.writeFileSync(path.join(clientCertsDir, 'key.pem'), certs.clientKey, { mode: WEB_READS })
       fs.writeFileSync(path.join(clientCertsDir, 'ca.pem'), certs.caCert)
     }
+    try { letWebRead(dir) } catch (err) { console.warn(`[create] ${name}: its folder could not be given to the web's group: ${err instanceof Error ? err.message : err}`) }
 
     fs.writeFileSync(`${dir}/instance-name`, rawName)
     if (base) prepareUppers(dir, systemDirs, base)

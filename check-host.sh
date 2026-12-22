@@ -612,7 +612,10 @@ if [ -f .env ]; then
     # An older docker-compose.yml has no such setting: said above already
     if grep -qs 'WEB_USER' docker-compose.yml; then
       case "$(env_get WEB_USER)" in
-        10001:10001) ok "the web service runs without root (WEB_USER)" ;;
+        10001:10001)
+          ok "the web service runs without root (WEB_USER)"
+          web_name=$(getent passwd 10001 2>/dev/null | cut -d: -f1 || true)
+          [ -z "$web_name" ] || warn "user 10001 on this host is $web_name: it can read and change the web service's files in data/ (its keys, the access tokens' list)" "give $web_name another id (usermod -u), or WEB_USER=0:0 in .env, then docker compose up -d" ;;
         ""|0:0) hint "the web service runs as root in its container, with two capabilities" "WEB_USER=10001:10001 in .env, then docker compose up -d: it runs without root (the default of the next release)" ;;
         *) fail "WEB_USER=$(env_get WEB_USER): Purgatorium does not start with it" "WEB_USER=10001:10001 (no root) or 0:0 in .env, then docker compose up -d" ;;
       esac

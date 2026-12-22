@@ -285,7 +285,7 @@ jobs:
       - name: tests/web-user.sh (the web service without root, back to root and without again; an upgrade from root's files)
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'web-user.sh'
         timeout-minutes: 20
-        run: bash tests/web-user.sh
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/web-user.sh
 
       - name: tests/seccomp.sh (a backup's container can keep a sandbox's Docker layers whole, and cannot mount)
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'seccomp.sh'

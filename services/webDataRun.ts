@@ -2,17 +2,18 @@
 import { giveWebItsFiles, letWebReadCerts } from './webData'
 import { webUser } from './webUser'
 
-try {
-  const user = webUser()
-  giveWebItsFiles({
-    roots: ['/app/data', '/app/traefik-dynamic', '/run/p9m-web'],
-    // The executor's; and p9m-init's, which it writes anew as root on every up and the web never does
-    skip: ['/app/data/executor', '/app/traefik-dynamic/errors.yml', '/app/traefik-dynamic/.errors.yml.tmp'],
-    user,
-  })
-  if (user.uid !== 0) letWebReadCerts('/app/certs')
-  process.exit(0)
-} catch (err) {
+let user: ReturnType<typeof webUser>
+try { user = webUser() } catch (err) {
   console.error(`[web-data] ${err instanceof Error ? err.message : err}`)
   process.exit(1)
 }
+// Only a wrong setting stops the start: the web tries for itself what it can write, and can put anything in its folders
+const attempt = (work: () => void) => { try { work() } catch (err) { console.error(`[web-data] ${err instanceof Error ? err.message : err}`) } }
+attempt(() => giveWebItsFiles({
+  roots: ['/app/data', '/app/traefik-dynamic', '/run/p9m-web'],
+  // The executor's; and p9m-init's, which it writes anew as root on every up and the web never does
+  skip: ['/app/data/executor', '/app/traefik-dynamic/errors.yml', '/app/traefik-dynamic/.errors.yml.tmp'],
+  user,
+}))
+if (user.uid !== 0) attempt(() => letWebReadCerts('/app/certs'))
+process.exit(0)

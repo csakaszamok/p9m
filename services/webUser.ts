@@ -91,10 +91,30 @@ function letReadIn(fd: number, names: Tree): void {
   }
 }
 
+/** certs/server/key.pem 0600, no link followed on the way (the sandbox could write its certs before 0.12.22) */
+function closeServerKey(dir: number): void {
+  const fds: number[] = []
+  try {
+    let at = dir
+    for (const d of ['certs', 'server']) {
+      if (!fs.lstatSync(inside(at, d)).isDirectory()) return
+      fds.push(at = openFolder(inside(at, d)))
+    }
+    const st = fs.lstatSync(inside(at, 'key.pem'))
+    if (!st.isFile() || !(st.mode & 0o077)) return
+    const key = fs.openSync(inside(at, 'key.pem'), O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    fds.push(key)
+    if (fs.fstatSync(key).isFile()) fs.fchmodSync(key, 0o600)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err // a VM sandbox has none
+  } finally { for (const fd of fds) fs.closeSync(fd) }
+}
+
 /**
  * The executor's: a sandbox's folder 0750 with the web's group, and in it what the web reads readable to that group;
  * the rest stays as it is. 0750 and not more: under Kata the guest writes ssh-host-keys as host root and may leave a
- * setuid file there, which this folder keeps out of other host users' reach. A stat per file when nothing has to change.
+ * setuid file there, which this folder keeps out of other host users' reach. The server's private key, readable to all
+ * in one made before 0.25, is closed: the web has no use for it. A stat per file when nothing has to change.
  */
 export function letWebRead(dir: string): void {
   if (process.platform !== 'linux') return
@@ -104,6 +124,7 @@ export function letWebRead(dir: string): void {
     if (st.gid !== WEB_GID) fs.fchownSync(fd, st.uid, WEB_GID)
     if ((st.mode & 0o7777) !== 0o750) fs.fchmodSync(fd, 0o750)
     letReadIn(fd, tree)
+    closeServerKey(fd)
   } finally { fs.closeSync(fd) }
 }
 

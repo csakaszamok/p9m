@@ -90,6 +90,13 @@ describe.skipIf(!root || process.platform !== 'linux')('letWebRead', () => {
     expect(fs.statSync(`${dir}/docker-compose.yml`).gid).toBe(0) // anyone could read it: not touched
   })
 
+  it("a server key an earlier release left readable to everyone is the executor's and the sandbox's alone", () => {
+    const key = `${box()}/certs/server/key.pem`
+    put(key, 0o644); put(`${box()}/certs/server/cert.pem`, 0o644)
+    letWebRead(box())
+    expect([mode(key), fs.statSync(key).gid, mode(`${box()}/certs/server/cert.pem`)]).toEqual([0o600, 0, 0o644])
+  })
+
   it('a second time changes nothing', () => {
     put(`${box()}/lock.json`, 0o600)
     letWebRead(box())

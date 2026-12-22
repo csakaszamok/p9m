@@ -78,6 +78,17 @@ describe.skipIf(!root || process.platform !== 'linux')('giveWebItsFiles', () => 
     expect(as(WEB, `echo x > ${data}/new && echo ok`)).toBe('ok\n')
   })
 
+  it('folders nested thousands deep do not stop it: what is too deep is in failed, said once, the rest is done', () => {
+    execFileSync('sh', ['-c', 'cd "$1" && for i in 1 2 3; do mkdir -p "$2" && cd -P "$2" || exit 1; done', 'sh', `${data}/egress`, 'd/'.repeat(1000)])
+    fs.writeFileSync(`${data}/zz-last`, '')
+    const r = give(WEB)
+    expect(r.failed).toHaveLength(1)
+    expect(said.filter(s => s.includes('could not be given'))).toHaveLength(1)
+    expect(said.join('').length).toBeLessThan(2000)
+    expect(own(`${data}/zz-last`)).toBe('10001:10001')
+    execFileSync('rm', ['-rf', `${data}/egress`])
+  })
+
   it('a file that goes away meanwhile is no failure', () => {
     const real = fs.lchownSync
     expect(give(WEB, { chown: (p, u, g) => { if (p.endsWith('access-tokens.json')) fs.rmSync(p); real(p, u, g) } }).failed).toEqual([])
@@ -97,6 +108,15 @@ describe.skipIf(!root || process.platform !== 'linux')('letWebReadCerts', () => 
     said.length = 0
     letWebReadCerts(certs, log)
     expect(said).toEqual([])
+  })
+  it("a key another group reads keeps that group (another service's), and the log says what to do", () => {
+    const certs = `${top}/certs`
+    fs.mkdirSync(certs)
+    fs.writeFileSync(`${certs}/tls.crt`, 'C'); fs.writeFileSync(`${certs}/tls.key`, 'K')
+    fs.chownSync(`${certs}/tls.key`, 0, 113); fs.chmodSync(`${certs}/tls.key`, 0o640)
+    expect(letWebReadCerts(certs, log)).toEqual([`${certs}/tls.key`])
+    expect([own(`${certs}/tls.key`), fs.statSync(`${certs}/tls.key`).mode & 0o777]).toEqual(['0:113', 0o640])
+    expect(said.join('\n')).toMatch(/tls\.key.*group 113.*copy/)
   })
   it('a link that leads out of certs/ is not followed', () => {
     fs.mkdirSync(`${top}/certs`); fs.writeFileSync(`${top}/shadow`, 'S', { mode: 0o600 }); fs.symlinkSync(`${top}/shadow`, `${top}/certs/tls.key`)
