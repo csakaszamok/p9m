@@ -44,7 +44,7 @@ export const WEB_ONLY = [
 /** The login service's own: who a credential is and what makes one. Reached only through services/login/index.ts */
 export const LOGIN_ONLY = [
   'services/tokens.ts', 'services/sshKeys.ts', 'services/session.ts', 'services/oidc.ts', 'services/loginGuard.ts',
-  'services/login/core.ts', 'services/login/sessions.ts', 'services/login/grants.ts', 'services/login/server.ts', 'services/login/main.ts', 'services/login/run.ts',
+  'services/login/adminSecret.ts', 'services/login/core.ts', 'services/login/sessions.ts', 'services/login/grants.ts', 'services/login/server.ts', 'services/login/main.ts', 'services/login/run.ts',
 ]
 
 /** What the web may import of services/executor */

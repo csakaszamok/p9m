@@ -33,8 +33,8 @@ for (const [k, v] of Object.entries(defaults)) if (process.env[k] === undefined)
 
 /**
  * The web's login service in the tests: a core of this process. Loaded after the test file, whose vi.mock then counts
- * for it too, and made at its first use. A file whose mocks it cannot be loaded with (half a node:fs) hears of it only
- * when something in it asks who is there.
+ * for it too, and made at its first use. A file whose mocks it cannot be loaded with (half a node:fs) goes on
+ * without one, with a warning.
  */
 beforeAll(async () => {
   try {
@@ -43,5 +43,7 @@ beforeAll(async () => {
     let made: ReturnType<typeof createLoginCore> | undefined
     const core = () => made ??= createLoginCore()
     setLoginForTests({ call: async (op, args) => core().call(op, args), proveNow: a => core().proveNow(a) })
-  } catch { /* its own import of services/login then fails with the reason */ }
+  } catch (err) {
+    console.warn('[tests] no login service in this file, its mocks stop it from loading:', err instanceof Error ? err.message : err)
+  }
 })

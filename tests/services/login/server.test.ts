@@ -173,6 +173,90 @@ describe("the login service's server", () => {
     expect(await l.call('prove', {})).toEqual({ signedIn: false })
   })
 
+  /** Many requests in one go on one connection, without waiting for an answer */
+  const pipelined = async (at: string, op: string, n: number, args: unknown = {}) => {
+    const s = await connect(at), body = JSON.stringify(args)
+    let text = ''
+    s.on('error', () => {}).on('data', d => { text += d })
+    s.write(`POST /v1/${op} HTTP/1.1\r\nhost: x\r\ncontent-length: ${Buffer.byteLength(body)}\r\n\r\n${body}`.repeat(n))
+    return { s, statuses: () => [...text.matchAll(/HTTP\/1\.1 (\d+)/g)].map(m => Number(m[1])), text: () => text }
+  }
+  /** Calls stay under way until end() */
+  const held = () => {
+    let ends: Array<() => void> = []
+    const core = fake(() => new Promise(r => { ends.push(() => r(null)) }))
+    return { core, end: () => { const now = ends; ends = []; for (const e of now) e() } }
+  }
+
+  it.each([['prove', {}, 6], ['oidc.begin', { site: 'user' }, 2]])('calls under way are counted: %s over its cap is a 503 that closes, and the places come back', async (op, args, cap) => {
+    const { core, end } = held()
+    const { at } = await serve(core, { calls: 6, oidcCalls: 2, stopMs: 50 })
+    const p = await pipelined(at, op, cap + 3, args)
+    const gone = closed(p.s)
+    await vi.waitFor(() => expect(core.calls).toHaveLength(cap))
+    const over = await send(at, 'POST', `/v1/${op}`, JSON.stringify(args))
+    expect(over).toEqual({ status: 503, body: '' })
+    await expect(createSocketLogin({ path: at }).call(op as 'info', args)).rejects.toBeInstanceOf(LoginDownError)
+    expect(core.calls).toHaveLength(cap)
+    end()
+    await gone
+    expect(p.statuses()).toEqual([...Array(cap).fill(200), 503])
+    expect(p.text()).toMatch(/503[^]*connection: close/i)
+    const again = send(at, 'POST', `/v1/${op}`, JSON.stringify(args))
+    await vi.waitFor(() => expect(core.calls).toHaveLength(cap + 1))
+    end()
+    expect((await again).status).toBe(200)
+  })
+
+  it('with every oidc place taken, prove still answers', async () => {
+    const { at } = await serve(fake(op => op === 'prove' ? { signedIn: false } : new Promise(() => {})), { stopMs: 50 })
+    const p = await pipelined(at, 'oidc.begin', LIMITS.oidcCalls + 5, { site: 'user' })
+    await vi.waitFor(async () => expect((await post(at, '/v1/oidc.begin', { site: 'user' })).status).toBe(503))
+    expect((await post(at, '/v1/prove', {})).status).toBe(200)
+    p.s.destroy()
+  })
+
+  it('a call keeps its place when whoever asked has gone; one that fails gives it back', async () => {
+    const { core, end } = held()
+    const { at } = await serve(core, { calls: 1, stopMs: 50 })
+    const p = await pipelined(at, 'prove', 1)
+    await vi.waitFor(() => expect(core.calls).toHaveLength(1))
+    const gone = closed(p.s)
+    p.s.destroy()
+    await gone
+    expect((await post(at, '/v1/prove', {})).status).toBe(503)
+    end()
+    const next = post(at, '/v1/prove', {})
+    await vi.waitFor(() => expect(core.calls).toHaveLength(2))
+    end()
+    expect((await next).status).toBe(200)
+    const failing = await serve(fake(() => { throw new Error('x') }), { calls: 1 })
+    for (let i = 0; i < 3; i++) expect((await post(failing.at, '/v1/prove', {})).status).toBe(500)
+  })
+
+  it('the caps as they are: 256 calls over several connections, 32 of oidc', async () => {
+    expect(LIMITS).toMatchObject({ calls: 256, oidcCalls: 32 })
+    const { core, end } = held()
+    const { at } = await serve(core, { stopMs: 50 })
+    const all = await Promise.all(Array.from({ length: 6 }, () => pipelined(at, 'prove', 50)))
+    await vi.waitFor(() => expect(core.calls).toHaveLength(256))
+    expect((await post(at, '/v1/prove', {})).status).toBe(503)
+    expect(core.calls).toHaveLength(256)
+    end()
+    for (const p of all) p.s.destroy()
+  })
+
+  it.each(['prove', 'nope'])('answers nobody takes do not pile up: a connection with too many %s waiting is closed', async op => {
+    const { core } = held()
+    const { at } = await serve(core, { stopMs: 50 })
+    const first = await pipelined(at, 'prove', 1)
+    const gone = closed(first.s)
+    await vi.waitFor(() => expect(core.calls).toHaveLength(1))
+    first.s.write(`POST /v1/${op} HTTP/1.1\r\nhost: x\r\ncontent-length: 2\r\n\r\n{}`.repeat(5000))
+    await gone
+    expect(core.calls.length).toBeLessThanOrEqual(LIMITS.waiting)
+  })
+
   it('the limits are of an order that fits: ours answer in time, and stop before Docker kills', () => {
     expect(LIMITS.headersMs).toBeLessThanOrEqual(LIMITS.requestMs)
     expect(LIMITS.requestMs).toBeLessThanOrEqual(30_000)
@@ -277,6 +361,20 @@ describe("the web's client", () => {
     }
   })
 
+  it.each([
+    [200, ''], [200, 'p9m_hunter2'], [400, ''], [400, 'p9m_hunter2'], [400, '{}'], [400, 'null'], [400, '{"rule":7}'],
+    [401, ''], [401, 'p9m_hunter2'], [401, '{}'], [401, 'null'], [401, '{"why":"p9m_hunter2"}'],
+  ])('an answer not of its form (%i %s) is an error with a fixed text', async (status, body) => {
+    const at = testSocket()
+    const odd = http.createServer((req, res) => { req.resume(); res.writeHead(status, { connection: 'close' }).end(body) })
+    await new Promise<void>(r => odd.listen(at, r))
+    kept({ close: () => new Promise(r => odd.close(() => r())) })
+    const err = await createSocketLogin({ path: at }).call('info', {}).catch(e => e)
+    expect(err.constructor).toBe(Error)
+    expect(err.message).toBe(`p9m-login: info: an answer not of its form (${status})`)
+    expect(err.cause).toBeUndefined()
+  })
+
   it('what is broken over there is an error of its own, not "down"', async () => {
     const { at } = await serve(fake(() => { throw new Error('x') }))
     const err = await createSocketLogin({ path: at }).call('info', {}).catch(e => e)
@@ -377,6 +475,18 @@ describe("the login service's process", () => {
     for (const at of [env.P9M_LOGIN_SOCKET!, env.P9M_LOGIN_SCRIPTS_SOCKET!]) await expect(connect(at)).rejects.toThrow()
     await expect(startLogin({ env: { ...env, P9M_LOGIN_SCRIPTS_SOCKET: path.join(env.LOGIN_DATA_DIR!, 'not-there', 's.sock') } })).rejects.toThrow()
     await expect(connect(env.P9M_LOGIN_SOCKET!)).rejects.toThrow()
+  })
+
+  it('a second one on the same volumes does not start: the key and the sockets stay the first one\'s', async () => {
+    const env = settings()
+    kept(await startLogin({ env }))
+    const key = fs.readFileSync(env.P9M_LOGIN_KEY_OUT!, 'utf8')
+    await expect(startLogin({ env })).rejects.toThrow(`another p9m-login answers on ${env.P9M_LOGIN_SOCKET}`)
+    // Also when only the scripts' socket is the same
+    await expect(startLogin({ env: { ...env, P9M_LOGIN_SOCKET: testSocket() } })).rejects.toThrow(/another p9m-login/)
+    expect(fs.readFileSync(env.P9M_LOGIN_KEY_OUT!, 'utf8')).toBe(key)
+    expect((await post(env.P9M_LOGIN_SOCKET!, '/v1/info', {})).status).toBe(200)
+    expect((await send(env.P9M_LOGIN_SCRIPTS_SOCKET!, 'POST', '/v1/scriptProof')).status).toBe(200)
   })
 
   it('asks the provider once at its start; one that cannot be reached is a warning, and it runs', async () => {

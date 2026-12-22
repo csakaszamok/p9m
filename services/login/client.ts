@@ -11,6 +11,16 @@ export class LoginDownError extends Error {
   }
 }
 
+const WHYS: Record<ProofRefused['why'], true> = {
+  missing: true, malformed: true, signature: true, expired: true, 'wrong use': true,
+  'limited token': true, 'signed out': true, 'revoked token': true, 'not an admin': true,
+}
+
+/** The answer's JSON; undefined when it is none (JSON.parse's own error quotes the text, which may hold a token) */
+function parsed(text: string): unknown {
+  try { return JSON.parse(text) } catch { return undefined }
+}
+
 const TIMEOUT_MS = 5_000
 /** The provider is asked meanwhile */
 const OIDC_TIMEOUT_MS = 30_000
@@ -19,8 +29,8 @@ const UNUSED_MS = 4_000
 
 export function createSocketLogin(o: { path: string; timeoutMs?: number }): LoginApi {
   const agent = new http.Agent({ keepAlive: true, maxSockets: 64, timeout: UNUSED_MS })
-  // On connections of their own: a slow provider takes none from the others
-  const oidcAgent = new http.Agent({ keepAlive: true, maxSockets: 64, timeout: UNUSED_MS })
+  // On connections of their own, as many as the server takes of them (LIMITS.oidcCalls): a slow provider holds up no other call
+  const oidcAgent = new http.Agent({ keepAlive: true, maxSockets: 32, timeout: UNUSED_MS })
 
   /** The whole answer, or LoginDownError: also when it stops half-way, or waits for a free connection too long */
   function post(op: string, body: string): Promise<{ status: number; text: string }> {
@@ -47,11 +57,15 @@ export function createSocketLogin(o: { path: string; timeoutMs?: number }): Logi
     const body = JSON.stringify(args)
     if (Buffer.byteLength(body) > bodyLimit(op)) throw new CallRefused('body: too large')
     const { status, text } = await post(op, body)
-    if (status === 200) return JSON.parse(text) as LoginOps[K]['out']
-    if (status === 401) throw new ProofRefused((JSON.parse(text) as { why: ProofRefused['why'] }).why)
-    if (status === 400) throw new CallRefused((JSON.parse(text) as { rule: string }).rule)
+    if (status === 503) throw new LoginDownError({ cause: new Error('too many calls under way') })
     // Why is in p9m-login's log
-    throw new Error(`p9m-login: ${op} failed (${status})`)
+    if (status !== 200 && status !== 400 && status !== 401) throw new Error(`p9m-login: ${op} failed (${status})`)
+    const said = parsed(text)
+    if (status === 200 && said !== undefined) return said as LoginOps[K]['out']
+    const { why, rule } = (said ?? {}) as { why?: unknown; rule?: unknown }
+    if (status === 401 && typeof why === 'string' && Object.hasOwn(WHYS, why)) throw new ProofRefused(why as ProofRefused['why'])
+    if (status === 400 && typeof rule === 'string') throw new CallRefused(rule)
+    throw new Error(`p9m-login: ${op}: an answer not of its form (${status})`)
   }
 
   return { call }

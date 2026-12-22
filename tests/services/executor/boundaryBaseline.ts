@@ -64,6 +64,7 @@ export const LOGIN_BASELINE: string[] = [
   'services/hub/router.ts -> services/oidc.ts',
   'services/hub/router.ts -> services/session.ts',
   'services/hub/session.ts -> services/session.ts',
+  'services/principal.ts -> services/login/adminSecret.ts',
   'services/principal.ts -> services/session.ts',
   'services/principal.ts -> services/tokens.ts',
   'services/sandboxCreate.ts -> services/sshKeys.ts',

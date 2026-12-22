@@ -1,7 +1,7 @@
 import { writeFileAtomic } from '../atomicWrite'
 import { checkIssuer, oidcEnabled } from '../oidc'
 import { createLoginCore } from './core'
-import { startLoginServer, startScriptProofServer } from './server'
+import { refuseIfAnswered, startLoginServer, startScriptProofServer } from './server'
 
 /**
  * The login service as a process of its own (the p9m-login container): the secrets that make identities, behind a
@@ -23,6 +23,8 @@ async function warnIfNoIssuer(env: NodeJS.ProcessEnv): Promise<void> {
 
 export async function startLogin(o: { env?: NodeJS.ProcessEnv } = {}): Promise<{ close(): Promise<void> }> {
   const env = o.env ?? process.env
+  // Before the key: the one that runs signs with the key in that file
+  for (const at of [socketPath(env), scriptsSocketPath(env)]) await refuseIfAnswered(at)
   const core = createLoginCore({ env })
   // Before anyone can get a proof: the executor finds the key that made it
   writeFileAtomic(keyPath(env), core.publicPem, { mode: 0o444 })

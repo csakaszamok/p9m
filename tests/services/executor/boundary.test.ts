@@ -39,9 +39,15 @@ function executorCrossings(edges: Edge[]): string[] {
   }))
 }
 
-/** From anywhere, the executor too: only services/login/index.ts, and the login service's own modules, may */
+/** What makes a proof or a signed statement, in services/login/seal.ts: the rest of it only reads them */
+const SIGNS = ['signProof', 'signKeys', 'newKeyPair', '*']
+
+/** From anywhere, the executor too: only services/login/index.ts, and the login service's own modules, may. Signing: only the latter */
 function loginCrossings(edges: Edge[]): string[] {
-  return sorted(edges.filter(e => e.to !== null && matches(e.to, LOGIN_ONLY) && e.from !== 'services/login/index.ts' && !matches(e.from, LOGIN_ONLY)).map(e => line(e)))
+  return sorted(edges.filter(e => !matches(e.from, LOGIN_ONLY)).flatMap(e => {
+    if (e.to === 'services/login/seal.ts') return e.names.filter(n => SIGNS.includes(n)).map(n => line(e, `${e.to}#${n}`))
+    return e.to !== null && matches(e.to, LOGIN_ONLY) && e.from !== 'services/login/index.ts' ? [line(e)] : []
+  }))
 }
 
 function ratchet(found: string[], baseline: string[]) {
@@ -68,6 +74,10 @@ describe('the executor boundary', { timeout: 60_000 }, () => {
     const from = (f: string, to = 'services/tokens.ts') => loginCrossings([{ from: f, to, names: ['x'] }])
     expect(from('routes/a/GET.ts')).toEqual(['routes/a/GET.ts -> services/tokens.ts'])
     expect(from('services/login/client.ts', 'services/login/core.ts')).toEqual(['services/login/client.ts -> services/login/core.ts'])
+    expect(from('services/principal.ts', 'services/login/adminSecret.ts')).toEqual(['services/principal.ts -> services/login/adminSecret.ts'])
+    const seal = (f: string, names: string[]) => loginCrossings([{ from: f, to: 'services/login/seal.ts', names }])
+    expect(seal('services/login/index.ts', ['peek', 'signProof', 'signKeys', 'newKeyPair', '*'])).toHaveLength(4)
+    expect([seal('services/executor/wire.ts', ['CREATOR_MAX', 'verifyProof']), seal('services/login/core.ts', ['signProof'])]).toEqual([[], []])
     expect([from('services/login/index.ts', 'services/login/core.ts'), from('services/login/core.ts'), from('routes/a/GET.ts', 'services/login/index.ts')]).toEqual([[], [], []])
   })
   it('finds each kind of crossing', () => {
