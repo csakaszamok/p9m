@@ -1,5 +1,5 @@
 import { lookDevice, redeemDevice } from '../../../services/deviceAuth'
-import { issueProjectLink, projectLinkAnswer } from '../../../services/projectLink'
+import { issueProjectLink, projectLinkAnswer, stillTheOne } from '../../../services/projectLink'
 import { keepProof, proveAlso } from '../../../services/login/context'
 import { login } from '../../../services/login/index'
 import { CREATOR_MAX } from '../../../services/login/seal'
@@ -22,7 +22,7 @@ export const openapi = {
     400: { description: 'device_code or code missing, previous_token or ssh_key not a string, ssh_key not a public key or over 8192 bytes, a desktop request for a sandbox without the desktop\'s own previous_token (none of these uses the approval up: ask again with the same codes), or { status: wrong, tries_left }: not the code (5 wrong ones end the request)' },
     403: { description: '{ status: denied }' },
     409: { description: '{ status: pending }: not approved yet; { error }: previous_token\'s list of sandboxes is full' },
-    410: { description: '{ status: expired }: unknown, expired, used, too many wrong codes, or everyone was signed out since the approval' },
+    410: { description: '{ status: expired }: unknown, expired, used, too many wrong codes, everyone was signed out since the approval, or the sandbox was deleted since (also when there is a new one of its name)' },
   },
 }
 
@@ -60,15 +60,15 @@ export default audited('POST device/token', async (req: Request): Promise<Respon
   if (r.status === 'denied') return Response.json(r, { status: 403, headers })
   if (r.status === 'pending') return Response.json(r, { status: 409, headers })
   if (r.status === 'wrong') return Response.json(r, { status: 400, headers })
-  const { sandbox, owner, created, grant } = r
+  const { sandbox, owner, of, grant } = r
   setAuditActor({ sub: owner, role: isAdminOwner(owner) ? 'admin' : 'user', via: 'one-time' })
   addAuditDetail({ desktop: r.desktop })
   if (sandbox) setAuditTarget({ kind: 'sandbox', name: sandbox })
   const gone = () => Response.json({ status: 'expired' }, { status: 410, headers })
   if (!r.desktop) {
     redeemDevice(device_code, code)
-    if (!sandbox) return gone()
-    return Response.json({ status: 'approved', sandbox, name: rawNameOf(sandbox) ?? sandbox, ...projectLinkAnswer(sandbox, issueProjectLink(sandbox, { owner, created }, Date.now(), grant)) }, { headers })
+    if (!sandbox || !of) return gone()
+    return Response.json({ status: 'approved', sandbox, name: rawNameOf(sandbox) ?? sandbox, ...projectLinkAnswer(sandbox, issueProjectLink(sandbox, of, Date.now(), grant)) }, { headers })
   }
 
   // The desktop's own token, which the new one takes the place of; any other previous_token is ignored
@@ -80,6 +80,8 @@ export default audited('POST device/token', async (req: Request): Promise<Respon
     if (!mine) return Response.json({ error: "previous_token: the Claude desktop app's own token is needed (run its install line first)" }, { status: 400, headers })
     if (mine.length >= CREATOR_MAX && !mine.includes(sandbox)) return Response.json({ error: `previous_token already reaches ${CREATOR_MAX} sandboxes: delete one first` }, { status: 409, headers })
   }
+  // Deleted since the approval, and the name may be another sandbox's: the token and the key are not for that one
+  if (sandbox && !(of && stillTheOne(sandbox, of))) return gone()
   // Asked twice at once: the other one has it
   if (redeemDevice(device_code, code).status !== 'approved') return gone()
   const got = await login().call('grant.use', { code: grant, ...(mine ? { replaces: before } : {}) })

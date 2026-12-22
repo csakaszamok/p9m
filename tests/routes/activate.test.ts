@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { approvalOf } from '../helpers/approval'
+import { createdCompose } from '../helpers/createdCompose'
 
 vi.stubEnv('SESSION_SECRET', 'test-secret')
 vi.stubEnv('PUBLIC_URL', 'https://p9m.example.com')
@@ -193,7 +194,7 @@ describe('/activate', () => {
     expect(html).toContain('<button type="button" data-copy-from="[data-confirm]">Copy</button>')
     const confirm = confirmOf(html)
     expect(confirm).toMatch(/^[A-Z]{4}-[A-Z]{4}$/)
-    expect(redeemDevice(device_code, confirm)).toEqual({ status: 'approved', sandbox: 'p9m-shop', owner: 'alice@example.com', desktop: false, created: null, grant: expect.any(String) })
+    expect(redeemDevice(device_code, confirm)).toEqual({ status: 'approved', sandbox: 'p9m-shop', owner: 'alice@example.com', desktop: false, of: null, grant: expect.any(String) })
     expect(rotate).not.toHaveBeenCalled()
     expect(createSandboxRequest).not.toHaveBeenCalled()
   })
@@ -213,7 +214,7 @@ describe('/activate', () => {
     const { device_code, user_code } = startDevice({ desktop: true })
     const res = await send({ code: user_code, decision: 'approve' })
     expect(res.status).toBe(200)
-    expect(redeemDevice(device_code, confirmOf(await res.text()))).toEqual({ status: 'approved', sandbox: null, owner: 'alice@example.com', desktop: true, created: null, grant: expect.any(String) })
+    expect(redeemDevice(device_code, confirmOf(await res.text()))).toEqual({ status: 'approved', sandbox: null, owner: 'alice@example.com', desktop: true, of: null, grant: expect.any(String) })
     expect(createSandboxRequest).not.toHaveBeenCalled()
     expect(rotate).not.toHaveBeenCalled()
   })
@@ -234,7 +235,7 @@ describe('/activate', () => {
     const { device_code, user_code } = startDevice({ desktop: true, sandbox: 'off' })
     const res = await send({ code: user_code, decision: 'approve' })
     expect(res.status).toBe(200)
-    expect(redeemDevice(device_code, confirmOf(await res.text()))).toEqual({ status: 'approved', sandbox: 'p9m-off', owner: 'alice@example.com', desktop: true, created: null, grant: expect.any(String) })
+    expect(redeemDevice(device_code, confirmOf(await res.text()))).toEqual({ status: 'approved', sandbox: 'p9m-off', owner: 'alice@example.com', desktop: true, of: null, grant: expect.any(String) })
     expect(rotate).not.toHaveBeenCalled()
     expect(createSandboxRequest).not.toHaveBeenCalled()
     const other = startDevice({ desktop: true, sandbox: 'secret' })
@@ -248,7 +249,7 @@ describe('/activate', () => {
     const html = await (await send({ code: user_code, decision: 'approve' })).text()
     expect(createSandboxRequest).toHaveBeenCalledTimes(1)
     expect(vi.mocked(createSandboxRequest).mock.calls[0]).toEqual([{ sub: 'alice@example.com', role: 'user', via: 'session' }, { template: 'tcp-demo' }])
-    expect(redeemDevice(device_code, confirmOf(html))).toEqual({ status: 'approved', sandbox: 'p9m-k3x9q2', owner: 'alice@example.com', desktop: false, created: null, grant: expect.any(String) })
+    expect(redeemDevice(device_code, confirmOf(html))).toEqual({ status: 'approved', sandbox: 'p9m-k3x9q2', owner: 'alice@example.com', desktop: false, of: null, grant: expect.any(String) })
   })
 
   it('the audit log: the approver from the browser session, the sandbox, new when the approval created it', async () => {
@@ -337,16 +338,32 @@ describe('/activate', () => {
     const { default: collect } = await import('../../routes/device/token/POST')
     const { takeProjectLink } = await import('../../services/projectLink')
     const { forgetSandboxDir } = await import('../../services/sandboxPaths')
+    const { stillTheOne } = await import('../../services/projectLink')
     const dir = path.join(process.env.SANDBOXES_DIR!, 'alice', 'p9m-shop')
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(path.join(dir, 'docker-compose.yml'), JSON.stringify({ services: { sandbox: { labels: { 'p9m.owner': 'alice@example.com', 'p9m.created_at': '2026-12-22T10:00:00.000Z' } } } }))
-    forgetSandboxDir()
+    const is = (owner: string, created = '2026-12-22T10:00:00.000Z') => {
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(path.join(dir, 'docker-compose.yml'), createdCompose('p9m-shop', owner, created))
+      forgetSandboxDir()
+    }
+    is('alice@example.com')
+    const shop = sandboxes.find(s => s.name === 'p9m-shop')!
     try {
       const { device_code, user_code } = startDevice({ sandbox: 'shop' })
       const code = confirmOf(await (await send({ code: user_code, decision: 'approve' })).text())
       const { url } = await (await collect(new Request('https://p9m.example.com/device/token', { method: 'POST', body: JSON.stringify({ device_code, code }) }))).json()
       expect(takeProjectLink(url.split('/').pop())).toMatchObject({ sandbox: 'p9m-shop', of: { owner: 'alice@example.com', created: '2026-12-22T10:00:00.000Z' } })
-    } finally { fs.rmSync(dir, { recursive: true }); forgetSandboxDir() }
+
+      // A $ in the owner's address is $$ in the file: the same sandbox, and the grant is for the owner
+      shop.owner = 'al$ice@example.com'
+      is(shop.owner)
+      for (const [desktop, owner] of [[false, shop.owner], [true, 'admin']] as const) {
+        const d = startDevice({ sandbox: 'shop', desktop })
+        const r = redeemDevice(d.device_code, confirmOf(await (await send({ code: d.user_code, decision: 'approve' }, cookie('admin', 'admin'))).text()))
+        if (r.status !== 'approved') throw new Error(r.status)
+        expect(r.owner).toBe(owner)
+        expect(stillTheOne('p9m-shop', r.of!)).toBe(true)
+      }
+    } finally { shop.owner = 'alice@example.com'; fs.rmSync(dir, { recursive: true }); forgetSandboxDir() }
   })
 
   it('too many approvals waiting: said so, and the code can be approved later', async () => {
@@ -364,7 +381,7 @@ describe('/activate', () => {
   it("the admin approving a user's sandbox: the grant is the owner's", async () => {
     const { device_code, user_code } = startDevice({ sandbox: 'shop' })
     const html = await (await send({ code: user_code, decision: 'approve' }, cookie('admin', 'admin'))).text()
-    expect(redeemDevice(device_code, confirmOf(html))).toEqual({ status: 'approved', sandbox: 'p9m-shop', owner: 'alice@example.com', desktop: false, created: null, grant: expect.any(String) })
+    expect(redeemDevice(device_code, confirmOf(html))).toEqual({ status: 'approved', sandbox: 'p9m-shop', owner: 'alice@example.com', desktop: false, of: null, grant: expect.any(String) })
   })
 
   it('POST deny: denied', async () => {

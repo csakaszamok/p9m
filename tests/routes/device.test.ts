@@ -10,7 +10,8 @@ vi.stubEnv('PUBLIC_URL', 'https://p9m.example.com')
 vi.stubEnv('SESSION_SECRET', 'test-secret')
 vi.mock('../../services/dockerAccess', () => ({ dockerHostName: vi.fn((n: string) => `${n.replace(/^p9m-/, '')}-docker.lvh.me`) }))
 // The sandbox side of opening one: its owner, and the key that goes into it
-vi.mock('../../services/sandboxSsh', async orig => ({ ...(await orig<object>()), sandboxOwner: vi.fn(() => 'alice@example.com') }))
+vi.mock('../../services/sandboxSsh', async orig => ({ ...(await orig<object>()), sandboxOwner: vi.fn(() => 'alice@example.com'), whichSandbox: vi.fn(() => box) }))
+let box: { owner: string; created: string | null } | null
 vi.mock('../../services/claudeCode', async orig => ({ ...(await orig<object>()), claudeCodePrepared: () => true }))
 const ALICE = 'alice@example.com'
 vi.mock('../../services/templateLoader', () => ({ listTemplates: vi.fn(() => [{ name: 'starter' }, { name: 'empty' }]) }))
@@ -29,14 +30,15 @@ const exec = { calls: [] as Array<[string, Record<string, unknown>]>, callers: [
 const post = (h: (r: Request) => Promise<Response>, body?: string, headers: Record<string, string> = {}) => h(new Request('http://localhost/x', { method: 'POST', body, headers }))
 const ask = (b?: unknown, headers?: Record<string, string>) => post(code, b === undefined ? undefined : JSON.stringify(b), headers)
 const redeem = (d: unknown, c: unknown) => post(token, JSON.stringify({ device_code: d, code: c }))
-const agreed = async (userCode: string, sandbox: string | null, kind: 'sandbox' | 'creator') => {
+const agreed = async (userCode: string, sandbox: string | null, kind: 'sandbox' | 'creator', by = ALICE) => {
   claimDevice(userCode)
-  return approveDevice(userCode, { sandbox, owner: ALICE, created: null, grant: await approvalOf(ALICE, { kind, sandbox } as Parameters<typeof approvalOf>[1]) })!
+  return approveDevice(userCode, { sandbox, owner: by, of: sandbox ? box : null, grant: await approvalOf(by, { kind, sandbox } as Parameters<typeof approvalOf>[1], { role: by === 'admin' ? 'admin' : 'user' }) })!
 }
 const approve = (userCode: string) => agreed(userCode, 'p9m-shop', 'sandbox')
 const desktopApprove = (userCode: string) => agreed(userCode, null, 'creator')
 
 beforeEach(() => {
+  box = { owner: ALICE, created: '2026-12-22T10:00:00.000Z' }
   _resetDevices(); fs.rmSync(TOKENS, { force: true })
   Object.assign(exec, { calls: [], callers: [], adding: async () => ({ added: true }), moving: async () => {} })
   setExecutorForTests({ call: async (caller: unknown, op: string, a: Record<string, unknown>) => {
@@ -285,6 +287,24 @@ describe('POST /device/token', () => {
       expect((await send({ previous_token: createCreatorToken(ALICE).token })).status).toBe(200)
     })
 
+    it('approved by the admin, the sandbox another one by then: 410, the old token kept, no key goes in', async () => {
+      const was = box!
+      for (const now of [{ ...was, created: '2026-12-22T10:01:00.000Z' }, { ...was, owner: 'bob@example.com' }, null, was]) {
+        box = was
+        const mine = createCreatorToken('admin')
+        const d = await (await ask({ desktop: true, sandbox: 'shop' })).json()
+        const confirm = await agreed(d.user_code, 'p9m-shop', 'creator', 'admin')
+        box = now
+        const res = await post(token, JSON.stringify({ device_code: d.device_code, code: confirm, previous_token: mine.token, ssh_key: KEY }))
+        // The one it was approved for: as before
+        if (now === was) { expect(res.status).toBe(200); continue }
+        expect(res.status).toBe(410)
+        expect(await res.json()).toEqual({ status: 'expired' })
+        expect(resolveToken(mine.token)!.creator).toEqual([])
+        expect(exec.calls).toEqual([])
+      }
+    })
+
     it('a key that cannot be added: the token all the same, and why', async () => {
       for (const [adding, why] of [[async () => ({ error: 'the sandbox has no SSH' }), 'the sandbox has no SSH'], [async () => { throw new Error('busy: /opt/sandboxes') }, 'could not be added now']] as const) {
         exec.adding = adding
@@ -336,7 +356,7 @@ describe('POST /device/token', () => {
   it("the admin approves a user's sandbox: the token is the user's", async () => {
     const d = await (await ask({ sandbox: 'shop' })).json()
     claimDevice(d.user_code)
-    const confirm = approveDevice(d.user_code, { sandbox: 'p9m-shop', owner: ALICE, created: null, grant: await approvalOf('admin', { kind: 'sandbox', sandbox: 'p9m-shop' }, { role: 'admin', owner: ALICE }) })!
+    const confirm = approveDevice(d.user_code, { sandbox: 'p9m-shop', owner: ALICE, of: box, grant: await approvalOf('admin', { kind: 'sandbox', sandbox: 'p9m-shop' }, { role: 'admin', owner: ALICE }) })!
     expect((await redeem(d.device_code, confirm)).status).toBe(200)
   })
 

@@ -91,7 +91,7 @@ function applyVarsText(text: string, vars: Record<string, string>): string {
   return str
 }
 
-function applyVars(composeObj: Record<string, unknown>, vars: Record<string, string>): string {
+export function applyVars(composeObj: Record<string, unknown>, vars: Record<string, string>): string {
   return applyVarsText(yaml.dump(composeObj, { lineWidth: -1 }), vars)
 }
 

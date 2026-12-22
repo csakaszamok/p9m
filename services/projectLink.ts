@@ -31,6 +31,14 @@ export function takeProjectLink(token: string, now = Date.now()): { sandbox: str
   return l.expires > now ? { sandbox: l.sandbox, of: l.of, grant: l.grant } : null
 }
 
+const plain = (owner: string) => owner.replace(/\$\$/g, '$')
+
+/** Which sandbox of this name the owner's is; null: it is another user's by now, or gone. Its owner is known with a $ as $$ or not: from Docker's label or from the file (in deep sleep) */
+export function sandboxOfOwner(sandbox: string, owner: string): WhichSandbox | null {
+  const is = whichSandbox(sandbox)
+  return is && plain(is.owner) === plain(owner) ? is : null
+}
+
 /** The sandbox of this name is still the one the link was made for */
 export function stillTheOne(sandbox: string, of: WhichSandbox): boolean {
   const is = whichSandbox(sandbox)

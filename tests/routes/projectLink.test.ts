@@ -6,6 +6,7 @@ import path from 'node:path'
 import { generateCertBundle } from '../../services/tls'
 import { readTarEntries } from '../../services/tarReader'
 import { approvalOf } from '../helpers/approval'
+import { createdCompose, rewritten, RUNTIMES } from '../helpers/createdCompose'
 
 const good = generateCertBundle('127.0.0.1', 'p9m-shop', 1024, ['shop-docker.lvh.me'])
 const other = generateCertBundle('127.0.0.1', 'p9m-x', 1024)
@@ -16,8 +17,10 @@ vi.stubEnv('ACCESS_TOKENS_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(),
 const BOXES = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-link-boxes-'))
 vi.stubEnv('SANDBOXES_DIR', BOXES)
 vi.stubEnv('PUBLIC_URL', 'https://p9m.example.com')
+/** Whose sandbox the list says it is */
+let listed = 'admin'
 vi.mock('../../services/access', () => ({
-  getOwnedSandbox: vi.fn(async (_p: unknown, n: string) => { if (n === 'p9m-none') throw new Error('Sandbox not found'); return { name: n, owner: 'admin' } }),
+  getOwnedSandbox: vi.fn(async (_p: unknown, n: string) => { if (n === 'p9m-none') throw new Error('Sandbox not found'); return { name: n, owner: listed } }),
 }))
 vi.mock('../../services/dockerAccess', () => ({
   dockerAccessState: vi.fn((n: string) => n === 'p9m-off' ? 'needs-certs' : 'ready'),
@@ -33,21 +36,22 @@ vi.mock('../../services/agentExport', async (orig) => {
 })
 const { issueProjectLink, readDockerKeys } = await import('../../services/projectLink')
 const { forgetSandboxDir } = await import('../../services/sandboxPaths')
+const { whichSandbox } = await import('../../services/sandboxSsh')
 const { login, proverForTests, setLoginForTests } = await import('../../services/login/index')
 const { LoginDownError } = await import('../../services/login/client')
 const { listTokens } = await import('../../services/tokens')
 const { default: post } = await import('../../routes/sandboxes/[name]/project-link/POST')
 const { default: download } = await import('../../routes/project-dir/[token]/GET')
 /** A sandbox of this name and owner, in the place of the one there was */
-function which(name: string, owner: string, created = '2026-12-22T10:00:00.000Z') {
+function which(name: string, owner: string, created = '2026-12-22T10:00:00.000Z', text = createdCompose(name, owner, created)) {
   for (const e of fs.readdirSync(BOXES)) fs.rmSync(path.join(BOXES, e, name), { recursive: true, force: true })
   const dir = path.join(BOXES, owner, name)
   fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(path.join(dir, 'docker-compose.yml'), JSON.stringify({ services: { sandbox: { labels: { 'p9m.owner': owner, 'p9m.created_at': created } } } }))
+  fs.writeFileSync(path.join(dir, 'docker-compose.yml'), text)
   forgetSandboxDir()
-  return { owner, created }
+  return whichSandbox(name)!
 }
-beforeEach(() => { vi.mocked(readDockerKeys).mockClear(); which('p9m-shop', 'admin'); which('p9m-bad', 'admin') })
+beforeEach(() => { listed = 'admin'; vi.mocked(readDockerKeys).mockClear(); which('p9m-shop', 'admin'); which('p9m-bad', 'admin') })
 const ask = (n: string) => post(new Request(`http://localhost/sandboxes/${n}/project-link`, { method: 'POST', headers: { Authorization: 'Bearer admin-secret' } }))
 const fetchDir = (url: string) => download(new Request(url.replace('https://p9m.example.com', 'http://localhost')))
 
@@ -136,6 +140,41 @@ describe('project_dir_link', () => {
       expect((await fetchDir(url)).status).toBe(410)
       expect(readDockerKeys).not.toHaveBeenCalled()
       expect(listTokens()).toHaveLength(before)
+    })
+  })
+
+  describe('the compose file as the create writes it, and as a later change of it does', () => {
+    const at = '2026-12-22T10:00:00.000Z'
+    it.each(RUNTIMES.flatMap(r => [[r, 'made'], [r, 'rewritten']]))('%s, %s: both links give the folder, and none to a later one of the name', async (runtime, how) => {
+      const text = (created: string) => { const t = createdCompose('p9m-shop', 'admin', created, runtime); return how === 'made' ? t : rewritten(t) }
+      const links = async () => [
+        (await (await ask('p9m-shop')).json()).url,
+        `https://p9m.example.com/project-dir/${issueProjectLink('p9m-shop', whichSandbox('p9m-shop')!, Date.now(), await approvalOf('admin', { kind: 'sandbox', sandbox: 'p9m-shop' }, { role: 'admin' }))}`,
+      ]
+      expect(which('p9m-shop', 'admin', at, text(at))).toEqual({ owner: 'admin', created: at })
+      for (const url of await links()) expect((await fetchDir(url)).status).toBe(200)
+      const old = await links()
+      which('p9m-shop', 'admin', at, text('2026-12-22T10:01:00.000Z'))
+      for (const url of old) expect((await fetchDir(url)).status).toBe(410)
+    })
+
+    it('rewritten between the link and the download: still the same sandbox', async () => {
+      const { url } = await (await ask('p9m-shop')).json()
+      which('p9m-shop', 'admin', at, rewritten(createdCompose('p9m-shop', 'admin', at)))
+      expect((await fetchDir(url)).status).toBe(200)
+    })
+
+    it("a $ in the owner's address, which the file has as $$: the link works, awake (Docker's label) and in deep sleep (the file's)", async () => {
+      which('p9m-shop', 'an$n@example.com')
+      for (const owner of ['an$n@example.com', 'an$$n@example.com']) {
+        listed = owner
+        expect((await fetchDir((await (await ask('p9m-shop')).json()).url)).status).toBe(200)
+      }
+    })
+
+    it("another user's by the time the link is made: 404, no link", async () => {
+      which('p9m-shop', 'bob@example.com')
+      expect((await ask('p9m-shop')).status).toBe(404)
     })
   })
 
