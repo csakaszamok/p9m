@@ -43,6 +43,23 @@ describe('getSandbox', () => {
     put('p9m-s', { 'frps.toml': '' })
     expect(await getSandbox(admin, 'p9m-s')).toMatchObject({ status: 'exited', tunnel_urls: ['old-web.lvh.me'], app_services: { 'old-web.lvh.me': 'web' }, ca_cert: '', extras: {} })
   })
+  // Root in a sandbox made before 0.12.22 could write its certs folder: what it left there may be a link to one of
+  // Purgatorium's own files (its environment holds ADMIN_TOKEN). Making a link needs a privilege on Windows
+  it.runIf(process.platform !== 'win32')('a certificate, or its folder, that is a link is not followed', async () => {
+    const own = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-own-'))
+    fs.writeFileSync(`${own}/key.pem`, 'ADMIN_TOKEN=x')
+    metas = [sandboxMeta({ name: 'p9m-l', status: 'exited' }), sandboxMeta({ name: 'p9m-d', status: 'exited' }), sandboxMeta({ name: 'p9m-e', status: 'exited' })]
+    put('p9m-l', { 'certs/server/ca.pem': 'CA', 'certs/client/cert.pem': 'CERT' })
+    fs.symlinkSync(`${own}/key.pem`, `${root}/p9m-l/certs/client/key.pem`)
+    expect(await getSandbox(admin, 'p9m-l')).toMatchObject({ ca_cert: 'CA', client_cert: 'CERT', client_key: '' })
+    put('p9m-d', { 'certs/server/ca.pem': 'CA' })
+    fs.symlinkSync(own, `${root}/p9m-d/certs/client`)
+    expect(await getSandbox(admin, 'p9m-d')).toMatchObject({ ca_cert: 'CA', client_key: '' })
+    put('p9m-e', { 'certs/server/ca.pem': 'CA', 'certs/client/cert.pem': 'CERT' })
+    fs.symlinkSync('/proc/self/environ', `${root}/p9m-e/certs/client/key.pem`)
+    expect((await getSandbox(admin, 'p9m-e')).client_key).toBe('')
+    fs.rmSync(own, { recursive: true, force: true })
+  })
   it('an unknown one is not found', async () => { await expect(getSandbox(admin, 'p9m-no')).rejects.toThrow('Sandbox not found: p9m-no') })
 })
 

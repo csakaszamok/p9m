@@ -4,6 +4,14 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.24.2] - 2026-12-22
+
+Upgrading from 0.24.1: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.24.2/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.24` or `0.24.2`), then `docker compose pull && docker compose up -d`. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew. From 0.23.9 or older: read 0.24.0's note too.
+
+### Security
+
+- **A sandbox made before 0.12.22 could make the web service hand out one of its own files.** Such a sandbox could write its own `certs` folder; a link its owner left there was followed when the sandbox's Docker keys were read, and the web's files include its secrets. The keys are now read without following links. On a server that others had sandboxes on before 0.12.22, upgrade soon. Servers first installed with 0.12.22 or later are not affected.
+
 ## [0.24.1] - 2026-12-22
 
 Upgrading from 0.24.0: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.24.1/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.24` or `0.24.1`), then `docker compose pull && docker compose up -d`. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew. From 0.23.9 or older: read 0.24.0's note too.
