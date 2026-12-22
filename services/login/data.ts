@@ -63,7 +63,11 @@ function renew(dir: number, name: string, fd: number, user: User): boolean {
   const read = readPlain(fd)
   if (!read) return false
   const tmp = writeAside(dir, name, read.data, user)
-  try { fs.renameSync(inside(dir, tmp), inside(dir, name)) } finally { fs.rmSync(inside(dir, tmp), { force: true }) }
+  try {
+    // p9m-login may be running: what it wrote meanwhile is newer than what was read here, and a file of its own already
+    const now = lookAt(inside(dir, name)), was = fs.fstatSync(fd)
+    if (now && now.ino === was.ino && now.dev === was.dev) fs.renameSync(inside(dir, tmp), inside(dir, name))
+  } finally { fs.rmSync(inside(dir, tmp), { force: true }) }
   return true
 }
 

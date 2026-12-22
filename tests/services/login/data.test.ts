@@ -270,6 +270,38 @@ describe.skipIf(process.platform !== 'linux')('the lists move, once', () => {
     expect(here(to)).toEqual([...new Set([...LISTS, f])].sort())
   })
 
+  it.each(['another file', 'nothing'])('a hard link that p9m-login replaced while it was read (%s is there now): that stays, no temporary file', what => {
+    fs.mkdirSync(to)
+    const sessions = path.join(to, 'sessions.json')
+    fs.writeFileSync(path.join(from, 'x'), '"old"'); fs.linkSync(path.join(from, 'x'), sessions)
+    const real = fs.fsyncSync
+    let first = true
+    // The copy is on the disk, the rename comes next
+    const spy = vi.spyOn(fs, 'fsyncSync').mockImplementation(fd => {
+      real(fd)
+      if (!first) return
+      first = false
+      fs.rmSync(sessions)
+      if (what !== 'nothing') fs.writeFileSync(sessions, '"new"', { mode: 0o600 })
+    })
+    move(); spy.mockRestore()
+    if (what === 'nothing') expect(fs.existsSync(sessions)).toBe(false)
+    else expect(text(to, 'sessions.json')).toBe('"new"')
+    expect(here(to).filter(f => f.endsWith('.tmp'))).toEqual([])
+  })
+
+  it('the lists and both folders are on the disk before an original is renamed', () => {
+    seed()
+    const did: string[] = []
+    const { fsyncSync, renameSync } = fs
+    vi.spyOn(fs, 'fsyncSync').mockImplementation(fd => { did.push(`sync ${path.relative(top, fs.readlinkSync(`/proc/self/fd/${fd}`)).replace(/\.[0-9a-f]{12}\.tmp$/, '')}`); fsyncSync(fd) })
+    vi.spyOn(fs, 'renameSync').mockImplementation((a, b) => { did.push(`rename ${path.basename(String(b))}`); renameSync(a, b) })
+    move()
+    const moved = did.findIndex(d => d.endsWith('.moved'))
+    expect(did.slice(0, moved)).toEqual([`sync data/login/.${TOKENS}`, `sync data/login/.${KEYS}`, 'sync data/login', 'sync data'])
+    expect(did.slice(moved)).toEqual([`rename ${TOKENS}.moved`, `rename ${KEYS}.moved`, 'sync data'])
+  })
+
   it('temporary files left by a kill go; a fresh one, of a start that runs now, and other names stay', () => {
     seed(); move()
     const left = `.${TOKENS}.0123456789ab.tmp`, fresh = `.${KEYS}.0123456789ab.tmp`, other = `${TOKENS}.17.tmp`
