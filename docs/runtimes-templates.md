@@ -56,9 +56,42 @@ What differs from `kata`:
 - A copy keeps its runtime: a `qemu` sandbox is copied into a `qemu` sandbox. The inner Docker's data does not move between runtimes.
 - **Backups of `qemu` sandboxes are not available yet** ([Backups](backups.md)).
 
+## Adding a runtime
+
 **Runtimes** are `runtimes/<name>.yaml`: a `description`, the sandbox's own `docker_compose` (the DinD container, frps, socat, and their Traefik and Sablier labels) and an optional `daemon_json`.
 
-**A custom runtime and `DOCKER_RULES`.** With `DOCKER_RULES=enforce` (the default) Purgatorium may only ask Docker for what the runtimes shipped with it need ([Security](security.md)). A custom runtime with an image from another repository, or one that asks for more (a capability, a device, a host folder, a file of `${sandbox_dir}` that the shipped runtimes do not mount or one they mount read-only mounted writable, a `container_name` other than `${name}` for the `sandbox` service and `${name}-<service>` for the others), needs `DOCKER_RULES=report` or `off` ([Configuration](configuration.md)): otherwise its sandboxes cannot be created, nor made again after a deep sleep.
+**A runtime of your own** goes beside the shipped ones, in a folder that `p9m`, `p9m-executor` and `docker-filter` all have at `/app/runtimes`. The folder replaces the image's, so it must hold the shipped files too. In the folder of `docker-compose.yml`, with the version you run:
+
+```bash
+mkdir -p runtimes
+docker run --rm --entrypoint tar ghcr.io/csakaszamok/p9m:0.25.0 -C /app/runtimes -cf - . | tar -C runtimes -xf -
+cp my-runtime.yaml runtimes/ && chmod -R a+rX runtimes
+```
+
+```yaml
+# docker-compose.override.yml (docker compose reads it by itself, unless .env sets COMPOSE_FILE: then name it there)
+services:
+  p9m:
+    volumes: ["./runtimes:/app/runtimes:ro"]
+  p9m-executor:
+    volumes: ["./runtimes:/app/runtimes:ro"]
+  docker-filter:
+    volumes: ["./runtimes:/app/runtimes:ro"]
+```
+
+Name it in `.env` (`ALLOWED_RUNTIMES=sysbox,sysbox-vm,my-runtime`), then `docker compose up -d`.
+
+- **After every change of a file there:** `docker compose restart docker-filter`, which reads the images once, at its start.
+- **At every upgrade** run the `docker run` line again with the new version, before `docker compose up -d`: else new sandboxes are made from the old release's files.
+
+**What `docker-filter` allows it.** With `DOCKER_RULES=enforce` (the default) Purgatorium may only ask Docker for what the runtimes in that folder and their shape need ([Security](security.md)):
+
+- **Images:** those the files in `docker-filter`'s folder name in their `image:` lines, by repository, whatever the tag. An image from another repository is refused while `docker-filter` does not have the file.
+- **Names:** `container_name` is `${name}` for the `sandbox` service and `${name}-<service>` for the others, or left out.
+- **Files of `${sandbox_dir}`:** those the shipped runtimes mount, and writable only where they do.
+- **Not allowed, whatever the file says:** a capability (but under `kata`), a device other than `/dev/kvm`, a host folder outside `HOST_MOUNT_ROOTS`, an OCI runtime other than `runc`, `sysbox-runc` and `kata`. For these set `DOCKER_RULES=report` or `off` ([Configuration](configuration.md)), which takes the protection away for everything Purgatorium asks Docker.
+
+What is refused cannot be created, nor made again after a deep sleep; `docker compose logs docker-filter` names the rule.
 
 **Capabilities.** A runtime file may say what the runtime provides, in an optional `capabilities` block:
 
@@ -72,6 +105,8 @@ capabilities:
 - `docker: false` needs `apps: declared`. A runtime file that breaks this, or has a value other than those above, is refused like any invalid runtime file: it is not listed.
 - A sandbox keeps the capabilities it was created with (`p9m.docker` and `p9m.apps` on its sandbox container). Editing or removing the runtime file later does not change an existing sandbox; a sandbox made before capabilities existed is a Docker sandbox.
 - On a runtime with `docker: false`, a sandbox can only be made from a template without services (`empty`), and the routes that need its Docker (Docker keys, export, project link, containers, volumes, the log stream, Claude Code) answer 409 `this sandbox runs no Docker`. No runtime shipped with Purgatorium has `docker: false` yet.
+
+## Adding a template
 
 **Templates** are directories, `templates/<name>/`:
 

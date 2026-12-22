@@ -75,7 +75,7 @@ One storage for the whole server, in `.env`, then `docker compose up -d`:
 | `BACKUP_KEEP_DELETED` | `30d` | How long a deleted sandbox's backups are kept |
 | `BACKUP_MAX_STOP` | `30m` | The longest a backup may keep a sandbox stopped |
 
-The storage's own credentials go in `backup/storage.env`, next to `docker-compose.yml`, as `KEY=value` lines. They are given to restic's container as its environment, and to nothing else. For SFTP, put the private key and a `known_hosts` file in `backup/ssh/` (mounted as restic's `~/.ssh`).
+The storage's own credentials go in `backup/storage.env`, next to `docker-compose.yml`, as `KEY=value` lines. They are given to restic's container as its environment, and to nothing else. A name that could choose a program to run is refused, and with it every backup and restore, until you remove it (`docker compose logs p9m-executor` names it): `PATH`, `HOME`, `ENV`, `BASH_ENV`, `LD_*`, `RESTIC_PASSWORD_COMMAND`, `RESTIC_FROM_PASSWORD_COMMAND`, `RESTIC_REPOSITORY_FILE`, `RCLONE_*`, `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES`, `SSH_ASKPASS*`, `SSH_SK_HELPER`, `SSH_PKCS11_HELPER`, `OPENSSL_*`. For SFTP, put the private key and a `known_hosts` file in `backup/ssh/` (mounted as restic's `~/.ssh`).
 
 An S3 example:
 
@@ -90,6 +90,8 @@ BACKUP_PASSWORD=<a long random string>
 AWS_ACCESS_KEY_ID=<access key>
 AWS_SECRET_ACCESS_KEY=<secret key>
 ```
+
+**The host's Docker needs seccomp** (Docker's own packages have it): without it no backup, restore or copy is made, and the error says so ([Security](security.md)).
 
 **Make the bucket first**: restic waits for a bucket that does not exist, and Purgatorium gives up on the storage after five minutes. In an existing bucket Purgatorium makes the repository itself, with the first backup.
 

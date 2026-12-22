@@ -13,7 +13,10 @@ For a team that outgrows one server. It builds on [backups](backups.md): moving 
 
 ## Open, not yet scheduled
 
-- **The executor, stage 2.** Since 0.24.0 the web service holds no Docker access: `p9m-executor` does the Docker work and checks each call ([Security](security.md#the-executor)). Next: narrow what `docker-filter` lets the executor do to what its operations need, so that the executor is no longer root on the host in effect.
+- **The executor, stages 3 and 4, before 1.0.** Done: since 0.24.0 the web service holds no Docker access, and `p9m-executor` does the Docker work and checks each call; since 0.25.0 `docker-filter` lets the executor ask Docker only for what its operations need, and the web service can run without root ([Security](security.md#where-to-run-it)). Next:
+  - the web service without root by default, in the release after 0.25;
+  - stage 3: the executor checks the user's own credential (token, session, the admin's token, single sign-on) and holds the secrets for it, so that a break-in into the web service can no longer act as any user or as the admin;
+  - stage 4: what the web service still does with the sandboxes' own Docker goes through the executor, so that it holds none of their Docker keys, and what decides on outgoing traffic moves out of it.
 
 - **A gVisor runtime, for hosts without KVM.** The `kata` runtime (done: see [Runtimes](runtimes-templates.md) and [Security](security.md#the-kata-runtime-a-vm-per-sandbox)) needs `/dev/kvm`, so a plain VPS (Hetzner Cloud and similar) cannot run it. gVisor intercepts a sandbox's system calls in user space without hardware virtualization: weaker than a VM, stronger than a shared kernel. To work out: running dockerd inside it, the `docker_data` volume, and the same wiring as the other runtimes. Also open for Kata: ARM hosts (the runtime is x86_64 only today), and the isolation shown as a badge next to a sandbox's name (`sysbox` container, `kata` microVM).
 - **Kata follow-ups.** Left open by the first release of the `kata` runtime:
