@@ -439,7 +439,7 @@ function ownFolder(labels: Labels, host: Host): string | null {
 }
 
 /** What a sandbox's owner or the admin reads when its container cannot be made: what to do is in it */
-export const OWN_FOLDER_RULE = "a host folder with Purgatorium's own files, unmount it on the sandbox's Resources tab"
+export const OWN_FOLDER_RULE = "a host folder with Purgatorium's or Docker's own files, unmount it on the sandbox's Resources tab"
 
 /** The admin's host mounts (services/hostMounts.ts): at or under a root, but never Purgatorium's own folders */
 async function mayMountHost(p: string, host: Host, at: string): Promise<boolean> {

@@ -65,7 +65,7 @@ describe('the web around them', () => {
     expect(await setSleep(admin, A, { idle_timeout: 'off' })).toEqual(settings)
   })
   it('a running sandbox made anew with other mounts gets its session, also when Docker refused them; an asleep one none', async () => {
-    expect(await removeMount(admin, A, 'running', '/data/')).toEqual([])
+    expect(await removeMount(admin, A, 'running', '/data/')).toEqual({ mounts: [], also: [] })
     expect(inside.setMounts).toHaveBeenCalledWith(A, 'running', [])
     inside.setMounts.mockRejectedValueOnce(new MountError('Docker refused it', 409))
     await expect(removeMount(admin, A, 'running', '/data')).rejects.toBeInstanceOf(MountError)

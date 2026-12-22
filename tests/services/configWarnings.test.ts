@@ -141,6 +141,8 @@ describe("refusedMountWarnings: sandboxes that have a folder with Purgatorium's 
     expect(w[0]).toContain('p9m-a')
     expect(w[0]).toContain('/srv holds /srv/p9m')
     expect(w[0]).toContain('Unmount it')
+    // True with DOCKER_RULES=report or off too, where docker-filter refuses nothing
+    expect(w[0]).toContain('with DOCKER_RULES=enforce (the default) docker-filter refuses to make the container anew')
     expect(refusedMountWarnings([], folders)).toEqual([])
   })
 })

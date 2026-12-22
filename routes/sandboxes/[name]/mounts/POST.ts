@@ -32,7 +32,7 @@ export const openapi = {
     401: { description: 'Unauthorized' },
     403: { description: 'Not the administrator' },
     404: { description: 'Sandbox not found' },
-    409: { description: 'HOST_MOUNT_ROOTS is not set, or Docker refused the mount (e.g. the host folder does not exist), or the sandbox is being backed up or restored: nothing changed' },
+    409: { description: 'HOST_MOUNT_ROOTS is not set, or Docker refused the mount (e.g. the host folder does not exist), or the sandbox is being backed up or restored: its mounts are as they were (error says so when its container could not be brought back and it is now in deep sleep)' },
   },
 }
 
@@ -43,5 +43,5 @@ export default audited('POST sandboxes/[name]/mounts', async (req: Request): Pro
   try { body = await req.json() } catch { return Response.json({ error: 'Body must be a JSON object' }, { status: 400 }) }
   const b = (body ?? {}) as { host?: unknown; target?: unknown; readonly?: unknown }
   addAuditDetail({ host: b.host, target: b.target, mode: b.readonly === true ? 'ro' : 'rw' })
-  return mountRoute(req, p, (name, status) => addMount(p, name, status, body))
+  return mountRoute(req, p, async (name, status) => ({ mounts: await addMount(p, name, status, body) }))
 })

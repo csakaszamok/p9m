@@ -15,7 +15,7 @@ export function dockerRulesWarning(env: NodeJS.ProcessEnv = process.env): string
 export function refusedMountWarnings(sandboxes: { name: string; mounts: HostMount[] }[], own: OwnFolder[]): string[] {
   return sandboxes.flatMap(({ name, mounts }) => mounts.flatMap(m => {
     const problem = ownFolderProblem(m.host, own)
-    return problem ? [`[security] WARNING: ${name} has a host folder on ${m.target} that is no longer allowed: ${problem}. It keeps it while its container stays, but docker-filter refuses to make the container anew (a wake from deep sleep, a newer image). Unmount it on the sandbox's Resources tab; its data stays.`] : []
+    return problem ? [`[security] WARNING: ${name} has a host folder on ${m.target} that is no longer allowed: ${problem}. It keeps it while its container stays; with DOCKER_RULES=enforce (the default) docker-filter refuses to make the container anew (a wake from deep sleep, a newer image). Unmount it on the sandbox's Resources tab; its data stays.`] : []
   }))
 }
 

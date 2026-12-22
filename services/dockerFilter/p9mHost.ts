@@ -192,7 +192,8 @@ export function dockerHost(o: HostOptions): Host {
       const answer = await get(`/containers/json?all=true&filters=${filters}`)
       // Nor is "none" kept from a list that failed
       if (answer.status !== 200 || !Array.isArray(answer.body)) throw new Error('docker-filter cannot list containers')
-      return ownFoldersOf(answer.body, await host.hostSandboxesDir(), host.backupFolder)
+      const info = await get('/info')
+      return ownFoldersOf(answer.body, await host.hostSandboxesDir(), host.backupFolder, info.status === 200 && isObj(info.body) ? info.body.DockerRootDir : null)
     }),
     backupFolder: backupFolderOf(o.env.BACKUP_REPOSITORY),
     backupSshDir: () => cached('backup', async () => {

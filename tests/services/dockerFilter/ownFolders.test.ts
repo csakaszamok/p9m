@@ -11,7 +11,7 @@ const stack = (dir = '/srv/p9m', labels: Record<string, string> = { ...PROJECT, 
   ] },
   { Labels: { ...labels, 'com.docker.compose.service': 'p9m' }, Mounts: [{ Destination: '/app/data', Source: `${dir}/data` }, { Destination: '/app/certs', Source: `${dir}/certs` }, { Destination: '/media', Source: '/srv/media' }] },
 ]
-const folders = (containers: unknown[] = stack(), sandboxes = '/srv/p9m/opt/sandboxes', repository: string | null = null) => ownFoldersOf(containers, sandboxes, repository)
+const folders = (containers: unknown[] = stack(), sandboxes = '/srv/p9m/opt/sandboxes', repository: string | null = null, dockerRoot: unknown = '/var/lib/docker') => ownFoldersOf(containers, sandboxes, repository, dockerRoot)
 const hit = (host: string, own = folders()) => ownFolderHit(host, own)?.path ?? null
 
 describe('ownFolders: a host folder that is, holds or is in one of Purgatorium\'s own', () => {
@@ -40,6 +40,29 @@ describe('ownFolders: a host folder that is, holds or is in one of Purgatorium\'
     const own = folders(stack('', { ...PROJECT, 'com.docker.compose.project.working_dir': '/' }), '/opt/sandboxes')
     expect(hit('/data', own)).toBe('/data')
     expect(hit('/srv/media', own)).toBeNull()
+  })
+  it('Docker Desktop: what holds every drive, under each of its names', () => {
+    const own = folders(stack('C:\\p9m'), 'C:/p9m/opt/sandboxes')
+    for (const p of ['/run/desktop/mnt/host', '/host_mnt', '/host_mnt/', '/mnt/host', '/mnt', '/mnt/host/c', '/mnt/host/c/P9M/data']) expect(hit(p, own), p).not.toBeNull()
+    expect(hit('/mnt/host/c/media', own)).toBeNull()
+    // On a Linux host /mnt is a folder like any other
+    for (const p of ['/mnt', '/mnt/host', '/host_mnt']) expect(hit(p), p).toBeNull()
+  })
+  it("Docker's volumes (Purgatorium's keys and sockets, every sandbox's data) and its socket, not the rest of its folder", () => {
+    const own = folders()
+    for (const p of ['/var', '/var/lib', '/var/lib/docker', '/var/lib/docker/volumes', '/var/lib/docker/volumes/p9m_p9m_certs/_data', '/run', '/run/docker.sock', '/var/run', '/var/run/docker.sock']) expect(hit(p, own), p).not.toBeNull()
+    for (const p of ['/var/lib/docker/p9m-test-mounts', '/var/lib/docker/shared', '/var/lib/media', '/run/media', '/var/run/media']) expect(hit(p, own), p).toBeNull()
+    expect(ownFolderProblem('/var/lib/docker', own)).toMatch(/^\/var\/lib\/docker holds \/var\/lib\/docker\/volumes \(Docker's volumes/)
+    expect(ownFolderProblem('/run', own)).toBe('/run holds /run/docker.sock (the Docker socket)')
+  })
+  it("a volume of the stack or a Docker socket kept elsewhere: by where its containers have them", () => {
+    const more = [...stack(), { Labels: { ...PROJECT, 'com.docker.compose.service': 'docker-filter' }, Mounts: [{ Type: 'bind', Destination: '/var/run/docker.sock', Source: '/fast/sock/docker.sock' }, { Type: 'volume', Destination: '/run/docker-filter/executor', Source: '/plugin/filter' }] }]
+    const own = folders(more, undefined, null, '/big/docker')
+    for (const p of ['/fast/sock', '/plugin', '/plugin/filter', '/big/docker', '/big/docker/volumes/x']) expect(hit(p, own), p).not.toBeNull()
+    expect(hit('/fast/media', own)).toBeNull()
+  })
+  it('Docker does not tell its folder: an error, not a shorter list', () => {
+    for (const root of [undefined, null, '', 7]) expect(() => ownFoldersOf(stack(), '/srv/p9m/opt/sandboxes', null, root)).toThrow('does not tell its folder')
   })
   it('says which folder, and what is in it', () => {
     expect(ownFolderProblem('/srv', folders())).toBe("/srv holds /srv/p9m (Purgatorium's own folder, with its .env, data and certificates)")

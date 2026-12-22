@@ -101,6 +101,23 @@ describe('/sandboxes/<name>/mounts', () => {
     }
   })
 
+  it('the others that go with it are named, in the answer and in the audit event', async () => {
+    const m = (host: string, target: string) => ({ host, target, readonly: false })
+    const file = `${dir}/p9m-a1/docker-compose.yml`
+    fs.writeFileSync(file, withMounts(fs.readFileSync(file, 'utf8'), [m('/srv/shared', '/mnt/s'), m('/data/projects', '/mnt/all'), m('/data/projects/p9m/data', '/mnt/d'), m('/data/projects/w', '/mnt/w')]))
+    const { cleanDetail } = await import('../../../services/audit/audited')
+    const context = await import('../../../services/audit/context')
+    const { ACTIONS } = await import('../../../services/audit/actions')
+    const detail: Record<string, unknown> = {}
+    const add = vi.spyOn(context, 'addAuditDetail').mockImplementation(d => { Object.assign(detail, d) })
+    try {
+      const res = await del(req('DELETE', 'p9m-a1', 'admin-secret', undefined, '?target=/mnt/s'))
+      expect(await res.json()).toEqual({ name: 'p9m-a1', mounts: [m('/data/projects/w', '/mnt/w')], also_removed: [m('/data/projects', '/mnt/all'), m('/data/projects/p9m/data', '/mnt/d')] })
+    } finally { add.mockRestore() }
+    const entry = ACTIONS['DELETE sandboxes/[name]/mounts'] as { detail: string[] }
+    expect(cleanDetail(detail, entry.detail)).toEqual({ target: '/mnt/s', also: '/mnt/all, /mnt/d' })
+  })
+
   it('the admin removes one by its target; an unknown target is a 404', async () => {
     await post(req('POST', 'p9m-a1', 'admin-secret', { host: '/srv/shared' }))
     await post(req('POST', 'p9m-a1', 'admin-secret', { host: '/data/projects/w' }))

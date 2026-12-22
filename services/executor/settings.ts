@@ -90,6 +90,8 @@ export interface MountDeps {
   mountOptions?: (host: string) => Promise<string[]>
   /** The host folders with Purgatorium's own files */
   ownFolders?: () => Promise<OwnFolder[]>
+  /** What the sandbox does now */
+  statusOf?: (name: string) => Promise<string>
 }
 
 const execFileAsync = promisify(execFile)
@@ -164,7 +166,7 @@ async function recreateSandbox(name: string, composePath: string, start: boolean
  * Writes these mounts into the compose file and recreates the sandbox container (the bind mounts are part of it):
  * started if it was running, else left stopped (asleep); in deep sleep it has none, so they apply when it wakes.
  * If Docker refuses (e.g. the host folder does not exist) the file goes back as it was, the container is recreated
- * from it, and the error says what Docker said.
+ * from it, and the error says what Docker said; also when that container could not be made either.
  */
 export async function setMounts(name: string, status: string, asked: HostMount[], deps: MountDeps = {}): Promise<HostMount[]> {
   const file = (deps.composePath ?? composePathOf)(name)
@@ -182,7 +184,10 @@ export async function setMounts(name: string, status: string, asked: HostMount[]
     await recreate(file, start)
   } catch (err) {
     fs.writeFileSync(file, before)
-    await recreate(file, start).catch(() => {})
+    try { await recreate(file, start) } catch (again) {
+      const now = await (deps.statusOf ?? statusOf)(name).catch(() => '')
+      throw new MountError(`Docker refused it: ${dockerWords(err)}. The mounts are as they were, but the sandbox's container could not be brought back: ${dockerWords(again)}.${now === 'deep_sleep' ? ' The sandbox is now in deep sleep: its data is there, start it once that is solved' : ''}`, 409)
+    }
     throw new MountError(`Docker refused it, nothing changed: ${dockerWords(err)}`, 409)
   }
   return mounts

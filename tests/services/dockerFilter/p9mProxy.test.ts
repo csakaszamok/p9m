@@ -795,7 +795,7 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
         return json(200, (projects[project] ?? []).map(Labels => ({ Id: 'x', Labels })))
       }
       if (url.pathname === '/info' && infoFails) return json(500, { message: 'x' })
-      if (url.pathname === '/info') return json(200, { Runtimes: { runc: { path: 'runc' }, 'sysbox-runc': { path: '/opt/sysbox/sysbox-runc' }, kata: { runtimeType: 'io.containerd.kata.v2' } } })
+      if (url.pathname === '/info') return json(200, { DockerRootDir: '/var/lib/docker', Runtimes: { runc: { path: 'runc' }, 'sysbox-runc': { path: '/opt/sysbox/sysbox-runc' }, kata: { runtimeType: 'io.containerd.kata.v2' } } })
       if (url.pathname === '/volumes/there') return json(200, { Name: 'there', Labels: { a: 'b' } })
       if (url.pathname === '/networks/there') return json(200, { Id: 'nid', Name: 'there', Labels: null })
       return json(404, { message: 'no such thing' })
@@ -876,7 +876,9 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     const host = dockerHost({ upstream: await hostDocker({ stack: [dir] }), env: { BACKUP_REPOSITORY: '/nas/backups', HOST_SANDBOXES_DIR: '/big/sandboxes' }, self: () => 'self' })
     listFails = true
     try { await expect(host.ownFolders()).rejects.toThrow('cannot list containers') } finally { listFails = false }
-    expect((await host.ownFolders()).map(f => f.path)).toEqual(['/big/sandboxes', '/nas/backups', '/srv/p9m'])
+    infoFails = true
+    try { await expect(host.ownFolders()).rejects.toThrow('does not tell its folder') } finally { infoFails = false }
+    expect((await host.ownFolders()).map(f => f.path)).toEqual(['/big/sandboxes', '/nas/backups', '/var/lib/docker/volumes', '/run/docker.sock', '/var/run/docker.sock', '/srv/p9m'])
   })
 
   it('HOST_SANDBOXES_DIR wins over the mount (Docker Desktop)', async () => {

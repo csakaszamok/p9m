@@ -105,7 +105,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST sandboxes/[name]/claude-code': { action: 'sandbox.claude_code.start', target: sandbox, detail: ['woke'] },
   'DELETE sandboxes/[name]/claude-login': { action: 'sandbox.claude_login.remove', target: sandbox },
   'POST sandboxes/[name]/mounts': { action: 'sandbox.mount.add', target: sandbox, detail: ['host', 'target', 'mode'] },
-  'DELETE sandboxes/[name]/mounts': { action: 'sandbox.mount.remove', target: sandbox, detail: ['target'] },
+  'DELETE sandboxes/[name]/mounts': { action: 'sandbox.mount.remove', target: sandbox, detail: ['target', 'also'] },
   'DELETE sandboxes/[name]/registry/[app]/[digest]': { action: 'sandbox.registry.delete', target: sandbox, detail: ['repository', 'digest'] },
   'GET sandboxes/[name]/compose': { action: 'sandbox.compose.read', target: sandbox },
   'GET sandboxes/[name]/logs': { action: 'sandbox.logs.open', target: sandbox },

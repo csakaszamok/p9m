@@ -208,6 +208,21 @@ describe('setMounts', () => {
     expect(recreate).toHaveBeenCalledTimes(2)
     expect(recreate).toHaveBeenLastCalledWith(f, true)
   })
+  it('neither the new container nor the old one can be made: says that the sandbox is in deep sleep, not that nothing changed', async () => {
+    const f = file(), before = fs.readFileSync(f, 'utf8')
+    const twice = () => vi.fn().mockRejectedValueOnce(new Error('first no')).mockRejectedValueOnce(new Error('second no'))
+    const set = (after: () => Promise<string>) => setMounts('p9m-shop', 'running', [m1], { composePath: () => f, recreate: twice(), ownFolders, statusOf: after }).catch((e: Error) => e)
+    const gone = await set(async () => 'deep_sleep')
+    expect(gone).toMatchObject({ status: 409, message: expect.stringMatching(/first no.*second no.*now in deep sleep/s) })
+    expect((gone as Error).message).not.toContain('nothing changed')
+    // Its container is there (it did not start), or Docker does not say
+    for (const after of [async () => 'exited', async () => { throw new Error('no Docker') }]) {
+      const m = (await set(after) as Error).message
+      expect(m).not.toMatch(/nothing changed|deep sleep/)
+      expect(m).toContain('second no')
+    }
+    expect(fs.readFileSync(f, 'utf8')).toBe(before)
+  })
   describe("a folder with Purgatorium's own files", () => {
     const own1 = { host: '/srv', target: '/mnt/srv', readonly: true }, own2 = { host: '/srv/p9m/data', target: '/mnt/data', readonly: false }
     /** Docker as docker-filter lets it be: a container with one of those mounts is not made */

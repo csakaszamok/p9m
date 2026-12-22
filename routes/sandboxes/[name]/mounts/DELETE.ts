@@ -12,12 +12,12 @@ export const openapi = {
   security: [{ bearerAuth: [] }],
   parameters: [{ name: 'target', in: 'query', required: true, description: 'The mount\'s path inside the sandbox, e.g. /mnt/team', schema: { type: 'string' } }],
   responses: {
-    200: { description: '{ name, mounts }: the sandbox\'s mounts after the change' },
+    200: { description: '{ name, mounts }: the sandbox\'s mounts after the change; also_removed: the others that went with it (only when there are any)' },
     400: { description: 'No target given' },
     401: { description: 'Unauthorized' },
     403: { description: 'Not the administrator' },
     404: { description: 'Sandbox not found, or no mount on that target' },
-    409: { description: 'Docker refused the change, or the sandbox is being backed up or restored: nothing changed' },
+    409: { description: 'Docker refused the change, or the sandbox is being backed up or restored: its mounts are as they were (error says so when its container could not be brought back and it is now in deep sleep)' },
   },
 }
 
@@ -27,5 +27,10 @@ export default audited('DELETE sandboxes/[name]/mounts', async (req: Request): P
   const target = new URL(req.url).searchParams.get('target')
   if (!target) return Response.json({ error: 'target is required: the mount\'s path inside the sandbox' }, { status: 400 })
   addAuditDetail({ target })
-  return mountRoute(req, p, (name, status) => removeMount(p, name, status, target))
+  return mountRoute(req, p, async (name, status) => {
+    const { mounts, also } = await removeMount(p, name, status, target)
+    if (!also.length) return { mounts }
+    addAuditDetail({ also: also.map(m => m.target).join(', ') })
+    return { mounts, also_removed: also }
+  })
 })

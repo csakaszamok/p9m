@@ -371,7 +371,7 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   }
   for folder in "$above" "$install" "$install/data" "$install/certs" "$sandboxes"; do
     out=$(as_p9m POST "/containers/create?name=p9m-$own_sandbox-dns" "$(with_folder "$folder")")
-    [ "$(status_of "$out")" = 403 ] && has "$out" "Purgatorium's own files" || fail "a mount of $folder was not refused for what is in it: ${out:0:300}"
+    [ "$(status_of "$out")" = 403 ] && has "$out" "Purgatorium's or Docker's own files" || fail "a mount of $folder was not refused for what is in it: ${out:0:300}"
     pass "Purgatorium: a mount of $folder is refused, with the reason"
   done
   out=$(as_p9m POST "/containers/create?name=p9m-$own_sandbox-dns" "$(with_folder "$beside_dir-none")")
@@ -389,6 +389,36 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   code=$(own_api -o "$own_work/body" -w '%{http_code}' -X DELETE "$mounts?target=/mnt/x")
   [ "$code" = 200 ] || fail "the folder is not unmounted: $code $(head -c 300 "$own_work/body")"
   pass "the API mounts and unmounts a folder beside Purgatorium's, and refuses its own"
+
+  # A mount an older release left. The executor refuses to add one whatever DOCKER_RULES says, so it is written into the
+  # sandbox's compose file as that release did, and the container made from it while the filter checks nothing
+  rules_are() { # rules_are <DOCKER_RULES>
+    { cat "$own_work/env8b"; echo "DOCKER_RULES=$1"; } > .env
+    docker compose up -d --wait docker-filter p9m-executor p9m > "$own_work/up" 2>&1 \
+      || { cat "$own_work/up"; docker compose logs --no-color --tail=50 docker-filter p9m-executor p9m; fail "the stack did not come back healthy with DOCKER_RULES=$1"; }
+  }
+  grep -v '^DOCKER_RULES=' .env > "$own_work/env8b"
+  own_url="${P9M_API:-http://localhost:8081}/sandboxes/p9m-$own_sandbox"
+  docker exec "p9m-$own_sandbox" sh -c 'echo kept > /home/p9m-kept' || fail "cannot write into the sandbox"
+  rules_are off
+  docker compose exec -T -e NAME="p9m-$own_sandbox" -e FOLDER="$above" p9m-executor node_modules/.bin/tsx -e "(async () => {
+    const fs = await import('fs'), { withMounts } = await import('./services/hostMounts'), { composeUpService } = await import('./services/compose'), { composePathOf } = await import('./services/sleepSettings')
+    const file = composePathOf(process.env.NAME)
+    fs.writeFileSync(file, withMounts(fs.readFileSync(file, 'utf8'), [{ host: process.env.FOLDER, target: '/mnt/old', readonly: true }]))
+    await composeUpService(file, 'sandbox', true)
+  })().catch(e => { console.error(e instanceof Error ? e.message : e); process.exit(1) })" || fail "the sandbox could not be given the mount of an older release"
+  has "$(docker inspect --format '{{range .Mounts}}{{.Source}} {{end}}' "p9m-$own_sandbox") " "$above " || fail "the sandbox does not have the mount of an older release"
+  rules_are enforce
+  code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "$own_url/deep-sleep")
+  [ "$code" = 200 ] || fail "no deep sleep with the mount of an older release: $code $(head -c 300 "$own_work/body")"
+  code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "$own_url/start" -d '{}')
+  [ "$code" != 200 ] && has "$(cat "$own_work/body")" "unmount it" || fail "a sandbox with such a mount was made anew, or the error does not say what to do: $code $(head -c 600 "$own_work/body")"
+  code=$(own_api -o "$own_work/body" -w '%{http_code}' -X DELETE "$mounts?target=/mnt/old")
+  [ "$code" = 200 ] || fail "the mount of an older release cannot be taken away: $code $(head -c 300 "$own_work/body")"
+  code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "$own_url/start" -d '{}')
+  [ "$code" = 200 ] || fail "the sandbox does not start once it is unmounted: $code $(head -c 600 "$own_work/body")"
+  [ "$(docker exec "p9m-$own_sandbox" cat /home/p9m-kept)" = kept ] || fail "the sandbox came back without its data"
+  pass "a mount an older release left: made anew it is refused with what to do, unmounted the sandbox is back with its data"
   trap - EXIT
   own_back || fail "the stack could not be put back"
   pass "a runtime of one's own, added as the docs say: a sandbox runs on its image, the filter refused nothing"

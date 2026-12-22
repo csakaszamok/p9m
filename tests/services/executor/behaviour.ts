@@ -79,7 +79,7 @@ export function fakeHost() {
         ownerOf: n => boxes.get(n)?.owner ?? null,
         allowedRuntimes: () => ['sysbox'], templates: () => ['starter'],
         hostLimits: async () => ({ cpus: 8, memory: 2 ** 34 }), userMax: () => ({ cpus: 4, memory: 2 ** 33 }),
-        mountRoots: () => [], realpath: p => p,
+        mountRoots: () => [],
       })
     },
   }

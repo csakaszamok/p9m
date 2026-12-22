@@ -1,4 +1,3 @@
-import fs from 'node:fs'
 import { canAccess } from '../canAccess'
 import type { HostMount } from '../hostMounts'
 import type { Principal } from '../principal'
@@ -28,8 +27,6 @@ export interface CheckDeps {
   userMax(): Limits
   /** HOST_MOUNT_ROOTS */
   mountRoots(): string[]
-  /** The folder with every link in it followed, where the executor sees the host's files; throws when it is not there */
-  realpath(p: string): string
   /** The host folders the sandbox has mounted now */
   mountsNow(name: string): HostMount[]
 }
@@ -177,7 +174,6 @@ async function defaults(inner: Executor): Promise<CheckDeps> {
     hostLimits: async () => (await inner.call(summary, 'host.info', { want: ['resources'] })).resources!,
     userMax: () => resourceDefaults().ceiling,
     mountRoots: () => hostMountRoots(),
-    realpath: p => fs.realpathSync(p),
     mountsNow: name => mountsOf(name),
   }
 }
@@ -218,12 +214,8 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
     for (const [i, m] of args.mounts.entries()) {
       // One it has gives nothing new: another can be taken away beside it, also with other roots since
       if (has.some(sameMount(m))) continue
-      let real: string | null = null
-      try { real = deps.realpath(m.host) } catch (err) {
-        // Not in the executor's own container, which has none of the host's folders: Docker says whether it is there
-        if ((err as NodeJS.ErrnoException).code === 'ENOENT') real = m.host
-      }
-      if (cleanPath(m.host) !== m.host || !underRoot(m.host, roots) || real !== m.host) throw refused(`mounts[${i}].host: not a folder that may be mounted`)
+      // As text: the executor has none of the host's folders. Docker says whether it is there
+      if (cleanPath(m.host) !== m.host || !underRoot(m.host, roots)) throw refused(`mounts[${i}].host: not a folder that may be mounted`)
       if (cleanPath(m.target) !== m.target) throw refused(`mounts[${i}].target: not a path that may be used`)
     }
   }
