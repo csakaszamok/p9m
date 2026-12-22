@@ -3,6 +3,7 @@
 # exactly that one and carries it in its label dev.p9m.claude-code.version, which the next run compares with.
 # Each is tagged latest and cc-<Claude Code version>, so a build can be pinned. By hand from the Actions tab, force
 # builds even when the version did not change (an ECC or Dockerfile change).
+# Both are signed before they get their tags, with their SBOM and provenance in the image (scripts/sign-release.sh).
 # The claude-code-ssh image is not here: its Claude Code comes from its digest-pinned base, and Purgatorium pulls it by
 # its own minor release (services/claudeCode.ts), so release.yml builds it.
 name: Claude Code images
@@ -20,6 +21,8 @@ on:
 permissions:
   contents: read
   packages: write
+  # Who the signatures are from: this workflow's identity at GitHub
+  id-token: write
 
 concurrency:
   group: claude-code-images
@@ -30,10 +33,21 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}
+      # As in release.yml
+      SBOM: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+      PROVENANCE: mode=max,version=v1,builder-id=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
       MINIMAL: ghcr.io/${{ github.repository_owner }}/p9m-claude-code-minimal
       ECC: ghcr.io/${{ github.repository_owner }}/p9m-claude-code-ecc
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The SBOM scanner is on Docker Hub: logged in, its pull limit is far higher
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -74,10 +88,9 @@ jobs:
         with:
           context: images/claude-code-minimal
           build-args: CLAUDE_CODE_VERSION=${{ steps.version.outputs.new }}
-          push: true
-          tags: |
-            ${{ env.MINIMAL }}:latest
-            ${{ env.MINIMAL }}:cc-${{ steps.version.outputs.new }}
+          outputs: type=image,name=${{ env.MINIMAL }},push-by-digest=true,name-canonical=true,push=true
+          sbom: ${{ env.SBOM }}
+          provenance: ${{ env.PROVENANCE }}
           # The package stays tied to the repository
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
       # On the minimal image just built, by its digest
@@ -87,19 +100,25 @@ jobs:
         with:
           context: images/claude-code-ecc
           build-args: BASE=${{ env.MINIMAL }}@${{ steps.minimal.outputs.digest }}
-          push: true
-          tags: |
-            ${{ env.ECC }}:latest
-            ${{ env.ECC }}:cc-${{ steps.version.outputs.new }}
+          outputs: type=image,name=${{ env.ECC }},push-by-digest=true,name-canonical=true,push=true
+          sbom: ${{ env.SBOM }}
+          provenance: ${{ env.PROVENANCE }}
           # The package stays tied to the repository
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
 
-      - if: steps.version.outputs.build == 'true'
+      - name: Sign both, then tag them
+        if: steps.version.outputs.build == 'true'
         env:
           NEW: ${{ steps.version.outputs.new }}
           MINIMAL_DIGEST: ${{ steps.minimal.outputs.digest }}
           ECC_DIGEST: ${{ steps.ecc.outputs.digest }}
         run: |
+          sign() { bash scripts/sign-release.sh "$@"; }
+          sign image "$MINIMAL" "$MINIMAL_DIGEST"
+          sign image "$ECC" "$ECC_DIGEST"
+          # latest last: the next run takes the minimal image's for "built already"
+          sign tag "$ECC" "$ECC_DIGEST" "$ECC:cc-$NEW" "$ECC:latest"
+          sign tag "$MINIMAL" "$MINIMAL_DIGEST" "$MINIMAL:cc-$NEW" "$MINIMAL:latest"
           {
             echo
             echo "| Image | Tags | Digest |"
