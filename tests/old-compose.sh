@@ -4,7 +4,8 @@
 #   - p9m stops with a sentence that says what to do, as its log's last line, and starts again no more than once a minute;
 #   - nothing in data/ is written meanwhile, and no Docker work is done by the web;
 #   - docker-filter is healthy (else compose would start neither Traefik and Sablier nor p9m), Traefik and Sablier run;
-#   - a running sandbox keeps running, its containers neither restarted nor made anew;
+#   - a running sandbox with a Sablier session keeps running until that ends, its containers neither restarted nor made
+#     anew by the change of files (which restarts Sablier: at its start it stops what it has no session for);
 #   - check-host.sh names the file as insecure;
 #   - with this checkout's compose files again Purgatorium starts, with the same data and the same sandbox.
 # The stack is put back with this checkout's compose files at the end, also when a check fails.
@@ -46,6 +47,10 @@ status() { curl -s -m 30 -H "$A" "$P9M_API/sandboxes/$FULL" | grep -o '"status":
 wait_status() { for _ in $(seq 1 "$2"); do [ "$(status)" = "$1" ] && return 0; sleep 2; done; return 1; }
 # The sandbox's containers: id, since when, running or not. The same line later: neither restarted nor made anew
 containers() { docker ps -aq --no-trunc --filter "label=com.docker.compose.project=$FULL" | sort | xargs -r docker inspect --format '{{.Id}} {{.State.StartedAt}} {{.State.Status}}'; }
+# The containers of the sandbox that have a Sablier session, one a line (as tests/partial-session.sh)
+sessions() {
+  docker compose exec -T p9m node -e 'fetch("http://sablier:10000/metrics").then(r=>r.text()).then(t=>console.log(t.split("\n").filter(l=>l.startsWith("sablier_session_expires_at")&&l.includes(`group="${process.argv[1]}"`)).map(l=>/instance="([^"]*)"/.exec(l)[1]).join("\n")))' "$FULL" 2>/dev/null | sort || true
+}
 weblog() { old logs --no-color --no-log-prefix --since "$since" p9m 2>/dev/null; }
 said() { weblog | grep -cF "$SENTENCE" || true; }
 
@@ -77,12 +82,19 @@ docker tag "$image" ghcr.io/csakaszamok/p9m:under-test
 pass "the image under test ($image) is ghcr.io/csakaszamok/p9m:under-test, for the compose file of $OLD_TAG"
 trap cleanup EXIT
 
-code=$(api -X POST "$P9M_API/sandboxes" -d "{\"name\":\"$NAME\"}")
+code=$(api -X POST "$P9M_API/sandboxes" -d "{\"name\":\"$NAME\",\"idle_timeout\":\"2h\"}")
 case "$code" in 2*) ;; *) fail "POST /sandboxes: $code $(head -c 300 "$work/body")";; esac
 wait_status running 90 || fail "$FULL is not running: $(status)"
+# As on a server in use: the create answers before Purgatorium could open the session, which needs the sandbox's router.
+# Without one for each container, Sablier would stop the sandbox when the old file restarts it
+for _ in $(seq 1 90); do
+  names=$(docker ps -a --filter "label=com.docker.compose.project=$FULL" --format '{{.Names}}' | sort); have=$(sessions)
+  [ -n "$names" ] && [ "$have" = "$names" ] && break
+  sleep 2
+done
+[ -n "$names" ] && [ "$have" = "$names" ] || fail "Sablier has no session for every container of $FULL after 3 minutes: has '$(tr '\n' ' ' <<<"$have")', wanted '$(tr '\n' ' ' <<<"$names")'"
 before=$(containers)
-[ -n "$before" ] || fail "no containers of $FULL"
-pass "a sandbox runs ($(wc -l <<<"$before") containers)"
+pass "a sandbox runs ($(wc -l <<<"$before") containers), each with a Sablier session"
 
 # ── The old file ─────────────────────────────────────────────────────────────
 # The executor's container is not in the old file: taken away. Not --wait: p9m is not to come up
@@ -118,8 +130,8 @@ pass "p9m stopped and started again, $n times in all, $lines lines in its log"
 written=$(sudo find data -type f -newermt "$started")
 [ -z "$written" ] || fail "written in data/ although p9m refused to start: $written"
 pass "nothing in data/ was written"
-[ "$(containers)" = "$before" ] || { echo "before:"; echo "$before"; echo "now:"; containers; fail "the running sandbox's containers changed"; }
-pass "the sandbox runs on, its containers untouched"
+[ "$(containers)" = "$before" ] || { echo "before:"; echo "$before"; echo "now:"; containers; old logs --no-color --no-log-prefix --since "$since" sablier 2>/dev/null | grep -F "$FULL" | tail -10; fail "the running sandbox's containers changed"; }
+pass "the sandbox runs on in its session, its containers untouched"
 
 # ── check-host.sh ────────────────────────────────────────────────────────────
 out=$(sudo -E bash check-host.sh 2>&1 || true)
