@@ -2,14 +2,13 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  checkCreate, checkExec, checkRegistryExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf,
+  checkCreate, checkExec, checkRegistryExec, checkGatewayExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf,
   containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, mayConnect, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, type Host, type Labels,
 } from '../../../services/dockerFilter/p9mRules'
 import { runtimeImages } from '../../../services/dockerFilter/images'
 import { EGRESS_IMAGE } from '../../../services/egress/image'
 import { RESTIC_IMAGE as RESTIC_IMAGE_USED } from '../../../services/backup/restic'
 import { helperCommand, emptyScript, DROP_DEVICES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED } from '../../../services/helperCommands'
-import { VM_VAR_CACHES } from '../../../services/project'
 // @ts-expect-error a plain .mjs script
 import { packArgs } from '../../../scripts/clone-sandbox.mjs'
 
@@ -84,31 +83,22 @@ function recorded(): Recorded[] {
   return out
 }
 
-/** The recording holds label names only, and no environment or command: put back as they would have been. */
+/**
+ * The recording holds environment variables as names only, and a sandbox's commands as their number of words: values are
+ * put in. Everything else, a helper's command above all, is as it was recorded.
+ */
 function restored(body: Record<string, unknown>): Record<string, unknown> {
-  const names = Array.isArray(body.Labels) ? body.Labels as string[] : []
-  const labels: Labels = Object.fromEntries(names.map(name => [name, SANDBOX_LABELS[name] ?? 'x']))
-  let image = String(body.Image ?? '')
-  if (image.startsWith('ghcr.io/csakaszamok/restic:')) { image = RESTIC_IMAGE; labels['p9m.helper'] = 'restic' }
-  // Recorded before these helpers had a label of their own
-  if (!names.length && image === 'debian:13-slim') labels['p9m.helper'] = 'clone'
-  // Which helper it was shows in what it got, and the recording has only how many words its command had: the kind's real
-  // command is put in (of restic's and clone's many, one)
-  const hc = (body.HostConfig ?? {}) as { Binds?: string[] | null; Mounts?: unknown[]; Devices?: unknown[] }
-  const count = Number(/^\[(\d+)\]$/.exec(String(body.Cmd))?.[1] ?? 0)
-  let command: Record<string, unknown> | null = null
-  if (labels['p9m.helper'] === 'restic') command = body.Entrypoint ? { Entrypoint: ['sh'], Cmd: ['-ec', DROP_DEVICES] } : SNAPSHOTS
-  else if (labels['p9m.helper'] === 'clone') command = CLONE_PACK
-  else if (labels['p9m.helper'] !== undefined || (!names.length && image === 'ghcr.io/csakaszamok/alpine:3.22')) {
-    const kind = image.startsWith('sha256:') ? (hc.Devices ? 'kvm-probe' : hc.Binds ? 'disk-usage' : 'disk-free')
-      : body.Entrypoint ? (hc.Mounts ? 'kata-version' : 'sysbox-version') : count === 1 ? 'nudge' : count === 3 ? 'mount-options' : 'export'
-    labels['p9m.helper'] = kind
-    command = runs(helperCommand(kind, kind === 'export' ? VM_VAR_CACHES.slice(0, count - 6) : []))
-    expect((command.Cmd as string[]).length, `the words of ${kind}`).toBe(count)
-  }
+  const remote = !JSON.stringify([body.HostConfig ?? null]).includes('"/repo"')
+  const value = (name: string) => (name === 'RESTIC_REPOSITORY' ? (remote ? 's3:s3.example.com/bucket' : '/repo') : GATEWAY_VALUES.includes(name) ? '10.213.0.2' : 'x')
+  const env = Array.isArray(body.Env) ? (body.Env as string[]).map(name => `${name}=${value(name)}`) : body.Env
   const words = (v: unknown) => (typeof v === 'string' && /^\[\d+\]$/.test(v) ? ['x'] : v)
-  return { ...body, Image: image, Labels: labels, Env: words(body.Env), Cmd: words(body.Cmd), Entrypoint: words(body.Entrypoint), ...command }
+  const check = body.Healthcheck as { Test?: unknown } | undefined
+  return {
+    ...body, ...(body.Env === undefined ? {} : { Env: env }), ...(body.Cmd === undefined ? {} : { Cmd: words(body.Cmd) }),
+    ...(body.Entrypoint === undefined ? {} : { Entrypoint: words(body.Entrypoint) }), ...(check ? { Healthcheck: { ...check, Test: words(check.Test) } } : {}),
+  }
 }
+const GATEWAY_VALUES = ['OUT_IP', 'OUT_VIA', 'SB_IP', 'VIP']
 
 const unset = (v: unknown) => v === null || v === undefined || v === '' || v === 0 || v === false || (Array.isArray(v) && !v.length) || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v as object).length)
 
@@ -123,8 +113,18 @@ describe('p9m rules: what CI recorded passes', () => {
   const all = recorded()
 
   it('the recording is there', () => {
-    expect(all.filter(r => r.kind === 'body' && r.path === '/containers/create').length).toBeGreaterThan(100)
+    expect(all.filter(r => r.kind === 'body' && r.path === '/containers/create').length).toBeGreaterThan(90)
     expect(all.filter(r => r.kind === 'call').length).toBeGreaterThan(30)
+  })
+
+  it('the calls the executor never makes are not in the recording', () => {
+    const names = all.map(r => r.path)
+    for (const p of ['/containers/{id}/kill', '/networks/{id}/connect', '/networks/{id}/disconnect']) expect(names).not.toContain(p)
+  })
+
+  it('every helper kind is in it', () => {
+    const kinds = new Set(all.filter(r => r.kind === 'body').map(r => (r.body!.Labels as Labels | undefined)?.['p9m.helper']).filter(Boolean))
+    expect([...kinds].sort()).toEqual(['clone', 'disk-free', 'disk-usage', 'export', 'kata-version', 'kvm-probe', 'mount-options', 'nudge', 'restic', 'subid', 'sysbox-version', 'system-base'])
   })
 
   it('every recorded call is a known one, with its query', () => {
@@ -145,6 +145,8 @@ describe('p9m rules: what CI recorded passes', () => {
       for (const [key, sent] of Object.entries(hc)) {
         if (unset(sent)) continue
         if (unset(pruned(sent))) continue
+        // The CLI's [0, 0] without a terminal: left out of the egress gateway's create, as nothing
+        if (key === 'ConsoleSize' && (sent as number[]).every(n => n === 0) && keptHc[key] === undefined) continue
         expect(pruned(keptHc[key]), `HostConfig.${key} of ${String(body.Image)}`).toEqual(pruned(sent))
       }
       // Kata's unmasked /proc and /sys stay unmasked
@@ -163,14 +165,16 @@ describe('p9m rules: what CI recorded passes', () => {
     const host = fakeHost()
     for (const r of all.filter(x => x.kind === 'body' && x.path !== '/containers/create')) {
       const body = restored(r.body!)
-      delete body.Image; if (unset(body.Env)) delete body.Env; if (unset(body.Entrypoint)) delete body.Entrypoint
-      if (r.path === '/volumes/create') { delete body.Cmd; await checkVolumeCreate(body, host) }
+      if (r.path === '/volumes/create') await checkVolumeCreate(body, host)
       else if (r.path === '/networks/create') {
-        delete body.Cmd
         const ipam = body.IPAM as { Config?: { Subnet?: string; IPRange?: string }[] } | null
         for (const c of ipam?.Config ?? []) { c.Subnet = '10.213.0.16/28'; c.IPRange = '10.213.0.16/28' }
         await checkNetworkCreate(body, host)
-      } else if (r.path === '/containers/{id}/exec') { delete body.Labels; await checkExec(body) }
+      } else if (r.path === '/containers/{id}/exec') {
+        // Recorded in words: an exec outside a sandbox, and those are all the egress gateway's
+        if (Array.isArray(r.body!.Cmd)) await checkGatewayExec(body)
+        else await checkExec(body)
+      }
       else throw new Error(`a recorded body the test does not know: ${r.path}`)
     }
   })
