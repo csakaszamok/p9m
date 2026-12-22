@@ -128,6 +128,33 @@ describe('more calls than go at once', () => {
   }, 30_000)
 })
 
+describe('downloads', () => {
+  const file = () => ({ kind: 'file' as const, size: 2, body: (async function* () { yield Buffer.from('ok') })() })
+  it('have a limit of their own, each until its bytes are read or given up: they hold up no other call', async () => {
+    const { exec, inner } = await setup({ download: vi.fn(async () => file()) })
+    const open = await signedIn(() => Promise.all(Array.from({ length: 64 }, () => exec.download(ANN, 'p9m-a', '/root/x'))))
+    let more = 0
+    const waits = [1, 2].map(() => signedIn(() => exec.download(ANN, 'p9m-a', '/root/x')).then(d => { more++; return d }))
+    expect(await signedIn(() => exec.call(ANN, 'sandbox.stop', { name: 'p9m-a' }))).toEqual({ ok: 1 })
+    expect(more).toBe(0)
+    expect(inner.download).toHaveBeenCalledTimes(64)
+    // Read to its end
+    for await (const c of open[0].body) expect(String(c)).toBe('ok')
+    await vi.waitFor(() => expect(more).toBe(1))
+    // Given up
+    ;(open[1].body as unknown as { destroy(): void }).destroy()
+    await vi.waitFor(() => expect(more).toBe(2))
+    for (const d of [...open.slice(2), ...await Promise.all(waits)]) (d.body as unknown as { destroy(): void }).destroy()
+  }, 30_000)
+  it('one that is refused gives its place back', async () => {
+    const { exec } = await setup({ download: vi.fn(async () => { throw new ExecutorError(404, 'no such file') }) })
+    for (let i = 0; i < 3; i++) {
+      const all = await signedIn(() => Promise.allSettled(Array.from({ length: 40 }, () => exec.download(ANN, 'p9m-a', '/root/x'))))
+      expect(all.every(r => r.status === 'rejected' && r.reason.status === 404)).toBe(true)
+    }
+  }, 30_000)
+})
+
 describe('long work', () => {
   it('a create that takes 5 minutes, then keys changed meanwhile: setAuthorizedKeys carries a proof made after the create', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })

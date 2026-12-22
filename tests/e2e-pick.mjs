@@ -13,6 +13,8 @@ const OWN = [
   [/^services\/backup\//, 'backup.sh'],
   // restore-backups.mjs makes the sandboxes through it
   [/^scripts\/(web-call|restore-backups)\.mjs$/, 'backup.sh'],
+  // A copy goes through the scripts' socket, each step with a proof of its own
+  [/^services\/scriptSocket\.ts$|^services\/login\/(context|server)\.ts$|^scripts\/(web-call|clone-sandbox)\.mjs$/, 'clone-sandbox.sh'],
   [/^services\/audit\//, 'audit.sh'],
   [/^seccomp\//, 'seccomp.sh'],
   [/^services\/dockerFilter\//, 'docker-filter.sh'],

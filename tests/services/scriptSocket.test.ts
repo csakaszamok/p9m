@@ -12,7 +12,7 @@ import { executor, setExecutorForTests } from '../../services/executor/index'
 import type { Executor } from '../../services/executor/ops'
 import { startExecutorServer } from '../../services/executor/server'
 import { answerWith } from '../../services/webAnswer'
-import { askedFor, proofFor, takeProof, withLogin } from '../../services/login/context'
+import { askedFor, askedWith, proofFor, takeProof, withLogin } from '../../services/login/context'
 import { login, proverForTests, setLoginForTests } from '../../services/login/index'
 import { getPrincipal, requirePrincipal } from '../../services/principal'
 import { scriptAllowed, startScriptSocket } from '../../services/scriptSocket'
@@ -55,7 +55,7 @@ async function stack(o: { proof?: () => string; call?: (op: string) => Promise<u
   const socket = testSocket()
   const server = await startScriptSocket(async (req, res, _internal, script) => {
     takeProof(req)
-    await withLogin(script === undefined ? askedFor(req.url!, req) : { scriptProof: script }, () =>
+    await withLogin(askedWith(req.url!, req, script), () =>
       answerWith(req, res, { log: ['[test]'], body: String }, async () => ({ response: await route(new Request(`http://localhost${req.url}`, { method: req.method, headers: req.headers as Record<string, string> })) })))
   }, { path: socket, log: () => {} })
   closers.push(() => new Promise(r => { server!.close(r); server!.closeAllConnections() }))
@@ -198,6 +198,8 @@ describe('x-p9m-proof on every other listener', () => {
     expect([...src.matchAll(/createServer\((.*)/g)].map(m => m[1])).toEqual([
       expect.stringMatching(/^\(req, res\) => handle\(req, res, false\)\)/), expect.stringMatching(/^\(req, res\) => handle\(req, res, true\)\)/)])
     expect(src).toMatch(/startScriptSocket\(handle\)/)
+    // Who is asking: as the stack above has it
+    expect(src.match(/withLogin\(.*/g)).toEqual(['withLogin(askedWith(path, req, scriptProof), () => answer(req, res, path));'])
     // The header's name: nowhere else in the web
     const files = new Set(importGraph(['server.ts', 'routes/**'], { cut: ['services/executor/**'] }).flatMap(e => [e.from, e.to ?? '']).filter(f => f.endsWith('.ts')))
     expect([...files].filter(f => /x-p9m-proof/i.test(fs.readFileSync(path.join(ROOT, f), 'utf8'))).sort()).toEqual(['services/login/context.ts'])

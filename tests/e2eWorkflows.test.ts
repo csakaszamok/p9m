@@ -108,9 +108,12 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     expect(runs('tests/archive.sh')).toEqual(['sysbox.yml archive.sh', 'sysbox.yml egress.sh'])
     expect(runs('tests/egress-load.sh')).toEqual(['sysbox.yml egress.sh'])
   })
+  it("the admin scripts' way to the web, and the copy itself: a copy is made", () => {
+    for (const f of ['services/scriptSocket.ts', 'services/login/context.ts', 'services/login/server.ts', 'scripts/web-call.mjs', 'scripts/clone-sandbox.mjs']) expect(runs(f), f).toContain('sysbox.yml clone-sandbox.sh')
+  })
   it('names only scripts the workflow can run alone', () => {
     const files = fs.readdirSync(path.join(root, 'tests')).map(f => `tests/${f}`)
-    const own = ['services/backup/x.ts', 'services/audit/x.ts', 'seccomp/x.json', 'services/dockerFilter/x.ts', 'services/lock.ts', 'services/imageMigration.ts', 'templates/claude-code/x', 'services/qemuHost.ts', 'services/kataVersion.ts']
+    const own = ['services/backup/x.ts', 'services/audit/x.ts', 'seccomp/x.json', 'services/dockerFilter/x.ts', 'services/lock.ts', 'services/imageMigration.ts', 'templates/claude-code/x', 'services/qemuHost.ts', 'services/kataVersion.ts', 'scripts/clone-sandbox.mjs']
     for (const [w, s] of pick([...files, ...own], on)) expect(scriptsIn(text(w)).has(s), `${w} ${s}`).toBe(true)
   })
   it('the web runs without root only: no workflow sets who it runs as; its own checks run when that changes', () => {

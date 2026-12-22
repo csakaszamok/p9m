@@ -86,6 +86,11 @@ export function askedFor(path: string, req: IncomingMessage): Asked {
   return NOBODY_ASKS.test(path) || internalOnly(path) ? {} : askedOf(req)
 }
 
+/** Who asks, for server.ts: with the script socket's proof ('' too: a script without one) nothing else of the request counts */
+export function askedWith(path: string, req: IncomingMessage, scriptProof: string | undefined): Asked {
+  return scriptProof === undefined ? askedFor(path, req) : { scriptProof }
+}
+
 /** The credential as text, to tell whether two are the same; null: none */
 function keyOf(a: Asked): string | null {
   if (isBearer(a.authorization)) return `token ${a.authorization.slice(7).trim()}`

@@ -1,7 +1,7 @@
 import http from 'node:http'
 import { addAuditDetail, auditContext } from '../audit/context'
 import { concurrency } from '../concurrency'
-import type { Duplex } from 'node:stream'
+import { finished, type Duplex } from 'node:stream'
 import { LoginDownError } from '../login/client'
 import { proofFor } from '../login/context'
 import type { Principal } from '../principal'
@@ -30,7 +30,7 @@ export interface SocketExecutorOptions {
 /** How long a list is answered from the client's cache, per caller (each wake request lists) */
 export const LIST_CACHE_MS = 1000
 
-/** Calls under way at once, of the users and of the system tasks each: a user's long work holds up no wake */
+/** Calls under way at once, of the users, of the system tasks and downloads each: a user's long work holds up no wake, a slow reader no other call */
 const AT_ONCE = 64
 
 class Unreadable extends Error {}
@@ -59,7 +59,7 @@ const ofItsRequest = (err: unknown): boolean => err instanceof LoginDownError ||
 export function createSocketExecutor(o: SocketExecutorOptions): Executor {
   // Without a limit: a call waits for its turn before its proof is asked for, never after, with a proof that gets old
   const agent = new http.Agent({ keepAlive: true, maxFreeSockets: AT_ONCE })
-  const users = concurrency(AT_ONCE), system = concurrency(AT_ONCE)
+  const users = concurrency(AT_ONCE), system = concurrency(AT_ONCE), downloads = concurrency(AT_ONCE)
   const lists = new Map<string, { at: number; answer: Promise<unknown> }>()
   const detail = o.onAuditDetail ?? addAuditDetail
   const proofOf = o.proofFor ?? proofFor
@@ -162,12 +162,19 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
     }))
   }
 
+  /** Its place is taken until its bytes were read, or its reader went away */
   async function download(caller: Caller, name: string, path: string): Promise<Download> {
     lists.clear()
-    const res = await as(caller, async who => {
-      const r = await post('/v1/files.download', headers(who, null, { 'content-type': 'application/json' }), JSON.stringify({ name, path }))
-      if (r.statusCode !== 200) throw await errorOf(r)
-      return r
+    const res = await new Promise<http.IncomingMessage>((resolve, reject) => {
+      downloads(async () => {
+        const r = await inTurn(caller, async who => {
+          const r = await post('/v1/files.download', headers(who, null, { 'content-type': 'application/json' }), JSON.stringify({ name, path }))
+          if (r.statusCode !== 200) throw await errorOf(r)
+          return r
+        })
+        resolve(r)
+        await new Promise<void>(over => { finished(r, () => over()) })
+      }).catch(reject)
     })
     const kind = res.headers['x-p9m-file-kind'] === 'dir' ? 'dir' : 'file'
     const size = Number(res.headers['x-p9m-file-size'])
