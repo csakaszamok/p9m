@@ -168,7 +168,8 @@ else
 fi
 
 # ioctl: only what a program asks of its terminal or a descriptor
-both_ways "an ioctl request that is not a terminal's (FIGETBSZ)" 'python3 /ask.py block-size /etc'
+# A file Docker binds in from its own folder: the container's overlay has no block size to tell (EINVAL)
+both_ways "an ioctl request that is not a terminal's (FIGETBSZ)" 'python3 /ask.py block-size /etc/hosts'
 both_ways "typing into the container's own terminal (TIOCSTI)" 'python3 /ask.py type /dev/tty' -t
 run --rm -t --cap-add SYS_ADMIN "${PROFILE[@]}" "$TOOLS" stty size >/dev/null || fail "a terminal's ioctl request is refused with the helpers' profile"
 pass "the helpers' profile: a terminal's ioctl request (TIOCGWINSZ) works"
