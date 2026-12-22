@@ -43,8 +43,8 @@ jobs:
         # clh is the supported hypervisor; qemu is the fallback install-kata.sh offers
         hypervisor: [clh, qemu]
         # Four jobs, each on its own runner with its own stack, the scripts spread by how long each took there (no job
-        # holds two of the long ones); one job when inputs.only names a script. backup.sh stays last in its job (it
-        # turns backups on and changes .env)
+        # holds two of the long ones; egress.sh is in two, a part in each); one job when inputs.only names a script.
+        # backup.sh stays last in its job (it turns backups on and changes .env)
         shard: ${{ inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -228,11 +228,13 @@ jobs:
         run: bash tests/sleep-prune.sh
 
       # Its sandboxes go out only through their gateways; it stops and starts Purgatorium
+      # In two of the jobs, a part of it in each; whole when it runs alone
       - name: tests/egress.sh (a new sandbox goes out only through its egress gateway)
-        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'egress.sh'
+        if: (inputs.only == '' && (matrix.shard == 2 || matrix.shard == 3)) || inputs.only == 'egress.sh'
         # Alone (while a change is worked on): the empty template is enough; every one in the full round
         env:
           TEMPLATES: ${{ inputs.only == 'egress.sh' && 'empty' || '' }}
+          EGRESS_PART: ${{ inputs.only == '' && (matrix.shard == 2 && 'gateway' || 'templates') || '' }}
         timeout-minutes: 60
         run: bash tests/egress.sh
 
