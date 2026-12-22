@@ -65,7 +65,7 @@ function fakeHost(over: Partial<Host> = {}): Host {
 const sandbox = (hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) =>
   ({ Image: 'ghcr.io/csakaszamok/foxglove:0.13.3-sysbox', Labels: SANDBOX_LABELS, HostConfig: { Runtime: 'sysbox-runc', ...hostConfig }, ...more })
 const helper = (kind: string, hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) =>
-  ({ Image: ['disk-free', 'disk-usage', 'kvm-probe'].includes(kind) ? OWN_IMAGE : kind === 'system-base' ? `ghcr.io/csakaszamok/foxglove@sha256:${'a'.repeat(64)}` : 'ghcr.io/csakaszamok/alpine:3.22',
+  ({ Image: ['disk-free', 'disk-usage', 'kvm-probe', 'export-sparse'].includes(kind) ? OWN_IMAGE : kind === 'system-base' ? `ghcr.io/csakaszamok/foxglove@sha256:${'a'.repeat(64)}` : 'ghcr.io/csakaszamok/alpine:3.22',
     Labels: { 'p9m.helper': kind }, HostConfig: hostConfig, ...more })
 /** A command as the create body has it */
 const runs = ({ entrypoint, cmd }: { entrypoint: string[] | null; cmd: string[] }) => ({ Entrypoint: entrypoint, Cmd: cmd })
@@ -78,7 +78,8 @@ async function refusal(run: Promise<unknown>): Promise<string> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// What CI recorded Purgatorium, compose and the docker CLI asking (fixtures/recorded.txt: Sysbox, Kata and QEMU e2e)
+// What CI recorded Purgatorium, compose and the docker CLI asking (fixtures/recorded.txt: Sysbox, Kata and QEMU e2e).
+// export-sparse, and export without a log, came later: what the docker CLI sent to a stand-in for Docker, for exportVolume's commands
 // ---------------------------------------------------------------------------------------------------------------------
 
 type Recorded = { kind: 'call' | 'upgrade' | 'body'; method: string; path: string; query: string[]; body?: Record<string, unknown> }
@@ -139,7 +140,7 @@ describe('p9m rules: what CI recorded passes', () => {
 
   it('every helper kind is in it', () => {
     const kinds = new Set(all.filter(r => r.kind === 'body').map(r => (r.body!.Labels as Labels | undefined)?.['p9m.helper']).filter(Boolean))
-    expect([...kinds].sort()).toEqual(['clone', 'disk-free', 'disk-usage', 'export', 'kata-version', 'kvm-probe', 'mount-options', 'nudge', 'restic', 'subid', 'sysbox-version', 'system-base'])
+    expect([...kinds].sort()).toEqual(['clone', 'disk-free', 'disk-usage', 'export', 'export-sparse', 'kata-version', 'kvm-probe', 'mount-options', 'nudge', 'restic', 'subid', 'sysbox-version', 'system-base'])
   })
 
   it('every recorded call is a known one, with its query', () => {
@@ -379,7 +380,7 @@ describe('p9m rules: a helper runs its own command and no other', () => {
   const restic = (more: Record<string, unknown>) => ({ ...helper('restic', {}, { ...SNAPSHOTS, ...more }), Image: RESTIC_IMAGE })
 
   it('its own passes', async () => {
-    for (const kind of ['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'nudge', 'kvm-probe', 'export'] as const) await checkCreate(helper(kind, {}, runs(helperCommand(kind))), host)
+    for (const kind of ['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'nudge', 'kvm-probe', 'export', 'export-sparse'] as const) await checkCreate(helper(kind, {}, runs(helperCommand(kind))), host)
     await checkCreate(helper('system-base', {}, runs(helperCommand('system-base', ['165536', '165536', 'etc']))), host)
     await checkCreate(restic({ Entrypoint: ['sh'], Cmd: ['-ec', emptyScript('docker_data')] }), host)
   })
@@ -576,7 +577,7 @@ describe('p9m rules: a helper mounts the host folders of its kind', () => {
   const TMP = `${S}/.Bases/.tmp-0123456789ab`, BASE = `${S}/.Bases/sha256.${'a'.repeat(64)}.165536.165536`
   const host = fakeHost()
   const COMMANDS: Record<string, Record<string, unknown>> = {
-    ...Object.fromEntries((['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'nudge', 'kvm-probe', 'export'] as const).map(k => [k, runs(helperCommand(k))])),
+    ...Object.fromEntries((['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'nudge', 'kvm-probe', 'export', 'export-sparse'] as const).map(k => [k, runs(helperCommand(k))])),
     'system-base': runs(helperCommand('system-base', ['165536', '165536', 'etc'])), restic: { ...SNAPSHOTS, Image: RESTIC_IMAGE }, clone: CLONE_PACK,
   }
   const mount = async (kind: string, Source: string, Target: string, ReadOnly: boolean, on = host) => {
@@ -626,7 +627,7 @@ describe('p9m rules: a helper mounts the host folders of its kind', () => {
   })
   it('every other kind: none', async () => {
     const everywhere = [OWN, `${OWN}/inner`, `${OWN}/system/etc/upper`, TMP, '/mnt/disk/x', '/srv/backups', '/srv/p9m/backup/ssh', '/usr/bin/sysbox-runc', '/etc/subuid']
-    for (const kind of ['export', 'clone', 'disk-free', 'nudge', 'kvm-probe', 'probe']) for (const p of everywhere) expect(await mount(kind, p, '/data', true), `${kind} ${p}`).toBe('bind')
+    for (const kind of ['export', 'export-sparse', 'clone', 'disk-free', 'nudge', 'kvm-probe', 'probe']) for (const p of everywhere) expect(await mount(kind, p, '/data', true), `${kind} ${p}`).toBe('bind')
   })
   it('through a symlink: refused, for a helper too', async () => {
     const swapped = fakeHost({ sandboxPath: () => 'symlink' })
@@ -656,14 +657,14 @@ describe('p9m rules: only the images Purgatorium runs', () => {
     // A helper is of no project
     expect(await refusal(checkCreate(helper('nudge', {}, { Cmd: ['true'], Image: 'registry.example/box:1' }), host))).toBe('image: Image')
   })
-  it('disk-free, disk-usage and kvm-probe also on the executor\'s image, when it runs another build; asked only then', async () => {
+  it('disk-free, disk-usage, kvm-probe and export-sparse also on the executor\'s image, when it runs another build; asked only then', async () => {
     const other = `sha256:${'e'.repeat(64)}`
     let asked = 0
     const host = fakeHost({ executorImageId: async () => { asked++; return other } })
-    for (const kind of ['disk-free', 'disk-usage', 'kvm-probe'] as const) await checkCreate(helper(kind, {}, runs(helperCommand(kind))), host)
+    for (const kind of ['disk-free', 'disk-usage', 'kvm-probe', 'export-sparse'] as const) await checkCreate(helper(kind, {}, runs(helperCommand(kind))), host)
     expect(await refusal(checkCreate(helper('nudge', {}, { Cmd: ['true'], Image: other }), host))).toBe('image: Image')
     expect(asked).toBe(0)
-    for (const kind of ['disk-free', 'disk-usage', 'kvm-probe'] as const) {
+    for (const kind of ['disk-free', 'disk-usage', 'kvm-probe', 'export-sparse'] as const) {
       await checkCreate(helper(kind, {}, { ...runs(helperCommand(kind)), Image: other }), host)
       expect(await refusal(checkCreate(helper(kind, {}, { ...runs(helperCommand(kind)), Image: `sha256:${'f'.repeat(64)}` }), host))).toBe('image: Image')
       expect(await refusal(checkCreate(helper(kind, {}, { ...runs(helperCommand(kind)), Image: other }), fakeHost()))).toBe('image: Image')

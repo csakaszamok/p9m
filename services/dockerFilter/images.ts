@@ -58,7 +58,7 @@ export function sandboxImageAllowed(image: unknown, runtimes: string[]): boolean
 }
 
 /** The helpers that run on Purgatorium's own image */
-export const OWN_IMAGE_KINDS: readonly string[] = ['disk-free', 'disk-usage', 'kvm-probe']
+export const OWN_IMAGE_KINDS: readonly string[] = ['disk-free', 'disk-usage', 'kvm-probe', 'export-sparse']
 
 /** ownImageId: docker-filter's own image, which is the executor's too; '' when not known */
 export function helperImageAllowed(kind: string, image: unknown, runtimes: string[], ownImageId: string): boolean {

@@ -1,8 +1,9 @@
-import fs from 'fs'
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { HELPER_IMAGE } from './helperImage'
 import { helperCommand } from './helperCommands'
+import { selfContainerId } from './selfContainer'
+import { saveOutput } from '../scripts/save-output.mjs'
 
 const execFileAsync = promisify(execFile)
 
@@ -12,8 +13,6 @@ export async function listProjectVolumes(project: string): Promise<string[]> {
   return stdout.split('\n').map(l => l.trim()).filter(Boolean)
 }
 
-/** Stream a volume's contents as tar.gz into destFile via a throwaway alpine container. */
-/** A volume as a .tar.gz; `exclude`: paths in it (./…) left out. */
 /**
  * /p9m:teleport's secrets, as paths in docker_data: in the inner Docker's volumes folder, or beside a qemu sandbox's
  * Docker image file (its guest bind-mounts that folder over the volume). Both are always left out, whatever the runtime
@@ -31,18 +30,35 @@ export function volumeExcludes(volume: string): string[] {
   return []
 }
 
-export function exportVolume(volume: string, destFile: string, exclude: string[] = []): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const out = fs.createWriteStream(destFile)
-    const proc = spawn('docker', ['run', '--rm', '--label', 'p9m.helper=export', '-v', `${volume}:/data:ro`, HELPER_IMAGE, ...helperCommand('export', exclude).cmd])
-    let stderr = ''
-    proc.stderr.on('data', d => { stderr += d })
-    proc.stdout.pipe(out)
-    proc.on('error', reject)
-    proc.on('close', code => {
-      out.close(() => code === 0 ? resolve() : reject(new Error(`export of volume ${volume} failed (${code}): ${stderr.trim()}`)))
-    })
-  })
+/**
+ * Whether the volume holds a VM's disk file (p9m-docker.img): as large as the disk limit, nearly all of it holes. Only
+ * such an archive is made sparse: BusyBox tar, for one, cannot unpack those, and the others stay readable by any tar
+ */
+export const holdsDiskFile = (runtime: string | undefined, volume: string): boolean =>
+  runtime === 'qemu' && volume.endsWith('_docker_data')
+
+// No log: Docker would write the whole archive into it as well. --init: tar as a container's first process would ignore
+// the signal that ends an export early
+const EXPORT_RUN = ['run', '--rm', '--init', '--log-driver', 'none']
+
+/**
+ * GNU tar, in Purgatorium's own image: surely on the host, so a delete never waits for a pull. Reading the holes of a
+ * VM's disk file took minutes
+ */
+async function sparseExport(volume: string, exclude: string[]): Promise<string[]> {
+  const { dockerode } = await import('./dockerClient')
+  const self = await dockerode().getContainer(selfContainerId()).inspect()
+  const { entrypoint, cmd } = helperCommand('export-sparse', exclude)
+  return [...EXPORT_RUN, '--pull', 'never', '--label', 'p9m.helper=export-sparse', '--network', 'none', '-v', `${volume}:/data:ro`, '--entrypoint', ...entrypoint!, self.Image, ...cmd]
+}
+
+/** A volume as a .tar.gz, by a throwaway container; `exclude`: paths in it (./…) left out; `sparse`: see holdsDiskFile */
+export async function exportVolume(volume: string, destFile: string, exclude: string[] = [], sparse = false): Promise<void> {
+  const args = sparse ? await sparseExport(volume, exclude)
+    : [...EXPORT_RUN, '--label', 'p9m.helper=export', '-v', `${volume}:/data:ro`, HELPER_IMAGE, ...helperCommand('export', exclude).cmd]
+  try { await saveOutput(spawn('docker', args), destFile) } catch (err) {
+    throw new Error(`export of volume ${volume} failed: ${err instanceof Error ? err.message : err}`)
+  }
 }
 
 export async function removeVolume(volume: string): Promise<void> {
