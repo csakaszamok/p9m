@@ -837,6 +837,15 @@ describe('usersTable (Overview, admin)', () => {
   })
 })
 
+describe('alsoUnmounted: what is said after an unmount that took others with it', () => {
+  it('names them; nothing when there are none', () => {
+    const m = (host: string, target: string) => ({ host, target, readonly: true })
+    expect(P.alsoUnmounted([m('/srv', '/mnt/all'), m('/srv/p9m/data', '/mnt/d')])).toBe("Unmounted too, since they are no longer allowed (Purgatorium's or Docker's own files are in them): /srv on /mnt/all, /srv/p9m/data on /mnt/d.")
+    expect(P.alsoUnmounted([m('/srv', '/mnt/all')])).toBe("Unmounted too, since it is no longer allowed (Purgatorium's or Docker's own files are in it): /srv on /mnt/all.")
+    for (const none of [undefined, []]) expect(P.alsoUnmounted(none)).toBe('')
+  })
+})
+
 describe('mountsSection (Resources tab): host folders mounted into the sandbox', () => {
   const m = { host: '/srv/shared/<team>', target: '/mnt/team', readonly: true }
   const user = { ...ctx, isAdmin: false, me: 'alice@example.com' }

@@ -62,7 +62,7 @@ describe('ownFolders: a host folder that is, holds or is in one of Purgatorium\'
     expect(hit('/fast/media', own)).toBeNull()
   })
   it('Docker does not tell its folder: an error, not a shorter list', () => {
-    for (const root of [undefined, null, '', 7]) expect(() => ownFoldersOf(stack(), '/srv/p9m/opt/sandboxes', null, root)).toThrow('does not tell its folder')
+    for (const root of [undefined, null, '', 7, '/']) expect(() => ownFoldersOf(stack(), '/srv/p9m/opt/sandboxes', null, root)).toThrow('does not tell its folder')
   })
   it('says which folder, and what is in it', () => {
     expect(ownFolderProblem('/srv', folders())).toBe("/srv holds /srv/p9m (Purgatorium's own folder, with its .env, data and certificates)")

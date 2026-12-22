@@ -80,7 +80,7 @@ const { EgressError } = await import('../../../services/egress/actions')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 const { subnetLock, freeSubnet } = await import('../../../services/sandboxSubnet')
 const { subnetsInCompose } = await import('../../../services/subnetPool')
-const { withMounts } = await import('../../../services/hostMounts')
+const { readMounts, withMounts } = await import('../../../services/hostMounts')
 const { composeUp, composeDown } = await import('../../../services/compose')
 const { projectContainers } = await import('../../../services/docker')
 const { claimStart, startInProgress } = await import('../../../services/startClaim')
@@ -282,6 +282,29 @@ describe('migrateEgress', () => {
       await m.migrateEgress()
       expect(steps).toEqual([])
       expect(there('p9m-a', MOVE_FILE)).toBe(true)
+    })
+    describe('a move left half done, its folder unmounted since', () => {
+      const keep = { host: '/srv/media', target: '/mnt/m', readonly: true }
+      /** Its note has the folder, its file does not (but one mounted since) */
+      const left = () => {
+        put('p9m-a', withMounts(rendered('sysbox', 'p9m-a', NEW), [keep]), { [MOVE_FILE]: JSON.stringify({ was: 'running', compose: mounted('p9m-a'), daemon: null, egress: null }) })
+      }
+      it('is finished: behind its gateway, up again', async () => {
+        left()
+        expect(await m.migrateEgress()).toEqual(['p9m-a'])
+        expect(steps).toEqual(['down:p9m-a:orphans', 'up:p9m-a:gateway'])
+        expect(readMounts(fileOf(composeOf('p9m-a')))).toEqual([keep])
+        expect(there('p9m-a', MOVE_FILE)).toBe(false)
+      })
+      it('put back after a failure: without that folder, with what was mounted since', async () => {
+        left()
+        vi.mocked(composeUp).mockRejectedValueOnce(new Error('no'))
+        expect(await m.migrateEgress()).toEqual([])
+        expect(has('p9m-a')).toBe(false)
+        expect(readMounts(fileOf(composeOf('p9m-a')))).toEqual([keep])
+        expect(fileOf(composeOf('p9m-a'))).not.toContain('/mnt/x')
+        expect(steps.at(-1)).toBe('up:p9m-a:plain')
+      })
     })
     it('No gateway by an admin: refused, saying what to do', async () => {
       put('p9m-a', mounted('p9m-a', '/srv/media'))

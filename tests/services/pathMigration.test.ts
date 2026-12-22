@@ -116,7 +116,7 @@ describe("migrateHostPaths: a sandbox with a host folder that is refused now", (
     const dir = put('/srv'), before = read(dir, 'p9m-m')
     try {
       expect(await migrateHostPaths(dir, NEW)).toEqual([])
-      expect(err.mock.calls.flat().join(' ')).toMatch(/p9m-m.*\/mnt\/x.*unmount it/)
+      expect(err.mock.calls.flat().join(' ')).toMatch(/p9m-m.*\/mnt\/x.*unmount it.*install folder has moved.*deep sleep.*restart Purgatorium/)
     } finally { err.mockRestore() }
     expect(composeDown).not.toHaveBeenCalled()
     expect(composeUp).not.toHaveBeenCalled()

@@ -63,7 +63,12 @@ export async function migrateHostPaths(flatDir?: string, hostDir?: string): Prom
       const overlay = original.includes(`/${BASES_DIR}/`)
       const state = await getSandboxState(name)
       // Not taken down when it could not be brought up again
-      if (state) await assertMountsAllowed(name, original)
+      if (state) {
+        try { await assertMountsAllowed(name, original) } catch (err) {
+          // Its file still has the old paths: made anew by the unmount it would be refused for those, so not while it is up
+          throw new Error(`${err instanceof Error ? err.message : err}. The install folder has moved, so put the sandbox into deep sleep before you unmount it, then restart Purgatorium`)
+        }
+      }
       fs.writeFileSync(composePath, overlay ? withBasesDir(withUsersDir(original, name, from, target), from, target) : withUsersDir(original, name, from, target))
       if (overlay) {
         await composeDown(composePath)

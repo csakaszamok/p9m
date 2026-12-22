@@ -18,6 +18,7 @@ import { claimStart } from '../startClaim'
 import { allocateSubnet } from '../subnetPool'
 import { serial } from '../executor/egress'
 import { applyMode, writeState } from '../executor/egressFiles'
+import { readMounts, withMounts } from '../hostMounts'
 import { assertMountsAllowed } from '../executor/ownFolders'
 import { EgressError, NOT_FILTERED } from './rules'
 import { GATEWAY_SERVICE, hasGateway, sandboxAddressesIn, withGateway, withoutGateway, type ComposeDoc } from './compose'
@@ -168,6 +169,15 @@ async function claimed<T>(name: string, dir: string, fn: () => Promise<T>): Prom
   } finally { claim.release() }
 }
 
+/**
+ * The note's compose file with the host mounts the sandbox has now: one the admin took away (or added) since the note was
+ * made stays so when the file is put back.
+ */
+function withMountsOfNow(dir: string, compose: string): string {
+  const now = readMounts(fs.readFileSync(path.join(dir, COMPOSE), 'utf8'))
+  return JSON.stringify(readMounts(compose)) === JSON.stringify(now) ? compose : withMounts(compose, now)
+}
+
 /** null: no note; throws for one that cannot be read (nothing tells what the sandbox was: it is left alone) */
 function readNote(dir: string): Note | null {
   if (!fs.existsSync(path.join(dir, MOVE_FILE))) return null
@@ -176,7 +186,7 @@ function readNote(dir: string): Note | null {
   if (!n || !['running', 'stopped', 'none'].includes(n.was as string) || typeof n.compose !== 'string' || !text(n.daemon) || !text(n.egress)) {
     throw new Error(`its ${MOVE_FILE} cannot be read`)
   }
-  return n as Note
+  return { ...n as Note, compose: withMountsOfNow(dir, n.compose) }
 }
 const writeNote = (dir: string, note: Note) => writeSandboxFileAtomic(dir, MOVE_FILE, JSON.stringify(note), 0o600)
 const removeNote = (dir: string) => fs.rmSync(path.join(dir, MOVE_FILE), { force: true })
@@ -259,7 +269,7 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
     // route goes on to it); the sandbox runs on
     const gateway = plan.kind === 'image' ? list?.find(c => c.service === GATEWAY_SERVICE) : undefined
     if (was !== 'none' && !gateway) {
-      try { await assertMountsAllowed(name, note.compose) } catch (e) { throw new EgressError(409, messageOf(e)) }
+      try { await assertMountsAllowed(name, fs.readFileSync(composePath, 'utf8')) } catch (e) { throw new EgressError(409, messageOf(e)) }
     }
     let noted = false
     try {

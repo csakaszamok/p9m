@@ -49,7 +49,8 @@ const text = (o: unknown, key: string) => (isObj(o) && typeof o[key] === 'string
  */
 export function ownFoldersOf(containers: unknown[], sandboxes: string | null, repository: string | null, dockerRoot: unknown): OwnFolder[] {
   const root = hostPath(dockerRoot)
-  if (!root) throw new Error('Docker does not tell its folder (DockerRootDir)')
+  // Nor is / one: every folder would be in it
+  if (!root || root === '/') throw new Error('Docker does not tell its folder (DockerRootDir)')
   const found: [string | null, string][] = [[sandboxes, SANDBOXES]]
   for (const [service, destination, what] of PLACES) {
     for (const c of containers) {
