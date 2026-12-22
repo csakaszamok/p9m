@@ -1,0 +1,31 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { writeWebResponse } from './http'
+import { answerLoginDown, renewSession } from './login/context'
+
+/** How server.ts sends an answer, and what an error becomes: the same for a route, /mcp and the Hub. A module of its own, for the tests. */
+
+/** log: before the error in the log (never the path in a format string: a % in the URL is no format directive); body: the 500's text */
+export interface Failure { log: string[]; body: (err: unknown) => string }
+/** renewFor: the request, when it may be a page opened by someone signed in: that is doing something, so the idle time starts again (a background poll is no page) */
+export interface Made { response: Response; renewFor?: Request }
+
+/** A body over the cap (readBody): 413, and the connection closed so the rest is not read. */
+function tooLarge(err: unknown, res: ServerResponse): boolean {
+  if ((err as { status?: number } | null)?.status !== 413 || res.headersSent) return false
+  res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' }).end(JSON.stringify({ error: 'Request body too large' }))
+  return true
+}
+
+/** make gives null when it has answered by itself */
+export async function answerWith(req: IncomingMessage, res: ServerResponse, failure: Failure, make: () => Promise<Made | null>): Promise<void> {
+  try {
+    const made = await make()
+    if (!made) return
+    if (made.renewFor) renewSession(made.renewFor, made.response)
+    await writeWebResponse(made.response, res)
+  } catch (err) {
+    if (tooLarge(err, res) || answerLoginDown(err, req, res)) return
+    console.error(...failure.log, err)
+    if (!res.headersSent) res.writeHead(500).end(failure.body(err))
+  }
+}

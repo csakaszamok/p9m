@@ -17,10 +17,16 @@ function inThisProcess(): LoginApi {
 
 export function login(): LoginApi { return current ??= inThisProcess() }
 
+let round = 0
+/** Tests: at the start of each (tests/setup.ts), and with another login service: no proof held before counts */
+export function newTestRound(): void { round++ }
+export const testRound = (): number => round
+
 /** Tests: another one; null for the usual one again */
 export function setLoginForTests(l: (LoginApi & { proveNow?: LoginProveNow }) | null): void {
   current = l
   prover = l?.proveNow ?? null
+  round++
 }
 
 /** The tests' prover, for handlers they call outside a request; null when there is none, as in production */

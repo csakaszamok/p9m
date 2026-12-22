@@ -73,6 +73,16 @@ describe('GET /v2/auth and the login service', () => {
     } finally { setLoginForTests(tests) }
   })
 
+  it('broken in another way: the same, and that error goes on', async () => {
+    setLoginForTests({ call: async () => { throw new Error('p9m-login: prove failed (500)') } })
+    try {
+      await withLogin({}, async () => {
+        expect((await payload(await get(req(scope, 'shop:regpw')))).sub).toBe('shop')
+        for (const login of ['x:p9m_alice', 'x:admin-secret', 'shop:wrong']) await expect(get(req(scope, login)), login).rejects.toThrow('prove failed (500)')
+      })
+    } finally { setLoginForTests(tests) }
+  })
+
   it('a password too long for the login service: tried as a registry password, then 401', async () => {
     setLoginForTests({ call: async () => { throw new CallRefused('authorization: too long') } })
     try {

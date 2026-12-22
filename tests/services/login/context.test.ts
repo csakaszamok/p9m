@@ -17,13 +17,14 @@ import type { Principal } from '../../../services/principal'
 import type { LoginOps } from '../../../services/login/ops'
 import { CallRefused } from '../../../services/login/ops'
 import { LoginDownError } from '../../../services/login/client'
-import { setLoginForTests } from '../../../services/login/index'
-import { answerLoginDown, askedFor, askedOf, keepProof, proofFor, proveAlso, provedOf, renewSession, renewedCookie, staleProofs, withLogin } from '../../../services/login/context'
+import { newTestRound, setLoginForTests } from '../../../services/login/index'
+import { askedFor, askedOf, keepProof, proofFor, proveAlso, provedOf, renewSession, renewedCookie, staleProofs, withLogin } from '../../../services/login/context'
 import { getPrincipal } from '../../../services/principal'
 import { pageSession } from '../../../services/ui/layout'
 import { mcpCaller } from '../../../services/mcp'
 import { bodyLimit, DEFAULT_BODY_MAX } from '../../../services/bodyLimit'
-import { writeWebResponse } from '../../../services/http'
+import { answerWith } from '../../../services/webAnswer'
+import { readBody } from '../../../services/http'
 
 type In = LoginOps['prove']['in']
 type Out = LoginOps['prove']['out']
@@ -332,8 +333,8 @@ describe('proofs', () => {
   })
 })
 
-/** The part of server.ts that runs a route: the caller asked for, the handler, a 503 when it needed the login service */
-async function served(run: (get: (path: string, headers?: Record<string, string>, method?: string) => Promise<Response>) => Promise<void>) {
+/** The caller asked for, and a route, /mcp or the Hub (hub.lvh.me) answered as server.ts does (webAnswer.ts) */
+async function served(run: (get: (path: string, headers?: Record<string, string>, method?: string, body?: string) => Promise<Response>) => Promise<void>, hub: () => Promise<Response> = async () => new Response('hub')) {
   const routes: Record<string, () => Promise<{ default: (r: Request) => Response | Promise<Response> }>> = {
     'GET /about': () => import('../../../routes/about/GET'), 'GET /sandboxes': () => import('../../../routes/sandboxes/GET'),
     'GET /wake': () => import('../../../routes/wake/GET'), 'GET /me/active': () => import('../../../routes/me/active/GET'),
@@ -342,20 +343,20 @@ async function served(run: (get: (path: string, headers?: Record<string, string>
   const server = http.createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0]
     void withLogin(askedFor(path, req), async () => {
-      try {
-        const webReq = new Request(`http://localhost${req.url}`, { method: req.method, headers: req.headers as Record<string, string> })
-        const webRes = await (await routes[`${req.method} ${path}`]()).default(webReq)
-        renewSession(webReq, webRes)
-        await writeWebResponse(webRes, res)
-      } catch (err) {
-        if (!answerLoginDown(err, req, res)) res.writeHead(500).end(String(err))
-      }
+      const webReq = new Request(`http://localhost${req.url}`, { method: req.method, headers: req.headers as Record<string, string> })
+      if (req.headers.host === 'hub.lvh.me') return answerWith(req, res, { log: ['[hub]'], body: () => 'Internal Server Error' }, async () => ({ response: await hub() }))
+      if (path === '/mcp') return answerWith(req, res, { log: ['[mcp]'], body: String }, async () => {
+        await readBody(req, 10)
+        const caller = mcpCaller(webReq)
+        return { response: caller instanceof Response ? caller : Response.json({ sub: caller.sub }) }
+      })
+      return answerWith(req, res, { log: ['[%s]', path], body: String }, async () => ({ response: await (await routes[`${req.method} ${path}`]()).default(webReq), renewFor: webReq }))
     })
   })
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
   const port = (server.address() as AddressInfo).port
   // node:http: fetch sets sec-fetch-mode itself
-  const get = (path: string, headers: Record<string, string> = {}, method = 'GET') => new Promise<Response>((resolve, reject) => {
+  const get = (path: string, headers: Record<string, string> = {}, method = 'GET', body = '') => new Promise<Response>((resolve, reject) => {
     http.request({ port, host: '127.0.0.1', path, method, headers: { host: 'p9m.lvh.me', ...headers } }, res => {
       const chunks: Buffer[] = []
       res.on('data', c => chunks.push(c))
@@ -364,7 +365,7 @@ async function served(run: (get: (path: string, headers?: Record<string, string>
         for (const [k, v] of Object.entries(res.headers)) for (const x of [v ?? []].flat()) h.append(k, x)
         resolve(new Response(Buffer.concat(chunks), { status: res.statusCode, headers: h }))
       })
-    }).on('error', reject).end()
+    }).on('error', reject).end(body)
   })
   try { await run(get) } finally { await new Promise(r => server.close(r)) }
 }
@@ -387,6 +388,14 @@ describe('the login service down', () => {
     })
   })
 
+  it('login down: /mcp and the Hub are a 503 too', async () => {
+    await served(async get => {
+      expect((await get('/mcp', { authorization: 'Bearer p9m_a' }, 'POST')).status).toBe(503)
+      const page = await get('/', { host: 'hub.lvh.me', 'sec-fetch-mode': 'navigate' })
+      expect([page.status, page.headers.get('content-type')]).toEqual([503, 'text/html; charset=utf-8'])
+    }, async () => { throw new LoginDownError() })
+  })
+
   it('login down: GET /wake with a session cookie still wakes', async () => {
     const { wakeByHost } = await import('../../../services/wake')
     await served(async get => {
@@ -400,10 +409,49 @@ describe('the login service down', () => {
   })
 })
 
+describe('another error', () => {
+  it('a 500 with its text, on the Hub without it; a body over the limit is a 413', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    fake.fail = new Error('p9m-login: prove failed (500)')
+    try {
+      await served(async get => {
+        const route = await get('/sandboxes', cookie)
+        expect([route.status, await route.text()]).toEqual([500, 'Error: p9m-login: prove failed (500)'])
+        const mcp = await get('/mcp', { authorization: 'Bearer p9m_a' }, 'POST')
+        expect([mcp.status, await mcp.text()]).toEqual([500, 'Error: p9m-login: prove failed (500)'])
+        const hub = await get('/', { host: 'hub.lvh.me' })
+        expect([hub.status, await hub.text()]).toEqual([500, 'Internal Server Error'])
+        expect(said.mock.calls.map(c => c.slice(0, -1))).toEqual([['[%s]', '/sandboxes'], ['[mcp]'], ['[hub]']])
+        const big = await get('/mcp', {}, 'POST', 'x'.repeat(11))
+        expect([big.status, await big.json()]).toEqual([413, { error: 'Request body too large' }])
+      }, async () => { throw new Error('broken') })
+    } finally { said.mockRestore() }
+  })
+})
+
+describe('handlers the tests call without a request', () => {
+  const bob = user('bob@example.com')
+  const own = () => setLoginForTests({ ...fake, proveNow: () => ({ signedIn: true, proof: 'held', principal: bob }) } as never)
+  it('a proof held in one test', async () => {
+    own()
+    getPrincipal(withToken('p9m_b'))
+    expect(await proofFor(bob)).toBe('held')
+    // As tests/setup.ts does before each test
+    newTestRound()
+    await expect(proofFor(bob)).rejects.toMatchObject({ status: 401 })
+  })
+  it('another login service: nothing held from the one before', async () => {
+    own()
+    getPrincipal(withToken('p9m_b'))
+    own()
+    await expect(proofFor(bob)).rejects.toMatchObject({ status: 401 })
+  })
+})
+
 describe('who is not asked for', () => {
-  it('static files, swagger, the waiting page and everything on the internal port', () => {
+  it('static files, swagger, the waiting page, the registry\'s notifications and everything on the internal port', () => {
     const req = incoming({ headers: { cookie: 'p9m_session=s' } })
-    for (const p of ['/assets/style.css', '/swagger', '/swagger.json', '/wake', '/wake/ready', '/auth/app', '/traefik/access']) expect(askedFor(p, req), p).toEqual({})
+    for (const p of ['/assets/style.css', '/swagger', '/swagger.json', '/wake', '/wake/ready', '/registry/notify', '/auth/app', '/traefik/access']) expect(askedFor(p, req), p).toEqual({})
     for (const p of ['/', '/mcp', '/sandboxes', '/auth/app/start', '/wakeful', '/assets', '/login']) expect(askedFor(p, req), p).toEqual({ session: 's' })
   })
 })

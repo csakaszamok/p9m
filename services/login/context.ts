@@ -5,7 +5,7 @@ import { cookieHeader, cookieIn, SESSION_COOKIE, setsSessionCookie } from '../co
 import { ExecutorError } from '../executor/errors'
 import type { Principal } from '../principal'
 import { LoginDownError } from './client'
-import { login, proverForTests } from './index'
+import { login, proverForTests, testRound } from './index'
 import { CallRefused, type LoginOps } from './ops'
 import { PROOF_SECONDS } from './seal'
 
@@ -29,10 +29,15 @@ interface Context { key: string | null; proved: Proved | null; failed?: { err: u
 
 const contexts = new AsyncLocalStorage<Context>()
 /** Handlers the tests call without a request around them; never used where there is no tests' prover */
-const testContext: Context = { key: null, proved: null, held: [], staled: 0 }
+let testContext: Context & { round: number } = { key: null, proved: null, held: [], staled: 0, round: 0 }
+/** What one test's calls held does not serve the next one's */
+function ofThisTest(): Context {
+  if (testContext.round !== testRound()) testContext = { key: null, proved: null, held: [], staled: 0, round: testRound() }
+  return testContext
+}
 
 function context(): Context {
-  const c = contexts.getStore() ?? (proverForTests() ? testContext : null)
+  const c = contexts.getStore() ?? (proverForTests() ? ofThisTest() : null)
   if (!c) throw new Error('who is asking, outside a request (services/login/context.ts)')
   return c
 }
@@ -58,9 +63,9 @@ const askedOfWeb = (req: Request): Asked =>
 
 /**
  * Nobody asks there who it is. Besides the call saved: a login service that hangs holds up no wake, and what a
- * visitor sends to an app (its own tokens) stays out of it.
+ * visitor sends to an app (its own tokens) stays out of it. The registry's notifications carry a secret of their own.
  */
-const NOBODY_ASKS = /^\/(assets\/[^/]+|swagger|swagger\.json|wake|wake\/ready)$/
+const NOBODY_ASKS = /^\/(assets\/[^/]+|swagger|swagger\.json|wake|wake\/ready|registry\/notify)$/
 
 /** As askedOf, for the server: nothing for a path where nobody asks */
 export function askedFor(path: string, req: IncomingMessage): Asked {

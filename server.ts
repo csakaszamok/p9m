@@ -31,11 +31,12 @@ import { ensureKeyPair } from "./services/registryAuth";
 import { stat, readdir } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { writeWebResponse, readBody } from "./services/http";
+import { readBody } from "./services/http";
 import { bodyLimit } from "./services/bodyLimit";
 import { attachTerminals } from "./services/terminalServer";
 import { CLIENT_IP_HEADER, clientAddress, startTraefikWatch } from "./services/loginGuard";
-import { answerLoginDown, askedFor, renewSession, withLogin } from "./services/login/context";
+import { askedFor, withLogin } from "./services/login/context";
+import { answerWith } from "./services/webAnswer";
 import { repoInfo, p9mVersion } from "./services/repoInfo";
 import { isHubHost } from "./services/hub/config";
 import { handleHub } from "./services/hub/router";
@@ -214,13 +215,6 @@ async function toWebRequest(req: IncomingMessage): Promise<Request> {
   });
 }
 
-/** A body over the cap (readBody): 413, and the connection closed so the rest is not read. */
-function tooLarge(err: unknown, res: ServerResponse): boolean {
-  if ((err as { status?: number }).status !== 413 || res.headersSent) return false;
-  res.writeHead(413, { "Content-Type": "application/json", Connection: "close" }).end(JSON.stringify({ error: `Request body too large` }));
-  return true;
-}
-
 const configErrors = insecureConfigErrors(process.env);
 if (configErrors.length) {
   for (const e of configErrors) console.error(`FATAL: ${e}`);
@@ -271,13 +265,7 @@ async function answer(req: IncomingMessage, res: ServerResponse, path: string): 
 
   // The Hub host: only the Hub's own routes; Purgatorium's API, /mcp and /swagger never answer here
   if (isHubHost(req.headers.host)) {
-    try {
-      await writeWebResponse(await handleHub(await toWebRequest(req)), res);
-    } catch (err) {
-      if (tooLarge(err, res) || answerLoginDown(err, req, res)) return;
-      console.error("[hub]", err);
-      if (!res.headersSent) res.writeHead(500).end("Internal Server Error");
-    }
+    await answerWith(req, res, { log: ["[hub]"], body: () => "Internal Server Error" }, async () => ({ response: await handleHub(await toWebRequest(req)) }));
     return;
   }
 
@@ -286,20 +274,15 @@ async function answer(req: IncomingMessage, res: ServerResponse, path: string): 
     return;
   }
   if (path === "/mcp") {
-    try {
+    await answerWith(req, res, { log: ["[mcp]"], body: String }, async () => {
       const webReq = await toWebRequest(req);
       const caller = mcpCaller(webReq);
-      const out = caller instanceof Response ? caller
-        // Per request: the tools listed depend on the caller's token
-        // In the audit context: the tool calls' events get the client's address and channel mcp
-        : await runWithAuditContext({ ip: requestAddress(webReq), channel: "mcp" },
-          () => createMcpHandler({ name: "p9m", version: repoInfo().version ?? undefined, include: mcpToolsFor(caller) })(webReq));
-      await writeWebResponse(out, res);
-    } catch (err) {
-      if (tooLarge(err, res) || answerLoginDown(err, req, res)) return;
-      console.error("[mcp]", err);
-      if (!res.headersSent) res.writeHead(500).end(String(err));
-    }
+      if (caller instanceof Response) return { response: caller };
+      // Per request: the tools listed depend on the caller's token
+      // In the audit context: the tool calls' events get the client's address and channel mcp
+      return { response: await runWithAuditContext({ ip: requestAddress(webReq), channel: "mcp" },
+        () => createMcpHandler({ name: "p9m", version: repoInfo().version ?? undefined, include: mcpToolsFor(caller) })(webReq)) };
+    });
     return;
   }
   if (path === "/swagger.json") {
@@ -317,29 +300,21 @@ async function answer(req: IncomingMessage, res: ServerResponse, path: string): 
   const routePath = await resolveRoutePath(path);
   if (routePath === null) { res.writeHead(404).end("Not Found"); return; }
 
-  try {
+  await answerWith(req, res, { log: ["Handler hiba [%s]:", path], body: String }, async () => {
     const handler = await loadHandler(routePath, method);
-    if (!handler) { res.writeHead(404).end("Not Found"); return; }
+    if (!handler) { res.writeHead(404).end("Not Found"); return null; }
 
     if ("handle" in handler) {
       // Old-style Node.js handler
       await (handler as OldHandlerModule).handle(req, res);
-    } else if ("default" in handler) {
-      // New-style Web API handler
-      const webReq = await toWebRequest(req);
-      const webRes = await runWithAuditContext({ ip: requestAddress(webReq), channel: "api" }, () => (handler as NewHandlerModule).default(webReq));
-      // Opening a page is doing something: the session's idle time starts again (background polls are not pages)
-      renewSession(webReq, webRes);
-      await writeWebResponse(webRes, res);
-    } else {
-      res.writeHead(500).end("Invalid handler module");
+      return null;
     }
-  } catch (err) {
-    if (tooLarge(err, res) || answerLoginDown(err, req, res)) return;
-    // The path as an argument, not in the format string: a % in the URL is not a format directive
-    console.error("Handler hiba [%s]:", path, err);
-    if (!res.headersSent) res.writeHead(500).end(String(err));
-  }
+    if (!("default" in handler)) { res.writeHead(500).end("Invalid handler module"); return null; }
+    // New-style Web API handler
+    const webReq = await toWebRequest(req);
+    const response = await runWithAuditContext({ ip: requestAddress(webReq), channel: "api" }, () => (handler as NewHandlerModule).default(webReq));
+    return { response, renewFor: webReq };
+  });
 }
 // Traefik's addresses: only Traefik's X-Forwarded-For is believed (clientAddress)
 startTraefikWatch();

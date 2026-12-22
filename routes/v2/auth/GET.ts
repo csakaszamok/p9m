@@ -2,7 +2,6 @@ import { systemCaller } from '../../../services/executor'
 import { issueToken, verifyPassword } from '../../../services/registryAuth'
 import { grantFor, publicPullOn, type Who } from '../../../services/registryAccess'
 import { registryHashOf } from '../../../services/registryPasswords'
-import { LoginDownError } from '../../../services/login/client'
 import { proveAlso, type Proved } from '../../../services/login/context'
 import { publicPullAllowed } from '../../../services/registryScans'
 import { sandboxService } from '../../../services/sandbox'
@@ -22,8 +21,8 @@ const unauthorized = () => Response.json(
 /**
  * Who the Basic credentials are: the admin token, a p9m token (any user name), or a sandbox's registry password; and,
  * made only when an event is recorded, the actor for the audit log. Refused: the user name only when it is a registry
- * user, else anonymous (a client may put a token in the user field). The login service down: a registry password still
- * works; anything else could be a good one, so it is LoginDownError and no refusal.
+ * user, else anonymous (a client may put a token in the user field). The login service down or broken: a registry
+ * password still works; anything else could be a good one, so its error goes on and it is no refusal.
  */
 async function whoIs(authHeader: string): Promise<{ who: Who | null; actor: () => Actor }> {
   const decoded = Buffer.from(authHeader.slice(6), 'base64').toString('utf8')
@@ -32,10 +31,10 @@ async function whoIs(authHeader: string): Promise<{ who: Who | null; actor: () =
   const user = decoded.slice(0, i), password = decoded.slice(i + 1)
   const isToken = password.startsWith('p9m_')
   let proved: Proved | null = null
-  let down: LoginDownError | null = null
+  let failed: { err: unknown } | null = null
   try { proved = await proveAlso({ authorization: `Bearer ${password}` }) } catch (err) {
-    if (isToken || !(err instanceof LoginDownError)) throw err
-    down = err
+    if (isToken) throw err
+    failed = { err }
   }
   const p = proved?.principal
   if (p?.via === 'admin-token') return { who: { kind: 'admin' }, actor: () => ({ sub: 'admin', role: 'admin', via: 'admin-token' }) }
@@ -47,7 +46,7 @@ async function whoIs(authHeader: string): Promise<{ who: Who | null; actor: () =
   }
   const hash = registryHashOf(user)
   const good = !!hash && await verifyPassword(password, hash)
-  if (!good && down) throw down
+  if (!good && failed) throw failed.err
   if (!good) return { who: null, actor: refused('registry-password') }
   const sandbox = sandboxName(user)
   return { who: { kind: 'sandbox', raw: user }, actor: () => ({ sub: sandboxOwner(sandbox) ?? user, via: 'registry-password', scope: sandbox }) }

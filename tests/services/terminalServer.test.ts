@@ -76,13 +76,13 @@ describe('attachTerminals', () => {
     })
     afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks() })
     /** The first line of the answer to an upgrade with these headers, through the real gate */
-    async function upgrade(headers: string, run = vi.fn(async () => {})) {
+    async function upgrade(headers: string, run = vi.fn(async () => {}), path = '/sandboxes/p9m-a1/terminal') {
       server = http.createServer((_req, res) => res.end('ok'))
       attachTerminals(server, { check: checkTerminalUpgrade, run })
       await new Promise<void>(r => server!.listen(0, '127.0.0.1', r))
       const port = (server.address() as net.AddressInfo).port
       return new Promise<string>(resolve => {
-        const c = net.connect(port, '127.0.0.1', () => c.write(UPGRADE.replace('Host: a\r\n', `Host: a\r\n${headers}`)))
+        const c = net.connect(port, '127.0.0.1', () => c.write(UPGRADE.replace('/sandboxes/p9m-a1/terminal', path).replace('Host: a\r\n', `Host: a\r\n${headers}`)))
         c.on('data', d => { resolve(String(d).split('\r\n')[0]); c.destroy() }); c.on('error', () => {})
       })
     }
@@ -102,6 +102,15 @@ describe('attachTerminals', () => {
       expect(await upgrade(`Authorization: Bearer p9m_x\r\n${own}`, run)).toBe('HTTP/1.1 101 Switching Protocols')
       await vi.waitFor(() => expect(proofs).toEqual(['the-proof']))
       expect(ask.mock.calls).toEqual([[{ session: 's' }]])
+    })
+
+    it('another address: 404 at once, the login service is not asked', async () => {
+      ask.mockRejectedValue(new LoginDownError())
+      for (const path of ['/', '/sandboxes/p9m-a1/terminal/x', '/sandboxes/p9m-a1/logs/stream', '/sandboxes/%zz/terminal']) {
+        expect(await upgrade(own, undefined, path), path).toBe('HTTP/1.1 404 Not found')
+        await new Promise<void>(r => server!.close(() => r()))
+      }
+      expect(ask).not.toHaveBeenCalled()
     })
 
     it('a token alone opens nothing', async () => {

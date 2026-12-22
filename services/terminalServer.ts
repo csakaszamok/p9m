@@ -26,8 +26,10 @@ export function attachTerminals(server: Server, deps: Deps = { check: checkTermi
     // Node takes its own error listener off the socket before 'upgrade': without one, a client
     // resetting the connection would be an unhandled error that takes the whole API down
     socket.on('error', () => socket.destroy())
-    // Only the session cookie: a token opens no terminal. The shell is opened within it too, as the same caller
-    void withLogin({ session: cookieIn(req.headers.cookie ?? '', SESSION_COOKIE) }, () => upgrade(req, socket, head))
+    // Only the session cookie: a token opens no terminal. The shell is opened within it too, as the same caller. Any
+    // other address is a 404 whoever asks: the login service is not asked
+    const asked = nameIn(req.url) === undefined ? {} : { session: cookieIn(req.headers.cookie ?? '', SESSION_COOKIE) }
+    void withLogin(asked, () => upgrade(req, socket, head))
   })
 
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
