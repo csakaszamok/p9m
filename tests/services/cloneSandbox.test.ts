@@ -1,9 +1,9 @@
 import { fakeWeb } from '../helpers/fakeWeb'
 import { describe, it, expect, vi } from 'vitest'
 import { CLONE_IMAGE } from '../../services/dockerFilter/p9mRules'
-import { isHelperCommand, isHelperEnv, isHelperTarget } from '../../services/helperCommands'
+import { isHelperCommand, isHelperEnv, isHelperTarget, SYS_ADMIN_PROFILE } from '../../services/helperCommands'
 // @ts-expect-error a plain .mjs script
-import { unpackScript, packArgs, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, reportFailure, egressForCopy, egressForPack, copyOwner } from '../../scripts/clone-sandbox.mjs'
+import { unpackScript, packArgs, seccompProblem, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, reportFailure, egressForCopy, egressForPack, copyOwner } from '../../scripts/clone-sandbox.mjs'
 import { forCopy, parseState } from '../../services/egress/state'
 
 // Running the script against a volume is covered by tests/clone-sandbox.sh (e2e)
@@ -34,6 +34,17 @@ describe('the tar that saves a volume', () => {
     const args: string[] = packArgs('p9m-a_docker_data', [])
     expect(args.slice(0, 4)).toEqual(['run', '--rm', '--label', 'p9m.helper=clone'])
     expect(args).toContain(CLONE_IMAGE)
+  })
+
+  it('with the seccomp profile that takes mount and namespaces from SYS_ADMIN, and no other security option', () => {
+    const args: string[] = packArgs('p9m-a_docker_data', [])
+    expect(args.filter((_, i) => args[i - 1] === '--security-opt')).toEqual([`seccomp=${SYS_ADMIN_PROFILE}`])
+  })
+
+  it('not on a Docker without seccomp, or one that does not say', () => {
+    for (const ok of ['["name=apparmor","name=seccomp,profile=builtin"]\n', '["name=seccomp,profile=unconfined"]']) expect(seccompProblem(ok)).toBeNull()
+    for (const none of ['["name=apparmor"]', '[]', 'null\n']) expect(seccompProblem(none)).toBe("This host's Docker has no seccomp: a copy would run with rights Purgatorium does not give it (docs: Security)")
+    expect(seccompProblem('')).toContain('did not say')
   })
 
   it('leaves out the secrets of docker_data, and a VM disk\'s apt cache, /var/tmp and journal', () => {

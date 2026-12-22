@@ -18,6 +18,8 @@ COPY routes ./routes
 COPY services ./services
 COPY templates ./templates
 COPY runtimes ./runtimes
+# The seccomp profile of the helpers with CAP_SYS_ADMIN: the executor's docker CLI reads it, docker-filter compares with it
+COPY seccomp ./seccomp
 # The 404 page Traefik's error-page middleware asks Purgatorium for
 COPY error-pages ./error-pages
 # Files other services read: p9m-init (assets/install-assets.sh) copies them into their volumes on every up

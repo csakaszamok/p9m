@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { runtimeImages } from './images'
 import { containerIsOurs, hostPath, type Host, type Labels } from './p9mRules'
+import { SYS_ADMIN_PROFILE } from '../helperCommands'
 
 export type DockerAnswer = { status: number; body: unknown }
 
@@ -62,6 +63,11 @@ export function mountRootsOf(raw: string | undefined): string[] {
 export function backupFolderOf(raw: string | undefined): string | null {
   const m = /^(?:local:)?(\/.*|[A-Za-z]:[\\/].*)$/.exec(raw ?? '')
   return m ? hostPath(m[1]) : null
+}
+
+/** The filter's own copy of the SYS_ADMIN helpers' seccomp profile, without its spaces; null when it cannot be read */
+export function sysAdminProfile(file = SYS_ADMIN_PROFILE): string | null {
+  try { return JSON.stringify(JSON.parse(fs.readFileSync(file, 'utf8'))) } catch { return null }
 }
 
 const USUAL_RUNTIME_BINARIES = ['/usr/bin/sysbox-runc', '/usr/bin/containerd-shim-kata-v2', '/usr/local/bin/containerd-shim-kata-v2']
@@ -207,6 +213,7 @@ export function dockerHost(o: HostOptions): Host {
       return typeof id === 'string' ? id : null
     }),
     runtimeImages: runtimeImages(),
+    sysAdminProfile: sysAdminProfile(),
     async projectImages(project) {
       const images: string[] = []
       for (const { id, image } of await containersOf(project)) {

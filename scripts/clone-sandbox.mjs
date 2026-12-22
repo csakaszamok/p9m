@@ -20,8 +20,11 @@ const RUNTIMES = process.env.P9M_RUNTIMES_DIR ?? '/app/runtimes'
 // it (and CAP_SYS_ADMIN) can carry; without them an image's deleted files can come back
 const TAR_IMAGE = 'debian:13-slim'
 const TAR_FLAGS = ['--xattrs', "--xattrs-include=*", '--numeric-owner']
-// p9m.helper=clone: docker-filter lets a helper of this kind, on this image, have SYS_ADMIN (services/dockerFilter/p9mRules.ts)
-const TAR_RUN = ['run', '--rm', '--label', 'p9m.helper=clone', '-i', '--network', 'none', '--cap-add', 'SYS_ADMIN']
+// p9m.helper=clone: docker-filter lets a helper of this kind, on this image, have SYS_ADMIN, and only with this seccomp
+// profile, which takes mount and namespaces from it (services/dockerFilter/p9mRules.ts; SYS_ADMIN_PROFILE in
+// services/helperCommands.ts, which this script cannot load)
+const TAR_RUN = ['run', '--rm', '--label', 'p9m.helper=clone', '-i', '--network', 'none', '--cap-add', 'SYS_ADMIN',
+  '--security-opt', 'seccomp=/app/seccomp/sys-admin-helpers.json']
 /**
  * A project teleported into the sandbox keeps its secrets here (in docker_data): never copied, as they are never
  * archived. In the inner Docker's volumes folder, or beside a qemu sandbox's Docker image file: both, whatever the runtime
@@ -213,7 +216,24 @@ export function portsOfCopy(manifest) {
   return Array.isArray(manifest.ports) && manifest.ports.length ? manifest.ports : null
 }
 
+/** Why a copy cannot be made with what `docker info` says of Docker's security (SecurityOptions, as JSON), or null */
+export function seccompProblem(text) {
+  let options
+  try { options = JSON.parse(text) } catch { /* it did not say */ }
+  if (options !== null && !Array.isArray(options)) return 'Docker did not say whether it has seccomp'
+  return (options ?? []).some(o => /^name=seccomp(,|$)/.test(String(o))) ? null
+    : "This host's Docker has no seccomp: a copy would run with rights Purgatorium does not give it (docs: Security)"
+}
+
+/** Before a sandbox is stopped or made: without seccomp Docker refuses the tar's container */
+async function needSeccomp() {
+  const text = await run('docker', ['info', '--format', '{{json .SecurityOptions}}']).then(r => r.stdout).catch(() => '')
+  const problem = seccompProblem(text)
+  if (problem) die(problem)
+}
+
 async function pack(name, opts) {
+  await needSeccomp()
   const info = await apiOk('GET', sandbox(name))
   const locked = lockProblem(info) // before the owner's permission is used up
   if (locked) die(locked)
@@ -286,6 +306,7 @@ async function unpack(id, newName, opts) {
     console.log(`Checking ${f.file}...`)
     if (await sha256(path.join(dir, f.file)) !== f.sha256) die(`${f.file} is damaged: copy it over again`)
   }
+  await needSeccomp()
 
   // A Docker's data is not portable between the images of a runtime
   const runtimeFile = path.join(RUNTIMES, `${path.basename(manifest.runtime)}.yaml`)

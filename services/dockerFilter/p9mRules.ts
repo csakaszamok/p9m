@@ -48,6 +48,8 @@ export interface Host {
   executorImageId(): Promise<string | null>
   /** The runtimes' images, read once at the start. */
   runtimeImages: string[]
+  /** The seccomp profile of the helpers with SYS_ADMIN as JSON.stringify writes it, read once at the start. Null: not there. */
+  sysAdminProfile: string | null
   /** The images the containers of this project were made on, as they were named. */
   projectImages(project: string): Promise<string[]>
   /** A compose project that is a sandbox of this Purgatorium: not the own stack, no foreign container in it. */
@@ -70,6 +72,7 @@ const PROJECT = 'com.docker.compose.project'
 const SERVICE = 'com.docker.compose.service'
 const WORKING_DIR = 'com.docker.compose.project.working_dir'
 const HELPER = 'p9m.helper'
+/** The helpers that may have SYS_ADMIN, each on its own image, and only with the seccomp profile of Host.sysAdminProfile */
 const SYS_ADMIN_HELPERS: Record<string, string> = { restic: RESTIC_IMAGE, clone: CLONE_IMAGE }
 
 type Obj = Record<string, unknown>
@@ -277,6 +280,15 @@ const sysctls: Field = (v, at) => {
     if (!Object.prototype.hasOwnProperty.call(SYSCTLS, key) || SYSCTLS[key] !== value) throw new Refused('sysctl', `${at}.${key}`)
   }
   return v
+}
+
+/**
+ * Whether this is the option `seccomp=<profile>` with this very profile, as the docker CLI sends a profile's file.
+ * One much longer is not read at all.
+ */
+function isProfile(opt: unknown, profile: string | null): boolean {
+  if (profile === null || typeof opt !== 'string' || !opt.startsWith('seccomp=') || opt.length > 4 * profile.length) return false
+  try { return JSON.stringify(JSON.parse(opt.slice('seccomp='.length))) === profile } catch { return false }
 }
 
 /** A list of exactly these words (sorted), in any order, each read as Docker reads it. */
@@ -553,6 +565,9 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
   const kata = runtime === 'kata'
   const image = body.Image
   if (isGateway(labels, image)) return checkGatewayCreate(body, labels, host)
+  const sysAdminHelper = helper !== null && SYS_ADMIN_HELPERS[helper] !== undefined && SYS_ADMIN_HELPERS[helper] === image
+  const sysAdmin = sysAdminHelper && !isEmpty(hostConfig.CapAdd)
+  let profiled = false
   const bindFor = (target: unknown): BindFor => (helper === null ? { kind: 'sandbox', labels, target } : { kind: 'helper', helper, target })
 
   const hostSpec: Spec = {
@@ -573,18 +588,19 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
       if (isEmpty(v)) return undefined
       if (!Array.isArray(v)) throw new Refused('shape', at)
       if (kata) return v
-      const sysAdminHelper = helper !== null && SYS_ADMIN_HELPERS[helper] !== undefined && SYS_ADMIN_HELPERS[helper] === image
       if (!sysAdminHelper || v.some(c => capName(c) !== 'SYS_ADMIN')) throw new Refused('capability', at)
       return v
     },
     SecurityOpt: (v, at) => {
       if (isEmpty(v)) return undefined
       if (!Array.isArray(v)) throw new Refused('shape', at)
-      for (const opt of v) {
+      return v.map(opt => {
+        // Once, and as the filter's own writing of it: Docker's reading of the text that came may differ from this one
+        if (sysAdmin && !profiled && isProfile(opt, host.sysAdminProfile)) { profiled = true; return `seccomp=${host.sysAdminProfile}` }
         const name = secName(opt)
-        if (name !== 'no-new-privileges' && !(kata && KATA_SECURITY.includes(name))) throw new Refused('security option', at)
-      }
-      return v
+        if (name !== 'no-new-privileges' && !(kata && !sysAdmin && KATA_SECURITY.includes(name))) throw new Refused('security option', at)
+        return opt
+      })
     },
     // An empty list is not "nothing": it unmasks /proc and /sys. Only in a Kata sandbox, whose kernel is its own
     MaskedPaths: (v, at) => { if (v === null || v === undefined) return undefined; if (!kata) throw new Refused('system paths', at); return v },
@@ -640,6 +656,8 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
     HostConfig: object(hostSpec),
     NetworkingConfig: object({ EndpointsConfig: endpoints(host, null) }),
   }, '')
+  // Without it SYS_ADMIN is a way to mount the host's disks
+  if (sysAdmin && !profiled) throw new Refused('security option', 'HostConfig.SecurityOpt')
   if (helper !== null) {
     checkHelper(helper, kept)
     // An empty list is not "none": Docker would run the command's first word instead of the image's entrypoint

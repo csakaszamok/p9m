@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import yaml from 'js-yaml'
@@ -7,11 +7,12 @@ import {
   containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, type Host, type Labels,
 } from '../../../services/dockerFilter/p9mRules'
 import { runtimeImages } from '../../../services/dockerFilter/images'
+import { sysAdminProfile } from '../../../services/dockerFilter/p9mHost'
 import { EGRESS_IMAGE } from '../../../services/egress/image'
 import { GATEWAY_SERVICE } from '../../../services/egress/envoyFile'
 import { loadRuntime } from '../../../services/runtimeLoader'
 import { RESTIC_IMAGE as RESTIC_IMAGE_USED, restic } from '../../../services/backup/restic'
-import { helperCommand, emptyScript, DROP_DEVICES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED } from '../../../services/helperCommands'
+import { helperCommand, emptyScript, DROP_DEVICES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED, SYS_ADMIN_PROFILE } from '../../../services/helperCommands'
 // @ts-expect-error a plain .mjs script
 import { packArgs } from '../../../scripts/clone-sandbox.mjs'
 
@@ -19,6 +20,9 @@ const SANDBOX = 'p9m-X'
 /** docker-filter's own image: Purgatorium's of the CI build that was recorded */
 const OWN_IMAGE = 'sha256:02e482e085a44877d22b7a36d19fd561d97e13307434d63b832bb539dd3576ca'
 const RUNTIME_IMAGES = runtimeImages('runtimes')
+/** The profile as the docker CLI sends it: the file, without its spaces */
+const PROFILE = sysAdminProfile('seccomp/sys-admin-helpers.json')!
+const WITH_PROFILE = [`seccomp=${PROFILE}`]
 const SANDBOX_LABELS: Labels = { 'com.docker.compose.project': SANDBOX, 'com.docker.compose.project.working_dir': `/opt/sandboxes/admin/${SANDBOX}`, 'com.docker.compose.service': 'sandbox' }
 
 function fakeHost(over: Partial<Host> = {}): Host {
@@ -35,6 +39,7 @@ function fakeHost(over: Partial<Host> = {}): Host {
     ownImageId: async () => OWN_IMAGE,
     executorImageId: async () => null,
     runtimeImages: RUNTIME_IMAGES,
+    sysAdminProfile: PROFILE,
     projectImages: async () => [],
     isSandboxProject: async p => p === SANDBOX,
     volume: async name => {
@@ -89,7 +94,8 @@ function recorded(): Recorded[] {
 
 /**
  * The recording holds environment variables as names only, and a sandbox's commands as their number of words: values are
- * put in, and for a masked folder name. Everything else, a helper's command above all, is as it was recorded.
+ * put in, and for a masked folder name. It was made before the helpers with SYS_ADMIN had a seccomp profile, which the
+ * executor sends since: put in too. Everything else, a helper's command above all, is as it was recorded.
  */
 function restored(recorded: Record<string, unknown>): Record<string, unknown> {
   // A base being made: the recording masks its random name
@@ -99,8 +105,10 @@ function restored(recorded: Record<string, unknown>): Record<string, unknown> {
   const env = Array.isArray(body.Env) ? (body.Env as string[]).map(name => `${name}=${value(name)}`) : body.Env
   const words = (v: unknown) => (typeof v === 'string' && /^\[\d+\]$/.test(v) ? ['x'] : v)
   const check = body.Healthcheck as { Test?: unknown } | undefined
+  const hc = body.HostConfig as { CapAdd?: string[] | null } | undefined
+  const sysAdmin = ['restic', 'clone'].includes((body.Labels as Labels | undefined)?.['p9m.helper'] ?? '') && !!hc?.CapAdd?.length
   return {
-    ...body, ...(body.Env === undefined ? {} : { Env: env }), ...(body.Cmd === undefined ? {} : { Cmd: words(body.Cmd) }),
+    ...body, ...(sysAdmin ? { HostConfig: { ...hc, SecurityOpt: WITH_PROFILE } } : {}), ...(body.Env === undefined ? {} : { Env: env }), ...(body.Cmd === undefined ? {} : { Cmd: words(body.Cmd) }),
     ...(body.Entrypoint === undefined ? {} : { Entrypoint: words(body.Entrypoint) }), ...(check ? { Healthcheck: { ...check, Test: words(check.Test) } } : {}),
   }
 }
@@ -280,6 +288,87 @@ describe('p9m rules: a container that reaches the host is refused', () => {
   it('no bind from the sandboxes folder passes when the host\'s path of it is not known', async () => {
     const unknown = fakeHost({ hostSandboxesDir: async () => null })
     expect(await refusal(checkCreate(sandbox({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/inner:/inner:ro'] }), unknown))).toBe('bind: HostConfig.Binds[0]')
+  })
+})
+
+describe('p9m rules: SYS_ADMIN only with the seccomp profile without mount and namespaces', () => {
+  const host = fakeHost()
+  const SECURITY = 'security option: HostConfig.SecurityOpt'
+  const restic = (hostConfig: Record<string, unknown>) => ({ ...helper('restic', { CapAdd: ['SYS_ADMIN'], ...hostConfig }, SNAPSHOTS), Image: RESTIC_IMAGE })
+  const clone = (hostConfig: Record<string, unknown>) => ({ ...helper('clone', { CapAdd: ['SYS_ADMIN'], ...hostConfig }, CLONE_PACK), Image: 'debian:13-slim' })
+  const changed = (change: (p: { defaultAction: string; syscalls: { names: string[]; action: string }[] }) => void) => {
+    const p = JSON.parse(PROFILE)
+    change(p)
+    return [`seccomp=${JSON.stringify(p)}`]
+  }
+
+  it('with it: passes, and Docker gets the filter\'s own copy, whatever the spaces', async () => {
+    for (const body of [restic, clone]) {
+      for (const text of [PROFILE, JSON.stringify(JSON.parse(PROFILE), null, 1)]) {
+        const kept = await checkCreate(body({ SecurityOpt: [`seccomp=${text}`] }), host)
+        expect((kept.HostConfig as { SecurityOpt: string[] }).SecurityOpt).toEqual(WITH_PROFILE)
+      }
+      const more = await checkCreate(body({ SecurityOpt: ['no-new-privileges', ...WITH_PROFILE] }), host)
+      expect((more.HostConfig as { SecurityOpt: string[] }).SecurityOpt).toEqual(['no-new-privileges', ...WITH_PROFILE])
+    }
+  })
+
+  // Two readers may not agree on which of the two counts: never sent on as it came
+  it('a key given twice does not reach Docker', async () => {
+    const twice = PROFILE.replace('{', '{"defaultAction":"SCMP_ACT_ALLOW",')
+    const kept = await checkCreate(restic({ SecurityOpt: [`seccomp=${twice}`] }), host)
+    expect((kept.HostConfig as { SecurityOpt: string[] }).SecurityOpt).toEqual(WITH_PROFILE)
+  })
+
+  it.each<[string, unknown]>([
+    ['no security option', undefined],
+    ['an empty list', []],
+    ['only no-new-privileges', ['no-new-privileges']],
+    ['seccomp off', ['seccomp=unconfined']],
+    ['Docker\'s own profile', ['seccomp=builtin']],
+    ['one more allowed call', changed(p => { p.syscalls[0].names.push('mount') })],
+    ['one more rule', changed(p => { p.syscalls.push({ names: ['mount'], action: 'SCMP_ACT_ALLOW' }) })],
+    ['another default', changed(p => { p.defaultAction = 'SCMP_ACT_ALLOW' })],
+    ['one key more', changed(p => { Object.assign(p, { defaultaction: 'SCMP_ACT_ALLOW' }) })],
+    ['the profile, then seccomp off', [...WITH_PROFILE, 'seccomp=unconfined']],
+    ['the profile twice', [...WITH_PROFILE, ...WITH_PROFILE]],
+    ['the profile, and AppArmor off', [...WITH_PROFILE, 'apparmor=unconfined']],
+    ['the older spelling, with a colon', [`seccomp:${PROFILE}`]],
+    ['not JSON', ['seccomp={']],
+    ['the file\'s name', ['seccomp=/app/seccomp/sys-admin-helpers.json']],
+    ['not a text', [{ seccomp: PROFILE }]],
+  ])('refused: %s', async (_, SecurityOpt) => {
+    for (const body of [restic, clone]) expect(await refusal(checkCreate(body({ SecurityOpt }), host))).toBe(SECURITY)
+  })
+
+  it('a text much longer than the profile is refused unread', async () => {
+    const parse = vi.spyOn(JSON, 'parse')
+    try {
+      expect(await refusal(checkCreate(restic({ SecurityOpt: [`seccomp=${PROFILE}${' '.repeat(1024 * 1024)}`] }), host))).toBe(SECURITY)
+      expect(parse).not.toHaveBeenCalled()
+    } finally { parse.mockRestore() }
+  })
+
+  it('under Kata\'s runtime too, where a sandbox may have seccomp off', async () => {
+    expect(await refusal(checkCreate(restic({ Runtime: 'kata', SecurityOpt: ['seccomp=unconfined'] }), host))).toBe(SECURITY)
+    expect(await refusal(checkCreate(restic({ Runtime: 'kata' }), host))).toBe(SECURITY)
+  })
+
+  it('the profile is for them only: not without SYS_ADMIN, not on a sandbox\'s container or another helper', async () => {
+    expect(await refusal(checkCreate(restic({ CapAdd: null, SecurityOpt: WITH_PROFILE }), host))).toBe(SECURITY)
+    expect(await refusal(checkCreate(sandbox({ SecurityOpt: WITH_PROFILE }), host))).toBe(SECURITY)
+    expect(await refusal(checkCreate(helper('nudge', { SecurityOpt: WITH_PROFILE }, runs(helperCommand('nudge'))), host))).toBe(SECURITY)
+  })
+
+  it('a filter without its own copy lets none have SYS_ADMIN', async () => {
+    const without = fakeHost({ sysAdminProfile: null })
+    for (const SecurityOpt of [WITH_PROFILE, ['seccomp=null'], undefined]) expect(await refusal(checkCreate(restic({ SecurityOpt }), without))).toBe(SECURITY)
+    expect(sysAdminProfile('no/such/file.json')).toBeNull()
+  })
+
+  it('the filter reads it where the image has it', () => {
+    expect(SYS_ADMIN_PROFILE).toBe('/app/seccomp/sys-admin-helpers.json')
+    expect(PROFILE).toBe(JSON.stringify(JSON.parse(fs.readFileSync('seccomp/sys-admin-helpers.json', 'utf8'))))
   })
 })
 
@@ -592,8 +681,8 @@ describe('p9m rules: what a sandbox and a helper do get', () => {
   })
 
   it('SYS_ADMIN for the backup and clone helpers, on their own images', async () => {
-    await checkCreate({ ...helper('restic', { CapAdd: ['CAP_SYS_ADMIN'] }, SNAPSHOTS), Image: RESTIC_IMAGE }, host)
-    await checkCreate({ ...helper('clone', { CapAdd: ['SYS_ADMIN'] }, CLONE_PACK), Image: 'debian:13-slim' }, host)
+    await checkCreate({ ...helper('restic', { CapAdd: ['CAP_SYS_ADMIN'], SecurityOpt: WITH_PROFILE }, SNAPSHOTS), Image: RESTIC_IMAGE }, host)
+    await checkCreate({ ...helper('clone', { CapAdd: ['SYS_ADMIN'], SecurityOpt: WITH_PROFILE }, CLONE_PACK), Image: 'debian:13-slim' }, host)
   })
 
   it('the listed host folders', async () => {

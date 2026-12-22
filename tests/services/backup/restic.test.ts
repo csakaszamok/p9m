@@ -15,7 +15,7 @@ vi.mock('../../../services/docker', () => ({
 import { restic, ResticError, RESTIC_IMAGE, type Exec, type ExecResult } from '../../../services/backup/restic'
 import { forgetSandboxDir, sandboxesDir } from '../../../services/sandboxPaths'
 import type { BackupConfig } from '../../../services/backup/config'
-import { isHelperCommand, isHelperEnv, isHelperTarget } from '../../../services/helperCommands'
+import { isHelperCommand, isHelperEnv, isHelperTarget, SYS_ADMIN_PROFILE } from '../../../services/helperCommands'
 // @ts-expect-error a plain script, without types
 import { unpackScript } from '../../../scripts/clone-sandbox.mjs'
 
@@ -39,10 +39,17 @@ const passesFilter = (args: string[], env: Record<string, string> = {}) =>
   isHelperCommand('restic', { entrypoint: isShell(args) ? values(args, '--entrypoint') : null, cmd: command(args) }) &&
   isHelperEnv('restic', isShell(args), values(args, '-e').map(n => `${n}=${env[n]}`)) && targets(args).every(t => isHelperTarget('restic', t))
 
-/** A docker that records every call; what `answer` leaves out is a success that prints nothing. */
-function fake(answer: (args: string[]) => Answer | Promise<Answer> = () => undefined) {
-  const calls: Call[] = []
+/** What `docker info` says of a Docker's security */
+const SECCOMP = { stdout: '["name=apparmor","name=seccomp,profile=builtin","name=cgroupns"]\n' }
+
+/**
+ * A docker that records every call; what `answer` leaves out is a success that prints nothing. `docker info`, which
+ * `ready` asks first, has its own answer and record.
+ */
+function fake(answer: (args: string[]) => Answer | Promise<Answer> = () => undefined, info: Answer = SECCOMP) {
+  const calls: Call[] = [], infos: string[][] = []
   const exec: Exec = async (args, env) => {
+    if (args[0] === 'info') { infos.push(args); return { code: 0, stdout: '', stderr: '', ...info } }
     calls.push({ args, env })
     if (args[0] === 'run' && !passesFilter(args, env)) refused.push([...command(args), ...values(args, '-e'), ...targets(args)])
     // Docker's answer for plain volumes, unless the test gives its own
@@ -51,7 +58,7 @@ function fake(answer: (args: string[]) => Answer | Promise<Answer> = () => undef
   }
   /** What follows the image in each `docker run`: restic's command, or the shell's */
   const commands = () => calls.filter(c => c.args[0] === 'run').map(c => command(c.args))
-  return { exec, calls, commands }
+  return { exec, calls, infos, commands }
 }
 const command = (args: string[]) => args.slice(args.indexOf(RESTIC_IMAGE) + 1)
 const isShell = (args: string[]) => args.includes('--entrypoint')
@@ -127,7 +134,13 @@ describe('every call', () => {
     const capable = calls.filter(c => c.args.includes('--cap-add'))
     expect(capable.map(c => command(c.args)[0])).toEqual(['backup', 'restore'])
     for (const { args } of capable) expect(values(args, '--cap-add')).toEqual(['SYS_ADMIN'])
-    for (const { args } of calls) expect(args.join(' ')).not.toMatch(/--privileged|--security-opt/)
+    for (const { args } of calls) expect(args.join(' ')).not.toMatch(/--privileged/)
+  })
+
+  it('gives those two the profile that takes mount and namespaces from SYS_ADMIN, and no other security option to any', async () => {
+    for (const { args } of await all(cfg())) {
+      expect(values(args, '--security-opt'), command(args)[0]).toEqual(args.includes('--cap-add') ? [`seccomp=${SYS_ADMIN_PROFILE}`] : [])
+    }
   })
 
   it('gives a shell in a restored volume neither the credentials nor a network', async () => {
@@ -182,6 +195,38 @@ describe('the repository', () => {
 })
 
 describe('ready', () => {
+  // The profile is all that keeps a helper with SYS_ADMIN from the host
+  it.each([
+    ['["name=apparmor","name=cgroupns"]\n'], ['[]\n'], ['null\n'], ['["name=noseccomp","name=seccompx"]\n'],
+  ])('a Docker without seccomp (%s): no container is started, and it says why', async stdout => {
+    const f = fake(undefined, { stdout })
+    const err = await caught(restic(cfg(), f.exec).ready())
+    expect(err).toBeInstanceOf(ResticError)
+    expect(err.kind).toBe('other')
+    expect(err.message).toBe("This host's Docker has no seccomp: a backup would run with rights Purgatorium does not give it. Backups stay off (docs: Security)")
+    expect(f.calls).toEqual([])
+  })
+
+  it.each([
+    ['rootless Docker', '["name=seccomp,profile=builtin","name=rootless","name=cgroupns"]'],
+    // The daemon's own default is off there; a container's own profile is used all the same
+    ['Docker Desktop', '["name=seccomp,profile=unconfined","name=cgroupns"]'],
+    ['Podman', '["name=apparmor","name=seccomp,profile=default","name=rootless"]'],
+  ])('%s has it', async (_, stdout) => {
+    const f = fake(undefined, { stdout })
+    await restic(cfg(), f.exec).ready()
+    expect(f.infos).toEqual([['info', '--format', '{{json .SecurityOptions}}']])
+    expect(f.commands().map(c => c[0])).toEqual(['cat'])
+  })
+
+  it.each([[{ code: 1, stderr: 'Cannot connect to the Docker daemon' }], [{ stdout: 'what?' }]])('a Docker that does not say (%j): no container is started', async info => {
+    const f = fake(undefined, info)
+    const err = await caught(restic(cfg(), f.exec).ready())
+    expect(err).toBeInstanceOf(ResticError)
+    expect(err.message).toContain('Docker did not say whether it has seccomp')
+    expect(f.calls).toEqual([])
+  })
+
   it('is there: nothing else runs', async () => {
     const f = fake()
     await restic(cfg(), f.exec).ready()

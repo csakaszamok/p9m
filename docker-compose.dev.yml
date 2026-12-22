@@ -32,13 +32,15 @@ services:
       - ./runtimes:/app/runtimes:ro
       - ./templates:/app/templates:ro
       - ./scripts:/app/scripts:ro
+      - ./seccomp:/app/seccomp:ro
       - ./package.json:/app/p9m/package.json:ro
   docker-filter:
     build: .
     volumes:
       - ./services:/app/services:ro
-      # The images it lets a sandbox have, read when it starts
+      # The images it lets a sandbox have, and the seccomp profile it asks of a backup, read when it starts
       - ./runtimes:/app/runtimes:ro
+      - ./seccomp:/app/seccomp:ro
   p9m-init:
     build: .
     volumes:

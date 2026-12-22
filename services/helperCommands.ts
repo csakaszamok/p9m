@@ -216,6 +216,13 @@ export function isHelperEnv(kind: string, shell: boolean, env: string[]): boolea
   })
 }
 
+/**
+ * The seccomp profile of a helper with SYS_ADMIN (restic's backup and restore, the tar of a copy): Docker's default
+ * without mount and namespaces (scripts/seccomp-profile.mjs). A file of the image: the executor's docker CLI reads it
+ * and sends what is in it, docker-filter compares that with its own copy. scripts/clone-sandbox.mjs has the path too.
+ */
+export const SYS_ADMIN_PROFILE = '/app/seccomp/sys-admin-helpers.json'
+
 /** Where a version helper has the host's runtime, which is its program: only an installed runtime goes there */
 export const RUNTIME_TARGETS = ['/kata-shim', '/sysbox-runc'] as const
 

@@ -231,7 +231,7 @@ function fakeHost(): Host {
     subnetPool: '10.213.0.0/16',
     ownImageId: async () => '',
     executorImageId: async () => null,
-    runtimeImages: runtimeImages('runtimes'),
+    runtimeImages: runtimeImages('runtimes'), sysAdminProfile: null,
     projectImages: async () => [],
     isSandboxProject: async p => p === NAME,
     volume: async name => (name.startsWith(`${NAME}_`) ? { labels: { 'com.docker.compose.project': NAME } } : null),

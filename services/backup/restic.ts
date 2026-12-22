@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { writeFileAtomic } from '../atomicWrite'
 import { ownMountSource, resolveHostSandboxesDir } from '../docker'
-import { BACKUP_EXCLUDES, BACKUP_ID, BACKUP_TAG, DROP_DEVICES, REMOTE, REPOSITORY_FOLDER, RESTIC_WAIT, SNAPSHOT_ID, SSH_TARGET, VOLUME_SUFFIX, emptyScript } from '../helperCommands'
+import { BACKUP_EXCLUDES, BACKUP_ID, BACKUP_TAG, DROP_DEVICES, REMOTE, REPOSITORY_FOLDER, RESTIC_WAIT, SNAPSHOT_ID, SSH_TARGET, SYS_ADMIN_PROFILE, VOLUME_SUFFIX, emptyScript } from '../helperCommands'
 import { sandboxDir, sandboxesDir } from '../sandboxPaths'
 import { SYSTEM_FOLDER } from '../executor/systemBase'
 import type { BackupConfig } from './config'
@@ -67,6 +67,9 @@ const FORGET_TIMEOUT = 30_000
 const MAX_STDOUT = 16 * 1024 * 1024
 const STOP = ['stop', '-t', '20']
 const MAX_FILE = 1024 * 1024
+// The overlay layers of a sandbox's Docker have trusted.* attributes, which only SYS_ADMIN reads and writes. The profile
+// takes mount and namespaces from it; docker-filter lets no helper have the one without the other
+const SYS_ADMIN = ['--cap-add', 'SYS_ADMIN', '--security-opt', `seccomp=${SYS_ADMIN_PROFILE}`]
 
 const UNREACHABLE = /unable to open (config file|repository)|returned error, retrying|dial tcp|no such host|no route to host|connection (refused|reset|timed out)|i\/o timeout|TLS handshake|bind source path does not exist/i
 
@@ -272,7 +275,21 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
     return jsonLines(printed(await run(['ls', '--json', snapshot, path], [], signal), signal))
   }
 
+  /** Docker itself refuses to run a container with a profile where it has no seccomp: said here, before a sandbox is stopped. */
+  async function seccompThere(): Promise<void> {
+    const r = await exec(['info', '--format', '{{json .SecurityOptions}}'])
+    let options: unknown
+    try { options = JSON.parse(r.stdout) } catch { /* it did not say */ }
+    // null: none at all
+    if (r.code !== 0 || (options !== null && !Array.isArray(options))) throw new ResticError('other', `Docker did not say whether it has seccomp: ${lastWords(r.stderr) || `it ended with ${r.code}`}`)
+    // "name=seccomp,profile=...": the daemon's own default, "unconfined" on Docker Desktop. Ours is used whatever it is
+    if (!(options ?? []).some(o => /^name=seccomp(,|$)/.test(String(o)))) {
+      throw new ResticError('other', "This host's Docker has no seccomp: a backup would run with rights Purgatorium does not give it. Backups stay off (docs: Security)")
+    }
+  }
+
   async function reach(): Promise<void> {
+    await seccompThere()
     const signal = AbortSignal.timeout(READY_TIMEOUT)
     // Not --no-lock: a repository that is locked or cannot be written must show before a sandbox is stopped
     const r = await run(['cat', 'config'], [], signal)
@@ -307,8 +324,7 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
       const mounts: string[] = []
       for (const v of volumes) mounts.push(...await mountOf(sandbox, v, suffixId(v.slice(sandbox.length + 1)), overlays.has(v), true))
       const config = `${await resolveHostSandboxesDir()}${dir.slice(sandboxesDir().length)}`
-      // SYS_ADMIN: the overlay layers of a sandbox's Docker have trusted.* attributes
-      const r = await run(command, ['--cap-add', 'SYS_ADMIN', ...mounts, '--mount', `type=bind,src=${config},dst=/data/_config,readonly`], signal)
+      const r = await run(command, [...SYS_ADMIN, ...mounts, '--mount', `type=bind,src=${config},dst=/data/_config,readonly`], signal)
       const summary = jsonLines(r.stdout).find(l => l.message_type === 'summary')
       const id = typeof summary?.snapshot_id === 'string' ? summary.snapshot_id : null
       // 3: some files could not be read. Those of a running sandbox come and go
@@ -343,7 +359,7 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
       const sandbox = overlay ? volume.slice(0, -suffix.length - 1) : ''
       const mount = await mountOf(sandbox, volume, suffix, overlay, false)
       checked(await shell(emptyScript(suffix), mount, signal), signal)
-      const loaded = await run(['restore', snapshot, '--target', '/', '--include', path], ['--cap-add', 'SYS_ADMIN', ...mount], signal)
+      const loaded = await run(['restore', snapshot, '--target', '/', '--include', path], [...SYS_ADMIN, ...mount], signal)
       // Also after a failed or aborted one
       const cleaned = await shell(DROP_DEVICES, mount)
       checked(loaded, signal)

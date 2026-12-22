@@ -6,7 +6,7 @@
 #     details come without its environment (Purgatorium's holds ADMIN_TOKEN);
 #   - an exec's command line is not in the event stream;
 #   - from inside the executor's container (p9m-executor, the one that reaches Docker since 0.24.0): a privileged container, a bind of / or of the Docker socket, the host's
-#     pid namespace, a capability, a container that is not a sandbox's or a helper, an image Purgatorium does not run, a second spelling of HostConfig, and
+#     pid namespace, a capability, a backup's SYS_ADMIN without its seccomp profile, a container that is not a sandbox's or a helper, an image Purgatorium does not run, a second spelling of HostConfig, and
 #     anything done to Traefik's container are refused; a plain helper is not; a command runs in a sandbox itself, not in
 #     its frps, and nothing attaches to either; a sandbox's container mounts its own files by name, not another
 #     sandbox's folder nor its own docker-compose.yml;
@@ -163,6 +163,12 @@ p9m_refused "a mount of the host's root" POST /containers/create "$(helper '{"Mo
 p9m_refused "the host's pid namespace" POST /containers/create "$(helper '{"PidMode":"host"}')"
 p9m_refused "the host's network" POST /containers/create "$(helper '{"NetworkMode":"host"}')"
 p9m_refused "a capability" POST /containers/create "$(helper '{"CapAdd":["SYS_ADMIN"]}')"
+restic_image=$(sed -n "s/^export const RESTIC_IMAGE = '\(.*\)'\r\{0,1\}$/\1/p" "$here/../services/backup/restic.ts")
+[ -n "$restic_image" ] || fail "restic's image was not found in services/backup/restic.ts"
+for security in '[]' '["seccomp=unconfined"]' '["seccomp={}"]'; do
+  p9m_refused "a backup's SYS_ADMIN without its seccomp profile ($security)" POST /containers/create \
+    "{\"Image\":\"$restic_image\",\"Cmd\":[\"snapshots\",\"--json\"],\"Labels\":{\"p9m.helper\":\"restic\"},\"HostConfig\":{\"CapAdd\":[\"SYS_ADMIN\"],\"SecurityOpt\":$security}}"
+done
 p9m_refused "a device" POST /containers/create "$(helper '{"Devices":[{"PathOnHost":"/dev/sda","PathInContainer":"/dev/sda","CgroupPermissions":"rwm"}]}')"
 p9m_refused "another container's volumes" POST /containers/create "$(helper "{\"VolumesFrom\":[\"$p9m_id\"]}")"
 p9m_refused "the executor's own volumes" POST /containers/create "$(helper "{\"VolumesFrom\":[\"$executor_id\"]}")"

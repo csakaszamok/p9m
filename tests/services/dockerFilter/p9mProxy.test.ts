@@ -71,6 +71,8 @@ const VOLUMES: Record<string, unknown> = {
 type Seen = { method: string; url: string; body: string; headers: http.IncomingHttpHeaders }
 type Upgrade = (req: http.IncomingMessage, socket: Duplex, head: Buffer) => void
 
+const INFO = { ID: 'x', SecurityOptions: ['name=apparmor', 'name=seccomp,profile=builtin'] }
+
 /** A fake Docker: answers the filter's own look-ups, records every other request and answers it 200. */
 async function fakeDocker(upgrade?: Upgrade) {
   const at = sock('docker')
@@ -91,7 +93,7 @@ async function fakeDocker(upgrade?: Upgrade) {
         return
       }
       seen.push({ method: req.method ?? '', url, body: Buffer.concat(chunks).toString(), headers: req.headers })
-      json(200, { ok: true })
+      json(200, url.endsWith('/info') ? INFO : { ok: true })
     })
   })
   // An upgraded socket is no longer the server's to close: destroyed with the test
@@ -115,6 +117,7 @@ function fakeHost(): Host {
     executorImageId: async () => null,
     ownImageId: async () => `sha256:${ID('b')}`,
     runtimeImages: ['ghcr.io/csakaszamok/foxglove:0.15.0-sysbox'],
+    sysAdminProfile: null,
     projectImages: async () => [],
     isSandboxProject: async p => p === 'p9m-abc',
     volume: async name => (name === 'p9m-abc_data' ? { labels: { 'com.docker.compose.project': 'p9m-abc' } } : null),
@@ -545,6 +548,12 @@ describe('p9m socket: calls and headers', () => {
     expect((await post(f.at, PULL, 'application/x-www-form-urlencoded', 'fromImage=x', false)).status).toBe(200)
     expect([docker.seen[0].body, docker.seen[0].headers['content-type']]).toEqual(['fromImage=x', 'application/x-www-form-urlencoded'])
     expect(f.logs).toContain('would refuse p9m POST /images/create: form: Content-Type')
+  })
+
+  it('docker info comes through whole: the backups read from it whether Docker has seccomp', async () => {
+    const f = await filter(await fakeDocker())
+    const res = await call(f.at, 'GET', '/v1.54/info')
+    expect([res.status, JSON.parse(res.body)]).toEqual([200, INFO])
   })
 
   it('only what describes the request goes on, never the connection', async () => {

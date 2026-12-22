@@ -271,6 +271,11 @@ jobs:
         timeout-minutes: 30
         run: bash tests/claude-code-container.sh
 
+      - name: tests/seccomp.sh (a backup's container can keep a sandbox's Docker layers whole, and cannot mount)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'seccomp.sh'
+        timeout-minutes: 15
+        run: bash tests/seccomp.sh
+
       # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
       - name: tests/backup.sh (backed up, restored in place and as new, Purgatorium killed meanwhile, a lost server restored)
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'backup.sh'

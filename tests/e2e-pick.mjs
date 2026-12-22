@@ -12,6 +12,7 @@ const NONE = [/^docs\//, /\.md$/, /^mkdocs\.yml$/, /^ui\//, /^services\/ui\//, /
 const OWN = [
   [/^services\/backup\//, 'backup.sh'],
   [/^services\/audit\//, 'audit.sh'],
+  [/^seccomp\//, 'seccomp.sh'],
   [/^services\/dockerFilter\//, 'docker-filter.sh'],
   [/^services\/lock\w*\.ts$/, 'lock.sh'],
   [/^services\/imageMigration\.ts$/, 'image-migration.sh'],
