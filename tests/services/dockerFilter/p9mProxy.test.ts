@@ -547,6 +547,7 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
   let backupOn = 'p9m-executor'
   /** What Docker says to the list of a service, when it fails */
   let broken: [number, unknown] | null = null
+  let infoFails = false
   async function hostDocker(projects: Record<string, Record<string, string>[]> = {}) {
     const at = sock('hostdocker')
     const server = http.createServer((req, res) => {
@@ -571,6 +572,7 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
         asked.push(`list ${project}`)
         return json(200, (projects[project] ?? []).map(Labels => ({ Id: 'x', Labels })))
       }
+      if (url.pathname === '/info' && infoFails) return json(500, { message: 'x' })
       if (url.pathname === '/info') return json(200, { Runtimes: { runc: { path: 'runc' }, 'sysbox-runc': { path: '/opt/sysbox/sysbox-runc' }, kata: { runtimeType: 'io.containerd.kata.v2' } } })
       if (url.pathname === '/volumes/there') return json(200, { Name: 'there', Labels: { a: 'b' } })
       if (url.pathname === '/networks/there') return json(200, { Id: 'nid', Name: 'there', Labels: null })
@@ -628,6 +630,13 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
       for (broken of [[500, { message: 'x' }], [200, { message: 'x' }]] as [number, unknown][]) await expect(host.backupSshDir()).rejects.toThrow('cannot list containers')
     } finally { broken = null }
     expect(await host.backupSshDir()).toBe('/srv/p9m/backup/ssh')
+  })
+
+  it('the runtimes\' binaries: an /info Docker fails to give is an error, and is asked again, not kept as "the usual places"', async () => {
+    const host = dockerHost({ upstream: await hostDocker(), env: {}, self: () => 'self' })
+    infoFails = true
+    try { await expect(host.runtimeBinaries()).rejects.toThrow('cannot read the runtimes') } finally { infoFails = false }
+    expect(await host.runtimeBinaries()).toContain('/opt/sysbox/sysbox-runc')
   })
 
   it('HOST_SANDBOXES_DIR wins over the mount (Docker Desktop)', async () => {

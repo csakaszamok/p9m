@@ -187,6 +187,8 @@ export function dockerHost(o: HostOptions): Host {
     }),
     runtimeBinaries: () => cached('runtimes', async () => {
       const info = await get('/info')
+      // Not kept as "the usual places only": a runtime installed elsewhere would be refused meanwhile
+      if (info.status !== 200) throw new Error('docker-filter cannot read the runtimes')
       const runtimes = isObj(info.body) && isObj(info.body.Runtimes) ? Object.values(info.body.Runtimes).filter(isObj) : []
       const reported = runtimes.map(r => hostPath(r.path)).filter((p): p is string => p !== null)
       return [...new Set([...reported, ...USUAL_RUNTIME_BINARIES])]

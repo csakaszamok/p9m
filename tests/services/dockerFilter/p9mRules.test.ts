@@ -351,6 +351,11 @@ describe('p9m rules: a helper runs its own command and no other', () => {
       expect(await run({}, { Volumes: { [T]: {} } })).toBe('helper: Volumes')
     }
   })
+  it('a version helper is not held up by a list of containers that fails: backup/ssh is asked after the runtimes', async () => {
+    const failing = fakeHost({ backupSshDir: async () => { throw new Error('docker-filter cannot list containers') } })
+    const version = helper('sysbox-version', { Binds: ['/usr/bin/sysbox-runc:/sysbox-runc:ro'] }, runs(helperCommand('sysbox-version')))
+    expect(await refusal(checkCreate(version, failing))).toBe('passed')
+  })
   it('restic\'s environment names no program to run', async () => {
     for (const name of RESTIC_ENV_REFUSED) for (const Env of [[`${name}=sh -c id`], ['RESTIC_PASSWORD=x', name]]) expect(await refusal(checkCreate(restic({ Env }), host))).toBe('helper: Env')
     for (const Env of ['RESTIC_PASSWORD_COMMAND=id', [1], { a: 1 }]) expect(await refusal(checkCreate(restic({ Env }), host))).toBe('helper: Env')

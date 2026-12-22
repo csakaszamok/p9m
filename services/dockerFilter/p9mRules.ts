@@ -361,8 +361,8 @@ async function allowedBind(source: unknown, readOnly: boolean, host: Host, at: s
   }
   if (host.mountRoots.some(root => atOrInside(p, root))) return
   if (host.backupFolder && p === hostPath(host.backupFolder)) return
-  if (readOnly && p === await host.backupSshDir()) return
   if (readOnly && (await host.runtimeBinaries()).includes(p)) return
+  if (readOnly && p === await host.backupSshDir()) return
   // Sysbox's id range, for the base of a sysbox-vm sandbox's system folders (services/executor/systemBase.ts)
   if (readOnly && subid && SUBID_FILES.includes(p)) return
   throw new Refused('bind', at)
