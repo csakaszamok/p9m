@@ -8,7 +8,7 @@ import { certsPresent, syncTlsConfig, tlsPair } from '../../services/tlsConfig'
 import { certPair } from '../helpers/certPair'
 
 const root = process.getuid?.() === 0
-const WEB = { uid: 10001, gid: 10001 }, ROOT = { uid: 0, gid: 0 }
+const WEB = { uid: 10001, gid: 10001 }
 let top: string, data: string
 const said: string[] = []
 const log = (s: string) => { said.push(s) }
@@ -23,14 +23,14 @@ beforeEach(() => {
 })
 afterEach(() => { vi.restoreAllMocks(); fs.rmSync(top, { recursive: true, force: true }) })
 const own = (p: string) => { const s = fs.lstatSync(p); return `${s.uid}:${s.gid}` }
-const give = (user: { uid: number; gid: number }, more: Partial<Parameters<typeof giveWebItsFiles>[0]> = {}) =>
-  giveWebItsFiles({ roots: [data], skip: [`${data}/executor`], user, log, ...more })
+const give = (more: Partial<Parameters<typeof giveWebItsFiles>[0]> = {}) =>
+  giveWebItsFiles({ roots: [data], skip: [`${data}/executor`], log, ...more })
 /** As that user: what a shell line says, or its error */
 const as = (user: { uid: number; gid: number }, line: string) => { try { return execFileSync('sh', ['-c', line], { ...user, stdio: 'pipe' }).toString() } catch { return 'refused' } }
 
 describe.skipIf(!root || process.platform !== 'linux')('giveWebItsFiles', () => {
   it("everything but the executor's; modes stay", () => {
-    expect(give(WEB)).toEqual({ changed: 4, failed: [] })
+    expect(give()).toEqual({ changed: 4, failed: [] })
     for (const p of ['', 'access-tokens.json', 'egress', 'egress/p9m-a.json']) expect(own(path.join(data, p)), p).toBe('10001:10001')
     for (const p of ['executor', 'executor/audit', 'executor/disk-usage.json']) expect(own(path.join(data, p)), p).toBe('0:0')
     expect(fs.statSync(`${data}/access-tokens.json`).mode & 0o777).toBe(0o600)
@@ -38,32 +38,24 @@ describe.skipIf(!root || process.platform !== 'linux')('giveWebItsFiles', () => 
   })
 
   it('a second run changes nothing, and asks for no change', () => {
-    give(WEB)
+    give()
     const chown = vi.fn()
-    expect(give(WEB, { chown })).toEqual({ changed: 0, failed: [] })
+    expect(give({ chown })).toEqual({ changed: 0, failed: [] })
     expect(chown).not.toHaveBeenCalled()
   })
 
   it('does not follow a link out of data/, at any depth', () => {
     fs.mkdirSync(`${top}/outside`); fs.writeFileSync(`${top}/outside/f`, '')
     fs.symlinkSync(`${top}/outside`, `${data}/link`); fs.symlinkSync(`${top}/outside/f`, `${data}/egress/link`)
-    expect(give(WEB).failed).toEqual([])
+    expect(give().failed).toEqual([])
     expect([own(`${top}/outside`), own(`${top}/outside/f`)]).toEqual(['0:0', '0:0'])
     expect(own(`${data}/link`)).toBe('10001:10001') // the link itself
   })
 
   it('a root that is itself a link, or not there: nothing', () => {
     fs.mkdirSync(`${top}/outside`); fs.writeFileSync(`${top}/outside/f`, ''); fs.symlinkSync(`${top}/outside`, `${top}/d2`)
-    give(WEB, { roots: [`${top}/d2`, `${top}/none`] })
+    give({ roots: [`${top}/d2`, `${top}/none`] })
     expect([own(`${top}/outside`), own(`${top}/outside/f`)]).toEqual(['0:0', '0:0'])
-  })
-
-  it('back to root: what the web wrote as 10001 is changed back, an owner of the admin stays', () => {
-    give(WEB)
-    fs.writeFileSync(`${data}/logo.png`, ''); fs.chownSync(`${data}/logo.png`, 1000, 1000)
-    expect(give(ROOT)).toEqual({ changed: 4, failed: [] })
-    expect([own(data), own(`${data}/egress/p9m-a.json`), own(`${data}/logo.png`)]).toEqual(['0:0', '0:0', '1000:1000'])
-    expect(give(ROOT).changed).toBe(0)
   })
 
   it.each([
@@ -71,11 +63,11 @@ describe.skipIf(!root || process.platform !== 'linux')('giveWebItsFiles', () => 
     ['does nothing', () => {}],
   ])('a chown that %s: in failed, said once with the folder and the fix, nothing thrown, and the start goes on when a write works', (_, chown) => {
     const tried = vi.fn(chown)
-    expect(give(WEB, { chown: tried })).toEqual({ changed: 0, failed: [data] })
+    expect(give({ chown: tried })).toEqual({ changed: 0, failed: [data] })
     expect(tried).toHaveBeenCalledTimes(1) // not once for each file of a large data/
     expect(said).toHaveLength(1)
     expect(said[0]).toContain(data)
-    expect(said[0]).toMatch(/chown -R 10001:10001.*WEB_USER=0:0.*docker compose up -d/)
+    expect(said[0]).toMatch(/chown -R 10001:10001.*docker compose up -d/)
     fs.chmodSync(data, 0o777)
     expect(as(WEB, `echo x > ${data}/new && echo ok`)).toBe('ok\n')
   })
@@ -83,7 +75,7 @@ describe.skipIf(!root || process.platform !== 'linux')('giveWebItsFiles', () => 
   it('folders nested thousands deep do not stop it: what is too deep is in failed, said once, the rest is done', () => {
     execFileSync('sh', ['-c', 'cd "$1" && for i in 1 2 3; do mkdir -p "$2" && cd -P "$2" || exit 1; done', 'sh', `${data}/egress`, 'd/'.repeat(1000)])
     fs.writeFileSync(`${data}/zz-last`, '')
-    const r = give(WEB)
+    const r = give()
     expect(r.failed).toHaveLength(1)
     expect(said.filter(s => s.includes('could not be given'))).toHaveLength(1)
     expect(said.join('').length).toBeLessThan(2000)
@@ -93,14 +85,14 @@ describe.skipIf(!root || process.platform !== 'linux')('giveWebItsFiles', () => 
 
   it('a file that goes away meanwhile is no failure', () => {
     const real = fs.lchownSync
-    expect(give(WEB, { chown: (p, u, g) => { if (p.endsWith('access-tokens.json')) fs.rmSync(p); real(p, u, g) } }).failed).toEqual([])
+    expect(give({ chown: (p, u, g) => { if (p.endsWith('access-tokens.json')) fs.rmSync(p); real(p, u, g) } }).failed).toEqual([])
   })
 })
 
 describe.skipIf(!root || process.platform !== 'linux')('copyCerts: the TLS files for a web without root', () => {
   let certs: string, box: string, copy: string
   beforeEach(() => { certs = `${top}/certs`; box = `${top}/web-certs`; copy = `${box}/tls.json`; fs.mkdirSync(certs); fs.mkdirSync(box) })
-  const run = (user = WEB) => copyCerts({ certDir: certs, copy, user, log })
+  const run = () => copyCerts({ certDir: certs, copy, log })
   /** certs/ as umask 027 or certbot leaves it: links into live/, everything closed to the web */
   const closed = (cert: string, key: string) => {
     fs.mkdirSync(`${certs}/live`, { recursive: true })
@@ -153,13 +145,6 @@ describe.skipIf(!root || process.platform !== 'linux')('copyCerts: the TLS files
     fs.chmodSync(certs, 0o755); fs.rmSync(`${certs}/tls.key`)
     expect(web()).toBe(null)
   })
-  it('WEB_USER=0:0: no copy, an older one goes', () => {
-    closed('C', 'K'); run(ROOT)
-    expect(fs.readdirSync(box)).toEqual([])
-    run(); run(ROOT)
-    expect(fs.readdirSync(box)).toEqual([])
-    expect(tlsPair(certs, copy)).toEqual({ cert: 'C', key: 'K' })
-  })
   it('the one-shot cannot read it: an older copy stays; without one HTTPS is not taken for off, and the web says why', () => {
     const fails = () => {
       const real = fs.readFileSync
@@ -173,7 +158,7 @@ describe.skipIf(!root || process.platform !== 'linux')('copyCerts: the TLS files
     // The last up found none, then one was put there that could not be copied
     fs.rmSync(`${certs}/tls.key`); run(); closed('C', 'K'); fails()
     expect(asWeb(() => certsPresent(certs, copy))).toBe(true)
-    expect(asWeb(() => certsUnreadable(certs, copy)).join('\n')).toMatch(/EACCES.*docker compose up -d.*p9m-web-data.*WEB_USER=0:0/)
+    expect(asWeb(() => certsUnreadable(certs, copy)).join('\n')).toMatch(/EACCES.*docker compose up -d.*p9m-web-data/)
   })
   it('an older "none" is not believed when the web sees both names: HTTPS stays on, and the web says why it stops', () => {
     run() // the last up found nothing
@@ -230,6 +215,9 @@ describe.skipIf(!root || process.platform !== 'linux')('copyCerts: the TLS files
 })
 
 describe('unusable: what the web cannot write or read, by trying', () => {
+  it('no advice of this side names WEB_USER: it is refused at the start', () => {
+    for (const f of ['webData.ts', 'webDataRun.ts', 'webUser.ts', 'tlsConfig.ts']) expect(fs.readFileSync(path.join(__dirname, '../../services', f), 'utf8'), f).not.toContain('WEB_USER')
+  })
   it('nothing to say when it can, and no file left behind; a folder that is not there is not its matter', () => {
     expect(unusable({ write: [data, `${top}/none`], read: [data, `${top}/none`] })).toEqual([])
     expect(fs.readdirSync(data).sort()).toEqual(['access-tokens.json', 'egress', 'executor'])
@@ -240,7 +228,7 @@ describe('unusable: what the web cannot write or read, by trying', () => {
     vi.spyOn(fs, 'writeFileSync').mockImplementation((...a) => { if (String(a[0]).startsWith(data)) throw Object.assign(new Error(errno), { code: errno }); return real(...a) })
     const [line] = unusable({ write: [data], read: [] })
     expect(line).toContain(`cannot write in ${data}`)
-    expect(line).toMatch(/docker compose up -d.*WEB_USER=0:0/)
+    expect(line).toMatch(/docker compose up -d.*fix the owner or the mode/)
     errno = 'ENOSPC'
     expect(unusable({ write: [data], read: [] })).toEqual([])
   })

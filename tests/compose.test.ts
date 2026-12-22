@@ -193,14 +193,11 @@ describe('docker-compose.yml', () => {
       expect(Object.keys((compose as unknown as { volumes: Record<string, unknown> }).volumes)).toContain('p9m_certs')
       expect(Object.values(services).flatMap(s => s.volumes ?? []).filter(v => v.startsWith('./certs') && !v.endsWith(':ro'))).toEqual([])
     })
-    it('the web, root or not: a read-only root with /tmp, all capabilities dropped but two, no new privileges', () => {
-      expect(web.user).toBe('${WEB_USER:-0:0}')
-      // Not set in what setup.sh makes .env from: a new server follows the default when a later release changes it
-      expect(fs.readFileSync('.env.example', 'utf8')).toMatch(/^# WEB_USER=10001:10001$/m)
-      expect(fs.readFileSync('.env.example', 'utf8')).not.toMatch(/^WEB_USER=/m)
-      expect([web.read_only, web.tmpfs]).toEqual([true, ['/tmp']])
-      expect(web.cap_drop).toEqual(['ALL'])
-      expect(web.cap_add).toEqual(['DAC_OVERRIDE', 'NET_BIND_SERVICE'])
+    it('the web: never root, whatever .env says, a read-only root with /tmp, no capability, no new privileges', () => {
+      expect(web.user).toBe('10001:10001')
+      expect(fs.readFileSync('.env.example', 'utf8')).not.toContain('WEB_USER')
+      expect([web.read_only, web.tmpfs]).toEqual([true, ['/tmp', '/app/data/login']])
+      expect([web.cap_drop, web.cap_add]).toEqual([['ALL'], undefined])
       expect(web.security_opt).toEqual(['no-new-privileges:true'])
       expect(web.environment).toMatchObject({ HOME: '/tmp', PM2_HOME: '/tmp/.pm2' })
     })
@@ -209,7 +206,9 @@ describe('docker-compose.yml', () => {
       expect(once.image).toBe(web.image)
       expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/webDataRun.ts'])
       expect(once.volumes).toEqual(['./data:/app/data', './data/executor:/app/data/executor:ro', './dynamic:/app/traefik-dynamic', 'p9m_web:/run/p9m-web', './certs:/app/certs:ro', 'p9m_certs:/run/p9m-certs'])
-      expect(once.environment).toEqual({ WEB_USER: '${WEB_USER:-0:0}' })
+      expect(once.environment).toEqual({ P9M_COMPOSE: '0.26', WEB_USER: '${WEB_USER:-}' })
+      // The lists are out of data/ before it gives the web what is there
+      expect(once.depends_on).toEqual({ 'p9m-login-data': { condition: 'service_completed_successfully' } })
       expect([once.network_mode, once.read_only, once.restart, once.user]).toEqual(['none', true, 'no', undefined])
       expect([once.cap_drop, once.cap_add]).toEqual([['ALL'], ['CHOWN', 'DAC_OVERRIDE', 'FOWNER']])
       expect(once.security_opt).toEqual(['no-new-privileges:true'])
@@ -223,7 +222,7 @@ describe('docker-compose.yml', () => {
       expect(once.image).toBe(web.image)
       expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/executor/moveData.ts'])
       expect(once.volumes).toEqual(['./data:/app/legacy-data:ro', './data/executor:/app/data/executor'])
-      expect(once.environment).toEqual({ LEGACY_DATA_DIR: '/app/legacy-data' })
+      expect(once.environment).toEqual({ LEGACY_DATA_DIR: '/app/legacy-data', P9M_COMPOSE: '0.26', WEB_USER: '${WEB_USER:-}' })
       expect([once.network_mode, once.read_only, once.restart]).toEqual(['none', true, 'no'])
       expect(once.cap_drop).toEqual(['ALL'])
       expect(ex.depends_on?.['p9m-executor-data']?.condition).toBe('service_completed_successfully')
@@ -254,6 +253,86 @@ describe('docker-compose.yml', () => {
     it('what both have, they have alike', () => {
       const w = web.environment ?? {}, e = ex.environment ?? {}
       for (const k of Object.keys(e).filter(k => k in w)) expect(e[k], k).toBe(w[k])
+    })
+  })
+  describe('p9m-login holds what makes a sign-in (0.26.0)', () => {
+    type Service = { image?: string; user?: string; volumes?: string[]; networks?: string[] | Record<string, unknown>; network_mode?: string; ports?: string[]; labels?: unknown
+      read_only?: boolean; cap_drop?: string[]; cap_add?: string[]; security_opt?: string[]; tmpfs?: string[]; entrypoint?: string[]; environment?: Record<string, string>
+      depends_on?: Record<string, { condition?: string }>; healthcheck?: { test?: string[]; interval?: string }; restart?: string; logging?: { options?: Record<string, string> } }
+    const doc = compose as unknown as { services: Record<string, Service>; volumes: Record<string, unknown>; networks: Record<string, unknown> }
+    const services = doc.services
+    const web = services.p9m, ex = services['p9m-executor'], lg = services['p9m-login'], once = services['p9m-login-data']
+    const mounting = (prefix: string) => Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith(prefix))).sort()
+    const SECRETS = ['ADMIN_PASSWORD', 'SESSION_SECRET', 'OIDC_CLIENT_SECRET']
+
+    it("no secret in the web's environment", () => {
+      for (const k of [...SECRETS, 'ADMIN_LOGIN', 'SESSION_IDLE_TIMEOUT', 'OIDC_CLIENT_ID']) expect(web.environment, k).not.toHaveProperty(k)
+      for (const k of SECRETS) expect(Object.keys(services).filter(n => k in (services[n].environment ?? {})), k).toEqual(['p9m-login'])
+      // The web's goes with the scripts' own proof
+      expect(Object.keys(services).filter(n => 'ADMIN_TOKEN' in (services[n].environment ?? {}))).toEqual(['p9m', 'p9m-login'])
+    })
+    it('no other compose file of the repository gives one to anybody', () => {
+      const files = ['docker-compose.dev.yml', ...fs.readdirSync('tests/compose').filter(f => f.endsWith('.yml')).map(f => `tests/compose/${f}`)]
+      expect(files.length).toBeGreaterThan(1)
+      for (const f of files) {
+        const text = fs.readFileSync(f, 'utf8')
+        for (const k of [...SECRETS, 'ADMIN_TOKEN', 'WEB_USER', 'env_file']) expect(text, `${f}: ${k}`).not.toContain(k)
+      }
+      expect(Object.values(services).filter(s => 'env_file' in s)).toEqual([])
+    })
+    it("the scripts' socket and the key are mounted in p9m-login, its one-shot and p9m-executor only", () => {
+      for (const v of ['p9m_login_scripts', 'p9m_login_key']) expect(mounting(`${v}:`), v).toEqual(['p9m-executor', 'p9m-login', 'p9m-login-data'])
+      expect(ex.volumes).toEqual(expect.arrayContaining(['p9m_login_scripts:/run/p9m-login-scripts:ro', 'p9m_login_key:/run/p9m-login-key:ro']))
+      expect(ex.environment?.P9M_LOGIN_KEY).toBe('/run/p9m-login-key/public.pem')
+      // Its sandboxes start and stop without the login service
+      expect(Object.keys(ex.depends_on ?? {}).filter(d => d.startsWith('p9m-login'))).toEqual([])
+      expect(mounting('p9m_login:')).toEqual(['p9m', 'p9m-login', 'p9m-login-data'])
+      expect(Object.keys(doc.volumes)).toEqual(expect.arrayContaining(['p9m_login', 'p9m_login_scripts', 'p9m_login_key']))
+    })
+    it('only p9m-login is on login-net; it is on no other network and has no port', () => {
+      expect(lg.networks).toEqual(['login-net'])
+      expect(Object.keys(services).filter(n => { const w = services[n].networks ?? []; return (Array.isArray(w) ? w : Object.keys(w)).includes('login-net') })).toEqual(['p9m-login'])
+      expect([lg.ports, lg.labels, lg.network_mode]).toEqual([undefined, undefined, undefined])
+      expect(doc.networks['login-net']).toEqual({ name: 'login-net' })
+    })
+    it('an empty tmpfs hides data/login from the web', () => {
+      expect(web.tmpfs).toContain('/app/data/login')
+      expect((web.volumes ?? []).filter(v => v.includes('data/login'))).toEqual([])
+      // The login service itself sees that folder and no more of data/
+      expect(lg.volumes!.filter(v => v.startsWith('./'))).toEqual(['./data/login:/app/data/login'])
+    })
+    it("the web starts with p9m-login started, not healthy; p9m_login is mounted :ro in it; p9m-login's log is rotated", () => {
+      expect(web.depends_on?.['p9m-login']).toEqual({ condition: 'service_started' })
+      expect(web.depends_on?.['p9m-login-data']).toEqual({ condition: 'service_completed_successfully' })
+      expect(web.volumes).toContain('p9m_login:/run/p9m-login:ro')
+      expect(web.environment?.P9M_LOGIN_SOCKET).toBe('/run/p9m-login/login.sock')
+      for (const s of [lg, once]) expect(s.logging?.options).toMatchObject({ 'max-size': expect.any(String), 'max-file': expect.any(String) })
+    })
+    it('p9m-login has no capability, a read-only root and user 10002:10002', () => {
+      expect([lg.user, lg.read_only, lg.cap_drop, lg.cap_add, lg.security_opt, lg.tmpfs]).toEqual(['10002:10002', true, ['ALL'], undefined, ['no-new-privileges:true'], ['/tmp']])
+      expect(lg.image).toBe(web.image)
+      expect(lg.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/login/run.ts'])
+      expect(lg.volumes!.slice(1)).toEqual(['p9m_login:/run/p9m-login', 'p9m_login_scripts:/run/p9m-login-scripts', 'p9m_login_key:/run/p9m-login-key'])
+      expect(lg.healthcheck?.test).toEqual(['CMD', 'node', 'services/dockerFilter/check.cjs', '/run/p9m-login/login.sock'])
+      expect(lg.depends_on).toEqual({ 'p9m-login-data': { condition: 'service_completed_successfully' } })
+      expect(lg.restart).toBe('unless-stopped')
+      expect(lg.environment?.ADMIN_TOKEN).toBe(web.environment?.ADMIN_TOKEN)
+      expect(lg.environment?.ADMIN_TOKEN).toMatch(/^\$\{ADMIN_TOKEN:\?/)
+    })
+    it('its one-shot: no network, the three file capabilities, data/ and the three volumes where p9m-login has them', () => {
+      expect(once.image).toBe(web.image)
+      expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/login/moveData.ts'])
+      expect(once.volumes).toEqual(['./data:/app/data', ...lg.volumes!.slice(1)])
+      expect(once.environment).toEqual({ P9M_COMPOSE: '0.26', WEB_USER: '${WEB_USER:-}' })
+      expect([once.network_mode, once.read_only, once.restart, once.user, once.tmpfs]).toEqual(['none', true, 'no', undefined, ['/tmp']])
+      expect([once.cap_drop, once.cap_add, once.security_opt]).toEqual([['ALL'], ['CHOWN', 'DAC_OVERRIDE', 'FOWNER'], ['no-new-privileges:true']])
+    })
+    it('the image has a name for both users; the development file builds each service of the release image', () => {
+      expect(fs.readFileSync('Dockerfile', 'utf8')).toMatch(/-u 10001 [\s\S]*-u 10002 /)
+      const dev = yaml.load(fs.readFileSync('docker-compose.dev.yml', 'utf8')) as { services: Record<string, { build?: string }> }
+      expect(Object.keys(services).filter(n => services[n].image === web.image && dev.services[n]?.build !== '.')).toEqual([])
+      const n = Object.values(services).filter(s => s.image === web.image).length
+      expect(fs.readFileSync('scripts/check-release-version.sh', 'utf8')).toContain(`[ "$n" = ${n} ]`)
     })
   })
 })

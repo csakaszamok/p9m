@@ -41,10 +41,10 @@ export const WEB_ONLY = [
   'services/hub/appStart.ts', 'services/hub/apps.ts', 'services/hub/feed.ts', 'services/hub/feedKey.ts', 'services/hub/images.ts', 'services/hub/list.ts', 'services/hub/names.ts', 'services/hub/page.ts', 'services/hub/router.ts', 'services/hub/session.ts', 'services/hub/votes.ts',
 ]
 
-/** The login service's own: who a credential is and what makes one. Reached only through services/login/index.ts */
+/** The login service's own: who a credential is and what makes one. The web asks it over its socket (services/login/index.ts) */
 export const LOGIN_ONLY = [
-  'services/tokens.ts', 'services/sshKeys.ts', 'services/session.ts', 'services/oidc.ts', 'services/loginGuard.ts',
-  'services/login/adminSecret.ts', 'services/login/core.ts', 'services/login/data.ts', 'services/login/files.ts', 'services/login/sessions.ts', 'services/login/grants.ts', 'services/login/server.ts', 'services/login/main.ts', 'services/login/moveData.ts', 'services/login/run.ts',
+  'services/tokens.ts', 'services/sshKeys.ts', 'services/session.ts', 'services/oidc.ts', 'services/loginGuard.ts', 'services/adminLogin.ts',
+  'services/login/adminSecret.ts', 'services/login/config.ts', 'services/login/core.ts', 'services/login/data.ts', 'services/login/files.ts', 'services/login/sessions.ts', 'services/login/grants.ts', 'services/login/server.ts', 'services/login/main.ts', 'services/login/moveData.ts', 'services/login/run.ts',
 ]
 
 /** What the web may import of services/executor */
@@ -52,7 +52,9 @@ export const DOORS = ['services/executor/index.ts', 'services/executor/ops.ts', 
   // The class of a refusal alone: the web refuses a caller without a proof as the executor would (login/context.ts)
   'services/executor/errors.ts',
   // The web's own side: an old docker-compose.yml stops it, and the executor's audit events come into its log
-  'services/executor/required.ts', 'services/executor/drain.ts']
+  'services/executor/required.ts', 'services/executor/drain.ts',
+  // Its refusal and its waiting are the login service's too (login/select.ts, login/index.ts): paths and numbers, no work
+  'services/executor/select.ts']
 
 /** The packages the executor may use besides Node's own */
 export const EXECUTOR_PACKAGES = ['js-yaml', 'node-forge', 'dockerode', 'croner', 'bcryptjs']

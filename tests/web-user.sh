@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# Integration test: the web service without root (WEB_USER=10001:10001, docs/configuration.md), on one stack:
-#   1. switched on over files as a release before 0.25 left them (root's, the sandbox's folder 0700): the web runs as
-#      10001, reads its sandbox (its lock, its keys) and its own old files, and writes new ones;
-#   2. back to WEB_USER=0:0: the web runs as root, and what it wrote as 10001 is root's again;
-#   3. on again: the same as 1;
-#   4. a certificate in a certs/ closed to others (a foreign group, a key only root reads): the web serves it, nothing in
+# Integration test: the web service runs without root, on one stack:
+#   1. it runs as 10001, makes a sandbox, reads it and its own files, and writes;
+#   2. the same over files as a release whose web was root left them (root's, the sandbox's folder 0700), with no step
+#      by hand;
+#   3. a certificate in a certs/ closed to others (a foreign group, a key only root reads): the web serves it, nothing in
 #      certs/ changed; removed again, the web runs without one;
-#   5. another start with nothing changed changes no file's owner;
-#   6. a WEB_USER it does not know stops the start, and the log says what it can be.
-# It changes WEB_USER in .env and puts a certificate in certs/ (there must be none), and puts both back at the end.
+#   4. another start with nothing changed changes no file's owner;
+#   5. WEB_USER=0:0, which 0.25 knew, stops the start before a file is touched, and the log says which line to remove.
+# It changes .env and puts a certificate in certs/ (there must be none), and puts both back at the end.
 #
 # Run it from the stack's folder. Usage: P9M_TOKEN=... P9M_PASSWORD=... (ADMIN_LOGIN=on) bash tests/web-user.sh
 # Env vars (optional): P9M_API (http://localhost:8081)
@@ -17,7 +16,7 @@ set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
 pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
-fail() { echo -e "${RED}FAIL${RESET}: $*"; docker compose logs --no-color --tail 30 p9m p9m-web-data p9m-executor 2>&1 | tail -60 || true; exit 1; }
+fail() { echo -e "${RED}FAIL${RESET}: $*"; docker compose logs --no-color --tail 30 p9m p9m-login p9m-login-data p9m-web-data p9m-executor 2>&1 | tail -60 || true; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
 P9M_API="${P9M_API:-http://localhost:8081}"
@@ -59,10 +58,10 @@ docker_answers() {
   fail "the sandbox's Docker does not answer the web $1: $code $(head -c 300 "$work/body")"
 }
 wait_api() { for _ in $(seq 1 60); do curl -sf -m 5 -o /dev/null -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes" && return 0; sleep 2; done; return 1; }
-up() { # up <WEB_USER>
-  { grep -v '^WEB_USER=' "$work/env" || true; echo "WEB_USER=$1"; } > .env
-  docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with WEB_USER=$1"; }
-  wait_api || fail "the web does not answer with WEB_USER=$1"
+up() {
+  cp "$work/env" .env
+  docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d"; }
+  wait_api || fail "the web does not answer"
 }
 cleanup() {
   local r=$?
@@ -80,11 +79,11 @@ trap cleanup EXIT
 # As root on the stack's files, wherever they are: the executor's image, in a container of its own
 onfiles() { docker compose run --rm --no-deps -T --entrypoint sh p9m-web-data -c "$1"; }
 inexec() { docker compose exec -T p9m-executor sh -c "$1"; }
-owners() { onfiles 'find /app/data /app/traefik-dynamic /run/p9m-web \( -path /app/data/executor -o -name "*errors.yml*" \) -prune -o -exec stat -c "%u:%g" {} + 2>/dev/null | sort | uniq -c' | tr -s ' \n' ' '; }
+owners() { onfiles 'find /app/data /app/traefik-dynamic /run/p9m-web \( -path /app/data/executor -o -path /app/data/login -o -name "*errors.yml*" \) -prune -o -exec stat -c "%u:%g" {} + 2>/dev/null | sort | uniq -c' | tr -s ' \n' ' '; }
 
-# works <uid>: the web runs as uid, reads the sandbox and its own files, and writes
+# works: the web runs as 10001, reads the sandbox and its own files, and writes
 works() {
-  local uid=$1 out
+  local uid=10001 out
   [ "$(docker compose exec -T p9m id -u | tr -d '[:space:]')" = "$uid" ] || fail "the web is not uid $uid"
   api 200 GET "/sandboxes/$FULL?include_keys=true"
   grep -q 'PRIVATE KEY' "$work/body" || fail "as $uid the web does not read the sandbox's client key"
@@ -107,37 +106,30 @@ TOKENS='' made=0 cookie=''
 
 echo ""
 echo "=== The web service without root ==="
-up 0:0
+up
 api 201 POST /sandboxes -d "{\"name\":\"$NAME\",\"create_inner_stack\":false}"
-works 0
+works
 server_key() { inexec "stat -c '%a' /opt/sandboxes/*/$FULL/certs/server/key.pem" | tr -d '[:space:]'; }
 [ "$(server_key)" = 600 ] || fail "a new sandbox's server key is $(server_key), not 600"
 docker_answers "after the create"
-pass "as root: it makes a sandbox, reads it and writes its files"
+pass "without root it makes a sandbox, reads it and writes its files"
 
-info "Files as a release before 0.25 left them"
+info "Files as a release whose web was root left them"
 docker compose stop p9m p9m-executor >/dev/null 2>&1
 DIR=$(docker compose run --rm --no-deps -T --entrypoint sh p9m-executor -c "ls -d /opt/sandboxes/*/$FULL" | tr -d '\r')
 [[ "$DIR" == /opt/sandboxes/* ]] || fail "no folder of $FULL"
 docker compose run --rm --no-deps -T --entrypoint sh p9m-executor -c "chown -R 0:0 '$DIR' && chmod 700 '$DIR' && chmod 644 '$DIR/certs/client/key.pem' '$DIR/certs/server/key.pem' && for f in egress.json backup.json; do [ ! -e '$DIR'/\$f ] || chmod 600 '$DIR'/\$f; done; chmod 700 /app/data/executor" || fail "could not set the old modes"
+onfiles 'find /app/data /app/traefik-dynamic /run/p9m-web \( -path /app/data/executor -o -path /app/data/login \) -prune -o -exec chown -h 0:0 {} +' || fail "could not set the old owners"
+o=$(owners); [[ "$o" != *10001* ]] || fail "not every file is root's: this would show nothing: $o"
 
-up 10001:10001
-works 10001
+up
+works
 [ "$(inexec "stat -c '%a %g' '$DIR'")" = "750 10001" ] || fail "the sandbox's folder: $(inexec "stat -c '%a %g' '$DIR'")"
 [ "$(server_key)" = 600 ] || fail "an older sandbox's server key is $(server_key), not 600"
 api 200 POST "/sandboxes/$FULL/restart"
 docker_answers "after a restart with its server key 0600"
 o=$(owners); [[ "$o" =~ ^\ ?[0-9]+\ 10001:10001\ ?$ ]] || fail "not every file is the web's: $o"
-pass "WEB_USER=10001:10001 over root's files: the web reads and writes them, with no step by hand"
-
-up 0:0
-works 0
-o=$(owners); [[ "$o" != *10001* ]] || fail "back to root, some files are still 10001's: $o"
-pass "back to 0:0: the web is root, its files are root's again"
-
-up 10001:10001
-works 10001
-pass "on again: the same"
+pass "over root's files: the web reads and writes them, with no step by hand"
 
 info "A certificate in a certs/ closed to others"
 certs_state() { oncerts "find /c -exec stat -c '%n %F %u:%g %a %Y %Z' {} + | sort"; }
@@ -146,9 +138,9 @@ MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=
 oncerts 'mkdir /c/live && cp /t/tls.crt /t/tls.key /c/live/ && ln -s live/tls.crt /c/tls.crt && ln -s live/tls.key /c/tls.key &&
   chown -R 0:4242 /c && chmod 644 /c/live/tls.crt && chmod 600 /c/live/tls.key && chmod 750 /c/live /c' || fail "could not set certs/ up"
 before=$(certs_state)
-restart() { up 10001:10001; docker compose restart p9m >/dev/null 2>&1; wait_api || fail "the web does not answer after a restart $1"; }
+restart() { up; docker compose restart p9m >/dev/null 2>&1; wait_api || fail "the web does not answer after a restart $1"; }
 restart "with a certificate"
-works 10001
+works
 [ "$(certs_state)" = "$before" ] || fail "certs/ changed: $(diff <(echo "$before") <(certs_state) || true)"
 if docker compose exec -T p9m cat /app/certs/tls.key >/dev/null 2>&1; then fail "the web reads certs/tls.key itself: this shows nothing"; fi
 docker compose exec -T p9m test -f /app/traefik-dynamic/tls.yml || fail "HTTPS is off"
@@ -167,7 +159,7 @@ log=$(docker compose logs --no-color p9m 2>&1)
 grep -q 'HTTPS stays on.*dynamic/tls.yml' <<<"$log" || fail "the log does not say that HTTPS stays on, and what to do"
 docker compose exec -T p9m rm /app/traefik-dynamic/tls.yml
 docker compose restart p9m >/dev/null 2>&1; wait_api || fail "the web does not answer without a certificate"
-works 10001
+works
 if docker compose exec -T p9m test -f /app/traefik-dynamic/tls.yml; then fail "HTTPS is still on without a certificate"; fi
 [ "$(docker compose exec -T p9m cat /run/p9m-certs/tls.json)" = null ] || fail "the copy is still there"
 pass "the certificate removed, certs/ still closed: no copy left, HTTPS stays on until dynamic/tls.yml is deleted, then off"
@@ -176,11 +168,13 @@ out=$(docker compose run --rm --no-deps -T p9m-web-data 2>&1) || fail "the one-s
 ! grep -q '\[web-data\]' <<<"$out" || fail "it changed something, or could not, with nothing to do: $out"
 pass "with nothing to change it changes nothing"
 
-{ grep -v '^WEB_USER=' "$work/env" || true; echo 'WEB_USER=1000'; } > .env
-if docker compose up -d --wait > "$work/up" 2>&1; then fail "WEB_USER=1000 was accepted"; fi
-log=$(docker compose logs --no-color --tail 5 p9m-web-data 2>&1)
-grep -q 'WEB_USER=1000.*10001:10001.*0:0' <<<"$log" || fail "the log does not say what WEB_USER can be: $log"
-pass "WEB_USER=1000 stops the start, and the log says what to set"
+{ cat "$work/env"; echo; echo 'WEB_USER=0:0'; } > .env
+if docker compose up -d --wait > "$work/up" 2>&1; then fail "WEB_USER=0:0 was accepted"; fi
+log=$(docker compose logs --no-color --tail 5 p9m-login-data p9m-executor-data 2>&1)
+grep -q 'WEB_USER=0:0.*[Rr]emove the WEB_USER line from .env, then docker compose up -d' <<<"$log" || fail "the log does not say what to do with WEB_USER: $log"
+up
+works
+pass "WEB_USER=0:0 stops the start, and the log says which line to remove; without it all is well again"
 
 echo ""
 echo -e "${GREEN}The web service without root: passed${RESET}"

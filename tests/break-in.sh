@@ -12,8 +12,7 @@
 #   6. the host is as it was: no container more, no new name in /etc; the executor's log names each refusal's rule,
 #      and docker-filter refused nothing;
 #   7. the executor has no network;
-#   8. the web cannot change its own program, has no capability but two when it is root and none with
-#      WEB_USER=10001:10001, and then cannot even list the executor's log. Runs with either setting.
+#   8. the web cannot change its own program, is not root, has no capability, and cannot even list the executor's log.
 #
 # Run it from the stack's folder (where docker compose finds the stack).
 # Usage: P9M_TOKEN=… bash tests/break-in.sh
@@ -141,12 +140,11 @@ done
 pass "raw Docker paths on the executor's socket are a 404"
 
 # ── 4. The files the web may not write ───────────────────────────────────────
-# Without root (WEB_USER) the kernel may refuse by the file's owner before it looks at the mount
-WEB_UID=$(inweb 'id -u' | tr -d '[:space:]')
+# Without root the kernel may refuse by the file's owner before it looks at the mount
 rofs() { # rofs <what> <command>
   local out; out=$(inweb "$2; echo EXIT=\$?")
   has "$out" 'EXIT=0' && fail "the web could do it: $1: $out"
-  has "$out" 'Read-only file system' || { [ "$WEB_UID" != 0 ] && has "$out" 'Permission denied'; } || fail "$1 failed, but not on a read-only file system: $out"
+  has "$out" 'Read-only file system' || has "$out" 'Permission denied' || fail "$1 failed, but not on a read-only file system: $out"
   pass "the web cannot $1 ($(grep -oE 'Read-only file system|Permission denied' <<<"$out" | head -1))"
 }
 rofs "make a sandbox's folder" "mkdir -p /opt/sandboxes/admin/p9m-evil"
@@ -217,21 +215,15 @@ rights=$(inweb 'for p in /proc/[0-9]*; do grep -q "server.ts" "$p/cmdline" 2>/de
 has "$rights" 'Uid: ' || fail "no server.ts process in the web: $rights"
 has "$rights" 'NoNewPrivs: 0' && fail "a process of the web may gain rights: $rights"
 caps=$(grep -oE 'CapEff: [0-9a-f]+' <<<"$rights" | sort -u)
-if [ "$WEB_UID" = 0 ]; then
-  # DAC_OVERRIDE (1) and NET_BIND_SERVICE (10)
-  [ "$caps" = "CapEff: 0000000000000402" ] || fail "the web's capabilities as root: $caps"
-  pass "the web runs as root with DAC_OVERRIDE and NET_BIND_SERVICE only, and no new privileges"
-else
-  [ "$WEB_UID" = 10001 ] || fail "the web runs as $WEB_UID"
-  [ "$caps" = "CapEff: 0000000000000000" ] || fail "the web's capabilities without root: $caps"
-  has "$rights" 'Uid: 0 ' && fail "a process of the web is root: $rights"
-  pass "the web runs as 10001 with no capability, and no new privileges"
-  for d in audit copies exports; do
-    out=$(inweb "ls /app/data/executor/$d; echo EXIT=\$?")
-    has "$out" 'Permission denied' && ! has "$out" 'EXIT=0' || fail "the web can list data/executor/$d: $out"
-  done
-  pass "the web cannot list the executor's log, copies and exports"
-fi
+[ "$(inweb 'id -u' | tr -d '[:space:]')" = 10001 ] || fail "the web runs as $(inweb 'id -u')"
+[ "$caps" = "CapEff: 0000000000000000" ] || fail "the web's capabilities: $caps"
+has "$rights" 'Uid: 0 ' && fail "a process of the web is root: $rights"
+pass "the web runs as 10001 with no capability, and no new privileges"
+for d in audit copies exports; do
+  out=$(inweb "ls /app/data/executor/$d; echo EXIT=\$?")
+  has "$out" 'Permission denied' && ! has "$out" 'EXIT=0' || fail "the web can list data/executor/$d: $out"
+done
+pass "the web cannot list the executor's log, copies and exports"
 
 echo ""
 echo -e "${GREEN}All break-in checks passed${RESET}"

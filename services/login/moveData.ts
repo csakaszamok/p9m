@@ -1,5 +1,7 @@
 // docker-compose.yml's one-shot p9m-login-data: before p9m-login starts, moves the token and SSH key lists from data/
 // into data/login, once. With the word take-lists it is the admin's command after a rollback (data.ts)
+// First: with a WEB_USER this release does not know it stops here, before a file is touched
+import './requiredOnce'
 import path from 'node:path'
 import { loginFile } from '../dataPaths'
 import { moveLoginData, takeLists } from './data'

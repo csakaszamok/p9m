@@ -41,9 +41,6 @@ const INTERNAL_ENV: Record<string, string> = {
  * environment: each is the web's.
  */
 const WEB_ONLY_READS: Record<string, string> = {
-  OIDC_ISSUER: 'allowlist.ts: who may sign in',
-  OIDC_CLIENT_ID: 'allowlist.ts: who may sign in',
-  OIDC_CLIENT_SECRET: 'allowlist.ts: whether OIDC is on, for signing in',
   OIDC_ALLOWED_DOMAINS: 'allowlist.ts: who may sign in',
   OIDC_ALLOWED_EMAILS: 'allowlist.ts: who may sign in',
   HUB_ALLOWED_DOMAINS: 'hub/config.ts: who may view the Hub',
@@ -52,7 +49,6 @@ const WEB_ONLY_READS: Record<string, string> = {
   LOGIN_DATA_DIR: "dataPaths.ts: the login service's own folder, which the executor never opens",
   EGRESS_SETTINGS_FILE: 'egress/settings.ts: the web works out the ranges and sets them (egress.setRanges)',
   REGISTRY_AUTH_DIR: "registryAuth.ts: the registry's keys; the executor uses only hashPassword",
-  WEB_USER: "webUser.ts: who the web runs as; the executor gives its files to the web's group either way",
 }
 
 function readsOfExecutor(): Map<string, string[]> {

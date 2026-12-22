@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Integration test: the way back to 0.24.2 as docs/upgrading.md says it, and forward again, with a sandbox that runs and
-# the web service without root (WEB_USER=10001:10001) before it. Twice: once with the step before it (WEB_USER=0:0 and
-# docker compose up -d, which takes the copy of the certificate out of the volume p9m_certs), once without it. Each time
+# Integration test: the way back to 0.24.2 as docs/upgrading.md says it, and forward again, with a sandbox that runs:
 #   - with 0.24.2's docker-compose.yml and its released image the web answers, sign-in, a token and the settings made by
 #     this release are there, and settings can be changed;
 #   - the running sandbox runs on, its app answers; it falls asleep when idle, wakes at a visit, and comes back from
@@ -10,7 +8,7 @@
 #   - with this checkout's files again the web runs without root and has what was changed meanwhile, the sandbox runs on.
 # The released image is pulled, and both images are told apart by their id, not by their name: until a release's own
 # commit the image built here has the name of the last release (docker-compose.yml's default version).
-# It changes WEB_USER in .env and puts it back at the end, with this checkout's compose files, also when a check fails.
+# The stack is put back at the end, with this checkout's compose files, also when a check fails.
 #
 # Run it from the root of the checkout the stack runs from (its .env names the compose files, COMPOSE_FILE).
 # Usage: P9M_TOKEN=... P9M_PASSWORD=... (ADMIN_LOGIN=on) bash tests/rollback.sh
@@ -202,12 +200,11 @@ runs_image() {
     [ "$is" = "$1" ] || fail "$s does not run $2 ($1) but $is"
   done
 }
-new_up() { # new_up <WEB_USER>: this checkout's files
-  { grep -v '^WEB_USER=' "$work/env" || true; echo "WEB_USER=$1"; } > .env
-  docker compose up -d --wait --remove-orphans > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with this release's file, WEB_USER=$1"; }
-  wait_api || fail "the web does not answer with this release's file, WEB_USER=$1"
+new_up() { # this checkout's files
+  docker compose up -d --wait --remove-orphans > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with this release's file"; }
+  wait_api || fail "the web does not answer with this release's file"
   runs_image "$new_id" "the image under test"
-  [ "$(docker compose exec -T p9m id -u | tr -d '[:space:]')" = "${1%%:*}" ] || fail "the web is not uid ${1%%:*}"
+  [ "$(docker compose exec -T p9m id -u | tr -d '[:space:]')" = 10001 ] || fail "the web is not uid 10001"
 }
 old_up() { # docs/upgrading.md: the old docker-compose.yml (and P9M_VERSION), then docker compose up -d --remove-orphans
   old up -d --wait --remove-orphans > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with the file of $OLD_TAG"; }
@@ -216,12 +213,9 @@ old_up() { # docs/upgrading.md: the old docker-compose.yml (and P9M_VERSION), th
   runs_image "$old_id" "the released image of $OLD_TAG"
   [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=p9m-web-data)" ] || fail "p9m-web-data is left over"
 }
-# What is in the volume with the copy of the certificate, which 0.24.2 does not use
-certs_copy() { docker run --rm --network none -v "${project}_p9m_certs:/c:ro" --entrypoint ls "$image" -A /c; }
 
-# there_and_back <what is different this time>
 there_and_back() {
-  local who="$OLD_TAG, $1"
+  local who="$OLD_TAG"
   old_up
   runs_on "$who"
   has_all "$who"
@@ -245,8 +239,8 @@ there_and_back() {
   pass "$who: no file and no Docker call was refused"
 
   wait_sessions; before=$(machine)
-  who="this release again, $1"
-  new_up 10001:10001
+  who="this release again"
+  new_up
   runs_on "$who"
   has_all "$who"
   change "$who"
@@ -273,24 +267,17 @@ pass "the released image of $OLD_TAG ($old_id) and the image under test ($new_id
 log=$(docker compose logs --no-color --no-log-prefix docker-filter 2>&1 | grep ' refused ' || true)
 [ -z "$log" ] || { echo "$log" | tail -20; fail "docker-filter refused calls before this test"; }
 
-new_up 10001:10001
+new_up
 api 201 POST /sandboxes -d "{\"name\":\"$NAME\",\"template\":\"starter\",\"idle_timeout\":\"2h\"}"
 wait_app 180 || fail "the app of $FULL never answered"
 change "this release"
 nothing_refused "this release"
-pass "this release, the web without root: a sandbox runs, a token and two settings are made"
+pass "this release: a sandbox runs, a token and two settings are made"
 
 wait_sessions; before=$(machine)
-[ -n "$(certs_copy)" ] || fail "p9m_certs is empty with WEB_USER=10001:10001: the step before the way back would show nothing"
-new_up 0:0
-[ -z "$(certs_copy)" ] || fail "WEB_USER=0:0 leaves in p9m_certs: $(certs_copy)"
-pass "WEB_USER=0:0 and docker compose up -d: no copy of the certificate is left in p9m_certs"
-there_and_back "after WEB_USER=0:0"
+there_and_back
 
-wait_sessions; before=$(machine)
-there_and_back "straight from WEB_USER=10001:10001"
-
-# The setting of Purgatorium's as it was: until here it was changed five times
+# The setting of Purgatorium's as it was: until here it was changed three times
 change "this release, at the end"
 echo ""
 echo -e "${GREEN}The way back to $OLD_TAG and forward again: passed${RESET}"

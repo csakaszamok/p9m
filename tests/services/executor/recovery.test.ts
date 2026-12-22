@@ -35,6 +35,9 @@ async function boot() {
   const rm = await import('../../../services/executor/removals')
   const web = await import('../../../services/executorEvents')
   const { createInProcessExecutor } = await import('../../../services/executor/inProcess')
+  // As tests/setup.ts has it, for the modules loaded anew
+  const { setLoginForTests } = await import('../../../services/login/index')
+  setLoginForTests((await import('../../../services/login/core')).createLoginCore())
   return { events, rm, web, exec: createInProcessExecutor() }
 }
 let app: Awaited<ReturnType<typeof boot>>

@@ -520,7 +520,7 @@ describe('login()', () => {
     vi.stubEnv('ADMIN_TOKEN', 'another')
     expect(await login().call('prove', a)).toEqual({ signedIn: false })
   })
-  it("a test's own; null: the one the web makes, without a prover", async () => {
+  it("a test's own; null: the web's, over p9m-login's socket, without a prover", async () => {
     const before = login(), prover = proverForTests()!
     try {
       const mine = fake(() => 'mine')
@@ -528,7 +528,9 @@ describe('login()', () => {
       expect(await login().call('info', {})).toBe('mine')
       expect(proverForTests()).toBeNull()
       setLoginForTests(null)
-      expect(await login().call('info', {})).toMatchObject({ oidc: false })
+      const { at } = await serve(fake(() => 'over the socket'))
+      vi.stubEnv('P9M_LOGIN_SOCKET', at)
+      expect(await login().call('info', {})).toBe('over the socket')
       expect(proverForTests()).toBeNull()
     } finally { setLoginForTests({ call: before.call, proveNow: prover }) }
   })

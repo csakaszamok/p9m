@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 /**
- * The user the web service runs as (WEB_USER, docker-compose.yml), and what the executor does so that it can read the
+ * The user the web service runs as (docker-compose.yml), always, and what the executor does so that it can read the
  * sandboxes' folders without being root. Standard library only: the one-shot p9m-web-data, the executor and the web
  * all use it.
  */
@@ -13,17 +13,9 @@ export const WEB_GID = 10001
 /** Mode of a file with something secret in it that the web reads: the owner's and the web's group's, nobody else's */
 export const WEB_READS = 0o640
 
-/** WEB_USER as compose reads it; default 0:0. Throws for anything but 0:0 and 10001:10001 */
-export function webUser(env: NodeJS.ProcessEnv = process.env): { uid: number; gid: number } {
-  const v = env.WEB_USER || '0:0'
-  if (v === '0:0') return { uid: 0, gid: 0 }
-  if (v === `${WEB_UID}:${WEB_GID}`) return { uid: WEB_UID, gid: WEB_GID }
-  throw new Error(`WEB_USER=${v} is not a user Purgatorium's web service can run as: set WEB_USER to ${WEB_UID}:${WEB_GID} (no root) or 0:0 in .env, then docker compose up -d`)
-}
-
 /**
  * Gives an open file to the web's group; false when the file system does not take it (some bind mounts on Docker
- * Desktop, a test that is not root). Never throws: the file itself is written, and a web that runs as root reads it.
+ * Desktop, a test that is not root). Never throws: the file itself is written, and there the web may well read it.
  */
 export function toWebGroup(fd: number): boolean {
   if (process.platform === 'win32') return false
@@ -147,5 +139,5 @@ export function letWebReadAll(sandboxesDir: string, log: (s: string) => void = s
     attempt(owner, () => giveRead(owner, fs.lstatSync(owner)))
     for (const dir of folders(owner)) attempt(dir, () => letWebRead(dir))
   }
-  if (failed.length) log(`[executor] ${failed.length} of the sandboxes' folders could not be given to the web's group ${WEB_GID} (${failed.slice(0, 3).join(', ')}${failed.length > 3 ? ', ...' : ''}: ${why}): with WEB_USER=${WEB_UID}:${WEB_GID} the web may not be able to read them; WEB_USER=0:0 in .env, then docker compose up -d, does without`)
+  if (failed.length) log(`[executor] ${failed.length} of the sandboxes' folders could not be given to the web's group ${WEB_GID} (${failed.slice(0, 3).join(', ')}${failed.length > 3 ? ', ...' : ''}: ${why}): the web may not be able to read them. Fix their owner or mode on the host, then docker compose up -d`)
 }

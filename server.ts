@@ -1,5 +1,6 @@
 // First, before any other module runs: an old docker-compose.yml stops the web here
 import "./services/executor/required";
+import "./services/login/required";
 import { appsDomain } from "./services/domains";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { startAudit } from "./services/audit";
@@ -13,9 +14,8 @@ import { startSessionWatch } from "./services/sessionWatch";
 import { startLockWatch } from "./services/lockWatch";
 import { startExecutorEvents } from "./services/executorEvents";
 import { startTrafficKeepAlive } from "./services/trafficKeepAlive";
-import { openSignInWarning } from "./services/allowlist";
 import { requestPath } from "./services/requestPath";
-import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, auditWarnings, egressWarnings, egressSettingsWarnings, egressNetMovedWarnings } from "./services/configWarnings";
+import { insecureConfigWarnings, hostMountWarnings, auditWarnings, egressWarnings, egressSettingsWarnings, egressNetMovedWarnings } from "./services/configWarnings";
 import { egressActive, gatewayAddresses } from "./services/egress/gateways";
 import { expireEntries } from "./services/egress/actions";
 import { pingSyncAll } from "./services/egress/ping";
@@ -36,6 +36,7 @@ import { bodyLimit } from "./services/bodyLimit";
 import { attachTerminals } from "./services/terminalServer";
 import { clientAddress, startTraefikWatch } from "./services/clientAddress";
 import { askedFor, withLogin } from "./services/login/context";
+import { initLogin } from "./services/login/index";
 import { answerWith } from "./services/webAnswer";
 import { repoInfo, p9mVersion } from "./services/repoInfo";
 import { isHubHost } from "./services/hub/config";
@@ -58,6 +59,8 @@ import { startExecutorDrain } from "./services/executor/drain";
 // The executor: the p9m-executor container's socket. Asked before anything else: a call made meanwhile waits for it.
 // No answer for two minutes: exit, the container restarts.
 const executorFound = initExecutor().catch(err => { console.error("[executor]", err instanceof Error ? err.message : err); process.exit(1); });
+// The login service: the p9m-login container's. Not waited for, and no reason to stop
+void initLogin();
 
 // Supports both old-style handler.ts (handle(req,res)) and
 // new-style METHOD.ts (default(req: Request): Promise<Response>)
@@ -215,18 +218,11 @@ async function toWebRequest(req: IncomingMessage): Promise<Request> {
   });
 }
 
-const configErrors = insecureConfigErrors(process.env);
-if (configErrors.length) {
-  for (const e of configErrors) console.error(`FATAL: ${e}`);
-  console.error("FATAL: refusing to start — fix the settings above in .env, then docker compose up -d.");
-  process.exit(1);
-}
-// What it writes and reads, tried before anything needs it (WEB_USER: without root, one closed folder stops it)
+// What it writes and reads, tried before anything needs it: without root, one closed folder stops it
 const closed = [...unusable({ write: ["/app/data", process.env.TRAEFIK_DYNAMIC_DIR ?? "/app/traefik-dynamic"], read: [sandboxesDir()] }), ...certsUnreadable()];
 if (closed.length) {
-  const root = process.getuid?.() === 0;
-  for (const c of closed) console.error(`${root ? "WARNING" : "FATAL"}: ${c}`);
-  if (!root) process.exit(1);
+  for (const c of closed) console.error(`FATAL: ${c}`);
+  process.exit(1);
 }
 console.log(`[tls] HTTPS ${syncTlsConfig()} (certs/tls.crt + certs/tls.key)`);
 // The registry mounts the certificate and the healthcheck waits for it, so on a
@@ -370,8 +366,6 @@ startLockWatch();
 startExecutorEvents();
 // The topbar's GitHub star and fork counts: fetched now, so the first page has them
 repoInfo();
-// OIDC with no OIDC_ALLOWED_DOMAINS / OIDC_ALLOWED_EMAILS (only with OIDC_ALLOW_ANYONE=true): anyone with an account at the provider gets in
-{ const open = openSignInWarning(); if (open) console.warn(open); }
 // Scans interrupted by a restart run again (their repos stay private meanwhile)
 void resumeScans().catch(err => console.error("[registry] resuming scans:", err));
 raiseConnectTimeout();

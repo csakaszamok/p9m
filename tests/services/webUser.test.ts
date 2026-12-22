@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { letWebRead, letWebReadAll, READ_IN_SANDBOX, WEB_GID, webCanRead, webUser } from '../../services/webUser'
+import { letWebRead, letWebReadAll, READ_IN_SANDBOX, WEB_GID, webCanRead } from '../../services/webUser'
 
 const root = process.getuid?.() === 0
 let top: string
@@ -15,18 +15,6 @@ function put(file: string, m: number, text = '{}') {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, text); fs.chmodSync(file, m)
 }
-
-describe('webUser', () => {
-  it('root unless set', () => {
-    expect(webUser({})).toEqual({ uid: 0, gid: 0 })
-    expect(webUser({ WEB_USER: '' })).toEqual({ uid: 0, gid: 0 }) // compose hands on an empty line of .env as this
-    expect(webUser({ WEB_USER: '0:0' })).toEqual({ uid: 0, gid: 0 })
-  })
-  it('10001:10001', () => { expect(webUser({ WEB_USER: '10001:10001' })).toEqual({ uid: 10001, gid: 10001 }) })
-  it.each(['1000', 'root', '10001:0', '10001', '0', '10001:10001 '])('refuses %s, saying what it can be', v => {
-    expect(() => webUser({ WEB_USER: v })).toThrow(/WEB_USER.*10001:10001.*0:0/)
-  })
-})
 
 describe('what the web reads in a sandbox folder', () => {
   /** The names these modules give the files they read there */
@@ -129,7 +117,7 @@ describe.skipIf(!root || process.platform !== 'linux')('letWebRead', () => {
     const said: string[] = []
     letWebReadAll(top, s => said.push(s))
     expect(said).toHaveLength(1)
-    expect(said[0]).toMatch(/WEB_USER=0:0/)
+    expect(said[0]).toMatch(/group 10001.*may not be able to read them.*docker compose up -d/)
     letWebReadAll(top, s => said.push(s))
     expect(said).toHaveLength(1)
     for (const d of ['', 'admin', 'u@x']) expect(webCanRead(fs.statSync(path.join(top, d))), d).toBe(true)

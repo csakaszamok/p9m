@@ -113,12 +113,8 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     const own = ['services/backup/x.ts', 'services/audit/x.ts', 'seccomp/x.json', 'services/dockerFilter/x.ts', 'services/lock.ts', 'services/imageMigration.ts', 'templates/claude-code/x', 'services/qemuHost.ts', 'services/kataVersion.ts']
     for (const [w, s] of pick([...files, ...own], on)) expect(scriptsIn(text(w)).has(s), `${w} ${s}`).toBe(true)
   })
-  it('the web without root in half of sysbox.yml\'s jobs, the halves swapped by hand', () => {
-    const wf = load('sysbox.yml')
-    expect((wf.on.workflow_dispatch!.inputs!.web_user as { options?: string[]; default?: string })).toMatchObject({ options: ['split', 'swapped', 'on', 'off'], default: 'split' })
-    const start = wf.jobs.e2e.steps.find(s => s.name?.startsWith('Start the stack')) as Step & { env: Record<string, string> }
-    expect(start.env.WEB_USER).toMatch(/matrix\.shard > 2.*matrix\.shard < 3.*'10001:10001' \|\| '0:0'/)
-    expect(start.run).toContain('WEB_USER=$WEB_USER')
+  it('the web runs without root only: no workflow sets who it runs as; its own checks run when that changes', () => {
+    for (const f of ['sysbox.yml', 'kata.yml', 'qemu.yml', 'full-e2e.yml']) expect(text(f), f).not.toMatch(/WEB_USER|web_user/)
     for (const f of ['services/webUser.ts', 'services/webData.ts', 'docker-compose.yml']) expect(runs(f), f).toEqual(['sysbox.yml break-in.sh', 'sysbox.yml egress.sh', 'sysbox.yml rollback.sh', 'sysbox.yml web-user.sh'])
     for (const f of ['services/tlsConfig.ts', 'services/tcpCert.ts']) expect(runs(f), f).toEqual(['sysbox.yml egress.sh', 'sysbox.yml web-user.sh'])
   })

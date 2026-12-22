@@ -25,11 +25,14 @@ const hasExecutor = (at: string, exists: (p: string) => boolean): boolean => exi
 
 export interface RefuseDeps { socket?: string; exists(p: string): boolean; log(line: string): void; hold(ms: number): void; exit(code: number): void }
 
-/** An old docker-compose.yml: says what to do, waits, and exits; the container's restart says it again. Blocking: nothing else of the web runs meanwhile (required.ts). */
-export function refuseOldCompose(o: RefuseDeps = {
+/** The real ones */
+export const realRefuseDeps: RefuseDeps = {
   exists: p => fs.existsSync(p), log: s => console.error(s), exit: c => process.exit(c),
   hold: ms => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) },
-}): void {
+}
+
+/** An old docker-compose.yml: says what to do, waits, and exits; the container's restart says it again. Blocking: nothing else of the web runs meanwhile (required.ts). */
+export function refuseOldCompose(o: RefuseDeps = realRefuseDeps): void {
   if (hasExecutor(o.socket ?? EXECUTOR_SOCKET(), o.exists)) return
   o.log(`FATAL: ${NO_EXECUTOR}`)
   o.hold(REFUSED_HOLD_MS)

@@ -604,23 +604,27 @@ if [ -f .env ]; then
       else
         ok "the web service holds no Docker socket; only p9m-executor reaches docker-filter"
       fi
+      # 0.26.0: so is the login service, with the secrets that make a sign-in
+      if [ -z "$(docker ps -q --filter label=com.docker.compose.service=p9m-login 2>/dev/null)" ]; then
+        insecure "docker-compose.yml without p9m-login: the web service holds the sign-in secrets, and Purgatorium 0.26.0 or later does not start with it" "download this release's docker-compose.yml, then docker compose up -d"
+      else
+        ok "the web service holds no sign-in secret; only p9m-login has them"
+      fi
     fi
     case "$(env_get DOCKER_RULES)" in
       report) insecure "DOCKER_RULES=report: docker-filter refuses nothing Purgatorium asks Docker (it only logs it)" "DOCKER_RULES=enforce (or remove the line) in .env, then docker compose up -d" ;;
       off) insecure "DOCKER_RULES=off: docker-filter checks nothing Purgatorium asks Docker" "DOCKER_RULES=enforce (or remove the line) in .env, then docker compose up -d" ;;
     esac
-    # An older docker-compose.yml has no such setting: said above already
-    if grep -qs 'WEB_USER' docker-compose.yml; then
-      case "$(env_get WEB_USER)" in
-        10001:10001)
-          ok "the web service runs without root (WEB_USER)"
-          web_name=$(getent passwd 10001 2>/dev/null | cut -d: -f1 || true)
-          [ -z "$web_name" ] || warn "user 10001 on this host is $web_name: it can read and change the web service's files in data/ (its keys, the access tokens' list)" "give $web_name another id (usermod -u), or WEB_USER=0:0 in .env, then docker compose up -d" ;;
-        ""|0:0) hint "the web service runs as root in its container, with two capabilities" "WEB_USER=10001:10001 in .env, then docker compose up -d: it runs without root (from the next release on the only way)" ;;
-        *) fail "WEB_USER=$(env_get WEB_USER): Purgatorium does not start with it" "WEB_USER=10001:10001 (no root) or 0:0 in .env, then docker compose up -d" ;;
-      esac
-    fi
   fi
+  # Whatever docker-compose.yml is here: best known before the upgrade
+  case "$(env_get WEB_USER)" in
+    ""|10001:10001) ;;
+    *) fail "WEB_USER=$(env_get WEB_USER): Purgatorium 0.26.0 or later does not start with it, its web service always runs without root" "remove the WEB_USER line from .env, then docker compose up -d" ;;
+  esac
+  web_name=$(getent passwd 10001 2>/dev/null | cut -d: -f1 || true)
+  [ -z "$web_name" ] || warn "user 10001 on this host is $web_name: it can read and change the web service's files in data/ (its keys)" "give $web_name another id (usermod -u), then docker compose up -d"
+  login_name=$(getent passwd 10002 2>/dev/null | cut -d: -f1 || true)
+  [ -z "$login_name" ] || warn "user 10002 on this host is $login_name: it can read and change the login service's files in data/login (the access tokens' list, the users' SSH keys)" "give $login_name another id (usermod -u), then docker compose up -d"
   # The sandboxes' folders are open to this group, for the web service: nobody on the host should be in it
   members=$( { getent group 10001 | cut -d: -f1,4 | grep -v ':$'; getent passwd | awk -F: '$4 == 10001 { print $1 }'; } 2>/dev/null | tr '\n' ' ' || true)
   [ -z "$members" ] || warn "group 10001 has users on this host ($members): they can read the sandboxes' folders, their Docker keys too" "give that group another id (groupmod -g), or take its users out"

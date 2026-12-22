@@ -248,8 +248,8 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
   if (!pipe) { try { fs.unlinkSync(o.path) } catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err } }
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(o.path, () => { server.off('error', reject); resolve() }) })
   if (!pipe) {
-    // The web connects as root, or as its own user (WEB_USER) through this group
-    try { fs.chownSync(o.path, fs.statSync(o.path).uid, WEB_GID) } catch (err) { console.warn(`[executor] its socket could not be given to the web's group ${WEB_GID} (${err instanceof Error ? err.message : err}): only a web running as root reaches it`) }
+    // The web is no root: it connects through this group
+    try { fs.chownSync(o.path, fs.statSync(o.path).uid, WEB_GID) } catch (err) { console.warn(`[executor] its socket could not be given to the web's group ${WEB_GID} (${err instanceof Error ? err.message : err}): the web cannot reach it`) }
     fs.chmodSync(o.path, 0o660)
   }
 

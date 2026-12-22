@@ -1,5 +1,7 @@
 import { writeFileAtomic } from '../atomicWrite'
 import { checkIssuer, oidcEnabled } from '../oidc'
+import { raiseConnectTimeout } from '../outboundNet'
+import { loginConfigErrors, loginConfigWarnings, openSignInWarning } from './config'
 import { createLoginCore } from './core'
 import { refuseIfAnswered, startLoginServer, startScriptProofServer } from './server'
 import { keyPath, scriptsSocketPath, socketPath } from './sockets'
@@ -38,6 +40,19 @@ export async function startLogin(o: { env?: NodeJS.ProcessEnv } = {}): Promise<{
 
 /** As PID 1: SIGTERM and SIGINT close the sockets and exit 0 */
 export function runAsProcess(): void {
+  const errors = loginConfigErrors()
+  if (errors.length) {
+    for (const e of errors) console.error(`FATAL: ${e}`)
+    console.error('FATAL: refusing to start — fix the settings above in .env, then docker compose up -d.')
+    process.exit(1)
+    return
+  }
+  for (const w of loginConfigWarnings()) console.warn(w)
+  // Only with OIDC_ALLOW_ANYONE=true
+  const open = openSignInWarning()
+  if (open) console.warn(open)
+  // Its calls to the sign-in provider
+  raiseConnectTimeout()
   void startLogin().then(running => {
     for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => { void running.close().finally(() => process.exit(0)) })
   }, err => {

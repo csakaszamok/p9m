@@ -15,15 +15,13 @@ services:
       # Direct plain-HTTP API port (scripts, local dev): on this machine only. P9M_API_BIND=0.0.0.0 opens it
       # to every network, without TLS; everyone else goes through Traefik (PUBLIC_URL)
       - "${P9M_API_BIND:-127.0.0.1}:8081:3000"
-    # Who it runs as: root with two capabilities, or no root at all with WEB_USER=10001:10001 (services/webUser.ts). The
-    # rest holds either way: nothing but its mounts can be written, no program gives it more rights
-    user: "${WEB_USER:-0:0}"
+    # Without root, always, and without a capability (services/webUser.ts): nothing but its mounts can be written, no
+    # program gives it more rights
+    user: "10001:10001"
     read_only: true
-    # pm2's and tsx's own files
-    tmpfs: [/tmp]
+    # pm2's and tsx's own files; and nothing where the login service keeps its lists (./data below has them)
+    tmpfs: [/tmp, /app/data/login]
     cap_drop: [ALL]
-    # Only root has them in effect: its files whatever their owner, and port 53 (the gateways' DNS)
-    cap_add: [DAC_OVERRIDE, NET_BIND_SERVICE]
     security_opt: ["no-new-privileges:true"]
     # No Docker access, and the sandbox folders read-only: Docker and every change to a sandbox go through
     # p9m-executor (its socket below; docs/security.md)
@@ -37,15 +35,20 @@ services:
       - p9m_executor:/run/p9m-executor:ro
       # The admin scripts' way in, from p9m-executor: a socket only their routes pass (services/scriptSocket.ts)
       - p9m_web:/run/p9m-web
-      # The certificate in certs/ for a web without root (WEB_USER): p9m-web-data copies it, nobody else mounts it
+      # The certificate in certs/, which the web may not be able to read: p9m-web-data copies it, nobody else mounts it
       - p9m_certs:/run/p9m-certs:ro
+      # Who is asking, and all that makes a sign-in: asked of p9m-login on its socket (services/login/client.ts)
+      - p9m_login:/run/p9m-login:ro
     environment:
       # NOTE: Do NOT set TOKEN here — the base image's global TOKEN gate would block the UI and sign-in.
-      # Per-route auth is handled by ADMIN_TOKEN in services/auth.ts instead.
+      # Who may call a route is asked of p9m-login (services/login/context.ts) instead.
+      P9M_LOGIN_SOCKET: /run/p9m-login/login.sock
+      # Only to refuse one that is still in .env: the web service always runs as the user above
+      WEB_USER: ${WEB_USER:-}
       # /tmp is the only place of its own it can write
       HOME: /tmp
       PM2_HOME: /tmp/.pm2
-      # No default: setup.sh writes a random one into .env
+      # For the admin scripts' calls alone (services/scriptSocket.ts). No default: setup.sh writes a random one into .env
       ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN is not set in .env - run ./setup.sh, it fills in a random one}
       DEFAULT_RUNTIME: ${DEFAULT_RUNTIME:-auto}
       # Runtimes new sandboxes may use (comma list, or all); empty: sysbox,qemu (qemu only on Docker Desktop for Windows). kata (a VM per sandbox) once the host is set
@@ -100,27 +103,15 @@ services:
       DEEP_SLEEP_CHECK_INTERVAL: ${DEEP_SLEEP_CHECK_INTERVAL:-1m}
       # Max sandboxes per signed-in user (0 = unlimited); the admin is not limited
       SANDBOX_QUOTA: ${SANDBOX_QUOTA:-3}
-      # UI sign-in. Admin: local account. Everyone else: OIDC (Google or any OpenID Connect provider).
       PUBLIC_URL: ${PUBLIC_URL:-http://${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}}
       UI_HOST: ${UI_HOST:-}
       # The users' own address: sign-in, /activate, /p9m:init; UI_HOST is then the admin's (and theirs with USER_CONSOLE). Empty: sbx.<HOST_DOMAIN>; off: "off"
       USER_HOST: ${USER_HOST:-sbx.${HOST_DOMAIN:-lvh.me}}
-      SESSION_SECRET: ${SESSION_SECRET:-}
-      # Signed out after this long without doing anything in the web UI (e.g. 30m, 2h; off: never)
-      SESSION_IDLE_TIMEOUT: ${SESSION_IDLE_TIMEOUT:-30m}
+      # The sign-in's settings and secrets are p9m-login's (below). Here only who is who: the admin's user name (a refused
+      # sign-in with it is the admin's in the audit log), and the lists (apps, pages and quotas go by them too)
       ADMIN_USER: ${ADMIN_USER:-admin}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      # on: the admin can sign in with ADMIN_USER / ADMIN_PASSWORD (for emergencies; off: the form is not shown)
-      ADMIN_LOGIN: ${ADMIN_LOGIN:-off}
-      OIDC_ISSUER: ${OIDC_ISSUER:-}
-      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
-      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
-      OIDC_PROVIDER_NAME: ${OIDC_PROVIDER_NAME:-Google}
-      # Who may sign in with OIDC (comma lists). With OIDC on, one of them is needed, or OIDC_ALLOW_ANYONE=true
-      # (anyone with an account at the provider): otherwise Purgatorium refuses to start
       OIDC_ALLOWED_DOMAINS: ${OIDC_ALLOWED_DOMAINS:-}
       OIDC_ALLOWED_EMAILS: ${OIDC_ALLOWED_EMAILS:-}
-      OIDC_ALLOW_ANYONE: ${OIDC_ALLOW_ANYONE:-false}
       OIDC_ADMIN_EMAILS: ${OIDC_ADMIN_EMAILS:-}
       # App access (docs: app-access.md): who opens an app without p9m.access; the key of its cookies and tickets;
       # how long an app's cookie lasts (hours, 1-168; 8 when empty)
@@ -160,9 +151,15 @@ services:
     depends_on:
       p9m-executor:
         condition: service_healthy
-      # Its files belong to who it runs as (a WEB_USER it does not know stops the start here)
+      # Its files belong to who it runs as
       p9m-web-data:
         condition: service_completed_successfully
+      # The lists are out of data/ before it runs (a WEB_USER in .env stops the start here)
+      p9m-login-data:
+        condition: service_completed_successfully
+      # Started, not healthy: with the login service ill the web still wakes sandboxes for their visitors
+      p9m-login:
+        condition: service_started
     labels:
       traefik.enable: "true"
       # The UI, and the users' address (USER_HOST, sbx.<HOST_DOMAIN> when empty)
@@ -199,9 +196,100 @@ services:
       retries: 30
       start_period: 5s
 
-  # One-shot, on every up, before p9m: data/ (without data/executor), dynamic/ and the scripts' socket folder belong to
-  # WEB_USER, only what is not so yet, both ways. Without root the web may not be able to read certs/: it gets a copy of
-  # the certificate, certs/ stays as the admin made it (services/webData.ts)
+  # Who is asking: the secrets that make a sign-in, the access tokens' and the users' SSH keys' lists, behind a socket for
+  # the web and one for the admin scripts. No Docker, no port, and nobody else on its network, which is there for the
+  # OIDC provider (services/login/main.ts).
+  # One-shot, on every up, before p9m-login, p9m-web-data and p9m: moves the two lists from data/ into data/login at the
+  # first start of 0.26.0, never again (the web writes data/), and gives that folder and the three volumes to p9m-login
+  # (services/login/data.ts). After a rollback: docker compose run --rm p9m-login-data take-lists
+  p9m-login-data:
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.24.2}
+    entrypoint: ["node_modules/.bin/tsx", "services/login/moveData.ts"]
+    volumes:
+      - ./data:/app/data
+      # All three, where p9m-login has them: take-lists looks here whether it still runs
+      - p9m_login:/run/p9m-login
+      - p9m_login_scripts:/run/p9m-login-scripts
+      - p9m_login_key:/run/p9m-login-key
+    environment:
+      # The release this file is from: a one-shot that does not get it refuses to start (services/login/select.ts)
+      P9M_COMPOSE: "0.26"
+      # Only to refuse one that is still in .env
+      WEB_USER: ${WEB_USER:-}
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    logging: *logging
+
+  p9m-login:
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.24.2}
+    entrypoint: ["node_modules/.bin/tsx", "services/login/run.ts"]
+    user: "10002:10002"
+    volumes:
+      - ./data/login:/app/data/login
+      # Its socket for the web
+      - p9m_login:/run/p9m-login
+      # Its socket for the admin scripts, which gives out the admin's proof: only p9m-executor mounts it
+      - p9m_login_scripts:/run/p9m-login-scripts
+      # Its public key, new at each start: what the executor checks a proof with. The private one is never written
+      - p9m_login_key:/run/p9m-login-key
+    environment:
+      # tsx's own files
+      HOME: /tmp
+      # No default: setup.sh writes a random one into .env
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN is not set in .env - run ./setup.sh, it fills in a random one}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      # Signed out after this long without doing anything in the web UI (e.g. 30m, 2h; off: never)
+      SESSION_IDLE_TIMEOUT: ${SESSION_IDLE_TIMEOUT:-30m}
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # on: the admin can sign in with ADMIN_USER / ADMIN_PASSWORD (for emergencies; off: the form is not shown)
+      ADMIN_LOGIN: ${ADMIN_LOGIN:-off}
+      # Everyone else: OIDC (Google or any OpenID Connect provider)
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_PROVIDER_NAME: ${OIDC_PROVIDER_NAME:-Google}
+      # Who may sign in with OIDC (comma lists). With OIDC on, one of them is needed, or OIDC_ALLOW_ANYONE=true
+      # (anyone with an account at the provider): otherwise p9m-login refuses to start
+      OIDC_ALLOWED_DOMAINS: ${OIDC_ALLOWED_DOMAINS:-}
+      OIDC_ALLOWED_EMAILS: ${OIDC_ALLOWED_EMAILS:-}
+      OIDC_ALLOW_ANYONE: ${OIDC_ALLOW_ANYONE:-false}
+      OIDC_ADMIN_EMAILS: ${OIDC_ADMIN_EMAILS:-}
+      HUB_ALLOWED_DOMAINS: ${HUB_ALLOWED_DOMAINS:-}
+      HUB_ALLOWED_EMAILS: ${HUB_ALLOWED_EMAILS:-}
+      # The same values as the web's (above): the addresses the provider sends a browser back to
+      HUB_ENABLED: ${HUB_ENABLED:-false}
+      HUB_HOST: ${HUB_HOST:-}
+      HOST_DOMAIN: ${HOST_DOMAIN:-lvh.me}
+      PUBLIC_URL: ${PUBLIC_URL:-http://${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}}
+      UI_HOST: ${UI_HOST:-}
+      USER_HOST: ${USER_HOST:-sbx.${HOST_DOMAIN:-lvh.me}}
+    networks: [login-net]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      # Plain node: its socket for the web takes a connection
+      test: ["CMD", "node", "services/dockerFilter/check.cjs", "/run/p9m-login/login.sock"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    depends_on:
+      p9m-login-data:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    logging: *logging
+
+  # One-shot, on every up, before p9m: data/ (without data/executor and data/login), dynamic/ and the scripts' socket
+  # folder belong to the web's user, only what is not so yet (root's files from before 0.26.0). The web may not be able to
+  # read certs/: it gets a copy of the certificate, certs/ stays as the admin made it (services/webData.ts)
   p9m-web-data:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.24.2}
     entrypoint: ["node_modules/.bin/tsx", "services/webDataRun.ts"]
@@ -214,13 +302,18 @@ services:
       - ./certs:/app/certs:ro
       - p9m_certs:/run/p9m-certs
     environment:
-      WEB_USER: ${WEB_USER:-0:0}
+      P9M_COMPOSE: "0.26"
+      WEB_USER: ${WEB_USER:-}
     network_mode: none
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
     security_opt: ["no-new-privileges:true"]
+    # Only what p9m-login-data leaves in data/ is the web's
+    depends_on:
+      p9m-login-data:
+        condition: service_completed_successfully
     restart: "no"
     logging: *logging
 
@@ -239,6 +332,8 @@ services:
       - ./data/executor:/app/data/executor
     environment:
       LEGACY_DATA_DIR: /app/legacy-data
+      P9M_COMPOSE: "0.26"
+      WEB_USER: ${WEB_USER:-}
     network_mode: none
     read_only: true
     tmpfs: [/tmp]
@@ -257,6 +352,9 @@ services:
       - p9m_executor:/run/p9m-executor
       # The admin scripts run here and reach the web on its socket (scripts/web-call.mjs)
       - p9m_web:/run/p9m-web:ro
+      # The admin's proof for those scripts, and the key every proof is checked with: both p9m-login's, not the web's
+      - p9m_login_scripts:/run/p9m-login-scripts:ro
+      - p9m_login_key:/run/p9m-login-key:ro
       - ./opt/sandboxes:/opt/sandboxes
       - ./opt/archive:/opt/archive
       - ./data/executor:/app/data/executor
@@ -267,6 +365,8 @@ services:
       - /sys/fs/cgroup:/host/sys/fs/cgroup:ro
     environment:
       DOCKER_HOST: unix:///run/docker-filter/docker.sock
+      # Without it (a docker-compose.yml from before 0.26.0) it does not start
+      P9M_LOGIN_KEY: /run/p9m-login-key/public.pem
       # Its own audit log; the web forwards its events (AUDIT_SYSLOG is the web's: this container has no network)
       AUDIT_DIR: /app/data/executor/audit
       AUDIT_LOG: ${AUDIT_LOG:-on}
@@ -318,7 +418,8 @@ services:
     # tsx keeps its compile cache there
     tmpfs: [/tmp]
     cap_drop: [ALL]
-    # Root in its container, but only for files: owning and reaching the sandbox folders' files whatever their owner
+    # Root in its container, but only for files: owning and reaching the sandbox folders' files whatever their owner.
+    # DAC_OVERRIDE also for the admin scripts: p9m-login's socket for them is its user's alone (0600, 10002)
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
@@ -549,6 +650,9 @@ volumes:
   p9m_executor:
   p9m_web:
   p9m_certs:
+  p9m_login:
+  p9m_login_scripts:
+  p9m_login_key:
 
 networks:
   traefik-net:
@@ -556,6 +660,9 @@ networks:
   sablier-net:
     name: sablier-net
     internal: true
+  # p9m-login's way to the OIDC provider, nobody else's
+  login-net:
+    name: login-net
   egress-net:
     name: egress-net
     ipam:

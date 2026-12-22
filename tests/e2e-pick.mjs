@@ -19,7 +19,7 @@ const OWN = [
   [/^(images|templates)\/claude-code/, 'claude-code-container.sh'],
   // An old docker-compose.yml (no p9m-executor) is refused
   [/^services\/executor\/(select|index|required)\.ts$|^services\/dockerFilter\/(listeners\.ts|check\.cjs)$|^check-host\.sh$/, 'old-compose.sh'],
-  // The web without root: its files' owners, both ways, and the certificate it serves
+  // The web without root: its files' owners, and the certificate it serves
   [/^services\/(web(User|Data|DataRun)|tlsConfig|tcpCert)\.ts$|^docker-compose\.yml$/, 'web-user.sh'],
   // The way back to the release before, and what it finds in the web's files
   [/^services\/web(User|Data|DataRun)\.ts$|^docker-compose\.yml$/, 'rollback.sh'],
