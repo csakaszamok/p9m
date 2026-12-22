@@ -6,8 +6,11 @@ import { runTerminal } from './terminalSession'
 import type { TerminalResume } from './terminalResume'
 import { clientAddress } from './clientAddress'
 import { cookieIn, SESSION_COOKIE } from './cookies'
+import { executor } from './executor'
+import { signedOut } from './login/asCaller'
 import { LoginDownError } from './login/client'
 import { takeProof, withLogin } from './login/context'
+import type { Principal } from './principal'
 import { recordEvent, recordUnauthenticated } from './audit/index'
 import { ANONYMOUS, outcomeOf } from './audit/event'
 import type { Actor, Detail, Outcome } from './audit/event'
@@ -15,11 +18,11 @@ import { sandboxOwner } from './audit/owner'
 
 interface Deps {
   check(url: string, headers: Record<string, string | string[] | undefined>): Promise<GateResult>
-  run(ws: never, name: string, container?: string, resume?: TerminalResume): Promise<void>
+  run(ws: never, name: string, by: Principal, container?: string, resume?: TerminalResume): Promise<void>
 }
 
 /** Browser terminals: /sandboxes/:name/terminal upgraded to a websocket (checked before the upgrade). */
-export function attachTerminals(server: Server, deps: Deps = { check: checkTerminalUpgrade, run: (ws, name, container, resume) => runTerminal(ws, name, {}, container, resume) }): void {
+export function attachTerminals(server: Server, deps: Deps = { check: checkTerminalUpgrade, run: (ws, name, by, container, resume) => runTerminal(ws, name, { openShell: (n, cols, rows) => executor().shell(by, n, { cols, rows }) }, container, resume) }): void {
   // Terminal input is keystrokes and resizes: a bigger message is not one of ours
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 })
   server.on('upgrade', (req, socket, head) => {
@@ -78,9 +81,11 @@ export function attachTerminals(server: Server, deps: Deps = { check: checkTermi
         console.log(`[terminal] ${where}: closed`)
         record('terminal.close', 'ok', actor, gate.name, { seconds: Math.round((Date.now() - opened) / 1000) })
       })
-      deps.run(ws as never, gate.name, gate.container, gate.resume).catch(err => {
+      deps.run(ws as never, gate.name, gate.by, gate.container, gate.resume).catch(err => {
         console.error(`[terminal] ${where}: ${err instanceof Error ? err.message : err}`)
-        try { ws.send(JSON.stringify({ type: 'error', text: err instanceof Error ? err.message : String(err) })); ws.close() } catch { /* gone */ }
+        // Signed out while it woke: its proof could not be renewed
+        const text = signedOut(err) ? 'You are signed out: sign in, then open the terminal again' : err instanceof Error ? err.message : String(err)
+        try { ws.send(JSON.stringify({ type: 'error', text })); ws.close() } catch { /* gone */ }
       })
     })
   }

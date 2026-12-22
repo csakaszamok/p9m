@@ -1,7 +1,7 @@
 import { appLinks, frpsDomains } from './appLinks'
 import { addAuditDetail } from './audit/context'
 import { forgetGateways } from './egress/gateways'
-import { executor } from './executor'
+import { executor, systemCaller } from './executor'
 import type { CreateArgs, OpIn } from './executor/ops'
 import type { Caller, CreateSandboxResult, StartAnswer } from './executor/types'
 import { whileFinishing } from './finishingCreates'
@@ -59,7 +59,8 @@ export const sandboxService = {
     const { expected, tunnel, run, ...made } = await withOwnerKeys(keys, args.owner, sent => {
       // Those it is made with: what is compared below
       keys = sent
-      return executor().call(caller, 'sandbox.create', { ...args, ownerKeys: sent.signed })
+      // A restore's: as whoever asked for it, which its job knows; they may have signed out since
+      return executor().call(args.restoreJob === undefined ? caller : systemCaller('follow-up'), 'sandbox.create', { ...args, ownerKeys: sent.signed })
     })
     const { name } = made
     knowIncarnation(name, run.incarnation)
@@ -87,8 +88,8 @@ export const sandboxService = {
       if (expected.length) await Promise.race([primeRun(name, run), new Promise(resolve => setTimeout(resolve, 12_000).unref())])
       timer.lap('router')
       console.log(`[create] ${name} ready in ${timer.summary()}`)
-      // Only a detail of it: never in the way of the answer
-      await executor().call(caller, 'sandbox.created', { name, ms: timer.totalMs() }).catch(err => console.error(`[create] ${name}: how long it took was not kept:`, err instanceof Error ? err.message : err))
+      // Only a detail of it: never in the way of the answer. As its follow-up: a long create outlives its caller's proof
+      await executor().call(systemCaller('follow-up'), 'sandbox.created', { name, ms: timer.totalMs() }).catch(err => console.error(`[create] ${name}: how long it took was not kept:`, err instanceof Error ? err.message : err))
       return { ...made, tunnel_urls: tunnelUrls }
     })
   },

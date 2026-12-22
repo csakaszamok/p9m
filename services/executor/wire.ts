@@ -23,7 +23,7 @@ import type { Caller, SystemCaller, SystemTask } from './types'
 // ---- The caller
 
 /** Every system task: a header naming another is refused */
-export const SYSTEM_TASKS = ['deep-sleep', 'session-watch', 'lock-watch', 'wake', 'tcp', 'egress', 'access', 'audit', 'backup', 'disk', 'hub', 'quota', 'summary', 'web-start', 'events', 'last-seen'] as const satisfies readonly SystemTask[]
+export const SYSTEM_TASKS = ['deep-sleep', 'session-watch', 'lock-watch', 'wake', 'tcp', 'egress', 'access', 'audit', 'backup', 'disk', 'hub', 'quota', 'summary', 'web-start', 'events', 'last-seen', 'follow-up'] as const satisfies readonly SystemTask[]
 // Each SystemTask is in the list (a task added to types.ts and not here fails to compile)
 const allTasks: Record<SystemTask, true> = Object.fromEntries(SYSTEM_TASKS.map(t => [t, true])) as Record<(typeof SYSTEM_TASKS)[number], true>
 void allTasks

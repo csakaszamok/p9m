@@ -1,6 +1,7 @@
 import { pageSession } from './ui/layout'
 import { getOwnedSandbox } from './access'
 import { signedOut, throwSignIn } from './login/asCaller'
+import type { Principal } from './principal'
 import { CONTAINER_NAME } from './sandboxContainers'
 import { terminalResume, type TerminalResume } from './terminalResume'
 
@@ -12,7 +13,7 @@ export function terminalClosed(sub: string): void {
   if (n > 0) open.set(sub, n); else open.delete(sub)
 }
 
-export type GateResult = { ok: true; name: string; container?: string; resume?: TerminalResume; sub: string; release: () => void } | { ok: false; status: 401 | 403 | 404 | 429 | 503; reason: string }
+export type GateResult = { ok: true; name: string; container?: string; resume?: TerminalResume; sub: string; by: Principal; release: () => void } | { ok: false; status: 401 | 403 | 404 | 429 | 503; reason: string }
 
 /** Whether this websocket upgrade may open a shell: a browser session (no tokens), same origin, own sandbox.
  * `?container=` opens it in that container of the sandbox's own Docker instead; with `&resume=&dir=` it continues a
@@ -53,5 +54,5 @@ export async function checkTerminalUpgrade(url: string, headers: Record<string, 
   terminalOpened(p.sub)
   let released = false
   const sub = p.sub
-  return { ok: true, name, ...(container ? { container } : {}), ...(resume ? { resume } : {}), sub, release: () => { if (!released) { released = true; terminalClosed(sub) } } }
+  return { ok: true, name, ...(container ? { container } : {}), ...(resume ? { resume } : {}), sub, by: p, release: () => { if (!released) { released = true; terminalClosed(sub) } } }
 }

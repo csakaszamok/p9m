@@ -155,6 +155,18 @@ describe('downloads', () => {
   }, 30_000)
 })
 
+describe('a follow-up (a restore\'s create)', () => {
+  it("waits among the users' long work: however many there are, a wake goes through", async () => {
+    let end!: () => void
+    const until = new Promise<void>(r => { end = r })
+    const { exec } = await setup({ call: vi.fn(async (_c: Caller, op: string) => { if (op === 'sandbox.created') await until; return { ok: op } }) as never })
+    const long = Array.from({ length: 70 }, () => exec.call(systemCaller('follow-up'), 'sandbox.created', { name: 'p9m-a', ms: 1 }))
+    expect(await exec.call(systemCaller('wake'), 'sandbox.wake', { name: 'p9m-a' })).toEqual({ ok: 'sandbox.wake' })
+    end()
+    await Promise.all(long)
+  }, 30_000)
+})
+
 describe('long work', () => {
   it('a create that takes 5 minutes, then keys changed meanwhile: setAuthorizedKeys carries a proof made after the create', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })

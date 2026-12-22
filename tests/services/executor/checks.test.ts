@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { ACCESS, checked, SYSTEM_OPS, type CheckDeps } from '../../../services/executor/checks'
+import { ExecutorError } from '../../../services/executor/errors'
 import type { Executor, OpName } from '../../../services/executor/ops'
 import type { Caller, SystemTask } from '../../../services/executor/types'
 
@@ -12,6 +13,7 @@ const deps = (more: Partial<CheckDeps> = {}): Partial<CheckDeps> => ({
   templates: () => ['starter'],
   hostLimits: async () => HOST,
   userMax: () => ({ cpus: 4, memory: 8 * 2 ** 30 }),
+  defaultLimits: () => ({ cpus: 2, memory: 4 * 2 ** 30 }),
   mountRoots: () => ['/srv'],
   mountsNow: () => [],
   ...more,
@@ -41,7 +43,7 @@ const SAMPLE: Record<OpName, unknown> = {
   'sandboxes.list': {}, 'sandbox.state': { name: 'p9m-a' }, 'sandbox.busy': { name: 'p9m-a' }, 'sandbox.stats': { name: 'p9m-a' },
   'sandbox.usage': { names: ['p9m-a'] }, 'sandbox.disk': { names: ['p9m-a'] }, 'sandbox.lastPrune': { name: 'p9m-a' }, 'sandbox.remember': { name: 'p9m-a', what: 'apps', value: [] },
   'sandbox.start': { name: 'p9m-a' }, 'sandbox.wake': { name: 'p9m-a' }, 'sandbox.wakeEnded': { name: 'p9m-a' }, 'sandbox.stop': { name: 'p9m-a' },
-  'sandbox.restart': { name: 'p9m-a' }, 'sandbox.resume': { name: 'p9m-a' }, 'sandbox.deepSleep': { name: 'p9m-a' },
+  'sandbox.restart': { name: 'p9m-a' }, 'sandbox.resume': { name: 'p9m-a' }, 'sandbox.deepSleep': { name: 'p9m-a', ifDue: true },
   'sandbox.create': { rawName: 'n', innerStack: false, owner: 'ann@x.test', ownerKeys: SIGNED },
   'sandbox.created': { name: 'p9m-a', ms: 10 }, 'sandbox.remove': { name: 'p9m-a', archive: true },
   'timers.enforceLock': { name: 'p9m-a' }, 'timers.restartCompanions': { name: 'p9m-a' }, 'timers.keepPrune': { name: 'p9m-a' },
@@ -123,9 +125,9 @@ const sys = (task: SystemTask): Caller => ({ sub: 'system', role: 'system', via:
 describe('who may do what', () => {
   const table = (Object.keys(SAMPLE) as OpName[]).flatMap(op => [
     ...(Object.keys(CALLERS) as Who[]).map(who => ({ op, who: who as string, caller: CALLERS[who] as Caller, want: KIND[op][who] as Outcome })),
-    // A system task that may, and one that may not
-    ...TASKS.filter(t => SYSTEM_OPS[t].includes(op)).slice(0, 1).map(t => ({ op, who: `system:${t}`, caller: sys(t), want: 'ok' as Outcome })),
-    ...TASKS.filter(t => !SYSTEM_OPS[t].includes(op)).slice(0, 1).map(t => ({ op, who: `system:${t}`, caller: sys(t), want: 403 as Outcome })),
+    // The system tasks: those that may (a follow-up only while one is open: followUp.test.ts), and every other
+    ...TASKS.filter(t => t !== 'follow-up' && SYSTEM_OPS[t].includes(op)).map(t => ({ op, who: `system:${t}`, caller: sys(t), want: 'ok' as Outcome })),
+    ...TASKS.filter(t => t === 'follow-up' || !SYSTEM_OPS[t].includes(op)).map(t => ({ op, who: `system:${t}`, caller: sys(t), want: 403 as Outcome })),
   ])
 
   it('every operation is in the table, for every caller', () => {
@@ -166,6 +168,53 @@ describe('who may do what', () => {
   it('names the system task and what it may not do', async () => {
     const { inner } = fakeInner()
     await expect(checked(inner, deps()).call(sys('summary'), 'sandbox.remove', { name: 'p9m-a', archive: true })).rejects.toMatchObject({ status: 403, message: 'system: summary may not sandbox.remove' })
+  })
+})
+
+describe('what a system task may give', () => {
+  it.each<[SystemTask, OpName | 'shell', Record<string, unknown>?]>([
+    ['tcp', 'shell'], ['wake', 'claudeCode.keys', { add: { tokenId: 't', key: KEY } }], ['wake', 'claudeCode.keys', { move: { from: 'a', to: 'b' } }],
+    ['wake', 'egress.change'], ['access', 'sandbox.setAuthorizedKeys'], ['access', 'claudeCode.keys'], ['deep-sleep', 'sandbox.deepSleep', { ifDue: undefined }], ['deep-sleep', 'sandbox.deepSleep', { ifDue: false }],
+    ['backup', 'backup.run'], ['backup', 'sandbox.resume'], ['wake', 'sandbox.start', { sleep: 'p9m-other' }], ['tcp', 'sandbox.start', { sleep: 'p9m-other' }], ['session-watch', 'sandbox.start', { sleep: 'p9m-other' }],
+    ['egress', 'egress.change', { change: { mode: {} } }], ['egress', 'egress.change', { change: { gateway: {} } }], ['audit', 'audit.event'],
+  ])('system %s may not %s %j', async (task, op, more = {}) => {
+    const { inner, calls } = fakeInner()
+    const exec = checked(inner, deps())
+    const asked = op === 'shell' ? exec.shell(sys(task), 'p9m-a', { cols: 80, rows: 24 }) : exec.call(sys(task), op, { ...SAMPLE[op] as object, ...more } as never)
+    const err = await asked.then(() => null, (e: unknown) => e)
+    expect(err).toBeInstanceOf(ExecutorError)
+    expect(err).toMatchObject({ status: 403 })
+    expect(calls).toEqual([])
+    expect(inner.shell).not.toHaveBeenCalled()
+  })
+
+  it('wake still takes keys away: claudeCode.keys with liveTokens only', async () => {
+    const { inner, calls } = fakeInner()
+    await checked(inner, deps()).call(sys('wake'), 'claudeCode.keys', { name: 'p9m-a', liveTokens: ['t1'] })
+    expect(calls).toEqual(['claudeCode.keys'])
+  })
+
+  // What a task may do is what someone who holds the web may do without any user: a longer list is a decision
+  it('is exactly this', () => {
+    expect(SYSTEM_OPS).toEqual({
+      'deep-sleep': ['sandboxes.list', 'sandbox.state', 'sandbox.deepSleep'],
+      'session-watch': ['sandboxes.list', 'sandbox.state', 'sandbox.start', 'timers.keepPrune', 'timers.restartCompanions'],
+      'lock-watch': ['sandboxes.list', 'timers.enforceLock'],
+      wake: ['sandboxes.list', 'sandbox.state', 'sandbox.busy', 'sandbox.start', 'sandbox.wake', 'sandbox.wakeEnded', 'claudeCode.keys', 'claudeCode.up'],
+      tcp: ['sandbox.state', 'sandbox.busy', 'sandbox.start'],
+      egress: ['host.info', 'egress.change', 'egress.ping', 'egress.gatewayStarted', 'egress.ready', 'egress.setRanges', 'egress.applyAll'],
+      access: ['sandboxes.list', 'sandbox.state'],
+      audit: ['audit.drain'],
+      backup: ['backup.config'],
+      disk: [],
+      hub: ['sandboxes.list'],
+      quota: ['sandboxes.list'],
+      summary: ['host.info', 'sandboxes.list', 'sandbox.state', 'sandbox.usage', 'sandbox.disk'],
+      'web-start': ['host.info', 'host.webNetworks'],
+      events: ['events.drain', 'sandbox.quiet', 'sandbox.removalDone', 'sandbox.removalPending'],
+      'last-seen': ['sandbox.remember'],
+      'follow-up': ['sandbox.created', 'backup.restoreJob', 'backup.restoreCreated', 'backup.restoreCommit', 'backup.restoreAbandon', 'sandbox.create'],
+    })
   })
 })
 
@@ -216,24 +265,26 @@ describe('what may never be done to the host', () => {
     await expect(set({ ...has, target: '/new' })).rejects.toMatchObject({ status: 403 })
   })
 
-  it("a shell: only a sandbox's own container, and only Purgatorium's terminal task of the system", async () => {
+  it("a shell: only a sandbox's own container, and only for a person: no system task", async () => {
     const { inner } = fakeInner()
     const exec = checked(inner, deps())
     const size = { cols: 80, rows: 24 }
     await expect(exec.shell(CALLERS.owner, 'p9m-a-frps', size)).rejects.toThrow(/^Sandbox not found: /)
     await expect(exec.shell(CALLERS.admin, 'p9m-a-egress', size)).rejects.toThrow(/^Sandbox not found: /)
     await expect(exec.shell(CALLERS.other, 'p9m-a', size)).rejects.toThrow(/^Sandbox not found: /)
-    await expect(exec.shell(sys('wake'), 'p9m-a', size)).rejects.toMatchObject({ status: 403 })
-    await exec.shell(sys('tcp'), 'p9m-a', size)
+    for (const t of TASKS) await expect(exec.shell(sys(t), 'p9m-a', size), t).rejects.toMatchObject({ status: 403 })
     await exec.shell(CALLERS.owner, 'p9m-a', size)
-    expect(inner.shell).toHaveBeenCalledTimes(2)
+    expect(inner.shell).toHaveBeenCalledTimes(1)
   })
 
   it('files: whoever reaches the sandbox; no system task', async () => {
     const { inner } = fakeInner()
     const exec = checked(inner, deps())
     await expect(exec.download(CALLERS.other, 'p9m-a', '/root/x')).rejects.toThrow(/^Sandbox not found: /)
-    await expect(exec.upload(sys('tcp'), 'p9m-a', '/root/x', Buffer.from('x'))).rejects.toMatchObject({ status: 403 })
+    for (const t of TASKS) {
+      await expect(exec.upload(sys(t), 'p9m-a', '/root/x', Buffer.from('x')), t).rejects.toMatchObject({ status: 403 })
+      await expect(exec.download(sys(t), 'p9m-a', '/root/x'), t).rejects.toMatchObject({ status: 403 })
+    }
     await exec.upload(CALLERS.owner, 'p9m-a', '/root/x', Buffer.from('x'))
     expect(inner.upload).toHaveBeenCalledTimes(1)
   })

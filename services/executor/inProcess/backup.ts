@@ -1,4 +1,5 @@
 import type { Actor } from '../../backup/access'
+import type { Principal } from '../../principal'
 import type { Handler } from '../ops'
 import type { Caller } from '../types'
 
@@ -69,9 +70,9 @@ const run: Handler<'backup.run'> = async (caller, { name, own }) => {
 }
 
 const restore: Handler<'backup.restore'> = async (caller, { of, entryId, way, own }) =>
-  (await import('../../backup/requests')).askRestore(await actorOf(caller, own), of, entryId, way)
+  (await import('../../backup/requests')).askRestore(await actorOf(caller, own), of, entryId, way, caller as Principal)
 
-/** A restore as new's owner: whoever asked for it, a person */
+/** A restore as new's owner: whoever asked for it, a person (the web's follow-up comes as them: checks.ts) */
 async function jobOwner(caller: Caller): Promise<string> {
   await actorOf(caller)
   return caller.sub

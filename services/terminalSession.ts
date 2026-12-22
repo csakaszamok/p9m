@@ -15,6 +15,7 @@ export interface WsLike {
 export interface TerminalDeps {
   state(name: string): Promise<{ status: string } | null>
   wake(name: string): Promise<void>
+  /** As whoever opened the terminal, with their proof: no system task opens a shell */
   openShell(name: string, cols: number, rows: number): Promise<ShellHandle>
   openContainerShell: typeof openContainerShell
   keepAlive(name: string): Promise<void>
@@ -26,14 +27,14 @@ export interface TerminalDeps {
 export const TERMINAL_KEEPALIVE_MS = 20_000
 /** Output waiting to reach the browser above which the shell is paused */
 const MAX_BUFFERED = 1024 * 1024
-const defaults: TerminalDeps = {
-  state: name => executor().call(systemCaller('tcp'), 'sandbox.state', { name }), wake: async n => { await sandboxService.startSandbox(systemCaller('tcp'), n) }, 
-  openShell: (name, cols, rows) => executor().shell(systemCaller('tcp'), name, { cols, rows }), openContainerShell, keepAlive: async n => { await primeSablierSession(n) },
+const defaults: Omit<TerminalDeps, 'openShell'> = {
+  state: name => executor().call(systemCaller('tcp'), 'sandbox.state', { name }), wake: async n => { await sandboxService.startSandbox(systemCaller('tcp'), n) },
+  openContainerShell, keepAlive: async n => { await primeSablierSession(n) },
   keepAliveMs: TERMINAL_KEEPALIVE_MS, wakeTimeoutMs: 90_000, pollMs: 1000,
 }
 
 /** One browser terminal: wake the sandbox if needed, then a shell (in the sandbox, or in one of its containers) piped as JSON messages. */
-export async function runTerminal(ws: WsLike, name: string, overrides: Partial<TerminalDeps> = {}, container?: string, resume?: TerminalResume): Promise<void> {
+export async function runTerminal(ws: WsLike, name: string, overrides: Partial<TerminalDeps> & Pick<TerminalDeps, 'openShell'>, container?: string, resume?: TerminalResume): Promise<void> {
   const d = { ...defaults, ...overrides }
   const send = (m: Record<string, unknown>) => { try { ws.send(JSON.stringify(m)) } catch { /* gone */ } }
   let closed = false

@@ -75,7 +75,8 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
    * is a login service that is not there just now, not a user who is not.
    */
   const as = <T>(caller: Caller, send: (who: Record<string, string>) => Promise<T>, signal?: AbortSignal): Promise<T> =>
-    (caller.role === 'system' ? system : users)(() => inTurn(caller, send), signal)
+    // A follow-up is a user's long work too (a create)
+    (caller.role === 'system' && caller.task !== 'follow-up' ? system : users)(() => inTurn(caller, send), signal)
 
   async function inTurn<T>(caller: Caller, send: (who: Record<string, string>) => Promise<T>): Promise<T> {
     const told = async (who: Record<string, string>) => {
