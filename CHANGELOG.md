@@ -4,7 +4,9 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
-Upgrading: download this release's `docker-compose.yml` (it adds the `p9m-executor` service), then `docker compose pull && docker compose up -d`; read [Upgrading](docs/upgrading.md#to-0240-the-executor-the-web-service-without-docker) first. The old `docker-compose.yml` still works for 0.24.x, with a warning.
+## [0.24.0] - 2026-12-22
+
+Upgrading from 0.23.9: read [Upgrading](docs/upgrading.md#to-0240-the-executor-the-web-service-without-docker) first. Download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.24.0/docker-compose.yml` (it adds the `p9m-executor` service; if `.env` sets `P9M_VERSION`, set it to `0.24` or `0.24.0`), then `docker compose pull && docker compose up -d`. The old `docker-compose.yml` still works for 0.24.x, with a warning; 0.25.0 refuses it. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew.
 
 ### Security
 
@@ -15,6 +17,7 @@ Upgrading: download this release's `docker-compose.yml` (it adds the `p9m-execut
 - **The executor's files are in `data/executor`**, copied there from `data/` by the one-shot `p9m-executor-data` before the executor starts (the originals stay, for a rollback; the executor never mounts `data/`). The backup settings go to `p9m-executor` only.
 - **The audit log has a `request` field**: the web request's id, in the executor's events for that request too.
 - **The admin scripts run in `p9m-executor`** (`docker compose exec p9m-executor node /app/scripts/…`): copy, export and restore from backups ask the web over a socket that takes only their routes. Copies and exports are written to `data/executor/copies` and `data/executor/exports`.
+- **What the split costs:** measured with 40 sandboxes, the list of sandboxes takes 37-50 ms instead of 23-27, a large download about a fifth longer, and `p9m-executor` uses about 100 MB of memory. Creates and terminals are about as fast as before.
 
 ### Fixed
 
