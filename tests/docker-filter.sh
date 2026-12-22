@@ -333,8 +333,10 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
     return "$r"
   }
   trap 'own_back || exit 1' EXIT
-  # A root for host folders that holds Purgatorium's own folder, and a folder beside that one
-  install=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$executor_id")
+  # A root for host folders that holds Purgatorium's own folder, and a folder beside that one. The executor was made anew
+  # since the start of this script (DOCKER_RULES): its id is asked again
+  install=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$(docker compose ps -q p9m-executor)")
+  [ -n "$install" ] || fail "p9m-executor has no label with the install folder"
   above=$(dirname "$install")
   [ "$above" != / ] || fail "the stack is installed right under /: no folder above it to name in HOST_MOUNT_ROOTS"
   beside_dir=$(mktemp -d "$above/p9m-mount-XXXXXX")
