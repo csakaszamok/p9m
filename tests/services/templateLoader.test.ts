@@ -93,13 +93,17 @@ describe('codex', () => {
 
   it('has an exact Codex version, and no key or token in the image or the template', () => {
     expect(read('images', 'codex', 'Dockerfile')).toMatch(/^ARG CODEX_VERSION=\d+\.\d+\.\d+\r?$/m)
-    const text = [read('images', 'codex', 'Dockerfile'), read('images', 'codex', 'config.toml'), loadTemplateText('codex', TEMPLATES_DIR)].join('\n')
-    expect(text).not.toMatch(/OPENAI_API_KEY|P9M_TOKEN|bearer|sk-/i)
+    const files = fs.readdirSync(path.join(process.cwd(), 'images', 'codex'))
+    expect(files.sort()).toEqual(['AGENTS.md', 'Dockerfile', 'config.toml', 'p9m-mcp'])
+    for (const text of [...files.map(f => read('images', 'codex', f)), read('templates', 'codex', 'template.yaml'), loadTemplateText('codex', TEMPLATES_DIR)]) {
+      expect(text).not.toMatch(/OPENAI_API_KEY|P9M_TOKEN|\bsk-[\w-]{8}|p9m_\w{8}/)
+    }
   })
 
-  it('turns off Codex\'s own sandbox, which cannot run in a container, and leaves the approvals as they are', () => {
+  it('turns off Codex\'s own sandbox, which cannot run in a container, and says that it does not ask', () => {
     const lines = read('images', 'codex', 'config.toml').split(/\r?\n/).filter(l => l && !l.startsWith('#'))
-    expect(lines).toEqual(['sandbox_mode = "danger-full-access"', 'cli_auth_credentials_store = "file"'])
+    expect(lines).toEqual(['sandbox_mode = "danger-full-access"', 'cli_auth_credentials_store = "file"', 'check_for_update_on_startup = false', '[analytics]', 'enabled = false'])
+    expect(loadTemplate('codex', TEMPLATES_DIR).description).toContain('without asking')
   })
 })
 

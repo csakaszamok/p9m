@@ -1,7 +1,8 @@
 # The codex template's image, p9m-codex: weekly, and only when a new Codex is out, as claude-code-images.yml does for
 # Claude Code. The version is read where Codex's installer reads it; the image gets exactly that one and carries it in
-# its label dev.p9m.codex.version, which the next run compares with. Tagged latest and codex-<version>, so a build can
-# be pinned. By hand from the Actions tab, force builds even when the version did not change (a Dockerfile change).
+# its label dev.p9m.codex.version, which the next run compares with. Tagged latest and codex-<version>; a forced build
+# moves both, so only the digest pins a build. By hand from the Actions tab, force builds even when the version did not
+# change (a Dockerfile change).
 name: Codex image
 
 on:
@@ -24,20 +25,20 @@ concurrency:
 
 jobs:
   image:
+    # From a branch it would move latest
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       IMAGE: ghcr.io/${{ github.repository_owner }}/p9m-codex
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # The newest Codex, and the one in the published image's label (none: a first run)
+      # The newest Codex, and the one in the published image's label (none: a first run). Read without a login, which
+      # comes only after the test: Codex's installer and Codex itself run before it
       - id: version
         env:
           FORCE: ${{ inputs.force || false }}
@@ -77,10 +78,17 @@ jobs:
           # The package stays tied to the repository
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
       - if: steps.version.outputs.build == 'true'
+        run: SKIP_BUILD=1 IMAGE="$IMAGE:latest" bash tests/codex-image.sh
+      - if: steps.version.outputs.build == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - if: steps.version.outputs.build == 'true'
         env:
           NEW: ${{ steps.version.outputs.new }}
         run: |
-          SKIP_BUILD=1 IMAGE="$IMAGE:latest" bash tests/codex-image.sh
           docker push "$IMAGE:codex-$NEW"
           docker push "$IMAGE:latest"
           {

@@ -6,7 +6,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Added
 
-- **A `codex` template: OpenAI's Codex CLI in a sandbox**, next to the sandbox's own Docker, as `claude-code-minimal` is for Claude Code. Sign in with `codex login --device-auth` in the terminal. In block mode the hosts it needs have to be allowed first: they are not on the base list yet. Codex's own sandbox cannot run in a container and is off, so it runs commands without asking: the p9m sandbox is the boundary. `p9m-mcp` adds Purgatorium's MCP server to it, with the token in a file of its own ([Codex in a sandbox](docs/codex.md)).
+- **A `codex` template: OpenAI's Codex CLI in a sandbox**, next to the sandbox's own Docker, as `claude-code-minimal` is for Claude Code. Sign in with `codex login --device-auth` in the terminal. In block mode the hosts it needs have to be allowed first: they are not on the base list yet. Codex's own sandbox cannot run in a container and is off, so it runs commands without asking: the p9m sandbox is the boundary. `p9m-mcp` adds Purgatorium's MCP server to it, with the token in a file of its own. Its sign-in and that token go into the sandbox's archive and backups: `codex logout` and `p9m-mcp remove` before you delete it ([Codex in a sandbox](docs/codex.md)).
 
 ### Security
 

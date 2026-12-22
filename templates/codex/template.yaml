@@ -1,1 +1,1 @@
-description: "OpenAI's Codex CLI, docker and git next to the sandbox's own Docker: open the terminal in the codex container, run codex login --device-auth, then codex. Its hosts have to be allowed first (Outgoing tab)"
+description: "OpenAI's Codex CLI, docker and git next to the sandbox's own Docker: open the terminal in the codex container, run codex login --device-auth, then codex. It runs commands without asking. Its hosts have to be allowed first (Outgoing tab)"

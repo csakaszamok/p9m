@@ -45,7 +45,7 @@ Purgatorium's own names (the web UI, the users' address, the registry, the Hub, 
 
 The admin's page **Outgoing traffic** holds:
 
-- **The base list**: allowed for every sandbox in block mode. It ships with the npm and PyPI registries, the Debian, Ubuntu and Alpine package servers, GitHub (its downloads and SSH on port 22, and `ghcr.io`), `lscr.io`, and what Claude Code needs. An owner can turn it off for one sandbox. It never opens a private address.
+- **The base list**: allowed for every sandbox in block mode. It ships with the npm and PyPI registries, the Debian, Ubuntu and Alpine package servers, GitHub (its downloads and SSH on port 22, and `ghcr.io`), `lscr.io`, and what Claude Code needs ([Codex's hosts](codex.md#the-hosts-it-needs) are not on it). An owner can turn it off for one sandbox. It never opens a private address.
 - **The never list**: names, addresses and ranges nobody can allow, an admin included, in either mode. It always holds the metadata range, `SANDBOX_SUBNET_POOL`, `egress-net` and Purgatorium's own networks, whatever the list says. A name on it covers that name only, not the names under it: write `*.example.com` for those. A never name is refused at its lookup, and so is a name whose answer leads to a never name through its aliases (CNAME).
 - **Mode for new sandboxes**: block.
 - **Owners may use monitor mode**: on. Off, only an admin switches a sandbox to monitor; those already in it stay until an admin changes them. A copy or a restore as a new sandbox made by an owner then gets the mode for new sandboxes instead of monitor mode.
