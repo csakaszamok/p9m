@@ -8,7 +8,7 @@ import type { Principal } from '../principal'
 import { LoginDownError } from './client'
 import { login, proverForTests, testRound } from './index'
 import { CallRefused, type LoginOps } from './ops'
-import { PROOF_SECONDS } from './seal'
+import { peek, PROOF_SECONDS } from './seal'
 
 /**
  * Who is asking, for one request of the web: the login service is asked once, before the request's work, and its
@@ -17,7 +17,8 @@ import { PROOF_SECONDS } from './seal'
  * own principal: code that runs in another request's context by mistake gets nothing, never that one's rights.
  */
 
-export interface Asked { authorization?: string; session?: string; renew?: boolean }
+/** scriptProof: what an admin script sent with its request ('' : nothing). Only the script socket sets it (services/scriptSocket.ts) */
+export interface Asked { authorization?: string; session?: string; renew?: boolean; scriptProof?: string }
 /** at: when it was asked (ms). What is made of the answer and lasts carries this time, so a sign-out since then ends it too */
 export interface Proved { proof: string; principal: Principal; at: number; session?: { value?: string; exp: number; idleLeft: number | null } }
 
@@ -27,7 +28,7 @@ const FRESH_MS = 45_000
 /** asked: the credential it came from; null for one the login service gave otherwise, which cannot be asked for again */
 interface Held { asked: Asked | null; principal: Principal; proof: string; at: number; stale?: true; renewing?: Promise<void> }
 /** staled: how often staleProofs was called; an answer asked for before the last time does not count as fresh */
-interface Context { key: string | null; proved: Proved | null; failed?: { err: unknown }; held: Held[]; staled: number }
+interface Context { key: string | null; script?: true; proved: Proved | null; failed?: { err: unknown }; held: Held[]; staled: number }
 
 const contexts = new AsyncLocalStorage<Context>()
 /** Handlers the tests call without a request around them; never used where there is no tests' prover */
@@ -42,6 +43,17 @@ function context(): Context {
   const c = contexts.getStore() ?? (proverForTests() ? ofThisTest() : null)
   if (!c) throw new Error('who is asking, outside a request (services/login/context.ts)')
   return c
+}
+
+/**
+ * Takes the header off that a script's proof comes in (Node has it once, in lower case, whatever was sent). Done for
+ * every request on every listener: a proof from anywhere but the script socket is nobody's, and no code after this
+ * sees one.
+ */
+export function takeProof(req: IncomingMessage): string {
+  const sent = req.headers['x-p9m-proof']
+  delete req.headers['x-p9m-proof']
+  return typeof sent === 'string' ? sent : ''
 }
 
 const isBearer = (authorization: string | null | undefined): authorization is string => !!authorization?.startsWith('Bearer ')
@@ -102,8 +114,29 @@ function hold(c: Context, a: Asked, out: LoginOps['prove']['out'], at: number, s
   return { proof, principal, at, ...(session ? { session } : {}) }
 }
 
+const ADMIN_SCRIPT = { sub: 'admin', role: 'admin', via: 'admin-token' } as const satisfies Principal
+
+/**
+ * A script brings its own proof (web-call.mjs asked p9m-login's socket for the scripts), so nobody is asked. The web
+ * cannot check it, the executor does; here it only has to say that it is the admin's own and nothing narrower, and the
+ * script socket is what makes the request the admin's. There is no asking for another: it ends with its 60 seconds.
+ */
+function scriptContext(proof: string): Context {
+  const c: Context = { key: null, script: true, proved: null, held: [], staled: 0 }
+  const said = peek<Record<string, unknown>>(proof)
+  if (!said || !Number.isSafeInteger(said.iat)) return c
+  const { iat, exp: _exp, for: _for, ...who } = said
+  const admin = Object.keys(who).length === 3 && who.sub === ADMIN_SCRIPT.sub && who.role === ADMIN_SCRIPT.role && who.via === ADMIN_SCRIPT.via
+  if (!admin) return c
+  const at = Math.min(Date.now(), (iat as number) * 1000)
+  c.held = [{ asked: null, principal: ADMIN_SCRIPT, proof, at }]
+  c.proved = { proof, principal: ADMIN_SCRIPT, at }
+  return c
+}
+
 /** Asks once when there is a credential, then runs fn. login down: fn runs, and whoever asks who it is gets LoginDownError */
 export async function withLogin<T>(a: Asked, fn: () => Promise<T>): Promise<T> {
+  if (a.scriptProof !== undefined) return contexts.run(scriptContext(a.scriptProof), fn)
   const c: Context = { key: keyOf(a), proved: null, held: [], staled: 0 }
   if (c.key !== null) {
     const at = Date.now()
@@ -117,7 +150,8 @@ export function provedOf(req: Request): Proved | null {
   const c = context()
   const a = askedOfWeb(req)
   const key = keyOf(a)
-  if (key === null) return null
+  // The script socket lets no other credential through
+  if (key === null) return c.script ? c.proved : null
   if (c === testContext) return hold(c, a, proverForTests()!(a), Date.now())
   if (key !== c.key) return null
   if (c.failed) throw c.failed.err

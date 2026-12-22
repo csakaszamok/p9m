@@ -50,6 +50,8 @@ const die = (message, code = 1) => { console.error(`clone-sandbox: ${message}`);
 // No control character from a server's answer reaches the terminal
 const printable = text => String(text).replace(/[\x00-\x1f\x7f-\x9f]/g, '?')
 
+const failed = err => die(printable(err instanceof Error ? err.message : String(err)))
+
 const api = (method, url, body) => web(method, url, body)
 
 /**
@@ -381,8 +383,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process
   const { args: [command, ...rest], opts } = parse(process.argv.slice(2))
   if (command === 'pack' && rest.length === 1) {
     if (opts.noConsent && !opts.reason.trim()) die('--no-consent needs --reason "..."')
-    await pack(rest[0], opts)
+    await pack(rest[0], opts).catch(failed)
   } else if (command === 'unpack' && rest.length === 2) {
-    await unpack(rest[0], rest[1], opts)
+    await unpack(rest[0], rest[1], opts).catch(failed)
   } else die(usage, 2)
 }

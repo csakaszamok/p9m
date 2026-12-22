@@ -63,7 +63,7 @@ describe("the login service's environment", { timeout: 60_000 }, () => {
   it('what left the web is read by nothing in it', () => {
     const web = readsOf(['server.ts', 'routes/**'], ['services/executor/**'])
     const left = Object.keys(loginEnv).filter(k => !(k in webEnv))
-    expect(left).toEqual(expect.arrayContaining(['ADMIN_PASSWORD', 'ADMIN_LOGIN', 'SESSION_SECRET', 'SESSION_IDLE_TIMEOUT', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET']))
+    expect(left).toEqual(expect.arrayContaining(['ADMIN_TOKEN', 'ADMIN_PASSWORD', 'ADMIN_LOGIN', 'SESSION_SECRET', 'SESSION_IDLE_TIMEOUT', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET']))
     expect(left.filter(k => web.has(k)).map(k => `${k} (${web.get(k)!.join(', ')})`)).toEqual([])
   })
 })

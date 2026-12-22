@@ -1,4 +1,3 @@
-import http from 'node:http'
 import { inactiveGrants, parseGrant } from '../appNames'
 import { takeDownNow } from '../executor/takeDown'
 import { hostResources } from '../docker'
@@ -15,6 +14,7 @@ import { EGRESS_FILE, parseState } from '../egress/state'
 import { listSandboxDirs, sandboxDir } from '../sandboxPaths'
 import { parsePublicKey } from '../sshKeyFormat'
 import { WEB_READS } from '../webUser'
+import { NoProof, web } from '../../scripts/web-call.mjs'
 import { backupConfig, hideRepository, type BackupConfig } from './config'
 import { orAbort } from './limit'
 import { assertMakeable, load, matchSystemFolders, readManifest, volumesToLoad, type Manifest } from './restore'
@@ -62,28 +62,10 @@ function depsOf(deps: Partial<ServerRestoreDeps>): ServerRestoreDeps {
 }
 
 /**
- * Through the web's socket for the admin scripts (services/scriptSocket.ts: it makes the request the admin's), from
- * p9m-executor. Not fetch: it gives up after five minutes without an answer, and a first create may pull the sandbox
- * image for longer.
+ * Through the web's socket for the admin scripts (services/scriptSocket.ts), with a proof of the admin's, from
+ * p9m-executor. No time limit: a first create may pull the sandbox image for longer than any would allow.
  */
-function createByApi(body: Record<string, unknown>, signal: AbortSignal): ReturnType<ServerRestoreDeps['create']> {
-  const socketPath = process.env.P9M_WEB_SOCKET ?? '/run/p9m-web/web.sock'
-  const data = JSON.stringify(body)
-  return new Promise((resolve, reject) => {
-    const headers = { host: 'p9m', 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) }
-    const req = http.request({ socketPath, path: '/sandboxes', method: 'POST', headers, signal }, res => {
-      let text = ''
-      res.setEncoding('utf8').on('data', chunk => { text += chunk }).on('error', reject).on('end', () => {
-        let json: Record<string, unknown> = {}
-        try { const v: unknown = JSON.parse(text); if (typeof v === 'object' && v !== null) json = v as Record<string, unknown> } catch { /* no JSON */ }
-        resolve({ status: res.statusCode ?? 500, json })
-      })
-    })
-    req.on('error', (err: NodeJS.ErrnoException) => reject(err.code === 'ENOENT' || err.code === 'ECONNREFUSED'
-      ? new Error(`Purgatorium's web is not listening on ${socketPath}: run this in the p9m-executor container, with p9m running`) : err))
-    req.end(data)
-  })
-}
+const createByApi: ServerRestoreDeps['create'] = (body, signal) => web('POST', '/sandboxes', body, { signal })
 
 /** An error as it may be printed: where the storage is stays out of it. */
 const hidden = (err: unknown, config: BackupConfig) => hideRepository(textOf(err), config)
@@ -341,7 +323,10 @@ const wasEnabled = (text: string | null) => (json(text) as { enabled?: unknown }
 async function make({ name, body }: Plan, d: ServerRestoreDeps, signal: AbortSignal): Promise<void> {
   const halfMade = `${name} may have been made all the same: if it is there, delete it before restoring it again`
   let created: Awaited<ReturnType<ServerRestoreDeps['create']>>
-  try { created = await d.create(body, signal) } catch (err) { throw new Error(`${textOf(err)}. ${halfMade}`) }
+  try { created = await d.create(body, signal) } catch (err) {
+    // Without a proof the web was not asked: nothing was made
+    throw new Error(err instanceof NoProof ? textOf(err) : `${textOf(err)}. ${halfMade}`)
+  }
   if (created.status < 300) return
   const error = typeof created.json.error === 'string' ? created.json.error : `${name} could not be made (${created.status})`
   // Below 500 it was refused; 503: no free ports or subnets, before anything was made

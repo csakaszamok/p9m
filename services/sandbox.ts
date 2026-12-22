@@ -67,7 +67,7 @@ export const sandboxService = {
     // A key added or taken away while it was being made
     try {
       if ((await ownerKeysOf(args.owner)).lines.join() !== keys.lines.join()) await refreshSshKeys(caller, name, args.owner)
-    } catch (err) { console.error(`[ssh-keys] ${name}: could not update authorized_keys:`, err instanceof Error ? err.message : err) }
+    } catch (err) { console.error(`[ssh-keys] ${name}: its owner's keys changed while it was made, and could not be written into it (add or remove a key once more, which writes them again):`, err instanceof Error ? err.message : err) }
     return whileFinishing(name, async () => {
       timer.lap('made')
       forgetGateways() // its gateway's address is a new one

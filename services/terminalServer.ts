@@ -7,7 +7,7 @@ import type { TerminalResume } from './terminalResume'
 import { clientAddress } from './clientAddress'
 import { cookieIn, SESSION_COOKIE } from './cookies'
 import { LoginDownError } from './login/client'
-import { withLogin } from './login/context'
+import { takeProof, withLogin } from './login/context'
 import { recordEvent, recordUnauthenticated } from './audit/index'
 import { ANONYMOUS, outcomeOf } from './audit/event'
 import type { Actor, Detail, Outcome } from './audit/event'
@@ -26,6 +26,7 @@ export function attachTerminals(server: Server, deps: Deps = { check: checkTermi
     // Node takes its own error listener off the socket before 'upgrade': without one, a client
     // resetting the connection would be an unhandled error that takes the whole API down
     socket.on('error', () => socket.destroy())
+    takeProof(req)
     // Only the session cookie: a token opens no terminal. The shell is opened within it too, as the same caller. Any
     // other address is a 404 whoever asks: the login service is not asked
     const asked = nameIn(req.url) === undefined ? {} : { session: cookieIn(req.headers.cookie ?? '', SESSION_COOKIE) }

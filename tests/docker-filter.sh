@@ -3,7 +3,7 @@
 #   - none of them mounts the Docker socket;
 #   - what the scripts before this one did (create, sleep, wake...) needed no call the filter refuses;
 #   - through Traefik's socket, creating a container, reading its files or its logs is refused, and a container's
-#     details come without its environment (Purgatorium's holds ADMIN_TOKEN);
+#     details come without its environment (the login service's holds ADMIN_TOKEN);
 #   - an exec's command line is not in the event stream;
 #   - from inside the executor's container (p9m-executor, the one that reaches Docker since 0.24.0): a privileged container, a bind of / or of the Docker socket, the host's
 #     pid namespace, a capability, a backup's SYS_ADMIN without its seccomp profile, a container that is not a sandbox's or a helper, an image Purgatorium does not run, a second spelling of HostConfig, and
@@ -134,11 +134,14 @@ refused sablier POST /containers/create "creating a container"
 refused sablier GET "/containers/$p9m_id/archive?path=/app/data" "downloading a container's files"
 
 # ── 5. A container's details, without its secrets ────────────────────────────
-out=$(via traefik GET "/containers/$p9m_id/json")
+# The login service's: it holds them
+login_id=$(docker compose ps -q p9m-login)
+[ -n "$login_id" ] || fail "no p9m-login container: the docker-compose.yml of 0.26.0 or later runs one"
+out=$(via traefik GET "/containers/$login_id/json")
 [ "$(status_of "$out")" = 200 ] || fail "Traefik cannot read a container's details: ${out:0:300}"
 has "$out" 'com.docker.compose.service' && pass "Traefik reads a container's labels" || fail "no labels in the details"
 if has "$out" '"Env"\|ADMIN_TOKEN\|"Cmd"\|"Mounts"\|"Binds"'; then fail "a container's details still hold its environment, command or mounts"; fi
-own=$(docker inspect "$p9m_id")
+own=$(docker inspect "$login_id")
 has "$own" 'ADMIN_TOKEN' || fail "the test proves nothing: Docker's own answer has no ADMIN_TOKEN"
 pass "the details hold no environment, command or mounts (Docker's own answer has ADMIN_TOKEN)"
 out=$(via traefik GET "/containers/json")

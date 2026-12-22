@@ -1,4 +1,4 @@
-import { fakeWeb } from '../helpers/fakeWeb'
+import { fakeWeb, scriptLogin } from '../helpers/fakeWeb'
 import { describe, it, expect, vi } from 'vitest'
 import { CLONE_IMAGE } from '../../services/dockerFilter/p9mRules'
 import { isHelperCommand, isHelperEnv, isHelperTarget, SYS_ADMIN_PROFILE } from '../../services/helperCommands'
@@ -139,13 +139,14 @@ describe('a copy that fails on the way', () => {
   it('is reported as failed with why (a full disk, a tar that fails), and the error goes on', async () => {
     const sent: unknown[] = []
     const { socket, close } = await fakeWeb((req, body) => { if (req.url === '/audit/events') sent.push(JSON.parse(body)); return [200, {}] })
-    vi.stubEnv('P9M_WEB_SOCKET', socket)
+    const lg = await scriptLogin()
+    vi.stubEnv('P9M_WEB_SOCKET', socket); vi.stubEnv('P9M_LOGIN_SCRIPTS_SOCKET', lg.socket)
     try {
       const target = { kind: 'sandbox', name: 'p9m-a', owner: 'a@x.test' }
       await expect(reportFailure({ action: 'sandbox.copy.pack', target, detail: { copy: 'c1' } }, async () => { throw new Error('tar: write error: No space left on device') }))
         .rejects.toThrow('No space left')
       expect(await reportFailure({ action: 'sandbox.copy.unpack', target }, async () => 7)).toBe(7)
-    } finally { vi.unstubAllEnvs(); await close() }
+    } finally { vi.unstubAllEnvs(); await close(); await lg.close() }
     expect(sent).toEqual([{ action: 'sandbox.copy.pack', outcome: 'failed', target: { kind: 'sandbox', name: 'p9m-a', owner: 'a@x.test' }, detail: { copy: 'c1', why: 'tar: write error: No space left on device' } }])
   })
 })

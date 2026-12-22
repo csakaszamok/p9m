@@ -266,10 +266,8 @@ describe('docker-compose.yml', () => {
     const SECRETS = ['ADMIN_PASSWORD', 'SESSION_SECRET', 'OIDC_CLIENT_SECRET']
 
     it("no secret in the web's environment", () => {
-      for (const k of [...SECRETS, 'ADMIN_LOGIN', 'SESSION_IDLE_TIMEOUT', 'OIDC_CLIENT_ID']) expect(web.environment, k).not.toHaveProperty(k)
-      for (const k of SECRETS) expect(Object.keys(services).filter(n => k in (services[n].environment ?? {})), k).toEqual(['p9m-login'])
-      // The web's goes with the scripts' own proof
-      expect(Object.keys(services).filter(n => 'ADMIN_TOKEN' in (services[n].environment ?? {}))).toEqual(['p9m', 'p9m-login'])
+      for (const k of [...SECRETS, 'ADMIN_TOKEN', 'ADMIN_LOGIN', 'SESSION_IDLE_TIMEOUT', 'OIDC_CLIENT_ID']) expect(web.environment, k).not.toHaveProperty(k)
+      for (const k of [...SECRETS, 'ADMIN_TOKEN']) expect(Object.keys(services).filter(n => k in (services[n].environment ?? {})), k).toEqual(['p9m-login'])
     })
     it('no other compose file of the repository gives one to anybody', () => {
       const files = ['docker-compose.dev.yml', ...fs.readdirSync('tests/compose').filter(f => f.endsWith('.yml')).map(f => `tests/compose/${f}`)]
@@ -321,7 +319,6 @@ describe('docker-compose.yml', () => {
       expect(lg.healthcheck?.test).toEqual(['CMD', 'node', 'services/dockerFilter/check.cjs', '/run/p9m-login/login.sock'])
       expect(lg.depends_on).toEqual({ 'p9m-login-data': { condition: 'service_completed_successfully' } })
       expect(lg.restart).toBe('unless-stopped')
-      expect(lg.environment?.ADMIN_TOKEN).toBe(web.environment?.ADMIN_TOKEN)
       expect(lg.environment?.ADMIN_TOKEN).toMatch(/^\$\{ADMIN_TOKEN:\?/)
     })
     it('its one-shot: no network, the three file capabilities, data/ and the three volumes where p9m-login has them', () => {

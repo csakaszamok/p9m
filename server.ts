@@ -35,7 +35,7 @@ import { readBody } from "./services/http";
 import { bodyLimit } from "./services/bodyLimit";
 import { attachTerminals } from "./services/terminalServer";
 import { clientAddress, startTraefikWatch } from "./services/clientAddress";
-import { askedFor, withLogin } from "./services/login/context";
+import { askedFor, takeProof, withLogin } from "./services/login/context";
 import { initLogin } from "./services/login/index";
 import { answerWith } from "./services/webAnswer";
 import { repoInfo, p9mVersion } from "./services/repoInfo";
@@ -231,7 +231,9 @@ ensureKeyPair();
 // The registry reads its notification secret from the data dir when it starts
 notifySecret();
 
-async function handle(req: IncomingMessage, res: ServerResponse, internal: boolean): Promise<void> {
+async function handle(req: IncomingMessage, res: ServerResponse, internal: boolean, scriptProof?: string): Promise<void> {
+  // A proof counts only from the script socket, which has taken it off already and gives it here
+  takeProof(req);
   const asked = requestPath(req.url ?? "/");
   if (asked === null) { res.writeHead(400).end("Bad Request"); return; }
   const path = asked;
@@ -252,7 +254,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
   }
 
   // Who is asking, asked once, before anything needs it (the body limit is the first)
-  await withLogin(askedFor(path, req), () => answer(req, res, path));
+  await withLogin(scriptProof === undefined ? askedFor(path, req) : { scriptProof }, () => answer(req, res, path));
 }
 
 /** The rest of handle, with who is asking known (services/login/context.ts) */

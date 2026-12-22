@@ -44,6 +44,7 @@ import { forgetSandboxDir, sandboxDir } from '../../services/sandboxPaths'
 import { loadRuntime } from '../../services/runtimeLoader'
 // @ts-expect-error a plain .mjs script
 import { parse, printable } from '../../scripts/restore-backups.mjs'
+import { fakeWeb, scriptLogin } from '../helpers/fakeWeb'
 
 const OWNER = 'a@b.c'
 const MIN = 60_000
@@ -470,6 +471,30 @@ describe('restore', () => {
     expect(r.message).toMatch(/sandbox_extra/)
     expect(d.restic.restoreVolume).not.toHaveBeenCalled()
     expect(holdOf('p9m-shop')?.failed).toBeTruthy()
+  })
+
+  it("without a create of the test's own: POST /sandboxes on the web's socket, with a proof of the admin's", async () => {
+    backedUp(1)
+    const { create: _, ...rest } = d
+    const seen: unknown[] = []
+    const w = await fakeWeb((req, body) => { seen.push([req.method, req.url, req.headers['x-p9m-proof'], JSON.parse(body).name]); return [400, { error: 'no such owner' }] })
+    const lg = await scriptLogin()
+    vi.stubEnv('P9M_WEB_SOCKET', w.socket); vi.stubEnv('P9M_LOGIN_SCRIPTS_SOCKET', lg.socket)
+    try {
+      const [r] = await restoreServerBackups({ names: ['p9m-shop'] }, { oldServerIsGone: false }, rest)
+      expect(r.message).toMatch(/no such owner/)
+      expect(seen).toEqual([['POST', '/sandboxes', lg.given[0], 'shop']])
+      expect(lg.given).toHaveLength(1)
+      // Nothing was asked of the web: nothing may be half made
+      vi.stubEnv('P9M_LOGIN_SCRIPTS_SOCKET', path.join(root, 'none.sock'))
+      const [none] = await restoreServerBackups({ names: ['p9m-shop'] }, { oldServerIsGone: false }, rest)
+      expect(none.message).toMatch(/p9m-login is not listening/)
+      expect(none.message).not.toMatch(/may have been made/)
+      expect(seen).toHaveLength(1)
+    } finally {
+      vi.stubEnv('P9M_WEB_SOCKET', undefined); vi.stubEnv('P9M_LOGIN_SCRIPTS_SOCKET', undefined)
+      await w.close(); await lg.close()
+    }
   })
 
   it('a create that is refused leaves nothing, and says why', async () => {
