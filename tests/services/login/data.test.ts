@@ -256,6 +256,60 @@ describe.skipIf(process.platform !== 'linux')('the lists move, once', () => {
     expect(here(from)).toEqual([...LISTS])
   })
 
+  it.each([TOKENS, 'sessions.json'])('%s in the login folder is a hard link to a file of the web\'s: a file of its own from then on', f => {
+    fs.mkdirSync(to)
+    fs.writeFileSync(path.join(from, 'x'), '[]'); fs.linkSync(path.join(from, 'x'), path.join(to, f))
+    const web = fs.statSync(path.join(from, 'x'))
+    move()
+    fs.writeFileSync(path.join(from, 'x'), 'planted')
+    expect(text(to, f)).toBe('[]')
+    expect(fs.statSync(path.join(to, f)).nlink).toBe(1)
+    expect(fs.statSync(path.join(to, f)).mode & 0o777).toBe(0o600)
+    expect([fs.statSync(path.join(from, 'x')).uid, fs.statSync(path.join(from, 'x')).mode]).toEqual([web.uid, web.mode])
+    if (root) expect(fs.statSync(path.join(to, f)).uid).toBe(10002)
+    expect(here(to)).toEqual([...new Set([...LISTS, f])].sort())
+  })
+
+  it('temporary files left by a kill go; a fresh one, of a start that runs now, and other names stay', () => {
+    seed(); move()
+    const left = `.${TOKENS}.0123456789ab.tmp`, fresh = `.${KEYS}.0123456789ab.tmp`, other = `${TOKENS}.17.tmp`
+    fs.linkSync(path.join(to, TOKENS), path.join(to, left)) // killed between the link and the removal
+    for (const f of [fresh, other]) fs.writeFileSync(path.join(to, f), '')
+    for (const f of [left, other]) fs.utimesSync(path.join(to, f), new Date(0), new Date(0))
+    const { ino } = fs.statSync(path.join(to, TOKENS))
+    move()
+    expect(here(to)).toEqual([fresh, ...LISTS, other].sort())
+    expect(fs.statSync(path.join(to, TOKENS)).ino).toBe(ino)
+  })
+
+  it('a FIFO in the login folder, or folders too deep: refused, nothing hangs', () => {
+    seed(); fs.mkdirSync(to)
+    execFileSync('mkfifo', [path.join(to, 'pipe')])
+    expect(move).toThrow(/pipe.*not a file/)
+    fs.rmSync(path.join(to, 'pipe')); fs.mkdirSync(path.join(to, 'd/'.repeat(30)), { recursive: true })
+    expect(move).toThrow(/too deep/)
+    expect(here(from)).toEqual([...LISTS])
+  })
+
+  it('a list lost after the move: empty, never read from .moved, and said with what to do; which brings it back', () => {
+    const token = seed(); move(); said.length = 0
+    fs.rmSync(to, { recursive: true })
+    expect(move()).toEqual({ moved: [], newer: [] })
+    expect(LISTS.map(f => text(to, f))).toEqual(['[]', '[]'])
+    for (const f of LISTS) expect(said.filter(s => s.includes(`${path.join(from, f)}.moved`) && s.includes('WARNING') && s.includes('take-lists'))).toHaveLength(1)
+    for (const f of LISTS) fs.renameSync(path.join(from, `${f}.moved`), path.join(from, f))
+    expect(take().taken).toEqual([...LISTS])
+    expect(resolves(token)).toBe('ann@x.test')
+  })
+
+  it('an empty list written on a new server: one line for each, no warning', () => {
+    move()
+    expect(said).toHaveLength(2)
+    for (const f of LISTS) expect(said.filter(s => s.includes(f) && /empty/.test(s) && !/WARNING/.test(s))).toHaveLength(1)
+    move()
+    expect(said).toHaveLength(2)
+  })
+
   it('modes at every start: the folder 0700, what is in it 0600', () => {
     seed(); move()
     fs.writeFileSync(path.join(to, 'sessions.json'), '{}'); fs.mkdirSync(path.join(to, 'd'))
@@ -287,25 +341,33 @@ describe.skipIf(process.platform !== 'linux')('the lists move, once', () => {
     expect(as(10001, `cat ${to}/${TOKENS}`)).toBe('refused')
   })
 
-  it('owners that cannot be changed (Docker Desktop): said once, and the start goes on', () => {
-    seed()
+  it('owners that cannot be changed (Docker Desktop): said once, with names as they are safe to print; the modes are set all the same', () => {
+    seed(); fs.mkdirSync(to, { mode: 0o755 }); fs.writeFileSync(path.join(to, 'a\nb'), '', { mode: 0o644 })
     vi.spyOn(fs, 'fchownSync').mockImplementation(() => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }) })
     expect(moveLoginData({ from, to, owner: { uid: 4242, gid: 4242 }, log }).moved).toEqual([...LISTS])
-    expect(said.filter(s => /chown -R 4242:4242/.test(s))).toHaveLength(1)
+    const line = said.filter(s => /chown -R 4242:4242/.test(s))
+    expect(line).toHaveLength(1)
+    expect(line[0]).not.toContain('\n')
+    expect(line[0]).toContain('a\\nb')
+    expect(['', 'a\nb', ...LISTS].map(f => fs.statSync(path.join(to, f)).mode & 0o7777)).toEqual([0o700, 0o600, 0o600, 0o600])
   })
 })
 
 describe.skipIf(process.platform !== 'linux')('take-lists', () => {
+  /** What was kept of a list, oldest first */
+  const before = (name: string) => here(to).filter(f => f.startsWith(`${name}.before-`)).map(f => text(to, f))
+
   it('takes it, and keeps the old one as .before', () => {
     const token = seed(); move()
     const was = text(to, TOKENS), keys = text(to, KEYS)
     const later = planted()
     expect(take()).toEqual({ taken: [TOKENS] })
-    if (root) expect([TOKENS, `${TOKENS}.before`].map(f => fs.statSync(path.join(to, f)).uid)).toEqual([10002, 10002])
+    if (root) expect(here(to).map(f => fs.statSync(path.join(to, f)).uid)).toEqual([10002, 10002, 10002])
     expect([resolves(token), resolves(later)]).toEqual([null, 'ann@x.test'])
-    expect(text(to, `${TOKENS}.before`)).toBe(was)
+    expect(before(TOKENS)).toEqual([was])
     expect(text(to, KEYS)).toBe(keys) // none in data/: stays
-    expect(here(to)).toEqual([TOKENS, `${TOKENS}.before`, KEYS])
+    expect(here(to)).toHaveLength(3)
+    expect(said.at(-1)).toContain(`${TOKENS}.before-`)
     expect(move()).toEqual({ moved: [], newer: [] }) // no warning any more
   })
 
@@ -328,6 +390,35 @@ describe.skipIf(process.platform !== 'linux')('take-lists', () => {
     expect([state(from), state(to)]).toEqual(before)
   })
 
+  it('a second time: the first .before stays', () => {
+    seed(); move()
+    const was = text(to, TOKENS)
+    planted(); take()
+    const second = text(to, TOKENS)
+    planted(); take()
+    expect(before(TOKENS)).toEqual([was, second])
+  })
+
+  it('a list with nothing before it: no word of .before', () => {
+    planted(); take()
+    expect(said.join('\n')).not.toContain('.before')
+  })
+
+  it('both lists, cut between the two last renames: run again, both are taken and both old ones are there', () => {
+    seed(); move()
+    const was = LISTS.map(f => text(to, f))
+    planted(); addSshKey('bob@x.test', KEY, 'late', NOW, old(KEYS))
+    const wanted = LISTS.map(f => text(from, f))
+    const real = fs.renameSync
+    const cut = vi.spyOn(fs, 'renameSync').mockImplementation((a, b) => { if (String(b).endsWith(`/${KEYS}`)) throw Object.assign(new Error('cut'), { code: 'EIO' }); real(a, b) })
+    expect(take).toThrow('cut'); cut.mockRestore()
+    expect(LISTS.map(f => text(to, f))).toEqual([wanted[0], was[1]])
+    expect(here(from)).toEqual(expect.arrayContaining([...LISTS]))
+    expect(take()).toEqual({ taken: [...LISTS] })
+    expect(LISTS.map(f => text(to, f))).toEqual(wanted)
+    LISTS.forEach((f, i) => expect(new Set(before(f))).toEqual(new Set([was[i]])))
+  })
+
   it('cut half-way and run again: .before is still the list from before', () => {
     seed(); move()
     const was = text(to, TOKENS)
@@ -336,7 +427,7 @@ describe.skipIf(process.platform !== 'linux')('take-lists', () => {
     const cut = vi.spyOn(fs, 'renameSync').mockImplementation((a, b) => { if (String(b).endsWith('.moved')) throw Object.assign(new Error('cut'), { code: 'EIO' }); real(a, b) })
     take(); cut.mockRestore()
     expect(take()).toEqual({ taken: [TOKENS] })
-    expect(text(to, `${TOKENS}.before`)).toBe(was)
+    expect(before(TOKENS)).toEqual([was])
   })
 
   it('takes over from a list that is broken there', () => {
@@ -386,19 +477,27 @@ describe.skipIf(process.platform !== 'linux')('the one-shot p9m-login-data', { t
     expect(r.out).toContain(TOKENS)
   })
 
-  it('take-lists stops while p9m-login answers, and takes them when it does not', async () => {
+  it.skipIf(!root)("gives the roots of its three volumes to p9m-login, open to look into", async () => {
+    const dirs = ['web', 'scripts', 'key'].map(d => path.join(top, d))
+    for (const d of dirs) fs.mkdirSync(d, { mode: 0o700 })
+    const r = await run({ P9M_LOGIN_SOCKET: `${dirs[0]}/login.sock`, P9M_LOGIN_SCRIPTS_SOCKET: `${dirs[1]}/scripts.sock`, P9M_LOGIN_KEY_OUT: `${dirs[2]}/public.pem` })
+    expect(r.code).toBe(0)
+    expect(dirs.map(d => { const s = fs.statSync(d); return [s.uid, s.gid, s.mode & 0o7777] })).toEqual(Array(3).fill([10002, 10002, 0o755]))
+  })
+
+  it.each(['P9M_LOGIN_SOCKET', 'P9M_LOGIN_SCRIPTS_SOCKET'])('take-lists stops while p9m-login answers on %s, and takes them when it does not', async name => {
     seed(); await run(); const later = planted()
     const sock = testSocket()
     const server = net.createServer(s => s.destroy())
     await new Promise<void>(r => server.listen(sock, r))
     const before = [state(from), state(to)]
     try {
-      const r = await run({ P9M_LOGIN_SOCKET: sock }, 'take-lists')
+      const r = await run({ [name]: sock }, 'take-lists')
       expect(r.code).toBe(1)
       expect(r.out).toContain('docker compose stop p9m-login')
       expect([state(from), state(to)]).toEqual(before)
     } finally { await new Promise(r => server.close(r)) }
-    expect((await run({ P9M_LOGIN_SOCKET: sock }, 'take-lists')).code).toBe(0)
+    expect((await run({ [name]: sock }, 'take-lists')).code).toBe(0)
     expect(resolves(later)).toBe('ann@x.test')
   })
 

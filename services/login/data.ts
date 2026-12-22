@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { syncFolder } from '../atomicWrite'
 import { inside, openFolder } from '../webUser'
 
 /**
@@ -37,17 +38,38 @@ const lookAt = (p: string) => fs.lstatSync(p, { throwIfNoEntry: false })
 /** An open file or folder: this owner, this mode. False when the owner stays another (Docker Desktop's folders, no root) */
 function own(fd: number, mode: number, { uid, gid }: User): boolean {
   const right = (s: fs.Stats) => s.uid === uid && s.gid === gid
-  let s = fs.fstatSync(fd)
-  try {
-    if (!right(s)) { fs.fchownSync(fd, uid, gid); s = fs.fstatSync(fd) }
-    if ((s.mode & 0o7777) !== mode) fs.fchmodSync(fd, mode)
-  } catch { return false }
-  return right(s)
+  // Each by itself: where no owner can be set, the mode still closes it
+  try { if (!right(fs.fstatSync(fd))) fs.fchownSync(fd, uid, gid) } catch { /* seen below */ }
+  try { if ((fs.fstatSync(fd).mode & 0o7777) !== mode) fs.fchmodSync(fd, mode) } catch { /* seen below */ }
+  const s = fs.fstatSync(fd)
+  return right(s) && (s.mode & 0o7777) === mode
+}
+
+/** writeAside's names, and how old one is before it is a killed start's: another one-shot may be running now */
+const ASIDE = /^\..+\.[0-9a-f]{12}\.tmp$/
+const LEFT_MS = 3_600_000
+
+/** First of all: with one still there, the list it was linked to would look like a file of somebody else's too */
+function removeLeft(dir: number): void {
+  for (const name of fs.readdirSync(inside(dir, '.'))) {
+    if (!ASIDE.test(name)) continue
+    const st = lookAt(inside(dir, name))
+    if (st?.isFile() && Date.now() - st.mtimeMs > LEFT_MS) fs.rmSync(inside(dir, name), { force: true })
+  }
+}
+
+/** The same text in a file that has no other name: through one in data/ the web could go on writing it */
+function renew(dir: number, name: string, fd: number, user: User): boolean {
+  const read = readPlain(fd)
+  if (!read) return false
+  const tmp = writeAside(dir, name, read.data, user)
+  try { fs.renameSync(inside(dir, tmp), inside(dir, name)) } finally { fs.rmSync(inside(dir, tmp), { force: true }) }
+  return true
 }
 
 /** The folder and all in it: 0700 / 0600, the login service's. Anything but files and folders in it stops the start */
 function closeFolder(dir: number, shown: string, user: User, failed: string[], depth = 0): void {
-  if (!own(dir, 0o700, user)) failed.push(shown)
+  if (!own(dir, 0o700, user)) failed.push(JSON.stringify(shown))
   for (const name of fs.readdirSync(inside(dir, '.'))) {
     const at = inside(dir, name), full = path.join(shown, name)
     const refuse = (what: string) => new Error(`${JSON.stringify(full)} is ${what}: p9m-login keeps plain files there. Take it away, then docker compose up -d`)
@@ -63,7 +85,8 @@ function closeFolder(dir: number, shown: string, user: User, failed: string[], d
     try {
       if (st.isDirectory()) closeFolder(fd, full, user, failed, depth + 1)
       else if (!fs.fstatSync(fd).isFile()) throw refuse('not a file')
-      else if (!own(fd, 0o600, user)) failed.push(full)
+      else if (fs.fstatSync(fd).nlink > 1) { if (!renew(dir, name, fd, user)) throw refuse('a hard link to a file that is too large') }
+      else if (!own(fd, 0o600, user)) failed.push(JSON.stringify(full))
     } finally { fs.closeSync(fd) }
   }
 }
@@ -76,6 +99,7 @@ function openLoginFolder(to: string, user: User, log: Log): number {
   const dir = openFolder(to)
   try {
     const failed: string[] = []
+    removeLeft(dir)
     closeFolder(dir, to, user, failed)
     if (failed.length) log(`[login] ${failed.length === 1 ? 'one place' : `${failed.length} places`} in ${to} could not be given to ${user.uid}:${user.gid} (${failed.slice(0, 3).join(', ')}${failed.length > 3 ? ', ...' : ''}). p9m-login starts if it can write there all the same (Docker Desktop's folders); if its log says it cannot: chown -R ${user.uid}:${user.gid} that folder on the host, then docker compose up -d`)
     return dir
@@ -171,6 +195,13 @@ function syncQuietly(folder: string): void {
   } catch { /* said at the next start */ }
 }
 
+/** An empty list counts from now on: said, as nobody would look for the reason why no token works */
+function sayEmpty(from: string, to: string, name: List, log: Log): void {
+  const moved = path.join(from, `${name}.moved`)
+  if (lookAt(moved)) log(`[login] WARNING: ${name} is in neither ${to} nor ${from}, so p9m-login goes on with an empty one. ${moved} is there: a list that moved earlier, not read by itself as the web service could have written it. If ${to} was lost and it is to count: rename it to ${name}, then ${TAKE}`)
+  else log(`[login] ${name}: none in ${from}, so p9m-login starts with an empty list`)
+}
+
 const removeAll = (dir: number, tmps: string[]) => { for (const t of tmps) fs.rmSync(inside(dir, t), { force: true }) }
 
 /** A folder that is not there is a mount that is missing: as "no lists" it would leave everyone without tokens for good */
@@ -200,9 +231,15 @@ export function moveLoginData(o: { from: string; to: string; owner?: User; volum
     const moved: Found[] = []
     try {
       for (const { name, list } of found) tmps.push(writeAside(dir, name, list?.data ?? '[]', owner))
-      found.forEach(({ name, list }, i) => { if (putNew(dir, tmps[i], name) && list) moved.push(list) })
+      found.forEach(({ name, list }, i) => {
+        if (!putNew(dir, tmps[i], name)) return
+        if (list) moved.push(list)
+        else sayEmpty(from, to, name, log)
+      })
     } finally { removeAll(dir, tmps) }
     if (found.length) fs.fsyncSync(dir)
+    // The login folder itself, when it is new: on the disk before an original goes
+    if (moved.length) syncFolder(path.dirname(to))
     for (const f of moved) if (!setAside(from, f, log)) newer.push(f.name)
     if (moved.length) {
       syncQuietly(from)
@@ -214,7 +251,8 @@ export function moveLoginData(o: { from: string; to: string; owner?: User; volum
 }
 
 /**
- * docker compose run --rm p9m-login-data take-lists: replaces the lists by those in data/, keeps the old as .before.
+ * docker compose run --rm p9m-login-data take-lists: replaces the lists by those in data/, keeps the old as
+ * .before-<time>, each time under a name of its own.
  * For the way forward after a rollback, with p9m-login stopped. Both are checked and on the disk before either counts;
  * one that is not in data/ stays as it is.
  */
@@ -225,22 +263,28 @@ export function takeLists(o: { from: string; to: string; log?: Log }): { taken: 
   try {
     const found = LISTS.map(name => readList(from, name, log)).filter(f => f !== null)
     if (!found.length) { log(`[login] nothing taken: ${from} has neither ${LISTS.join(' nor ')}`); return { taken: [] } }
-    const tmps: string[] = []
+    const tmps: string[] = [], kept: string[] = []
+    const aside = (name: string, data: Buffer) => { const tmp = writeAside(dir, name, data, LOGIN_USER); tmps.push(tmp); return { tmp, name } }
     try {
-      const renames: Array<[tmp: string, name: string]> = []
-      const aside = (name: string, data: Buffer) => { const tmp = writeAside(dir, name, data, LOGIN_USER); tmps.push(tmp); return [tmp, name] as [string, string] }
-      for (const f of found) {
-        const old = lookAt(inside(dir, f.name)) ? fs.readFileSync(inside(dir, f.name)) : null
-        // The same: an earlier take-lists was cut short, and .before is right
-        if (old && !old.equals(f.data)) renames.push(aside(`${f.name}.before`, old))
+      const stamp = new Date().toISOString().replace(/[-:.]/g, '')
+      // The same: an earlier take-lists was cut short, and has kept the old one
+      const old = found.flatMap(f => {
+        const was = lookAt(inside(dir, f.name)) ? fs.readFileSync(inside(dir, f.name)) : null
+        return was && !was.equals(f.data) ? [aside(`${f.name}.before-${stamp}`, was)] : []
+      })
+      const lists = found.map(f => aside(f.name, f.data))
+      for (const { tmp, name } of old) {
+        if (!putNew(dir, tmp, name)) throw new Error(`${path.join(to, name)} is there already; nothing taken: run the same command again`)
+        kept.push(name)
       }
-      for (const f of found) renames.push(aside(f.name, f.data))
-      for (const [tmp, name] of renames) fs.renameSync(inside(dir, tmp), inside(dir, name))
+      fs.fsyncSync(dir)
+      for (const { tmp, name } of lists) fs.renameSync(inside(dir, tmp), inside(dir, name))
       fs.fsyncSync(dir)
     } finally { removeAll(dir, tmps) }
+    syncFolder(path.dirname(to))
     const changed = found.filter(f => !setAside(from, f, log))
     syncQuietly(from)
-    log(`[login] taken from ${from}: ${found.map(f => `${f.name} (${f.entries})`).join(', ')}. The lists from before are in ${to} as .before`)
+    log(`[login] taken from ${from}: ${found.map(f => `${f.name} (${f.entries})`).join(', ')}${kept.length ? `. From before, in ${to}: ${kept.join(', ')}` : ''}`)
     if (changed.length) log(`[login] WARNING: ${changed.map(f => f.name).join(', ')} in ${from} changed meanwhile: is an older Purgatorium still running?`)
     return { taken: found.map(f => f.name) }
   } finally { fs.closeSync(dir) }
