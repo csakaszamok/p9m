@@ -80,7 +80,7 @@ EOF
 cat >"$tmp/tools/ask.py" <<'EOF'
 import ctypes, fcntl, os, struct, sys
 
-XFS_IOC_PATH_TO_HANDLE, XFS_IOC_OPEN_BY_HANDLE = 0xC038586A, 0xC038586B
+XFS_IOC_PATH_TO_HANDLE, XFS_IOC_OPEN_BY_HANDLE = 0xC0385869, 0xC038586B
 FIFREEZE, FITHAW, FIGETBSZ, TIOCSTI = 0xC0045877, 0xC0045878, 2, 0x5412
 
 def handle_request(path, given, given_length, out, out_length):
