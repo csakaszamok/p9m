@@ -279,9 +279,9 @@ describe('claude-code container files', () => {
     })
 
     it('the note and the log say why, in one line without control characters; the hosts are only a likely cause', async () => {
-      has.upFails = 'layer 1\nfailed to extract layer: \u001b[31mwrite /var/lib/docker/tmp:\u001b[0m no space\u0007 left on device\r\n'
+      has.upFails = 'layer 1\nfailed to extract layer: \u001b[31mwrite /var/lib/docker/tmp:\u001b[0m no space\u0007 left on device: "overlay2"\r\n'
       const { note } = await ensure(0)
-      expect(note).toContain('could not be pulled in the sandbox: failed to extract layer: write /var/lib/docker/tmp: no space left on device. ')
+      expect(note).toContain('could not be pulled in the sandbox. Docker said: "failed to extract layer: write /var/lib/docker/tmp: no space left on device: \'overlay2\'". Often ')
       expect(note).toMatch(/Often .*firewall.* then allow ghcr\.io and pkg-containers\.githubusercontent\.com/)
       expect(note).not.toMatch(/\p{C}|layer 1/u)
       expect(warned.mock.calls).toEqual([[expect.stringContaining(note!)]])
@@ -291,7 +291,7 @@ describe('claude-code container files', () => {
 
     it('a long reason is cut at 300 characters', async () => {
       has.upFails = `x${'y'.repeat(5000)}`
-      expect(/sandbox: (xy*)/.exec((await ensure(0)).note!)![1]).toHaveLength(300)
+      expect(/Docker said: "(xy*)"/.exec((await ensure(0)).note!)![1]).toHaveLength(300)
     })
 
     it('whether the image is there cannot be told: the first error, and nothing remembered', async () => {

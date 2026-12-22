@@ -179,12 +179,13 @@ function lastLine(err: unknown): string {
   return line.slice(0, 300).replace(/[.\s]+$/, '')
 }
 
-/** What was not pulled and why, and what to allow if it was the firewall: ghcr.io's layers come from another host of GitHub's. */
+/** What was not pulled and why (the sandbox's own words, so quoted), and what to allow if it was the firewall: ghcr.io's
+ * layers come from another host of GitHub's. */
 function pullNote(ref: string, why = ''): string {
   const registry = ref.split('/')[0]
   const hosts = registry === 'ghcr.io' ? 'ghcr.io and pkg-containers.githubusercontent.com'
     : ref.includes('/') && /[.:]/.test(registry) ? registry : "the image's registry"
-  return `The image ${ref} could not be pulled in the sandbox${why && `: ${why}`}. Often that is its outgoing firewall: then allow ${hosts} under Outgoing on the sandbox's page in Purgatorium.`
+  return `The image ${ref} could not be pulled in the sandbox.${why && ` Docker said: "${why.replaceAll('"', "'")}".`} Often that is its outgoing firewall: then allow ${hosts} under Outgoing on the sandbox's page in Purgatorium.`
 }
 
 /**
