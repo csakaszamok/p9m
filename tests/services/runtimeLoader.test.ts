@@ -39,6 +39,11 @@ describe('the runtimes give the inner Docker time to clean itself when the sandb
   })
 })
 
+// The entrypoint is a shell script at first: as the container's first process it would lose a stop signal sent then
+it('sysbox starts under an init, so that a stop in its first second is heard', () => {
+  expect((servicesOf('sysbox') as Record<string, { init?: boolean }>).sandbox.init).toBe(true)
+})
+
 // On traefik-net a sandbox reached every other sandbox's ports: it is on its own network, frps there under its name
 describe('the runtimes keep a sandbox off the network the sandboxes share', () => {
   for (const name of ['kata', 'qemu', 'sysbox', 'sysbox-vm']) {

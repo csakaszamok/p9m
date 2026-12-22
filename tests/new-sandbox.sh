@@ -68,3 +68,15 @@ else
   [ -n "$started" ] && [ "$started" -lt 6000 ] && pass "a fork bomb stops at the limit ($started processes)" || fail "6000 processes started in the sandbox [$started]"
 fi
 curl -sk -L --noproxy "*" -m 10 -H "Host: $raw-inner-http-echo-port5678.$DOMAIN" "$APP/" | grep -q hello && pass "its app still answers" || fail "its app stopped answering after the fork bomb"
+
+# Deleted in the moment it was made (sysbox): its first process hears the stop from the start (init: true). Before, the
+# signal was lost and the stop waited its whole grace period, 3 minutes
+if [ "$(docker inspect -f '{{.HostConfig.Runtime}}' "$full")" = sysbox-runc ]; then
+  early="p9m-es$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  trap 'api -X DELETE "$API/sandboxes/$full" >/dev/null 2>&1 || true; api -X DELETE "$API/sandboxes/$early" >/dev/null 2>&1 || true' EXIT
+  api -m 600 -o /dev/null -d "{\"name\":\"${early#p9m-}\",\"template\":\"starter\",\"create_inner_stack\":false}" "$API/sandboxes" || fail "creating $early failed"
+  t0=$(date +%s)
+  api -m 600 -o /dev/null -X DELETE "$API/sandboxes/$early" || fail "deleting $early failed"
+  took=$(($(date +%s) - t0))
+  [ "$took" -lt 60 ] && pass "a sandbox deleted right after its create is gone in $took s" || fail "a sandbox deleted right after its create took $took s: its stop waited for the kill"
+fi

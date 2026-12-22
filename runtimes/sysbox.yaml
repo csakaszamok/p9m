@@ -22,6 +22,10 @@ docker_compose:
       image: ghcr.io/csakaszamok/foxglove:0.15.0-sysbox
       container_name: ${name}
       runtime: sysbox-runc
+      # Docker's small init as the first process: the image's entrypoint is a shell script until supervisord takes over,
+      # and a first process without a handler of its own never sees the stop signal. A sandbox stopped or deleted within
+      # about its first second waited the whole stop_grace_period
+      init: true
       # Time for the inner Docker to clean itself (dangling images, build cache: prune-on-stop) and stop its containers
       # before the container is killed
       stop_grace_period: 3m

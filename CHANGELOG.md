@@ -18,6 +18,7 @@ Upgrading: download this release's `docker-compose.yml` (it adds the `p9m-execut
 
 ### Fixed
 
+- **A sandbox deleted or stopped right after its create is gone in seconds, not three minutes** (sysbox). The stop signal was lost in the sandbox's first second, and Docker waited the whole grace period before it killed it. Sandboxes made from this release on have the fix.
 - **A sandbox Purgatorium was stopped during the backup of runs again for good.** Docker went on with the backup's stop of it after Purgatorium was gone, so the start at the next start of Purgatorium could find its container still running and start only the rest, and the container then stopped. Its stop is now ended first.
 
 ## [0.23.9] - 2026-12-21
