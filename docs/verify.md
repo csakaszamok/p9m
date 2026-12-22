@@ -1,0 +1,73 @@
+# Check what you install
+
+Each release's images and files are signed by the workflow that built them, on GitHub, so you can check that what you downloaded is what this repository's release workflow made. Nothing here is needed to run Purgatorium.
+
+Signed are the releases that have a `SHA256SUMS.sigstore.json` among their files on the [Releases page](https://github.com/csakaszamok/p9m/releases); 0.25.0 and older are not. You need [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3 or newer. Set these first, with the release you want:
+
+```bash
+v=X.Y.Z
+signer="https://github.com/csakaszamok/p9m/.github/workflows/release.yml@refs/tags/v$v"
+issuer=https://token.actions.githubusercontent.com
+```
+
+## An image
+
+```bash
+cosign verify "ghcr.io/csakaszamok/p9m:$v" --certificate-identity "$signer" --certificate-oidc-issuer "$issuer"
+```
+
+It prints the digest it checked (`docker-manifest-digest`) and fails when the signature is missing or another's. A tag can be moved later, a digest cannot: to run exactly what you checked, name the image as `ghcr.io/csakaszamok/p9m@sha256:...`. To check the commit too, add `--certificate-github-workflow-sha <commit>`.
+
+The other images:
+
+| Image | Signed by |
+|---|---|
+| `p9m-claude-code-ssh:X.Y.Z` | the same `$signer` |
+| `p9m-egress:<its own version>` | the release that first had that version: `--certificate-identity-regexp '^https://github\.com/csakaszamok/p9m/\.github/workflows/release\.yml@refs/tags/v[0-9.]+$'` instead of `--certificate-identity`. A version from before the first signed release is not signed |
+| `p9m-claude-code-minimal`, `p9m-claude-code-ecc` | the weekly workflow: `--certificate-identity https://github.com/csakaszamok/p9m/.github/workflows/claude-code-images.yml@refs/heads/main` |
+
+The copies of other projects' images under `ghcr.io/csakaszamok` (`alpine`, `node`, `registry`...) are not signed here: they have the digest of the original, and its makers' signature, if any, is with the original.
+
+## The files
+
+`SHA256SUMS` lists every file of the release and is signed; the signature is in `SHA256SUMS.sigstore.json`.
+
+```bash
+base="https://github.com/csakaszamok/p9m/releases/download/v$v"
+for f in SHA256SUMS SHA256SUMS.sigstore.json provenance.sigstore.json docker-compose.yml setup.sh; do curl -fsSLO "$base/$f"; done
+cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "$signer" --certificate-oidc-issuer "$issuer" SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+Then run the `setup.sh` you checked (`bash setup.sh dev.example.com`), not a new download of it.
+
+## What is in it, and how it was built
+
+- **The SBOM**, the list of the packages in an image (SPDX, JSON), is in the image and, for the images a release built, among its files as `<image>.spdx.json`:
+
+    ```bash
+    docker buildx imagetools inspect "ghcr.io/csakaszamok/p9m:$v" --format '{{json .SBOM.SPDX}}'
+    ```
+
+- **The provenance** says which workflow run built it, from what (SLSA provenance, version 1). An image's is in the image, and the image's signature covers both:
+
+    ```bash
+    docker buildx imagetools inspect "ghcr.io/csakaszamok/p9m:$v" --format '{{json .Provenance.SLSA}}'
+    ```
+
+    The files' is `provenance.sigstore.json`, signed by itself:
+
+    ```bash
+    cosign verify-blob-attestation --bundle provenance.sigstore.json --type slsaprovenance1 --certificate-identity "$signer" --certificate-oidc-issuer "$issuer" setup.sh
+    ```
+
+## What a signature proves, and what it does not
+
+It proves that the release workflow of `csakaszamok/p9m`, run by GitHub on that tag, made exactly these bytes, and that nobody changed them since, neither on the way nor in the registry. The workflow has no key that could be stolen: GitHub vouches for its identity for a few minutes, and each signature is in [Sigstore's public log](https://docs.sigstore.dev/logging/overview/).
+
+It does not prove that:
+
+- the code is good, or has no vulnerabilities: a signed release can have a bug, and what somebody with write access to the repository releases is signed too;
+- the packages in it are harmless: the SBOM lists them, it does not judge them, and it can miss what no package manager installed;
+- building it again gives the same bytes: the builds are not reproducible;
+- the build itself could not be tampered with from inside: the provenance is written in the same workflow it describes. No SLSA level is claimed.
