@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import fs from 'node:fs'
@@ -124,6 +124,15 @@ describe('review #2234: the upgrade step', () => {
     const server = net.createServer().listen(path.join(from, 'registry-gc.json'))
     await once(server, 'listening')
     try { expect(moveExecutorData({ from, to, log: quiet }).copied).not.toContain('registry-gc.json') } finally { server.close() }
+  })
+  it('a write that takes only a part of what it is given (a disk nearly full) still leaves a whole copy', () => {
+    const { from, to } = data()
+    const text = JSON.stringify({ x: 'y'.repeat(100_000) })
+    fs.writeFileSync(path.join(from, 'registry-gc.json'), text)
+    const real = fs.writeSync
+    vi.spyOn(fs, 'writeSync').mockImplementation(((fd: number, b: Buffer, off?: number | null, len?: number | null, pos?: number | null) => real(fd, b, off ?? 0, Math.min(len ?? b.length - (off ?? 0), 1000), pos)) as typeof fs.writeSync)
+    try { moveExecutorData({ from, to, log: quiet }) } finally { vi.restoreAllMocks() }
+    expect(fs.readFileSync(path.join(to, 'registry-gc.json'), 'utf8')).toBe(text)
   })
   it.skipIf(process.platform === 'win32')('a copy is never writable by others, whatever the original allows', () => {
     const { from, to } = data()

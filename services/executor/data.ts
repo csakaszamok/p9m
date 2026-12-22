@@ -25,7 +25,7 @@ function copyOpen(from: number, tmp: string, s: fs.Stats): void {
   const out = fs.openSync(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
   try {
     const buf = Buffer.alloc(64 * 1024)
-    for (let left = s.size, n; left > 0 && (n = fs.readSync(from, buf, 0, Math.min(buf.length, left), null)) > 0; left -= n) fs.writeSync(out, buf, 0, n)
+    for (let left = s.size, n; left > 0 && (n = fs.readSync(from, buf, 0, Math.min(buf.length, left), null)) > 0; left -= n) fs.writeFileSync(out, buf.subarray(0, n)) // all of it, or an error (writeSync may write a part)
     // Never writable by more than its owner, whatever the web's own file allows
     fs.fchmodSync(out, (s.mode & 0o644) | (toWebGroup(out) ? 0o040 : 0))
     fs.futimesSync(out, s.atime, s.mtime)

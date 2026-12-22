@@ -118,6 +118,27 @@ describe.skipIf(!root || process.platform !== 'linux')('letWebReadCerts', () => 
     expect([own(`${certs}/tls.key`), fs.statSync(`${certs}/tls.key`).mode & 0o777]).toEqual(['0:113', 0o640])
     expect(said.join('\n')).toMatch(/tls\.key.*group 113.*copy/)
   })
+  it.each([['empty', false], ["with a key only root reads", true]])('a closed certs/ of the admin (umask 027), %s: opened to enter, its owner and group stay', (_, key) => {
+    const certs = `${top}/certs`
+    fs.mkdirSync(`${certs}/live`, { recursive: true })
+    if (key) {
+      fs.writeFileSync(`${certs}/tls.crt`, 'C', { mode: 0o644 }); fs.writeFileSync(`${certs}/live/key.pem`, 'K', { mode: 0o600 })
+      fs.symlinkSync('live/key.pem', `${certs}/tls.key`)
+    }
+    for (const d of [`${certs}/live`, certs]) { fs.chownSync(d, 1000, 1000); fs.chmodSync(d, 0o750) }
+    expect(as(WEB, `ls ${certs} && echo ok`)).toBe('refused')
+    expect(letWebReadCerts(certs, log)).toEqual([])
+    expect([own(certs), fs.statSync(certs).mode & 0o7777]).toEqual(['1000:1000', 0o755])
+    expect(as(WEB, `ls ${certs} >/dev/null && echo ok`)).toBe('ok\n')
+    if (key) {
+      expect([own(`${certs}/live`), fs.statSync(`${certs}/live`).mode & 0o7777]).toEqual(['1000:1000', 0o755])
+      expect(as(WEB, `cat ${certs}/tls.key`)).toBe('K')
+      expect(as({ uid: 65534, gid: 65534 }, `cat ${certs}/tls.key`)).toBe('refused')
+    }
+    said.length = 0
+    letWebReadCerts(certs, log)
+    expect(said).toEqual([])
+  })
   it('a link that leads out of certs/ is not followed', () => {
     fs.mkdirSync(`${top}/certs`); fs.writeFileSync(`${top}/shadow`, 'S', { mode: 0o600 }); fs.symlinkSync(`${top}/shadow`, `${top}/certs/tls.key`)
     letWebReadCerts(`${top}/certs`, log)

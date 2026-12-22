@@ -83,8 +83,9 @@ export function giveWebItsFiles(o: { roots: string[]; skip: string[]; user: User
 
 /**
  * certs/ is the admin's and stays so: a private key only root reads (0600) is given to the web's group to read, its
- * owner stays. One that another group reads (ssl-cert, say) keeps it: another service on the host may live by it. Only
- * what the web could not read is touched. What it still cannot read, by path.
+ * owner stays. One that another group reads (ssl-cert, say) keeps it: another service on the host may live by it. A
+ * folder keeps owner and group and is opened to everyone to list and enter (a mkdir under umask 027 closes it): what is
+ * in it has its own mode. Only what the web could not read is touched. What it still cannot read, by path.
  */
 export function letWebReadCerts(dir: string, log: Log = say): string[] {
   const failed: string[] = []
@@ -92,19 +93,25 @@ export function letWebReadCerts(dir: string, log: Log = say): string[] {
     try {
       const st = fs.statSync(p)
       if (webCanRead(st) || st.uid === WEB_UID) return
+      if (st.isDirectory()) {
+        fs.chmodSync(p, (st.mode & 0o7777) | 0o005)
+        if (!webCanRead(fs.statSync(p))) throw new Error('its mode stayed as it was')
+        log(`[web-data] ${p}: every user of the host may list and enter it now, its owner and group stay: the web service serves the certificate in it. Keep private keys in it closed to others (chmod o-r)`)
+        return
+      }
       if (st.gid !== 0 && st.gid !== WEB_GID && st.mode & 0o040) {
         failed.push(p)
         log(`[web-data] ${p} is left as it is: group ${st.gid} on the host reads it, the web service (group ${WEB_GID}) does not. Put a copy of the certificate and its key in certs/ instead, owned by root, or set WEB_USER=0:0 in .env, then docker compose up -d`)
         return
       }
       fs.chownSync(p, st.uid, WEB_GID)
-      fs.chmodSync(p, (st.mode & 0o7777) | (st.isDirectory() ? 0o050 : 0o040))
+      fs.chmodSync(p, (st.mode & 0o7777) | 0o040)
       if (!webCanRead(fs.statSync(p))) throw new Error('its mode stayed as it was')
       log(`[web-data] ${p}: its group is ${WEB_GID} now (it was ${st.gid}), which may read it: the web service serves this certificate`)
     } catch (err) {
       if (gone(err)) return
       failed.push(p)
-      log(`[web-data] ${p} could not be made readable to the web service (${code(err)}): chgrp ${WEB_GID} and chmod g+r it on the host, or WEB_USER=0:0 in .env, then docker compose up -d`)
+      log(`[web-data] ${p} could not be made readable to the web service (${code(err)}): on the host, chmod o+rx a folder, chgrp ${WEB_GID} and chmod g+r a file, or WEB_USER=0:0 in .env, then docker compose up -d`)
     }
   }
   give(dir)
