@@ -1,0 +1,15 @@
+# Codex's settings for this container; ~/.codex/config.toml comes before it.
+
+# Codex's own sandbox (bubblewrap) needs namespaces, which a container does not get: with it on, no command would run.
+# The p9m sandbox around this container is the boundary. With it off Codex runs commands without asking, and a hostile
+# project can reach everything in the p9m sandbox, the sign-in too.
+sandbox_mode = "danger-full-access"
+
+# There is no key store here: the sign-in is in ~/.codex/auth.json
+cli_auth_credentials_store = "file"
+
+# The image is built anew for a new Codex; codex update by hand. No usage figures unless you want to send them
+check_for_update_on_startup = false
+
+[analytics]
+enabled = false

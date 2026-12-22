@@ -27,6 +27,8 @@ concurrency:
 
 jobs:
   images:
+    # From a branch it would move latest, signed with an identity nobody expects (docs/verify.md)
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
