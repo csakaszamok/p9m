@@ -10,9 +10,8 @@
  * Only Node's standard library: this runs in the docker-filter container, beside the Docker socket.
  */
 import { DROPPED_READ, EGRESS_IMAGE, gatewayCommand } from '../egress/image'
-import { HELPER_IMAGE } from '../helperImage'
 import { CLONE_IMAGE, helperImageAllowed, OWN_IMAGE_KINDS, pullAllowed, RESTIC_IMAGE, sandboxImageAllowed } from './images'
-import { isHelperCommand, isHelperEnv, isHelperTarget, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
+import { isHelperCommand, isHelperEnv, isHelperTarget, REPOSITORY_FOLDER, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
 export { CLONE_IMAGE, DROPPED_READ, gatewayCommand, RESTIC_IMAGE }
 
@@ -101,6 +100,9 @@ export function parseBind(bind: unknown): { source: string; target: string; opti
   if (!m || !m[1] || !m[2]) return null
   return { source: m[1], target: m[2], options: m[3] === undefined || m[3] === '' ? [] : m[3].split(',') }
 }
+
+/** The source of a bind is a path of the host, else a volume's name */
+const isPath = (source: string) => /^([A-Za-z]:)?[\\/]/.test(source)
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Whose is it
@@ -345,12 +347,12 @@ async function checkGatewayCreate(body: Obj, labels: Labels, host: Host): Promis
       Binds: async (v, at) => {
         if (isEmpty(v)) return undefined
         const sandboxes = await host.hostSandboxesDir()
-        const dir = labels[WORKING_DIR].slice(host.sandboxesDir.length + 1).split('/')
-        const projectDir = dir.length === 2 && dir[1] === labels[PROJECT] ? `/${dir.join('/')}` : null
-        const own = sandboxes && projectDir && `${sandboxes}${projectDir}/envoy.yaml`
+        const folder = ownFolder(labels, host)
+        // Never in the older layout: a gateway is newer than that
+        const own = sandboxes && folder?.includes('/') ? `${sandboxes}/${folder}/envoy.yaml` : null
         const bind = Array.isArray(v) && v.length === 1 ? parseBind(v[0]) : null
-        if (!own || !bind || hostPath(bind.source) !== own || bind.target !== GATEWAY_FILE || bind.options.join() !== 'ro') throw new Refused('gateway', at)
-        await allowedBind(bind.source, true, host, at)
+        if (!sandboxes || !own || !bind || hostPath(bind.source) !== own || bind.target !== GATEWAY_FILE || bind.options.join() !== 'ro') throw new Refused('gateway', at)
+        noLink(own, sandboxes, host, at)
         return v
       },
       NetworkMode: async (v, at) => { await allowedNetwork(v, host, at, false, labels); return v },
@@ -400,25 +402,88 @@ async function allowedVolume(name: string, host: Host, at: string): Promise<void
 }
 
 const DOCKER_SOCKET = /(^|\/)docker\.sock$/
-/** The host's id ranges: world-readable there, read-only here */
-const SUBID_FILES = ['/etc/subuid', '/etc/subgid']
+/** The host's id ranges, for the base of a sysbox-vm sandbox's system folders (services/executor/systemBase.ts) */
+const SUBID_FILES: Record<string, string> = { '/subuid': '/etc/subuid', '/subgid': '/etc/subgid' }
 
-async function allowedBind(source: unknown, readOnly: boolean, host: Host, at: string, subid = false): Promise<void> {
+/** What a sandbox's containers mount of their folder, and whether read-only */
+export const SANDBOX_BINDS: Record<string, 'ro' | 'rw'> = {
+  'certs/server': 'ro', 'instance-name': 'ro', authorized_keys: 'ro', inner: 'ro', 'daemon.json': 'ro',
+  'frps.toml': 'ro', Corefile: 'ro', ports: 'ro', 'ssh-host-keys': 'rw',
+}
+/**
+ * What a sandbox made before 0.12.22 mounts writable, and where, until services/mountMigration.ts has moved it: it may
+ * be started, or moved by the migrations that run first, before that.
+ */
+const OLD_SANDBOX_BINDS: Record<string, string> = { certs: '/certs', inner: '/inner' }
+const has = (o: object, key: string) => Object.prototype.hasOwnProperty.call(o, key)
+
+/** Whose container a bind is for, and where in it */
+type BindFor = ({ kind: 'sandbox'; labels: Labels } | { kind: 'helper'; helper: string }) & { target: unknown }
+
+/**
+ * A project's own folder below the sandboxes folder, by the working directory compose writes: <owner>/<project>, or
+ * <project> as in the older layout. Null: the directory is not the project's.
+ */
+function ownFolder(labels: Labels, host: Host): string | null {
+  const dir = labels[WORKING_DIR].slice(host.sandboxesDir.length + 1)
+  const parts = dir.split('/')
+  return parts.length <= 2 && parts[parts.length - 1] === labels[PROJECT] && parts[0] !== BASES_DIR ? dir : null
+}
+
+/** below: the path under the sandboxes folder; null: it is not there */
+function sandboxMayBind(labels: Labels, p: string, below: string | null, readOnly: boolean, target: unknown, host: Host): boolean {
+  // The admin's host mounts (services/hostMounts.ts)
+  if (below === null) return host.mountRoots.some(root => atOrInside(p, root))
+  const own = ownFolder(labels, host)
+  if (own === null || !inside(below, own)) return false
+  const name = below.slice(own.length + 1)
+  if (has(SANDBOX_BINDS, name) && (readOnly || SANDBOX_BINDS[name] === 'rw')) return true
+  return labels[SERVICE] === 'sandbox' && has(OLD_SANDBOX_BINDS, name) && OLD_SANDBOX_BINDS[name] === target
+}
+
+/**
+ * A sandbox's whole folder, and the upper folder of one of its system folders. With the owner's folder only, as
+ * services/sandboxPaths.ts finds sandboxes: one name alone could be an owner's folder, with every sandbox in it.
+ */
+const SANDBOX_FOLDER = /^[^/]+\/[\w-]+$/
+const UPPER_FOLDER = /^[^/]+\/[\w-]+\/system\/([a-z]{1,16})\/upper$/
+
+/** The host folders of each kind; one that is not here has none */
+async function helperMayBind(helper: string, p: string, below: string | null, readOnly: boolean, target: unknown, host: Host): Promise<boolean> {
+  const upper = below === null ? undefined : UPPER_FOLDER.exec(below)?.[1]
+  switch (helper) {
+    case 'restic':
+      if (target === REPOSITORY_FOLDER) return host.backupFolder !== null && p === hostPath(host.backupFolder)
+      // An ssh config may name programs: only the host's own, never a file Purgatorium can write
+      if (target === SSH_TARGET) return readOnly && p === await host.backupSshDir()
+      if (target === '/data/_config') return readOnly && below !== null && SANDBOX_FOLDER.test(below)
+      return upper !== undefined && target === `/data/system_${upper}`
+    case 'disk-usage': return readOnly && upper !== undefined
+    case 'system-base': return below !== null && inside(below, BASES_DIR) && BASE_TMP.test(below.slice(BASES_DIR.length + 1))
+    case 'mount-options': return readOnly && below === null && host.mountRoots.some(root => atOrInside(p, root))
+    // It is the program: only an installed runtime
+    case 'kata-version': case 'sysbox-version': return readOnly && (await host.runtimeBinaries()).includes(p)
+    case 'subid': return readOnly && typeof target === 'string' && has(SUBID_FILES, target) && SUBID_FILES[target] === p
+    default: return false
+  }
+}
+
+/** No symlink on the way: Docker would follow it */
+function noLink(p: string, sandboxes: string, host: Host, at: string): void {
+  const found = host.sandboxPath(p, sandboxes)
+  if (found !== 'ok') throw new Refused(found === 'symlink' ? 'bind through a symlink' : 'bind', at)
+}
+
+async function allowedBind(source: unknown, readOnly: boolean, host: Host, at: string, who: BindFor): Promise<void> {
   const p = hostPath(source)
   if (!p || DOCKER_SOCKET.test(p)) throw new Refused('bind', at)
   const sandboxes = await host.hostSandboxesDir()
-  if (sandboxes && inside(p, sandboxes)) {
-    const found = host.sandboxPath(p, sandboxes)
-    if (found !== 'ok') throw new Refused(found === 'symlink' ? 'bind through a symlink' : 'bind', at)
-    return
-  }
-  if (host.mountRoots.some(root => atOrInside(p, root))) return
-  if (host.backupFolder && p === hostPath(host.backupFolder)) return
-  if (readOnly && (await host.runtimeBinaries()).includes(p)) return
-  if (readOnly && p === await host.backupSshDir()) return
-  // Sysbox's id range, for the base of a sysbox-vm sandbox's system folders (services/executor/systemBase.ts)
-  if (readOnly && subid && SUBID_FILES.includes(p)) return
-  throw new Refused('bind', at)
+  const below = sandboxes && inside(p, sandboxes) ? p.slice(sandboxes.length + 1) : null
+  if (sandboxes && below !== null) noLink(p, sandboxes, host, at)
+  const may = who.kind === 'sandbox'
+    ? sandboxMayBind(who.labels, p, below, readOnly, who.target, host)
+    : await helperMayBind(who.helper, p, below, readOnly, who.target, host)
+  if (!may) throw new Refused('bind', at)
 }
 
 /** A list of words as Docker's CLI and API clients send it; none when not set. A single text is refused: ours send none */
@@ -432,7 +497,7 @@ function wordsOf(v: unknown, at: string): string[] {
  * A helper runs its kind's command and nothing else, whatever its environment and mounts (services/helperCommands.ts).
  * body: read already, so each mount is of a known shape and its source is allowed.
  */
-async function checkHelper(helper: string, body: Obj, host: Host): Promise<void> {
+function checkHelper(helper: string, body: Obj): void {
   const entrypoint = wordsOf(body.Entrypoint, 'Cmd')
   if (!isHelperCommand(helper, { entrypoint, cmd: wordsOf(body.Cmd, 'Cmd') })) throw new Refused('helper', 'Cmd')
   // Docker runs a health check in the container too
@@ -440,25 +505,23 @@ async function checkHelper(helper: string, body: Obj, host: Host): Promise<void>
   if (!isHelperEnv(helper, entrypoint.length > 0, wordsOf(body.Env, 'Env'))) throw new Refused('helper', 'Env')
 
   const hc = isObj(body.HostConfig) ? body.HostConfig : {}
-  /** bind: the host folder or file bound there read-only; null for anything else */
-  const target = async (t: unknown, bind: string | null, at: string) => {
+  /** bind: a host folder or file is bound there, which helperMayBind allowed at this place */
+  const target = (t: unknown, bind: boolean, at: string) => {
     if (typeof t !== 'string' || !isHelperTarget(helper, t)) throw new Refused('helper', at)
-    // What is there is the program, or (an ssh config) may name one: only the host's own, never a file Purgatorium can write
-    const runtime = (RUNTIME_TARGETS as readonly string[]).includes(t)
-    if (!runtime && t !== SSH_TARGET) return
-    if (bind === null || !(runtime ? await host.runtimeBinaries() : [await host.backupSshDir()]).includes(bind)) throw new Refused('helper', at)
+    // What is there is the program, or (an ssh config) may name one: the host's own, never a volume or a tmpfs
+    if (!bind && (t === SSH_TARGET || (RUNTIME_TARGETS as readonly string[]).includes(t))) throw new Refused('helper', at)
   }
   for (const [i, raw] of (Array.isArray(hc.Binds) ? hc.Binds : []).entries()) {
     const bind = parseBind(raw)
-    await target(bind?.target, bind?.options.includes('ro') ? hostPath(bind.source) : null, `HostConfig.Binds[${i}]`)
+    target(bind?.target, bind !== null && isPath(bind.source), `HostConfig.Binds[${i}]`)
   }
-  for (const t of isObj(body.Volumes) ? Object.keys(body.Volumes) : []) await target(t, null, 'Volumes')
+  for (const t of isObj(body.Volumes) ? Object.keys(body.Volumes) : []) target(t, false, 'Volumes')
   if (!isEmpty(hc.Tmpfs)) {
     if (!isObj(hc.Tmpfs)) throw new Refused('helper', 'HostConfig.Tmpfs')
-    for (const t of Object.keys(hc.Tmpfs)) await target(t, null, 'HostConfig.Tmpfs')
+    for (const t of Object.keys(hc.Tmpfs)) target(t, false, 'HostConfig.Tmpfs')
   }
   for (const [i, mount] of (Array.isArray(hc.Mounts) ? hc.Mounts as Obj[] : []).entries()) {
-    await target(mount.Target, mount.Type === 'bind' && mount.ReadOnly === true ? hostPath(mount.Source) : null, `HostConfig.Mounts[${i}].Target`)
+    target(mount.Target, mount.Type === 'bind', `HostConfig.Mounts[${i}].Target`)
   }
 }
 
@@ -490,8 +553,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
   const kata = runtime === 'kata'
   const image = body.Image
   if (isGateway(labels, image)) return checkGatewayCreate(body, labels, host)
-  // Only the helper that reads Sysbox's id range is given the host's /etc/subuid and /etc/subgid
-  const subid = helper === 'subid' && image === HELPER_IMAGE
+  const bindFor = (target: unknown): BindFor => (helper === null ? { kind: 'sandbox', labels, target } : { kind: 'helper', helper, target })
 
   const hostSpec: Spec = {
     // Resources and behaviour: nothing here reaches outside the container
@@ -540,7 +602,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
         const where = `${at}[${i}]`
         const parsed = parseBind(bind)
         if (!parsed || parsed.options.some(o => o !== 'ro' && o !== 'rw')) throw new Refused('bind', where)
-        if (/^([A-Za-z]:)?[\\/]/.test(parsed.source)) await allowedBind(parsed.source, parsed.options.includes('ro'), host, where, subid)
+        if (isPath(parsed.source)) await allowedBind(parsed.source, parsed.options.includes('ro'), host, where, bindFor(parsed.target))
         else await allowedVolume(parsed.source, host, where)
       }
       return v
@@ -557,7 +619,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
           BindOptions: object({ Propagation: oneOf('rprivate'), CreateMountpoint: any, NonRecursive: any }),
           VolumeOptions: object({ NoCopy: any }),
         }, where)
-        if (kept.Type === 'bind') await allowedBind(kept.Source, kept.ReadOnly === true, host, `${where}.Source`, subid)
+        if (kept.Type === 'bind') await allowedBind(kept.Source, kept.ReadOnly === true, host, `${where}.Source`, bindFor(kept.Target))
         else if (kept.Type === 'volume') {
           if (typeof kept.Source !== 'string' || !kept.Source) throw new Refused('volume', `${where}.Source`)
           await allowedVolume(kept.Source, host, `${where}.Source`)
@@ -579,7 +641,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
     NetworkingConfig: object({ EndpointsConfig: endpoints(host, null) }),
   }, '')
   if (helper !== null) {
-    await checkHelper(helper, kept, host)
+    checkHelper(helper, kept)
     // An empty list is not "none": Docker would run the command's first word instead of the image's entrypoint
     if (isEmpty(kept.Entrypoint)) delete kept.Entrypoint
   }
@@ -627,6 +689,8 @@ export const checkUpdate = (body: unknown): Promise<Obj> =>
 export const BASES_DIR = '.Bases'
 /** A base's folder name: sha256.<image digest>.<uid offset>.<gid offset> */
 export const BASE_KEY = /^sha256\.[0-9a-f]{64}\.\d{1,10}\.\d{1,10}$/
+/** A base being made: `.tmp-<random>`, renamed to its key when whole */
+export const BASE_TMP = /^\.tmp-[0-9a-f]{12}$/
 const SYSTEM_DIR = /^[a-z]{1,16}$/
 
 /**

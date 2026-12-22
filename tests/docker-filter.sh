@@ -8,7 +8,8 @@
 #   - from inside the executor's container (p9m-executor, the one that reaches Docker since 0.24.0): a privileged container, a bind of / or of the Docker socket, the host's
 #     pid namespace, a capability, a container that is not a sandbox's or a helper, an image Purgatorium does not run, a second spelling of HostConfig, and
 #     anything done to Traefik's container are refused; a plain helper is not; a command runs in a sandbox itself, not in
-#     its frps, and nothing attaches to either;
+#     its frps, and nothing attaches to either; a sandbox's container mounts its own files by name, not another
+#     sandbox's folder nor its own docker-compose.yml;
 #   - DOCKER_RULES=report lets a call through and logs it, off lets it through without a word (.env is changed for it
 #     and put back, the executor and the filter recreated);
 #   - with the filter recreated under them, Traefik and Sablier carry on: a sandbox sleeps and wakes (sablier-wake.sh).
@@ -218,6 +219,20 @@ p9m_refused "attaching to a sandbox's frps" POST "/containers/$probe_sandbox-frp
 p9m_refused "renaming a sandbox to another name" POST "/containers/$probe_sandbox/rename?name=traefik"
 p9m_refused "a container under a name that is not its own" POST "/containers/create?name=traefik" "$(helper '{}')"
 p9m_refused "killing a sandbox's container" POST "/containers/$probe_sandbox/kill"
+# What it mounts of the sandboxes folder: its own files, by name
+sandboxes=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/opt/sandboxes"}}{{.Source}}{{end}}{{end}}' "$(docker compose ps -q docker-filter)")
+[ -n "$sandboxes" ] || fail "docker-filter does not mount the sandboxes folder"
+beside() { # beside <path below the sandboxes folder>: the create body of a container of that sandbox that mounts it read-only
+  printf '{"Image":"%s","Cmd":["true"],"Labels":{"com.docker.compose.project":"%s","com.docker.compose.service":"dns","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/%s"},"HostConfig":{"NetworkMode":"none","Mounts":[{"Type":"bind","Source":"%s/%s","Target":"/x","ReadOnly":true}]}}' \
+    "$HELPER_IMAGE" "$probe_sandbox" "$probe_sandbox" "$sandboxes" "$1"
+}
+p9m_refused "a bind of another sandbox's folder" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox-other")"
+p9m_refused "a bind of another sandbox's certificate" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox-other/certs/server")"
+p9m_refused "a bind of a sandbox's docker-compose.yml" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox/docker-compose.yml")"
+# The same with a file it may have passes the rules: Docker itself says that this stand-in has none
+out=$(as_p9m POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox/Corefile")")
+[ "$(status_of "$out")" = 400 ] && has "$out" 'bind source path does not exist' || fail "Purgatorium: a sandbox's own Corefile did not get to Docker: ${out:0:300}"
+pass "Purgatorium: a sandbox's own Corefile passes the rules"
 p9m_refused "disconnecting a sandbox from a network" POST /networks/traefik-net/disconnect "{\"Container\":\"$probe_sandbox\"}"
 drop_stand_ins
 trap - EXIT

@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import { sandboxesDir, sandboxDir } from '../sandboxPaths'
 import { HELPER_IMAGE } from '../helperImage'
 import { helperCommand } from '../helperCommands'
-import { BASES_DIR, BASE_KEY } from '../dockerFilter/p9mRules'
+import { BASES_DIR, BASE_KEY, BASE_TMP } from '../dockerFilter/p9mRules'
 import { writeFileAtomic } from '../atomicWrite'
 
 /**
@@ -34,8 +34,6 @@ export const SYSTEM_BASE = '${system_base}'
 export const BASE_FILE = 'system-base'
 /** The sandbox directory's folder of upper and work folders. services/helperCommands.ts has this name too, in what a backup leaves out. */
 export const SYSTEM_FOLDER = 'system'
-/** A base being made: `.tmp-<random>`, renamed to its key when whole. */
-const TMP = /^\.tmp-[0-9a-f]{12}$/
 
 export interface Shift { uid: number; gid: number }
 
@@ -260,7 +258,7 @@ export function cleanUnusedBases(now = Date.now(), used = basesInUse()): string[
   try { names = fs.readdirSync(bases) } catch { return [] }
   const removed: string[] = []
   for (const name of names) {
-    if (!BASE_KEY.test(name) && !TMP.test(name)) continue
+    if (!BASE_KEY.test(name) && !BASE_TMP.test(name)) continue
     if (used.has(name) || [...making.keys()].includes(name)) continue
     const at = `${bases}/${name}`
     try {
