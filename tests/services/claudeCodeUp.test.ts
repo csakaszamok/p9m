@@ -24,4 +24,12 @@ describe('claudeCodeUp', () => {
     await claudeCodeUp('p9m-a', { onWoke })
     expect(onWoke).toHaveBeenCalledTimes(1)
   })
+
+  it('passes a note on; an executor of before the note answers null: none', async () => {
+    const { ensureClaudeCode } = await import('../../services/executor/claudeCode')
+    for (const [answer, up] of [[{ note: 'allow it' }, { note: 'allow it' }], [{}, {}], [null, {}], [{ note: 5 }, {}]]) {
+      vi.mocked(ensureClaudeCode).mockResolvedValueOnce(answer as never)
+      expect(await claudeCodeUp('p9m-a')).toEqual(up)
+    }
+  })
 })

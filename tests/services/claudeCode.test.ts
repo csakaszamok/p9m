@@ -233,7 +233,7 @@ describe('claude-code container files', () => {
   describe('its image cannot be pulled (a new minor release, a firewall that refuses the registry)', () => {
     const IMAGE = 'ghcr.io/csakaszamok/p9m-claude-code-ssh:9.9'
     const HOUR = 60 * 60_000
-    let has: { image: boolean; running: boolean; pull: boolean; upFails?: string }
+    let has: { image: boolean; running: boolean; pull: boolean; upFails?: string; inspectFails?: string }
     let ran: string[]
     let warned: ReturnType<typeof vi.spyOn>
     /** The sandbox's Docker: compose pulls a missing image before it touches a container */
@@ -247,7 +247,7 @@ describe('claude-code container files', () => {
         has.image = has.running = true
         return answer(0)
       }
-      if (line.startsWith('image inspect')) { ran.push('image'); expect(args.at(-1)).toBe(process.env.P9M_CLAUDE_CODE_IMAGE); return has.image ? answer(0, 'sha256:1\n') : answer(1, '\n', `Error response from daemon: No such image: ${args.at(-1)}\n`) }
+      if (line.startsWith('image inspect')) { ran.push('image'); expect(args.at(-1)).toBe(process.env.P9M_CLAUDE_CODE_IMAGE); if (has.inspectFails) return answer(1, '', has.inspectFails); return has.image ? answer(0, 'sha256:1\n') : answer(1, '\n', `Error response from daemon: No such image: ${args.at(-1)}\n`) }
       if (args[0] === 'ps') { ran.push('ps'); expect(line).toContain('status=running'); return answer(0, has.running ? '3f2a00000000\n' : '') }
       throw new Error(`not a command of ours: ${line}`)
     }
@@ -276,6 +276,31 @@ describe('claude-code container files', () => {
       expect(warned).toHaveBeenCalledTimes(1)
       expect(warned.mock.calls[0].join(' ')).toContain(IMAGE)
       expect(warned.mock.calls[0].join(' ')).toContain('p9m-shop')
+    })
+
+    it('the note and the log say why, in one line without control characters; the hosts are only a likely cause', async () => {
+      has.upFails = 'layer 1\nfailed to extract layer: \u001b[31mwrite /var/lib/docker/tmp:\u001b[0m no space\u0007 left on device\r\n'
+      const { note } = await ensure(0)
+      expect(note).toContain('could not be pulled in the sandbox: failed to extract layer: write /var/lib/docker/tmp: no space left on device. ')
+      expect(note).toMatch(/Often .*firewall.* then allow ghcr\.io and pkg-containers\.githubusercontent\.com/)
+      expect(note).not.toMatch(/\p{C}|layer 1/u)
+      expect(warned.mock.calls).toEqual([[expect.stringContaining(note!)]])
+      // The reason stays with it for the hour
+      expect(await ensure(1)).toEqual({ note })
+    })
+
+    it('a long reason is cut at 300 characters', async () => {
+      has.upFails = `x${'y'.repeat(5000)}`
+      expect(/sandbox: (xy*)/.exec((await ensure(0)).note!)![1]).toHaveLength(300)
+    })
+
+    it('whether the image is there cannot be told: the first error, and nothing remembered', async () => {
+      Object.assign(has, { upFails: 'Error response from daemon: something broke', inspectFails: 'Error response from daemon: context deadline exceeded' })
+      for (const at of [0, 1]) {
+        await expect(ensure(at)).rejects.toThrow(/^Error response from daemon: something broke$/)
+        expect(ran).toEqual(['up', 'image'])
+      }
+      expect(warned).not.toHaveBeenCalled()
     })
 
     it('once it can be pulled: the new container, no note, and a later failure is said again', async () => {

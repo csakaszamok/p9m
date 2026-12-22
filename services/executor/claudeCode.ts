@@ -166,42 +166,49 @@ export function updateClaudeCodeKeys(
 
 /** How long a container goes on with the image it has before the pull of the new one is tried again */
 const PULL_AGAIN_MS = 60 * 60_000
-/** The image each sandbox's Docker could not pull, and when that was last tried. In memory: a restart tries again. */
-const notPulled = new Map<string, { image: string; at: number }>()
+/** The image each sandbox's Docker could not pull, when that was last tried and what was said. In memory: a restart tries again. */
+const notPulled = new Map<string, { image: string; at: number; note: string }>()
 
 const RUNNING = innerDockerCmd(['ps', '-q', '--filter', `label=com.docker.compose.project=${PROJECT}`, '--filter', `name=^/?${CONTAINER}$`, '--filter', 'status=running'])
 const runs = (r: { code: number; stdout: string }) => r.code === 0 && !!r.stdout.trim()
 
-/** What was not pulled, and what to allow: ghcr.io's layers come from another host of GitHub's. */
-function pullNote(ref: string): string {
+/** An error's last line, for a log line and a note: the sandbox's words, so no control characters and not too long. */
+function lastLine(err: unknown): string {
+  const text = (err instanceof Error ? err.message : String(err)).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
+  const line = text.split(/[\r\n]+/).map(l => l.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '').trim()).filter(Boolean).at(-1) ?? ''
+  return line.slice(0, 300).replace(/[.\s]+$/, '')
+}
+
+/** What was not pulled and why, and what to allow if it was the firewall: ghcr.io's layers come from another host of GitHub's. */
+function pullNote(ref: string, why = ''): string {
   const registry = ref.split('/')[0]
   const hosts = registry === 'ghcr.io' ? 'ghcr.io and pkg-containers.githubusercontent.com'
     : ref.includes('/') && /[.:]/.test(registry) ? registry : "the image's registry"
-  return `The image ${ref} could not be pulled in the sandbox. If its outgoing connections are filtered, allow ${hosts} under Outgoing on the sandbox's page in Purgatorium.`
+  return `The image ${ref} could not be pulled in the sandbox${why && `: ${why}`}. Often that is its outgoing firewall: then allow ${hosts} under Outgoing on the sandbox's page in Purgatorium.`
 }
 
 /**
  * The files, then the container up on the sandbox's Docker (brings it back after `docker rm -f`). After an upgrade its
  * image is a new one, which the sandbox may not be able to pull (its firewall): a container that runs then goes on as it
- * is, and note says what to allow. Compose pulls before it touches a container, so it is still there after a failed pull.
+ * is, and note says why and what to allow. Compose pulls before it touches a container, so it is still there after a failed pull.
  */
 export async function ensureClaudeCode(name: string, opts: { exec: SandboxExec; now?: () => number }): Promise<{ note?: string }> {
   prepareClaudeCode(name)
   const now = opts.now ?? Date.now
   const ref = image()
-  const note = pullNote(ref)
   const last = notPulled.get(name)
   const known = last?.image === ref
   // Every new connection asks: not each of them waits for a pull that fails
-  if (known && now() - last.at < PULL_AGAIN_MS && runs(await runInner(name, RUNNING, opts))) return { note }
+  if (known && now() - last.at < PULL_AGAIN_MS && runs(await runInner(name, RUNNING, opts))) return { note: last.note }
   try { await composeUpInner(name, PROJECT, opts, COMPOSE_IN_SANDBOX) } catch (err) {
     // By what the sandbox's Docker has, not by the error's words: a pull fails in many ways. Asked once, without waiting
     const ask = (cmd: string[]) => opts.exec(name, cmd).catch(() => ({ code: -1, stdout: '', stderr: '' }))
     const there = await ask(innerDockerCmd(['image', 'inspect', '--format', '{{.Id}}', ref]))
     if (there.code === 0 || !/no such image/i.test(there.stderr)) throw err
-    if (!runs(await ask(RUNNING))) throw new Error(`${err instanceof Error ? err.message : err}\n${note}`)
+    if (!runs(await ask(RUNNING))) throw new Error(`${err instanceof Error ? err.message : err}\n${pullNote(ref)}`)
+    const note = pullNote(ref, lastLine(err))
     if (!known) console.warn(`[claude-code] ${name}: its container goes on with the image it has. ${note}`)
-    notPulled.set(name, { image: ref, at: now() })
+    notPulled.set(name, { image: ref, at: now(), note })
     return { note }
   }
   notPulled.delete(name)

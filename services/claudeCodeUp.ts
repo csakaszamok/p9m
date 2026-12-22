@@ -23,7 +23,9 @@ export function claudeCodeUp(name: string, opts: { wake?: boolean; onWoke?: () =
         }
       }
       await refreshClaudeCodeKeys(systemCaller('wake'), name)
-      return executor().call(systemCaller('wake'), 'claudeCode.up', { name })
+      // An executor of before the note answers null
+      const up = await executor().call(systemCaller('wake'), 'claudeCode.up', { name }) as { note?: unknown } | null | undefined
+      return typeof up?.note === 'string' ? { note: up.note } : {}
     })().finally(() => bringingUp.delete(name))
     bringingUp.set(name, p)
   }
