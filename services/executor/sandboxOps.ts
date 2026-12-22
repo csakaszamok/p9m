@@ -56,6 +56,7 @@ import { markAsleepNow } from '../lockWrite'
 import { egressNet, egressPendingWhy, egressStatusSettled, forgetGateways, freeEgressIp } from '../egress/gateways'
 import { withGateway } from '../egress/compose'
 import { MOVE_FILE } from '../egress/state'
+import { letWebRead, WEB_READS } from '../webUser'
 import { rangesStore } from '../egress/ranges'
 import { applyMode, writeState } from './egressFiles'
 import { envoyBeforeStart } from '../egress/beforeStart'
@@ -263,8 +264,9 @@ export const sandboxOps = {
     }
     const createdAt = new Date().toISOString()
 
-    // 0700: under Kata the guest writes the bound ssh-host-keys dir as host root and can chmod it, but not this
-    // parent, so a setuid file it plants there stays out of reach of unprivileged host users
+    // 0750 with the web's group (letWebRead), closed to others: under Kata the guest writes the bound ssh-host-keys dir
+    // as host root and can chmod it, but not this parent, so a setuid file it plants there stays out of reach of
+    // unprivileged host users
     fs.mkdirSync(path.dirname(dir), { recursive: true })
     fs.mkdirSync(dir, { mode: 0o700 })
     if (certs) {
@@ -274,11 +276,12 @@ export const sandboxOps = {
       fs.mkdirSync(clientCertsDir, { recursive: true })
       fs.writeFileSync(path.join(serverCertsDir, 'ca.pem'), certs.caCert)
       fs.writeFileSync(path.join(serverCertsDir, 'cert.pem'), certs.serverCert)
-      fs.writeFileSync(path.join(serverCertsDir, 'key.pem'), certs.serverKey)
+      fs.writeFileSync(path.join(serverCertsDir, 'key.pem'), certs.serverKey, { mode: 0o600 }) // the sandbox's dockerd reads it as root
       fs.writeFileSync(path.join(clientCertsDir, 'cert.pem'), certs.clientCert)
-      fs.writeFileSync(path.join(clientCertsDir, 'key.pem'), certs.clientKey)
+      fs.writeFileSync(path.join(clientCertsDir, 'key.pem'), certs.clientKey, { mode: WEB_READS })
       fs.writeFileSync(path.join(clientCertsDir, 'ca.pem'), certs.caCert)
     }
+    try { letWebRead(dir) } catch (err) { console.warn(`[create] ${name}: its folder could not be given to the web's group: ${err instanceof Error ? err.message : err}`) }
 
     fs.writeFileSync(`${dir}/instance-name`, rawName)
     if (base) prepareUppers(dir, systemDirs, base)

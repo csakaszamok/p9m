@@ -1,5 +1,6 @@
 import fs from 'fs'
 import { parseDuration } from '../duration'
+import { resticEnvRefused } from '../helperCommands'
 
 export interface BackupConfig {
   repository: string
@@ -72,7 +73,7 @@ export function hideRepository(text: string, { repository }: Pick<BackupConfig, 
 }
 
 /** Warnings about the backup settings. They name the variables, never their values. */
-export function backupWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
+export function backupWarnings(env: NodeJS.ProcessEnv = process.env, readFile: (p: string) => string | null = readText): string[] {
   if (!env.BACKUP_REPOSITORY) return []
   if (!env.BACKUP_PASSWORD) return ['WARNING: BACKUP_REPOSITORY is set but BACKUP_PASSWORD is not: backups stay off. Set BACKUP_PASSWORD (and keep it somewhere other than this server).']
   const warnings: string[] = []
@@ -80,5 +81,7 @@ export function backupWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
     if (duration(env, name) === null) warnings.push(`WARNING: ${name} is not a duration like 30m, 24h or 7d: the default ${DEFAULTS[name]} is used.`)
   }
   if (keepOf(env) === null) warnings.push(`WARNING: BACKUP_KEEP is not a whole number above 0: the default ${DEFAULTS.BACKUP_KEEP} is used.`)
+  const refused = Object.keys(parseEnvFile(readFile(STORAGE_ENV))).filter(resticEnvRefused)
+  if (refused.length) warnings.push(`WARNING: backup/storage.env sets ${refused.join(', ')}, which could name a program to run: docker-filter refuses the backups while DOCKER_RULES is enforce (the default). Remove it.`)
   return warnings
 }

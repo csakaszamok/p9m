@@ -5,7 +5,8 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { sandboxesDir, sandboxDir } from '../sandboxPaths'
 import { HELPER_IMAGE } from '../helperImage'
-import { BASES_DIR, BASE_KEY } from '../dockerFilter/p9mRules'
+import { helperCommand } from '../helperCommands'
+import { BASES_DIR, BASE_KEY, BASE_TMP } from '../dockerFilter/p9mRules'
 import { writeFileAtomic } from '../atomicWrite'
 
 /**
@@ -19,6 +20,8 @@ import { writeFileAtomic } from '../atomicWrite'
  * the kernel (it writes as the container's root, that is the range's first id).
  */
 
+export { EXTRACT_SCRIPT } from '../helperCommands'
+
 const execFileAsync = promisify(execFile)
 
 /** `docker <args>`; tests replace it. */
@@ -29,10 +32,8 @@ const docker: Docker = args => execFileAsync('docker', args, { maxBuffer: 16 * 1
 export const SYSTEM_BASE = '${system_base}'
 /** The file in a sandbox's directory that pins it to its base: the image reference, then the base's folder name. */
 export const BASE_FILE = 'system-base'
-/** The sandbox directory's folder of upper and work folders. */
+/** The sandbox directory's folder of upper and work folders. services/helperCommands.ts has this name too, in what a backup leaves out. */
 export const SYSTEM_FOLDER = 'system'
-/** A base being made: `.tmp-<random>`, renamed to its key when whole. */
-const TMP = /^\.tmp-[0-9a-f]{12}$/
 
 export interface Shift { uid: number; gid: number }
 
@@ -72,7 +73,7 @@ export function sysboxShift(run: Docker = docker): Promise<Shift> {
   shiftRead ??= (async () => {
     const { stdout } = await run(['run', '--rm', '--label', 'p9m.helper=subid', '--network', 'none',
       '--mount', 'type=bind,src=/etc/subuid,dst=/subuid,readonly', '--mount', 'type=bind,src=/etc/subgid,dst=/subgid,readonly',
-      HELPER_IMAGE, 'sh', '-c', 'cat /subuid; echo ---; cat /subgid'])
+      HELPER_IMAGE, ...helperCommand('subid').cmd])
     const [uids = '', gids = ''] = stdout.split('---')
     const uid = subidStart(uids), gid = subidStart(gids)
     if (uid === null || gid === null) throw new Error('The host has no sysbox line of 65536 ids in /etc/subuid and /etc/subgid: Sysbox is not installed as its installer does')
@@ -116,23 +117,6 @@ export async function imageDigest(image: string, run: Docker = docker): Promise<
   if (!m) throw new Error(`Cannot tell the digest of the image ${image}`)
   return { ref: id, hex: m[1] }
 }
-
-/**
- * The script a helper of the image itself runs as root (with runc, not sysbox): its folders into /bases/<tmp>, every
- * owner moved up by the shift. GNU tar's owner and group maps do the shift, so modes (setuid) and attributes (file
- * capabilities) are set after the owner, as tar always does. Docker's own files in /etc (hosts, hostname, resolv.conf)
- * stay out: empty, as in the image; Docker mounts its own over them in the sandbox.
- */
-export const EXTRACT_SCRIPT = [
-  'set -eu',
-  'out=/out; uid=$1; gid=$2; shift 2',
-  'cd /',
-  'map() { sort -un | while read -r n; do echo "+$n +$((n + $1))"; done; }',
-  'find "$@" -xdev -printf "%U\\n" | map "$uid" > /tmp/uid-map',
-  'find "$@" -xdev -printf "%G\\n" | map "$gid" > /tmp/gid-map',
-  'tar --create --file=- --numeric-owner --owner-map=/tmp/uid-map --group-map=/tmp/gid-map --xattrs --xattrs-include="*" --one-file-system --anchored --exclude=etc/hosts --exclude=etc/hostname --exclude=etc/resolv.conf "$@" | tar --extract --file=- --directory="$out" --numeric-owner --same-owner --preserve-permissions --xattrs --xattrs-include="*"',
-  'if [ -d "$out/etc" ]; then for f in hosts hostname resolv.conf; do : > "$out/etc/$f"; chown "$uid:$gid" "$out/etc/$f"; chmod 644 "$out/etc/$f"; done; fi',
-].join('\n')
 
 /** Used now: its age starts again, so the clean-up leaves it while a create writes the compose file that names it. */
 function touch(dir: string): void {
@@ -187,8 +171,9 @@ async function makeBase(ref: string, key: string, shift: Shift, dirs: string[], 
   try {
     // Only its own new folder: the image runs as root here, and the other bases are other sandboxes' machines
     fs.mkdirSync(`${bases}/${tmp}`, { mode: 0o755 })
-    await run(['run', '--rm', '--label', 'p9m.helper=system-base', '--network', 'none', '--user', '0:0', '--entrypoint', '/bin/sh',
-      '--mount', `type=bind,src=${hostBases}/${tmp},dst=/out`, ref, '-c', EXTRACT_SCRIPT, 'sh', String(shift.uid), String(shift.gid), ...dirs])
+    const { entrypoint, cmd } = helperCommand('system-base', [String(shift.uid), String(shift.gid), ...dirs])
+    await run(['run', '--rm', '--label', 'p9m.helper=system-base', '--network', 'none', '--user', '0:0', '--entrypoint', ...entrypoint!,
+      '--mount', `type=bind,src=${hostBases}/${tmp},dst=/out`, ref, ...cmd])
     fs.writeFileSync(`${bases}/${tmp}/image`, `${ref}\n`)
     // Another Purgatorium process may have made it meanwhile: theirs stays
     if (fs.existsSync(dir)) { fs.rmSync(`${bases}/${tmp}`, { recursive: true, force: true }); return }
@@ -273,7 +258,7 @@ export function cleanUnusedBases(now = Date.now(), used = basesInUse()): string[
   try { names = fs.readdirSync(bases) } catch { return [] }
   const removed: string[] = []
   for (const name of names) {
-    if (!BASE_KEY.test(name) && !TMP.test(name)) continue
+    if (!BASE_KEY.test(name) && !BASE_TMP.test(name)) continue
     if (used.has(name) || [...making.keys()].includes(name)) continue
     const at = `${bases}/${name}`
     try {

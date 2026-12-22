@@ -2,12 +2,13 @@ import fs from 'fs'
 import path from 'path'
 import { CONSENT, CONSENT_HOURS, copyConsent, dirOf, LOG, type CopyConsent, type CopyRecord } from '../copyConsent'
 import { readSandboxFileIfAny, writeSandboxFile } from '../sandboxFs'
+import { WEB_READS } from '../webUser'
 
 /** Who may copy a sandbox and who did (copyConsent.ts reads it): written here. */
 
 export function grantCopyConsent(name: string, by: string, now = Date.now()): CopyConsent {
   const consent = { by, at: new Date(now).toISOString(), expires: new Date(now + CONSENT_HOURS * 3600_000).toISOString() }
-  writeSandboxFile(dirOf(name), CONSENT, JSON.stringify(consent), 0o600)
+  writeSandboxFile(dirOf(name), CONSENT, JSON.stringify(consent), WEB_READS)
   console.log(`[copy] ${name}: ${by} allowed a copy until ${consent.expires}`)
   return consent
 }
@@ -26,7 +27,7 @@ export function takeCopyConsent(name: string, now = Date.now()): boolean {
 export function recordCopy(name: string, record: CopyRecord): void {
   const dir = dirOf(name)
   const before = readSandboxFileIfAny(dir, LOG, 1024 * 1024) ?? ''
-  writeSandboxFile(dir, LOG, `${before}${JSON.stringify(record)}\n`, 0o600)
+  writeSandboxFile(dir, LOG, `${before}${JSON.stringify(record)}\n`, WEB_READS)
   console.log(`[copy] ${name}: ${record.what ?? 'copied'} by ${record.by} (${record.via}${record.reason ? `: ${record.reason}` : ''})`)
 }
 

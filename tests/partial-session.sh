@@ -65,12 +65,25 @@ pass "Created: $FULL"
 wait_asleep 300 || fail "the new sandbox did not fall asleep"
 pass "It fell asleep"
 
+# dropped <which time>: Sablier no longer has the sandbox, since $t. Its reconciliation may run while forget() has the
+# container under the other name: it then drops the sandbox by itself, takes "-away" in, and Docker's event finds
+# nothing to drop. Once it has the sandbox back (its next one), again; at most three times
+dropped() {
+  local try
+  for try in 1 2 3; do
+    t=$(now); forget || fail "could not make and remove a container under the sandbox's name"
+    wait_log "$t" "removed from group.*instance=$FULL .*reason=removed" 10 && return 0
+    grep -q "removed from group.*instance=$FULL .*reason=reconciliation" <<<"$(sablier_log "$t")" || fail "Sablier did not drop the sandbox from its group$1"
+    info "Sablier's reconciliation ran while the sandbox had another name (try $try of 3)"
+    wait_log "$t" "added to group.*instance=$FULL .*reason=" 45 || fail "Sablier did not take the sandbox back after its reconciliation$1"
+  done
+  fail "Sablier's reconciliation came in between three times$1"
+}
+
 # Once to learn when Sablier reconciles, then again right after: nearly 30 s until it takes the sandbox back
-t=$(now); forget
-wait_log "$t" "removed from group.*instance=$FULL .*reason=removed" 10 || fail "Sablier did not drop the sandbox from its group"
+dropped ""
 wait_log "$t" "added to group.*instance=$FULL .*reason=reconciliation" 45 || fail "Sablier did not take the sandbox back"
-t=$(now); forget
-wait_log "$t" "removed from group.*instance=$FULL .*reason=removed" 10 || fail "Sablier did not drop the sandbox from its group again"
+dropped " again"
 
 api -X POST "$P9M_API/sandboxes/$FULL/start" >/dev/null || fail "could not start the sandbox"
 woken=$(date +%s)

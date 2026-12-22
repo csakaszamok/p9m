@@ -2,6 +2,8 @@ import { startAudit } from '../audit/index'
 import { backupWarnings } from '../backup/config'
 import { persistedRangesStore, useRangesStore } from '../egress/ranges'
 import { filesMaxUpload } from '../sandboxFiles'
+import { sandboxesDir } from '../sandboxPaths'
+import { letWebReadAll } from '../webUser'
 import { recordCall, startExecutorAudit } from './audit'
 import { startExecutorBackground } from './background'
 import { checked } from './checks'
@@ -47,6 +49,8 @@ export async function startExecutor(o: { path?: string; background?: boolean } =
       return out
     },
   }
+  // Before the web can ask or read anything: a lock or a hold it cannot read counts as one
+  letWebReadAll(sandboxesDir())
   const at = o.path ?? socketPath()
   const server = await startExecutorServer({ path: at, exec: checked(createInProcessExecutor(ops)), onCall: recordCall, maxUpload: filesMaxUpload() })
   console.log(`[executor] listening on ${at}`)
@@ -56,7 +60,7 @@ export async function startExecutor(o: { path?: string; background?: boolean } =
   const late = setTimeout(() => console.warn(`[executor] WARNING: no word from the web about the firewall ${READY_WARN_MS / 1000} s after the start: migrations and backups wait (is p9m running?)`), READY_WARN_MS)
   late.unref()
   void egressReady.then(() => { clearTimeout(late); console.log('[executor] ready: the firewall\'s status taken; migrations and backups go on') })
-  if (o.background !== false) startExecutorBackground({ egressReady, copyData: false })
+  if (o.background !== false) startExecutorBackground({ egressReady })
   return { egressReady, close: async () => { await server.close(); await audit.stop() } }
 }
 

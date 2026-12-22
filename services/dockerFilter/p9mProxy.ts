@@ -2,7 +2,8 @@
  * Purgatorium's own socket of the Docker filter. Each request is read as one of the calls p9mRules.ts lists; what it
  * names (a container, a volume, a network, an exec) is looked up in Docker by the filter itself, and the request goes
  * on under the id Docker gave, so a name cannot come to mean something else between the check and the call. A body the
- * rules read is sent on as the filter's own writing of what it read.
+ * rules read is sent on as the filter's own writing of what it read; one they do not read stays here, but an exec
+ * start's. No call may have a form as its body: Docker reads a form's values before the query's.
  *
  * DOCKER_RULES: enforce (a refused call gets 403), report (it passes, and the log says it would have been refused),
  * off (everything passes).
@@ -13,8 +14,8 @@ import http from 'node:http'
 import net from 'node:net'
 import type { Duplex } from 'node:stream'
 import {
-  Refused, routeOf, checkCreate, checkExec, checkRegistryExec, checkGatewayExec, sameWords, gatewayCommand, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin,
-  containerIsOurs, inOwnStack, volumeIsOurs, networkIsOurs, isEgressNet, isGateway, mayConnect, RESTIC_CACHE, TRAEFIK_NET, REGISTRY_GC,
+  Refused, routeOf, checkCreate, checkPull, checkExec, checkRegistryExec, checkGatewayExec, sameWords, gatewayCommand, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin,
+  containerIsOurs, inOwnStack, volumeIsOurs, networkIsOurs, isEgressNet, takesGatewayCommands, mayExec, mayAttach, mayRename, mayCreateAs, mayConnect, RESTIC_CACHE, TRAEFIK_NET, REGISTRY_GC,
   type Host, type Labels, type Route,
 } from './p9mRules'
 import { dockerGet, type DockerAnswer } from './p9mHost'
@@ -29,18 +30,20 @@ const MAX_BODY = 4 * 1024 * 1024
 // What an exec start or an attach carries before the stream: a few flags
 const MAX_UPGRADE_BODY = 64 * 1024
 // From the client to Docker: what describes the request, never the connection
-const REQUEST_HEADERS = ['content-type', 'accept', 'user-agent', 'x-registry-auth', 'x-registry-config']
+const REQUEST_HEADERS = ['accept', 'user-agent', 'x-registry-auth', 'x-registry-config']
 const HOP_HEADERS = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection'])
 const VERSION_PREFIX = /^\/v\d+\.\d+(?=\/)/
 // A check that took longer than this is logged: where a create's time goes (the lookups it asks of Docker)
 const SLOW_MS = 500
+
+const NO_BODY = Buffer.alloc(0)
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
 const labelsOf = (v: unknown): Labels => (isObj(v) ? Object.fromEntries(Object.entries(v).filter(([, x]) => typeof x === 'string')) as Labels : {})
 
 /** What goes to Docker, or the answer Docker already gave for a target it does not know (its own 404). */
-type Decision = { url: string; body?: Buffer; name: string } | { answer: DockerAnswer }
+type Decision = { url: string; body: Buffer | 'as it came'; name: string } | { answer: DockerAnswer }
 
 function logPath(url: string): string {
   const q = url.indexOf('?')
@@ -78,16 +81,23 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
   let path = (url.indexOf('?') < 0 ? url : url.slice(0, url.indexOf('?'))).replace(VERSION_PREFIX, '')
   let ownStack = false
   let gateway = false
-  let network: { labels: Labels; egress: boolean } | null = null
+  let network: { name: string; labels: Labels } | null = null
 
   if (route.target === 'container') {
     const found = await container(o, route.id!)
     if ('answer' in found) return found
     ownStack = await allowedContainer(o, found.labels, route)
-    // A command in the gateway would run with its capabilities: only Purgatorium's own (checkGatewayExec);
-    // and nothing attaches to it (attach is the container call that turns into a stream)
-    gateway = isGateway(found.labels, found.image)
-    if (gateway && route.upgrade) throw new Refused('gateway', 'container')
+    // A command in the gateway would run with its capabilities: only Purgatorium's own (checkGatewayExec)
+    gateway = takesGatewayCommands(found.labels, found.image)
+    if (route.body === 'exec' && !ownStack && !gateway && !mayExec(found.labels)) throw new Refused('exec', 'container')
+    // Attach is the container call that turns into a stream
+    if (route.upgrade && !mayAttach(found.labels)) throw new Refused('attach', 'container')
+    if (route.name === '/containers/{id}/kill' && !mayAttach(found.labels)) throw new Refused('kill', 'container')
+    if (route.name === '/containers/{id}/rename') {
+      // Docker reads the first of two
+      const names = query.getAll('name')
+      if (names.length !== 1 || !mayRename(found.labels, names[0])) throw new Refused('name', 'name')
+    }
     path = `/containers/${found.id}${route.rest}`
   } else if (route.target === 'exec') {
     const answer = await dockerGet(o.upstream, `/exec/${route.id!}/json`)
@@ -97,9 +107,13 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     if ('answer' in found) return found
     const process = isObj(answer.body.ProcessConfig) ? answer.body.ProcessConfig : {}
     const words = [process.entrypoint, ...(Array.isArray(process.arguments) ? process.arguments : [])]
-    // In the own stack: only the exec the registry rule let be made; in a gateway, only the one its rule let be made
-    if (await allowedContainer(o, found.labels, route) && !sameWords(words, REGISTRY_GC)) throw new Refused('own stack', 'exec')
-    if (isGateway(found.labels, found.image) && !gatewayCommand(words)) throw new Refused('gateway', 'exec')
+    // In the own stack: only the exec the registry rule let be made; in a gateway, only the one its rule let be made;
+    // else only one in a sandbox itself
+    if (await allowedContainer(o, found.labels, route)) {
+      if (!sameWords(words, REGISTRY_GC)) throw new Refused('own stack', 'exec')
+    } else if (takesGatewayCommands(found.labels, found.image)) {
+      if (!gatewayCommand(words)) throw new Refused('gateway', 'exec')
+    } else if (!mayExec(found.labels)) throw new Refused('exec', 'container')
     path = `/exec/${answer.body.ID}${route.rest}`
   } else if (route.target === 'volume') {
     const answer = await dockerGet(o.upstream, `/volumes/${route.id!}`)
@@ -112,18 +126,22 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     const found = await o.host.network(route.id!)
     if (!found) return { answer: await dockerGet(o.upstream, `/networks/${route.id!}`) }
     const traefik = found.name === TRAEFIK_NET && !route.removes
-    // Read (compose looks an external network up) and joined by the gateways; never removed
+    // Read (compose looks an external network up), never removed
     const egress = !route.removes && await isEgressNet(found, o.host)
     if (!traefik && !egress && !await networkIsOurs(found.labels, o.host)) throw new Refused('whose', 'network')
-    network = { labels: found.labels, egress }
+    network = found
     path = `/networks/${found.id}${route.rest}`
   }
 
-  if (route.body === 'none') return { url: to(path), name: route.name }
+  if (route.name === '/images/create') checkPull(query, o.host)
+  if (route.body === 'none') return { url: to(path), body: route.rawBody ? 'as it came' : NO_BODY, name: route.name }
   if (!rawBody) throw new Refused('shape', 'body')
   const given = parse(rawBody)
   let kept: Obj
-  if (route.body === 'create') kept = await checkCreate(given, o.host)
+  if (route.body === 'create') {
+    kept = await checkCreate(given, o.host)
+    if (!mayCreateAs(kept.Labels as Labels, query.getAll('name'))) throw new Refused('name', 'name')
+  }
   else if (route.body === 'exec') kept = ownStack ? await checkRegistryExec(given) : gateway ? await checkGatewayExec(given) : await checkExec(given)
   else if (route.body === 'update') kept = await checkUpdate(given)
   else if (route.body === 'volume') kept = await checkVolumeCreate(given, o.host)
@@ -134,7 +152,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     const joining = await container(o, kept.Container)
     if ('answer' in joining) return joining
     if (!await containerIsOurs(joining.labels, o.host)) throw new Refused('whose', 'Container')
-    if (!network || !mayConnect(isGateway(joining.labels, joining.image), network.egress)) throw new Refused('network', 'Container')
+    if (!network || !mayConnect(joining.labels, joining.image, network)) throw new Refused('network', 'Container')
     kept.Container = joining.id
   }
   return { url: to(path), body: Buffer.from(JSON.stringify(kept)), name: route.name }
@@ -148,16 +166,27 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
 
 const refusedBody = (err: Refused) => ({ message: `docker-filter: ${err.message}` })
 
+/** The type as Go reads it: what is before the ";", in lower case */
+function refuseForm(req: http.IncomingMessage): void {
+  const type = (req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase()
+  if (type === 'application/x-www-form-urlencoded' || type.startsWith('multipart/')) throw new Refused('form', 'Content-Type')
+}
+
 function requestHeaders(req: http.IncomingMessage): http.OutgoingHttpHeaders {
   const out: http.OutgoingHttpHeaders = { host: 'docker' }
   for (const name of REQUEST_HEADERS) if (req.headers[name] !== undefined) out[name] = req.headers[name]
   return out
 }
 
-/** The request to Docker and Docker's answer back, as they are. `body`: what to send instead of the request's own. */
+/**
+ * The request to Docker and Docker's answer back, as they are. `body`: what to send instead of the request's own (JSON
+ * the filter wrote, or nothing); null: its own.
+ */
 function pass(o: P9mOptions, req: http.IncomingMessage, res: http.ServerResponse, url: string, body: Buffer | null): void {
   const headers = requestHeaders(req)
-  if (body) headers['content-length'] = body.length
+  if (body?.length) headers['content-type'] = 'application/json'
+  else if (!body && req.headers['content-type'] !== undefined) headers['content-type'] = req.headers['content-type']
+  if (body) { if (body.length || req.method === 'POST') headers['content-length'] = body.length }
   else if (req.headers['content-length'] !== undefined) headers['content-length'] = req.headers['content-length']
   else if (req.headers['transfer-encoding'] !== undefined) headers['transfer-encoding'] = 'chunked'
   const up = http.request({ socketPath: o.upstream, method: req.method, path: url, headers, agent: false }, answer => {
@@ -175,7 +204,7 @@ function pass(o: P9mOptions, req: http.IncomingMessage, res: http.ServerResponse
     sendJson(res, 502, { message: 'docker-filter: docker unreachable' })
   })
   res.on('close', () => up.destroy())
-  if (body) up.end(body)
+  if (body) { req.resume(); up.end(body) }
   else req.pipe(up)
 }
 
@@ -201,6 +230,7 @@ export function p9mHandler(o: P9mOptions, first: Set<string> = new Set()) {
     void (async () => {
       let raw: Buffer | null = null
       try {
+        refuseForm(req)
         // Known before the target is looked up: whether the rules read this call's body
         const reads = routeOf(method, url).route.body !== 'none'
         if (reads) raw = await readBody(req, MAX_BODY)
@@ -210,7 +240,7 @@ export function p9mHandler(o: P9mOptions, first: Set<string> = new Set()) {
         if (took >= SLOW_MS) o.log(`slow check p9m ${method} ${logPath(url)}: ${took} ms`)
         if ('answer' in decision) { req.resume(); sendJson(res, decision.answer.status, decision.answer.body ?? { message: 'not found' }); return }
         if (!first.has(decision.name)) { first.add(decision.name); o.log(`first p9m ${method} ${decision.name}`) }
-        pass(o, req, res, decision.url, decision.body ?? null)
+        pass(o, req, res, decision.url, decision.body === 'as it came' ? null : decision.body)
       } catch (err) {
         if (!(err instanceof Refused)) {
           o.log(`error p9m ${method} ${logPath(url)}: ${err instanceof Error ? err.message.replace(/[^\x20-\x7e]/g, '?').slice(0, 200) : 'error'}`)
@@ -242,12 +272,12 @@ function answerRaw(socket: Duplex, status: number, reason: string, body: unknown
 }
 
 /**
- * The request goes to Docker on a connection of its own, with exactly the body its Content-Length names. Only when
- * Docker answers that the connection is now a stream (101, or its raw-stream 200) do bytes flow both ways; on any other
- * answer the client gets that answer and the connection ends, so nothing it sends after can reach Docker as a second,
- * unread request.
+ * The request goes to Docker on a connection of its own, with exactly the body its Content-Length names (or, with
+ * dropBody, without it). Only when Docker answers that the connection is now a stream (101, or its raw-stream 200) do
+ * bytes flow both ways; on any other answer the client gets that answer and the connection ends, so nothing it sends
+ * after can reach Docker as a second, unread request.
  */
-function tunnel(o: P9mOptions, req: http.IncomingMessage, socket: Duplex, head: Buffer, url: string): void {
+function tunnel(o: P9mOptions, req: http.IncomingMessage, socket: Duplex, head: Buffer, url: string, dropBody = false): void {
   const length = Number(req.headers['content-length'] ?? 0)
   if (!Number.isInteger(length) || length < 0 || length > MAX_UPGRADE_BODY || req.headers['transfer-encoding'] !== undefined) {
     answerRaw(socket, 403, 'Forbidden', refusedBody(new Refused('size', 'body')))
@@ -268,10 +298,10 @@ function tunnel(o: P9mOptions, req: http.IncomingMessage, socket: Duplex, head: 
     after = body.subarray(length)
     body = body.subarray(0, length)
     sent = true
-    const lines = [`${req.method ?? 'POST'} ${url} HTTP/1.1`, 'Host: docker', 'Connection: Upgrade', 'Upgrade: tcp', `Content-Length: ${length}`]
-    if (typeof req.headers['content-type'] === 'string') lines.push(`Content-Type: ${req.headers['content-type'].replace(/[\r\n]/g, '')}`)
+    const lines = [`${req.method ?? 'POST'} ${url} HTTP/1.1`, 'Host: docker', 'Connection: Upgrade', 'Upgrade: tcp', `Content-Length: ${dropBody ? 0 : length}`]
+    if (!dropBody && typeof req.headers['content-type'] === 'string') lines.push(`Content-Type: ${req.headers['content-type'].replace(/[\r\n]/g, '')}`)
     up.write(`${lines.join('\r\n')}\r\n\r\n`)
-    up.write(body)
+    if (!dropBody) up.write(body)
   }
   socket.on('data', take)
   take(head)
@@ -312,12 +342,13 @@ export function p9mUpgrade(o: P9mOptions, first: Set<string> = new Set()) {
     socket.pause()
     void (async () => {
       try {
+        refuseForm(req)
         const { route } = routeOf(method, url)
         if (!route.upgrade || String(req.headers.upgrade).toLowerCase() !== 'tcp') throw new Refused('upgrade', route.name)
         const decision = await decide(o, method, url, null)
         if ('answer' in decision) { answerRaw(socket, decision.answer.status, 'Not Found', decision.answer.body ?? { message: 'not found' }); socket.resume(); return }
         if (!first.has(decision.name)) { first.add(decision.name); o.log(`first p9m ${method} ${decision.name}`) }
-        tunnel(o, req, socket, head, decision.url)
+        tunnel(o, req, socket, head, decision.url, decision.body !== 'as it came')
         socket.resume()
       } catch (err) {
         socket.resume()

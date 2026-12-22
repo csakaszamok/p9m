@@ -10,9 +10,10 @@
  * Only Node's standard library: this runs in the docker-filter container, beside the Docker socket.
  */
 import { DROPPED_READ, EGRESS_IMAGE, gatewayCommand } from '../egress/image'
-import { HELPER_IMAGE } from '../helperImage'
+import { CLONE_IMAGE, helperImageAllowed, OWN_IMAGE_KINDS, pullAllowed, RESTIC_IMAGE, sandboxImageAllowed } from './images'
+import { isHelperCommand, isHelperEnv, isHelperTarget, REPOSITORY_FOLDER, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
-export { DROPPED_READ, gatewayCommand }
+export { CLONE_IMAGE, DROPPED_READ, gatewayCommand, RESTIC_IMAGE }
 
 /** A refusal: the rule that said no and the field (or call) it was about. Never holds a value. */
 export class Refused extends Error {
@@ -41,6 +42,16 @@ export interface Host {
   runtimeBinaries(): Promise<string[]>
   /** SANDBOX_SUBNET_POOL. */
   subnetPool: string
+  /** The filter's own image, from its own inspect; it is the executor's too. */
+  ownImageId(): Promise<string>
+  /** The image of p9m-executor's container: another than the filter's while only one of them was made anew. Null: none. */
+  executorImageId(): Promise<string | null>
+  /** The runtimes' images, read once at the start. */
+  runtimeImages: string[]
+  /** The seccomp profile of the helpers with SYS_ADMIN as JSON.stringify writes it, read once at the start. Null: not there. */
+  sysAdminProfile: string | null
+  /** The images the containers of this project were made on, as they were named. */
+  projectImages(project: string): Promise<string[]>
   /** A compose project that is a sandbox of this Purgatorium: not the own stack, no foreign container in it. */
   isSandboxProject(project: string): Promise<boolean>
   /** A volume's labels, and its driver's options (null: none). */
@@ -52,18 +63,22 @@ export interface Host {
 
 export const RESTIC_CACHE = 'p9m-restic-cache'
 export const TRAEFIK_NET = 'traefik-net'
-/** The same image services/backup/restic.ts runs (a test holds the two together). */
-export const RESTIC_IMAGE = 'ghcr.io/csakaszamok/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a'
-/** scripts/clone-sandbox.mjs's tar image. */
-export const CLONE_IMAGE = 'debian:13-slim'
 /** services/registryGc.ts: the one command Purgatorium runs in its own stack. */
 export const REGISTRY_GC = ['registry', 'garbage-collect', '--delete-untagged', '/etc/docker/registry/config.yml']
 /** The network of the sandboxes' egress gateways and Purgatorium, made by Purgatorium's own docker-compose.yml. */
 export const EGRESS_NETWORK = 'egress-net'
+/** The volumes and networks of Purgatorium's own docker-compose.yml, as named there (a test holds the two together) */
+export const STACK_NAMES: readonly string[] = [
+  'registry_data', 'sablier_data', 'registry_cache_data', 'registry_cache_ghcr_data', 'sablier_themes', 'sablier_plugin', 'registry_conf',
+  'docker_filter_traefik', 'docker_filter_sablier', 'docker_filter_executor', 'p9m_executor', 'p9m_web', 'p9m_certs',
+  'default', TRAEFIK_NET, 'sablier-net', EGRESS_NETWORK,
+]
 
 const PROJECT = 'com.docker.compose.project'
+const SERVICE = 'com.docker.compose.service'
 const WORKING_DIR = 'com.docker.compose.project.working_dir'
 const HELPER = 'p9m.helper'
+/** The helpers that may have SYS_ADMIN, each on its own image, and only with the seccomp profile of Host.sysAdminProfile */
 const SYS_ADMIN_HELPERS: Record<string, string> = { restic: RESTIC_IMAGE, clone: CLONE_IMAGE }
 
 type Obj = Record<string, unknown>
@@ -94,6 +109,9 @@ export function parseBind(bind: unknown): { source: string; target: string; opti
   if (!m || !m[1] || !m[2]) return null
   return { source: m[1], target: m[2], options: m[3] === undefined || m[3] === '' ? [] : m[3].split(',') }
 }
+
+/** The source of a bind is a path of the host, else a volume's name */
+const isPath = (source: string) => /^([A-Za-z]:)?[\\/]/.test(source)
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Whose is it
@@ -146,11 +164,58 @@ export const isGateway = (labels: Labels, image: unknown): boolean => labels[PRO
 export const gatewayMayJoin = (gateway: boolean, egress: boolean, network: Labels, container: Labels): boolean =>
   gateway ? egress || (network[PROJECT] !== undefined && network[PROJECT] === container[PROJECT]) : !egress
 
+// Whose the container is, these do not check: containerIsOurs runs first. One labelled as both a sandbox's and a
+// helper is neither to them.
+
+/** Commands run in the sandbox itself, never in the containers beside it (frps, socat, dns) nor in a helper. */
+export const mayExec = (labels: Labels): boolean =>
+  labels[PROJECT] !== undefined && labels[SERVICE] === 'sandbox' && labels[HELPER] === undefined
+
 /**
- * A network connect or disconnect. Compose makes the gateway with both its networks in one create and never connects
- * it: one would only take it off its sandbox's network or put it beside another. Nothing is connected to egress-net.
+ * Where only the gateway's own commands run (checkGatewayExec): by its service too, since a gateway of an earlier
+ * release has an older image until it is made anew.
  */
-export const mayConnect = (gateway: boolean, egress: boolean): boolean => !gateway && !egress
+export const takesGatewayCommands = (labels: Labels, image: unknown): boolean =>
+  isGateway(labels, image) || (labels[PROJECT] !== undefined && labels[SERVICE] === 'egress')
+
+/**
+ * Only `docker run` attaches, and Purgatorium runs its helpers with it. The same for a kill: `docker run` passes on the
+ * signal that ends it early (a helper that takes too long), then waits for the container to end.
+ */
+export const mayAttach = (labels: Labels): boolean => !!labels[HELPER] && labels[PROJECT] === undefined
+
+/** Compose's name for a container it makes in another's place: the old one's short id, then the name */
+const REPLACING = /^[0-9a-f]{12}_/
+
+/**
+ * A project's container has its own name, as compose gives it, or that name behind the old one's short id while compose
+ * makes it anew (created so, then renamed). Its own: the runtimes' container_name (the project for the sandbox,
+ * <project>-<service> beside it), or compose's <project>-<service>-1 where a runtime sets none.
+ */
+export function mayRename(labels: Labels, name: string): boolean {
+  const project = labels[PROJECT], service = labels[SERVICE]
+  if (project === undefined || !service) return false
+  const own = [`${project}-${service}`, `${project}-${service}-1`, ...(service === 'sandbox' ? [project] : [])]
+  return own.includes(name.replace(REPLACING, '')) || own.includes(name)
+}
+
+/** The one helper Purgatorium names, to stop it by that name (services/backup/restic.ts) */
+const RESTIC_NAME = /^p9m-restic-[0-9a-f]{12}$/
+
+/** names: every `name` of the create's query. A helper has none, or restic's: Docker makes one up. */
+export function mayCreateAs(labels: Labels, names: string[]): boolean {
+  if (labels[PROJECT] !== undefined) return names.length === 1 && mayRename(labels, names[0])
+  return names.length === 0 || (names.length === 1 && labels[HELPER] === 'restic' && RESTIC_NAME.test(names[0]))
+}
+
+/**
+ * Below Docker Engine 25 (API 1.44) compose makes a container on its first network and connects it to the others after:
+ * frps and socat, on their sandbox's network and traefik-net. Never a gateway (it needs both at its create), and
+ * nothing to egress-net. Nothing is ever disconnected.
+ */
+export const mayConnect = (labels: Labels, image: unknown, network: { name: string; labels: Labels }): boolean =>
+  labels[PROJECT] !== undefined && labels[HELPER] === undefined && !takesGatewayCommands(labels, image) &&
+  (network.name === TRAEFIK_NET || network.labels[PROJECT] === labels[PROJECT])
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Reading an object field by field
@@ -223,6 +288,15 @@ const sysctls: Field = (v, at) => {
   return v
 }
 
+/**
+ * Whether this is the option `seccomp=<profile>` with this very profile, as the docker CLI sends a profile's file.
+ * One much longer is not read at all.
+ */
+function isProfile(opt: unknown, profile: string | null): boolean {
+  if (profile === null || typeof opt !== 'string' || !opt.startsWith('seccomp=') || opt.length > 4 * profile.length) return false
+  try { return JSON.stringify(JSON.parse(opt.slice('seccomp='.length))) === profile } catch { return false }
+}
+
 /** A list of exactly these words (sorted), in any order, each read as Docker reads it. */
 const exactly = (words: string[], name: (w: unknown) => string, rule = 'gateway'): Field => (v, at) => {
   if (isEmpty(v)) return undefined
@@ -291,12 +365,12 @@ async function checkGatewayCreate(body: Obj, labels: Labels, host: Host): Promis
       Binds: async (v, at) => {
         if (isEmpty(v)) return undefined
         const sandboxes = await host.hostSandboxesDir()
-        const dir = labels[WORKING_DIR].slice(host.sandboxesDir.length + 1).split('/')
-        const projectDir = dir.length === 2 && dir[1] === labels[PROJECT] ? `/${dir.join('/')}` : null
-        const own = sandboxes && projectDir && `${sandboxes}${projectDir}/envoy.yaml`
+        const folder = ownFolder(labels, host)
+        // Never in the older layout: a gateway is newer than that
+        const own = sandboxes && folder?.includes('/') ? `${sandboxes}/${folder}/envoy.yaml` : null
         const bind = Array.isArray(v) && v.length === 1 ? parseBind(v[0]) : null
-        if (!own || !bind || hostPath(bind.source) !== own || bind.target !== GATEWAY_FILE || bind.options.join() !== 'ro') throw new Refused('gateway', at)
-        await allowedBind(bind.source, true, host, at)
+        if (!sandboxes || !own || !bind || hostPath(bind.source) !== own || bind.target !== GATEWAY_FILE || bind.options.join() !== 'ro') throw new Refused('gateway', at)
+        noLink(own, sandboxes, host, at)
         return v
       },
       NetworkMode: async (v, at) => { await allowedNetwork(v, host, at, false, labels); return v },
@@ -346,25 +420,143 @@ async function allowedVolume(name: string, host: Host, at: string): Promise<void
 }
 
 const DOCKER_SOCKET = /(^|\/)docker\.sock$/
-/** The host's id ranges: world-readable there, read-only here */
-const SUBID_FILES = ['/etc/subuid', '/etc/subgid']
+/** The host's id ranges, for the base of a sysbox-vm sandbox's system folders (services/executor/systemBase.ts) */
+const SUBID_FILES: Record<string, string> = { '/subuid': '/etc/subuid', '/subgid': '/etc/subgid' }
 
-async function allowedBind(source: unknown, readOnly: boolean, host: Host, at: string, subid = false): Promise<void> {
+/** What a sandbox's containers mount of their folder, and whether read-only */
+export const SANDBOX_BINDS: Record<string, 'ro' | 'rw'> = {
+  'certs/server': 'ro', 'instance-name': 'ro', authorized_keys: 'ro', inner: 'ro', 'daemon.json': 'ro',
+  'frps.toml': 'ro', Corefile: 'ro', ports: 'ro', 'ssh-host-keys': 'rw',
+}
+/**
+ * What a sandbox made before 0.12.22 mounts writable, and where, until services/mountMigration.ts has moved it: it may
+ * be started, or moved by the migrations that run first, before that.
+ */
+const OLD_SANDBOX_BINDS: Record<string, string> = { certs: '/certs', inner: '/inner' }
+const has = (o: object, key: string) => Object.prototype.hasOwnProperty.call(o, key)
+
+/** Whose container a bind is for, and where in it */
+type BindFor = ({ kind: 'sandbox'; labels: Labels } | { kind: 'helper'; helper: string }) & { target: unknown }
+
+/**
+ * A project's own folder below the sandboxes folder, by the working directory compose writes: <owner>/<project>, or
+ * <project> as in the older layout. Null: the directory is not the project's.
+ */
+function ownFolder(labels: Labels, host: Host): string | null {
+  const dir = labels[WORKING_DIR].slice(host.sandboxesDir.length + 1)
+  const parts = dir.split('/')
+  return parts.length <= 2 && parts[parts.length - 1] === labels[PROJECT] && parts[0] !== BASES_DIR ? dir : null
+}
+
+/** below: the path under the sandboxes folder; null: it is not there */
+function sandboxMayBind(labels: Labels, p: string, below: string | null, readOnly: boolean, target: unknown, host: Host): boolean {
+  // The admin's host mounts (services/hostMounts.ts)
+  if (below === null) return host.mountRoots.some(root => atOrInside(p, root))
+  const own = ownFolder(labels, host)
+  if (own === null || !inside(below, own)) return false
+  const name = below.slice(own.length + 1)
+  if (has(SANDBOX_BINDS, name) && (readOnly || SANDBOX_BINDS[name] === 'rw')) return true
+  return labels[SERVICE] === 'sandbox' && has(OLD_SANDBOX_BINDS, name) && OLD_SANDBOX_BINDS[name] === target
+}
+
+/**
+ * A sandbox's whole folder, and the upper folder of one of its system folders. With the owner's folder only, as
+ * services/sandboxPaths.ts finds sandboxes: one name alone could be an owner's folder, with every sandbox in it.
+ */
+const SANDBOX_FOLDER = /^[^/]+\/[\w-]+$/
+const UPPER_FOLDER = /^[^/]+\/[\w-]+\/system\/([a-z]{1,16})\/upper$/
+
+/** The host folders of each kind; one that is not here has none */
+async function helperMayBind(helper: string, p: string, below: string | null, readOnly: boolean, target: unknown, host: Host): Promise<boolean> {
+  const upper = below === null ? undefined : UPPER_FOLDER.exec(below)?.[1]
+  switch (helper) {
+    case 'restic':
+      if (target === REPOSITORY_FOLDER) return host.backupFolder !== null && p === hostPath(host.backupFolder)
+      // An ssh config may name programs: only the host's own, never a file Purgatorium can write
+      if (target === SSH_TARGET) return readOnly && p === await host.backupSshDir()
+      if (target === '/data/_config') return readOnly && below !== null && SANDBOX_FOLDER.test(below)
+      return upper !== undefined && target === `/data/system_${upper}`
+    case 'disk-usage': return readOnly && upper !== undefined
+    case 'system-base': return below !== null && inside(below, BASES_DIR) && BASE_TMP.test(below.slice(BASES_DIR.length + 1))
+    case 'mount-options': return readOnly && below === null && host.mountRoots.some(root => atOrInside(p, root))
+    // It is the program: only an installed runtime
+    case 'kata-version': case 'sysbox-version': return readOnly && (await host.runtimeBinaries()).includes(p)
+    case 'subid': return readOnly && typeof target === 'string' && has(SUBID_FILES, target) && SUBID_FILES[target] === p
+    default: return false
+  }
+}
+
+/** No symlink on the way: Docker would follow it */
+function noLink(p: string, sandboxes: string, host: Host, at: string): void {
+  const found = host.sandboxPath(p, sandboxes)
+  if (found !== 'ok') throw new Refused(found === 'symlink' ? 'bind through a symlink' : 'bind', at)
+}
+
+async function allowedBind(source: unknown, readOnly: boolean, host: Host, at: string, who: BindFor): Promise<void> {
   const p = hostPath(source)
   if (!p || DOCKER_SOCKET.test(p)) throw new Refused('bind', at)
   const sandboxes = await host.hostSandboxesDir()
-  if (sandboxes && inside(p, sandboxes)) {
-    const found = host.sandboxPath(p, sandboxes)
-    if (found !== 'ok') throw new Refused(found === 'symlink' ? 'bind through a symlink' : 'bind', at)
-    return
+  const below = sandboxes && inside(p, sandboxes) ? p.slice(sandboxes.length + 1) : null
+  if (sandboxes && below !== null) noLink(p, sandboxes, host, at)
+  const may = who.kind === 'sandbox'
+    ? sandboxMayBind(who.labels, p, below, readOnly, who.target, host)
+    : await helperMayBind(who.helper, p, below, readOnly, who.target, host)
+  if (!may) throw new Refused('bind', at)
+}
+
+/** A list of words as Docker's CLI and API clients send it; none when not set. A single text is refused: ours send none */
+function wordsOf(v: unknown, at: string): string[] {
+  if (v === null || v === undefined) return []
+  if (!Array.isArray(v) || v.some(w => typeof w !== 'string')) throw new Refused('helper', at)
+  return v as string[]
+}
+
+/**
+ * A helper runs its kind's command and nothing else, whatever its environment and mounts (services/helperCommands.ts).
+ * body: read already, so each mount is of a known shape and its source is allowed.
+ */
+function checkHelper(helper: string, body: Obj): void {
+  const entrypoint = wordsOf(body.Entrypoint, 'Cmd')
+  if (!isHelperCommand(helper, { entrypoint, cmd: wordsOf(body.Cmd, 'Cmd') })) throw new Refused('helper', 'Cmd')
+  // Docker runs a health check in the container too
+  if (!isEmpty(body.Healthcheck)) throw new Refused('helper', 'Healthcheck')
+  if (!isHelperEnv(helper, entrypoint.length > 0, wordsOf(body.Env, 'Env'))) throw new Refused('helper', 'Env')
+
+  const hc = isObj(body.HostConfig) ? body.HostConfig : {}
+  /** bind: a host folder or file is bound there, which helperMayBind allowed at this place */
+  const target = (t: unknown, bind: boolean, at: string) => {
+    if (typeof t !== 'string' || !isHelperTarget(helper, t)) throw new Refused('helper', at)
+    // What is there is the program, or (an ssh config) may name one: the host's own, never a volume or a tmpfs
+    if (!bind && (t === SSH_TARGET || (RUNTIME_TARGETS as readonly string[]).includes(t))) throw new Refused('helper', at)
   }
-  if (host.mountRoots.some(root => atOrInside(p, root))) return
-  if (host.backupFolder && p === hostPath(host.backupFolder)) return
-  if (readOnly && p === await host.backupSshDir()) return
-  if (readOnly && (await host.runtimeBinaries()).includes(p)) return
-  // Sysbox's id range, for the base of a sysbox-vm sandbox's system folders (services/executor/systemBase.ts)
-  if (readOnly && subid && SUBID_FILES.includes(p)) return
-  throw new Refused('bind', at)
+  for (const [i, raw] of (Array.isArray(hc.Binds) ? hc.Binds : []).entries()) {
+    const bind = parseBind(raw)
+    target(bind?.target, bind !== null && isPath(bind.source), `HostConfig.Binds[${i}]`)
+  }
+  for (const t of isObj(body.Volumes) ? Object.keys(body.Volumes) : []) target(t, false, 'Volumes')
+  if (!isEmpty(hc.Tmpfs)) {
+    if (!isObj(hc.Tmpfs)) throw new Refused('helper', 'HostConfig.Tmpfs')
+    for (const t of Object.keys(hc.Tmpfs)) target(t, false, 'HostConfig.Tmpfs')
+  }
+  for (const [i, mount] of (Array.isArray(hc.Mounts) ? hc.Mounts as Obj[] : []).entries()) {
+    target(mount.Target, mount.Type === 'bind', `HostConfig.Mounts[${i}].Target`)
+  }
+}
+
+/** Only the images Purgatorium runs (images.ts). A sandbox's container may also have the image one of its project has */
+async function allowedImage(image: unknown, helper: string | null, labels: Labels, host: Host): Promise<void> {
+  const allowed = helper !== null
+    ? helperImageAllowed(helper, image, host.runtimeImages, await host.ownImageId()) ||
+      (OWN_IMAGE_KINDS.includes(helper) && helperImageAllowed(helper, image, host.runtimeImages, await host.executorImageId() ?? ''))
+    // Compose makes a sandbox's container again on the image it had: one from before today's list. Docker is asked only then
+    : sandboxImageAllowed(image, host.runtimeImages) || (typeof image === 'string' && image !== '' && (await host.projectImages(labels[PROJECT])).includes(image))
+  if (!allowed) throw new Refused('image', 'Image')
+}
+
+/** POST /images/create */
+export function checkPull(query: URLSearchParams, host: Host): void {
+  // The first of each, as Docker reads them
+  if (!pullAllowed(query.get('fromImage'), query.get('tag'), host.runtimeImages)) throw new Refused('image', 'fromImage')
 }
 
 /**
@@ -379,8 +571,10 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
   const kata = runtime === 'kata'
   const image = body.Image
   if (isGateway(labels, image)) return checkGatewayCreate(body, labels, host)
-  // Only the helper that reads Sysbox's id range is given the host's /etc/subuid and /etc/subgid
-  const subid = helper === 'subid' && image === HELPER_IMAGE
+  const sysAdminHelper = helper !== null && SYS_ADMIN_HELPERS[helper] !== undefined && SYS_ADMIN_HELPERS[helper] === image
+  const sysAdmin = sysAdminHelper && !isEmpty(hostConfig.CapAdd)
+  let profiled = false
+  const bindFor = (target: unknown): BindFor => (helper === null ? { kind: 'sandbox', labels, target } : { kind: 'helper', helper, target })
 
   const hostSpec: Spec = {
     // Resources and behaviour: nothing here reaches outside the container
@@ -400,18 +594,19 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
       if (isEmpty(v)) return undefined
       if (!Array.isArray(v)) throw new Refused('shape', at)
       if (kata) return v
-      const sysAdminHelper = helper !== null && SYS_ADMIN_HELPERS[helper] !== undefined && SYS_ADMIN_HELPERS[helper] === image
       if (!sysAdminHelper || v.some(c => capName(c) !== 'SYS_ADMIN')) throw new Refused('capability', at)
       return v
     },
     SecurityOpt: (v, at) => {
       if (isEmpty(v)) return undefined
       if (!Array.isArray(v)) throw new Refused('shape', at)
-      for (const opt of v) {
+      return v.map(opt => {
+        // Once, and as the filter's own writing of it: Docker's reading of the text that came may differ from this one
+        if (sysAdmin && !profiled && isProfile(opt, host.sysAdminProfile)) { profiled = true; return `seccomp=${host.sysAdminProfile}` }
         const name = secName(opt)
-        if (name !== 'no-new-privileges' && !(kata && KATA_SECURITY.includes(name))) throw new Refused('security option', at)
-      }
-      return v
+        if (name !== 'no-new-privileges' && !(kata && !sysAdmin && KATA_SECURITY.includes(name))) throw new Refused('security option', at)
+        return opt
+      })
     },
     // An empty list is not "nothing": it unmasks /proc and /sys. Only in a Kata sandbox, whose kernel is its own
     MaskedPaths: (v, at) => { if (v === null || v === undefined) return undefined; if (!kata) throw new Refused('system paths', at); return v },
@@ -429,7 +624,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
         const where = `${at}[${i}]`
         const parsed = parseBind(bind)
         if (!parsed || parsed.options.some(o => o !== 'ro' && o !== 'rw')) throw new Refused('bind', where)
-        if (/^([A-Za-z]:)?[\\/]/.test(parsed.source)) await allowedBind(parsed.source, parsed.options.includes('ro'), host, where, subid)
+        if (isPath(parsed.source)) await allowedBind(parsed.source, parsed.options.includes('ro'), host, where, bindFor(parsed.target))
         else await allowedVolume(parsed.source, host, where)
       }
       return v
@@ -446,7 +641,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
           BindOptions: object({ Propagation: oneOf('rprivate'), CreateMountpoint: any, NonRecursive: any }),
           VolumeOptions: object({ NoCopy: any }),
         }, where)
-        if (kept.Type === 'bind') await allowedBind(kept.Source, kept.ReadOnly === true, host, `${where}.Source`, subid)
+        if (kept.Type === 'bind') await allowedBind(kept.Source, kept.ReadOnly === true, host, `${where}.Source`, bindFor(kept.Target))
         else if (kept.Type === 'volume') {
           if (typeof kept.Source !== 'string' || !kept.Source) throw new Refused('volume', `${where}.Source`)
           await allowedVolume(kept.Source, host, `${where}.Source`)
@@ -457,7 +652,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
     },
   }
 
-  return read(body, {
+  const kept = await read(body, {
     Hostname: any, Domainname: any, User: any, AttachStdin: any, AttachStdout: any, AttachStderr: any, Tty: any,
     OpenStdin: any, StdinOnce: any, Env: any, Cmd: any, Entrypoint: any, Image: any, WorkingDir: any, Labels: any,
     StopSignal: any, StopTimeout: any, Healthcheck: any, NetworkDisabled: any, ExposedPorts: any, Shell: any,
@@ -467,6 +662,15 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
     HostConfig: object(hostSpec),
     NetworkingConfig: object({ EndpointsConfig: endpoints(host, null) }),
   }, '')
+  // Without it SYS_ADMIN is a way to mount the host's disks
+  if (sysAdmin && !profiled) throw new Refused('security option', 'HostConfig.SecurityOpt')
+  if (helper !== null) {
+    checkHelper(helper, kept)
+    // An empty list is not "none": Docker would run the command's first word instead of the image's entrypoint
+    if (isEmpty(kept.Entrypoint)) delete kept.Entrypoint
+  }
+  await allowedImage(image, helper, labels, host)
+  return kept
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -475,7 +679,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
 
 const EXEC: Spec = { AttachStdin: any, AttachStdout: any, AttachStderr: any, Tty: any, Cmd: any, Env: any, WorkingDir: any, User: any, DetachKeys: any, ConsoleSize: any }
 
-/** A command in one of Purgatorium's containers (never privileged: the field is not listed). */
+/** A command in a sandbox (never privileged: the field is not listed). */
 export const checkExec = (body: unknown): Promise<Obj> => read(body, EXEC, '')
 
 /** In Purgatorium's own stack: the registry's garbage collection, word for word, and nothing with it. */
@@ -509,6 +713,8 @@ export const checkUpdate = (body: unknown): Promise<Obj> =>
 export const BASES_DIR = '.Bases'
 /** A base's folder name: sha256.<image digest>.<uid offset>.<gid offset> */
 export const BASE_KEY = /^sha256\.[0-9a-f]{64}\.\d{1,10}\.\d{1,10}$/
+/** A base being made: `.tmp-<random>`, renamed to its key when whole */
+export const BASE_TMP = /^\.tmp-[0-9a-f]{12}$/
 const SYSTEM_DIR = /^[a-z]{1,16}$/
 
 /**
@@ -539,10 +745,21 @@ async function overlayOptions(v: unknown, name: unknown, project: string, host: 
   return { type: 'overlay', device: 'overlay', o: v.o }
 }
 
+/**
+ * The name of a volume or network being made: its project's, as compose names it (<project>_<key>). Under another one
+ * it would be ready, and a sandbox's by its label, for whoever makes theirs of that name later. The own stack's are
+ * looked at by themselves: a project may be called <stack>_p9m. One that is there already is told by its label alone.
+ */
+async function projectsName(name: unknown, project: string, host: Host): Promise<void> {
+  const own = await host.ownProject()
+  if (typeof name !== 'string' || !name.startsWith(`${project}_`) || name === `${project}_` || STACK_NAMES.some(key => name === `${own}_${key}`)) throw new Refused('whose', 'Name')
+}
+
 export async function checkVolumeCreate(body: unknown, host: Host): Promise<Obj> {
   const kept = await read(body, { Name: any, Labels: any, Driver: oneOf('local'), DriverOpts: v => (isEmpty(v) ? undefined : v) }, '')
   const labels = isObj(kept.Labels) ? kept.Labels as Labels : {}
-  if (typeof kept.Name !== 'string' || labels[PROJECT] === undefined || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
+  if (labels[PROJECT] === undefined || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
+  await projectsName(kept.Name, labels[PROJECT], host)
   if (kept.DriverOpts !== undefined) kept.DriverOpts = await overlayOptions(kept.DriverOpts, kept.Name, labels[PROJECT], host, 'DriverOpts')
   return kept
 }
@@ -585,16 +802,15 @@ export async function checkNetworkCreate(body: unknown, host: Host): Promise<Obj
     if (kept.Internal !== true) throw new Refused('macvlan', 'Internal')
     if (kept.Options !== undefined) throw new Refused('macvlan', 'Options')
   }
-  // Made by Purgatorium's own stack only: one made here first would hold its name
-  if (kept.Name === EGRESS_NETWORK) throw new Refused('whose', 'Name')
   const labels = isObj(kept.Labels) ? kept.Labels as Labels : {}
-  if (typeof kept.Name !== 'string' || labels[PROJECT] === undefined || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
+  if (labels[PROJECT] === undefined || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
+  await projectsName(kept.Name, labels[PROJECT], host)
   return kept
 }
 
-/** The body of a network connect or disconnect: which container, and how it joins. */
+/** The body of a network connect: which container, and how it joins. */
 export const checkNetworkJoin = (body: unknown): Promise<Obj> =>
-  read(body, { Container: any, Force: any, EndpointConfig: object(ENDPOINT) }, '')
+  read(body, { Container: any, EndpointConfig: object(ENDPOINT) }, '')
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The calls
@@ -614,6 +830,8 @@ export interface Route {
   query: string[]
   /** Others are dropped, not refused (dockerode repeats its body's fields in the query of a create). */
   dropQuery?: boolean
+  /** Its body goes on as it came, unread; any other call whose body is 'none' goes on without one. */
+  rawBody?: boolean
   /** May turn into a raw stream (attach, exec start). */
   upgrade?: boolean
   /** Also allowed on a container of Purgatorium's own stack. */
@@ -649,12 +867,11 @@ const ROWS: Row[] = [
   row('POST', `/containers/${ID}/kill`, 'container', ['signal']),
   row('POST', `/containers/${ID}/wait`, 'container', ['condition']),
   row('POST', `/containers/${ID}/rename`, 'container', ['name']),
-  row('POST', `/containers/${ID}/resize`, 'container', ['h', 'w']),
   row('POST', `/containers/${ID}/attach`, 'container', ['stream', 'stdin', 'stdout', 'stderr', 'logs', 'detachKeys'], { upgrade: true }),
   row('POST', `/containers/${ID}/update`, 'container', [], { body: 'update' }),
   row('POST', `/containers/${ID}/exec`, 'container', [], { body: 'exec', ownStack: 'registry' }),
   row('DELETE', `/containers/${ID}`, 'container', ['force', 'v'], { removes: true }),
-  row('POST', `/exec/${ID}/start`, 'exec', [], { upgrade: true, ownStack: 'registry' }),
+  row('POST', `/exec/${ID}/start`, 'exec', [], { upgrade: true, rawBody: true, ownStack: 'registry' }),
   row('POST', `/exec/${ID}/resize`, 'exec', ['h', 'w']),
   row('GET', `/exec/${ID}/json`, 'exec', [], { ownStack: 'registry' }),
   row('POST', '/volumes/create', 'none', [], { body: 'volume' }),
@@ -664,7 +881,6 @@ const ROWS: Row[] = [
   row('GET', `/networks/${ID}`, 'network', ['verbose', 'scope']),
   row('DELETE', `/networks/${ID}`, 'network', [], { removes: true }),
   row('POST', `/networks/${ID}/connect`, 'network', [], { body: 'join' }),
-  row('POST', `/networks/${ID}/disconnect`, 'network', [], { body: 'join' }),
 ]
 
 const VERSION_PREFIX = /^\/v\d+\.\d+(?=\/)/

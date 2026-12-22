@@ -143,7 +143,7 @@ One JSON object per line:
 | `prev` | The `hash` of the line before (64 zeros for the first line ever) |
 | `hash` | SHA-256 of `prev`, a newline, and the line's JSON without `hash` (so with `prev` in it), its keys sorted at every level, no spaces |
 
-The files are `data/audit/YYYY-MM.jsonl`, one per UTC month (`/app/data/audit` in the container), readable and writable by root only (`0600`). The first line of a month continues the chain of the month before.
+The files are `data/audit/YYYY-MM.jsonl`, one per UTC month (`/app/data/audit` in the container), readable and writable only by the user the web service runs as (`0600`; root, or `10001` with [`WEB_USER`](security.md#the-web-service)) and by root. The first line of a month continues the chain of the month before.
 
 ## Reading and exporting
 

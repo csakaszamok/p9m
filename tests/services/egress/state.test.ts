@@ -36,9 +36,9 @@ describe('stateOf and writeState', () => {
     writeState('p9m-a', s)
     expect(stateOf('p9m-a')).toEqual(s)
   })
-  it.runIf(process.platform !== 'win32')('writes it 0600', () => {
+  it.runIf(process.platform !== 'win32')('writes it 0640: the web reads it as its group', () => {
     writeState('p9m-a', { mode: 'block', baseList: true, gateway: true, entries: [] })
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600)
+    expect(fs.statSync(file).mode & 0o777).toBe(0o640)
   })
   it('drops entries past their until', () => {
     const past = new Date(Date.now() - 1000).toISOString(), later = new Date(Date.now() + 3600_000).toISOString()

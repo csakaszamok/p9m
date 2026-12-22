@@ -4,6 +4,20 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+Upgrading from 0.24: read [Upgrading](docs/upgrading.md#to-0250-the-web-service-with-fewer-rights) first, above all with a runtime of your own, a `backup/storage.env` with unusual names, or a host folder mounted from inside `opt/sandboxes`. Coming from 0.23.9 or older: read 0.24.0's note too.
+
+### Security
+
+- **What Purgatorium may ask Docker is down to what it runs.** `docker-filter` lets `p9m-executor` use only the images of the shipped runtimes and of its own helpers, run only the helpers' own commands, word for word, run commands only in the sandbox itself, mount only a sandbox's own files, by name, and make volumes and networks only under a sandbox's own name. This narrows what a mistake in the executor can do; whoever takes the executor over must still be counted as root on the host ([Security](docs/security.md#where-to-run-it)), so give Purgatorium a server of its own. A runtime of your own may need a setting: see [Upgrading](docs/upgrading.md#to-0250-the-web-service-with-fewer-rights).
+- **Backups and copies can no longer mount.** Their containers keep `CAP_SYS_ADMIN`, which they need for the attributes of Docker's layers, but with a seccomp profile without mounting, namespaces and all but a terminal's `ioctl` requests. On a host whose Docker has no seccomp no backup or copy is made.
+- **The web service has fewer rights in its container, and can run without root.** Its root file system is read-only, it has two capabilities (`DAC_OVERRIDE`, `NET_BIND_SERVICE`) and no program in it can gain more. With `WEB_USER=10001:10001` in `.env` it runs without root and without any capability; a one-shot service, `p9m-web-data`, gives it its files before each start, and back with `WEB_USER=0:0`. The default stays `0:0` in this release and becomes `10001:10001` in the next one. A sandbox's folder is now `0750` with the group `10001` (it was `0700`). See [Security](docs/security.md#the-web-service).
+
+### Changed
+
+- **A `docker-compose.yml` from before 0.24.0 (without `p9m-executor`) is refused.** The web service no longer does the Docker work itself: with such a file it does not start, says in its log what to do, and changes nothing in `data/`. Download the new file before `docker compose up -d`: until it is there, the sandboxes' apps cannot be reached, and running sandboxes, also those in use, fall asleep when their idle timeout is over and are not woken. `GET /me` no longer has `server_warnings`. See [Upgrading](docs/upgrading.md#to-0250-the-web-service-with-fewer-rights).
+- **Names in `backup/storage.env` that could choose a program to run are refused** (`PATH`, `LD_*`, `RESTIC_PASSWORD_COMMAND` and others, [the list](docs/backups.md)): backups fail until they are removed, and the log of `p9m-executor` names them.
+- **A host folder from inside `opt/sandboxes` can no longer be mounted into a sandbox**, and a folder in `HOST_MOUNT_ROOTS` that holds `opt/sandboxes` or Purgatorium's own folder gives a warning at each start.
+
 ## [0.24.2] - 2026-12-22
 
 Upgrading from 0.24.1: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.24.2/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.24` or `0.24.2`), then `docker compose pull && docker compose up -d`. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew. From 0.23.9 or older: read 0.24.0's note too.

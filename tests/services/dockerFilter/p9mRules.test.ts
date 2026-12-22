@@ -1,14 +1,28 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
+import yaml from 'js-yaml'
 import {
-  checkCreate, checkExec, checkRegistryExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf,
-  containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, mayConnect, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, type Host, type Labels,
+  checkCreate, checkExec, checkRegistryExec, checkGatewayExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf, mayExec, mayAttach, mayRename, mayCreateAs, mayConnect, takesGatewayCommands,
+  containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, STACK_NAMES, type Host, type Labels,
 } from '../../../services/dockerFilter/p9mRules'
+import { runtimeImages } from '../../../services/dockerFilter/images'
+import { sysAdminProfile } from '../../../services/dockerFilter/p9mHost'
 import { EGRESS_IMAGE } from '../../../services/egress/image'
-import { RESTIC_IMAGE as RESTIC_IMAGE_USED } from '../../../services/backup/restic'
+import { GATEWAY_SERVICE } from '../../../services/egress/envoyFile'
+import { loadRuntime } from '../../../services/runtimeLoader'
+import { RESTIC_IMAGE as RESTIC_IMAGE_USED, restic } from '../../../services/backup/restic'
+import { helperCommand, emptyScript, DROP_DEVICES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED, SYS_ADMIN_PROFILE } from '../../../services/helperCommands'
+// @ts-expect-error a plain .mjs script
+import { packArgs } from '../../../scripts/clone-sandbox.mjs'
 
 const SANDBOX = 'p9m-X'
+/** docker-filter's own image: Purgatorium's of the CI build that was recorded */
+const OWN_IMAGE = 'sha256:02e482e085a44877d22b7a36d19fd561d97e13307434d63b832bb539dd3576ca'
+const RUNTIME_IMAGES = runtimeImages('runtimes')
+/** The profile as the docker CLI sends it: the file, without its spaces */
+const PROFILE = sysAdminProfile('seccomp/sys-admin-helpers.json')!
+const WITH_PROFILE = [`seccomp=${PROFILE}`]
 const SANDBOX_LABELS: Labels = { 'com.docker.compose.project': SANDBOX, 'com.docker.compose.project.working_dir': `/opt/sandboxes/admin/${SANDBOX}`, 'com.docker.compose.service': 'sandbox' }
 
 function fakeHost(over: Partial<Host> = {}): Host {
@@ -22,6 +36,11 @@ function fakeHost(over: Partial<Host> = {}): Host {
     backupSshDir: async () => '/srv/p9m/backup/ssh',
     runtimeBinaries: async () => ['/usr/bin/sysbox-runc', '/usr/local/bin/containerd-shim-kata-v2'],
     subnetPool: '10.213.0.0/16',
+    ownImageId: async () => OWN_IMAGE,
+    executorImageId: async () => null,
+    runtimeImages: RUNTIME_IMAGES,
+    sysAdminProfile: PROFILE,
+    projectImages: async () => [],
     isSandboxProject: async p => p === SANDBOX,
     volume: async name => {
       if (name.startsWith(`${SANDBOX}_`)) return { labels: { 'com.docker.compose.project': SANDBOX } }
@@ -45,7 +64,12 @@ function fakeHost(over: Partial<Host> = {}): Host {
 const sandbox = (hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) =>
   ({ Image: 'ghcr.io/csakaszamok/foxglove:0.13.3-sysbox', Labels: SANDBOX_LABELS, HostConfig: { Runtime: 'sysbox-runc', ...hostConfig }, ...more })
 const helper = (kind: string, hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) =>
-  ({ Image: 'ghcr.io/csakaszamok/alpine:3.22', Labels: { 'p9m.helper': kind }, HostConfig: hostConfig, ...more })
+  ({ Image: ['disk-free', 'disk-usage', 'kvm-probe'].includes(kind) ? OWN_IMAGE : kind === 'system-base' ? `ghcr.io/csakaszamok/foxglove@sha256:${'a'.repeat(64)}` : 'ghcr.io/csakaszamok/alpine:3.22',
+    Labels: { 'p9m.helper': kind }, HostConfig: hostConfig, ...more })
+/** A command as the create body has it */
+const runs = ({ entrypoint, cmd }: { entrypoint: string[] | null; cmd: string[] }) => ({ Entrypoint: entrypoint, Cmd: cmd })
+const SNAPSHOTS = { Entrypoint: null, Cmd: ['snapshots', '--json'] }
+const CLONE_PACK = { Entrypoint: null, Cmd: (packArgs('v', []) as string[]).slice((packArgs('v', []) as string[]).indexOf('debian:13-slim') + 1) }
 
 async function refusal(run: Promise<unknown>): Promise<string> {
   try { await run } catch (err) { if (err instanceof Refused) return `${err.rule}: ${err.field}`; throw err }
@@ -68,18 +92,27 @@ function recorded(): Recorded[] {
   return out
 }
 
-/** The recording holds label names only, and no environment or command: put back as they would have been. */
-function restored(body: Record<string, unknown>): Record<string, unknown> {
-  const names = Array.isArray(body.Labels) ? body.Labels as string[] : []
-  const labels: Labels = Object.fromEntries(names.map(name => [name, SANDBOX_LABELS[name] ?? 'x']))
-  let image = String(body.Image ?? '')
-  if (image.startsWith('ghcr.io/csakaszamok/restic:')) { image = RESTIC_IMAGE; labels['p9m.helper'] = 'restic' }
-  // Recorded before these helpers had a label of their own
-  if (!names.length && image === 'debian:13-slim') labels['p9m.helper'] = 'clone'
-  if (!names.length && image === 'ghcr.io/csakaszamok/alpine:3.22') labels['p9m.helper'] = 'probe'
+/**
+ * The recording holds environment variables as names only, and a sandbox's commands as their number of words: values are
+ * put in, and for a masked folder name. It was made before the helpers with SYS_ADMIN had a seccomp profile, which the
+ * executor sends since: put in too. Everything else, a helper's command above all, is as it was recorded.
+ */
+function restored(recorded: Record<string, unknown>): Record<string, unknown> {
+  // A base being made: the recording masks its random name
+  const body = JSON.parse(JSON.stringify(recorded).replaceAll('/.tmp-HEX', '/.tmp-0123456789ab')) as Record<string, unknown>
+  const remote = !JSON.stringify([body.HostConfig ?? null]).includes('"/repo"')
+  const value = (name: string) => (name === 'RESTIC_REPOSITORY' ? (remote ? 's3:s3.example.com/bucket' : '/repo') : GATEWAY_VALUES.includes(name) ? '10.213.0.2' : 'x')
+  const env = Array.isArray(body.Env) ? (body.Env as string[]).map(name => `${name}=${value(name)}`) : body.Env
   const words = (v: unknown) => (typeof v === 'string' && /^\[\d+\]$/.test(v) ? ['x'] : v)
-  return { ...body, Image: image, Labels: labels, Env: words(body.Env), Cmd: words(body.Cmd), Entrypoint: words(body.Entrypoint) }
+  const check = body.Healthcheck as { Test?: unknown } | undefined
+  const hc = body.HostConfig as { CapAdd?: string[] | null } | undefined
+  const sysAdmin = ['restic', 'clone'].includes((body.Labels as Labels | undefined)?.['p9m.helper'] ?? '') && !!hc?.CapAdd?.length
+  return {
+    ...body, ...(sysAdmin ? { HostConfig: { ...hc, SecurityOpt: WITH_PROFILE } } : {}), ...(body.Env === undefined ? {} : { Env: env }), ...(body.Cmd === undefined ? {} : { Cmd: words(body.Cmd) }),
+    ...(body.Entrypoint === undefined ? {} : { Entrypoint: words(body.Entrypoint) }), ...(check ? { Healthcheck: { ...check, Test: words(check.Test) } } : {}),
+  }
 }
+const GATEWAY_VALUES = ['OUT_IP', 'OUT_VIA', 'SB_IP', 'VIP']
 
 const unset = (v: unknown) => v === null || v === undefined || v === '' || v === 0 || v === false || (Array.isArray(v) && !v.length) || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v as object).length)
 
@@ -94,8 +127,18 @@ describe('p9m rules: what CI recorded passes', () => {
   const all = recorded()
 
   it('the recording is there', () => {
-    expect(all.filter(r => r.kind === 'body' && r.path === '/containers/create').length).toBeGreaterThan(100)
+    expect(all.filter(r => r.kind === 'body' && r.path === '/containers/create').length).toBeGreaterThan(90)
     expect(all.filter(r => r.kind === 'call').length).toBeGreaterThan(30)
+  })
+
+  it('not in the recording: a kill (docker run sends one when it is ended early), a network\'s connect (compose on Docker Engine 24) and disconnect', () => {
+    const names = all.map(r => r.path)
+    for (const p of ['/containers/{id}/kill', '/networks/{id}/connect', '/networks/{id}/disconnect']) expect(names).not.toContain(p)
+  })
+
+  it('every helper kind is in it', () => {
+    const kinds = new Set(all.filter(r => r.kind === 'body').map(r => (r.body!.Labels as Labels | undefined)?.['p9m.helper']).filter(Boolean))
+    expect([...kinds].sort()).toEqual(['clone', 'disk-free', 'disk-usage', 'export', 'kata-version', 'kvm-probe', 'mount-options', 'nudge', 'restic', 'subid', 'sysbox-version', 'system-base'])
   })
 
   it('every recorded call is a known one, with its query', () => {
@@ -116,6 +159,8 @@ describe('p9m rules: what CI recorded passes', () => {
       for (const [key, sent] of Object.entries(hc)) {
         if (unset(sent)) continue
         if (unset(pruned(sent))) continue
+        // The CLI's [0, 0] without a terminal: left out of the egress gateway's create, as nothing
+        if (key === 'ConsoleSize' && (sent as number[]).every(n => n === 0) && keptHc[key] === undefined) continue
         expect(pruned(keptHc[key]), `HostConfig.${key} of ${String(body.Image)}`).toEqual(pruned(sent))
       }
       // Kata's unmasked /proc and /sys stay unmasked
@@ -134,14 +179,16 @@ describe('p9m rules: what CI recorded passes', () => {
     const host = fakeHost()
     for (const r of all.filter(x => x.kind === 'body' && x.path !== '/containers/create')) {
       const body = restored(r.body!)
-      delete body.Image; if (unset(body.Env)) delete body.Env; if (unset(body.Entrypoint)) delete body.Entrypoint
-      if (r.path === '/volumes/create') { delete body.Cmd; await checkVolumeCreate(body, host) }
+      if (r.path === '/volumes/create') await checkVolumeCreate(body, host)
       else if (r.path === '/networks/create') {
-        delete body.Cmd
         const ipam = body.IPAM as { Config?: { Subnet?: string; IPRange?: string }[] } | null
         for (const c of ipam?.Config ?? []) { c.Subnet = '10.213.0.16/28'; c.IPRange = '10.213.0.16/28' }
         await checkNetworkCreate(body, host)
-      } else if (r.path === '/containers/{id}/exec') { delete body.Labels; await checkExec(body) }
+      } else if (r.path === '/containers/{id}/exec') {
+        // Recorded in words: an exec outside a sandbox, and those are all the egress gateway's
+        if (Array.isArray(r.body!.Cmd)) await checkGatewayExec(body)
+        else await checkExec(body)
+      }
       else throw new Error(`a recorded body the test does not know: ${r.path}`)
     }
   })
@@ -207,7 +254,7 @@ describe('p9m rules: a container that reaches the host is refused', () => {
     ['another host binary as "the runtime"', helper('probe', { Binds: ['/usr/bin/sudo:/sysbox-runc:ro'] }), 'bind: HostConfig.Binds[0]'],
     ['the host\'s /etc/subuid, writable', helper('subid', { Mounts: [{ Type: 'bind', Source: '/etc/subuid', Target: '/subuid' }] }), 'bind: HostConfig.Mounts[0].Source'],
     ['the host\'s /etc/subuid, to another helper', helper('probe', { Mounts: [{ Type: 'bind', Source: '/etc/subuid', Target: '/subuid', ReadOnly: true }] }), 'bind: HostConfig.Mounts[0].Source'],
-    ['the host\'s /etc/subuid, to the subid helper on another image', helper('subid', { Mounts: [{ Type: 'bind', Source: '/etc/subuid', Target: '/subuid', ReadOnly: true }] }, { Image: 'debian:13-slim' }), 'bind: HostConfig.Mounts[0].Source'],
+    ['the host\'s /etc/subuid, to the subid helper on another image', helper('subid', { Mounts: [{ Type: 'bind', Source: '/etc/subuid', Target: '/subuid', ReadOnly: true }] }, { ...runs(helperCommand('subid')), Image: 'debian:13-slim' }), 'image: Image'],
     ['the host\'s /etc/subgid, to a sandbox', sandbox({ Binds: ['/etc/subgid:/subgid:ro'] }), 'bind: HostConfig.Binds[0]'],
     ['the host\'s /etc/shadow, read-only', helper('subid', { Mounts: [{ Type: 'bind', Source: '/etc/shadow', Target: '/subuid', ReadOnly: true }] }), 'bind: HostConfig.Mounts[0].Source'],
     ['the backup keys, writable', helper('restic', { Mounts: [{ Type: 'bind', Source: '/srv/p9m/backup/ssh', Target: '/root/.ssh' }] }), 'bind: HostConfig.Mounts[0].Source'],
@@ -244,6 +291,384 @@ describe('p9m rules: a container that reaches the host is refused', () => {
   })
 })
 
+describe('p9m rules: SYS_ADMIN only with the seccomp profile without mount and namespaces', () => {
+  const host = fakeHost()
+  const SECURITY = 'security option: HostConfig.SecurityOpt'
+  const restic = (hostConfig: Record<string, unknown>) => ({ ...helper('restic', { CapAdd: ['SYS_ADMIN'], ...hostConfig }, SNAPSHOTS), Image: RESTIC_IMAGE })
+  const clone = (hostConfig: Record<string, unknown>) => ({ ...helper('clone', { CapAdd: ['SYS_ADMIN'], ...hostConfig }, CLONE_PACK), Image: 'debian:13-slim' })
+  const changed = (change: (p: { defaultAction: string; syscalls: { names: string[]; action: string }[] }) => void) => {
+    const p = JSON.parse(PROFILE)
+    change(p)
+    return [`seccomp=${JSON.stringify(p)}`]
+  }
+
+  it('with it: passes, and Docker gets the filter\'s own copy, whatever the spaces', async () => {
+    for (const body of [restic, clone]) {
+      for (const text of [PROFILE, JSON.stringify(JSON.parse(PROFILE), null, 1)]) {
+        const kept = await checkCreate(body({ SecurityOpt: [`seccomp=${text}`] }), host)
+        expect((kept.HostConfig as { SecurityOpt: string[] }).SecurityOpt).toEqual(WITH_PROFILE)
+      }
+      const more = await checkCreate(body({ SecurityOpt: ['no-new-privileges', ...WITH_PROFILE] }), host)
+      expect((more.HostConfig as { SecurityOpt: string[] }).SecurityOpt).toEqual(['no-new-privileges', ...WITH_PROFILE])
+    }
+  })
+
+  // Two readers may not agree on which of the two counts: never sent on as it came
+  it('a key given twice does not reach Docker', async () => {
+    const twice = PROFILE.replace('{', '{"defaultAction":"SCMP_ACT_ALLOW",')
+    const kept = await checkCreate(restic({ SecurityOpt: [`seccomp=${twice}`] }), host)
+    expect((kept.HostConfig as { SecurityOpt: string[] }).SecurityOpt).toEqual(WITH_PROFILE)
+  })
+
+  it.each<[string, unknown]>([
+    ['no security option', undefined],
+    ['an empty list', []],
+    ['only no-new-privileges', ['no-new-privileges']],
+    ['seccomp off', ['seccomp=unconfined']],
+    ['Docker\'s own profile', ['seccomp=builtin']],
+    ['one more allowed call', changed(p => { p.syscalls[0].names.push('mount') })],
+    ['one more rule', changed(p => { p.syscalls.push({ names: ['mount'], action: 'SCMP_ACT_ALLOW' }) })],
+    ['another default', changed(p => { p.defaultAction = 'SCMP_ACT_ALLOW' })],
+    ['one key more', changed(p => { Object.assign(p, { defaultaction: 'SCMP_ACT_ALLOW' }) })],
+    ['the profile, then seccomp off', [...WITH_PROFILE, 'seccomp=unconfined']],
+    ['the profile twice', [...WITH_PROFILE, ...WITH_PROFILE]],
+    ['the profile, and AppArmor off', [...WITH_PROFILE, 'apparmor=unconfined']],
+    ['the older spelling, with a colon', [`seccomp:${PROFILE}`]],
+    ['not JSON', ['seccomp={']],
+    ['the file\'s name', ['seccomp=/app/seccomp/sys-admin-helpers.json']],
+    ['not a text', [{ seccomp: PROFILE }]],
+  ])('refused: %s', async (_, SecurityOpt) => {
+    for (const body of [restic, clone]) expect(await refusal(checkCreate(body({ SecurityOpt }), host))).toBe(SECURITY)
+  })
+
+  it('a text much longer than the profile is refused unread', async () => {
+    const parse = vi.spyOn(JSON, 'parse')
+    try {
+      expect(await refusal(checkCreate(restic({ SecurityOpt: [`seccomp=${PROFILE}${' '.repeat(1024 * 1024)}`] }), host))).toBe(SECURITY)
+      expect(parse).not.toHaveBeenCalled()
+    } finally { parse.mockRestore() }
+  })
+
+  it('under Kata\'s runtime too, where a sandbox may have seccomp off', async () => {
+    expect(await refusal(checkCreate(restic({ Runtime: 'kata', SecurityOpt: ['seccomp=unconfined'] }), host))).toBe(SECURITY)
+    expect(await refusal(checkCreate(restic({ Runtime: 'kata' }), host))).toBe(SECURITY)
+  })
+
+  it('the profile is for them only: not without SYS_ADMIN, not on a sandbox\'s container or another helper', async () => {
+    expect(await refusal(checkCreate(restic({ CapAdd: null, SecurityOpt: WITH_PROFILE }), host))).toBe(SECURITY)
+    expect(await refusal(checkCreate(sandbox({ SecurityOpt: WITH_PROFILE }), host))).toBe(SECURITY)
+    expect(await refusal(checkCreate(helper('nudge', { SecurityOpt: WITH_PROFILE }, runs(helperCommand('nudge'))), host))).toBe(SECURITY)
+  })
+
+  it('a filter without its own copy lets none have SYS_ADMIN', async () => {
+    const without = fakeHost({ sysAdminProfile: null })
+    for (const SecurityOpt of [WITH_PROFILE, ['seccomp=null'], undefined]) expect(await refusal(checkCreate(restic({ SecurityOpt }), without))).toBe(SECURITY)
+    expect(sysAdminProfile('no/such/file.json')).toBeNull()
+  })
+
+  it('the filter reads it where the image has it', () => {
+    expect(SYS_ADMIN_PROFILE).toBe('/app/seccomp/sys-admin-helpers.json')
+    expect(PROFILE).toBe(JSON.stringify(JSON.parse(fs.readFileSync('seccomp/sys-admin-helpers.json', 'utf8'))))
+  })
+})
+
+describe('p9m rules: a helper runs its own command and no other', () => {
+  const host = fakeHost()
+  const restic = (more: Record<string, unknown>) => ({ ...helper('restic', {}, { ...SNAPSHOTS, ...more }), Image: RESTIC_IMAGE })
+
+  it('its own passes', async () => {
+    for (const kind of ['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'nudge', 'kvm-probe', 'export'] as const) await checkCreate(helper(kind, {}, runs(helperCommand(kind))), host)
+    await checkCreate(helper('system-base', {}, runs(helperCommand('system-base', ['165536', '165536', 'etc']))), host)
+    await checkCreate(restic({ Entrypoint: ['sh'], Cmd: ['-ec', emptyScript('docker_data')] }), host)
+  })
+  it('another command, none, or an unknown kind is refused', async () => {
+    for (const body of [
+      helper('nudge', {}, { Cmd: ['sh', '-c', 'id'] }), helper('nudge'), helper('nudge', {}, { Cmd: 'true' }), helper('nudge', {}, { Cmd: [1] }),
+      helper('nudge', {}, { Entrypoint: ['sh'], Cmd: ['true'] }), helper('nudge', {}, { Entrypoint: 'sh', Cmd: ['true'] }), helper('probe', {}, { Cmd: ['true'] }), helper('disk-usage', {}, runs(helperCommand('disk-free'))),
+      restic({ Cmd: ['mount', '/x'] }), restic({ Cmd: ['snapshots', '--json', '-o', 'sftp.command=sh'] }), restic({ Entrypoint: ['sh'], Cmd: ['-ec', 'id'] }),
+    ]) expect(await refusal(checkCreate(body, host)), JSON.stringify(body)).toBe('helper: Cmd')
+  })
+  it('nor by a health check, which Docker runs in it too', async () => {
+    expect(await refusal(checkCreate(helper('nudge', {}, { Cmd: ['true'], Healthcheck: { Test: ['CMD-SHELL', 'id'] } }), host))).toBe('helper: Healthcheck')
+  })
+  it('no entrypoint as an empty list: left out, so the image\'s own runs and not the first word', async () => {
+    expect(await checkCreate(restic({ Entrypoint: [] }), host)).not.toHaveProperty('Entrypoint')
+    // A sandbox's container keeps what compose sent
+    expect(await checkCreate(sandbox({}, { Entrypoint: [] }), host)).toHaveProperty('Entrypoint', [])
+  })
+  it('the environment does not choose the program: PATH and LD_PRELOAD, on restic, its shell and another kind', async () => {
+    for (const e of ['PATH=/data/bin', 'LD_PRELOAD=/data/x.so']) for (const body of [
+      restic({ Env: [e] }), restic({ Entrypoint: ['sh'], Cmd: ['-ec', DROP_DEVICES], Env: [e] }), helper('nudge', {}, { Cmd: ['true'], Env: [e] }), helper('clone', {}, { ...CLONE_PACK, Env: [e] }),
+    ]) expect(await refusal(checkCreate(body, host)), e).toBe('helper: Env')
+    await checkCreate(helper('nudge', {}, { Cmd: ['true'], Env: ['HTTP_PROXY=http://proxy:3128', 'no_proxy=x'] }), host)
+  })
+  it('restic\'s repository is one restic.ts sends', async () => {
+    for (const r of ['/repo', 's3:https://x.io/b', 'sftp:me@host:/x']) await checkCreate(restic({ Env: [`RESTIC_REPOSITORY=${r}`] }), host)
+    expect(await refusal(checkCreate(restic({ Env: ['RESTIC_REPOSITORY=rclone:x:y'] }), host))).toBe('helper: Env')
+  })
+  it('nothing is mounted over its program, by any of the four ways', async () => {
+    const volume = `${SANDBOX}_x`
+    const nudge = (hc: Record<string, unknown>, more = {}) => helper('nudge', hc, { Cmd: ['true'], ...more })
+    const cases: [unknown, string, string?][] = [
+      [nudge({ Binds: [`${volume}:/bin`] }), 'HostConfig.Binds[0]'],
+      [nudge({ Mounts: [{ Type: 'volume', Source: volume, Target: '/bin' }] }), 'HostConfig.Mounts[0].Target'],
+      [nudge({ Mounts: [{ Type: 'tmpfs', Target: '/bin' }] }), 'HostConfig.Mounts[0].Target'],
+      [nudge({ Tmpfs: { '/bin': '' } }), 'HostConfig.Tmpfs'],
+      [nudge({}, { Volumes: { '/bin': {} } }), 'Volumes'],
+      [restic({ HostConfig: { Binds: ['p9m-restic-cache:/cache', `${volume}:/usr/bin`] } }), 'HostConfig.Binds[1]'],
+      [restic({ HostConfig: { Mounts: [{ Type: 'bind', Source: '/srv/p9m/opt/sandboxes/admin/p9m-X', Target: '/usr/bin/restic' }] } }), 'HostConfig.Mounts[0].Source', 'bind'],
+      [restic({ HostConfig: { Mounts: [{ Type: 'volume', Source: volume, Target: ['/data/x'] }] } }), 'HostConfig.Mounts[0].Target'],
+      [restic({ HostConfig: { Tmpfs: ['/usr/bin'] } }), 'HostConfig.Tmpfs'],
+    ]
+    for (const [body, at, rule = 'helper'] of cases) expect(await refusal(checkCreate(body, host))).toBe(`${rule}: ${at}`)
+    await checkCreate(helper('disk-free', {}, { ...runs(helperCommand('disk-free')), Volumes: { '/d': {} } }), host)
+    await checkCreate(helper('disk-usage', { Binds: [`${volume}:/d/${volume}:ro`] }, runs(helperCommand('disk-usage'))), host)
+  })
+  it('restic\'s /root/.ssh is backup/ssh, as a read-only bind, and nothing else (an ssh config names programs)', async () => {
+    const T = '/root/.ssh'
+    const ssh = (hc: Record<string, unknown>, more = {}) => refusal(checkCreate(restic({ HostConfig: hc, ...more }), host))
+    const bind = (Source: string, ReadOnly = true) => ({ Mounts: [{ Type: 'bind', Source, Target: T, ReadOnly }] })
+    expect(await ssh(bind('/srv/p9m/backup/ssh'))).toBe('passed')
+    expect(await ssh(bind('/srv/p9m/opt/sandboxes/admin/p9m-X'))).toBe('bind: HostConfig.Mounts[0].Source')
+    expect(await ssh(bind('/var/lib/docker/x'))).toBe('bind: HostConfig.Mounts[0].Source')
+    expect(await ssh({ Mounts: [{ Type: 'volume', Source: `${SANDBOX}_x`, Target: T, ReadOnly: true }] })).toBe('helper: HostConfig.Mounts[0].Target')
+    expect(await ssh({ Mounts: [{ Type: 'tmpfs', Target: T }] })).toBe('helper: HostConfig.Mounts[0].Target')
+    expect(await ssh({ Binds: [`${SANDBOX}_x:${T}:ro`] })).toBe('helper: HostConfig.Binds[0]')
+    expect(await ssh({ Tmpfs: { [T]: '' } })).toBe('helper: HostConfig.Tmpfs')
+    expect(await ssh({}, { Volumes: { [T]: {} } })).toBe('helper: Volumes')
+    // Nor writable where a HOST_MOUNT_ROOTS folder holds it
+    const rooted = fakeHost({ mountRoots: ['/srv/p9m'] })
+    expect(await refusal(checkCreate(restic({ HostConfig: bind('/srv/p9m/backup/ssh', false) }), rooted))).toBe('bind: HostConfig.Mounts[0].Source')
+  })
+  it('the runtime whose version is asked is the program itself: only an installed one, read-only', async () => {
+    const roots = fakeHost({ mountRoots: ['/srv/shared', '/usr'] })
+    for (const [kind, T, own] of [['kata-version', '/kata-shim', '/usr/local/bin/containerd-shim-kata-v2'], ['sysbox-version', '/sysbox-runc', '/usr/bin/sysbox-runc']] as const) {
+      const run = (hc: Record<string, unknown>, more = {}) => refusal(checkCreate(helper(kind, hc, { ...runs(helperCommand(kind)), ...more }), roots))
+      expect(await run({ Binds: [`${own}:${T}:ro`] })).toBe('passed')
+      expect(await run({ Mounts: [{ Type: 'bind', Source: own, Target: T, ReadOnly: true }] })).toBe('passed')
+      // A file of a sandbox's folder, of a HOST_MOUNT_ROOTS folder, and the runtime itself but writable
+      for (const [source, ro] of [['/srv/p9m/opt/sandboxes/admin/p9m-X/evil', true], ['/srv/shared/evil', true], ['/usr/bin/id', true], [own, false]] as const) {
+        expect(await run({ Binds: [`${source}:${T}${ro ? ':ro' : ''}`] }), source).toBe('bind: HostConfig.Binds[0]')
+        expect(await run({ Mounts: [{ Type: 'bind', Source: source, Target: T, ReadOnly: ro }] }), source).toBe('bind: HostConfig.Mounts[0].Source')
+      }
+      expect(await run({ Binds: [`${SANDBOX}_x:${T}:ro`] })).toBe('helper: HostConfig.Binds[0]')
+      expect(await run({ Mounts: [{ Type: 'volume', Source: `${SANDBOX}_x`, Target: T, ReadOnly: true }] })).toBe('helper: HostConfig.Mounts[0].Target')
+      expect(await run({ Mounts: [{ Type: 'tmpfs', Target: T, ReadOnly: true }] })).toBe('helper: HostConfig.Mounts[0].Target')
+      expect(await run({ Tmpfs: { [T]: '' } })).toBe('helper: HostConfig.Tmpfs')
+      expect(await run({}, { Volumes: { [T]: {} } })).toBe('helper: Volumes')
+    }
+  })
+  it('a version helper is not held up by a list of containers that fails: backup/ssh is asked after the runtimes', async () => {
+    const failing = fakeHost({ backupSshDir: async () => { throw new Error('docker-filter cannot list containers') } })
+    const version = helper('sysbox-version', { Binds: ['/usr/bin/sysbox-runc:/sysbox-runc:ro'] }, runs(helperCommand('sysbox-version')))
+    expect(await refusal(checkCreate(version, failing))).toBe('passed')
+  })
+  it('restic\'s environment names no program to run', async () => {
+    for (const name of RESTIC_ENV_REFUSED) for (const Env of [[`${name}=sh -c id`], ['RESTIC_PASSWORD=x', name]]) expect(await refusal(checkCreate(restic({ Env }), host))).toBe('helper: Env')
+    for (const Env of ['RESTIC_PASSWORD_COMMAND=id', [1], { a: 1 }]) expect(await refusal(checkCreate(restic({ Env }), host))).toBe('helper: Env')
+  })
+  it('the credentials of any storage (storage.env) pass', async () => {
+    const Env = ['B2_ACCOUNT_ID', 'AZURE_ACCOUNT_KEY', 'GOOGLE_PROJECT_ID', 'OS_PASSWORD', 'AWS_SECRET_ACCESS_KEY', 'RESTIC_PASSWORD', 'RESTIC_CACHE_DIR'].map(n => `${n}=x=y`).concat('RESTIC_REPOSITORY=b2:bucket:p9m')
+    expect((await checkCreate(restic({ Env }), host)).Env).toEqual(Env)
+  })
+  it('restic\'s list holds no command that mounts, updates or serves', () => {
+    for (const c of ['mount', 'self-update', 'serve', 'key', 'copy', 'migrate', 'generate']) expect(RESTIC_COMMANDS).not.toContain(c)
+  })
+})
+
+describe('p9m rules: a sandbox mounts its own files, by name', () => {
+  const S = '/srv/p9m/opt/sandboxes'
+  const OWN = `${S}/admin/${SANDBOX}`
+  // What only a volume or an image needs is not asked: a bind costs no call to Docker (the create speed)
+  const never = async (): Promise<never> => { throw new Error('a bind of a sandbox asks Docker nothing') }
+  const host = fakeHost({ backupSshDir: never, runtimeBinaries: never, projectImages: never, volumeUsers: never, volume: never })
+  const both = async (source: string, target: string, ro: boolean, labels: Labels = SANDBOX_LABELS, on = host) => {
+    const asBind = await refusal(checkCreate(sandbox({ Binds: [`${source}:${target}:${ro ? 'ro' : 'rw'}`] }, { Labels: labels }), on))
+    const asMount = await refusal(checkCreate(sandbox({ Mounts: [{ Type: 'bind', Source: source, Target: target, ReadOnly: ro }] }, { Labels: labels }), on))
+    expect(asMount.split(':')[0], `${source} as a mount`).toBe(asBind.split(':')[0])
+    return asBind.split(':')[0]
+  }
+
+  // Read from the files: a new bind there without a rule fails here
+  for (const file of fs.readdirSync('runtimes').filter(f => f.endsWith('.yaml'))) it(`every bind of runtimes/${file} passes`, async () => {
+    type Volume = string | { type?: string }
+    const doc = yaml.load(fs.readFileSync(path.join('runtimes', file), 'utf8')) as { docker_compose: { services: Record<string, { volumes?: Volume[] }> } }
+    let binds = 0
+    for (const [service, { volumes = [] }] of Object.entries(doc.docker_compose.services)) for (const v of volumes) {
+      if (typeof v !== 'string') { expect(v.type).toBe('volume'); continue }
+      if (/^[a-z_]+:/.test(v)) continue
+      const [source, target, mode] = v.replace('${sandbox_dir}', OWN).split(':')
+      expect(source.startsWith(`${OWN}/`), v).toBe(true)
+      expect(await both(source, target, mode === 'ro', { ...SANDBOX_LABELS, 'com.docker.compose.service': service }), v).toBe('passed')
+      binds++
+    }
+    expect(binds).toBeGreaterThan(3)
+  })
+
+  // Every other bind a runtime file ever had (git log -- runtimes): a sandbox keeps its compose file until it migrates
+  it('those of a sandbox from before 0.12.22 pass, /certs and /inner writable, and only at their place', async () => {
+    expect(await both(`${OWN}/certs`, '/certs', false)).toBe('passed')
+    expect(await both(`${OWN}/inner`, '/inner', false)).toBe('passed')
+    expect(await both(`${OWN}/certs`, '/x', false)).toBe('bind')
+    expect(await both(`${OWN}/inner`, '/x', false)).toBe('bind')
+    expect(await both(`${OWN}/certs`, '/certs', false, { ...SANDBOX_LABELS, 'com.docker.compose.service': 'frps' })).toBe('bind')
+  })
+  it('so do those of the older layout, opt/sandboxes/<name>', async () => {
+    const flat = { ...SANDBOX_LABELS, 'com.docker.compose.project.working_dir': `/opt/sandboxes/${SANDBOX}` }
+    expect(await both(`${S}/${SANDBOX}/certs/server`, '/certs/server', true, flat)).toBe('passed')
+    // Its own folder is one of the two, not both
+    expect(await both(`${OWN}/certs/server`, '/certs/server', true, flat)).toBe('bind')
+    expect(await both(`${S}/${SANDBOX}/certs/server`, '/certs/server', true)).toBe('bind')
+  })
+  it('anything else below the sandboxes folder is refused, read-only too', async () => {
+    for (const p of [
+      `${S}/admin/p9m-Y/certs/server`, `${S}/bob/${SANDBOX}/inner`, `${S}/admin`, OWN, `${OWN}/docker-compose.yml`, `${OWN}/certs/client`, `${OWN}/certs/server/key.pem`,
+      `${OWN}/system/etc/upper`, `${OWN}/system`, `${OWN}/envoy.yaml`, `${OWN}/inner/x`, `${OWN}/constructor`, `${S}/.Bases/sha256.${'a'.repeat(64)}.1.1`,
+    ]) expect(await both(p, '/x', true), p).toBe('bind')
+  })
+  it('a name spelled another way is not the name', async () => {
+    for (const p of [`${OWN}/./inner`, `${OWN}//inner`, `${OWN}/certs/../docker-compose.yml`, `${S}/admin/p9m-Y/../${SANDBOX}/inner`, `${OWN}/Inner`]) expect(await both(p, '/x', true), p).toBe('bind')
+    // Docker reads a trailing slash as nothing, and so do the rules
+    expect(await both(`${OWN}/inner/`, '/inner', true)).toBe('passed')
+    expect(await both(`${OWN}/docker-compose.yml/`, '/x', true)).toBe('bind')
+  })
+  it('what it may only read is not mounted writable; its host keys are', async () => {
+    for (const k of ['certs/server', 'instance-name', 'authorized_keys', 'inner', 'daemon.json', 'frps.toml', 'Corefile', 'ports']) {
+      expect(await both(`${OWN}/${k}`, '/x', false), k).toBe('bind')
+      expect(await both(`${OWN}/${k}`, '/x', true), k).toBe('passed')
+    }
+    expect(await both(`${OWN}/ssh-host-keys`, '/etc/ssh/host-keys', false)).toBe('passed')
+  })
+  it('a listed name that is a symlink is refused', async () => {
+    const swapped = fakeHost({ sandboxPath: p => (p.endsWith('/inner') ? 'symlink' : 'ok') })
+    expect(await both(`${OWN}/inner`, '/inner', true, SANDBOX_LABELS, swapped)).toBe('bind through a symlink')
+  })
+  it('a working directory that is not its project\'s gives it nothing', async () => {
+    for (const dir of ['admin/p9m-Y', `admin/${SANDBOX}/inner`, `admin/../${SANDBOX}`, `../${SANDBOX}`, `.Bases/${SANDBOX}`]) {
+      const labels = { ...SANDBOX_LABELS, 'com.docker.compose.project.working_dir': `/opt/sandboxes/${dir}` }
+      expect(await both(`${S}/${dir}/inner`, '/inner', true, labels), dir).toBe('bind')
+      expect(await both(`${OWN}/inner`, '/inner', true, labels), dir).toBe('bind')
+    }
+  })
+  it('of the host: the folders of HOST_MOUNT_ROOTS, not a runtime\'s binary, the backups or their keys', async () => {
+    const real = fakeHost()
+    expect(await both('/var/lib/docker/shared', '/mnt/shared', false, SANDBOX_LABELS, real)).toBe('passed')
+    for (const p of ['/usr/bin/sysbox-runc', '/srv/backups', '/srv/p9m/backup/ssh', '/etc/subuid']) expect(await both(p, '/x', true, SANDBOX_LABELS, real), p).toBe('bind')
+    // A root that holds the sandboxes folder opens no single path in it. The folder whole, or one above it, still passes:
+    // existing mounts would stop otherwise (the executor warns at its start, mountRootWarnings)
+    const wide = fakeHost({ mountRoots: ['/srv'] })
+    expect(await both(`${S}/admin/p9m-Y/inner`, '/x', true, SANDBOX_LABELS, wide)).toBe('bind')
+    expect(await both('/srv/shared', '/x', false, SANDBOX_LABELS, wide)).toBe('passed')
+    for (const p of [S, '/srv/p9m']) expect(await both(p, '/x', true, SANDBOX_LABELS, wide), p).toBe('passed')
+  })
+})
+
+describe('p9m rules: a helper mounts the host folders of its kind', () => {
+  const S = '/srv/p9m/opt/sandboxes'
+  const OWN = `${S}/admin/${SANDBOX}`
+  const TMP = `${S}/.Bases/.tmp-0123456789ab`, BASE = `${S}/.Bases/sha256.${'a'.repeat(64)}.165536.165536`
+  const host = fakeHost()
+  const COMMANDS: Record<string, Record<string, unknown>> = {
+    ...Object.fromEntries((['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'nudge', 'kvm-probe', 'export'] as const).map(k => [k, runs(helperCommand(k))])),
+    'system-base': runs(helperCommand('system-base', ['165536', '165536', 'etc'])), restic: { ...SNAPSHOTS, Image: RESTIC_IMAGE }, clone: CLONE_PACK,
+  }
+  const mount = async (kind: string, Source: string, Target: string, ReadOnly: boolean, on = host) => {
+    const asMount = await refusal(checkCreate(helper(kind, { Mounts: [{ Type: 'bind', Source, Target, ReadOnly }] }, COMMANDS[kind]), on))
+    const asBind = await refusal(checkCreate(helper(kind, { Binds: [`${Source}:${Target}${ReadOnly ? ':ro' : ''}`] }, COMMANDS[kind]), on))
+    expect(asBind.split(':')[0], `${kind} ${Source} in Binds`).toBe(asMount.split(':')[0])
+    return asMount.split(':')[0]
+  }
+
+  it('restic: a sandbox\'s folder read-only at /data/_config, and its system folders\' uppers', async () => {
+    expect(await mount('restic', OWN, '/data/_config', true)).toBe('passed')
+    expect(await mount('restic', OWN, '/data/_config', false)).toBe('bind')
+    expect(await mount('restic', OWN, '/data/sandbox_home', true)).toBe('bind')
+    for (const ro of [true, false]) expect(await mount('restic', `${OWN}/system/etc/upper`, '/data/system_etc', ro)).toBe('passed')
+    for (const [p, at] of [
+      [`${OWN}/system/etc/upper`, '/data/system_usr'], [`${OWN}/system/etc/work`, '/data/system_etc'], [`${OWN}/system/etc`, '/data/system_etc'], [`${OWN}/inner/etc/upper`, '/data/system_etc'],
+      // An owner's folder, with every sandbox in it; the bases; the sandboxes folder
+      [`${S}/admin`, '/data/_config'], [S, '/data/_config'], [`${S}/.Bases`, '/data/_config'], [BASE, '/data/_config'], [TMP, '/data/_config'], [`${OWN}/certs/client`, '/data/_config'],
+    ]) expect(await mount('restic', p, at, true), p).toBe('bind')
+  })
+  it('restic: the backup folder at /repo, and no other folder of the host', async () => {
+    expect(await mount('restic', '/srv/backups', '/repo', false)).toBe('passed')
+    expect(await mount('restic', '/srv/backups', '/data/x', false)).toBe('bind')
+    for (const p of ['/srv/backups/x', '/srv', '/var/lib/docker', '/usr/bin/sysbox-runc', '/srv/p9m/backup/ssh']) expect(await mount('restic', p, '/repo', true), p).toBe('bind')
+    expect(await mount('restic', '/srv/backups', '/repo', false, fakeHost({ backupFolder: null }))).toBe('bind')
+  })
+  it('disk-usage: the uppers, read-only', async () => {
+    const at = `/d/${SANDBOX}_system_etc`
+    expect(await mount('disk-usage', `${OWN}/system/etc/upper`, at, true)).toBe('passed')
+    expect(await mount('disk-usage', `${OWN}/system/etc/upper`, at, false)).toBe('bind')
+    for (const p of [OWN, `${OWN}/inner`, '/var/lib/docker', '/srv/backups']) expect(await mount('disk-usage', p, at, true), p).toBe('bind')
+  })
+  it('system-base: only a base being made', async () => {
+    expect(await mount('system-base', TMP, '/out', false)).toBe('passed')
+    for (const p of [BASE, `${S}/.Bases`, `${S}/.Bases/.tmp-x`, `${TMP}/etc`, `${TMP}0`, OWN, `${OWN}/system/etc/upper`]) expect(await mount('system-base', p, '/out', false), p).toBe('bind')
+  })
+  it('mount-options: a HOST_MOUNT_ROOTS folder, read-only', async () => {
+    expect(await mount('mount-options', '/var/lib/docker/x', '/m', true)).toBe('passed')
+    expect(await mount('mount-options', '/var/lib/docker/x', '/m', false)).toBe('bind')
+    for (const p of ['/etc', '/srv/backups', OWN]) expect(await mount('mount-options', p, '/m', true), p).toBe('bind')
+  })
+  it('subid: its two files, each at its place', async () => {
+    expect(await mount('subid', '/etc/subgid', '/subgid', true)).toBe('passed')
+    expect(await mount('subid', '/etc/subgid', '/subgid', false)).toBe('bind')
+    expect(await mount('subid', '/etc/subuid-', '/subuid', true)).toBe('bind')
+  })
+  it('every other kind: none', async () => {
+    const everywhere = [OWN, `${OWN}/inner`, `${OWN}/system/etc/upper`, TMP, '/var/lib/docker/x', '/srv/backups', '/srv/p9m/backup/ssh', '/usr/bin/sysbox-runc', '/etc/subuid']
+    for (const kind of ['export', 'clone', 'disk-free', 'nudge', 'kvm-probe', 'probe']) for (const p of everywhere) expect(await mount(kind, p, '/data', true), `${kind} ${p}`).toBe('bind')
+  })
+  it('through a symlink: refused, for a helper too', async () => {
+    const swapped = fakeHost({ sandboxPath: () => 'symlink' })
+    for (const [kind, p, at] of [['restic', OWN, '/data/_config'], ['restic', `${OWN}/system/etc/upper`, '/data/system_etc'], ['disk-usage', `${OWN}/system/etc/upper`, '/d/x'], ['system-base', TMP, '/out']]) {
+      expect(await mount(kind, p, at, true, swapped), kind).toBe('bind through a symlink')
+    }
+  })
+})
+
+describe('p9m rules: only the images Purgatorium runs', () => {
+  it('a sandbox an older release made is made again on the image it had', async () => {
+    for (const Image of ['csakaszamok/foxglove:0.9.1', 'alpine/socat:1.7.4.4', 'fatedier/frps:v0.62.1', 'ghcr.io/csakaszamok/foxglove:0.13.0-sysbox']) await checkCreate(sandbox({}, { Image }), fakeHost())
+  })
+  it('any other is refused', async () => {
+    for (const Image of ['ghcr.io/evil/foxglove:1', 'alpine', 'ghcr.io/csakaszamok/foxglove.evil/x:1', null, undefined, 'ghcr.io/csakaszamok/alpine:3.22', OWN_IMAGE]) {
+      expect(await refusal(checkCreate(sandbox({}, { Image }), fakeHost())), String(Image)).toBe('image: Image')
+    }
+  })
+  it('but the exact one a container of that project has: compose makes that container again', async () => {
+    const asked: string[] = []
+    const host = fakeHost({ projectImages: async project => { asked.push(project); return ['registry.example/box:1'] } })
+    await checkCreate(sandbox(), host)
+    expect(asked, 'an image on the list asks Docker nothing').toEqual([])
+    await checkCreate(sandbox({}, { Image: 'registry.example/box:1' }), host)
+    expect(asked).toEqual([SANDBOX])
+    expect(await refusal(checkCreate(sandbox({}, { Image: 'registry.example/box:2' }), host))).toBe('image: Image')
+    // A helper is of no project
+    expect(await refusal(checkCreate(helper('nudge', {}, { Cmd: ['true'], Image: 'registry.example/box:1' }), host))).toBe('image: Image')
+  })
+  it('disk-free, disk-usage and kvm-probe also on the executor\'s image, when it runs another build; asked only then', async () => {
+    const other = `sha256:${'e'.repeat(64)}`
+    let asked = 0
+    const host = fakeHost({ executorImageId: async () => { asked++; return other } })
+    for (const kind of ['disk-free', 'disk-usage', 'kvm-probe'] as const) await checkCreate(helper(kind, {}, runs(helperCommand(kind))), host)
+    expect(await refusal(checkCreate(helper('nudge', {}, { Cmd: ['true'], Image: other }), host))).toBe('image: Image')
+    expect(asked).toBe(0)
+    for (const kind of ['disk-free', 'disk-usage', 'kvm-probe'] as const) {
+      await checkCreate(helper(kind, {}, { ...runs(helperCommand(kind)), Image: other }), host)
+      expect(await refusal(checkCreate(helper(kind, {}, { ...runs(helperCommand(kind)), Image: `sha256:${'f'.repeat(64)}` }), host))).toBe('image: Image')
+      expect(await refusal(checkCreate(helper(kind, {}, { ...runs(helperCommand(kind)), Image: other }), fakeHost()))).toBe('image: Image')
+    }
+  })
+  it('a helper runs on its kind\'s image', async () => {
+    for (const [body, Image] of [
+      [helper('nudge', {}, { Cmd: ['true'] }), 'alpine'], [helper('disk-free', {}, runs(helperCommand('disk-free'))), 'ghcr.io/csakaszamok/alpine:3.22'],
+      [helper('system-base', {}, runs(helperCommand('system-base', ['1', '1', 'etc']))), 'ghcr.io/evil/foxglove:1'], [helper('restic', {}, SNAPSHOTS), 'ghcr.io/csakaszamok/restic:latest'],
+    ] as const) expect(await refusal(checkCreate({ ...body, Image }, fakeHost())), Image).toBe('image: Image')
+  })
+})
+
 describe('p9m rules: what a sandbox and a helper do get', () => {
   const host = fakeHost()
 
@@ -258,8 +683,8 @@ describe('p9m rules: what a sandbox and a helper do get', () => {
   })
 
   it('SYS_ADMIN for the backup and clone helpers, on their own images', async () => {
-    await checkCreate({ ...helper('restic', { CapAdd: ['CAP_SYS_ADMIN'] }), Image: RESTIC_IMAGE }, host)
-    await checkCreate({ ...helper('clone', { CapAdd: ['SYS_ADMIN'] }), Image: 'debian:13-slim' }, host)
+    await checkCreate({ ...helper('restic', { CapAdd: ['CAP_SYS_ADMIN'], SecurityOpt: WITH_PROFILE }, SNAPSHOTS), Image: RESTIC_IMAGE }, host)
+    await checkCreate({ ...helper('clone', { CapAdd: ['SYS_ADMIN'], SecurityOpt: WITH_PROFILE }, CLONE_PACK), Image: 'debian:13-slim' }, host)
   })
 
   it('the listed host folders', async () => {
@@ -268,11 +693,11 @@ describe('p9m rules: what a sandbox and a helper do get', () => {
       { Type: 'bind', Source: '/srv/backups', Target: '/repo' },
       { Type: 'bind', Source: '/srv/p9m/backup/ssh', Target: '/root/.ssh', ReadOnly: true },
       { Type: 'bind', Source: '/srv/p9m/opt/sandboxes/admin/p9m-X', Target: '/data/_config', ReadOnly: true },
-    ] }), host)
-    await checkCreate(helper('probe', { Binds: ['/usr/bin/sysbox-runc:/sysbox-runc:ro'] }), host)
+    ] }, { ...SNAPSHOTS, Image: RESTIC_IMAGE }), host)
+    await checkCreate(helper('sysbox-version', { Binds: ['/usr/bin/sysbox-runc:/sysbox-runc:ro'] }, runs(helperCommand('sysbox-version'))), host)
     // Sysbox's id range (services/executor/systemBase.ts)
-    await checkCreate(helper('subid', { Mounts: [{ Type: 'bind', Source: '/etc/subuid', Target: '/subuid', ReadOnly: true }, { Type: 'bind', Source: '/etc/subgid', Target: '/subgid', ReadOnly: true }] }), host)
-    await checkCreate(helper('probe', { Mounts: [{ Type: 'bind', Source: '/usr/local/bin/containerd-shim-kata-v2', Target: '/kata-shim', ReadOnly: true }] }), host)
+    await checkCreate(helper('subid', { Mounts: [{ Type: 'bind', Source: '/etc/subuid', Target: '/subuid', ReadOnly: true }, { Type: 'bind', Source: '/etc/subgid', Target: '/subgid', ReadOnly: true }] }, runs(helperCommand('subid'))), host)
+    await checkCreate(helper('kata-version', { Mounts: [{ Type: 'bind', Source: '/usr/local/bin/containerd-shim-kata-v2', Target: '/kata-shim', ReadOnly: true }] }, runs(helperCommand('kata-version'))), host)
   })
 
   it('a Windows drive path of Docker Desktop', async () => {
@@ -289,7 +714,7 @@ describe('p9m rules: what a sandbox and a helper do get', () => {
 
   it('what it returns is what it read: a second HostConfig cannot ride along', async () => {
     // JSON.parse keeps the last of two keys; Docker would merge both. The filter sends its own writing of what it read
-    const parsed = JSON.parse(`{"Image":"x","Labels":${JSON.stringify(SANDBOX_LABELS)},"HostConfig":{"Privileged":true},"HostConfig":{"Runtime":"sysbox-runc"}}`) as unknown
+    const parsed = JSON.parse(`{"Image":"ghcr.io/csakaszamok/foxglove:0.13.3-sysbox","Labels":${JSON.stringify(SANDBOX_LABELS)},"HostConfig":{"Privileged":true},"HostConfig":{"Runtime":"sysbox-runc"}}`) as unknown
     expect(JSON.stringify(await checkCreate(parsed, host))).not.toContain('Privileged')
   })
 })
@@ -324,6 +749,35 @@ describe('p9m rules: the other bodies', () => {
     expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_x`, Labels: labels, Driver: 'nfs' }, host))).toBe('value: Driver')
     expect(await refusal(checkVolumeCreate({ Name: 'x', Labels: { 'com.docker.compose.project': 'nextcloud' } }, host))).toBe('whose: Labels.com.docker.compose.project')
     expect(await refusal(checkVolumeCreate({ Name: 'x' }, host))).toBe('whose: Labels.com.docker.compose.project')
+  })
+
+  it('a volume and a network are made only under their project\'s own name, as compose gives it', async () => {
+    const make = { volume: checkVolumeCreate, network: checkNetworkCreate }
+    for (const [kind, create] of Object.entries(make)) {
+      const as = (Name: unknown, project = SANDBOX, h = host) => refusal(create({ Name, Labels: { 'com.docker.compose.project': project } }, h))
+      expect(await as(`${SANDBOX}_x`), kind).toBe('passed')
+      for (const name of ['p9m_p9m_certs', 'nextcloud_data', 'x', SANDBOX, `${SANDBOX}_`, `${SANDBOX}-2_x`, `${SANDBOX.toUpperCase()}_x`, `x${SANDBOX}_x`, `/${SANDBOX}_x`, '', undefined, [`${SANDBOX}_x`]]) {
+        expect(await as(name), `${kind} ${String(name)}`).toBe('whose: Name')
+      }
+      // A project whose name goes on where the stack's ends: its prefix is the stack's own names' too
+      const odd = fakeHost({ isSandboxProject: async p => ['p9m_p9m', 'p9m_registry', 'p9m_x'].includes(p) })
+      expect(await as('p9m_p9m_certs', 'p9m_p9m', odd), kind).toBe('whose: Name')
+      expect(await as('p9m_registry_data', 'p9m_registry', odd), kind).toBe('whose: Name')
+      expect(await as('p9m_x_docker_data', 'p9m_x', odd), kind).toBe('passed')
+    }
+  })
+
+  it('STACK_NAMES: every volume and network of docker-compose.yml', () => {
+    const doc = yaml.load(fs.readFileSync('docker-compose.yml', 'utf8')) as { volumes: object; networks: object }
+    expect([...STACK_NAMES].sort()).toEqual([...Object.keys(doc.volumes), ...Object.keys(doc.networks), 'default'].sort())
+  })
+
+  it('one that is there under another name stays its project\'s: used and removed as before', async () => {
+    const labels = { 'com.docker.compose.project': SANDBOX }
+    const named = fakeHost({ volume: async name => (name === 'my-data' ? { labels } : null), network: async name => (name === 'my-net' ? { id: 'n9', name, labels } : null) })
+    expect(await volumeIsOurs('my-data', labels, named)).toBe(true)
+    expect(await networkIsOurs(labels, named)).toBe(true)
+    await checkCreate(sandbox({ Binds: ['my-data:/data'], NetworkMode: 'my-net' }), named)
   })
 
   describe('a sysbox-vm system folder: an overlay volume of exactly one shape', () => {
@@ -420,6 +874,7 @@ describe('p9m rules: the other bodies', () => {
   it('joining a network', async () => {
     expect(await checkNetworkJoin({ Container: 'abc', EndpointConfig: { Aliases: ['a'] } })).toEqual({ Container: 'abc', EndpointConfig: { Aliases: ['a'] } })
     expect(await refusal(checkNetworkJoin({ Container: 'abc', EndpointConfig: { DriverOpts: { a: 'b' } } }))).toBe('not allowed: EndpointConfig.DriverOpts')
+    expect(await refusal(checkNetworkJoin({ Container: 'abc', Force: true }))).toBe('not allowed: Force')
   })
 
   it('inPool', () => {
@@ -490,10 +945,10 @@ describe('p9m rules: the egress gateway', () => {
 
   const cases: [string, unknown, string][] = [
     // Not the gateway: what any other container gets
-    ['another tag of the image', { ...gateway(), Image: 'ghcr.io/csakaszamok/p9m-egress:1.0.1' }, 'capability: HostConfig.CapAdd'],
-    ['the image by another name', { ...gateway(), Image: 'ghcr.io/csakaszamok/p9m-egress@sha256:' + 'a'.repeat(64) }, 'capability: HostConfig.CapAdd'],
-    ['another image', { ...gateway(), Image: 'ghcr.io/csakaszamok/foxglove:0.13.3-sysbox' }, 'capability: HostConfig.CapAdd'],
-    ['a helper (no project) with the image', { ...gateway(), Labels: { 'p9m.helper': 'egress' } }, 'capability: HostConfig.CapAdd'],
+    ['another tag of the image', { ...gateway({ Binds: null }), Image: 'ghcr.io/csakaszamok/p9m-egress:1.0.1' }, 'capability: HostConfig.CapAdd'],
+    ['the image by another name', { ...gateway({ Binds: null }), Image: 'ghcr.io/csakaszamok/p9m-egress@sha256:' + 'a'.repeat(64) }, 'capability: HostConfig.CapAdd'],
+    ['another image', { ...gateway({ Binds: null }), Image: 'ghcr.io/csakaszamok/foxglove:0.13.3-sysbox' }, 'capability: HostConfig.CapAdd'],
+    ['a helper (no project) with the image', { ...gateway({ Binds: null }), Labels: { 'p9m.helper': 'egress' } }, 'capability: HostConfig.CapAdd'],
     // Its capabilities: exactly the three
     ['a fourth capability', gateway({ CapAdd: ['NET_ADMIN', 'SETUID', 'SETGID', 'NET_RAW'] }), 'capability: HostConfig.CapAdd'],
     ['every capability', gateway({ CapAdd: ['ALL'] }), 'capability: HostConfig.CapAdd'],
@@ -588,15 +1043,6 @@ describe('p9m rules: the egress gateway', () => {
     }
   })
 
-  // Compose makes the gateway with both networks in one create and never connects it: a connect or a disconnect
-  // could only take it off its sandbox's network or put it on another; egress-net holds the gateways only
-  it('a connect or disconnect: never for a gateway, never to egress-net', () => {
-    expect(mayConnect(false, false)).toBe(true)
-    expect(mayConnect(true, false)).toBe(false)
-    expect(mayConnect(true, true)).toBe(false)
-    expect(mayConnect(false, true)).toBe(false)
-  })
-
   it('an egress-net that is not Purgatorium\'s own is no egress-net', async () => {
     const foreign = fakeHost({ network: async name => (name === EGRESS_NETWORK ? { id: 'n9', name, labels: { 'com.docker.compose.project': 'nextcloud' } } : fakeHost().network(name)) })
     expect(await refusal(checkCreate(gateway(), foreign))).toBe(`network: NetworkingConfig.EndpointsConfig.${EGRESS_NETWORK}`)
@@ -604,7 +1050,7 @@ describe('p9m rules: the egress gateway', () => {
 
   it('sysctls: IP forwarding off and IPv6 off, on any container; nothing else', async () => {
     expect((await checkCreate(sandbox({ Sysctls: SYSCTLS }), host)).HostConfig).toMatchObject({ Sysctls: SYSCTLS })
-    await checkCreate(helper('probe', { Sysctls: { 'net.ipv4.ip_forward': '0' } }), host)
+    await checkCreate(helper('nudge', { Sysctls: { 'net.ipv4.ip_forward': '0' } }, runs(helperCommand('nudge'))), host)
     await checkCreate(sandbox({ Sysctls: { 'net.ipv6.conf.all.disable_ipv6': '1' } }), host)
     expect(await refusal(checkCreate(sandbox({ Sysctls: { 'net.ipv4.ip_forward': '1' } }), host))).toBe('sysctl: HostConfig.Sysctls.net.ipv4.ip_forward')
     expect(await refusal(checkCreate(sandbox({ Sysctls: { 'net.ipv6.conf.all.disable_ipv6': '0' } }), host))).toBe('sysctl: HostConfig.Sysctls.net.ipv6.conf.all.disable_ipv6')
@@ -711,6 +1157,12 @@ describe('p9m rules: the calls', () => {
     expect(name('GET', '/containers/a b/json')).toMatch(/^call: /)
   })
 
+  it('calls Purgatorium never makes: a container\'s resize, a network\'s disconnect', () => {
+    for (const url of ['/containers/abc/resize', '/networks/n/disconnect']) expect(name('POST', url)).toBe(`call: POST ${url}`)
+    expect(name('POST', '/containers/abc/kill?signal=TERM')).toBe('/containers/{id}/kill')
+    expect(name('POST', '/containers/abc/kill?x=1')).toBe('query: x')
+  })
+
   it('a query parameter that is not listed is refused', () => {
     expect(name('POST', '/images/create?fromImage=alpine&tag=3')).toBe('/images/create')
     expect(name('POST', '/images/create?fromSrc=http://x/y.tar')).toBe('query: fromSrc')
@@ -731,6 +1183,98 @@ describe('p9m rules: the calls', () => {
     expect(routeOf('DELETE', '/volumes/p9m-abc_data').route).toMatchObject({ target: 'volume', id: 'p9m-abc_data', rest: '', removes: true })
     expect(routeOf('POST', '/exec/abc/start').route).toMatchObject({ target: 'exec', upgrade: true })
     expect(routeOf('GET', '/images/ghcr.io/a/b:1.2@sha256:abc/json?manifests=1').route.name).toBe('/images/{ref}/json')
+  })
+})
+
+describe('p9m rules: which container a command, an attach and a rename are for', () => {
+  const of = (service?: string, more: Labels = {}): Labels => ({ 'com.docker.compose.project': 'p9m-X', ...(service === undefined ? {} : { 'com.docker.compose.service': service }), ...more })
+
+  it('a command: the sandbox\'s own container only', () => {
+    expect(mayExec(of('sandbox'))).toBe(true)
+    for (const service of ['frps', 'socat', 'dns', 'egress', 'Sandbox', '', undefined]) expect(mayExec(of(service)), service).toBe(false)
+    expect(mayExec({ 'p9m.helper': 'restic' })).toBe(false)
+    expect(mayExec({ 'com.docker.compose.service': 'sandbox' })).toBe(false)
+    for (const kind of ['restic', '']) expect(mayExec(of('sandbox', { 'p9m.helper': kind }))).toBe(false)
+  })
+
+  it('an attach: a helper only', () => {
+    expect(mayAttach({ 'p9m.helper': 'restic' })).toBe(true)
+    for (const labels of [{}, { 'p9m.helper': '' }, of('sandbox'), of('frps'), of('sandbox', { 'p9m.helper': 'restic' })]) expect(mayAttach(labels)).toBe(false)
+  })
+
+  it('the gateway\'s commands: by its service too, whatever its image\'s tag; never in a helper', () => {
+    expect(takesGatewayCommands(of(GATEWAY_SERVICE), 'ghcr.io/csakaszamok/p9m-egress:0.1.0')).toBe(true)
+    expect(takesGatewayCommands(of('sandbox'), EGRESS_IMAGE)).toBe(true)
+    expect(takesGatewayCommands(of('sandbox'), 'x')).toBe(false)
+    expect(takesGatewayCommands({ 'p9m.helper': 'egress', 'com.docker.compose.service': GATEWAY_SERVICE }, EGRESS_IMAGE)).toBe(false)
+  })
+
+  it('a rename: compose\'s name for one it makes anew, or the container\'s own', () => {
+    for (const name of ['0123456789ab_p9m-X', 'p9m-X']) expect(mayRename(of('sandbox'), name), name).toBe(true)
+    for (const name of ['p9m-X-frps', 'p9m-X-frps-1', '0123456789ab_p9m-X-frps', '0123456789ab_p9m-X-frps-1']) expect(mayRename(of('frps'), name), name).toBe(true)
+    // The bare project is the sandbox's own name only
+    for (const name of ['traefik', '0123456789ab_traefik', '0123456789ab_p9m-X-socat', '0123456789ab_0123456789ab_p9m-X-frps', '0123456789a_p9m-X-frps', 'p9m-X', 'p9m-Y', 'p9m-X-socat', 'p9m-X-frps-x', '', '0123456789ab_', '0123456789AB_x', '0123456789ab_../x', '0123456789ab_x\n', '/p9m-X']) expect(mayRename(of('frps'), name), String(name)).toBe(false)
+    expect(mayRename({ 'p9m.helper': 'restic' }, '0123456789ab_x')).toBe(false)
+  })
+
+  it('a connect: a sandbox\'s container, to its own project\'s network or traefik-net', () => {
+    const own = { name: 'p9m-X_default', labels: { 'com.docker.compose.project': 'p9m-X' } }, traefik = { name: 'traefik-net', labels: {} }
+    for (const network of [own, traefik]) {
+      expect(mayConnect(of('frps'), 'x', network)).toBe(true)
+      for (const [labels, image] of [[of('sandbox'), EGRESS_IMAGE], [of(GATEWAY_SERVICE), 'x'], [{ 'p9m.helper': 'restic' }, 'x'], [of('frps', { 'p9m.helper': 'restic' }), 'x']] as [Labels, string][]) expect(mayConnect(labels, image, network)).toBe(false)
+    }
+    expect(mayConnect(of('frps'), 'x', { name: 'p9m-Y_default', labels: { 'com.docker.compose.project': 'p9m-Y' } })).toBe(false)
+    expect(mayConnect(of('frps'), 'x', { name: EGRESS_NETWORK, labels: { 'com.docker.compose.project': 'p9m' } })).toBe(false)
+  })
+
+  it('a create\'s name: a project\'s container has one of its own; a helper none, but restic\'s', async () => {
+    expect(mayCreateAs(of('frps'), ['p9m-X-frps'])).toBe(true)
+    for (const names of [[], [''], ['traefik'], ['p9m-X-frps', 'traefik']]) expect(mayCreateAs(of('frps'), names), names.join()).toBe(false)
+    // Labelled as both: a project's container
+    expect(mayCreateAs(of('sandbox', { 'p9m.helper': 'restic' }), ['p9m-restic-0123456789ab'])).toBe(false)
+    for (const kind of ['restic', 'nudge', 'clone']) expect(mayCreateAs({ 'p9m.helper': kind }, []), kind).toBe(true)
+    expect(mayCreateAs({ 'p9m.helper': 'nudge' }, ['p9m-restic-0123456789ab'])).toBe(false)
+    for (const name of ['traefik', 'p9m-restic-1', 'p9m-restic-0123456789abc', 'p9m-restic-0123456789AB', 'p9m-restic-0123456789ab\n', '']) expect(mayCreateAs({ 'p9m.helper': 'restic' }, [name]), name).toBe(false)
+    // The name restic is really given
+    const runs: string[][] = []
+    const r = restic({ repository: '/srv/backup', password: 'x', env: {} } as unknown as Parameters<typeof restic>[0], async args => { runs.push(args); return { code: 0, stdout: '[]', stderr: '', tooLong: false } })
+    await r.snapshots({}).catch(() => {})
+    const named = runs.filter(a => a[0] === 'run').map(a => a[a.indexOf('--name') + 1])
+    expect(named.length).toBeGreaterThan(0)
+    for (const name of named) expect(mayCreateAs({ 'p9m.helper': 'restic' }, [name]), name).toBe(true)
+  })
+
+  // Every place that starts a helper: a new name has to be known to mayCreateAs
+  it('no helper but restic is started with a name', () => {
+    const root = path.join(__dirname, '../../..')
+    const starts: string[] = [], named: string[] = []
+    for (const dir of ['services', 'routes', 'scripts']) for (const f of fs.readdirSync(path.join(root, dir), { recursive: true }) as string[]) {
+      if (!/\.(ts|mjs)$/.test(f)) continue
+      const file = `${dir}/${f.replace(/\\/g, '/')}`, text = fs.readFileSync(path.join(root, file), 'utf8')
+      if (file.startsWith('services/dockerFilter/')) continue
+      if (/'--name'/.test(text)) named.push(file)
+      for (const m of text.matchAll(/\.createContainer\(\{[\s\S]*?\n\s*\}\)/g)) { starts.push(file); if (/\bname\s*[:,]/i.test(m[0])) named.push(file) }
+    }
+    expect(starts.sort()).toEqual(['services/diskFree.ts', 'services/diskSampler.ts', 'services/qemuHost.ts'])
+    expect(named).toEqual(['services/backup/restic.ts'])
+  })
+
+  it('every shipped runtime: its sandbox takes commands, and compose may make each container, anew too, and name it back', () => {
+    const dir = path.join(__dirname, '../../../runtimes')
+    for (const file of fs.readdirSync(dir)) {
+      const { services } = loadRuntime(path.basename(file, '.yaml'), dir).docker_compose as { services: Record<string, { container_name: string }> }
+      expect(Object.keys(services).filter(s => mayExec(of(s))), file).toEqual(['sandbox'])
+      for (const [service, { container_name }] of Object.entries(services)) {
+        const own = container_name.replace('${name}', 'p9m-X')
+        // As compose gives them: container_name, its own when a runtime sets none, and either while it is made anew
+        for (const name of [own, `p9m-X-${service}-1`]) for (const given of [name, `0123456789ab_${name}`]) {
+          expect(mayCreateAs(of(service), [given]), `${file} ${service} ${given}`).toBe(true)
+          expect(mayRename(of(service), given), `${file} ${service} ${given}`).toBe(true)
+        }
+      }
+      // The gateway's (services/egress/compose.ts)
+      expect(mayCreateAs(of(GATEWAY_SERVICE), [`p9m-X-${GATEWAY_SERVICE}`])).toBe(true)
+    }
   })
 })
 

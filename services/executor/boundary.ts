@@ -22,7 +22,7 @@ export const MIXED_READS: Record<string, string[]> = {
   'services/diskUsage.ts': ['diskDefault', 'diskPaths', 'diskLimitOf', 'withDiskLimit'],
   'services/egress/state.ts': ['stateOf', 'cachedState', 'parseState', 'forCopy', 'EGRESS_FILE', 'MOVE_FILE'],
   'services/hold.ts': ['holdOf', 'holdIn', 'resumingOf', 'resumingIn', 'HeldError', 'HOLD_FILE', 'NOTHING_HELD'],
-  'services/hostMounts.ts': ['cleanPath', 'parseHostMountRoots', 'hostMountRoots', 'underRoot', 'readMounts', 'ownTargets', 'validateMount',
+  'services/hostMounts.ts': ['cleanPath', 'parseHostMountRoots', 'hostMountRoots', 'underRoot', 'readMounts', 'ownTargets', 'validateMount', 'hostSandboxesOf',
     'mountsOf', 'MountError', 'SYSTEM_DIRS', 'MOUNTS_LABEL'],
   'services/lock.ts': ['lockOf', 'lockIn', 'lockView', 'lockedNames', 'LockedError', 'LOCK_FILE'],
   'services/resourceSettings.ts': ['runtimeOf', 'limitsOf'],
@@ -41,10 +41,10 @@ export const WEB_ONLY = [
   'services/hub/appStart.ts', 'services/hub/apps.ts', 'services/hub/feed.ts', 'services/hub/feedKey.ts', 'services/hub/images.ts', 'services/hub/list.ts', 'services/hub/names.ts', 'services/hub/page.ts', 'services/hub/router.ts', 'services/hub/session.ts', 'services/hub/votes.ts',
 ]
 
-/** What the web may import of services/executor (background.ts: for an old docker-compose.yml, in-process) */
-export const DOORS = ['services/executor/index.ts', 'services/executor/ops.ts', 'services/executor/types.ts', 'services/executor/background.ts',
-  // The web's own side: the executor's audit events into its log
-  'services/executor/drain.ts']
+/** What the web may import of services/executor */
+export const DOORS = ['services/executor/index.ts', 'services/executor/ops.ts', 'services/executor/types.ts',
+  // The web's own side: an old docker-compose.yml stops it, and the executor's audit events come into its log
+  'services/executor/required.ts', 'services/executor/drain.ts']
 
 /** The packages the executor may use besides Node's own */
 export const EXECUTOR_PACKAGES = ['js-yaml', 'node-forge', 'dockerode', 'croner', 'bcryptjs']

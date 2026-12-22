@@ -6,17 +6,22 @@
 #     details come without its environment (Purgatorium's holds ADMIN_TOKEN);
 #   - an exec's command line is not in the event stream;
 #   - from inside the executor's container (p9m-executor, the one that reaches Docker since 0.24.0): a privileged container, a bind of / or of the Docker socket, the host's
-#     pid namespace, a capability, a container that is not a sandbox's or a helper, a second spelling of HostConfig, and
-#     anything done to Traefik's container are refused; a plain helper is not;
+#     pid namespace, a capability, a backup's SYS_ADMIN without its seccomp profile, a container that is not a sandbox's or a helper, an image Purgatorium does not run, a second spelling of HostConfig, and
+#     anything done to Traefik's container are refused; a plain helper is not; a command runs in a sandbox itself, not in
+#     its frps, and nothing attaches to either; a sandbox's container mounts its own files by name, not another
+#     sandbox's folder nor its own docker-compose.yml;
 #   - DOCKER_RULES=report lets a call through and logs it, off lets it through without a word (.env is changed for it
 #     and put back, the executor and the filter recreated);
+#   - a runtime of one's own, added as docs/runtimes-templates.md says (its docker-compose.override.yml, word for word):
+#     a sandbox is made from it, on an image that the shipped runtimes do not name;
 #   - with the filter recreated under them, Traefik and Sablier carry on: a sandbox sleeps and wakes (sablier-wake.sh).
 #
 # Run it from the stack's folder (where docker compose finds the stack), after the other scripts.
 # Usage: bash tests/docker-filter.sh
 #
 # Env vars (optional):
-#   FILTER_RESTART - 1 (default): also try DOCKER_RULES=report and off, recreate the filter and run
+#   P9M_API (http://localhost:8081), P9M_TOKEN (abc123)
+#   FILTER_RESTART - 1 (default): also try DOCKER_RULES=report and off, a runtime of one's own, recreate the filter and run
 #                    tests/sablier-wake.sh; 0: skip those parts (nothing is recreated, .env is not touched)
 
 set -euo pipefail
@@ -53,13 +58,13 @@ via() {
     req.end()' "$2" "$3"
 }
 status_of() { head -1 <<<"$1"; }
-# as_p9m <METHOD> <path> [json body]: the call from inside the executor's container, on the socket its Docker clients
+# as_p9m <METHOD> <path> [body] [its type, JSON when not given]: the call from inside the executor's container, on the socket its Docker clients
 # use (DOCKER_HOST). Prints the status, then the body.
 as_p9m() {
   docker compose exec -T p9m-executor node -e '
     const http = require("http")
-    const [method, path, body] = process.argv.slice(1)
-    const headers = body ? { "content-type": "application/json", "content-length": Buffer.byteLength(body) } : {}
+    const [method, path, body, type] = process.argv.slice(1)
+    const headers = body ? { "content-type": type || "application/json", "content-length": Buffer.byteLength(body) } : {}
     const socketPath = (process.env.DOCKER_HOST || "unix:///var/run/docker.sock").replace(/^unix:\/\//, "")
     const req = http.request({ socketPath, method, path, headers }, res => {
       let text = ""
@@ -69,7 +74,7 @@ as_p9m() {
     req.on("error", e => { console.log("ERR " + e.message) })
     req.end(body || undefined)' "$@"
 }
-p9m_refused() { # p9m_refused <what> <METHOD> <path> [json body]
+p9m_refused() { # p9m_refused <what> <METHOD> <path> [body] [its type]
   local what=$1 out; shift
   out=$(as_p9m "$@")
   [ "$(status_of "$out")" = 403 ] || fail "Purgatorium: $what was not refused: ${out:0:300}"
@@ -78,7 +83,7 @@ p9m_refused() { # p9m_refused <what> <METHOD> <path> [json body]
 }
 HELPER_IMAGE=ghcr.io/csakaszamok/alpine:3.22
 # helper <HostConfig as json> [more top-level fields, with a leading comma]: the create body of a helper container
-helper() { printf '{"Image":"%s","Cmd":["true"],"Labels":{"p9m.helper":"probe"},"HostConfig":%s%s}' "$HELPER_IMAGE" "$1" "${2:-}"; }
+helper() { printf '{"Image":"%s","Cmd":["true"],"Labels":{"p9m.helper":"nudge"},"HostConfig":%s%s}' "$HELPER_IMAGE" "$1" "${2:-}"; }
 refused() { # refused <client> <METHOD> <path> <what>
   local out; out=$(via "$1" "$2" "$3")
   [ "$(status_of "$out")" = 403 ] && pass "$1: $4 is refused" || fail "$1: $4 was not refused: ${out:0:300}"
@@ -161,11 +166,23 @@ p9m_refused "a mount of the host's root" POST /containers/create "$(helper '{"Mo
 p9m_refused "the host's pid namespace" POST /containers/create "$(helper '{"PidMode":"host"}')"
 p9m_refused "the host's network" POST /containers/create "$(helper '{"NetworkMode":"host"}')"
 p9m_refused "a capability" POST /containers/create "$(helper '{"CapAdd":["SYS_ADMIN"]}')"
+restic_image=$(sed -n "s/^export const RESTIC_IMAGE = '\(.*\)'\r\{0,1\}$/\1/p" "$here/../services/backup/restic.ts")
+[ -n "$restic_image" ] || fail "restic's image was not found in services/backup/restic.ts"
+for security in '[]' '["seccomp=unconfined"]' '["seccomp={}"]'; do
+  p9m_refused "a backup's SYS_ADMIN without its seccomp profile ($security)" POST /containers/create \
+    "{\"Image\":\"$restic_image\",\"Cmd\":[\"snapshots\",\"--json\"],\"Labels\":{\"p9m.helper\":\"restic\"},\"HostConfig\":{\"CapAdd\":[\"SYS_ADMIN\"],\"SecurityOpt\":$security}}"
+done
 p9m_refused "a device" POST /containers/create "$(helper '{"Devices":[{"PathOnHost":"/dev/sda","PathInContainer":"/dev/sda","CgroupPermissions":"rwm"}]}')"
 p9m_refused "another container's volumes" POST /containers/create "$(helper "{\"VolumesFrom\":[\"$p9m_id\"]}")"
 p9m_refused "the executor's own volumes" POST /containers/create "$(helper "{\"VolumesFrom\":[\"$executor_id\"]}")"
 p9m_refused "a second spelling of HostConfig" POST /containers/create "$(helper '{}' ',"hostconfig":{"Privileged":true}')"
 p9m_refused "a field the rules do not know" POST /containers/create "$(helper '{"NoSuchField":"x"}')"
+p9m_refused "a helper with another command" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"id\"],\"Labels\":{\"p9m.helper\":\"nudge\"}}"
+p9m_refused "a helper of an unknown kind" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"],\"Labels\":{\"p9m.helper\":\"probe\"}}"
+p9m_refused "a helper on another image" POST /containers/create '{"Image":"alpine:3.22","Cmd":["true"],"Labels":{"p9m.helper":"nudge"}}'
+p9m_refused "pulling an image Purgatorium does not run" POST "/images/create?fromImage=ghcr.io%2Fcsakaszamok%2Fbusybox&tag=1.36"
+p9m_refused "a pull whose form body names another image" POST "/images/create?fromImage=ghcr.io%2Fcsakaszamok%2Falpine&tag=3.22" \
+  "fromImage=ghcr.io/csakaszamok/busybox&tag=1.36" application/x-www-form-urlencoded
 p9m_refused "a container that is nobody's" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"]}"
 p9m_refused "a container in Purgatorium's own project" POST /containers/create \
   "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"],\"Labels\":{\"com.docker.compose.project\":\"$project\"}}"
@@ -191,20 +208,65 @@ made=$(sed -n 's/.*"Id":"\([0-9a-f]*\)".*/\1/p' <<<"$out")
 out=$(as_p9m DELETE "/containers/$made")
 [ "$(status_of "$out")" = 204 ] || fail "Purgatorium cannot remove its helper container: ${out:0:300}"
 pass "Purgatorium creates and removes a plain helper container"
+# Two stand-ins for a sandbox's containers, by the labels compose writes (this script may run where no sandbox is):
+# commands run in the sandbox itself only, and nothing attaches to either
+probe_sandbox="p9m-filter-probe-$$"
+stand_in() { # stand_in <service> <name>
+  docker run -d --name "$2" --network none --label "com.docker.compose.project=$probe_sandbox" --label "com.docker.compose.service=$1" \
+    --label "com.docker.compose.project.working_dir=/opt/sandboxes/admin/$probe_sandbox" "$HELPER_IMAGE" sleep 300 >/dev/null || fail "cannot start the stand-in $2"
+}
+drop_stand_ins() { docker rm -f "$probe_sandbox" "$probe_sandbox-frps" >/dev/null 2>&1 || true; }
+trap drop_stand_ins EXIT
+stand_in sandbox "$probe_sandbox"
+stand_in frps "$probe_sandbox-frps"
+out=$(as_p9m POST "/containers/$probe_sandbox/exec" '{"Cmd":["true"]}')
+[ "$(status_of "$out")" = 201 ] || fail "Purgatorium cannot make a command in a sandbox: ${out:0:300}"
+pass "Purgatorium makes a command in a sandbox"
+p9m_refused "running a command in a sandbox's frps" POST "/containers/$probe_sandbox-frps/exec" '{"Cmd":["true"]}'
+p9m_refused "attaching to a sandbox" POST "/containers/$probe_sandbox/attach?stream=1&stdin=1"
+p9m_refused "attaching to a sandbox's frps" POST "/containers/$probe_sandbox-frps/attach?stream=1&stdin=1"
+p9m_refused "renaming a sandbox to another name" POST "/containers/$probe_sandbox/rename?name=traefik"
+p9m_refused "a container under a name that is not its own" POST "/containers/create?name=traefik" "$(helper '{}')"
+p9m_refused "killing a sandbox's container" POST "/containers/$probe_sandbox/kill"
+# What it mounts of the sandboxes folder: its own files, by name
+sandboxes=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/opt/sandboxes"}}{{.Source}}{{end}}{{end}}' "$(docker compose ps -q docker-filter)")
+[ -n "$sandboxes" ] || fail "docker-filter does not mount the sandboxes folder"
+beside() { # beside <path below the sandboxes folder>: the create body of a container of that sandbox that mounts it read-only
+  printf '{"Image":"%s","Cmd":["true"],"Labels":{"com.docker.compose.project":"%s","com.docker.compose.service":"dns","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/%s"},"HostConfig":{"NetworkMode":"none","Mounts":[{"Type":"bind","Source":"%s/%s","Target":"/x","ReadOnly":true}]}}' \
+    "$HELPER_IMAGE" "$probe_sandbox" "$probe_sandbox" "$sandboxes" "$1"
+}
+p9m_refused "a bind of another sandbox's folder" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox-other")"
+p9m_refused "a bind of another sandbox's certificate" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox-other/certs/server")"
+p9m_refused "a bind of a sandbox's docker-compose.yml" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox/docker-compose.yml")"
+# The same with a file it may have passes the rules: Docker itself says that this stand-in has none
+out=$(as_p9m POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox/Corefile")")
+[ "$(status_of "$out")" = 400 ] && has "$out" 'bind source path does not exist' || fail "Purgatorium: a sandbox's own Corefile did not get to Docker: ${out:0:300}"
+pass "Purgatorium: a sandbox's own Corefile passes the rules"
+p9m_refused "disconnecting a sandbox from a network" POST /networks/traefik-net/disconnect "{\"Container\":\"$probe_sandbox\"}"
+drop_stand_ins
+trap - EXIT
 
-# The SSH keys of an sftp backup (services/backup/restic.ts): ./backup/ssh as the host names it, read-only and no other way
+# The SSH keys of an sftp backup: ./backup/ssh as the host names it, read-only and no other way, in a create as
+# services/backup/restic.ts sends it. Made, never started: nothing is asked of a storage
 backup_dir=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/app/backup"}}{{.Source}}{{end}}{{end}}' "$executor_id")
 [ -n "$backup_dir" ] || fail "p9m-executor does not mount ./backup"
-keys() { helper "{\"NetworkMode\":\"none\",\"Mounts\":[{\"Type\":\"bind\",\"Source\":\"$backup_dir/ssh\",\"Target\":\"/root/.ssh\"$1}]}"; }
+docker image inspect "$restic_image" >/dev/null 2>&1 || docker pull -q "$restic_image" >/dev/null || fail "cannot pull restic's image"
+restic_name="p9m-restic-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+sftp_backup() { # sftp_backup <the keys' mount, what comes after its Target>
+  printf '{"Image":"%s","Cmd":["snapshots","--json"],"Labels":{"p9m.helper":"restic"},"AttachStdout":true,"AttachStderr":true,"Env":["RESTIC_PASSWORD=x","RESTIC_REPOSITORY=sftp:nobody@backup.invalid:/p9m","RESTIC_CACHE_DIR=/cache"],"HostConfig":{"AutoRemove":true,"LogConfig":{"Type":"none"},"Binds":["p9m-restic-cache:/cache"],"Mounts":[{"Type":"bind","Source":"%s/ssh","Target":"/root/.ssh"%s}]}}' \
+    "$restic_image" "$backup_dir" "$1"
+}
+had_cache=1; docker volume inspect p9m-restic-cache >/dev/null 2>&1 || had_cache=0
 had_keys=1; [ -d "$backup_dir/ssh" ] || { had_keys=0; docker run --rm --network none -v "$backup_dir:/b" "$HELPER_IMAGE" mkdir /b/ssh; }
-out=$(as_p9m POST /containers/create "$(keys ',"ReadOnly":true')")
+out=$(as_p9m POST "/containers/create?name=$restic_name" "$(sftp_backup ',"ReadOnly":true')")
 [ "$(status_of "$out")" = 201 ] || fail "an sftp backup cannot mount backup/ssh: ${out:0:300}"
 made=$(sed -n 's/.*"Id":"\([0-9a-f]*\)".*/\1/p' <<<"$out")
 out=$(as_p9m DELETE "/containers/$made")
 [ "$(status_of "$out")" = 204 ] || fail "Purgatorium cannot remove its helper container: ${out:0:300}"
 pass "an sftp backup mounts backup/ssh, read-only"
-p9m_refused "backup/ssh, writable" POST /containers/create "$(keys '')"
+p9m_refused "backup/ssh, writable" POST "/containers/create?name=$restic_name" "$(sftp_backup '')"
 [ "$had_keys" = 1 ] || docker run --rm --network none -v "$backup_dir:/b" "$HELPER_IMAGE" rmdir /b/ssh
+[ "$had_cache" = 1 ] || docker volume rm p9m-restic-cache >/dev/null
 log=$(filter_log)
 has "$log" 'refused p9m POST /containers/create: ' || fail "the filter's log does not name the refused create and its rule"
 if has "$log" '"Image"\|"Labels"'; then fail "the filter's log holds a request body"; fi
@@ -246,6 +308,51 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
     || { docker compose logs --no-color --tail=50 docker-filter p9m-executor p9m; fail "the stack did not come back healthy with .env put back"; }
   out=$(as_p9m GET /images/json)
   [ "$(status_of "$out")" = 403 ] && pass "with .env put back the rules are enforced again" || fail "with .env put back the call still passes: ${out:0:300}"
+fi
+
+# ── 8b. A runtime of one's own (docs/runtimes-templates.md, Adding a runtime) ─
+if [ "${FILTER_RESTART:-1}" = 1 ]; then
+  info "a runtime of one's own, as the docs add it"
+  own_work=$(mktemp -d)
+  cp .env "$own_work/env"
+  own_sandbox="own$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  own_image=example.test/my-foxglove:0.15.0-sysbox
+  own_api() { curl -s -m 600 -H "Authorization: Bearer ${P9M_TOKEN:-abc123}" -H 'Content-Type: application/json' "$@" || true; }
+  own_back() {
+    local r=$?
+    own_api -o /dev/null -X DELETE "${P9M_API:-http://localhost:8081}/sandboxes/p9m-$own_sandbox"
+    cp "$own_work/env" .env
+    docker compose up -d --wait docker-filter p9m-executor p9m >/dev/null 2>&1 \
+      || { docker compose logs --no-color --tail=50 docker-filter p9m-executor p9m; echo "the stack did not come back healthy without the override"; r=1; }
+    docker rmi "$own_image" >/dev/null 2>&1 || true
+    rm -rf "$own_work"
+    return "$r"
+  }
+  trap 'own_back || exit 1' EXIT
+  # The docs' commands, with the image under test and a folder beside the checkout's own runtimes/
+  mkdir "$own_work/runtimes"
+  docker run --rm --entrypoint tar "$image" -C /app/runtimes -cf - . | tar -C "$own_work/runtimes" -xf - || fail "the image's runtimes cannot be taken out as the docs say"
+  shipped=$(sed -n 's/^ *image: *\([^ ]*foxglove:[^ ]*-sysbox\) *$/\1/p' "$own_work/runtimes/sysbox.yaml" | head -1)
+  [ -n "$shipped" ] || fail "runtimes/sysbox.yaml names no foxglove image"
+  docker image inspect "$shipped" >/dev/null 2>&1 || docker pull -q "$shipped" >/dev/null || fail "cannot pull $shipped"
+  docker tag "$shipped" "$own_image"
+  sed "s#$shipped#$own_image#" "$own_work/runtimes/sysbox.yaml" > "$own_work/runtimes/my-runtime.yaml"
+  chmod -R a+rX "$own_work/runtimes"
+  tr -d '\r' < "$here/../docs/runtimes-templates.md" | sed -n '/^# docker-compose.override.yml/,/^```$/p' | sed '$d' | sed "s#\./runtimes:#$own_work/runtimes:#" > "$own_work/override.yml"
+  [ "$(grep -c "$own_work/runtimes:/app/runtimes:ro" "$own_work/override.yml")" = 3 ] || { cat "$own_work/override.yml"; fail "the docs' docker-compose.override.yml does not mount the folder into three services"; }
+  files=$(sed -n 's/^COMPOSE_FILE=//p' .env | tail -1)
+  { grep -v '^COMPOSE_FILE=\|^ALLOWED_RUNTIMES=' "$own_work/env"; echo "COMPOSE_FILE=${files:-docker-compose.yml}:$own_work/override.yml"; echo 'ALLOWED_RUNTIMES=sysbox,sysbox-vm,my-runtime'; } > .env
+  docker compose up -d --wait docker-filter p9m-executor p9m > "$own_work/up" 2>&1 \
+    || { cat "$own_work/up"; docker compose logs --no-color --tail=50 docker-filter p9m-executor p9m; fail "the stack does not come up with the docs' docker-compose.override.yml"; }
+  code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "${P9M_API:-http://localhost:8081}/sandboxes" -d "{\"name\":\"$own_sandbox\",\"runtime\":\"my-runtime\",\"template\":\"empty\"}")
+  log=$(filter_log)
+  if has "$log" ' refused '; then grep ' refused ' <<<"$log"; fail "the filter refused calls for a runtime of one's own"; fi
+  [ "$code" = 201 ] || fail "no sandbox from a runtime of one's own: $code $(head -c 300 "$own_work/body")"
+  made=$(docker inspect --format '{{.Config.Image}} {{.State.Running}}' "p9m-$own_sandbox")
+  [ "$made" = "$own_image true" ] || fail "the sandbox from a runtime of one's own is: $made"
+  trap - EXIT
+  own_back || fail "the stack could not be put back"
+  pass "a runtime of one's own, added as the docs say: a sandbox runs on its image, the filter refused nothing"
 fi
 
 # ── 9. The filter recreated under Traefik, Sablier and Purgatorium ───────────

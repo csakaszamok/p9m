@@ -159,7 +159,7 @@ describe('docker-compose.yml', () => {
     })
   })
   describe('the web holds no Docker access (0.24.0)', () => {
-    type Service = { image?: string; volumes?: string[]; network_mode?: string; read_only?: boolean; cap_drop?: string[]; cap_add?: string[]; security_opt?: string[]
+    type Service = { image?: string; user?: string; volumes?: string[]; network_mode?: string; read_only?: boolean; cap_drop?: string[]; cap_add?: string[]; security_opt?: string[]
       tmpfs?: string[]; entrypoint?: string[]; environment?: Record<string, string>; depends_on?: Record<string, { condition?: string }>; healthcheck?: { test?: string[]; interval?: string; retries?: number }; restart?: string }
     const services = compose.services as unknown as Record<string, Service>
     const web = services.p9m, ex = services['p9m-executor']
@@ -182,10 +182,38 @@ describe('docker-compose.yml', () => {
       expect(ex.volumes).toContain('p9m_executor:/run/p9m-executor')
     })
     it("the admin scripts' socket: the web listens, only the executor reaches it, read-only there", () => {
-      expect(mounting('p9m_web:')).toEqual(['p9m', 'p9m-executor'])
+      expect(mounting('p9m_web:')).toEqual(['p9m', 'p9m-executor', 'p9m-web-data'])
       expect(web.volumes).toContain('p9m_web:/run/p9m-web')
       expect(ex.volumes).toContain('p9m_web:/run/p9m-web:ro')
       expect(Object.keys((compose as unknown as { volumes: Record<string, unknown> }).volumes)).toContain('p9m_web')
+    })
+    it("the web's copy of the TLS files: no service but the web (read-only) and the one-shot mounts it; nobody writes certs/", () => {
+      expect(mounting('p9m_certs:')).toEqual(['p9m', 'p9m-web-data'])
+      expect(web.volumes).toContain('p9m_certs:/run/p9m-certs:ro')
+      expect(Object.keys((compose as unknown as { volumes: Record<string, unknown> }).volumes)).toContain('p9m_certs')
+      expect(Object.values(services).flatMap(s => s.volumes ?? []).filter(v => v.startsWith('./certs') && !v.endsWith(':ro'))).toEqual([])
+    })
+    it('the web, root or not: a read-only root with /tmp, all capabilities dropped but two, no new privileges', () => {
+      expect(web.user).toBe('${WEB_USER:-0:0}')
+      expect([web.read_only, web.tmpfs]).toEqual([true, ['/tmp']])
+      expect(web.cap_drop).toEqual(['ALL'])
+      expect(web.cap_add).toEqual(['DAC_OVERRIDE', 'NET_BIND_SERVICE'])
+      expect(web.security_opt).toEqual(['no-new-privileges:true'])
+      expect(web.environment).toMatchObject({ HOME: '/tmp', PM2_HOME: '/tmp/.pm2' })
+    })
+    it("its files are given to it by a one-shot before each start, which never writes the executor's", () => {
+      const once = services['p9m-web-data']
+      expect(once.image).toBe(web.image)
+      expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/webDataRun.ts'])
+      expect(once.volumes).toEqual(['./data:/app/data', './data/executor:/app/data/executor:ro', './dynamic:/app/traefik-dynamic', 'p9m_web:/run/p9m-web', './certs:/app/certs:ro', 'p9m_certs:/run/p9m-certs'])
+      expect(once.environment).toEqual({ WEB_USER: '${WEB_USER:-0:0}' })
+      expect([once.network_mode, once.read_only, once.restart, once.user]).toEqual(['none', true, 'no', undefined])
+      expect([once.cap_drop, once.cap_add]).toEqual([['ALL'], ['CHOWN', 'DAC_OVERRIDE', 'FOWNER']])
+      expect(once.security_opt).toEqual(['no-new-privileges:true'])
+      expect(web.depends_on?.['p9m-web-data']?.condition).toBe('service_completed_successfully')
+      // Every folder of the host the web writes is one the one-shot gives it
+      const writes = (web.volumes ?? []).filter(v => !v.endsWith(':ro'))
+      expect(writes.filter(v => !once.volumes!.includes(v))).toEqual([])
     })
     it("the upgrade step: data/ read-only in a one-shot without network, the executor starts after it and never mounts data/", () => {
       const once = services['p9m-executor-data']

@@ -7,6 +7,7 @@ import { assertNotSealed } from '../lock'
 import { writeSandboxFile } from '../sandboxFs'
 import { sandboxParent } from '../sandboxPaths'
 import { generateCertBundle } from '../tls'
+import { WEB_READS } from '../webUser'
 import { sandboxOps } from './sandboxOps'
 import type { StartAnswer } from './types'
 
@@ -33,7 +34,7 @@ export async function rotateDockerKeys(name: string, restart: boolean, usersDir 
   const b = generateCertBundle(process.env.HOST_ADDRESS ?? '127.0.0.1', name, 2048, [dockerHostName(name)])
   // The sandbox could write its /certs before 0.12.22: never through what it may have put there
   const write = (sub: string, files: Record<string, string>) => {
-    for (const [f, v] of Object.entries(files)) writeSandboxFile(dir, `certs/${sub}/${f}`, v, f === 'key.pem' ? 0o600 : 0o644)
+    for (const [f, v] of Object.entries(files)) writeSandboxFile(dir, `certs/${sub}/${f}`, v, f !== 'key.pem' ? 0o644 : sub === 'client' ? WEB_READS : 0o600)
   }
   write('server', { 'ca.pem': b.caCert, 'cert.pem': b.serverCert, 'key.pem': b.serverKey })
   write('client', { 'ca.pem': b.caCert, 'cert.pem': b.clientCert, 'key.pem': b.clientKey })

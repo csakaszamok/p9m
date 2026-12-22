@@ -175,8 +175,6 @@ body:not([data-mode="simple"]) .simple-only { display: none !important }
 .repo-badge .stats { display: flex; gap: 10px }
 .repo-badge .stats span { display: inline-flex; align-items: center; gap: 3px }
 .repo-badge .stats svg { width: 12px; height: 12px; fill: currentColor }
-/* The admin's warning about the server itself (services/ui/layout.ts serverWarningsHtml) */
-.server-warning { margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--warn-line); border-radius: 8px; background: color-mix(in srgb, var(--warn-line) 12%, transparent); font-size: 13px }
 .update-notice { padding: 3px 8px; border-radius: 8px; border: 1px solid var(--ok-2); color: var(--ok-2); font-size: 12px; text-decoration: none; white-space: nowrap }
 .update-notice:hover { background: color-mix(in srgb, var(--ok-2) 13%, transparent) }
 .update-notice.later { border-color: var(--border-strong); color: var(--dim) }

@@ -12,14 +12,19 @@ const NONE = [/^docs\//, /\.md$/, /^mkdocs\.yml$/, /^ui\//, /^services\/ui\//, /
 const OWN = [
   [/^services\/backup\//, 'backup.sh'],
   [/^services\/audit\//, 'audit.sh'],
+  [/^seccomp\//, 'seccomp.sh'],
   [/^services\/dockerFilter\//, 'docker-filter.sh'],
   [/^services\/lock\w*\.ts$/, 'lock.sh'],
   [/^services\/imageMigration\.ts$/, 'image-migration.sh'],
   [/^(images|templates)\/claude-code/, 'claude-code-container.sh'],
-  // How this release runs with an old docker-compose.yml (no p9m-executor)
-  [/^services\/executor\/(select|index)\.ts$|^services\/dockerFilter\/listeners\.ts$|^check-host\.sh$/, 'old-compose.sh'],
+  // An old docker-compose.yml (no p9m-executor) is refused
+  [/^services\/executor\/(select|index|required)\.ts$|^services\/dockerFilter\/(listeners\.ts|check\.cjs)$|^check-host\.sh$/, 'old-compose.sh'],
+  // The web without root: its files' owners, both ways, and the certificate it serves
+  [/^services\/(web(User|Data|DataRun)|tlsConfig|tcpCert)\.ts$|^docker-compose\.yml$/, 'web-user.sh'],
+  // The way back to the release before, and what it finds in the web's files
+  [/^services\/web(User|Data|DataRun)\.ts$|^docker-compose\.yml$/, 'rollback.sh'],
   // What keeps a break-in into the web away from Docker: the executor's socket and checks, the compose split
-  [/^services\/executor\/(checks|schema|wire|server)\.ts$|^services\/scriptSocket\.ts$|^docker-compose\.yml$/, 'break-in.sh'],
+  [/^services\/executor\/(checks|schema|wire|server)\.ts$|^services\/scriptSocket\.ts$|^services\/web(User|Data|DataRun)\.ts$|^docker-compose\.yml$/, 'break-in.sh'],
 ]
 
 /** The scripts each workflow can run alone (inputs.only), from its text */

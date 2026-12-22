@@ -15,6 +15,11 @@ on:
         description: 'One script in tests/ to run alone, e.g. backup.sh (empty: all of them, in four jobs)'
         type: string
         default: ''
+      web_user:
+        description: 'The web service without root (WEB_USER): split = in jobs 1 and 2, swapped = in jobs 3 and 4 (before a release), or on / off in all'
+        type: choice
+        options: [split, swapped, 'on', 'off']
+        default: split
   pull_request:
     types: [opened, synchronize, reopened, labeled]
 
@@ -109,9 +114,14 @@ jobs:
           docker build -q -t "$image" images/egress
 
       - name: Start the stack (DEFAULT_RUNTIME=sysbox)
+        env:
+          # Both settings pass every script: half of the jobs with each, the halves swapped by hand before a release
+          WEB_USER: ${{ (inputs.web_user == 'on' || (inputs.web_user == 'swapped' && matrix.shard > 2) || ((inputs.web_user || 'split') == 'split' && matrix.shard < 3)) && '10001:10001' || '0:0' }}
         run: |
+          echo "WEB_USER=$WEB_USER"
           cat > .env <<EOF
           ADMIN_TOKEN=$P9M_TOKEN
+          WEB_USER=$WEB_USER
           DEFAULT_RUNTIME=sysbox
           # partial-session.sh waits for the session watch, every 15 s here instead of the default
           DEEP_SLEEP_CHECK_INTERVAL=15s
@@ -203,9 +213,9 @@ jobs:
         timeout-minutes: 15
         run: bash tests/break-in.sh
 
-      # This release with the previous release's docker-compose.yml: in one process, with its warning; the stack is put
-      # back with this checkout's compose files at the end
-      - name: tests/old-compose.sh (with the previous docker-compose.yml it runs in-process and warns)
+      # This release with 0.23.9's docker-compose.yml: refused, with what to do in the log; the stack is put back with
+      # this checkout's compose files at the end
+      - name: tests/old-compose.sh (a docker-compose.yml from before the executor is refused, sandboxes keep running)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'old-compose.sh'
         timeout-minutes: 20
         run: bash tests/old-compose.sh
@@ -214,7 +224,7 @@ jobs:
       # runs a sleep and a wake again
       - name: tests/docker-filter.sh (Traefik, Sablier and Purgatorium reach Docker only through the filter)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'docker-filter.sh'
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: bash tests/docker-filter.sh
 
       - name: tests/image-migration.sh (a running sandbox moves to the runtime's image)
@@ -270,6 +280,24 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'claude-code-container.sh'
         timeout-minutes: 30
         run: bash tests/claude-code-container.sh
+
+      # It switches WEB_USER in .env on, off and on again, and puts .env back at the end
+      - name: tests/web-user.sh (the web service without root, back to root and without again; an upgrade from root's files)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'web-user.sh'
+        timeout-minutes: 20
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/web-user.sh
+
+      # It switches WEB_USER in .env, brings the stack up with 0.24.2's docker-compose.yml and released image and back with
+      # this checkout's, and puts .env back at the end
+      - name: tests/rollback.sh (back to 0.24.2 and forward again, with a running sandbox)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'rollback.sh'
+        timeout-minutes: 40
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/rollback.sh
+
+      - name: tests/seccomp.sh (a backup's container can keep a sandbox's Docker layers whole, and cannot mount)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'seccomp.sh'
+        timeout-minutes: 15
+        run: bash tests/seccomp.sh
 
       # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
       - name: tests/backup.sh (backed up, restored in place and as new, Purgatorium killed meanwhile, a lost server restored)

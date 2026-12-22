@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { toWebGroup, WEB_READS } from './webUser'
 
 /**
  * Files in a sandbox's directory that the sandbox can write, or once could (its /inner and /certs were mounted read-write
@@ -46,7 +47,10 @@ export function readSandboxFileIfAny(base: string, rel: string, max?: number): s
   try { return readSandboxFile(base, rel, max) } catch { return null }
 }
 
-/** Writes a new plain file below `base`: whatever was at its place (a symlink too) is removed first, never followed. */
+/**
+ * Writes a new plain file below `base`: whatever was at its place (a symlink too) is removed first, never followed.
+ * WEB_READS as its mode: not for everyone, but the web, which may run without root, reads it as its group.
+ */
 export function writeSandboxFile(base: string, rel: string, data: string, mode = 0o644): void {
   const file = checkedParent(base, rel, true)
   try {
@@ -57,6 +61,7 @@ export function writeSandboxFile(base: string, rel: string, data: string, mode =
   const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NOFOLLOW, mode)
   try {
     fs.writeFileSync(fd, data)
+    if (mode === WEB_READS) toWebGroup(fd)
     fs.fchmodSync(fd, mode) // the umask may have taken bits off; on the open file, not its name
   } finally { fs.closeSync(fd) }
 }

@@ -52,6 +52,7 @@ const WEB_ONLY_READS: Record<string, string> = {
   SSH_KEYS_FILE: 'sshKeys.ts: the keys file the web keeps; the executor gets keys in calls',
   EGRESS_SETTINGS_FILE: 'egress/settings.ts: the web works out the ranges and sets them (egress.setRanges)',
   REGISTRY_AUTH_DIR: "registryAuth.ts: the registry's keys; the executor uses only hashPassword",
+  WEB_USER: "webUser.ts: who the web runs as; the executor gives its files to the web's group either way",
 }
 
 function readsOfExecutor(): Map<string, string[]> {

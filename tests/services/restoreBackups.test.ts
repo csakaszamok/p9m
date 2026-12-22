@@ -291,7 +291,7 @@ describe('restore', () => {
     const [r] = await restore(['p9m-shop'])
     expect(r.ok).toBe(true)
     expect(JSON.parse(read('p9m-shop', 'egress.json'))).toEqual(rules)
-    if (process.platform !== 'win32') expect(fs.statSync(path.join(dirOf('p9m-shop'), 'egress.json')).mode & 0o077).toBe(0)
+    if (process.platform !== 'win32') expect(fs.statSync(path.join(dirOf('p9m-shop'), 'egress.json')).mode & 0o777).toBe(0o640)
     expect(log.slice(log.indexOf('release'))).toEqual(['release', 'egress'])
     expect(egress.migrateEgressOf).toHaveBeenCalledWith('p9m-shop')
   })

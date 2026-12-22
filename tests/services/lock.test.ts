@@ -111,9 +111,9 @@ describe('a lock', () => {
     expect(lockOf('p9m-b')).toBeNull()
     expect(lockedNames()).toEqual(['p9m-a'])
   })
-  it.skipIf(process.platform === 'win32')('is for Purgatorium only to read', () => {
+  it.skipIf(process.platform === 'win32')('is for Purgatorium only to read: the web through its group', () => {
     setLock('p9m-a', 'u@x', 'user')
-    expect(fs.statSync(lockFile('p9m-a')).mode & 0o777).toBe(0o600)
+    expect(fs.statSync(lockFile('p9m-a')).mode & 0o777).toBe(0o640)
   })
   it('remembers that the sandbox was seen asleep, and keeps the rest', () => {
     const lock = setLock('p9m-a', 'u@x', 'user')

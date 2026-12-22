@@ -57,12 +57,12 @@ export function auditWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
   return warnings
 }
 
-/** HOST_MOUNT_ROOTS entries that are ignored, and a root of / (any host folder could be mounted). */
+/** HOST_MOUNT_ROOTS entries that are ignored, and a root of /, which docker-filter does not count (dockerFilter/p9mHost.ts mountRootsOf). */
 export function hostMountWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
   const { roots, invalid } = parseHostMountRoots(env.HOST_MOUNT_ROOTS)
   const warnings: string[] = []
   if (invalid.length) warnings.push(`WARNING: HOST_MOUNT_ROOTS: ignored (not absolute, or with ..): ${invalid.join(', ')}`)
-  if (roots.includes('/')) warnings.push('WARNING: HOST_MOUNT_ROOTS includes /: the admin can mount any folder of the whole host into a sandbox.')
+  if (roots.includes('/')) warnings.push('WARNING: HOST_MOUNT_ROOTS includes /: with DOCKER_RULES=enforce (the default) docker-filter does not count it, and refuses a mount that no other entry covers; with report or off the admin can mount any folder of the whole host into a sandbox. Name the folders themselves.')
   return warnings
 }
 

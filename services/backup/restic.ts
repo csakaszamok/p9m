@@ -5,14 +5,14 @@ import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { writeFileAtomic } from '../atomicWrite'
 import { ownMountSource, resolveHostSandboxesDir } from '../docker'
-import { HOLD_FILE } from '../hold'
-import { LOCK_FILE } from '../lock'
+import { BACKUP_EXCLUDES, BACKUP_ID, BACKUP_TAG, DROP_DEVICES, REMOTE, REPOSITORY_FOLDER, RESTIC_WAIT, SNAPSHOT_ID, SSH_TARGET, SYS_ADMIN_PROFILE, VOLUME_SUFFIX, emptyScript } from '../helperCommands'
 import { sandboxDir, sandboxesDir } from '../sandboxPaths'
 import { SYSTEM_FOLDER } from '../executor/systemBase'
 import type { BackupConfig } from './config'
 
 /**
- * Running restic, in a short-lived container of its own: the only file that knows its flags. A backup holds /data: the
+ * Running restic, in a short-lived container of its own. Only this file knows its flags, and services/helperCommands.ts,
+ * which holds what docker-filter lets it run: a command added or changed here goes there too. A backup holds /data: the
  * sandbox's volumes as /data/<suffix> (docker_data, sandbox_srv, …) and its directory as /data/_config. Its --host is
  * the sandbox's backup id, so restic compares it with the same sandbox's earlier one.
  */
@@ -54,45 +54,28 @@ export interface Restic {
 
 /** tooLong: stdout is only the beginning of what it printed. */
 export interface ExecResult { code: number; stdout: string; stderr: string; tooLong?: boolean }
-/** Runs `docker <args>`, with `env` on top of Purgatorium's environment; any exit code resolves. */
-export type Exec = (args: string[], env?: Record<string, string>) => Promise<ExecResult>
+/** Runs `docker <args>`, with `env` on top of Purgatorium's environment; any exit code resolves. timeout: killed after that many ms */
+export type Exec = (args: string[], env?: Record<string, string>, timeout?: number) => Promise<ExecResult>
 
 const LABEL = 'p9m.helper=restic'
 const CACHE = 'p9m-restic-cache'
-const REMOTE = /^(s3|sftp|rest|b2|azure|gs|swift):/
 const HOST_FOLDER = /^(?:local:)?(\/.*|[A-Za-z]:[\\/].*)$/
 const SSH_DIR = '/app/backup/ssh'
-// Another command may hold the repository for a moment (forget, prune)
-const WAIT = ['--retry-lock', '2m']
 // restic itself goes on trying for 15 minutes
 const READY_TIMEOUT = 5 * 60_000
 const FORGET_TIMEOUT = 30_000
+const INFO_TIMEOUT = 30_000
 const MAX_STDOUT = 16 * 1024 * 1024
 const STOP = ['stop', '-t', '20']
 const MAX_FILE = 1024 * 1024
-/** A project teleported into the sandbox keeps its secrets here: never backed up, emptied or loaded */
-const SECRETS = '/data/docker_data/volumes/claude_secrets'
-// A VM sandbox's apt cache, /var/tmp and journal (its sandbox_var volume): rebuilt or not needed, often large. Their
-// contents only: the folders stay (journald keeps a journal only in a /var/log/journal that is there)
-const VM_CACHES = ['sandbox_var', 'system_var'].flatMap(v => [`/data/${v}/cache/apt/*`, `/data/${v}/tmp/*`, `/data/${v}/log/journal/*`])
+// The overlay layers of a sandbox's Docker have trusted.* attributes, which only SYS_ADMIN reads and writes. The profile
+// takes mount and namespaces from it; docker-filter lets no helper have the one without the other
+const SYS_ADMIN = ['--cap-add', 'SYS_ADMIN', '--security-opt', `seccomp=${SYS_ADMIN_PROFILE}`]
 
 const UNREACHABLE = /unable to open (config file|repository)|returned error, retrying|dial tcp|no such host|no route to host|connection (refused|reset|timed out)|i\/o timeout|TLS handshake|bind source path does not exist/i
 
-/** As in clone-sandbox.mjs: of the devices, untrusted, only 0:0 stay (the overlay whiteouts a Docker's data needs). */
-const DROP_DEVICES = `find /data \\( -type b -o -type c \\) -exec sh -c 'for f; do [ "$(stat -c %t:%T "$f")" = 0:0 ] || rm -f "$f"; done' _ {} +`
-
-/** Empties the volume at /data/<suffix>. No link in it is followed: find and rm do not. */
-function emptyScript(suffix: string): string {
-  const all = (dir: string, but = '') => `find ${dir} -mindepth 1 -maxdepth 1 ${but}-exec rm -rf {} +`
-  const dir = `/data/${suffix}`
-  if (suffix !== 'docker_data') return all(dir)
-  const volumes = `${dir}/volumes`
-  return `[ -d ${volumes} ] && [ ! -L ${volumes} ] || rm -f ${volumes}; ${all(dir, '! -name volumes ')}; ` +
-    `[ ! -d ${volumes} ] || ${all(volumes, '! -name claude_secrets ')}`
-}
-
-const docker: Exec = (args, env) => new Promise((resolve, reject) => {
-  const proc = spawn('docker', args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
+const docker: Exec = (args, env, timeout) => new Promise((resolve, reject) => {
+  const proc = spawn('docker', args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], ...(timeout ? { timeout, killSignal: 'SIGKILL' as const } : {}) })
   let stdout = '', stderr = '', tooLong = false
   // Some of it is up to a sandbox, e.g. how many files a folder has
   proc.stdout.setEncoding('utf8').on('data', d => {
@@ -126,16 +109,15 @@ function lastWords(stderr: string): string {
   }).filter(Boolean).slice(-5).join('\n')
 }
 
-// These reach a command line: never an option, a pattern, `latest`, or the empty --host that means everyone's
+// These reach a command line; docker-filter checks them there again (isHelperCommand)
 function valid(what: string, value: string, shape: RegExp): string {
   if (!shape.test(value)) throw new ResticError('other', `Not a ${what}: ${JSON.stringify(value)}`)
   return value
 }
-const snapshotId = (id: string) => valid('backup', id, /^[0-9a-f]{64}$/)
-const hostId = (id: string) => valid('backup id', id, /^[A-Za-z0-9][A-Za-z0-9-]*$/)
-const suffixId = (s: string) => valid('volume suffix', s, /^[A-Za-z0-9][A-Za-z0-9_.-]*$/)
-// restic splits a tag at a comma: an owner's could become one of ours
-const tagOf = (tag: string) => valid('tag', tag, /^[^,]+$/)
+const snapshotId = (id: string) => valid('backup', id, SNAPSHOT_ID)
+const hostId = (id: string) => valid('backup id', id, BACKUP_ID)
+const suffixId = (s: string) => valid('volume suffix', s, VOLUME_SUFFIX)
+const tagOf = (tag: string) => valid('tag', tag, BACKUP_TAG)
 
 /**
  * The repositories that were reached or made: one of these that is gone (a disk not mounted, an emptied bucket) is not
@@ -235,13 +217,13 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
     }
     const mounts = ['-v', `${CACHE}:/cache`]
     // --mount, not -v: a missing folder is an error, instead of an empty one
-    if (folder) mounts.push('--mount', `type=bind,src=${folder},dst=/repo`, '--network', 'none')
+    if (folder) mounts.push('--mount', `type=bind,src=${folder},dst=${REPOSITORY_FOLDER}`, '--network', 'none')
     if (cfg.repository.startsWith('sftp:') && fs.existsSync(SSH_DIR)) {
       const host = await ownMountSource('/app/backup')
       if (!host) throw new ResticError('other', 'Purgatorium cannot tell where ./backup is on the host (it could not inspect its own container)')
-      mounts.push('--mount', `type=bind,src=${host}/ssh,dst=/root/.ssh,readonly`)
+      mounts.push('--mount', `type=bind,src=${host}/ssh,dst=${SSH_TARGET},readonly`)
     }
-    const env = { ...cfg.env, RESTIC_PASSWORD: cfg.password, RESTIC_REPOSITORY: folder ? '/repo' : cfg.repository, RESTIC_CACHE_DIR: '/cache' }
+    const env = { ...cfg.env, RESTIC_PASSWORD: cfg.password, RESTIC_REPOSITORY: folder ? REPOSITORY_FOLDER : cfg.repository, RESTIC_CACHE_DIR: '/cache' }
     return container([...Object.keys(env).flatMap(name => ['-e', name]), ...mounts, ...args, RESTIC_IMAGE, ...command], env, signal)
   }
 
@@ -254,7 +236,7 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
     if (r.code !== 11 || signal?.aborted) return r
     await runOnce(['unlock'], [], signal)
     if (signal?.aborted) return r
-    return runOnce([command[0], ...WAIT, ...command.slice(1)], args, signal)
+    return runOnce([command[0], ...RESTIC_WAIT, ...command.slice(1)], args, signal)
   }
 
   /** A shell script over volumes: without the credentials or a network, since their data is untrusted. */
@@ -294,7 +276,26 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
     return jsonLines(printed(await run(['ls', '--json', snapshot, path], [], signal), signal))
   }
 
+  /** Docker itself refuses to run a container with a profile where it has no seccomp: said here, before a sandbox is stopped. */
+  async function seccompThere(): Promise<void> {
+    let timer: NodeJS.Timeout | undefined
+    // Not left to the kill alone: every later backup waits for this one too (readying)
+    const late = new Promise<ExecResult>(resolve => {
+      timer = setTimeout(() => resolve({ code: 1, stdout: '', stderr: `it did not answer in ${INFO_TIMEOUT / 1000} s` }), INFO_TIMEOUT)
+    })
+    const r = await Promise.race([exec(['info', '--format', '{{json .SecurityOptions}}'], undefined, INFO_TIMEOUT), late]).finally(() => clearTimeout(timer))
+    let options: unknown
+    try { options = JSON.parse(r.stdout) } catch { /* it did not say */ }
+    // null: none at all
+    if (r.code !== 0 || (options !== null && !Array.isArray(options))) throw new ResticError('other', `Docker did not say whether it has seccomp: ${lastWords(r.stderr) || `it ended with ${r.code}`}`)
+    // "name=seccomp,profile=...": the daemon's own default, "unconfined" on Docker Desktop. Ours is used whatever it is
+    if (!(options ?? []).some(o => /^name=seccomp(,|$)/.test(String(o)))) {
+      throw new ResticError('other', "This host's Docker has no seccomp: a backup would run with rights Purgatorium does not give it. Backups stay off (docs: Security)")
+    }
+  }
+
   async function reach(): Promise<void> {
+    await seccompThere()
     const signal = AbortSignal.timeout(READY_TIMEOUT)
     // Not --no-lock: a repository that is locked or cannot be written must show before a sandbox is stopped
     const r = await run(['cat', 'config'], [], signal)
@@ -324,13 +325,12 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
       for (const v of volumes) if (!v.startsWith(`${sandbox}_`)) throw new ResticError('other', `Not a volume of ${sandbox}: ${v}`)
       // The upper folders are backed up as their volumes: not a second time with the directory
       const command = ['backup', '--json', '--quiet', '--host', hostId(backupId), ...tags.flatMap(t => ['--tag', tagOf(t)]),
-        '--exclude', SECRETS, ...VM_CACHES.flatMap(c => ['--exclude', c]), '--exclude', '/data/_config/ssh-host-keys', '--exclude', `/data/_config/${HOLD_FILE}`, '--exclude', `/data/_config/${LOCK_FILE}`, '--exclude', `/data/_config/${SYSTEM_FOLDER}`, '/data']
+        ...BACKUP_EXCLUDES.flatMap(e => ['--exclude', e]), '/data']
       const overlays = await volumesExist(volumes)
       const mounts: string[] = []
       for (const v of volumes) mounts.push(...await mountOf(sandbox, v, suffixId(v.slice(sandbox.length + 1)), overlays.has(v), true))
       const config = `${await resolveHostSandboxesDir()}${dir.slice(sandboxesDir().length)}`
-      // SYS_ADMIN: the overlay layers of a sandbox's Docker have trusted.* attributes
-      const r = await run(command, ['--cap-add', 'SYS_ADMIN', ...mounts, '--mount', `type=bind,src=${config},dst=/data/_config,readonly`], signal)
+      const r = await run(command, [...SYS_ADMIN, ...mounts, '--mount', `type=bind,src=${config},dst=/data/_config,readonly`], signal)
       const summary = jsonLines(r.stdout).find(l => l.message_type === 'summary')
       const id = typeof summary?.snapshot_id === 'string' ? summary.snapshot_id : null
       // 3: some files could not be read. Those of a running sandbox come and go
@@ -365,7 +365,7 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
       const sandbox = overlay ? volume.slice(0, -suffix.length - 1) : ''
       const mount = await mountOf(sandbox, volume, suffix, overlay, false)
       checked(await shell(emptyScript(suffix), mount, signal), signal)
-      const loaded = await run(['restore', snapshot, '--target', '/', '--include', path], ['--cap-add', 'SYS_ADMIN', ...mount], signal)
+      const loaded = await run(['restore', snapshot, '--target', '/', '--include', path], [...SYS_ADMIN, ...mount], signal)
       // Also after a failed or aborted one
       const cleaned = await shell(DROP_DEVICES, mount)
       checked(loaded, signal)

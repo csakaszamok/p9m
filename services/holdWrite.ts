@@ -4,13 +4,14 @@ import { HeldError, HOLD_FILE, holdIn, holdOf, resumingOf, type Hold } from './h
 import { writeSandboxFileAtomic } from './sandboxFs'
 import { announceHoldEnded } from './backup/quiet'
 import { sandboxDir } from './sandboxPaths'
+import { WEB_READS } from './webUser'
 
 // A sandbox's hold.json, written: the executor's alone (hold.ts reads it)
 
 function write(name: string, hold: Hold): void {
   const dir = sandboxDir(name)
   if (!dir) throw new Error(`Sandbox not found: ${name}`)
-  writeSandboxFileAtomic(dir, HOLD_FILE, JSON.stringify(hold, null, 2), 0o600)
+  writeSandboxFileAtomic(dir, HOLD_FILE, JSON.stringify(hold, null, 2), WEB_READS)
 }
 
 /**

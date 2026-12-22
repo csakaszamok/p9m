@@ -14,6 +14,7 @@ import { writeSandboxFileAtomic } from '../sandboxFs'
 import { EGRESS_FILE, parseState } from '../egress/state'
 import { listSandboxDirs, sandboxDir } from '../sandboxPaths'
 import { parsePublicKey } from '../sshKeys'
+import { WEB_READS } from '../webUser'
 import { backupConfig, hideRepository, type BackupConfig } from './config'
 import { orAbort } from './limit'
 import { assertMakeable, load, matchSystemFolders, readManifest, volumesToLoad, type Manifest } from './restore'
@@ -254,7 +255,7 @@ async function look(found: Found, oldServerIsGone: boolean, d: ServerRestoreDeps
   if (grants.length) files.push({ file: 'app-names.json', text: JSON.stringify({ names: grants }), mode: 0o644 })
   const extrasText = await read('extras.json')
   const extras = extrasOf(extrasText)
-  if (extras) files.push({ file: 'extras.json', text: JSON.stringify(extras), mode: 0o600 })
+  if (extras) files.push({ file: 'extras.json', text: JSON.stringify(extras), mode: WEB_READS })
   else if (extrasText !== null) notes.push('Its extras.json (the passwords its template made) is damaged: left empty')
   // The template's stack, with those passwords; read by the sandbox (as /inner)
   const inner = await read('inner/docker-compose.yml')
@@ -262,7 +263,7 @@ async function look(found: Found, oldServerIsGone: boolean, d: ServerRestoreDeps
   // Its outgoing rules as they were, what the admin gave too: it is the same sandbox, brought back by the admin
   const rules = await read(EGRESS_FILE)
   if (rules !== null) {
-    try { files.push({ file: EGRESS_FILE, text: JSON.stringify(parseState(rules), null, 2), mode: 0o600 }) } catch {
+    try { files.push({ file: EGRESS_FILE, text: JSON.stringify(parseState(rules), null, 2), mode: WEB_READS }) } catch {
       notes.push('Its outgoing rules (egress.json) could not be read, and were left out: it has those of a new sandbox')
     }
   }

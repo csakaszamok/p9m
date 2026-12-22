@@ -94,6 +94,18 @@ export function ownTargets(text: string): string[] {
   return (sb?.volumes ?? []).filter(v => !isOurs(v, ours)).map(volumeTarget).filter((t): t is string => !!t).map(inGuest)
 }
 
+/**
+ * opt/sandboxes as the host has it, from where the sandbox's own files are mounted
+ * (<sandboxes>/<owner>/<name>/instance-name, in every runtime); null when its compose file does not say.
+ */
+export function hostSandboxesOf(text: string): string | null {
+  for (const v of load(text)?.services?.sandbox?.volumes ?? []) {
+    const m = typeof v === 'string' ? /^(.+)\/[^/:]+\/[^/:]+\/instance-name:/.exec(v) : null
+    if (m) return m[1]
+  }
+  return null
+}
+
 /** The compose file with exactly these mounts: binds that fail on a missing host folder (no empty one made), and the label. */
 export function withMounts(text: string, mounts: HostMount[]): string {
   const doc = load(text)
@@ -112,14 +124,16 @@ export function withMounts(text: string, mounts: HostMount[]): string {
   return yaml.dump(doc, { lineWidth: -1 })
 }
 
-/** A request body → the mount to add, or why not. */
-export function validateMount(body: unknown, ctx: { roots: string[]; existing: HostMount[]; own: string[] }): HostMount | string {
+/** A request body → the mount to add, or why not. sandboxes: hostSandboxesOf its compose file */
+export function validateMount(body: unknown, ctx: { roots: string[]; existing: HostMount[]; own: string[]; sandboxes?: string | null }): HostMount | string {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'Body must be a JSON object'
   const b = body as Record<string, unknown>
   if (b.host === undefined) return 'host is required: the host folder to mount'
   const host = cleanPath(b.host)
   if (!host) return 'host must be an absolute path, without .., $, a comma, a backslash or a control character'
   if (!underRoot(host, ctx.roots)) return `${host} is not under HOST_MOUNT_ROOTS (${ctx.roots.join(', ')})`
+  // docker-filter refuses it too, but only once the container is made anew
+  if (ctx.sandboxes && host !== ctx.sandboxes && within(host, ctx.sandboxes)) return `${host} is in ${ctx.sandboxes}, which holds the sandboxes' own files: choose a folder outside it`
   const defaultTarget = b.target === undefined || b.target === ''
   if (defaultTarget && host === '/') return 'give a target for the host folder /'
   const target = defaultTarget ? `/mnt/${path.posix.basename(host)}` : cleanPath(b.target)

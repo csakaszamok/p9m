@@ -12,12 +12,16 @@ RUN apk add --no-cache --virtual .build-deps python3 make g++ \
  && apk del .build-deps \
  && npm cache clean --force \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /usr/local/lib/node_modules/corepack /usr/local/bin/corepack
+# The web service's user when it runs without root (WEB_USER, services/webUser.ts): a name for its id
+RUN addgroup -g 10001 p9m && adduser -D -H -h /tmp -s /sbin/nologin -u 10001 -G p9m p9m
 COPY ecosystem.config.cjs ./
 COPY server.ts ./
 COPY routes ./routes
 COPY services ./services
 COPY templates ./templates
 COPY runtimes ./runtimes
+# The seccomp profile of the helpers with CAP_SYS_ADMIN: the executor's docker CLI reads it, docker-filter compares with it
+COPY seccomp ./seccomp
 # The 404 page Traefik's error-page middleware asks Purgatorium for
 COPY error-pages ./error-pages
 # Files other services read: p9m-init (assets/install-assets.sh) copies them into their volumes on every up

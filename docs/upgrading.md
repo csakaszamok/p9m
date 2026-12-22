@@ -9,6 +9,32 @@ docker compose pull && docker compose up -d
 
 If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in the [changelog](https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md).
 
+## To 0.25.0: the web service with fewer rights
+
+Download the new `docker-compose.yml` **first** (above), then `docker compose pull && docker compose up -d`. If `.env` sets `P9M_VERSION`, set it to `0.25` or `0.25.0`: the new file does not start with an older image.
+
+**Look at these before you upgrade.** `docker-filter` now lets Purgatorium ask Docker only for what the shipped runtimes, the backups and the copies need ([Security](security.md)). On most servers none of them applies, and nothing else is to be done by hand:
+
+- **You have a runtime of your own** (a file in `runtimes/` that Purgatorium does not ship). Its sandboxes run on, but new ones, and those that wake from deep sleep, are refused when it has:
+    - an image from another repository: mount your `runtimes` folder into `p9m`, `p9m-executor` and `docker-filter` ([how, with an example](runtimes-templates.md#adding-a-runtime));
+    - a `container_name` other than `${name}` (the `sandbox` service) or `${name}-<service>` (the others): change it in the runtime's file;
+    - a volume or network with a `name:` that does not begin with `${name}_`: take the `name:` out of the runtime's file. An existing sandbox keeps its volume of that name, but its network is made anew after a deep sleep, and refused: change that one in the sandbox's own `docker-compose.yml` too;
+    - a capability, a device, a host folder, or a file of the sandbox's folder that the shipped runtimes do not mount: set `DOCKER_RULES=report` in `.env` (refuses nothing, logs what it would refuse) or `off`. Either takes the protection away for everything Purgatorium asks Docker.
+- **`backup/storage.env` has a name that could choose a program to run:** backups and restores fail until you remove it. `docker compose logs p9m-executor` names it at each start. Refused are `PATH`, `HOME`, `ENV`, `BASH_ENV`, `LD_*`, `RESTIC_PASSWORD_COMMAND`, `RESTIC_FROM_PASSWORD_COMMAND`, `RESTIC_REPOSITORY_FILE`, `RCLONE_*`, `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES`, `SSH_ASKPASS*`, `SSH_SK_HELPER`, `SSH_PKCS11_HELPER`, `OPENSSL_*`. The storages' usual credentials pass. Instead of a password command use `BACKUP_PASSWORD`, instead of an AWS file `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
+- **A sandbox has a [host folder](web-ui.md#host-folders) from inside `opt/sandboxes`:** no longer allowed. A new one is refused, and a sandbox that has one cannot be made anew (a wake from deep sleep, a changed setting): remove it on the sandbox's **Resources** tab. A folder in `HOST_MOUNT_ROOTS` that is, or holds, `opt/sandboxes` or Purgatorium's own folder still works, with a warning in `p9m-executor`'s log at each start: name narrower ones.
+- **Your host's Docker has no seccomp** (`docker info --format '{{.SecurityOptions}}'` does not name it): no backup, restore or copy is made, and the error says why. Docker's own packages have it.
+
+What changes:
+
+- **A `docker-compose.yml` from before 0.24.0 (without `p9m-executor`) is refused.** With it `p9m` only writes what to do in its log (`docker compose logs p9m`), once a minute, and changes nothing in `data/`; `docker compose ps` may still call it healthy. Until the new file is there and `docker compose up -d` has run, running sandboxes run on only until their idle timeout is over, also those in use, and then stay asleep: nothing renews their time or wakes them (only one that never sleeps runs on; one started moments before may be stopped at once). Meanwhile there is no web UI, API, SSH, TCP or Docker address and no registry sign-in; the sandboxes' apps do not answer (Traefik asks Purgatorium who may open them); a sandbox behind its [gateway](egress.md) opens no new outgoing connection and resolves no name. Nothing is lost: with the new file they wake again at the next visit. To go back instead, set `P9M_VERSION` in `.env` to the version you had, then `docker compose up -d`.
+- **Coming from 0.23 or older:** read [To 0.24.0](#to-0240-the-executor-the-web-service-without-docker) too; the new file does both steps at once.
+- **Five files in `data/` are no longer read:** `backup-repositories.json`, `backups-deleted.json`, `backup-upkeep.json`, `disk-usage.json` and `registry-gc.json` (0.24.0 copied them to `data/executor`). Purgatorium does not delete them. You may, once you are sure you will not go back to a version before 0.24.0.
+- **The web service's container is read-only now** but for `data/`, `dynamic/` and `/tmp`, and has two capabilities instead of Docker's default set. If you mounted something of your own into `p9m` that it writes, it still can; anything else it wrote in its container is refused.
+- **It can run without root:** `WEB_USER=10001:10001` in `.env`, then `docker compose up -d` ([Security](security.md#the-web-service)). It becomes the default in the next release, so try it now; `WEB_USER=0:0` and `docker compose up -d` goes back.
+- **A new one-shot service, `p9m-web-data`,** gives the web its files before each start, without root also a copy of the certificate in `certs/` (in the new volume `p9m_certs`; `certs/` itself is not changed). So after a renewal run `docker compose up -d`, then `docker compose restart traefik p9m` ([HTTPS](https.md)). If `docker compose up -d` says it `didn't complete successfully`, `docker compose logs p9m-web-data` says why (a `WEB_USER` it does not know).
+- **The sandboxes' folders** become `0750` with the group `10001` (they were `0700`), with either `WEB_USER`. If your host has a group with that id and users in it, `check-host.sh` warns: they could read them.
+- **To go back to 0.24.2:** if you set `WEB_USER`, first set `WEB_USER=0:0` and run `docker compose up -d`: that removes the copy of the certificate's key from the volume `p9m_certs`, which 0.24 does not use and would leave there. Then put back 0.24.2's `docker-compose.yml` (and `P9M_VERSION`, if `.env` sets it) and run `docker compose up -d --remove-orphans`. The files need nothing: 0.24 runs the web as root, which reads and writes them whoever they belong to.
+
 ## To 0.24.0: the executor, the web service without Docker
 
 Purgatorium's Docker work moves out of the web service (`p9m`) into a new service, `p9m-executor`, which the web reaches through a socket only: the web service holds no Docker access any more and mounts the sandboxes' folders read-only ([Security](security.md#the-executor)).
@@ -45,7 +71,7 @@ From 0.23.0 or 0.23.1 nothing is to be done. The gateways' image goes by a versi
 - **To keep everything as it was**, set `EGRESS_FIREWALL=off` in `.env` before the upgrade: no sandbox gets a gateway. Set later, at the next start every gateway is taken out again (the rules are kept for when it is turned back on).
 - **What the upgrade leaves out:** a sandbox on a custom runtime (unless its compose file has a gateway), one left from the removed `dind` runtime, and one whose image cannot move to foxglove 0.15.0 on this host get no gateway; their panel says they are not filtered, and everything they send gets out. A held sandbox (a backup or a copy under way) is moved at the next start, a locked one once it is unlocked, one being created or deleted at the next start.
 - **Every gateway's configuration is written again at each start** of Purgatorium; a gateway whose configuration changed is restarted, which cuts its open connections.
-- **The new `docker-compose.yml` is needed.** It adds the network `egress-net` and three settings. With the old file Purgatorium works as before, without the firewall, and says so in its log at each start. If you edit your own `docker-compose.yml`, add these lines to the `p9m` service's existing `environment:`:
+- **The new `docker-compose.yml` is needed.** It adds the network `egress-net` and three settings. With the old file Purgatorium works as before (until 0.24.x), without the firewall, and says so in its log at each start. If you edit your own `docker-compose.yml`, add these lines to the `p9m` service's existing `environment:`:
 
     ```yaml
           EGRESS_FIREWALL: ${EGRESS_FIREWALL:-on}
@@ -82,7 +108,7 @@ Until now the Purgatorium container mounted the host's Docker socket, so a break
 
 **The new `docker-compose.yml` is needed**: download it as above, then `docker compose pull && docker compose up -d`. If `.env` sets `P9M_VERSION`, set it to that release or a later one (or `0.21`, `latest`) before you use the new file: an older image's filter has no socket for Purgatorium, so `docker-filter` would not turn healthy and Purgatorium, Traefik and Sablier would wait for it. Nothing has to change in `.env`, and no sandbox is recreated; Purgatorium, `docker-filter`, Traefik and Sablier are recreated once (a few seconds without the web interface and the apps' addresses; open terminals drop).
 
-With the old file everything works as before, without the protection: Purgatorium warns in its log at each start, and `check-host.sh` lists it.
+With the old file everything works as before (until 0.24.x), without the protection: Purgatorium warns in its log at each start, and `check-host.sh` lists it.
 
 If something that worked is now refused, the message names the rule (`docker-filter: refused: ...`, also in `docker compose logs docker-filter`), and nothing was changed by the refused call. `DOCKER_RULES=report` in `.env` and `docker compose up -d` lets everything through again and logs what would have been refused; please [report](https://github.com/csakaszamok/p9m/issues) such a line. Known cases:
 
@@ -98,7 +124,7 @@ Until now Traefik and Sablier mounted the host's Docker socket, which is root on
 
 **The new `docker-compose.yml` is needed**: download it as above, then `docker compose pull && docker compose up -d`. If `.env` sets `P9M_VERSION`, it must name that release or a later one (or `0.21`, `latest`) before you use the new file: an older image has no filter in it, `docker-filter` would not start, and Traefik and Sablier wait for it. Nothing changes in `.env`, and no sandbox is recreated; Traefik and Sablier are recreated once (apps are unreachable for a few seconds).
 
-With the old file everything works as before, without the protection: Purgatorium warns in its log at each start, and `check-host.sh` lists it.
+With the old file everything works as before (until 0.24.x), without the protection: Purgatorium warns in its log at each start, and `check-host.sh` lists it.
 
 ## To the longer stop of the inner Docker
 

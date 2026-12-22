@@ -1,6 +1,7 @@
 import { writeFileAtomic } from '../atomicWrite'
 import { writeSandboxFileAtomic } from '../sandboxFs'
 import { sandboxDir } from '../sandboxPaths'
+import { WEB_READS } from '../webUser'
 import { backupState, deletedFile, deletedSandboxes, STATE_FILE, type BackupState, type DeletedSandbox } from './state'
 
 // A sandbox's backup.json and the list of deleted sandboxes whose backups are kept, written: the executor's alone (state.ts reads it)
@@ -8,7 +9,7 @@ import { backupState, deletedFile, deletedSandboxes, STATE_FILE, type BackupStat
 function write(name: string, state: BackupState): void {
   const dir = sandboxDir(name)
   if (!dir) throw new Error(`Sandbox not found: ${name}`)
-  writeSandboxFileAtomic(dir, STATE_FILE, JSON.stringify(state, null, 2), 0o600)
+  writeSandboxFileAtomic(dir, STATE_FILE, JSON.stringify(state, null, 2), WEB_READS)
 }
 
 /** The first one, when backups are turned on. */

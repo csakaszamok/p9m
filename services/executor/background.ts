@@ -1,8 +1,8 @@
 import { recoverBackups } from '../backup/run'
-import { moveExecutorData } from './data'
 import { startBackupScheduler } from '../backup/scheduler'
 import { KVM_UNCHECKED, runtimeAllowed } from '../allowedRuntimes'
-import { dockerRulesWarning, leftoverDindWarning } from '../dockerWarnings'
+import { ownMountSource } from '../docker'
+import { dockerRulesWarning, leftoverDindWarning, mountRootWarnings } from '../dockerWarnings'
 import { startDiskSampler } from '../diskSampler'
 import { migrateEgress } from '../egress/migration'
 import { hostInfo } from '../hostInfo'
@@ -66,12 +66,7 @@ function sayRuntime(): void {
  * them sandboxes an earlier Purgatorium had stopped for a backup are let go, and started again once migrated; only then
  * new backups, since until then one could be taken for such a one.
  */
-export function startExecutorBackground(o: { egressReady: Promise<unknown>; copyData?: boolean }): void {
-  // Its files from before it had a folder of its own, copied there before anything reads them: here only with an old
-  // docker-compose.yml (in the web's process); p9m-executor has them from the one-shot p9m-executor-data
-  if (o.copyData !== false) {
-    try { moveExecutorData() } catch (err) { console.error(`[executor] ${err instanceof Error ? err.message : err}: the backup state may be missing until it is fixed`) }
-  }
+export function startExecutorBackground(o: { egressReady: Promise<unknown> }): void {
   startUsageSampler(10_000)
   startDiskSampler()
   // A docker-compose.yml from before docker-filter: Traefik (on the internet) and Sablier, or Purgatorium itself, still
@@ -79,6 +74,8 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown>; copy
   void projectContainers().then(containers => { for (const warning of [directSocketWarning(containers), ownSocketWarning(containers)]) if (warning) console.warn(warning) })
   // The filter is told to let everything through
   { const rules = dockerRulesWarning(process.env); if (rules) console.warn(rules) }
+  // A root for host mounts that opens the sandboxes' folder or Purgatorium's own
+  void mountRootWarnings(process.env, ownMountSource).then(warnings => { for (const w of warnings) console.warn(w) })
   // Sandboxes made with the removed dind runtime keep running, privileged: name them
   { const left = leftoverDindWarning(leftoverDindSandboxes()); if (left) console.warn(left) }
   sayRuntime()

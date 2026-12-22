@@ -1,5 +1,6 @@
 import { dockerode } from './dockerClient'
 import { selfContainerId } from './selfContainer'
+import { helperCommand } from './helperCommands'
 
 let free: { bytes: number; at: number } | null = null
 
@@ -9,8 +10,9 @@ export async function dockerDiskFree(): Promise<number | null> {
   try {
     const docker = dockerode()
     const self = await docker.getContainer(selfContainerId()).inspect()
+    const { entrypoint, cmd } = helperCommand('disk-free')
     const c = await docker.createContainer({
-      Image: self.Image, Entrypoint: ['sh', '-c', 'df -Pk /d | tail -1'], Cmd: [], NetworkDisabled: true,
+      Image: self.Image, Entrypoint: entrypoint!, Cmd: cmd, NetworkDisabled: true,
       Volumes: { '/d': {} }, Labels: { 'p9m.helper': 'disk-free' },
     })
     try {

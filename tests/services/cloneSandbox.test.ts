@@ -1,8 +1,9 @@
 import { fakeWeb } from '../helpers/fakeWeb'
 import { describe, it, expect, vi } from 'vitest'
 import { CLONE_IMAGE } from '../../services/dockerFilter/p9mRules'
+import { isHelperCommand, isHelperEnv, isHelperTarget, SYS_ADMIN_PROFILE } from '../../services/helperCommands'
 // @ts-expect-error a plain .mjs script
-import { unpackScript, packArgs, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, reportFailure, egressForCopy, egressForPack, copyOwner } from '../../scripts/clone-sandbox.mjs'
+import { unpackScript, packArgs, seccompProblem, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, reportFailure, egressForCopy, egressForPack, copyOwner } from '../../scripts/clone-sandbox.mjs'
 import { forCopy, parseState } from '../../services/egress/state'
 
 // Running the script against a volume is covered by tests/clone-sandbox.sh (e2e)
@@ -35,6 +36,17 @@ describe('the tar that saves a volume', () => {
     expect(args).toContain(CLONE_IMAGE)
   })
 
+  it('with the seccomp profile that takes mount and namespaces from SYS_ADMIN, and no other security option', () => {
+    const args: string[] = packArgs('p9m-a_docker_data', [])
+    expect(args.filter((_, i) => args[i - 1] === '--security-opt')).toEqual([`seccomp=${SYS_ADMIN_PROFILE}`])
+  })
+
+  it('not on a Docker without seccomp, or one that does not say', () => {
+    for (const ok of ['["name=apparmor","name=seccomp,profile=builtin"]\n', '["name=seccomp,profile=unconfined"]']) expect(seccompProblem(ok)).toBeNull()
+    for (const none of ['["name=apparmor"]', '[]', 'null\n']) expect(seccompProblem(none)).toBe("This host's Docker has no seccomp: a copy would run with rights Purgatorium does not give it (docs: Security)")
+    expect(seccompProblem('')).toContain('did not say')
+  })
+
   it('leaves out the secrets of docker_data, and a VM disk\'s apt cache, /var/tmp and journal', () => {
     expect(volumeExcludes('docker_data')).toEqual(SECRETS_IN_DOCKER_DATA)
     expect(volumeExcludes('sandbox_var')).toEqual(['./cache/apt/*', './tmp/*', './log/journal/*'])
@@ -44,6 +56,31 @@ describe('the tar that saves a volume', () => {
   it("a copy of a qemu sandbox is refused by a server whose image for it differs, with the existing message", () => {
     expect(imageProblem('foxglove-qemu:1', 'foxglove-dind:1')).toBe('the copy is of image foxglove-qemu:1, this server makes foxglove-dind:1: bring both servers to the same Purgatorium version')
     expect(imageProblem('foxglove-qemu:1', 'foxglove-qemu:1')).toBeNull()
+  })
+})
+
+// docker-filter knows the script's two commands on its own (services/helperCommands.ts): the script cannot load it
+describe('what docker-filter lets the clone helper run', () => {
+  const clone = (cmd: string[]) => isHelperCommand('clone', { entrypoint: null, cmd })
+  const packed = (exclude: string[]): string[] => { const args: string[] = packArgs('p9m-a_docker_data', exclude); return args.slice(args.indexOf(CLONE_IMAGE) + 1) }
+
+  it('the script\'s own pack and unpack', () => {
+    for (const suffix of ['docker_data', 'sandbox_var', 'system_var', 'sandbox_opt']) expect(clone(packed(volumeExcludes(suffix))), suffix).toBe(true)
+    expect(clone(['sh', '-c', unpackScript()])).toBe(true)
+  })
+  it('with its volume where it puts it, and no environment', () => {
+    const args: string[] = packArgs('p9m-a_docker_data', [])
+    expect(args.filter((_, i) => args[i - 1] === '-v')).toEqual(['p9m-a_docker_data:/data:ro'])
+    expect(isHelperTarget('clone', '/data')).toBe(true)
+    expect(args).not.toContain('-e')
+    expect(isHelperEnv('clone', false, ['PATH=/data/bin'])).toBe(false)
+  })
+  it('nothing else', () => {
+    for (const cmd of [
+      [], ['sh', '-c', 'id'], ['sh', '-c', `${unpackScript()}; id`], ['sh', '-c', unpackScript(), 'x'], [...packed([]), '/etc'], packed(['/etc']), packed(['./../x']),
+      packed([]).map(w => (w === '/data' ? '/' : w)), ['tar', '--to-command=sh', ...packed([]).slice(1)], packed([]).filter(w => w !== '--sparse'),
+    ]) expect(clone(cmd), cmd.join(' ')).toBe(false)
+    expect(isHelperCommand('clone', { entrypoint: ['sh'], cmd: packed([]) })).toBe(false)
   })
 })
 

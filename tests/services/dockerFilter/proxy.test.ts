@@ -268,6 +268,12 @@ describe('docker filter: its sockets', () => {
     expect(await check(f.traefik, f.sablier)).toBe(0)
     expect(await check(f.traefik, sock('nobody'))).toBe(1)
     expect(await check()).toBe(1)
+    // The web's socket, which an old docker-compose.yml still asks about: this filter has none, and without its health
+    // Traefik, Sablier and the web (which says what to do) would not be started
+    const webs = '/run/docker-filter/p9m/docker.sock'
+    expect(await check(f.traefik, f.sablier, webs)).toBe(0)
+    expect(await check(sock('nobody'), webs)).toBe(1)
+    expect(await check(webs)).toBe(1)
     expect(docker.seen).toEqual([])
     expect(f.lines).toEqual([])
   })
@@ -307,15 +313,17 @@ describe('docker filter: its code', () => {
   it('imports only Node\'s standard library and its own files (it runs beside the Docker socket)', () => {
     const dir = path.join(__dirname, '..', '..', '..', 'services', 'dockerFilter')
     const files = fs.readdirSync(dir)
-    expect(files.sort()).toEqual(['check.cjs', 'listeners.ts', 'main.ts', 'p9mHost.ts', 'p9mProxy.ts', 'p9mRules.ts', 'proxy.ts', 'rules.ts'])
+    expect(files.sort()).toEqual(['check.cjs', 'images.ts', 'listeners.ts', 'main.ts', 'p9mHost.ts', 'p9mProxy.ts', 'p9mRules.ts', 'proxy.ts', 'rules.ts'])
     for (const file of files) {
       const imports = [...fs.readFileSync(path.join(dir, file), 'utf8').matchAll(/from '([^']+)'|import\('([^']+)'\)|require\('([^']+)'\)/g)].map(m => m[1] ?? m[2] ?? m[3])
-      for (const from of imports) expect(from, `${file} imports ${from}`).toMatch(/^(node:[a-z/_]+|\.\/(rules|proxy|p9mRules|p9mProxy|p9mHost|listeners)|\.\.\/egress\/image|\.\.\/helperImage)$/)
+      for (const from of imports) expect(from, `${file} imports ${from}`).toMatch(/^(node:[a-z/_]+|\.\/(rules|proxy|p9mRules|p9mProxy|p9mHost|listeners|images)|\.\.\/egress\/image|\.\.\/helperImage|\.\.\/helperCommands)$/)
     }
     // The gateway's image name, read by the rules: it imports nothing
     const image = fs.readFileSync(path.join(dir, '..', 'egress', 'image.ts'), 'utf8')
     expect(image).not.toMatch(/\bimport\b|\brequire\(/)
     // The helpers' image name, read by the rules (the one helper given the host's id ranges): it imports nothing either
     expect(fs.readFileSync(path.join(dir, '..', 'helperImage.ts'), 'utf8')).not.toMatch(/\bimport\b|\brequire\(/)
+    // Their commands: nor does it
+    expect(fs.readFileSync(path.join(dir, '..', 'helperCommands.ts'), 'utf8')).not.toMatch(/\bimport\b|\brequire\(/)
   })
 })

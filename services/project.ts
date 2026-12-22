@@ -2,6 +2,7 @@ import fs from 'fs'
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { HELPER_IMAGE } from './helperImage'
+import { helperCommand } from './helperCommands'
 
 const execFileAsync = promisify(execFile)
 
@@ -33,7 +34,7 @@ export function volumeExcludes(volume: string): string[] {
 export function exportVolume(volume: string, destFile: string, exclude: string[] = []): Promise<void> {
   return new Promise((resolve, reject) => {
     const out = fs.createWriteStream(destFile)
-    const proc = spawn('docker', ['run', '--rm', '--label', 'p9m.helper=export', '-v', `${volume}:/data:ro`, HELPER_IMAGE, 'tar', 'czf', '-', ...exclude.map(e => `--exclude=${e}`), '-C', '/data', '.'])
+    const proc = spawn('docker', ['run', '--rm', '--label', 'p9m.helper=export', '-v', `${volume}:/data:ro`, HELPER_IMAGE, ...helperCommand('export', exclude).cmd])
     let stderr = ''
     proc.stderr.on('data', d => { stderr += d })
     proc.stdout.pipe(out)
@@ -72,5 +73,5 @@ export async function removeProjectContainers(project: string): Promise<void> {
  * event. A throwaway container emits start/die and makes Traefik re-read.
  */
 export async function nudgeTraefik(): Promise<void> {
-  await execFileAsync('docker', ['run', '--rm', '--label', 'p9m.helper=nudge', '--network', 'none', HELPER_IMAGE, 'true'])
+  await execFileAsync('docker', ['run', '--rm', '--label', 'p9m.helper=nudge', '--network', 'none', HELPER_IMAGE, ...helperCommand('nudge').cmd])
 }

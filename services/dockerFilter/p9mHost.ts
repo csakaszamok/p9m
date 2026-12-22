@@ -7,7 +7,9 @@
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
+import { runtimeImages } from './images'
 import { containerIsOurs, hostPath, type Host, type Labels } from './p9mRules'
+import { SYS_ADMIN_PROFILE } from '../helperCommands'
 
 export type DockerAnswer = { status: number; body: unknown }
 
@@ -63,6 +65,11 @@ export function backupFolderOf(raw: string | undefined): string | null {
   return m ? hostPath(m[1]) : null
 }
 
+/** The filter's own copy of the SYS_ADMIN helpers' seccomp profile, without its spaces; null when it cannot be read */
+export function sysAdminProfile(file = SYS_ADMIN_PROFILE): string | null {
+  try { return JSON.stringify(JSON.parse(fs.readFileSync(file, 'utf8'))) } catch { return null }
+}
+
 const USUAL_RUNTIME_BINARIES = ['/usr/bin/sysbox-runc', '/usr/bin/containerd-shim-kata-v2', '/usr/local/bin/containerd-shim-kata-v2']
 
 export interface HostOptions {
@@ -107,7 +114,7 @@ export function dockerHost(o: HostOptions): Host {
     const project = labelsOf(isObj(info.Config) ? info.Config.Labels : null)[PROJECT]
     if (answer.status !== 200 || !project) throw new Error('docker-filter cannot tell its own compose project')
     const mounts = Array.isArray(info.Mounts) ? info.Mounts.filter(isObj) : []
-    return { project, mounts }
+    return { project, mounts, image: typeof info.Image === 'string' ? info.Image : '' }
   }, Infinity)
 
   /** The host's path of a mount of a container of the own stack. */
@@ -116,17 +123,18 @@ export function dockerHost(o: HostOptions): Host {
     return found && typeof found.Source === 'string' ? hostPath(found.Source) : null
   }
 
-  const listContainersOf = async (project: string): Promise<Labels[]> => {
+  type Listed = { id: string; labels: Labels; image: string }
+  const listContainersOf = async (project: string): Promise<Listed[]> => {
     const filters = encodeURIComponent(JSON.stringify({ label: [`${PROJECT}=${project}`] }))
     const answer = await get(`/containers/json?all=true&filters=${filters}`)
     if (answer.status !== 200 || !Array.isArray(answer.body)) throw new Error('docker-filter cannot list containers')
-    return answer.body.filter(isObj).map(c => labelsOf(c.Labels))
+    return answer.body.filter(isObj).map(c => ({ id: String(c.Id ?? ''), labels: labelsOf(c.Labels), image: String(c.Image ?? '') }))
   }
   // LIST_KEEP_MS: kept from when it was asked; a failed list is not kept
   const listKeep = o.listKeep ?? LIST_KEEP_MS
   const now = o.now ?? Date.now
-  const lists = new Map<string, { at: number; list: Promise<Labels[]> }>()
-  const containersOf = (project: string): Promise<Labels[]> => {
+  const lists = new Map<string, { at: number; list: Promise<Listed[]> }>()
+  const containersOf = (project: string): Promise<Listed[]> => {
     const at = now()
     for (const [key, e] of lists) if (at - e.at >= listKeep) lists.delete(key)
     const hit = lists.get(project)
@@ -151,6 +159,14 @@ export function dockerHost(o: HostOptions): Host {
     return owners.some(owner => owner.isDirectory() && isSandbox(path.join(mount, owner.name, name)))
   }
 
+  /** A container of the own stack, by its service; null: none. Throws when Docker does not say. */
+  const serviceContainer = async (service: string): Promise<Obj | null> => {
+    const filters = encodeURIComponent(JSON.stringify({ label: [`${PROJECT}=${(await own()).project}`, `com.docker.compose.service=${service}`] }))
+    const list = await get(`/containers/json?all=true&filters=${filters}`)
+    if (list.status !== 200 || !Array.isArray(list.body)) throw new Error('docker-filter cannot list containers')
+    return list.body.filter(isObj)[0] ?? null
+  }
+
   const prefix = `${o.env.SANDBOX_PREFIX ?? 'p9m'}-`
 
   const host: Host = {
@@ -172,28 +188,45 @@ export function dockerHost(o: HostOptions): Host {
     mountRoots: mountRootsOf(o.env.HOST_MOUNT_ROOTS),
     backupFolder: backupFolderOf(o.env.BACKUP_REPOSITORY),
     backupSshDir: () => cached('backup', async () => {
-      // The executor has ./backup; p9m itself with the docker-compose.yml of before the executor
-      for (const service of ['p9m-executor', 'p9m']) {
-        const filters = encodeURIComponent(JSON.stringify({ label: [`${PROJECT}=${(await own()).project}`, `com.docker.compose.service=${service}`] }))
-        const list = await get(`/containers/json?all=true&filters=${filters}`)
-        const first = Array.isArray(list.body) ? list.body.filter(isObj)[0] : undefined
-        const mounts = first && Array.isArray(first.Mounts) ? first.Mounts.filter(isObj) : []
-        const backup = mountSource(mounts, '/app/backup')
-        if (backup) return `${backup}/ssh`
-      }
-      return null
+      // Of all services only the executor has ./backup. A failed list is not kept as "none": every backup over sftp
+      // would be refused meanwhile
+      const first = await serviceContainer('p9m-executor')
+      const mounts = first && Array.isArray(first.Mounts) ? first.Mounts.filter(isObj) : []
+      const backup = mountSource(mounts, '/app/backup')
+      return backup ? `${backup}/ssh` : null
     }),
     runtimeBinaries: () => cached('runtimes', async () => {
       const info = await get('/info')
+      // Not kept as "the usual places only": a runtime installed elsewhere would be refused meanwhile
+      if (info.status !== 200) throw new Error('docker-filter cannot read the runtimes')
       const runtimes = isObj(info.body) && isObj(info.body.Runtimes) ? Object.values(info.body.Runtimes).filter(isObj) : []
       const reported = runtimes.map(r => hostPath(r.path)).filter((p): p is string => p !== null)
       return [...new Set([...reported, ...USUAL_RUNTIME_BINARIES])]
     }),
     subnetPool: o.env.SANDBOX_SUBNET_POOL || '10.213.0.0/16',
+    ownImageId: async () => (await own()).image,
+    executorImageId: () => cached('executor image', async () => {
+      const id = (await serviceContainer('p9m-executor'))?.ImageID
+      return typeof id === 'string' ? id : null
+    }),
+    runtimeImages: runtimeImages(),
+    sysAdminProfile: sysAdminProfile(),
+    async projectImages(project) {
+      const images: string[] = []
+      for (const { id, image } of await containersOf(project)) {
+        if (!image.startsWith('sha256:')) { images.push(image); continue }
+        // Docker lists the image's id once its tag is another image's: the container itself still has the name
+        const answer = await get(`/containers/${encodeURIComponent(id)}/json`)
+        if (answer.status === 404) continue
+        if (answer.status !== 200 || !isObj(answer.body)) throw new Error('docker-filter cannot read a container')
+        if (isObj(answer.body.Config) && typeof answer.body.Config.Image === 'string') images.push(answer.body.Config.Image)
+      }
+      return images
+    },
     async isSandboxProject(project) {
       if (!SANDBOX_NAME.test(project) || project === (await own()).project) return false
       // A project that holds anything foreign is not a sandbox, whatever it is called
-      for (const labels of await containersOf(project)) if (!await containerIsOurs(labels, host)) return false
+      for (const { labels } of await containersOf(project)) if (!await containerIsOurs(labels, host)) return false
       // Its folder; or, for what a broken-off create or delete left behind without one, its name
       return hasFolder(project) || project.startsWith(prefix)
     },

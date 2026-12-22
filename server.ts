@@ -1,3 +1,5 @@
+// First, before any other module runs: an old docker-compose.yml stops the web here
+import "./services/executor/required";
 import { appsDomain } from "./services/domains";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { startAudit } from "./services/audit";
@@ -42,18 +44,19 @@ import { runWithAuditContext } from "./services/audit/context";
 import { requestAddress } from "./services/clientIp";
 // From the base image (ghcr.io/csakaszamok/rododentron): the API routes as MCP tools
 import { createMcpHandler } from "./mcp-core";
-import { startExecutorBackground } from "./services/executor/background";
 import { resumeScans } from "./services/registryScans";
 import { notifySecret } from "./services/notifySecret";
 import { resourceDefaults } from "./services/resources";
 import { subnetPool } from "./services/subnetPool";
 import { startScriptSocket } from "./services/scriptSocket";
-import { initExecutor, executor, serverWarnings } from "./services/executor/index";
+import { certsUnreadable, unusable } from "./services/webData";
+import { sandboxesDir } from "./services/sandboxPaths";
+import { initExecutor, executor } from "./services/executor/index";
 import { startExecutorDrain } from "./services/executor/drain";
 
-// Which executor: the p9m-executor container's socket, or with an old docker-compose.yml this process (loudly).
-// Settled before anything else: a call made meanwhile waits for it. No executor at all: exit, the container restarts.
-const executorKind = initExecutor().catch(err => { console.error("[executor]", err instanceof Error ? err.message : err); process.exit(1); });
+// The executor: the p9m-executor container's socket. Asked before anything else: a call made meanwhile waits for it.
+// No answer for two minutes: exit, the container restarts.
+const executorFound = initExecutor().catch(err => { console.error("[executor]", err instanceof Error ? err.message : err); process.exit(1); });
 
 // Supports both old-style handler.ts (handle(req,res)) and
 // new-style METHOD.ts (default(req: Request): Promise<Response>)
@@ -223,6 +226,13 @@ if (configErrors.length) {
   for (const e of configErrors) console.error(`FATAL: ${e}`);
   console.error("FATAL: refusing to start — fix the settings above in .env, then docker compose up -d.");
   process.exit(1);
+}
+// What it writes and reads, tried before anything needs it (WEB_USER: without root, one closed folder stops it)
+const closed = [...unusable({ write: ["/app/data", process.env.TRAEFIK_DYNAMIC_DIR ?? "/app/traefik-dynamic"], read: [sandboxesDir()] }), ...certsUnreadable()];
+if (closed.length) {
+  const root = process.getuid?.() === 0;
+  for (const c of closed) console.error(`${root ? "WARNING" : "FATAL"}: ${c}`);
+  if (!root) process.exit(1);
 }
 console.log(`[tls] HTTPS ${syncTlsConfig()} (certs/tls.crt + certs/tls.key)`);
 // The registry mounts the certificate and the healthcheck waits for it, so on a
@@ -401,20 +411,9 @@ setInterval(() => { if (egressActive() && !pingRound) pingRound = pingSyncAll().
 // Entries allowed for an hour, when it is over: their addresses wait again
 setInterval(() => { if (egressActive()) void expireEntries(); }, 20_000).unref();
 for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => { try { flushSeen(); } finally { process.exit(0); } });
-void executorKind.then(kind => {
-  if (kind === "socket") {
-    // Its events, in this log too (the Audit page, AUDIT_SYSLOG); its background work is its own. Each new start of it
-    // (an executor restarted alone) is told the ranges and the firewall's status again: its background work waits for them
-    startExecutorDrain(executor(), { onBoot: async () => { await egressReady; await announceToExecutor(); } });
-    return;
-  }
-  // An old docker-compose.yml: the executor's own work here, as before: samplers, the registry's clean-up, the
-  // migrations (once the firewall has its answer) and backups
-  const say = () => { for (const w of serverWarnings()) console.warn(w); };
-  say();
-  setInterval(say, 3_600_000).unref();
-  startExecutorBackground({ egressReady });
-});
+// The executor's events, in this log too (the Audit page, AUDIT_SYSLOG); its background work is its own. Each new start of
+// it (an executor restarted alone) is told the ranges and the firewall's status again: its background work waits for them
+void executorFound.then(() => startExecutorDrain(executor(), { onBoot: async () => { await egressReady; await announceToExecutor(); } }));
 // The audit log opens at once: it needs nothing the migrations touch
 startAudit();
 for (const warning of [...insecureConfigWarnings(process.env), ...hostMountWarnings(process.env), ...auditWarnings(process.env)]) console.warn(warning);

@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { HELPER_IMAGE } from './helperImage'
+import { helperCommand } from './helperCommands'
 
 const run = promisify(execFile)
 
@@ -36,7 +37,8 @@ export async function sysboxVersion(): Promise<Version | null> {
     const path = runtimes['sysbox-runc']?.path
     if (path === undefined) return null
     const binary = path.startsWith('/') ? path : `/usr/bin/${path}`
-    const { stdout } = await run('docker', ['run', '--rm', '--label', 'p9m.helper=sysbox-version', '--network', 'none', '-v', `${binary}:/sysbox-runc:ro`, '--entrypoint', '/sysbox-runc', HELPER_IMAGE, '--version'], { timeout: 120_000 })
+    const { entrypoint, cmd } = helperCommand('sysbox-version')
+    const { stdout } = await run('docker', ['run', '--rm', '--label', 'p9m.helper=sysbox-version', '--network', 'none', '-v', `${binary}:/sysbox-runc:ro`, '--entrypoint', ...entrypoint!, HELPER_IMAGE, ...cmd], { timeout: 120_000 })
     const version = parseSysboxVersion(stdout)
     if (version && sysboxNewEnough(version)) known = version
     return version
