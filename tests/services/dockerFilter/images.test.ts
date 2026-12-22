@@ -41,6 +41,18 @@ describe('the images of the runtimes', () => {
       expect(said.mock.calls).toEqual([[expect.stringMatching(/^\[docker-filter\] .*broken\.yaml/)]])
     } finally { said.mockRestore(); fs.rmSync(dir, { recursive: true, force: true }) }
   })
+  it('a runtime of the admin\'s own beside the shipped ones, as docs/runtimes-templates.md mounts them: its image too', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-runtimes-'))
+    try {
+      fs.cpSync('runtimes', dir, { recursive: true })
+      fs.writeFileSync(path.join(dir, 'mine.yaml'), 'docker_compose:\n  services:\n    sandbox:\n      image: registry.example.com/team/sandbox:1.0-sysbox\n')
+      const images = runtimeImages(dir)
+      expect(images).toEqual([...RUNTIMES, 'registry.example.com/team/sandbox:1.0-sysbox'].sort())
+      expect(sandboxImageAllowed('registry.example.com/team/sandbox:1.1-sysbox', images)).toBe(true)
+      expect(sandboxImageAllowed('registry.example.com/team/sandbox:1.1-sysbox', RUNTIMES)).toBe(false)
+      expect(pullAllowed('registry.example.com/team/sandbox', '1.0-sysbox', images)).toBe(true)
+    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  })
   it('no folder: none', () => { expect(runtimeImages('/no/such/folder')).toEqual([]) })
 })
 

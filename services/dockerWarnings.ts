@@ -25,9 +25,10 @@ export async function mountRootWarnings(env: NodeJS.ProcessEnv, ownMount: (desti
   const data = executorData && path.posix.dirname(executorData)
   const places: [string | null, string][] = [
     [sandboxes, "every sandbox's files and keys"], [data, "Purgatorium's own data"], [data && path.posix.dirname(data), "Purgatorium's .env with its secrets"],
+    [executorData, "the executor's own files (its log, copies and exports of sandboxes)"],
   ]
   return roots.flatMap(root => {
-    const opens = places.filter(([place]) => place && underRoot(place, [root])).map(([, what]) => what)
+    const opens = places.filter(([place]) => place && underRoot(place, [root]) && !(place === executorData && data && underRoot(data, [root]))).map(([, what]) => what)
     return opens.length ? [`[security] WARNING: HOST_MOUNT_ROOTS: ${root} holds ${opens.join(', ')}: mounted whole into a sandbox, it gives them to the sandbox's owner. Name narrower folders.`] : []
   })
 }

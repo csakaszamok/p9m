@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  helperCommand, isHelperCommand, isHelperEnv, isHelperTarget, isRepository, resticEnvRefused, SSH_TARGET, emptyScript, DROP_DEVICES, EXTRACT_SCRIPT, BACKUP_EXCLUDES, RESTIC_COMMANDS, type HelperCommand,
+  helperCommand, isHelperCommand, isHelperEnv, isHelperTarget, isRepository, resticEnvRefused, SSH_TARGET, emptyScript, DROP_DEVICES, EXTRACT_SCRIPT, BACKUP_EXCLUDES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED, type HelperCommand,
 } from '../../services/helperCommands'
 import { HOLD_FILE } from '../../services/hold'
 import { LOCK_FILE } from '../../services/lock'
@@ -162,6 +162,12 @@ describe('the environment', () => {
       'AWS_SHARED_CREDENTIALS_FILE', 'AWS_CONFIG_FILE', 'GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'SSH_SK_HELPER', 'SSH_PKCS11_HELPER', 'OPENSSL_CONF']) {
       expect(resticEnvRefused(n), n).toBe(true)
       for (const e of [`${n}=x`, n, `${n}=`]) expect(isHelperEnv('restic', false, ['B2_ACCOUNT_ID=x', e]), e).toBe(false)
+    }
+  })
+  it('the names it may not get are the ones the docs give an admin', () => {
+    for (const file of ['docs/backups.md', 'docs/upgrading.md']) {
+      const text = fs.readFileSync(file, 'utf8')
+      for (const n of RESTIC_ENV_REFUSED) expect(text, file).toContain(`\`${n}\``)
     }
   })
   it('its repository: the forms restic.ts sends, and no other', () => {

@@ -130,7 +130,7 @@ pass "p9m stopped and started again, $n times in all, $lines lines in its log"
 written=$(sudo find data -type f -newermt "$started")
 [ -z "$written" ] || fail "written in data/ although p9m refused to start: $written"
 pass "nothing in data/ was written"
-[ "$(containers)" = "$before" ] || { echo "before:"; echo "$before"; echo "now:"; containers; old logs --no-color --no-log-prefix --since "$since" sablier 2>/dev/null | grep -F "$FULL" | tail -10; fail "the running sandbox's containers changed"; }
+[ "$(containers)" = "$before" ] || { echo "before:"; echo "$before"; echo "now:"; containers; old logs --no-color --no-log-prefix --since "$since" sablier 2>/dev/null | grep -F "$FULL" | tail -10 || true; fail "the running sandbox's containers changed"; }
 pass "the sandbox runs on in its session, its containers untouched"
 
 # ── check-host.sh ────────────────────────────────────────────────────────────

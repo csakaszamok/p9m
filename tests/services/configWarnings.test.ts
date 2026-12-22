@@ -153,6 +153,10 @@ describe('mountRootWarnings: a root that holds the sandboxes or Purgatorium itse
     expect(data).toContain('Purgatorium\'s own data')
     expect(data).not.toContain('.env')
     expect(await warn('/opt/p9m,/opt/p9m/data')).toHaveLength(2)
+    const [executor] = await warn('/opt/p9m/data/executor')
+    expect(executor).toContain('HOST_MOUNT_ROOTS: /opt/p9m/data/executor ')
+    expect(executor).toContain('the executor\'s own files')
+    expect(executor).not.toContain('Purgatorium\'s own data')
   })
   it('HOST_SANDBOXES_DIR says where the sandboxes are', async () => {
     expect((await warn('/big', { HOST_SANDBOXES_DIR: '/big/sandboxes/' }))[0]).toContain('every sandbox\'s files and keys')
