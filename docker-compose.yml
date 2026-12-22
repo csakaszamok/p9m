@@ -194,10 +194,12 @@ services:
     logging: *logging
     healthcheck:
       test: ["CMD-SHELL", "test -f /app/data/registry-auth.crt && test -f /app/data/registry-notify.secret"]
-      interval: 2s
+      # Each check is a docker exec: every 10 s is enough once it is up. In the start_period Docker 25 and newer checks every
+      # 5 s by itself; a start_interval here would make an older compose refuse the whole file
+      interval: 10s
       timeout: 2s
-      retries: 30
-      start_period: 5s
+      retries: 6
+      start_period: 60s
 
   # One-shot, on every up, before p9m: data/ (without data/executor and data/login), dynamic/ and the scripts' socket folder
   # belong to WEB_USER, only what is not so yet, both ways. Without root the web may not be able to read certs/: it gets a copy of
@@ -324,10 +326,11 @@ services:
     healthcheck:
       # Plain node: its socket takes a connection
       test: ["CMD", "node", "services/dockerFilter/check.cjs", "/run/p9m-executor/executor.sock"]
-      interval: 2s
+      # As p9m's
+      interval: 10s
       timeout: 2s
-      retries: 60
-      start_period: 5s
+      retries: 12
+      start_period: 120s
     depends_on:
       docker-filter:
         condition: service_healthy

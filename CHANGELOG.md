@@ -10,6 +10,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 - **A sandbox in deep sleep is its owner's, also with a `$` in their address.** It was listed with each `$` doubled: its owner was refused it until it woke, and a user whose address has `$$` in that place could reach it, its Docker keys too.
 - **A new sandbox is never taken for the deleted one's owner's.** Two addresses that differ only in a character like `+` (`ann+x@…`, `ann_x@…`) share a folder: when one deleted a sandbox and the other made one of the same name, its private apps let in the first one, not the second, until `p9m` was restarted. Since 0.24.0.
 
+### Changed
+
+- **`p9m` and `p9m-executor` are checked every 10 seconds instead of every 2**, which takes some of the constant load off Docker. After an update the page can take a few seconds longer to answer (longer still on a Docker older than 25). In the new `docker-compose.yml`.
+
 ### Fixed
 
 - **The admin's Overview shows the whole server's CPU and memory again**, beside what the sandboxes use. Since 0.24.0 it showed the sandboxes' only: `p9m-executor` measured the server, and `p9m` looked for the figure in its own process.
