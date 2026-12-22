@@ -145,7 +145,7 @@ describe.skipIf(!root || process.platform !== 'linux')('letWebRead', () => {
       vi.restoreAllMocks()
       expect(said).toHaveLength(1)
       expect(said[0]).toMatch(/p9m-a\/ssh-key/)
-      expect(said[0]).toMatch(/others on the host may read/)
+      expect(said[0]).toMatch(/p9m and others on the host may read/)
       expect(said[0]).toMatch(why)
       expect(said[0]).not.toMatch(/may not be able to read them/)
       expect(mode(`${box()}/lock.json`)).toBe(0o640)
@@ -158,7 +158,7 @@ describe.skipIf(!root || process.platform !== 'linux')('letWebRead', () => {
     vi.spyOn(fs, 'fchmodSync').mockImplementation(no); vi.spyOn(fs, 'fchownSync').mockImplementation(no)
     const said: string[] = []
     letWebReadAll(top, s => said.push(s))
-    expect(said.map(s => /others on the host may read/.test(s) ? 'key' : 'folder').sort()).toEqual(['folder', 'key'])
+    expect(said.map(s => /p9m and others on the host may read/.test(s) ? 'key' : 'folder').sort()).toEqual(['folder', 'key'])
   })
 
   it('a second time changes nothing', () => {

@@ -114,7 +114,7 @@ const text = (err: unknown) => err instanceof Error ? err.message : String(err)
 
 /** files: the keys in a sandbox's folder that could not be closed. also: what else went wrong there */
 export class KeysOpenError extends Error {
-  constructor(readonly files: string[], readonly why: string, public also?: unknown) { super(`others on the host may read its private keys (${files.join(', ')}): ${why}`) }
+  constructor(readonly files: string[], readonly why: string, public also?: unknown) { super(`p9m and others on the host may read its private keys (${files.join(', ')}): ${why}`) }
 }
 
 /** Each of them, also when another cannot be closed; null when all are */
@@ -176,5 +176,5 @@ export function letWebReadAll(sandboxesDir: string, log: (s: string) => void = s
     for (const dir of folders(owner)) attempt(dir, () => letWebRead(dir))
   }
   if (failed.length) log(`[executor] ${failed.length} of the sandboxes' folders could not be given to the web's group ${WEB_GID} (${some(failed)}: ${why}): the web may not be able to read them. Fix their owner or mode on the host, then docker compose up -d`)
-  if (keys.length) log(`[executor] ${keys.length} private keys in the sandboxes' folders could not be closed (${some(keys)}: ${whyKeys}): others on the host may read them. Set their mode to 600 on the host; on a file system without modes, let no one else reach the folder`)
+  if (keys.length) log(`[executor] ${keys.length} private keys in the sandboxes' folders could not be closed (${some(keys)}: ${whyKeys}): p9m and others on the host may read them. Set their mode to 600 on the host; on a file system without modes, let no one else reach the folder`)
 }

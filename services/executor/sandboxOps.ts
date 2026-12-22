@@ -534,7 +534,7 @@ export const sandboxOps = {
       const composePath = `${dirOf(name)}/docker-compose.yml`
       // Locked, and it does not run: it stays so. A settings change takes its container away for a moment: wait for that
       if (lockOf(name)) return { result: startUnderWay(composePath) ? 'in_progress' : 'locked' }
-      const owner = live?.owner ?? /^\s*p9m\.owner:\s*["']?([^"'\s]+)["']?\s*$/m.exec(fs.readFileSync(composePath, 'utf8'))?.[1] ?? 'admin'
+      const owner = live?.owner ?? ownerOfCompose(fs.readFileSync(composePath, 'utf8'))
       const { reserveWake } = await import('../quota')
       const reserved = await reserveWake(owner, name, live ? live.status : 'deep_sleep')
       if (!reserved.ok) return { result: 'limit', refusal: reserved.refusal }

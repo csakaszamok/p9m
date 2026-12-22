@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { writeFileAtomic } from '../atomicWrite'
+import { writeFileDurable } from '../atomicWrite'
 import { executorFile } from '../dataPaths'
 import { readSandboxFileIfAny, writeSandboxFile } from '../sandboxFs'
 import { listSandboxDirs, sandboxParent } from '../sandboxPaths'
@@ -46,25 +46,43 @@ export function writeAuthorizedKeys(name: string, ownerKeys: string[], usersDir 
  * Once, at the first start of a release that reads the owner as they are: before 0.26 a sandbox of a$b was taken for one
  * of a$$b, as its file has it, and that user's keys went into it. So the owner's lines go; the sandbox's own stay. The
  * keys of its owner come with the next change of their list (they are the login service's: none are here to put in).
+ * Noted before each one, not after: taken out a second time, the keys its owner has added since would go.
  */
 export function rewriteDollarOwners(): void {
   const done = executorFile('dollar-owners.json')
+  const why = (err: unknown) => err instanceof Error ? err.message : String(err)
+  const note = (left: string[]) => writeFileDurable(done, JSON.stringify({ left }))
   let left: string[] | null = null // null: never done
-  try { left = (JSON.parse(fs.readFileSync(done, 'utf8')) as { left: string[] }).left } catch { /* the first time */ }
+  try {
+    const was = (JSON.parse(fs.readFileSync(done, 'utf8')) as { left?: unknown } | null)?.left
+    if (!Array.isArray(was)) throw new Error('no list in it')
+    left = was as string[]
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn(`[executor] ${done} cannot be read (${why(err)}): SSH keys of sandboxes whose owner's address has a $ are left as they are. If this was never done here, another user's may be among them: delete that file, then docker compose up -d`)
+      return
+    }
+  }
+  const todo = left?.length === 0 ? [] : listSandboxDirs().map(({ name, dir }) => ({ name, usersDir: path.dirname(dir) }))
+    .filter(({ name, usersDir }) => (!left || left.includes(name)) && whichSandbox(name, usersDir)?.owner.includes('$$') && sandboxHasSsh(name, usersDir))
   const failed: string[] = []
-  for (const { name, dir } of left?.length === 0 ? [] : listSandboxDirs()) {
-    const usersDir = path.dirname(dir)
-    if ((left && !left.includes(name)) || !whichSandbox(name, usersDir)?.owner.includes('$$') || !sandboxHasSsh(name, usersDir)) continue
+  for (const [i, { name, usersDir }] of todo.entries()) {
+    const others = [...failed, ...todo.slice(i + 1).map(t => t.name)]
+    try { note(others) } catch (err) {
+      console.warn(`[executor] ${name}: another user's SSH keys may still open it (a $ in its owner's address). They are left there, as ${done} could not be written; tried again at the next start: ${why(err)}`)
+      failed.push(name)
+      continue
+    }
     try {
       writeAuthorizedKeys(name, [], usersDir)
       console.log(`[executor] ${name}: its owner's SSH keys were taken out once (a $ in the owner's address: another user's may have been among them). They come back when the owner adds or deletes a key on the SSH keys page`)
     } catch (err) {
       failed.push(name)
-      console.warn(`[executor] ${name}: another user's SSH keys may still open it (a $ in its owner's address), tried again at the next start: ${err instanceof Error ? err.message : err}`)
+      console.warn(`[executor] ${name}: another user's SSH keys may still open it (a $ in its owner's address), tried again at the next start: ${why(err)}`)
     }
   }
-  if (left && left.length === failed.length) return
-  try { writeFileAtomic(done, JSON.stringify({ left: failed })) } catch (err) { console.warn(`[executor] ${done} could not be written: ${err instanceof Error ? err.message : err}`) }
+  if (left?.length === 0) return
+  try { note(failed) } catch (err) { console.warn(`[executor] ${done} could not be written: ${why(err)}`) }
 }
 
 /** The sandbox's own key pair (for users who have none): the public half goes into authorized_keys, after the rest. */

@@ -88,6 +88,7 @@ describe('the operations', () => {
       const write = vi.spyOn(fs, 'writeFileSync').mockImplementation((f, ...a) => { if (f === file) throw new Error('EIO'); return real(f, ...a) })
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       rewriteDollarOwners()
+      rewriteDollarOwners() // fails at the next one too
       expect(warn.mock.calls.join()).toMatch(/p9m-d.*EIO/)
       write.mockRestore(); warn.mockRestore()
       rewriteDollarOwners()
@@ -101,6 +102,30 @@ describe('the operations', () => {
       expect(after).toContain(' mine\n')
       rewriteDollarOwners()
       expect(fs.readFileSync(file, 'utf8')).toBe(after)
+      // A record that is there and cannot be used is not the first time
+      const done = path.join(root, 'exec', 'dollar-owners.json')
+      const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      for (const damaged of ['', '{"left":[', '{}', '{"left":"p9m-d"}', 'null']) {
+        fs.writeFileSync(done, damaged)
+        said.mockClear()
+        rewriteDollarOwners()
+        expect(fs.readFileSync(file, 'utf8'), damaged).toBe(after)
+        expect(fs.readFileSync(done, 'utf8')).toBe(damaged)
+        expect(said.mock.calls.join(), damaged).toMatch(/dollar-owners\.json.*left as they are/)
+      }
+      fs.rmSync(done)
+      fs.mkdirSync(done) // EISDIR to who reads it, and nothing can be put in its place
+      rewriteDollarOwners()
+      expect(fs.readFileSync(file, 'utf8')).toBe(after)
+      fs.rmdirSync(done)
+      // The first time, but it cannot be noted: every start would take them out again
+      const rename = vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error('ENOSPC') })
+      said.mockClear()
+      rewriteDollarOwners()
+      rename.mockRestore()
+      expect(fs.readFileSync(file, 'utf8')).toBe(after)
+      expect(said.mock.calls.join()).toMatch(/p9m-d.*ENOSPC/)
+      said.mockRestore()
     } finally { fs.rmSync(path.join(root, 'sb', 'al__ice'), { recursive: true, force: true }); forgetSandboxDir(); vi.mocked(console.log).mockRestore() }
   })
   it('sandbox.createGeneratedKey: after the keys there are, and it stays when they are written again', async () => {
