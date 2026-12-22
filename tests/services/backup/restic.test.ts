@@ -15,6 +15,7 @@ vi.mock('../../../services/docker', () => ({
 import { restic, ResticError, RESTIC_IMAGE, type Exec, type ExecResult } from '../../../services/backup/restic'
 import { forgetSandboxDir, sandboxesDir } from '../../../services/sandboxPaths'
 import type { BackupConfig } from '../../../services/backup/config'
+import { isHelperCommand } from '../../../services/helperCommands'
 // @ts-expect-error a plain script, without types
 import { unpackScript } from '../../../scripts/clone-sandbox.mjs'
 
@@ -31,11 +32,16 @@ const SUMMARY = JSON.stringify({ message_type: 'summary', data_added: 9000, data
 type Answer = Partial<ExecResult> | undefined | void
 type Call = { args: string[]; env?: Record<string, string> }
 
+/** What docker-filter would refuse of all these tests run: nothing (looked at after each test, since restic.ts may catch) */
+let refused: string[][] = []
+const passesFilter = (args: string[]) => isHelperCommand('restic', { entrypoint: isShell(args) ? values(args, '--entrypoint') : null, cmd: command(args) })
+
 /** A docker that records every call; what `answer` leaves out is a success that prints nothing. */
 function fake(answer: (args: string[]) => Answer | Promise<Answer> = () => undefined) {
   const calls: Call[] = []
   const exec: Exec = async (args, env) => {
     calls.push({ args, env })
+    if (args[0] === 'run' && !passesFilter(args)) refused.push(command(args))
     // Docker's answer for plain volumes, unless the test gives its own
     const plain = args[0] === 'volume' && args[1] === 'inspect' ? JSON.stringify(args.slice(2).map(Name => ({ Name, Options: null }))) : ''
     return { code: 0, stdout: plain, stderr: '', ...await answer(args) }
@@ -57,6 +63,7 @@ const backupOf = (over: object = {}) => ({ sandbox: 'p9m-shop', backupId: 'id1',
 const backedUp = (args: string[]): Answer => isRestic(args, 'backup') ? { stdout: SUMMARY } : undefined
 
 beforeEach(() => {
+  refused = []
   fs.mkdirSync(path.join(sandboxesDir(), 'a@b.c', 'p9m-shop'), { recursive: true })
 })
 afterEach(() => {
@@ -64,6 +71,7 @@ afterEach(() => {
   fs.rmSync(sandboxesDir(), { recursive: true, force: true })
   forgetSandboxDir()
   fs.rmSync(REMEMBERED, { recursive: true, force: true })
+  expect(refused).toEqual([])
 })
 
 describe('every call', () => {

@@ -405,6 +405,20 @@ describe('p9m socket: calls and headers', () => {
     expect(f.logs).toEqual([])
   })
 
+  it('a helper with another command: refused, reported or passed, as the mode says; its words are never in the log', async () => {
+    const body = JSON.stringify({ Image: 'x', Labels: { 'p9m.helper': 'nudge' }, Cmd: ['secret-word'] })
+    for (const [mode, status, line] of [['enforce', 403, 'refused p9m POST /containers/create: helper: Cmd'], ['report', 200, 'would refuse p9m POST /containers/create: helper: Cmd'], ['off', 200, null]] as const) {
+      const docker = await fakeDocker()
+      const f = await filter(docker, mode)
+      const res = await call(f.at, 'POST', '/containers/create', body)
+      expect(res.status, mode).toBe(status)
+      expect(docker.seen.map(s => s.body), mode).toEqual(status === 200 ? [body] : [])
+      if (line) expect(f.logs).toContain(line)
+      else expect(f.logs).toEqual([])
+      expect(f.logs.join() + (status === 403 ? res.body : '')).not.toContain('secret-word')
+    }
+  })
+
   it('modeOf: anything but report and off is enforce', () => {
     expect([modeOf(undefined), modeOf(''), modeOf('enforce'), modeOf('OFF'), modeOf('report'), modeOf('off')]).toEqual(['enforce', 'enforce', 'enforce', 'enforce', 'report', 'off'])
   })

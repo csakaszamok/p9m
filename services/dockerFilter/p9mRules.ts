@@ -11,6 +11,7 @@
  */
 import { DROPPED_READ, EGRESS_IMAGE, gatewayCommand } from '../egress/image'
 import { HELPER_IMAGE } from '../helperImage'
+import { isHelperCommand, RESTIC_ENV_REFUSED } from '../helperCommands'
 
 export { DROPPED_READ, gatewayCommand }
 
@@ -367,6 +368,22 @@ async function allowedBind(source: unknown, readOnly: boolean, host: Host, at: s
   throw new Refused('bind', at)
 }
 
+/** A list of words as Docker's CLI and API clients send it; none when not set. A single text is refused: ours send none */
+function wordsOf(v: unknown, at: string): string[] {
+  if (v === null || v === undefined) return []
+  if (!Array.isArray(v) || v.some(w => typeof w !== 'string')) throw new Refused('helper', at)
+  return v as string[]
+}
+
+/** A helper runs its kind's command and nothing else (services/helperCommands.ts) */
+function checkHelper(helper: string, body: Obj): void {
+  if (!isHelperCommand(helper, { entrypoint: wordsOf(body.Entrypoint, 'Cmd'), cmd: wordsOf(body.Cmd, 'Cmd') })) throw new Refused('helper', 'Cmd')
+  // Docker runs a health check in the container too
+  if (!isEmpty(body.Healthcheck)) throw new Refused('helper', 'Healthcheck')
+  // Its other names are the storage's credentials (storage.env): any
+  if (helper === 'restic' && wordsOf(body.Env, 'Env').some(e => (RESTIC_ENV_REFUSED as readonly string[]).includes(e.split('=')[0]))) throw new Refused('helper', 'Env')
+}
+
 /**
  * A container Purgatorium asks for. Returns what goes to Docker: the same request, without the fields that were empty
  * and not listed. Throws Refused.
@@ -457,7 +474,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
     },
   }
 
-  return read(body, {
+  const kept = await read(body, {
     Hostname: any, Domainname: any, User: any, AttachStdin: any, AttachStdout: any, AttachStderr: any, Tty: any,
     OpenStdin: any, StdinOnce: any, Env: any, Cmd: any, Entrypoint: any, Image: any, WorkingDir: any, Labels: any,
     StopSignal: any, StopTimeout: any, Healthcheck: any, NetworkDisabled: any, ExposedPorts: any, Shell: any,
@@ -467,6 +484,12 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
     HostConfig: object(hostSpec),
     NetworkingConfig: object({ EndpointsConfig: endpoints(host, null) }),
   }, '')
+  if (helper !== null) {
+    checkHelper(helper, body)
+    // An empty list is not "none": Docker would run the command's first word instead of the image's entrypoint
+    if (isEmpty(kept.Entrypoint)) delete kept.Entrypoint
+  }
+  return kept
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

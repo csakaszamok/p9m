@@ -78,7 +78,7 @@ p9m_refused() { # p9m_refused <what> <METHOD> <path> [json body]
 }
 HELPER_IMAGE=ghcr.io/csakaszamok/alpine:3.22
 # helper <HostConfig as json> [more top-level fields, with a leading comma]: the create body of a helper container
-helper() { printf '{"Image":"%s","Cmd":["true"],"Labels":{"p9m.helper":"probe"},"HostConfig":%s%s}' "$HELPER_IMAGE" "$1" "${2:-}"; }
+helper() { printf '{"Image":"%s","Cmd":["true"],"Labels":{"p9m.helper":"nudge"},"HostConfig":%s%s}' "$HELPER_IMAGE" "$1" "${2:-}"; }
 refused() { # refused <client> <METHOD> <path> <what>
   local out; out=$(via "$1" "$2" "$3")
   [ "$(status_of "$out")" = 403 ] && pass "$1: $4 is refused" || fail "$1: $4 was not refused: ${out:0:300}"
@@ -166,6 +166,8 @@ p9m_refused "another container's volumes" POST /containers/create "$(helper "{\"
 p9m_refused "the executor's own volumes" POST /containers/create "$(helper "{\"VolumesFrom\":[\"$executor_id\"]}")"
 p9m_refused "a second spelling of HostConfig" POST /containers/create "$(helper '{}' ',"hostconfig":{"Privileged":true}')"
 p9m_refused "a field the rules do not know" POST /containers/create "$(helper '{"NoSuchField":"x"}')"
+p9m_refused "a helper with another command" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"id\"],\"Labels\":{\"p9m.helper\":\"nudge\"}}"
+p9m_refused "a helper of an unknown kind" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"],\"Labels\":{\"p9m.helper\":\"probe\"}}"
 p9m_refused "a container that is nobody's" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"]}"
 p9m_refused "a container in Purgatorium's own project" POST /containers/create \
   "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"],\"Labels\":{\"com.docker.compose.project\":\"$project\"}}"

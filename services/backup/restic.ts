@@ -5,14 +5,14 @@ import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { writeFileAtomic } from '../atomicWrite'
 import { ownMountSource, resolveHostSandboxesDir } from '../docker'
-import { HOLD_FILE } from '../hold'
-import { LOCK_FILE } from '../lock'
+import { BACKUP_EXCLUDES, BACKUP_ID, BACKUP_TAG, DROP_DEVICES, RESTIC_WAIT, SNAPSHOT_ID, VOLUME_SUFFIX, emptyScript } from '../helperCommands'
 import { sandboxDir, sandboxesDir } from '../sandboxPaths'
 import { SYSTEM_FOLDER } from '../executor/systemBase'
 import type { BackupConfig } from './config'
 
 /**
- * Running restic, in a short-lived container of its own: the only file that knows its flags. A backup holds /data: the
+ * Running restic, in a short-lived container of its own. Only this file knows its flags, and services/helperCommands.ts,
+ * which holds what docker-filter lets it run: a command added or changed here goes there too. A backup holds /data: the
  * sandbox's volumes as /data/<suffix> (docker_data, sandbox_srv, …) and its directory as /data/_config. Its --host is
  * the sandbox's backup id, so restic compares it with the same sandbox's earlier one.
  */
@@ -62,34 +62,14 @@ const CACHE = 'p9m-restic-cache'
 const REMOTE = /^(s3|sftp|rest|b2|azure|gs|swift):/
 const HOST_FOLDER = /^(?:local:)?(\/.*|[A-Za-z]:[\\/].*)$/
 const SSH_DIR = '/app/backup/ssh'
-// Another command may hold the repository for a moment (forget, prune)
-const WAIT = ['--retry-lock', '2m']
 // restic itself goes on trying for 15 minutes
 const READY_TIMEOUT = 5 * 60_000
 const FORGET_TIMEOUT = 30_000
 const MAX_STDOUT = 16 * 1024 * 1024
 const STOP = ['stop', '-t', '20']
 const MAX_FILE = 1024 * 1024
-/** A project teleported into the sandbox keeps its secrets here: never backed up, emptied or loaded */
-const SECRETS = '/data/docker_data/volumes/claude_secrets'
-// A VM sandbox's apt cache, /var/tmp and journal (its sandbox_var volume): rebuilt or not needed, often large. Their
-// contents only: the folders stay (journald keeps a journal only in a /var/log/journal that is there)
-const VM_CACHES = ['sandbox_var', 'system_var'].flatMap(v => [`/data/${v}/cache/apt/*`, `/data/${v}/tmp/*`, `/data/${v}/log/journal/*`])
 
 const UNREACHABLE = /unable to open (config file|repository)|returned error, retrying|dial tcp|no such host|no route to host|connection (refused|reset|timed out)|i\/o timeout|TLS handshake|bind source path does not exist/i
-
-/** As in clone-sandbox.mjs: of the devices, untrusted, only 0:0 stay (the overlay whiteouts a Docker's data needs). */
-const DROP_DEVICES = `find /data \\( -type b -o -type c \\) -exec sh -c 'for f; do [ "$(stat -c %t:%T "$f")" = 0:0 ] || rm -f "$f"; done' _ {} +`
-
-/** Empties the volume at /data/<suffix>. No link in it is followed: find and rm do not. */
-function emptyScript(suffix: string): string {
-  const all = (dir: string, but = '') => `find ${dir} -mindepth 1 -maxdepth 1 ${but}-exec rm -rf {} +`
-  const dir = `/data/${suffix}`
-  if (suffix !== 'docker_data') return all(dir)
-  const volumes = `${dir}/volumes`
-  return `[ -d ${volumes} ] && [ ! -L ${volumes} ] || rm -f ${volumes}; ${all(dir, '! -name volumes ')}; ` +
-    `[ ! -d ${volumes} ] || ${all(volumes, '! -name claude_secrets ')}`
-}
 
 const docker: Exec = (args, env) => new Promise((resolve, reject) => {
   const proc = spawn('docker', args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -126,16 +106,15 @@ function lastWords(stderr: string): string {
   }).filter(Boolean).slice(-5).join('\n')
 }
 
-// These reach a command line: never an option, a pattern, `latest`, or the empty --host that means everyone's
+// These reach a command line; docker-filter checks them there again (isHelperCommand)
 function valid(what: string, value: string, shape: RegExp): string {
   if (!shape.test(value)) throw new ResticError('other', `Not a ${what}: ${JSON.stringify(value)}`)
   return value
 }
-const snapshotId = (id: string) => valid('backup', id, /^[0-9a-f]{64}$/)
-const hostId = (id: string) => valid('backup id', id, /^[A-Za-z0-9][A-Za-z0-9-]*$/)
-const suffixId = (s: string) => valid('volume suffix', s, /^[A-Za-z0-9][A-Za-z0-9_.-]*$/)
-// restic splits a tag at a comma: an owner's could become one of ours
-const tagOf = (tag: string) => valid('tag', tag, /^[^,]+$/)
+const snapshotId = (id: string) => valid('backup', id, SNAPSHOT_ID)
+const hostId = (id: string) => valid('backup id', id, BACKUP_ID)
+const suffixId = (s: string) => valid('volume suffix', s, VOLUME_SUFFIX)
+const tagOf = (tag: string) => valid('tag', tag, BACKUP_TAG)
 
 /**
  * The repositories that were reached or made: one of these that is gone (a disk not mounted, an emptied bucket) is not
@@ -254,7 +233,7 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
     if (r.code !== 11 || signal?.aborted) return r
     await runOnce(['unlock'], [], signal)
     if (signal?.aborted) return r
-    return runOnce([command[0], ...WAIT, ...command.slice(1)], args, signal)
+    return runOnce([command[0], ...RESTIC_WAIT, ...command.slice(1)], args, signal)
   }
 
   /** A shell script over volumes: without the credentials or a network, since their data is untrusted. */
@@ -324,7 +303,7 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
       for (const v of volumes) if (!v.startsWith(`${sandbox}_`)) throw new ResticError('other', `Not a volume of ${sandbox}: ${v}`)
       // The upper folders are backed up as their volumes: not a second time with the directory
       const command = ['backup', '--json', '--quiet', '--host', hostId(backupId), ...tags.flatMap(t => ['--tag', tagOf(t)]),
-        '--exclude', SECRETS, ...VM_CACHES.flatMap(c => ['--exclude', c]), '--exclude', '/data/_config/ssh-host-keys', '--exclude', `/data/_config/${HOLD_FILE}`, '--exclude', `/data/_config/${LOCK_FILE}`, '--exclude', `/data/_config/${SYSTEM_FOLDER}`, '/data']
+        ...BACKUP_EXCLUDES.flatMap(e => ['--exclude', e]), '/data']
       const overlays = await volumesExist(volumes)
       const mounts: string[] = []
       for (const v of volumes) mounts.push(...await mountOf(sandbox, v, suffixId(v.slice(sandbox.length + 1)), overlays.has(v), true))

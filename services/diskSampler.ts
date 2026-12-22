@@ -3,6 +3,9 @@ import { measureBinds } from './dataVolumes'
 import { holdOf } from './hold'
 import { lineSplitter } from './logLines'
 import { diskDefault, layersByProject, save, store } from './diskUsage'
+import { helperCommand } from './helperCommands'
+
+export { DU_COMMAND } from './helperCommands'
 
 // Measuring the sandboxes' disk use (diskUsage.ts keeps and shows it): the executor's alone
 
@@ -71,10 +74,6 @@ export async function measureOnce(deps: {
   if (changed) save()
 }
 
-/** Allocated blocks, not file sizes: the qemu runtime's inner Docker disk is one sparse file as large as the limit, mostly
- * holes. One line per volume (`<KiB>\t/d/<volume>`) */
-export const DU_COMMAND = 'nice -n 19 du -sk /d/*'
-
 /**
  * `du` of every volume of the sandbox's compose project (whatever its runtime: docker_data, /opt, /root, /home, /srv;
  * sysbox-vm's /etc, /usr, /var: their upper folders when they are overlays) in one short-lived container of our own image (no pull, no network); each under its
@@ -98,10 +97,11 @@ export async function measureVolumes(name: string): Promise<Record<string, numbe
     }
   }
   const self = await docker.getContainer(selfContainerId()).inspect()
+  const { entrypoint, cmd } = helperCommand('disk-usage')
   const container = await docker.createContainer({
     Image: self.Image,
-    Entrypoint: ['sh', '-c', DU_COMMAND],
-    Cmd: [],
+    Entrypoint: entrypoint!,
+    Cmd: cmd,
     NetworkDisabled: true,
     HostConfig: { Binds: measureBinds(volumes, uppers), AutoRemove: false },
     Labels: { 'p9m.helper': 'disk-usage' },

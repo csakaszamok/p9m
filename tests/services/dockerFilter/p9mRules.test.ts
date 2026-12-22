@@ -7,6 +7,10 @@ import {
 } from '../../../services/dockerFilter/p9mRules'
 import { EGRESS_IMAGE } from '../../../services/egress/image'
 import { RESTIC_IMAGE as RESTIC_IMAGE_USED } from '../../../services/backup/restic'
+import { helperCommand, emptyScript, DROP_DEVICES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED } from '../../../services/helperCommands'
+import { VM_VAR_CACHES } from '../../../services/project'
+// @ts-expect-error a plain .mjs script
+import { packArgs } from '../../../scripts/clone-sandbox.mjs'
 
 const SANDBOX = 'p9m-X'
 const SANDBOX_LABELS: Labels = { 'com.docker.compose.project': SANDBOX, 'com.docker.compose.project.working_dir': `/opt/sandboxes/admin/${SANDBOX}`, 'com.docker.compose.service': 'sandbox' }
@@ -46,6 +50,10 @@ const sandbox = (hostConfig: Record<string, unknown> = {}, more: Record<string, 
   ({ Image: 'ghcr.io/csakaszamok/foxglove:0.13.3-sysbox', Labels: SANDBOX_LABELS, HostConfig: { Runtime: 'sysbox-runc', ...hostConfig }, ...more })
 const helper = (kind: string, hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) =>
   ({ Image: 'ghcr.io/csakaszamok/alpine:3.22', Labels: { 'p9m.helper': kind }, HostConfig: hostConfig, ...more })
+/** A command as the create body has it */
+const runs = ({ entrypoint, cmd }: { entrypoint: string[] | null; cmd: string[] }) => ({ Entrypoint: entrypoint, Cmd: cmd })
+const SNAPSHOTS = { Entrypoint: null, Cmd: ['snapshots', '--json'] }
+const CLONE_PACK = { Entrypoint: null, Cmd: (packArgs('v', []) as string[]).slice((packArgs('v', []) as string[]).indexOf('debian:13-slim') + 1) }
 
 async function refusal(run: Promise<unknown>): Promise<string> {
   try { await run } catch (err) { if (err instanceof Refused) return `${err.rule}: ${err.field}`; throw err }
@@ -76,9 +84,22 @@ function restored(body: Record<string, unknown>): Record<string, unknown> {
   if (image.startsWith('ghcr.io/csakaszamok/restic:')) { image = RESTIC_IMAGE; labels['p9m.helper'] = 'restic' }
   // Recorded before these helpers had a label of their own
   if (!names.length && image === 'debian:13-slim') labels['p9m.helper'] = 'clone'
-  if (!names.length && image === 'ghcr.io/csakaszamok/alpine:3.22') labels['p9m.helper'] = 'probe'
+  // Which helper it was shows in what it got, and the recording has only how many words its command had: the kind's real
+  // command is put in (of restic's and clone's many, one)
+  const hc = (body.HostConfig ?? {}) as { Binds?: string[] | null; Mounts?: unknown[]; Devices?: unknown[] }
+  const count = Number(/^\[(\d+)\]$/.exec(String(body.Cmd))?.[1] ?? 0)
+  let command: Record<string, unknown> | null = null
+  if (labels['p9m.helper'] === 'restic') command = body.Entrypoint ? { Entrypoint: ['sh'], Cmd: ['-ec', DROP_DEVICES] } : SNAPSHOTS
+  else if (labels['p9m.helper'] === 'clone') command = CLONE_PACK
+  else if (labels['p9m.helper'] !== undefined || (!names.length && image === 'ghcr.io/csakaszamok/alpine:3.22')) {
+    const kind = image.startsWith('sha256:') ? (hc.Devices ? 'kvm-probe' : hc.Binds ? 'disk-usage' : 'disk-free')
+      : body.Entrypoint ? (hc.Mounts ? 'kata-version' : 'sysbox-version') : count === 1 ? 'nudge' : count === 3 ? 'mount-options' : 'export'
+    labels['p9m.helper'] = kind
+    command = runs(helperCommand(kind, kind === 'export' ? VM_VAR_CACHES.slice(0, count - 6) : []))
+    expect((command.Cmd as string[]).length, `the words of ${kind}`).toBe(count)
+  }
   const words = (v: unknown) => (typeof v === 'string' && /^\[\d+\]$/.test(v) ? ['x'] : v)
-  return { ...body, Image: image, Labels: labels, Env: words(body.Env), Cmd: words(body.Cmd), Entrypoint: words(body.Entrypoint) }
+  return { ...body, Image: image, Labels: labels, Env: words(body.Env), Cmd: words(body.Cmd), Entrypoint: words(body.Entrypoint), ...command }
 }
 
 const unset = (v: unknown) => v === null || v === undefined || v === '' || v === 0 || v === false || (Array.isArray(v) && !v.length) || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v as object).length)
@@ -244,6 +265,43 @@ describe('p9m rules: a container that reaches the host is refused', () => {
   })
 })
 
+describe('p9m rules: a helper runs its own command and no other', () => {
+  const host = fakeHost()
+  const restic = (more: Record<string, unknown>) => ({ ...helper('restic', {}, { ...SNAPSHOTS, ...more }), Image: RESTIC_IMAGE })
+
+  it('its own passes', async () => {
+    for (const kind of ['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'nudge', 'kvm-probe', 'export'] as const) await checkCreate(helper(kind, {}, runs(helperCommand(kind))), host)
+    await checkCreate(helper('system-base', {}, runs(helperCommand('system-base', ['165536', '165536', 'etc']))), host)
+    await checkCreate(restic({ Entrypoint: ['sh'], Cmd: ['-ec', emptyScript('docker_data')] }), host)
+  })
+  it('another command, none, or an unknown kind is refused', async () => {
+    for (const body of [
+      helper('nudge', {}, { Cmd: ['sh', '-c', 'id'] }), helper('nudge'), helper('nudge', {}, { Cmd: 'true' }), helper('nudge', {}, { Cmd: [1] }),
+      helper('nudge', {}, { Entrypoint: ['sh'], Cmd: ['true'] }), helper('nudge', {}, { Entrypoint: 'sh', Cmd: ['true'] }), helper('probe', {}, { Cmd: ['true'] }), helper('disk-usage', {}, runs(helperCommand('disk-free'))),
+      restic({ Cmd: ['mount', '/x'] }), restic({ Cmd: ['snapshots', '--json', '-o', 'sftp.command=sh'] }), restic({ Entrypoint: ['sh'], Cmd: ['-ec', 'id'] }),
+    ]) expect(await refusal(checkCreate(body, host)), JSON.stringify(body)).toBe('helper: Cmd')
+  })
+  it('nor by a health check, which Docker runs in it too', async () => {
+    expect(await refusal(checkCreate(helper('nudge', {}, { Cmd: ['true'], Healthcheck: { Test: ['CMD-SHELL', 'id'] } }), host))).toBe('helper: Healthcheck')
+  })
+  it('no entrypoint as an empty list: left out, so the image\'s own runs and not the first word', async () => {
+    expect(await checkCreate(restic({ Entrypoint: [] }), host)).not.toHaveProperty('Entrypoint')
+    // A sandbox's container keeps what compose sent
+    expect(await checkCreate(sandbox({}, { Entrypoint: [] }), host)).toHaveProperty('Entrypoint', [])
+  })
+  it('restic\'s environment names no program to run', async () => {
+    for (const name of RESTIC_ENV_REFUSED) for (const Env of [[`${name}=sh -c id`], ['RESTIC_PASSWORD=x', name]]) expect(await refusal(checkCreate(restic({ Env }), host))).toBe('helper: Env')
+    for (const Env of ['RESTIC_PASSWORD_COMMAND=id', [1], { a: 1 }]) expect(await refusal(checkCreate(restic({ Env }), host))).toBe('helper: Env')
+  })
+  it('the credentials of any storage (storage.env) pass', async () => {
+    const Env = ['B2_ACCOUNT_ID', 'AZURE_ACCOUNT_KEY', 'GOOGLE_PROJECT_ID', 'OS_PASSWORD', 'AWS_SECRET_ACCESS_KEY', 'RESTIC_PASSWORD', 'RESTIC_REPOSITORY', 'RESTIC_CACHE_DIR'].map(n => `${n}=x=y`)
+    expect((await checkCreate(restic({ Env }), host)).Env).toEqual(Env)
+  })
+  it('restic\'s list holds no command that mounts, updates or serves', () => {
+    for (const c of ['mount', 'self-update', 'serve', 'key', 'copy', 'migrate', 'generate']) expect(RESTIC_COMMANDS).not.toContain(c)
+  })
+})
+
 describe('p9m rules: what a sandbox and a helper do get', () => {
   const host = fakeHost()
 
@@ -258,8 +316,8 @@ describe('p9m rules: what a sandbox and a helper do get', () => {
   })
 
   it('SYS_ADMIN for the backup and clone helpers, on their own images', async () => {
-    await checkCreate({ ...helper('restic', { CapAdd: ['CAP_SYS_ADMIN'] }), Image: RESTIC_IMAGE }, host)
-    await checkCreate({ ...helper('clone', { CapAdd: ['SYS_ADMIN'] }), Image: 'debian:13-slim' }, host)
+    await checkCreate({ ...helper('restic', { CapAdd: ['CAP_SYS_ADMIN'] }, SNAPSHOTS), Image: RESTIC_IMAGE }, host)
+    await checkCreate({ ...helper('clone', { CapAdd: ['SYS_ADMIN'] }, CLONE_PACK), Image: 'debian:13-slim' }, host)
   })
 
   it('the listed host folders', async () => {
@@ -268,11 +326,11 @@ describe('p9m rules: what a sandbox and a helper do get', () => {
       { Type: 'bind', Source: '/srv/backups', Target: '/repo' },
       { Type: 'bind', Source: '/srv/p9m/backup/ssh', Target: '/root/.ssh', ReadOnly: true },
       { Type: 'bind', Source: '/srv/p9m/opt/sandboxes/admin/p9m-X', Target: '/data/_config', ReadOnly: true },
-    ] }), host)
-    await checkCreate(helper('probe', { Binds: ['/usr/bin/sysbox-runc:/sysbox-runc:ro'] }), host)
+    ] }, SNAPSHOTS), host)
+    await checkCreate(helper('sysbox-version', { Binds: ['/usr/bin/sysbox-runc:/sysbox-runc:ro'] }, runs(helperCommand('sysbox-version'))), host)
     // Sysbox's id range (services/executor/systemBase.ts)
-    await checkCreate(helper('subid', { Mounts: [{ Type: 'bind', Source: '/etc/subuid', Target: '/subuid', ReadOnly: true }, { Type: 'bind', Source: '/etc/subgid', Target: '/subgid', ReadOnly: true }] }), host)
-    await checkCreate(helper('probe', { Mounts: [{ Type: 'bind', Source: '/usr/local/bin/containerd-shim-kata-v2', Target: '/kata-shim', ReadOnly: true }] }), host)
+    await checkCreate(helper('subid', { Mounts: [{ Type: 'bind', Source: '/etc/subuid', Target: '/subuid', ReadOnly: true }, { Type: 'bind', Source: '/etc/subgid', Target: '/subgid', ReadOnly: true }] }, runs(helperCommand('subid'))), host)
+    await checkCreate(helper('kata-version', { Mounts: [{ Type: 'bind', Source: '/usr/local/bin/containerd-shim-kata-v2', Target: '/kata-shim', ReadOnly: true }] }, runs(helperCommand('kata-version'))), host)
   })
 
   it('a Windows drive path of Docker Desktop', async () => {
@@ -604,7 +662,7 @@ describe('p9m rules: the egress gateway', () => {
 
   it('sysctls: IP forwarding off and IPv6 off, on any container; nothing else', async () => {
     expect((await checkCreate(sandbox({ Sysctls: SYSCTLS }), host)).HostConfig).toMatchObject({ Sysctls: SYSCTLS })
-    await checkCreate(helper('probe', { Sysctls: { 'net.ipv4.ip_forward': '0' } }), host)
+    await checkCreate(helper('nudge', { Sysctls: { 'net.ipv4.ip_forward': '0' } }, runs(helperCommand('nudge'))), host)
     await checkCreate(sandbox({ Sysctls: { 'net.ipv6.conf.all.disable_ipv6': '1' } }), host)
     expect(await refusal(checkCreate(sandbox({ Sysctls: { 'net.ipv4.ip_forward': '1' } }), host))).toBe('sysctl: HostConfig.Sysctls.net.ipv4.ip_forward')
     expect(await refusal(checkCreate(sandbox({ Sysctls: { 'net.ipv6.conf.all.disable_ipv6': '0' } }), host))).toBe('sysctl: HostConfig.Sysctls.net.ipv6.conf.all.disable_ipv6')
