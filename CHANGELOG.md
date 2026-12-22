@@ -21,6 +21,7 @@ Upgrading from 0.24: read [Upgrading](docs/upgrading.md#to-0250-the-web-service-
 ### Fixed
 
 - **Host folders can be mounted again.** Since 0.24.0 the executor looked for the folder in its own container, which has none of the host's, and refused every one.
+- **A sandbox no longer counts as started with a part of it left down.** When Docker's list left out one of the containers just made, that one was not started and nothing said so. `docker compose` now starts the whole sandbox then, or gives the error.
 
 ## [0.24.2] - 2026-12-22
 

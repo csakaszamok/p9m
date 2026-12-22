@@ -114,18 +114,18 @@ const parsed = (text: string): unknown => { try { return JSON.parse(text) } catc
 
 async function upInParallel(composePath: string, pull: 'always' | 'missing' | 'never', sh: ComposeShell): Promise<void> {
   const file = `docker compose -f "${composePath}"`
+  // A file that `config` refuses is an error, meant so: `up` would refuse it too
   const deps = startDependencies(parsed(await sh.out(`${file} config --format json`)))
   if (!deps) return sh.run(`${file} up -d --pull ${pull}`)
   await sh.run(`${file} up --no-start --pull ${pull}`)
   const ids = containersByService(await sh.out(`${file} ps -a --format json`))
+  // A service the list leaves out would stay down unnoticed: compose starts what is there, or says what is wrong
+  if ([...deps.keys()].some(s => !ids.has(s))) return sh.run(`${file} up -d --pull ${pull}`)
   const started = new Map<string, Promise<void>>()
   const start = (service: string): Promise<void> => {
     let p = started.get(service)
     if (!p) {
-      p = Promise.all((deps.get(service) ?? []).map(start)).then(async () => {
-        const of = ids.get(service)
-        if (of?.length) await sh.run(`docker start ${of.join(' ')}`)
-      })
+      p = Promise.all((deps.get(service) ?? []).map(start)).then(() => sh.run(`docker start ${ids.get(service)!.join(' ')}`))
       started.set(service, p)
     }
     return p
