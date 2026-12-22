@@ -199,6 +199,8 @@ async function loadList() {
   try {
     sandboxes = (await api('/sandboxes')).map(onLocalClock)
     listLoaded = true
+    // A sandbox that is gone has nothing left to save
+    for (const name of portsDraft.keys()) if (!sandboxes.some(s => s.name === name)) portsDraft.delete(name)
     void egressNotices(sandboxes)
     // Listed while still being created (creating): its stopwatch runs on until the create answers
     for (const s of sandboxes) if (s.status !== 'creating') pending.delete(s.name)
@@ -280,17 +282,23 @@ const dockerOf = name => sandboxes.find(s => s.name === name)?.docker !== false
 // A VM sandbox's Ports editor (GET/PUT /sandboxes/:name/ports). What is typed and not saved yet is kept as a draft, so
 // a refresh of the details (which renders the panel anew) does not lose it
 const portsDraft = new Map()
+const portsLoaded = new Map() // sandbox → its ports as last read or saved: a draft equal to them is none
 const portRows = form => [...form.querySelectorAll('[data-ports-row]')].map(tr => Object.fromEntries(['port', 'name', 'type', 'access', 'allow'].map(k => [k, tr.querySelector(`[name=${k}]`).value])))
 async function loadPorts(name) {
   const box = $('[data-panel] [data-ports]')
   if (!box) return
   try {
     const { ports } = await api(`/sandboxes/${encodeURIComponent(name)}/ports`)
+    portsLoaded.set(name, ports)
     if (selected === name && box.isConnected) box.innerHTML = P9mPanel.portsEditor(portsDraft.get(name) ?? ports, {})
   } catch (e) { if (box.isConnected) box.innerHTML = `<p class="error">${esc(e.message)}</p>` }
 }
 function portsChanged(form) {
-  if (selected) portsDraft.set(selected, portRows(form))
+  if (selected) {
+    const rows = portRows(form)
+    if (P9mPanel.portsUnchanged(rows, portsLoaded.get(selected) ?? [])) portsDraft.delete(selected)
+    else portsDraft.set(selected, rows)
+  }
   const status = form.querySelector('[data-ports-status]'); if (status) status.hidden = true
 }
 async function savePorts(form) {
@@ -299,7 +307,9 @@ async function savePorts(form) {
   error.hidden = true; status.hidden = true
   const button = form.querySelector('[data-ports-save]'); button.disabled = true
   try {
-    const r = await api(`/sandboxes/${encodeURIComponent(name)}/ports`, { method: 'PUT', body: JSON.stringify({ ports: P9mPanel.portsFromForm(portRows(form)) }) })
+    const ports = P9mPanel.portsFromForm(portRows(form))
+    const r = await api(`/sandboxes/${encodeURIComponent(name)}/ports`, { method: 'PUT', body: JSON.stringify({ ports }) })
+    portsLoaded.set(name, ports)
     portsDraft.delete(name)
     const running = sandboxes.find(s => s.name === name)?.status === 'running'
     status.textContent = running && !r.applied ? 'Saved, but the sandbox did not take them in: restart it to use them.'
@@ -1278,10 +1288,10 @@ function initSandboxes() {
     e.preventDefault()
     void details.leave()
   })
-  // The document itself is left (another page, a reload, the tab closed): the browser asks. A Ports draft goes with it too
+  // The document itself is left (another page, a reload, the tab closed): the browser asks. The Ports drafts go with it too,
+  // also those of a sandbox not shown now
   window.addEventListener('beforeunload', e => {
-    const name = details.shown()
-    if (name && !window.p9mSignedOut && (typedInDetails() || portsDraft.has(name))) e.preventDefault()
+    if (!window.p9mSignedOut && (typedInDetails() || portsDraft.size)) e.preventDefault()
   })
   // The whole row opens it; its name is a link, for the keyboard and for a tab of its own
   $('[data-rows]').addEventListener('click', e => {

@@ -1294,6 +1294,22 @@ describe('VM sandboxes in the console', () => {
   })
 })
 
+describe('portsUnchanged: whether leaving would lose something of the Ports editor', () => {
+  const loaded = [{ port: 8080, name: 'web', type: 'http' }, { port: 81, name: 'adm', type: 'http', access: 'invited', allow: ['a@x.test', '@y.test'] }]
+  const rows = [{ port: '8080', name: 'web', type: 'http', access: '', allow: '' }, { port: '81', name: 'adm', type: 'http', access: 'invited', allow: 'a@x.test, @y.test' }]
+  it('as loaded, also with an empty row added or a change undone', () => {
+    expect(P.portsUnchanged(rows, loaded)).toBe(true)
+    expect(P.portsUnchanged([...rows, { port: '', name: '', type: 'http', access: '', allow: '' }], loaded)).toBe(true)
+    expect(P.portsUnchanged([{ port: '', name: '', type: 'http', access: '', allow: '' }], [])).toBe(true)
+  })
+  it('a row added, changed or removed', () => {
+    expect(P.portsUnchanged([...rows, { port: '', name: 'x', type: 'http', access: '', allow: '' }], loaded)).toBe(false)
+    expect(P.portsUnchanged([{ ...rows[0], type: 'tcp' }, rows[1]], loaded)).toBe(false)
+    expect(P.portsUnchanged([rows[0], { ...rows[1], allow: 'a@x.test' }], loaded)).toBe(false)
+    expect(P.portsUnchanged([rows[0]], loaded)).toBe(false)
+  })
+})
+
 describe('portsFromForm (what Save sends)', () => {
   it('reads the rows, drops blank ones, and sends allow only for invited', () => {
     const rows = [
