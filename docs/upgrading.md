@@ -1,9 +1,9 @@
 # Upgrading
 
-To this version, in the install directory (for another, change `v0.23.9`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
+To this version, in the install directory (for another, change `v0.24.2`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```bash
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.23.9/docker-compose.yml
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.24.2/docker-compose.yml
 docker compose pull && docker compose up -d
 ```
 
@@ -27,10 +27,11 @@ Download the new `docker-compose.yml` **first** (above), then `docker compose up
 Purgatorium's Docker work moves out of the web service (`p9m`) into a new service, `p9m-executor`, which the web reaches through a socket only: the web service holds no Docker access any more and mounts the sandboxes' folders read-only ([Security](security.md#the-executor)).
 
 - **The new `docker-compose.yml`** (the download above) adds `p9m-executor` and the volumes `p9m_executor` and `docker_filter_executor`, and drops `docker_filter_p9m`. `docker compose up -d` recreates `p9m`, `docker-filter` and the services that wait for it (Traefik, Sablier, the registry). Running sandboxes keep running.
-- **The settings stay in `.env`**; the compose file gives each service the ones it uses: the backup settings and `DOCKER_RULES` go to `p9m-executor` only, the sign-in secrets to `p9m` only ([Configuration](configuration.md#which-service-gets-which)).
+- **`P9M_VERSION` in `.env`**, if it is set: `0.24` or `0.24.0`. The new `docker-compose.yml` does not start with an older image, which has no executor.
+- **The settings stay in `.env`**; the compose file gives each service the ones it uses: the backup settings no longer go to `p9m`, nor does `DOCKER_RULES` (`docker-filter` and `p9m-executor` have it), and the sign-in secrets go to `p9m` only ([Configuration](configuration.md#which-service-gets-which)).
 - **The admin scripts** (`clone-sandbox.mjs`, `restore-backups.mjs`, `export-app.mjs`, `export-compose.mjs`) run in `p9m-executor`: `docker compose exec p9m-executor node /app/scripts/…`. They reach the web on a socket in the new `p9m_web` volume, so `p9m` must be running; in `p9m` they no longer work (no Docker there). `verify-audit.mjs` still runs in `p9m` for the web's log, and in `p9m-executor` for its own (`/app/data/executor/audit`).
 - **`data/executor`** (create it with `mkdir -p data/executor` if `setup.sh` did not) holds the executor's files. Before it starts, a one-shot service, `p9m-executor-data` (it alone reads `data/`, read-only, with no network), copies `backup-repositories.json`, `backups-deleted.json`, `backup-upkeep.json`, `disk-usage.json` and `registry-gc.json` there from `data/`, and keeps the originals: after a rollback the old version sees the backup state as it was at the upgrade, and an upgrade again copies what it wrote meanwhile. A file there it cannot read stops the start (`docker compose logs p9m-executor-data` names it): fix its owner or mode, then `docker compose up -d`. Folders made by the scripts in `data/copies` and `data/exports` move by hand: `mv data/copies data/exports data/executor/`.
-- **The old `docker-compose.yml` still works** with 0.24.x, as before, but with a warning in the log every hour, on every admin page, and in `check-host.sh`; 0.25.0 does not start with it.
+- **The old `docker-compose.yml` still works** with 0.24.x, as before, but with a warning in the log every hour, on every admin page, and in `check-host.sh`; 0.25.0 refuses to start with it.
 - **To roll back:** put back the previous release's `docker-compose.yml`, set `P9M_VERSION` to it, then `docker compose up -d`. The `p9m-executor` container is left over until `docker compose up -d --remove-orphans`.
 
 ## To 0.23.4: the gateway image `p9m-egress:0.3.0`

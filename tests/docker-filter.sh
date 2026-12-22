@@ -242,6 +242,28 @@ pass "Purgatorium: a sandbox's own Corefile passes the rules"
 p9m_refused "disconnecting a sandbox from a network" POST /networks/traefik-net/disconnect "{\"Container\":\"$probe_sandbox\"}"
 drop_stand_ins
 trap - EXIT
+
+# The SSH keys of an sftp backup: ./backup/ssh as the host names it, read-only and no other way, in a create as
+# services/backup/restic.ts sends it. Made, never started: nothing is asked of a storage
+backup_dir=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/app/backup"}}{{.Source}}{{end}}{{end}}' "$executor_id")
+[ -n "$backup_dir" ] || fail "p9m-executor does not mount ./backup"
+docker image inspect "$restic_image" >/dev/null 2>&1 || docker pull -q "$restic_image" >/dev/null || fail "cannot pull restic's image"
+restic_name="p9m-restic-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+sftp_backup() { # sftp_backup <the keys' mount, what comes after its Target>
+  printf '{"Image":"%s","Cmd":["snapshots","--json"],"Labels":{"p9m.helper":"restic"},"AttachStdout":true,"AttachStderr":true,"Env":["RESTIC_PASSWORD=x","RESTIC_REPOSITORY=sftp:nobody@backup.invalid:/p9m","RESTIC_CACHE_DIR=/cache"],"HostConfig":{"AutoRemove":true,"LogConfig":{"Type":"none"},"Binds":["p9m-restic-cache:/cache"],"Mounts":[{"Type":"bind","Source":"%s/ssh","Target":"/root/.ssh"%s}]}}' \
+    "$restic_image" "$backup_dir" "$1"
+}
+had_cache=1; docker volume inspect p9m-restic-cache >/dev/null 2>&1 || had_cache=0
+had_keys=1; [ -d "$backup_dir/ssh" ] || { had_keys=0; docker run --rm --network none -v "$backup_dir:/b" "$HELPER_IMAGE" mkdir /b/ssh; }
+out=$(as_p9m POST "/containers/create?name=$restic_name" "$(sftp_backup ',"ReadOnly":true')")
+[ "$(status_of "$out")" = 201 ] || fail "an sftp backup cannot mount backup/ssh: ${out:0:300}"
+made=$(sed -n 's/.*"Id":"\([0-9a-f]*\)".*/\1/p' <<<"$out")
+out=$(as_p9m DELETE "/containers/$made")
+[ "$(status_of "$out")" = 204 ] || fail "Purgatorium cannot remove its helper container: ${out:0:300}"
+pass "an sftp backup mounts backup/ssh, read-only"
+p9m_refused "backup/ssh, writable" POST "/containers/create?name=$restic_name" "$(sftp_backup '')"
+[ "$had_keys" = 1 ] || docker run --rm --network none -v "$backup_dir:/b" "$HELPER_IMAGE" rmdir /b/ssh
+[ "$had_cache" = 1 ] || docker volume rm p9m-restic-cache >/dev/null
 log=$(filter_log)
 has "$log" 'refused p9m POST /containers/create: ' || fail "the filter's log does not name the refused create and its rule"
 if has "$log" '"Image"\|"Labels"'; then fail "the filter's log holds a request body"; fi

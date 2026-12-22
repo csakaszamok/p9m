@@ -4,20 +4,44 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
-Upgrading: download this release's `docker-compose.yml` (it adds the `p9m-executor` service), then `docker compose pull && docker compose up -d`; read [Upgrading](docs/upgrading.md#to-0240-the-executor-the-web-service-without-docker) first. The old `docker-compose.yml` still works for 0.24.x, with a warning; 0.25.0 does not start with it.
-
 ### Security
-
-- **The web service holds no Docker access any more.** A new service, `p9m-executor`, does everything Purgatorium does to Docker and to the sandboxes' folders, behind a Unix socket only the web reaches. It has no network and none of the web's secrets, checks every call again (who may do what, runtime, template, limits, host folders), and keeps its own audit log, whose events reach the Audit page. A break-in into the internet-facing web service no longer reaches the Docker socket or the host's files.
 
 - **The web service has fewer rights in its container, and can run without root.** Its root file system is read-only, it has two capabilities (`DAC_OVERRIDE`, `NET_BIND_SERVICE`) and no program in it can gain more. With `WEB_USER=10001:10001` in `.env` it runs without root and without any capability; a one-shot service, `p9m-web-data`, gives it its files before each start, and back with `WEB_USER=0:0`. The default stays `0:0` in this release and becomes `10001:10001` in the next one. A sandbox's folder is now `0750` with the group `10001` (it was `0700`). See [Security](docs/security.md#the-web-service).
 
 ### Changed
 
 - **A `docker-compose.yml` from before 0.24.0 (without `p9m-executor`) is refused.** The web service no longer does the Docker work itself: with such a file it does not start, says in its log what to do, and changes nothing in `data/`. Download the new file before `docker compose up -d`: until it is there, the sandboxes' apps cannot be reached, and running sandboxes, also those in use, fall asleep when their idle timeout is over and are not woken. `GET /me` no longer has `server_warnings`. See [Upgrading](docs/upgrading.md#to-0250-the-web-service-with-fewer-rights).
+
+## [0.24.2] - 2026-12-22
+
+Upgrading from 0.24.1: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.24.2/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.24` or `0.24.2`), then `docker compose pull && docker compose up -d`. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew. From 0.23.9 or older: read 0.24.0's note too.
+
+### Security
+
+- **A sandbox made before 0.12.22 could make the web service hand out one of its own files.** Such a sandbox could write its own `certs` folder; a link its owner left there was followed when the sandbox's Docker keys were read, and the web's files include its secrets. The keys are now read without following links. On a server that others had sandboxes on before 0.12.22, upgrade soon. Servers first installed with 0.12.22 or later are not affected.
+
+## [0.24.1] - 2026-12-22
+
+Upgrading from 0.24.0: download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.24.1/docker-compose.yml` (only its image version changed; if `.env` sets `P9M_VERSION`, set it to `0.24` or `0.24.1`), then `docker compose pull && docker compose up -d`. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew. From 0.23.9 or older: read 0.24.0's note too.
+
+### Fixed
+
+- **Backups over sftp with keys in `backup/ssh` work again.** Since 0.24.0 `docker-filter` looked for that folder at the web service, which no longer has it, and refused every such backup. Other storages were not affected.
+
+## [0.24.0] - 2026-12-22
+
+Upgrading from 0.23.9: read [Upgrading](docs/upgrading.md#to-0240-the-executor-the-web-service-without-docker) first. Download this release's `docker-compose.yml` from `https://github.com/csakaszamok/p9m/releases/download/v0.24.0/docker-compose.yml` (it adds the `p9m-executor` service; if `.env` sets `P9M_VERSION`, set it to `0.24` or `0.24.0`), then `docker compose pull && docker compose up -d`. The old `docker-compose.yml` still works for 0.24.x, with a warning; 0.25.0 refuses it. The gateway image is the same (`p9m-egress:0.3.0`): no gateway is made anew.
+
+### Security
+
+- **The web service holds no Docker access any more.** A new service, `p9m-executor`, does everything Purgatorium does to Docker and to the sandboxes' folders, behind a Unix socket only the web reaches. It has no network and none of the web's secrets, checks every call again (who may do what, runtime, template, limits, host folders), and keeps its own audit log, whose events reach the Audit page. A break-in into the internet-facing web service no longer reaches the Docker socket or the host's files.
+
+### Changed
+
 - **The executor's files are in `data/executor`**, copied there from `data/` by the one-shot `p9m-executor-data` before the executor starts (the originals stay, for a rollback; the executor never mounts `data/`). The backup settings go to `p9m-executor` only.
 - **The audit log has a `request` field**: the web request's id, in the executor's events for that request too.
 - **The admin scripts run in `p9m-executor`** (`docker compose exec p9m-executor node /app/scripts/…`): copy, export and restore from backups ask the web over a socket that takes only their routes. Copies and exports are written to `data/executor/copies` and `data/executor/exports`.
+- **What the split costs:** measured with 40 sandboxes, the list of sandboxes takes 37-50 ms instead of 23-27, a large download about a fifth longer, and `p9m-executor` uses about 100 MB of memory. Creates and terminals are about as fast as before.
 
 ### Fixed
 
