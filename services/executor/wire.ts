@@ -32,7 +32,8 @@ const CREATOR_MAX = 3000
 /** An email address, at most (RFC 5321), or the admin */
 const SUB = str(/^[^\u0000-\u001f\u007f]+$/, 320)
 
-const principal = object<{ sub: string; role: 'user' | 'admin'; via: 'admin-token' | 'token' | 'session'; sandbox?: string; tokenId?: string; creator?: string[] }>({
+/** The shape of a user or admin caller, also what a proof must say (services/login/seal.ts) */
+export const principalCheck = object<{ sub: string; role: 'user' | 'admin'; via: 'admin-token' | 'token' | 'session'; sandbox?: string; tokenId?: string; creator?: string[] }>({
   sub: SUB,
   role: oneOf('user', 'admin'),
   via: oneOf('admin-token', 'token', 'session'),
@@ -61,7 +62,7 @@ export function decodeCaller(h: string | undefined): Caller | { rule: string } {
     return r.ok ? r.value : { rule: r.rule }
   }
   if (role !== 'user' && role !== 'admin') return { rule: 'principal.role' }
-  const r = principal(v, 'principal')
+  const r = principalCheck(v, 'principal')
   return r.ok ? r.value : { rule: r.rule }
 }
 
