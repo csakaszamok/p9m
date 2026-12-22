@@ -94,6 +94,7 @@ nav:
       - MCP: mcp.md
       - Claude Code plugin: claude-plugin.md
       - Claude desktop app: claude-desktop.md
+      - Codex in a sandbox: codex.md
       - Agent guide: agent-guide.md
   - Reference:
       - API: api.md
@@ -146,6 +147,7 @@ plugins:
           - mcp.md
           - claude-plugin.md
           - claude-desktop.md
+          - codex.md
           - agent-guide.md
         Reference:
           - api.md

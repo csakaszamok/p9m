@@ -1,0 +1,42 @@
+#!/bin/bash
+# Purgatorium's MCP server for the Codex in this container.
+#   p9m-mcp https://p9m.example.com   asks for a token, tries it, and adds the server to ~/.codex/config.toml
+#   p9m-mcp remove                    takes the server and the token away
+#   p9m-mcp headers                   what Codex runs for each connection: the token as a header, in JSON
+# The token is only in a file of its own, for this user: not in config.toml, not in a variable that every program Codex
+# starts would get, and never on a command line, where any process could read it.
+set -euo pipefail
+umask 077
+dir=${CODEX_HOME:-$HOME/.codex}
+file=$dir/p9m-token
+
+forget() {
+  rm -f "$file"
+  ! codex mcp get p9m >/dev/null 2>&1 || codex mcp remove p9m >/dev/null
+}
+
+case "${1:-}" in
+  headers)
+    if [ -s "$file" ]; then printf '{"Authorization":"Bearer %s"}\n' "$(<"$file")"; else echo '{}'; fi ;;
+  remove)
+    forget
+    echo "Removed. The token still works elsewhere until it is revoked in Purgatorium." ;;
+  http://?* | https://?*)
+    url=${1%/}; url=${url%/mcp}
+    [[ "$url" =~ ^https?://[A-Za-z0-9.:-]+$ ]] || { echo "Not an address of a Purgatorium: $1" >&2; exit 1; }
+    read -rsp "Token for this sandbox (p9m_…, not shown): " token || true
+    echo
+    [[ "$token" =~ ^p9m_[A-Za-z0-9_-]+$ ]] || { echo "Not a Purgatorium token: nothing changed" >&2; exit 1; }
+    # printf is the shell's own, and curl reads the header from stdin: the token is in no process's arguments
+    code=$(printf 'Authorization: Bearer %s\n' "$token" | curl -s -o /dev/null -m 20 -w '%{http_code}' -H @- \
+      -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+      -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "$url/mcp") || true
+    [ "$code" = 200 ] || { echo "$url/mcp did not take the token (HTTP $code): nothing changed" >&2; exit 1; }
+    mkdir -p "$dir"
+    forget
+    printf '%s' "$token" > "$file"
+    printf '\n[mcp_servers.p9m]\nurl = "%s/mcp"\nhttp_headers_helper = "/usr/local/bin/p9m-mcp headers"\n' "$url" >> "$dir/config.toml"
+    echo "Added: /mcp in Codex lists its tools. A running Codex has to be started again." ;;
+  *)
+    echo "Usage: p9m-mcp <Purgatorium's address, https://…> | remove" >&2; exit 2 ;;
+esac

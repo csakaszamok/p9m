@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **A `codex` template: OpenAI's Codex CLI in a sandbox**, next to the sandbox's own Docker, as `claude-code-minimal` is for Claude Code. Sign in with `codex login --device-auth` in the terminal. In block mode the hosts it needs have to be allowed first: they are not on the base list yet. Codex's own sandbox cannot run in a container and is off, so it runs commands without asking: the p9m sandbox is the boundary. `p9m-mcp` adds Purgatorium's MCP server to it, with the token in a file of its own ([Codex in a sandbox](docs/codex.md)).
+
 ### Security
 
 - **A link to a project's `.p9m` folder is for the sandbox it was made for only.** The link of `/p9m:init` and `project_dir_link` held only the sandbox's name: when that sandbox was deleted and another user made one of the same name within the link's few minutes, the old link gave the new sandbox's Docker keys. It now answers `410` then, before any key is read. So does an approval, also the Claude desktop app's, whose sandbox was deleted before the confirmation code was typed in.

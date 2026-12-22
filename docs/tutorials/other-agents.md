@@ -2,6 +2,8 @@
 
 For Codex, Cursor, Claude Code without the plugin, or any agent that can run commands on your computer. Your project gets a small `.p9m` folder from Purgatorium; the agent uses it to build and run your app in your sandbox, and gives you its link.
 
+To run Codex in the sandbox itself instead, see [Codex in a sandbox](../codex.md).
+
 **What you need:** the agent, [Docker](https://docs.docker.com/get-docker/) installed on your computer, and a Purgatorium account.
 
 ## 1. Get the `.p9m` folder

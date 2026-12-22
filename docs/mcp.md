@@ -10,6 +10,8 @@ For Claude Code, add it by hand (the [p9m plugin](claude-plugin.md) is a deploy 
 claude mcp add --transport http p9m https://p9m.example.com/mcp --header "Authorization: Bearer p9m_…"
 ```
 
+For Codex in a sandbox made with the `codex` template, [`p9m-mcp`](codex.md#purgatoriums-tools-mcp) adds it.
+
 Other clients take the same URL and header, e.g. `{"mcpServers": {"p9m": {"type": "http", "url": "https://p9m.example.com/mcp", "headers": {"Authorization": "Bearer p9m_…"}}}}`. Left out: the log stream (it never ends) and the zip export (a file a tool result cannot carry).
 
 A client that can only start a local process (stdio) can use `scripts/mcp-stdio.mjs` from this repository: it needs only Node.js 18+, no packages, and passes each message to the server's `/mcp` with your token:

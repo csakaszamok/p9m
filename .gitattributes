@@ -2,3 +2,4 @@
 .env.example text eol=lf
 images/claude-code-ssh/p9m-keys text eol=lf
 images/egress/forward.pl text eol=lf
+images/codex/* text eol=lf

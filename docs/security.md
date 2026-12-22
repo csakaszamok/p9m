@@ -55,7 +55,7 @@ What it does not do:
     - What this does not cover: Traefik terminates TLS, so a compromised Traefik would still see and change the traffic that passes through it, sign-ins included, and reach every sandbox's apps. Sablier can stop any container of the host, the stack's own too: an outage, not a takeover.
 - A `docker-compose.yml` without `p9m-executor` (from before 0.24.0) is refused since 0.25.0: Purgatorium does not start with it, and says in its log what to do. See [Upgrading](upgrading.md#to-0250-the-web-service-with-fewer-rights).
 - A sandbox is on its own network only, with its frps, its socat and its gateway: Purgatorium and Traefik reach it through its frp tunnel (frpc connects out of it), so no sandbox reaches another one's ports past [app access](app-access.md).
-- **A login kept in a sandbox can be read by everything in it**: the agent, the packages it installs, the containers it starts. Purgatorium shows when a long-lived Claude login is stored in one, and removes it on request ([A Claude login in a sandbox](claude-desktop.md#a-claude-login-in-a-sandbox)); that is a notice, not a protection.
+- **A login kept in a sandbox can be read by everything in it**: the agent, the packages it installs, the containers it starts. Purgatorium shows when a long-lived Claude login is stored in one, and removes it on request ([A Claude login in a sandbox](claude-desktop.md#a-claude-login-in-a-sandbox)), not a [Codex sign-in](codex.md#start); that is a notice, not a protection.
 - A [host folder](web-ui.md#host-folders) the admin mounts into a sandbox (`HOST_MOUNT_ROOTS`) is the sandbox owner's, as root, and every app's and agent's in it: read-only only limits writing. Keep the roots narrow.
 
 ## Where to run it

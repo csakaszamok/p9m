@@ -68,6 +68,7 @@ jobs:
 
       # The claude-code-minimal and claude-code-ecc templates' images are not here: claude-code-images.yml refreshes
       # them weekly, when a new Claude Code is out
+      # The codex template's is not here either (codex-image.yml)
       # The claude-code-ssh image (the Claude desktop app's sessions in a sandbox), with the same tags: Purgatorium pulls
       # it by its own minor release (services/claudeCode.ts)
       - id: meta-claude-ssh

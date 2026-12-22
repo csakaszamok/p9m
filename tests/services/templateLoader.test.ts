@@ -77,7 +77,29 @@ describe('a template directory without or with an empty template.yaml', () => {
 
 describe('listTemplates', () => {
   it('returns the built-in templates', () => {
-    expect(listTemplates(TEMPLATES_DIR).map(t => t.name)).toEqual(['claude-code', 'claude-code-ecc', 'claude-code-minimal', 'empty', 'portainer', 'starter', 'tcp-demo'])
+    expect(listTemplates(TEMPLATES_DIR).map(t => t.name)).toEqual(['claude-code', 'claude-code-ecc', 'claude-code-minimal', 'codex', 'empty', 'portainer', 'starter', 'tcp-demo'])
+  })
+})
+
+describe('codex', () => {
+  const read = (...p: string[]) => fs.readFileSync(path.join(process.cwd(), ...p), 'utf8')
+
+  it('is the claude-code-minimal stack with the Codex image', () => {
+    const as = (name: string) => JSON.parse(JSON.stringify(loadTemplate(name, TEMPLATES_DIR).compose))
+    const { claude, ...rest } = as('claude-code-minimal').services
+    expect(as('codex').services).toEqual({ ...rest, codex: { ...claude, image: 'ghcr.io/csakaszamok/p9m-codex:latest', container_name: 'codex' } })
+    expect(as('codex').volumes).toEqual(as('claude-code-minimal').volumes)
+  })
+
+  it('has an exact Codex version, and no key or token in the image or the template', () => {
+    expect(read('images', 'codex', 'Dockerfile')).toMatch(/^ARG CODEX_VERSION=\d+\.\d+\.\d+\r?$/m)
+    const text = [read('images', 'codex', 'Dockerfile'), read('images', 'codex', 'config.toml'), loadTemplateText('codex', TEMPLATES_DIR)].join('\n')
+    expect(text).not.toMatch(/OPENAI_API_KEY|P9M_TOKEN|bearer|sk-/i)
+  })
+
+  it('turns off Codex\'s own sandbox, which cannot run in a container, and leaves the approvals as they are', () => {
+    const lines = read('images', 'codex', 'config.toml').split(/\r?\n/).filter(l => l && !l.startsWith('#'))
+    expect(lines).toEqual(['sandbox_mode = "danger-full-access"', 'cli_auth_credentials_store = "file"'])
   })
 })
 
