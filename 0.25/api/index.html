@@ -2116,12 +2116,12 @@
 <tr>
 <td><code>POST</code></td>
 <td><code>/sandboxes/:name/mounts</code></td>
-<td>Mount a host folder (admin only, <code>HOST_MOUNT_ROOTS</code> set, else 403 / 409): <code>{"host": "/srv/shared/team", "target": "/mnt/team", "readonly": true}</code>, <code>target</code> defaulting to <code>/mnt/&lt;last part of host&gt;</code>. The sandbox container is recreated (a running one restarts). 400 for a path outside the roots or a target that is not allowed; 409 with Docker's words when Docker refuses it (e.g. the host folder does not exist), nothing changed</td>
+<td>Mount a host folder (admin only, <code>HOST_MOUNT_ROOTS</code> set, else 403 / 409): <code>{"host": "/srv/shared/team", "target": "/mnt/team", "readonly": true}</code>, <code>target</code> defaulting to <code>/mnt/&lt;last part of host&gt;</code>. The sandbox container is recreated (a running one restarts). 400 for a path outside the roots, one with Purgatorium's or Docker's own files, or a target that is not allowed; 409 with Docker's words when Docker refuses it (e.g. the host folder does not exist), the mounts as they were</td>
 </tr>
 <tr>
 <td><code>DELETE</code></td>
 <td><code>/sandboxes/:name/mounts?target=/mnt/team</code></td>
-<td>Unmount it (admin only; also with <code>HOST_MOUNT_ROOTS</code> unset); the sandbox container is recreated</td>
+<td>Unmount it (admin only; also with <code>HOST_MOUNT_ROOTS</code> unset); the sandbox container is recreated. Its other mounts that are no longer allowed (with Purgatorium's or Docker's own files) go with it: <code>also_removed</code> lists them</td>
 </tr>
 <tr>
 <td><code>GET</code></td>
