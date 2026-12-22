@@ -3,7 +3,7 @@
 # Writes a marker into the sandbox's Docker data volume, deletes the sandbox,
 # then checks the archive holds the marker, the manifest and the config, and
 # that the live sandbox (volume, directory, route) is gone. Then restores the
-# volumes with the command of docs/archive.md, and an archive made as before 0.25.1.
+# volumes with the command of docs/archive.md, and an archive made as before 0.26.0.
 #
 # Usage: bash tests/archive.sh   (from the repo root, stack running)
 #
@@ -12,7 +12,7 @@
 #   P9M_TOKEN  - default abc123
 #   HOST_DOMAIN    - default lvh.me
 #   TRAEFIK_URL    - default http://localhost
-#   QEMU_DELETE_MAX - seconds the delete of a sleeping qemu sandbox may take, default 90
+#   QEMU_DELETE_MAX - seconds the delete of a sleeping qemu sandbox may take, default 180
 
 set -euo pipefail
 # sbx: a command in a sandbox, also in one that is a VM (qemu)
@@ -77,6 +77,7 @@ info "[2/5] Writing marker into /var/lib/docker (docker_data volume)..."
 sbx "$FULL_NAME" sh -c "echo $MARKER > /var/lib/docker/p9m-marker"
 # A VM's (qemu) inner Docker data is an ext4 image file in the volume: the marker is inside it
 VM=; is_vm "$FULL_NAME" && VM=1
+IMAGE=$(docker inspect -f '{{.Config.Image}}' "$FULL_NAME")
 WHERE=; [ -n "$VM" ] && WHERE=" (in the VM's inner Docker disk image)"
 pass "Marker written: $MARKER$WHERE"
 # A file with a hole. The other runtimes' archives hold it written out, as any tar can read it
@@ -101,8 +102,8 @@ ARCHIVE=$(echo "$DEL" | grep -o '"archive":"[^"]*"' | cut -d'"' -f4)
 LOCAL="opt/archive/${ARCHIVE#/opt/archive/}"   # opt/archive/<owner>/<name>-<date>
 TOOK=$((SECONDS - START))
 pass "Archived to $ARCHIVE in $TOOK s"
-# With the disk's empty parts read and compressed it was two minutes and more
-[ -z "$VM" ] || [ "$TOOK" -le "${QEMU_DELETE_MAX:-90}" ] || fail "the delete took $TOOK s, more than ${QEMU_DELETE_MAX:-90}"
+# A guard only: that the disk's empty parts are left out is seen in the archive, below
+[ -z "$VM" ] || [ "$TOOK" -le "${QEMU_DELETE_MAX:-180}" ] || fail "the delete took $TOOK s, more than ${QEMU_DELETE_MAX:-180}"
 
 # ── 4. Verify archive contents and that the live sandbox is gone ──────────────
 info "[4/5] Checking archive and cleanup..."
@@ -114,6 +115,11 @@ TAR="$LOCAL/volumes/${FULL_NAME}_docker_data.tar.gz"
 [ -f "$TAR" ] || fail "volume archive missing: $TAR"
 if [ -z "$VM" ]; then   # a VM's is looked for in the restored disk image, below
   [ "$(tar xzOf "$TAR" ./p9m-marker)" = "$MARKER" ] || fail "marker not found in volume archive"
+else
+  # Before anything is restored: that command digs the holes itself
+  DISK=$(tar tvzf "$TAR" ./p9m-docker.img | awk '{ print $3 }'); IN_TAR=$(gzip -dc "$TAR" | wc -c)
+  [ "${DISK:-0}" -gt 0 ] && [ "$IN_TAR" -lt $((DISK / 2)) ] || fail "the archive holds the disk's empty parts: $IN_TAR bytes for a disk of ${DISK:-?}"
+  pass "The disk's empty parts are not in the archive: $IN_TAR bytes for a disk of $DISK"
 fi
 pass "Archive has manifest, config, certs and the volume ($(du -h "$TAR" | cut -f1))"
 # The host keys go (a sandbox put back by hand is the same machine to its SSH clients), but nothing planted beside them
@@ -142,7 +148,9 @@ if [ -n "$VM" ]; then
   is_sparse "$VOL" p9m-docker.img || fail "the restored disk image is not sparse"
   # -z: grep then skips the holes, nearly all of a file as large as the disk limit
   [ "$(in_volume "$VOL" grep -zc "$MARKER" /d/p9m-docker.img)" -ge 1 ] || fail "marker not found in the restored disk image"
-  pass "The VM's disk image is back, with the marker, and sparse"
+  # The sandbox's own image has e2fsck; -n changes nothing
+  FSCK=$(docker run --rm --network none --entrypoint e2fsck -v "$VOL:/d:ro" "$IMAGE" -fn /d/p9m-docker.img 2>&1) || fail "e2fsck on the restored disk image: $FSCK"
+  pass "The VM's disk image is back, with the marker, sparse, and its file system without errors"
 else
   [ "$(in_volume "$VOL" cat /d/p9m-marker)" = "$MARKER" ] || fail "marker not found in the restored volume"
   [ "$(in_volume "$VOL" sh -c "stat -c %s /d/p9m-sparse; tail -n 1 /d/p9m-sparse | tr -d '\000'" | tr '\n' ' ')" = "$((200 * 1024 * 1024 + ${#MARKER} + 1)) $MARKER " ] \
@@ -151,7 +159,7 @@ else
   pass "The volume is back, and BusyBox tar reads its archive too"
 fi
 
-# A qemu archive from before 0.25.1, a small one: BusyBox tar, the empty parts written out. 1:82 has other names in
+# A qemu archive from before 0.26.0, a small one: BusyBox tar, the empty parts written out. 1:82 has other names in
 # alpine than in debian
 OLD=$(mktemp -d archive-old.XXXXXX); mkdir "$OLD/volumes"
 docker volume create --label "com.docker.compose.project=$OLD_NAME" "$OLD_NAME" >/dev/null
@@ -162,7 +170,7 @@ restore "$OLD" "$OLD_NAME" || fail "the restore of an older archive failed"
 is_sparse "$OLD_NAME" p9m-docker.img || fail "an older archive's disk image is not sparse"
 [ "$(in_volume "$OLD_NAME" sh -c "tail -n 1 /d/p9m-docker.img | tr -d '\000'")" = "$MARKER" ] || fail "an older archive's disk image came back different"
 [ "$(in_volume "$OLD_NAME" stat -c %u:%g /d/owned)" = 1:82 ] || fail "an older archive's file has another owner: $(in_volume "$OLD_NAME" stat -c %u:%g /d/owned)"
-pass "An archive from before 0.25.1 is restored too: sparse, its owners kept"
+pass "An archive from before 0.26.0 is restored too: sparse, its owners kept"
 
 echo ""
 echo "=== All checks passed ==="

@@ -1,7 +1,8 @@
 # Development: run Purgatorium from this checkout instead of the released image's code and files.
 # Enable with COMPOSE_PATH_SEPARATOR=: and COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml in .env;
 # code, template, runtime and error page edits apply on the next request; errors.yml on the next `docker compose up -d`;
-# Sablier themes and the registry config also need `docker compose restart sablier registry` (they read them at start).
+# a change of the Dockerfile needs `docker compose build` (0.26.0 added GNU tar: with an older image deleting a qemu
+# sandbox fails); Sablier themes and the registry config also need `docker compose restart sablier registry` (they read them at start).
 services:
   p9m:
     build: .
