@@ -8,6 +8,8 @@
 #     deep sleep (its containers and network made by 0.24.2);
 #   - no file is refused to 0.24.2's web, no Docker call to its services;
 #   - with this checkout's files again the web runs without root and has what was changed meanwhile, the sandbox runs on.
+# The released image is pulled, and both images are told apart by their id, not by their name: until a release's own
+# commit the image built here has the name of the last release (docker-compose.yml's default version).
 # It changes WEB_USER in .env and puts it back at the end, with this checkout's compose files, also when a check fails.
 #
 # Run it from the root of the checkout the stack runs from (its .env names the compose files, COMPOSE_FILE).
@@ -37,6 +39,13 @@ OLD_TAG="${OLD_TAG:-v0.24.2}"
 web_id=$(docker compose ps -q p9m)
 [ -n "$web_id" ] || { echo "no p9m container: start the stack first"; exit 1; }
 image=$(docker inspect --format '{{.Config.Image}}' "$web_id")
+# The id a container on the image under test has, and a tag that keeps the image when the pull takes its name
+new_id=$(docker inspect --format '{{.Image}}' "$web_id")
+RELEASED="ghcr.io/csakaszamok/p9m:${OLD_TAG#v}"
+# The repository stays the release's: only the tag is this test's
+KEEP_NEW=ghcr.io/csakaszamok/p9m:rollback-new
+KEEP_OLD=ghcr.io/csakaszamok/p9m:rollback-old
+old_id=''
 project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$web_id")
 NAME="rb$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 FULL="p9m-$NAME"
@@ -49,16 +58,19 @@ overrides=()
 for f in tests/compose/hostname-not-id.yml tests/compose/loopback-443.yml; do
   [[ ":$(sed -n 's/^COMPOSE_FILE=//p' .env):" == *":$f:"* ]] && overrides+=(-f "$f")
 done
-old() { P9M_VERSION="${OLD_TAG#v}" docker compose -f "$OLD" "${overrides[@]}" "$@"; }
+old() { P9M_VERSION="${KEEP_OLD##*:}" docker compose -f "$OLD" "${overrides[@]}" "$@"; }
 
 wait_api() { for _ in $(seq 1 90); do curl -sf -m 5 -o /dev/null -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes" && return 0; sleep 2; done; return 1; }
 cleanup() {
   local r=$?
   set +e
   info "putting the stack back with this checkout's compose files and .env"
+  # The pull may have ended this script before the name was given back
+  if docker image inspect "$KEEP_NEW" >/dev/null 2>&1; then docker tag "$KEEP_NEW" "$image" || r=1; fi
   cp "$work/env" .env
   docker compose up -d --wait --remove-orphans >/dev/null 2>&1 || docker compose up -d --wait --remove-orphans || r=1
   rm -f "$OLD"
+  docker rmi "$KEEP_OLD" "$KEEP_NEW" >/dev/null 2>&1
   wait_api || r=1
   curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL"
   rm -rf "$work"
@@ -162,20 +174,46 @@ runs_on() { # runs_on <who>: the sandbox was not touched by the change of files
 }
 
 # ── The two releases ─────────────────────────────────────────────────────────
+# id_of <image>: what a container on it has as its image's id, asked of one that is never started
+id_of() {
+  local c
+  c=$(docker create --network none "$1") || return 1
+  docker inspect --format '{{.Image}}' "$c"
+  docker rm -v "$c" >/dev/null
+}
+# two_images: the released image pulled and under a tag of its own, the image under test under its name again
+two_images() {
+  docker tag "$image" "$KEEP_NEW" || fail "cannot tag the image under test ($image)"
+  [ "$(id_of "$KEEP_NEW")" = "$new_id" ] || fail "the stack does not run the image that is called $image now: docker compose up -d first"
+  docker pull -q "$RELEASED" >/dev/null || fail "cannot pull $RELEASED"
+  docker tag "$RELEASED" "$KEEP_OLD" || fail "cannot tag $RELEASED"
+  docker tag "$KEEP_NEW" "$image" || fail "cannot give the image under test its name back"
+  old_id=$(id_of "$KEEP_OLD") || fail "cannot make a container on $KEEP_OLD"
+  [ -n "$old_id" ] && [ "$old_id" != "$new_id" ] || fail "the image under test is the released one of $OLD_TAG: going back to it would show nothing"
+  [ "$(id_of "$image")" = "$new_id" ] || fail "$image is not the image under test any more"
+}
+# runs_image <id> <whose>: Purgatorium's three services run on that image
+runs_image() {
+  local s id is
+  for s in p9m p9m-executor docker-filter; do
+    id=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$s")
+    [ -n "$id" ] || fail "$s does not run"
+    is=$(docker inspect --format '{{.Image}}' "$id")
+    [ "$is" = "$1" ] || fail "$s does not run $2 ($1) but $is"
+  done
+}
 new_up() { # new_up <WEB_USER>: this checkout's files
   { grep -v '^WEB_USER=' "$work/env" || true; echo "WEB_USER=$1"; } > .env
   docker compose up -d --wait --remove-orphans > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with this release's file, WEB_USER=$1"; }
   wait_api || fail "the web does not answer with this release's file, WEB_USER=$1"
+  runs_image "$new_id" "the image under test"
   [ "$(docker compose exec -T p9m id -u | tr -d '[:space:]')" = "${1%%:*}" ] || fail "the web is not uid ${1%%:*}"
 }
 old_up() { # docs/upgrading.md: the old docker-compose.yml (and P9M_VERSION), then docker compose up -d --remove-orphans
-  local id
   old up -d --wait --remove-orphans > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with the file of $OLD_TAG"; }
   wait_api || fail "the web of $OLD_TAG does not answer"
-  for s in p9m p9m-executor docker-filter; do
-    id=$(old ps -q "$s")
-    [ "$(docker inspect --format '{{.Config.Image}}' "$id")" = "ghcr.io/csakaszamok/p9m:${OLD_TAG#v}" ] || fail "$s does not run the image of $OLD_TAG"
-  done
+  [ "$old_id" != "$new_id" ] || fail "the image of $OLD_TAG is the image under test"
+  runs_image "$old_id" "the released image of $OLD_TAG"
   [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=p9m-web-data)" ] || fail "p9m-web-data is left over"
 }
 # What is in the volume with the copy of the certificate, which 0.24.2 does not use
@@ -225,8 +263,12 @@ echo ""
 echo "=== Back to $OLD_TAG and forward again ==="
 git fetch -q --depth=1 origin tag "$OLD_TAG" 2>/dev/null || true
 git show "$OLD_TAG:docker-compose.yml" > "$OLD" || { rm -f "$OLD"; echo "no docker-compose.yml at $OLD_TAG"; exit 1; }
+# Left by a run that was killed: the cleanup would take it for this run's
+docker rmi "$KEEP_OLD" "$KEEP_NEW" >/dev/null 2>&1 || true
 trap cleanup EXIT
 if grep -q 'p9m-web-data' "$OLD"; then fail "the compose file of $OLD_TAG has a p9m-web-data: it is not one from before 0.25"; fi
+two_images
+pass "the released image of $OLD_TAG ($old_id) and the image under test ($new_id) are two"
 # The scripts before it in its job: the filter's log goes with its container
 log=$(docker compose logs --no-color --no-log-prefix docker-filter 2>&1 | grep ' refused ' || true)
 [ -z "$log" ] || { echo "$log" | tail -20; fail "docker-filter refused calls before this test"; }

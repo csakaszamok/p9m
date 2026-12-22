@@ -126,7 +126,9 @@ describe('hostMountWarnings', () => {
   it('names the entries left out, and a root of / (the whole host)', () => {
     const w = hostMountWarnings({ HOST_MOUNT_ROOTS: 'srv/shared,/a/../b,/' })
     expect(w.some(l => l.includes('srv/shared') && l.includes('/a/../b'))).toBe(true)
-    expect(w.some(l => l.includes('whole host'))).toBe(true)
+    const all = w.find(l => l.includes('includes /:'))
+    expect(all).toContain('DOCKER_RULES=enforce (the default) docker-filter does not count it, and refuses a mount that no other entry covers')
+    expect(all).toContain('with report or off the admin can mount any folder of the whole host')
   })
 })
 
