@@ -19,10 +19,12 @@ cosign verify "ghcr.io/csakaszamok/p9m:$v" --certificate-identity "$signer" --ce
 It fails when the signature is missing or another's. What is signed and checked is the image's digest, which it prints (`docker-manifest-digest`), not the tag: a tag can be moved later, a digest cannot. `docker compose` pulls by tag, so check the image it pulled, by its digest, before you start it:
 
 ```bash
-docker compose pull
-cosign verify "$(docker image inspect --format '{{index .RepoDigests 0}}' "ghcr.io/csakaszamok/p9m:$v")" --certificate-identity "$signer" --certificate-oidc-issuer "$issuer"
+docker compose pull &&
+cosign verify "$(docker image inspect --format '{{index .RepoDigests 0}}' "ghcr.io/csakaszamok/p9m:$v")" --certificate-identity "$signer" --certificate-oidc-issuer "$issuer" &&
 docker compose up -d
 ```
+
+The `&&` matter: nothing is started when the check fails.
 
 To check the commit too, add `--certificate-github-workflow-sha <commit>`.
 
@@ -42,16 +44,16 @@ The copies of other projects' images under `ghcr.io/csakaszamok` (`alpine`, `nod
 
 ```bash
 base="https://github.com/csakaszamok/p9m/releases/download/v$v"
-for f in SHA256SUMS SHA256SUMS.sigstore.json provenance.sigstore.json docker-compose.yml setup.sh env.example; do curl -fsSLO "$base/$f"; done
-cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "$signer" --certificate-oidc-issuer "$issuer" SHA256SUMS
+curl --fail-early -fsSL --remote-name-all "$base"/{SHA256SUMS,SHA256SUMS.sigstore.json,provenance.sigstore.json,docker-compose.yml,setup.sh,env.example} &&
+cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "$signer" --certificate-oidc-issuer "$issuer" SHA256SUMS &&
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-Then run the `setup.sh` you checked, in that folder (`bash setup.sh dev.example.com`), not a new download of it: it makes `.env` from the `env.example` beside it. This checks the files only; the images they name are checked [on their own](#an-image).
+All is well only when the last lines name each file you downloaded with `OK`: a failed download or signature stops before them. Then run the `setup.sh` you checked, in that folder (`bash setup.sh dev.example.com`), not a new download of it: it makes `.env` from the `env.example` beside it. This checks the files only; the images they name are checked [on their own](#an-image).
 
 ## What is in it, and how it was built
 
-- **The SBOM**, the list of the packages in an image (SPDX, JSON), is in the image and, among the release's files as `<image>.spdx.json` (an egress image from before the first signed release has none):
+- **The SBOM**, the list of the packages in an image (SPDX, JSON), is in the image, and among the release's files as `<image>.spdx.json` (an egress image from before the first signed release has none):
 
     ```bash
     docker buildx imagetools inspect "ghcr.io/csakaszamok/p9m:$v" --format '{{json .SBOM.SPDX}}'
