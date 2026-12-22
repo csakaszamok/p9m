@@ -23,6 +23,9 @@ before=$(md5sum .env)
 bash "$repo/setup.sh" >/dev/null
 [ "$(md5sum .env)" = "$before" ] && pass "second run changes nothing" || fail "second run changed .env"
 
+# What the web service runs as is left to docker-compose.yml's default, which a later release changes
+if grep -q '^WEB_USER=' .env; then fail "setup pins WEB_USER in .env"; fi
+pass "setup leaves WEB_USER out"
 # Piped from a release: no script directory; env.example from the release (a file:// stand-in here)
 mkdir -p "$tmp/rel/v9.9.9" && cp "$repo/.env.example" "$tmp/rel/v9.9.9/env.example"
 # curl on Windows (Git Bash) needs a Windows path in a file:// URL
