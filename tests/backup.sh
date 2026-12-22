@@ -205,10 +205,12 @@ if [ "$(curl -sf -H "$A" "$P9M_API/runtimes" | jq -r '[.[] | select(.default)][0
   refused "$(call PUT "/sandboxes/$SB/backups" '{"enabled":true,"cron":"0 3 * * *","time_zone":"UTC"}')" && pass "Turning its backups on: 403, $QEMU_NO" || fail "turning backups on: $(body)"
   [ -z "$(in_dir "$SB" backup.json)" ] || fail "turning them on was refused, but it has a backup.json"
   # As if it had backups from before (a state with one backup in it), so that Back up now and the restore reach the check
-  STATE="{\"backupId\":\"qemu-$ID\",\"enabled\":true,\"enabledAt\":\"2026-12-01T00:00:00.000Z\",\"schedule\":{\"cron\":\"0 3 * * *\",\"timeZone\":\"UTC\"},\"backups\":[{\"id\":\"0123456789abcdef$ID\",\"at\":\"2026-12-01T03:00:00.000Z\",\"stoppedMs\":1000}]}"
+  # An id of the form restic gives (64 hex digits): the executor refuses any other before it looks at the sandbox
+  SNAP=$(printf "0123456789abcdef%.0s" 1 2 3 4)
+  STATE="{\"backupId\":\"qemu-$ID\",\"enabled\":true,\"enabledAt\":\"2026-12-01T00:00:00.000Z\",\"schedule\":{\"cron\":\"0 3 * * *\",\"timeZone\":\"UTC\"},\"backups\":[{\"id\":\"$SNAP\",\"at\":\"2026-12-01T03:00:00.000Z\",\"stoppedMs\":1000}]}"
   echo "$STATE" | p9m sh -c "umask 077; cat > \"\$(ls -d /opt/sandboxes/*/$SB | head -1)/backup.json\""
   refused "$(call POST "/sandboxes/$SB/backups")" && pass "Back up now: 403, $QEMU_NO" || fail "Back up now: $(body)"
-  refused "$(call POST "/sandboxes/$SB/backups/0123456789abcdef$ID/restore" "{\"in_place\":true,\"confirm\":\"$SB_RAW\"}")" && pass "Restore in place: 403, $QEMU_NO" || fail "restore in place: $(body)"
+  refused "$(call POST "/sandboxes/$SB/backups/$SNAP/restore" "{\"in_place\":true,\"confirm\":\"$SB_RAW\"}")" && pass "Restore in place: 403, $QEMU_NO" || fail "restore in place: $(body)"
   bk "$SB" | jq -e '.can.enable == false and .can.back_up_now == false and .can.restore_in_place == false' >/dev/null && pass "...and its backups say it may do none of them" || fail "can: $(bk "$SB" | jq -c .can)"
   echo
   pass "The backups of a qemu sandbox are refused"

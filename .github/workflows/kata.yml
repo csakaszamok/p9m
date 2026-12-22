@@ -166,7 +166,7 @@ jobs:
           printf '\nHOST_MOUNT_ROOTS=/var/lib/docker/p9m-test-mounts\n' >> .env
           docker compose up -d --wait docker-filter p9m-executor p9m
           for i in $(seq 1 60); do curl -sf -o /dev/null -H "Authorization: Bearer $P9M_TOKEN" http://localhost:8081/sandboxes && break; sleep 2; done
-          docker compose exec -T p9m-executor node_modules/.bin/tsx -e "import('./services/hostMounts').then(async m => { const o = await m.hostMountOptions('/var/lib/docker/p9m-test-mounts'); console.log('hostMountOptions', o); process.exit(o.includes('nosuid') && o.includes('nodev') ? 0 : 1) })"
+          docker compose exec -T p9m-executor node_modules/.bin/tsx -e "import('./services/executor/settings').then(async m => { const o = await m.hostMountOptions('/var/lib/docker/p9m-test-mounts'); console.log('hostMountOptions', o); process.exit(o.includes('nosuid') && o.includes('nodev') ? 0 : 1) })"
 
       - name: tests/new-sandbox.sh (made as the UI makes it; running in the list and its details, not restarting)
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'new-sandbox.sh'
