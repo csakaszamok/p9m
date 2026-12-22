@@ -1,0 +1,172 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import http from 'node:http'
+import { createSocketExecutor } from '../../../services/executor/client'
+import { ExecutorError } from '../../../services/executor/errors'
+import { systemCaller } from '../../../services/executor/index'
+import type { Executor } from '../../../services/executor/ops'
+import { proofCheck, type ProofCheck } from '../../../services/executor/proof'
+import { startExecutorServer, type CallRecord } from '../../../services/executor/server'
+import type { Caller } from '../../../services/executor/types'
+import { LoginDownError } from '../../../services/login/client'
+import { withLogin } from '../../../services/login/context'
+import { setLoginForTests } from '../../../services/login/index'
+import type { LoginOps } from '../../../services/login/ops'
+import { newKeyPair, signKeys, signProof } from '../../../services/login/seal'
+import { ownerKeysOf, refreshSshKeys } from '../../../services/sandboxKeys'
+import { setExecutorForTests } from '../../../services/executor/index'
+import { testSocket } from '../../helpers/testSocket'
+
+/** The web's client, the executor's server, and between them a login service whose clock and key a test turns */
+const ANN: Caller = { sub: 'ann@x.test', role: 'user', via: 'session' }
+let key = newKeyPair(), seen: ReturnType<typeof newKeyPair> | null = null
+let ends = false, sshKeys: string[] = []
+const asked: string[] = []
+const closers: Array<() => Promise<void>> = []
+let errors: ReturnType<typeof vi.spyOn>
+
+beforeEach(() => {
+  key = newKeyPair(); seen = null; ends = false; sshKeys = []; asked.length = 0
+  errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+  setLoginForTests({
+    call: async (op: string, a: unknown) => {
+      asked.push(op)
+      if (op === 'sshKeys.signed') return signKeys((a as { owner: string }).owner, sshKeys, key.privateKey)
+      if (op !== 'prove') throw new Error(`not in this test: ${op}`)
+      if (ends) return { signedIn: false }
+      return { signedIn: true, proof: signProof(ANN as never, key.privateKey), principal: { ...ANN }, session: { exp: 0, idleLeft: null } } as LoginOps['prove']['out']
+    },
+  } as never)
+})
+afterEach(async () => { vi.useRealTimers(); errors.mockRestore(); setLoginForTests(null); setExecutorForTests(null); while (closers.length) await closers.pop()!() })
+
+async function setup(more: Partial<Executor> = {}, proofs: ProofCheck = proofCheck({ keyFile: 'k', stat: () => (seen ?? key).publicPem, read: () => (seen ?? key).publicPem })) {
+  const inner = { call: vi.fn(async () => ({ ok: 1 })), shell: vi.fn(), download: vi.fn(), upload: vi.fn(async () => {}), ...more } as unknown as Executor
+  const calls: CallRecord[] = []
+  const path = testSocket()
+  const server = await startExecutorServer({ path, exec: inner, maxUpload: 1000, proofs, onCall: e => calls.push(e) })
+  closers.push(() => server.close())
+  return { inner, calls, path, exec: createSocketExecutor({ path }) }
+}
+const signedIn = <T>(fn: () => Promise<T>) => withLogin({ session: 's' }, fn)
+
+describe('what a call carries', () => {
+  it("a user's: their proof and no principal; a system task's: its principal, and the login service is not asked", async () => {
+    const heads: http.IncomingHttpHeaders[] = []
+    const path = testSocket()
+    const server = http.createServer((req, res) => { heads.push(req.headers); req.resume(); res.end('null') })
+    await new Promise<void>(r => server.listen(path, r))
+    closers.push(() => new Promise(r => { server.close(() => r()); server.closeAllConnections() }))
+    const exec = createSocketExecutor({ path })
+    await exec.call(systemCaller('wake'), 'sandbox.wake', { name: 'p9m-a' })
+    expect(asked).toEqual([])
+    await signedIn(() => exec.call(ANN, 'sandbox.stop', { name: 'p9m-a' }))
+    expect(heads.map(h => ['x-p9m-principal' in h, 'x-p9m-proof' in h])).toEqual([[true, false], [false, true]])
+  })
+  it('a user outside a request, or another than who asks: nothing is sent', async () => {
+    const { exec, calls } = await setup()
+    await expect(signedIn(() => exec.call({ ...ANN, sub: 'bob@x.test' }, 'sandbox.stop', { name: 'p9m-a' }))).rejects.toMatchObject({ status: 401 })
+    await expect(exec.call(ANN, 'sandbox.stop', { name: 'p9m-a' })).rejects.toThrow('outside a request')
+    expect(calls).toEqual([])
+  })
+})
+
+describe('a proof the executor does not take', () => {
+  it('is asked for anew, once: a login service that started again meanwhile is no error of the user', async () => {
+    const { exec, calls } = await setup()
+    await signedIn(async () => { key = newKeyPair(); expect(await exec.call(ANN, 'sandbox.stop', { name: 'p9m-a' })).toEqual({ ok: 1 }) })
+    expect(calls.map(c => [c.status, c.rule])).toEqual([[401, 'proof: signature'], [200, undefined]])
+    expect(asked).toEqual(['prove', 'prove'])
+  })
+  it('an upload and a download too', async () => {
+    const { exec, inner } = await setup({ download: vi.fn(async () => ({ kind: 'file' as const, size: 2, body: (async function* () { yield Buffer.from('ok') })() })) })
+    await signedIn(async () => { key = newKeyPair(); await exec.upload(ANN, 'p9m-a', '/root/x', Buffer.from('hello')) })
+    expect(inner.upload).toHaveBeenCalledWith(ANN, 'p9m-a', '/root/x', Buffer.from('hello'))
+    await signedIn(async () => { key = newKeyPair(); expect((await exec.download(ANN, 'p9m-a', '/root/x')).size).toBe(2) })
+  })
+  it('signed out meanwhile: a 401, not sent again', async () => {
+    const { exec, calls } = await setup()
+    await expect(signedIn(async () => { key = newKeyPair(); ends = true; await exec.call(ANN, 'sandbox.stop', { name: 'p9m-a' }) })).rejects.toMatchObject({ name: 'ExecutorError', status: 401 })
+    expect(calls).toHaveLength(1)
+  })
+  it('refused again: the user may well be signed in, so sign-in is not available now (503), and the log names the reason, not the proof', async () => {
+    seen = newKeyPair()
+    const { exec, calls } = await setup()
+    await expect(signedIn(() => exec.call(ANN, 'sandbox.stop', { name: 'p9m-a' }))).rejects.toBeInstanceOf(LoginDownError)
+    expect(calls.map(c => c.status)).toEqual([401, 401])
+    expect(errors.mock.calls.map((c: unknown[]) => c.join(' '))).toEqual([expect.stringContaining('proof: signature')])
+    expect(errors.mock.calls.join()).not.toMatch(/ann@|[A-Za-z0-9_-]{86}/)
+  })
+  it('the executor has no key yet: 503 as well', async () => {
+    const { exec } = await setup({}, proofCheck({ keyFile: '/none/public.pem' }))
+    await expect(signedIn(() => exec.call(ANN, 'sandbox.stop', { name: 'p9m-a' }))).rejects.toBeInstanceOf(LoginDownError)
+    expect(await exec.call(systemCaller('wake'), 'sandbox.wake', { name: 'p9m-a' })).toEqual({ ok: 1 })
+  })
+  it("another 401 or 403 is the operation's own: not asked again", async () => {
+    const { exec, calls } = await setup({ call: vi.fn(async () => { throw new ExecutorError(403, 'ownerKeys: expired') }) as never })
+    await expect(signedIn(() => exec.call(ANN, 'sandbox.stop', { name: 'p9m-a' }))).rejects.toMatchObject({ status: 403 })
+    expect(calls).toHaveLength(1)
+  })
+})
+
+describe('long work', () => {
+  it('a create that takes 5 minutes, then keys changed meanwhile: setAuthorizedKeys carries a proof made after the create', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const start = Date.now()
+    const got: Array<[string, number]> = []
+    const { exec } = await setup({
+      call: vi.fn(async (_c: Caller, op: string) => {
+        got.push([op, Math.round((Date.now() - start) / 1000)])
+        if (op === 'sandbox.create') vi.setSystemTime(start + 300_000)
+        return {}
+      }) as never,
+    })
+    setExecutorForTests(exec)
+    await signedIn(async () => {
+      const { signed, lines } = await ownerKeysOf(ANN.sub)
+      await exec.call(ANN, 'sandbox.create', { rawName: 'a', innerStack: false, owner: ANN.sub, ownerKeys: signed })
+      sshKeys = ['ssh-ed25519 AAAA new']
+      expect((await ownerKeysOf(ANN.sub)).lines).not.toEqual(lines)
+      await refreshSshKeys(ANN, 'p9m-a', ANN.sub)
+    })
+    expect(got).toEqual([['sandbox.create', 0], ['sandbox.setAuthorizedKeys', 300]])
+    expect(asked.filter(a => a === 'prove')).toHaveLength(2)
+  })
+})
+
+describe('the terminal', () => {
+  it('refused once: opened with a new proof; then its id is enough, also when nobody is signed in any more', async () => {
+    const { PassThrough, Duplex } = await import('node:stream')
+    const resize = vi.fn(async () => {}), kill = vi.fn(async () => {})
+    const { exec } = await setup({ shell: vi.fn(async () => ({ stream: Duplex.from({ writable: new PassThrough(), readable: new PassThrough() }), resize, exitCode: async () => 0, kill })) })
+    const sh = await signedIn(async () => { key = newKeyPair(); return exec.shell(ANN, 'p9m-a', { cols: 80, rows: 24 }) })
+    ends = true
+    await sh.resize(100, 30)
+    expect(resize).toHaveBeenCalledWith(100, 30)
+    expect(await sh.exitCode()).toBeNull()
+    await sh.kill()
+    expect(kill).toHaveBeenCalled()
+  })
+})
+
+describe('the list the client keeps for a second', () => {
+  it("one request's sign-in that ended is not another's: it asks itself", async () => {
+    const { exec, calls } = await setup({ call: vi.fn(async () => []) as never })
+    let go!: () => void
+    const gate = new Promise<void>(r => { go = r })
+    setLoginForTests({
+      call: async (_op: string, a: { session?: string }) => {
+        if (a.session === 'over' && asked.push('over') > 1) { await gate; return { signedIn: false } }
+        return { signedIn: true, proof: signProof(ANN as never, (a.session === 'over' ? newKeyPair() : key).privateKey), principal: { ...ANN }, session: { exp: 0, idleLeft: null } }
+      },
+    } as never)
+    const first = withLogin({ session: 'over' }, () => exec.call(ANN, 'sandboxes.list', {}))
+    first.catch(() => {})
+    await vi.waitFor(() => expect(asked).toEqual(['over', 'over']))
+    const second = withLogin({ session: 'good' }, () => exec.call(ANN, 'sandboxes.list', {}))
+    await new Promise(r => setTimeout(r, 10))
+    go()
+    await expect(first).rejects.toMatchObject({ status: 401 })
+    expect(await second).toEqual([])
+    expect(calls.map(c => c.status)).toEqual([401, 200])
+  })
+})

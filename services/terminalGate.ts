@@ -1,5 +1,6 @@
 import { pageSession } from './ui/layout'
 import { getOwnedSandbox } from './access'
+import { signedOut, throwSignIn } from './login/asCaller'
 import { CONTAINER_NAME } from './sandboxContainers'
 import { terminalResume, type TerminalResume } from './terminalResume'
 
@@ -41,7 +42,12 @@ export async function checkTerminalUpgrade(url: string, headers: Record<string, 
   const session = pageSession(new Request(`http://localhost${url}`, { headers: { cookie } }))
   if (!session) return { ok: false, status: 401, reason: 'Sign in first' }
   const p = { sub: session.sub, role: session.role, via: 'session' as const }
-  try { await getOwnedSandbox(p, name) } catch { return { ok: false, status: 404, reason: `Sandbox not found: ${name}` } }
+  try { await getOwnedSandbox(p, name) } catch (err) {
+    // Signed out since the page was opened
+    if (signedOut(err)) return { ok: false, status: 401, reason: 'Sign in first' }
+    throwSignIn(err)
+    return { ok: false, status: 404, reason: `Sandbox not found: ${name}` }
+  }
   // Check and take the slot in one step (no await between): parallel upgrades cannot all slip under the limit
   if ((open.get(p.sub) ?? 0) >= MAX_TERMINALS_PER_USER) return { ok: false, status: 429, reason: `At most ${MAX_TERMINALS_PER_USER} terminals at once` }
   terminalOpened(p.sub)

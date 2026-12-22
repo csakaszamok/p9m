@@ -1,4 +1,5 @@
 import { requirePrincipal } from '../../../../services/principal'
+import { throwSignIn } from '../../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../../services/access'
 import { hasDocker } from '../../../../services/capabilities'
 import { noDockerResponse } from '../../../../services/noDocker'
@@ -27,7 +28,7 @@ export default audited('POST sandboxes/[name]/project-link', async (req: Request
   const name = new URL(req.url).pathname.split('/')[2]
   const notFound = () => Response.json({ error: `Sandbox not found: ${name}` }, { status: 404 })
   let owner: string
-  try { owner = (await getOwnedSandbox(p, name)).owner } catch { return notFound() }
+  try { owner = (await getOwnedSandbox(p, name)).owner } catch (err) { throwSignIn(err); return notFound() }
   if (!hasDocker(name)) return noDockerResponse()
   if (dockerAccessState(name) !== 'ready') return Response.json({ error: 'enable Docker access first (the sandbox → Access → Enable; it restarts the sandbox)' }, { status: 409 })
   try {

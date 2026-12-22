@@ -1,5 +1,5 @@
 import { requirePrincipal } from '../../services/principal'
-import { asCaller } from '../../services/login/asCaller'
+import { asCaller, throwSignIn } from '../../services/login/asCaller'
 import { login } from '../../services/login/index'
 import type { TokenExpiry } from '../../services/tokens'
 import { getOwnedSandbox } from '../../services/access'
@@ -38,7 +38,7 @@ export default audited('POST tokens', async (req: Request): Promise<Response> =>
   addAuditDetail({ name, expires: expiresIn, scope: sandbox ?? 'all' })
   if (sandbox) {
     // Only one's own sandbox: the admin can see others', but a token for them would be the admin's
-    const found = await getOwnedSandbox(p, sandbox).catch(() => null)
+    const found = await getOwnedSandbox(p, sandbox).catch(err => { throwSignIn(err); return null })
     if (!found || found.owner !== p.sub) return Response.json({ error: `Sandbox not found: ${sandbox}` }, { status: 404 })
   }
   const made = await asCaller(p, proof => login().call('tokens.create', { proof, name, expiresIn, sandbox }), 'tokens')

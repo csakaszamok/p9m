@@ -5,7 +5,7 @@ import { sameOrigin, type Principal } from '../../../services/principal'
 import { approveSession, claimSession, markFailed, markReady, releaseSession, sessionById } from '../../../services/desktopSessions'
 import { getOwnedSandbox } from '../../../services/access'
 import { createSandboxRequest } from '../../../services/sandboxCreate'
-import { signedOut, toSignIn } from '../../../services/login/asCaller'
+import { signedOut, toSignIn, throwSignIn } from '../../../services/login/asCaller'
 import { proofFor } from '../../../services/login/context'
 import { login } from '../../../services/login/index'
 import { CREATOR_MAX } from '../../../services/login/seal'
@@ -77,7 +77,8 @@ export default audited('POST desktop/choose', async (req: Request): Promise<Resp
       // Checked here, not only on the page: a crafted value for someone else's sandbox is refused. As a user, also for
       // the admin: only their own sandboxes go on their token
       let sandbox
-      try { sandbox = await getOwnedSandbox({ sub: session.sub, role: 'user', via: 'session' }, fullSandboxName(picked)) } catch {
+      try { sandbox = await getOwnedSandbox({ sub: session.sub, role: 'user', via: 'session' }, fullSandboxName(picked)) } catch (err) {
+        throwSignIn(err)
         releaseSession(id)
         return chooseMessage('You cannot open a Claude session in this sandbox.', 403, 'error')
       }
@@ -110,6 +111,7 @@ export default audited('POST desktop/choose', async (req: Request): Promise<Resp
     console.error(`[desktop] ${name}: the app's key did not go in: ${errorTail(err, 1)}`)
     markFailed(id, msg)
     if (signedOut(err)) return toSignIn()
+    throwSignIn(err)
     return chooseMessage(msg, 500, 'error')
   }
 

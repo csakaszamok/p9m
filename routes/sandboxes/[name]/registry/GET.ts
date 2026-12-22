@@ -1,4 +1,5 @@
 import { requirePrincipal } from '../../../../services/principal'
+import { throwSignIn } from '../../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../../services/access'
 import { reposOf, versionsOf } from '../../../../services/registryScans'
 import { publicPullOn } from '../../../../services/registryAccess'
@@ -17,7 +18,7 @@ export default audited('GET sandboxes/[name]/registry', async (req: Request): Pr
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
-  try { await getOwnedSandbox(p, name) } catch { return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404 }) }
+  try { await getOwnedSandbox(p, name) } catch (err) { throwSignIn(err); return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404 }) }
   const raw = rawNameOf(name) ?? name
   return Response.json({
     registry: `registry.${process.env.HOST_DOMAIN ?? 'lvh.me'}`,

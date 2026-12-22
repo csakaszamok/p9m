@@ -2,7 +2,7 @@ import { pageSession } from '../../services/ui/layout'
 import { confirmPage, expiredPage, fullSandboxName, messagePage, statusPage } from '../../services/ui/activatePage'
 import { sameOrigin, type Principal } from '../../services/principal'
 import { approveDevice, claimDevice, denyDevice, deviceByUserCode, releaseDevice } from '../../services/deviceAuth'
-import { signedOut, stillSignedIn, toSignIn } from '../../services/login/asCaller'
+import { signedOut, stillSignedIn, toSignIn, throwSignIn } from '../../services/login/asCaller'
 import { proofFor } from '../../services/login/context'
 import { login } from '../../services/login/index'
 import type { GrantFor } from '../../services/login/ops'
@@ -49,7 +49,8 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
     if (device.desktop && device.sandbox) {
       // A sandbox of the user's (the admin's: any) for the desktop's token; its key goes in when the token is handed out
       let sandbox
-      try { sandbox = await getOwnedSandbox(p, fullSandboxName(device.sandbox)) } catch {
+      try { sandbox = await getOwnedSandbox(p, fullSandboxName(device.sandbox)) } catch (err) {
+        throwSignIn(err)
         release()
         return messagePage('You cannot give the Claude desktop app access to this sandbox.', 403, 'error')
       }
@@ -61,7 +62,8 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
     } else if (device.sandbox) {
       // Checked again here, not only on the page: this is what hands out a token
       let sandbox
-      try { sandbox = await getOwnedSandbox(p, fullSandboxName(device.sandbox)) } catch {
+      try { sandbox = await getOwnedSandbox(p, fullSandboxName(device.sandbox)) } catch (err) {
+        throwSignIn(err)
         release()
         return messagePage('You cannot give Claude Code access to this sandbox.', 403, 'error')
       }
@@ -110,6 +112,7 @@ async function withDockerAccess(p: Principal, name: string, status: string): Pro
     await sandboxService.rotateDockerKeys(p, name, status !== 'deep_sleep')
     return null
   } catch (err) {
+    throwSignIn(err)
     const msg = err instanceof Error ? err.message : String(err)
     if (['HELD', 'LOCKED'].includes(String((err as { code?: string }).code))) return messagePage(`Docker access could not be enabled now: ${msg}.`, 409, 'error')
     return messagePage(`Docker access could not be enabled (${msg}): restart the sandbox, then approve again.`, 500, 'error')

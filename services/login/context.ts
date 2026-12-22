@@ -157,11 +157,15 @@ async function renew(h: Held, asked: Asked): Promise<void> {
 
 /**
  * The proof to send for this caller: the one held, or a new one when it is older than 45 s, or its user signed out since
- * (in this browser: refused; in another: goes on). Throws ExecutorError(401) when none fits. The role is not compared: a page may name a lower one than the proof says, and then filters what it
- * gets back itself.
+ * (in this browser: refused; in another: goes on), or when it is the one given as notTaken, which the executor refused.
+ * Throws ExecutorError(401) when none fits. The role is not compared: a page may name a lower one than the proof says,
+ * and then filters what it gets back itself.
  */
-export async function proofFor(p: Principal): Promise<string> {
+export async function proofFor(p: Principal, notTaken?: string): Promise<string> {
   const c = context()
+  const old = notTaken === undefined ? undefined : c.held.find(x => same(x.principal, p) && x.proof === notTaken)
+  if (old && !old.asked) throw refused('refused')
+  if (old) old.stale = true
   // Once a call: with a clock set back, every new answer would be from before the sign-out too
   let askedAnew = false
   for (;;) {
@@ -214,5 +218,13 @@ export function answerLoginDown(err: unknown, req: IncomingMessage, res: ServerR
   const page = req.headers['sec-fetch-mode'] === 'navigate'
   res.writeHead(err.status, { 'Content-Type': page ? 'text/html; charset=utf-8' : 'application/json', 'Cache-Control': 'no-store' })
     .end(page ? DOWN_PAGE(err.message) : JSON.stringify({ error: err.message }))
+  return true
+}
+
+/** Signed out, or the token revoked, while the request was at work: a 401, or the sign-in page where one was opened. False: another error */
+export function answerSignedOut(err: unknown, req: IncomingMessage, res: ServerResponse): boolean {
+  if (!(err instanceof ExecutorError) || err.status !== 401 || res.headersSent) return false
+  if (req.headers['sec-fetch-mode'] === 'navigate') res.writeHead(303, { location: '/login', 'Cache-Control': 'no-store' }).end()
+  else res.writeHead(401, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify({ error: 'Unauthorized' }))
   return true
 }

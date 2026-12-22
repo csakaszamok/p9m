@@ -9,7 +9,7 @@ import type { Caller, SystemCaller, SystemTask } from './types'
 import { OP_SCHEMAS } from './wire'
 
 /**
- * The executor's own checks, whoever the caller says it is: the shape of what it is given, what a system task may do,
+ * The executor's own checks, once it is known who the caller is (server.ts, proof.ts): the shape of what it is given, what a system task may do,
  * whose sandbox it is, and what may never be done to the host. The web checks all of this too: these are for a web that
  * was broken into, which may send anything it likes but cannot make the executor do what these refuse.
  */
@@ -151,6 +151,29 @@ export const ACCESS: Record<OpName, Who> = {
   'audit.event': 'admin',
 }
 
+/** What only someone signed in in the browser may do: a token, which an agent has, lifts no lock and gives no permission */
+const SESSION_ONLY: ReadonlySet<OpName> = new Set<OpName>(['sandbox.lock', 'sandbox.unlock', 'copyConsent.set'])
+
+/** What goes over the socket besides the operations (server.ts) */
+export const STREAM_OPS = ['sandbox.shell', 'sandbox.shellResize', 'sandbox.shellExit', 'sandbox.shellKill', 'files.download', 'files.upload'] as const
+export type StreamOp = typeof STREAM_OPS[number]
+
+/**
+ * What a call must bring: user: a user's proof, or the name of a system task that may do it; system: a system task's
+ * name; none: nothing (an open shell's random id is enough: it outlives the proof it was opened with)
+ */
+export type CallerClass = 'user' | 'system' | 'none'
+const STREAM_CALLER: Record<StreamOp, CallerClass> = {
+  'sandbox.shell': 'user', 'sandbox.shellResize': 'none', 'sandbox.shellExit': 'none', 'sandbox.shellKill': 'none',
+  'files.download': 'user', 'files.upload': 'user',
+}
+/** undefined: no such operation, or one nobody has given a class (the server takes that for user) */
+export function callerClass(op: string): CallerClass | undefined {
+  if (Object.hasOwn(STREAM_CALLER, op)) return STREAM_CALLER[op as StreamOp]
+  if (!Object.hasOwn(ACCESS, op)) return undefined
+  return ACCESS[op as OpName] === 'system' ? 'system' : 'user'
+}
+
 /** A sandbox's own companions: never a shell's target, whatever its name looks like */
 const COMPANION = /-(frps|egress|socat)$/
 
@@ -242,6 +265,7 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
       case 'create': await checkCreate(p, args as OpIn<'sandbox.create'>); break
       case 'open': break
     }
+    if (SESSION_ONLY.has(op) && p.via !== 'session') throw refused(`only from a browser session: ${op}`)
     if (op === 'sandbox.setLimits') await withinLimits(p, (args as OpIn<'sandbox.setLimits'>).limits)
     if (op === 'sandbox.setMounts') await checkMounts(args as OpIn<'sandbox.setMounts'>)
   }

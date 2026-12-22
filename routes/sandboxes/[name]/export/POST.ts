@@ -2,7 +2,7 @@ import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { hasDocker } from '../../../../services/capabilities'
 import { noDockerResponse } from '../../../../services/noDocker'
-import { asCaller } from '../../../../services/login/asCaller'
+import { asCaller, throwSignIn } from '../../../../services/login/asCaller'
 import { login } from '../../../../services/login/index'
 import type { TokenExpiry } from '../../../../services/tokens'
 import { dockerAccessState } from '../../../../services/dockerAccess'
@@ -33,7 +33,7 @@ export default audited('POST sandboxes/[name]/export', async (req: Request): Pro
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
   let sandbox
-  try { sandbox = await getOwnedSandbox(p, name) } catch { return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404 }) }
+  try { sandbox = await getOwnedSandbox(p, name) } catch (err) { throwSignIn(err); return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404 }) }
   if (!hasDocker(name)) return noDockerResponse()
   // A token limited to a sandbox could otherwise mint itself new tokens and keys
   if (p.sandbox) return Response.json({ error: 'not with a token limited to one sandbox' }, { status: 403 })

@@ -20,7 +20,7 @@ export default audited('POST sandboxes/[name]/copy-consent', async (req: Request
   const p: Principal = { sub: session.sub, role: session.role, via: 'session' }
   // The body may have taken long: a permission is not given by someone signed out meanwhile
   if (!await stillSignedIn(p)) return toSignIn()
-  if (decision === 'allow') { await executor().call(p, 'copyConsent.set', { name, grant: { by: session.sub } }); return copyConsentPage(name, 'Allowed.') }
-  if (decision === 'withdraw') { await executor().call(p, 'copyConsent.set', { name, grant: null }); return copyConsentPage(name, 'Withdrawn.') }
+  if (decision === 'allow') { await executor().call(p, 'copyConsent.set', { name, grant: true }); return copyConsentPage(name, 'Allowed.') }
+  if (decision === 'withdraw') { await executor().call(p, 'copyConsent.set', { name, grant: false }); return copyConsentPage(name, 'Withdrawn.') }
   return copyConsentPage(name)
 })

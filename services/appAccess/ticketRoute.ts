@@ -3,6 +3,7 @@ import { issueTicket, ROUTE_COOKIE_S } from './sign'
 import { LANDING } from './decide'
 import { publicUrl } from '../publicUrl'
 import { getOwnedSandbox } from '../access'
+import { throwSignIn } from '../login/asCaller'
 import type { Principal } from '../principal'
 
 /**
@@ -44,7 +45,7 @@ export async function appTicket(p: Principal, name: string, app: unknown, asked:
   // A token limited to one sandbox: that one only (getOwnedSandbox checks it too; this does not rely on it)
   if (p.sandbox && p.sandbox !== name) return notFound
   let owner: string
-  try { owner = (await d.owned(p, name)).owner } catch { return notFound }
+  try { owner = (await d.owned(p, name)).owner } catch (err) { throwSignIn(err); return notFound }
   // Only the owner, even the admin: the ticket opens the app as its owner
   if (owner !== p.sub) return notFound
   const target = parseApp(app)

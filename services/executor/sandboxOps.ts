@@ -159,6 +159,9 @@ async function restartWithClaim(name: string, own: StartClaim | null): Promise<S
 /** The start a visit began (wakeSandbox), per sandbox: how it ended */
 const wakes = new Map<string, Promise<{ ok: boolean; ms?: number }>>()
 
+/** The owner's keys as lines: their statement was checked by then (inProcess/lifecycle.ts) */
+type Creating = Omit<CreateArgs, 'ownerKeys'> & { ownerKeys: string[] }
+
 /**
  * What is done to a sandbox's containers and folder. What needs the network around it (its Sablier session, its
  * Traefik route) is the web's: services/sandbox.ts.
@@ -172,7 +175,7 @@ export const sandboxOps = {
   },
 
   /** Creates a sandbox; while it does, a request to its address waits instead of starting it (wake.ts). */
-  async createSandbox(args: CreateArgs): Promise<CreatedSandbox> {
+  async createSandbox(args: Creating): Promise<CreatedSandbox> {
     const name = sandboxName(args.rawName)
     // One at a time per name: a second create of the same name (another user at the same moment) passed the
     // "does it exist" check before the first made its directory, and both worked on one sandbox
@@ -180,7 +183,7 @@ export const sandboxOps = {
     try { return await this.createSandboxUnmarked(args) } finally { creatingDone(name) }
   },
 
-  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits, restoreJob }: CreateArgs): Promise<CreatedSandbox> {
+  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits, restoreJob }: Creating): Promise<CreatedSandbox> {
     let createInnerStack = innerStack
     // || : an empty variable (DEFAULT_TEMPLATE= in .env) means unset, as in POST /sandboxes
     const resolvedTemplateName = templateName ?? defaultTemplateName()

@@ -13,7 +13,7 @@ import { memoryTooSmall } from './capacity'
 import { recordSandboxCreated } from './userStats'
 import { isAdminOwner, signInAllowed } from './allowlist'
 import { defaultTemplateName } from './defaultTemplate'
-import { LoginDownError } from './login/client'
+import { throwSignIn } from './login/asCaller'
 import { CREATOR_MAX } from './login/seal'
 
 /** POST /sandboxes for this principal and body; /activate creates a new sandbox for Claude Code through it too.
@@ -146,8 +146,8 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
       }
     }
   } catch (err) {
-    // Before anything was made: a 503 (server.ts)
-    if (err instanceof LoginDownError) throw err
+    // Before anything was made: a 503 or a 401 (webAnswer.ts)
+    throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'Unknown error'
     console.error('[POST /sandboxes] error:', err instanceof Error ? err.stack : err)
     if (msg.includes('already exists') || msg.includes('conflicts with an existing sandbox') || msg.includes("would take Purgatorium's own address") || (err as { code?: unknown } | null)?.code === 'CLEANING_UP') return Response.json({ error: msg }, { status: 409 })

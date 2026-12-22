@@ -6,6 +6,7 @@ import { executor, initExecutor, setExecutorForTests } from '../../../services/e
 import { startExecutorServer } from '../../../services/executor/server'
 import { createInProcessExecutor } from '../../../services/executor/inProcess'
 import { importGraph, parseImports, ROOT } from '../../helpers/importGraph'
+import { testProofs } from '../../helpers/proofs'
 import { testSocket } from '../../helpers/testSocket'
 
 const SOCK = '/run/p9m-executor/executor.sock'
@@ -57,7 +58,7 @@ describe('which executor the web uses', () => {
 
   it('initExecutor: calls made before it settles wait, then go over the socket', async () => {
     const at = testSocket()
-    const server = await startExecutorServer({ path: at, exec: createInProcessExecutor({ 'sandbox.busy': async () => ({ starting: true }) }), maxUpload: 1 })
+    const server = await startExecutorServer({ path: at, exec: createInProcessExecutor({ 'sandbox.busy': async () => ({ starting: true }) }), maxUpload: 1, proofs: testProofs().proofs })
     try {
       let open!: () => void
       const gate = new Promise<void>(r => { open = r })

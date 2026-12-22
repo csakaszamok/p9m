@@ -21,6 +21,7 @@ import { _resetSignOuts, recordSignOut, recordSignOutAll } from '../../../servic
 import type { Principal } from '../../../services/principal'
 import type { LoginOps } from '../../../services/login/ops'
 import { CallRefused } from '../../../services/login/ops'
+import { ExecutorError } from '../../../services/executor/errors'
 import { LoginDownError } from '../../../services/login/client'
 import { newTestRound, setLoginForTests } from '../../../services/login/index'
 import { askedFor, askedOf, keepProof, proofFor, proveAlso, provedOf, renewSession, renewedCookie, staleProofs, withLogin } from '../../../services/login/context'
@@ -223,6 +224,27 @@ describe('proofs', () => {
     const done = withLogin({ authorization: 'Bearer p9m_a' }, async () => { after(20); return proofFor(alice) })
     after(30); open()
     expect(await done).toBe('proof-2')
+  })
+
+  it('one the executor did not take: asked for anew at once, however fresh; only that one', async () => {
+    await withLogin({ authorization: 'Bearer p9m_a' }, async () => {
+      expect(await proofFor(alice)).toBe('proof-1')
+      // Two calls refused with the same one share the question
+      expect(await Promise.all([proofFor(alice, 'proof-1'), proofFor(alice, 'proof-1')])).toEqual(['proof-2', 'proof-2'])
+      // A third, refused with the old one too, but late: the new one was never refused
+      expect(await proofFor(alice, 'proof-1')).toBe('proof-2')
+      expect(fake.asked).toHaveLength(2)
+      fake.who.delete('p9m_a')
+      await expect(proofFor(alice, 'proof-2')).rejects.toMatchObject({ status: 401 })
+    })
+  })
+
+  it('one the executor did not take, of a grant: there is no asking for another', async () => {
+    await withLogin({}, async () => {
+      keepProof('from-a-grant', alice)
+      expect(await proofFor(alice)).toBe('from-a-grant')
+      await expect(proofFor(alice, 'from-a-grant')).rejects.toMatchObject({ status: 401 })
+    })
   })
 
   it('signed out meanwhile: proofFor fails with 401', async () => {
@@ -444,6 +466,20 @@ describe('the login service down', () => {
     expect(wakeByHost).toHaveBeenCalledOnce()
     // Not even asked: a service that hangs holds up no wake, and an app's own token stays out of it
     expect(fake.asked).toEqual([])
+  })
+})
+
+describe('signed out while the request was at work', () => {
+  it('the API: 401; a page opened: to the sign-in; never the reason, nor a 500', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await served(async get => {
+      const api = await get('/', { host: 'hub.lvh.me' })
+      expect([api.status, await api.json()]).toEqual([401, { error: 'Unauthorized' }])
+      const page = await get('/', { host: 'hub.lvh.me', 'sec-fetch-mode': 'navigate' })
+      expect([page.status, page.headers.get('location'), await page.text()]).toEqual([303, '/login', ''])
+    }, async () => { throw new ExecutorError(401, 'proof: not signed in any more') })
+    expect(said).not.toHaveBeenCalled()
+    said.mockRestore()
   })
 })
 

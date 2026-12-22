@@ -1,4 +1,5 @@
 import { requirePrincipal } from '../../../../../../services/principal'
+import { throwSignIn } from '../../../../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../../../../services/access'
 import { versionsOf, forgetVersion } from '../../../../../../services/registryScans'
 import { issueToken } from '../../../../../../services/registryAuth'
@@ -22,7 +23,7 @@ export default audited('DELETE sandboxes/[name]/registry/[app]/[digest]', async 
   if (p instanceof Response) return p
   let name: string, app: string, digest: string
   try { [, , name, , app, digest] = new URL(req.url).pathname.split('/').map(decodeURIComponent) } catch { return Response.json({ error: 'no such version' }, { status: 404 }) }
-  try { await getOwnedSandbox(p, name) } catch { return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404 }) }
+  try { await getOwnedSandbox(p, name) } catch (err) { throwSignIn(err); return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404 }) }
   const repo = `${rawNameOf(name) ?? name}/${app}`
   addAuditDetail({ repository: repo, digest })
   if (!versionsOf(repo).some(v => v.digest === digest)) return Response.json({ error: 'no such version' }, { status: 404 })

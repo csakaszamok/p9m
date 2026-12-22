@@ -1,4 +1,5 @@
 import { getOwnedSandbox } from './access'
+import { throwSignIn } from './login/asCaller'
 import { MountError, type HostMount } from './hostMounts'
 import type { Principal } from './principal'
 
@@ -11,6 +12,7 @@ export async function mountRoute(req: Request, p: Principal, change: (name: stri
     const sandbox = await getOwnedSandbox(p, name)
     return Response.json({ name, ...await change(name, sandbox.status) })
   } catch (err) {
+    throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'error'
     if (err instanceof MountError) return Response.json({ error: msg }, { status: err.status })
     if ((err as { code?: string }).code === 'LOCKED') return Response.json({ error: msg, reason: 'locked' }, { status: 423 })

@@ -1,4 +1,5 @@
 import { requirePrincipal } from '../../../../services/principal'
+import { throwSignIn } from '../../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../../services/access'
 import { isAdminOwner } from '../../../../services/allowlist'
 import type { CopyRecord } from '../../../../services/copyConsent'
@@ -27,7 +28,7 @@ export default audited('POST sandboxes/[name]/copy-claim', async (req: Request):
   if (p.role !== 'admin') return Response.json({ error: 'Only the admin copies a sandbox' }, { status: 403 })
   const name = new URL(req.url).pathname.split('/')[2]
   let sandbox
-  try { sandbox = await getOwnedSandbox(p, name) } catch { return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404 }) }
+  try { sandbox = await getOwnedSandbox(p, name) } catch (err) { throwSignIn(err); return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404 }) }
   const body = await req.json().catch(() => ({})) as { no_consent?: unknown; reason?: unknown; what?: unknown }
   const what = typeof body.what === 'string' && body.what.trim() ? { what: body.what.trim().slice(0, 100) } : {}
   const reason = typeof body.reason === 'string' ? body.reason.trim() : ''

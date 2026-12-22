@@ -1,4 +1,5 @@
 import { requirePrincipal } from '../../../../services/principal'
+import { throwSignIn } from '../../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../../services/access'
 import { listSandboxDirs } from '../../../../services/sandboxPaths'
 import { allGrants, validateGrants, grantContextFor } from '../../../../services/appNames'
@@ -40,6 +41,7 @@ export default audited('PUT sandboxes/[name]/app-names', async (req: Request): P
   const names = (body as { names?: unknown })?.names
   if (!Array.isArray(names) || names.some(n => typeof n !== 'string')) return Response.json({ error: 'names must be a list of strings' }, { status: 400 })
   try { await getOwnedSandbox(p, name) } catch (err) {
+    throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'error'
     return Response.json({ error: msg }, { status: msg.includes('not found') ? 404 : msg.includes('Invalid sandbox name') ? 400 : 500 })
   }

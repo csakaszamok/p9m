@@ -1,4 +1,5 @@
 import { requirePrincipal } from '../../../../services/principal'
+import { throwSignIn } from '../../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../../services/access'
 import { hasDocker } from '../../../../services/capabilities'
 import { noDockerResponse } from '../../../../services/noDocker'
@@ -26,6 +27,7 @@ export default audited('DELETE sandboxes/[name]/claude-login', async (req: Reque
   const name = new URL(req.url).pathname.split('/')[2]
   let sandbox
   try { sandbox = await getOwnedSandbox(p, name) } catch (err) {
+    throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'error'
     return Response.json({ error: msg }, { status: msg.includes('not found') ? 404 : 500 })
   }
@@ -34,6 +36,7 @@ export default audited('DELETE sandboxes/[name]/claude-login', async (req: Reque
   try {
     return Response.json({ claude_login: await executor().call(p, 'claudeLogin.forget', { name }) })
   } catch (err) {
+    throwSignIn(err)
     return Response.json({ error: err instanceof Error ? err.message : 'error' }, { status: 502 })
   }
 })

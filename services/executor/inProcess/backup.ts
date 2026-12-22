@@ -15,13 +15,13 @@ async function needSettings() {
 }
 
 /**
- * Who asks, from the caller alone. page: the owners' Backups page, open to a browser session only, where each has their
+ * Who asks, from the caller alone. own: the owners' Backups page, open to a browser session only, where each has their
  * own sandboxes (the admin too); else the API's caller. Purgatorium itself asks for nothing here.
  */
-async function actorOf(caller: Caller, page?: true): Promise<Actor> {
+async function actorOf(caller: Caller, own?: true): Promise<Actor> {
   const { RefusedError } = await import('../../backup/access')
   if (caller.role === 'system') throw new RefusedError('NOT_ALLOWED', 'Only a person asks for this')
-  if (!page) return { kind: 'principal', p: caller }
+  if (!own) return { kind: 'principal', p: caller }
   if (caller.via !== 'session') throw new RefusedError('NOT_ALLOWED', 'Only its owner can do this, signed in in the browser')
   return { kind: 'session', sub: caller.sub }
 }
@@ -56,20 +56,20 @@ const page: Handler<'backup.page'> = async caller => {
   return (await import('../../backup/view')).backupPage(actor, c)
 }
 
-const setSchedule: Handler<'backup.setSchedule'> = async (caller, { name, schedule, page: onPage }) => {
-  const actor = await actorOf(caller, onPage)
+const setSchedule: Handler<'backup.setSchedule'> = async (caller, { name, schedule, own }) => {
+  const actor = await actorOf(caller, own)
   const { turnOff, turnOn } = await import('../../backup/requests')
   if (schedule) turnOn(actor, name, schedule)
   else turnOff(actor, name)
   return (await import('../../backup/state')).backupState(name)?.schedule ?? null
 }
 
-const run: Handler<'backup.run'> = async (caller, { name, page: onPage }) => {
-  (await import('../../backup/requests')).askBackup(await actorOf(caller, onPage), name)
+const run: Handler<'backup.run'> = async (caller, { name, own }) => {
+  (await import('../../backup/requests')).askBackup(await actorOf(caller, own), name)
 }
 
-const restore: Handler<'backup.restore'> = async (caller, { of, entryId, way, page: onPage }) =>
-  (await import('../../backup/requests')).askRestore(await actorOf(caller, onPage), of, entryId, way)
+const restore: Handler<'backup.restore'> = async (caller, { of, entryId, way, own }) =>
+  (await import('../../backup/requests')).askRestore(await actorOf(caller, own), of, entryId, way)
 
 /** A restore as new's owner: whoever asked for it, a person */
 async function jobOwner(caller: Caller): Promise<string> {

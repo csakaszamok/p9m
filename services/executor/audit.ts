@@ -1,5 +1,5 @@
-import { onAuditWrite, recordEvent } from '../audit/index'
-import { outcomeOf, SYSTEM } from '../audit/event'
+import { onAuditWrite, recordEvent, recordUnauthenticated } from '../audit/index'
+import { ANONYMOUS, outcomeOf, SYSTEM } from '../audit/event'
 import type { Actor, AuditEvent, EventInput, Via } from '../audit/event'
 import { createJournal, type Journal } from './journal'
 import type { AuditCursor, Handler } from './ops'
@@ -29,7 +29,8 @@ const cut = (s: string) => s.length > 512 ? `${s.slice(0, 511)}…` : s
 export function auditOfCall(r: CallRecord): EventInput | null {
   if (READ_OPS.has(r.op) && r.status < 400) return null
   const c = r.caller
-  const actor: Actor = c.role === 'system' ? SYSTEM : {
+  const system = c?.role === 'system' ? c : null
+  const actor: Actor = !c ? ANONYMOUS : c.role === 'system' ? SYSTEM : {
     sub: c.sub, role: c.role,
     ...(VIAS.includes(c.via as Via) ? { via: c.via as Via } : {}),
     ...(c.tokenId ? { token_id: c.tokenId } : {}),
@@ -39,11 +40,11 @@ export function auditOfCall(r: CallRecord): EventInput | null {
     action: `executor.${r.op}`,
     outcome: r.status === 101 ? 'ok' : outcomeOf(r.status),
     status: r.status,
-    channel: c.role === 'system' ? 'system' : 'api',
+    channel: system ? 'system' : 'api',
     actor,
     ...(r.target ? { target: { kind: 'sandbox', name: r.target } } : {}),
     ...(r.requestId ? { request: r.requestId } : {}),
-    ...(r.rule ? { detail: { rule: cut(r.rule), ...(c.role === 'system' ? { task: c.task } : {}) } } : c.role === 'system' ? { detail: { task: c.task } } : {}),
+    ...(r.rule ? { detail: { rule: cut(r.rule), ...(system ? { task: system.task } : {}) } } : system ? { detail: { task: system.task } } : {}),
   }
 }
 
@@ -51,7 +52,10 @@ export function auditOfCall(r: CallRecord): EventInput | null {
 export function recordCall(r: CallRecord): void {
   try {
     const e = auditOfCall(r)
-    if (e) void recordEvent(e)
+    if (!e) return
+    // Refused before it was known who it is: limited, for a web that was broken into could fill the log with them
+    if (r.caller) void recordEvent(e)
+    else recordUnauthenticated(e)
   } catch { /* the audit log never fails a call */ }
 }
 

@@ -51,18 +51,18 @@ export const sandboxService = {
   async createSandbox(caller: Caller, args: Omit<CreateArgs, 'ownerKeys'>): Promise<CreateSandboxResult> {
     const timer = createStepTimer()
     // An unreadable key store stops it before anything is made
-    let ownerKeys: string[]
-    try { ownerKeys = (await ownerKeysOf(args.owner)).lines } catch (err) {
+    let keys: Awaited<ReturnType<typeof ownerKeysOf>>
+    try { keys = await ownerKeysOf(args.owner) } catch (err) {
       if (err instanceof LoginDownError) throw err
       throw new Error(`SSH key store unreadable: ${err instanceof Error ? err.message : err}`)
     }
-    const { expected, tunnel, run, ...made } = await executor().call(caller, 'sandbox.create', { ...args, ownerKeys })
+    const { expected, tunnel, run, ...made } = await executor().call(caller, 'sandbox.create', { ...args, ownerKeys: keys.signed })
     const { name } = made
     knowIncarnation(name, run.incarnation)
     await onCreatorsList(caller, name)
     // A key added or taken away while it was being made
     try {
-      if ((await ownerKeysOf(args.owner)).lines.join() !== ownerKeys.join()) await refreshSshKeys(caller, name, args.owner)
+      if ((await ownerKeysOf(args.owner)).lines.join() !== keys.lines.join()) await refreshSshKeys(caller, name, args.owner)
     } catch (err) { console.error(`[ssh-keys] ${name}: could not update authorized_keys:`, err instanceof Error ? err.message : err) }
     return whileFinishing(name, async () => {
       timer.lap('made')

@@ -6,6 +6,7 @@ import { signNext } from '../../../../services/appAccess/sign'
 import { onAdminHost, onAdvancedConsole, userUrl } from '../../../../services/userHost'
 import { terminalResume } from '../../../../services/terminalResume'
 import { getOwnedSandbox } from '../../../../services/access'
+import { throwSignIn } from '../../../../services/login/asCaller'
 import { rawNameOf } from '../../../../services/naming'
 import { faviconTag, logoImg, titleSuffix } from '../../../../services/ui/brand'
 import { CONTAINER_NAME } from '../../../../services/sandboxContainers'
@@ -31,7 +32,7 @@ export default audited('GET sandboxes/[name]/terminal', async (req: Request): Pr
   if (session instanceof Response) return session
   let name: string
   try { name = decodeURIComponent(new URL(req.url).pathname.split('/')[2]) } catch { return html('<p>Sandbox not found.</p>', 404) }
-  try { await getOwnedSandbox({ sub: session.sub, role: session.role, via: 'session' }, name) } catch { return html('<p>Sandbox not found.</p>', 404) }
+  try { await getOwnedSandbox({ sub: session.sub, role: session.role, via: 'session' }, name) } catch (err) { throwSignIn(err); return html('<p>Sandbox not found.</p>', 404) }
   const container = url.searchParams.get('container') || null
   if (container !== null && !CONTAINER_NAME.test(container)) return html('<p>Container not found.</p>', 404)
   const resume = terminalResume(url.searchParams)

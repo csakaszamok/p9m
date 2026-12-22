@@ -1,4 +1,5 @@
 import { requirePrincipal } from '../../../../services/principal'
+import { throwSignIn } from '../../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../../services/access'
 import { mountsOf, hostMountRoots } from '../../../../services/hostMounts'
 import { audited } from '../../../../services/audit/audited'
@@ -23,6 +24,7 @@ export default audited('GET sandboxes/[name]/mounts', async (req: Request): Prom
   try {
     await getOwnedSandbox(p, name)
   } catch (err) {
+    throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'error'
     return Response.json({ error: msg }, { status: msg.includes('not found') ? 404 : 500 })
   }

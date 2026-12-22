@@ -206,7 +206,7 @@ describe('POST /device/token', () => {
       expect(b).toMatchObject({ status: 'approved', sandbox: 'p9m-shop', token: expect.stringMatching(/^p9m_/) })
       expect(resolveToken(b.token)).toMatchObject({ owner: 'alice@example.com', creator: ['p9m-a', 'p9m-shop'] })
       expect(resolveToken(mine.token)).toBeNull()
-      expect(exec.calls).toContainEqual(['sandbox.addExtraKey', { name: 'p9m-shop', key: KEY, ownerKeys: [] }])
+      expect(exec.calls).toContainEqual(['sandbox.addExtraKey', { name: 'p9m-shop', key: KEY, ownerKeys: expect.stringContaining('{"owner":"alice@example.com","lines":[]') }])
       // As the new token: it reaches the sandbox itself
       expect(exec.callers[0]).toMatchObject({ sub: ALICE, role: 'user', via: 'token', creator: ['p9m-a', 'p9m-shop'] })
       expect(exec.calls).toContainEqual(['claudeCode.keys', expect.objectContaining({ name: 'p9m-a', move: { from: mine.info.id, to: resolveToken(b.token)!.id } })])

@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { writeWebResponse } from './http'
-import { answerLoginDown, renewSession } from './login/context'
+import { answerLoginDown, answerSignedOut, renewSession } from './login/context'
 
 /** How server.ts sends an answer, and what an error becomes: the same for a route, /mcp and the Hub. A module of its own, for the tests. */
 
@@ -24,7 +24,7 @@ export async function answerWith(req: IncomingMessage, res: ServerResponse, fail
     if (made.renewFor) renewSession(made.renewFor, made.response)
     await writeWebResponse(made.response, res)
   } catch (err) {
-    if (tooLarge(err, res) || answerLoginDown(err, req, res)) return
+    if (tooLarge(err, res) || answerLoginDown(err, req, res) || answerSignedOut(err, req, res)) return
     console.error(...failure.log, err)
     if (!res.headersSent) res.writeHead(500).end(failure.body(err))
   }

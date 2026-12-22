@@ -5,8 +5,21 @@ const claudeCode = () => import('../claudeCode')
 const claudeLogin = () => import('../claudeLogin')
 const copies = () => import('../copies')
 
-const setAuthorizedKeys: Handler<'sandbox.setAuthorizedKeys'> = async (_caller, { name, ownerKeys }) => ({ count: (await ssh()).writeAuthorizedKeys(name, ownerKeys) })
-const addExtraKey: Handler<'sandbox.addExtraKey'> = async (_caller, { name, key, ownerKeys }) => (await ssh()).addSandboxKey(name, key, ownerKeys)
+/** The signed keys, if they are of this sandbox's owner: whoever the web says, no other's open it */
+async function ownersKeys(name: string, signed: string): Promise<string[]> {
+  const owner = (await import('../../sandboxPaths')).ownerOfSandbox(name)
+  if (owner === null) throw new Error(`Sandbox not found: ${name}`)
+  return (await import('../proof')).proofs().keys(signed, owner)
+}
+
+const setAuthorizedKeys: Handler<'sandbox.setAuthorizedKeys'> = async (_caller, { name, ownerKeys }) => {
+  const lines = await ownersKeys(name, ownerKeys)
+  return { count: (await ssh()).writeAuthorizedKeys(name, lines) }
+}
+const addExtraKey: Handler<'sandbox.addExtraKey'> = async (_caller, { name, key, ownerKeys }) => {
+  const lines = await ownersKeys(name, ownerKeys)
+  return (await ssh()).addSandboxKey(name, key, lines)
+}
 const createGeneratedKey: Handler<'sandbox.createGeneratedKey'> = async (_caller, { name }) => ({ privateKey: (await ssh()).createGeneratedKey(name) })
 
 const claudeCodeKeys: Handler<'claudeCode.keys'> = async (_caller, { name, ...keys }) => (await claudeCode()).updateClaudeCodeKeys(name, keys)
@@ -17,9 +30,9 @@ const claudeCodeUp: Handler<'claudeCode.up'> = async (_caller, { name }) => {
 
 const rotate: Handler<'dockerKeys.rotate'> = async (_caller, { name, restart }) => (await import('../dockerKeys')).rotateDockerKeys(name, restart)
 
-const setConsent: Handler<'copyConsent.set'> = async (_caller, { name, grant }) => {
+const setConsent: Handler<'copyConsent.set'> = async (caller, { name, grant }) => {
   const { grantCopyConsent, withdrawCopyConsent } = await copies()
-  if (grant) return grantCopyConsent(name, grant.by)
+  if (grant) return grantCopyConsent(name, caller.sub)
   withdrawCopyConsent(name)
   return null
 }

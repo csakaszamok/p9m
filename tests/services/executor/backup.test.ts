@@ -86,19 +86,19 @@ describe('who asks is the caller', () => {
   it('Purgatorium itself asks for nothing; the Backups page is for a browser session', async () => {
     await expect(ex.call(system, 'backup.run', { name: 'p9m-shop' })).rejects.toMatchObject({ code: 'NOT_ALLOWED' })
     await expect(ex.call(annToken, 'backup.page', {})).rejects.toMatchObject({ code: 'NOT_ALLOWED' })
-    await expect(ex.call(annToken, 'backup.run', { name: 'p9m-shop', page: true })).rejects.toMatchObject({ code: 'NOT_ALLOWED' })
+    await expect(ex.call(annToken, 'backup.run', { name: 'p9m-shop', own: true })).rejects.toMatchObject({ code: 'NOT_ALLOWED' })
   })
   it('on the page the admin has only its own; through the API it turns off anyone\'s', async () => {
-    await expect(ex.call(admin, 'backup.setSchedule', { name: 'p9m-shop', schedule: null, page: true })).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(ex.call(admin, 'backup.setSchedule', { name: 'p9m-shop', schedule: null, own: true })).rejects.toMatchObject({ code: 'NOT_FOUND' })
     expect(await ex.call(admin, 'backup.setSchedule', { name: 'p9m-shop', schedule: null })).toEqual({ cron: '0 3 * * *', timeZone: 'UTC' })
     expect((await ex.call(admin, 'backup.page', {})).sandboxes.map(s => s.name)).toEqual(['p9m-boss'])
   })
   it('the owner on the page: on, back up now, restore; each answers what was done', async () => {
-    expect(await ex.call(annSession, 'backup.setSchedule', { name: 'p9m-shop', schedule: { cron: '30  4 * * 1', timeZone: 'Europe/Budapest' }, page: true }))
+    expect(await ex.call(annSession, 'backup.setSchedule', { name: 'p9m-shop', schedule: { cron: '30  4 * * 1', timeZone: 'Europe/Budapest' }, own: true }))
       .toEqual({ cron: '30 4 * * 1', timeZone: 'Europe/Budapest' })
-    await ex.call(annSession, 'backup.run', { name: 'p9m-shop', page: true })
+    await ex.call(annSession, 'backup.run', { name: 'p9m-shop', own: true })
     expect(scheduler.asked.get('p9m-shop')).toBe('backup')
-    await expect(ex.call(annSession, 'backup.restore', { of: { sandbox: 'p9m-shop' }, entryId: entry(8).id, way: { how: 'restore_in_place', typed: 'shop' }, page: true }))
+    await expect(ex.call(annSession, 'backup.restore', { of: { sandbox: 'p9m-shop' }, entryId: entry(8).id, way: { how: 'restore_in_place', typed: 'shop' }, own: true }))
       .rejects.toMatchObject({ code: 'BUSY' })
   })
   it('the overview is the admin\'s only', async () => {

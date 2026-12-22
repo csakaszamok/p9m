@@ -46,6 +46,9 @@ beforeAll(async () => {
     const core = () => made ??= createLoginCore()
     setLoginForTests({ call: async (op, args) => core().call(op, args), proveNow: a => core().proveNow(a) })
     nextRound = newTestRound
+    // The executor of this process takes what that core signed, as p9m-executor takes p9m-login's
+    const { proofCheck, useProofs } = await import('../services/executor/proof')
+    useProofs(proofCheck({ keyFile: '(the tests)', stat: () => 'one', read: () => core().publicPem }))
   } catch (err) {
     console.warn('[tests] no login service in this file, its mocks stop it from loading:', err instanceof Error ? err.message : err)
   }

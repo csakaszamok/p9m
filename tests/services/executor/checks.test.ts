@@ -32,6 +32,8 @@ function fakeInner() {
 }
 
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA a'
+/** Its shape only: whose keys they are is the handler's to check (keys.test.ts) */
+const SIGNED = '{"owner":"ann@x.test"}.sig'
 const ID = '0123456789abcdef'.repeat(4)
 /** Arguments of the right shape for each operation, about p9m-a where one is named */
 const SAMPLE: Record<OpName, unknown> = {
@@ -40,17 +42,17 @@ const SAMPLE: Record<OpName, unknown> = {
   'sandbox.usage': { names: ['p9m-a'] }, 'sandbox.disk': { names: ['p9m-a'] }, 'sandbox.lastPrune': { name: 'p9m-a' }, 'sandbox.remember': { name: 'p9m-a', what: 'apps', value: [] },
   'sandbox.start': { name: 'p9m-a' }, 'sandbox.wake': { name: 'p9m-a' }, 'sandbox.wakeEnded': { name: 'p9m-a' }, 'sandbox.stop': { name: 'p9m-a' },
   'sandbox.restart': { name: 'p9m-a' }, 'sandbox.resume': { name: 'p9m-a' }, 'sandbox.deepSleep': { name: 'p9m-a' },
-  'sandbox.create': { rawName: 'n', innerStack: false, owner: 'ann@x.test', ownerKeys: [KEY] },
+  'sandbox.create': { rawName: 'n', innerStack: false, owner: 'ann@x.test', ownerKeys: SIGNED },
   'sandbox.created': { name: 'p9m-a', ms: 10 }, 'sandbox.remove': { name: 'p9m-a', archive: true },
   'timers.enforceLock': { name: 'p9m-a' }, 'timers.restartCompanions': { name: 'p9m-a' }, 'timers.keepPrune': { name: 'p9m-a' },
   'sandbox.setLimits': { name: 'p9m-a', limits: { cpus: 1 } }, 'sandbox.setSleep': { name: 'p9m-a', changes: { idle_timeout: '1h' } },
   'sandbox.setDiskLimit': { name: 'p9m-a', bytes: 2 ** 30 }, 'sandbox.setMounts': { name: 'p9m-a', mounts: [{ host: '/srv/data', target: '/data', readonly: true }] },
-  'sandbox.setAuthorizedKeys': { name: 'p9m-a', ownerKeys: [KEY] }, 'sandbox.addExtraKey': { name: 'p9m-a', key: KEY, ownerKeys: [] },
+  'sandbox.setAuthorizedKeys': { name: 'p9m-a', ownerKeys: SIGNED }, 'sandbox.addExtraKey': { name: 'p9m-a', key: KEY, ownerKeys: SIGNED },
   'sandbox.createGeneratedKey': { name: 'p9m-a' }, 'claudeCode.keys': { name: 'p9m-a', liveTokens: [] }, 'dockerKeys.rotate': { name: 'p9m-a', restart: false },
-  'copyConsent.set': { name: 'p9m-a', grant: null }, 'copyConsent.take': { name: 'p9m-a', record: { at: '2026-12-21T00:00:00Z', by: 'admin', via: 'own' }, mustConsent: false },
+  'copyConsent.set': { name: 'p9m-a', grant: true }, 'copyConsent.take': { name: 'p9m-a', record: { at: '2026-12-21T00:00:00Z', by: 'admin', via: 'own' }, mustConsent: false },
   'claudeLogin.forget': { name: 'p9m-a' }, 'claudeLogin.refresh': { name: 'p9m-a' },
   'sandbox.setAppNames': { name: 'p9m-a', grants: [] }, 'sandbox.setPorts': { name: 'p9m-a', reload: false },
-  'sandbox.lock': { name: 'p9m-a', by: 'ann@x.test', role: 'user' }, 'sandbox.unlock': { name: 'p9m-a', role: 'user' },
+  'sandbox.lock': { name: 'p9m-a' }, 'sandbox.unlock': { name: 'p9m-a' },
   'files.list': { name: 'p9m-a', path: '/root' }, 'files.readText': { name: 'p9m-a', path: '/root/a' }, 'files.mkdir': { name: 'p9m-a', path: '/root/d' },
   'files.remove': { name: 'p9m-a', path: '/root/a' }, 'claudeCode.up': { name: 'p9m-a' },
   'egress.change': { name: 'p9m-a', change: { expire: true } }, 'egress.dropped': { name: 'p9m-a' }, 'egress.ping': { name: 'p9m-a', set: { flush: true } },
@@ -69,6 +71,7 @@ const SAMPLE: Record<OpName, unknown> = {
 
 const CALLERS = {
   admin: { sub: 'admin', role: 'admin', via: 'admin-token' },
+  adminSession: { sub: 'boss@x.test', role: 'admin', via: 'session' },
   owner: { sub: 'ann@x.test', role: 'user', via: 'session' },
   other: { sub: 'bob@x.test', role: 'user', via: 'session' },
   tokenForOther: { sub: 'ann@x.test', role: 'user', via: 'token', tokenId: 't1', sandbox: 'p9m-b' },
@@ -79,12 +82,14 @@ type Who = keyof typeof CALLERS
 type Outcome = 'ok' | 403 | 404
 
 // Who may do what, said again here: a change of services/executor/checks.ts's ACCESS must be made here too
-const NAMED: Record<Who, Outcome> = { admin: 'ok', owner: 'ok', other: 404, tokenForOther: 404, creatorMadeIt: 'ok', creatorDidNot: 404 }
-const OPEN: Record<Who, Outcome> = { admin: 'ok', owner: 'ok', other: 'ok', tokenForOther: 'ok', creatorMadeIt: 'ok', creatorDidNot: 'ok' }
-const ADMIN: Record<Who, Outcome> = { admin: 'ok', owner: 403, other: 403, tokenForOther: 403, creatorMadeIt: 403, creatorDidNot: 403 }
-const SYSTEM: Record<Who, Outcome> = { admin: 403, owner: 403, other: 403, tokenForOther: 403, creatorMadeIt: 403, creatorDidNot: 403 }
+const NAMED: Record<Who, Outcome> = { admin: 'ok', adminSession: 'ok', owner: 'ok', other: 404, tokenForOther: 404, creatorMadeIt: 'ok', creatorDidNot: 404 }
+// Only someone signed in: neither ADMIN_TOKEN nor a token
+const SESSION: Record<Who, Outcome> = { ...NAMED, admin: 403, adminSession: 'ok', creatorMadeIt: 403 }
+const OPEN: Record<Who, Outcome> = { admin: 'ok', adminSession: 'ok', owner: 'ok', other: 'ok', tokenForOther: 'ok', creatorMadeIt: 'ok', creatorDidNot: 'ok' }
+const ADMIN: Record<Who, Outcome> = { admin: 'ok', adminSession: 'ok', owner: 403, other: 403, tokenForOther: 403, creatorMadeIt: 403, creatorDidNot: 403 }
+const SYSTEM: Record<Who, Outcome> = { admin: 403, adminSession: 403, owner: 403, other: 403, tokenForOther: 403, creatorMadeIt: 403, creatorDidNot: 403 }
 // Ann's sandbox made by each: Bob may not make one for her, a token for one sandbox makes none
-const CREATE: Record<Who, Outcome> = { admin: 'ok', owner: 'ok', other: 403, tokenForOther: 403, creatorMadeIt: 'ok', creatorDidNot: 'ok' }
+const CREATE: Record<Who, Outcome> = { admin: 'ok', adminSession: 'ok', owner: 'ok', other: 403, tokenForOther: 403, creatorMadeIt: 'ok', creatorDidNot: 'ok' }
 const KIND: Record<OpName, Record<Who, Outcome>> = {
   'host.info': OPEN, 'host.webNetworks': ADMIN,
   'sandboxes.list': OPEN, 'sandbox.state': NAMED, 'sandbox.busy': NAMED, 'sandbox.stats': NAMED, 'sandbox.usage': NAMED, 'sandbox.disk': NAMED, 'sandbox.lastPrune': NAMED, 'sandbox.remember': SYSTEM,
@@ -93,8 +98,8 @@ const KIND: Record<OpName, Record<Who, Outcome>> = {
   'timers.enforceLock': SYSTEM, 'timers.restartCompanions': SYSTEM, 'timers.keepPrune': SYSTEM,
   'sandbox.setLimits': NAMED, 'sandbox.setSleep': NAMED, 'sandbox.setDiskLimit': NAMED, 'sandbox.setMounts': ADMIN,
   'sandbox.setAuthorizedKeys': NAMED, 'sandbox.addExtraKey': NAMED, 'sandbox.createGeneratedKey': NAMED, 'claudeCode.keys': NAMED, 'dockerKeys.rotate': NAMED,
-  'copyConsent.set': NAMED, 'copyConsent.take': ADMIN, 'claudeLogin.forget': NAMED, 'claudeLogin.refresh': NAMED,
-  'sandbox.setAppNames': NAMED, 'sandbox.setPorts': NAMED, 'sandbox.lock': NAMED, 'sandbox.unlock': NAMED,
+  'copyConsent.set': SESSION, 'copyConsent.take': ADMIN, 'claudeLogin.forget': NAMED, 'claudeLogin.refresh': NAMED,
+  'sandbox.setAppNames': NAMED, 'sandbox.setPorts': NAMED, 'sandbox.lock': SESSION, 'sandbox.unlock': SESSION,
   'files.list': NAMED, 'files.readText': NAMED, 'files.mkdir': NAMED, 'files.remove': NAMED, 'claudeCode.up': NAMED,
   'egress.change': NAMED, 'egress.dropped': NAMED, 'egress.ping': SYSTEM, 'egress.gatewayStarted': SYSTEM, 'egress.ready': SYSTEM, 'egress.setRanges': ADMIN, 'egress.applyAll': ADMIN,
   'backup.config': OPEN, 'backup.view': OPEN, 'backup.brief': NAMED, 'backup.overview': OPEN, 'backup.page': OPEN, 'backup.setSchedule': OPEN, 'backup.run': OPEN,

@@ -12,6 +12,14 @@ const STORES = { tokens: 'Token store unreadable', 'ssh-keys': 'SSH key store un
 export const signedOut = (err: unknown): boolean => err instanceof ProofRefused || (err instanceof ExecutorError && err.status === 401)
 
 /**
+ * First in a catch that makes an answer of its own of any error (not found, a failure): who is asking could not be told,
+ * or no longer is, which says nothing about what they asked for. Thrown on: webAnswer.ts answers it, a 503 or a 401.
+ */
+export function throwSignIn(err: unknown): void {
+  if (err instanceof LoginDownError || signedOut(err)) throw err
+}
+
+/**
  * work with this caller's proof: its result, or the answer to send instead. A login service that is down is thrown on
  * (server.ts answers it with a 503). store: whose list it reads; another failure is that list's then.
  */

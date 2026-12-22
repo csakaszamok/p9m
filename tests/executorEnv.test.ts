@@ -52,7 +52,10 @@ const WEB_ONLY_READS: Record<string, string> = {
 }
 
 function readsOfExecutor(): Map<string, string[]> {
-  const edges = importGraph(['services/executor/main.ts', 'services/executor/run.ts', 'services/executor/inProcess/**'], { cut: WEB_ONLY })
+  const edges = importGraph(['services/executor/main.ts', 'services/executor/run.ts', 'services/executor/inProcess/**'], {
+    // client.ts is the web's side of the socket: index.ts loads it only where the web starts
+    cut: [...WEB_ONLY, 'services/executor/client.ts'],
+  })
   const files = new Set<string>()
   for (const e of edges) { files.add(e.from); if (e.to && !e.to.startsWith('pkg:')) files.add(e.to) }
   const reads = new Map<string, string[]>()

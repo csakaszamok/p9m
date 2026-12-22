@@ -29,7 +29,7 @@ export async function ownerKeysOf(owner: string): Promise<{ signed: string; line
 
 /** authorized_keys of one sandbox again, from the owner's keys as they are now */
 export const refreshSshKeys = (caller: Caller, name: string, owner: string): Promise<unknown> =>
-  inTurn(name, async () => executor().call(caller, 'sandbox.setAuthorizedKeys', { name, ownerKeys: (await ownerKeysOf(owner)).lines }))
+  inTurn(name, async () => executor().call(caller, 'sandbox.setAuthorizedKeys', { name, ownerKeys: (await ownerKeysOf(owner)).signed }))
 
 /** The owner's keys changed: into each of their sandboxes with SSH. One that cannot take them must not stop the rest. */
 export async function refreshOwnerSandboxes(caller: Caller, owner: string): Promise<void> {
@@ -42,7 +42,7 @@ export async function refreshOwnerSandboxes(caller: Caller, owner: string): Prom
 
 /** One more key for this sandbox only. */
 export const addSandboxKey = (caller: Caller, name: string, owner: string, key: string): Promise<{ added: boolean } | { error: string }> =>
-  inTurn(name, async () => executor().call(caller, 'sandbox.addExtraKey', { name, key, ownerKeys: (await ownerKeysOf(owner)).lines }))
+  inTurn(name, async () => executor().call(caller, 'sandbox.addExtraKey', { name, key, ownerKeys: (await ownerKeysOf(owner)).signed }))
 
 const claudeCodeKeys = (caller: Caller, name: string, change: { add?: { tokenId: string; key: string }; move?: { from: string; to: string } } = {}) =>
   inTurn(name, async () => executor().call(caller, 'claudeCode.keys', { name, ...change, liveTokens: await login().call('tokens.reach', { sandbox: name }) }))

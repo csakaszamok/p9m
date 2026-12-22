@@ -11,13 +11,16 @@ vi.stubEnv('ACCESS_TOKENS_FILE', path.join(root, 'access-tokens.json'))
 const { createInProcessExecutor } = await import('../../../services/executor/inProcess')
 const { executor, setExecutorForTests } = await import('../../../services/executor')
 const { copyConsent, copyHistory } = await import('../../../services/copyConsent')
-const { addClaudeCodeKey, refreshClaudeCodeKeys, refreshOwnerSandboxes, revokeTokenAndKeys } = await import('../../../services/sandboxKeys')
+const { addClaudeCodeKey, ownerKeysOf, refreshClaudeCodeKeys, refreshOwnerSandboxes, revokeTokenAndKeys } = await import('../../../services/sandboxKeys')
 const { withLogin } = await import('../../../services/login/context')
 const { addSshKey, listSshKeys, removeSshKey } = await import('../../../services/sshKeys')
 const { createCreatorToken } = await import('../../../services/tokens')
 
 const admin = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
+const alice = { sub: 'alice', role: 'user', via: 'session' } as const
 const A = 'p9m-a'
+/** The owner's keys as the login service signs them now */
+const signedKeys = async (owner = 'alice') => (await ownerKeysOf(owner)).signed
 const dir = path.join(root, 'sb', 'alice', A)
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILQbLq+klAOn7bvdZ+bf7t83dWYc3AfKM/YVFsjF6tLa'
 const KEY2 = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJ'
@@ -36,21 +39,33 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
 describe('the operations', () => {
   it('sandbox.setAuthorizedKeys: the keys it is given and the sandbox\'s own; it never opens the users\' key store', async () => {
-    addSshKey('alice', KEY, 'in the store')
+    addSshKey('alice', KEY, 'laptop')
+    const ownerKeys = await signedKeys()
     fs.writeFileSync(path.join(dir, 'ssh-extra-keys'), `${KEY2} extra\n`)
     const read = vi.spyOn(fs, 'readFileSync')
     try {
-      expect(await executor().call(admin, 'sandbox.setAuthorizedKeys', { name: A, ownerKeys: ['ssh-ed25519 AAAA given'] })).toEqual({ count: 2 })
+      expect(await executor().call(admin, 'sandbox.setAuthorizedKeys', { name: A, ownerKeys })).toEqual({ count: 2 })
       expect(read.mock.calls.map(c => String(c[0])).filter(f => f.endsWith('ssh-keys.json'))).toEqual([])
     } finally { read.mockRestore() }
-    expect(keys()).toBe(`ssh-ed25519 AAAA given\n${KEY2} extra\n`)
+    expect(keys()).toBe(`${KEY} laptop\n${KEY2} extra\n`)
+  })
+  it("sandbox.setAuthorizedKeys and addExtraKey: another owner's keys, or some that nobody signed, are not written, not even for the admin", async () => {
+    addSshKey('mallet', KEY2, 'mine')
+    fs.writeFileSync(path.join(dir, 'authorized_keys'), 'as it was\n')
+    for (const ownerKeys of [await signedKeys('mallet'), JSON.stringify({ owner: 'alice', lines: [KEY2] })]) {
+      await expect(executor().call(admin, 'sandbox.setAuthorizedKeys', { name: A, ownerKeys })).rejects.toMatchObject({ status: 403 })
+      await expect(executor().call(admin, 'sandbox.addExtraKey', { name: A, key: KEY, ownerKeys })).rejects.toMatchObject({ status: 403 })
+    }
+    expect(keys()).toBe('as it was\n')
+    expect(fs.existsSync(path.join(dir, 'ssh-extra-keys'))).toBe(false)
   })
   it('sandbox.createGeneratedKey: after the keys there are, and it stays when they are written again', async () => {
-    await executor().call(admin, 'sandbox.setAuthorizedKeys', { name: A, ownerKeys: ['ssh-ed25519 AAAA one'] })
+    addSshKey('alice', KEY, 'one')
+    await executor().call(admin, 'sandbox.setAuthorizedKeys', { name: A, ownerKeys: await signedKeys() })
     expect((await executor().call(admin, 'sandbox.createGeneratedKey', { name: A })).privateKey).toMatch(/^-----BEGIN OPENSSH PRIVATE KEY-----/)
     const before = keys()
-    expect(before).toMatch(/^ssh-ed25519 AAAA one\nssh-ed25519 \S+ p9m-generated\n$/)
-    await executor().call(admin, 'sandbox.setAuthorizedKeys', { name: A, ownerKeys: ['ssh-ed25519 AAAA one'] })
+    expect(before).toMatch(/^ssh-ed25519 \S+ one\nssh-ed25519 \S+ p9m-generated\n$/)
+    await executor().call(admin, 'sandbox.setAuthorizedKeys', { name: A, ownerKeys: await signedKeys() })
     expect(keys()).toBe(before)
   })
   it('claudeCode.keys: the key of a token that is not among the live ones goes, from the record too', async () => {
@@ -64,14 +79,14 @@ describe('the operations', () => {
     const take = (mustConsent: boolean) => executor().call(admin, 'copyConsent.take', { name: A, record: { at: '1', by: 'admin', via: mustConsent ? 'consent' : 'own' }, mustConsent })
     expect(await take(true)).toEqual({ taken: false })
     expect(copyHistory(A)).toEqual([])
-    expect(await executor().call(admin, 'copyConsent.set', { name: A, grant: { by: 'alice' } })).toMatchObject({ by: 'alice' })
+    expect(await executor().call(alice, 'copyConsent.set', { name: A, grant: true })).toMatchObject({ by: 'alice' })
     expect(await take(false)).toEqual({ taken: true })
     expect(copyConsent(A)).not.toBeNull()
     expect(await take(true)).toEqual({ taken: true })
     expect(await take(true)).toEqual({ taken: false })
     expect(copyHistory(A).map(r => r.via)).toEqual(['consent', 'own'])
-    await executor().call(admin, 'copyConsent.set', { name: A, grant: { by: 'alice' } })
-    expect(await executor().call(admin, 'copyConsent.set', { name: A, grant: null })).toBeNull()
+    await executor().call(alice, 'copyConsent.set', { name: A, grant: true })
+    expect(await executor().call(alice, 'copyConsent.set', { name: A, grant: false })).toBeNull()
     expect(copyConsent(A)).toBeNull()
   })
 })
