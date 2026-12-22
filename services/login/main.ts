@@ -2,15 +2,12 @@ import { writeFileAtomic } from '../atomicWrite'
 import { checkIssuer, oidcEnabled } from '../oidc'
 import { createLoginCore } from './core'
 import { refuseIfAnswered, startLoginServer, startScriptProofServer } from './server'
+import { keyPath, scriptsSocketPath, socketPath } from './sockets'
 
 /**
  * The login service as a process of its own (the p9m-login container): the secrets that make identities, behind a
  * socket for the web and one for the admin scripts. It opens no port.
  */
-
-const socketPath = (env: NodeJS.ProcessEnv) => env.P9M_LOGIN_SOCKET || '/run/p9m-login/login.sock'
-const scriptsSocketPath = (env: NodeJS.ProcessEnv) => env.P9M_LOGIN_SCRIPTS_SOCKET || '/run/p9m-login-scripts/scripts.sock'
-const keyPath = (env: NodeJS.ProcessEnv) => env.P9M_LOGIN_KEY_OUT || '/run/p9m-login-key/public.pem'
 
 /** A provider in a container of this host needs a network of its own: better said at the start than at a sign-in */
 async function warnIfNoIssuer(env: NodeJS.ProcessEnv): Promise<void> {

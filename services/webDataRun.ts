@@ -11,8 +11,8 @@ try { user = webUser() } catch (err) {
 const attempt = (work: () => void) => { try { work() } catch (err) { console.error(`[web-data] ${err instanceof Error ? err.message : err}`) } }
 attempt(() => giveWebItsFiles({
   roots: ['/app/data', '/app/traefik-dynamic', '/run/p9m-web'],
-  // The executor's; and p9m-init's, which it writes anew as root on every up and the web never does
-  skip: ['/app/data/executor', '/app/traefik-dynamic/errors.yml', '/app/traefik-dynamic/.errors.yml.tmp'],
+  // The executor's, the login service's; and p9m-init's, which it writes anew as root on every up and the web never does
+  skip: ['/app/data/executor', '/app/data/login', '/app/traefik-dynamic/errors.yml', '/app/traefik-dynamic/.errors.yml.tmp'],
   user,
 }))
 attempt(() => copyCerts({ user }))
