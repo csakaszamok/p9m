@@ -24,8 +24,9 @@ const TAR_FLAGS = ['--xattrs', "--xattrs-include=*", '--numeric-owner']
 // p9m.helper=clone: docker-filter lets a helper of this kind, on this image, have SYS_ADMIN, and only with this seccomp
 // profile, which takes mount and namespaces from it (services/dockerFilter/p9mRules.ts; SYS_ADMIN_PROFILE in
 // services/helperCommands.ts, which this script cannot load)
-// No log: Docker would write the whole copy into it. --init: tar as the first process would ignore the signal that ends it
-const TAR_RUN = ['run', '--rm', '--init', '--log-driver', 'none', '--label', 'p9m.helper=clone', '-i', '--network', 'none', '--cap-add', 'SYS_ADMIN',
+// No log: Docker would write the whole copy into it. No --init: it sets the terminal's process group, which that profile
+// refuses. So a tar whose copy could not be written goes on to its end, unseen; it only reads
+const TAR_RUN = ['run', '--rm', '--log-driver', 'none', '--label', 'p9m.helper=clone', '-i', '--network', 'none', '--cap-add', 'SYS_ADMIN',
   '--security-opt', 'seccomp=/app/seccomp/sys-admin-helpers.json']
 /**
  * A project teleported into the sandbox keeps its secrets here (in docker_data): never copied, as they are never

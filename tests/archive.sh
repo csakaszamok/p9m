@@ -63,8 +63,8 @@ info "Sandbox name : $NAME"
 
 # ── 1. Create and wait until it serves ────────────────────────────────────────
 info "[1/5] Creating sandbox..."
-RESPONSE=$(curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
-  -d "{\"name\":\"$NAME\",\"template\":\"starter\"}" "$P9M_API/sandboxes") || fail "POST /sandboxes failed"
+RESPONSE=$(curl -s --fail-with-body -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
+  -d "{\"name\":\"$NAME\",\"template\":\"starter\"}" "$P9M_API/sandboxes") || fail "POST /sandboxes failed: $RESPONSE"
 FULL_NAME=$(echo "$RESPONSE" | grep -o '"name":"[^"]*"' | head -1 | cut -d'"' -f4)
 [ -n "$FULL_NAME" ] || fail "Could not parse sandbox name"
 for i in $(seq 1 40); do
@@ -95,8 +95,8 @@ if [ -n "$VM" ]; then
 fi
 info "[3/5] DELETE /sandboxes/$FULL_NAME..."
 START=$SECONDS
-DEL=$(curl -sf -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL_NAME") \
-  || fail "DELETE failed"
+DEL=$(curl -s --fail-with-body -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL_NAME") \
+  || fail "DELETE failed: $DEL"
 ARCHIVE=$(echo "$DEL" | grep -o '"archive":"[^"]*"' | cut -d'"' -f4)
 [ -n "$ARCHIVE" ] || fail "No archive path in response: $DEL"
 LOCAL="opt/archive/${ARCHIVE#/opt/archive/}"   # opt/archive/<owner>/<name>-<date>

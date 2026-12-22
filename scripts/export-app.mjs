@@ -36,13 +36,8 @@ async function saveHashed(file, args, gzip = false) {
   const hash = createHash('sha256')
   const proc = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] })
   const zip = gzip ? spawn('gzip', ['-c'], { stdio: ['pipe', 'pipe', 'inherit'] }) : null
-  const source = zip ? zip.stdout : proc.stdout
-  const zipped = zip ? new Promise(r => zip.on('close', r)) : 0
-  if (zip) proc.stdout.pipe(zip.stdin)
-  source.on('data', d => hash.update(d))
-  await saveOutput(proc, file, source)
-  const code = await zipped
-  if (code !== 0) throw new Error(`gzip: exit ${code}`)
+  ;(zip ?? proc).stdout.on('data', d => hash.update(d))
+  await saveOutput(proc, file, zip ?? undefined)
   return hash.digest('hex')
 }
 

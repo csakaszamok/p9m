@@ -50,6 +50,26 @@ describe("a command's output, saved to a file", () => {
     expect(fs.existsSync(file)).toBe(false)
     await expect(saveOutput(node('process.exitCode = 3'), file)).rejects.toThrow('exit 3')
   })
+  const filter = (code: string) => spawn(process.execPath, ['-e', code], { stdio: ['pipe', 'pipe', 'pipe'] })
+  it('through a second program (gzip): what that prints', async () => {
+    await saveOutput(node("process.stdout.write('abc')"), file, filter("process.stdin.on('data', d => process.stdout.write(String(d).toUpperCase()))"))
+    expect(fs.readFileSync(file, 'utf8')).toBe('ABC')
+  })
+  it('the second program fails, half way or at once, or is not there: no file, the command ended', async () => {
+    for (const [through, message] of [
+      [() => filter("process.stdout.write('half'); process.stdin.once('data', () => process.exit(4))"), 'exit 4'], [() => filter('process.exit(5)'), 'exit 5'],
+      [() => spawn('/no/such/gzip', [], { stdio: ['pipe', 'pipe', 'pipe'] }), 'ENOENT'],
+    ] as const) {
+      const proc = endless()
+      await expect(saveOutput(proc, file, through())).rejects.toThrow(message)
+      expect(proc.exitCode !== null || proc.signalCode !== null, message).toBe(true)
+      expect(fs.existsSync(file), message).toBe(false)
+    }
+  })
+  it('the command fails before the second program: what the command said, no file', async () => {
+    await expect(saveOutput(node("console.error('no such image'); process.exitCode = 1"), file, filter('process.stdin.pipe(process.stdout)'))).rejects.toThrow('no such image')
+    expect(fs.existsSync(file)).toBe(false)
+  })
   it('the command cannot be started', async () => {
     await expect(saveOutput(spawn('/no/such/program', [], { stdio: ['ignore', 'pipe', 'pipe'] }), file)).rejects.toThrow('ENOENT')
     expect(fs.existsSync(file)).toBe(false)
