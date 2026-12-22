@@ -14,7 +14,7 @@ export const EXECUTOR_ONLY = [
   'services/holdWrite.ts', 'services/lockWrite.ts', 'services/backup/stateWrite.ts', 'services/diskSampler.ts',
 ]
 
-/** Modules both sides use: what the web may import of each (it reads); the rest changes something */
+/** Modules both sides use: what the web may import of each (it reads); the rest changes something, or is of what the web may not read */
 export const MIXED_READS: Record<string, string[]> = {
   'services/appNames.ts': ['parseGrant', 'grantCovers', 'grantProblem', 'validateGrants', 'nameTakenByGrant', 'readGrantsFrom', 'readGrants',
     'allGrants', 'shortHostTarget', 'alsoHosts', 'grantContextFor', 'inactiveGrants', 'allActiveGrants', 'activeGrants'],
@@ -27,6 +27,8 @@ export const MIXED_READS: Record<string, string[]> = {
   'services/lock.ts': ['lockOf', 'lockIn', 'lockView', 'lockedNames', 'LockedError', 'LOCK_FILE'],
   'services/resourceSettings.ts': ['runtimeOf', 'limitsOf'],
   'services/sandboxFs.ts': ['readSandboxFile', 'readSandboxFileIfAny'],
+  // Not keyFile: the generated SSH key is read by the executor only
+  'services/sandboxSsh.ts': ['sandboxHasSsh', 'sandboxOwner', 'whichSandbox', 'sshKeyCount', 'sshHostKeys', 'hasGeneratedKey'],
   'services/sleepSettings.ts': ['normalizeIdleTimeout', 'normalizeDeepSleepAfter', 'sleepLimitError', 'cappedSleepDefault', 'sessionDurationOf',
     'composePathOf', 'readSleepSettings', 'withSleepSettings', 'validateSleepSettings', 'sleepSettingsOf', 'composeDeepSleepAfter'],
 }

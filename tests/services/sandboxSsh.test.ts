@@ -8,8 +8,8 @@ process.env.SSH_KEYS_FILE = path.join(root, 'ssh-keys.json')
 const users = path.join(root, 'sb', 'owner')
 process.env.SANDBOXES_DIR = path.join(root, 'sb')
 const { addSshKey } = await import('../../services/sshKeys')
-const { sandboxHasSsh, sandboxOwner, sshKeyCount, hasGeneratedKey, readGeneratedKey, sshHostKeys } = await import('../../services/sandboxSsh')
-const { addSandboxKey, createGeneratedKey, writeAuthorizedKeys } = await import('../../services/executor/sshKeys')
+const { sandboxHasSsh, sandboxOwner, sshKeyCount, hasGeneratedKey, sshHostKeys } = await import('../../services/sandboxSsh')
+const { addSandboxKey, createGeneratedKey, readGeneratedKey, writeAuthorizedKeys } = await import('../../services/executor/sshKeys')
 const { systemCaller } = await import('../../services/executor')
 const { forgetSandboxDir } = await import('../../services/sandboxPaths')
 const sandboxKeys = await import('../../services/sandboxKeys')
@@ -133,6 +133,23 @@ describe('sandbox authorized_keys', () => {
     expect(pub).toMatch(/^ssh-ed25519 \S+ p9m-generated$/)
     expect(fs.readFileSync(path.join(users, 'p9m-g', 'authorized_keys'), 'utf8')).toContain(pub)
     expect(() => createGeneratedKey('p9m-g', users)).toThrow('exists')
+  })
+
+  it.skipIf(process.platform === 'win32')('a new key is written 0600', () => {
+    sandbox('p9m-g3', { 'p9m.ssh': 'true', 'p9m.owner': 'alice' })
+    createGeneratedKey('p9m-g3', users)
+    expect(fs.statSync(path.join(users, 'p9m-g3', 'ssh-key')).mode & 0o7777).toBe(0o600)
+  })
+
+  it.skipIf(process.platform === 'win32')('a link in place of the key: none is there, what it leads to is not read or written, and a new key takes its place', () => {
+    sandbox('p9m-g4', { 'p9m.ssh': 'true', 'p9m.owner': 'alice' })
+    const secret = path.join(root, 'secret'), at = path.join(users, 'p9m-g4', 'ssh-key')
+    fs.writeFileSync(secret, 'not a key of this sandbox')
+    fs.symlinkSync(secret, at)
+    expect([hasGeneratedKey('p9m-g4', users), readGeneratedKey('p9m-g4', users)]).toEqual([false, null])
+    const priv = createGeneratedKey('p9m-g4', users)
+    expect([readGeneratedKey('p9m-g4', users), fs.lstatSync(at).isFile()]).toEqual([priv, true])
+    expect(fs.readFileSync(secret, 'utf8')).toBe('not a key of this sandbox')
   })
 
   it('keeps the generated key in authorized_keys when the owner keys change', async () => {

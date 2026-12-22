@@ -72,6 +72,7 @@ const ALL_OPS = [
   'sandbox.setAuthorizedKeys',
   'sandbox.addExtraKey',
   'sandbox.createGeneratedKey',
+  'sandbox.generatedKey',
   'claudeCode.keys',
   'dockerKeys.rotate',
   'copyConsent.set',

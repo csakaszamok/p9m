@@ -121,6 +121,7 @@ export const ACCESS: Record<OpName, Who> = {
   'sandbox.setAuthorizedKeys': 'named',
   'sandbox.addExtraKey': 'named',
   'sandbox.createGeneratedKey': 'named',
+  'sandbox.generatedKey': 'named',
   'claudeCode.keys': 'named',
   'dockerKeys.rotate': 'named',
   'copyConsent.set': 'named',

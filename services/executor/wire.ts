@@ -226,6 +226,7 @@ export const OP_SCHEMAS: Schemas = {
   'sandbox.setAuthorizedKeys': s(withName({ ownerKeys: SIGNED_KEYS })),
   'sandbox.addExtraKey': s(withName({ key: PASTED_KEY, ownerKeys: SIGNED_KEYS })),
   'sandbox.createGeneratedKey': s(named),
+  'sandbox.generatedKey': s(named),
   'claudeCode.keys': s(withName({
     add: object({ tokenId: str(/^[A-Za-z0-9_-]+$/, 64), key: PASTED_KEY }),
     move: object({ from: str(/^[A-Za-z0-9_-]+$/, 64), to: str(/^[A-Za-z0-9_-]+$/, 64) }),

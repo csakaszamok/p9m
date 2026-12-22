@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { MIXED_READS } from '../../services/executor/boundary'
 import { letWebRead, letWebReadAll, READ_IN_SANDBOX, WEB_GID, webCanRead } from '../../services/webUser'
 
 const root = process.getuid?.() === 0
@@ -26,6 +27,8 @@ describe('what the web reads in a sandbox folder', () => {
     for (const m of modules) for (const x of text(m).matchAll(/['"`/]([a-z][\w-]*\.(?:json|jsonl|yml|toml)|ssh-key|authorized_keys|instance-name|created-in)['"`]/g)) names.add(x[1])
     // Not the web's to read, though a module it shares with the executor names them
     for (const n of ['backup-manifest.json', 'egress-move.json', 'backups-deleted.json', 'compose.yml', 'p9m.toml']) names.delete(n)
+    // Only whether it is there (hasGeneratedKey), which its folder says
+    names.delete('ssh-key')
     const listed = new Set(READ_IN_SANDBOX.map(f => path.basename(f)))
     expect(names.size).toBeGreaterThan(12)
     expect([...names].filter(n => !listed.has(n))).toEqual([])
@@ -52,10 +55,17 @@ describe('what the web reads in a sandbox folder', () => {
     }
   })
 
-  it('the key files: the client key and the generated SSH key for the group, the server key for the executor alone', () => {
+  it('the key files: the client key for the group, the server key and the generated SSH key for the executor alone', () => {
     const text = (f: string) => fs.readFileSync(path.join(__dirname, '../../services/executor', f), 'utf8')
     expect(text('dockerKeys.ts')).toContain("f !== 'key.pem' ? 0o644 : sub === 'client' ? WEB_READS : 0o600")
-    expect(text('sshKeys.ts')).toMatch(/writeSandboxFile\(.*privateKey, WEB_READS\)/)
+    expect(text('sshKeys.ts')).toMatch(/writeSandboxFile\(.*privateKey, 0o600\)/)
+  })
+
+  it('no module of the web reads ssh-key', async () => {
+    expect(READ_IN_SANDBOX.filter(f => /ssh-key$|server\/key\.pem$/.test(f))).toEqual([])
+    // What gives its place, and what reads it, is the executor's (services/executor/boundary.ts)
+    expect(MIXED_READS['services/sandboxSsh.ts']).not.toContain('keyFile')
+    expect(await import('../../services/sandboxSsh')).not.toHaveProperty('readGeneratedKey')
   })
 })
 
@@ -65,14 +75,14 @@ describe.skipIf(!root || process.platform !== 'linux')('letWebRead', () => {
   it('the folder 0750 with the group; what the web reads readable to it; everything else as it was', () => {
     const dir = box()
     put(`${dir}/docker-compose.yml`, 0o644)
-    put(`${dir}/lock.json`, 0o600); put(`${dir}/certs/client/key.pem`, 0o600); put(`${dir}/ssh-key`, 0o600)
+    put(`${dir}/lock.json`, 0o600); put(`${dir}/certs/client/key.pem`, 0o600)
     fs.chmodSync(`${dir}/certs/client`, 0o700)
-    const closed = ['certs/server/key.pem', 'backup-manifest.json', 'claude-code-keys.json', 'inner/claude-code/ssh_host_ed25519_key', 'ssh-host-keys/ssh_host_ed25519_key', 'something-else']
+    const closed = ['certs/server/key.pem', 'ssh-key', 'backup-manifest.json', 'claude-code-keys.json', 'inner/claude-code/ssh_host_ed25519_key', 'ssh-host-keys/ssh_host_ed25519_key', 'something-else']
     for (const f of closed) put(`${dir}/${f}`, 0o600)
     fs.chmodSync(dir, 0o700)
     letWebRead(dir)
     expect([mode(dir), fs.statSync(dir).gid]).toEqual([0o750, WEB_GID])
-    for (const f of ['lock.json', 'certs/client/key.pem', 'ssh-key']) expect([f, mode(`${dir}/${f}`), fs.statSync(`${dir}/${f}`).gid]).toEqual([f, 0o640, WEB_GID])
+    for (const f of ['lock.json', 'certs/client/key.pem']) expect([f, mode(`${dir}/${f}`), fs.statSync(`${dir}/${f}`).gid]).toEqual([f, 0o640, WEB_GID])
     expect(webCanRead(fs.statSync(`${dir}/certs/client`))).toBe(true)
     for (const f of closed) expect([f, mode(`${dir}/${f}`), fs.statSync(`${dir}/${f}`).gid]).toEqual([f, 0o600, 0])
     expect(fs.statSync(`${dir}/docker-compose.yml`).gid).toBe(0) // anyone could read it: not touched
@@ -85,8 +95,43 @@ describe.skipIf(!root || process.platform !== 'linux')('letWebRead', () => {
     expect([mode(key), fs.statSync(key).gid, mode(`${box()}/certs/server/cert.pem`)]).toEqual([0o600, 0, 0o644])
   })
 
+  it("ssh-key of an existing sandbox, 0640 with the web's group, is 0600 after letWebRead", () => {
+    const key = `${box()}/ssh-key`
+    put(key, 0o640); fs.chownSync(key, 0, WEB_GID)
+    letWebReadAll(top)
+    expect(mode(key)).toBe(0o600)
+    expect(webCanRead(fs.statSync(key))).toBe(false)
+    fs.chmodSync(key, 0o644)
+    letWebRead(box())
+    expect(mode(key)).toBe(0o600)
+  })
+
+  it('a link in its place is not followed, nor one on the way to the server key', () => {
+    const outside = path.join(top, 'outside'); put(`${outside}/secret`, 0o644); put(`${outside}/server/key.pem`, 0o644)
+    fs.mkdirSync(box(), { recursive: true })
+    fs.symlinkSync(`${outside}/secret`, `${box()}/ssh-key`)
+    fs.symlinkSync(outside, `${box()}/certs`)
+    letWebRead(box())
+    expect([mode(`${outside}/secret`), mode(`${outside}/server/key.pem`)]).toEqual([0o644, 0o644])
+  })
+
+  it('the keys are closed also when the rest cannot be given to the web, and one that fails does not leave the other open', () => {
+    const ssh = `${box()}/ssh-key`, server = `${box()}/certs/server/key.pem`
+    put(ssh, 0o640); put(server, 0o644); put(`${box()}/lock.json`, 0o600)
+    const eperm = () => Object.assign(new Error('EPERM'), { code: 'EPERM' })
+    const chown = vi.spyOn(fs, 'fchownSync').mockImplementation(() => { throw eperm() })
+    expect(() => letWebRead(box())).toThrow('EPERM')
+    expect([mode(ssh), mode(server)]).toEqual([0o600, 0o600])
+    chown.mockRestore()
+    fs.chmodSync(ssh, 0o640); fs.chmodSync(server, 0o644)
+    vi.spyOn(fs, 'fchmodSync').mockImplementationOnce(() => { throw eperm() })
+    expect(() => letWebRead(box())).toThrow('EPERM')
+    expect([mode(ssh), mode(server)]).toEqual([0o640, 0o600])
+    expect(mode(`${box()}/lock.json`)).toBe(0o640) // the web still gets what is its own
+  })
+
   it('a second time changes nothing', () => {
-    put(`${box()}/lock.json`, 0o600)
+    put(`${box()}/lock.json`, 0o600); put(`${box()}/ssh-key`, 0o640); put(`${box()}/certs/server/key.pem`, 0o644)
     letWebRead(box())
     const chown = vi.spyOn(fs, 'fchownSync'), chmod = vi.spyOn(fs, 'fchmodSync')
     letWebRead(box())

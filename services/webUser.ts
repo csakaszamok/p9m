@@ -31,13 +31,14 @@ export function webCanRead(st: fs.Stats): boolean {
 
 /**
  * What the web's modules read in a sandbox's folder (tests/services/webUser.test.ts). Not here: what only the executor
- * and the sandbox read (the server's private key, frpc's files, the claude-code container's keys, its system folders).
+ * and the sandbox read (the server's private key, the generated SSH key, frpc's files, the claude-code container's
+ * keys, its system folders).
  */
 export const READ_IN_SANDBOX = [
   'docker-compose.yml', 'instance-name', 'incarnation', 'created-in', 'frps.toml', 'extras.json', 'registry.hash', 'app-names.json', 'ports.json',
   'apps.json', 'access.json', 'allow.json', 'tcp.json', 'hub.json', 'last-running.json', 'slept-by-hand.json', 'claude-login.json',
   'egress.json', 'hold.json', 'lock.json', 'backup.json', 'copy-consent.json', 'copy-log.jsonl',
-  'ssh-key', 'authorized_keys', 'ssh-host-keys/ssh_host_ed25519_key.pub', 'ssh-host-keys/ssh_host_ecdsa_key.pub', 'ssh-host-keys/ssh_host_rsa_key.pub',
+  'authorized_keys', 'ssh-host-keys/ssh_host_ed25519_key.pub', 'ssh-host-keys/ssh_host_ecdsa_key.pub', 'ssh-host-keys/ssh_host_rsa_key.pub',
   'certs/client/ca.pem', 'certs/client/cert.pem', 'certs/client/key.pem', 'certs/server/ca.pem', 'certs/server/cert.pem',
   'inner/docker-compose.yml', 'inner/claude-code/ssh_host_ed25519_key.pub',
 ] as const
@@ -84,40 +85,52 @@ function letReadIn(fd: number, names: Tree): void {
   }
 }
 
-/** certs/server/key.pem 0600, no link followed on the way (the sandbox could write its certs before 0.12.22) */
-function closeServerKey(dir: number): void {
+/** Never the web's to read: it asks the executor for the SSH key as whoever wants it (sandbox.generatedKey), and has no use for the other */
+const CLOSED = [['ssh-key'], ['certs', 'server', 'key.pem']]
+
+/** One key 0600, no link followed on the way (the sandbox could write its certs before 0.12.22) */
+function closeKey(dir: number, folders: string[], name: string): void {
   const fds: number[] = []
   try {
     let at = dir
-    for (const d of ['certs', 'server']) {
+    for (const d of folders) {
       if (!fs.lstatSync(inside(at, d)).isDirectory()) return
       fds.push(at = openFolder(inside(at, d)))
     }
-    const st = fs.lstatSync(inside(at, 'key.pem'))
+    const st = fs.lstatSync(inside(at, name))
     if (!st.isFile() || !(st.mode & 0o077)) return
-    const key = fs.openSync(inside(at, 'key.pem'), O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    const key = fs.openSync(inside(at, name), O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     fds.push(key)
     if (fs.fstatSync(key).isFile()) fs.fchmodSync(key, 0o600)
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err // a VM sandbox has none
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err // not every sandbox has both
   } finally { for (const fd of fds) fs.closeSync(fd) }
+}
+
+/** Each of them, also when another cannot be closed; what went wrong */
+function closeKeys(dir: number): unknown[] {
+  const failed: unknown[] = []
+  for (const key of CLOSED) try { closeKey(dir, key.slice(0, -1), key.at(-1)!) } catch (err) { failed.push(err) }
+  return failed
 }
 
 /**
  * The executor's: a sandbox's folder 0750 with the web's group, and in it what the web reads readable to that group;
  * the rest stays as it is. 0750 and not more: under Kata the guest writes ssh-host-keys as host root and may leave a
- * setuid file there, which this folder keeps out of other host users' reach. The server's private key, readable to all
- * in one made before 0.25, is closed: the web has no use for it. A stat per file when nothing has to change.
+ * setuid file there, which this folder keeps out of other host users' reach. The keys that are not the web's are closed
+ * first, whatever fails after that: the server's was readable to all in one made before 0.25, the generated SSH key to
+ * the web in one made before 0.26. A stat per file when nothing has to change.
  */
 export function letWebRead(dir: string): void {
   if (process.platform !== 'linux') return
   const fd = openFolder(dir)
   try {
+    const open = closeKeys(fd)
     const st = fs.fstatSync(fd)
     if (st.gid !== WEB_GID) fs.fchownSync(fd, st.uid, WEB_GID)
     if ((st.mode & 0o7777) !== 0o750) fs.fchmodSync(fd, 0o750)
     letReadIn(fd, tree)
-    closeServerKey(fd)
+    if (open.length) throw open[0]
   } finally { fs.closeSync(fd) }
 }
 

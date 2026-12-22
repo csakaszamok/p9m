@@ -78,6 +78,11 @@ describe('the operations', () => {
     await executor().call(admin, 'sandbox.setAuthorizedKeys', { name: A, ownerKeys: await signedKeys() })
     expect(keys()).toBe(before)
   })
+  it('sandbox.generatedKey: the private key as it was made, null when there is none', async () => {
+    expect(await executor().call(alice, 'sandbox.generatedKey', { name: A })).toBeNull()
+    const made = await executor().call(alice, 'sandbox.createGeneratedKey', { name: A })
+    expect(await executor().call(alice, 'sandbox.generatedKey', { name: A })).toEqual(made)
+  })
   it('claudeCode.keys: the key of a token that is not among the live ones goes, from the record too', async () => {
     await executor().call(admin, 'claudeCode.keys', { name: A, add: { tokenId: 't1', key: KEY }, liveTokens: ['t1', 't2'] })
     expect(await executor().call(admin, 'claudeCode.keys', { name: A, add: { tokenId: 't2', key: KEY2 }, liveTokens: ['t1', 't2'] })).toEqual({ added: true, count: 2 })

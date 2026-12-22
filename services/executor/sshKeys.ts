@@ -1,8 +1,7 @@
 import fs from 'fs'
 import path from 'path'
-import { writeSandboxFile } from '../sandboxFs'
+import { readSandboxFileIfAny, writeSandboxFile } from '../sandboxFs'
 import { sandboxParent } from '../sandboxPaths'
-import { WEB_READS } from '../webUser'
 import { hasGeneratedKey, keyFile, sandboxHasSsh } from '../sandboxSsh'
 import { generateSshKeyPair } from '../sshKeygen'
 import { parsePublicKey } from '../sshKeyFormat'
@@ -45,9 +44,14 @@ export function writeAuthorizedKeys(name: string, ownerKeys: string[], usersDir 
 export function createGeneratedKey(name: string, usersDir = sandboxParent(name)): string {
   if (hasGeneratedKey(name, usersDir)) throw new Error('exists')
   const { publicKey, privateKey } = generateSshKeyPair()
-  // The web shows it to the owner
-  writeSandboxFile(path.join(usersDir, name), path.basename(keyFile(name, usersDir)), privateKey, WEB_READS)
+  // Not the web's to read: it asks for it as whoever wants it (sandbox.generatedKey)
+  writeSandboxFile(path.join(usersDir, name), path.basename(keyFile(name, usersDir)), privateKey, 0o600)
   fs.writeFileSync(`${keyFile(name, usersDir)}.pub`, `${publicKey}\n`)
   fs.appendFileSync(path.join(usersDir, name, 'authorized_keys'), `${publicKey}\n`)
   return privateKey
+}
+
+/** Its private half; null when there is none */
+export function readGeneratedKey(name: string, usersDir = sandboxParent(name)): string | null {
+  return readSandboxFileIfAny(path.join(usersDir, name), path.basename(keyFile(name, usersDir)))
 }

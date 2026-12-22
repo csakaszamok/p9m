@@ -58,10 +58,7 @@ export function sshHostKeys(name: string, usersDir = sandboxParent(name)): strin
 
 export const keyFile = (name: string, usersDir: string) => path.join(usersDir, name, 'ssh-key')
 
+/** Only whether it is there: what is in it is the executor's to give out (executor/sshKeys.ts). A link is no key */
 export function hasGeneratedKey(name: string, usersDir = sandboxParent(name)): boolean {
-  return fs.existsSync(keyFile(name, usersDir))
-}
-
-export function readGeneratedKey(name: string, usersDir = sandboxParent(name)): string | null {
-  try { return fs.readFileSync(keyFile(name, usersDir), 'utf8') } catch { return null }
+  try { return fs.lstatSync(keyFile(name, usersDir)).isFile() } catch { return false }
 }

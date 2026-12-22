@@ -128,6 +128,8 @@ export interface ExecutorOps {
   'sandbox.setAuthorizedKeys': { in: Named & { ownerKeys: string }; out: { count: number } }
   'sandbox.addExtraKey': { in: Named & { key: string; ownerKeys: string }; out: { added: boolean } | { error: string } }
   'sandbox.createGeneratedKey': { in: Named; out: { privateKey: string } }
+  /** null: it has none. The web cannot read the file */
+  'sandbox.generatedKey': { in: Named; out: { privateKey: string } | null }
   /** liveTokens: those that reach it now; the key of any other goes */
   'claudeCode.keys': {
     in: Named & { add?: { tokenId: string; key: string }; move?: { from: string; to: string }; liveTokens: string[] }

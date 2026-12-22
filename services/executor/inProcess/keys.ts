@@ -21,6 +21,10 @@ const addExtraKey: Handler<'sandbox.addExtraKey'> = async (_caller, { name, key,
   return (await ssh()).addSandboxKey(name, key, lines)
 }
 const createGeneratedKey: Handler<'sandbox.createGeneratedKey'> = async (_caller, { name }) => ({ privateKey: (await ssh()).createGeneratedKey(name) })
+const generatedKey: Handler<'sandbox.generatedKey'> = async (_caller, { name }) => {
+  const privateKey = (await ssh()).readGeneratedKey(name)
+  return privateKey ? { privateKey } : null
+}
 
 const claudeCodeKeys: Handler<'claudeCode.keys'> = async (_caller, { name, ...keys }) => (await claudeCode()).updateClaudeCodeKeys(name, keys)
 const claudeCodeUp: Handler<'claudeCode.up'> = async (_caller, { name }) => {
@@ -42,7 +46,7 @@ const forgetLogin: Handler<'claudeLogin.forget'> = async (_caller, { name }) => 
 const refreshLogin: Handler<'claudeLogin.refresh'> = async (_caller, { name }) => (await claudeLogin()).refreshClaudeLogin(name)
 
 export const keyOps = {
-  'sandbox.setAuthorizedKeys': setAuthorizedKeys, 'sandbox.addExtraKey': addExtraKey, 'sandbox.createGeneratedKey': createGeneratedKey,
+  'sandbox.setAuthorizedKeys': setAuthorizedKeys, 'sandbox.addExtraKey': addExtraKey, 'sandbox.createGeneratedKey': createGeneratedKey, 'sandbox.generatedKey': generatedKey,
   'claudeCode.keys': claudeCodeKeys, 'claudeCode.up': claudeCodeUp, 'dockerKeys.rotate': rotate,
   'copyConsent.set': setConsent, 'copyConsent.take': takeConsent, 'claudeLogin.forget': forgetLogin, 'claudeLogin.refresh': refreshLogin,
 }
