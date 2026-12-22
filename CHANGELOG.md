@@ -4,6 +4,15 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Security
+
+- **A link to a project's `.p9m` folder is for the sandbox it was made for only.** The link of `/p9m:init` and `project_dir_link` held only the sandbox's name: when that sandbox was deleted and another user made one of the same name within the link's few minutes, the old link gave the new sandbox's Docker keys. It now answers `410` then, before any key is read. So does an approval, also the Claude desktop app's, whose sandbox was deleted before the confirmation code was typed in.
+
+### Fixed
+
+- **A Claude desktop session no longer waits at each connection for an image its sandbox cannot pull.** After an upgrade to a new minor release a sandbox pulls the new claude-code image; where its outgoing firewall refused the registry, each connection waited about 20 seconds and left a failed event in the audit log, though the container it had worked. That container now goes on, only the first connection waits, and the pull is tried again after an hour. The log and the answer say why it failed, and what to allow if it was the firewall: `ghcr.io` and `pkg-containers.githubusercontent.com` ([Claude desktop app](docs/claude-desktop.md#the-claude-code-container)).
+- **`p9m-web-data` leaves `data/login` alone.** The next minor release keeps its sign-in files there, for a service of their own; after a rollback from it the web service would have been given them.
+
 ## [0.25.0] - 2026-12-22
 
 Upgrading from 0.24: read [Upgrading](docs/upgrading.md#to-0250-the-web-service-with-fewer-rights) first, above all with a runtime of your own, a `backup/storage.env` with unusual names, or a host folder with Purgatorium's own files mounted into a sandbox. Coming from 0.23.9 or older: read 0.24.0's note too.
@@ -14,7 +23,6 @@ Upgrading from 0.24: read [Upgrading](docs/upgrading.md#to-0250-the-web-service-
 - **Traefik is 3.7.23 (it was 3.6.25).** Traefik's 3.6 line gets no more fixes; the new one closes public advisories, such as a request form that passed rules bound to a path ([GHSA-f52w-8j3h-j724](https://github.com/traefik/traefik/security/advisories/GHSA-f52w-8j3h-j724)). An own file in Traefik's dynamic configuration may be read more strictly: see [Traefik's migration notes](https://doc.traefik.io/traefik/v3.7/migrate/v3/).
 - **Backups and copies can no longer mount.** Their containers keep `CAP_SYS_ADMIN`, which they need for the attributes of Docker's layers, but with a seccomp profile without mounting, namespaces and all but a terminal's `ioctl` requests. On a host whose Docker has no seccomp no backup or copy is made.
 - **The web service has fewer rights in its container, and can run without root.** Its root file system is read-only, it has two capabilities (`DAC_OVERRIDE`, `NET_BIND_SERVICE`) and no program in it can gain more. With `WEB_USER=10001:10001` in `.env` it runs without root and without any capability; a one-shot service, `p9m-web-data`, gives it its files before each start, and back with `WEB_USER=0:0`. The default stays `0:0` in this release; from the next one the web service runs without root only, and a `WEB_USER=0:0` line must then be removed. A sandbox's folder is now `0750` with the group `10001` (it was `0700`). See [Security](docs/security.md#the-web-service).
-- **A link to a project's `.p9m` folder is for the sandbox it was made for only.** The link of `/p9m:init` and `project_dir_link` held only the sandbox's name: when that sandbox was deleted and another user made one of the same name within the link's few minutes, the old link gave the new sandbox's Docker keys. It now answers `410` then, before any key is read. So does an approval, also the Claude desktop app's, whose sandbox was deleted before the confirmation code was typed in.
 
 ### Changed
 
@@ -26,8 +34,6 @@ Upgrading from 0.24: read [Upgrading](docs/upgrading.md#to-0250-the-web-service-
 
 - **Host folders can be mounted again.** Since 0.24.0 the executor looked for the folder in its own container, which has none of the host's, and refused every one.
 - **A sandbox no longer counts as started with a part of it left down.** When Docker's list left out one of the containers just made, that one was not started and nothing said so. `docker compose` now starts the whole sandbox then, or gives the error.
-- **A Claude desktop session no longer waits at each connection for an image its sandbox cannot pull.** After an upgrade to a new minor release a sandbox pulls the new claude-code image; where its outgoing firewall refused the registry, each connection waited about 20 seconds and left a failed event in the audit log, though the container it had worked. That container now goes on, only the first connection waits, and the pull is tried again after an hour. The log and the answer say why it failed, and what to allow if it was the firewall: `ghcr.io` and `pkg-containers.githubusercontent.com` ([Claude desktop app](docs/claude-desktop.md#the-claude-code-container)).
-- **`p9m-web-data` leaves `data/login` alone.** The next minor release keeps its sign-in files there, for a service of their own; after a rollback from it the web service would have been given them.
 
 ## [0.24.2] - 2026-12-22
 
