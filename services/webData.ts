@@ -21,7 +21,7 @@ const gone = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT'
 const MAX_DEPTH = 32
 
 /**
- * data/ (never data/executor), dynamic/ and the p9m_web volume belong to that user: only what does not yet is changed.
+ * data/ (never data/executor or data/login), dynamic/ and the p9m_web volume belong to that user: only what does not yet is changed.
  * For 0:0 that is what the web wrote as 10001 and nothing else: root writes any file, and an admin's own keep their
  * owner. failed: the places whose owner could not be changed, or stayed as it was (some Docker Desktop folders); said
  * with what to do, never thrown: the web tries for itself whether it can write (unusable).

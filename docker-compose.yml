@@ -199,8 +199,8 @@ services:
       retries: 30
       start_period: 5s
 
-  # One-shot, on every up, before p9m: data/ (without data/executor), dynamic/ and the scripts' socket folder belong to
-  # WEB_USER, only what is not so yet, both ways. Without root the web may not be able to read certs/: it gets a copy of
+  # One-shot, on every up, before p9m: data/ (without data/executor and data/login), dynamic/ and the scripts' socket folder
+  # belong to WEB_USER, only what is not so yet, both ways. Without root the web may not be able to read certs/: it gets a copy of
   # the certificate, certs/ stays as the admin made it (services/webData.ts)
   p9m-web-data:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.25.0}
