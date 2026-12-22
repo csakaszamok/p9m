@@ -12,6 +12,9 @@ const DAY = 86_400_000
 let env: NodeJS.ProcessEnv
 const file = () => path.join(env.LOGIN_DATA_DIR!, 'sessions.json')
 const stored = () => JSON.parse(fs.readFileSync(file(), 'utf8'))
+/** The same session as 0.25 renews it: without its id */
+const from025 = (value: string) => { const s = signedSession(value, T, env)!; return signValue({ sub: s.sub, role: s.role, exp: s.exp, seen: S }, env) }
+const oldIdOf = (value: string) => signedSession(from025(value), T, env)!.id
 const isVoid = (value: string, now = T) => sessionIsVoid(signedSession(value, now, env)!, env)
 
 beforeEach(() => {
@@ -54,7 +57,7 @@ describe('signing out', () => {
     const mine = createSession('Ann@x.test', 'user', T, env), other = createSession('Ann@x.test', 'user', T, env)
     expect(voidSession(mine, T, env)).toBe('Ann@x.test')
     expect([isVoid(mine), isVoid(other)]).toEqual([true, false])
-    expect(stored()).toEqual({ before: 0, voided: { [signedSession(mine, T, env)!.id]: S + SESSION_MAX_AGE }, signedOut: { 'ann@x.test': T } })
+    expect(stored()).toEqual({ before: 0, voided: { [signedSession(mine, T, env)!.id]: S + SESSION_MAX_AGE, [oldIdOf(mine)]: S + SESSION_MAX_AGE }, signedOut: { 'ann@x.test': T } })
     if (process.platform !== 'win32') expect(fs.statSync(file()).mode & 0o777).toBe(0o600)
     expect(fs.readdirSync(env.LOGIN_DATA_DIR!)).toEqual(['sessions.json'])
   })
@@ -70,16 +73,35 @@ describe('signing out', () => {
     expect(fs.readFileSync(file(), 'utf8')).toBe(before)
   })
 
-  it('keeps a void session until its own end, a sign-out for as long as a cookie lives', () => {
-    const a = createSession('ann@x.test', 'user', T, env), b = createSession('bob@x.test', 'user', T + 6 * DAY, env)
-    voidSession(a, T + DAY, env)
-    voidSession(b, T + 7 * DAY - 1000, env)
-    expect(Object.keys(stored().voided)).toHaveLength(2)
-    voidSession(createSession('cat@x.test', 'user', T + 7 * DAY, env), T + 7 * DAY, env)
-    expect(Object.keys(stored().voided)).toHaveLength(2)
-    expect(Object.keys(stored().signedOut)).toEqual(['ann@x.test', 'bob@x.test', 'cat@x.test'])
-    voidSession(createSession('cat@x.test', 'user', T + 9 * DAY, env), T + 9 * DAY, env)
+  it('stays so on 0.25 and back: the text that version renewed, without an id, is void too', () => {
+    const v = createSession('ann@x.test', 'user', T, env)
+    voidSession(v, T, env)
+    expect(isVoid(from025(v))).toBe(true)
+  })
+
+  it('is kept 30 days past what it ends, then dropped', () => {
+    const out = (sub: string, at: number) => voidSession(createSession(sub, 'user', at, env), at, env)
+    out('ann@x.test', T)
+    out('bob@x.test', T + 37 * DAY - 1000)
+    expect(Object.keys(stored().voided)).toHaveLength(4)
+    out('cat@x.test', T + 37 * DAY + 1)
+    expect(Object.keys(stored().voided)).toHaveLength(4)
     expect(Object.keys(stored().signedOut)).toEqual(['bob@x.test', 'cat@x.test'])
+  })
+
+  it('outlives a clock that ran ahead for a while', () => {
+    const v = createSession('ann@x.test', 'user', T, env)
+    voidSession(v, T, env)
+    voidSession(createSession('bob@x.test', 'user', T + 20 * DAY, env), T + 20 * DAY, env)
+    expect(isVoid(v)).toBe(true)
+  })
+
+  it('with the clock set back: the later date stays', () => {
+    const hub = readHubSession(createHubSession('ann@x.test', null, T + 500, env), T, env)!
+    voidSession(createSession('ann@x.test', 'user', T, env), T + 1000, env)
+    voidSession(createSession('ann@x.test', 'user', T, env), T - 1000, env)
+    expect(stored().signedOut).toEqual({ 'ann@x.test': T + 1000 })
+    expect(hubSessionIsVoid(hub, env)).toBe(true)
   })
 
   it('ends the Hub cookies the user had, not one made after, nor anyone else\'s', () => {
@@ -118,10 +140,10 @@ describe('sign everyone out', () => {
 
   it('never goes back, and keeps what single sign-outs wrote', () => {
     voidSession(createSession('ann@x.test', 'user', T, env), T, env)
-    voidAll(T, env)
-    voidAll(T - 5000, env)
+    expect(voidAll(T, env)).toBe(T)
+    expect(voidAll(T - 5000, env)).toBe(T)
     expect(stored()).toMatchObject({ before: T, signedOut: { 'ann@x.test': T } })
-    expect(Object.keys(stored().voided)).toHaveLength(1)
+    expect(Object.keys(stored().voided)).toHaveLength(2)
   })
 })
 

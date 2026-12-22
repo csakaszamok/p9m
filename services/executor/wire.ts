@@ -6,6 +6,7 @@ import { EgressError } from '../egress/rules'
 import { HeldError } from '../hold'
 import { MountError } from '../hostMounts'
 import { LockedError } from '../lock'
+import { CREATOR_MAX } from '../login/seal'
 import { SANDBOX_NAME } from '../sandboxPaths'
 import { ExecutorError } from './errors'
 import type { OpIn, OpName } from './ops'
@@ -27,8 +28,6 @@ export const SYSTEM_TASKS = ['deep-sleep', 'session-watch', 'lock-watch', 'wake'
 const allTasks: Record<SystemTask, true> = Object.fromEntries(SYSTEM_TASKS.map(t => [t, true])) as Record<(typeof SYSTEM_TASKS)[number], true>
 void allTasks
 
-/** A creator token's sandboxes: 3000 full names (at most 74 bytes each in JSON) stay under the server's header limit, 256 KiB */
-const CREATOR_MAX = 3000
 /** An email address, at most (RFC 5321), or the admin */
 const SUB = str(/^[^\u0000-\u001f\u007f]+$/, 320)
 

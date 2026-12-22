@@ -1,6 +1,6 @@
 import fs from 'fs'
 import crypto from 'node:crypto'
-import { writeFileAtomic } from './atomicWrite'
+import { writeFileAtomic, type ListFile } from './atomicWrite'
 
 interface TokenRecord {
   id: string
@@ -28,16 +28,16 @@ const EXPIRY_DAYS: Record<TokenExpiry, number | null> = { '30d': 30, '90d': 90, 
 const LAST_USED_RESOLUTION_MS = 60_000
 
 /** The web's file; the login service gives its own */
-const webFile = (env: NodeJS.ProcessEnv = process.env): string => env.ACCESS_TOKENS_FILE ?? '/app/data/access-tokens.json'
+const webFile = (env: NodeJS.ProcessEnv = process.env): ListFile => ({ file: env.ACCESS_TOKENS_FILE ?? '/app/data/access-tokens.json', write: writeFileAtomic })
 
 /** Missing file = no tokens; a corrupt file throws so it is never silently overwritten. */
-function load(f: string): TokenRecord[] {
+function load({ file: f }: ListFile): TokenRecord[] {
   if (!fs.existsSync(f)) return []
   return JSON.parse(fs.readFileSync(f, 'utf8')) as TokenRecord[]
 }
 
-function save(list: TokenRecord[], f: string): void {
-  writeFileAtomic(f, JSON.stringify(list, null, 2))
+function save(list: TokenRecord[], to: ListFile): void {
+  to.write(to.file, JSON.stringify(list, null, 2))
 }
 
 const expired = (t: TokenRecord, now: Date) => !!t.expires_at && Date.parse(t.expires_at) <= now.getTime()
@@ -90,14 +90,16 @@ function creatorRecord(owner: string, sandboxes: string[], now: Date, name = `Cl
 /**
  * A creator token in the place of an older one of the same owner: it takes that one's sandboxes and the old one goes,
  * in one write, so that never both or neither count. Any other `replaces` (someone else's, an ordinary token, one
- * that has expired) is ignored.
+ * that has expired) is ignored. Null, and nothing written, when it would reach more than `max` sandboxes.
  */
-export function replaceCreatorToken(o: { owner: string; sandbox: string | null; replaces?: string; name?: string }, now = new Date(), file = webFile()): { token: string; info: TokenInfo; replaced: { id: string; sandboxes: string[] } | null } {
+export function replaceCreatorToken(o: { owner: string; sandbox: string | null; replaces?: string; name?: string; max: number }, now = new Date(), file = webFile()): { token: string; info: TokenInfo; replaced: { id: string; sandboxes: string[] } | null } | null {
   const list = load(file)
   const hash = o.replaces ? sha256(o.replaces) : null
   const old = list.find(t => t.hash === hash && t.kind === 'creator' && t.owner === o.owner && !expired(t, now))
   const inherited = old?.sandboxes ?? []
-  const { token, record } = creatorRecord(o.owner, [...new Set([...inherited, ...(o.sandbox ? [o.sandbox] : [])])], now, o.name)
+  const sandboxes = [...new Set([...inherited, ...(o.sandbox ? [o.sandbox] : [])])]
+  if (sandboxes.length > o.max) return null
+  const { token, record } = creatorRecord(o.owner, sandboxes, now, o.name)
   save([...list.filter(t => t !== old), record], file)
   return { token, info: toInfo(record), replaced: old ? { id: old.id, sandboxes: [...inherited] } : null }
 }

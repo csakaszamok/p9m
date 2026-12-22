@@ -66,7 +66,7 @@ export function createSession(sub: string, role: Role, now = Date.now(), env: No
  * A session from before 0.26 has no id: worked out of what its renewals do not change. Two sign-ins of one user in the
  * same second share it, so signing out of one ends both.
  */
-const oldId = (s: Session) => `old:${crypto.createHash('sha256').update(JSON.stringify([s.sub, s.role, s.exp])).digest('hex')}`
+export const oldId = (s: Session) => `old:${crypto.createHash('sha256').update(JSON.stringify([s.sub, s.role, s.exp])).digest('hex')}`
 
 /** A session made before seen existed: as if last active when it was made. */
 const seenOf = (s: Session) => typeof s.seen === 'number' ? s.seen : s.exp - SESSION_MAX_AGE

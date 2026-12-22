@@ -2,21 +2,23 @@ import { createPublicKey } from 'node:crypto'
 import { hubAllowed, isAdminOwner, oidcAdmin, purgatoriumSignInRefusal, sessionRole, subAllowed } from '../allowlist'
 import { loginFile } from '../dataPaths'
 import type { Check } from '../executor/schema'
+import { writeFileDurable, type ListFile } from '../atomicWrite'
 import { hubUrl } from '../hub/config'
 import { turns } from '../inTurn'
 import { adminLoginEnabled, LoginLimiter } from '../loginGuard'
 import { beginLogin, finishLogin, LoginError, oidcEnabled, providerName } from '../oidc'
 import type { Principal } from '../principal'
 import { publicUrl } from '../publicUrl'
+import { SANDBOX_NAME } from '../sandboxPaths'
 import { activeSession, createHubSession, createSession, idleLeft, idleTimeout, readHubSession, renewedSession } from '../session'
 import { addSshKey, listSshKeys, removeSshKey, sshKeysOf } from '../sshKeys'
 import { addCreatedSandbox, createToken, creatorTokensOf, forgetSandbox, listTokens, replaceCreatorToken, resolveToken, takeToken, tokenIsLive } from '../tokens'
 import { userUrl } from '../userHost'
 import { checkAdminLogin, isAdminToken } from './adminSecret'
 import { createGrants } from './grants'
-import { ProofRefused, type LoginApi, type LoginOps, type Site } from './ops'
-import { newKeyPair, signKeys, signProof, verifyProof } from './seal'
-import { checkSessions, endHubSession, hubSessionIsVoid, sessionIsVoid, voidAll, voidSession } from './sessions'
+import { CallRefused, ProofRefused, type LoginApi, type LoginOps, type Site } from './ops'
+import { CREATOR_MAX, newKeyPair, PROOF_SECONDS, signKeys, signProof, verifyProof } from './seal'
+import { checkSessions, endHubSession, everyoneOutAt, hubSessionIsVoid, sessionIsVoid, voidAll, voidSession } from './sessions'
 
 /**
  * The login service's work, without its socket: who a credential is, and all that makes, lists or ends one. It reads
@@ -32,6 +34,9 @@ const asSigned: Check<Principal> = v => ({ ok: true, value: v as Principal })
 
 /** A token for one sandbox, or for those it made: it must not get its owner's other rights out of here */
 const limited = (p: Principal) => p.sandbox !== undefined || p.creator !== undefined
+
+/** As the executor takes one. An empty name would be a token without a limit */
+const isName = (v: unknown): v is string => typeof v === 'string' && SANDBOX_NAME.test(v)
 
 type Ops = { [K in keyof LoginOps]: (a: LoginOps[K]['in']) => LoginOps[K]['out'] | Promise<LoginOps[K]['out']> }
 
@@ -51,20 +56,32 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
   /** Replaced token → the one in its place, and the sandboxes it had */
   const replaced = new Map<string, { by: string; sandboxes: string[]; until: number }>()
 
-  const tokensFile = () => env.ACCESS_TOKENS_FILE ?? loginFile('access-tokens.json', env)
-  const keysFile = () => env.SSH_KEYS_FILE ?? loginFile('ssh-keys.json', env)
+  const list = (file: string): ListFile => ({ file, write: writeFileDurable })
+  const tokensFile = () => list(env.ACCESS_TOKENS_FILE ?? loginFile('access-tokens.json', env))
+  const keysFile = () => list(env.SSH_KEYS_FILE ?? loginFile('ssh-keys.json', env))
   const today = () => new Date(now())
   const sign = (p: Principal) => signProof(p, privateKey, now())
 
-  /** Who a proof is for */
-  function proved(proof: string): Principal {
+  function verified(proof: string) {
     const r = verifyProof(proof, publicKey, asSigned, now())
     if ('refused' in r) throw new ProofRefused(r.refused)
-    return r.principal
+    return r
   }
-  /** The same, for what no limited token may do */
-  function provedWhole(proof: string): Principal {
-    const p = proved(proof)
+  /** Who a proof is for: enough to read */
+  const proved = (proof: string): Principal => verified(proof).principal
+  /**
+   * The same, for what stays after it: not with a proof from before everyone was signed out (its time is in whole
+   * seconds, so one from the rest of that second is refused too), nor of a token that is gone since. After one
+   * browser's sign-out a proof still counts for its 60 seconds: it does not say which session it came from.
+   */
+  function provedToWrite(proof: string): Principal {
+    const { principal: p, exp } = verified(proof)
+    if ((exp - PROOF_SECONDS) * 1000 <= everyoneOutAt(env)) throw new ProofRefused('signed out')
+    if (p.tokenId !== undefined && !tokenIsLive(p.tokenId, today(), tokensFile())) throw new ProofRefused('revoked token')
+    return p
+  }
+  /** For what no limited token may do */
+  function whole(p: Principal): Principal {
     if (limited(p)) throw new ProofRefused('limited token')
     return p
   }
@@ -76,7 +93,8 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     // Taken off OIDC_ALLOWED_DOMAINS / OIDC_ALLOWED_EMAILS: their tokens stop working at once
     if (!t || !subAllowed(t.owner, 'user', env)) return null
     const base = { sub: t.owner, role: 'user' as const, via: 'token' as const, tokenId: t.id }
-    if (t.sandbox) return { ...base, sandbox: t.sandbox }
+    // Not "is it empty": a limit that names nothing is still one
+    if (t.sandbox !== null) return { ...base, sandbox: t.sandbox }
     return t.creator ? { ...base, creator: t.creator } : base
   }
 
@@ -150,9 +168,8 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       return { sub: sub ?? ofHub }
     },
     signOutAll: ({ proof }) => {
-      if (!isAdmin(proved(proof))) return null
-      const at = now()
-      voidAll(at, env)
+      if (!isAdmin(provedToWrite(proof))) return null
+      const at = voidAll(now(), env)
       // Agreed to by a session that is over now: no token comes of it any more
       grants.clear()
       return { at }
@@ -163,9 +180,15 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       const all = listTokens(isAdmin(p) ? undefined : p.sub, tokensFile())
       return limited(p) ? all.filter(t => t.id === p.tokenId) : all
     },
-    'tokens.create': ({ proof, name, expiresIn, sandbox }) => createToken(provedWhole(proof).sub, name, expiresIn, today(), sandbox, tokensFile()),
+    'tokens.create': ({ proof, name, expiresIn, sandbox, owner }) => {
+      const p = whole(provedToWrite(proof))
+      if (owner !== undefined && !isAdmin(p)) throw new ProofRefused('not an admin')
+      if (sandbox !== null && !isName(sandbox)) throw new CallRefused('sandbox: not a sandbox name')
+      if (owner !== undefined && (!owner || sandbox === null)) throw new CallRefused("owner: another's token is for one sandbox of theirs")
+      return createToken(owner ?? p.sub, name, expiresIn, today(), sandbox, tokensFile())
+    },
     'tokens.revoke': ({ proof, id }) => {
-      const p = proved(proof)
+      const p = provedToWrite(proof)
       // A limited token: itself only
       if (limited(p) && p.tokenId !== id) return null
       const t = takeToken(id, isAdmin(p) ? undefined : p.sub, tokensFile())
@@ -180,22 +203,28 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     },
     'tokens.forget': ({ sandbox }) => { forgetSandbox(sandbox, tokensFile()); return null },
     'tokens.addSandbox': ({ proof, tokenId, sandbox }) => {
-      const p = proved(proof)
+      const p = provedToWrite(proof)
+      if (!isName(sandbox)) return false
       const t = listTokens(p.sub, tokensFile()).find(r => r.id === tokenId)
       if (!t || t.kind !== 'creator' || (limited(p) && p.tokenId !== tokenId) || !tokenIsLive(tokenId, today(), tokensFile())) return false
+      // One more, and none of its proofs would be taken any more
+      if (!t.sandboxes?.includes(sandbox) && (t.sandboxes?.length ?? 0) >= CREATOR_MAX) return false
       addCreatedSandbox(tokenId, sandbox, tokensFile())
       return true
     },
 
-    'sshKeys.list': ({ proof }) => listSshKeys(provedWhole(proof).sub, keysFile()),
-    'sshKeys.add': ({ proof, key, name }) => addSshKey(provedWhole(proof).sub, key, name, today(), keysFile()),
-    'sshKeys.remove': ({ proof, id }) => removeSshKey(id, provedWhole(proof).sub, keysFile()),
+    'sshKeys.list': ({ proof }) => listSshKeys(whole(proved(proof)).sub, keysFile()),
+    'sshKeys.add': ({ proof, key, name }) => addSshKey(whole(provedToWrite(proof)).sub, key, name, today(), keysFile()),
+    'sshKeys.remove': ({ proof, id }) => removeSshKey(id, whole(provedToWrite(proof)).sub, keysFile()),
     'sshKeys.signed': ({ owner }) => signKeys(owner, sshKeysOf(owner, keysFile()).map(k => `${k.line} ${k.name}`), privateKey, now()),
 
     'grant.make': ({ proof, for: what, owner }) => {
-      const p = proved(proof)
-      if (limited(p) || (owner !== undefined && (!isAdmin(p) || !owner))) return null
-      const code = grants.make({ owner: owner ?? p.sub, for: what })
+      const p = provedToWrite(proof)
+      // Someone agrees in their browser. A token never does: what it made would outlive it, and an admin's own token,
+      // which is a user's, would come back as an admin's proof
+      if (p.via !== 'session' || (owner !== undefined && (!isAdmin(p) || !owner))) return null
+      if (!(what.kind === 'sandbox' ? isName(what.sandbox) : what.kind === 'creator' && (what.sandbox === null || isName(what.sandbox)))) return null
+      const code = grants.make({ owner: owner ?? p.sub, admin: isAdmin(p), for: what })
       return code === null ? null : { code }
     },
     'grant.use': ({ code, replaces, tokenName }) => {
@@ -203,12 +232,15 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       // Taken off the lists since they agreed: their token would not work, and this answer's proof must not either
       if (!g || !subAllowed(g.owner, 'user', env)) return { ok: false }
       const made = g.for.kind === 'creator'
-        ? replaceCreatorToken({ owner: g.owner, sandbox: g.for.sandbox, replaces, name: tokenName }, today(), tokensFile())
+        ? replaceCreatorToken({ owner: g.owner, sandbox: g.for.sandbox, replaces, name: tokenName, max: CREATOR_MAX }, today(), tokensFile())
         : { ...createToken(g.owner, tokenName ?? `Claude Code init ${today().toISOString().slice(0, 10)}`, '90d', today(), g.for.sandbox, tokensFile()), replaced: null }
+      // Too many sandboxes for a proof: the old token goes on as it was
+      if (!made) return { ok: false }
       for (const [id, r] of replaced) if (r.until <= now()) replaced.delete(id)
       if (made.replaced) replaced.set(made.replaced.id, { by: made.info.id, sandboxes: made.replaced.sandboxes, until: now() + REPLACED_MS })
       const principal: Principal = {
-        sub: g.owner, role: isAdminOwner(g.owner, env) ? 'admin' : 'user', via: 'token', tokenId: made.info.id,
+        // An admin's only when an admin agreed: an owner's name alone gives nobody more than they had
+        sub: g.owner, role: g.admin && isAdminOwner(g.owner, env) ? 'admin' : 'user', via: 'token', tokenId: made.info.id,
         ...(g.for.kind === 'creator' ? { creator: made.info.sandboxes ?? [] } : { sandbox: g.for.sandbox }),
       }
       return { ok: true, ...made, proof: sign(principal), principal }

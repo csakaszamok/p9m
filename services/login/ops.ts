@@ -6,7 +6,7 @@ import type { SealRefusal } from './seal'
 
 /**
  * What the web may ask of the login service: name → what is given and what comes back. A refusal is an answer, never an
- * exception; only a bad proof throws (ProofRefused), and what is broken: an unreadable file, no answer from the
+ * exception; only a bad proof throws (ProofRefused), a call that makes no sense (CallRefused), and what is broken: an unreadable file, no answer from the
  * provider. A cookie here is its value, never a Set-Cookie header: the web makes those (services/cookies.ts).
  */
 
@@ -35,16 +35,19 @@ export interface LoginOps {
   signOut: { in: { session?: string; hub?: string }; out: { sub: string | null } }
   signOutAll: { in: { proof: string }; out: { at: number } | null }
   'tokens.list': { in: { proof: string }; out: TokenInfo[] }
-  'tokens.create': { in: { proof: string; name: string; expiresIn: TokenExpiry; sandbox: string | null }; out: { token: string; info: TokenInfo } }
+  /** owner: another's token, for one sandbox; only with an admin's proof (the export the admin makes of a user's sandbox) */
+  'tokens.create': { in: { proof: string; name: string; expiresIn: TokenExpiry; sandbox: string | null; owner?: string }; out: { token: string; info: TokenInfo } }
   /** The sandboxes a creator token reached; null when there is no such token for them */
   'tokens.revoke': { in: { proof: string; id: string }; out: { sandboxes: string[] } | null }
   'tokens.reach': { in: { sandbox: string }; out: string[] }
   'tokens.forget': { in: { sandbox: string }; out: null }
+  /** false: no such creator token of theirs (any more), no sandbox name, or its list is full (CREATOR_MAX) */
   'tokens.addSandbox': { in: { proof: string; tokenId: string; sandbox: string }; out: boolean }
   'sshKeys.list': { in: { proof: string }; out: SshKeyInfo[] }
   'sshKeys.add': { in: { proof: string; key: string; name?: string }; out: { info: SshKeyInfo } | { error: string; status: 400 | 409 } }
   'sshKeys.remove': { in: { proof: string; id: string }; out: boolean }
   'sshKeys.signed': { in: { owner: string }; out: string }
+  /** Only with a browser session's proof: someone agrees, a token never does. owner: another's; only an admin's proof */
   'grant.make': {
     in: { proof: string; for: GrantFor; owner?: string }
     out: { code: string } | null
@@ -62,11 +65,20 @@ export interface LoginApi {
   call<K extends keyof LoginOps>(op: K, args: LoginOps[K]['in']): Promise<LoginOps[K]['out']>
 }
 
-/** The proof does not hold, or is one of a token too narrow for the call. A 401 on the wire; never says what was given */
+/** The proof does not hold any more, or is not enough for the call. A 401 on the wire; never says what was given */
 export class ProofRefused extends Error {
   readonly status = 401
-  constructor(readonly why: SealRefusal | 'limited token') {
+  constructor(readonly why: SealRefusal | 'limited token' | 'signed out' | 'revoked token' | 'not an admin') {
     super(`the proof is refused: ${why}`)
     this.name = 'ProofRefused'
+  }
+}
+
+/** What is asked for cannot be: names the field, never its value. A 400 on the wire */
+export class CallRefused extends Error {
+  readonly status = 400
+  constructor(rule: string) {
+    super(rule)
+    this.name = 'CallRefused'
   }
 }

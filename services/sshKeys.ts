@@ -1,6 +1,6 @@
 import fs from 'fs'
-import path from 'path'
 import crypto from 'node:crypto'
+import { writeFileAtomic, type ListFile } from './atomicWrite'
 import { parsePublicKey } from './sshKeyFormat'
 
 export { parsePublicKey, MAX_SSH_KEY, type ParsedKey } from './sshKeyFormat'
@@ -13,19 +13,16 @@ interface KeyRecord { id: string; owner: string; name: string; key: string; type
 export type SshKeyInfo = Pick<KeyRecord, 'id' | 'name' | 'type' | 'fingerprint' | 'created_at'>
 
 /** The web's file; the login service gives its own */
-const webFile = (env: NodeJS.ProcessEnv = process.env): string => env.SSH_KEYS_FILE ?? '/app/data/ssh-keys.json'
+const webFile = (env: NodeJS.ProcessEnv = process.env): ListFile => ({ file: env.SSH_KEYS_FILE ?? '/app/data/ssh-keys.json', write: writeFileAtomic })
 
 /** Missing file = no keys; a corrupt file throws so it is never silently overwritten. */
-function load(f: string): KeyRecord[] {
+function load({ file: f }: ListFile): KeyRecord[] {
   if (!fs.existsSync(f)) return []
   return JSON.parse(fs.readFileSync(f, 'utf8')) as KeyRecord[]
 }
 
-function save(list: KeyRecord[], f: string): void {
-  fs.mkdirSync(path.dirname(f), { recursive: true })
-  const tmp = `${f}.${process.pid}.tmp`
-  fs.writeFileSync(tmp, JSON.stringify(list, null, 2))
-  fs.renameSync(tmp, f)
+function save(list: KeyRecord[], to: ListFile): void {
+  to.write(to.file, JSON.stringify(list, null, 2))
 }
 
 const info = (r: KeyRecord): SshKeyInfo => ({ id: r.id, name: r.name, type: r.type, fingerprint: r.fingerprint, created_at: r.created_at })

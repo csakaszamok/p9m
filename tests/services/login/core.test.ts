@@ -22,10 +22,11 @@ vi.mock('openid-client', () => ({
 }))
 
 import { createLoginCore } from '../../../services/login/core'
-import { ProofRefused } from '../../../services/login/ops'
-import { newKeyPair, signProof, verifyKeys, verifyProof } from '../../../services/login/seal'
+import { CallRefused, ProofRefused } from '../../../services/login/ops'
+import { CREATOR_MAX, newKeyPair, signProof, verifyKeys, verifyProof } from '../../../services/login/seal'
 import { principalCheck } from '../../../services/executor/wire'
 import { createHubSession, createSession, SESSION_MAX_AGE, signValue } from '../../../services/session'
+import { voidAll } from '../../../services/login/sessions'
 import type { Principal } from '../../../services/principal'
 
 const T = 1_800_000_000_000
@@ -62,6 +63,8 @@ const proofOf = (a: Parameters<typeof core.proveNow>[0]) => { const r = core.pro
 const ann = () => proofOf({ session: session(ANN) })
 const bob = () => proofOf({ session: session(BOB) })
 const admin = () => proofOf({ authorization: 'Bearer admin-secret' })
+const adminHere = () => proofOf({ session: session('admin', 'admin') })
+const boss = () => proofOf({ session: session('boss@x.test', 'admin') })
 const newToken = async (proof: string, sandbox: string | null = null) => (await core.call('tokens.create', { proof, name: 'laptop', expiresIn: '90d', sandbox })).token
 const grantOf = async (proof: string, what: { kind: 'sandbox'; sandbox: string } | { kind: 'creator'; sandbox: string | null }, owner?: string) =>
   (await core.call('grant.make', { proof, for: what, ...(owner !== undefined ? { owner } : {}) }))!.code
@@ -215,6 +218,20 @@ describe('signing out', () => {
     expect(core.proveNow({ session: hers }).signedIn).toBe(true)
   })
 
+  it('with the clock set back: the answer is the date that counts', async () => {
+    await core.call('signOutAll', { proof: adminHere() })
+    now = T - 5000
+    voidAll(T + 5000, env)
+    now = T + 6000
+    expect(await core.call('signOutAll', { proof: adminHere() })).toEqual({ at: T + 6000 })
+    voidAll(T + 9000, env)
+    // A proof the later date does not cover: signed by a clock already past it
+    now = T + 10_000
+    const proof = adminHere()
+    now = T + 8000
+    expect(await core.call('signOutAll', { proof })).toEqual({ at: T + 9000 })
+  })
+
   it('an unreadable sessions.json stops the start', () => {
     fs.writeFileSync(path.join(env.LOGIN_DATA_DIR!, 'sessions.json'), '{"before":')
     expect(() => createLoginCore({ env })).toThrow(/sessions\.json/)
@@ -339,8 +356,8 @@ describe('grants', () => {
     expect(await core.call('grant.use', { code: late })).toEqual({ ok: false })
     const a = { kind: 'sandbox', sandbox: 'p9m-a' } as const
     expect(await core.call('grant.make', { proof: bob(), for: a, owner: ANN })).toBeNull()
-    expect(await core.call('grant.make', { proof: admin(), for: a, owner: '' })).toBeNull()
-    const r = await core.call('grant.use', { code: await grantOf(admin(), a, ANN) })
+    expect(await core.call('grant.make', { proof: adminHere(), for: a, owner: '' })).toBeNull()
+    const r = await core.call('grant.use', { code: await grantOf(adminHere(), a, ANN) })
     expect(r).toMatchObject({ ok: true, principal: { sub: ANN, role: 'user' }, info: { owner: ANN } })
   })
 
@@ -406,12 +423,66 @@ describe('grants', () => {
   })
 
   it("an admin owner's proof has the admin's role, and still only its sandboxes", async () => {
-    const r = await creator(proofOf({ session: session('boss@x.test', 'admin') }), 'p9m-a')
+    const r = await creator(boss(), 'p9m-a')
     expect(r.principal).toEqual({ sub: 'boss@x.test', role: 'admin', via: 'token', tokenId: r.info.id, creator: ['p9m-a'] })
     expect(await core.call('signOutAll', { proof: r.proof })).toBeNull()
     expect(await core.call('grant.make', { proof: r.proof, for: { kind: 'creator', sandbox: null }, owner: ANN })).toBeNull()
     await newToken(ann())
     expect((await core.call('tokens.list', { proof: r.proof })).map(t => t.id)).toEqual([r.info.id])
+  })
+
+  it('only a browser session agrees to one: no token, not the admin\'s own nor ADMIN_TOKEN', async () => {
+    const bossToken = proofOf({ authorization: `Bearer ${await newToken(boss())}` })
+    const annToken = proofOf({ authorization: `Bearer ${await newToken(ann())}` })
+    for (const proof of [bossToken, annToken, admin(), core.scriptProof()]) {
+      for (const what of [{ kind: 'creator', sandbox: 'p9m-ann' }, { kind: 'creator', sandbox: null }, { kind: 'sandbox', sandbox: 'p9m-ann' }] as const) {
+        expect(await core.call('grant.make', { proof, for: what })).toBeNull()
+        expect(await core.call('grant.make', { proof, for: what, owner: ANN })).toBeNull()
+      }
+    }
+  })
+
+  it("the proof is an admin's only when an admin agreed, and for an admin", async () => {
+    const a = { kind: 'sandbox', sandbox: 'p9m-a' } as const
+    const role = async (code: string) => { const r = await core.call('grant.use', { code }); return r.ok && r.principal.role }
+    // An address that becomes the admin's after agreeing as a user
+    const asUser = [await grantOf(ann(), a), await grantOf(ann(), { kind: 'creator', sandbox: 'p9m-bob' })]
+    env.OIDC_ADMIN_EMAILS = `boss@x.test,${ANN}`
+    for (const code of asUser) expect(await role(code)).toBe('user')
+    expect(await role(await grantOf(boss(), a))).toBe('admin')
+    expect(await role(await grantOf(boss(), a, BOB))).toBe('user')
+    // And one who is no admin any more
+    const was = await grantOf(boss(), a)
+    env.OIDC_ADMIN_EMAILS = ''
+    expect(await role(was)).toBe('user')
+  })
+
+  it('a sandbox that is no name makes no grant: an empty one would be a token without a limit', async () => {
+    for (const sandbox of ['', 'P9m', 'a/b', undefined, null, 1] as string[]) {
+      expect(await core.call('grant.make', { proof: ann(), for: { kind: 'sandbox', sandbox } })).toBeNull()
+      if (sandbox !== null) expect(await core.call('grant.make', { proof: ann(), for: { kind: 'creator', sandbox } })).toBeNull()
+    }
+    expect(await core.call('grant.make', { proof: ann(), for: { kind: 'other', sandbox: null } as never })).toBeNull()
+  })
+
+  it('too many waiting: null, for that user only', async () => {
+    const a = { kind: 'sandbox', sandbox: 'p9m-a' } as const
+    const proof = ann()
+    for (let i = 0; i < 100; i++) await grantOf(proof, a)
+    expect(await core.call('grant.make', { proof, for: a })).toBeNull()
+    expect(await core.call('grant.make', { proof: bob(), for: a })).not.toBeNull()
+  })
+
+  it('a list that is full: the grant gives nothing, and the old token goes on', async () => {
+    const old = await creator(ann(), 'p9m-a')
+    const file = path.join(env.LOGIN_DATA_DIR!, 'access-tokens.json')
+    const list = JSON.parse(fs.readFileSync(file, 'utf8'))
+    list[0].sandboxes = Array.from({ length: CREATOR_MAX }, (_, i) => `p9m-n${i}`)
+    fs.writeFileSync(file, JSON.stringify(list))
+    const use = async (sandbox: string | null) => core.call('grant.use', { code: await grantOf(ann(), { kind: 'creator', sandbox }), replaces: old.token })
+    expect(await use('p9m-more')).toEqual({ ok: false })
+    expect(bearer(old.token).signedIn).toBe(true)
+    expect((await use('p9m-n1')).ok).toBe(true)
   })
 
   it('an owner taken off the lists after agreeing gets no token', async () => {
@@ -452,7 +523,23 @@ describe('tokens', () => {
     const personal = await core.call('tokens.create', { proof: ann(), name: 'a', expiresIn: '90d', sandbox: null })
     expect(await add(ann(), 'p9m-3', personal.info.id)).toBe(false)
     await core.call('tokens.revoke', { proof: ann(), id: mine.info.id })
-    expect(await add(mine.proof, 'p9m-3')).toBe(false)
+    expect(await add(ann(), 'p9m-3')).toBe(false)
+    await expect(add(mine.proof, 'p9m-3')).rejects.toThrow(ProofRefused)
+  })
+
+  it('tokens.addSandbox: not to an expired token, not a name that is none, not past what a proof may carry', async () => {
+    const { info } = await creator(ann(), 'p9m-a')
+    const add = (sandbox: string) => core.call('tokens.addSandbox', { proof: ann(), tokenId: info.id, sandbox })
+    for (const bad of ['', 'P9m-A', '../x', 'a b', undefined as unknown as string]) expect(await add(bad)).toBe(false)
+    const file = path.join(env.LOGIN_DATA_DIR!, 'access-tokens.json')
+    const list = JSON.parse(fs.readFileSync(file, 'utf8'))
+    list[0].sandboxes = Array.from({ length: CREATOR_MAX - 1 }, (_, i) => `p9m-n${i}`)
+    fs.writeFileSync(file, JSON.stringify(list))
+    expect(await add('p9m-last')).toBe(true)
+    expect(await add('p9m-over')).toBe(false)
+    expect(await add('p9m-last')).toBe(true)
+    now += 91 * 86_400_000
+    expect(await add('p9m-last')).toBe(false)
   })
 
   it('a limited token gets nothing past its limit: no other token, no grant, no SSH key', async () => {
@@ -472,6 +559,75 @@ describe('tokens', () => {
       expect(await core.call('tokens.revoke', { proof, id: info.id })).not.toBeNull()
     }
     expect(bearer(whole.token).signedIn).toBe(true)
+  })
+
+  it('tokens.create: a sandbox that is no name is refused, never taken for none', async () => {
+    for (const sandbox of ['', 'P9m', undefined] as string[]) {
+      await expect(core.call('tokens.create', { proof: ann(), name: 'x', expiresIn: '90d', sandbox })).rejects.toThrow(CallRefused)
+    }
+  })
+
+  it('a stored token with an empty sandbox is limited to nothing, not to everything', async () => {
+    const token = await newToken(ann(), 'p9m-a')
+    const file = path.join(env.LOGIN_DATA_DIR!, 'access-tokens.json')
+    const list = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const as = (sandbox: unknown) => { fs.writeFileSync(file, JSON.stringify([{ ...list[0], sandbox }])); return who(bearer(token)) }
+    expect(as('')).toHaveProperty('sandbox', '')
+    for (const none of [null, undefined]) expect(as(none)).not.toHaveProperty('sandbox')
+  })
+
+  it("tokens.create for another owner: an admin's proof and one sandbox only", async () => {
+    const make = (proof: string, owner: string, sandbox: string | null) => core.call('tokens.create', { proof, name: 'export', expiresIn: 'never', sandbox, owner })
+    for (const proof of [admin(), adminHere(), boss()]) {
+      const { token, info } = await make(proof, ANN, 'p9m-a')
+      expect(info).toMatchObject({ owner: ANN, sandbox: 'p9m-a', expires_at: null })
+      expect(who(bearer(token))).toEqual({ sub: ANN, role: 'user', via: 'token', tokenId: info.id, sandbox: 'p9m-a' })
+      await expect(make(proof, ANN, null)).rejects.toThrow(CallRefused)
+      await expect(make(proof, '', 'p9m-a')).rejects.toThrow(CallRefused)
+    }
+    const bossToken = proofOf({ authorization: `Bearer ${await newToken(boss())}` })
+    for (const proof of [bob(), ann(), bossToken]) await expect(make(proof, ANN, 'p9m-a')).rejects.toThrow(ProofRefused)
+  })
+
+  it('a proof from before "sign everyone out", or of a token that is gone, changes nothing that lasts', async () => {
+    const key = await core.call('sshKeys.add', { proof: ann(), key: KEY })
+    const keyId = 'info' in key ? key.info.id : ''
+    const kept = await core.call('tokens.create', { proof: ann(), name: 'k', expiresIn: '90d', sandbox: null })
+    const made = await creator(ann(), 'p9m-a')
+    const gone = await core.call('tokens.create', { proof: ann(), name: 'g', expiresIn: '90d', sandbox: null })
+    const ofGone = proofOf({ authorization: `Bearer ${gone.token}` })
+    await core.call('tokens.revoke', { proof: ann(), id: gone.info.id })
+    const before = ann(), adminBefore = adminHere()
+    const files = () => ['access-tokens.json', 'ssh-keys.json'].map(f => fs.readFileSync(path.join(env.LOGIN_DATA_DIR!, f), 'utf8'))
+    const writes = async (proof: string) => {
+      const was = files()
+      const calls: Array<() => Promise<unknown>> = [
+        () => core.call('tokens.create', { proof, name: 'x', expiresIn: '90d', sandbox: null }),
+        () => core.call('tokens.revoke', { proof, id: kept.info.id }),
+        () => core.call('tokens.addSandbox', { proof, tokenId: made.info.id, sandbox: 'p9m-b' }),
+        () => core.call('grant.make', { proof, for: { kind: 'creator', sandbox: null } }),
+        () => core.call('sshKeys.add', { proof, key: KEY }),
+        () => core.call('sshKeys.remove', { proof, id: keyId }),
+        () => core.call('signOutAll', { proof }),
+      ]
+      for (const c of calls) await expect(c()).rejects.toThrow(ProofRefused)
+      expect(files()).toEqual(was)
+    }
+    await writes(ofGone)
+    now += 1000
+    await core.call('signOutAll', { proof: adminHere() })
+    await writes(before)
+    await writes(adminBefore)
+    // Reading goes on until the proof ends; a new sign-in writes again
+    expect(await core.call('sshKeys.list', { proof: before })).toHaveLength(1)
+    now += 1000
+    expect((await core.call('tokens.create', { proof: ann(), name: 'x', expiresIn: '90d', sandbox: null })).info.owner).toBe(ANN)
+  })
+
+  it('signing out of one browser: a proof given just before still counts for its 60 seconds', async () => {
+    const s = session(ANN), proof = proofOf({ session: s })
+    await core.call('signOut', { session: s })
+    expect((await core.call('tokens.create', { proof, name: 'x', expiresIn: '90d', sandbox: null })).info.owner).toBe(ANN)
   })
 
   it('a refused proof says nothing of itself', async () => {
@@ -511,6 +667,18 @@ it('its files: in LOGIN_DATA_DIR, unless ACCESS_TOKENS_FILE and SSH_KEYS_FILE sa
   env.ACCESS_TOKENS_FILE = path.join(env.LOGIN_DATA_DIR!, 'other.json')
   await newToken(ann())
   expect(JSON.parse(fs.readFileSync(env.ACCESS_TOKENS_FILE, 'utf8'))).toHaveLength(1)
+})
+
+it('its lists are on the disk before it answers, for its own user only', async () => {
+  const synced = vi.spyOn(fs, 'fsyncSync')
+  try {
+    for (const [file, write] of [['access-tokens.json', () => newToken(ann())], ['ssh-keys.json', () => core.call('sshKeys.add', { proof: ann(), key: KEY })]] as const) {
+      synced.mockClear()
+      await write()
+      expect(synced).toHaveBeenCalled()
+      expect(fs.statSync(path.join(env.LOGIN_DATA_DIR!, file)).mode & 0o777).toBe(0o600)
+    }
+  } finally { synced.mockRestore() }
 })
 
 it('no credential reaches a log line', async () => {

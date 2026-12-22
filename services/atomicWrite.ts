@@ -52,6 +52,9 @@ export function writeFileDurable(file: string, data: string | Buffer, mode = 0o6
   syncFolder(path.dirname(file))
 }
 
+/** A list kept in one file, and how it is written: the web's as ever, the login service's with a sync */
+export interface ListFile { file: string; write: (file: string, data: string) => void }
+
 /** A folder's entries on the disk (a rename in it). Windows cannot open a folder for this: nothing to do there. */
 export function syncFolder(dir: string): void {
   if (process.platform === 'win32') return

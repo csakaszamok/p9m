@@ -10,6 +10,8 @@ import type { Check } from '../executor/schema'
  */
 
 export const PROOF_SECONDS = 60
+/** A creator token's sandboxes at most: 3000 full names (at most 74 bytes each in JSON) stay under the executor's header limit, 256 KiB */
+export const CREATOR_MAX = 3000
 /** How far the signer's clock may be ahead of the checker's */
 const AHEAD_MS = 5000
 /** 64 bytes in base64url, without padding */
