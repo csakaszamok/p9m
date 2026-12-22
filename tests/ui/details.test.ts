@@ -35,7 +35,7 @@ function browser(url = '/', state: unknown = null) {
       get state() { return entries[at].state },
       pushState(state: unknown, _t: string, url: string) { entries.splice(++at, Infinity, { url, state }) },
       replaceState(state: unknown, _t: string, url: string) { entries[at] = { url, state } },
-      back: vi.fn(() => { void Promise.resolve().then(() => go(-1)) }),
+      back: vi.fn(() => { setTimeout(() => go(-1)) }),
     },
   }
   return { win, go, urls: () => entries.map(e => e.url), url: () => entries[at].url }
@@ -81,6 +81,26 @@ describe('details as a page', () => {
     await t.page.open('p9m-b')
     expect(t.urls()).toEqual(['/', '/?open=p9m-b'])
     expect(t.page.shown()).toBe('p9m-b')
+  })
+  it('another one opened at once after leaving, while the way back is still under way', async () => {
+    const t = setup()
+    await t.page.open('p9m-a')
+    await t.page.leave()
+    expect(await t.page.open('p9m-b')).toBe(true)
+    await settled()
+    expect(t.page.shown()).toBe('p9m-b')
+    expect(t.urls()).toEqual(['/', '/?open=p9m-b'])
+    expect(t.log).toEqual(['show p9m-a', 'hide p9m-a', 'show p9m-b'])
+  })
+  it('left while it loaded: open says it is not shown', async () => {
+    const b = browser()
+    let loaded = () => {}
+    const page = D.pages({ win: b.win, show: () => new Promise<void>(r => { loaded = r }), hide: () => {}, mayLeave: async () => true })
+    page.start()
+    const opening = page.open('p9m-a')
+    await page.leave()
+    loaded()
+    expect(await opening).toBe(false)
   })
   it('opened by a link or a reload: shown at once; Back stays on p9m, with the list', async () => {
     const t = setup('/admin?open=p9m-a')

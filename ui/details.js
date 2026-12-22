@@ -12,6 +12,8 @@
   function pages({ win, show, hide, mayLeave }) {
     const { history, location } = win
     let shown = null, listTop = 0, asking = false
+    // While history.back() is on its way (it comes later, as a popstate): an entry added meanwhile would be lost
+    let goingBack = null, arrived = () => {}
     const enter = name => {
       if (!shown) listTop = win.scrollY
       shown = name
@@ -30,14 +32,15 @@
         return false
       } finally { asking = false }
     }
-    /** Resolves false when what was typed keeps the page shown. From one sandbox to another Back still gives the list. */
+    /** Resolves whether it is shown: not when what was typed keeps the other page, or it was left while it loaded. From one sandbox to another Back still gives the list. */
     async function open(name) {
+      if (goingBack) await goingBack
       if (shown === name) return true
       if (shown && !await may()) return false
       if (shown) history.replaceState(history.state, '', address(location.pathname, name))
       else history.pushState({ list: true }, '', address(location.pathname, name))
       await enter(name)
-      return true
+      return shown === name
     }
     /** force: without asking */
     async function leave(force = false) {
@@ -46,12 +49,14 @@
       exit()
       // Not when the browser's Back was pressed too while it asked
       if (nameIn(location.search)) {
-        if (history.state?.list) history.back()
+        if (history.state?.list) { goingBack = new Promise(r => { arrived = r }); history.back() }
         else history.replaceState(null, '', location.pathname)
       }
       return true
     }
     async function moved() {
+      goingBack = null
+      arrived()
       if (asking || nameIn(location.search) === shown) return
       if (shown && !await may()) return
       const name = nameIn(location.search)

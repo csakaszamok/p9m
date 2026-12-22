@@ -43,11 +43,11 @@
     return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`
   }
   const stopwatch = (since, now) => `<span data-since="${Number(since)}">${elapsed(since, now)}</span>`
-  /** The panel of a sandbox being created from this page: a stopwatch from when it was asked for. */
   // The details page's heading: gets the focus when it opens, and again when it is drawn anew (ui/app.js)
   const title = (name, ctx) => `<h1 id="details-title" tabindex="-1">${esc(ctx.shortName(name))}</h1>`
   /** Nothing (more) to show of it: archived meanwhile, or a name not in this list. */
   const gonePanel = (name, text, ctx) => `<div class="panel-head">${title(name, ctx)}</div><p class="muted" role="status">${esc(text)}</p>`
+  /** The panel of a sandbox being created from this page: a stopwatch from when it was asked for. */
   const creatingPanel = (name, since, ctx) => `${title(name, ctx)}<p class="muted">Creating… ${stopwatch(since, ctx.now)}</p>`
   // How long a create took: 42 s, 1 min 5 s
   function duration(ms) {

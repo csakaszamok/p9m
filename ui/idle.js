@@ -40,6 +40,7 @@
     showLeft()
   }
   function signOut() {
+    window.p9mSignedOut = true // ui/app.js does not ask about unsaved text then
     try { sessionStorage.setItem(RETURN_KEY, location.pathname + location.search) } catch { /* no storage */ }
     location.href = '/login'
   }

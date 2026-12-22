@@ -15,7 +15,7 @@ async function api(path, options = {}) {
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     credentials: 'same-origin'
   })
-  if (res.status === 401) { location.href = '/login'; throw new Error('signed out') }
+  if (res.status === 401) { window.p9mSignedOut = true; location.href = '/login'; throw new Error('signed out') }
   const body = await res.json().catch(() => ({}))
   // The body travels with the error: a refused wake names the running sandboxes to choose from
   if (!res.ok) { const err = new Error(body.error || `HTTP ${res.status}`); err.body = body; err.status = res.status; throw err }
@@ -464,6 +464,11 @@ function filesStatus(text, error = false) {
   const el = $('[data-panel] [data-files-status]'); if (!el) return
   el.hidden = !text; el.textContent = text || ''; el.className = error ? 'error' : 'muted'
 }
+/** What failed in a sandbox's files: said there, or in an alert when its page (or its Files tab) is gone by now. */
+function filesFailed(name, text) {
+  if (selected === name && $('[data-panel] [data-files-status]')) filesStatus(text, true)
+  else alert(`${shortName(name)}: ${text}`)
+}
 /** Files picked (a folder's with their webkitRelativePath) as { file, rel }: rel is the path under the folder open. */
 const picked = fileList => [...fileList].map(file => ({ file, rel: file.webkitRelativePath || file.name }))
 
@@ -501,29 +506,31 @@ async function uploadFiles({ files, dirs = [] }) {
       const res = await fetch(`${filesBase(name)}/content?path=${encodeURIComponent(`${dir}/${rel}`)}`, { method: 'PUT', body: file, headers: { 'Content-Type': 'application/octet-stream' }, credentials: 'same-origin' })
       if (!res.ok) failed.push(`${rel}: ${(await res.json().catch(() => ({}))).error || `HTTP ${res.status}`}`)
     } catch { failed.push(`${rel}: the upload broke off (too large?)`) }
-    filesStatus(`Uploading… ${++done} of ${files.length}`)
+    done++
+    if (selected === name) filesStatus(`Uploading… ${done} of ${files.length}`)
   }
   filesStatus(`Uploading… 0 of ${files.length}`)
   await Promise.all(Array.from({ length: Math.min(4, files.length) }, async () => { while (next < files.length) await one(files[next++]) }))
   for (const d of dirs.filter(d => !files.some(f => f.rel.startsWith(`${d}/`)))) {
     try { await api(`${filesBase(name)}/mkdir`, { method: 'POST', body: JSON.stringify({ path: `${dir}/${d}` }) }) } catch (e) { failed.push(`${d}/: ${e.message}`) }
   }
-  await loadFiles(name, dir)
+  if (selected === name) await loadFiles(name, dir)
+  if (failed.length) return filesFailed(name, `Not uploaded: ${failed.join('; ')}`)
   const what = files.length === 1 && !dirs.length ? files[0].rel : `${files.length} file${files.length === 1 ? '' : 's'}`
-  filesStatus(failed.length ? `Not uploaded: ${failed.join('; ')}` : `Uploaded ${what}.`, failed.length > 0)
+  if (selected === name) filesStatus(`Uploaded ${what}.`)
 }
 async function deleteFile(path) {
   const name = selected
   if (!name || !await confirmDialog(`Delete ${path}? A folder goes with everything in it.`, 'Delete')) return
-  try { await api(`${filesBase(name)}?path=${encodeURIComponent(path)}`, { method: 'DELETE' }); await loadFiles(name) }
-  catch (e) { filesStatus(e.message, true) }
+  try { await api(`${filesBase(name)}?path=${encodeURIComponent(path)}`, { method: 'DELETE' }); if (selected === name) await loadFiles(name) }
+  catch (e) { filesFailed(name, e.message) }
 }
 async function makeFolder(form) {
   const name = selected, folder = form.folder.value.trim().replace(/^\/+|\/+$/g, '')
   if (!name || !folder) return
   const path = `${filesAt.get(name) || '/root'}/${folder}`
-  try { await api(`${filesBase(name)}/mkdir`, { method: 'POST', body: JSON.stringify({ path }) }); await loadFiles(name, path) }
-  catch (e) { filesStatus(e.message, true) }
+  try { await api(`${filesBase(name)}/mkdir`, { method: 'POST', body: JSON.stringify({ path }) }); if (selected === name) await loadFiles(name, path) }
+  catch (e) { filesFailed(name, e.message) }
 }
 
 // ---------- host folders (admin): mounting one or taking it away recreates the sandbox container ----------
@@ -714,7 +721,11 @@ function showDetails(name) {
   // Opened by its address: the list is on its way (initSandboxes shows it then)
   if (!firstList) drawPanel(P9mPanel.loadingPanel({ name, status: '' }, { shortName }))
   else if (listLoaded && !pending.has(name) && !sandboxes.some(s => s.name === name)) showGone(name, `${shortName(name)} is not in this list: it may be archived.`)
-  else { selected = name; drawn = showPanel(name) }
+  else if (view === 'mine' && isAdmin && !pending.has(name) && sandboxes.some(s => s.name === name && s.owner !== me)) {
+    // Another user's, by a link: its page is under All sandboxes
+    drawPanel(P9mPanel.loadingPanel({ name, status: '' }, { shortName }))
+    location.replace(P9mDetails.address('/admin', name))
+  } else { selected = name; drawn = showPanel(name) }
   // Not away from a search begun while the list was loading
   if (document.activeElement !== $('[data-filter-text]')) document.getElementById('details-title')?.focus({ preventScroll: true })
   return drawn
@@ -730,11 +741,12 @@ function hideDetails(name) {
   // Back to its row; the search keeps the focus when Enter in it led here
   if (document.activeElement !== $('[data-filter-text]')) (rowLink(name) ?? $('[data-title]')).focus({ preventScroll: true })
 }
+const typedInDetails = () => P9mPanel.hasTyped($('[data-panel]').querySelectorAll('input, textarea'))
 /** Whether the details may go: the browser's Back closes an open dialog first; what was typed is not lost without asking. */
 async function mayLeaveDetails() {
   const open = [...document.querySelectorAll('dialog[open]')]
   if (open.length) { for (const d of open) d.close(); return false }
-  if (!P9mPanel.hasTyped($('[data-panel]').querySelectorAll('input, textarea'))) return true
+  if (!typedInDetails()) return true
   return confirmDialog('Leave this page? What you typed in it is not saved.', 'Leave')
 }
 const details = P9mDetails.pages({ win: window, show: showDetails, hide: hideDetails, mayLeave: mayLeaveDetails })
@@ -744,7 +756,7 @@ async function openDetails(name) {
   if (details.shown() !== name) return details.open(name)
   selected = name
   await showPanel(name)
-  return true
+  return details.shown() === name
 }
 
 /** Reads the shown sandbox again and draws what changed. Its page left meanwhile: nothing (openDetails goes to one). */
@@ -1257,12 +1269,19 @@ function initSandboxes() {
   }
   $('[data-details-back]').addEventListener('click', () => details.leave())
   $('[data-crumb-root]')?.addEventListener('click', e => { if (details.shown() && !ownTab(e)) { e.preventDefault(); void details.leave() } })
-  // The app bar search is the list's: Enter in it goes there
-  $('[data-filter-text]').addEventListener('keydown', e => { if (e.key === 'Enter' && details.shown()) void details.leave() })
+  // The app bar search is the list's: Enter in it goes there. Here and for Esc the key ends with that (preventDefault):
+  // it would answer the question about unsaved text that it opens
+  $('[data-filter-text]').addEventListener('keydown', e => { if (e.key === 'Enter' && details.shown()) { e.preventDefault(); void details.leave() } })
   // Esc goes back to the list, but not while a dialog is open or when the account menu or the rail used it (ui/shell.js)
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || e.defaultPrevented || !details.shown() || document.querySelector('dialog[open]') || P9mShell.typing(e.target)) return
+    e.preventDefault()
     void details.leave()
+  })
+  // The document itself is left (another page, a reload, the tab closed): the browser asks. A Ports draft goes with it too
+  window.addEventListener('beforeunload', e => {
+    const name = details.shown()
+    if (name && !window.p9mSignedOut && (typedInDetails() || portsDraft.has(name))) e.preventDefault()
   })
   // The whole row opens it; its name is a link, for the keyboard and for a tab of its own
   $('[data-rows]').addEventListener('click', e => {
