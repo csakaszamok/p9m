@@ -301,7 +301,7 @@ describe('p9m socket: whose container, volume, network', () => {
       expect((await call(f.at, 'POST', `/containers/${container}/rename?name=${name}`)).status, name).toBe(200)
     }
     docker.seen.length = 0
-    for (const [container, query] of [['p9m-abc', '?name=traefik'], ['p9m-abc', '?name=p9m-other'], ['p9m-abc', ''], ['p9m-abc', '?name='], ['p9m-abc', '?name=p9m-abc&name=traefik'], ['p9m-restic-1', '?name=0123456789ab_x']]) {
+    for (const [container, query] of [['p9m-abc', '?name=traefik'], ['p9m-abc', '?name=p9m-other'], ['p9m-abc', ''], ['p9m-abc', '?name='], ['p9m-abc', '?name=p9m-abc&name=traefik'], ['p9m-abc', '?name=0123456789ab_traefik'], ['p9m-restic-1', '?name=0123456789ab_x']]) {
       const res = await call(f.at, 'POST', `/containers/${container}/rename${query}`)
       expect([res.status, JSON.parse(res.body).message], `${container}${query}`).toEqual([403, 'docker-filter: refused: name (rule: name)'])
     }
@@ -310,9 +310,40 @@ describe('p9m socket: whose container, volume, network', () => {
     expect(f.logs.join()).not.toContain('traefik')
   })
 
+  it('a kill: a helper only, which docker run sends it to when it is ended early', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    expect((await call(f.at, 'POST', '/containers/p9m-restic-1/kill?signal=TERM')).status).toBe(200)
+    expect(docker.seen.splice(0).map(s => `${s.method} ${s.url}`)).toEqual([`POST /containers/${ID('e')}/kill?signal=TERM`])
+    for (const name of ['p9m-abc', 'p9m-abc-frps', 'p9m-abc-egress', 'p9m-abc-both']) {
+      const res = await call(f.at, 'POST', `/containers/${name}/kill?signal=TERM`)
+      expect([res.status, JSON.parse(res.body).message], name).toEqual([403, 'docker-filter: refused: container (rule: kill)'])
+    }
+    for (const name of ['nextcloud', 'p9m-traefik-1']) expect(JSON.parse((await call(f.at, 'POST', `/containers/${name}/kill`)).body).message, name).toBe('docker-filter: refused: container (rule: whose)')
+    expect(docker.seen).toEqual([])
+  })
+
+  it('a create under a name that is not its own: refused, or reported; the name is never in the log', async () => {
+    const helper = { Image: 'ghcr.io/csakaszamok/alpine:3.22', Labels: { 'p9m.helper': 'nudge' }, Cmd: ['true'] }
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    for (const [query, body] of [['?name=traefik', sandboxBody()], ['', sandboxBody()], ['?name=p9m-abc&name=traefik', sandboxBody()], ['?name=traefik', helper]] as const) {
+      const res = await call(f.at, 'POST', `/containers/create${query}`, body)
+      expect([res.status, JSON.parse(res.body).message], query).toEqual([403, 'docker-filter: refused: name (rule: name)'])
+    }
+    expect(docker.seen).toEqual([])
+    expect(f.logs).toContain('refused p9m POST /containers/create: name: name')
+    expect(f.logs.join()).not.toContain('traefik')
+    expect((await call(f.at, 'POST', '/containers/create?name=0123456789ab_p9m-abc', sandboxBody())).status).toBe(200)
+    expect((await call(f.at, 'POST', '/containers/create', helper)).status).toBe(200)
+    const report = await filter(docker, 'report')
+    expect((await call(report.at, 'POST', '/containers/create?name=traefik', helper)).status).toBe(200)
+    expect(report.logs).toEqual(['would refuse p9m POST /containers/create: name: name'])
+  })
+
   it('exec, attach, rename and a call that is gone: report lets them through and says so, off says nothing', async () => {
     const calls: [string, string][] = [['/containers/p9m-abc-frps/exec', 'exec: container'], ['/exec/frps-shell/start', 'exec: container'], ['/containers/p9m-abc/attach', 'attach: container'],
-      ['/containers/p9m-abc/rename?name=traefik', 'name: name'], ['/containers/p9m-abc/kill', 'call: POST /containers/p9m-abc/kill']]
+      ['/containers/p9m-abc/rename?name=traefik', 'name: name'], ['/containers/p9m-abc/kill', 'kill: container'], ['/containers/p9m-abc/resize', 'call: POST /containers/p9m-abc/resize']]
     for (const mode of ['report', 'off'] as const) {
       const docker = await fakeDocker()
       const f = await filter(docker, mode)
@@ -504,7 +535,7 @@ describe('p9m socket: calls and headers', () => {
     const f = await filter(docker)
     for (const chunked of [false, true]) expect((await post(f.at, '/exec/ours/start', 'application/json', '{"Detach":true}', chunked)).status).toBe(200)
     expect(docker.seen.map(s => [s.body, s.headers['content-type']])).toEqual([['{"Detach":true}', 'application/json'], ['{"Detach":true}', 'application/json']])
-    await post(f.at, '/containers/create', 'text/plain', JSON.stringify(sandboxBody()), false)
+    await post(f.at, '/containers/create?name=p9m-abc', 'text/plain', JSON.stringify(sandboxBody()), false)
     expect(docker.seen[2].headers['content-type']).toBe('application/json')
   })
 

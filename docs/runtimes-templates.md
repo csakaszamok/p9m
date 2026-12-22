@@ -58,7 +58,7 @@ What differs from `kata`:
 
 **Runtimes** are `runtimes/<name>.yaml`: a `description`, the sandbox's own `docker_compose` (the DinD container, frps, socat, and their Traefik and Sablier labels) and an optional `daemon_json`.
 
-**A custom runtime and `DOCKER_RULES`.** With `DOCKER_RULES=enforce` (the default) Purgatorium may only ask Docker for what the runtimes shipped with it need ([Security](security.md)). A custom runtime with an image from another repository, or one that asks for more (a capability, a device, a host folder), needs `DOCKER_RULES=report` or `off` ([Configuration](configuration.md)): otherwise its sandboxes cannot be created, nor made again after a deep sleep.
+**A custom runtime and `DOCKER_RULES`.** With `DOCKER_RULES=enforce` (the default) Purgatorium may only ask Docker for what the runtimes shipped with it need ([Security](security.md)). A custom runtime with an image from another repository, or one that asks for more (a capability, a device, a host folder, a `container_name` other than `${name}` for the `sandbox` service and `${name}-<service>` for the others), needs `DOCKER_RULES=report` or `off` ([Configuration](configuration.md)): otherwise its sandboxes cannot be created, nor made again after a deep sleep.
 
 **Capabilities.** A runtime file may say what the runtime provides, in an optional `capabilities` block:
 

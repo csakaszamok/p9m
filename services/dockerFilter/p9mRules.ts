@@ -167,18 +167,34 @@ export const mayExec = (labels: Labels): boolean =>
 export const takesGatewayCommands = (labels: Labels, image: unknown): boolean =>
   isGateway(labels, image) || (labels[PROJECT] !== undefined && labels[SERVICE] === 'egress')
 
-/** Only `docker run` attaches, and Purgatorium runs its helpers with it. */
+/**
+ * Only `docker run` attaches, and Purgatorium runs its helpers with it. The same for a kill: `docker run` passes on the
+ * signal that ends it early (a helper that takes too long), then waits for the container to end.
+ */
 export const mayAttach = (labels: Labels): boolean => !!labels[HELPER] && labels[PROJECT] === undefined
 
 /** Compose's name for a container it makes in another's place: the old one's short id, then the name */
-export const RENAME = /^[0-9a-f]{12}_[A-Za-z0-9][A-Za-z0-9_.-]*$/
+const REPLACING = /^[0-9a-f]{12}_/
 
-/** Compose makes a container anew under such a name, and gives it its own back once the old one is gone. */
-export function mayRename(labels: Labels, name: string | null): boolean {
+/**
+ * A project's container has its own name, as compose gives it, or that name behind the old one's short id while compose
+ * makes it anew (created so, then renamed). Its own: the runtimes' container_name (the project for the sandbox,
+ * <project>-<service> beside it), or compose's <project>-<service>-1 where a runtime sets none.
+ */
+export function mayRename(labels: Labels, name: string): boolean {
   const project = labels[PROJECT], service = labels[SERVICE]
-  if (project === undefined || !name) return false
-  // The runtimes' container_name: the project for the sandbox, <project>-<service> beside it; compose's own adds a number
-  return RENAME.test(name) || name === project || (!!service && (name === `${project}-${service}` || name === `${project}-${service}-1`))
+  if (project === undefined || !service) return false
+  const own = [`${project}-${service}`, `${project}-${service}-1`, ...(service === 'sandbox' ? [project] : [])]
+  return own.includes(name.replace(REPLACING, '')) || own.includes(name)
+}
+
+/** The one helper Purgatorium names, to stop it by that name (services/backup/restic.ts) */
+const RESTIC_NAME = /^p9m-restic-[0-9a-f]{12}$/
+
+/** names: every `name` of the create's query. A helper has none, or restic's: Docker makes one up. */
+export function mayCreateAs(labels: Labels, names: string[]): boolean {
+  if (labels[PROJECT] !== undefined) return names.length === 1 && mayRename(labels, names[0])
+  return names.length === 0 || (names.length === 1 && labels[HELPER] === 'restic' && RESTIC_NAME.test(names[0]))
 }
 
 /**
@@ -750,9 +766,9 @@ const ROWS: Row[] = [
   row('POST', `/containers/${ID}/start`, 'container'),
   row('POST', `/containers/${ID}/stop`, 'container', ['t', 'signal']),
   row('POST', `/containers/${ID}/restart`, 'container', ['t', 'signal']),
+  row('POST', `/containers/${ID}/kill`, 'container', ['signal']),
   row('POST', `/containers/${ID}/wait`, 'container', ['condition']),
   row('POST', `/containers/${ID}/rename`, 'container', ['name']),
-  row('POST', `/containers/${ID}/resize`, 'container', ['h', 'w']),
   row('POST', `/containers/${ID}/attach`, 'container', ['stream', 'stdin', 'stdout', 'stderr', 'logs', 'detachKeys'], { upgrade: true }),
   row('POST', `/containers/${ID}/update`, 'container', [], { body: 'update' }),
   row('POST', `/containers/${ID}/exec`, 'container', [], { body: 'exec', ownStack: 'registry' }),

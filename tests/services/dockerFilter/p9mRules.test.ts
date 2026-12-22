@@ -2,14 +2,14 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  checkCreate, checkExec, checkRegistryExec, checkGatewayExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf, mayExec, mayAttach, mayRename, mayConnect, takesGatewayCommands,
+  checkCreate, checkExec, checkRegistryExec, checkGatewayExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf, mayExec, mayAttach, mayRename, mayCreateAs, mayConnect, takesGatewayCommands,
   containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, type Host, type Labels,
 } from '../../../services/dockerFilter/p9mRules'
 import { runtimeImages } from '../../../services/dockerFilter/images'
 import { EGRESS_IMAGE } from '../../../services/egress/image'
 import { GATEWAY_SERVICE } from '../../../services/egress/envoyFile'
 import { loadRuntime } from '../../../services/runtimeLoader'
-import { RESTIC_IMAGE as RESTIC_IMAGE_USED } from '../../../services/backup/restic'
+import { RESTIC_IMAGE as RESTIC_IMAGE_USED, restic } from '../../../services/backup/restic'
 import { helperCommand, emptyScript, DROP_DEVICES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED } from '../../../services/helperCommands'
 // @ts-expect-error a plain .mjs script
 import { packArgs } from '../../../scripts/clone-sandbox.mjs'
@@ -120,7 +120,7 @@ describe('p9m rules: what CI recorded passes', () => {
     expect(all.filter(r => r.kind === 'call').length).toBeGreaterThan(30)
   })
 
-  it('a kill, a network\'s connect and disconnect are not in the recording (Docker Engine 25 or newer)', () => {
+  it('not in the recording: a kill (docker run sends one when it is ended early), a network\'s connect (compose on Docker Engine 24) and disconnect', () => {
     const names = all.map(r => r.path)
     for (const p of ['/containers/{id}/kill', '/networks/{id}/connect', '/networks/{id}/disconnect']) expect(names).not.toContain(p)
   })
@@ -884,9 +884,10 @@ describe('p9m rules: the calls', () => {
     expect(name('GET', '/containers/a b/json')).toMatch(/^call: /)
   })
 
-  it('calls Purgatorium never makes: a kill, a network\'s disconnect', () => {
-    for (const url of ['/containers/abc/kill', '/networks/n/disconnect']) expect(name('POST', url)).toBe(`call: POST ${url}`)
-    expect(name('POST', '/containers/abc/kill?signal=TERM')).toBe('call: POST /containers/abc/kill')
+  it('calls Purgatorium never makes: a container\'s resize, a network\'s disconnect', () => {
+    for (const url of ['/containers/abc/resize', '/networks/n/disconnect']) expect(name('POST', url)).toBe(`call: POST ${url}`)
+    expect(name('POST', '/containers/abc/kill?signal=TERM')).toBe('/containers/{id}/kill')
+    expect(name('POST', '/containers/abc/kill?x=1')).toBe('query: x')
   })
 
   it('a query parameter that is not listed is refused', () => {
@@ -936,9 +937,10 @@ describe('p9m rules: which container a command, an attach and a rename are for',
   })
 
   it('a rename: compose\'s name for one it makes anew, or the container\'s own', () => {
-    for (const name of ['0123456789ab_p9m-X', '0123456789ab_p9m-X-frps', 'p9m-X']) expect(mayRename(of('sandbox'), name), name).toBe(true)
-    for (const name of ['p9m-X-frps', 'p9m-X-frps-1']) expect(mayRename(of('frps'), name), name).toBe(true)
-    for (const name of ['traefik', 'p9m-Y', 'p9m-X-socat', 'p9m-X-frps-x', '', null, '0123456789ab_', '0123456789AB_x', '0123456789ab_../x', '0123456789ab_x\n', '/p9m-X']) expect(mayRename(of('frps'), name), String(name)).toBe(false)
+    for (const name of ['0123456789ab_p9m-X', 'p9m-X']) expect(mayRename(of('sandbox'), name), name).toBe(true)
+    for (const name of ['p9m-X-frps', 'p9m-X-frps-1', '0123456789ab_p9m-X-frps', '0123456789ab_p9m-X-frps-1']) expect(mayRename(of('frps'), name), name).toBe(true)
+    // The bare project is the sandbox's own name only
+    for (const name of ['traefik', '0123456789ab_traefik', '0123456789ab_p9m-X-socat', '0123456789ab_0123456789ab_p9m-X-frps', '0123456789a_p9m-X-frps', 'p9m-X', 'p9m-Y', 'p9m-X-socat', 'p9m-X-frps-x', '', '0123456789ab_', '0123456789AB_x', '0123456789ab_../x', '0123456789ab_x\n', '/p9m-X']) expect(mayRename(of('frps'), name), String(name)).toBe(false)
     expect(mayRename({ 'p9m.helper': 'restic' }, '0123456789ab_x')).toBe(false)
   })
 
@@ -952,12 +954,53 @@ describe('p9m rules: which container a command, an attach and a rename are for',
     expect(mayConnect(of('frps'), 'x', { name: EGRESS_NETWORK, labels: { 'com.docker.compose.project': 'p9m' } })).toBe(false)
   })
 
-  it('every shipped runtime: its sandbox takes commands, and compose may name each container back', () => {
+  it('a create\'s name: a project\'s container has one of its own; a helper none, but restic\'s', async () => {
+    expect(mayCreateAs(of('frps'), ['p9m-X-frps'])).toBe(true)
+    for (const names of [[], [''], ['traefik'], ['p9m-X-frps', 'traefik']]) expect(mayCreateAs(of('frps'), names), names.join()).toBe(false)
+    // Labelled as both: a project's container
+    expect(mayCreateAs(of('sandbox', { 'p9m.helper': 'restic' }), ['p9m-restic-0123456789ab'])).toBe(false)
+    for (const kind of ['restic', 'nudge', 'clone']) expect(mayCreateAs({ 'p9m.helper': kind }, []), kind).toBe(true)
+    expect(mayCreateAs({ 'p9m.helper': 'nudge' }, ['p9m-restic-0123456789ab'])).toBe(false)
+    for (const name of ['traefik', 'p9m-restic-1', 'p9m-restic-0123456789abc', 'p9m-restic-0123456789AB', 'p9m-restic-0123456789ab\n', '']) expect(mayCreateAs({ 'p9m.helper': 'restic' }, [name]), name).toBe(false)
+    // The name restic is really given
+    const runs: string[][] = []
+    const r = restic({ repository: '/srv/backup', password: 'x', env: {} } as unknown as Parameters<typeof restic>[0], async args => { runs.push(args); return { code: 0, stdout: '[]', stderr: '', tooLong: false } })
+    await r.snapshots({}).catch(() => {})
+    const named = runs.filter(a => a[0] === 'run').map(a => a[a.indexOf('--name') + 1])
+    expect(named.length).toBeGreaterThan(0)
+    for (const name of named) expect(mayCreateAs({ 'p9m.helper': 'restic' }, [name]), name).toBe(true)
+  })
+
+  // Every place that starts a helper: a new name has to be known to mayCreateAs
+  it('no helper but restic is started with a name', () => {
+    const root = path.join(__dirname, '../../..')
+    const starts: string[] = [], named: string[] = []
+    for (const dir of ['services', 'routes', 'scripts']) for (const f of fs.readdirSync(path.join(root, dir), { recursive: true }) as string[]) {
+      if (!/\.(ts|mjs)$/.test(f)) continue
+      const file = `${dir}/${f.replace(/\\/g, '/')}`, text = fs.readFileSync(path.join(root, file), 'utf8')
+      if (file.startsWith('services/dockerFilter/')) continue
+      if (/'--name'/.test(text)) named.push(file)
+      for (const m of text.matchAll(/\.createContainer\(\{[\s\S]*?\n\s*\}\)/g)) { starts.push(file); if (/\bname\s*[:,]/i.test(m[0])) named.push(file) }
+    }
+    expect(starts.sort()).toEqual(['services/diskFree.ts', 'services/diskSampler.ts', 'services/qemuHost.ts'])
+    expect(named).toEqual(['services/backup/restic.ts'])
+  })
+
+  it('every shipped runtime: its sandbox takes commands, and compose may make each container, anew too, and name it back', () => {
     const dir = path.join(__dirname, '../../../runtimes')
     for (const file of fs.readdirSync(dir)) {
       const { services } = loadRuntime(path.basename(file, '.yaml'), dir).docker_compose as { services: Record<string, { container_name: string }> }
       expect(Object.keys(services).filter(s => mayExec(of(s))), file).toEqual(['sandbox'])
-      for (const [service, { container_name }] of Object.entries(services)) expect(mayRename(of(service), container_name.replace('${name}', 'p9m-X')), `${file} ${service}`).toBe(true)
+      for (const [service, { container_name }] of Object.entries(services)) {
+        const own = container_name.replace('${name}', 'p9m-X')
+        // As compose gives them: container_name, its own when a runtime sets none, and either while it is made anew
+        for (const name of [own, `p9m-X-${service}-1`]) for (const given of [name, `0123456789ab_${name}`]) {
+          expect(mayCreateAs(of(service), [given]), `${file} ${service} ${given}`).toBe(true)
+          expect(mayRename(of(service), given), `${file} ${service} ${given}`).toBe(true)
+        }
+      }
+      // The gateway's (services/egress/compose.ts)
+      expect(mayCreateAs(of(GATEWAY_SERVICE), [`p9m-X-${GATEWAY_SERVICE}`])).toBe(true)
     }
   })
 })

@@ -15,7 +15,7 @@ import net from 'node:net'
 import type { Duplex } from 'node:stream'
 import {
   Refused, routeOf, checkCreate, checkPull, checkExec, checkRegistryExec, checkGatewayExec, sameWords, gatewayCommand, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin,
-  containerIsOurs, inOwnStack, volumeIsOurs, networkIsOurs, isEgressNet, takesGatewayCommands, mayExec, mayAttach, mayRename, mayConnect, RESTIC_CACHE, TRAEFIK_NET, REGISTRY_GC,
+  containerIsOurs, inOwnStack, volumeIsOurs, networkIsOurs, isEgressNet, takesGatewayCommands, mayExec, mayAttach, mayRename, mayCreateAs, mayConnect, RESTIC_CACHE, TRAEFIK_NET, REGISTRY_GC,
   type Host, type Labels, type Route,
 } from './p9mRules'
 import { dockerGet, type DockerAnswer } from './p9mHost'
@@ -92,6 +92,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     if (route.body === 'exec' && !ownStack && !gateway && !mayExec(found.labels)) throw new Refused('exec', 'container')
     // Attach is the container call that turns into a stream
     if (route.upgrade && !mayAttach(found.labels)) throw new Refused('attach', 'container')
+    if (route.name === '/containers/{id}/kill' && !mayAttach(found.labels)) throw new Refused('kill', 'container')
     if (route.name === '/containers/{id}/rename') {
       // Docker reads the first of two
       const names = query.getAll('name')
@@ -137,7 +138,10 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
   if (!rawBody) throw new Refused('shape', 'body')
   const given = parse(rawBody)
   let kept: Obj
-  if (route.body === 'create') kept = await checkCreate(given, o.host)
+  if (route.body === 'create') {
+    kept = await checkCreate(given, o.host)
+    if (!mayCreateAs(kept.Labels as Labels, query.getAll('name'))) throw new Refused('name', 'name')
+  }
   else if (route.body === 'exec') kept = ownStack ? await checkRegistryExec(given) : gateway ? await checkGatewayExec(given) : await checkExec(given)
   else if (route.body === 'update') kept = await checkUpdate(given)
   else if (route.body === 'volume') kept = await checkVolumeCreate(given, o.host)

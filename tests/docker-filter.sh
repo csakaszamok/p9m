@@ -216,6 +216,7 @@ p9m_refused "running a command in a sandbox's frps" POST "/containers/$probe_san
 p9m_refused "attaching to a sandbox" POST "/containers/$probe_sandbox/attach?stream=1&stdin=1"
 p9m_refused "attaching to a sandbox's frps" POST "/containers/$probe_sandbox-frps/attach?stream=1&stdin=1"
 p9m_refused "renaming a sandbox to another name" POST "/containers/$probe_sandbox/rename?name=traefik"
+p9m_refused "a container under a name that is not its own" POST "/containers/create?name=traefik" "$(helper '{}')"
 p9m_refused "killing a sandbox's container" POST "/containers/$probe_sandbox/kill"
 p9m_refused "disconnecting a sandbox from a network" POST /networks/traefik-net/disconnect "{\"Container\":\"$probe_sandbox\"}"
 drop_stand_ins
