@@ -68,7 +68,7 @@ describe('repositoryOf', () => {
 
 describe('a sandbox\'s image', () => {
   it('a runtime\'s, whatever its tag, and what older releases made sandboxes of', () => {
-    for (const image of [...RUNTIMES, `${FOXGLOVE}:0.13.0-sysbox`, `${FOXGLOVE}@sha256:${HEX}`, 'csakaszamok/foxglove:0.9.1', 'alpine/socat:1.7.4.4', 'fatedier/frps:v0.62.1', 'docker.io/alpine/socat:latest']) {
+    for (const image of [...RUNTIMES, `${FOXGLOVE}:0.13.0-sysbox`, `${FOXGLOVE}:0.15.0-qemu`, `${FOXGLOVE}:0.15.1-qemu`, `${FOXGLOVE}@sha256:${HEX}`, 'csakaszamok/foxglove:0.9.1', 'alpine/socat:1.7.4.4', 'fatedier/frps:v0.62.1', 'docker.io/alpine/socat:latest']) {
       expect(sandboxImageAllowed(image, RUNTIMES), image).toBe(true)
     }
     for (const image of OLD_REPOSITORIES) expect(sandboxImageAllowed(`${image}:1`, []), image).toBe(true)
@@ -102,7 +102,7 @@ describe('a pull', () => {
   const allowed = (fromImage: string | null, tag: string | null) => pullAllowed(fromImage, tag, RUNTIMES)
   it('of what sandboxes and helpers run, as the docker CLI and compose ask for it', () => {
     for (const [fromImage, tag] of [
-      [FOXGLOVE, '0.15.0-sysbox'], ['coredns/coredns', '1.11.3'], ['alpine/socat', '1.8.1.3'], ['ghcr.io/csakaszamok/alpine', '3.22'], ['debian', '13-slim'],
+      [FOXGLOVE, '0.15.0-sysbox'], [FOXGLOVE, '0.15.1-qemu'], ['coredns/coredns', '1.11.3'], ['alpine/socat', '1.8.1.3'], ['ghcr.io/csakaszamok/alpine', '3.22'], ['debian', '13-slim'],
       ['docker.io/library/debian', '13-slim'], ['debian:13-slim', null], RESTIC_IMAGE.split(':0.20.0@'), EGRESS_IMAGE.split(':'), [EGRESS_IMAGE, null],
     ] as [string, string | null][]) expect(allowed(fromImage, tag), `${fromImage} ${tag}`).toBe(true)
   })

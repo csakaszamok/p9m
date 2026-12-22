@@ -18,6 +18,7 @@ vi.mock('../../../services/lockWatch', () => ({ lockWatch: { look: vi.fn() } }))
 vi.mock('../../../services/wake', () => ({
   cancelSablierPrime: vi.fn(), sablierStopDone: vi.fn(), primeSablierSession: f.prime,
   quietForHold: vi.fn(async () => {}), holdQuietEnded: vi.fn(), quietHolds: vi.fn(() => []),
+  findSandboxDirByHost: vi.fn(() => null),
 }))
 vi.mock('../../../services/compose', () => ({
   startUnderWay: () => false, composeUp: f.up, composeStart: f.start, composeStop: f.stop,

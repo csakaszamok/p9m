@@ -10,6 +10,7 @@ vi.stubEnv('SSH_KEYS_FILE', path.join(root, 'ssh-keys.json'))
 vi.stubEnv('ACCESS_TOKENS_FILE', path.join(root, 'access-tokens.json'))
 const { createInProcessExecutor } = await import('../../../services/executor/inProcess')
 const { executor, setExecutorForTests } = await import('../../../services/executor')
+const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 const { copyConsent, copyHistory } = await import('../../../services/copyConsent')
 const { addClaudeCodeKey, ownerKeysOf, refreshClaudeCodeKeys, refreshOwnerSandboxes, revokeTokenAndKeys } = await import('../../../services/sandboxKeys')
 const { withLogin } = await import('../../../services/login/context')
@@ -58,6 +59,15 @@ describe('the operations', () => {
     }
     expect(keys()).toBe('as it was\n')
     expect(fs.existsSync(path.join(dir, 'ssh-extra-keys'))).toBe(false)
+  })
+  it("an owner with a $ in the address (the file has it as $$): their keys get in, those of the one with $$ there do not", async () => {
+    fs.writeFileSync(path.join(dir, 'docker-compose.yml'), 'services:\n  sandbox:\n    labels:\n      p9m.ssh: "true"\n      p9m.owner: "al$$ice"\n')
+    forgetSandboxDir()
+    addSshKey('al$ice', KEY, 'mine')
+    addSshKey('al$$ice', KEY2, 'theirs')
+    for (const owner of ['al$ice', 'al$$ice']) await refreshOwnerSandboxes(admin, owner)
+    expect(keys()).toBe(`${KEY} mine\n`)
+    forgetSandboxDir()
   })
   it('sandbox.createGeneratedKey: after the keys there are, and it stays when they are written again', async () => {
     addSshKey('alice', KEY, 'one')

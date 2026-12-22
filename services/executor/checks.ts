@@ -286,9 +286,12 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
       if (!SYSTEM_OPS[caller.task]?.includes(op)) throw refused(`system: ${caller.task} may not ${op}`)
       const rule = systemRule(caller.task, op, args)
       if (rule) throw refused(`system: ${caller.task} may not ${op}: ${rule}`)
+      if (op === 'host.info' && (args as OpIn<'host.info'>).want?.includes('load')) throw refused(`system: ${caller.task} may not host.info: load is the admin's only`)
       if (caller.task !== 'follow-up') return caller
     }
     const p = isSystem(caller) ? followUpCaller(op, args) : caller
+    // What the whole server does now is the admin's to see: no other user's, no system task's
+    if (op === 'host.info' && (args as OpIn<'host.info'>).want?.includes('load') && p.role !== 'admin') throw refused("the admin's only: host.info load")
     if (isSystem(caller) && op === 'sandbox.create') await checkJobLimits(args as OpIn<'sandbox.create'>)
     const a = args as Record<string, unknown>
     switch (ACCESS[op]) {

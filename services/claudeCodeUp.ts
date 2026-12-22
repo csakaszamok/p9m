@@ -5,13 +5,14 @@ import { executor, systemCaller } from './executor'
 import { refreshClaudeCodeKeys } from './sandboxKeys'
 
 /** One bring-up per sandbox, however many ask for it at once */
-const bringingUp = new Map<string, Promise<void>>()
+const bringingUp = new Map<string, Promise<{ note?: string }>>()
 
 /**
  * Wakes the sandbox unless it runs (wake: false for one just created), then starts its container if it is not up.
  * onWoke: this call started the sandbox (for the audit log), told before the container is started.
+ * note: what to tell the user though it runs (its new image could not be pulled).
  */
-export function claudeCodeUp(name: string, opts: { wake?: boolean; onWoke?: () => void } = {}): Promise<void> {
+export function claudeCodeUp(name: string, opts: { wake?: boolean; onWoke?: () => void } = {}): Promise<{ note?: string }> {
   let p = bringingUp.get(name)
   if (!p) {
     p = (async () => {
@@ -22,7 +23,9 @@ export function claudeCodeUp(name: string, opts: { wake?: boolean; onWoke?: () =
         }
       }
       await refreshClaudeCodeKeys(systemCaller('wake'), name)
-      await executor().call(systemCaller('wake'), 'claudeCode.up', { name })
+      // An executor of before the note answers null
+      const up = await executor().call(systemCaller('wake'), 'claudeCode.up', { name }) as { note?: unknown } | null | undefined
+      return typeof up?.note === 'string' ? { note: up.note } : {}
     })().finally(() => bringingUp.delete(name))
     bringingUp.set(name, p)
   }

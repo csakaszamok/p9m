@@ -1,13 +1,17 @@
 import fs from 'fs'
 import { writeFileAtomic } from './atomicWrite'
+import { forgetHosts } from './appAccess/hosts'
+import { rebuildAccessIndex } from './appAccess/traefik'
 import { forgetGateways } from './egress/gateways'
 import { forget as forgetSeen } from './egress/seen'
 import { executor, systemCaller } from './executor'
 import type { DrainAnswer, Envelope, Snapshot } from './executor/events'
 import type { Cursor } from './executor/journal'
 import type { Executor } from './executor/ops'
+import { forgetLastSeen } from './lastSeen'
 import { lockWatch } from './lockWatch'
 import { login } from './login/index'
+import { forgetSandboxDir } from './sandboxPaths'
 import { forgetRunPrime, primeRun, removeDynamicConfig } from './sleepSession'
 import { holdQuietEnded, quietForHold, quietHolds } from './wake'
 import { forgetWakeTimes } from './wakeTimes'
@@ -101,6 +105,12 @@ async function forgetRemoved(name: string, incarnation: string, deletionId: stri
     // A creator token's list lets go of it: until the login service has done it, the name is not free for another
     await login().call('tokens.forget', { sandbox: name })
     current.delete(name)
+    // Whose it was: a new one's folder can be the same one, also another user's (ownerDirName)
+    forgetSandboxDir(name)
+    forgetLastSeen(name)
+    // After those: who may open its apps
+    rebuildAccessIndex()
+    forgetHosts()
     forgetGateways()
     markApplied(deletionId)
   }

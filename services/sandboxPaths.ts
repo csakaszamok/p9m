@@ -23,6 +23,10 @@ export function ownerDirName(owner: string): string {
  * JSON-quoted (an e-mail may hold ' or "); older ones may be bare or single-quoted.
  */
 export function ownerOfCompose(text: string): string {
+  // The create writes a $ as $$: undone, so the owner is as in Docker's label and in a proof
+  return ownerAsWritten(text).replaceAll('$$', '$')
+}
+function ownerAsWritten(text: string): string {
   const v = /^\s*p9m\.owner:\s*(.+?)\s*$/m.exec(text)?.[1]
   if (!v) return 'admin'
   if (v.startsWith('"')) {
@@ -107,6 +111,7 @@ export const archiveRoot = (owner: string) => `${archiveDir()}/${ownerDirName(ow
 
 /** Drops a cached lookup (all of them without a name). */
 export function forgetSandboxDir(name?: string): void {
-  if (name) { const d = cache.get(name); if (d) owners.delete(d); cache.delete(name) }
+  // Its owner by its folder's name: a listing since its removal has dropped it from the cache already
+  if (name) { for (const d of owners.keys()) if (d.endsWith(`/${name}`)) owners.delete(d); cache.delete(name) }
   else { cache = new Map(); owners.clear() }
 }

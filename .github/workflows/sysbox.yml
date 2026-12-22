@@ -44,8 +44,8 @@ jobs:
       fail-fast: false
       matrix:
         # Four jobs, each on its own runner with its own stack, the scripts spread by how long each took there (no job
-        # holds two of the long ones); one job when inputs.only names a script. backup.sh stays last in its job (it
-        # turns backups on and changes .env)
+        # holds two of the long ones; egress.sh is in two, a part in each); one job when inputs.only names a script.
+        # backup.sh stays last in its job (it turns backups on and changes .env)
         # egress.sh alone: two jobs, sysbox in one and sysbox-vm in the other
         shard: ${{ inputs.only == 'egress.sh' && fromJSON('[1, 2]') || inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4]') }}
     steps:
@@ -222,7 +222,7 @@ jobs:
         run: bash tests/image-migration.sh
 
       - name: tests/sleep-prune.sh (a sandbox cleans its inner Docker when it falls asleep, and keeps its data)
-        if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'sleep-prune.sh'
+        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'sleep-prune.sh'
         timeout-minutes: 30
         run: bash tests/sleep-prune.sh
 
@@ -239,11 +239,13 @@ jobs:
         run: bash tests/export-app.sh
 
       # Its sandboxes go out only through their gateways; it stops and starts Purgatorium
+      # In two of the jobs, a part of it in each; whole when it runs alone
       - name: tests/egress.sh (a new sandbox goes out only through its egress gateway)
-        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'egress.sh'
+        if: (inputs.only == '' && (matrix.shard == 2 || matrix.shard == 3)) || inputs.only == 'egress.sh'
         # Alone (while a change is worked on): the empty template is enough; every one in the full round
         env:
           TEMPLATES: ${{ inputs.only == 'egress.sh' && 'empty' || '' }}
+          EGRESS_PART: ${{ inputs.only == '' && (matrix.shard == 2 && 'gateway' || 'templates') || '' }}
           RUNTIMES: ${{ inputs.only != 'egress.sh' && 'sysbox sysbox-vm' || matrix.shard == 1 && 'sysbox' || 'sysbox-vm' }}
         timeout-minutes: 60
         run: bash tests/egress.sh

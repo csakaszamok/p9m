@@ -18,10 +18,12 @@ const FACTS: { [K in keyof HostInfo]: (runtime?: string) => Promise<HostInfo[K]>
   diskFree: async () => (await import('../../diskFree')).dockerDiskFree(),
   desktopWindows: async () => (await import('../../qemuHost')).onDockerDesktopWindows(),
   kvm: async () => (await import('../../qemuHost')).kvmProblem(),
+  load: async () => (await import('../../hostLoad')).hostLoad(),
 }
 
-const info: Handler<'host.info'> = async (_caller, { want, runtime }) => {
-  const keys = want ?? (Object.keys(FACTS) as Array<keyof HostInfo>)
+const info: Handler<'host.info'> = async (caller, { want, runtime }) => {
+  // All of them: but load, unless it is the admin who asks (asked for by name it is refused: checks.ts)
+  const keys = want ?? (Object.keys(FACTS) as Array<keyof HostInfo>).filter(k => k !== 'load' || caller.role === 'admin')
   return Object.fromEntries(await Promise.all(keys.map(async k => [k, await FACTS[k](runtime)]))) as Partial<HostInfo>
 }
 

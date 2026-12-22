@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -236,6 +236,122 @@ describe('claude-code container files', () => {
     expect(cmd.slice(0, 2)).toEqual(['env', '-i'])
     expect(cmd.slice(cmd.indexOf('docker'))).toEqual(['docker', 'compose', '-f', '/inner/claude-code/compose.yml', '--project-name', 'p9m-claude', 'up', '-d', '--pull', 'missing'])
     expect(fs.existsSync(path.join(root, 'sb', 'admin', 'p9m-shop', 'inner', 'claude-code', 'compose.yml'))).toBe(true)
+  })
+
+  describe('its image cannot be pulled (a new minor release, a firewall that refuses the registry)', () => {
+    const IMAGE = 'ghcr.io/csakaszamok/p9m-claude-code-ssh:9.9'
+    const HOUR = 60 * 60_000
+    let has: { image: boolean; running: boolean; pull: boolean; upFails?: string; inspectFails?: string }
+    let ran: string[]
+    let warned: ReturnType<typeof vi.spyOn>
+    /** The sandbox's Docker: compose pulls a missing image before it touches a container */
+    const exec = async (_name: string, cmd: string[]) => {
+      const args = cmd.slice(cmd.indexOf('docker') + 1), line = args.join(' ')
+      const answer = (code: number, stdout = '', stderr = '') => ({ code, stdout, stderr })
+      if (args[0] === 'compose') {
+        ran.push('up')
+        if (has.upFails) return answer(1, '', has.upFails)
+        if (!has.image && !has.pull) return answer(1, '', ' p9m-claude-code Pulling \nError response from daemon: Get "https://ghcr.io/v2/": EOF\n')
+        has.image = has.running = true
+        return answer(0)
+      }
+      if (line.startsWith('image inspect')) { ran.push('image'); expect(args.at(-1)).toBe(process.env.P9M_CLAUDE_CODE_IMAGE); if (has.inspectFails) return answer(1, '', has.inspectFails); return has.image ? answer(0, 'sha256:1\n') : answer(1, '\n', `Error response from daemon: No such image: ${args.at(-1)}\n`) }
+      if (args[0] === 'ps') { ran.push('ps'); expect(line).toContain('status=running'); return answer(0, has.running ? '3f2a00000000\n' : '') }
+      throw new Error(`not a command of ours: ${line}`)
+    }
+    const ensure = (at = 0, name = 'p9m-shop') => { ran = []; return ensureClaudeCode(name, { exec, now: () => at }) }
+    beforeEach(async () => {
+      process.env.P9M_CLAUDE_CODE_IMAGE = IMAGE
+      warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      // What an earlier test left is over once an up works
+      has = { image: true, running: false, pull: true }
+      await ensure()
+      has = { image: false, running: true, pull: false }
+    })
+    afterEach(() => { delete process.env.P9M_CLAUDE_CODE_IMAGE; warned.mockRestore() })
+
+    it('the container that runs goes on: the note, one line in the log, no pull again for an hour', async () => {
+      const { note } = await ensure(0)
+      expect(ran).toEqual(['up', 'image', 'ps'])
+      for (const s of [IMAGE, 'ghcr.io and pkg-containers.githubusercontent.com', 'Outgoing']) expect(note).toContain(s)
+      expect(await ensure(HOUR - 1)).toEqual({ note })
+      expect(ran).toEqual(['ps'])
+      expect(await ensure(HOUR)).toEqual({ note })
+      expect(ran).toEqual(['up', 'image', 'ps'])
+      // The hour counts from the last try
+      await ensure(HOUR + 1)
+      expect(ran).toEqual(['ps'])
+      expect(warned).toHaveBeenCalledTimes(1)
+      expect(warned.mock.calls[0].join(' ')).toContain(IMAGE)
+      expect(warned.mock.calls[0].join(' ')).toContain('p9m-shop')
+    })
+
+    it('the note and the log say why, in one line without control characters; the hosts are only a likely cause', async () => {
+      has.upFails = 'layer 1\nfailed to extract layer: \u001b[31mwrite /var/lib/docker/tmp:\u001b[0m no space\u0007 left on device: "overlay2"\r\n'
+      const { note } = await ensure(0)
+      expect(note).toContain('could not be pulled in the sandbox. Docker said: "failed to extract layer: write /var/lib/docker/tmp: no space left on device: \'overlay2\'". Often ')
+      expect(note).toMatch(/Often .*firewall.* then allow ghcr\.io and pkg-containers\.githubusercontent\.com/)
+      expect(note).not.toMatch(/\p{C}|layer 1/u)
+      expect(warned.mock.calls).toEqual([[expect.stringContaining(note!)]])
+      // The reason stays with it for the hour
+      expect(await ensure(1)).toEqual({ note })
+    })
+
+    it('a long reason is cut at 300 characters', async () => {
+      has.upFails = `x${'y'.repeat(5000)}`
+      expect(/Docker said: "(xy*)"/.exec((await ensure(0)).note!)![1]).toHaveLength(300)
+    })
+
+    it('whether the image is there cannot be told: the first error, and nothing remembered', async () => {
+      Object.assign(has, { upFails: 'Error response from daemon: something broke', inspectFails: 'Error response from daemon: context deadline exceeded' })
+      for (const at of [0, 1]) {
+        await expect(ensure(at)).rejects.toThrow(/^Error response from daemon: something broke$/)
+        expect(ran).toEqual(['up', 'image'])
+      }
+      expect(warned).not.toHaveBeenCalled()
+    })
+
+    it('once it can be pulled: the new container, no note, and a later failure is said again', async () => {
+      await ensure(0)
+      has.pull = true
+      expect(await ensure(HOUR)).toEqual({})
+      has = { image: false, running: true, pull: false }
+      expect((await ensure(HOUR + 1)).note).toBeTruthy()
+      expect(warned).toHaveBeenCalledTimes(2)
+    })
+
+    it('another image, or another sandbox: tried at once', async () => {
+      await ensure(0)
+      process.env.P9M_CLAUDE_CODE_IMAGE = 'registry.example.com:5000/x:1'
+      const { note } = await ensure(1)
+      expect(ran).toEqual(['up', 'image', 'ps'])
+      expect(note).toContain('allow registry.example.com:5000 ')
+      expect(note).not.toContain('githubusercontent')
+      process.env.P9M_CLAUDE_CODE_IMAGE = IMAGE
+      fs.mkdirSync(path.join(users, 'p9m-other'), { recursive: true })
+      await ensure(1, 'p9m-other')
+      expect(ran).toEqual(['up', 'image', 'ps'])
+    })
+
+    it('none runs: fails as before with the note as its last line, also within the hour', async () => {
+      has.running = false
+      const fails = /^Error response from daemon: Get "https:\/\/ghcr\.io\/v2\/": EOF\n.*ghcr\.io and pkg-containers\.githubusercontent\.com[^\n]*$/
+      await expect(ensure(0)).rejects.toThrow(fails)
+      has.running = true
+      await ensure(1)
+      has.running = false
+      await expect(ensure(2)).rejects.toThrow(fails)
+      expect(ran).toEqual(['ps', 'up', 'image', 'ps'])
+    })
+
+    it('another failure, with the image there: its own error, tried again each time', async () => {
+      has = { image: true, running: true, pull: true, upFails: 'Error response from daemon: port is already allocated' }
+      for (const at of [0, 1]) {
+        await expect(ensure(at)).rejects.toThrow(/^Error response from daemon: port is already allocated$/)
+        expect(ran).toEqual(['up', 'image'])
+      }
+      expect(warned).not.toHaveBeenCalled()
+    })
   })
 
   // Root in the sandbox can write its /inner: a planted symlink must never lead Purgatorium to another file

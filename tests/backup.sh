@@ -154,7 +154,16 @@ lose() {
     docker rm -f $left >/dev/null 2>&1 || sleep 5
   done
   [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$name")" ] || fail "$name's containers could not be removed: $(docker ps -a --filter "label=com.docker.compose.project=$name" --format '{{.Names}} {{.Status}}' | paste -sd ' ')"
-  docker volume rm $(docker volume ls -q --filter "label=com.docker.compose.project=$name") >/dev/null
+  # The executor goes on running, and may just be measuring this sandbox's disk use: that container holds the volumes
+  # for a moment. One that keeps them longer is a fault, and is named
+  local volumes
+  for _ in $(seq 1 30); do
+    volumes=$(docker volume ls -q --filter "label=com.docker.compose.project=$name")
+    [ -n "$volumes" ] || break
+    docker volume rm $volumes >/dev/null 2>&1 && break
+    sleep 2
+  done
+  [ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$name")" ] || fail "$name's volumes could not be removed, held by: $(for v in $volumes; do docker ps -a --filter "volume=$v" --format '{{.Names}} {{.Image}} {{.Command}} {{.Status}}'; done | sort -u | paste -sd ';' -)"
   docker network rm $(docker network ls -q --filter "label=com.docker.compose.project=$name") >/dev/null 2>&1 || true
   docker run --rm -v "$PWD/opt/sandboxes:/s" ghcr.io/csakaszamok/alpine:3.22 rm -rf "/s/$owner_dir/$name"
   docker compose start p9m >/dev/null 2>&1

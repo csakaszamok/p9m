@@ -21,8 +21,8 @@ function expectSshMounts(name: string) {
 // The inner Docker cleans itself when the sandbox stops (prune-on-stop): time to do it, and the setting
 describe('the runtimes give the inner Docker time to clean itself when the sandbox stops', () => {
   const grace = { kata: '3m', qemu: '4m', sysbox: '3m', 'sysbox-vm': '2m' }
-  // 0.15.0: the default route from EGRESS_GATEWAY (the egress gateway), sysbox-vm too
-  const foxglove: Record<string, string> = { kata: '0.15.0', qemu: '0.15.0', sysbox: '0.15.0', 'sysbox-vm': '0.15.0' }
+  // 0.15.0: the default route from EGRESS_GATEWAY (the egress gateway), sysbox-vm too; 0.15.1 changed only -qemu (the VM's memory)
+  const foxglove: Record<string, string> = { kata: '0.15.0', qemu: '0.15.1', sysbox: '0.15.0', 'sysbox-vm': '0.15.0' }
   for (const [name, want] of Object.entries(grace)) {
     it(name, () => {
       const sb = loadRuntime(name, DIR).docker_compose.services as Record<string, { stop_grace_period?: string; environment?: Record<string, string>; image?: string }>

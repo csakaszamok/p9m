@@ -37,7 +37,8 @@ wait_app() { for _ in $(seq 1 40); do [ "$(fetch "$1")" = "$2" ] && return 0; sl
 SRC=""; DST=""; OTHER=""; COPY=""
 cleanup() {
   info "Cleanup"
-  del "$SRC"; del "$OTHER"; del "$DST"
+  # Side by side: each is archived first, minutes on qemu
+  del "$SRC" & del "$OTHER" & del "$DST" & wait
   [ -n "$COPY" ] && docker compose exec -T p9m-executor rm -rf "/app/data/executor/copies/$COPY" || true
 }
 trap cleanup EXIT

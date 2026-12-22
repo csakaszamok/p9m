@@ -4,6 +4,25 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Security
+
+- **A link to a project's `.p9m` folder is for the sandbox it was made for only.** The link of `/p9m:init` and `project_dir_link` held only the sandbox's name: when that sandbox was deleted and another user made one of the same name within the link's few minutes, the old link gave the new sandbox's Docker keys. It now answers `410` then, before any key is read. So does an approval, also the Claude desktop app's, whose sandbox was deleted before the confirmation code was typed in.
+- **A sandbox in deep sleep is its owner's, also with a `$` in their address.** It was listed with each `$` doubled: its owner was refused it until it woke, and a user whose address has `$$` in that place could reach it, its Docker keys too. The same holds for what is decided by the sandbox's own files, awake or not: who may open its private apps, whose SSH keys get in, and what `p9m-executor` does for whom.
+- **A new sandbox is never taken for the deleted one's owner's.** Two addresses that differ only in a character like `+` (`ann+x@…`, `ann_x@…`) share a folder: when one deleted a sandbox and the other made one of the same name, its private apps let in the first one, not the second, until `p9m` was restarted. A new sandbox of a deleted one's name also no longer starts with the old one's app levels (`public`, invited people): its apps are closed until its own labels are read. Since 0.24.0.
+
+### Changed
+
+- **`p9m` and `p9m-executor` are checked every 10 seconds instead of every 2**, which takes some of the constant load off Docker. After an update the page can take a few seconds longer to answer (longer still on a Docker older than 25). In the new `docker-compose.yml`.
+
+### Fixed
+
+- **The admin's Overview shows the whole server's CPU and memory again**, beside what the sandboxes use. Since 0.24.0 it showed the sandboxes' only: `p9m-executor` measured the server, and `p9m` looked for the figure in its own process.
+- **A Claude desktop session no longer waits at each connection for an image its sandbox cannot pull.** After an upgrade to a new minor release a sandbox pulls the new claude-code image; where its outgoing firewall refused the registry, each connection waited about 20 seconds and left a failed event in the audit log, though the container it had worked. That container now goes on, only the first connection waits, and the pull is tried again after an hour. The log and the answer say why it failed, and what to allow if it was the firewall: `ghcr.io` and `pkg-containers.githubusercontent.com` ([Claude desktop app](docs/claude-desktop.md#the-claude-code-container)).
+- **A backup can be restored in place also when the owner's address has a `$`.** It was refused as another sandbox's, to the admin too, unless it was made in deep sleep.
+- **Loading a large image in a `qemu` sandbox no longer gets its VM killed for memory** (the VM then started again, and what ran in it was lost): foxglove 0.15.1. An existing `qemu` sandbox gets it by being restarted once at Purgatorium's first start; the containers in it come back only with a restart policy ([Upgrading](docs/upgrading.md#to-0260-the-login-service)).
+
+## [0.25.0] - 2026-12-22
+
 Upgrading from 0.24: read [Upgrading](docs/upgrading.md#to-0250-the-web-service-with-fewer-rights) first, above all with a runtime of your own, a `backup/storage.env` with unusual names, or a host folder with Purgatorium's own files mounted into a sandbox. Coming from 0.23.9 or older: read 0.24.0's note too.
 
 ### Security

@@ -164,12 +164,14 @@ describe('project_dir_link', () => {
       expect((await fetchDir(url)).status).toBe(200)
     })
 
-    it("a $ in the owner's address, which the file has as $$: the link works, awake (Docker's label) and in deep sleep (the file's)", async () => {
-      which('p9m-shop', 'an$n@example.com')
-      for (const owner of ['an$n@example.com', 'an$$n@example.com']) {
-        listed = owner
-        expect((await fetchDir((await (await ask('p9m-shop')).json()).url)).status).toBe(200)
-      }
+    // A $ in the owner's address: projectLinkOwner.test.ts
+    it('one from before the creation time was a label: by its owner only', async () => {
+      const old = (owner: string) => createdCompose('p9m-shop', owner, at).replace(/^ *p9m\.created_at:.*\n/m, '')
+      expect(which('p9m-shop', 'admin', at, old('admin'))).toEqual({ owner: 'admin', created: null })
+      expect((await fetchDir((await (await ask('p9m-shop')).json()).url)).status).toBe(200)
+      const { url } = await (await ask('p9m-shop')).json()
+      which('p9m-shop', 'bob@example.com', at, old('bob@example.com'))
+      expect((await fetchDir(url)).status).toBe(410)
     })
 
     it("another user's by the time the link is made: 404, no link", async () => {

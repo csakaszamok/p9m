@@ -34,7 +34,7 @@ let docker = true
 const noDocker = new Set<string>()
 vi.mock('../../services/capabilities', () => ({ hasDocker: vi.fn((n: string) => docker && !noDocker.has(n)) }))
 vi.mock('../../services/sandboxKeys', () => ({ addClaudeCodeKey: vi.fn(async () => ({ added: true, count: 1 })), refreshClaudeCodeKeys: vi.fn(async () => {}) }))
-vi.mock('../../services/executor/claudeCode', () => ({ ensureClaudeCode: vi.fn(async () => {}) }))
+vi.mock('../../services/executor/claudeCode', () => ({ ensureClaudeCode: vi.fn(async () => ({})) }))
 vi.mock('../../services/claudeCode', () => ({
   claudeCodeInfo: vi.fn((n: string) => ({ address: `${n.replace(/^p9m-/, '')}-claude-code-tcp.lvh.me:443`, user: 'agent', host_keys: ['ssh-ed25519 HOSTKEY'] })),
 }))
@@ -83,7 +83,7 @@ beforeEach(() => {
   fs.rmSync(TOKENS, { force: true })
   vi.mocked(createSandboxRequest).mockClear()
   vi.mocked(addClaudeCodeKey).mockClear()
-  vi.mocked(ensureClaudeCode).mockReset().mockResolvedValue(undefined)
+  vi.mocked(ensureClaudeCode).mockReset().mockResolvedValue({})
   vi.mocked(sandboxService.startSandbox).mockReset().mockResolvedValue('started')
 })
 
@@ -325,7 +325,7 @@ describe('POST /desktop/choose', () => {
 
   it('picking one of mine: the token gains it, the key goes in, the page answers at once; poll: preparing, then ready with claude_code', async () => {
     let finish!: () => void
-    vi.mocked(ensureClaudeCode).mockImplementation(() => new Promise<void>(r => { finish = r }))
+    vi.mocked(ensureClaudeCode).mockImplementation(() => new Promise(r => { finish = () => r({}) }))
     const s = await started()
     const res = await choose({ id: s.id, sandbox: 'p9m-shop' })
     expect(res.status).toBe(200)
@@ -373,7 +373,7 @@ describe('POST /desktop/choose', () => {
     expect(logged).not.toContain(KEY.split(' ')[1])
     errors.mockRestore()
     // The sandbox is on the token's list: a later ensure retries it
-    vi.mocked(ensureClaudeCode).mockReset().mockResolvedValue(undefined)
+    vi.mocked(ensureClaudeCode).mockReset().mockResolvedValue({})
     const res = await ensure(s.token, 'p9m-shop')
     expect(res.status).toBe(200)
   })
@@ -421,6 +421,13 @@ describe('POST /sandboxes/:name/claude-code', () => {
     expect(await res.json()).toEqual({ claude_code: { address: 'off-claude-code-tcp.lvh.me:443', user: 'agent', host_keys: ['ssh-ed25519 HOSTKEY'] } })
     expect(sandboxService.startSandbox).toHaveBeenCalledWith(expect.anything(), 'p9m-off')
     expect(ensureClaudeCode).toHaveBeenCalledWith('p9m-off', expect.objectContaining({ exec: expect.any(Function) }))
+  })
+
+  it('its new image could not be pulled, the older container runs: 200 with the note', async () => {
+    vi.mocked(ensureClaudeCode).mockResolvedValueOnce({ note: 'allow ghcr.io' })
+    const res = await ensure(createToken('alice@example.com', 'n', '30d').token, 'p9m-shop')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ claude_code: expect.objectContaining({ user: 'agent' }), note: 'allow ghcr.io' })
   })
 
   it('the owner\'s plain token: its running sandbox, not woken', async () => {

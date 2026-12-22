@@ -37,5 +37,10 @@ export function lastSeen(dir: string, what: SeenWhat): unknown {
   try { return JSON.parse(fs.readFileSync(`${dir}/${what}.json`, 'utf8')) } catch { return null }
 }
 
+/** A removed sandbox: what it showed is not a new one's of its name, whose folder can be the same one */
+export function forgetLastSeen(name: string): void {
+  for (const file of written.keys()) if (path.basename(path.dirname(file)) === name) written.delete(file)
+}
+
 /** Tests: forget what was sent */
 export function _resetLastSeen(): void { written.clear(); warned = false }

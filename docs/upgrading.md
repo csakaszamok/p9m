@@ -1,13 +1,17 @@
 # Upgrading
 
-To this version, in the install directory (for another, change `v0.24.2`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
+To this version, in the install directory (for another, change `v0.25.0`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```bash
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.24.2/docker-compose.yml
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.0/docker-compose.yml
 docker compose pull && docker compose up -d
 ```
 
 If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in the [changelog](https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md).
+
+## To 0.26.0: the login service
+
+**A new image for `qemu` sandboxes.** Only on Docker Desktop for Windows, where sandboxes run on `qemu`; other sandboxes are not touched. Their image is now foxglove 0.15.1, and Purgatorium moves each one to it at its first start: a running sandbox is restarted once, and the containers in it come back only if they have a [restart policy](https://docs.docker.com/engine/containers/start-containers-automatically/); start the others again yourself. Its files and volumes stay. An asleep one is made anew without being started, a deep-sleeping one gets the image when it wakes, and one held for a backup is moved at the next start.
 
 ## To 0.25.0: the web service with fewer rights
 

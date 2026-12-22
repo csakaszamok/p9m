@@ -69,11 +69,16 @@ wait_api() { for _ in $(seq 1 100); do curl -sf -m 5 -H "$A" "$API/sandboxes/sum
 server_image() { p9m sh -c 'printf %s "${P9M_CLAUDE_CODE_IMAGE:-}"' 2>/dev/null || true; }
 recreate_p9m() { docker compose up -d --wait p9m-executor p9m >/dev/null 2>&1 || docker compose up -d --wait p9m-executor p9m; wait_api; }
 status() { curl -sf -m 30 -H "$A" "$API/sandboxes/$1" | jq -r .status; }
+# state_of SANDBOX: whether its container was killed or restarted, for the log when a connection to it is lost
+state_of() {
+  [ -n "${1:-}" ] || { echo "no sandbox"; return 0; }
+  docker inspect -f 'running={{.State.Running}} oom_killed={{.State.OOMKilled}} restarts={{.RestartCount}} exit_code={{.State.ExitCode}} started={{.State.StartedAt}}' "$1" 2>&1 || true
+}
 # wait_docker SANDBOX [SECONDS]: until its Docker answers (300 s at most unless said)
 wait_docker() {
   local end=$((SECONDS + ${2:-300}))
   while [ "$SECONDS" -lt "$end" ]; do sbx "$1" docker info >/dev/null 2>&1 && return; sleep 3; done
-  fail "$1: its Docker did not answer within ${2:-300} s"
+  fail "$1: its Docker did not answer within ${2:-300} s; its container: $(state_of "$1")"
 }
 
 # as TOKEN METHOD PATH [BODY]: the status; the answer in $TMP/body
@@ -167,7 +172,7 @@ connect() {
     [ "$(on "$1" "$2" 'id -un' 2>"$TMP/ssh.err")" = agent ] && return 0
     sleep 3
   done
-  fail "no SSH session as agent in $1: $(tail -3 "$TMP/ssh.err")"
+  fail "no SSH session as agent in $1: $(tail -3 "$TMP/ssh.err"); its sandbox's container: $(state_of "p9m-$1")"
 }
 
 # load_image SANDBOX: the image into the sandbox's own Docker (docker load takes it gzipped). A sandbox just made can
@@ -178,7 +183,7 @@ load_image() {
   for try in 1 2; do
     wait_docker "$1" 180
     if docker save "$IMAGE" | gzip -1 | sbx -i "$1" docker load >/dev/null; then return 0; fi
-    info "Loading $IMAGE into $1 failed (try $try); its container: $(docker inspect -f 'running={{.State.Running}} oom_killed={{.State.OOMKilled}} restarts={{.RestartCount}} started={{.State.StartedAt}}' "$1" 2>&1)"
+    info "Loading $IMAGE into $1 failed (try $try); its container: $(state_of "$1")"
   done
   fail "loading $IMAGE into $1"
 }
@@ -201,6 +206,8 @@ cleanup() {
   local rc=$?
   set +e
   if [ "$rc" != 0 ]; then
+    # Whatever failed: a step that lost its connection says only that
+    for s in $SB $NEW; do echo "=== $s: its container: $(state_of "$s")"; done
     for s in $SB $NEW; do echo "=== $s: p9m-claude-code"; sbx "$s" docker logs --tail 50 p9m-claude-code 2>&1; done
     docker compose logs --no-color --tail 80 p9m 2>&1 | grep -iE 'claude|desktop' | tail -30
   fi

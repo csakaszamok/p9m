@@ -20,8 +20,9 @@ export function sandboxHasSsh(name: string, usersDir = sandboxParent(name)): boo
   return String(readLabel(labelsOf(name, usersDir), 'ssh')) === 'true'
 }
 
+/** As in Docker's label: a $ of it is $$ in the file */
 export function sandboxOwner(name: string, usersDir = sandboxParent(name)): string | null {
-  return readLabel(labelsOf(name, usersDir), 'owner') ?? null
+  return textOf(readLabel(labelsOf(name, usersDir), 'owner'))?.replaceAll('$$', '$') ?? null
 }
 
 /** Which sandbox of a name it is: a name can be another one's later, also another user's. Both as its compose file has them (a $ in the owner is $$ there): only for comparing */

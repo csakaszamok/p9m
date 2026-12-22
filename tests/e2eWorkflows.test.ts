@@ -4,15 +4,18 @@ import path from 'node:path'
 import yaml from 'js-yaml'
 import { pick, scriptsIn } from './e2e-pick.mjs'
 
-// The e2e workflows' shape: four shards, older pull request runs cancelled, one script by hand (inputs.only)
+// The e2e workflows' shape: their shards, older pull request runs cancelled, one script by hand (inputs.only)
 const root = path.join(__dirname, '..')
-const SHARDS = "inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4]') }}"
+const COUNT: Record<string, number> = { 'sysbox.yml': 4, 'kata.yml': 4, 'qemu.yml': 6 }
+const numbers = (n: number) => Array.from({ length: n }, (_, i) => i + 1)
+const egress = fs.readFileSync(path.join(root, 'tests', 'egress.sh'), 'utf8')
+const PARTS = /^PARTS='([a-z -]+)'$/m.exec(egress)![1].split(' ')
 
-type Step = { name?: string; if?: string; run?: string; uses?: string }
+type Step = { name?: string; if?: string; run?: string; uses?: string; env?: Record<string, string> }
 type Workflow = {
   on: { workflow_dispatch?: { inputs?: Record<string, { type?: string; default?: string }> } }
   concurrency: { group: string; 'cancel-in-progress': string | boolean }
-  jobs: { e2e: { strategy: { matrix: { shard: unknown } }; steps: Step[] } }
+  jobs: { e2e: { strategy: { matrix: { shard: unknown; hypervisor?: string[] } }; steps: Step[] } }
 }
 
 const load = (file: string) => yaml.load(fs.readFileSync(path.join(root, '.github', 'workflows', file), 'utf8')) as Workflow
@@ -22,9 +25,10 @@ describe.each(['sysbox.yml', 'kata.yml', 'qemu.yml'])('%s', file => {
   const wf = load(file)
   const steps = wf.jobs.e2e.steps
 
-  it('runs four shards, or one for a single script', () => {
+  it('runs its shards, or one for a single script', () => {
     // sysbox.yml: egress.sh alone in two, a runtime each
-    expect(wf.jobs.e2e.strategy.matrix.shard).toBe((file === 'sysbox.yml' ? "${{ inputs.only == 'egress.sh' && fromJSON('[1, 2]') || " : '${{ ') + SHARDS)
+    expect(wf.jobs.e2e.strategy.matrix.shard).toBe((file === 'sysbox.yml' ? "${{ inputs.only == 'egress.sh' && fromJSON('[1, 2]') || " : '${{ ') +
+      `inputs.only && fromJSON('[1]') || fromJSON('[${numbers(COUNT[file]).join(', ')}]') }}`)
     expect(wf.on.workflow_dispatch?.inputs?.only).toMatchObject({ type: 'string', default: '' })
   })
 
@@ -47,8 +51,9 @@ describe.each(['sysbox.yml', 'kata.yml', 'qemu.yml'])('%s', file => {
     expect(steps[i].run).not.toContain('${{')
   })
 
-  it('runs each script in one shard, or alone by name', () => {
+  it('runs each script in one shard (egress.sh in one for each of its parts), or alone by name', () => {
     const seen = new Map<string, number>()
+    const shards = new Set<number>()
     for (const step of steps) {
       const script = scriptOf(step)
       if (!script) continue
@@ -60,12 +65,27 @@ describe.each(['sysbox.yml', 'kata.yml', 'qemu.yml'])('%s', file => {
         seen.set(script, 0)
         continue
       }
-      const m = step.if?.match(/^\(inputs\.only == '' && matrix\.shard == ([1-4])\) \|\| inputs\.only == '([a-z0-9-]+\.sh)'$/)
+      if (script === 'egress.sh') {
+        const two = step.if?.match(/^\(inputs\.only == '' && \(matrix\.shard == (\d) \|\| matrix\.shard == (\d)\)\) \|\| inputs\.only == 'egress\.sh'$/)
+        expect(two, `${script}: ${step.if}`).not.toBeNull()
+        const [a, b] = [Number(two![1]), Number(two![2])]
+        expect(a).not.toBe(b)
+        // The first shard one part, the second the other, every part of the script in one of them; alone: the whole script
+        const part = step.env?.EGRESS_PART?.match(/^\$\{\{ inputs\.only == '' && \(matrix\.shard == (\d) && '([a-z-]+)' \|\| '([a-z-]+)'\) \|\| '' \}\}$/)
+        expect(part, step.env?.EGRESS_PART).toBeTruthy()
+        expect(Number(part![1])).toBe(a)
+        expect([part![2], part![3]].sort()).toEqual([...PARTS].sort())
+        seen.set(script, a)
+        shards.add(a).add(b)
+        continue
+      }
+      const m = step.if?.match(/^\(inputs\.only == '' && matrix\.shard == (\d)\) \|\| inputs\.only == '([a-z0-9-]+\.sh)'$/)
       expect(m, `${script}: ${step.if}`).not.toBeNull()
       expect(m![2]).toBe(script)
       seen.set(script, Number(m![1]))
+      shards.add(Number(m![1]))
     }
-    expect(new Set([...seen.values()].filter(n => n > 0))).toEqual(new Set([1, 2, 3, 4]))
+    expect([...shards].sort()).toEqual(numbers(COUNT[file]))
     expect(seen.get('claude-code-container.sh')).not.toBe(seen.get('backup.sh'))
     // The scripts that change .env for the stack (and put it back) run last in their shard
     for (const last of ['backup.sh', 'claude-code-container.sh']) {
@@ -78,8 +98,42 @@ describe.each(['sysbox.yml', 'kata.yml', 'qemu.yml'])('%s', file => {
   it('runs its other shard steps only in a full run', () => {
     for (const step of steps) {
       if (scriptOf(step) || !step.if?.includes('matrix.shard')) continue
-      expect(step.if, step.name).toMatch(/^inputs\.only == '' && matrix\.shard == [1-4]$/)
+      const m = step.if.match(/^inputs\.only == '' && matrix\.shard == (\d)$/)
+      expect(m, `${step.name}: ${step.if}`).not.toBeNull()
+      expect(numbers(COUNT[file])).toContain(Number(m![1]))
     }
+  })
+})
+
+it('the full round is at most 20 jobs, as many as GitHub runs at once here', () => {
+  // kata.yml: each shard on both hypervisors
+  const jobs = Object.entries(COUNT).map(([file, n]) => n * (load(file).jobs.e2e.strategy.matrix.hypervisor?.length ?? 1))
+  expect(jobs.reduce((a, b) => a + b)).toBeLessThanOrEqual(20)
+})
+
+describe('the parts of tests/egress.sh', () => {
+  // Its functions, and what is outside them
+  const bodies = new Map([...egress.matchAll(/^(\w+)\(\) \{(?:(.*)\}|[^\n]*\n([\s\S]*?)\n\})(?: *#.*)?$/gm)].map(m => [m[1], m[2] ?? m[3]]))
+  const outside = egress.replace(/^\w+\(\) \{(?:.*\}|[^\n]*\n[\s\S]*?\n\})(?: *#.*)?$/gm, '').split('\n').filter(l => !/^\s*#/.test(l))
+  // Where a command stands, not the word anywhere
+  const calls = (text: string, name: string) => new RegExp(`(^|[;&|({!]|\\b(?:then|do|else|if|while|until))[ \\t]*${name}(?![\\w=./-])`, 'm').test(text.replace(/^\s*#.*$/gm, ''))
+  const steps = outside.map(l => /^\s*step (\S+) (\w+)/.exec(l)).filter(m => m !== null).map(m => ({ part: m[1], run: m[2] }))
+  // The functions that check something, but for the ones a check is made of
+  const checking = [...bodies.keys()].filter(f => !['pass', 'bad', 'expect', 'ran', 'known_or_bad', 'step'].includes(f) &&
+    ['pass', 'bad', 'expect', 'ran', 'known_or_bad'].some(c => calls(bodies.get(f)!, c)))
+
+  it('each step names a part there is, each part has a step, no step is in two', () => {
+    expect(bodies.size).toBeGreaterThan(30)
+    expect(checking).toEqual(expect.arrayContaining(['run_runtime', 'control_forwarding', 'templates', 'run_way_back']))
+    expect(new Set(steps.map(s => s.part))).toEqual(new Set(PARTS))
+    expect(new Set(steps.map(s => s.run)).size).toBe(steps.length)
+    for (const s of steps) expect([...bodies.keys()]).toContain(s.run)
+  })
+  it('a function with checks is run by a step, never beside them', () => {
+    const reached = new Set(steps.map(s => s.run))
+    for (const f of reached) for (const g of bodies.keys()) if (calls(bodies.get(f)!, g)) reached.add(g)
+    for (const f of checking) expect(reached.has(f), `${f} belongs to no part`).toBe(true)
+    for (const l of outside.filter(l => !/^\s*(step|trap) /.test(l))) for (const f of checking) expect(calls(l, f), `${f} outside a step: ${l}`).toBe(false)
   })
 })
 

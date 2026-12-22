@@ -24,7 +24,7 @@ import { composeUp, composeCreate } from '../../services/compose'
 import { announceStarted } from '../../services/executor/events'
 import { getSandboxState } from '../../services/docker'
 import { DOCKER_LOGS } from '../../services/executor/sandboxOps'
-import { withIsolatedNetwork } from '../../services/networkMigration'
+import { runtimeImages, withIsolatedNetwork } from '../../services/networkMigration'
 
 const images = { kata: 'ghcr.io/csakaszamok/foxglove:0.12.0-kata', sysbox: 'ghcr.io/csakaszamok/foxglove:0.12.0-sysbox', dind: 'ghcr.io/csakaszamok/foxglove:0.12.0-dind' }
 const compose = (image: string) => yaml.dump({ services: { sandbox: { image, container_name: 'x', labels: { 'p9m.managed': 'true' } }, frps: { image: 'fatedier/frps:v0.62.1' } } }, { lineWidth: -1 })
@@ -188,6 +188,24 @@ describe('migrateSandboxImage', () => {
     const dir = usersDir(['p9m-k'], 'ghcr.io/csakaszamok/foxglove:0.11.0-kata')
     expect(await migrateSandboxImage(dir, images)).toEqual(['p9m-k'])
     expect(imageOf(fs.readFileSync(`${dir}/p9m-k/docker-compose.yml`, 'utf8'))).toBe(images.kata)
+  })
+  it('the shipped runtimes: a qemu sandbox on 0.15.0 or older moves to 0.15.1, once; a held one waits; the others on 0.15.0 stay as they are', async () => {
+    vi.mocked(getSandboxState).mockResolvedValue(state('running'))
+    vi.stubEnv('RUNTIMES_DIR', 'runtimes')
+    const shipped = runtimeImages()
+    vi.unstubAllEnvs()
+    const at = (kind: string, version = '0.15.0') => `ghcr.io/csakaszamok/foxglove:${version}-${kind}`
+    const dir = usersDir(['p9m-new', 'p9m-held'], at('qemu'))
+    const others = ['sysbox', 'sysbox-vm', 'kata']
+    for (const [name, image] of [['p9m-old', at('qemu', '0.14.2')], ...others.map(k => [`p9m-${k}`, at(k)])]) {
+      fs.mkdirSync(`${dir}/${name}`); fs.writeFileSync(`${dir}/${name}/docker-compose.yml`, compose(image))
+    }
+    fs.writeFileSync(`${dir}/p9m-held/hold.json`, JSON.stringify({ reason: 'backup', since: '2026-12-22T10:00:00.000Z', wasRunning: true }))
+    const imageNow = (n: string) => imageOf(fs.readFileSync(`${dir}/${n}/docker-compose.yml`, 'utf8'))
+    expect((await migrateSandboxImage(dir, shipped)).sort()).toEqual(['p9m-new', 'p9m-old'])
+    expect(['p9m-new', 'p9m-old', 'p9m-held'].map(imageNow)).toEqual([at('qemu', '0.15.1'), at('qemu', '0.15.1'), at('qemu')])
+    for (const k of others) expect(imageNow(`p9m-${k}`)).toBe(at(k))
+    expect(await migrateSandboxImage(dir, shipped)).toEqual([])
   })
   it('an old sysbox does not hold back -dind sandboxes', async () => {
     sysbox = [0, 6, 7]

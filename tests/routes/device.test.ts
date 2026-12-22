@@ -241,6 +241,32 @@ describe('POST /device/token', () => {
       expect((await send(KEY)).status).toBe(200)
     })
 
+    it('the sandbox another one by the time its key went in: the new token all the same, but not for that sandbox', async () => {
+      const removed = async () => {
+        // What its removal does (executorEvents.ts), before the name is free for another
+        await login().call('tokens.forget', { sandbox: 'p9m-shop' })
+        box = { owner: 'bob@example.com', created: '2026-12-22T10:01:00.000Z' }
+        return { added: true }
+      }
+      exec.adding = removed
+      const mine = createCreatorToken(ALICE, new Date(), ['p9m-a'])
+      const res = await open({ previous_token: mine.token, ssh_key: KEY })
+      expect(res.status).toBe(200)
+      const b = await res.json()
+      expect(b).toMatchObject({ status: 'approved', ssh_key_error: 'the sandbox was deleted since' })
+      expect(b).not.toHaveProperty('sandbox')
+      expect(resolveToken(b.token)!.creator).toEqual(['p9m-a'])
+      // While the keys went over to the new token, before its turn: the key is not even sent
+      exec.adding = async () => ({ added: true })
+      exec.moving = async () => { await removed() }
+      box = { owner: ALICE, created: '2026-12-22T10:00:00.000Z' }
+      exec.calls = []
+      const again = await (await open({ previous_token: b.token, ssh_key: KEY })).json()
+      expect(again).toMatchObject({ status: 'approved', ssh_key_error: 'the sandbox was deleted since' })
+      expect(exec.calls.map(([op]) => op)).not.toContain('sandbox.addExtraKey')
+      expect(resolveToken(again.token)!.creator).toEqual(['p9m-a'])
+    })
+
     it('without the desktop\'s own token, or with another owner\'s, nothing is handed out', async () => {
       expect((await open({})).status).toBe(400)
       const plain = createToken('alice@example.com', 'laptop', '30d')

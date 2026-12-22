@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { createdCompose, rewritten } from '../helpers/createdCompose'
 import { ownerDirName, ownerOfCompose, listSandboxDirs, entriesIn, sandboxDir, sandboxParent, newSandboxDir, archiveRoot, forgetSandboxDir } from '../../services/sandboxPaths'
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-sp-')).replace(/\\/g, '/')
@@ -33,6 +34,12 @@ describe('ownerOfCompose', () => {
     expect(ownerOfCompose('      p9m.owner: bob\n')).toBe('bob')
     expect(ownerOfCompose('      leander.owner: bob\n')).toBe('admin')
     expect(ownerOfCompose('services: {}')).toBe('admin')
+  })
+  it('a $, which the create writes as $$, is one again: an$n and an$$n are two people', () => {
+    for (const owner of ['an$n@x.test', 'an$$n@x.test', 'an$$$n@x.test']) {
+      const text = createdCompose('p9m-shop', owner, '2026-12-22T10:00:00.000Z')
+      for (const t of [text, rewritten(text)]) expect(ownerOfCompose(t)).toBe(owner)
+    }
   })
 })
 

@@ -160,7 +160,7 @@ describe('docker-compose.yml', () => {
   })
   describe('the web holds no Docker access (0.24.0)', () => {
     type Service = { image?: string; user?: string; volumes?: string[]; network_mode?: string; read_only?: boolean; cap_drop?: string[]; cap_add?: string[]; security_opt?: string[]
-      tmpfs?: string[]; entrypoint?: string[]; environment?: Record<string, string>; depends_on?: Record<string, { condition?: string }>; healthcheck?: { test?: string[]; interval?: string; retries?: number }; restart?: string }
+      tmpfs?: string[]; entrypoint?: string[]; environment?: Record<string, string>; depends_on?: Record<string, { condition?: string }>; healthcheck?: { test?: string[]; interval?: string; retries?: number; start_period?: string }; restart?: string }
     const services = compose.services as unknown as Record<string, Service>
     const web = services.p9m, ex = services['p9m-executor']
     const mounting = (prefix: string) => Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith(prefix))).sort()
@@ -239,10 +239,22 @@ describe('docker-compose.yml', () => {
       expect(ex.cap_add).toEqual(['CHOWN', 'DAC_OVERRIDE', 'FOWNER'])
       expect(ex.security_opt).toContain('no-new-privileges:true')
       expect(ex.healthcheck?.test).toEqual(['CMD', 'node', 'services/dockerFilter/check.cjs', '/run/p9m-executor/executor.sock'])
-      expect([ex.healthcheck?.interval, ex.healthcheck?.retries]).toEqual(['2s', 60])
       expect(ex.restart).toBe('unless-stopped')
       expect(ex.volumes).toEqual(expect.arrayContaining(['./opt/sandboxes:/opt/sandboxes', './opt/archive:/opt/archive', './data/executor:/app/data/executor',
         './backup:/app/backup:ro', '/sys/fs/cgroup:/host/sys/fs/cgroup:ro']))
+    })
+    it('their health checks: every 10 s, more often only while they start; no start_interval, which an older compose refuses; a start is not given up sooner than with a check every 2 s', () => {
+      const s = (v?: string) => Number(/^(\d+)s$/.exec(v ?? '')?.[1])
+      for (const [service, before] of [[web, 5 + 30 * 2], [ex, 5 + 60 * 2]] as const) {
+        const h = service.healthcheck!
+        expect(h.interval).toBe('10s')
+        // Docker 25 and newer checks every 5 s in the start_period by itself
+        expect(h).not.toHaveProperty('start_interval')
+        expect(s(h.start_period)).toBeGreaterThanOrEqual(before - 5)
+        expect(s(h.start_period) + h.retries! * s(h.interval)).toBeGreaterThanOrEqual(before)
+        // Once healthy: as long as before until it counts as down
+        expect(h.retries! * s(h.interval)).toBe(before - 5)
+      }
     })
     it("the secrets are split: the web's never reach the executor; the backup password only the executor has", () => {
       const env = ex.environment ?? {}
@@ -317,6 +329,9 @@ describe('docker-compose.yml', () => {
       expect(lg.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/login/run.ts'])
       expect(lg.volumes!.slice(1)).toEqual(['p9m_login:/run/p9m-login', 'p9m_login_scripts:/run/p9m-login-scripts', 'p9m_login_key:/run/p9m-login-key'])
       expect(lg.healthcheck?.test).toEqual(['CMD', 'node', 'services/dockerFilter/check.cjs', '/run/p9m-login/login.sock'])
+      // As the other two (above)
+      expect(lg.healthcheck).toMatchObject({ interval: '10s', retries: 6, start_period: '60s' })
+      expect(lg.healthcheck).not.toHaveProperty('start_interval')
       expect(lg.depends_on).toEqual({ 'p9m-login-data': { condition: 'service_completed_successfully' } })
       expect(lg.restart).toBe('unless-stopped')
       expect(lg.environment?.ADMIN_TOKEN).toMatch(/^\$\{ADMIN_TOKEN:\?/)

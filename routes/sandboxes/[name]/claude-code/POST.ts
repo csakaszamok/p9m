@@ -15,12 +15,12 @@ export const openapi = {
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   responses: {
-    200: { description: '{ claude_code: { address, user, host_keys } }' },
+    200: { description: '{ claude_code: { address, user, host_keys }, note? }: note when its image could not be pulled and the container that runs goes on with the one it has: which hosts to allow' },
     401: { description: 'Unauthorized' },
     404: { description: 'Sandbox not found (or not one this token reaches)' },
     409: { description: 'Waking it is refused: at the owner\'s limit ({ error, reason, running }), or it is being backed up or restored' },
     423: { description: 'The sandbox is locked and asleep ({ error, reason: "locked" }): it is unlocked in Purgatorium, signed in' },
-    500: { description: 'The container did not start: error has the last lines' },
+    500: { description: 'The container did not start: error has the last lines, and which hosts to allow when its image could not be pulled' },
   },
 }
 
@@ -32,8 +32,9 @@ export default audited('POST sandboxes/[name]/claude-code', async (req: Request)
   const name = new URL(req.url).pathname.split('/')[2]
   try { await getOwnedSandbox(p, name) } catch (err) { throwSignIn(err); return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404, headers }) }
   if (!hasDocker(name)) return noDockerResponse()
+  let note: string | undefined
   try {
-    await claudeCodeUp(name, { onWoke: () => addAuditDetail({ woke: true }) })
+    ({ note } = await claudeCodeUp(name, { onWoke: () => addAuditDetail({ woke: true }) }))
   } catch (err) {
     const e = err as { code?: string; refusal?: { reason: string; limit: number; running: string[] } }
     const msg = err instanceof Error ? err.message : String(err)
@@ -46,5 +47,5 @@ export default audited('POST sandboxes/[name]/claude-code', async (req: Request)
   }
   const info = claudeCodeInfo(name)
   if (!info) return Response.json({ error: 'the claude-code container has no host key' }, { status: 500, headers })
-  return Response.json({ claude_code: info }, { headers })
+  return Response.json({ claude_code: info, ...(note ? { note } : {}) }, { headers })
 })

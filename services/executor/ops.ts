@@ -155,8 +155,8 @@ export interface ExecutorOps {
   'files.readText': { in: Named & { path: string }; out: { text: string } }
   'files.mkdir': { in: Named & { path: string }; out: void }
   'files.remove': { in: Named & { path: string }; out: void }
-  /** It runs already; its keys are claudeCode.keys' */
-  'claudeCode.up': { in: Named; out: void }
+  /** It runs already; its keys are claudeCode.keys'. note: its image could not be pulled, and the container goes on with the one it has */
+  'claudeCode.up': { in: Named; out: { note?: string } }
 
   // Outgoing traffic
   /** expired: whose time was over, now gone too (ping entries left out); until: the new entries'; privateClosed: private open ended with it */

@@ -80,6 +80,8 @@ Files in `~/project` that are root's (made as root in the sandbox, before the co
 
 The container's image follows Purgatorium's minor release (`ghcr.io/csakaszamok/p9m-claude-code-ssh:<major>.<minor>`). After Purgatorium is upgraded to a new minor release, the next connection to a sandbox makes its container again from the new image; a session running in it then ends (reconnect it). The home volume and `~/project` stay.
 
+The sandbox's own Docker pulls that image, through the sandbox's [outgoing firewall](egress.md). In block mode with the base list turned off, allow `ghcr.io` and `pkg-containers.githubusercontent.com` (port 443) under the sandbox's **Outgoing**. Until the image can be pulled, a container that runs goes on with the one it has: only the first connection waits for the failed pull (about 20 seconds), and Purgatorium tries again after an hour, at the next connection. The log of `p9m-executor` says once which image it was and why (a full disk, for example, is no matter of the firewall). When no container runs, there is nothing to connect to: the session does not start, and the error says which hosts to allow.
+
 The container is not among the sandbox's apps in the console. Removing it (`docker rm -f p9m-claude-code` in the sandbox) does no harm: the next connection brings it back.
 
 ### A Claude login in a sandbox

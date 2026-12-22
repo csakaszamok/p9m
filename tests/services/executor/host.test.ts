@@ -34,8 +34,15 @@ describe('host.info', () => {
   it('everything, when nothing is named', async () => {
     expect(await executor().call(admin, 'host.info', {})).toEqual({
       resources: { cpus: 8, memory: 16e9 }, runtimes: ['runc', 'sysbox-runc'], defaultRuntime: 'sysbox', runtimeMissing: null,
-      os: { OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' }, apiVersion: '1.48', diskFree: 5e9, desktopWindows: false, kvm: 'no /dev/kvm',
+      os: { OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' }, apiVersion: '1.48', diskFree: 5e9, desktopWindows: false, kvm: 'no /dev/kvm', load: null,
     })
+  })
+  it("everything, for anyone but the admin: without the whole server's use", async () => {
+    for (const c of [{ sub: 'ann@x.test', role: 'user', via: 'session' }, { sub: 'system', role: 'system', via: 'system', task: 'web-start' }] as const) {
+      const all = await executor().call(c, 'host.info', {})
+      expect(all).toHaveProperty('kvm')
+      expect(all).not.toHaveProperty('load')
+    }
   })
   it('only what is asked for: no probe container for the size of the host', async () => {
     expect(await hostInfo(admin, ['resources'])).toEqual({ resources: { cpus: 8, memory: 16e9 } })

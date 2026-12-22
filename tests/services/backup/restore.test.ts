@@ -443,6 +443,32 @@ describe('in place', () => {
     })
   })
 
+  // The create writes a $ as $$ in the compose file, from which a live sandbox's owner is read
+  describe("of an owner with a $ in their address", () => {
+    beforeEach(() => {
+      fs.writeFileSync(path.join(dirOf(NAME), 'docker-compose.yml'), compose(NAME, 'a$$b@x'))
+      forgetSandboxDir()
+    })
+    it.each([
+      ['made awake, or in deep sleep since 0.26.0', 'a$b@x'],
+      ['made in deep sleep before', 'a$$b@x'],
+    ])('a backup %s is restored', async (_, owner) => {
+      manifest.owner = owner
+      await inPlace()
+      expect(last()).toMatchObject({ result: 'ok' })
+      expect(d.restic.restoreVolume).toHaveBeenCalledTimes(2)
+    })
+    it.each<[string, () => void]>([
+      ["another sandbox's of the same owner", () => { manifest.owner = 'a$b@x'; manifest.backupId = 'another' }],
+      ["another owner's", () => { manifest.owner = 'ab@x' }],
+    ])('%s is refused', async (_, set) => {
+      set()
+      expect((await caught(inPlace())).message).toMatch(/another sandbox/)
+      expect(d.stop).not.toHaveBeenCalled()
+      expect(loaded()).toEqual([])
+    })
+  })
+
   describe('refused before it is stopped', () => {
     it.each<[string, () => unknown, RegExp]>([
       ['the storage does not answer', () => d.restic.ready.mockRejectedValue(new Error('reason X')), /reason X/],

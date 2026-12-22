@@ -18,7 +18,7 @@ export const openapi = {
   summary: 'Hand in the confirmation code the user got on the approval page: a single-use link to the .p9m folder',
   tags: ['device'],
   responses: {
-    200: { description: '{ status: approved, sandbox, name, url, expires_in, command, context_commands }, once; name: the sandbox as the user knows it (in its addresses, in /p9m:init). For a desktop request: { status: approved, token, expires_at, name }, once: a creator token. previous_token (optional): the desktop\'s old creator token, which the new one replaces, keeping its sandboxes. A desktop request for a sandbox (to open it): previous_token is required, the new token reaches that sandbox too, ssh_key (optional, the desktop\'s public key) gets into it, and the answer adds sandbox (its full name), and ssh_key_error when the key could not be added: the token works all the same' },
+    200: { description: '{ status: approved, sandbox, name, url, expires_in, command, context_commands }, once; name: the sandbox as the user knows it (in its addresses, in /p9m:init). For a desktop request: { status: approved, token, expires_at, name }, once: a creator token. previous_token (optional): the desktop\'s old creator token, which the new one replaces, keeping its sandboxes. A desktop request for a sandbox (to open it): previous_token is required, the new token reaches that sandbox too, ssh_key (optional, the desktop\'s public key) gets into it, and the answer adds sandbox (its full name), and ssh_key_error when the key could not be added: the token works all the same (without sandbox: it was deleted while the token was made)' },
     400: { description: 'device_code or code missing, previous_token or ssh_key not a string, ssh_key not a public key or over 8192 bytes, a desktop request for a sandbox without the desktop\'s own previous_token (none of these uses the approval up: ask again with the same codes), or { status: wrong, tries_left }: not the code (5 wrong ones end the request)' },
     403: { description: '{ status: denied }' },
     409: { description: '{ status: pending }: not approved yet; { error }: previous_token\'s list of sandboxes is full' },
@@ -81,7 +81,8 @@ export default audited('POST device/token', async (req: Request): Promise<Respon
     if (mine.length >= CREATOR_MAX && !mine.includes(sandbox)) return Response.json({ error: `previous_token already reaches ${CREATOR_MAX} sandboxes: delete one first` }, { status: 409, headers })
   }
   // Deleted since the approval, and the name may be another sandbox's: the token and the key are not for that one
-  if (sandbox && !(of && stillTheOne(sandbox, of))) return gone()
+  const same = () => !!sandbox && !!of && stillTheOne(sandbox, of)
+  if (sandbox && !same()) return gone()
   // Asked twice at once: the other one has it
   if (redeemDevice(device_code, code).status !== 'approved') return gone()
   const got = await login().call('grant.use', { code: grant, ...(mine ? { replaces: before } : {}) })
@@ -93,6 +94,10 @@ export default audited('POST device/token', async (req: Request): Promise<Respon
   else setAuditTarget({ kind: 'token', name: info.id, owner })
   // The item's key in claude-code containers goes over to the new token
   if (got.replaced) await moveClaudeCodeKeys(principal, got.replaced.id, info.id, got.replaced.sandboxes)
-  const failed = sandbox && ssh_key !== undefined ? await addKey(principal, sandbox, ssh_key) : null
-  return Response.json({ status: 'approved', token, expires_at: info.expires_at, name: info.name, ...(sandbox ? { sandbox } : {}), ...(failed ? { ssh_key_error: failed } : {}) }, { headers })
+  // That took a while: deleted meanwhile, no key goes to a later one of the name. The old token is gone by now, so the new
+  // one is given all the same, without that sandbox: its removal took it off the token's list before the name was free
+  let failed = sandbox && ssh_key !== undefined && same() ? await addKey(principal, sandbox, ssh_key) : null
+  const there = same()
+  if (sandbox && !there) failed = 'the sandbox was deleted since'
+  return Response.json({ status: 'approved', token, expires_at: info.expires_at, name: info.name, ...(there ? { sandbox } : {}), ...(failed ? { ssh_key_error: failed } : {}) }, { headers })
 })

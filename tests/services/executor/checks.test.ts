@@ -220,6 +220,19 @@ describe('what a system task may give', () => {
   })
 })
 
+describe("the whole server's use (host.info: load)", () => {
+  it('for the admin only: no other user, no system task gets it, asked for by name', async () => {
+    const { inner, calls } = fakeInner()
+    const exec = checked(inner, deps())
+    for (const want of [['load'], ['resources', 'load']]) {
+      for (const who of Object.keys(CALLERS) as Who[]) expect([who, await outcome(exec, CALLERS[who], 'host.info', { want })]).toEqual([who, CALLERS[who].role === 'admin' ? 'ok' : 403])
+      calls.length = 0
+      for (const t of TASKS) expect([t, await outcome(exec, sys(t), 'host.info', { want })]).toEqual([t, 403])
+      expect(calls).toEqual([])
+    }
+  })
+})
+
 describe('the shape comes first', () => {
   it('what is not of its shape is refused (400) before anything else, also for the admin', async () => {
     const { inner, calls } = fakeInner()
