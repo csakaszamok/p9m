@@ -45,7 +45,7 @@ const SAMPLE: Record<OpName, unknown> = {
   'sandbox.start': { name: 'p9m-a' }, 'sandbox.wake': { name: 'p9m-a' }, 'sandbox.wakeEnded': { name: 'p9m-a' }, 'sandbox.stop': { name: 'p9m-a' },
   'sandbox.restart': { name: 'p9m-a' }, 'sandbox.resume': { name: 'p9m-a' }, 'sandbox.deepSleep': { name: 'p9m-a', ifDue: true },
   'sandbox.create': { rawName: 'n', innerStack: false, owner: 'ann@x.test', ownerKeys: SIGNED },
-  'sandbox.created': { name: 'p9m-a', ms: 10 }, 'sandbox.remove': { name: 'p9m-a', archive: true },
+  'sandbox.created': { name: 'p9m-a', ms: 10, incarnation: 'i1' }, 'sandbox.remove': { name: 'p9m-a', archive: true },
   'timers.enforceLock': { name: 'p9m-a' }, 'timers.restartCompanions': { name: 'p9m-a' }, 'timers.keepPrune': { name: 'p9m-a' },
   'sandbox.setLimits': { name: 'p9m-a', limits: { cpus: 1 } }, 'sandbox.setSleep': { name: 'p9m-a', changes: { idle_timeout: '1h' } },
   'sandbox.setDiskLimit': { name: 'p9m-a', bytes: 2 ** 30 }, 'sandbox.setMounts': { name: 'p9m-a', mounts: [{ host: '/srv/data', target: '/data', readonly: true }] },
@@ -137,9 +137,11 @@ describe('who may do what', () => {
 
   it('each caller gets what the table says', async () => {
     const wrong: string[] = []
+    const { inner, calls } = fakeInner()
+    const exec = checked(inner, deps())
     for (const r of table) {
-      const { inner, calls } = fakeInner()
-      const got = await outcome(checked(inner, deps()), r.caller, r.op, SAMPLE[r.op])
+      calls.length = 0
+      const got = await outcome(exec, r.caller, r.op, SAMPLE[r.op])
       if (got !== r.want) wrong.push(`${r.op} as ${r.who}: ${got}, not ${r.want}`)
       // Nothing refused reaches the executor's handlers
       if (got !== 'ok' && calls.length) wrong.push(`${r.op} as ${r.who}: refused, yet called`)

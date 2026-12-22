@@ -100,6 +100,23 @@ describe('timers.restartCompanions', () => {
     expect(vi.mocked(envoyBeforeStart).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStart).mock.invocationCallOrder[0])
     expect(wokenAtOf(A)).toEqual(expect.any(Number))
   })
+  it('the sandbox itself does not run (asleep, or no containers): nothing, its start is the one with the limits', async () => {
+    for (const itself of [{ running: false, startedAt: '', finishedAt: '2026-01-01T00:00:00Z' }, null]) {
+      vi.mocked(containerRunState).mockImplementation(async n => n === A ? itself : { running: false, startedAt: '', finishedAt: '2026-01-01T00:00:00Z' })
+      expect(await restart()).toEqual({ stopped: [] })
+    }
+    expect(composeStart).not.toHaveBeenCalled()
+  })
+  it('it stopped, or was held, while its gateway was made ready: nothing', async () => {
+    let runs = true
+    vi.mocked(containerRunState).mockImplementation(async n => ({ running: n === A && runs, startedAt: '', finishedAt: '2026-01-01T00:00:00Z' }))
+    vi.mocked(envoyBeforeStart).mockImplementationOnce(async () => { runs = false })
+    expect(await restart()).toEqual({ stopped: [] })
+    runs = true
+    vi.mocked(envoyBeforeStart).mockImplementationOnce(async () => { held = { reason: 'backup' } })
+    expect(await restart()).toEqual({ stopped: [] })
+    expect(composeStart).not.toHaveBeenCalled()
+  })
   it('a stop just now (one under way), or a held sandbox: nothing', async () => {
     socatStopped(new Date().toISOString())
     expect(await restart()).toEqual({ stopped: [] })

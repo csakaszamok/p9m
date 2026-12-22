@@ -160,7 +160,7 @@ describe('a follow-up (a restore\'s create)', () => {
     let end!: () => void
     const until = new Promise<void>(r => { end = r })
     const { exec } = await setup({ call: vi.fn(async (_c: Caller, op: string) => { if (op === 'sandbox.created') await until; return { ok: op } }) as never })
-    const long = Array.from({ length: 70 }, () => exec.call(systemCaller('follow-up'), 'sandbox.created', { name: 'p9m-a', ms: 1 }))
+    const long = Array.from({ length: 70 }, () => exec.call(systemCaller('follow-up'), 'sandbox.created', { name: 'p9m-a', ms: 1, incarnation: 'i1' }))
     expect(await exec.call(systemCaller('wake'), 'sandbox.wake', { name: 'p9m-a' })).toEqual({ ok: 'sandbox.wake' })
     end()
     await Promise.all(long)

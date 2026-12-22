@@ -89,7 +89,7 @@ export const sandboxService = {
       timer.lap('router')
       console.log(`[create] ${name} ready in ${timer.summary()}`)
       // Only a detail of it: never in the way of the answer. As its follow-up: a long create outlives its caller's proof
-      await executor().call(systemCaller('follow-up'), 'sandbox.created', { name, ms: timer.totalMs() }).catch(err => console.error(`[create] ${name}: how long it took was not kept:`, err instanceof Error ? err.message : err))
+      await executor().call(systemCaller('follow-up'), 'sandbox.created', { name, ms: timer.totalMs(), incarnation: run.incarnation }).catch(err => console.error(`[create] ${name}: how long it took was not kept:`, err instanceof Error ? err.message : err))
       return { ...made, tunnel_urls: tunnelUrls }
     })
   },

@@ -102,7 +102,8 @@ export interface ExecutorOps {
   'sandbox.deepSleep': { in: Named & { ifDue?: boolean }; out: void }
   'sandbox.create': { in: CreateArgs; out: CreatedSandbox }
   /** Its create is over: how long it took until its addresses answered (ms) */
-  'sandbox.created': { in: Named & { ms: number }; out: void }
+  /** incarnation: of the one that create made (its answer's run) */
+  'sandbox.created': { in: Named & { ms: number; incarnation: string }; out: void }
   /** archive: its data and config are saved first; false only for one made a moment ago for a restore that failed */
   'sandbox.remove': { in: Named & { archive: boolean }; out: Removed }
 

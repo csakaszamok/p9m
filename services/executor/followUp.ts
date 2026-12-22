@@ -33,8 +33,10 @@ export function openCreate(name: string, by: Principal): void {
   made.set(name, { by: by.creator ? { ...by, creator: [...by.creator, name] } : by, incarnation, until: now + CREATED_WITHIN_MS })
 }
 
-function ofCreate(name: string): Principal {
+function ofCreate(name: string, incarnation: string): Principal {
   const m = made.get(name)
+  // Of an earlier one of its name, deleted since: what is open is the new one's, and stays
+  if (m && m.incarnation !== incarnation) throw refused('no create of it just ended')
   made.delete(name)
   // Deleted, or another one of its name since
   if (!m || m.until <= Date.now() || incarnationOf(name) !== m.incarnation) throw refused('no create of it just ended')
@@ -68,9 +70,9 @@ function jobOf(id: unknown): RestoreJob & { by: Principal } {
 
 /** Whose job it is; throws ExecutorError(403) when none is open */
 export function followUpCaller(op: OpName, args: unknown): Principal {
-  const a = args as { name: string; jobId?: string }
+  const a = args as { name: string; incarnation: string; jobId?: string }
   switch (op) {
-    case 'sandbox.created': return ofCreate(a.name)
+    case 'sandbox.created': return ofCreate(a.name, a.incarnation)
     case 'sandbox.create': {
       const create = args as OpIn<'sandbox.create'>
       const job = jobOf(create.restoreJob)

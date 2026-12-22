@@ -46,6 +46,7 @@ beforeEach(() => {
 
 describe('create', () => {
   it('the operation gets the arguments as they are; the answer has the addresses that answer, and nothing of the inside', async () => {
+    const asked = vi.spyOn(executor(), 'call')
     const r = await sandboxService.createSandbox(admin, ARGS)
     expect(ops.createSandbox).toHaveBeenCalledWith({ ...ARGS, ownerKeys: [] })
     expect(r).toMatchObject({ name: 'p9m-shop', tunnel_urls: ['shop-web.lvh.me'], registry_password: 'x' })
@@ -54,6 +55,8 @@ describe('create', () => {
     expect(r).not.toHaveProperty('run')
     expect(calls).toEqual(['gateways', 'session p9m-shop 40'])
     expect(ops.noteCreatedIn).toHaveBeenCalledWith('p9m-shop', expect.any(Number))
+    expect(asked.mock.calls.filter(c => c[1] === 'sandbox.created').map(c => c[2])).toEqual([{ name: 'p9m-shop', ms: expect.any(Number), incarnation: 'i1' }])
+    asked.mockRestore()
   })
   it("the owner's keys are of that owner and signed, else nothing is made, not even for the admin", async () => {
     const create = (ownerKeys: string) => executor().call(admin, 'sandbox.create', { ...ARGS, ownerKeys })

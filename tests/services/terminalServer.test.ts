@@ -18,6 +18,8 @@ import { testProofs } from '../helpers/proofs'
 import { testSocket } from '../helpers/testSocket'
 import { tempAuditLog } from '../helpers/auditLog'
 
+const container = vi.hoisted(() => ({ open: vi.fn() }))
+vi.mock('../../services/sandboxContainers', async orig => ({ ...(await orig<typeof import('../../services/sandboxContainers')>()), openContainerShell: container.open }))
 vi.mock('../../services/access', () => ({ getOwnedSandbox: vi.fn(async (_p: unknown, name: string) => ({ name })) }))
 
 const UPGRADE = 'GET /sandboxes/p9m-a1/terminal HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n'
@@ -132,10 +134,19 @@ describe('attachTerminals', () => {
   describe('the shell, through the executor', () => {
     const ALICE = { sub: 'alice', role: 'user', via: 'session' } as const
     let close: (() => Promise<unknown>) | undefined
-    afterEach(async () => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); setExecutorForTests(null); await close?.() })
+    let log: ReturnType<typeof tempAuditLog>, clients: WebSocket[]
+    beforeEach(() => { log = tempAuditLog(); clients = [] })
+    afterEach(async () => {
+      vi.useRealTimers()
+      // Each one's end is written before the next test's own log is there
+      for (const c of clients) c.close()
+      await vi.waitFor(async () => expect((await log.events()).filter(e => e.action === 'terminal.close')).toHaveLength(clients.length), { timeout: 5000 })
+      log.close()
+      vi.unstubAllEnvs(); vi.restoreAllMocks(); setExecutorForTests(null); await close?.()
+    })
 
     /** A sleeping sandbox whose start takes tookMs by the clock; what the executor was asked, and by whom */
-    async function open(tookMs: number, signedIn: () => boolean) {
+    async function open(tookMs: number, signedIn: () => boolean, query = '') {
       vi.stubEnv('PUBLIC_URL', 'http://p9m.lvh.me')
       vi.spyOn(console, 'log').mockImplementation(() => {})
       vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -162,10 +173,11 @@ describe('attachTerminals', () => {
       attachTerminals(server)
       await new Promise<void>(r => server!.listen(0, '127.0.0.1', r))
       const at = `127.0.0.1:${(server.address() as net.AddressInfo).port}`
-      const ws = new WebSocket(`ws://${at}/sandboxes/p9m-a1/terminal`, { headers: { origin: `http://${at}`, cookie: 'p9m_session=s' } })
+      const ws = new WebSocket(`ws://${at}/sandboxes/p9m-a1/terminal${query}`, { headers: { origin: `http://${at}`, cookie: 'p9m_session=s' } })
       const said: Array<{ type: string; text?: string }> = []
       ws.on('message', d => { said.push(JSON.parse(String(d))) })
       ws.on('error', () => {})
+      clients.push(ws)
       return { ran, said, asked, ws }
     }
 
@@ -174,7 +186,6 @@ describe('attachTerminals', () => {
       await vi.waitFor(() => expect(t.said).toContainEqual({ type: 'status', text: 'connected' }))
       expect(t.ran.filter(r => !r.startsWith('tcp '))).toEqual(['alice shell'])
       expect(t.asked).toHaveBeenCalledTimes(1)
-      t.ws.close()
     })
 
     it("after a wake longer than its proof's life: the login service is asked again", async () => {
@@ -182,7 +193,6 @@ describe('attachTerminals', () => {
       await vi.waitFor(() => expect(t.said).toContainEqual({ type: 'status', text: 'connected' }))
       expect(t.ran).toContain('alice shell')
       expect(t.asked).toHaveBeenCalledTimes(2)
-      t.ws.close()
     })
 
     it('signed out while it woke: no shell, and it says so', async () => {
@@ -190,8 +200,21 @@ describe('attachTerminals', () => {
       const t = await open(70_000, () => ++asks === 1)
       await vi.waitFor(() => expect(t.said.at(-1)).toEqual({ type: 'error', text: 'You are signed out: sign in, then open the terminal again' }))
       expect(t.ran).not.toContain('alice shell')
-      // Opened again: the gate refuses it
       expect(t.asked).toHaveBeenCalledTimes(2)
+    })
+
+    it("a container's shell, which the web opens itself, asks the same: signed out while it woke, none", async () => {
+      container.open.mockReset().mockImplementation(async () => ({ stream: new PassThrough(), resize: async () => {}, exitCode: async () => 0, kill: async () => {} }))
+      let asks = 0
+      const out = await open(70_000, () => ++asks === 1, '?container=web')
+      await vi.waitFor(() => expect(out.said.at(-1)).toEqual({ type: 'error', text: 'You are signed out: sign in, then open the terminal again' }))
+      expect(container.open).not.toHaveBeenCalled()
+      out.ws.close(); await close?.(); await new Promise<void>(r => server!.close(() => r()))
+      vi.useRealTimers()
+      const stays = await open(70_000, () => true, '?container=web')
+      await vi.waitFor(() => expect(stays.said).toContainEqual({ type: 'status', text: 'connected' }))
+      expect(container.open).toHaveBeenCalledExactlyOnceWith('p9m-a1', 'web', 80, 24, undefined)
+      expect(stays.asked).toHaveBeenCalledTimes(2)
     })
   })
 

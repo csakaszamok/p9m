@@ -63,7 +63,7 @@ it('the terminal: a shell through the executor, its output and its size', async 
   const sent: Array<Record<string, unknown>> = []
   const on: Record<string, (d: string) => void> = {}
   const ws = { send: (d: string) => { sent.push(JSON.parse(d)) }, close: () => {}, on: (ev: string, f: (d: never) => void) => { on[ev] = f as never } }
-  await runTerminal(ws as never, A, { state: async () => ({ status: 'running' }), openShell: (n, cols, rows) => executor().shell(admin, n, { cols, rows }) })
+  await runTerminal(ws as never, A, { openContainerShell: vi.fn(), state: async () => ({ status: 'running' }), openShell: (n, cols, rows) => executor().shell(admin, n, { cols, rows }) })
   expect(docker.openShell).toHaveBeenCalledWith(A, 80, 24)
   stream.push('hi')
   await vi.waitFor(() => expect(sent).toContainEqual({ type: 'output', data: 'hi' }))

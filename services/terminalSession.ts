@@ -2,7 +2,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { executor, systemCaller } from './executor'
 import { sandboxService } from './sandbox'
 import { primeSablierSession } from './wake'
-import { openContainerShell } from './sandboxContainers'
+import type { openContainerShell } from './sandboxContainers'
 import type { ShellHandle } from './executor/types'
 import type { TerminalResume } from './terminalResume'
 
@@ -17,6 +17,7 @@ export interface TerminalDeps {
   wake(name: string): Promise<void>
   /** As whoever opened the terminal, with their proof: no system task opens a shell */
   openShell(name: string, cols: number, rows: number): Promise<ShellHandle>
+  /** The web opens it itself (the sandbox's Docker), so whoever gives this asks first whether they are still signed in */
   openContainerShell: typeof openContainerShell
   keepAlive(name: string): Promise<void>
   keepAliveMs: number
@@ -27,14 +28,14 @@ export interface TerminalDeps {
 export const TERMINAL_KEEPALIVE_MS = 20_000
 /** Output waiting to reach the browser above which the shell is paused */
 const MAX_BUFFERED = 1024 * 1024
-const defaults: Omit<TerminalDeps, 'openShell'> = {
+const defaults: Omit<TerminalDeps, 'openShell' | 'openContainerShell'> = {
   state: name => executor().call(systemCaller('tcp'), 'sandbox.state', { name }), wake: async n => { await sandboxService.startSandbox(systemCaller('tcp'), n) },
-  openContainerShell, keepAlive: async n => { await primeSablierSession(n) },
+  keepAlive: async n => { await primeSablierSession(n) },
   keepAliveMs: TERMINAL_KEEPALIVE_MS, wakeTimeoutMs: 90_000, pollMs: 1000,
 }
 
 /** One browser terminal: wake the sandbox if needed, then a shell (in the sandbox, or in one of its containers) piped as JSON messages. */
-export async function runTerminal(ws: WsLike, name: string, overrides: Partial<TerminalDeps> & Pick<TerminalDeps, 'openShell'>, container?: string, resume?: TerminalResume): Promise<void> {
+export async function runTerminal(ws: WsLike, name: string, overrides: Partial<TerminalDeps> & Pick<TerminalDeps, 'openShell' | 'openContainerShell'>, container?: string, resume?: TerminalResume): Promise<void> {
   const d = { ...defaults, ...overrides }
   const send = (m: Record<string, unknown>) => { try { ws.send(JSON.stringify(m)) } catch { /* gone */ } }
   let closed = false

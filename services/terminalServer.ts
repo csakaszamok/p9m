@@ -2,14 +2,15 @@ import type { IncomingMessage, Server } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer } from 'ws'
 import { checkTerminalUpgrade, type GateResult } from './terminalGate'
-import { runTerminal } from './terminalSession'
+import { runTerminal, type TerminalDeps } from './terminalSession'
+import { openContainerShell } from './sandboxContainers'
 import type { TerminalResume } from './terminalResume'
 import { clientAddress } from './clientAddress'
 import { cookieIn, SESSION_COOKIE } from './cookies'
 import { executor } from './executor'
 import { signedOut } from './login/asCaller'
 import { LoginDownError } from './login/client'
-import { takeProof, withLogin } from './login/context'
+import { proofFor, takeProof, withLogin } from './login/context'
 import type { Principal } from './principal'
 import { recordEvent, recordUnauthenticated } from './audit/index'
 import { ANONYMOUS, outcomeOf } from './audit/event'
@@ -21,8 +22,14 @@ interface Deps {
   run(ws: never, name: string, by: Principal, container?: string, resume?: TerminalResume): Promise<void>
 }
 
+/** Each with a proof as of now: the wake before it may have taken longer than the upgrade's lasts, and they may have signed out */
+const shellsOf = (by: Principal): Pick<TerminalDeps, 'openShell' | 'openContainerShell'> => ({
+  openShell: (name, cols, rows) => executor().shell(by, name, { cols, rows }),
+  openContainerShell: async (...a) => { await proofFor(by); return openContainerShell(...a) },
+})
+
 /** Browser terminals: /sandboxes/:name/terminal upgraded to a websocket (checked before the upgrade). */
-export function attachTerminals(server: Server, deps: Deps = { check: checkTerminalUpgrade, run: (ws, name, by, container, resume) => runTerminal(ws, name, { openShell: (n, cols, rows) => executor().shell(by, n, { cols, rows }) }, container, resume) }): void {
+export function attachTerminals(server: Server, deps: Deps = { check: checkTerminalUpgrade, run: (ws, name, by, container, resume) => runTerminal(ws, name, shellsOf(by), container, resume) }): void {
   // Terminal input is keystrokes and resizes: a bigger message is not one of ours
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 })
   server.on('upgrade', (req, socket, head) => {

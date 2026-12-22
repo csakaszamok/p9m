@@ -39,7 +39,7 @@ function setup(more: Partial<CheckDeps> = {}) {
   })
 }
 const create = { rawName: 'new', innerStack: false, owner: ANN.sub, ownerKeys: SIGNED }
-const created = (exec: Executor, name = 'p9m-new') => exec.call(FOLLOW, 'sandbox.created', { name, ms: 5 })
+const created = (exec: Executor, name = 'p9m-new', incarnation = there.get(name) ?? 'gone') => exec.call(FOLLOW, 'sandbox.created', { name, ms: 5, incarnation })
 const no = (p: Promise<unknown>, rule: RegExp = /^follow-up: /) => expect(p).rejects.toMatchObject({ status: 403, message: expect.stringMatching(rule) })
 
 beforeEach(() => { owners = {}; ran = []; there.clear(); resetFollowUpsForTests(); resetJobsForTests() })
@@ -93,7 +93,7 @@ describe('follow-up: how long a create took', () => {
     there.delete('p9m-new'); delete owners['p9m-new']
     await no(created(exec))
     await exec.call(ANN, 'sandbox.create', create)
-    there.set('p9m-new', 'someone made it another way'); owners['p9m-new'] = BOB.sub
+    there.set('p9m-new', 'made-another-way'); owners['p9m-new'] = BOB.sub
     await no(created(exec))
     // Bob's takes the place of Ann's, which was never used
     await exec.call(ANN, 'sandbox.create', create)
@@ -103,10 +103,23 @@ describe('follow-up: how long a create took', () => {
     await no(created(exec))
   })
 
+  it("the late word of a deleted sandbox's create does not use up the one of a new sandbox of its name", async () => {
+    const exec = setup()
+    await exec.call(ANN, 'sandbox.create', create)
+    const first = there.get('p9m-new')!
+    there.delete('p9m-new')
+    there.set('p9m-other', 'x') // the next one's incarnation is another
+    await exec.call(ANN, 'sandbox.create', create)
+    expect(there.get('p9m-new')).not.toBe(first)
+    await no(created(exec, 'p9m-new', first))
+    await created(exec)
+    expect(ran.at(-1)![0]).toBe('sandbox.created')
+  })
+
   it('none is opened for a sandbox that is not there', () => {
     openCreate('p9m-gone', ANN)
     there.set('p9m-gone', 'later')
-    expect(() => followUpCaller('sandbox.created', { name: 'p9m-gone', ms: 1 })).toThrow('follow-up: ')
+    expect(() => followUpCaller('sandbox.created', { name: 'p9m-gone', ms: 1, incarnation: 'later' })).toThrow('follow-up: ')
   })
 })
 
