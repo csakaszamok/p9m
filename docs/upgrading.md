@@ -9,6 +9,10 @@ docker compose pull && docker compose up -d
 
 If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in the [changelog](https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md).
 
+## To 0.25.1: a new image for `qemu` sandboxes
+
+Only on Docker Desktop for Windows, where sandboxes run on `qemu`; other sandboxes are not touched. Their image is now foxglove 0.15.1, and Purgatorium moves each one to it at its first start: a running sandbox is restarted once, and the containers in it come back only if they have a [restart policy](https://docs.docker.com/engine/containers/start-containers-automatically/); start the others again yourself. Its files and volumes stay. An asleep one is made anew without being started, a deep-sleeping one gets the image when it wakes, and one held for a backup is moved at the next start.
+
 ## To 0.25.0: the web service with fewer rights
 
 Download the new `docker-compose.yml` **first** (above), then `docker compose pull && docker compose up -d`. If `.env` sets `P9M_VERSION`, set it to `0.25` or `0.25.0`: the new file does not start with an older image.
