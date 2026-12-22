@@ -12,7 +12,8 @@ const attempt = (work: () => void) => { try { work() } catch (err) { console.err
 attempt(() => giveWebItsFiles({
   roots: ['/app/data', '/app/traefik-dynamic', '/run/p9m-web'],
   // The executor's; and p9m-init's, which it writes anew as root on every up and the web never does
-  skip: ['/app/data/executor', '/app/traefik-dynamic/errors.yml', '/app/traefik-dynamic/.errors.yml.tmp'],
+  // data/login: the login service's from 0.26 on, there after a rollback
+  skip: ['/app/data/executor', '/app/data/login', '/app/traefik-dynamic/errors.yml', '/app/traefik-dynamic/.errors.yml.tmp'],
   user,
 }))
 attempt(() => copyCerts({ user }))
