@@ -2,14 +2,21 @@
 # Integration test: the seccomp profile of the helpers with CAP_SYS_ADMIN (seccomp/sys-admin-helpers.json: restic's
 # backup and restore, the tar of a copy), on this host's kernel and Docker:
 #   - a container with SYS_ADMIN and the profile cannot mount a tmpfs, a folder or the host's root disk, unmount, or
-#     make a namespace; the same container with Docker's own profile can, so it is the profile that says no;
+#     make a namespace, nor (an ioctl) open a file of an XFS filesystem that is not mounted in it, or freeze that
+#     filesystem; the same container with Docker's own profile can, so it is the profile that says no;
 #   - restic (the pinned image) and tar still carry all of a sandbox's Docker layers: trusted.overlay.* attributes, 0:0
 #     devices, owners, setuid, file capabilities, links;
 #   - all of it with AppArmor on and off for the container: off stands for a host without AppArmor (the RHEL family);
 #   - the executor and docker-filter have this same profile.
 # It uses the host's own Docker, not docker-filter: what the filter asks for is tests/docker-filter.sh's.
 #
+# The host's root disk is mounted for a moment in a throw-away container, writable (the kernel allows no other way while
+# the host has it so); nothing is written to it. The XFS filesystem is an image of its own, on a loop device: it is the
+# only one that is frozen.
+#
 # Usage: bash tests/seccomp.sh   (from the checkout; with the stack running its two copies are compared too)
+# What a host cannot do (a root filesystem on no disk of its own, as btrfs and ZFS; no XFS in its kernel) is skipped with
+# a message, but fails on GitHub's runners, which can.
 
 set -euo pipefail
 
@@ -17,6 +24,7 @@ RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
 pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
 fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
+skip() { if [ -n "${GITHUB_ACTIONS:-}" ]; then fail "not tried: $*"; else info "SKIPPED: $*"; fi; }
 
 cd "$(dirname "$0")/.."
 FILE=seccomp/sys-admin-helpers.json
@@ -28,10 +36,21 @@ TAR=$(sed -n "s/^export const CLONE_IMAGE = '\(.*\)'\r\{0,1\}$/\1/p" services/do
 id="p9m-seccomp-$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 TOOLS="$id-tools"
 tmp=$(mktemp -d)
+loop=''
+# In this order: the filesystem's user, the filesystem, its loop device, the volume with its image. What stays is named
 cleanup() {
-  docker volume ls -q --filter "name=$id" | xargs -r docker volume rm -f >/dev/null 2>&1 || true
-  docker rmi -f "$TOOLS" >/dev/null 2>&1 || true
-  rm -rf "$tmp"
+  local left=() name
+  for name in $(docker ps -aq --filter "name=$id"); do docker rm -f "$name" >/dev/null 2>&1 || left+=("container $name"); done
+  if docker volume inspect "$id-xfs" >/dev/null 2>&1; then docker volume rm "$id-xfs" >/dev/null 2>&1 || left+=("volume $id-xfs"); fi
+  if [ -n "$loop" ]; then
+    docker run --rm --privileged -v /dev:/dev "$TOOLS" losetup -d "$loop" >/dev/null 2>&1 || left+=("loop device $loop (losetup -d $loop)")
+  fi
+  for name in $(docker volume ls -q --filter "name=$id"); do
+    [ "$name" = "$id-xfs" ] || docker volume rm "$name" >/dev/null 2>&1 || left+=("volume $name")
+  done
+  if docker image inspect "$TOOLS" >/dev/null 2>&1; then docker rmi -f "$TOOLS" >/dev/null 2>&1 || left+=("image $TOOLS"); fi
+  rm -rf "$tmp" || left+=("folder $tmp")
+  if [ ${#left[@]} -gt 0 ]; then info "could not be removed:$(printf ' %s;' "${left[@]}")"; fi
 }
 trap cleanup EXIT
 
@@ -43,7 +62,45 @@ MAC_OFF=(--security-opt apparmor=unconfined)
 [[ "$security" == *name=selinux* ]] && MAC_OFF+=(--security-opt label=disable)
 [[ "$security" == *name=apparmor* ]] || info "no AppArmor on this host: \"on\" and \"off\" are the same here"
 
-printf 'FROM ghcr.io/csakaszamok/alpine:3.22\nRUN apk add --no-cache attr libcap util-linux tar\n' | docker build -q -t "$TOOLS" - >/dev/null
+mkdir "$tmp/tools"
+cat >"$tmp/tools/Dockerfile" <<'EOF'
+FROM ghcr.io/csakaszamok/alpine:3.22
+RUN apk add --no-cache attr libcap util-linux tar python3 xfsprogs
+COPY ask.py /ask.py
+EOF
+# The ioctl requests a command line has no program for. A refused one ends it with a traceback, and so not 0
+cat >"$tmp/tools/ask.py" <<'EOF'
+import ctypes, fcntl, os, struct, sys
+
+XFS_IOC_PATH_TO_HANDLE, XFS_IOC_OPEN_BY_HANDLE = 0xC038586A, 0xC038586B
+FIFREEZE, FITHAW, FIGETBSZ = 0xC0045877, 0xC0045878, 2
+
+def handle_request(path, given, given_length, out, out_length):
+    # struct xfs_fsop_handlereq on a 64-bit kernel
+    return struct.pack('@IPIPIPP', 0, path, os.O_RDONLY, given, given_length, out, out_length)
+
+what, where = sys.argv[1:3]
+if what == 'handle':  # prints a file's handle: the filesystem, the inode and its generation
+    path, out, length = ctypes.create_string_buffer(where.encode()), ctypes.create_string_buffer(64), ctypes.c_uint32(0)
+    fd = os.open(os.path.dirname(where), os.O_RDONLY)
+    fcntl.ioctl(fd, XFS_IOC_PATH_TO_HANDLE, handle_request(ctypes.addressof(path), 0, 0, ctypes.addressof(out), ctypes.addressof(length)))
+    print(out.raw[:length.value].hex())
+elif what == 'open':  # reads the file of that handle, through any folder of its filesystem
+    handle = bytes.fromhex(sys.argv[3])
+    given = ctypes.create_string_buffer(handle, len(handle))
+    # A bytearray: with bytes Python returns those, not the kernel's answer (the new descriptor)
+    fd = fcntl.ioctl(os.open(where, os.O_RDONLY), XFS_IOC_OPEN_BY_HANDLE, bytearray(handle_request(0, ctypes.addressof(given), len(handle), 0, 0)))
+    print(os.read(fd, 100).decode())
+elif what == 'freeze':  # and lets it go at once
+    fd = os.open(where, os.O_RDONLY)
+    fcntl.ioctl(fd, FIFREEZE, 0)
+    fcntl.ioctl(fd, FITHAW, 0)
+elif what == 'block-size':
+    print(struct.unpack('i', fcntl.ioctl(os.open(where, os.O_RDONLY), FIGETBSZ, struct.pack('i', 0)))[0])
+else:
+    sys.exit('ask.py: ' + what + '?')
+EOF
+docker build -q -t "$TOOLS" "$tmp/tools" >/dev/null
 docker pull -q "$RESTIC" >/dev/null
 docker pull -q "$TAR" >/dev/null
 
@@ -60,7 +117,7 @@ fi
 
 # ── 2. What SYS_ADMIN is not enough for ──────────────────────────────────────
 root_type=$(findmnt -no FSTYPE /)
-root_disk=$(readlink -e "/dev/block/$(findmnt -no MAJ:MIN / | tr -d ' ')") || fail "the root filesystem ($root_type) is not on a disk of its own"
+root_disk=$(readlink -e "/dev/block/$(findmnt -no MAJ:MIN / | tr -d ' ')") || root_disk=''
 
 # try <yes|no> <what> <docker's options...> -- <command>: whether the command works in a container with SYS_ADMIN. 125 to
 # 127 are Docker's (the container or the command did not start): they prove nothing
@@ -90,7 +147,35 @@ both_ways "a new mount namespace" 'unshare -m true'
 both_ways "a new user namespace" 'unshare -U true'
 # The disk is given to the container here, which no helper is: the worst case. Not read-only: the kernel refuses that for
 # a filesystem already mounted writable. Nothing is written to it
-both_ways "mounting the host's root disk ($root_disk)" "mount -t $root_type $root_disk /mnt && test -d /mnt/etc" --device "$root_disk"
+if [ -n "$root_disk" ]; then
+  both_ways "mounting the host's root disk ($root_disk)" "mount -t $root_type $root_disk /mnt && test -d /mnt/etc" --device "$root_disk"
+else
+  skip "mounting the host's root disk: its filesystem ($root_type) is not on a disk of its own"
+fi
+
+# ioctl: a terminal's requests only
+both_ways "an ioctl request that is not a terminal's (FIGETBSZ)" 'python3 /ask.py block-size /etc'
+docker run --rm -t --cap-add SYS_ADMIN "${PROFILE[@]}" "$TOOLS" stty size >/dev/null || fail "a terminal's ioctl request is refused with the helpers' profile"
+pass "the helpers' profile: a terminal's ioctl request (TIOCGWINSZ) works"
+
+# A filesystem with a file beside the folder that the container gets, as Docker's data beside the host's /etc
+xfs_made() {
+  docker run --rm -v "$id-disk:/disk" "$TOOLS" sh -ec 'truncate -s 400M /disk/image; mkfs.xfs -q -i nrext64=0 /disk/image' &&
+    loop=$(docker run --rm --privileged -v /dev:/dev -v "$id-disk:/disk" "$TOOLS" losetup -f --show /disk/image) &&
+    docker volume create --driver local -o type=xfs -o device="$loop" "$id-xfs" >/dev/null &&
+    docker run -d --name "$id-holder" "${MAC_OFF[@]}" -v "$id-xfs:/fs" "$TOOLS" sleep 3600 >/dev/null
+}
+if xfs_made; then
+  docker exec "$id-holder" sh -ec 'mkdir /fs/given; echo not-for-the-container >/fs/beside'
+  handle=$(docker exec "$id-holder" python3 /ask.py handle /fs/beside)
+  [ -n "$handle" ] || fail "the file beside has no handle"
+  given="$(docker volume inspect -f '{{.Mountpoint}}' "$id-xfs")/given"
+  both_ways "opening a file of an XFS filesystem that is not mounted in the container" \
+    "python3 /ask.py open /given $handle | grep -x not-for-the-container" -v "$given:/given"
+  both_ways "freezing the filesystem of a mounted folder" 'python3 /ask.py freeze /given' -v "$given:/given"
+else
+  skip "opening a file by its number and freezing, on XFS: no such filesystem could be made here"
+fi
 
 # ── 3. What it is there for ──────────────────────────────────────────────────
 docker run --rm --cap-add SYS_ADMIN -v "$id-src:/d" "$TOOLS" sh -ec '

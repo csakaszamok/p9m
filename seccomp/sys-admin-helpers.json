@@ -184,7 +184,6 @@
         "inotify_init1",
         "inotify_rm_watch",
         "io_cancel",
-        "ioctl",
         "io_destroy",
         "io_getevents",
         "io_pgetevents",
@@ -1199,6 +1198,20 @@
           "CAP_PERFMON"
         ]
       }
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 65280,
+          "valueTwo": 21504,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ]
     }
   ]
 }
