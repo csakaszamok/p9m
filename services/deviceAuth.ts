@@ -3,6 +3,7 @@
 // the token only comes with the confirmation code, shown in the approver's browser.
 // In memory and single-use like the project link: a restart just means asking again.
 import crypto from 'node:crypto'
+import type { WhichSandbox } from './sandboxSsh'
 
 /** How long a device code works, from when it was made, and again from its approval */
 export const DEVICE_TTL_MS = 10 * 60_000
@@ -23,7 +24,9 @@ const USER_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ'
 type Status = 'pending' | 'working' | 'approved' | 'denied'
 /** sandbox: one of the user's to tie to; null: a new one, from template (null: the default). desktop: the Claude desktop app asks for a creator token (no sandbox, no template) */
 export interface DeviceRequest { sandbox: string | null; template: string | null; desktop: boolean; ip: string | null }
-interface Entry extends DeviceRequest { userCode: string; status: Status; expires: number; tries: number; confirm?: string; grant?: { sandbox: string | null; owner: string } }
+/** owner: whose token it gives; of: which sandbox of the name it is for, so that a later one is no match */
+export interface Grant { sandbox: string | null; owner: string; of: WhichSandbox | null }
+interface Entry extends DeviceRequest { userCode: string; status: Status; expires: number; tries: number; confirm?: string; grant?: Grant }
 
 const devices = new Map<string, Entry>()
 const userCodes = new Map<string, string>()
@@ -104,12 +107,12 @@ export function releaseDevice(userCode: string, now = Date.now()): void {
 }
 
 /** Approves a claimed code: the confirmation code to show the user (XXXX-XXXX); null when unknown, expired or not claimed */
-export function approveDevice(userCode: string, grant: { sandbox: string | null; owner: string }, now = Date.now()): string | null {
+export function approveDevice(userCode: string, grant: Grant, now = Date.now()): string | null {
   const f = byUserCode(userCode, now)
   if (!f || f[1].status !== 'working') return null
   const e = f[1]
   e.status = 'approved'
-  e.grant = { sandbox: grant.sandbox, owner: grant.owner }
+  e.grant = { sandbox: grant.sandbox, owner: grant.owner, of: grant.of }
   e.confirm = newCode()
   // The time to paste it starts now (a create can take a while)
   e.expires = now + DEVICE_TTL_MS
@@ -133,7 +136,7 @@ function sameCode(a: string, b: string): boolean {
 export type Redeemed =
   | { status: 'pending' } | { status: 'denied' } | { status: 'expired' }
   | { status: 'wrong'; tries_left: number }
-  | { status: 'approved'; sandbox: string | null; owner: string; desktop: boolean }
+  | { status: 'approved'; sandbox: string | null; owner: string; of: WhichSandbox | null; desktop: boolean }
 
 /** The agent hands in the confirmation code the user pasted; approved and denied are told once, then the entry is gone */
 export function redeemDevice(deviceCode: string, confirm: string, now = Date.now()): Redeemed {
@@ -148,7 +151,7 @@ export function redeemDevice(deviceCode: string, confirm: string, now = Date.now
     return { status: 'wrong', tries_left: DEVICE_MAX_TRIES - e.tries }
   }
   drop(deviceCode, e)
-  return { status: 'approved', sandbox: e.grant.sandbox, owner: e.grant.owner, desktop: e.desktop }
+  return { status: 'approved', sandbox: e.grant.sandbox, owner: e.grant.owner, of: e.grant.of, desktop: e.desktop }
 }
 
 /** For tests */

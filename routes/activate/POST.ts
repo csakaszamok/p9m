@@ -4,6 +4,7 @@ import { sameOrigin, type Principal } from '../../services/principal'
 import { approveDevice, claimDevice, denyDevice, deviceByUserCode, releaseDevice } from '../../services/deviceAuth'
 import { getOwnedSandbox } from '../../services/access'
 import { dockerAccessState } from '../../services/dockerAccess'
+import { sandboxOfOwner } from '../../services/projectLink'
 import { sandboxService } from '../../services/sandbox'
 import { createSandboxRequest } from '../../services/sandboxCreate'
 import { hasDocker } from '../../services/capabilities'
@@ -31,7 +32,9 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
   // A second click while the first one still works finds it taken
   if (!claimDevice(code)) return statusPage('working', 409)
   const p: Principal = { sub: session.sub, role: session.role, via: 'session' }
+  // owner: whose token it gives, not always whose sandbox it is (an admin's desktop)
   let grant: { sandbox: string | null; owner: string }
+  let sandboxOwner = session.sub
   try {
     if (device.desktop && device.sandbox) {
       // A sandbox of the user's (the admin's: any) for the desktop's token; its key goes in when the token is handed out
@@ -41,6 +44,7 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
         return messagePage('You cannot give the Claude desktop app access to this sandbox.', 403, 'error')
       }
       grant = { sandbox: sandbox.name, owner: session.sub }
+      sandboxOwner = sandbox.owner
     } else if (device.desktop) {
       // Only a creator token: nothing is created and no sandbox is touched here
       grant = { sandbox: null, owner: session.sub }
@@ -55,6 +59,7 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
       if (failed) { releaseDevice(code); return failed }
       // The token is the owner's, also when the admin approves a user's sandbox
       grant = { sandbox: sandbox.name, owner: sandbox.owner }
+      sandboxOwner = sandbox.owner
     } else {
       // The same create as POST /sandboxes: the user's limits and the server's room apply
       const res = await createSandboxRequest(p, device.template ? { template: device.template } : {})
@@ -74,7 +79,7 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
     throw err
   }
   if (grant.sandbox) setAuditTarget({ kind: 'sandbox', name: grant.sandbox })
-  const confirm = approveDevice(code, grant)
+  const confirm = approveDevice(code, { ...grant, of: grant.sandbox ? sandboxOfOwner(grant.sandbox, sandboxOwner) : null })
   return confirm ? confirmPage(confirm) : expiredPage()
 })
 

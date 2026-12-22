@@ -5,6 +5,7 @@ import { readSandboxFile } from './sandboxFs'
 import crypto from 'node:crypto'
 import path from 'node:path'
 import { sandboxParent } from './sandboxPaths'
+import { whichSandbox, type WhichSandbox } from './sandboxSsh'
 import { dockerHostName } from './dockerAccess'
 import { userUrl } from './userHost'
 import { rawNameOf } from './naming'
@@ -12,22 +13,36 @@ import { rawNameOf } from './naming'
 /** How long a link works, from when it was made */
 export const PROJECT_LINK_TTL_MS = 5 * 60_000
 
-const links = new Map<string, { sandbox: string; withToken: { owner: string } | null; expires: number }>()
+const links = new Map<string, { sandbox: string; of: WhichSandbox; withToken: { owner: string } | null; expires: number }>()
 
-/** A new link's token for the sandbox's folder; withToken: the download also makes a sandbox token for the owner */
-export function issueProjectLink(sandbox: string, now = Date.now(), withToken?: { owner: string }): string {
+/** A new link's token for the sandbox's folder; of: the sandbox it is for, no later one of the name; withToken: the download also makes a sandbox token for the owner */
+export function issueProjectLink(sandbox: string, of: WhichSandbox, now = Date.now(), withToken?: { owner: string }): string {
   for (const [t, l] of links) if (l.expires <= now) links.delete(t)
   const token = crypto.randomBytes(32).toString('base64url')
-  links.set(token, { sandbox, withToken: withToken ?? null, expires: now + PROJECT_LINK_TTL_MS })
+  links.set(token, { sandbox, of, withToken: withToken ?? null, expires: now + PROJECT_LINK_TTL_MS })
   return token
 }
 
 /** The link's sandbox (and whom its token is for), once; null when unknown, used or expired */
-export function takeProjectLink(token: string, now = Date.now()): { sandbox: string; withToken: { owner: string } | null } | null {
+export function takeProjectLink(token: string, now = Date.now()): { sandbox: string; of: WhichSandbox; withToken: { owner: string } | null } | null {
   const l = links.get(token)
   if (!l) return null
   links.delete(token)
-  return l.expires > now ? { sandbox: l.sandbox, withToken: l.withToken } : null
+  return l.expires > now ? { sandbox: l.sandbox, of: l.of, withToken: l.withToken } : null
+}
+
+const plain = (owner: string) => owner.replace(/\$\$/g, '$')
+
+/** Which sandbox of this name the owner's is; null: it is another user's by now, or gone. Its owner is known with a $ as $$ or not: from Docker's label or from the file (in deep sleep) */
+export function sandboxOfOwner(sandbox: string, owner: string): WhichSandbox | null {
+  const is = whichSandbox(sandbox)
+  return is && plain(is.owner) === plain(owner) ? is : null
+}
+
+/** The sandbox of this name is still the one the link or the approval was made for */
+export function stillTheOne(sandbox: string, of: WhichSandbox): boolean {
+  const is = whichSandbox(sandbox)
+  return !!is && is.owner === of.owner && is.created === of.created
 }
 
 /** The key, the certificate and the CA belong together; throws why not */

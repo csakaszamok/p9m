@@ -3,7 +3,7 @@ import { getOwnedSandbox } from '../../../../services/access'
 import { hasDocker } from '../../../../services/capabilities'
 import { noDockerResponse } from '../../../../services/noDocker'
 import { dockerAccessState } from '../../../../services/dockerAccess'
-import { checkDockerKeys, issueProjectLink, projectLinkAnswer, readDockerKeys } from '../../../../services/projectLink'
+import { checkDockerKeys, issueProjectLink, projectLinkAnswer, readDockerKeys, sandboxOfOwner } from '../../../../services/projectLink'
 import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
@@ -25,7 +25,9 @@ export default audited('POST sandboxes/[name]/project-link', async (req: Request
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
-  try { await getOwnedSandbox(p, name) } catch { return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404 }) }
+  const notFound = () => Response.json({ error: `Sandbox not found: ${name}` }, { status: 404 })
+  let owner: string
+  try { owner = (await getOwnedSandbox(p, name)).owner } catch { return notFound() }
   if (!hasDocker(name)) return noDockerResponse()
   if (dockerAccessState(name) !== 'ready') return Response.json({ error: 'enable Docker access first (the sandbox → Access → Enable; it restarts the sandbox)' }, { status: 409 })
   try {
@@ -34,5 +36,7 @@ export default audited('POST sandboxes/[name]/project-link', async (req: Request
   } catch (err) {
     return Response.json({ error: `the sandbox's Docker keys: ${err instanceof Error ? err.message : err}` }, { status: 500 })
   }
-  return Response.json(projectLinkAnswer(name, issueProjectLink(name)), { headers: { 'Cache-Control': 'no-store' } })
+  const of = sandboxOfOwner(name, owner)
+  if (!of) return notFound()
+  return Response.json(projectLinkAnswer(name, issueProjectLink(name, of)), { headers: { 'Cache-Control': 'no-store' } })
 })

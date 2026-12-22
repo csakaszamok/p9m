@@ -8,7 +8,8 @@ process.env.ACCESS_TOKENS_FILE = TOKENS
 vi.stubEnv('PUBLIC_URL', 'https://p9m.example.com')
 vi.mock('../../services/dockerAccess', () => ({ dockerHostName: vi.fn((n: string) => `${n.replace(/^p9m-/, '')}-docker.lvh.me`) }))
 // The sandbox side of opening one: its owner, and the key that goes into it
-vi.mock('../../services/sandboxSsh', () => ({ sandboxOwner: vi.fn(() => 'alice@example.com') }))
+vi.mock('../../services/sandboxSsh', () => ({ sandboxOwner: vi.fn(() => 'alice@example.com'), whichSandbox: vi.fn(() => box) }))
+let box: { owner: string; created: string | null } | null
 // The item's key in claude-code containers, handed on to its new token (the old one still live at that moment)
 const liveAtMove: boolean[] = []
 vi.mock('../../services/sandboxKeys', () => ({ addSandboxKey: vi.fn(async () => ({ added: true })), moveClaudeCodeKeys: vi.fn(async () => {}) }))
@@ -23,11 +24,11 @@ const { addSandboxKey, moveClaudeCodeKeys } = await import('../../services/sandb
 const post = (h: (r: Request) => Promise<Response>, body?: string, headers: Record<string, string> = {}) => h(new Request('http://localhost/x', { method: 'POST', body, headers }))
 const ask = (b?: unknown, headers?: Record<string, string>) => post(code, b === undefined ? undefined : JSON.stringify(b), headers)
 const redeem = (d: unknown, c: unknown) => post(token, JSON.stringify({ device_code: d, code: c }))
-const approve = (userCode: string) => { claimDevice(userCode); return approveDevice(userCode, { sandbox: 'p9m-shop', owner: 'alice@example.com' })! }
+const approve = (userCode: string) => { claimDevice(userCode); return approveDevice(userCode, { sandbox: 'p9m-shop', owner: 'alice@example.com', of: box })! }
 
-const desktopApprove = (userCode: string) => { claimDevice(userCode); return approveDevice(userCode, { sandbox: null, owner: 'alice@example.com' })! }
+const desktopApprove = (userCode: string) => { claimDevice(userCode); return approveDevice(userCode, { sandbox: null, owner: 'alice@example.com', of: null })! }
 
-beforeEach(() => { _resetDevices(); fs.rmSync(TOKENS, { force: true }) })
+beforeEach(() => { box = { owner: 'alice@example.com', created: '2026-12-22T10:00:00.000Z' }; _resetDevices(); fs.rmSync(TOKENS, { force: true }) })
 
 describe('POST /device/code', () => {
   it('codes, the activate address, the time; no-store', async () => {
@@ -178,7 +179,7 @@ describe('POST /device/token', () => {
     const open = async (extra: Record<string, unknown>) => {
       const d = await (await ask({ desktop: true, sandbox: 'shop' })).json()
       claimDevice(d.user_code)
-      const confirm = approveDevice(d.user_code, { sandbox: 'p9m-shop', owner: 'alice@example.com' })!
+      const confirm = approveDevice(d.user_code, { sandbox: 'p9m-shop', owner: 'alice@example.com', of: box })!
       return post(token, JSON.stringify({ device_code: d.device_code, code: confirm, ...extra }))
     }
 
@@ -216,7 +217,7 @@ describe('POST /device/token', () => {
       const mine = createCreatorToken('alice@example.com')
       const d = await (await ask({ desktop: true, sandbox: 'shop' })).json()
       claimDevice(d.user_code)
-      const confirm = approveDevice(d.user_code, { sandbox: 'p9m-shop', owner: 'alice@example.com' })!
+      const confirm = approveDevice(d.user_code, { sandbox: 'p9m-shop', owner: 'alice@example.com', of: box })!
       const send = (ssh_key: string) => post(token, JSON.stringify({ device_code: d.device_code, code: confirm, previous_token: mine.token, ssh_key }))
       const r = await send(`${KEY} ${'x'.repeat(8192)}`)
       expect(r.status).toBe(400)
@@ -225,6 +226,26 @@ describe('POST /device/token', () => {
       expect(resolveToken(mine.token)).not.toBeNull()
       // The code still works
       expect((await send(KEY)).status).toBe(200)
+    })
+
+    it('approved by the admin, the sandbox another one by then: 410, the old token kept, no key goes in', async () => {
+      const was = box!
+      for (const now of [{ ...was, created: '2026-12-22T10:01:00.000Z' }, { ...was, owner: 'bob@example.com' }, null, was]) {
+        vi.mocked(addSandboxKey).mockClear()
+        box = was
+        const mine = createCreatorToken('admin')
+        const d = await (await ask({ desktop: true, sandbox: 'shop' })).json()
+        claimDevice(d.user_code)
+        const confirm = approveDevice(d.user_code, { sandbox: 'p9m-shop', owner: 'admin', of: box })!
+        box = now
+        const res = await post(token, JSON.stringify({ device_code: d.device_code, code: confirm, previous_token: mine.token, ssh_key: KEY }))
+        // The one it was approved for: as before
+        if (now === was) { expect(res.status).toBe(200); continue }
+        expect(res.status).toBe(410)
+        expect(await res.json()).toEqual({ status: 'expired' })
+        expect(resolveToken(mine.token)!.creator).toEqual([])
+        expect(addSandboxKey).not.toHaveBeenCalled()
+      }
     })
 
     it('without the desktop\'s own token, or with another owner\'s, nothing is handed out', async () => {

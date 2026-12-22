@@ -1,5 +1,5 @@
 import { redeemDevice } from '../../../services/deviceAuth'
-import { issueProjectLink, projectLinkAnswer } from '../../../services/projectLink'
+import { issueProjectLink, projectLinkAnswer, stillTheOne } from '../../../services/projectLink'
 import { createCreatorToken, resolveToken, revokeToken } from '../../../services/tokens'
 import { rawNameOf } from '../../../services/naming'
 import type { Principal } from '../../../services/principal'
@@ -20,7 +20,7 @@ export const openapi = {
     400: { description: 'device_code or code missing, previous_token or ssh_key not a string, ssh_key not a public key or over 8192 bytes, a desktop request for a sandbox without the desktop\'s own previous_token, or { status: wrong, tries_left }: not the code (5 wrong ones end the request)' },
     403: { description: '{ status: denied }' },
     409: { description: '{ status: pending }: not approved yet' },
-    410: { description: '{ status: expired }: unknown, expired, used, or too many wrong codes' },
+    410: { description: '{ status: expired }: unknown, expired, used, too many wrong codes, or the sandbox was deleted since the approval (also when there is a new one of its name)' },
   },
 }
 
@@ -40,6 +40,7 @@ export default audited('POST device/token', async (req: Request): Promise<Respon
   if (r.status === 'denied') return Response.json(r, { status: 403, headers })
   if (r.status === 'pending') return Response.json(r, { status: 409, headers })
   if (r.status === 'wrong') return Response.json(r, { status: 400, headers })
+  const gone = () => Response.json({ status: 'expired' }, { status: 410, headers })
   const role = isAdminOwner(r.owner) ? 'admin' : 'user'
   setAuditActor({ sub: r.owner, role, via: 'one-time' })
   // They approved it signed in
@@ -50,6 +51,8 @@ export default audited('POST device/token', async (req: Request): Promise<Respon
     // Opening one more sandbox: the desktop's own token goes on with that one added; the approval alone hands out nothing
     const previous = previous_token ? resolveToken(previous_token) : null
     if (!previous?.creator || previous.owner !== r.owner) return Response.json({ error: "previous_token: the Claude desktop app's own token is needed (run its install line first)" }, { status: 400, headers })
+    // Deleted since the approval, and the name may be another sandbox's: the token and the key are not for that one
+    if (!r.of || !stillTheOne(r.sandbox, r.of)) return gone()
     if (ssh_key !== undefined) {
       const owner = sandboxOwner(r.sandbox)
       const added = owner ? await addSandboxKey(p, r.sandbox, owner, ssh_key) : { error: 'the sandbox has no owner' }
@@ -74,6 +77,6 @@ export default audited('POST device/token', async (req: Request): Promise<Respon
     }
     return Response.json({ status: 'approved', token, expires_at: info.expires_at, name: info.name }, { headers })
   }
-  if (!r.sandbox) return Response.json({ status: 'expired' }, { status: 410, headers })
-  return Response.json({ status: 'approved', sandbox: r.sandbox, name: rawNameOf(r.sandbox) ?? r.sandbox, ...projectLinkAnswer(r.sandbox, issueProjectLink(r.sandbox, Date.now(), { owner: r.owner })) }, { headers })
+  if (!r.sandbox || !r.of) return gone()
+  return Response.json({ status: 'approved', sandbox: r.sandbox, name: rawNameOf(r.sandbox) ?? r.sandbox, ...projectLinkAnswer(r.sandbox, issueProjectLink(r.sandbox, r.of, Date.now(), { owner: r.owner })) }, { headers })
 })

@@ -2,9 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { createdCompose } from '../helpers/createdCompose'
 
 vi.stubEnv('SESSION_SECRET', 'test-secret')
 vi.stubEnv('PUBLIC_URL', 'https://p9m.example.com')
+vi.stubEnv('SANDBOXES_DIR', fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-act-boxes-')))
 vi.stubEnv('APP_ACCESS_KEY_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-act-')), 'k'))
 
 const sandboxes = [
@@ -27,6 +29,7 @@ vi.mock('../../services/sandbox', () => ({
 }))
 vi.mock('../../services/dockerAccess', () => ({
   dockerAccessState: vi.fn((n: string) => n === 'p9m-off' || n === 'p9m-awake' ? 'needs-certs' : 'ready'),
+  dockerHostName: vi.fn((n: string) => `${n}-docker.lvh.me`),
 }))
 // Every sandbox runs Docker unless a test says otherwise
 let docker = true
@@ -189,7 +192,7 @@ describe('/activate', () => {
     expect(html).toContain('<button type="button" data-copy-from="[data-confirm]">Copy</button>')
     const confirm = confirmOf(html)
     expect(confirm).toMatch(/^[A-Z]{4}-[A-Z]{4}$/)
-    expect(redeemDevice(device_code, confirm)).toEqual({ status: 'approved', sandbox: 'p9m-shop', owner: 'alice@example.com', desktop: false })
+    expect(redeemDevice(device_code, confirm)).toEqual({ status: 'approved', sandbox: 'p9m-shop', owner: 'alice@example.com', desktop: false, of: null })
     expect(rotate).not.toHaveBeenCalled()
     expect(createSandboxRequest).not.toHaveBeenCalled()
   })
@@ -209,7 +212,7 @@ describe('/activate', () => {
     const { device_code, user_code } = startDevice({ desktop: true })
     const res = await send({ code: user_code, decision: 'approve' })
     expect(res.status).toBe(200)
-    expect(redeemDevice(device_code, confirmOf(await res.text()))).toEqual({ status: 'approved', sandbox: null, owner: 'alice@example.com', desktop: true })
+    expect(redeemDevice(device_code, confirmOf(await res.text()))).toEqual({ status: 'approved', sandbox: null, owner: 'alice@example.com', desktop: true, of: null })
     expect(createSandboxRequest).not.toHaveBeenCalled()
     expect(rotate).not.toHaveBeenCalled()
   })
@@ -230,7 +233,7 @@ describe('/activate', () => {
     const { device_code, user_code } = startDevice({ desktop: true, sandbox: 'off' })
     const res = await send({ code: user_code, decision: 'approve' })
     expect(res.status).toBe(200)
-    expect(redeemDevice(device_code, confirmOf(await res.text()))).toEqual({ status: 'approved', sandbox: 'p9m-off', owner: 'alice@example.com', desktop: true })
+    expect(redeemDevice(device_code, confirmOf(await res.text()))).toEqual({ status: 'approved', sandbox: 'p9m-off', owner: 'alice@example.com', desktop: true, of: null })
     expect(rotate).not.toHaveBeenCalled()
     expect(createSandboxRequest).not.toHaveBeenCalled()
     const other = startDevice({ desktop: true, sandbox: 'secret' })
@@ -244,7 +247,7 @@ describe('/activate', () => {
     const html = await (await send({ code: user_code, decision: 'approve' })).text()
     expect(createSandboxRequest).toHaveBeenCalledTimes(1)
     expect(vi.mocked(createSandboxRequest).mock.calls[0]).toEqual([{ sub: 'alice@example.com', role: 'user', via: 'session' }, { template: 'tcp-demo' }])
-    expect(redeemDevice(device_code, confirmOf(html))).toEqual({ status: 'approved', sandbox: 'p9m-k3x9q2', owner: 'alice@example.com', desktop: false })
+    expect(redeemDevice(device_code, confirmOf(html))).toEqual({ status: 'approved', sandbox: 'p9m-k3x9q2', owner: 'alice@example.com', desktop: false, of: null })
   })
 
   it('the audit log: the approver from the browser session, the sandbox, new when the approval created it', async () => {
@@ -292,10 +295,50 @@ describe('/activate', () => {
     expect(createSandboxRequest).toHaveBeenCalledTimes(1)
   })
 
+  it('the approval keeps which sandbox it is for, taken then: the link is for that one, no later one of the name', async () => {
+    const { default: collect } = await import('../../routes/device/token/POST')
+    const { stillTheOne, takeProjectLink } = await import('../../services/projectLink')
+    const { forgetSandboxDir } = await import('../../services/sandboxPaths')
+    const dir = path.join(process.env.SANDBOXES_DIR!, 'alice', 'p9m-shop')
+    const is = (owner: string, created = '2026-12-22T10:00:00.000Z') => {
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(path.join(dir, 'docker-compose.yml'), createdCompose('p9m-shop', owner, created))
+      forgetSandboxDir()
+    }
+    const shop = sandboxes.find(s => s.name === 'p9m-shop')!
+    const collected = (device_code: string, code: string) => collect(new Request('https://p9m.example.com/device/token', { method: 'POST', body: JSON.stringify({ device_code, code }) }))
+    try {
+      is('alice@example.com')
+      const { device_code, user_code } = startDevice({ sandbox: 'shop' })
+      const code = confirmOf(await (await send({ code: user_code, decision: 'approve' })).text())
+      // Another one of that name before the code is handed in: the link is for the one that was approved
+      is('bob@example.com', '2026-12-22T10:01:00.000Z')
+      const { url } = await (await collected(device_code, code)).json()
+      const link = takeProjectLink(url.split('/').pop())!
+      expect(link).toMatchObject({ sandbox: 'p9m-shop', of: { owner: 'alice@example.com', created: '2026-12-22T10:00:00.000Z' } })
+      expect(stillTheOne('p9m-shop', link.of)).toBe(false)
+
+      // Another user's by the time of the approval itself: nothing to hand out
+      const late = startDevice({ sandbox: 'shop' })
+      expect((await collected(late.device_code, confirmOf(await (await send({ code: late.user_code, decision: 'approve' })).text()))).status).toBe(410)
+
+      // A $ in the owner's address is $$ in the file: the same sandbox, and the token is the owner's
+      shop.owner = 'al$ice@example.com'
+      is(shop.owner)
+      for (const [desktop, owner] of [[false, shop.owner], [true, 'admin']] as const) {
+        const d = startDevice({ sandbox: 'shop', desktop })
+        const r = redeemDevice(d.device_code, confirmOf(await (await send({ code: d.user_code, decision: 'approve' }, cookie('admin', 'admin'))).text()))
+        if (r.status !== 'approved') throw new Error(r.status)
+        expect(r.owner).toBe(owner)
+        expect(stillTheOne('p9m-shop', r.of!)).toBe(true)
+      }
+    } finally { shop.owner = 'alice@example.com'; fs.rmSync(dir, { recursive: true, force: true }); forgetSandboxDir() }
+  })
+
   it("the admin approving a user's sandbox: the grant is the owner's", async () => {
     const { device_code, user_code } = startDevice({ sandbox: 'shop' })
     const html = await (await send({ code: user_code, decision: 'approve' }, cookie('admin', 'admin'))).text()
-    expect(redeemDevice(device_code, confirmOf(html))).toEqual({ status: 'approved', sandbox: 'p9m-shop', owner: 'alice@example.com', desktop: false })
+    expect(redeemDevice(device_code, confirmOf(html))).toEqual({ status: 'approved', sandbox: 'p9m-shop', owner: 'alice@example.com', desktop: false, of: null })
   })
 
   it('POST deny: denied', async () => {

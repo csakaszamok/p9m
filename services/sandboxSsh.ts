@@ -5,6 +5,9 @@ import { readLabel } from './naming'
 import { parsePublicKey } from './sshKeys'
 import { sandboxParent } from './sandboxPaths'
 
+// A label not quoted in the file is what YAML makes of it: a time is a Date, and two reads are two objects
+const textOf = (v: unknown): string | null => v == null ? null : v instanceof Date ? v.toISOString() : String(v)
+
 function labelsOf(name: string, usersDir: string): Record<string, string> {
   try {
     const c = yaml.load(fs.readFileSync(path.join(usersDir, name, 'docker-compose.yml'), 'utf8')) as { services?: { sandbox?: { labels?: Record<string, string> } } } | null
@@ -19,6 +22,15 @@ export function sandboxHasSsh(name: string, usersDir = sandboxParent(name)): boo
 
 export function sandboxOwner(name: string, usersDir = sandboxParent(name)): string | null {
   return readLabel(labelsOf(name, usersDir), 'owner') ?? null
+}
+
+/** Which sandbox of a name it is: a name can be another one's later, also another user's. Both as its compose file has them (a $ in the owner is $$ there): only for comparing */
+export interface WhichSandbox { owner: string; created: string | null }
+/** From its compose file, which it cannot write; null: there is none of this name (or it cannot be told) */
+export function whichSandbox(name: string, usersDir = sandboxParent(name)): WhichSandbox | null {
+  const labels = labelsOf(name, usersDir)
+  if (!Object.keys(labels).length) return null
+  return { owner: textOf(readLabel(labels, 'owner')) ?? 'admin', created: textOf(readLabel(labels, 'created_at')) }
 }
 
 export function sshKeyCount(name: string, usersDir = sandboxParent(name)): number {

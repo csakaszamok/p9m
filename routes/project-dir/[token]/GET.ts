@@ -1,4 +1,4 @@
-import { checkDockerKeys, projectDirFiles, readDockerKeys, takeProjectLink } from '../../../services/projectLink'
+import { checkDockerKeys, projectDirFiles, readDockerKeys, stillTheOne, takeProjectLink } from '../../../services/projectLink'
 import { prepareExport } from '../../../services/agentExport'
 import { createToken } from '../../../services/tokens'
 import { dockerHostName } from '../../../services/dockerAccess'
@@ -15,18 +15,21 @@ export const openapi = {
   tags: ['sandboxes'],
   responses: {
     200: { description: 'application/x-tar' },
-    410: { description: 'The link has expired or was used' },
+    410: { description: 'The link has expired or was used, or its sandbox is gone' },
   },
 }
 
 export default audited('GET project-dir/[token]', async (req: Request): Promise<Response> => {
   const token = new URL(req.url).pathname.split('/')[2] ?? ''
   const link = takeProjectLink(token)
-  if (!link) return new Response('this link has expired or was used: ask for a new one (project_dir_link)\n', { status: 410, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } })
-  const { sandbox: name, withToken } = link
+  const over = () => new Response('this link has expired or was used: ask for a new one (project_dir_link)\n', { status: 410, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } })
+  if (!link) return over()
+  const { sandbox: name, of, withToken } = link
   setAuditTarget({ kind: 'sandbox', name })
   // Whom the link's token is for; a link without one does not say who holds it
   if (withToken) setAuditActor({ sub: withToken.owner, role: isAdminOwner(withToken.owner) ? 'admin' : 'user', via: 'one-time' })
+  // Deleted since, and the name may be another sandbox's: its keys are not this link's
+  if (!stillTheOne(name, of)) return over()
   let files: Array<{ name: string; data: string; mode?: number }>
   try {
     if (withToken) {
