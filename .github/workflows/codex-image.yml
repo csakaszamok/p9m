@@ -1,0 +1,124 @@
+# The codex template's image, p9m-codex: weekly, and only when a new Codex is out, as claude-code-images.yml does for
+# Claude Code. The version is read where Codex's installer reads it; the image gets exactly that one and carries it in
+# its label dev.p9m.codex.version, which the next run compares with. Tagged latest and codex-<version>; a forced build
+# moves both, so only the digest pins a build. By hand from the Actions tab, force builds even when the version did not
+# change (a Dockerfile change).
+name: Codex image
+
+on:
+  schedule:
+    - cron: "30 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build even if Codex's version did not change
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codex-image
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/p9m-codex
+
+# Two jobs: Codex's installer and Codex itself run only in the first, which may write nothing. The second pushes the
+# image the first one tested, and never runs it
+jobs:
+  build:
+    # From a branch it would move latest
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      build: ${{ steps.version.outputs.build }}
+      new: ${{ steps.version.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # The newest Codex, and the one in the published image's label (none: a first run), read without a login
+      - id: version
+        env:
+          FORCE: ${{ inputs.force || false }}
+        run: |
+          new=$(curl -fsSL https://releases.openai.com/codex/channels/latest | jq -r '.tag_name | ltrimstr("rust-v")')
+          [[ "$new" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a version from releases.openai.com: $new"; exit 1; }
+          if out=$(docker buildx imagetools inspect "$IMAGE:latest" --format '{{json .Image}}' 2>err.txt); then
+            # One image, or an index by platform (with the build's attestations)
+            old=$(echo "$out" | jq -r 'if has("config") then . else .["linux/amd64"] end | .config.Labels["dev.p9m.codex.version"] // ""')
+          # ghcr.io may say "denied" for a package that is not there yet
+          elif grep -Eqi 'not found|unknown|denied|403' err.txt; then
+            old=
+          else
+            cat err.txt; exit 1
+          fi
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+          if [ "$new" = "$old" ] && [ "$FORCE" != true ]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "Codex $new is in $IMAGE:latest already: nothing built" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "Codex ${old:-(no label)} → $new$([ "$FORCE" = true ] && echo ' (forced)')" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # No build cache: the base packages are fresh too. Tested before it is pushed: a new Codex may have changed an
+      # option p9m's settings use
+      - if: steps.version.outputs.build == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/codex
+          build-args: CODEX_VERSION=${{ steps.version.outputs.new }}
+          load: true
+          push: false
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:codex-${{ steps.version.outputs.new }}
+          # The package stays tied to the repository
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+      - if: steps.version.outputs.build == 'true'
+        run: SKIP_BUILD=1 IMAGE="$IMAGE:latest" bash tests/codex-image.sh
+      - if: steps.version.outputs.build == 'true'
+        env:
+          NEW: ${{ steps.version.outputs.new }}
+        run: docker save -o image.tar "$IMAGE:latest" "$IMAGE:codex-$NEW" && gzip -1 image.tar
+      - if: steps.version.outputs.build == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codex-image
+          path: image.tar.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  push:
+    needs: build
+    if: needs.build.outputs.build == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: codex-image
+      - run: docker load -i image.tar.gz
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - env:
+          NEW: ${{ needs.build.outputs.new }}
+        run: |
+          # latest last: the next run takes it for "built already"
+          docker push "$IMAGE:codex-$NEW"
+          docker push "$IMAGE:latest"
+          {
+            echo "\`$IMAGE\`: \`latest\`, \`codex-$NEW\`, $(docker inspect -f '{{index .RepoDigests 0}}' "$IMAGE:latest")"
+          } >> "$GITHUB_STEP_SUMMARY"

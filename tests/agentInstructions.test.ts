@@ -6,7 +6,7 @@ import { passageOf } from './helpers/passage'
 const root = path.join(__dirname, '..')
 // Everything that instructs an agent says the same about refused outgoing connections (the CLAUDE.md that a sandbox's
 // Claude Code session gets is checked in services/claudeCode.test.ts against the first of these)
-const COPIES = ['docs/agent-guide.md', 'docs/agents.md', 'docs/mcp.md', 'plugins/p9m/skills/deploy/SKILL.md']
+const COPIES = ['docs/agent-guide.md', 'docs/agents.md', 'docs/mcp.md', 'plugins/p9m/skills/deploy/SKILL.md', 'images/codex/AGENTS.md']
 
 describe('what an agent is told about refused outgoing connections', () => {
   const first = passageOf(fs.readFileSync(path.join(root, COPIES[0]), 'utf8'))
