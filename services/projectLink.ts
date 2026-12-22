@@ -32,13 +32,12 @@ export function takeProjectLink(token: string, now = Date.now()): { sandbox: str
 }
 
 /**
- * Which sandbox of this name the owner's is; null: it is another user's by now, or gone. status: that of the listing the
- * owner is from. In deep sleep it is the compose file's owner, where a $ is $$; else the label's, as it is. Told apart,
- * not tried both ways: a$$b is one user's address, and another one's in the file.
+ * Which sandbox of this name the owner's is; null: it is another user's by now, or gone. The owner as the listing has it;
+ * the compose file has a $ of it as $$. Never tried both ways: a$$b is one user's address, and another one's in the file.
  */
-export function sandboxOfOwner(sandbox: string, owner: string, status: string): WhichSandbox | null {
+export function sandboxOfOwner(sandbox: string, owner: string): WhichSandbox | null {
   const is = whichSandbox(sandbox)
-  return is?.owner === (status === 'deep_sleep' ? owner : owner.replaceAll('$', '$$$$')) ? is : null
+  return is?.owner === owner.replaceAll('$', '$$$$') ? is : null
 }
 
 /** The sandbox of this name is still the one the link or the approval was made for */

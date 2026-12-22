@@ -36,7 +36,7 @@ export default audited('POST sandboxes/[name]/project-link', async (req: Request
   } catch (err) {
     return Response.json({ error: `the sandbox's Docker keys: ${err instanceof Error ? err.message : err}` }, { status: 500 })
   }
-  const of = sandboxOfOwner(name, sandbox.owner, sandbox.status)
+  const of = sandboxOfOwner(name, sandbox.owner)
   if (!of) return notFound()
   return Response.json(projectLinkAnswer(name, issueProjectLink(name, of)), { headers: { 'Cache-Control': 'no-store' } })
 })

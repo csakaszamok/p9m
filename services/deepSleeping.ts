@@ -15,7 +15,9 @@ export function deepSleepMeta(name: string): SandboxMeta | null {
     const compose = parseComposeText(fs.readFileSync(composePath, 'utf8')) as { services?: { sandbox?: { labels?: Record<string, string> } } } | null
     labels = compose?.services?.sandbox?.labels ?? {}
   } catch { /* unreadable compose: report without template info */ }
-  return { name, template: readLabel(labels, 'template') ?? '', runtime: readLabel(labels, 'runtime') ?? '', compose: readLabel(labels, 'compose') === 'edited' ? 'edited' : 'template', ssh: readLabel(labels, 'ssh') === 'true', owner: readLabel(labels, 'owner') ?? 'admin', status: 'deep_sleep', container_id: '', created_at: readLabel(labels, 'created_at') ?? '', ...metaCapabilities(labels) }
+  // The create writes a $ as $$: undone, so the owner is as in Docker's label and in a session
+  const owner = String(readLabel(labels, 'owner') ?? 'admin').replaceAll('$$', '$')
+  return { name, template: readLabel(labels, 'template') ?? '', runtime: readLabel(labels, 'runtime') ?? '', compose: readLabel(labels, 'compose') === 'edited' ? 'edited' : 'template', ssh: readLabel(labels, 'ssh') === 'true', owner, status: 'deep_sleep', container_id: '', created_at: readLabel(labels, 'created_at') ?? '', ...metaCapabilities(labels) }
 }
 
 /** Every sandbox in deep sleep: its directory is there, and none of these containers is its */
