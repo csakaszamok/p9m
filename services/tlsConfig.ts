@@ -27,14 +27,46 @@ http:
 `
 }
 
-/** Both certificate files are present, i.e. HTTPS is (or will be, after sync) on. */
-export function certsPresent(certDir = process.env.CERTS_DIR ?? '/app/certs'): boolean {
-  return fs.existsSync(`${certDir}/tls.crt`) && fs.existsSync(`${certDir}/tls.key`)
+const CERTS = () => process.env.CERTS_DIR ?? '/app/certs'
+/** The copy for a web without root, from the one-shot p9m-web-data (copyCerts in webData.ts) */
+export const CERTS_COPY = '/run/p9m-certs/tls.json'
+
+export type TlsPair = { cert: string; key: string }
+
+/** certs/tls.crt and tls.key; null when one is not there. Throws when they are, or may be, but cannot be read. */
+export function tlsFiles(certDir = CERTS()): TlsPair | null {
+  let failed: unknown, missing = false
+  const read = (f: string): string => {
+    try { return fs.readFileSync(`${certDir}/${f}`, 'utf8') } catch (err) {
+      if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes((err as NodeJS.ErrnoException).code ?? '')) missing = true
+      else failed ??= err
+      return ''
+    }
+  }
+  const pair = { cert: read('tls.crt'), key: read('tls.key') }
+  if (missing) return null
+  if (failed) throw failed
+  return pair
+}
+
+/**
+ * The certificate as the web gets at it: the admin's files when it can read both, else the copy, never one of each.
+ * null: there is none. Throws, with why the admin's cannot be read, when there is no copy either.
+ */
+export function tlsPair(certDir = CERTS(), copy = CERTS_COPY): TlsPair | null {
+  try { return tlsFiles(certDir) } catch (err) {
+    try { return JSON.parse(fs.readFileSync(copy, 'utf8')) as TlsPair | null } catch { throw err }
+  }
+}
+
+/** There is a certificate, i.e. HTTPS is (or will be, after sync) on; also one the web cannot read: Traefik does. */
+export function certsPresent(certDir = CERTS(), copy = CERTS_COPY): boolean {
+  try { return tlsPair(certDir, copy) !== null } catch { return true }
 }
 
 /** HTTPS on iff both certificate files exist; returns the resulting mode. */
 export function syncTlsConfig(
-  certDir = process.env.CERTS_DIR ?? '/app/certs',
+  certDir = CERTS(),
   dynamicDir = process.env.TRAEFIK_DYNAMIC_DIR ?? '/app/traefik-dynamic'
 ): 'enabled' | 'disabled' {
   const target = path.join(dynamicDir, 'tls.yml')

@@ -4,9 +4,11 @@
 #      10001, reads its sandbox (its lock, its keys) and its own old files, and writes new ones;
 #   2. back to WEB_USER=0:0: the web runs as root, and what it wrote as 10001 is root's again;
 #   3. on again: the same as 1;
-#   4. another start with nothing changed changes no file's owner;
-#   5. a WEB_USER it does not know stops the start, and the log says what it can be.
-# It changes WEB_USER in .env, and puts .env back at the end.
+#   4. a certificate in a certs/ closed to others (a foreign group, a key only root reads): the web serves it, nothing in
+#      certs/ changed; removed again, the web runs without one;
+#   5. another start with nothing changed changes no file's owner;
+#   6. a WEB_USER it does not know stops the start, and the log says what it can be.
+# It changes WEB_USER in .env and puts a certificate in certs/ (there must be none), and puts both back at the end.
 #
 # Run it from the stack's folder. Usage: P9M_TOKEN=... P9M_PASSWORD=... (ADMIN_LOGIN=on) bash tests/web-user.sh
 # Env vars (optional): P9M_API (http://localhost:8081)
@@ -25,6 +27,9 @@ NAME="web$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 FULL="p9m-$NAME"
 work=$(mktemp -d)
 cp .env "$work/env"
+mkdir -p certs
+[ -z "$(ls -A certs)" ] || fail "certs/ is not empty: this test puts its own certificate there"
+certs_were=$(stat -c '%u:%g %a' certs)
 
 # api <status> <METHOD> <path> [curl args]: the call answers that; its body is in $work/body
 api() {
@@ -62,12 +67,15 @@ up() { # up <WEB_USER>
 cleanup() {
   local r=$?
   cp "$work/env" .env
+  oncerts "rm -rf /c/* && chown ${certs_were% *} /c && chmod ${certs_were#* } /c" || r=1
   docker compose up -d --wait >/dev/null 2>&1 || docker compose up -d --wait || r=1
   wait_api || r=1
   curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL" || true
   rm -rf "$work"
   exit "$r"
 }
+# As root in certs/, which the one-shot itself mounts read-only; /t: this test's own folder
+oncerts() { docker compose run --rm --no-deps -T -v "$PWD/certs:/c" -v "$work:/t:ro" --entrypoint sh p9m-web-data -c "$1"; }
 trap cleanup EXIT
 # As root on the stack's files, wherever they are: the executor's image, in a container of its own
 onfiles() { docker compose run --rm --no-deps -T --entrypoint sh p9m-web-data -c "$1"; }
@@ -130,6 +138,34 @@ pass "back to 0:0: the web is root, its files are root's again"
 up 10001:10001
 works 10001
 pass "on again: the same"
+
+info "A certificate in a certs/ closed to others"
+certs_state() { oncerts "find /c -exec stat -c '%n %F %u:%g %a %Y %Z' {} + | sort"; }
+MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=web-user-test" -keyout "$work/tls.key" -out "$work/tls.crt" >/dev/null 2>&1 || fail "openssl made no certificate"
+# As certbot leaves it: links into a folder of root's
+oncerts 'mkdir /c/live && cp /t/tls.crt /t/tls.key /c/live/ && ln -s live/tls.crt /c/tls.crt && ln -s live/tls.key /c/tls.key &&
+  chown -R 0:4242 /c && chmod 644 /c/live/tls.crt && chmod 600 /c/live/tls.key && chmod 750 /c/live /c' || fail "could not set certs/ up"
+before=$(certs_state)
+restart() { up 10001:10001; docker compose restart p9m >/dev/null 2>&1; wait_api || fail "the web does not answer after a restart $1"; }
+restart "with a certificate"
+works 10001
+[ "$(certs_state)" = "$before" ] || fail "certs/ changed: $(diff <(echo "$before") <(certs_state) || true)"
+if docker compose exec -T p9m cat /app/certs/tls.key >/dev/null 2>&1; then fail "the web reads certs/tls.key itself: this shows nothing"; fi
+docker compose exec -T p9m test -f /app/traefik-dynamic/tls.yml || fail "HTTPS is off"
+[ "$(docker compose exec -T p9m stat -c '%u:%g %a' /run/p9m-certs /run/p9m-certs/tls.json | tr -d '\r' | tr '\n' ' ')" = "10001:10001 700 10001:10001 400 " ] || fail "the copy: $(docker compose exec -T p9m stat -c '%n %u:%g %a' /run/p9m-certs /run/p9m-certs/tls.json 2>&1)"
+want=$(openssl x509 -in "$work/tls.crt" -noout -fingerprint -sha256 | cut -d= -f2)
+served() { docker compose exec -T p9m node -e 'const s = require("tls").connect({ port: 4443, host: "127.0.0.1", servername: "x-tcp.test", rejectUnauthorized: false }, () => { console.log(s.getPeerCertificate().fingerprint256); process.exit(0) }); s.on("error", e => { console.log(e.message); process.exit(1) })' 2>&1 | tr -d '\r'; }
+got=''
+for _ in $(seq 1 15); do got=$(served || true); [ "$got" = "$want" ] && break; sleep 2; done
+[ "$got" = "$want" ] || fail "the TCP addresses' certificate is $got, not $want"
+pass "certs/ 0750 of a foreign group, its key 0600: the web serves that certificate, and nothing in certs/ changed"
+
+oncerts 'rm -rf /c/*' || fail "could not empty certs/"
+restart "without a certificate"
+works 10001
+if docker compose exec -T p9m test -f /app/traefik-dynamic/tls.yml; then fail "HTTPS is still on without a certificate"; fi
+[ "$(docker compose exec -T p9m cat /run/p9m-certs/tls.json)" = null ] || fail "the copy is still there"
+pass "the certificate removed, certs/ still closed: the web runs, HTTPS off, no copy left"
 
 out=$(docker compose run --rm --no-deps -T p9m-web-data 2>&1) || fail "the one-shot fails the second time: $out"
 ! grep -q '\[web-data\]' <<<"$out" || fail "it changed something, or could not, with nothing to do: $out"

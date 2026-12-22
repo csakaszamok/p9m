@@ -1,5 +1,5 @@
 // docker-compose.yml's one-shot p9m-web-data: before p9m starts, gives it its files (services/webData.ts)
-import { giveWebItsFiles, letWebReadCerts } from './webData'
+import { copyCerts, giveWebItsFiles } from './webData'
 import { webUser } from './webUser'
 
 let user: ReturnType<typeof webUser>
@@ -15,5 +15,5 @@ attempt(() => giveWebItsFiles({
   skip: ['/app/data/executor', '/app/traefik-dynamic/errors.yml', '/app/traefik-dynamic/.errors.yml.tmp'],
   user,
 }))
-if (user.uid !== 0) attempt(() => letWebReadCerts('/app/certs'))
+attempt(() => copyCerts({ user }))
 process.exit(0)

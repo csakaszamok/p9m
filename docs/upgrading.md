@@ -15,7 +15,7 @@ Nothing is to be done by hand: download the new `docker-compose.yml` (above), th
 
 - **The web service's container is read-only now** but for `data/`, `dynamic/` and `/tmp`, and has two capabilities instead of Docker's default set. If you mounted something of your own into `p9m` that it writes, it still can; anything else it wrote in its container is refused.
 - **It can run without root:** `WEB_USER=10001:10001` in `.env`, then `docker compose up -d` ([Security](security.md#the-web-service)). It becomes the default in the next release, so try it now; `WEB_USER=0:0` goes back.
-- **A new one-shot service, `p9m-web-data`,** gives the web its files before each start. If `docker compose up -d` says it `didn't complete successfully`, `docker compose logs p9m-web-data` says why (a `WEB_USER` it does not know).
+- **A new one-shot service, `p9m-web-data`,** gives the web its files before each start, without root also a copy of the certificate in `certs/` (in the new volume `p9m_certs`; `certs/` itself is not changed). If `docker compose up -d` says it `didn't complete successfully`, `docker compose logs p9m-web-data` says why (a `WEB_USER` it does not know).
 - **The sandboxes' folders** become `0750` with the group `10001` (they were `0700`). If your host has a group with that id and users in it, `check-host.sh` warns: they could read them.
 - **To roll back:** put back the previous `docker-compose.yml`, then `docker compose up -d`. That release runs the web as root, which reads and writes the files whoever they belong to; `WEB_USER` in `.env` has no effect there.
 

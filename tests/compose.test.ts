@@ -187,6 +187,12 @@ describe('docker-compose.yml', () => {
       expect(ex.volumes).toContain('p9m_web:/run/p9m-web:ro')
       expect(Object.keys((compose as unknown as { volumes: Record<string, unknown> }).volumes)).toContain('p9m_web')
     })
+    it("the web's copy of the TLS files: no service but the web (read-only) and the one-shot mounts it; nobody writes certs/", () => {
+      expect(mounting('p9m_certs:')).toEqual(['p9m', 'p9m-web-data'])
+      expect(web.volumes).toContain('p9m_certs:/run/p9m-certs:ro')
+      expect(Object.keys((compose as unknown as { volumes: Record<string, unknown> }).volumes)).toContain('p9m_certs')
+      expect(Object.values(services).flatMap(s => s.volumes ?? []).filter(v => v.startsWith('./certs') && !v.endsWith(':ro'))).toEqual([])
+    })
     it('the web, root or not: a read-only root with /tmp, all capabilities dropped but two, no new privileges', () => {
       expect(web.user).toBe('${WEB_USER:-0:0}')
       expect([web.read_only, web.tmpfs]).toEqual([true, ['/tmp']])
@@ -199,7 +205,7 @@ describe('docker-compose.yml', () => {
       const once = services['p9m-web-data']
       expect(once.image).toBe(web.image)
       expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/webDataRun.ts'])
-      expect(once.volumes).toEqual(['./data:/app/data', './data/executor:/app/data/executor:ro', './dynamic:/app/traefik-dynamic', './certs:/app/certs', 'p9m_web:/run/p9m-web'])
+      expect(once.volumes).toEqual(['./data:/app/data', './data/executor:/app/data/executor:ro', './dynamic:/app/traefik-dynamic', 'p9m_web:/run/p9m-web', './certs:/app/certs:ro', 'p9m_certs:/run/p9m-certs'])
       expect(once.environment).toEqual({ WEB_USER: '${WEB_USER:-0:0}' })
       expect([once.network_mode, once.read_only, once.restart, once.user]).toEqual(['none', true, 'no', undefined])
       expect([once.cap_drop, once.cap_add]).toEqual([['ALL'], ['CHOWN', 'DAC_OVERRIDE', 'FOWNER']])

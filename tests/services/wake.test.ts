@@ -21,7 +21,10 @@ vi.mock('fs', async (orig) => {
     ...actual,
     existsSync: vi.fn((p: string) => p === '/opt/sandboxes/admin' || dirs.some(d => p === `/opt/sandboxes/admin/${d}/docker-compose.yml`) || (certs && (p === '/app/certs/tls.crt' || p === '/app/certs/tls.key'))),
     readdirSync: vi.fn(() => [...dirs, 'Bad..Name', 'other-thing']),
-    readFileSync: vi.fn(() => composeText)
+    readFileSync: vi.fn((p: string) => {
+      if (!certs && String(p).startsWith('/app/certs/')) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      return composeText
+    })
   }
   return { ...mocked, default: mocked }
 })

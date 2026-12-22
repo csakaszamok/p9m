@@ -119,6 +119,7 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     expect(start.env.WEB_USER).toMatch(/matrix\.shard > 2.*matrix\.shard < 3.*'10001:10001' \|\| '0:0'/)
     expect(start.run).toContain('WEB_USER=$WEB_USER')
     for (const f of ['services/webUser.ts', 'services/webData.ts', 'docker-compose.yml']) expect(runs(f), f).toEqual(['sysbox.yml break-in.sh', 'sysbox.yml egress.sh', 'sysbox.yml web-user.sh'])
+    for (const f of ['services/tlsConfig.ts', 'services/tcpCert.ts']) expect(runs(f), f).toEqual(['sysbox.yml egress.sh', 'sysbox.yml web-user.sh'])
   })
   it('starts nothing for a fork, and puts no value of the pull request into the shell text', () => {
     const wf = yaml.load(text('pr-e2e.yml')) as { jobs: { pick: { if: string; steps: Step[] } } }

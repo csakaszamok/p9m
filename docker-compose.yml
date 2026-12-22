@@ -37,6 +37,8 @@ services:
       - p9m_executor:/run/p9m-executor:ro
       # The admin scripts' way in, from p9m-executor: a socket only their routes pass (services/scriptSocket.ts)
       - p9m_web:/run/p9m-web
+      # The certificate in certs/ for a web without root (WEB_USER): p9m-web-data copies it, nobody else mounts it
+      - p9m_certs:/run/p9m-certs:ro
     environment:
       # NOTE: Do NOT set TOKEN here — the base image's global TOKEN gate would block the UI and sign-in.
       # Per-route auth is handled by ADMIN_TOKEN in services/auth.ts instead.
@@ -198,7 +200,8 @@ services:
       start_period: 5s
 
   # One-shot, on every up, before p9m: data/ (without data/executor), dynamic/ and the scripts' socket folder belong to
-  # WEB_USER, and it can read certs/ (services/webData.ts). Changes only what is not so yet, both ways
+  # WEB_USER, only what is not so yet, both ways. Without root the web may not be able to read certs/: it gets a copy of
+  # the certificate, certs/ stays as the admin made it (services/webData.ts)
   p9m-web-data:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.23.9}
     entrypoint: ["node_modules/.bin/tsx", "services/webDataRun.ts"]
@@ -207,8 +210,9 @@ services:
       # Never the executor's files, whatever the web puts in data/
       - ./data/executor:/app/data/executor:ro
       - ./dynamic:/app/traefik-dynamic
-      - ./certs:/app/certs
       - p9m_web:/run/p9m-web
+      - ./certs:/app/certs:ro
+      - p9m_certs:/run/p9m-certs
     environment:
       WEB_USER: ${WEB_USER:-0:0}
     network_mode: none
@@ -544,6 +548,7 @@ volumes:
   docker_filter_executor:
   p9m_executor:
   p9m_web:
+  p9m_certs:
 
 networks:
   traefik-net:

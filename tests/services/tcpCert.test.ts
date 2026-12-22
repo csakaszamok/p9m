@@ -25,7 +25,7 @@ describe('tcpTlsCredentials', () => {
     const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       expect(tcpTlsCredentials({ certDir, dataDir, domain: 'lvh.me' }).source).toBe('generated')
-      expect(said.mock.calls.flat().join('\n')).toMatch(/tls\.key.*docker compose up -d/s)
+      expect(said.mock.calls.flat().join('\n')).toMatch(/tls\.key.*docker compose restart p9m/s)
     } finally { vi.restoreAllMocks() }
   })
 

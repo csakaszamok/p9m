@@ -1,20 +1,18 @@
 import { appsDomain } from './domains'
 import fs from 'fs'
 import forge from 'node-forge'
+import { tlsPair } from './tlsConfig'
 
 /** The certificate the TCP gateway serves: the copied-in one, or a self-signed *.<domain> kept in data/. */
 export function tcpTlsCredentials(opts: { certDir?: string; dataDir?: string; domain?: string } = {}): { key: string; cert: string; source: 'certs' | 'generated' } {
-  const certDir = opts.certDir ?? process.env.CERTS_DIR ?? '/app/certs'
   const dataDir = opts.dataDir ?? '/app/data'
   const domain = (opts.domain ?? appsDomain()).toLowerCase()
-  if (fs.existsSync(`${certDir}/tls.crt`) && fs.existsSync(`${certDir}/tls.key`)) {
-    try {
-      return { cert: fs.readFileSync(`${certDir}/tls.crt`, 'utf8'), key: fs.readFileSync(`${certDir}/tls.key`, 'utf8'), source: 'certs' }
-    } catch (err) {
-      // Renewed with a key only root reads, and the web is not root (WEB_USER): the rest of the web still starts
-      if (!['EACCES', 'EPERM'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err
-      console.error(`[tcp] certs/ has a certificate the web service may not read (${(err as Error).message}): the sandboxes' TCP and SSH addresses use a self-signed one until docker compose up -d makes it readable (docker compose logs p9m-web-data says what to do if it could not), then docker compose restart p9m`)
-    }
+  try {
+    const pair = tlsPair(opts.certDir)
+    if (pair) return { ...pair, source: 'certs' }
+  } catch (err) {
+    // Only as root (a file system that refuses root too): without root the web has stopped by now (server.ts)
+    console.error(`[tcp] certs/ has a certificate the web service cannot read (${err instanceof Error ? err.message : err}): the sandboxes' TCP and SSH addresses use a self-signed one. Make it readable, then docker compose restart p9m`)
   }
   const certPath = `${dataDir}/tcp-tls.crt`, keyPath = `${dataDir}/tcp-tls.key`
   if (!fs.existsSync(certPath) || !fs.existsSync(keyPath)) {
