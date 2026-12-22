@@ -4,7 +4,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
-Upgrading: download this release's `docker-compose.yml` (it adds the `p9m-executor` service), then `docker compose pull && docker compose up -d`; read [Upgrading](docs/upgrading.md#to-0240-the-executor-the-web-service-without-docker) first. The old `docker-compose.yml` still works for 0.24.x, with a warning.
+Upgrading: download this release's `docker-compose.yml` (it adds the `p9m-executor` service), then `docker compose pull && docker compose up -d`; read [Upgrading](docs/upgrading.md#to-0240-the-executor-the-web-service-without-docker) first. The old `docker-compose.yml` still works for 0.24.x, with a warning; 0.25.0 does not start with it.
 
 ### Security
 
@@ -14,6 +14,7 @@ Upgrading: download this release's `docker-compose.yml` (it adds the `p9m-execut
 
 ### Changed
 
+- **A `docker-compose.yml` from before 0.24.0 (without `p9m-executor`) is refused.** The web service no longer does the Docker work itself: with such a file it does not start, says in its log what to do, and changes nothing in `data/`. Download the new file before `docker compose up -d`: until it is there, the sandboxes run on but their apps cannot be reached. `GET /me` no longer has `server_warnings`. See [Upgrading](docs/upgrading.md#to-0250-the-web-service-with-fewer-rights).
 - **The executor's files are in `data/executor`**, copied there from `data/` by the one-shot `p9m-executor-data` before the executor starts (the originals stay, for a rollback; the executor never mounts `data/`). The backup settings go to `p9m-executor` only.
 - **The audit log has a `request` field**: the web request's id, in the executor's events for that request too.
 - **The admin scripts run in `p9m-executor`** (`docker compose exec p9m-executor node /app/scripts/…`): copy, export and restore from backups ask the web over a socket that takes only their routes. Copies and exports are written to `data/executor/copies` and `data/executor/exports`.

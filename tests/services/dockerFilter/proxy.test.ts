@@ -268,6 +268,12 @@ describe('docker filter: its sockets', () => {
     expect(await check(f.traefik, f.sablier)).toBe(0)
     expect(await check(f.traefik, sock('nobody'))).toBe(1)
     expect(await check()).toBe(1)
+    // The web's socket, which an old docker-compose.yml still asks about: this filter has none, and without its health
+    // Traefik, Sablier and the web (which says what to do) would not be started
+    const webs = '/run/docker-filter/p9m/docker.sock'
+    expect(await check(f.traefik, f.sablier, webs)).toBe(0)
+    expect(await check(sock('nobody'), webs)).toBe(1)
+    expect(await check(webs)).toBe(1)
     expect(docker.seen).toEqual([])
     expect(f.lines).toEqual([])
   })

@@ -600,7 +600,7 @@ if [ -f .env ]; then
     # 0.24.0: the executor is a container of its own; the web service holds no Docker access
     if [ -n "$(docker ps -q --filter label=com.docker.compose.service=p9m 2>/dev/null)" ]; then
       if [ -z "$(docker ps -q --filter label=com.docker.compose.service=p9m-executor 2>/dev/null)" ]; then
-        insecure "docker-compose.yml without p9m-executor: the web service holds Docker access" "download this release's docker-compose.yml, then docker compose up -d"
+        insecure "docker-compose.yml without p9m-executor: the web service holds Docker access, and Purgatorium 0.25.0 or later does not start with it" "download this release's docker-compose.yml, then docker compose up -d"
       else
         ok "the web service holds no Docker socket; only p9m-executor reaches docker-filter"
       fi
