@@ -20,7 +20,7 @@ bash check-host.sh dev.example.com
 
 On Windows, read [Docker Desktop](#windows-docker-desktop-and-the-qemu-runtime), or [Windows without KVM](windows-vm.md), first.
 
-Then, on a Linux host with Docker Engine, the compose plugin (Compose 2.17 or newer) and [sysbox](https://github.com/nestybox/sysbox) 0.7.0 or newer (without it no sandbox can be created, unless you use the [Kata runtime](#kata-containers-the-microvm-runtime) instead):
+Then, on a Linux host with Docker Engine, the compose plugin (Compose 2.17 or newer) and [sysbox](https://github.com/nestybox/sysbox) 0.7.0 or newer, better 0.7.2 ([why, and how to update](#update-sysbox); without sysbox no sandbox can be created, unless you use the [Kata runtime](#kata-containers-the-microvm-runtime) instead):
 
 ```bash
 mkdir p9m && cd p9m
@@ -90,6 +90,38 @@ A line for `/dev/kvm` means it works: with `DEFAULT_RUNTIME=auto` (the default) 
 Without KVM, Purgatorium says so at start, in its log and on the runtime picker, and no sandbox can be created on Docker Desktop: the privileged `dind` runtime, which ran there, was removed. Run Purgatorium in a Linux virtual machine instead: [Windows without KVM](windows-vm.md) makes one with Multipass and a ready file, step by step. In a VM of your own (VirtualBox, VMware, Hyper-V), install Docker Engine and sysbox and follow the Linux steps above. Sysbox needs no KVM.
 
 An `.env` that sets `ALLOWED_RUNTIMES` itself (`sysbox,dind` on earlier Windows installs) keeps it: replace `dind` with `qemu` (`ALLOWED_RUNTIMES=sysbox,qemu`) and run `docker compose up -d`. A sandbox made with `dind` earlier keeps running as it is, privileged, and gets no more updates (Purgatorium names it in its log at start): its inner Docker's data does not move to `qemu`. To move its work to a new sandbox, [export its app](export-app.md) or archive it: a backup or a copy of a `dind` sandbox can only be restored into itself, not as a new sandbox.
+
+## Update sysbox
+
+Purgatorium needs sysbox 0.7.0 or newer; **use 0.7.2**, the version its tests run on. It closes ways for root in a sandbox to write to what is mounted read-only into it ([GHSA-2m3j-rq9r-wgjr](https://github.com/nestybox/sysbox/security/advisories/GHSA-2m3j-rq9r-wgjr), [GHSA-j5mr-7rj2-7p5x](https://github.com/nestybox/sysbox/security/advisories/GHSA-j5mr-7rj2-7p5x)) and to get at files of the host through symbolic links ([GHSA-x9jv-fw95-9w3q](https://github.com/nestybox/sysbox/security/advisories/GHSA-x9jv-fw95-9w3q)). `sysbox-runc --version` says what a server has, and `check-host.sh` warns below 0.7.2.
+
+On a running server (x86_64, Ubuntu or Debian), in the `p9m` folder. sysbox can be replaced only while no container uses it, so **every sandbox and Purgatorium itself are down meanwhile**: plan a quarter of an hour (an estimate, not measured), and tell your users.
+
+First the package, while everything still runs. The second line must end with `OK`:
+
+```bash
+curl -fsSLO https://github.com/nestybox/sysbox/releases/download/v0.7.2/sysbox-ce_0.7.2.linux_amd64.deb
+echo "50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9  sysbox-ce_0.7.2.linux_amd64.deb" | sha256sum -c -
+```
+
+Then take Purgatorium and the sandboxes' containers down (their data stays):
+
+```bash
+docker compose down
+for p in $(docker ps -a --format '{{.Label "com.docker.compose.project"}}' | sort -u | grep '^p9m-'); do docker compose -p "$p" down; done
+docker ps
+```
+
+`docker ps` must list nothing now: stop what is left, as sysbox's installer may restart Docker and does not while containers run. Then the new sysbox in place of the old one, and Purgatorium again:
+
+```bash
+sudo apt-get remove -y sysbox-ce
+sudo apt-get install -y jq ./sysbox-ce_0.7.2.linux_amd64.deb
+sysbox-runc --version
+docker compose up -d
+```
+
+What comes back: Purgatorium by the last command. A sandbox wakes as from a [deep sleep](deep-sleep.md), at the next visit to one of its addresses or with **Start**; start those that must be up without a visit yourself. The containers in a sandbox start again only if they have a [restart policy](https://docs.docker.com/engine/containers/start-containers-automatically/). Other containers of yours that you stopped are yours to start.
 
 ## Kata Containers, the microVM runtime
 

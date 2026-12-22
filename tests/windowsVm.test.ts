@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import yaml from 'js-yaml'
 
@@ -44,6 +45,22 @@ describe('the cloud-init file', () => {
     for (const v of ['DOCKER_KEY_SHA256', 'SYSBOX_SHA256']) expect(pinned(v), v).toMatch(/^[0-9a-f]{64}$/)
   })
 
+  it('checks each download that has a checksum right after it', () => {
+    const lines = script.split('\n').map(l => l.trim())
+    const after = (start: string) => lines[lines.findIndex(l => l.startsWith(start)) + 1]
+    expect(after('download https://download.docker.com/')).toBe('checked /etc/apt/keyrings/docker.asc "$DOCKER_KEY_SHA256"')
+    expect(after('download "https://github.com/nestybox/')).toBe('checked "$deb" "$SYSBOX_SHA256"')
+    // The third is Purgatorium's own files, of its release; a new download has to be sorted in here
+    expect(lines.filter(l => /(^|do )download /.test(l))).toHaveLength(3)
+    expect(read('.github/workflows/sysbox.yml')).toContain(`SYSBOX_SHA256: ${pinned('SYSBOX_SHA256')}\n`)
+  })
+
+  // YAML turns CRLF into LF by itself, but the #cloud-config line and Git's checkout are raw bytes
+  it('has no CR in it', () => {
+    expect(fs.readFileSync(path.join(root, 'scripts/windows-vm/cloud-init.yaml')).includes(13)).toBe(false)
+    expect(read('.gitattributes')).toContain('scripts/windows-vm/cloud-init.yaml text eol=lf\n')
+  })
+
   it('takes only files the release has, and holds no secret', () => {
     const files = /for f in ([^;]+); do download/.exec(script)![1].split(' ')
     for (const f of files) expect(release, f).toMatch(new RegExp(`cp .*\\b${f.replace('.', '\\.')}|> dist/${f.replace('.', '\\.')}`))
@@ -51,7 +68,75 @@ describe('the cloud-init file', () => {
   })
 })
 
+// The script itself, its paths moved to a folder of the test and the programs that change the machine replaced by stubs
+describe.skipIf(process.platform === 'win32')('the setup script, run', () => {
+  const run = (stubs: Record<string, string> = {}, before: (dir: string) => void = () => {}) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-vm-'))
+    try {
+      for (const d of ['bin', 'etc/apt/keyrings', 'etc/apt/sources.list.d', 'home/ubuntu']) fs.mkdirSync(path.join(dir, d), { recursive: true })
+      fs.writeFileSync(path.join(dir, 'etc/os-release'), 'VERSION_CODENAME=noble\n')
+      const all: Record<string, string> = {
+        'apt-get': '', 'apt-mark': '', usermod: '', chown: '', systemctl: '', docker: '', sleep: '', sha256sum: 'cat >/dev/null',
+        dpkg: '[ "$1" != --print-architecture ] || echo amd64',
+        install: 'for a; do :; done; mkdir -p "$a"',
+        curl: 'while [ $# -gt 0 ]; do [ "$1" != -o ] || echo file > "$2"; shift; done',
+        ...stubs,
+      }
+      for (const [name, body] of Object.entries(all)) {
+        fs.writeFileSync(path.join(dir, 'bin', name), `#!/bin/bash\necho "${name} $*" >> "${dir}/calls"\n${body.replaceAll('DIR', dir)}\n`, { mode: 0o755 })
+      }
+      before(dir)
+      const moved = script.replace(/(^|[ =(])\/(etc|home)\//gm, `$1${dir}/$2/`)
+      const r = spawnSync('bash', ['-c', moved], { encoding: 'utf8', env: { PATH: `${dir}/bin:${process.env.PATH}` } })
+      const p9m = path.join(dir, 'home/ubuntu/p9m')
+      return { status: r.status, out: r.stdout.trim(), err: r.stderr.trim(), calls: fs.readFileSync(path.join(dir, 'calls'), 'utf8'), files: fs.existsSync(p9m) ? fs.readdirSync(p9m).sort() : [] }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  }
+
+  it('ends with done, the files there and Docker held', () => {
+    const r = run()
+    expect(r).toMatchObject({ status: 0, files: ['check-host.sh', 'docker-compose.override.yml', 'docker-compose.yml', 'setup.sh'] })
+    expect(r.out.endsWith('p9m VM setup: done')).toBe(true)
+    expect(r.calls).toContain('apt-mark hold docker-ce docker-ce-cli containerd.io docker-compose-plugin')
+    expect(r.calls).toContain('--runtime=sysbox-runc')
+  })
+
+  it.each([
+    ['a download', { curl: 'exit 22' }, 'curl'],
+    ['a wrong checksum', { sha256sum: 'exit 1' }, 'checksum'],
+    ['an install', { 'apt-get': '[[ "$*" != *docker-ce* ]]' }, 'apt-get -q install -y docker-ce='],
+    ['the test container', { docker: '[ "$1" != run ]' }, 'test container'],
+  ])('%s that fails: FAILED, why, and no done', (_what, stubs, why) => {
+    const r = run(stubs)
+    expect(r.status).not.toBe(0)
+    expect(r.err).toContain('p9m VM setup: FAILED')
+    expect(r.err).toContain(why)
+    expect(r.out).not.toContain('p9m VM setup: done')
+    expect(r.files).toEqual([])
+  })
+
+  it('waits for a lock another program holds, but not over another failure', () => {
+    const locked = run({ 'apt-get': 'n=$(cat DIR/n 2>/dev/null || echo 0); echo $((n + 1)) > DIR/n; [ "$n" -ge 2 ] || { echo "E: Could not get lock /var/lib/apt/lists/lock" >&2; exit 100; }' })
+    expect(locked.status).toBe(0)
+    expect(locked.calls.match(/^sleep 10$/gm)).toHaveLength(2)
+    expect(run({ 'apt-get': 'echo "E: no such package" >&2; exit 100' }).calls).not.toContain('sleep')
+  })
+
+  it('leaves the files of a Purgatorium that is set up', () => {
+    const r = run({}, dir => { fs.mkdirSync(path.join(dir, 'home/ubuntu/p9m')); fs.writeFileSync(path.join(dir, 'home/ubuntu/p9m/.env'), '') })
+    expect(r).toMatchObject({ status: 0, files: ['.env'] })
+  })
+})
+
 describe('docs/windows-vm.md', () => {
+  it('updates sysbox to the pinned version, as the install page does', () => {
+    for (const doc of [page, read('docs/install.md')]) {
+      expect(doc).toContain(`/v${pinned('SYSBOX_VERSION')}/sysbox-ce_${pinned('SYSBOX_VERSION')}.linux_amd64.deb\n`)
+      expect(doc).toContain(`echo "${pinned('SYSBOX_SHA256')}  sysbox-ce_`)
+    }
+    expect(read('check-host.sh')).toContain(`version_ge "$sysbox_version" ${pinned('SYSBOX_VERSION')};`)
+  })
+
   it('downloads the file the release attaches, and gives that one to the VM', () => {
     expect(release).toContain('cp scripts/windows-vm/cloud-init.yaml dist/windows-vm-cloud-init.yaml')
     expect(page).toMatch(/curl\.exe -fsSLO \S+\/windows-vm-cloud-init\.yaml\n/)

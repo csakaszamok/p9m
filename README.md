@@ -45,6 +45,7 @@ With Docker Desktop on Windows where KVM works (WSL 2 with nested virtualization
 mkdir p9m && cd p9m
 curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.0/docker-compose.yml
 curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.0/setup.sh | bash   # prints the admin password
+sed -i 's/^ADMIN_LOGIN=.*/ADMIN_LOGIN=on/' .env   # its sign-in is off by default, for servers
 docker compose up -d
 ```
 

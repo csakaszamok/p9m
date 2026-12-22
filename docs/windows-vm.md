@@ -11,7 +11,7 @@ It is for one person's own work on their own PC. Where Docker Desktop has KVM, u
 - **Windows 10 (1809 or newer) or 11, on x86_64:** Home, Pro or Enterprise.
 - **An administrator's password**, to install Multipass (and to turn a Windows feature on, if it is off).
 - **Virtualization turned on in the firmware** (BIOS or UEFI: Intel VT-x or AMD-V). Without it no VM starts: see [below](#virtualization-is-off).
-- **Memory:** 16 GB in the PC; the VM takes 8 GB of it.
+- **Memory:** 16 GB in the PC; the VM takes 8 GB of it. Docker Desktop has a VM of its own beside it, which can take as much again: with 16 GB, quit Docker Desktop while you use this one.
 - **Disk:** up to 60 GB for the VM.
 - **Ports 80 and 443 free on the PC.** A Purgatorium on Docker Desktop holds them: stop it first (`docker compose down` in its folder).
 
@@ -30,7 +30,11 @@ Enable-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform
 
 ## Make the VM
 
-Install Multipass with the installer from [its site](https://canonical.com/multipass/install). Everything from here on is in an ordinary PowerShell window, one block at a time.
+Install Multipass with the installer from [its site](https://canonical.com/multipass/install), version 1.17 or newer. Then open a **new** PowerShell window (one from before does not know the `multipass` command yet), an ordinary one, not as administrator. Everything from here on goes there, one block at a time:
+
+```powershell
+multipass version
+```
 
 Download the cloud-init file, and read it if you like:
 
@@ -68,7 +72,7 @@ The password works only with `ADMIN_LOGIN=on`. That is off by default, for serve
 multipass exec p9m -d /home/ubuntu/p9m -- sed -i 's/^ADMIN_LOGIN=.*/ADMIN_LOGIN=on/' .env
 ```
 
-Start it, then check the VM (lines marked ✘ must be fixed; the warnings about the domain and the size of the VM are expected here):
+Start it, then check the VM (lines marked ✘ must be fixed; ⚠ and **!** are worth reading, but those about the domain, the size of the VM, backups that are off and `ADMIN_LOGIN` being on are expected here):
 
 ```powershell
 multipass exec p9m -d /home/ubuntu/p9m -- docker compose up -d
@@ -102,7 +106,7 @@ multipass exec p9m -- bash -c 'cat /home/ubuntu/p9m-vm.pub >> /home/ubuntu/.ssh/
 ```powershell
 multipass start p9m
 $vm = (multipass info p9m --format json | Out-String | ConvertFrom-Json).info.p9m.ipv4[0]
-ssh -N -i "$HOME\.ssh\p9m-vm" -o HostKeyAlias=p9m-vm -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 127.0.0.1:80:127.0.0.1:80 -L 127.0.0.1:443:127.0.0.1:443 "ubuntu@$vm"
+ssh -N -i "$HOME\.ssh\p9m-vm" -o IdentitiesOnly=yes -o HostKeyAlias=p9m-vm -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 127.0.0.1:80:127.0.0.1:80 -L 127.0.0.1:443:127.0.0.1:443 "ubuntu@$vm"
 ```
 
 Now open **http://p9m.lvh.me**, sign in as administrator with the password, and make a sandbox. The first one takes a few minutes, while its images are pulled. Its apps open at their own `http://<name>-….lvh.me` addresses.
@@ -121,13 +125,46 @@ Purgatorium: open a shell in the VM, then run in `~/p9m` the commands of [Upgrad
 multipass shell p9m
 ```
 
-Ubuntu and Docker, in the same shell now and then (Docker's update restarts the containers):
+Ubuntu, in the same shell now and then. It leaves Docker and sysbox as they are:
 
 ```bash
 sudo apt-get update && sudo apt-get upgrade
 ```
 
-sysbox is not updated by that: take a newer one from [its releases](https://github.com/nestybox/sysbox/releases) by hand. The cloud-init file works at the VM's first boot only: a newer one changes nothing in a VM you have.
+Docker, when you choose to: its update stops every container, and the running sandboxes with them.
+
+```bash
+sudo apt-get install --only-upgrade --allow-change-held-packages docker-ce docker-ce-cli containerd.io docker-compose-plugin
+sudo apt-mark hold docker-ce docker-ce-cli containerd.io docker-compose-plugin
+```
+
+sysbox, when a newer one is recommended in [Install](install.md#update-sysbox) (the version below is the one a new VM gets). In `~/p9m`; every sandbox is down meanwhile, and wakes at its next visit.
+
+First the package, while everything still runs. The second line must end with `OK`:
+
+```bash
+curl -fsSLO https://github.com/nestybox/sysbox/releases/download/v0.7.2/sysbox-ce_0.7.2.linux_amd64.deb
+echo "50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9  sysbox-ce_0.7.2.linux_amd64.deb" | sha256sum -c -
+```
+
+Then take Purgatorium and the sandboxes' containers down (their data stays):
+
+```bash
+docker compose down
+for p in $(docker ps -a --format '{{.Label "com.docker.compose.project"}}' | sort -u | grep '^p9m-'); do docker compose -p "$p" down; done
+docker ps
+```
+
+`docker ps` must list nothing now: stop what is left, as sysbox's installer may restart Docker and does not while containers run. Then the new sysbox in place of the old one, and Purgatorium again:
+
+```bash
+sudo apt-get remove -y sysbox-ce
+sudo apt-get install -y jq ./sysbox-ce_0.7.2.linux_amd64.deb
+sysbox-runc --version
+docker compose up -d
+```
+
+The cloud-init file works at the VM's first boot only: a newer one changes nothing in a VM you have.
 
 ## Stop it, remove it
 
@@ -166,6 +203,7 @@ The [egress firewall](egress.md) works as on a server: a sandbox reaches your PC
 ## When something fails
 
 - **`multipass launch` says it timed out:** the VM may still be working. Run the two commands under *Did everything in it work?* again.
+- **The log ends with neither `done` nor `FAILED`:** it is still at work, or stuck. Look again after some minutes. If the same line is still the last one after half an hour, restart the VM (`multipass restart p9m`) and run the steps again with the second command below.
 - **The log ends with `FAILED`:** the line names the command, the lines above it say why; most often a download did not get through. The whole log, and the same steps once more (what is done already is left):
 
     ```powershell
