@@ -8,7 +8,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 - **A link to a project's `.p9m` folder is for the sandbox it was made for only.** The link of `/p9m:init` and `project_dir_link` held only the sandbox's name: when that sandbox was deleted and another user made one of the same name within the link's few minutes, the old link gave the new sandbox's Docker keys. It now answers `410` then, before any key is read. So does an approval, also the Claude desktop app's, whose sandbox was deleted before the confirmation code was typed in.
 - **A sandbox in deep sleep is its owner's, also with a `$` in their address.** It was listed with each `$` doubled: its owner was refused it until it woke, and a user whose address has `$$` in that place could reach it, its Docker keys too.
-- **A new sandbox is never taken for the deleted one's owner's.** Two addresses that differ only in a character like `+` (`ann+x@…`, `ann_x@…`) share a folder: when one deleted a sandbox and the other made one of the same name, its private apps let in the first one, not the second, until `p9m` was restarted. Since 0.24.0.
+- **A new sandbox is never taken for the deleted one's owner's.** Two addresses that differ only in a character like `+` (`ann+x@…`, `ann_x@…`) share a folder: when one deleted a sandbox and the other made one of the same name, its private apps let in the first one, not the second, until `p9m` was restarted. A new sandbox of a deleted one's name also no longer starts with the old one's app levels (`public`, invited people): its apps are closed until its own labels are read. Since 0.24.0.
 
 ### Changed
 

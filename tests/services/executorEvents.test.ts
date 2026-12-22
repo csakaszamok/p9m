@@ -17,9 +17,12 @@ const { primeRun, removeDynamicConfig } = await import('../../services/sleepSess
 const { lockWatch } = await import('../../services/lockWatch')
 const { forget: forgetSeen } = await import('../../services/egress/seen')
 const { forgetSandbox } = await import('../../services/tokens')
-const { listSandboxDirs, ownerDirName, ownerOfSandbox } = await import('../../services/sandboxPaths')
+const { forgetSandboxDir, listSandboxDirs, ownerDirName, ownerOfSandbox } = await import('../../services/sandboxPaths')
 const { accessOfHost } = await import('../../services/appAccess/hosts')
 const { rebuildAccessIndex } = await import('../../services/appAccess/traefik')
+const { lastSeen, rememberLastSeen, _resetLastSeen } = await import('../../services/lastSeen')
+const { setExecutorForTests } = await import('../../services/executor')
+const { readOps } = await import('../../services/executor/inProcess/reads')
 const { createInProcessExecutor } = await import('../../services/executor/inProcess')
 const { quietForHold, holdQuietEnded, quietHolds } = await import('../../services/wake')
 import type { DrainAnswer, Envelope } from '../../services/executor/events'
@@ -163,6 +166,56 @@ describe('whose sandbox it is, after a removal', () => {
       expect(ownerOfSandbox('p9m-o1')).toBe('ann_x@x.test')
       expect(await ownersOf()).toEqual(['ann_x@x.test', 'ann_x@x.test'])
     } finally { vi.unstubAllEnvs(); fs.rmSync(boxes, { recursive: true, force: true }) }
+  })
+})
+
+describe('the levels of its apps, after a removal', () => {
+  let boxes = '', pending = true
+  const dir = () => path.join(boxes, ownerDirName('ann@x.test'), 'p9m-l1')
+  const make = () => {
+    fs.mkdirSync(dir(), { recursive: true })
+    fs.writeFileSync(path.join(dir(), 'docker-compose.yml'), createdCompose('p9m-l1', 'ann@x.test', '2026-12-22T10:00:00.000Z'))
+    forgetSandboxDir('p9m-l1')
+  }
+  const written = () => { try { return JSON.parse(fs.readFileSync(path.join(dir(), 'access.json'), 'utf8')) as unknown } catch { return null } }
+  const level = async () => (await accessOfHost('l1-web.apps.test'))?.access
+  const exec = createInProcessExecutor({ 'sandbox.removalDone': (async () => ({})) as never, 'sandbox.removalPending': (async () => ({ pending })) as never, 'sandbox.state': (async () => null) as never, 'sandbox.remember': readOps['sandbox.remember'] })
+  const PUBLIC = { 'l1-web': 'public' }
+  beforeEach(async () => {
+    boxes = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-events-'))
+    pending = true
+    vi.stubEnv('SANDBOXES_DIR', boxes)
+    vi.stubEnv('APPS_DOMAIN', 'apps.test')
+    _resetLastSeen()
+    setExecutorForTests(exec)
+    make()
+    rememberLastSeen(dir(), 'access', PUBLIC)
+    rememberLastSeen(dir(), 'allow', { 'l1-api': ['bob@x.test'] })
+    await vi.waitFor(() => expect(written()).toEqual(PUBLIC))
+    rebuildAccessIndex()
+    expect(await level()).toBe('public')
+  })
+  afterEach(() => { setExecutorForTests(null); _resetLastSeen(); vi.unstubAllEnvs(); fs.rmSync(boxes, { recursive: true, force: true }); forgetSandboxDir() })
+
+  it('a new one of its name in the same folder is closed until its own labels are read, and what they say is written, also when it is the same', async () => {
+    fs.rmSync(dir(), { recursive: true })
+    await applyEvent(ev('sandbox.removed', 'p9m-l1', 'l-old', { deletionId: 'l1' }), exec)
+    make()
+    rebuildAccessIndex()
+    expect(await level()).toBe('owner')
+    expect(lastSeen(dir(), 'allow')).toBeNull()
+    rememberLastSeen(dir(), 'access', PUBLIC)
+    await vi.waitFor(() => expect(written()).toEqual(PUBLIC))
+    rebuildAccessIndex()
+    expect(await level()).toBe('public')
+  })
+  it('a removal that comes again when the new one is there leaves what is known of the new one', async () => {
+    pending = false
+    knowIncarnation('p9m-l1', 'l-new')
+    await applyEvent(ev('sandbox.removed', 'p9m-l1', 'l-old', { deletionId: 'l2' }), exec)
+    fs.rmSync(path.join(dir(), 'access.json')) // from memory, not from the file
+    rebuildAccessIndex()
+    expect(await level()).toBe('public')
   })
 })
 
