@@ -10,7 +10,7 @@ services:
     # The released image: it carries the templates, runtimes and the files p9m-init installs.
     # To work on the code, add docker-compose.dev.yml (COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml,
     # and COMPOSE_PATH_SEPARATOR=: on Windows, in .env).
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.24.2}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.25.0}
     ports:
       # Direct plain-HTTP API port (scripts, local dev): on this machine only. P9M_API_BIND=0.0.0.0 opens it
       # to every network, without TLS; everyone else goes through Traefik (PUBLIC_URL)
@@ -203,7 +203,7 @@ services:
   # WEB_USER, only what is not so yet, both ways. Without root the web may not be able to read certs/: it gets a copy of
   # the certificate, certs/ stays as the admin made it (services/webData.ts)
   p9m-web-data:
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.24.2}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.25.0}
     entrypoint: ["node_modules/.bin/tsx", "services/webDataRun.ts"]
     volumes:
       - ./data:/app/data
@@ -232,7 +232,7 @@ services:
   # the first start of 0.24.0, and again when an older version wrote them after a rollback (services/executor/data.ts).
   # The executor never mounts data/, which holds the web's secrets
   p9m-executor-data:
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.24.2}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.25.0}
     entrypoint: ["node_modules/.bin/tsx", "services/executor/moveData.ts"]
     volumes:
       - ./data:/app/legacy-data:ro
@@ -249,7 +249,7 @@ services:
     logging: *logging
 
   p9m-executor:
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.24.2}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.25.0}
     entrypoint: ["node_modules/.bin/tsx", "services/executor/run.ts"]
     volumes:
       # Docker through docker-filter, which checks every call (services/dockerFilter/p9mRules.ts)
@@ -340,7 +340,7 @@ services:
   # One-shot, on every up: copies this release's Sablier themes and Traefik plugin, registry config and
   # dynamic/errors.yml from the image, so they always match it (no files from a checkout).
   p9m-init:
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.24.2}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.25.0}
     entrypoint: ["sh", "/app/assets/install-assets.sh"]
     volumes:
       - sablier_themes:/out/sablier-themes
@@ -388,7 +388,7 @@ services:
   # (services/dockerFilter/rules.ts); what Purgatorium asks Docker to create is read first: no privileged container, no
   # host folder but the listed ones, nothing done to containers that are not its own (p9mRules.ts; docs/security.md).
   docker-filter:
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.24.2}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.25.0}
     entrypoint: ["node_modules/.bin/tsx", "services/dockerFilter/main.ts"]
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

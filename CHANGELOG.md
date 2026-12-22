@@ -4,6 +4,8 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-22
+
 Upgrading from 0.24: read [Upgrading](docs/upgrading.md#to-0250-the-web-service-with-fewer-rights) first, above all with a runtime of your own, a `backup/storage.env` with unusual names, or a host folder with Purgatorium's own files mounted into a sandbox. Coming from 0.23.9 or older: read 0.24.0's note too.
 
 ### Security
