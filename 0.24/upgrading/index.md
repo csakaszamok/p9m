@@ -1,0 +1,139 @@
+# Upgrading
+
+To this version, in the install directory (for another, change `v0.23.9`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
+
+```
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.23.9/docker-compose.yml
+docker compose pull && docker compose up -d
+```
+
+If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in the [changelog](https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md).
+
+## To 0.24.0: the executor, the web service without Docker
+
+Purgatorium's Docker work moves out of the web service (`p9m`) into a new service, `p9m-executor`, which the web reaches through a socket only: the web service holds no Docker access any more and mounts the sandboxes' folders read-only ([Security](https://csakaszamok.github.io/p9m/0.24/security/#the-executor)).
+
+- **The new `docker-compose.yml`** (the download above) adds `p9m-executor` and the volumes `p9m_executor` and `docker_filter_executor`, and drops `docker_filter_p9m`. `docker compose up -d` recreates `p9m`, `docker-filter` and the services that wait for it (Traefik, Sablier, the registry). Running sandboxes keep running.
+- **The settings stay in `.env`**; the compose file gives each service the ones it uses: the backup settings and `DOCKER_RULES` go to `p9m-executor` only, the sign-in secrets to `p9m` only ([Configuration](https://csakaszamok.github.io/p9m/0.24/configuration/#which-service-gets-which)).
+- **The admin scripts** (`clone-sandbox.mjs`, `restore-backups.mjs`, `export-app.mjs`, `export-compose.mjs`) run in `p9m-executor`: `docker compose exec p9m-executor node /app/scripts/…`. They reach the web on a socket in the new `p9m_web` volume, so `p9m` must be running; in `p9m` they no longer work (no Docker there). `verify-audit.mjs` still runs in `p9m` for the web's log, and in `p9m-executor` for its own (`/app/data/executor/audit`).
+- **`data/executor`** (create it with `mkdir -p data/executor` if `setup.sh` did not) holds the executor's files. Before it starts, a one-shot service, `p9m-executor-data` (it alone reads `data/`, read-only, with no network), copies `backup-repositories.json`, `backups-deleted.json`, `backup-upkeep.json`, `disk-usage.json` and `registry-gc.json` there from `data/`, and keeps the originals: after a rollback the old version sees the backup state as it was at the upgrade, and an upgrade again copies what it wrote meanwhile. A file there it cannot read stops the start (`docker compose logs p9m-executor-data` names it): fix its owner or mode, then `docker compose up -d`. Folders made by the scripts in `data/copies` and `data/exports` move by hand: `mv data/copies data/exports data/executor/`.
+- **The old `docker-compose.yml` still works** with 0.24.x, as before, but with a warning in the log every hour, on every admin page, and in `check-host.sh`; the next release refuses to start with it.
+- **To roll back:** put back the previous release's `docker-compose.yml`, set `P9M_VERSION` to it, then `docker compose up -d`. The `p9m-executor` container is left over until `docker compose up -d --remove-orphans`.
+
+## To 0.23.4: the gateway image `p9m-egress:0.3.0`
+
+From 0.23.3 nothing is to be done. The gateways' image is now `ghcr.io/csakaszamok/p9m-egress:0.3.0`: it lets ping out to the addresses an admin allowed ping to ([Ping](https://csakaszamok.github.io/p9m/0.24/egress/#ping-the-admin)), and so forwards packets: it turns forwarding on itself for its two network devices once its rules are in (`net.ipv4.ip_forward` stays `0`); what else it lets through is the same, and with no ping entry it forwards nothing. At Purgatorium's first start every sandbox's gateway is made anew once on it (pulled once): its open outgoing connections drop; the sandboxes themselves are not made anew, and a running one runs on. A sleeping sandbox's gateway is made anew stopped; a deep-sleeping one only gets its compose file rewritten. A held sandbox is moved at the next start, a locked one once it is unlocked; one of them started before that gets its gateway on the new image at that start. From 0.23.2 or before: read 0.23.3's note too.
+
+## To 0.23.3: the gateway image `p9m-egress:0.2.0`
+
+From 0.23.2 nothing is to be done. The gateways' image is now `ghcr.io/csakaszamok/p9m-egress:0.2.0`: it notes what its rules drop (ping, UDP other than DNS, other protocols), which a sandbox's **Outgoing** tab now lists ([Outgoing traffic](https://csakaszamok.github.io/p9m/0.24/egress/#allowing-an-address-the-owner)); what it lets through is the same. At Purgatorium's first start every sandbox's gateway is made anew once on it (pulled once): its open outgoing connections drop; the sandboxes themselves are not made anew, and a running one runs on. A sleeping sandbox's gateway is made anew stopped; a deep-sleeping one only gets its compose file rewritten. A held sandbox is moved at the next start, a locked one once it is unlocked; one of them started before that gets its gateway on the new image at that start. Until its gateway is on the new image, a sandbox's tab lists nothing dropped. Its Envoy configuration is written anew at the same time: an open connection is listed under where the sandbox talked to when it connects, not when it closes. From 0.23.0 or 0.23.1: read 0.23.2's note too.
+
+## To 0.23.2: the gateway image `p9m-egress:0.1.0`
+
+From 0.23.0 or 0.23.1 nothing is to be done. The gateways' image goes by a version of its own from now on: it is `ghcr.io/csakaszamok/p9m-egress:0.1.0` (the same gateway as `1.0.0`, which stays published for 0.23.0 and 0.23.1). At Purgatorium's first start every sandbox's gateway is made anew once on it (pulled once): its open outgoing connections drop; the sandboxes themselves are not made anew, and a running one runs on. A sleeping sandbox's gateway is made anew stopped; a deep-sleeping one only gets its compose file rewritten. A held sandbox is moved at the next start, a locked one once it is unlocked; one of them started before that gets its gateway on the new image at that start.
+
+## To 0.23.0: outgoing traffic through a gateway
+
+**Read this before you upgrade.** From 0.23.0 everything a sandbox sends out goes through a gateway beside it, and is let out only as its rules say ([Outgoing traffic](https://csakaszamok.github.io/p9m/0.24/egress/index.md)).
+
+- **Docker Engine 25.0 or newer is required: update Docker first, or the firewall stays off (a warning says so).** On an older engine Purgatorium starts without it: no sandbox gets a gateway and nothing is moved, and the warning in its log at each start names the version it found.
+
+- **Every sandbox is made anew once**, at Purgatorium's first start of 0.23.0, as earlier network changes were: running programs stop and a running sandbox starts again at once (the containers in it start again only if they have a restart policy), a sleeping one stays asleep, a deep-sleeping one only gets its files rewritten. Volumes and files are kept. **Each sandbox now takes its own `/28` from `SANDBOX_SUBNET_POOL`** (default `10.213.0.0/16`; until now only Kata sandboxes did): that range must not overlap Docker's address pools (`default-address-pools`, `10.64.0.0/12` as the install guide sets them), which `check-host.sh` checks. A sandbox whose image is older than foxglove 0.15.0 moves to its runtime's foxglove 0.15.0 image (`ghcr.io/csakaszamok/foxglove:0.15.0-sysbox`, `-sysbox-vm`, `-kata`, `-qemu`), which takes its route from the gateway. If it fails, the sandbox is put back as it was, and it is tried again at the next start.
+
+- **Existing sandboxes go to monitor mode, with private addresses open:** what works today goes on working, but for the never list, UDP other than DNS, and ping. Their **Outgoing** tab shows where each talks to; switching one to block mode ends the open private addresses.
+
+- **New sandboxes start in block mode:** only the base list gets out until the owner allows more. The admin can change the mode for new sandboxes on **Settings → Outgoing traffic**.
+
+- **UDP (other than DNS) and ping stop working** in every sandbox behind a gateway. For a sandbox that needs them, an admin opens its **Outgoing** tab and clicks **Firewall off**: nothing it sends out is then filtered (its containers are made anew once more). **Firewall on** brings it back.
+
+- **To keep everything as it was**, set `EGRESS_FIREWALL=off` in `.env` before the upgrade: no sandbox gets a gateway. Set later, at the next start every gateway is taken out again (the rules are kept for when it is turned back on).
+
+- **What the upgrade leaves out:** a sandbox on a custom runtime (unless its compose file has a gateway), one left from the removed `dind` runtime, and one whose image cannot move to foxglove 0.15.0 on this host get no gateway; their panel says they are not filtered, and everything they send gets out. A held sandbox (a backup or a copy under way) is moved at the next start, a locked one once it is unlocked, one being created or deleted at the next start.
+
+- **Every gateway's configuration is written again at each start** of Purgatorium; a gateway whose configuration changed is restarted, which cuts its open connections.
+
+- **The new `docker-compose.yml` is needed.** It adds the network `egress-net` and three settings. With the old file Purgatorium works as before, without the firewall, and says so in its log at each start. If you edit your own `docker-compose.yml`, add these lines to the `p9m` service's existing `environment:`:
+
+  ```
+        EGRESS_FIREWALL: ${EGRESS_FIREWALL:-on}
+        EGRESS_NET: ${EGRESS_NET:-10.214}
+        HOST_ADDRESSES: ${HOST_ADDRESSES:-}
+  ```
+
+  and these under its existing `networks:`, beside the ones it has (`default`, `traefik-net`, `sablier-net` stay):
+
+  ```
+        egress-net:
+          ipv4_address: ${EGRESS_NET:-10.214}.0.2
+  ```
+
+  and to the file's `networks`:
+
+  ```
+    egress-net:
+      name: egress-net
+      ipam:
+        config:
+          - subnet: ${EGRESS_NET:-10.214}.0.0/16
+            gateway: ${EGRESS_NET:-10.214}.0.1
+  ```
+
+- **Set `HOST_ADDRESSES`**: the host's own addresses, which only an admin lets a sandbox reach. Purgatorium learns them only from this setting: without it, an owner can allow the host's public address like any other. `bash setup.sh` in the install directory fills it in from the host's interfaces (it keeps every value you set); add a public address that no interface has (behind NAT) by hand. While it is empty, Purgatorium warns at each start.
+
+- **Run `./check-host.sh`** in the install directory before and after: the gateways need Docker Engine 25.0 or newer; it checks that `egress-net`'s range (`EGRESS_NET`, default `10.214.0.0/16`) is free on this host, that the host can make the sandboxes' `macvlan` networks, and `HOST_ADDRESSES`. If `10.214` is taken (a VPN, a LAN), set `EGRESS_NET` to a free `10.x` in `.env` before the upgrade. **Set it before Purgatorium's first start of 0.23.0; changing it later is not supported** (every gateway's address is fixed in its sandbox's compose file); Purgatorium warns at start when a gateway's address is outside it.
+
+- **If Docker does not answer at Purgatorium's start**, the firewall is not taken as off: no sandbox is made (`503`) until Purgatorium is restarted once Docker answers, and its log says so ([the three states](https://csakaszamok.github.io/p9m/0.24/egress/#settings)).
+
+- **To go back to 0.22**, set `EGRESS_FIREWALL=off` and run `docker compose up -d` once first, so that every gateway is taken out: 0.22's Docker filter has no rule for them.
+
+## To Purgatorium without the Docker socket
+
+Until now the Purgatorium container mounted the host's Docker socket, so a break-in into it was root on the host. From this release it reaches Docker through `docker-filter`, as Traefik and Sablier already do, and the filter reads what it asks for: no privileged container, no host folder but the listed ones, nothing done to containers that are not a sandbox's (see [Security](https://csakaszamok.github.io/p9m/0.24/security/index.md) for the rules and for what they do not cover).
+
+**The new `docker-compose.yml` is needed**: download it as above, then `docker compose pull && docker compose up -d`. If `.env` sets `P9M_VERSION`, set it to that release or a later one (or `0.21`, `latest`) before you use the new file: an older image's filter has no socket for Purgatorium, so `docker-filter` would not turn healthy and Purgatorium, Traefik and Sablier would wait for it. Nothing has to change in `.env`, and no sandbox is recreated; Purgatorium, `docker-filter`, Traefik and Sablier are recreated once (a few seconds without the web interface and the apps' addresses; open terminals drop).
+
+With the old file everything works as before, without the protection: Purgatorium warns in its log at each start, and `check-host.sh` lists it.
+
+If something that worked is now refused, the message names the rule (`docker-filter: refused: ...`, also in `docker compose logs docker-filter`), and nothing was changed by the refused call. `DOCKER_RULES=report` in `.env` and `docker compose up -d` lets everything through again and logs what would have been refused; please [report](https://github.com/csakaszamok/p9m/issues) such a line. Known cases:
+
+- a [custom runtime](https://csakaszamok.github.io/p9m/0.24/runtimes-templates/index.md) in `RUNTIMES_DIR` that asks for more than the built-in ones (a capability, a device, a host folder): use `report` or `off`;
+- a sandbox left from the removed `dind` runtime: it sleeps and wakes, but after a deep sleep it cannot be made again, because it ran privileged. Export its app or archive it first, or use `off` while you move it;
+- while the filter is down or being recreated, Purgatorium has no Docker: sandboxes keep running, creating, waking and terminals wait until it is back (`restart: unless-stopped`).
+
+To go back to an older release, put back that release's `docker-compose.yml` too (for the reason above).
+
+## To the Docker filter: Traefik and Sablier without the Docker socket
+
+Until now Traefik and Sablier mounted the host's Docker socket, which is root on the host; Traefik is the container that faces the internet. The release that adds `docker-filter` takes it from both: they reach Docker through that new container, which lets each make only the few calls it needs and passes on no secrets (see [Security](https://csakaszamok.github.io/p9m/0.24/security/index.md)).
+
+**The new `docker-compose.yml` is needed**: download it as above, then `docker compose pull && docker compose up -d`. If `.env` sets `P9M_VERSION`, it must name that release or a later one (or `0.21`, `latest`) before you use the new file: an older image has no filter in it, `docker-filter` would not start, and Traefik and Sablier wait for it. Nothing changes in `.env`, and no sandbox is recreated; Traefik and Sablier are recreated once (apps are unreachable for a few seconds).
+
+With the old file everything works as before, without the protection: Purgatorium warns in its log at each start, and `check-host.sh` lists it.
+
+## To the longer stop of the inner Docker
+
+The release that gives a sandbox's inner Docker [up to 60 seconds to stop its containers](https://csakaszamok.github.io/p9m/0.24/sleep-wake/#cleaning-when-a-sandbox-falls-asleep), instead of 10, moves every `sysbox`, `kata` and `qemu` sandbox to foxglove 0.14.2 when Purgatorium starts, which **recreates each of them once**: its data stays, and a running one's apps are down for a few seconds. That one stop still runs on the old image, with the 10 seconds: if a sandbox runs a database that needs longer to stop, stop it by hand before the upgrade. `sysbox-vm` machines are not touched.
+
+## To the sleep cleaning
+
+The release that adds [cleaning a sandbox's inner Docker when it falls asleep](https://csakaszamok.github.io/p9m/0.24/sleep-wake/#cleaning-when-a-sandbox-falls-asleep) moves every sandbox to foxglove 0.13.2 when Purgatorium starts, which **recreates each sandbox once** (its data stays; a running one's apps are down for a few seconds). A stop can then take up to 90 seconds longer while the inner Docker cleans itself. `SLEEP_PRUNE=off` in `.env` keeps the old behaviour (no cleaning), though the longer time to stop stays. Set it before that start and every sandbox is recreated with it. Changed later, it reaches the sandboxes at Purgatorium's next start: asleep ones are recreated without being started, ones in deep sleep take it with their compose file, and a running one takes it at its next wake, so the stop before that wake still cleans (or not) as before. A server restore from backups (`restore-backups`) makes each sandbox anew, with the current image, stop time and setting.
+
+## To 0.21.10: a private registry
+
+Until now anyone who reached `registry.<domain>` could pull, without a login, a sandbox's image that passed the secret scan. Now pulling needs a login, **but `.env` usually still says otherwise**: earlier versions wrote `REGISTRY_PUBLIC_PULL=true` into it. Set it to `false`, download the new `docker-compose.yml`, and run `docker compose up -d`. While it is on, Purgatorium warns at each start.
+
+Machines that pulled without a login then need `docker login registry.<domain>`, with a Purgatorium token as the password. To keep it open, leave `REGISTRY_PUBLIC_PULL=true`.
+
+## To 0.14.0: the secure defaults
+
+Purgatorium 0.14.0 no longer starts with open defaults. Before `docker compose up -d`, check `.env`:
+
+- **`ADMIN_TOKEN`** must be set: `docker compose` refuses to start without it (the compose file had `abc123` as a fallback). `./setup.sh` fills in a random one; scripts and agents using the old token need the new one.
+- **The API port `8081` listens on the host only.** If something on another machine called `http://<server>:8081` (a script, or docker clients getting registry tokens while `PUBLIC_URL` is empty), point it at `PUBLIC_URL` instead, or set `P9M_API_BIND=0.0.0.0` on a trusted network.
+- **With OIDC on, set `OIDC_ALLOWED_DOMAINS` or `OIDC_ALLOWED_EMAILS`**, or Purgatorium refuses to start (`docker compose logs p9m` says why). To keep letting anyone with an account at the provider in, set `OIDC_ALLOW_ANYONE=true`.
+
+`./check-host.sh`, run in the install directory, lists what is still open.
+
+## From a version before 0.12.0
+
+Versions before 0.12.0 were released under the project's former name, and there is no upgrade from them: [install](https://csakaszamok.github.io/p9m/0.24/install/index.md) Purgatorium afresh, in a new directory called `p9m`. Nothing is carried over: sandboxes, archives, users, tokens and settings start empty, and the settings, labels and tokens of those versions are not read.
