@@ -39,7 +39,7 @@ const defaultDeps: Deps = {
   server: () => serverLimit(),
   resources: async live => {
     try {
-      const [{ hostInfo }, { capacity, vmOverhead }, { resourceDefaults }, { executor, systemCaller }, { hostLoad }] = await Promise.all([import('./hostInfo'), import('./capacity'), import('./resources'), import('./executor'), import('./hostLoad')])
+      const [{ hostInfo }, { capacity, vmOverhead }, { resourceDefaults }, { executor, systemCaller }] = await Promise.all([import('./hostInfo'), import('./capacity'), import('./resources'), import('./executor')])
       // Apart: the boundary test sees by name what is read of these two (services/executor/boundary.ts)
       const { limitsOf } = await import('./resourceSettings')
       const { diskDefault } = await import('./diskUsage')
@@ -55,14 +55,20 @@ const defaultDeps: Deps = {
       }
       for (const d of Object.values(await executor().call(ask, 'sandbox.disk', { names: live.flatMap(s => s.name ? [s.name] : []) }))) { r.disk.used += d.used ?? 0; if (d.over) r.disk.over++ }
       r.cpu.used = Math.round(r.cpu.used * 100) / 100
-      const load = hostLoad()
-      if (load) withServer(r, load)
+      // Without it the rest still shows
+      const { load } = await hostInfo(ask, ['load']).catch(() => ({ load: null }))
+      if (isLoad(load)) withServer(r, load)
       // The disk for sandboxes: what is free, and what theirs already take
       const free = (await hostInfo(ask, ['diskFree'])).diskFree
       r.capacity = capacity({ ...host, disk: free === null ? null : free + r.disk.used }, { ...resourceDefaults().limits, disk: diskDefault().bytes }, vmOverhead((await hostInfo(ask, ['defaultRuntime'])).defaultRuntime))
       return r
     } catch { return null }
   },
+}
+
+const isLoad = (l: unknown): l is { cpu: number; memory: number } => {
+  const { cpu, memory } = (l ?? {}) as { cpu?: unknown; memory?: unknown }
+  return [cpu, memory].every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0)
 }
 
 /** The whole server's use: never below what the sandboxes alone use (the two are read a moment apart), never above the host. */

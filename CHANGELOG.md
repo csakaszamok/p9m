@@ -11,6 +11,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Fixed
 
+- **The admin's Overview shows the whole server's CPU and memory again**, beside what the sandboxes use. Since 0.24.0 it showed the sandboxes' only: `p9m-executor` measured the server, and `p9m` looked for the figure in its own process.
 - **A Claude desktop session no longer waits at each connection for an image its sandbox cannot pull.** After an upgrade to a new minor release a sandbox pulls the new claude-code image; where its outgoing firewall refused the registry, each connection waited about 20 seconds and left a failed event in the audit log, though the container it had worked. That container now goes on, only the first connection waits, and the pull is tried again after an hour. The log and the answer say why it failed, and what to allow if it was the firewall: `ghcr.io` and `pkg-containers.githubusercontent.com` ([Claude desktop app](docs/claude-desktop.md#the-claude-code-container)).
 - **`p9m-web-data` leaves `data/login` alone.** The next minor release keeps its sign-in files there, for a service of their own; after a rollback from it the web service would have been given them.
 

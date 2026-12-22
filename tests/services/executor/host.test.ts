@@ -34,7 +34,7 @@ describe('host.info', () => {
   it('everything, when nothing is named', async () => {
     expect(await executor().call(admin, 'host.info', {})).toEqual({
       resources: { cpus: 8, memory: 16e9 }, runtimes: ['runc', 'sysbox-runc'], defaultRuntime: 'sysbox', runtimeMissing: null,
-      os: { OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' }, apiVersion: '1.48', diskFree: 5e9, desktopWindows: false, kvm: 'no /dev/kvm',
+      os: { OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' }, apiVersion: '1.48', diskFree: 5e9, desktopWindows: false, kvm: 'no /dev/kvm', load: null,
     })
   })
   it('only what is asked for: no probe container for the size of the host', async () => {

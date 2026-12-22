@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 /**
  * The whole server's CPU and memory use now, not only the sandboxes': Purgatorium itself, Traefik, Sablier, the
  * host's dockerd and containerd, the kernel and anything else running there. /proc/stat and /proc/meminfo are not
- * namespaced: in the Purgatorium container they are the host's (on Docker Desktop, its VM's).
+ * namespaced: in the executor's container they are the host's (on Docker Desktop, its VM's). Sampled and kept in the
+ * executor's process: the web asks for it (host.info: load).
  */
 export interface HostLoad { cpu: number; memory: number }
 

@@ -5,7 +5,7 @@
 
 /** Reached only through services/executor: Docker, compose, and what writes a sandbox's folder or the backups */
 export const EXECUTOR_ONLY = [
-  'services/docker.ts', 'services/dockerClient.ts', 'services/diskFree.ts', 'services/defaultRuntime.ts', 'services/qemuHost.ts', 'services/compose.ts', 'services/project.ts', 'services/cgroupUsage.ts', 'services/usageSampler.ts',
+  'services/docker.ts', 'services/dockerClient.ts', 'services/diskFree.ts', 'services/defaultRuntime.ts', 'services/qemuHost.ts', 'services/compose.ts', 'services/project.ts', 'services/cgroupUsage.ts', 'services/usageSampler.ts', 'services/hostLoad.ts',
   'services/registryGc.ts', 'services/kataVersion.ts', 'services/sysboxVersion.ts', 'services/healthcheckCompat.ts',
   'services/sandboxSubnet.ts', 'services/removing.ts', 'services/sleepPrune.ts', 'services/startClaim.ts', 'services/socketMounts.ts', 'services/*Migration.ts',
   'services/egress/migration.ts', 'services/egress/beforeStart.ts', 'services/egress/dropped.ts',

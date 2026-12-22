@@ -18,6 +18,7 @@ const FACTS: { [K in keyof HostInfo]: (runtime?: string) => Promise<HostInfo[K]>
   diskFree: async () => (await import('../../diskFree')).dockerDiskFree(),
   desktopWindows: async () => (await import('../../qemuHost')).onDockerDesktopWindows(),
   kvm: async () => (await import('../../qemuHost')).kvmProblem(),
+  load: async () => (await import('../../hostLoad')).hostLoad(),
 }
 
 const info: Handler<'host.info'> = async (_caller, { want, runtime }) => {

@@ -74,6 +74,8 @@ export interface HostInfo {
   diskFree: number | null
   desktopWindows: boolean
   kvm: string | null
+  /** What the whole server uses now, from the executor's last two samples; null: not two yet, or /proc cannot be read */
+  load: { cpu: number; memory: number } | null
 }
 
 /** A container of a compose project: its service, its state (running, exited, created...) and why its start failed. */
