@@ -207,6 +207,7 @@ describe.skipIf(!root || process.platform !== 'linux')('copyCerts: the TLS files
       closed(cert, key); run()
       expect(web()).toEqual(a)
       expect(said.join('\n')).toMatch(why)
+      expect(said.join('\n')).toContain('keeps the older copy of the certificate, unless it can read certs/ itself.')
     }
     closed(b.cert, b.key); run()
     expect(web()).toEqual(b)

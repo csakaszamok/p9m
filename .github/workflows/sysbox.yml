@@ -224,7 +224,7 @@ jobs:
       # runs a sleep and a wake again
       - name: tests/docker-filter.sh (Traefik, Sablier and Purgatorium reach Docker only through the filter)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'docker-filter.sh'
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: bash tests/docker-filter.sh
 
       - name: tests/image-migration.sh (a running sandbox moves to the runtime's image)
@@ -286,6 +286,13 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'web-user.sh'
         timeout-minutes: 20
         run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/web-user.sh
+
+      # It switches WEB_USER in .env, brings the stack up with 0.24.2's docker-compose.yml and released image and back with
+      # this checkout's, and puts .env back at the end
+      - name: tests/rollback.sh (back to 0.24.2 and forward again, with a running sandbox)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'rollback.sh'
+        timeout-minutes: 40
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/rollback.sh
 
       - name: tests/seccomp.sh (a backup's container can keep a sandbox's Docker layers whole, and cannot mount)
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'seccomp.sh'

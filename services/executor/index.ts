@@ -30,9 +30,9 @@ export async function initExecutor(deps: SelectDeps = realSelectDeps): Promise<v
   pending = new Promise<Executor>((res, rej) => { settle = res; fail = rej })
   pending.catch(() => {})
   try {
-    const picked = await selectExecutor(deps)
+    const at = await selectExecutor(deps)
     // Loaded only here: the wire's schemas are not every importer's affair (tests mock what they read)
-    const e = (await import('./client')).createSocketExecutor({ path: picked.path })
+    const e = (await import('./client')).createSocketExecutor({ path: at })
     current = e
     settle(e)
   } catch (err) {

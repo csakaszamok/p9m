@@ -145,7 +145,8 @@ set -e
 [ "$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q p9m-executor)" 2>/dev/null)" = healthy ] \
   || fail "p9m-executor is not healthy after the stack is back"
 api_up || { docker compose logs --no-color --tail=40 p9m; fail "the API did not come back"; }
-if docker compose logs --no-color --no-log-prefix --since "$since" p9m 2>/dev/null | grep -qF "$SENTENCE"; then
+log=$(docker compose logs --no-color --no-log-prefix --since "$since" p9m 2>/dev/null)
+if grep -qF "$SENTENCE" <<<"$log"; then
   fail "the web still refuses after the stack is back"
 fi
 wait_status running 30 || fail "$FULL is not running after the stack is back: '$(status)'"

@@ -163,7 +163,8 @@ pass "certs/ 0750 of a foreign group, its key 0600: the web serves that certific
 oncerts 'rm -rf /c/*' || fail "could not empty certs/"
 restart "without a certificate"
 docker compose exec -T p9m test -f /app/traefik-dynamic/tls.yml || fail "HTTPS went off, though the web cannot look into certs/"
-docker compose logs --no-color p9m 2>&1 | grep -q 'HTTPS stays on.*dynamic/tls.yml' || fail "the log does not say that HTTPS stays on, and what to do"
+log=$(docker compose logs --no-color p9m 2>&1)
+grep -q 'HTTPS stays on.*dynamic/tls.yml' <<<"$log" || fail "the log does not say that HTTPS stays on, and what to do"
 docker compose exec -T p9m rm /app/traefik-dynamic/tls.yml
 docker compose restart p9m >/dev/null 2>&1; wait_api || fail "the web does not answer without a certificate"
 works 10001
@@ -177,7 +178,8 @@ pass "with nothing to change it changes nothing"
 
 { grep -v '^WEB_USER=' "$work/env" || true; echo 'WEB_USER=1000'; } > .env
 if docker compose up -d --wait > "$work/up" 2>&1; then fail "WEB_USER=1000 was accepted"; fi
-docker compose logs --no-color --tail 5 p9m-web-data 2>&1 | grep -q 'WEB_USER=1000.*10001:10001.*0:0' || fail "the log does not say what WEB_USER can be: $(docker compose logs --no-color --tail 5 p9m-web-data 2>&1)"
+log=$(docker compose logs --no-color --tail 5 p9m-web-data 2>&1)
+grep -q 'WEB_USER=1000.*10001:10001.*0:0' <<<"$log" || fail "the log does not say what WEB_USER can be: $log"
 pass "WEB_USER=1000 stops the start, and the log says what to set"
 
 echo ""

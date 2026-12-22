@@ -100,7 +100,7 @@ export function copyCerts(o: { certDir?: string; copy?: string; user: User; log?
     const problem = pair && pairProblem(pair)
     if (problem) {
       const keep = usable(old)
-      log(`[web-data] ${problem}. The web service ${keep ? 'keeps the older copy of the certificate' : "uses a self-signed one for the sandboxes' TCP and SSH addresses"}. Once both files are right: docker compose up -d, then docker compose restart p9m`)
+      log(`[web-data] ${problem}. The web service ${keep ? 'keeps the older copy of the certificate, unless it can read certs/ itself' : "uses a self-signed one for the sandboxes' TCP and SSH addresses"}. Once both files are right: docker compose up -d, then docker compose restart p9m`)
       if (keep) return
     }
     const text = JSON.stringify(pair)

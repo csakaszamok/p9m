@@ -26,7 +26,7 @@ afterEach(() => setExecutorForTests(null))
 describe('which executor the web uses', () => {
   it('a socket file that refuses connections is retried, never a fallback', async () => {
     const d = deps([SOCK, DOCKER], 3)
-    expect(await selectExecutor(d)).toEqual({ kind: 'socket', path: SOCK })
+    expect(await selectExecutor(d)).toBe(SOCK)
     expect(d.sleeps).toEqual([1000, 1000, 1000])
   })
 
@@ -51,7 +51,7 @@ describe('which executor the web uses', () => {
 
   it("the socket's folder without the socket (after a reboot the web may be first): waited for, not taken for an old file", async () => {
     const d = deps([path.posix.dirname(SOCK)], 2)
-    expect(await selectExecutor(d)).toEqual({ kind: 'socket', path: SOCK })
+    expect(await selectExecutor(d)).toBe(SOCK)
     expect(d.sleeps).toEqual([1000, 1000])
   })
 

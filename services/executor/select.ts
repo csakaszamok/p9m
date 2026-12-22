@@ -12,8 +12,6 @@ export const RETRIES = 120
 /** How long the refusal stays the log's last line before the restart: a fast loop would bury it, and fill the disk */
 export const REFUSED_HOLD_MS = 60_000
 
-export type Selected = { kind: 'socket'; path: string }
-
 export interface SelectDeps {
   exists(p: string): boolean
   connect(p: string): Promise<void>
@@ -43,12 +41,12 @@ export function refuseOldCompose(o: RefuseDeps = {
  * wait for it; after 2 minutes throw: the container restarts. Neither: an old docker-compose.yml, throw. The web
  * never does the Docker work itself, whatever socket it was given.
  */
-export async function selectExecutor(o: SelectDeps): Promise<Selected> {
+export async function selectExecutor(o: SelectDeps): Promise<string> {
   const at = o.socket ?? EXECUTOR_SOCKET()
   const log = o.log ?? (s => console.error(s))
   if (!hasExecutor(at, o.exists)) throw new Error(NO_EXECUTOR)
   for (let attempt = 1; ; attempt++) {
-    try { await o.connect(at); return { kind: 'socket', path: at } } catch (err) {
+    try { await o.connect(at); return at } catch (err) {
       if (attempt >= RETRIES) throw new Error(`the executor does not answer on ${at} after ${RETRIES} tries: ${err instanceof Error ? err.message : err}`)
       if (attempt % 10 === 0) log(`[executor] waiting for ${at} (${attempt} tries): ${err instanceof Error ? err.message : err}`)
       await o.sleep(RETRY_MS)

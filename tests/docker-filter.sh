@@ -12,13 +12,16 @@
 #     sandbox's folder nor its own docker-compose.yml;
 #   - DOCKER_RULES=report lets a call through and logs it, off lets it through without a word (.env is changed for it
 #     and put back, the executor and the filter recreated);
+#   - a runtime of one's own, added as docs/runtimes-templates.md says (its docker-compose.override.yml, word for word):
+#     a sandbox is made from it, on an image that the shipped runtimes do not name;
 #   - with the filter recreated under them, Traefik and Sablier carry on: a sandbox sleeps and wakes (sablier-wake.sh).
 #
 # Run it from the stack's folder (where docker compose finds the stack), after the other scripts.
 # Usage: bash tests/docker-filter.sh
 #
 # Env vars (optional):
-#   FILTER_RESTART - 1 (default): also try DOCKER_RULES=report and off, recreate the filter and run
+#   P9M_API (http://localhost:8081), P9M_TOKEN (abc123)
+#   FILTER_RESTART - 1 (default): also try DOCKER_RULES=report and off, a runtime of one's own, recreate the filter and run
 #                    tests/sablier-wake.sh; 0: skip those parts (nothing is recreated, .env is not touched)
 
 set -euo pipefail
@@ -305,6 +308,51 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
     || { docker compose logs --no-color --tail=50 docker-filter p9m-executor p9m; fail "the stack did not come back healthy with .env put back"; }
   out=$(as_p9m GET /images/json)
   [ "$(status_of "$out")" = 403 ] && pass "with .env put back the rules are enforced again" || fail "with .env put back the call still passes: ${out:0:300}"
+fi
+
+# ── 8b. A runtime of one's own (docs/runtimes-templates.md, Adding a runtime) ─
+if [ "${FILTER_RESTART:-1}" = 1 ]; then
+  info "a runtime of one's own, as the docs add it"
+  own_work=$(mktemp -d)
+  cp .env "$own_work/env"
+  own_sandbox="own$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  own_image=example.test/my-foxglove:0.15.0-sysbox
+  own_api() { curl -s -m 600 -H "Authorization: Bearer ${P9M_TOKEN:-abc123}" -H 'Content-Type: application/json' "$@" || true; }
+  own_back() {
+    local r=$?
+    own_api -o /dev/null -X DELETE "${P9M_API:-http://localhost:8081}/sandboxes/p9m-$own_sandbox"
+    cp "$own_work/env" .env
+    docker compose up -d --wait docker-filter p9m-executor p9m >/dev/null 2>&1 \
+      || { docker compose logs --no-color --tail=50 docker-filter p9m-executor p9m; echo "the stack did not come back healthy without the override"; r=1; }
+    docker rmi "$own_image" >/dev/null 2>&1 || true
+    rm -rf "$own_work"
+    return "$r"
+  }
+  trap 'own_back || exit 1' EXIT
+  # The docs' commands, with the image under test and a folder beside the checkout's own runtimes/
+  mkdir "$own_work/runtimes"
+  docker run --rm --entrypoint tar "$image" -C /app/runtimes -cf - . | tar -C "$own_work/runtimes" -xf - || fail "the image's runtimes cannot be taken out as the docs say"
+  shipped=$(sed -n 's/^ *image: *\([^ ]*foxglove:[^ ]*-sysbox\) *$/\1/p' "$own_work/runtimes/sysbox.yaml" | head -1)
+  [ -n "$shipped" ] || fail "runtimes/sysbox.yaml names no foxglove image"
+  docker image inspect "$shipped" >/dev/null 2>&1 || docker pull -q "$shipped" >/dev/null || fail "cannot pull $shipped"
+  docker tag "$shipped" "$own_image"
+  sed "s#$shipped#$own_image#" "$own_work/runtimes/sysbox.yaml" > "$own_work/runtimes/my-runtime.yaml"
+  chmod -R a+rX "$own_work/runtimes"
+  tr -d '\r' < "$here/../docs/runtimes-templates.md" | sed -n '/^# docker-compose.override.yml/,/^```$/p' | sed '$d' | sed "s#\./runtimes:#$own_work/runtimes:#" > "$own_work/override.yml"
+  [ "$(grep -c "$own_work/runtimes:/app/runtimes:ro" "$own_work/override.yml")" = 3 ] || { cat "$own_work/override.yml"; fail "the docs' docker-compose.override.yml does not mount the folder into three services"; }
+  files=$(sed -n 's/^COMPOSE_FILE=//p' .env | tail -1)
+  { grep -v '^COMPOSE_FILE=\|^ALLOWED_RUNTIMES=' "$own_work/env"; echo "COMPOSE_FILE=${files:-docker-compose.yml}:$own_work/override.yml"; echo 'ALLOWED_RUNTIMES=sysbox,sysbox-vm,my-runtime'; } > .env
+  docker compose up -d --wait docker-filter p9m-executor p9m > "$own_work/up" 2>&1 \
+    || { cat "$own_work/up"; docker compose logs --no-color --tail=50 docker-filter p9m-executor p9m; fail "the stack does not come up with the docs' docker-compose.override.yml"; }
+  code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "${P9M_API:-http://localhost:8081}/sandboxes" -d "{\"name\":\"$own_sandbox\",\"runtime\":\"my-runtime\",\"template\":\"empty\"}")
+  log=$(filter_log)
+  if has "$log" ' refused '; then grep ' refused ' <<<"$log"; fail "the filter refused calls for a runtime of one's own"; fi
+  [ "$code" = 201 ] || fail "no sandbox from a runtime of one's own: $code $(head -c 300 "$own_work/body")"
+  made=$(docker inspect --format '{{.Config.Image}} {{.State.Running}}' "p9m-$own_sandbox")
+  [ "$made" = "$own_image true" ] || fail "the sandbox from a runtime of one's own is: $made"
+  trap - EXIT
+  own_back || fail "the stack could not be put back"
+  pass "a runtime of one's own, added as the docs say: a sandbox runs on its image, the filter refused nothing"
 fi
 
 # ── 9. The filter recreated under Traefik, Sablier and Purgatorium ───────────
