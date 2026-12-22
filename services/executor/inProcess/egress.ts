@@ -8,7 +8,7 @@ const ping: Handler<'egress.ping'> = async (_caller, { name, set }) => (await im
 
 const gatewayStarted: Handler<'egress.gatewayStarted'> = async (_caller, { name }) => (await import('../egress')).gatewayStarted(name)
 
-/** What the web's start found. In one process with it the status is known here already: nothing is changed then. */
+/** What the web's start found, told again at each start of either: a status known here already changes nothing. */
 const ready: Handler<'egress.ready'> = async (_caller, { status }) => {
   const { egressNet, egressStartEnds, egressStatus } = await import('../../egress/gateways')
   if (egressStatus() !== status) egressStartEnds(status === 'active' ? { address: egressNet().purgatorium } : status)

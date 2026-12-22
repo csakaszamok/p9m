@@ -4,7 +4,7 @@ import path from 'node:path'
 
 /** The executor the web uses: the p9m-executor container's socket. A docker-compose.yml from before it is refused. */
 
-export const NO_EXECUTOR = "this docker-compose.yml is from before 0.24.0: it has no p9m-executor, and Purgatorium does not start without it. Download this release's docker-compose.yml, then docker compose up -d (docs: Upgrading). Nothing in data/ was changed: to go back instead, set P9M_VERSION in .env to the version you had, then docker compose up -d"
+export const NO_EXECUTOR = "this docker-compose.yml is from before 0.24.0: it has no p9m-executor, and Purgatorium does not start without it. Download this release's docker-compose.yml, then docker compose up -d (docs: Upgrading). Until then running sandboxes fall asleep after their idle timeout and are not woken. Nothing in data/ was changed: to go back instead, set P9M_VERSION in .env to the version you had, then docker compose up -d"
 
 export const EXECUTOR_SOCKET = (env: NodeJS.ProcessEnv = process.env): string => env.EXECUTOR_SOCKET ?? '/run/p9m-executor/executor.sock'
 export const RETRY_MS = 1000
