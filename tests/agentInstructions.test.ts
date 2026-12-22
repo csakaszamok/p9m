@@ -17,7 +17,7 @@ describe('what an agent is told about refused outgoing connections', () => {
   })
 
   it('names the tab, the tools, and what never to do', () => {
-    for (const s of ['**Outgoing**', 'get_sandbox_egress', 'request_sandbox_egress', 'Never look for a way round', 'in a loop']) expect(first).toContain(s)
+    for (const s of ['**Outgoing**', 'get_sandbox_egress', 'request_sandbox_egress', '`refused`', 'Never look for a way round', 'in a loop']) expect(first).toContain(s)
   })
 
   it('names tools and routes that exist', () => {

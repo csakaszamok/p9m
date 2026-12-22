@@ -263,6 +263,7 @@ describe('creator tokens', () => {
       ['GET', '/desktop/sessions'], ['DELETE', '/desktop/sessions/abc'], ['GET', '/desktop/choose'], ['POST', '/desktop/choose'],
       ['GET', '/sandboxes/x/claude-code'], ['POST', '/sandboxes/summary/claude-code'],
       ['GET', '/sandboxes/p9m-mine/egress'], ['POST', '/sandboxes/p9m-mine/egress/requests'], ['POST', '/sandboxes/p9m-mine/egress/entries'],
+      ['DELETE', '/sandboxes/p9m-mine/egress/refuse'],
     ]
     for (const [m, p] of allowed) expect(creatorTokenAllows(m, p, new Set(['summary'])), `${m} ${p}`).toBe(true)
     for (const [m, p] of denied) expect(creatorTokenAllows(m, p, new Set(['summary'])), `${m} ${p}`).toBe(false)

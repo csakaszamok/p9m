@@ -6,7 +6,7 @@ import { audited } from '../../../../../services/audit/audited'
 export const openapi = {
   mcp: false,
   summary: "Refuse a waiting address of a sandbox (its owner or the admin, signed in in the web UI)",
-  description: 'Body: {host, port?}. It leaves the waiting list until it is asked for again with a reason; it stays refused. Only from a browser session: no token can, ADMIN_TOKEN included.',
+  description: 'Body: {host, port?}. It leaves the waiting list for the refused one (refused in GET /sandboxes/:name/egress), until it is asked for again with a reason, allowed, or removed from there; it stays refused. Only from a browser session: no token can, ADMIN_TOKEN included.',
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   responses: {

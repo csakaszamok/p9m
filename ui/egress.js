@@ -18,6 +18,11 @@
     monitor: 'Monitor: every connection gets out but to private addresses, and is listed here. Ping gets out only to what an admin allowed ping to, UDP (other than DNS) never, in either mode.',
   }
   const ASK_TEXT = 'Only an admin can allow this address (a private one, or one on the never list). Ask your admin: they see it in their list of what waits for an admin.'
+  /** What the refused list is, over its lines; in monitor mode a refusal holds nothing back */
+  const REFUSED_TEXT = {
+    block: 'Refused by hand: these do not wait and make no notice. Remove forgets the refusal: the next time the sandbox tries it, it waits again.',
+    monitor: 'Refused by hand. Monitor mode lets them out all the same, but private addresses; in block mode they are refused. Remove forgets the refusal.',
+  }
   /** A waiting line that was an entry (services/egress/seen.ts) */
   const WAS = { removed: 'removed: it was allowed before', expired: 'its hour is over: it was allowed before' }
   const REASON = 200
@@ -37,14 +42,15 @@
     if (!m || m.slice(1, 5).some(o => Number(o) > 255)) return null
     return m.slice(1, 5).reduce((a, o) => a * 256 + Number(o), 0)
   }
+  /** Is ip (a number) in the range r? */
+  const inRange = (ip, r) => {
+    const [net, bits] = r.split('/'), block = 2 ** (32 - Number(bits))
+    return Math.floor(ip / block) === Math.floor(ipv4(net) / block)
+  }
   /** An IPv4 address or range the browser can tell is private (the server judges the rest: the host's own, names) */
   function isPrivate(host) {
     const ip = ipv4(host)
-    if (ip === null) return false
-    return PRIVATE_RANGES.some(r => {
-      const [net, bits] = r.split('/'), block = 2 ** (32 - Number(bits))
-      return Math.floor(ip / block) === Math.floor(ipv4(net) / block)
-    })
+    return ip !== null && PRIVATE_RANGES.some(r => inRange(ip, r))
   }
   function ago(iso, now) {
     const min = Math.max(0, Math.floor(((now ?? Date.now()) - Date.parse(iso)) / 60000))
@@ -78,11 +84,20 @@
     const was = w.was ? `<div class="egress-reason muted">${WAS[w.was] ?? ''}</div>` : ''
     return `<td class="egress-host"><code>${hostHtml(target(w))}</code>${where}${was}${lookup}${asked}</td><td class="num">${live(`${k}count`, `${Number(w.count)}×`)}</td><td class="muted">${live(`${k}last`, ago(w.last, now))}</td>`
   }
-  /** What can be done with a waiting line. may.admin: the caller may open what only an admin can. */
-  function lineActions(w, may, sandbox = null) {
+  /** A refused line: its address, when it was refused, and how often and when it was tried since */
+  function refusedText(x, now) {
+    const k = `r|${keyOf(x)}|`
+    return `<td class="egress-host"><code>${hostHtml(target(x))}</code><div class="egress-reason muted">${live(`${k}at`, `refused ${ago(x.at, now)}`)}</div></td><td class="num egress-since">${live(`${k}count`, Number(x.count) === 0 ? '0×' : `${Number(x.count)}× since`)}</td><td class="muted">${live(`${k}last`, x.last === undefined ? 'not tried since' : ago(x.last, now))}</td>`
+  }
+  /**
+   * What can be done with a waiting line, or a refused one (refused: Remove in place of Refuse). may.admin: the caller
+   * may open what only an admin can.
+   */
+  function lineActions(w, may, sandbox = null, refused = false) {
     if (!may.change) return ''
-    const refuse = button('refuse', w, 'Refuse', 'link', sandbox)
-    if (w.needs === 'admin' && !may.admin) return `<span class="egress-needs">needs an admin</span> ${button('ask', w, 'Ask')} ${refuse}`
+    const refuse = refused ? button('unrefuse', w, 'Remove', 'link', sandbox, ` aria-label="${esc(`Forget the refusal of ${target(w)}`)}"`) : button('refuse', w, 'Refuse', 'link', sandbox)
+    // Ask says that the admin sees it waiting, which a refused one does not
+    if (w.needs === 'admin' && !may.admin) return `<span class="egress-needs">needs an admin</span> ${refused ? '' : `${button('ask', w, 'Ask')} `}${refuse}`
     // A folded line is many names: each is allowed on its own (+ Add), or the pattern
     if (w.folded !== undefined) return refuse
     // An admin allowing a name refused as private: through the dialog, which says what such an entry opens
@@ -97,6 +112,13 @@
       : '<p class="muted">Nothing waits: nothing was refused lately.</p>'}`
   }
 
+  /** What was refused by hand, under what waits; none, no section */
+  function refusedSection(v, ctx) {
+    if (!Array.isArray(v.refused) || !v.refused.length) return ''
+    const rows = v.refused.map(x => `<tr data-egress-line>${refusedText(x, ctx.now)}<td class="egress-acts">${lineActions(x, v.may, null, true)}</td></tr>`)
+    return `<h3>Refused (${v.refused.length})</h3><p class="muted">${REFUSED_TEXT[v.mode] ?? ''}</p><table class="panel-table egress-table"><tbody>${rows.join('')}</tbody></table>`
+  }
+
   function entriesSection(v, ctx) {
     const left = until => {
       const min = Math.max(1, Math.ceil((Date.parse(until) - (ctx.now ?? Date.now())) / 60000))
@@ -104,7 +126,7 @@
     }
     const rows = v.entries.map(e => `<tr><td class="egress-host"><code>${hostHtml(target(e))}</code>${e.port === undefined && !e.ping ? ' <span class="muted">ports 80 and 443</span>' : ''}</td>
       <td class="muted">${e.until ? live(`e|${keyOf(e)}|${e.by_admin ? 'admin' : 'own'}|left`, left(e.until)) : 'until removed'}${e.by_admin ? ' · by an admin' : ''}</td>
-      <td class="egress-acts">${v.may.change && (!e.by_admin || v.may.admin) ? button('remove', e, 'Remove', 'link danger-link') : ''}</td></tr>`)
+      <td class="egress-acts">${v.may.change && (!e.by_admin || v.may.admin) ? button('remove', e, 'Remove', 'link danger-link', null, ` aria-label="${esc(`Remove ${target(e)} from allowed`)}"`) : ''}</td></tr>`)
     const base = v.base_list
     const baseRow = `<tr><td><details class="egress-base" data-egress-keep="base"><summary>Base list (${base.entries.length})</summary><p class="muted">Allowed for every sandbox in block mode, set by the admin.</p><ul>${base.entries.map(b => `<li><code>${esc(b)}</code></li>`).join('')}</ul></details></td>
       <td>${base.on ? '<span class="ok">✓ on</span>' : '<span class="muted">off</span>'}</td>
@@ -195,7 +217,7 @@
       const why = v.filtered === 'off' && v.off_why ? ` ${esc(v.off_why)}` : ''
       return `<div class="egress">${said}<p class="egress-off">${esc(FILTERED[v.filtered] ?? FILTERED.off)}${why}</p>${kept}${gatewaySection(v, ctx)}</div>`
     }
-    return `<div class="egress">${said}${modeSection(v)}${waitingSection(v, ctx)}${entriesSection(v, ctx)}${destinationsSection(v)}${droppedSection(v, ctx)}${gatewaySection(v, ctx)}</div>`
+    return `<div class="egress">${said}${modeSection(v)}${waitingSection(v, ctx)}${refusedSection(v, ctx)}${entriesSection(v, ctx)}${destinationsSection(v)}${droppedSection(v, ctx)}${gatewaySection(v, ctx)}</div>`
   }
 
   /**
@@ -205,26 +227,49 @@
   function shapeOf(v) {
     const line = w => [keyOf(w), w.needs, w.folded !== undefined, w.asked ? [w.asked.by, w.asked.reason] : null]
     return JSON.stringify([v.filtered, v.mode, v.private_open, v.may, v.base_list,
-      v.entries.map(e => [keyOf(e), e.until ?? null, e.by_admin]), v.waiting.map(line), v.destinations.map(keyOf),
+      v.entries.map(e => [keyOf(e), e.until ?? null, e.by_admin]), v.waiting.map(line), (v.refused ?? []).map(line), v.destinations.map(keyOf),
       (v.dropped ?? []).map(x => [droppedKey(x), x.names ?? []])])
   }
   /** A control of the tab, the same over a redraw: its act and what it acts on (a dataset) */
   const controlKey = d => [d.egressAct, d.sandbox, d.host, d.port, d.mode, d.ping, d.names].map(x => x ?? '').join('|')
 
+  /** Does the line's host (a name, *.name, an address or range) cover this one? */
+  function hostOver(of, dest) {
+    const line = normal(of), host = normal(dest)
+    if (line.startsWith('*.')) return host.endsWith(line.slice(1))
+    const ip = line.includes('/') ? ipv4(host) : null
+    return line === host || (ip !== null && ipv4(line) !== null && inRange(ip, line))
+  }
+  const noPort = t => t.port === undefined || t.port === null
+  /** Does the refused line x cover the destination d, on its port (none: any)? */
+  const refusedOver = (x, d) => (noPort(x) || Number(x.port) === Number(d.port)) && hostOver(x.host, d.host)
+  /** Is d allowed already, by an entry or the base list while it is on? Without a port these are 80 and 443. */
+  function allowedAlready(v, d) {
+    const base = v.base_list.on ? v.base_list.entries.map(b => { const [host, port] = String(b).split(':'); return { host, port } }) : []
+    return [...v.entries.filter(e => !e.ping), ...base]
+      .some(e => (noPort(e) ? [80, 443].includes(Number(d.port)) : Number(e.port) === Number(d.port)) && hostOver(e.host, d.host))
+  }
+
   /**
    * Make these the allow list: each destination on its port. allow: what will be allowed; admin: what only an admin
-   * can (a private address, or what the waiting list already marks so), shown apart and left out for an owner.
+   * can (a private address, or what the waiting list already marks so), shown apart and left out for an owner; refused: what a person refused by hand, left out for
+   * an admin too: monitor mode let it out all the same, and allowing it would forget the refusal.
    */
   function listPlan(v) {
-    const seen = new Set(), allow = [], admin = []
+    const seen = new Set(), allow = [], admin = [], refused = []
     const needsAdmin = new Set(v.waiting.filter(w => w.needs === 'admin').map(keyOf))
     for (const d of v.destinations) {
       if (seen.has(keyOf(d))) continue
       seen.add(keyOf(d))
       const t = { host: d.host, port: d.port }
-      ;(!v.may.admin && (isPrivate(d.host) || needsAdmin.has(keyOf(d))) ? admin : allow).push(t)
+      const over = (v.refused ?? []).filter(x => refusedOver(x, d))
+      // Allowed meanwhile (one name under a refused *.name): it stays. Not one itself refused as private: an owner's
+      // entry never opened that, and an admin's here would
+      const isPrivateNow = over.some(x => x.needs === 'admin' && normal(x.host) === normal(d.host))
+      if (over.length && (isPrivateNow || !allowedAlready(v, d))) refused.push(t)
+      else (!v.may.admin && (isPrivate(d.host) || needsAdmin.has(keyOf(d))) ? admin : allow).push(t)
     }
-    return { allow, admin }
+    return { allow, admin, refused }
   }
   const normal = h => String(h ?? '').toLowerCase().replace(/\.$/, '')
   const same = (a, b) => normal(a.host) === normal(b.host) && (a.port ?? null) === (b.port ?? null)
@@ -307,9 +352,10 @@
   function listDialog(plan) {
     const list = l => `<ul class="egress-confirm">${l.map(e => `<li><code>${hostHtml(target(e))}</code></li>`).join('')}</ul>`
     const admin = plan.admin.length ? `<p><span class="egress-needs">needs an admin</span> Only an admin can allow ${plan.admin.length === 1 ? 'this one: it is' : `these ${plan.admin.length}: they are`} left out, and refused in block mode. Ask your admin: they see ${plan.admin.length === 1 ? 'it' : 'them'} in their list of what waits for an admin.</p>${list(plan.admin)}` : ''
+    const refused = plan.refused.length ? `<p><strong>${plan.refused.length} refused by hand, left out:</strong> the refusal stays, and block mode refuses ${plan.refused.length === 1 ? 'it' : 'them'}. To allow one, use Allow under Refused.</p>${list(plan.refused)}` : ''
     return `<h2>Make these the allow list</h2>
       <p>${plan.allow.length ? `These ${plural(plan.allow.length, 'address', 'addresses')} will be allowed, each on its port, and then the sandbox switches to block mode: anything else is refused from then on. If one cannot be allowed, the mode stays.` : 'Nothing to allow: the sandbox switches to block mode, and only the base list gets out.'}</p>
-      ${plan.allow.length ? list(plan.allow) : ''}${admin}`
+      ${plan.allow.length ? list(plan.allow) : ''}${admin}${refused}`
   }
 
   /** The sandbox list's mark: how many addresses wait, in words beside the icon. */
@@ -384,18 +430,23 @@
 
   // ---------- the admin's page: Settings → Outgoing traffic ----------
   const lines = list => list.map(esc).join('\n')
-  /** What only an admin can open, from every sandbox: w is GET /egress/waiting ({waiting, more}); ctx: { shortName, now } */
+  /** What only an admin can open, from every sandbox, waiting and refused: w is GET /egress/waiting ({waiting, more, refused, refused_more}); ctx: { shortName, now } */
   function adminWaiting(w, ctx = {}) {
     const short = n => esc(ctx.shortName ? ctx.shortName(n) : n)
     const may = { change: true, admin: true }
-    const rows = w.waiting.map(x => {
-      const acts = SANDBOX.test(x.sandbox) ? lineActions(x, may, x.sandbox) : ''
-      return `<tr data-egress-line><td>${short(x.sandbox)} <span class="muted">${esc((x.owner || 'admin') === 'admin' ? 'admin API' : x.owner)}</span></td>${lineText(x, ctx.now)}<td class="egress-acts">${acts}</td></tr>`
-    })
+    const row = (x, text, refused) => {
+      const acts = SANDBOX.test(x.sandbox) ? lineActions(x, may, x.sandbox, refused) : ''
+      return `<tr data-egress-line><td>${short(x.sandbox)} <span class="muted">${esc((x.owner || 'admin') === 'admin' ? 'admin API' : x.owner)}</span></td>${text(x, ctx.now)}<td class="egress-acts">${acts}</td></tr>`
+    }
+    const table = rows => `<table class="grid egress-table"><thead><tr><th>Sandbox</th><th>Address</th><th>Times</th><th>Last</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table>`
+    const rows = w.waiting.map(x => row(x, lineText, false))
+    const refused = (w.refused ?? []).map(x => row(x, refusedText, true))
     return `<h2>Waiting for an admin (${w.waiting.length})</h2>
       <p class="muted">Private addresses, the host's own, and what is on the never list: refused in every sandbox until an admin allows them there.</p>
-      ${rows.length ? `<table class="grid egress-table"><thead><tr><th>Sandbox</th><th>Address</th><th>Times</th><th>Last</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table>` : '<p class="muted">Nothing waits for an admin.</p>'}
-      ${w.more ? '<p class="muted">Only the newest 1000 are shown: allow or refuse some to see the rest.</p>' : ''}`
+      ${rows.length ? table(rows) : '<p class="muted">Nothing waits for an admin.</p>'}
+      ${w.more ? '<p class="muted">Only the newest 1000 are shown: allow or refuse some to see the rest.</p>' : ''}
+      ${refused.length ? `<h3>Refused (${refused.length})</h3><p class="muted">Refused by hand, by an admin or the sandbox's owner: they do not wait here. Remove forgets the refusal: the next time the sandbox tries it, it waits again.</p>${table(refused)}` : ''}
+      ${w.refused_more ? '<p class="muted">Only the newest 1000 are shown.</p>' : ''}`
   }
   const OFF_TEXT = 'Outgoing traffic is not filtered on this server: nothing below is in force, nothing is caught or counted.'
   /** The admin page's word on the firewall itself (GET /egress/settings firewall): nothing while it is active. */
@@ -428,7 +479,7 @@
   const settingsBody = f => ({ base: listOf(f.base), never: listOf(f.never), new_mode: f.new_mode === 'monitor' ? 'monitor' : 'block', owners_may_monitor: f.owners_may_monitor === 'on' || f.owners_may_monitor === true })
   const savedNote = failed => failed.length ? `Saved. These gateways could not be told yet: ${failed.map(f => `${f.sandbox} (${f.error})`).join(', ')}` : 'Saved.'
 
-  const api = { FILTERED, MODE_TEXT, gatewayConfirm, PRIVATE_RANGES, shapeOf, controlKey, listPlan, saveList, listSaved, listNote, noticePlan, ASK_TEXT, WAS, SANDBOX, isPrivate, target, egressTab, allowDialog, allowBody, pingDialog, pingBody, pingHosts, listDialog, waitingMark, counts, grown, noticeKeeper, noticeHtml, adminWaiting, firewallNote, settingsForm, settingsBody, savedNote }
+  const api = { FILTERED, MODE_TEXT, gatewayConfirm, PRIVATE_RANGES, REFUSED_TEXT, shapeOf, controlKey, listPlan, saveList, listSaved, listNote, noticePlan, ASK_TEXT, WAS, SANDBOX, isPrivate, target, egressTab, allowDialog, allowBody, pingDialog, pingBody, pingHosts, listDialog, waitingMark, counts, grown, noticeKeeper, noticeHtml, adminWaiting, firewallNote, settingsForm, settingsBody, savedNote }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mEgress = api
 })(typeof window !== 'undefined' ? window : globalThis)

@@ -1,5 +1,5 @@
 // The New sandbox dialog in a real browser: Create, then the row and the panel show a ticking stopwatch, no script
-// error, the sandbox runs, and its Details say how long the create took. Run by tests/browser.sh (P9M_UI, P9M_PASSWORD;
+// error, the sandbox runs, and its Details say how long the create took; Back gives the list again. Run by tests/browser.sh (P9M_UI, P9M_PASSWORD;
 // TARGET_IP: where *.lvh.me goes). Prints `created <name>` for the cleanup.
 import { chromium } from 'playwright'
 
@@ -47,4 +47,30 @@ await page.click('[data-tab=settings]')
 const details = (await page.locator('[data-tabpanel=settings]').innerText()).replace(/\s+/g, ' ')
 const took = /Created in (\d+ s|\d+ min( \d+ s)?)/.exec(details)
 took ? pass(`its Details: Created in ${took[1]}`) : fail(`no Created in in its Details: [${details.slice(0, 200)}]`)
+// Its page has an address of its own; Back at the top gives the list, with the focus on its row
+if (!new URL(page.url()).searchParams.get('open')?.endsWith(`-${name}`)) fail(`its page's address: ${page.url()}`)
+// Unsaved text: Esc, and Enter in the search, ask, and the key that asked does not answer
+const asked = async (what, press) => {
+  await page.fill('[data-app-names-form] input[name=names]', 'typed')
+  await press()
+  await page.waitForTimeout(300)
+  if (!await page.locator('[data-confirm-dialog][open]').count()) fail(`${what} with unsaved text: no question stays open (${page.url()})`)
+  // Answered once its close event is out, which a busy browser sends late
+  await page.evaluate(() => new Promise(done => {
+    const dlg = document.querySelector('[data-confirm-dialog]')
+    dlg.addEventListener('close', done, { once: true })
+    dlg.querySelector('[value=cancel]').click()
+  }))
+  if (await page.locator('[data-details]').isHidden()) fail(`${what}, then Cancel: the page is gone`)
+  pass(`${what} with unsaved text asks; Cancel stays`)
+}
+await asked('Esc', async () => { await page.focus('[data-tab=settings]'); await page.keyboard.press('Escape') })
+await asked('Enter in the search', async () => { await page.focus('[data-filter-text]'); await page.keyboard.press('Enter') })
+await page.fill('[data-app-names-form] input[name=names]', '')
+await page.focus('[data-tab=settings]')
+await page.click('[data-details-back]')
+await page.waitForFunction(n => !location.search && !document.querySelector('[data-list]').hidden && document.activeElement?.dataset.open?.endsWith(`-${n}`), name, { timeout: 10000 })
+  .catch(() => fail(`Back did not give the list: ${page.url()}`))
+if (errors.length) fail(`script errors: ${errors.join('; ')}`)
+pass('Back gives the list again')
 await browser.close()

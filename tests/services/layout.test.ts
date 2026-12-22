@@ -185,9 +185,9 @@ describe('sleep settings fields', () => {
 })
 
 describe('the sandbox page', () => {
-  it('details open in a closable drawer, hidden until a sandbox is chosen', () => {
-    expect(SANDBOX_VIEW_BODY).toMatch(/<aside class="drawer" data-drawer hidden/)
-    expect(SANDBOX_VIEW_BODY).toMatch(/<button type="button" class="drawer-close" data-drawer-close aria-label="Close details">/)
+  it('details are a page in place of the list, with Back at the top, hidden until a sandbox is chosen', () => {
+    expect(SANDBOX_VIEW_BODY).toMatch(/<div class="details" data-details hidden><button type="button" class="details-back" data-details-back>← Back<\/button>/)
+    expect(SANDBOX_VIEW_BODY).toContain('<div class="list" data-list>')
     expect(SANDBOX_VIEW_BODY).toContain('<div class="panel" data-panel>')
     expect(SANDBOX_VIEW_BODY).not.toContain('Select a sandbox')
   })

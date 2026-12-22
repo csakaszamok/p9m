@@ -184,6 +184,13 @@ describe('pages', () => {
     expect((await asset(r('/assets/panel.js'))).status).toBe(200)
   })
 
+  it('loads the details page script before app.js and serves it', async () => {
+    const html = await (await index(r('/', ADMIN))).text()
+    expect(html.indexOf('/assets/details.js')).toBeGreaterThan(-1)
+    expect(html.indexOf('/assets/details.js')).toBeLessThan(html.indexOf('/assets/app.js'))
+    expect((await asset(r('/assets/details.js'))).status).toBe(200)
+  })
+
   it('serves the logs script', async () => {
     expect((await asset(r('/assets/logs.js'))).status).toBe(200)
   })

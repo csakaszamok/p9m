@@ -3,7 +3,7 @@ import type { Principal } from '../principal'
 import { loadRuntime } from '../runtimeLoader'
 import { egressOffWhy, egressStatus, gatewayOf } from './gateways'
 import type { DroppedLine } from './dropped'
-import { destinationsOf, namesFor, waitingCount, waitingOf, type Destination, type Waiting } from './seen'
+import { destinationsOf, namesFor, refusedOf, waitingCount, waitingOf, type Destination, type Refused, type Waiting } from './seen'
 import { settings } from './settings'
 import { cachedState, stateOf } from './state'
 
@@ -22,7 +22,10 @@ export interface EgressView {
   mode: 'block' | 'monitor'; private_open: boolean; base_list: { on: boolean; entries: string[] }
   /** ping: an admin's entry that lets ping to host through, not connections */
   entries: { host: string; port?: number; ping?: true; until?: string; by_admin: boolean }[]
-  waiting: Waiting[]; destinations: Destination[]; may: { change: boolean; monitor: boolean; admin: boolean }
+  waiting: Waiting[]
+  /** Refused by hand (the Refuse button), with the tries since */
+  refused: Refused[]
+  destinations: Destination[]; may: { change: boolean; monitor: boolean; admin: boolean }
   /** What the gateway dropped by its own rules (dropped.ts): in GET's view only (egressViewRead), left out when it cannot be read */
   dropped?: Dropped[]
 }
@@ -49,7 +52,7 @@ export function egressView(name: string, runtime: string, p: Principal): EgressV
   const why = filtered === 'off' && p.role === 'admin' ? egressOffWhy() : null
   const offWhy = why ? { off_why: why } : {}
   // Without rules nothing is in force: the internet is as open as it was, nothing waits, nothing was seen
-  if (!state) return { filtered, ...offWhy, mode: 'monitor', private_open: false, base_list: { on: false, entries: [] }, entries: [], waiting: [], destinations: [], may }
+  if (!state) return { filtered, ...offWhy, mode: 'monitor', private_open: false, base_list: { on: false, entries: [] }, entries: [], waiting: [], refused: [], destinations: [], may }
   const now = Date.now()
   return {
     filtered,
@@ -60,6 +63,7 @@ export function egressView(name: string, runtime: string, p: Principal): EgressV
     entries: state.entries.filter(e => e.until === undefined || Date.parse(e.until) > now)
       .map(e => ({ host: e.host, ...(e.port !== undefined ? { port: e.port } : {}), ...(e.ping ? { ping: true as const } : {}), ...(e.until !== undefined ? { until: e.until } : {}), by_admin: e.role === 'admin' })),
     waiting: waitingOf(name),
+    refused: refusedOf(name),
     destinations: destinationsOf(name),
     may,
   }

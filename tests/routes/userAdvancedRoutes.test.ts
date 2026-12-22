@@ -127,6 +127,7 @@ const api = (name?: string) => apiRoutes(name).filter(r => handlers.get(r.key)!.
 const SESSION_ONLY = [
   // Outgoing traffic and the lock: only someone signed in, never an agent's token
   'DELETE sandboxes/[name]/egress/entries', 'PATCH sandboxes/[name]/egress', 'POST sandboxes/[name]/egress/entries', 'POST sandboxes/[name]/egress/refuse',
+  'DELETE sandboxes/[name]/egress/refuse',
   'DELETE sandboxes/[name]/lock', 'POST sandboxes/[name]/lock',
   // The browser's idle timer
   'GET me/active', 'POST me/active',

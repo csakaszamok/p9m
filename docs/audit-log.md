@@ -48,7 +48,8 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `sandbox.lock.enforced` | A locked, sleeping sandbox was started by something other than Purgatorium, and was taken down again (recorded as `system`) |
 | `egress.allow` | Outgoing addresses are allowed for a sandbox, in the web UI (`entries`: how many, then the list, cut at 512 characters; `for`: `1h` for an hour). An admin's egress events, and their `sandbox.lock` and `sandbox.unlock`, show the sandbox's owner only that an admin did it (`actor` `{ role: admin }`, no address) |
 | `egress.remove` | An allowed address is removed (`host`) |
-| `egress.refuse` | A waiting address is refused (`host`). The owner may refuse a line only an admin could open: it then leaves the admin's list too |
+| `egress.refuse` | A waiting address is refused (`host`). The owner may refuse a line only an admin could open: it then leaves the admin's waiting list too |
+| `egress.unrefuse` | A refusal is taken back with **Remove** (`host`): nothing is opened, the address waits again when it is next tried |
 | `egress.mode` | Its outgoing mode, base list or private open is changed (`mode`, `base_list`, `private_open`) |
 | `egress.gateway` | An admin takes a sandbox off its gateway (**Firewall off**) or puts it back behind one (`gateway`: `false` or `true`); its containers are made anew. Every refused one is recorded under it too: an owner's, and a token's (only an admin's browser session may) |
 | `egress.request` | An address is asked for, over the API or MCP (`by`: `api`) or from inside the sandbox (`by`: `inside`, recorded as `system`): only a new request, not one asked again before anyone acted on it, at most 50 a day per sandbox (`host`, `reason`: as the waiting list keeps it, at most 200 characters) |

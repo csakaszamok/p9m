@@ -6,6 +6,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Added
 
+- **What was refused stays visible, under "Refused" on the Outgoing tab.** An address taken off the waiting list with **Refuse** was gone for good: not listed, not counted, and brought back only by a new request. It is now listed with when it was refused, and how often and when the sandbox tried it since, with **Allow** and **Remove**, which forgets the refusal: the next try waits again. Also on the owner's own page, and for an admin under Settings → **Outgoing traffic**. Addresses refused before are there too, counted from now on. In the API `refused` in `GET /sandboxes/:name/egress`, and `DELETE /sandboxes/:name/egress/refuse`; in the audit log `egress.unrefuse`.
 - **Purgatorium on Windows without KVM, step by step.** Where Docker Desktop has no KVM (Windows 10, some Windows 11 machines) no sandbox can be created. A new page, [Windows without KVM](docs/windows-vm.md), makes an Ubuntu VM for it with Multipass: the release now has a cloud-init file, `windows-vm-cloud-init.yaml`, that puts Docker, sysbox and Purgatorium's files in it. All sandboxes share that VM's kernel, so it is for your own work, not for code from strangers. Not yet tried on a real Windows machine.
 - **Signed releases.** The images and the release files are signed by the release workflow (Cosign, no key kept anywhere), each image carries the list of its packages (SBOM, SPDX) and how it was built (SLSA provenance), and `SHA256SUMS` lists the release's files. How to check them, and what that proves: [Check what you install](docs/verify.md). `setup.sh` uses an `env.example` that lies beside it, so that one can be checked too.
 
@@ -20,6 +21,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Changed
 
+- **A sandbox's details open as a page of their own**, as wide as the Overview, with **← Back** at the top, in place of the drawer beside the list. The tabs are the same; beside the open one are always in view its CPU, memory and disk use, its sleep times, warnings and last backup. The address stays `/?open=<name>`: the browser's Back and Forward, a reload and a link to it work, and Back gives the list filtered and scrolled as it was. A sandbox's name in the list is a link now, so the keyboard can open it, also in a tab of its own. Leaving asks first when something you typed is not saved; when the whole page is left (another page, a reload, the tab closed) the browser asks, except a few on phones.
 - **`p9m` and `p9m-executor` are checked every 10 seconds instead of every 2**, which takes some of the constant load off Docker. After an update the page can take a few seconds longer to answer (longer still on a Docker older than 25). In the new `docker-compose.yml`.
 
 ### Fixed
