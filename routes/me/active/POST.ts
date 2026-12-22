@@ -1,5 +1,4 @@
 import { sameOrigin } from '../../../services/principal'
-import { idleTimeout } from '../../../services/session'
 import { provedOf, renewedCookie } from '../../../services/login/context'
 import { audited } from '../../../services/audit/audited'
 
@@ -16,5 +15,6 @@ export default audited('POST me/active', (req: Request): Response => {
   const s = provedOf(req)?.session
   const cookie = renewedCookie(req)
   if (!s || !cookie) return Response.json({ error: 'Unauthorized' }, { status: 401 })
-  return Response.json({ idle_timeout: idleTimeout(), idle_left: s.idleLeft }, { headers: { 'set-cookie': cookie } })
+  // Its idle time has just started again: what is left is all of it, so the login service need not be asked once more
+  return Response.json({ idle_timeout: s.idleLeft, idle_left: s.idleLeft }, { headers: { 'set-cookie': cookie } })
 })

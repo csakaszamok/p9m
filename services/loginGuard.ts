@@ -1,10 +1,5 @@
 // Sign-in against guessing: the admin's password sign-in is off unless ADMIN_LOGIN=on (an emergency door, not the
 // everyday way in), and failed sign-ins are limited per client address, with a cap on the admin's across all of them.
-import { checkAdminLogin } from './login/adminSecret'
-import { recordEvent, recordUnauthenticated } from './audit/index'
-import { auditContext } from './audit/context'
-import { ANONYMOUS } from './audit/event'
-import type { Actor, Outcome } from './audit/event'
 
 /** ADMIN_LOGIN=on: the local admin (ADMIN_USER / ADMIN_PASSWORD) may sign in on the sign-in page. Off by default. */
 export function adminLoginEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -57,19 +52,12 @@ export class LoginLimiter {
   /** A sign-in that worked: the address starts again from nothing. */
   succeeded(address: string): void { this.byAddress.delete(address) }
 
-  /** Forget every failure (tests). */
-  reset(): void { this.byAddress.clear(); this.adminFailures = [] }
-
   // Many addresses (a spread-out attack) must not grow the map without end
   private prune(now: number): void {
     if (this.byAddress.size < 10_000) return
     for (const [a, s] of this.byAddress) if (now - s.last > FAILURE_WINDOW_MS && s.until <= now) this.byAddress.delete(a)
   }
 }
-
-export const loginLimiter = new LoginLimiter()
-
-export { CLIENT_IP_HEADER } from './clientIp'
 
 const PRIVATE = /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd][0-9a-f]{2}:|fe80:)/i
 
@@ -154,80 +142,4 @@ export function clientAddress(remote: string | undefined, forwardedFor: string |
   }
   const last = forwardedFor.split(',').map(s => s.trim()).filter(Boolean).pop()
   return last ? last.replace(/^::ffff:/, '') : own
-}
-
-/**
- * The admin's password sign-in (the portal's and the Hub's): null when it worked, else what to tell the browser.
- * Off, or waiting: the password is not even looked at.
- */
-export async function adminSignIn(address: string, user: string, password: string, check = checkAdminLogin, limiter = loginLimiter): Promise<string | null> {
-  if (!adminLoginEnabled()) {
-    console.log(`[login] ${address}: admin sign-in refused (ADMIN_LOGIN is off)`)
-    adminEvent(address, user, 'off')
-    return 'Administrator sign-in is turned off'
-  }
-  const wait = Math.max(limiter.waitFor(address), limiter.adminWait())
-  if (wait > 0) {
-    console.log(`[login] ${address}: refused, too many failed sign-ins (${Math.ceil(wait / 1000)} s to wait)`)
-    adminEvent(address, user, 'throttled')
-    return `Too many failed sign-ins: try again in ${waitText(wait)}`
-  }
-  if (!(await check(user, password))) {
-    limiter.failed(address, true)
-    console.log(`[login] ${address}: failed admin sign-in`)
-    adminEvent(address, user, user === process.env.ADMIN_USER ? 'bad password' : 'unknown user')
-    return 'Invalid username or password'
-  }
-  limiter.succeeded(address)
-  console.log(`[login] ${address}: admin signed in`)
-  adminEvent(address, user)
-  return null
-}
-
-// The audit log never holds what was typed (a password typed into the user field, a name made up to stand as someone):
-// the admin when it is ADMIN_USER (as everything the admin does afterwards; the role only when signed in), else
-// anonymous, and why it was refused.
-function adminEvent(address: string, user: string, why?: 'bad password' | 'unknown user' | 'throttled' | 'off'): void {
-  const isAdmin = !!user && user === process.env.ADMIN_USER
-  const actor: Actor = !isAdmin ? ANONYMOUS : why ? { sub: 'admin', via: 'session' } : { sub: 'admin', role: 'admin', via: 'session' }
-  signInEvent('login.admin', address, actor, why ? 'denied' : 'ok', !isAdmin && why === 'bad password' ? 'unknown user' : why)
-}
-
-// A refused sign-in can come from anyone: limited per address (the first one is always written at once)
-function signInEvent(action: string, address: string, actor: Actor, outcome: Outcome, why?: string): void {
-  try {
-    const event = {
-      action, outcome, channel: auditContext()?.channel ?? 'api', actor,
-      ...(address && address !== 'unknown' ? { ip: address.slice(0, 100) } : {}),
-      ...(why ? { detail: { why: why.slice(0, 200) } } : {}),
-    }
-    if (outcome === 'ok') void recordEvent(event)
-    else recordUnauthenticated(event)
-  } catch { /* the audit log never fails a sign-in */ }
-}
-
-/** An OIDC sign-in that worked (the portal's and the Hub's), for the audit log. */
-export function oidcSignedIn(address: string, email: string, role?: 'user' | 'admin'): void {
-  signInEvent('login.oidc', address, { sub: email, ...(role ? { role } : {}), via: 'session' }, 'ok')
-}
-
-/** A sign-out of the Hub, for the audit log (the portal's is its route's event). */
-export function hubSignedOut(address: string, sub: string): void {
-  signInEvent('logout', address, sub === 'admin' ? { sub, role: 'admin', via: 'session' } : { sub, via: 'session' }, 'ok')
-}
-
-/**
- * An OIDC callback that did not sign anyone in: logged, never counted against its address. A callback cannot be
- * guessed (the provider's code, bound to the browser's flow cookie), and a whole room behind one company address
- * would lock itself out with a few wrong accounts or cancelled sign-ins.
- */
-export function oidcSignInFailed(address: string, err: unknown): void {
-  console.log(`[login] ${address}: failed sign-in with OIDC: ${err instanceof Error ? err.message : err}`)
-  signInEvent('login.oidc', address, ANONYMOUS, 'denied', err instanceof Error ? err.message : String(err))
-}
-
-/** "3 minutes" / "1 hour", for a message. */
-export function waitText(ms: number): string {
-  const min = Math.ceil(ms / 60_000)
-  return min >= 60 ? `${Math.ceil(min / 60)} hour${min > 60 ? 's' : ''}` : `${min} minute${min === 1 ? '' : 's'}`
 }

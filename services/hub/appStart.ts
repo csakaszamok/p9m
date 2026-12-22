@@ -1,5 +1,5 @@
 import { titleSuffix } from '../ui/brand'
-import { getCookie } from '../session'
+import { getCookie } from '../cookies'
 import { oidcAdmin } from '../allowlist'
 import { accessOfHost, type HostAccess } from '../appAccess/hosts'
 import { mayOpen } from '../appAccess/level'
@@ -16,7 +16,7 @@ import { hubViewer, hubCookieHeader, type HubSession } from './session'
  */
 export const HUB_NEXT_COOKIE = 'p9m_hub_next'
 const START = '/auth/app/start?'
-export interface HubStartDeps { session: (req: Request) => HubSession | null; access: (host: string) => Promise<HostAccess | null>; env: NodeJS.ProcessEnv }
+export interface HubStartDeps { session: (req: Request) => HubSession | null | Promise<HubSession | null>; access: (host: string) => Promise<HostAccess | null>; env: NodeJS.ProcessEnv }
 const defaults: HubStartDeps = { session: req => hubViewer(req), access: h => accessOfHost(h), env: process.env }
 
 /** Hub sessions carry no role: the password admin and the OIDC_ADMIN_EMAILS addresses are the admin. */
@@ -40,7 +40,7 @@ export async function hubStartResponse(req: Request, deps: Partial<HubStartDeps>
   if (!a) return notAnApp()
   if (a.access === 'public') return go(target.toString())
   if (a.access !== 'invited' || !hubEnabled(d.env)) return go(startUrl(target.toString(), d.env))
-  const viewer = d.session(req)
+  const viewer = await d.session(req)
   if (!viewer) {
     return new Response(null, { status: 303, headers: { location: '/login', 'set-cookie': hubCookieHeader(HUB_NEXT_COOKIE, signNext(`${START}${self.searchParams.toString()}`), 600), 'cache-control': 'no-store' } })
   }

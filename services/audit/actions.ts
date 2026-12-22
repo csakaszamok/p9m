@@ -137,6 +137,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST ssh-keys': { action: 'ssh_key.add', detail: ['name', 'type', 'fingerprint'] },
   'DELETE ssh-keys/[id]': { action: 'ssh_key.remove', target: { kind: 'ssh-key', param: 'id' } },
   'GET users': { action: 'user.list' },
+  'POST users/sign-out-all': { action: 'session.end_all' },
   'DELETE users/[sub]': { action: 'user.remove', target: { kind: 'user', param: 'sub' } },
 
   // Approvals: a device code (/p9m:init, the desktop app) and a desktop session

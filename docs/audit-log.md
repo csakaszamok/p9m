@@ -24,6 +24,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `login.admin` | Someone signs in with `ADMIN_USER` / `ADMIN_PASSWORD`, as `admin` like everything the admin does then, or is refused (`detail.why`: `bad password`, `unknown user`, `throttled`, `off`). What was typed is never kept: a refused sign-in with `ADMIN_USER` is `admin` without a `role`, with any other name `anonymous` |
 | `login.oidc` | Someone signs in with OIDC (the portal or the Hub), or a sign-in fails (`detail.why`) |
 | `logout` | Someone signs out of the web UI or the Hub |
+| `session.end_all` | The admin signs everyone out (`POST /users/sign-out-all`) |
 | `token.create` | A personal access token is made (its `name`, `expires`, `scope`), never the token itself. Tokens are also made by `sandbox.export`, `sandbox.project_dir.download` and `device.token.redeem`, each naming the new token's id (`token_id`, or the `target`) |
 | `token.revoke` | A token is revoked, by its id or by itself (`DELETE /tokens/self`); the `target` names whose it was |
 | `token.list` | Someone lists their tokens (or the admin, everyone's) |

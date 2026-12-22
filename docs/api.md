@@ -74,6 +74,7 @@
 | `DELETE` | `/tokens/:id` | Revoke a personal access token (a Claude desktop item's: its SSH key leaves its sandboxes' claude-code containers at once) |
 | `DELETE` | `/tokens/self` | Revoke the access token that makes the call (the desktop app signing out, its SSH key out of the claude-code containers); 400 for a session or the admin token |
 | `GET` | `/users` | Accounts (admin): first and last seen, last sign-in, sign-ins, sandboxes now and created, last API use |
+| `POST` | `/users/sign-out-all` | Sign everyone out of Purgatorium, the Hub and the apps, the caller too (admin, signed in with a browser; no token can call it): `{ at }`, when, in ms. Access tokens keep working |
 | `DELETE` | `/users/:account` | Forget an account's stats row (admin); the account and its sandboxes stay |
 | `GET` | `/audit` | The [audit log](audit-log.md) (admin), newest first: `{ events, next_before, head }`; filters `from`, `to`, `actor`, `action` (`token.` for a prefix), `target`, `owner`, `outcome`, `ip`; `match=contains` for any part of a value, `views=hide` without the looks at the log itself; `before` and `limit` (up to 500) page it |
 | `GET` | `/audit/export` | The filtered set as a file, oldest first (admin): `format=jsonl` (default) or `csv` |

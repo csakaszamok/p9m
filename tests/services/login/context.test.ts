@@ -39,6 +39,7 @@ function fakeLogin() {
     /** Holds every answer back until it settles */
     gate: null as Promise<void> | null,
     call: vi.fn(async (op: string, a: unknown) => {
+      if (op === 'info') return { oidc: false, provider: '', adminLogin: false, idleTimeout: 1800 }
       if (op !== 'prove') throw new Error(`not in this test: ${op}`)
       const q = a as In
       asked.push(q)

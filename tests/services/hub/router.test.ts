@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { handleHub } from '../../../services/hub/router'
-import { createHubSession } from '../../../services/hub/session'
+import { createHubSession } from '../../../services/session'
 import { createFeedKey } from '../../../services/hub/feedKey'
 import type { HubEntry } from '../../../services/hub/list'
 
@@ -62,6 +62,22 @@ describe('handleHub', () => {
     for (const p of ['/sandboxes', '/mcp', '/swagger', '/swagger.json', '/me', '/overview']) {
       expect((await get(p, as('anna@example.com'))).status).toBe(404)
     }
+  })
+  it('OIDC: the callback address is HUB_HOST\'s, and a refusal is said on the Hub\'s sign-in page', async () => {
+    const calls: unknown[] = []
+    const { login, proverForTests, setLoginForTests } = await import('../../../services/login/index')
+    const usual = { ...login(), proveNow: proverForTests()! }
+    setLoginForTests({ call: (async (op: string, a: unknown) => {
+      calls.push([op, a])
+      return op === 'info' ? { oidc: true, provider: 'Corp', adminLogin: false, idleTimeout: null } : op === 'oidc.begin' ? { url: 'https://idp.example/auth', flow: 'f' } : { ok: false, message: 'Your account is not allowed to use the Hub.' }
+    }) as never })
+    try {
+      const started = await get('/auth/oidc', { host: 'evil.example' })
+      expect([started.headers.get('location'), started.headers.get('set-cookie')]).toEqual(['https://idp.example/auth', expect.stringContaining('__Host-p9m_hub_oidc=f;')])
+      const back = await get('/auth/callback?code=c&state=s', { cookie: '__Host-p9m_hub_oidc=f' })
+      expect(back.headers.get('location')).toBe('/login?error=Your%20account%20is%20not%20allowed%20to%20use%20the%20Hub.')
+      expect(calls).toEqual([['info', {}], ['oidc.begin', { site: 'hub' }], ['oidc.finish', { site: 'hub', query: '?code=c&state=s', flow: 'f' }]])
+    } finally { setLoginForTests(usual) }
   })
   it('signs the admin in with the password', async () => {
     process.env.ADMIN_USER = 'admin'; process.env.ADMIN_PASSWORD = 'pw'; process.env.ADMIN_LOGIN = 'on'
@@ -131,6 +147,16 @@ describe('the Hub: signing out', () => {
     const r = await send('POST', '/logout', as('peter@example.com'))
     expect(r.status).toBe(303)
     expect(signedOutAt('peter@example.com')).not.toBeNull()
+  })
+
+  it('ends that sign-in in the login service too: a copy of the cookie is refused', async () => {
+    const mine = as('vera@example.com')
+    expect((await get('/', mine)).status).toBe(200)
+    await send('POST', '/logout', mine)
+    const { _resetSignOuts } = await import('../../../services/appAccess/signouts')
+    // Without the web's own date
+    fs.rmSync(path.join(dir, 'app-signouts.json')); _resetSignOuts()
+    expect((await get('/', mine)).headers.get('location')).toBe('/login')
   })
 
   it('records a logout event, like the portal\'s sign-out', async () => {

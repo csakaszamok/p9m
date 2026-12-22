@@ -9,7 +9,7 @@ fs.writeFileSync(file, 'png')
 vi.mock('../../../services/hub/images', () => ({ refreshImages: vi.fn(async () => {}), imageOf: vi.fn(() => ({ file, type: 'image/png', version: 1 })) }))
 
 import { handleHub } from '../../../services/hub/router'
-import { createHubSession } from '../../../services/hub/session'
+import { createHubSession } from '../../../services/session'
 import type { HubEntry } from '../../../services/hub/list'
 
 beforeEach(() => {

@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { waitText } from '../../services/loginEvents'
 
 vi.stubEnv('SESSION_SECRET', 'test-secret')
-const { LoginLimiter, loginLimiter, adminLoginEnabled, adminSignIn, clientAddress, waitText, oidcSignInFailed,
+const { LoginLimiter, adminLoginEnabled, clientAddress,
   FREE_FAILURES, ADMIN_FAILURES_PER_HOUR, refreshTraefikAddresses, traefikLookupDone, _resetTraefikAddresses,
   TRAEFIK_LOOKUP_EVERY_MS } = await import('../../services/loginGuard')
 // No lookup of the real name in these tests
@@ -55,33 +56,6 @@ describe('LoginLimiter', () => {
     t += 60 * MIN; expect(l.adminWait()).toBe(0)
     for (let i = 0; i < ADMIN_FAILURES_PER_HOUR; i++) l.failed(`11.0.${i}.1`) // OIDC failures do not count here
     expect(l.adminWait()).toBe(0)
-  })
-})
-
-describe('adminSignIn', () => {
-  const ok = vi.fn(async (u: string, p: string) => u === 'admin' && p === 'pw')
-  beforeEach(() => { vi.stubEnv('ADMIN_USER', 'admin'); vi.stubEnv('ADMIN_PASSWORD', 'pw'); vi.stubEnv('ADMIN_LOGIN', 'on'); ok.mockClear() })
-
-  it('off: refused without looking at the password', async () => {
-    vi.stubEnv('ADMIN_LOGIN', 'off')
-    expect(await adminSignIn('1.1.1.1', 'admin', 'pw', ok, new LoginLimiter())).toBe('Administrator sign-in is turned off')
-    expect(ok).not.toHaveBeenCalled()
-  })
-
-  it('signs in; wrong passwords count, and a waiting address is refused even with the right one', async () => {
-    const l = new LoginLimiter()
-    expect(await adminSignIn('1.1.1.1', 'admin', 'pw', ok, l)).toBeNull()
-    for (let i = 0; i < FREE_FAILURES; i++) expect(await adminSignIn('1.1.1.1', 'admin', 'guess', ok, l)).toBe('Invalid username or password')
-    ok.mockClear()
-    expect(await adminSignIn('1.1.1.1', 'admin', 'pw', ok, l)).toBe('Too many failed sign-ins: try again in 1 minute')
-    expect(ok).not.toHaveBeenCalled()
-    expect(await adminSignIn('2.2.2.2', 'admin', 'pw', ok, l)).toBeNull()
-  })
-
-  it('OIDC: a failed callback is logged, never counted against its address (a room behind one address)', () => {
-    loginLimiter.reset()
-    for (let i = 0; i < FREE_FAILURES * 3; i++) oidcSignInFailed('3.3.3.3', new Error('state mismatch'))
-    expect(loginLimiter.waitFor('3.3.3.3')).toBe(0)
   })
 })
 

@@ -1,8 +1,6 @@
 import * as client from 'openid-client'
 import { signValue, verifyValue } from './session'
-import { requestUrl } from './userHost'
 
-export { OIDC_FLOW_COOKIE } from './cookies'
 const FLOW_TTL_SEC = 600
 
 export class LoginError extends Error {}
@@ -18,11 +16,6 @@ export function oidcEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 
 export function providerName(env: NodeJS.ProcessEnv = process.env): string {
   return env.OIDC_PROVIDER_NAME ?? 'Google'
-}
-
-/** Purgatorium's own callback address, on the host the sign-in started on (UI_HOST or USER_HOST). */
-export function purgatoriumRedirectUri(req: Request): string {
-  return `${requestUrl(req)}/auth/callback`
 }
 
 function config(env: NodeJS.ProcessEnv): Promise<client.Configuration> {

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { cookieHeader, SESSION_COOKIE, SESSION_MAX_AGE } from './cookies'
+import { SESSION_MAX_AGE } from './cookies'
 import { parseDuration } from './duration'
 
 // Moved: whoever only handles cookies needs none of what signs a session
@@ -95,8 +95,6 @@ export function activeSession(value: string | undefined, now = Date.now(), env: 
   return s && !isIdle(s, now, env) ? s : null
 }
 
-const renewed = (s: SignedSession, now: number, env: NodeJS.ProcessEnv) => signValue({ ...s, seen: Math.floor(now / 1000) }, env)
-
 /**
  * Whose session it is, env giving the idle time only. Whether it was signed out is not looked at: only the login service
  * knows (login/sessions.ts).
@@ -115,13 +113,7 @@ export function idleLeft(s: Session, now = Date.now(), env: NodeJS.ProcessEnv = 
 /** The session's text again, its user active now; its id, its start and the 7-day end stay. Null for no valid session. */
 export function renewedSession(value: string | undefined, now = Date.now(), env: NodeJS.ProcessEnv = process.env): string | null {
   const s = activeSession(value, now, env)
-  return s && renewed(s, now, env)
-}
-
-/** The session cookie again, its user active now (the 7-day end stays); null for no valid session. */
-export function touchedSessionCookie(value: string | undefined, now = Date.now(), env: NodeJS.ProcessEnv = process.env): string | null {
-  const s = signedSession(value, now)
-  return s && !isIdle(s, now, env) ? cookieHeader(SESSION_COOKIE, renewed(s, now, process.env), s.exp - Math.floor(now / 1000)) : null
+  return s && signValue({ ...s, seen: Math.floor(now / 1000) }, env)
 }
 
 /** The Hub's own sign-in. iat: when it was issued (ms), to compare with a sign-out; one from before 0.21.8 counts as issued SESSION_MAX_AGE before exp */
