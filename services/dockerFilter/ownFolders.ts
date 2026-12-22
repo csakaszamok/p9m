@@ -1,5 +1,5 @@
 /**
- * The host folders with Purgatorium's own files, and Docker's volumes and socket, which lead to them: no sandbox gets a host folder that is one of them, holds one or is in
+ * The host folders with Purgatorium's own files, and Docker's and containerd's folders and sockets, which lead to them: no sandbox gets a host folder that is one of them, holds one or is in
  * one, whatever HOST_MOUNT_ROOTS allows. docker-filter and the executor each ask Docker for them, and compare here.
  *
  * As text: a link on the host that leads to one is not seen (neither container has the host's files).
@@ -58,10 +58,11 @@ export function ownFoldersOf(containers: unknown[], sandboxes: string | null, re
     }
   }
   found.push([repository, 'the backups'])
-  // The stack's volumes hold its keys and the sockets between its services. Usually in Docker's own folder, of which only
-  // the volumes are named: the admin may keep a shared folder beside them
+  // The stack's volumes hold its keys and the sockets between its services; most are in Docker's own folder
   for (const c of containers) if (isObj(c) && Array.isArray(c.Mounts)) for (const m of c.Mounts) if (text(m, 'Type') === 'volume') found.push([text(m, 'Source'), "a volume of Purgatorium's"])
-  found.push([`${root}/volumes`, "Docker's volumes, with Purgatorium's keys and the sandboxes' data"])
+  // Every container's environment, files and volumes: Purgatorium's keys and all sandboxes' data among them
+  found.push([root, "Docker's own folder"], ['/var/lib/containerd', "containerd's own folder"])
+  found.push(['/run/containerd', "containerd's socket"], ['/var/run/containerd', "containerd's socket"])
   for (const c of containers) if (isObj(c) && Array.isArray(c.Mounts)) for (const m of c.Mounts) if (text(m, 'Destination') === DOCKER_SOCKET) found.push([text(m, 'Source'), SOCKET])
   // /var/run is a link to /run on most hosts: both, whichever the stack mounts
   found.push(['/run/docker.sock', SOCKET], [DOCKER_SOCKET, SOCKET])

@@ -878,7 +878,7 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     try { await expect(host.ownFolders()).rejects.toThrow('cannot list containers') } finally { listFails = false }
     infoFails = true
     try { await expect(host.ownFolders()).rejects.toThrow('does not tell its folder') } finally { infoFails = false }
-    expect((await host.ownFolders()).map(f => f.path)).toEqual(['/big/sandboxes', '/nas/backups', '/var/lib/docker/volumes', '/run/docker.sock', '/var/run/docker.sock', '/srv/p9m'])
+    expect((await host.ownFolders()).map(f => f.path)).toEqual(['/big/sandboxes', '/nas/backups', '/var/lib/docker', '/var/lib/containerd', '/run/containerd', '/var/run/containerd', '/run/docker.sock', '/var/run/docker.sock', '/srv/p9m'])
   })
 
   it('HOST_SANDBOXES_DIR wins over the mount (Docker Desktop)', async () => {

@@ -14,7 +14,7 @@ describe('ownFolders: what the executor asks Docker', () => {
   it("its own stack's containers, stopped ones too, and its own settings", async () => {
     docker.inspect.mockResolvedValue({ Config: { Labels: { [PROJECT]: 'p9m' } } })
     docker.listContainers.mockResolvedValue([{ Labels: { [SERVICE]: 'p9m', 'com.docker.compose.project.working_dir': '/srv/p9m' }, Mounts: [{ Destination: '/app/data', Source: '/fast/data' }] }])
-    expect((await ownFolders()).map(f => f.path)).toEqual(['/big/sandboxes', '/fast/data', '/nas/backups', '/var/lib/docker/volumes', '/run/docker.sock', '/var/run/docker.sock', '/srv/p9m'])
+    expect((await ownFolders()).map(f => f.path)).toEqual(['/big/sandboxes', '/fast/data', '/nas/backups', '/var/lib/docker', '/var/lib/containerd', '/run/containerd', '/var/run/containerd', '/run/docker.sock', '/var/run/docker.sock', '/srv/p9m'])
     expect(docker.listContainers).toHaveBeenCalledWith({ all: true, filters: JSON.stringify({ label: [`${PROJECT}=p9m`] }) })
   })
   it('Docker does not answer: an error, never "none"', async () => {
