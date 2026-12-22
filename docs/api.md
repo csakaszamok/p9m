@@ -56,7 +56,7 @@
 | `DELETE` | `/sandboxes/:name` | Archive the sandbox, then remove it (**Archive…** in the UI; see [Delete = archive](archive.md)) |
 | `GET` | `/runtimes` | List the runtimes new sandboxes may use (`name`, `description`, `default`, and `missing`: why it cannot run on this host, or null; only those in `ALLOWED_RUNTIMES` when it is set) |
 | `GET` | `/templates` | List the templates (`name`, `description`, `default`) |
-| `GET` | `/ssh-keys` | Your SSH public keys (`id`, `name`, `type`, `fingerprint`, `created_at`) |
+| `GET` | `/ssh-keys` | Your SSH public keys (`id`, `name`, `type`, `fingerprint`, `created_at`, and `problem` on one that is not used: an RSA key too short) |
 | `POST` | `/ssh-keys` | Add a public key (`key`, optional `name`); it lets you into all your sandboxes with SSH |
 | `GET` | `/sandboxes/:name/ssh-key` | The sandbox's generated SSH private key (download) |
 | `POST` | `/sandboxes/:name/ssh-key` | Generate it for an SSH sandbox that has none yet |

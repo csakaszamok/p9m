@@ -33,7 +33,8 @@ export function writeAuthorizedKeys(name: string, ownerKeys: string[], usersDir 
   const extra = fs.existsSync(extraFile) ? fs.readFileSync(extraFile, 'utf8').split('\n').map(l => l.trim()).filter(Boolean) : []
   const genPub = path.join(dir, 'ssh-key.pub')
   const generated = fs.existsSync(genPub) ? [fs.readFileSync(genPub, 'utf8').trim()].filter(Boolean) : []
-  const lines = [...ownerKeys, ...extra, ...generated].filter(l => !isShortRsa(l))
+  const all = [...ownerKeys, ...extra, ...generated], lines = all.filter(l => !isShortRsa(l))
+  if (lines.length < all.length) console.warn(`[ssh-keys] ${name}: ${all.length - lines.length} RSA key(s) under 2048 bits left out`)
   // In place, not tmp + rename: the sandbox has this one file bind-mounted, and such a mount follows
   // the file, not the path — after a rename a running sandbox (Linux engine) would keep the old keys.
   // sshd reads it on every login, so the worst case is one login during the write.

@@ -15,7 +15,8 @@ export const MAX_SSH_KEY = 8192
 
 export interface ParsedKey { type: string; base64: string; comment: string; fingerprint: string; line: string }
 interface KeyRecord { id: string; owner: string; name: string; key: string; type: string; fingerprint: string; created_at: string }
-export type SshKeyInfo = Pick<KeyRecord, 'id' | 'name' | 'type' | 'fingerprint' | 'created_at'>
+/** problem: why it lets nobody in, when it does not */
+export type SshKeyInfo = Pick<KeyRecord, 'id' | 'name' | 'type' | 'fingerprint' | 'created_at'> & { problem?: string }
 
 /** One OpenSSH public key line, checked: its base64 data must start with the type it claims. */
 export function parsePublicKey(text: string): ParsedKey | { error: string } {
@@ -79,7 +80,7 @@ function save(list: KeyRecord[]): void {
   fs.renameSync(tmp, f)
 }
 
-const info = (r: KeyRecord): SshKeyInfo => ({ id: r.id, name: r.name, type: r.type, fingerprint: r.fingerprint, created_at: r.created_at })
+const info = (r: KeyRecord): SshKeyInfo => ({ id: r.id, name: r.name, type: r.type, fingerprint: r.fingerprint, created_at: r.created_at, ...(isShortRsa(r.key) ? { problem: 'too short, not used' } : {}) })
 
 export function listSshKeys(owner: string): SshKeyInfo[] {
   return load().filter(r => r.owner === owner).map(info)
@@ -108,6 +109,9 @@ export function removeSshKey(id: string, owner: string): boolean {
   save(next)
   return true
 }
+
+/** Whose keys have one too short among them, from before such a key was refused */
+export const ownersWithShortKeys = (): string[] => [...new Set(load().filter(r => isShortRsa(r.key)).map(r => r.owner))]
 
 /** The owner's keys for an authorized_keys file. */
 export function sshKeysOf(owner: string): Array<{ line: string; name: string }> {

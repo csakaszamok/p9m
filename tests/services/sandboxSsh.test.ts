@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterAll } from 'vitest'
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -53,8 +53,25 @@ describe('sandbox authorized_keys', () => {
     // 1024 bits: the type, the exponent 65537 and a modulus of 128 bytes after its zero byte
     const short = `ssh-rsa ${Buffer.concat([Buffer.from('000000077373682d727361' + '00000003010001' + '0000008100', 'hex'), Buffer.alloc(128, 0xff)]).toString('base64')}`
     sandbox('p9m-s', { 'p9m.ssh': 'true', 'p9m.owner': 'alice' }, `${short} old\n${EXTRA}`)
+    const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
     expect(writeAuthorizedKeys('p9m-s', [`${short} laptop`, `${LINE} new`], users)).toBe(2)
+    expect(said).toHaveBeenCalledWith('[ssh-keys] p9m-s: 2 RSA key(s) under 2048 bits left out')
+    said.mockRestore()
     expect(fs.readFileSync(path.join(users, 'p9m-s', 'authorized_keys'), 'utf8')).toBe(`${LINE} new\n${EXTRA}\n`)
+  })
+
+  it("takes such a key out of its owner's sandboxes at the start", async () => {
+    const short = `ssh-rsa ${Buffer.concat([Buffer.from('000000077373682d727361' + '00000003010001' + '0000008100', 'hex'), Buffer.alloc(128, 0xff)]).toString('base64')}`
+    addSshKey('alice', KEY, 'laptop')
+    const store = JSON.parse(fs.readFileSync(process.env.SSH_KEYS_FILE!, 'utf8'))
+    fs.writeFileSync(process.env.SSH_KEYS_FILE!, JSON.stringify([...store, { ...store[0], id: 'old', key: short }]))
+    for (const [n, owner] of [['p9m-s1', 'alice'], ['p9m-s2', 'bob']]) {
+      sandbox(n, { 'p9m.ssh': 'true', 'p9m.owner': owner })
+      fs.writeFileSync(path.join(users, n, 'authorized_keys'), 'as it was\n')
+    }
+    await sandboxKeys.dropShortKeys(systemCaller('access'))
+    expect(fs.readFileSync(path.join(users, 'p9m-s1', 'authorized_keys'), 'utf8')).toBe(`${LINE} laptop\n`)
+    expect(fs.readFileSync(path.join(users, 'p9m-s2', 'authorized_keys'), 'utf8')).toBe('as it was\n')
   })
 
   it('one more key for one sandbox: into ssh-extra-keys once, then authorized_keys; a bad key or no SSH changes nothing', () => {

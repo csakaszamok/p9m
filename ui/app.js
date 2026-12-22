@@ -869,7 +869,7 @@ const renderSshKeys = () => keepingSortFocus(() => {
   const cols = P9mPanel.SSH_KEY_COLUMNS
   $('[data-ssh-key-head]').innerHTML = P9mPanel.headRow('ssh-keys', cols, sorts['ssh-keys'])
   $('[data-ssh-key-rows]').innerHTML = sshKeys.length ? P9mPanel.sortRows(sshKeys, cols, sorts['ssh-keys']).map(k => `<tr>
-      <td>${esc(k.name)}</td><td>${esc(k.type)}</td><td><code>${esc(k.fingerprint)}</code></td><td>${esc(new Date(k.created_at).toLocaleDateString())}</td>
+      <td>${esc(k.name)}${k.problem ? ` <span class="warn">${esc(k.problem)}</span>` : ''}</td><td>${esc(k.type)}</td><td><code>${esc(k.fingerprint)}</code></td><td>${esc(new Date(k.created_at).toLocaleDateString())}</td>
       <td><button class="danger" data-delete-key="${esc(k.id)}" data-key-name="${esc(k.name)}">Delete</button></td></tr>`).join('')
       : '<tr><td class="muted" colspan="5">No keys yet: add one below to SSH into your sandboxes.</td></tr>'
 })

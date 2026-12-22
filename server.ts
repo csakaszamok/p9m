@@ -51,7 +51,8 @@ import { subnetPool } from "./services/subnetPool";
 import { startScriptSocket } from "./services/scriptSocket";
 import { certsUnreadable, unusable } from "./services/webData";
 import { sandboxesDir } from "./services/sandboxPaths";
-import { initExecutor, executor } from "./services/executor/index";
+import { initExecutor, executor, systemCaller } from "./services/executor/index";
+import { dropShortKeys } from "./services/sandboxKeys";
 import { startExecutorDrain } from "./services/executor/drain";
 
 // The executor: the p9m-executor container's socket. Asked before anything else: a call made meanwhile waits for it.
@@ -413,7 +414,7 @@ setInterval(() => { if (egressActive()) void expireEntries(); }, 20_000).unref()
 for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => { try { flushSeen(); } finally { process.exit(0); } });
 // The executor's events, in this log too (the Audit page, AUDIT_SYSLOG); its background work is its own. Each new start of
 // it (an executor restarted alone) is told the ranges and the firewall's status again: its background work waits for them
-void executorFound.then(() => startExecutorDrain(executor(), { onBoot: async () => { await egressReady; await announceToExecutor(); } }));
+void executorFound.then(() => startExecutorDrain(executor(), { onBoot: async () => { await egressReady; await announceToExecutor(); await dropShortKeys(systemCaller("access")); } }));
 // The audit log opens at once: it needs nothing the migrations touch
 startAudit();
 for (const warning of [...insecureConfigWarnings(process.env), ...hostMountWarnings(process.env), ...auditWarnings(process.env)]) console.warn(warning);
