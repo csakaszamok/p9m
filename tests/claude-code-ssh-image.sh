@@ -112,4 +112,14 @@ agent "$work/client2" true || fail "key added after start does not log in"
 agent "$work/client" true || fail "first key stopped working"
 ok "key added after start works without a restart"
 
+# An RSA key under 2048 bits, also when it is in the file
+ssh-keygen -q -t rsa -b 1024 -N '' -f "$work/short"
+ssh-keygen -q -t rsa -b 2048 -N '' -f "$work/rsa"
+cat "$work/short.pub" "$work/rsa.pub" >> "$work/p9m/authorized_keys"
+agent "$work/rsa" true || fail "a 2048 bit RSA key does not log in"
+# The client's own minimum is lowered, so that it is sshd that refuses
+if agent "$work/short" -o RequiredRSASize=1024 true 2>/dev/null; then fail "a 1024 bit RSA key logged in"; fi
+docker exec "$cid" /usr/sbin/sshd -T | grep -qix 'requiredrsasize 2048' || fail "sshd takes RSA keys under 2048 bits"
+ok "RSA from 2048 bits only"
+
 echo "claude-code-ssh image: all checks passed"

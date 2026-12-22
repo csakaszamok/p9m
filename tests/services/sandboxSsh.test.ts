@@ -49,6 +49,14 @@ describe('sandbox authorized_keys', () => {
     expect(sshKeyCount('p9m-a', users)).toBe(2)
   })
 
+  it('leaves out an RSA key under 2048 bits that was added before those were refused', () => {
+    // 1024 bits: the type, the exponent 65537 and a modulus of 128 bytes after its zero byte
+    const short = `ssh-rsa ${Buffer.concat([Buffer.from('000000077373682d727361' + '00000003010001' + '0000008100', 'hex'), Buffer.alloc(128, 0xff)]).toString('base64')}`
+    sandbox('p9m-s', { 'p9m.ssh': 'true', 'p9m.owner': 'alice' }, `${short} old\n${EXTRA}`)
+    expect(writeAuthorizedKeys('p9m-s', [`${short} laptop`, `${LINE} new`], users)).toBe(2)
+    expect(fs.readFileSync(path.join(users, 'p9m-s', 'authorized_keys'), 'utf8')).toBe(`${LINE} new\n${EXTRA}\n`)
+  })
+
   it('one more key for one sandbox: into ssh-extra-keys once, then authorized_keys; a bad key or no SSH changes nothing', () => {
     addSshKey('alice', KEY, 'laptop')
     sandbox('p9m-d', { 'p9m.ssh': 'true', 'p9m.owner': 'alice' }, EXTRA)

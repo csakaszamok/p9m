@@ -5,7 +5,7 @@ import { sandboxParent } from '../sandboxPaths'
 import { WEB_READS } from '../webUser'
 import { hasGeneratedKey, keyFile, sandboxHasSsh } from '../sandboxSsh'
 import { generateSshKeyPair } from '../sshKeygen'
-import { parsePublicKey } from '../sshKeys'
+import { isShortRsa, parsePublicKey } from '../sshKeys'
 
 /** Which keys open a sandbox with SSH. The owner's own come with the call: their store is the web's. */
 
@@ -33,7 +33,7 @@ export function writeAuthorizedKeys(name: string, ownerKeys: string[], usersDir 
   const extra = fs.existsSync(extraFile) ? fs.readFileSync(extraFile, 'utf8').split('\n').map(l => l.trim()).filter(Boolean) : []
   const genPub = path.join(dir, 'ssh-key.pub')
   const generated = fs.existsSync(genPub) ? [fs.readFileSync(genPub, 'utf8').trim()].filter(Boolean) : []
-  const lines = [...ownerKeys, ...extra, ...generated]
+  const lines = [...ownerKeys, ...extra, ...generated].filter(l => !isShortRsa(l))
   // In place, not tmp + rename: the sandbox has this one file bind-mounted, and such a mount follows
   // the file, not the path — after a rename a running sandbox (Linux engine) would keep the old keys.
   // sshd reads it on every login, so the worst case is one login during the write.

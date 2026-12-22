@@ -30,6 +30,7 @@ RUN chmod 755 /usr/local/bin/p9m-keys /usr/local/bin/p9m-entrypoint \
     'KbdInteractiveAuthentication no' \
     'PubkeyAuthentication yes' \
     'AllowUsers agent' \
+    'RequiredRSASize 2048' \
     'AuthorizedKeysFile none' \
     'AuthorizedKeysCommand /usr/local/bin/p9m-keys' \
     'AuthorizedKeysCommandUser nobody' \
