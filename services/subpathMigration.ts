@@ -25,7 +25,7 @@ import { clearProblem, fileTurn, isKept, movingDone, noteMoving, readMoving, set
 import { nameNotMadeAgain } from './executor/notMadeAgain'
 import { heldElsewhere, OF_ANOTHER } from './executor/otherInstall'
 import { assertMountsAllowed, ownFolders, stackOfFiles } from './executor/ownFolders'
-import { baseOfPin, beginMove, copyOldSystem, dropOldSystem, ensureHolder, oldSystemBytes, putBackWhole, RenamedError, undoMove } from './executor/systemBase'
+import { assertOwnHolder, baseOfPin, beginMove, copiesInUse, copyInUse, copyOldSystem, dropOldSystem, ensureHolder, makeOverlays, oldSystemBytes, putBackWhole, RenamedError, undoMove } from './executor/systemBase'
 import { assertWouldBeMade, filterHost, refusedBy } from './executor/wouldBeRefused'
 import { assertNotHeld, HeldError, heldMeanwhile, holdIn, resumingIn, skipHeld } from './hold'
 import { wakeAfterHold } from './holdWrite'
@@ -158,8 +158,9 @@ export async function moveSandbox(name: string, o: MoveOptions = {}): Promise<'m
 
 /** What was made for its system folders goes, unless its file names it by now: the next try begins anew */
 async function undoUnused(name: string, dir: string): Promise<void> {
-  if (!oldOverlays(textNow(path.join(dir, COMPOSE)) ?? '').length) return
-  await undoMove(name).catch(err => console.warn(`[subpaths] ${name}: the volume made for its system folders stays for now: ${messageOf(err)}`))
+  const dirs = oldOverlays(textNow(path.join(dir, COMPOSE)) ?? '')
+  if (!dirs.length) return
+  await undoMove(name, dirs).catch(err => console.warn(`[subpaths] ${name}: the volume made for its system folders stays for now: ${messageOf(err)}`))
 }
 
 /** Its file now; null: it is gone */
@@ -287,7 +288,7 @@ async function replace(name: string, dir: string, { before, next: planned, oldIm
     if (hostPathsIn(before).size && !before.includes('p9m_files')) writeSandboxFileAtomic(dir, BEFORE_FILE, before, 0o644)
     // On the disk before its containers go: whoever comes after a power cut finds the new file and what it was
     if (want !== 'none') noteMoving(name, want)
-    if (!system) write(next)
+    if (!system) { await noteInNewForm(name, dir, round, form); write(next) }
   } catch (err) { // a full disk
     if (!noted) try { movingDone(name) } catch { /* the same disk: the next round finds nothing to do for the note */ }
     throw err
@@ -296,19 +297,25 @@ async function replace(name: string, dir: string, { before, next: planned, oldIm
     // Its file is the last to change: cut short before that, all of this is done anew, with what it wrote since. So its old
     // containers are gone by then, else one that Sablier starts would write where nobody looks any more
     const ran = noted === 'running' || wasOf(list) === 'running'
-    try { await copySystem(name, file, system, list.length > 0, ran) } catch (err) {
-      const again = !ran || !list.length || await composeStart(file, shellWithin(STEP_MS).run).then(() => true, e => { console.error(`[subpaths] ${name}: its old containers did not start again: ${messageOf(e)}`); return false })
+    try { await copySystem(name, file, system, list.some(c => c.service === 'sandbox'), ran) } catch (err) {
+      const again = !ran || !list.length || await composeStart(file, shellWithin(STEP_MS).run).then(() => true, e => {
+        if (e instanceof HeldError) { wakeAfterHold(name); return true } // a backup's: it starts it when it is done
+        console.error(`[subpaths] ${name}: its old containers did not start again: ${messageOf(e)}`); return false
+      })
       if (again && list.length) movingDone(name)
       throw kept(name, err, list.length > 0)
     }
     try {
-      if (list.length) { await keepLastPrune(name); await composeDown(file, { orphans: true, limitMs: STEP_MS }) }
+      if (list.length) await composeDown(file, { orphans: true, limitMs: STEP_MS })
       await dropOldOverlays(name, next)
+      await noteInNewForm(name, dir, round, form)
       write(next)
+      // Not left to its next start: a delete or a backup before that saves its system folders through them
+      try { await makeOverlays(name) } finally { copyInUse(name) }
     } catch (err) { throw failed(name, err) }
   }
   const done = (): void => { movingDone(name); clearProblem(name); settled.set(name, next) }
-  if (want === 'none') { await noteInNewForm(name, dir, round, form); await dropOldOverlays(name, next); done(); return 'moved' }
+  if (want === 'none') { await dropOldOverlays(name, next); done(); return 'moved' }
 
   if (want === 'running') markWoken(name) // its address shows the waiting page
   if (list.length && !system) {
@@ -327,7 +334,6 @@ async function replace(name: string, dir: string, { before, next: planned, oldIm
     }
   }
   try {
-    await noteInNewForm(name, dir, round, form)
     if (isRemoving(name)) { movingDone(name); return 'held' } // a delete since: nothing is brought back
     await dropOldOverlays(name, next)
     const up = () => want === 'running' ? composeUp(file, 'missing', shellWithin(STEP_MS)) : composeCreate(file, shellWithin(STEP_MS).run)
@@ -364,7 +370,11 @@ async function copySystem(name: string, file: string, { own, dirs, bytes }: OldS
   console.log(`[subpaths] ${name}: its system folders, ${formatBytes(bytes)}, are copied into its volume${ran ? '. It is away until that is done' : ''}`)
   await copyOldSystem(name, own, dirs)
   if (!containers) return
-  if (await still() !== stopped) throw new Error('it was started while its system folders were copied')
+  await keepLastPrune(name)
+  const woken = 'it was started while its system folders were copied'
+  if (await still() !== stopped) throw new Error(woken)
+  // Without force: Docker refuses one that runs, so none can write past this
+  await docker(['rm', name], STEP_MS).catch(err => { throw new Error(/is running/.test(messageOf(err)) ? woken : `its container could not be removed: ${messageOf(err)}`) })
 }
 
 const allThere = (text: string, list: { service: string }[]): boolean =>
@@ -391,6 +401,7 @@ async function comesBack(name: string, dir: string, next: string, oldImage: stri
   const file = path.join(dir, COMPOSE)
   const never = nameNotMadeAgain(name)
   if (never) throw new Error(never)
+  await assertOwnHolder(name) // first: one that is refused for anything else may still be restarted
   await assertMountsAllowed(name, next, { folders: round.own, stack: round.stack, look: round.look })
   await wouldBeMade(name, dir, next, round)
   if (want === 'none') return next
@@ -474,7 +485,7 @@ async function dropOldOverlays(name: string, text: string): Promise<void> {
   }
 }
 
-/** What an interrupted move behind its gateway would put back (egress-move.json) is in the old form too */
+/** What an interrupted move behind its gateway would put back (egress-move.json) is in the old form too. Before its file: cut short in between, nothing would tell any more */
 async function noteInNewForm(name: string, dir: string, round: Round, { system }: Form): Promise<void> {
   const text = readSandboxFileIfAny(dir, MOVE_FILE, 4 * 1024 * 1024)
   if (text === null) return
@@ -491,6 +502,7 @@ export async function migrateSubpaths(begun: () => void = () => {}): Promise<{ m
   const out = { moved: [] as string[], failed: [] as string[], held: [] as string[] }
   const round = new Round(rememberLooks())
   try {
+    await copiesInUse()
     const all = await containersByProject(), noted = readMoving(), entries = listSandboxDirs()
     for (const name of Object.keys(noted)) if (!entries.some(e => e.name === name)) movingDone(name)
     const todo: { name: string; order: number }[] = []

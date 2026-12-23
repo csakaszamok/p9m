@@ -33,6 +33,7 @@ import { backupState, MANIFEST_FILE, type RestoreResult } from './state'
 import { changeDeleted } from './stateWrite'
 import { changeBackupState } from './stateWrite'
 import { BASE_FILE, pinOf, repinBase, toNamedSystemVolumes } from '../executor/systemBase'
+import { oldOverlays } from '../subpathForm'
 
 /**
  * Restoring a backup, in place or as a new sandbox. Nothing is emptied before what it held is saved, and the backup was
@@ -236,6 +237,12 @@ export async function restoreInPlace(name: string, backupId: string, entryId: st
   }
 }
 
+/** Before 0.26 its system folders were in its own directory, where nothing is loaded: found out half way it would be left with half its data */
+function assertMoved(name: string): void {
+  const dir = sandboxDir(name), text = dir && readSandboxFileIfAny(dir, 'docker-compose.yml')
+  if (text && oldOverlays(text).length) throw new Error(`${name} still has its system folders as before 0.26, so no backup can be loaded into it. Restart it, or see in the log of p9m-executor why it was not moved; or restore this backup as a new sandbox`)
+}
+
 /** What still went wrong, or ''. */
 async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<string> {
   const { name, owner, backupId, entry } = found, signal = job.abort.signal
@@ -243,6 +250,7 @@ async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<st
   const failed = holdOf(name)
   // It is loaded without its containers: one that could not be made again would stay so
   assertMadeAgain(name)
+  assertMoved(name)
   if (failed && failed.reason !== 'restore') throw new HeldError(name, failed)
   // restore-backups was stopped before it could say that there was nothing in it to keep
   if (failed && !failed.safety && failed.remade) throw new Error(`${name} was being brought back from its backups by restore-backups when that was stopped: delete it, then run restore-backups again`)
@@ -274,6 +282,7 @@ async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<st
   try {
     signal.throwIfAborted()
     refuseIfRemoving(name)
+    assertMoved(name)
     changeHold(name, 'restore', safety)
     // Its data will not be that of its newest backup. Now, since afterwards that might not be noted
     changeBackupState(name, backupId, s => ({ ...s, ranSinceBackup: true }))

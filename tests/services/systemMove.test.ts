@@ -12,14 +12,14 @@ import { promisify } from 'node:util'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-move-')), sandboxes = path.join(root, 'sandboxes'), data = path.join(root, 'executor')
 vi.stubEnv('SANDBOXES_DIR', sandboxes); vi.stubEnv('RUNTIMES_DIR', './runtimes'); vi.stubEnv('EXECUTOR_DATA_DIR', data); vi.stubEnv('HOST_SANDBOXES_DIR', '/srv/p9m/opt/sandboxes')
-vi.stubEnv('HOST_MOUNT_ROOTS', ''); vi.stubEnv('DOCKER_RULES', ''); vi.stubEnv('EGRESS_FIREWALL', '')
+vi.stubEnv('ARCHIVE_DIR', path.join(root, 'archive')); vi.stubEnv('HOST_MOUNT_ROOTS', ''); vi.stubEnv('DOCKER_RULES', ''); vi.stubEnv('EGRESS_FIREWALL', '')
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 vi.setConfig({ testTimeout: 60_000 })
 
 type Docker = ReturnType<typeof import('../helpers/hostDocker').hostDocker>
 const NAME = 'p9m-vm', SYSTEM = `${NAME}_system`, DIRS = ['etc', 'usr', 'var', 'opt']
 const w = vi.hoisted(() => ({
-  d: null as unknown, steps: [] as string[], copied: new Map<string, string>(), free: 1e12 as number | null, size: 40 * 1024 ** 3, during: null as null | (() => void), fail: new Map<string, string>(),
+  d: null as unknown, steps: [] as string[], copied: new Map<string, string>(), free: 1e12 as number | null, size: 40 * 1024 ** 3, during: null as null | (() => unknown), pruned: null as null | (() => void), saved: [] as string[], beside: false, held: null as null | (() => Promise<Error>), fail: new Map<string, string>(),
   /** Purgatorium is stopped before or after the call of that number */
   kill: null as null | { at: number; when: 'before' | 'after' }, dead: false, died: () => {},
 }))
@@ -55,7 +55,7 @@ async function run(args: string[]): Promise<{ stdout: string }> {
     if (word(args) === 'copy') {
       if (box()?.state === 'running') throw new Error('copied while it runs')
       if (w.copied.has(SYSTEM) || !d.volumes.has(SYSTEM)) throw new Error('not an empty volume')
-      w.copied.set(SYSTEM, fs.readFileSync(note, 'utf8')); w.during?.()
+      w.copied.set(SYSTEM, fs.readFileSync(note, 'utf8')); await w.during?.()
     }
     if (args[0] === 'volume' && args[1] === 'rm') w.copied.delete(args.at(-1)!)
     return d.run(args)
@@ -70,16 +70,16 @@ const overlaysOf = () => Object.entries((yaml.load(fs.readFileSync(file, 'utf8')
 async function make(state: 'running' | 'created'): Promise<void> {
   await (await import('../../services/executor/systemBase')).systemReady(NAME) // as compose.ts does first
   for (const [key, v] of overlaysOf()) if (!docker().volumes.has(`${NAME}_${key}`)) docker().volume(`${NAME}_${key}`, { 'com.docker.compose.project': NAME }, v!.driver_opts!)
-  docker().boxes.set(NAME, { Image: 'x', Mounts: overlaysOf().map(([k]) => ({ Name: `${NAME}_${k}` })), labels: [`com.docker.compose.project=${NAME}`, 'com.docker.compose.service=sandbox'], state, started: ++docker().made })
+  docker().boxes.set(NAME, { Image: 'x', Mounts: overlaysOf().map(([k]) => ({ Name: `${NAME}_${k}` })), labels: [`com.docker.compose.project=${NAME}`, 'com.docker.compose.service=sandbox'], state, started: ++docker().made }); w.beside = true
 }
 vi.mock('../../services/compose', () => ({
   startUnderWay: () => false, composeConfig: async () => ({}), shellWithin: () => ({}), composeUpService: vi.fn(), composeUpInner: vi.fn(),
   composeUp: async (f: string) => { await compose('up', f, () => {}); await make('running') }, composeCreate: async (f: string) => { await compose('create', f, () => {}); await make('created') },
-  composeStart: async (f: string) => compose('start', f, () => { Object.assign(box()!, { state: 'running', started: ++docker().made }) }),
+  composeStart: async (f: string) => { if (w.held) throw await w.held(); return compose('start', f, () => { Object.assign(box()!, { state: 'running', started: ++docker().made }) }) },
   composeStop: async (f: string) => compose('stop', f, () => { if (box()?.state === 'running') box()!.state = 'exited' }),
-  composeDown: async (f: string) => compose('down', f, () => { docker().boxes.delete(NAME) }),
+  composeDown: async (f: string) => compose('down', f, () => { docker().boxes.delete(NAME); w.beside = false }),
 }))
-const listed = () => { const b = box(); return b ? ['sandbox', 'frps', 'socat'].map(service => ({ service, state: b.state, mounts: isOld(`${SYSTEM}_etc`) ? [{ Type: 'bind', Destination: '/etc/instance-name' }] : [] })) : [] }
+const listed = () => { const b = box(); return (b ? ['sandbox', 'frps', 'socat'] : w.beside ? ['frps', 'socat'] : []).map(service => ({ service, state: b?.state ?? 'exited', mounts: isOld(`${SYSTEM}_etc`) ? [{ Type: 'bind', Destination: '/etc/instance-name' }] : [] })) }
 vi.mock('../../services/docker', async orig => ({
   ...(await orig<object>()), projectContainers: async () => listed(), containersByProject: async () => new Map(box() ? [[NAME, listed()]] : []), resolveHostSandboxesDir: async () => '/srv/p9m/opt/sandboxes', containerEnv: async () => null,
   getSandboxState: async () => (box() ? { status: box()!.state, finishedAt: String(box()!.started) } : null), listManagedContainers: async () => (box() ? [{ name: NAME, owner: 'admin', status: box()!.state }] : []),
@@ -94,7 +94,9 @@ vi.mock('../../services/selfContainer', () => ({ selfContainerId: () => 'self' }
 vi.mock('../../services/diskFree', () => ({ dockerDiskFree: async () => w.free }))
 vi.mock('../../services/imageMigration', async orig => ({ ...(await orig<object>()), imagesThisHostRuns: async (i: unknown) => i }))
 vi.mock('../../services/egress/gateways', async orig => ({ ...(await orig<object>()), egressStatus: () => 'active' }))
-vi.mock('../../services/sleepPrune', async orig => ({ ...(await orig<object>()), keepLastPrune: async () => {} }))
+vi.mock('../../services/sleepPrune', async orig => ({ ...(await orig<object>()), keepLastPrune: async () => { w.pruned?.() } }))
+vi.mock('../../services/project', async orig => ({ ...(await orig<object>()), exportVolume: async (v: string) => { w.saved.push(v) }, stopProjectContainers: async () => {}, removeProjectContainers: async () => { docker().boxes.delete(NAME); w.beside = false } }))
+vi.mock('../../services/backup/run', async orig => ({ ...(await orig<object>()), cancelBackup: async () => {} }))
 vi.mock('../../services/executor/events', () => ({ announceStarted: vi.fn(), announceStopped: vi.fn(), announce: vi.fn() }))
 
 const { hostDocker } = await import('../helpers/hostDocker')
@@ -110,7 +112,7 @@ function before(was: Was): void {
   for (const f of ['instance-name', 'authorized_keys', 'frps.toml', 'envoy.yaml']) fs.writeFileSync(path.join(dir, f), '{}')
   fs.writeFileSync(file, compose025('sysbox-vm', NAME)); fs.writeFileSync(path.join(dir, 'system-base'), PIN); fs.writeFileSync(note, 'first')
   const d = hostDocker(); w.d = d
-  Object.assign(w, { free: 1e12, size: 40 * 1024 ** 3, during: null, kill: null, dead: false }); w.steps.length = 0; w.copied.clear(); w.fail.clear()
+  Object.assign(w, { free: 1e12, size: 40 * 1024 ** 3, during: null, pruned: null, held: null, beside: was !== 'none', saved: [], kill: null, dead: false }); w.steps.length = 0; w.copied.clear(); w.fail.clear()
   d.volume(BASE, { 'p9m.base': 'p9m' }); d.whole.add(BASE)
   for (const [key, v] of overlaysOf()) d.volume(`${NAME}_${key}`, { 'com.docker.compose.project': NAME }, v!.driver_opts!)
   if (was !== 'none') d.boxes.set(NAME, { Image: 'x', Mounts: DIRS.map(x => ({ Name: `${SYSTEM}_${x}` })), labels: [`com.docker.compose.project=${NAME}`, 'com.docker.compose.service=sandbox'], state: was, started: ++d.made })
@@ -140,8 +142,8 @@ function moved(was: Was, latest: string, why: string): void {
   expect(box()?.state, why).toBe({ running: 'running', exited: 'created', none: undefined }[was])
   expect(w.copied.get(SYSTEM), why).toBe(latest)
   expect(d.boxes.get(`${NAME}-holder`)?.Mounts, why).toEqual([{ Name: SYSTEM }, { Name: BASE }])
-  if (was === 'none') expect(options, why).toBeUndefined()
-  else expect(options, why).toBe(`lowerdir=/var/lib/docker/volumes/${BASE}/_data/etc,upperdir=/var/lib/docker/volumes/${SYSTEM}/_data/etc/upper,workdir=/var/lib/docker/volumes/${SYSTEM}/_data/etc/work`)
+  // In deep sleep too: a delete or a backup finds its system folders by them
+  expect(options, why).toBe(`lowerdir=/var/lib/docker/volumes/${BASE}/_data/etc,upperdir=/var/lib/docker/volumes/${SYSTEM}/_data/etc/upper,workdir=/var/lib/docker/volumes/${SYSTEM}/_data/etc/work`)
   expect(moving(), why).toBe('')
   // Kept until it has started on the volumes
   expect(fs.existsSync(path.join(dir, 'system')), why).toBe(was !== 'running')
@@ -160,7 +162,7 @@ describe('a sysbox-vm sandbox made before 0.26', () => {
     before('running')
     expect(await start()).toMatchObject({ moved: [NAME], failed: [] })
     expect(w.steps).toEqual([
-      `rm ${NAME}-holder`, `volume create ${SYSTEM}`, 'make holder', `stop ${NAME}`, 'copy', `down ${NAME}`, ...DIRS.map(d => `volume rm ${SYSTEM}_${d}`), `up ${NAME}`,
+      `rm ${NAME}-holder`, `volume create ${SYSTEM}`, 'make holder', `stop ${NAME}`, 'copy', `rm ${NAME}`, `down ${NAME}`, ...DIRS.map(d => `volume rm ${SYSTEM}_${d}`), ...DIRS.map(d => `volume create ${SYSTEM}_${d}`), `up ${NAME}`,
     ])
     moved('running', 'first', '')
     // How long it takes is up to its size: the user waits
@@ -227,5 +229,93 @@ describe('a sysbox-vm sandbox made before 0.26', () => {
     for (const d of DIRS) docker().volume(`${SYSTEM}_${d}`, { 'com.docker.compose.project': NAME })
     expect(await start()).toMatchObject({ moved: [NAME] })
     expect(w.steps).toEqual([]); expect(overlaysOf()).toEqual([]); expect(docker().volumes.has(`${SYSTEM}_etc`)).toBe(true)
+  })
+  // ---- What a delete, a backup and a copy save, and what is thrown away
+  const FOLDERS = DIRS.map(d => `${SYSTEM}_${d}`)
+  const toSave = async () => (await import('../../services/executor/systemBase')).volumesToSave(NAME)
+  const del = async () => (await import('../../services/executor/sandboxOps')).sandboxOps.archiveSandbox(NAME)
+
+  it('moved in deep sleep, then deleted at once: the archive has its system folders, and only then they go', async () => {
+    before('none'); await start()
+    expect(await toSave()).toEqual(expect.arrayContaining(FOLDERS))
+    let had: string | undefined
+    const d = docker(), was = d.run
+    Object.assign(d, { run: async (a: string[]) => { if (a[0] === 'volume' && a[1] === 'rm' && a[2] === SYSTEM) had = w.copied.get(SYSTEM) ?? 'gone', expect(w.saved).toEqual(expect.arrayContaining(FOLDERS)); return was(a) } })
+    await del()
+    expect(had).toBeDefined(); expect(w.saved).toEqual(expect.arrayContaining(FOLDERS)); expect(d.volumes.has(SYSTEM)).toBe(false); expect(fs.existsSync(dir)).toBe(false)
+  })
+  it('deleted while it is copied: the same', async () => {
+    before('running'); let gone: Promise<unknown> | undefined
+    w.during = async () => { w.during = null; gone = del(); await vi.waitFor(async () => expect((await import('../../services/removing')).isRemoving(NAME)).toBe(true), { timeout: 20_000 }) }
+    await start(); await gone
+    expect(w.saved).toEqual(expect.arrayContaining(FOLDERS)); expect(docker().volumes.has(SYSTEM)).toBe(false); expect(fs.existsSync(dir)).toBe(false)
+  })
+  it.each(['running', 'exited', 'none'] as const)('%s, and Purgatorium stopped at any step, then a delete before it is moved: all its system folders are saved, or nothing goes', async was => {
+    before(was); await start(); const total = w.steps.length
+    for (const when of ['before', 'after'] as const) for (let at = 1; at <= total; at++) {
+      before(was); w.kill = { at, when }; await start(); const why = `${when} ${w.steps.at(-1)}`; w.kill = null; w.dead = false; vi.resetModules()
+      const did = await del().then(() => true, () => false)
+      if (did) expect(w.saved, why).toEqual(expect.arrayContaining(FOLDERS))
+      else expect([fs.existsSync(note), w.copied.has(SYSTEM)], why).toContain(true)
+    }
+  })
+  it('an overlay that its file names is missing and cannot be made: nothing is saved without it, nothing is removed', async () => {
+    before('none'); docker().volumes.delete(`${SYSTEM}_usr`)
+    await expect(toSave()).rejects.toThrow(/p9m-vm_system_usr/); await expect(del()).rejects.toThrow(/p9m-vm_system_usr/)
+    expect(fs.existsSync(note)).toBe(true); expect(w.saved).toEqual([])
+    before('none'); await start(); for (const v of [...FOLDERS, SYSTEM, `${NAME}-holder`]) { docker().volumes.delete(v); docker().boxes.delete(v) }
+    await expect(del()).rejects.toThrow(/p9m-vm_system.*not there/); expect(fs.existsSync(note)).toBe(true)
+  })
+  it('a delete cut short after its archive goes on to the end', async () => {
+    before('none'); await start(); const at = w.steps.length + 1
+    const n = async () => { before('none'); await start(); w.steps.length = 0; await del(); return w.steps.length }
+    const total = await n(); expect(at).toBeGreaterThan(1)
+    for (let k = 1; k <= total; k++) {
+      before('none'); await start(); w.steps.length = 0; w.kill = { at: k, when: 'after' }
+      const died = new Promise(resolve => { w.died = () => resolve(null) }); await Promise.race([del(), died]); w.kill = null; w.dead = false; vi.resetModules()
+      if (fs.existsSync(dir)) await del()
+      expect([fs.existsSync(dir), docker().volumes.has(SYSTEM)], String(k)).toEqual([false, false])
+    }
+  })
+  it('an older docker-compose.yml put back after the move: the volume, which may hold the only copy, stays', async () => {
+    for (const keeps of [false, true]) {
+      before('running'); await start(); write('later')
+      docker().boxes.delete(NAME); w.beside = false; for (const v of FOLDERS) docker().volumes.delete(v)
+      fs.writeFileSync(file, compose025('sysbox-vm', NAME))
+      if (keeps) for (const d of DIRS) fs.mkdirSync(path.join(dir, 'system', d, 'upper'), { recursive: true })
+      expect(await start()).toMatchObject({ failed: [NAME] })
+      expect(w.copied.get(SYSTEM)).toBe('later'); expect(docker().boxes.has(`${NAME}-holder`)).toBe(true)
+    }
+    expect(errors()).toMatch(/p9m-vm_system is there already.*older docker-compose.yml/)
+  })
+  it('its move behind the gateway was under way: what that would put back is on the volume too, wherever this one was stopped', async () => {
+    const back = path.join(dir, 'egress-move.json')
+    for (const was of ['running', 'none'] as const) {
+      before(was); await start(); const total = w.steps.length
+      for (let at = 1; at <= total; at++) {
+        before(was); fs.writeFileSync(back, JSON.stringify({ was: 'running', compose: compose025('sysbox-vm', NAME) })); w.kill = { at, when: 'after' }
+        await start(); w.kill = null; await start()
+        expect((JSON.parse(fs.readFileSync(back, 'utf8')) as { compose: string }).compose, `${was} ${at}`).not.toContain('/.Bases/')
+        expect(w.copied.has(SYSTEM)).toBe(true)
+      }
+    }
+  })
+  it('started right after the last look: Docker does not remove a container that runs, and nothing it wrote is lost', async () => {
+    before('running'); let n = 0
+    const d = docker(), was = d.run
+    Object.assign(d, { run: async (a: string[]) => { if (a[0] === 'rm' && a.at(-1) === NAME && !n++) { Object.assign(box()!, { state: 'running', started: ++d.made }); write('later') } return was(a) } })
+    expect(await start()).toMatchObject({ failed: [NAME] }); expect(box()?.state).toBe('running')
+    expect(await start()).toMatchObject({ moved: [NAME] }); moved('running', 'later', '')
+  })
+  it('the copy fails while a backup holds it: started when the backup lets it go', async () => {
+    before('running'); 
+    w.fail.set('copy', 'cut short')
+    w.held = async () => { const { HeldError } = await import('../../services/hold'); return new HeldError(NAME, (await import('../../services/holdWrite')).holdSandbox(NAME, 'backup', false)) }
+    await start()
+    expect((await import('../../services/hold')).holdIn(dir)?.wakeAfter).toBe(true)
+  })
+  it('only a part of its folders put back whole: not taken for all of them', async () => {
+    before('none'); docker().volumes.clear(); docker().volume(`${SYSTEM}_etc`, { 'com.docker.compose.project': NAME }); fs.rmSync(path.join(dir, 'system'), { recursive: true })
+    expect(await start()).toMatchObject({ moved: [], failed: [NAME] }); expect(fs.readFileSync(file, 'utf8')).toContain('/.Bases/')
   })
 })

@@ -91,7 +91,7 @@ vi.mock('../../services/executor/hostFolders', async orig => {
 vi.mock('../../services/imageMigration', async orig => ({ ...(await orig<object>()), imagesThisHostRuns: async (i: unknown) => i }))
 vi.mock('../../services/egress/gateways', async orig => ({ ...(await orig<object>()), egressStatus: () => 'active' }))
 vi.mock('../../services/executor/egressFiles', async orig => ({ ...(await orig<object>()), applyMode: vi.fn(async (name: string) => { fs.writeFileSync(path.join(sandboxes, 'admin', name, 'envoy.yaml'), '{}') }) }))
-vi.mock('../../services/executor/systemBase', async orig => ({ ...(await orig<object>()), ensureHolder: vi.fn(async () => {}), removeHolder: vi.fn(async () => {}), removeSystemVolume: vi.fn(async () => {}), hasSystemVolume: vi.fn(async () => false), cleanUnusedBases: vi.fn(async () => []) }))
+vi.mock('../../services/executor/systemBase', async orig => ({ ...(await orig<object>()), assertOwnHolder: vi.fn(async () => {}), ensureHolder: vi.fn(async () => {}), removeHolder: vi.fn(async () => {}), removeSystemVolume: vi.fn(async () => {}), hasSystemVolume: vi.fn(async () => false), cleanUnusedBases: vi.fn(async () => []) }))
 vi.mock('../../services/sleepPrune', async orig => ({ ...(await orig<object>()), keepLastPrune: vi.fn(async () => {}) }))
 const started: string[] = []
 vi.mock('../../services/executor/events', () => ({ announceStarted: vi.fn((name: string) => { started.push(name) }), announceStopped: vi.fn(), announce: vi.fn() }))
@@ -262,6 +262,15 @@ describe('a sysbox-vm sandbox made under another compose project', () => {
       expect(host.steps.filter(s => s.endsWith('p9m-a'))).toEqual([]); expect(text('p9m-a')).toBe(old); expect(states('p9m-a')).toEqual(['exited'])
       expect((await listSandboxes('p9m-a'))[0].not_moved).toMatch(/COMPOSE_PROJECT_NAME=old/)
     } finally { vi.mocked(ensureHolder).mockReset().mockResolvedValue(undefined) }
+  })
+  it('a running one is not stopped by Restart, whatever else docker-filter has against it', async () => {
+    const { assertOwnHolder, RenamedError } = await import('../../services/executor/systemBase')
+    vi.mocked(assertOwnHolder).mockImplementation(async n => { throw new RenamedError(n, 'old') }); vi.stubEnv('DOCKER_RULES', 'enforce')
+    try {
+      sandbox('p9m-a', 'running'); fs.writeFileSync(fileOf('p9m-a'), text('p9m-a').replace('services:', 'services:\n  extra: { image: "evil/x:1", privileged: true }'))
+      await expect(sandboxOps.restartSandbox('p9m-a')).rejects.toThrow(/COMPOSE_PROJECT_NAME=old/)
+      expect(host.steps.filter(s => /^(stop|down|up|start) /.test(s))).toEqual([]); expect(states('p9m-a')).toEqual(['running'])
+    } finally { vi.mocked(assertOwnHolder).mockReset().mockResolvedValue(undefined); vi.stubEnv('DOCKER_RULES', '') }
   })
 })
 

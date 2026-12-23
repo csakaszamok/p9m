@@ -62,14 +62,15 @@ import { rangesStore } from '../egress/ranges'
 import { applyMode, writeState } from './egressFiles'
 import { envoyBeforeStart } from '../egress/beforeStart'
 import { isStackName } from '../dockerFilter/sandboxLabels'
-import { sandboxesVolume } from '../dockerFilter/volumeNames'
-import { withFilesVolume } from '../composeFiles'
+import { holderName } from '../dockerFilter/systemVolumes'
+import { sandboxesVolume, systemVolume } from '../dockerFilter/volumeNames'
+import { usesSystemVolume, withFilesVolume } from '../composeFiles'
 import { stackOfFiles } from './ownFolders'
 import { assertFoldersThere } from './refusedStarts'
 import { noteFailedStart, startWasRefused } from '../mountRefusal'
 import { fileTurn, forgetMove, movingStopped, startedAgain } from './moveState'
 import { removeLeftHolders } from './holders'
-import { assertOwnHolder, cleanUnusedBases, ensureBase, dropOldSystem, hasSystemVolume, makeSystem, noteHalfMade, removeHolder, removeSystemVolume, systemDirsOf, SYSTEM_FOLDER, withSystemVolume, type Base } from './systemBase'
+import { assertOwnHolder, cleanUnusedBases, ensureBase, dropOldSystem, hasSystemVolume, makeSystem, noteArchived, noteHalfMade, removeHolder, removeSystemVolume, systemDirsOf, SYSTEM_FOLDER, volumesToSave, wasArchived, withSystemVolume, type Base } from './systemBase'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
 const HOST_KEY_FILES = ['ed25519', 'ecdsa', 'rsa'].flatMap(t => [`ssh_host_${t}_key`, `ssh_host_${t}_key.pub`])
@@ -175,6 +176,7 @@ async function restartWithClaim(name: string, own: StartClaim | null): Promise<S
   assertNotHeld(`${dirOf(name)}/docker-compose.yml`) // before it is stopped
   markWoken(name) // while it restarts, its address reaches p9m: a waiting page
   if (await madeAnew(name, true)) return { result: 'running' }
+  await assertOwnHolder(name) // stopped, it could not start again
   await composeStop(`${dirOf(name)}/docker-compose.yml`)
   await keepLastPrune(name)
   await recreateIfSleepPruneChanged(name, `${dirOf(name)}/docker-compose.yml`)
@@ -733,7 +735,8 @@ async function archive(name: string): Promise<string> {
   let owner = meta?.owner
   if (!owner) { try { owner = ownerOfCompose(fs.readFileSync(composePath, 'utf8')) } catch { owner = 'admin' } }
   const dest = `${archiveRoot(owner)}/${name}-${archivedAt.toISOString().replace(/[:.]/g, '-')}`
-  const volumes = await listProjectVolumes(name)
+  const volumes = await volumesToSave(name)
+  await assertSystemShown(name, volumes)
   // Only Purgatorium reads an archive: it holds the sandbox's data and keys
   fs.mkdirSync(path.dirname(dest), { recursive: true })
   fs.mkdirSync(dest, { mode: 0o700 })
@@ -767,7 +770,10 @@ async function archive(name: string): Promise<string> {
   try { backups = backupState(name) } catch (err) { console.error(`[archive] ${name}: its backups stay in the storage:`, err instanceof Error ? err.message : err) }
 
   // Archive is complete — only now remove the live sandbox.
-  await archivedBefore(() => removeLive(name, dir, volumes))
+  await archivedBefore(async () => {
+    if (usesSystemVolume(dir)) noteArchived(name, true)
+    await removeLive(name, dir, volumes)
+  })
   if (backups) recordBackups(name, owner, meta?.runtime ?? '', backups)
   removeEmptyOwnerDir(dir)
   return dest
@@ -795,6 +801,7 @@ async function removeLive(name: string, dir: string, volumes: string[]): Promise
   for (const volume of volumes) await removeVolume(volume)
   await removeSystemVolume(name)
   fs.rmSync(dir, { recursive: true, force: true })
+  noteArchived(name, false)
   forgetSandboxDir(name)
   forgetGateways()
   // Its base, if no other sandbox uses it; a holder left behind would keep it
@@ -816,12 +823,19 @@ function recordBackups(name: string, owner: string, runtime: string, { backupId,
  * way): its volumes are saved as an archive without a config (as orphan volumes are), then everything of it removed.
  * Empty when it had no volumes.
  */
+/** The changes in its system folders are saved through its overlays only: with no file that says how to make them, they would go unsaved */
+async function assertSystemShown(name: string, volumes: string[]): Promise<void> {
+  if (volumes.some(v => v.startsWith(`${systemVolume(name)}_`)) || wasArchived(name) || !await hasSystemVolume(name)) return
+  throw new Error(`Nothing of ${name} is saved or removed: its docker-compose.yml is gone or cannot be read, and its volume ${systemVolume(name)} holds the changes in its system folders. An admin who does not need them: docker rm -f ${holderName(name)}; docker volume rm ${systemVolume(name)}`)
+}
+
 async function removeLeftover(name: string): Promise<string> {
   assertFoldersThere()
   const meta = (await listManagedContainers()).find(c => c.name === name)
   const volumes = await listProjectVolumes(name)
   if (!meta && !volumes.length && !await hasSystemVolume(name)) throw new Error(`Sandbox not found: ${name}`)
   await assertOwnHolder(name)
+  await assertSystemShown(name, volumes)
   await stopProjectContainers(name)
   let dest = ''
   if (volumes.length) {
@@ -836,10 +850,12 @@ async function removeLeftover(name: string): Promise<string> {
     })
   }
   const remove = async () => {
+    if (dest && await hasSystemVolume(name)) noteArchived(name, true)
     await removeHolder(name)
     await removeProjectContainers(name)
     for (const volume of volumes) await removeVolume(volume)
     await removeSystemVolume(name)
+    noteArchived(name, false)
   }
   await (dest ? archivedBefore(remove) : remove())
   return dest

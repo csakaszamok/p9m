@@ -59,8 +59,8 @@ FULL="p9m-$NAME"
 # In the order the round takes them: those that run first, each group by name
 PLAIN=1 MOUNTED=2 LAST=3 STUCK=4 STOPPED=5 ASLEEP=6 DEEP=7 HAND=8
 RUNNING="$PLAIN $MOUNTED $LAST $STUCK $HAND" ALL="$PLAIN $MOUNTED $LAST $STUCK $HAND $STOPPED $ASLEEP $DEEP"
-# The sysbox-vm ones: the last of those that run, and the first in deep sleep
-VM=9 VMDEEP=0
+# The sysbox-vm ones: the last of those that run, the first in deep sleep, and one there that is deleted right after its move
+VM=9 VMDEEP=0 VMGONE=a
 work=$(mktemp -d); hosts=$(mktemp -d); chmod 755 "$hosts"
 cp .env "$work/env"
 # In the checkout's root: the old file's relative paths (./data, ./opt/sandboxes) are the stack's own
@@ -93,7 +93,7 @@ cleanup() {
   # The sandboxes go first, while the root of their host folders is still named
   docker compose up -d --wait --remove-orphans >/dev/null 2>&1 || docker compose up -d --wait --remove-orphans || r=1
   wait_api || r=1
-  for n in $ALL $VM $VMDEEP; do curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL$n"; done
+  for n in $ALL $VM $VMDEEP $VMGONE; do curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL$n"; done
   cp "$work/env" .env
   docker compose up -d --wait --remove-orphans >/dev/null 2>&1 || r=1
   wait_api || r=1
@@ -184,12 +184,13 @@ vm_has_data() {
   cmp -s "$work/vm$1" "$work/vm-after$1" || fail "the machine $FULL$1 is not what it was: $(diff "$work/vm$1" "$work/vm-after$1" | head -20)"
 }
 vm_folder() { sudo sh -c "ls -d opt/sandboxes/*/$FULL$1"; }
-vm_options() { docker volume inspect --format '{{.Options.o}}' "$FULL$1_system_etc" 2>/dev/null || echo none; }
+vm_options() { local o; o=$(docker volume inspect --format '{{.Options.o}}' "$FULL$1_system_etc" 2>/dev/null) || o=none; echo "$o"; }
 # vm_moved <number>: its file, and what Docker has of its overlays, name its volume
 vm_moved() {
   local o; o=$(vm_options "$1")
   ! sudo grep -q '/\.Bases/' "$(vm_folder "$1")/docker-compose.yml" || fail "the file of $FULL$1 still names its older system folders"
-  [[ "$o" = none || "$o" = *"/$FULL$1_system/_data/etc/upper"* ]] || fail "the overlay of $FULL$1 is not on its volume: $o"
+  # In deep sleep too: a delete or a backup reads its system folders through it
+  [[ "$o" = *"/$FULL$1_system/_data/etc/upper"* ]] || fail "the overlay of $FULL$1 is not on its volume: $o"
   docker inspect "$FULL$1-holder" >/dev/null 2>&1 || fail "$FULL$1 has no holder"
 }
 no_older_folders() { ! sudo test -e "$(vm_folder "$1")/system"; }
@@ -273,15 +274,15 @@ for n in $ALL; do wait_app "$n" 300; write_data "$n"; has_data "$n"; done
 api 200 POST "/sandboxes/$FULL$STOPPED/stop"; wait_status "$STOPPED" exited 120
 api 200 POST "/sandboxes/$FULL$DEEP/deep-sleep"; wait_status "$DEEP" deep_sleep 120
 wait_status "$ASLEEP" exited 400
-info "two sysbox-vm sandboxes under $OLD_TAG, each with changes in its system folders"
-for n in "$VM" "$VMDEEP"; do api 201 POST /sandboxes -d "{\"name\":\"$NAME$n\",\"runtime\":\"sysbox-vm\",\"template\":\"empty\",\"idle_timeout\":\"2h\"}"; done
-wait_vm "$VM"; vm_write "$VM" 600; wait_vm "$VMDEEP"; vm_write "$VMDEEP" 1
-for n in "$VM" "$VMDEEP"; do
+info "three sysbox-vm sandboxes under $OLD_TAG, each with changes in its system folders"
+for n in "$VM" "$VMDEEP" "$VMGONE"; do api 201 POST /sandboxes -d "{\"name\":\"$NAME$n\",\"runtime\":\"sysbox-vm\",\"template\":\"empty\",\"idle_timeout\":\"2h\"}"; done
+wait_vm "$VM"; vm_write "$VM" 600; wait_vm "$VMDEEP"; vm_write "$VMDEEP" 1; wait_vm "$VMGONE"; vm_write "$VMGONE" 1
+for n in "$VM" "$VMDEEP" "$VMGONE"; do
   vm_data "$n" > "$work/vm$n"
   grep -q '^Status: install ok installed' "$work/vm$n" && grep -q cap_net_raw "$work/vm$n" && grep -qx 'no which' "$work/vm$n" && grep -qx mine "$work/vm$n" || fail "$FULL$n does not have what was written into it: $(cat "$work/vm$n")"
   [[ "$(vm_options "$n")" = */.Bases/* ]] || fail "$OLD_TAG: $FULL$n has its system folders elsewhere: there is nothing to move: $(vm_options "$n")"
 done
-api 200 POST "/sandboxes/$FULL$VMDEEP/deep-sleep"; wait_status "$VMDEEP" deep_sleep 120
+for n in "$VMDEEP" "$VMGONE"; do api 200 POST "/sandboxes/$FULL$n/deep-sleep"; wait_status "$n" deep_sleep 120; done
 
 api 201 POST /tokens -d "{\"name\":\"$NAME-token\"}"; login_token=$(jq -r .token "$work/body")
 ssh-keygen -q -t ed25519 -N '' -C "$NAME-key" -f "$work/key" < /dev/null
@@ -384,6 +385,13 @@ vm_moved "$VMDEEP"; ! no_older_folders "$VMDEEP" || fail "the older system folde
 api 200 POST "/sandboxes/$FULL$VMDEEP/start"; wait_status "$VMDEEP" running 180; wait_vm "$VMDEEP"; vm_moved "$VMDEEP"; vm_has_data "$VMDEEP"
 until_true 120 "the older system folders of $FULL$VMDEEP go" no_older_folders "$VMDEEP"
 pass "the sysbox-vm ones: files, a package, owners, capabilities and what was deleted are as before, on their volumes; the older folders are gone"
+# Never started since its move: the archive is all that is left of it
+vm_moved "$VMGONE"; api 200 DELETE "/sandboxes/$FULL$VMGONE"
+archive=$(sudo sh -c "ls -d opt/archive/*/$FULL$VMGONE-*") || fail "$FULL$VMGONE was deleted and has no archive"
+[ "$(sudo tar -xzOf "$archive/volumes/$FULL${VMGONE}_system_etc.tar.gz" ./p9m-kept)" = "etc-$VMGONE" ] || fail "the archive of $FULL$VMGONE does not have its /etc: $(sudo ls "$archive/volumes" | tr '\n' ' ')"
+[ "$(sudo tar -xzOf "$archive/volumes/$FULL${VMGONE}_system_opt.tar.gz" ./p9m-big | wc -c)" = 1000000 ] || fail "the archive of $FULL$VMGONE does not have its /opt"
+! docker volume inspect "$FULL${VMGONE}_system" >/dev/null 2>&1 || fail "$FULL$VMGONE is deleted, but its volume is there"
+pass "one deleted right after its move, in deep sleep: its archive has its system folders"
 login_data "after the upgrade"
 for f in access-tokens.json ssh-keys.json; do ! sudo test -e "data/$f" && sudo test -s "data/$f.moved" && sudo test -s "data/login/$f" || fail "data/$f was not moved"; done
 grep -q 'moved into .*access-tokens.json.*ssh-keys.json' <<<"$(docker compose logs --no-color --no-log-prefix p9m-login-data 2>/dev/null)" || fail "p9m-login-data does not say that it moved the lists"
@@ -397,7 +405,7 @@ pass "states, settings, Docker keys and SSH host keys are what they were; no pat
 [ "$(docker exec "$FULL$STUCK" cat /mnt/x/disk1/file)" = disk ] || fail "$FULL$STUCK does not see its disk any more"
 says_why() {
   api 200 GET "/sandboxes/$FULL$STUCK"
-  jq -r '.not_moved // empty' "$work/body" | grep -qF "$hosts/media/disk1" || fail "$FULL$STUCK does not say that the disk keeps it from being made anew: $(jq -c '{status, not_moved}' "$work/body")"
+  grep -qF "$hosts/media/disk1" <<<"$(jq -r '.not_moved // empty' "$work/body")" || fail "$FULL$STUCK does not say that the disk keeps it from being made anew: $(jq -c '{status, not_moved}' "$work/body")"
 }
 says_why
 code=$(curl -s -m 120 -o "$work/body" -w '%{http_code}' -X POST -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL$STUCK/deep-sleep")
@@ -407,7 +415,7 @@ hand_kept() {
   [ "$(machine "$HAND")" = "${MACHINE[$HAND]}" ] || fail "$FULL$HAND, which has a service added by hand, was touched: docker-filter lets it not be made again"
   [ "$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$extra" 2>/dev/null)" = "$EXTRA" ] || fail "the added container of $FULL$HAND was touched"
   api 200 GET "/sandboxes/$FULL$HAND"
-  jq -r '.not_moved // empty' "$work/body" | grep -q 'container extra .*only the containers' || fail "$FULL$HAND does not say that its added service keeps it: $(jq -c '{status, not_moved}' "$work/body")"
+  grep -q 'container extra .*only the containers' <<<"$(jq -r '.not_moved // empty' "$work/body")" || fail "$FULL$HAND does not say that its added service keeps it: $(jq -c '{status, not_moved}' "$work/body")"
 }
 hand_kept
 grep -q "$FULL$HAND: NOT made anew.*container extra" <<<"$(docker compose logs --no-color p9m-executor 2>/dev/null)" || fail "p9m-executor's log does not name $FULL$HAND"

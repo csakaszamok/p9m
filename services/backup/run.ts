@@ -5,8 +5,7 @@ import { HeldError, holdIn, holdOf, resumingIn, resumingOf, type Hold } from '..
 import { failHold, holdSandbox, ranSinceHeld, releaseHold, resumeDone, wakeAfterHold } from '../holdWrite'
 import { parseComposeText } from '../composeCache'
 import { composeStop } from '../compose'
-import { assertOwnHolder } from '../executor/systemBase'
-import { listProjectVolumes } from '../project'
+import { assertOwnHolder, volumesToSave } from '../executor/systemBase'
 import { keepPlace } from '../wakingMarks'
 import { isRemoving, refuseIfRemoving } from '../removing'
 import { limitsOf } from '../resourceSettings'
@@ -85,7 +84,7 @@ export function withDefaults(deps: Partial<RunDeps>): RunDeps {
     restic: deps.restic ?? restic(config),
     sandbox: deps.sandbox ?? (async name => (await sandboxStates()).find(s => s.name === name)),
     state: deps.state ?? getSandboxState,
-    volumes: deps.volumes ?? listProjectVolumes,
+    volumes: deps.volumes ?? volumesToSave,
     stop: deps.stop ?? stopHeld,
     resume: deps.resume ?? resumeSandbox,
   }

@@ -1433,6 +1433,16 @@ describe('archiveSandbox', () => {
     const manifest = JSON.parse(vi.mocked(fs.writeFileSync).mock.calls.find(c => String(c[0]).endsWith('manifest.json'))![1] as string)
     expect(manifest).toMatchObject({ name, owner: 'ann@x.io', leftover: true, secrets_excluded: true, volumes: [vol] })
   })
+
+  it("a leftover whose system folders no volume shows: not removed, for its archive would lack them", async () => {
+    const known = vi.mocked(sandboxDir).getMockImplementation()!, { hasSystemVolume, removeSystemVolume } = await import('../../services/executor/systemBase')
+    vi.mocked(sandboxDir).mockReturnValue(null); vi.mocked(hasSystemVolume).mockResolvedValue(true); vi.mocked(removeSystemVolume).mockClear()
+    vi.mocked(listManagedContainers).mockResolvedValue([{ name, template: 't', status: 'exited', container_id: 'abc', created_at: '1', owner: 'ann@x.io' } as never])
+    try {
+      await expect(sandboxService.archiveSandbox(ADMIN, name)).rejects.toThrow(`docker volume rm ${name}_system`)
+      expect(steps).toEqual([]); expect(removeSystemVolume).not.toHaveBeenCalled()
+    } finally { vi.mocked(sandboxDir).mockImplementation(known); vi.mocked(hasSystemVolume).mockResolvedValue(false) }
+  })
 })
 
 describe('sysbox runtime', () => {

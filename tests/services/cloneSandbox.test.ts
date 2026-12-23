@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { CLONE_IMAGE } from '../../services/dockerFilter/p9mRules'
 import { isHelperCommand, isHelperEnv, isHelperTarget, SYS_ADMIN_PROFILE } from '../../services/helperCommands'
 // @ts-expect-error a plain .mjs script
-import { unpackScript, packArgs, seccompProblem, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, volumeList, volumesIn, reportFailure, egressForCopy, egressForPack, copyOwner, startAgain } from '../../scripts/clone-sandbox.mjs'
+import { unpackScript, packArgs, seccompProblem, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, volumeList, volumesIn, missingOverlays, reportFailure, egressForCopy, egressForPack, copyOwner, startAgain } from '../../scripts/clone-sandbox.mjs'
 import { forCopy, parseState } from '../../services/egress/state'
 
 // Running the script against a volume is covered by tests/clone-sandbox.sh (e2e)
@@ -24,6 +24,13 @@ describe('the script that loads a copied volume', () => {
 it("a copy holds a VM's system folders once: through their overlays, not the volume behind them too", () => {
   expect(volumeList('p9m-a')).toContain('{{.Name}} {{.Label "p9m.system"}}')
   expect(volumesIn('p9m-a_system p9m\np9m-a_system_etc \np9m-a_sandbox_root \n')).toEqual(['p9m-a_system_etc', 'p9m-a_sandbox_root'])
+})
+
+it("system folders that would not be in the copy: refused, not left out", () => {
+  const file = 'name: p9m-a\nvolumes:\n  docker_data:\n  system: {labels: {p9m.system: p9m}}\n  system_etc: {driver: local, driver_opts: {type: overlay, device: overlay, o: "lowerdir=/b"}}\n  system_usr:\n    driver_opts:\n      type: overlay\n'
+  expect(missingOverlays('p9m-a', file, ['p9m-a_docker_data', 'p9m-a_system_etc', 'p9m-a_system_usr'])).toEqual([])
+  expect(missingOverlays('p9m-a', file, ['p9m-a_docker_data', 'p9m-a_system_etc'])).toEqual(['p9m-a_system_usr'])
+  expect(missingOverlays('p9m-a', 'services: {}\n', [])).toEqual([])
 })
 
 describe('the tar that saves a volume', () => {

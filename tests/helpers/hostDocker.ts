@@ -33,7 +33,7 @@ export function hostDocker(over: (args: string[]) => string | undefined = () => 
     }
     if (what === 'volume' && verb === 'ls') {
       const want = all(args, '--filter').map(f => f.replace(/^label=/, '').split('='))
-      return [...volumes.values()].filter(v => want.every(([k, x]) => k in v.Labels && (x === undefined || v.Labels[k] === x))).map(v => v.Name).join('\n')
+      return [...volumes.values()].filter(v => want.every(([k, x]) => k in v.Labels && (x === undefined || v.Labels[k] === x))).map(v => (args.includes('--format') ? `${v.Name} ${v.Labels['p9m.system'] ?? ''}` : v.Name)).join('\n')
     }
     if (what === 'volume' && verb === 'create') {
       const pairs = (flag: string) => Object.fromEntries(all(args, flag).map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))
@@ -55,7 +55,14 @@ export function hostDocker(over: (args: string[]) => string | undefined = () => 
       const want = all(args, '--filter')
       return [...boxes].filter(([, b]) => (args[1].includes('a') || (b.state ?? 'running') === 'running') && want.every(f => (f.startsWith('volume=') ? b.Mounts.some(m => m.Name === f.slice(7)) : b.labels.includes(f.replace(/^label=/, ''))))).map(([n]) => n).join('\n')
     }
-    if (what === 'rm') { for (const n of args.slice(2)) if (!boxes.delete(n)) throw failure(`No such container: ${n}`); return '' }
+    if (what === 'rm') {
+      const force = verb === '-f'
+      for (const n of args.slice(force ? 2 : 1)) {
+        if (!force && boxes.get(n)?.state === 'running') throw failure(`cannot remove container "${n}": container is running: stop the container before removing or force remove`)
+        if (!boxes.delete(n)) throw failure(`No such container: ${n}`)
+      }
+      return ''
+    }
     if (args.includes('p9m.helper=subid')) return SUBIDS
     if (args.includes('p9m.helper=base-unpack') && !whole.has(sourceOf(all(args, '--mount')[0]))) throw failure('', 1)
     return ''

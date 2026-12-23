@@ -12,6 +12,7 @@ import { BASE_KEY, BASE_LABEL, baseVolume, overlayOf, sandboxesVolume, SYSTEM_LA
 import { usesSystemVolume } from '../composeFiles'
 import { executorFile } from '../dataPaths'
 import { selfContainerId } from '../selfContainer'
+import { listProjectVolumes } from '../project'
 import { isRemoving } from '../removing'
 import { writeFileAtomic, writeFileDurable } from '../atomicWrite'
 import { writeSandboxFileAtomic } from '../sandboxFs'
@@ -378,26 +379,36 @@ async function systemVolumesOf(name: string, run: Docker): Promise<string[]> {
 }
 async function dropSystemVolume(name: string, run: Docker): Promise<void> {
   for (const volume of await systemVolumesOf(name, run)) await run(['volume', 'rm', volume])
-  noteHalfMade(name, false)
+  noteHalfMade(name, false); copies.set(name, false)
 }
 
 // ---- A create cut short: its volume would keep the name from everybody, and nothing else tells that it was never used
 
-const halfMadeFile = () => executorFile('creating.json')
-function halfMade(): string[] {
-  try { return JSON.parse(fs.readFileSync(halfMadeFile(), 'utf8')) as string[] } catch { return [] }
+/** Names of sandboxes in a file of the executor's, which a power cut does not take */
+function nameList(file: string) {
+  const at = () => executorFile(file)
+  const names = (): string[] => { try { return JSON.parse(fs.readFileSync(at(), 'utf8')) as string[] } catch { return [] } }
+  const set = (name: string, on: boolean): void => {
+    const all = names()
+    if (all.includes(name) === on) return
+    const now = on ? [...all, name] : all.filter(n => n !== name)
+    if (now.length) writeFileDurable(at(), JSON.stringify(now)); else fs.rmSync(at(), { force: true })
+  }
+  return { names, set }
 }
+const creates = nameList('creating.json')
+/** Their volume is a copy that no sandbox ran on: only such a one may be thrown away for the older folders */
+const copies = nameList('copying.json')
+/** Their archive is whole, and they are being removed: what is gone of them since is in it */
+const archived = nameList('archived.json')
 /** On the disk before the volume is there, and off it before a container could write in it */
-export function noteHalfMade(name: string, on: boolean): void {
-  const names = halfMade()
-  if (names.includes(name) === on) return
-  const now = on ? [...names, name] : names.filter(n => n !== name)
-  if (now.length) writeFileDurable(halfMadeFile(), JSON.stringify(now)); else fs.rmSync(halfMadeFile(), { force: true })
-}
+export const noteHalfMade = (name: string, on: boolean): void => creates.set(name, on)
+export const noteArchived = (name: string, on: boolean): void => archived.set(name, on)
+export const wasArchived = (name: string): boolean => archived.names().includes(name)
 
 /** At the executor's start: what is left of creates that never came to a container, with their folder */
 export async function cleanHalfMade(run: Docker = docker): Promise<void> {
-  for (const name of halfMade()) {
+  for (const name of creates.names()) {
     if (isCreating(name)) continue
     try {
       const dir = sandboxDir(name), containers = (await run(['ps', '-aq', '--filter', `label=com.docker.compose.project=${name}`])).stdout.trim()
@@ -528,10 +539,10 @@ export const isOverlay = (options: Record<string, string> | null | undefined): b
 const COPY_MS = 6 * 60 * 60_000
 const MOVES = 'p9m.helper=system-move'
 
-/** Whether these overlays of its file are plain volumes: put back by hand from an archive, which holds the whole folders */
+/** Whether all of these overlays of its file are plain volumes: put back by hand from an archive, which holds the whole folders */
 export async function putBackWhole(name: string, dirs: string[], run: Docker = docker): Promise<boolean> {
   const there = [...(await volumesNamed(dirs.map(d => `${systemVolume(name)}_${d}`), run)).values()]
-  return there.length > 0 && !there.some(v => isOverlay(v.Options))
+  return there.length === dirs.length && !there.some(v => isOverlay(v.Options))
 }
 
 /** The base its pin names, as a volume: the same content, made from the same image */
@@ -554,9 +565,20 @@ export async function oldSystemBytes(dir: string): Promise<number> {
   return (Number(/^\d+/.exec(stdout)?.[0]) || 0) * 1024
 }
 
-/** Its own volume, always anew: what an earlier try copied may be older than what the sandbox wrote since */
+const oldFoldersWhole = (name: string, dirs: string[]): boolean => {
+  const dir = sandboxDir(name)
+  return dir !== null && dirs.length > 0 && dirs.every(d => fs.existsSync(`${dir}/${SYSTEM_FOLDER}/${d}/upper`))
+}
+
+/**
+ * Its own volume, always anew: what an earlier try copied may be older than what the sandbox wrote since. But never one
+ * it may have run on: an older docker-compose.yml put back by hand names the older folders again
+ */
 export const beginMove = (name: string, base: Base, run: Docker = docker): Promise<{ system_base: string; system_dir: string }> => inTurn(name, async () => {
+  const volume = systemVolume(name)
+  if (!copies.names().includes(name) && (await volumesNamed([volume], run)).has(volume)) throw new Error(`the volume ${volume} is there already, and it may hold newer changes than its folder ${SYSTEM_FOLDER}: was an older docker-compose.yml put back? Put the newer one back`)
   await dropMoved(name, run)
+  copies.set(name, true)
   // While the sandbox still runs
   await run(['image', 'inspect', '--format', '{{.Id}}', CLONE_IMAGE]).catch(() => run(['pull', '--quiet', CLONE_IMAGE]))
   return ownVolumes(name, await stackOfFiles(), base, run)
@@ -578,8 +600,21 @@ async function dropMoved(name: string, run: Docker): Promise<void> {
   if (copying.length) await run(['rm', '-f', ...copying])
   await dropHolder(name, run); await dropSystemVolume(name, run)
 }
-/** Only while its file still names the older folders */
-export const undoMove = (name: string, run: Docker = docker): Promise<void> => inTurn(name, () => dropMoved(name, run))
+/** Only while its file still names the older folders, dirs: nothing goes unless they are all there, and the volume is no more than a copy of them */
+export const undoMove = (name: string, dirs: string[], run: Docker = docker): Promise<void> => inTurn(name, async () => {
+  if (copies.names().includes(name) && oldFoldersWhole(name, dirs)) await dropMoved(name, run)
+})
+/** Its file names the volume: from now on the sandbox writes there */
+export const copyInUse = (name: string): void => copies.set(name, false)
+/** At the executor's start: those cut short between their new file and copyInUse get their overlays */
+export async function copiesInUse(run: Docker = docker): Promise<void> {
+  for (const name of copies.names()) {
+    const dir = sandboxDir(name)
+    if (dir && !usesSystemVolume(dir)) continue
+    if (dir) await makeOverlays(name, run).catch(err => console.warn(`[sysbox-vm] ${name}: its overlays are made at its next start: ${messageOf(err)}`))
+    copies.set(name, false)
+  }
+}
 
 /** The older folders go once the sandbox has started on the volumes; one that sleeps keeps them till then. Never throws */
 export async function dropOldSystem(name: string, run: Docker = docker): Promise<void> {
@@ -589,7 +624,7 @@ export async function dropOldSystem(name: string, run: Docker = docker): Promise
     const runs = (await run(['ps', '-q', '--filter', `label=com.docker.compose.project=${name}`, '--filter', 'label=com.docker.compose.service=sandbox'])).stdout.trim()
     const overlays = [...(await overlayVolumes(name, run)).values()]
     // The file is new, but its containers may be the old ones still: then their overlays name the older folders
-    if (!runs || !overlays.length || overlays.some(o => o.options.includes(`/${BASES_DIR}/`))) return
+    if (!runs || !overlays.length || !overlays.every(o => o.options.includes(`/${systemVolume(name)}/_data/`))) return
     await fs.promises.rm(`${dir}/${SYSTEM_FOLDER}`, { recursive: true, force: true })
     console.log(`[base] ${name} runs on its volume: its older system folders are removed`)
   } catch (err) { console.error(`[base] ${name}: its older system folders stay for now:`, messageOf(err)) }
@@ -714,8 +749,44 @@ async function settle(name: string, run: Docker, all = false): Promise<void> {
   if (containers.length) await run(['compose', '-f', file, 'up', '--no-start'])
 }
 
+/** The overlays its file names that are missing, or are others than it says */
+async function notAsInFile(name: string, dir: string, run: Docker): Promise<string[]> {
+  let doc: Doc
+  try { doc = await parsed(textIfAny(`${dir}/docker-compose.yml`)) } catch { return [] } // a sandbox whose file is damaged can be deleted: sandboxOps.ts looks for its volume
+  const inFile = overlaysIn(doc).map(o => ({ volume: `${systemVolume(name)}_${o.dir}`, o: String(o.opts.o).replaceAll('$$', '$') }))
+  if (!inFile.length) return []
+  const seen = await volumesNamed(inFile.map(v => v.volume), run)
+  return inFile.filter(v => { const there = seen.get(v.volume); return !there || (isOverlay(there.Options) && there.Options!.o !== v.o) }).map(v => v.volume)
+}
+
+/** The overlays of a sandbox that stands still, which else compose makes at its next start */
+export const makeOverlays = (name: string, run: Docker = docker): Promise<void> => inTurn(name, () => settle(name, run, true))
+
+/**
+ * A sandbox's volumes for its archive or backup. Its system folders are saved through their overlays, and in deep sleep
+ * there may be none: they are made then. Throws when one that its file names is not there: without it what is saved would
+ * have no system folders, and nobody would know.
+ */
+export async function volumesToSave(name: string, run: Docker = docker): Promise<string[]> {
+  const dir = sandboxDir(name)
+  if (dir) await inTurn(name, async () => {
+    let bad = await notAsInFile(name, dir, run)
+    if (!bad.length) return
+    const volume = systemVolume(name), own = (await volumesNamed([volume], run)).has(volume)
+    // A delete that was cut short after its archive: what is left of it goes
+    if (!own && wasArchived(name)) return
+    const runs = (await run(['ps', '-q', '--filter', `label=com.docker.compose.project=${name}`])).stdout.trim()
+    if (own && !runs && usesSystemVolume(dir)) { await settle(name, run, true); bad = await notAsInFile(name, dir, run) }
+    if (bad.length) throw new Error(`Nothing of ${name} is saved or removed: the volume ${bad[0]} of its system folders ${own ? 'is not as its docker-compose.yml says' : `is not there, nor is ${volume}, which holds the changes in them`}`)
+  })
+  return listProjectVolumes(name)
+}
+
 /** Before whatever makes or starts a sandbox's containers (services/compose.ts) */
-export const systemReady = (name: string, run: Docker = docker): Promise<void> => inTurn(name, () => settle(name, run))
+export const systemReady = (name: string, run: Docker = docker): Promise<void> => inTurn(name, async () => {
+  await settle(name, run)
+  noteArchived(name, false) // of a delete that failed: it writes again
+})
 
 /** A sandbox's holder, made when it is missing, names another base or is of an earlier release's image */
 export const ensureHolder = (name: string, run: Docker = docker): Promise<void> => inTurn(name, async () => { await foundation(name, run) })
