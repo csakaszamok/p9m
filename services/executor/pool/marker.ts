@@ -1,13 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { syncFolder, writeFileDurable } from '../../atomicWrite'
-import { hostResources, listManagedContainers } from '../../docker'
+import { syncFolder, syncTree, writeFileDurable } from '../../atomicWrite'
+import { listManagedContainers } from '../../docker'
 import { dockerode } from '../../dockerClient'
 import { forgetGateways } from '../../egress/gateways'
-import { sandboxName } from '../../naming'
+import { rawNameOf, sandboxName } from '../../naming'
 import { listProjectVolumes, removeProjectContainers, removeVolume } from '../../project'
 import { removeOnce } from '../../removing'
-import { clampToHost, resourceDefaults } from '../../resources'
 import { NOBODY } from '../../sandboxIdentity'
 import { existingRawNames, freeRawName } from '../../sandboxNames'
 import { forgetSandboxDir, isNobodys, POOL_DIR, POOL_MARKER, sandboxDir, sandboxesDir, sandboxesMounted } from '../../sandboxPaths'
@@ -19,12 +18,18 @@ import { CleaningUpError, pendingRemoval } from '../removals'
 import { makeSandbox } from '../sandboxOps'
 import { writeAuthorizedKeys } from '../sshKeys'
 import { cleanUnusedBases, hasSystemVolume, removeHolder, removeSystemVolume } from '../systemBase'
+import { poolSpec } from './spec'
 
 /**
  * One ready sandbox of the pool: made for nobody, and taken away whole. While its marker is there it is nobody's
  * (services/sandboxPaths.ts), so the marker is in its folder before that has its name, and goes last.
  */
 export interface Marker { state: 'filling' | 'ready' | 'claimed' | 'dropping'; key: string; madeAt: string; failures?: number; error?: string }
+
+/** Taken by a hand-out (give.ts), for as long as this process lives: none is ever given twice */
+export const claimed = new Set<string>()
+/** Those whose hand-out is under way: nobody else may take them apart */
+export const handing = new Set<string>()
 
 const READY_WITHIN_S = 120
 const poolDir = () => `${sandboxesDir()}/${POOL_DIR}`
@@ -80,22 +85,26 @@ export async function makeReady(key: string): Promise<string> {
   // Before its folder is: a missing opt/sandboxes with a folder in it would look like one that is there
   assertFoldersThere('No sandbox is made')
   if (!sandboxesMounted()) throw new Error('opt/sandboxes is not mounted from the host: no sandbox is made for the pool')
-  const rawName = freeRawName(existingRawNames(await listManagedContainers({ fresh: true, nobodys: true })))
+  const taken = existingRawNames(await listManagedContainers({ fresh: true, nobodys: true }))
+  // Nor one that was given once: it could not be given again
+  for (const n of claimed) taken.add(rawNameOf(n) ?? n)
+  const rawName = freeRawName(taken)
   if (!rawName) throw new Error('No free sandbox name was found')
   const name = sandboxName(rawName), began = Date.now()
   refuseOthersName(rawName, NOBODY)
   if (pendingRemoval(name)) throw new CleaningUpError(name)
   if (!markCreating(name)) throw new Error(`Sandbox already exists: ${name}`)
   try {
-    const limits = clampToHost(resourceDefaults().limits, await hostResources())
-    const runtime = await (await import('../../defaultRuntime')).defaultRuntime()
+    const { runtime, template, limits } = await poolSpec()
     const dir = newPoolDir(name, key)
     try {
       // The file has to be there for its container to start; no key opens it
-      await makeSandbox({ rawName, dir, owner: NOBODY, template: 'empty', runtime, limits, innerStack: false }, async () => { writeAuthorizedKeys(name, [], path.posix.dirname(dir)) })
+      await makeSandbox({ rawName, dir, owner: NOBODY, template, runtime, limits, innerStack: false }, async () => { writeAuthorizedKeys(name, [], path.posix.dirname(dir)) })
       await untilReady(name)
       const m = readMarker(dir)
       if (m?.state !== 'filling') throw new Error(`${name} was taken away while it was made`)
+      // All of it on the disk by then: the hand-out syncs only what it writes
+      syncTree(dir)
       writeMarker(dir, { ...m, state: 'ready' })
     } catch (err) {
       await dropPoolSandbox(name).catch(e => console.error(`[pool] ${name}: not all of it could be removed:`, messageOf(e)))
@@ -128,6 +137,7 @@ async function takeApart(name: string): Promise<void> {
 export async function dropPoolSandbox(name: string): Promise<void> {
   await removeOnce(name, async () => {
     const dir = sandboxDir(name), gone = `${poolDir()}/.gone-${name}`
+    if (handing.has(name)) throw new Error(`${name} is being given: it is not removed`)
     if (dir && !isNobodys(name)) throw new Error(`${name} is somebody's: the pool does not remove it`)
     if (dir) {
       const m: Marker = { key: '', madeAt: new Date().toISOString(), ...readMarker(dir), state: 'dropping' }

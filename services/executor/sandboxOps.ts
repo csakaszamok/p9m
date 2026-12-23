@@ -30,7 +30,7 @@ import { incarnationOf, newIncarnation } from './runs'
 import { writeAuthorizedKeys, createGeneratedKey } from './sshKeys'
 import { resourceDefaults, memoryForCompose, type Limits } from '../resources'
 import { rawNameOf, sandboxName } from '../naming'
-import { sessionDurationOf, cappedSleepDefault } from '../sleepSettings'
+import { writtenSleep } from '../sleepSettings'
 import { listManagedContainers, resolveHostSandboxesDir, execRun, type SandboxMeta } from '../docker'
 import { identityOf, NOBODY } from '../sandboxIdentity'
 import { isNobodys, sandboxDir, sandboxParent, newSandboxDir, archiveRoot, ownerDirName, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from '../sandboxPaths'
@@ -224,7 +224,7 @@ export async function makeItTheirs(dir: string, { name, ownerKeys, sshKeys }: { 
 }
 
 /** The owner's keys as lines: their statement was checked by then (inProcess/lifecycle.ts) */
-type Creating = Omit<CreateArgs, 'ownerKeys'> & { ownerKeys: string[] }
+type Creating = Omit<CreateArgs, 'ownerKeys'> & { ownerKeys: string[]; notFromPool?: string | null }
 
 /**
  * What is done to a sandbox's containers and folder. What needs the network around it (its Sablier session, its
@@ -239,7 +239,11 @@ export const sandboxOps = {
   },
 
   /** Creates a sandbox; while it does, a request to its address waits instead of starting it (wake.ts). */
-  async createSandbox(args: Creating): Promise<CreatedSandbox> {
+  async createSandbox(asked: Creating): Promise<CreatedSandbox> {
+    // Without a name it may be one that already runs
+    const r = await (await import('./pool/give')).tryReady(asked, asked.ownerKeys)
+    if ('given' in r) return r.given
+    const args = { ...asked, notFromPool: r.why }
     const { rawName } = args
     if (rawName !== undefined) return this.createNamed({ ...args, rawName })
     // Drawn from the folders; its create looks at Docker's list too. Another create may take it meanwhile: another one then
@@ -417,6 +421,7 @@ export const sandboxOps = {
       } catch (err) { await dropHalfMade(err) }
     }
 
+    const sleep = writtenSleep(template, owner, { idleTimeout, deepSleepAfter })
     const vars: Record<string, string> = {
       name,
       raw_name: rawName,
@@ -435,9 +440,8 @@ export const sandboxOps = {
       registry_host: registryUrl,
       ui_host: uiHost(),
       user_host: userHost() ?? uiHost(),
-      // A template's default, cut to the server's limit for a user's sandbox
-      idle_timeout: sessionDurationOf(idleTimeout ?? cappedSleepDefault('idle_timeout', template.idle_timeout ?? '30m', owner)),
-      deep_sleep_after: deepSleepAfter ?? cappedSleepDefault('deep_sleep_after', template.deep_sleep_after ?? '7d', owner),
+      idle_timeout: sleep.idleTimeout,
+      deep_sleep_after: sleep.deepSleepAfter,
       owner: JSON.stringify(owner),
       cpus: String(limits.cpus),
       memory: memoryForCompose(limits.memory),
@@ -495,7 +499,7 @@ export const sandboxOps = {
     return { certs, extras, template, innerText, appDomain, registryUrl, hasFrps, timer }
   },
 
-  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits, restoreJob }: Creating & { rawName: string }): Promise<CreatedSandbox> {
+  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits, restoreJob, notFromPool }: Creating & { rawName: string }): Promise<CreatedSandbox> {
     const name = sandboxName(rawName), dir = newSandboxDir(owner, name)
     // A restore job's: checked here, whoever asks (a prepared job of this owner, for this name)
     const job = restoreJob === undefined ? null : jobToCreate(restoreJob, owner, name)
@@ -528,7 +532,7 @@ export const sandboxOps = {
       // Given up while it was made (too late, the web gave up): it stays held and failed for its owner to delete
       if (job.phase === 'failed') failHold(name, job.message ?? 'Its restore failed')
     }
-    console.log(`[create] ${name} made in ${timer.summary()}`)
+    console.log(`[create] ${name} made in ${timer.summary()}${notFromPool ? `, not from the pool: ${notFromPool}` : ''}`)
     const run = announceStarted(name, dir) ?? { incarnation, revision: '' }
 
     return {

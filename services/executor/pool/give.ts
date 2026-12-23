@@ -1,0 +1,169 @@
+import fs from 'node:fs'
+import yaml from 'js-yaml'
+import { syncFile, syncFolder } from '../../atomicWrite'
+import { defaultTemplateName } from '../../defaultTemplate'
+import { dockerode } from '../../dockerClient'
+import { rawNameOf } from '../../naming'
+import { memoryForCompose } from '../../resources'
+import { withIdentity } from '../../sandboxIdentity'
+import { rewriteSandboxFile } from '../../sandboxFs'
+import { forgetSandboxDir, POOL_MARKER, sandboxDir } from '../../sandboxPaths'
+import { writtenSleep } from '../../sleepSettings'
+import { createStepTimer } from '../../stepTimer'
+import { loadTemplate } from '../../templateLoader'
+import { letWebRead } from '../../webUser'
+import { announceStarted } from '../events'
+import { claimName } from '../nameOwners'
+import type { CreateArgs } from '../ops'
+import { makeItTheirs } from '../sandboxOps'
+import type { CreatedSandbox } from '../types'
+import { claimed, dropPoolSandbox, handing, readMarker, writeMarker } from './marker'
+import { poolSpec, type PoolSpec } from './spec'
+
+export type { PoolSpec } from './spec'
+
+/**
+ * A ready sandbox is given to whoever creates one without a name. Its marker says `claimed`, on the disk, before
+ * anything of an owner's is written into it, and goes once all of that is on the disk: a crash in between leaves one
+ * that is nobody's still, and is removed at the next start.
+ */
+
+/** What the pool's upkeep (keep.ts) tells: the key a ready one has to have, and what to do once one was given */
+export interface Pool { key: () => Promise<string>; given: () => void }
+let pool: Pool | null = null
+/** null: it is off, and every create goes on as if there were none */
+export function connectPool(p: Pool | null): void { pool = p }
+
+/** Oldest first */
+let ready: string[] = []
+export const readyNow = (): readonly string[] => [...ready]
+export function addReady(name: string): void {
+  const dir = sandboxDir(name)
+  if (ready.includes(name) || claimed.has(name) || !dir || readMarker(dir)?.state !== 'ready') return
+  ready.push(name)
+}
+/** Before it is stopped or removed: not given any more */
+export function takeOut(name: string): void { ready = ready.filter(n => n !== name) }
+
+const messageOf = (err: unknown): string => err instanceof Error ? err.message : String(err)
+
+/** What a create must be to take a ready one; the text says why not, for the log */
+export function whyNotReady(a: Omit<CreateArgs, 'ownerKeys'>, made: PoolSpec): string | null {
+  if (a.rawName !== undefined) return 'it has a name'
+  if (a.restoreJob !== undefined) return 'it is a restore'
+  if (a.runtime !== undefined && a.runtime !== made.runtime) return `the runtime ${a.runtime}`
+  const template = a.template ?? defaultTemplateName()
+  if (template !== made.template) return `the template ${template}`
+  if (a.innerStack) return 'a starter stack'
+  if (a.limits && a.limits.cpus !== made.limits.cpus) return `${a.limits.cpus} cpus`
+  if (a.limits && memoryForCompose(a.limits.memory) !== memoryForCompose(made.limits.memory)) return `${memoryForCompose(a.limits.memory)} of memory`
+  const times = writtenSleep(loadTemplate(template), a.owner, a)
+  if (times.idleTimeout !== made.idleTimeout) return `idle_timeout ${times.idleTimeout}`
+  if (times.deepSleepAfter !== made.deepSleepAfter) return `deep_sleep_after ${times.deepSleepAfter}`
+  return null
+}
+
+interface Taken { name: string; raw: string; dir: string; key: string; undoClaim: () => void }
+
+/** In the background: whoever asked gets another one meanwhile. What fails is kept in its marker for the next round */
+function drop(t: Taken | string): void {
+  const name = typeof t === 'string' ? t : t.name
+  handing.delete(name)
+  if (typeof t !== 'string') t.undoClaim()
+  void dropPoolSandbox(name).catch(err => console.error(`[pool] ${name}: not all of it could be removed:`, messageOf(err)))
+}
+
+/** Without an await from the look at the list to the marker on the disk: no other create, nor the round, gets the same one */
+function take(owner: string): Taken | null {
+  for (const name of [...ready]) {
+    const dir = sandboxDir(name), raw = rawNameOf(name), m = dir ? readMarker(dir) : null
+    if (!dir || raw === null || m?.state !== 'ready' || claimed.has(name)) { takeOut(name); continue }
+    let undoClaim: () => void
+    try { undoClaim = claimName(raw, owner) } catch (err) {
+      console.error(`[pool] ${name} stays, its name could not be claimed:`, messageOf(err))
+      continue
+    }
+    takeOut(name)
+    claimed.add(name)
+    handing.add(name)
+    const t: Taken = { name, raw, dir, key: m.key, undoClaim }
+    try { writeMarker(dir, { ...m, state: 'claimed' }) } catch (err) {
+      console.error(`[pool] ${name} could not be claimed:`, messageOf(err))
+      drop(t)
+      continue
+    }
+    return t
+  }
+  return null
+}
+
+/** Null when it can be given: made as one would be made now, and every container its file names runs */
+async function whyNotGood({ name, dir, key }: Taken, p: Pool): Promise<string | null> {
+  const [now, list] = await Promise.all([p.key(), dockerode().listContainers({ all: true, filters: { label: [`com.docker.compose.project=${name}`] } })])
+  if (now !== key) return 'another one would be made now'
+  const file = yaml.load(fs.readFileSync(`${dir}/docker-compose.yml`, 'utf8')) as { services: Record<string, unknown> }
+  const running = new Set(list.filter(c => c.State === 'running').map(c => c.Labels['com.docker.compose.service']))
+  const down = Object.keys(file.services).filter(s => !running.has(s))
+  return down.length ? `not running: ${down.join(', ')}` : null
+}
+
+/** Not in every sandbox: without extra keys, SSH, or a Docker */
+const textIfAny = (file: string): string => { try { return fs.readFileSync(file, 'utf8') } catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return ''; throw err } }
+const WRITTEN = ['ssh-extra-keys', 'ssh-key', 'ssh-key.pub', 'authorized_keys', 'registry.hash', 'incarnation', 'extras.json', 'docker-compose.yml']
+
+async function giveThis(t: Taken, a: Omit<CreateArgs, 'ownerKeys'>, ownerKeys: string[], p: Pool): Promise<CreatedSandbox> {
+  const { name, raw, dir } = t, timer = createStepTimer(), compose = `${dir}/docker-compose.yml`
+  const why = await whyNotGood(t, p)
+  if (why) throw new Error(why)
+  timer.lap('look')
+  const theirs = await makeItTheirs(dir, { name, ownerKeys, sshKeys: a.sshKeys })
+  fs.writeFileSync(`${dir}/extras.json`, '{}')
+  rewriteSandboxFile(compose, withIdentity(fs.readFileSync(compose, 'utf8'), { owner: a.owner, createdAt: new Date().toISOString() }))
+  try { letWebRead(dir) } catch (err) { console.warn(`[create] ${name}: ${messageOf(err)}`) }
+  const pem = (f: string) => textIfAny(`${dir}/certs/client/${f}.pem`)
+  const made: Omit<CreatedSandbox, 'run'> = {
+    name, docker_host: '', ca_cert: pem('ca'), client_cert: pem('cert'), client_key: pem('key'),
+    registry_url: `registry.${process.env.HOST_DOMAIN ?? 'lvh.me'}`, registry_username: raw, registry_password: theirs.registryPassword,
+    extras: {}, ...(theirs.sshPrivateKey ? { ssh_private_key: theirs.sshPrivateKey } : {}), expected: [], tunnel: false,
+  }
+  timer.lap('its owner')
+  for (const f of WRITTEN) if (fs.existsSync(`${dir}/${f}`)) syncFile(`${dir}/${f}`)
+  syncFolder(dir)
+  // Still this one's: nothing else may have changed the marker meanwhile
+  if (readMarker(dir)?.state !== 'claimed') throw new Error('its marker does not say claimed any more')
+  // The commit. From here on it is somebody's, whole, and nothing takes it back
+  fs.unlinkSync(`${dir}/${POOL_MARKER}`)
+  handing.delete(name)
+  try { syncFolder(dir) } catch (err) { console.error(`[create] ${name}: given, but its folder may not be on the disk yet: after a power cut now it would be removed:`, messageOf(err)) }
+  forgetSandboxDir(name)
+  timer.lap('disk')
+  console.log(`[create] ${name} given in ${timer.summary()}`)
+  return { ...made, run: announceStarted(name, dir) ?? { incarnation: theirs.incarnation, revision: '' } }
+}
+
+/** given, or why the ordinary create goes on (null: the pool is off, and nothing is said) */
+export async function tryReady(a: Omit<CreateArgs, 'ownerKeys'>, ownerKeys: string[]): Promise<{ given: CreatedSandbox } | { why: string | null }> {
+  const p = pool
+  if (!p) return { why: null }
+  try {
+    const why = whyNotReady(a, await poolSpec())
+    if (why) return { why }
+  } catch (err) { return { why: messageOf(err) } }
+  for (let t: Taken | null; (t = take(a.owner));) {
+    let given: CreatedSandbox
+    try { given = await giveThis(t, a, ownerKeys, p) } catch (err) {
+      console.warn(`[pool] ${t.name} is not given but removed: ${messageOf(err)}`)
+      drop(t)
+      continue
+    }
+    try { p.given() } catch (err) { console.error('[pool] no refill was asked for:', messageOf(err)) }
+    return { given }
+  }
+  return { why: 'none is ready' }
+}
+
+/** null: none could be given; the ordinary create goes on */
+export async function giveReady(a: CreateArgs, ownerKeys: string[]): Promise<CreatedSandbox | null> {
+  const r = await tryReady(a, ownerKeys)
+  return 'given' in r ? r.given : null
+}

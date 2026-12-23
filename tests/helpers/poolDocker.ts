@@ -1,0 +1,84 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { vi } from 'vitest'
+
+/**
+ * For the pool's tests: real files, and a small Docker in memory: what is there of a project, and what of it cannot be
+ * removed (stuck). Each module of `mocks` goes into a vi.mock of the test file.
+ */
+export const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-pool-')).replace(/\\/g, '/')
+export const POOL = `${root}/sb/Pool`
+for (const [k, v] of Object.entries({ SANDBOXES_DIR: `${root}/sb`, DEFAULT_TEMPLATE: 'empty', DEFAULT_RUNTIME: 'sysbox', HOST_ADDRESS: '127.0.0.1', HOST_DOMAIN: 'lvh.me',
+  TEMPLATES_DIR: './templates', RUNTIMES_DIR: './runtimes', EXECUTOR_DATA_DIR: `${root}/data`, SANDBOX_SUBNET_POOL: '10.99.0.0/24' })) vi.stubEnv(k, v)
+
+export const SERVICES = ['sandbox', 'frps', 'socat', 'egress']
+const START = { stuck: '', socatHealthyAfter: 3, asked: 0, dead: '', onUp: async (_name: string): Promise<void> => {}, onList: async (_name: string): Promise<void> => {}, started: [] as string[], images: {} as Record<string, string> }
+export const d = {
+  containers: new Map<string, { service: string; state: string }[]>(), networks: new Set<string>(), volumes: new Set<string>(), holders: new Set<string>(), ...START,
+}
+const refused = (what: string) => { if (d.stuck === what) throw new Error(`Docker says no to ${what}`) }
+const ofFilter = (o?: { filters?: { label?: string[] } }) => o?.filters?.label?.[0].split('=')[1]
+const list = async (o?: { filters?: { label?: string[] } }) => {
+  const one = ofFilter(o)
+  if (one) { d.asked++; await d.onList(one) }
+  return [...d.containers].filter(([name]) => !one || name === one).flatMap(([name, all]) => all.map(c => ({
+    Id: `${name}-${c.service}`, State: c.state, Labels: { 'com.docker.compose.project': name, 'com.docker.compose.service': c.service }, Mounts: [],
+    Status: c.state !== 'running' ? 'Exited (1) 2 seconds ago' : c.service !== 'socat' ? 'Up 3 seconds' : `Up 3 seconds (${d.asked >= d.socatHealthyAfter ? 'healthy' : 'health: starting'})`,
+  })))
+}
+const nameOf = (file: string) => path.posix.basename(path.posix.dirname(file))
+
+type Orig = () => Promise<object>
+export const mocks = {
+  dockerClient: () => ({ dockerode: () => ({
+    listNetworks: async (o?: { filters?: { label: string[] } }) => [...d.networks].filter(n => !o || ofFilter(o) === n).map(n => ({ Id: n, Name: `${n}_default` })),
+    getNetwork: (id: string) => ({ remove: async () => { refused('a network'); d.networks.delete(id) } }),
+    getImage: (ref: string) => ({ inspect: async () => ({ Id: d.images[ref] ?? `sha256:${ref}` }) }),
+    listContainers: list,
+  }) }),
+  docker: async (orig: Orig) => ({ ...(await orig()),
+    listManagedContainers: async () => [], resolveHostSandboxesDir: async () => '/host/opt/sandboxes', engineApiVersion: async () => '1.48', dockerSubnets: async () => [], restartIfRunning: async () => {},
+    hostResources: async () => ({ cpus: 1, memory: 2 ** 40 }),
+  }),
+  compose: async (orig: Orig) => ({ ...(await orig()),
+    composeUp: async (file: string) => {
+      const name = nameOf(file)
+      await d.onUp(name)
+      d.containers.set(name, SERVICES.map(service => ({ service, state: service === d.dead ? 'exited' : 'running' })))
+      d.networks.add(name); d.volumes.add(`${name}_docker_data`); d.holders.add(name)
+      refused('compose')
+    },
+    composeStart: async (file: string) => { const name = nameOf(file); d.started.push(name); refused('a start'); for (const c of d.containers.get(name) ?? []) c.state = c.service === d.dead ? 'exited' : 'running' },
+  }),
+  project: async (orig: Orig) => ({ ...(await orig()),
+    removeProjectContainers: async (n: string) => { refused('a container'); d.containers.delete(n) },
+    listProjectVolumes: async (n: string) => [...d.volumes].filter(v => v.startsWith(`${n}_`)),
+    removeVolume: async (v: string) => { refused('a volume'); d.volumes.delete(v) },
+  }),
+  ownFolders: () => ({ stackOfFiles: async () => 'p9m', ownStack: async () => null }),
+  systemBase: async (orig: Orig) => ({ ...(await orig()),
+    ensureBase: async () => ({ ref: 'x', key: 'k', shift: { uid: 165536, gid: 165536 }, mountpoint: '/b' }), makeSystem: async () => ({ system_base: '/b', system_dir: '/s' }),
+    removeHolder: async (n: string) => { refused('the holder'); d.holders.delete(n) }, removeSystemVolume: async () => {}, hasSystemVolume: async () => false, cleanUnusedBases: async () => [] }),
+  gateways: async (orig: Orig) => ({ ...(await orig()), egressStatusSettled: async () => 'active' }),
+}
+
+/** An empty Docker, and one ordinary sandbox's folder (without it, opt/sandboxes looks like a missing disk) */
+export function clean(): void {
+  for (const all of [d.containers, d.networks, d.volumes, d.holders]) all.clear()
+  Object.assign(d, START, { started: [], images: {} })
+  fs.rmSync(`${root}/sb`, { recursive: true, force: true })
+  fs.mkdirSync(`${root}/sb/ann@x.test/p9m-anns`, { recursive: true })
+  fs.writeFileSync(`${root}/sb/ann@x.test/p9m-anns/docker-compose.yml`, '      p9m.owner: ann@x.test\n')
+}
+
+/** With fake timers: time goes on by itself until it is over */
+export async function run<T>(p: Promise<T>): Promise<T> {
+  let over = false
+  const done = p.finally(() => { over = true })
+  done.catch(() => {})
+  while (!over) { await new Promise(r => setImmediate(r)); await vi.advanceTimersByTimeAsync(250) }
+  return done
+}
+export const fakeTime = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+export const text = (dir: string, f = 'docker-compose.yml') => fs.readFileSync(`${dir}/${f}`, 'utf8')

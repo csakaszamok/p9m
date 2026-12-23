@@ -313,8 +313,8 @@ it('no file of the web reads registry.hash or signs a token', { timeout: 60_000 
   const web = importGraph(['server.ts', 'routes/**'], { cut: ['services/executor/**'] })
   expect(web.filter(e => e.to !== null && OWN.includes(e.to)).map(e => `${e.from} -> ${e.to}`)).toEqual([])
   const text = (f: string) => fs.readFileSync(path.join(ROOT, f), 'utf8')
-  // Who names the file: what makes it, what reads it, and what closes it to the web
-  expect(appFiles().filter(f => text(f).includes('registry.hash')).sort()).toEqual(['services/executor/sandboxOps.ts', 'services/registryPasswords.ts', 'services/webUser.ts'])
+  // Who names the file: what makes it, what gets it on the disk, what reads it, and what closes it to the web
+  expect(appFiles().filter(f => text(f).includes('registry.hash')).sort()).toEqual(['services/executor/pool/give.ts', 'services/executor/sandboxOps.ts', 'services/registryPasswords.ts', 'services/webUser.ts'])
   expect(appFiles().filter(f => /RS256|registry-auth\.key/.test(text(f))).sort()).toEqual(['services/executor/registryKey.ts', 'services/executor/registryToken.ts', 'services/webData.ts'])
 })
 
