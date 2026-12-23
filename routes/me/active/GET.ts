@@ -1,4 +1,5 @@
-import { getCookie, idleLeft, idleTimeout, readSession, SESSION_COOKIE } from '../../../services/session'
+import { login } from '../../../services/login/index'
+import { provedOf } from '../../../services/login/context'
 import { audited } from '../../../services/audit/audited'
 
 export const openapi = {
@@ -9,8 +10,10 @@ export const openapi = {
   responses: { 200: { description: '{ idle_timeout, idle_left } in seconds; null: no idle limit' }, 401: { description: 'Not signed in (or signed out for doing nothing)' } },
 }
 
-export default audited('GET me/active', (req: Request): Response => {
-  const s = readSession(getCookie(req, SESSION_COOKIE))
+export default audited('GET me/active', async (req: Request): Promise<Response> => {
+  const s = provedOf(req)?.session
   if (!s) return Response.json({ error: 'Unauthorized' }, { status: 401 })
-  return Response.json({ idle_timeout: idleTimeout(), idle_left: idleLeft(s) })
+  // No limit: nothing left to ask
+  const idleTimeout = s.idleLeft === null ? null : (await login().call('info', {})).idleTimeout
+  return Response.json({ idle_timeout: idleTimeout, idle_left: s.idleLeft })
 })

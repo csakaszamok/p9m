@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 import { createServer } from 'node:http'
 import { startScriptSocket } from '../../services/scriptSocket'
-import { fakeWeb } from '../helpers/fakeWeb'
+import { fakeWeb, scriptLogin } from '../helpers/fakeWeb'
 import { testSocket } from '../helpers/testSocket'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-api-'))
@@ -16,8 +16,10 @@ vi.stubEnv('SANDBOXES_DIR', path.join(tmp, 'sandboxes'))
 
 const { createAuditWriter } = await import('../../services/audit/writer')
 const { setAuditWriterForTests } = await import('../../services/audit/index')
-const { createToken, createCreatorToken } = await import('../../services/tokens')
-const { createSession, SESSION_COOKIE, cookieName } = await import('../../services/session')
+const { createToken } = await import('../../services/tokens')
+const { createCreatorToken } = await import('../helpers/creatorToken')
+const { createSession } = await import('../../services/session')
+const { SESSION_COOKIE, cookieName } = await import('../../services/cookies')
 const { scopedTokenAllows } = await import('../../services/principal')
 const { ACTIONS, OTHER_ACTIONS } = await import('../../services/audit/actions')
 const readLog = (await import('../../routes/audit/GET')).default
@@ -31,6 +33,7 @@ const routeOpenapi = {
   sandbox: (await import('../../routes/sandboxes/[name]/audit/GET')).openapi,
 }
 const { runWithAuditContext } = await import('../../services/audit/context')
+const { withLogin } = await import('../../services/login/context')
 type Script = { postAuditEvent: (event: object, timeoutMs?: number) => Promise<void> }
 // @ts-expect-error a plain script, without types
 const restoreBackups = await import('../../scripts/restore-backups.mjs') as Script
@@ -303,17 +306,19 @@ describe('the scripts post their events', () => {
   async function throughSocket(): Promise<() => Promise<void>> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-web-'))
     const at = path.join(dir, 'web.sock')
-    const server = await startScriptSocket(async (req, res) => {
+    const server = await startScriptSocket(async (req, res, _internal, script) => {
       const chunks: Buffer[] = []
       for await (const c of req) chunks.push(c as Buffer)
-      const headers = { authorization: String(req.headers.authorization), 'content-type': 'application/json' }
-      const r = await postEvent(new Request(`http://p9m.test${req.url}`, { method: req.method, headers, body: Buffer.concat(chunks) }))
+      const r = await withLogin({ scriptProof: script }, async () =>
+        postEvent(new Request(`http://p9m.test${req.url}`, { method: req.method, headers: { 'content-type': 'application/json' }, body: Buffer.concat(chunks) })))
       res.writeHead(r.status, { 'content-type': 'application/json' }).end(await r.text())
     }, { path: at, log: () => {} })
     process.env.P9M_WEB_SOCKET = at
-    return async () => { server?.close(); fs.rmSync(dir, { recursive: true, force: true }) }
+    const lg = await scriptLogin()
+    process.env.P9M_LOGIN_SCRIPTS_SOCKET = lg.socket
+    return async () => { server?.close(); await lg.close(); fs.rmSync(dir, { recursive: true, force: true }) }
   }
-  afterEach(() => { delete process.env.P9M_WEB_SOCKET })
+  afterEach(() => { delete process.env.P9M_WEB_SOCKET; delete process.env.P9M_LOGIN_SCRIPTS_SOCKET })
 
   it.skipIf(process.platform === 'win32')("restore-backups and clone-sandbox: through POST /audit/events on the web's socket, as the admin", async () => {
     const done = await throughSocket()
@@ -336,19 +341,25 @@ describe('the scripts post their events', () => {
     expect(Object.keys(ev.detail!)).toEqual(['how', 'message'])
   })
 
-  it('a failed post says so on stderr, never with the token, and the script goes on', async () => {
+  it('a failed post says so on stderr, never with the proof, and the script goes on', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    process.env.P9M_LOGIN_SCRIPTS_SOCKET = path.join(os.tmpdir(), 'p9m-no-such-login.sock')
+    await expect(restoreBackups.postAuditEvent({ action: 'server.restore.started', outcome: 'ok' })).resolves.toBeUndefined()
+    expect(err.mock.calls.splice(0)).toEqual([[expect.stringMatching(/^audit: not recorded \(p9m-login is not listening on /)]])
+    const lg = await scriptLogin()
+    process.env.P9M_LOGIN_SCRIPTS_SOCKET = lg.socket
     process.env.P9M_WEB_SOCKET = path.join(os.tmpdir(), 'p9m-no-such-web.sock')
     await expect(restoreBackups.postAuditEvent({ action: 'server.restore.started', outcome: 'ok' })).resolves.toBeUndefined()
     const { socket, close } = await fakeWeb(() => [400, { error: 'nope' }])
     process.env.P9M_WEB_SOCKET = socket
     try {
       await expect(cloneSandbox.postAuditEvent({ action: 'sandbox.copy.unpack', outcome: 'ok' })).resolves.toBeUndefined()
-    } finally { await close() }
+    } finally { await close(); await lg.close() }
     const said = err.mock.calls.map(c => c[0])
     expect(said[0]).toMatch(/^audit: not recorded \(Purgatorium's web is not listening on .*p9m-executor/)
     expect(said[1]).toBe('audit: not recorded (400: nope)')
-    expect(JSON.stringify(err.mock.calls)).not.toContain('admin-secret')
+    expect(lg.given).toHaveLength(2)
+    for (const p of lg.given) expect(JSON.stringify(err.mock.calls)).not.toContain(p.slice(-86))
   })
 
   it('a web that does not answer is given up after the timeout', async () => {
@@ -356,12 +367,14 @@ describe('the scripts post their events', () => {
     const socket = testSocket()
     const silent = createServer(() => { /* never answers */ })
     await new Promise<void>(r => silent.listen(socket, r))
+    const lg = await scriptLogin()
     process.env.P9M_WEB_SOCKET = socket
+    process.env.P9M_LOGIN_SCRIPTS_SOCKET = lg.socket
     try {
       const t = Date.now()
       await restoreBackups.postAuditEvent({ action: 'server.restore.started', outcome: 'ok' }, 50)
       expect(Date.now() - t).toBeLessThan(2000)
-    } finally { silent.closeAllConnections(); silent.close() }
+    } finally { silent.closeAllConnections(); silent.close(); await lg.close() }
     expect(err.mock.calls).toEqual([['audit: not recorded (no answer in 0.05 s)']])
   })
 })

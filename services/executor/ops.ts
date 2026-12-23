@@ -36,8 +36,8 @@ export interface CreateArgs {
   runtime?: string
   /** Keys for this sandbox only */
   sshKeys?: string[]
-  /** The owner's own, a line each */
-  ownerKeys: string[]
+  /** The owner's own, as the login service signed them for this owner (sshKeys.signed): the web cannot put in another */
+  ownerKeys: string
   limits?: Limits
   /** A restore as new's job: the sandbox is held for it from its first moment, before any route exists */
   restoreJob?: string
@@ -101,8 +101,8 @@ export interface ExecutorOps {
   /** ifDue: the scheduler's, nothing unless its time has come (or its network is gone) */
   'sandbox.deepSleep': { in: Named & { ifDue?: boolean }; out: void }
   'sandbox.create': { in: CreateArgs; out: CreatedSandbox }
-  /** Its create is over: how long it took until its addresses answered (ms) */
-  'sandbox.created': { in: Named & { ms: number }; out: void }
+  /** Its create is over. ms: how long it took until its addresses answered; incarnation: of the one that create made (its answer's run) */
+  'sandbox.created': { in: Named & { ms: number; incarnation: string }; out: void }
   /** archive: its data and config are saved first; false only for one made a moment ago for a restore that failed */
   'sandbox.remove': { in: Named & { archive: boolean }; out: Removed }
 
@@ -123,10 +123,12 @@ export interface ExecutorOps {
   /** Exactly these from now on */
   'sandbox.setMounts': { in: Named & { mounts: HostMount[] }; out: HostMount[] }
 
-  // Keys and access files
-  'sandbox.setAuthorizedKeys': { in: Named & { ownerKeys: string[] }; out: { count: number } }
-  'sandbox.addExtraKey': { in: Named & { key: string; ownerKeys: string[] }; out: { added: boolean } | { error: string } }
+  // Keys and access files. ownerKeys: the sandbox's owner's, signed (as in CreateArgs)
+  'sandbox.setAuthorizedKeys': { in: Named & { ownerKeys: string }; out: { count: number } }
+  'sandbox.addExtraKey': { in: Named & { key: string; ownerKeys: string }; out: { added: boolean } | { error: string } }
   'sandbox.createGeneratedKey': { in: Named; out: { privateKey: string } }
+  /** null: it has none. The web cannot read the file */
+  'sandbox.generatedKey': { in: Named; out: { privateKey: string } | null }
   /** liveTokens: those that reach it now; the key of any other goes */
   'claudeCode.keys': {
     in: Named & { add?: { tokenId: string; key: string }; move?: { from: string; to: string }; liveTokens: string[] }
@@ -134,9 +136,10 @@ export interface ExecutorOps {
   }
   /** restart: what it answers; without it they load at its next start */
   'dockerKeys.rotate': { in: Named & { restart: boolean }; out: StartAnswer | null }
-  'copyConsent.set': { in: Named & { grant: { by: string } | null }; out: CopyConsent | null }
-  /** taken: false when it must have the owner's permission and has none: nothing is recorded then */
-  'copyConsent.take': { in: Named & { record: CopyRecord; mustConsent: boolean }; out: { taken: boolean } }
+  /** grant: false takes it back; only from a browser session, whose sub is who gave it */
+  'copyConsent.set': { in: Named & { grant: boolean }; out: CopyConsent | null }
+  /** reason: why it is copied without the owner's permission. via: what allows it; null when it needs the permission and has none: nothing is recorded then */
+  'copyConsent.take': { in: Named & { reason?: string; what?: string }; out: { via: CopyRecord['via'] | null } }
   'claudeLogin.forget': { in: Named; out: ClaudeLogin | null }
   'claudeLogin.refresh': { in: Named; out: void }
 
@@ -144,8 +147,9 @@ export interface ExecutorOps {
   'sandbox.setAppNames': { in: Named & { grants: string[] }; out: void }
   /** ports: none to leave them as they are saved; reload: the running machine reads them again, and whether it did */
   'sandbox.setPorts': { in: Named & { ports?: DeclaredPort[]; reload: boolean }; out: { applied: boolean } }
-  'sandbox.lock': { in: Named & { by: string; role: Lock['role'] }; out: Lock }
-  'sandbox.unlock': { in: Named & { role: Lock['role'] }; out: void }
+  /** Both only from a browser session: by whom, and as what, is the caller */
+  'sandbox.lock': { in: Named; out: Lock }
+  'sandbox.unlock': { in: Named; out: void }
 
   // Inside the sandbox
   'files.list': { in: Named & { path: string }; out: FileEntry[] }
@@ -167,7 +171,7 @@ export interface ExecutorOps {
   'egress.applyAll': { in: None; out: Array<{ sandbox: string; error: string }> }
 
   // Backups
-  // Who asks is the caller alone. page: on the owners' Backups page (a browser session), where each has only their own,
+  // Who asks is the caller alone. own: on the owners' Backups page (a browser session), where each has only their own,
   // the admin too; else as the API allows it. A refusal is a RefusedError (services/backup/access.ts)
   /** null: backups are off on the server */
   'backup.config': { in: None; out: PublicBackupConfig | null }
@@ -178,10 +182,10 @@ export interface ExecutorOps {
   /** The owners' Backups page: what it shows of the caller's sandboxes, restic's messages without where the storage is */
   'backup.page': { in: None; out: BackupPage }
   /** schedule: on, from now on; null: off. The schedule it has then */
-  'backup.setSchedule': { in: Named & { schedule: Schedule | null; page?: true }; out: Schedule | null }
-  'backup.run': { in: Named & { page?: true }; out: void }
+  'backup.setSchedule': { in: Named & { schedule: Schedule | null; own?: true }; out: Schedule | null }
+  'backup.run': { in: Named & { own?: true }; out: void }
   /** jobId: of a restore as new, which the web goes on with: it makes the sandbox (sandbox.create with restoreJob), then restoreCreated and restoreCommit */
-  'backup.restore': { in: { of: { sandbox: string } | { backupId: string }; entryId: string; way: RestoreWay; page?: true }; out: { name: string; jobId?: string } }
+  'backup.restore': { in: { of: { sandbox: string } | { backupId: string }; entryId: string; way: RestoreWay; own?: true }; out: { name: string; jobId?: string } }
   /** Where a restore as new is: settings once prepared (for its create); only its owner's */
   'backup.restoreJob': { in: { jobId: string }; out: RestoreJobView }
   /** The web made the restore's sandbox: it must be the one held for that job */
@@ -202,8 +206,10 @@ export interface ExecutorOps {
   'sandbox.quiet': { in: { name: string; holdId: string }; out: { counted: boolean } }
 
   // The audit log
-  /** The executor's audit events after the cursor, as written in its log; gap: some were missed (another start, or older than kept) */
-  /** seqs: each event's place in the executor's journal (a cursor), not the event's own seq in its log */
+  /**
+   * The executor's audit events after the cursor, as written in its log. gap: some were missed (another start, or older
+   * than kept); seqs: each event's place in the executor's journal (a cursor), not the event's own seq in its log
+   */
   'audit.drain': { in: { after: AuditCursor }; out: AuditCursor & { events: AuditEvent[]; seqs: number[]; gap?: true } }
   'audit.event': { in: { event: EventInput }; out: void }
 }

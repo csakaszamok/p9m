@@ -1,6 +1,6 @@
 import { escapeHtml, pageSession } from '../../../services/ui/layout'
 import { chooseDone, chooseExpired, chooseNotYours, choosePage } from '../../../services/ui/desktopChoosePage'
-import { cookieHeader } from '../../../services/session'
+import { cookieHeader } from '../../../services/cookies'
 import { NEXT_COOKIE } from '../../../services/appAccess/start'
 import { signNext } from '../../../services/appAccess/sign'
 import { sessionById } from '../../../services/desktopSessions'

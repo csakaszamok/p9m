@@ -1,6 +1,8 @@
 import fs from 'fs'
 import path from 'path'
 import { CONSENT, CONSENT_HOURS, copyConsent, dirOf, LOG, type CopyConsent, type CopyRecord } from '../copyConsent'
+import { isAdminOwner } from '../allowlist'
+import { ownerOfSandbox } from '../sandboxPaths'
 import { readSandboxFileIfAny, writeSandboxFile } from '../sandboxFs'
 import { WEB_READS } from '../webUser'
 
@@ -31,9 +33,15 @@ export function recordCopy(name: string, record: CopyRecord): void {
   console.log(`[copy] ${name}: ${record.what ?? 'copied'} by ${record.by} (${record.via}${record.reason ? `: ${record.reason}` : ''})`)
 }
 
-/** A copy is about to be made: recorded, and the permission used up where it needs one. False: it has none, nothing is recorded. */
-export function takeCopy(name: string, record: CopyRecord, mustConsent: boolean): boolean {
-  if (mustConsent && !takeCopyConsent(name)) return false
-  recordCopy(name, record)
-  return true
+/**
+ * The admin is about to make a copy: recorded, with what allows it. An admin's own sandbox needs nothing (as in
+ * backup/claim.ts), another's its owner's permission, which is used up, or a reason to go without. Null: it has none of
+ * these, and nothing is recorded.
+ */
+export function takeCopy(name: string, by: string, { reason, what }: { reason?: string; what?: string }): CopyRecord['via'] | null {
+  const owner = ownerOfSandbox(name)
+  const via = reason !== undefined ? 'no_consent' : owner !== null && isAdminOwner(owner) ? 'own' : 'consent'
+  if (via === 'consent' && !takeCopyConsent(name)) return null
+  recordCopy(name, { at: new Date().toISOString(), by, via, ...(reason !== undefined ? { reason } : {}), ...(what !== undefined ? { what } : {}) })
+  return via
 }

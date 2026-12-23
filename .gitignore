@@ -9,6 +9,9 @@ data/tcp-tls.key
 data/tcp-tls.crt
 data/access-tokens.json
 data/ssh-keys.json
+data/*.moved
+data/login/
+data/sessions.json
 data/*.tmp
 dynamic/sandbox-*.yml
 
@@ -60,3 +63,4 @@ data/app-access.key
 # tests/old-compose.sh, tests/rollback.sh: an older release's compose file, while they run
 .old-compose.yml
 .rollback-compose.yml
+.rollback-login

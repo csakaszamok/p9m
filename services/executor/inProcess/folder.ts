@@ -1,4 +1,7 @@
+import type { Principal } from '../../principal'
+import { ExecutorError } from '../errors'
 import type { Handler } from '../ops'
+import type { Caller } from '../types'
 
 /** frpc in the machine reads its include files again (foxglove -sysbox-vm: /run/p9m/frpc.toml, admin API on 127.0.0.1). */
 const RELOAD = ['/p9m/bin/frpc', 'reload', '-c', '/run/p9m/frpc.toml']
@@ -12,11 +15,21 @@ const setPorts: Handler<'sandbox.setPorts'> = async (_caller, { name, ports, rel
   return { applied: await execRun(name, RELOAD).then(r => r.code === 0, () => false) }
 }
 
+/** Purgatorium itself locks nothing (checks.ts says so before) */
+function person(caller: Caller): Principal {
+  if (caller.role === 'system') throw new ExecutorError(403, 'only a person locks and unlocks')
+  return caller
+}
+
 /** LockedError: over an admin's lock. */
-const lock: Handler<'sandbox.lock'> = async (_caller, { name, by, role }) => (await import('../../lockWrite')).setLock(name, by, role)
+const lock: Handler<'sandbox.lock'> = async (caller, { name }) => {
+  const { sub, role } = person(caller)
+  return (await import('../../lockWrite')).setLock(name, sub, role)
+}
 
 /** Starts nothing of it. LockedError when it is an admin's lock and the caller is none. */
-const unlock: Handler<'sandbox.unlock'> = async (_caller, { name, role }) => {
+const unlock: Handler<'sandbox.unlock'> = async (caller, { name }) => {
+  const { role } = person(caller)
   const { LockedError, lockOf } = await import('../../lock')
 const { removeLock } = await import('../../lockWrite')
   const was = lockOf(name)

@@ -11,7 +11,7 @@ import type { Run } from './runs'
  */
 
 /** What Purgatorium does by itself, not for a signed-in user */
-export type SystemTask = 'deep-sleep' | 'session-watch' | 'lock-watch' | 'wake' | 'tcp' | 'egress' | 'access' | 'audit' | 'backup' | 'disk' | 'hub' | 'quota' | 'summary' | 'web-start' | 'events' | 'last-seen'
+export type SystemTask = 'deep-sleep' | 'session-watch' | 'lock-watch' | 'wake' | 'tcp' | 'egress' | 'access' | 'audit' | 'backup' | 'disk' | 'hub' | 'quota' | 'summary' | 'web-start' | 'events' | 'last-seen' | 'follow-up'
 export interface SystemCaller { sub: 'system'; role: 'system'; via: 'system'; task: SystemTask }
 /** Who an operation is done for */
 export type Caller = Principal | SystemCaller
@@ -74,7 +74,7 @@ export interface HostInfo {
   diskFree: number | null
   desktopWindows: boolean
   kvm: string | null
-  /** What the whole server uses now, from the executor's last two samples; null: not two yet, or /proc cannot be read */
+  /** The admin's only. What the whole server uses now, from the executor's last two samples; null: not two yet, or /proc cannot be read */
   load: { cpu: number; memory: number } | null
 }
 

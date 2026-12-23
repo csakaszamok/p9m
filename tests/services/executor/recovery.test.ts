@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const f = vi.hoisted(() => ({
   prime: vi.fn(async () => true), forget: vi.fn(), seen: vi.fn(),
   up: vi.fn(), start: vi.fn(), stop: vi.fn(),
+  reserve: vi.fn(async (..._a: unknown[]) => ({ ok: true, release() {} })),
 }))
 vi.mock('../../../services/docker', () => ({ listManagedContainers: async () => [] }))
 vi.mock('../../../services/egress/seen', () => ({ forget: f.seen }))
@@ -23,7 +24,7 @@ vi.mock('../../../services/wake', () => ({
 vi.mock('../../../services/compose', () => ({
   startUnderWay: () => false, composeUp: f.up, composeStart: f.start, composeStop: f.stop,
 }))
-vi.mock('../../../services/quota', () => ({ reserveWake: async () => ({ ok: true, release() {} }) }))
+vi.mock('../../../services/quota', () => ({ reserveWake: f.reserve }))
 vi.mock('../../../services/sleepPrune', () => ({ keepLastPrune: vi.fn(), recreateIfSleepPruneChanged: vi.fn() }))
 vi.mock('../../../services/egress/beforeStart', () => ({ envoyBeforeStart: vi.fn() }))
 
@@ -36,6 +37,9 @@ async function boot() {
   const rm = await import('../../../services/executor/removals')
   const web = await import('../../../services/executorEvents')
   const { createInProcessExecutor } = await import('../../../services/executor/inProcess')
+  // As tests/setup.ts has it, for the modules loaded anew
+  const { setLoginForTests } = await import('../../../services/login/index')
+  setLoginForTests((await import('../../../services/login/core')).createLoginCore())
   return { events, rm, web, exec: createInProcessExecutor() }
 }
 let app: Awaited<ReturnType<typeof boot>>
@@ -97,7 +101,7 @@ it('recovers after directory loss, after gone, and after ACK', async () => {
   } finally { await worker.stop() }
   await restart()
   expect(app.rm.pendingRemoval(name)).toBeNull()
-  expect(f.forget).toHaveBeenCalledExactlyOnceWith(name)
+  expect(f.forget).toHaveBeenCalledExactlyOnceWith(name, expect.anything())
 })
 it('persists cleanup before ACK, retries only ACK after restart, protects reuse', async () => {
   const event = await gone()
@@ -113,7 +117,7 @@ it('persists cleanup before ACK, retries only ACK after restart, protects reuse'
   await app.web.applyEvent(event, app.exec)
   expect(app.rm.pendingRemoval(name)?.deletionId).toBe(next)
   expect(f.seen).toHaveBeenCalledExactlyOnceWith(name)
-  expect(f.forget).toHaveBeenCalledExactlyOnceWith(name)
+  expect(f.forget).toHaveBeenCalledExactlyOnceWith(name, expect.anything())
 })
 it('guards reused names even without the applied-ID cache', async () => {
   const event = await gone()
@@ -194,6 +198,14 @@ it('one prime per run for create, start, wake, restart, resume and migration des
   await check()
   expect(revisions.size).toBe(6)
 }, 30000)
+it("a wake from deep sleep counts for the sandbox's owner as they are: a $ is $$ in the file", async () => {
+  makeFolder()
+  fs.writeFileSync(path.join(dir, 'docker-compose.yml'), 'services:\n  sandbox:\n    labels:\n      p9m.owner: "a$$b@x"\n')
+  const { sandboxOps } = await import('../../../services/executor/sandboxOps')
+  vi.spyOn(sandboxOps, 'getSandbox').mockResolvedValue({ name, owner: 'a$b@x', status: 'deep_sleep' } as Awaited<ReturnType<typeof sandboxOps.getSandbox>>)
+  await sandboxOps.wakeSandbox(name)
+  expect(f.reserve).toHaveBeenCalledWith('a$b@x', name, 'deep_sleep')
+})
 it('resyncs when the first segment was evicted within the same boot', async () => {
   const journal = await import('../../../services/executor/journal')
   const create = journal.createJournal

@@ -3,7 +3,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { refusedMountWarnings } from '../../services/dockerWarnings'
-import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings, egressEngineWarning, egressNetMovedWarnings, hostAddressesWarning } from '../../services/configWarnings'
+import { loginConfigErrors, loginConfigWarnings } from '../../services/login/config'
+import { insecureConfigWarnings, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings, egressEngineWarning, egressNetMovedWarnings, hostAddressesWarning } from '../../services/configWarnings'
 
 describe('backups', () => {
   it('warns when a repository has no password', () => {
@@ -46,24 +47,30 @@ describe('the removed dind runtime', () => {
   })
 })
 
-describe('insecureConfigWarnings', () => {
+describe('insecureConfigWarnings: what is left to the web', () => {
+  it('nothing about the sign-in: p9m-login says it', () => {
+    expect(insecureConfigWarnings({ ADMIN_TOKEN: 'abc123', SESSION_SECRET: 'change-me-to-a-long-random-string', ADMIN_USER: 'admin', ADMIN_PASSWORD: 'change-me', ADMIN_LOGIN: 'on' })).toEqual([])
+  })
+})
+
+describe('loginConfigWarnings', () => {
   it('warns when ADMIN_TOKEN is the default "abc123"', () => {
-    const warnings = insecureConfigWarnings({ ADMIN_TOKEN: 'abc123' })
+    const warnings = loginConfigWarnings({ ADMIN_TOKEN: 'abc123' })
     expect(warnings.some(w => w.includes('ADMIN_TOKEN'))).toBe(true)
   })
 
   it('warns when SESSION_SECRET is the default placeholder', () => {
-    const warnings = insecureConfigWarnings({ SESSION_SECRET: 'change-me-to-a-long-random-string' })
+    const warnings = loginConfigWarnings({ SESSION_SECRET: 'change-me-to-a-long-random-string' })
     expect(warnings.some(w => w.includes('SESSION_SECRET'))).toBe(true)
   })
 
   it('warns when ADMIN_PASSWORD is the default "change-me"', () => {
-    const warnings = insecureConfigWarnings({ ADMIN_PASSWORD: 'change-me' })
+    const warnings = loginConfigWarnings({ ADMIN_PASSWORD: 'change-me' })
     expect(warnings.some(w => w.includes('ADMIN_PASSWORD'))).toBe(true)
   })
 
   it('returns no warnings once all three are set to something else', () => {
-    const warnings = insecureConfigWarnings({
+    const warnings = loginConfigWarnings({
       ADMIN_TOKEN: 'a-real-secret',
       SESSION_SECRET: 'a-real-long-random-string',
       ADMIN_PASSWORD: 'a-real-password'
@@ -72,49 +79,49 @@ describe('insecureConfigWarnings', () => {
   })
 
   it('returns no warnings for an empty env (unset, not the insecure default)', () => {
-    expect(insecureConfigWarnings({})).toEqual([])
+    expect(loginConfigWarnings({})).toEqual([])
   })
 
   it('warns while the admin password sign-in is on (ADMIN_LOGIN=on)', () => {
-    const on = insecureConfigWarnings({ ADMIN_USER: 'admin', ADMIN_PASSWORD: 'a-real-password', ADMIN_LOGIN: 'on' })
+    const on = loginConfigWarnings({ ADMIN_USER: 'admin', ADMIN_PASSWORD: 'a-real-password', ADMIN_LOGIN: 'on' })
     expect(on.some(w => w.includes('ADMIN_LOGIN is on'))).toBe(true)
-    expect(insecureConfigWarnings({ ADMIN_USER: 'admin', ADMIN_PASSWORD: 'a-real-password' })).toEqual([])
+    expect(loginConfigWarnings({ ADMIN_USER: 'admin', ADMIN_PASSWORD: 'a-real-password' })).toEqual([])
   })
 })
 
-describe('insecureConfigErrors', () => {
+describe('loginConfigErrors', () => {
   const strong = { ADMIN_TOKEN: 'x'.repeat(32), SESSION_SECRET: 'y'.repeat(64), ADMIN_USER: 'admin', ADMIN_PASSWORD: 'pw-strong', ADMIN_LOGIN: 'on' }
 
   it('blocks a public (https) start with default or example secrets', () => {
     const https = { PUBLIC_URL: 'https://p9m.example.com' }
     for (const [key, value] of [['ADMIN_TOKEN', 'abc123'], ['ADMIN_TOKEN', 'change-me-to-a-strong-secret'],
       ['SESSION_SECRET', 'change-me-to-a-long-random-string'], ['SESSION_SECRET', ''], ['ADMIN_PASSWORD', 'change-me']]) {
-      const errors = insecureConfigErrors({ ...https, ...strong, [key]: value })
+      const errors = loginConfigErrors({ ...https, ...strong, [key]: value })
       expect(errors.some(e => e.includes(key))).toBe(true)
     }
     const { SESSION_SECRET: _omit, ...noSecret } = strong
-    expect(insecureConfigErrors({ ...https, ...noSecret }).some(e => e.includes('SESSION_SECRET'))).toBe(true)
-    expect(insecureConfigErrors({ ...https, ...strong })).toEqual([])
+    expect(loginConfigErrors({ ...https, ...noSecret }).some(e => e.includes('SESSION_SECRET'))).toBe(true)
+    expect(loginConfigErrors({ ...https, ...strong })).toEqual([])
     // With the admin's sign-in off, the example password cannot be used: not fatal
-    expect(insecureConfigErrors({ ...https, ...strong, ADMIN_PASSWORD: 'change-me', ADMIN_LOGIN: 'off' })).toEqual([])
+    expect(loginConfigErrors({ ...https, ...strong, ADMIN_PASSWORD: 'change-me', ADMIN_LOGIN: 'off' })).toEqual([])
   })
 
   it('never blocks a plain-http (local) start for its secrets', () => {
-    expect(insecureConfigErrors({ PUBLIC_URL: 'http://p9m.lvh.me', ADMIN_TOKEN: 'abc123' })).toEqual([])
-    expect(insecureConfigErrors({ ADMIN_TOKEN: 'abc123' })).toEqual([])
+    expect(loginConfigErrors({ PUBLIC_URL: 'http://p9m.lvh.me', ADMIN_TOKEN: 'abc123' })).toEqual([])
+    expect(loginConfigErrors({ ADMIN_TOKEN: 'abc123' })).toEqual([])
   })
 
   it('blocks OIDC open to anyone, on http too, unless OIDC_ALLOW_ANYONE=true', () => {
     const oidc = { OIDC_ISSUER: 'https://accounts.google.com', OIDC_CLIENT_ID: 'id', OIDC_CLIENT_SECRET: 'secret' }
     for (const url of ['http://p9m.lvh.me', 'https://p9m.example.com']) {
-      expect(insecureConfigErrors({ ...strong, PUBLIC_URL: url, ...oidc }).some(e => e.includes('OIDC_ALLOW_ANYONE'))).toBe(true)
+      expect(loginConfigErrors({ ...strong, PUBLIC_URL: url, ...oidc }).some(e => e.includes('OIDC_ALLOW_ANYONE'))).toBe(true)
     }
-    expect(insecureConfigErrors({ ...oidc, OIDC_ALLOW_ANYONE: 'yes' }).length).toBe(1)
-    expect(insecureConfigErrors({ ...oidc, OIDC_ALLOW_ANYONE: 'true' })).toEqual([])
-    expect(insecureConfigErrors({ ...oidc, OIDC_ALLOWED_DOMAINS: 'example.com' })).toEqual([])
-    expect(insecureConfigErrors({ ...oidc, OIDC_ALLOWED_EMAILS: 'guest@gmail.com' })).toEqual([])
+    expect(loginConfigErrors({ ...oidc, OIDC_ALLOW_ANYONE: 'yes' }).length).toBe(1)
+    expect(loginConfigErrors({ ...oidc, OIDC_ALLOW_ANYONE: 'true' })).toEqual([])
+    expect(loginConfigErrors({ ...oidc, OIDC_ALLOWED_DOMAINS: 'example.com' })).toEqual([])
+    expect(loginConfigErrors({ ...oidc, OIDC_ALLOWED_EMAILS: 'guest@gmail.com' })).toEqual([])
     // Without OIDC nobody can sign in that way
-    expect(insecureConfigErrors({ OIDC_ISSUER: 'https://accounts.google.com' })).toEqual([])
+    expect(loginConfigErrors({ OIDC_ISSUER: 'https://accounts.google.com' })).toEqual([])
   })
 })
 
@@ -147,9 +154,9 @@ describe("refusedMountWarnings: sandboxes that have a folder with Purgatorium's 
   })
 })
 
-describe('insecureConfigWarnings: .env.example admin token', () => {
+describe('loginConfigWarnings: .env.example admin token', () => {
   it('warns when ADMIN_TOKEN is the .env.example placeholder', () => {
-    expect(insecureConfigWarnings({ ADMIN_TOKEN: 'change-me-to-a-strong-secret' }).some(w => w.includes('ADMIN_TOKEN'))).toBe(true)
+    expect(loginConfigWarnings({ ADMIN_TOKEN: 'change-me-to-a-strong-secret' }).some(w => w.includes('ADMIN_TOKEN'))).toBe(true)
   })
 })
 

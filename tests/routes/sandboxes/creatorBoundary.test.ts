@@ -30,7 +30,8 @@ vi.mock('../../../services/sleepTimes', () => ({ sleepTimes: vi.fn(async () => (
 // The real token store: the creator token's list is what decides
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-creator-'))
 vi.stubEnv('ACCESS_TOKENS_FILE', path.join(dir, 'tokens.json'))
-const { createCreatorToken, addCreatedSandbox } = await import('../../../services/tokens')
+const { addCreatedSandbox } = await import('../../../services/tokens')
+const { createCreatorToken } = await import('../../helpers/creatorToken')
 const get = (await import('../../../routes/sandboxes/[name]/GET')).default
 
 describe('a creator token on a sandbox route', () => {

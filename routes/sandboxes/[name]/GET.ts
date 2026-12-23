@@ -2,6 +2,7 @@ import { beingCreated } from '../../../services/finishingCreates'
 import { allowFields, type AllowFields } from '../../../services/appProbe'
 import { appsDomain } from '../../../services/domains'
 import { requirePrincipal } from '../../../services/principal'
+import { throwSignIn } from '../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../services/access'
 import { hasDocker } from '../../../services/capabilities'
 import { noDockerResponse } from '../../../services/noDocker'
@@ -92,6 +93,7 @@ export default audited('GET sandboxes/[name]', async (req: Request): Promise<Res
     const [busy, usage, disk] = await Promise.all([executor().call(p, 'sandbox.busy', { name }), executor().call(p, 'sandbox.usage', { names }), executor().call(p, 'sandbox.disk', { names })])
     return Response.json({ ...info, ...(locked ? { locked } : {}), lock_page: `${userUrl()}/sandboxes/${encodeURIComponent(name)}/lock-page`, egress_page: `${userUrl()}/sandboxes/${encodeURIComponent(name)}/egress-page`, ...(beingCreated(name, busy) ? { status: 'creating' } : {}), ...(wake_s ? { wake_s } : {}), ...(await sleepTimes(name)), idle_timeout: sleepSettingsOf(name).idle_timeout ?? null, tcp_urls, tcp_addresses, apps, ssh, claude_code: claudeCodeInfo(name), claude_login: withClaude ? claudeLoginOf(name) : null, docker_access: dockerAccessInfo(name, sandbox.status), limits: limitsOf(name), disk: disk[name], usage: sandbox.status === 'running' ? usage[name] : null, hub, last_running_at: last.at, last_running_estimated: last.estimated, last_prune, prune_total, mounts: mountsOf(name), app_names: readGrants(name), app_names_inactive: inactiveGrants(name), ...(p.role === 'admin' ? { host_mount_roots: hostMountRoots() } : {}), ...(backup ? { backup } : {}) })
   } catch (err) {
+    throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'error'
     if (msg.includes('not found')) return Response.json({ error: msg }, { status: 404 })
     return Response.json({ error: msg }, { status: 500 })

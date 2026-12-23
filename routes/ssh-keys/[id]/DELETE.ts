@@ -1,5 +1,6 @@
 import { requirePrincipal } from '../../../services/principal'
-import { removeSshKey } from '../../../services/sshKeys'
+import { asCaller } from '../../../services/login/asCaller'
+import { login } from '../../../services/login/index'
 import { refreshOwnerSandboxes } from '../../../services/sandboxKeys'
 import { audited } from '../../../services/audit/audited'
 
@@ -9,12 +10,9 @@ export default audited('DELETE ssh-keys/[id]', async (req: Request): Promise<Res
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   const id = new URL(req.url).pathname.split('/')[2]
-  try {
-    if (!removeSshKey(id, p.sub)) return Response.json({ error: 'SSH key not found' }, { status: 404 })
-    await refreshOwnerSandboxes(p, p.sub)
-    return Response.json({ deleted: id })
-  } catch (err) {
-    console.error('[ssh-keys] store unreadable:', err instanceof Error ? err.message : err)
-    return Response.json({ error: 'SSH key store unreadable' }, { status: 500 })
-  }
+  const removed = await asCaller(p, proof => login().call('sshKeys.remove', { proof, id }), 'ssh-keys')
+  if (removed instanceof Response) return removed
+  if (!removed) return Response.json({ error: 'SSH key not found' }, { status: 404 })
+  await refreshOwnerSandboxes(p, p.sub)
+  return Response.json({ deleted: id })
 })

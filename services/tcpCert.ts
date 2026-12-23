@@ -13,7 +13,7 @@ export function tcpTlsCredentials(opts: { certDir?: string; dataDir?: string; do
     if (pair && !problem) return { ...pair, source: 'certs' }
     if (problem) console.error(`[tcp] ${problem}: the sandboxes' TCP and SSH addresses use a self-signed one. Put both files right, then docker compose up -d and docker compose restart p9m`)
   } catch (err) {
-    // Only as root (a file system that refuses root too): without root the web has stopped by now (server.ts)
+    // The web does not start with one it cannot read (server.ts): this one was put there since
     console.error(`[tcp] certs/ has a certificate the web service cannot read (${err instanceof Error ? err.message : err}): the sandboxes' TCP and SSH addresses use a self-signed one. Make it readable, then docker compose restart p9m`)
   }
   const certPath = `${dataDir}/tcp-tls.crt`, keyPath = `${dataDir}/tcp-tls.key`

@@ -53,6 +53,8 @@ const die = (message, code = 1) => { console.error(`clone-sandbox: ${message}`);
 // No control character from a server's answer reaches the terminal
 const printable = text => String(text).replace(/[\x00-\x1f\x7f-\x9f]/g, '?')
 
+const failed = err => die(printable(err instanceof Error ? err.message : String(err)))
+
 const api = (method, url, body) => web(method, url, body)
 
 /**
@@ -231,6 +233,13 @@ async function needSeccomp() {
   if (problem) die(problem)
 }
 
+/** Starts the source again. Never throws: what the copy did, its error too, is said after this */
+export async function startAgain(name, call = api) {
+  console.log(`Starting ${name} again...`)
+  const { status, json } = await call('POST', `${sandbox(name)}/start`).catch(err => ({ status: 599, json: { error: printable(err instanceof Error ? err.message : String(err)) } }))
+  if (status >= 300) console.error(`clone-sandbox: ${name} did not start again: ${json.error ?? status}`)
+}
+
 async function pack(name, opts) {
   await needSeccomp()
   const info = await apiOk('GET', sandbox(name))
@@ -283,11 +292,7 @@ async function pack(name, opts) {
       copied_at: new Date().toISOString(), via: claim.json.via, secrets_excluded: true, files, ...(ports ? { ports } : {}), ...(egress ? { egress } : {}),
     }, null, 2), { mode: 0o600 })
   } finally {
-    if (wasRunning) {
-      console.log(`Starting ${name} again...`)
-      const { status, json } = await api('POST', `${sandbox(name)}/start`)
-      if (status >= 300) console.error(`clone-sandbox: ${name} did not start again: ${json.error ?? status}`)
-    }
+    if (wasRunning) await startAgain(name)
   }
   await postAuditEvent({ action: 'sandbox.copy.pack', outcome: 'ok', target: { kind: 'sandbox', name, owner: info.owner }, detail: { copy: id, via: String(claim.json.via ?? ''), volumes: volumes.length } })
   console.log(`\nCopy made: ${id}\nOn the host: data/executor/copies/${id} (it holds the sandbox's data and passwords: keep it safe, delete it when done)`)
@@ -380,8 +385,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process
   const { args: [command, ...rest], opts } = parse(process.argv.slice(2))
   if (command === 'pack' && rest.length === 1) {
     if (opts.noConsent && !opts.reason.trim()) die('--no-consent needs --reason "..."')
-    await pack(rest[0], opts)
+    await pack(rest[0], opts).catch(failed)
   } else if (command === 'unpack' && rest.length === 2) {
-    await unpack(rest[0], rest[1], opts)
+    await unpack(rest[0], rest[1], opts).catch(failed)
   } else die(usage, 2)
 }

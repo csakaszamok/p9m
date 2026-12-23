@@ -44,6 +44,7 @@ import { forgetSandboxDir, sandboxDir } from '../../services/sandboxPaths'
 import { loadRuntime } from '../../services/runtimeLoader'
 // @ts-expect-error a plain .mjs script
 import { parse, printable } from '../../scripts/restore-backups.mjs'
+import { fakeWeb, scriptLogin } from '../helpers/fakeWeb'
 
 const OWNER = 'a@b.c'
 const MIN = 60_000
@@ -128,7 +129,7 @@ function fakes() {
   }
 }
 
-const restore = (names: string[], opts: { oldServerIsGone?: boolean; signal?: AbortSignal } = {}) =>
+const restore = (names: string[], opts: { oldServerIsGone?: boolean; signal?: AbortSignal; owner?: string } = {}) =>
   restoreServerBackups({ names }, { oldServerIsGone: false, ...opts }, d)
 const restoreAll = (opts: { oldServerIsGone?: boolean } = {}) => restoreServerBackups({ all: true }, { oldServerIsGone: false, ...opts }, d)
 const read = (name: string, file: string, owner = OWNER) => fs.readFileSync(path.join(dirOf(name, owner), file), 'utf8')
@@ -455,6 +456,30 @@ describe('restore', () => {
     expect(d.create).not.toHaveBeenCalled()
   })
 
+  it("an owner with $$ in it may be another's: only with the owner the admin names, one of the two it can be", async () => {
+    backedUp(1, { owner: 'a$$b@x' })
+    const [r] = await restore(['p9m-shop'])
+    expect(r.ok).toBe(false)
+    expect(r.message).toMatch(/--owner/)
+    expect(r.message).toContain('a$$b@x')
+    expect((await restore(['p9m-shop'], { owner: 'mallet@x' }))[0]).toMatchObject({ ok: false, message: expect.stringMatching(/not one of/) })
+    expect(d.create).not.toHaveBeenCalled()
+    expect((await restore(['p9m-shop'], { owner: 'a$b@x' }))[0].ok).toBe(true)
+    expect(d.create).toHaveBeenCalledWith(expect.objectContaining({ owner: 'a$b@x' }), expect.anything())
+  })
+
+  it('or it is the $$ one', async () => {
+    backedUp(1, { owner: 'a$$b@x' })
+    expect((await restore(['p9m-shop'], { owner: 'a$$b@x' }))[0].ok).toBe(true)
+    expect(d.create).toHaveBeenCalledWith(expect.objectContaining({ owner: 'a$$b@x' }), expect.anything())
+  })
+
+  it('no other sandbox is given to another owner', async () => {
+    backedUp(1)
+    expect((await restore(['p9m-shop'], { owner: 'mallet@x' }))[0]).toMatchObject({ ok: false, message: expect.stringMatching(/--owner/) })
+    expect(d.create).not.toHaveBeenCalled()
+  })
+
   it('held as made by restore-backups, from the start', async () => {
     backedUp(1)
     d.restic.restoreVolume.mockImplementation(async () => { log.push(`remade ${holdOf('p9m-shop')?.remade}`) })
@@ -470,6 +495,30 @@ describe('restore', () => {
     expect(r.message).toMatch(/sandbox_extra/)
     expect(d.restic.restoreVolume).not.toHaveBeenCalled()
     expect(holdOf('p9m-shop')?.failed).toBeTruthy()
+  })
+
+  it("without a create of the test's own: POST /sandboxes on the web's socket, with a proof of the admin's", async () => {
+    backedUp(1)
+    const { create: _, ...rest } = d
+    const seen: unknown[] = []
+    const w = await fakeWeb((req, body) => { seen.push([req.method, req.url, req.headers['x-p9m-proof'], JSON.parse(body).name]); return [400, { error: 'no such owner' }] })
+    const lg = await scriptLogin()
+    vi.stubEnv('P9M_WEB_SOCKET', w.socket); vi.stubEnv('P9M_LOGIN_SCRIPTS_SOCKET', lg.socket)
+    try {
+      const [r] = await restoreServerBackups({ names: ['p9m-shop'] }, { oldServerIsGone: false }, rest)
+      expect(r.message).toMatch(/no such owner/)
+      expect(seen).toEqual([['POST', '/sandboxes', lg.given[0], 'shop']])
+      expect(lg.given).toHaveLength(1)
+      // Nothing was asked of the web: nothing may be half made
+      vi.stubEnv('P9M_LOGIN_SCRIPTS_SOCKET', path.join(root, 'none.sock'))
+      const [none] = await restoreServerBackups({ names: ['p9m-shop'] }, { oldServerIsGone: false }, rest)
+      expect(none.message).toMatch(/p9m-login is not listening/)
+      expect(none.message).not.toMatch(/may have been made/)
+      expect(seen).toHaveLength(1)
+    } finally {
+      vi.stubEnv('P9M_WEB_SOCKET', undefined); vi.stubEnv('P9M_LOGIN_SCRIPTS_SOCKET', undefined)
+      await w.close(); await lg.close()
+    }
   })
 
   it('a create that is refused leaves nothing, and says why', async () => {
@@ -537,6 +586,11 @@ describe('the script', () => {
     expect(parse(['restore', '--all'])).toEqual({ command: 'restore', names: [], all: true, oldServerIsGone: false })
     expect(parse(['old-server-is-gone', 'p9m-a'])).toEqual({ command: 'old-server-is-gone', names: ['p9m-a'], all: false, oldServerIsGone: false })
     expect(parse(['old-server-is-gone', '--all'])).toEqual({ command: 'old-server-is-gone', names: [], all: true, oldServerIsGone: false })
+  })
+
+  it('--owner: for one sandbox', () => {
+    expect(parse(['restore', 'p9m-a', '--owner=a$b@x'])).toEqual({ command: 'restore', names: ['p9m-a'], all: false, oldServerIsGone: false, owner: 'a$b@x' })
+    for (const args of [['restore', 'p9m-a', '--owner='], ['restore', 'p9m-a', '--owner'], ['restore', 'p9m-a', 'p9m-b', '--owner=x'], ['restore', '--all', '--owner=x'], ['restore', 'p9m-a', '--owner=x', '--owner=y'], ['old-server-is-gone', 'p9m-a', '--owner=x'], ['list', '--owner=x']]) expect(parse(args)).toBeNull()
   })
 
   it('refuses what it cannot do', () => {

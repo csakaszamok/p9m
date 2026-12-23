@@ -3,6 +3,7 @@ import { RefusedError } from './access'
 import { incarnationOf } from '../executor/runs'
 import { holdOf } from '../hold'
 import { failHold } from '../holdWrite'
+import type { Principal } from '../principal'
 
 /**
  * A restore as a new sandbox, step by step: the executor prepares it (what the backup holds, the settings to make it with),
@@ -28,6 +29,8 @@ export interface RestoreJob {
   id: string
   /** The new sandbox's owner: only they see the job */
   owner: string
+  /** Who asked for it, as their proof said: the web goes on with it as them, also once they signed out (executor/followUp.ts). Without: nobody does */
+  by?: Principal
   backupId: string
   entryId: string
   /** The new one's raw name, and full name */
@@ -84,7 +87,7 @@ export function sweepJobs(now = Date.now()): void {
   for (const [id, at] of finishedAt) if (now - at > KEPT_MS) { jobs.delete(id); finishedAt.delete(id) }
 }
 
-export function newJob(a: Pick<RestoreJob, 'owner' | 'backupId' | 'entryId' | 'raw' | 'name'>): RestoreJob {
+export function newJob(a: Pick<RestoreJob, 'owner' | 'backupId' | 'entryId' | 'raw' | 'name' | 'by'>): RestoreJob {
   sweepJobs()
   if ([...jobs.values()].filter(unfinished).length >= MAX_UNFINISHED) throw refused('BUSY', `There are ${MAX_UNFINISHED} restores as new under way already: try again once one is done`)
   const job: RestoreJob = { ...a, id: randomUUID(), phase: 'preparing', prepared: deferred(), created: deferred(), committed: deferred() }
@@ -98,6 +101,12 @@ export function ownJob(owner: string, id: unknown): RestoreJob {
   const job = typeof id === 'string' ? jobs.get(id) : undefined
   if (!job || job.owner !== owner) throw refused('NOT_FOUND', 'There is no such restore')
   return job
+}
+
+/** The job with this id, whoever's: for who may go on with it (executor/followUp.ts) */
+export function jobById(id: string): RestoreJob | undefined {
+  sweepJobs()
+  return jobs.get(id)
 }
 
 /** The jobs that make a sandbox from the backups with this id for this owner, not yet finished */

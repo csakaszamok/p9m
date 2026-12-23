@@ -56,7 +56,7 @@ import { markAsleepNow } from '../lockWrite'
 import { egressNet, egressPendingWhy, egressStatusSettled, forgetGateways, freeEgressIp } from '../egress/gateways'
 import { withGateway } from '../egress/compose'
 import { MOVE_FILE } from '../egress/state'
-import { letWebRead, WEB_READS } from '../webUser'
+import { KeysOpenError, letWebRead, WEB_READS } from '../webUser'
 import { rangesStore } from '../egress/ranges'
 import { applyMode, writeState } from './egressFiles'
 import { envoyBeforeStart } from '../egress/beforeStart'
@@ -159,6 +159,9 @@ async function restartWithClaim(name: string, own: StartClaim | null): Promise<S
 /** The start a visit began (wakeSandbox), per sandbox: how it ended */
 const wakes = new Map<string, Promise<{ ok: boolean; ms?: number }>>()
 
+/** The owner's keys as lines: their statement was checked by then (inProcess/lifecycle.ts) */
+type Creating = Omit<CreateArgs, 'ownerKeys'> & { ownerKeys: string[] }
+
 /**
  * What is done to a sandbox's containers and folder. What needs the network around it (its Sablier session, its
  * Traefik route) is the web's: services/sandbox.ts.
@@ -172,7 +175,7 @@ export const sandboxOps = {
   },
 
   /** Creates a sandbox; while it does, a request to its address waits instead of starting it (wake.ts). */
-  async createSandbox(args: CreateArgs): Promise<CreatedSandbox> {
+  async createSandbox(args: Creating): Promise<CreatedSandbox> {
     const name = sandboxName(args.rawName)
     // One at a time per name: a second create of the same name (another user at the same moment) passed the
     // "does it exist" check before the first made its directory, and both worked on one sandbox
@@ -180,7 +183,7 @@ export const sandboxOps = {
     try { return await this.createSandboxUnmarked(args) } finally { creatingDone(name) }
   },
 
-  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits, restoreJob }: CreateArgs): Promise<CreatedSandbox> {
+  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits, restoreJob }: Creating): Promise<CreatedSandbox> {
     let createInnerStack = innerStack
     // || : an empty variable (DEFAULT_TEMPLATE= in .env) means unset, as in POST /sandboxes
     const resolvedTemplateName = templateName ?? defaultTemplateName()
@@ -281,7 +284,7 @@ export const sandboxOps = {
       fs.writeFileSync(path.join(clientCertsDir, 'key.pem'), certs.clientKey, { mode: WEB_READS })
       fs.writeFileSync(path.join(clientCertsDir, 'ca.pem'), certs.caCert)
     }
-    try { letWebRead(dir) } catch (err) { console.warn(`[create] ${name}: its folder could not be given to the web's group: ${err instanceof Error ? err.message : err}`) }
+    try { letWebRead(dir) } catch (err) { console.warn(`[create] ${name}: ${err instanceof KeysOpenError ? '' : "its folder could not be given to the web's group: "}${err instanceof Error ? err.message : err}`) }
 
     fs.writeFileSync(`${dir}/instance-name`, rawName)
     if (base) prepareUppers(dir, systemDirs, base)
@@ -531,7 +534,7 @@ export const sandboxOps = {
       const composePath = `${dirOf(name)}/docker-compose.yml`
       // Locked, and it does not run: it stays so. A settings change takes its container away for a moment: wait for that
       if (lockOf(name)) return { result: startUnderWay(composePath) ? 'in_progress' : 'locked' }
-      const owner = live?.owner ?? /^\s*p9m\.owner:\s*["']?([^"'\s]+)["']?\s*$/m.exec(fs.readFileSync(composePath, 'utf8'))?.[1] ?? 'admin'
+      const owner = live?.owner ?? ownerOfCompose(fs.readFileSync(composePath, 'utf8'))
       const { reserveWake } = await import('../quota')
       const reserved = await reserveWake(owner, name, live ? live.status : 'deep_sleep')
       if (!reserved.ok) return { result: 'limit', refusal: reserved.refusal }

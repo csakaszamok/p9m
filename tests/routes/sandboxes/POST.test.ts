@@ -19,8 +19,7 @@ vi.mock('../../../services/sandbox', () => ({
   }
 }))
 vi.mock('../../../services/tokens', () => ({
-  resolveToken: vi.fn((t: string) => t === 'p9m_user' ? { id: 't0', owner: 'u@example.com', sandbox: null } : t === 'p9m_creator' ? { id: 't1', owner: 'u@example.com', sandbox: null, creator: [] } : null),
-  addCreatedSandbox: vi.fn(),
+  resolveToken: vi.fn((t: string) => t === 'p9m_user' ? { id: 't0', owner: 'u@example.com', sandbox: null } : t === 'p9m_creator' ? { id: 't1', owner: 'u@example.com', sandbox: null, creator: [] } : t === 'p9m_full' ? { id: 't2', owner: 'u@example.com', sandbox: null, creator: Array.from({ length: 3000 }, (_, i) => `p9m-s${i}`) } : null),
 }))
 // A Linux host with sysbox by default: DEFAULT_RUNTIME=auto gives sysbox
 const WITH_SYSBOX = ['runc', 'sysbox-runc']
@@ -48,7 +47,7 @@ vi.mock('../../../services/runtimeLoader', () => ({
 
 const { default: handler } = await import('../../../routes/sandboxes/POST')
 const { sandboxService } = await import('../../../services/sandbox')
-const { addCreatedSandbox } = await import('../../../services/tokens')
+const { LoginDownError } = await import('../../../services/login/client')
 
 describe('POST /sandboxes', () => {
   function jsonReq(body: unknown, auth: string | null = 'Bearer admin-secret') {
@@ -134,15 +133,17 @@ describe('POST /sandboxes', () => {
     } finally { vi.unstubAllEnvs(); vi.stubEnv('ADMIN_TOKEN', 'admin-secret'); vi.stubEnv('ALLOWED_RUNTIMES', 'all') }
   })
 
-  it('records what a creator token made, by its full name; an ordinary token or a failed create records nothing', async () => {
-    vi.mocked(addCreatedSandbox).mockClear()
-    expect((await handler(jsonReq({ template: 'empty' }, 'Bearer p9m_creator'))).status).toBe(201)
-    expect(addCreatedSandbox).toHaveBeenCalledExactlyOnceWith('t1', 'p9m-k3x9q2')
-    vi.mocked(addCreatedSandbox).mockClear()
-    expect((await handler(jsonReq({ name: 'plain', template: 'empty' }, 'Bearer p9m_user'))).status).toBe(201)
-    vi.mocked(sandboxService.createSandbox).mockRejectedValueOnce(new Error("would take Purgatorium's own address"))
-    expect((await handler(jsonReq({ template: 'empty' }, 'Bearer p9m_creator'))).status).toBe(409)
-    expect(addCreatedSandbox).not.toHaveBeenCalled()
+  it('a creator token whose list is full: 409, nothing made (it could not reach one more)', async () => {
+    vi.mocked(sandboxService.createSandbox).mockClear()
+    const res = await handler(jsonReq({ template: 'empty' }, 'Bearer p9m_full'))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toContain('list of sandboxes is full')
+    expect(sandboxService.createSandbox).not.toHaveBeenCalled()
+  })
+
+  it('the login service down: thrown on for the 503', async () => {
+    vi.mocked(sandboxService.createSandbox).mockRejectedValueOnce(new LoginDownError())
+    await expect(handler(jsonReq({ name: 'alice' }))).rejects.toBeInstanceOf(LoginDownError)
   })
 
   it('a creator token cannot choose the name: generated names only', async () => {
@@ -150,15 +151,6 @@ describe('POST /sandboxes', () => {
     expect(res.status).toBe(400)
     expect((await res.json()).error).toBe('this token makes sandboxes with generated names: leave out name')
     expect((await handler(jsonReq({ template: 'empty' }, 'Bearer p9m_creator'))).status).toBe(201)
-  })
-
-  it('still answers 201 when the creator token list cannot be updated', async () => {
-    vi.mocked(addCreatedSandbox).mockImplementationOnce(() => { throw new Error('Token store unreadable') })
-    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const res = await handler(jsonReq({ template: 'empty' }, 'Bearer p9m_creator'))
-    spy.mockRestore()
-    expect(res.status).toBe(201)
-    expect((await res.json()).name).toBe('k3x9q2')
   })
 
   it('passes a valid idle_timeout through to the service', async () => {

@@ -11,7 +11,9 @@ import { executorFile } from './data'
 import { createInProcessExecutor, inProcessOps } from './inProcess'
 import type { Handlers } from './inProcess'
 import type { Handler } from './ops'
+import { proofCheck, useProofs, type ProofCheck } from './proof'
 import { startExecutorServer } from './server'
+import { dropShortKeys, rewriteDollarOwners } from './sshKeys'
 
 /**
  * The executor as a process of its own (the p9m-executor container): Docker, compose and the sandbox folders, behind
@@ -30,7 +32,11 @@ export interface Running { close(): Promise<void>; egressReady: Promise<void> }
  * Starts it: its audit log, the socket, then its background work (after the web's egress.ready). Its files were copied
  * from data/ before, by the one-shot p9m-executor-data (moveData.ts): it never mounts data/ itself.
  */
-export async function startExecutor(o: { path?: string; background?: boolean } = {}): Promise<Running> {
+export async function startExecutor(o: { path?: string; background?: boolean; proofs?: ProofCheck } = {}): Promise<Running> {
+  // Without it nobody's proof could be checked, and there is no way to do without (run.ts has said so before this)
+  if (!o.proofs && !process.env.P9M_LOGIN_KEY) throw new Error('P9M_LOGIN_KEY is not set: it names the login service\'s public key')
+  const proofs = o.proofs ?? proofCheck({ keyFile: process.env.P9M_LOGIN_KEY! })
+  useProofs(proofs)
   // Its own log, apart from the web's
   process.env.AUDIT_DIR ??= executorFile('audit')
   startAudit()
@@ -51,8 +57,10 @@ export async function startExecutor(o: { path?: string; background?: boolean } =
   }
   // Before the web can ask or read anything: a lock or a hold it cannot read counts as one
   letWebReadAll(sandboxesDir())
+  rewriteDollarOwners()
+  dropShortKeys()
   const at = o.path ?? socketPath()
-  const server = await startExecutorServer({ path: at, exec: checked(createInProcessExecutor(ops)), onCall: recordCall, maxUpload: filesMaxUpload() })
+  const server = await startExecutorServer({ path: at, exec: checked(createInProcessExecutor(ops)), proofs, onCall: recordCall, maxUpload: filesMaxUpload() })
   console.log(`[executor] listening on ${at}`)
   // The backup settings are its own now (the web, with this docker-compose.yml, no longer has them to warn about)
   for (const w of backupWarnings(process.env)) console.warn(w)

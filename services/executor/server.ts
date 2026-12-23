@@ -6,21 +6,25 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { runAuditCall } from '../audit/context'
 import { WEB_GID } from '../webUser'
+import { callerClass, STREAM_OPS, type StreamOp } from './checks'
 import { ExecutorError } from './errors'
 import type { Executor, OpName } from './ops'
+import type { ProofCheck } from './proof'
 import type { Caller, ShellHandle } from './types'
-import { decodeCaller, OP_SCHEMAS, toWireError, type WireError } from './wire'
+import { decodeSystem, OP_SCHEMAS, toWireError, type WireError } from './wire'
 import { int, name as nameCheck, object, str } from './schema'
 
 /**
  * The executor's server: typed operations over a Unix socket (a named pipe on Windows, in tests). POST /v1/<op> with
  * JSON; a terminal by an upgrade; files streamed both ways. Anything else is a 404 with an empty body: no Docker API, no
- * path tricks. It answers whatever `exec` answers: the checks are checked()'s (checks.ts), which the caller wraps it in.
+ * path tricks. A user is who their proof says (X-P9m-Proof, proof.ts); X-P9m-Principal names a system task, nobody else.
+ * It answers whatever `exec` answers: the checks are checked()'s (checks.ts), which the caller wraps it in.
  */
 
-export interface CallRecord { op: string; caller: Caller; requestId: string | null; status: number; ms: number; target?: string; rule?: string }
+/** caller: null when it was refused before anybody knew who it is */
+export interface CallRecord { op: string; caller: Caller | null; requestId: string | null; status: number; ms: number; target?: string; rule?: string }
 
-export interface ServerOptions { path: string; exec: Executor; onCall?: (e: CallRecord) => void; maxUpload: number }
+export interface ServerOptions { path: string; exec: Executor; proofs: ProofCheck; onCall?: (e: CallRecord) => void; maxUpload: number }
 
 /** A JSON body, at most */
 export const MAX_BODY = 1024 * 1024
@@ -30,13 +34,15 @@ export const MAX_SHELLS = 1000
 const EXIT_KEPT_MS = 60_000
 const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/
 const OP_PATH = /^\/v1\/([a-zA-Z]+\.[a-zA-Z]+)$/
-const STREAM_OPS = ['sandbox.shell', 'sandbox.shellResize', 'sandbox.shellExit', 'sandbox.shellKill', 'files.download', 'files.upload'] as const
-type StreamOp = typeof STREAM_OPS[number]
 
 const shellArgs = object<{ name: string; cols: number; rows: number }>({ name: nameCheck, cols: int(1, 1000), rows: int(1, 1000) })
 const ID = str(/^[0-9a-f-]{36}$/, 36)
 const shellId = object<{ id: string }>({ id: ID })
 const resizeArgs = object<{ id: string; cols: number; rows: number }>({ id: ID, cols: int(1, 1000), rows: int(1, 1000) })
+
+type ByIdAlone = 'sandbox.shellResize' | 'sandbox.shellExit' | 'sandbox.shellKill'
+/** Everything else must say who it is for, also one that nobody gave a class */
+const byIdAlone = (op: OpName | StreamOp): op is ByIdAlone => callerClass(op) === 'none'
 
 class TooLarge extends Error {}
 
@@ -74,21 +80,37 @@ const header = (req: http.IncomingMessage, h: string): string | undefined => {
   return Array.isArray(v) ? v[0] : v
 }
 
-interface Shell { handle: ShellHandle; sub: string; socket: Duplex }
+/** A header that says who it is: sent twice, it could be read as one here and as the other elsewhere */
+function once(req: http.IncomingMessage, h: string): string | undefined {
+  if (req.rawHeaders.filter((v, i) => i % 2 === 0 && v.toLowerCase() === h).length > 1) throw new ExecutorError(400, `${h.replace('x-p9m-', '')}: sent twice`)
+  return header(req, h)
+}
+
+/** caller: who opened it, for the log: what comes after names only its id */
+interface Shell { handle: ShellHandle; caller: Caller; socket: Duplex }
 
 export async function startExecutorServer(o: ServerOptions): Promise<{ close(): Promise<void> }> {
   const shells = new Map<string, Shell>()
-  const exits = new Map<string, { code: number | null; sub: string }>()
+  const exits = new Map<string, { code: number | null; caller: Caller }>()
   const sockets = new Set<Duplex>()
 
   const record = (r: Omit<CallRecord, 'ms'>, start: number) => { try { o.onCall?.({ ...r, ms: Date.now() - start }) } catch { /* never in the way */ } }
 
-  function who(req: http.IncomingMessage): { caller: Caller; requestId: string | null } {
-    const caller = decodeCaller(header(req, 'x-p9m-principal'))
-    if ('rule' in caller) throw new ExecutorError(400, caller.rule)
+  /** Before the body is read or anything opened. Checked here only: what a call began goes on after its proof ended */
+  function who(req: http.IncomingMessage): Caller {
+    const proof = once(req, 'x-p9m-proof'), principal = once(req, 'x-p9m-principal')
+    if (principal === undefined) return o.proofs.check(proof)
+    if (proof !== undefined) throw new ExecutorError(400, 'principal: with a proof')
+    const task = decodeSystem(principal)
+    if (!task) throw new ExecutorError(401, 'proof: missing')
+    if ('rule' in task) throw new ExecutorError(400, task.rule)
+    return task
+  }
+
+  function requestIdOf(req: http.IncomingMessage): string | null {
     const id = header(req, 'x-p9m-request')
     if (id !== undefined && !REQUEST_ID.test(id)) throw new ExecutorError(400, 'request: not of its form')
-    return { caller, requestId: id ?? null }
+    return id ?? null
   }
 
   function answerError(res: http.ServerResponse, err: unknown): WireError {
@@ -123,7 +145,14 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
     let requestId: string | null = null
     let target: string | undefined
     try {
-      ({ caller, requestId } = who(req))
+      requestId = requestIdOf(req)
+      if (byIdAlone(op)) {
+        const args = await readJson(req, MAX_BODY)
+        const answer = await shellOp(op, args, opener => { caller = opener })
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer ?? null))
+        return record({ op, caller, requestId, status: 200 }, start)
+      }
+      const by = caller = who(req)
       if (op === 'files.upload') {
         const url = new URL(req.url ?? '/', 'http://executor')
         const args = { name: url.searchParams.get('name'), path: url.searchParams.get('path') }
@@ -131,7 +160,7 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
         if (!shape.ok) throw new ExecutorError(400, shape.rule)
         target = shape.value.name
         const data = await readBytes(req, o.maxUpload)
-        await o.exec.upload(caller, shape.value.name, shape.value.path, data)
+        await o.exec.upload(by, shape.value.name, shape.value.path, data)
         res.writeHead(200, { 'content-type': 'application/json' }).end('null')
       } else {
         const args = await readJson(req, MAX_BODY) as Record<string, unknown>
@@ -139,43 +168,38 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
         if (op === 'files.download') {
           const shape = OP_SCHEMAS['files.list'](args, 'args')
           if (!shape.ok) throw new ExecutorError(400, shape.rule)
-          const d = await o.exec.download(caller, shape.value.name, shape.value.path)
+          const d = await o.exec.download(by, shape.value.name, shape.value.path)
           res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-p9m-file-kind': d.kind, ...(d.size !== null ? { 'x-p9m-file-size': String(d.size) } : {}) })
           record({ op, caller, requestId, status: 200, target }, start)
           await pipeline(Readable.from(d.body), res).catch(() => res.destroy())
           return
-        } else if (op === 'sandbox.shellResize' || op === 'sandbox.shellExit' || op === 'sandbox.shellKill') {
-          const answer = await shellOp(caller, op, args)
-          res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer ?? null))
         } else {
           // What the executor's own code adds to the web's audit event goes back with the answer
           const scratch = { detail: {} as Record<string, unknown> }
-          const answer = await runAuditCall(scratch, () => o.exec.call(caller!, op, args as never, { requestId: requestId ?? undefined }))
+          const answer = await runAuditCall(scratch, () => o.exec.call(by, op, args as never, { requestId: requestId ?? undefined }))
           const detail = Object.keys(scratch.detail).length ? { 'x-p9m-audit-detail': JSON.stringify(scratch.detail) } : {}
           res.writeHead(200, { 'content-type': 'application/json', ...detail }).end(JSON.stringify(answer ?? null))
         }
       }
-      record({ op, caller: caller!, requestId, status: 200, target }, start)
+      record({ op, caller, requestId, status: 200, target }, start)
     } catch (err) {
       const w = answerError(res, err)
       if (w.status === 413) req.destroy()
-      if (caller) record({ op, caller, requestId, status: w.status, target, ...(w.name === 'ExecutorError' ? { rule: w.message } : {}) }, start)
+      record({ op, caller, requestId, status: w.status, target, ...(w.name === 'ExecutorError' ? { rule: w.message } : {}) }, start)
     }
   }
 
-  async function shellOp(caller: Caller, op: 'sandbox.shellResize' | 'sandbox.shellExit' | 'sandbox.shellKill', args: unknown): Promise<unknown> {
+  /** opened: told who opened it, once it is found */
+  async function shellOp(op: ByIdAlone, args: unknown, opened: (c: Caller) => void): Promise<unknown> {
     const shape = op === 'sandbox.shellResize' ? resizeArgs(args, 'args') : shellId(args, 'args')
     if (!shape.ok) throw new ExecutorError(400, shape.rule)
     const { id } = shape.value
     const size = 'cols' in shape.value ? shape.value as unknown as { cols: number; rows: number } : null
     const open = shells.get(id)
-    if (op === 'sandbox.shellExit') {
-      const done = exits.get(id)
-      if (done && done.sub === caller.sub) return { code: done.code }
-      if (open && open.sub === caller.sub) return { code: null }
-      throw new ExecutorError(404, 'shell: no such terminal')
-    }
-    if (!open || open.sub !== caller.sub) throw new ExecutorError(404, 'shell: no such terminal')
+    const found = open ?? (op === 'sandbox.shellExit' ? exits.get(id) : undefined)
+    if (found) opened(found.caller)
+    if (op === 'sandbox.shellExit' && found) return { code: 'code' in found ? found.code : null }
+    if (!open) throw new ExecutorError(404, 'shell: no such terminal')
     if (size) await open.handle.resize(size.cols, size.rows)
     else await open.handle.kill()
     return null
@@ -192,17 +216,17 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
     let requestId: string | null = null
     let target: string | undefined
     try {
-      ({ caller, requestId } = who(req))
+      requestId = requestIdOf(req)
+      const by = caller = who(req)
       let args: unknown
       try { args = JSON.parse(header(req, 'x-p9m-args') ?? '') } catch { throw new ExecutorError(400, 'args: not JSON') }
       const shape = shellArgs(args, 'args')
       if (!shape.ok) throw new ExecutorError(400, shape.rule)
       target = shape.value.name
       if (shells.size >= MAX_SHELLS) throw new ExecutorError(409, 'shell: too many terminals open')
-      const handle = await o.exec.shell(caller, shape.value.name, { cols: shape.value.cols, rows: shape.value.rows })
+      const handle = await o.exec.shell(by, shape.value.name, { cols: shape.value.cols, rows: shape.value.rows })
       const id = crypto.randomUUID()
-      const sub = caller.sub
-      shells.set(id, { handle, sub, socket })
+      shells.set(id, { handle, caller: by, socket })
       socket.write(`HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: p9m-shell\r\nx-p9m-shell: ${id}\r\n\r\n`)
       record({ op: 'sandbox.shell', caller, requestId, status: 101, target }, start)
       let ended = false
@@ -210,7 +234,7 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
       handle.stream.once('end', () => {
         ended = true
         void handle.exitCode().catch(() => null).then(code => {
-          exits.set(id, { code, sub })
+          exits.set(id, { code, caller: by })
           setTimeout(() => exits.delete(id), EXIT_KEPT_MS).unref()
           shells.delete(id)
           socket.end()
@@ -232,7 +256,7 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
     } catch (err) {
       const w = toWireError(err)
       refuse(w.status, JSON.stringify(w))
-      if (caller) record({ op: 'sandbox.shell', caller, requestId, status: w.status, target, ...(w.name === 'ExecutorError' ? { rule: w.message } : {}) }, start)
+      record({ op: 'sandbox.shell', caller, requestId, status: w.status, target, ...(w.name === 'ExecutorError' ? { rule: w.message } : {}) }, start)
     }
   }
 
@@ -248,8 +272,8 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
   if (!pipe) { try { fs.unlinkSync(o.path) } catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err } }
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(o.path, () => { server.off('error', reject); resolve() }) })
   if (!pipe) {
-    // The web connects as root, or as its own user (WEB_USER) through this group
-    try { fs.chownSync(o.path, fs.statSync(o.path).uid, WEB_GID) } catch (err) { console.warn(`[executor] its socket could not be given to the web's group ${WEB_GID} (${err instanceof Error ? err.message : err}): only a web running as root reaches it`) }
+    // The web is no root: it connects through this group
+    try { fs.chownSync(o.path, fs.statSync(o.path).uid, WEB_GID) } catch (err) { console.warn(`[executor] its socket could not be given to the web's group ${WEB_GID} (${err instanceof Error ? err.message : err}): the web cannot reach it`) }
     fs.chmodSync(o.path, 0o660)
   }
 

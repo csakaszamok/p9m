@@ -1,10 +1,7 @@
-import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import bcrypt from 'bcryptjs'
-import { readSession, getCookie, SESSION_COOKIE, publicUrl } from './session'
-import { resolveToken } from './tokens'
-import { subAllowed, sessionRole } from './allowlist'
+import { provedOf } from './login/context'
+import { publicUrl } from './publicUrl'
 import { onUserConsole, userConsoleMode } from './userHost'
 
 export interface Principal {
@@ -142,33 +139,13 @@ export function scopedTokenAllows(method: string, urlPath: string, staticRoutes 
   return SCOPED_ALLOWED.some(([m, re]) => m === method && re.test(p))
 }
 
+/** Who the login service says is asking (login/context.ts). Throws LoginDownError when it could not be asked */
 export function getPrincipal(req: Request): Principal | null {
-  const auth = req.headers.get('authorization') ?? ''
-  if (auth.startsWith('Bearer ')) {
-    const token = auth.slice(7).trim()
-    const adminToken = process.env.ADMIN_TOKEN
-    if (adminToken && isAdminToken(token, adminToken)) return { sub: 'admin', role: 'admin', via: 'admin-token' }
-    const resolved = resolveToken(token)
-    // Taken off OIDC_ALLOWED_DOMAINS / OIDC_ALLOWED_EMAILS: their tokens stop working at once
-    if (!resolved || !subAllowed(resolved.owner, 'user')) return null
-    const base = { sub: resolved.owner, role: 'user' as const, via: 'token' as const, tokenId: resolved.id }
-    if (resolved.sandbox) return { ...base, sandbox: resolved.sandbox }
-    return resolved.creator ? { ...base, creator: resolved.creator } : base
-  }
-  const session = readSession(getCookie(req, SESSION_COOKIE))
-  if (!session) return null
-  const role = sessionRole(session.sub, session.role)
+  const p = provedOf(req)?.principal ?? null
   // A user's sign-in reaches the API only in the console, where they may use it (requirePrincipal: only what is on its
   // list); on their own address, and without USER_CONSOLE, none of it: they work with tokens
-  if (role !== 'admin' && !onUserConsole(req.headers.get('host'))) return null
-  return subAllowed(session.sub, role) ? { sub: session.sub, role, via: 'session' } : null
-}
-
-/** Timing-safe admin token comparison using SHA256 hashes. */
-export function isAdminToken(token: string, adminToken: string): boolean {
-  const tokenHash = crypto.createHash('sha256').update(token).digest()
-  const adminHash = crypto.createHash('sha256').update(adminToken).digest()
-  return crypto.timingSafeEqual(tokenHash, adminHash)
+  if (p?.via === 'session' && p.role !== 'admin' && !onUserConsole(req.headers.get('host'))) return null
+  return p
 }
 
 /** Origin (or Referer) host must be this request's Host or the public URL's host. */
@@ -214,12 +191,3 @@ export function requirePrincipal(req: Request): Principal | Response {
   return principal
 }
 
-export async function checkAdminLogin(user: string, password: string): Promise<boolean> {
-  const expectedUser = process.env.ADMIN_USER
-  const expected = process.env.ADMIN_PASSWORD
-  if (!expectedUser || !expected || user !== expectedUser) return false
-  if (/^\$2[aby]\$/.test(expected)) return bcrypt.compare(password, expected)
-  const a = Buffer.from(password)
-  const b = Buffer.from(expected)
-  return a.length === b.length && crypto.timingSafeEqual(a, b)
-}

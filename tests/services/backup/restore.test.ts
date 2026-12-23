@@ -450,7 +450,7 @@ describe('in place', () => {
       forgetSandboxDir()
     })
     it.each([
-      ['made awake, or in deep sleep since 0.25.1', 'a$b@x'],
+      ['made awake, or in deep sleep since 0.26.0', 'a$b@x'],
       ['made in deep sleep before', 'a$$b@x'],
     ])('a backup %s is restored', async (_, owner) => {
       manifest.owner = owner
@@ -461,6 +461,11 @@ describe('in place', () => {
     it.each<[string, () => void]>([
       ["another sandbox's of the same owner", () => { manifest.owner = 'a$b@x'; manifest.backupId = 'another' }],
       ["another owner's", () => { manifest.owner = 'ab@x' }],
+      ["one's whose address has the $$ (its file $$$$), and the manifest one $", () => {
+        fs.writeFileSync(path.join(dirOf(NAME), 'docker-compose.yml'), compose(NAME, 'a$$$$b@x'))
+        forgetSandboxDir()
+        manifest.owner = 'a$b@x'
+      }],
     ])('%s is refused', async (_, set) => {
       set()
       expect((await caught(inPlace())).message).toMatch(/another sandbox/)

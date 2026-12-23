@@ -13,8 +13,10 @@ import { drainOnce } from '../../../services/executor/drain'
 import { createInProcessExecutor } from '../../../services/executor/inProcess'
 import { startExecutorServer, type CallRecord } from '../../../services/executor/server'
 import type { Caller } from '../../../services/executor/types'
+import { testProofs } from '../../helpers/proofs'
 import { testSocket } from '../../helpers/testSocket'
 
+const { proofs, proofFor } = testProofs()
 const ANN: Caller = { sub: 'ann@x.test', role: 'user', via: 'token', tokenId: 'tok1' }
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-exaudit-'))
 const closers: Array<() => Promise<void> | void> = []
@@ -50,13 +52,27 @@ describe("an executor call's event", () => {
     })
   })
 
+  it('one refused before it was known who asks: nobody is named, only the rule', () => {
+    expect(auditOfCall(call('sandbox.stop', 401, { caller: null, target: undefined, rule: 'proof: expired' }))).toEqual({
+      action: 'executor.sandbox.stop', outcome: 'denied', status: 401, channel: 'api', actor: { sub: 'anonymous' }, request: 'r-1', detail: { rule: 'proof: expired' },
+    })
+  })
+  it('many of those are counted, not written one by one: a web that was broken into cannot fill the log', () => {
+    const events = webLog()
+    for (let i = 0; i < 200; i++) recordCall(call('sandbox.restart', 401, { caller: null, rule: 'proof: missing' }))
+    expect(events.length).toBeGreaterThan(0)
+    expect(events.length).toBeLessThan(100)
+    recordCall(call('sandbox.restart', 200))
+    expect(events.at(-1)).toMatchObject({ outcome: 'ok', actor: { sub: 'ann@x.test' } })
+  })
+
   it("the web's request id goes with every call over the socket: the same id in both logs", async () => {
     const calls: CallRecord[] = []
     const path_ = testSocket()
-    const server = await startExecutorServer({ path: path_, exec: createInProcessExecutor({ 'sandbox.stop': async () => undefined }), maxUpload: 1, onCall: r => { calls.push(r); recordCall(r) } })
+    const server = await startExecutorServer({ path: path_, exec: createInProcessExecutor({ 'sandbox.stop': async () => undefined }), maxUpload: 1, proofs, onCall: r => { calls.push(r); recordCall(r) } })
     closers.push(() => server.close())
     const events = webLog()
-    const exec = createSocketExecutor({ path: path_ })
+    const exec = createSocketExecutor({ path: path_, proofFor })
     const id = await runWithAuditContext({ ip: null, channel: 'api' }, async () => {
       await exec.call(ANN, 'sandbox.stop', { name: 'p9m-a' })
       return auditContext()!.requestId

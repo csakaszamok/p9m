@@ -3,6 +3,7 @@ import { isAdminOwner } from './allowlist'
 import { quotaLimit, serverLimit, runningLimit } from './quota'
 import { archiveDir, ownerOfCompose } from './sandboxPaths'
 import type { Capacity } from './capacity'
+import type { Principal } from './principal'
 
 export interface Counts { max_running?: number | null; quota: number | null; total: number; free: number | null; running: number; asleep: number; deep_sleep: number; archived: number }
 /** The host's CPU (cores) and memory (bytes): what running sandboxes use now, what their limits reserve, and what the
@@ -28,7 +29,8 @@ interface Deps {
   server: () => number | null
   /** The running limit per user (SANDBOX_QUOTA) */
   running: () => number | null
-  resources: (live: Live) => Promise<Resources | null>
+  /** by: the admin, who alone may see the whole server's use */
+  resources: (live: Live, by: Principal) => Promise<Resources | null>
 }
 
 const defaultDeps: Deps = {
@@ -37,7 +39,7 @@ const defaultDeps: Deps = {
   quota: () => quotaLimit(),
   running: () => runningLimit(),
   server: () => serverLimit(),
-  resources: async live => {
+  resources: async (live, by) => {
     try {
       const [{ hostInfo }, { capacity, vmOverhead }, { resourceDefaults }, { executor, systemCaller }] = await Promise.all([import('./hostInfo'), import('./capacity'), import('./resources'), import('./executor')])
       // Apart: the boundary test sees by name what is read of these two (services/executor/boundary.ts)
@@ -55,8 +57,8 @@ const defaultDeps: Deps = {
       }
       for (const d of Object.values(await executor().call(ask, 'sandbox.disk', { names: live.flatMap(s => s.name ? [s.name] : []) }))) { r.disk.used += d.used ?? 0; if (d.over) r.disk.over++ }
       r.cpu.used = Math.round(r.cpu.used * 100) / 100
-      // Without it the rest still shows
-      const { load } = await hostInfo(ask, ['load']).catch(() => ({ load: null }))
+      // As the admin, with their proof: no system task gets it (executor/checks.ts). Without it the rest still shows
+      const { load } = await hostInfo(by, ['load']).catch(() => ({ load: null }))
       if (isLoad(load)) withServer(r, load)
       // The disk for sandboxes: what is free, and what theirs already take
       const free = (await hostInfo(ask, ['diskFree'])).diskFree
@@ -88,7 +90,7 @@ function counts(live: Array<{ status: string }>, archived: number, quota: number
 }
 
 /** A user: their own sandboxes against their quota. The admin: the whole server, and per owner. */
-export async function summaryFor(p: { sub: string; role: 'user' | 'admin' }, deps: Deps = defaultDeps): Promise<Summary> {
+export async function summaryFor(p: Principal, deps: Deps = defaultDeps): Promise<Summary> {
   const [live, archived] = await Promise.all([deps.list(), deps.archived()])
   // The admin has no quota (as at create)
   const quotaOf = (owner: string) => (isAdminOwner(owner) ? null : deps.quota())
@@ -104,7 +106,7 @@ export async function summaryFor(p: { sub: string; role: 'user' | 'admin' }, dep
     by_owner: owners.map(owner => ({ owner, ...counts(live.filter(s => s.owner === owner), archived.filter(o => o === owner).length, quotaOf(owner)), max_running: isAdminOwner(owner) ? null : deps.running() })),
     server_limit: server,
     server_used: used,
-    resources: await deps.resources(live),
+    resources: await deps.resources(live, p),
   }
 }
 

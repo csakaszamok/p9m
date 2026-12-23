@@ -13,8 +13,9 @@ RUN apk add --no-cache --virtual .build-deps python3 make g++ \
  && apk del .build-deps \
  && npm cache clean --force \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /usr/local/lib/node_modules/corepack /usr/local/bin/corepack
-# The web service's user when it runs without root (WEB_USER, services/webUser.ts): a name for its id
-RUN addgroup -g 10001 p9m && adduser -D -H -h /tmp -s /sbin/nologin -u 10001 -G p9m p9m
+# The web service's user (services/webUser.ts) and the login service's (services/login/data.ts): names for their ids
+RUN addgroup -g 10001 p9m && adduser -D -H -h /tmp -s /sbin/nologin -u 10001 -G p9m p9m \
+ && addgroup -g 10002 p9m-login && adduser -D -H -h /tmp -s /sbin/nologin -u 10002 -G p9m-login p9m-login
 COPY ecosystem.config.cjs ./
 COPY server.ts ./
 COPY routes ./routes

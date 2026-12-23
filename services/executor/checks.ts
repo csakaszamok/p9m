@@ -1,15 +1,16 @@
-import { canAccess } from '../canAccess'
+import { canAccess, isAdmin } from '../canAccess'
 import type { HostMount } from '../hostMounts'
 import type { Principal } from '../principal'
-import type { Limits } from '../resources'
+import { clampToHost, type Limits } from '../resources'
 import { SANDBOX_NAME } from '../sandboxPaths'
 import { ExecutorError } from './errors'
+import { followUpCaller, limitsOfJob, openCreate } from './followUp'
 import type { Executor, OpIn, OpName } from './ops'
 import type { Caller, SystemCaller, SystemTask } from './types'
 import { OP_SCHEMAS } from './wire'
 
 /**
- * The executor's own checks, whoever the caller says it is: the shape of what it is given, what a system task may do,
+ * The executor's own checks, once it is known who the caller is (server.ts, proof.ts): the shape of what it is given, what a system task may do,
  * whose sandbox it is, and what may never be done to the host. The web checks all of this too: these are for a web that
  * was broken into, which may send anything it likes but cannot make the executor do what these refuse.
  */
@@ -25,27 +26,31 @@ export interface CheckDeps {
   hostLimits(): Promise<Limits>
   /** How far a user may raise a sandbox's limits (SANDBOX_MAX_CPUS, SANDBOX_MAX_MEMORY) */
   userMax(): Limits
+  /** What a sandbox gets when nothing is asked for (SANDBOX_CPUS, SANDBOX_MEMORY) */
+  defaultLimits(): Limits
   /** HOST_MOUNT_ROOTS */
   mountRoots(): string[]
   /** The host folders the sandbox has mounted now */
   mountsNow(name: string): HostMount[]
 }
 
-/** A stream is no operation, but a system task may open one */
-type Doing = OpName | 'shell'
-
-/** What each system task may do: what it calls today (services/*: systemCaller), nothing more */
-export const SYSTEM_OPS: Record<SystemTask, readonly Doing[]> = {
+/**
+ * What each system task may do: what it calls today (services/*: systemCaller), nothing more. Nobody signed in stands
+ * behind these, so whoever holds the web may do all of them, to any sandbox: none may give a way into one (a shell, a
+ * key, a file, a secret) or change whose it is, its limits or its data. What needs that needs a proof. SYSTEM_ARGS
+ * narrows some further.
+ */
+export const SYSTEM_OPS: Record<SystemTask, readonly OpName[]> = {
   'deep-sleep': ['sandboxes.list', 'sandbox.state', 'sandbox.deepSleep'],
   // sandbox.start: a never-sleep sandbox stopped by something else is started again (sessionWatch.ts)
   'session-watch': ['sandboxes.list', 'sandbox.state', 'sandbox.start', 'timers.keepPrune', 'timers.restartCompanions'],
   'lock-watch': ['sandboxes.list', 'timers.enforceLock'],
-  wake: ['sandboxes.list', 'sandbox.state', 'sandbox.busy', 'sandbox.start', 'sandbox.wake', 'sandbox.wakeEnded', 'claudeCode.keys', 'claudeCode.up', 'egress.change'],
-  tcp: ['sandbox.state', 'sandbox.busy', 'sandbox.start', 'shell'],
+  wake: ['sandboxes.list', 'sandbox.state', 'sandbox.busy', 'sandbox.start', 'sandbox.wake', 'sandbox.wakeEnded', 'claudeCode.keys', 'claudeCode.up'],
+  tcp: ['sandbox.state', 'sandbox.busy', 'sandbox.start'],
   egress: ['host.info', 'egress.change', 'egress.ping', 'egress.gatewayStarted', 'egress.ready', 'egress.setRanges', 'egress.applyAll'],
-  access: ['sandboxes.list', 'sandbox.state', 'claudeCode.keys', 'sandbox.setAuthorizedKeys'],
-  audit: ['audit.drain', 'audit.event'],
-  backup: ['backup.config', 'backup.run', 'sandbox.resume'],
+  access: ['sandboxes.list', 'sandbox.state'],
+  audit: ['audit.drain'],
+  backup: ['backup.config'],
   disk: [],
   hub: ['sandboxes.list'],
   quota: ['sandboxes.list'],
@@ -54,6 +59,22 @@ export const SYSTEM_OPS: Record<SystemTask, readonly Doing[]> = {
   events: ['events.drain', 'sandbox.quiet', 'sandbox.removalDone', 'sandbox.removalPending'],
   // What a sandbox showed when it last ran, kept in its folder (the web cannot write there): lastSeen.ts
   'last-seen': ['sandbox.remember'],
+  // The end of what a person asked for with a proof, done as them, only while that job is open: followUp.ts
+  'follow-up': ['sandbox.created', 'backup.restoreJob', 'backup.restoreCreated', 'backup.restoreCommit', 'backup.restoreAbandon', 'sandbox.create'],
+}
+
+/** Rules on what a system task may give; the text is the rule it breaks */
+export const SYSTEM_ARGS: Partial<Record<SystemTask, Partial<Record<OpName, (args: never) => string | null>>>> = {
+  // Whose tokens ended only: a key added would be a way in
+  wake: { 'claudeCode.keys': (a: OpIn<'claudeCode.keys'>) => a.add || a.move ? 'it may only take keys away' : null },
+  'deep-sleep': { 'sandbox.deepSleep': (a: OpIn<'sandbox.deepSleep'>) => a.ifDue === true ? null : 'only when it is due (ifDue)' },
+  egress: { 'egress.change': (a: OpIn<'egress.change'>) => 'expire' in a.change ? null : 'only expire' },
+}
+
+/** The first of SYSTEM_ARGS a system task breaks; for each of them: a start puts no other sandbox to sleep (whose, only its user can say) */
+function systemRule(task: SystemTask, op: OpName, args: unknown): string | null {
+  if (op === 'sandbox.start' && (args as OpIn<'sandbox.start'>).sleep !== undefined) return 'sleep: only a user puts another one to sleep'
+  return SYSTEM_ARGS[task]?.[op]?.(args as never) ?? null
 }
 
 /**
@@ -100,6 +121,7 @@ export const ACCESS: Record<OpName, Who> = {
   'sandbox.setAuthorizedKeys': 'named',
   'sandbox.addExtraKey': 'named',
   'sandbox.createGeneratedKey': 'named',
+  'sandbox.generatedKey': 'named',
   'claudeCode.keys': 'named',
   'dockerKeys.rotate': 'named',
   'copyConsent.set': 'named',
@@ -151,6 +173,29 @@ export const ACCESS: Record<OpName, Who> = {
   'audit.event': 'admin',
 }
 
+/** What only someone signed in in the browser may do: a token, which an agent has, lifts no lock and gives no permission */
+const SESSION_ONLY: ReadonlySet<OpName> = new Set<OpName>(['sandbox.lock', 'sandbox.unlock', 'copyConsent.set'])
+
+/** What goes over the socket besides the operations (server.ts) */
+export const STREAM_OPS = ['sandbox.shell', 'sandbox.shellResize', 'sandbox.shellExit', 'sandbox.shellKill', 'files.download', 'files.upload'] as const
+export type StreamOp = typeof STREAM_OPS[number]
+
+/**
+ * What a call must bring: user: a user's proof, or the name of a system task that may do it; system: a system task's
+ * name; none: nothing (an open shell's random id is enough: it outlives the proof it was opened with)
+ */
+export type CallerClass = 'user' | 'system' | 'none'
+const STREAM_CALLER: Record<StreamOp, CallerClass> = {
+  'sandbox.shell': 'user', 'sandbox.shellResize': 'none', 'sandbox.shellExit': 'none', 'sandbox.shellKill': 'none',
+  'files.download': 'user', 'files.upload': 'user',
+}
+/** undefined: no such operation, or one nobody has given a class (the server takes that for user) */
+export function callerClass(op: string): CallerClass | undefined {
+  if (Object.hasOwn(STREAM_CALLER, op)) return STREAM_CALLER[op as StreamOp]
+  if (!Object.hasOwn(ACCESS, op)) return undefined
+  return ACCESS[op as OpName] === 'system' ? 'system' : 'user'
+}
+
 /** A sandbox's own companions: never a shell's target, whatever its name looks like */
 const COMPANION = /-(frps|egress|socat)$/
 
@@ -173,6 +218,7 @@ async function defaults(inner: Executor): Promise<CheckDeps> {
     templates: () => listTemplates().map(t => t.name),
     hostLimits: async () => (await inner.call(summary, 'host.info', { want: ['resources'] })).resources!,
     userMax: () => resourceDefaults().ceiling,
+    defaultLimits: () => resourceDefaults().limits,
     mountRoots: () => hostMountRoots(),
     mountsNow: name => mountsOf(name),
   }
@@ -192,18 +238,32 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
   async function withinLimits(p: Principal, limits: Partial<Limits>): Promise<void> {
     const deps = await d()
     const host = await deps.hostLimits()
-    const max = p.role === 'admin' ? host : { cpus: Math.min(host.cpus, deps.userMax().cpus), memory: Math.min(host.memory, deps.userMax().memory) }
-    if (limits.cpus !== undefined && limits.cpus > max.cpus) throw new ExecutorError(400, `limits.cpus: over ${p.role === 'admin' ? "the host's" : 'what a user may set'}`)
-    if (limits.memory !== undefined && limits.memory > max.memory) throw new ExecutorError(400, `limits.memory: over ${p.role === 'admin' ? "the host's" : 'what a user may set'}`)
+    const admin = isAdmin(p)
+    const max = admin ? host : { cpus: Math.min(host.cpus, deps.userMax().cpus), memory: Math.min(host.memory, deps.userMax().memory) }
+    if (limits.cpus !== undefined && limits.cpus > max.cpus) throw new ExecutorError(400, `limits.cpus: over ${admin ? "the host's" : 'what a user may set'}`)
+    if (limits.memory !== undefined && limits.memory > max.memory) throw new ExecutorError(400, `limits.memory: over ${admin ? "the host's" : 'what a user may set'}`)
   }
 
   async function checkCreate(p: Principal, args: OpIn<'sandbox.create'>): Promise<void> {
     if (p.sandbox !== undefined) throw refused('a token for one sandbox makes none')
-    if (p.role !== 'admin' && args.owner !== p.sub) throw refused('owner: only the admin makes a sandbox for someone else')
+    if (!isAdmin(p) && args.owner !== p.sub) throw refused('owner: only the admin makes a sandbox for someone else')
     const deps = await d()
     if (args.runtime !== undefined && !deps.allowedRuntimes().includes(args.runtime)) throw refused('runtime not allowed')
     if (args.template !== undefined && !deps.templates().includes(args.template)) throw refused('template not known')
     if (args.limits) await withinLimits(p, args.limits)
+  }
+
+  /** A restore's follow-up: as large as its backup says, or as the server makes one */
+  async function checkJobLimits(args: OpIn<'sandbox.create'>): Promise<void> {
+    const deps = await d()
+    const want = limitsOfJob(args.restoreJob, clampToHost(deps.defaultLimits(), await deps.hostLimits()))
+    if (args.limits?.cpus !== want.cpus || args.limits.memory !== want.memory) throw refused("follow-up: limits: not the restore's")
+  }
+
+  /** The web tells later how long it took: its proof may be over by then */
+  function createEnded(by: Principal, name: unknown): void {
+    if (typeof name !== 'string') return
+    try { openCreate(name, by) } catch (err) { console.error(`[create] ${name}: how long it took will not be kept:`, err instanceof Error ? err.message : err) }
   }
 
   async function checkMounts(args: OpIn<'sandbox.setMounts'>): Promise<void> {
@@ -220,20 +280,26 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
     }
   }
 
-  /** Throws unless the caller may do it; what it was given is checked to be of its shape first */
-  async function allow<K extends OpName>(caller: Caller, op: K, args: OpIn<K>): Promise<void> {
+  /** Throws unless the caller may do it; what it was given is checked to be of its shape first. Who it is done as: the caller, or whoever a follow-up is for */
+  async function allow<K extends OpName>(caller: Caller, op: K, args: OpIn<K>): Promise<Caller> {
     const shape = OP_SCHEMAS[op](args, 'args')
     if (!shape.ok) throw new ExecutorError(400, shape.rule)
     if (isSystem(caller)) {
       if (!SYSTEM_OPS[caller.task]?.includes(op)) throw refused(`system: ${caller.task} may not ${op}`)
-      return
+      const rule = systemRule(caller.task, op, args)
+      if (rule) throw refused(`system: ${caller.task} may not ${op}: ${rule}`)
+      if (op === 'host.info' && (args as OpIn<'host.info'>).want?.includes('load')) throw refused(`system: ${caller.task} may not host.info: load is the admin's only`)
+      if (caller.task !== 'follow-up') return caller
     }
-    const p = caller
+    const p = isSystem(caller) ? followUpCaller(op, args) : caller
+    // What the whole server does now is the admin's to see: no other user's, no system task's
+    if (op === 'host.info' && (args as OpIn<'host.info'>).want?.includes('load') && !isAdmin(p)) throw refused("the admin's only: host.info load")
+    if (isSystem(caller) && op === 'sandbox.create') await checkJobLimits(args as OpIn<'sandbox.create'>)
     const a = args as Record<string, unknown>
     switch (ACCESS[op]) {
       case 'system': throw refused(`only Purgatorium itself: ${op}`)
       case 'admin':
-        if (p.role !== 'admin') throw refused(`the admin's only: ${op}`)
+        if (!isAdmin(p)) throw refused(`the admin's only: ${op}`)
         if (typeof a.name === 'string') await reach(p, a.name)
         break
       case 'named': await reach(p, a.name as string); break
@@ -242,8 +308,10 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
       case 'create': await checkCreate(p, args as OpIn<'sandbox.create'>); break
       case 'open': break
     }
+    if (SESSION_ONLY.has(op) && p.via !== 'session') throw refused(`only from a browser session: ${op}`)
     if (op === 'sandbox.setLimits') await withinLimits(p, (args as OpIn<'sandbox.setLimits'>).limits)
     if (op === 'sandbox.setMounts') await checkMounts(args as OpIn<'sandbox.setMounts'>)
+    return p
   }
 
   /** A list has only what the caller reaches */
@@ -254,18 +322,17 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
 
   async function streamTarget(caller: Caller, name: string, doing: 'shell' | 'files'): Promise<void> {
     if (typeof name !== 'string' || !SANDBOX_NAME.test(name) || COMPANION.test(name)) throw notFound(String(name).slice(0, 80))
-    if (isSystem(caller)) {
-      if (doing !== 'shell' || !SYSTEM_OPS[caller.task]?.includes('shell')) throw refused(`system: ${caller.task} may not ${doing === 'shell' ? 'open a shell' : 'reach files'}`)
-      return
-    }
+    // Only a person: no system task has a way into a sandbox
+    if (isSystem(caller)) throw refused(`system: ${caller.task} may not ${doing === 'shell' ? 'open a shell' : 'reach files'}`)
     await reach(caller, name)
   }
 
   return {
     async call(caller, op, args, opts) {
-      await allow(caller, op, args)
-      const answer = await inner.call(caller, op, args, opts)
-      if (op === 'sandboxes.list' && !isSystem(caller)) return only(caller, answer as Array<{ name: string; owner?: string }>) as never
+      const by = await allow(caller, op, args)
+      const answer = await inner.call(by, op, args, opts)
+      if (op === 'sandbox.create' && !isSystem(by)) createEnded(by, (answer as { name?: unknown } | null)?.name)
+      if (op === 'sandboxes.list' && !isSystem(by)) return only(by, answer as Array<{ name: string; owner?: string }>) as never
       return answer
     },
     async shell(caller, name, size) {

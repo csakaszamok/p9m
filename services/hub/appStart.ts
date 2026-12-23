@@ -1,12 +1,12 @@
 import { titleSuffix } from '../ui/brand'
-import { getCookie } from '../session'
+import { getCookie } from '../cookies'
 import { oidcAdmin } from '../allowlist'
 import { accessOfHost, type HostAccess } from '../appAccess/hosts'
 import { mayOpen } from '../appAccess/level'
 import { issueTicket, signNext, readNext, appCookieSeconds } from '../appAccess/sign'
 import { LANDING, startUrl } from '../appAccess/decide'
 import { hubEnabled, hubUrl } from './config'
-import { hubViewer, hubCookieHeader, type HubSession } from './session'
+import { hubViewer, hubCookieHeader } from './session'
 
 /**
  * /auth/app/start on the Hub's host: the people an invited app lists (p9m.allow) sign in here, never in Purgatorium
@@ -16,7 +16,8 @@ import { hubViewer, hubCookieHeader, type HubSession } from './session'
  */
 export const HUB_NEXT_COOKIE = 'p9m_hub_next'
 const START = '/auth/app/start?'
-export interface HubStartDeps { session: (req: Request) => HubSession | null; access: (host: string) => Promise<HostAccess | null>; env: NodeJS.ProcessEnv }
+type HubStartViewer = { sub: string; exp: number; at: number }
+export interface HubStartDeps { session: (req: Request) => HubStartViewer | null | Promise<HubStartViewer | null>; access: (host: string) => Promise<HostAccess | null>; env: NodeJS.ProcessEnv }
 const defaults: HubStartDeps = { session: req => hubViewer(req), access: h => accessOfHost(h), env: process.env }
 
 /** Hub sessions carry no role: the password admin and the OIDC_ADMIN_EMAILS addresses are the admin. */
@@ -40,7 +41,7 @@ export async function hubStartResponse(req: Request, deps: Partial<HubStartDeps>
   if (!a) return notAnApp()
   if (a.access === 'public') return go(target.toString())
   if (a.access !== 'invited' || !hubEnabled(d.env)) return go(startUrl(target.toString(), d.env))
-  const viewer = d.session(req)
+  const viewer = await d.session(req)
   if (!viewer) {
     return new Response(null, { status: 303, headers: { location: '/login', 'set-cookie': hubCookieHeader(HUB_NEXT_COOKIE, signNext(`${START}${self.searchParams.toString()}`), 600), 'cache-control': 'no-store' } })
   }
@@ -51,8 +52,8 @@ export async function hubStartResponse(req: Request, deps: Partial<HubStartDeps>
   // Over the Hub's own scheme, never the one in rd; the host without a port, as /auth/app reads it
   const scheme = hubUrl(d.env).startsWith('https://') ? 'https:' : target.protocol
   const landing = new URL(`${scheme}//${target.hostname}${LANDING}`)
-  // The cookie lasts APP_COOKIE_HOURS, never past this Hub session's end
-  landing.searchParams.set('ticket', issueTicket(target.hostname, who, Date.now(), appCookieSeconds(viewer.exp)))
+  // The cookie lasts APP_COOKIE_HOURS, never past this Hub session's end; from when it was asked, as Purgatorium's
+  landing.searchParams.set('ticket', issueTicket(target.hostname, who, viewer.at, appCookieSeconds(viewer.exp)))
   landing.searchParams.set('rd', `${target.pathname}${target.search}`)
   return go(landing.toString())
 }

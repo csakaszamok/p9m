@@ -1,4 +1,5 @@
 import { requirePrincipal, type Principal } from './principal'
+import { throwSignIn } from './login/asCaller'
 import { getOwnedSandbox } from './access'
 import { fileRootsOf, safePath } from './sandboxFiles'
 
@@ -33,6 +34,7 @@ export async function filesRoute(req: Request, run: (c: FilesCall) => Promise<Re
     }
     return await run({ caller: p, name: sandbox.name, url, path })
   } catch (err) {
+    throwSignIn(err)
     // Just woken: the container runs, its own Docker does not answer for a few seconds yet
     if (DOCKER_STARTING.has((err as { code?: string } | null)?.code ?? '')) {
       return Response.json({ error: "The sandbox's Docker is still starting: try again in a few seconds", reason: 'docker_starting' }, { status: 409 })

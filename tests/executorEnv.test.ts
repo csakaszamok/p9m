@@ -28,9 +28,7 @@ const INTERNAL_ENV: Record<string, string> = {
   TEMPLATES_DIR: '/app/templates',
   HOST_CGROUP_ROOT: '/host/sys/fs/cgroup',
   P9M_PACKAGE_JSON: '/app/p9m/package.json',
-  FILES_MAX_UPLOAD: '100 MB',
   SANDBOX_PREFIX: 'p9m',
-  SANDBOX_QUOTA_MAX: 'none',
   REGISTRY_CACHE_HOST: 'p9m-registry-cache',
   REGISTRY_CACHE_GHCR_HOST: 'p9m-registry-cache-ghcr',
   EGRESS_GATEWAY: 'the release gateway image',
@@ -41,22 +39,21 @@ const INTERNAL_ENV: Record<string, string> = {
  * environment: each is the web's.
  */
 const WEB_ONLY_READS: Record<string, string> = {
-  OIDC_ISSUER: 'allowlist.ts: who may sign in',
-  OIDC_CLIENT_ID: 'allowlist.ts: who may sign in',
-  OIDC_CLIENT_SECRET: 'allowlist.ts: whether OIDC is on, for signing in',
   OIDC_ALLOWED_DOMAINS: 'allowlist.ts: who may sign in',
   OIDC_ALLOWED_EMAILS: 'allowlist.ts: who may sign in',
   HUB_ALLOWED_DOMAINS: 'hub/config.ts: who may view the Hub',
   HUB_ALLOWED_EMAILS: 'hub/config.ts: who may view the Hub',
   HUB_TITLE: "hub/config.ts: the Hub's pages",
-  SSH_KEYS_FILE: 'sshKeys.ts: the keys file the web keeps; the executor gets keys in calls',
+  LOGIN_DATA_DIR: "dataPaths.ts: the login service's own folder, which the executor never opens",
   EGRESS_SETTINGS_FILE: 'egress/settings.ts: the web works out the ranges and sets them (egress.setRanges)',
   REGISTRY_AUTH_DIR: "registryAuth.ts: the registry's keys; the executor uses only hashPassword",
-  WEB_USER: "webUser.ts: who the web runs as; the executor gives its files to the web's group either way",
 }
 
 function readsOfExecutor(): Map<string, string[]> {
-  const edges = importGraph(['services/executor/main.ts', 'services/executor/run.ts', 'services/executor/inProcess/**'], { cut: WEB_ONLY })
+  const edges = importGraph(['services/executor/main.ts', 'services/executor/run.ts', 'services/executor/inProcess/**'], {
+    // client.ts is the web's side of the socket: index.ts loads it only where the web starts
+    cut: [...WEB_ONLY, 'services/executor/client.ts'],
+  })
   const files = new Set<string>()
   for (const e of edges) { files.add(e.from); if (e.to && !e.to.startsWith('pkg:')) files.add(e.to) }
   const reads = new Map<string, string[]>()

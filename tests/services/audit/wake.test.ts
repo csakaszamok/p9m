@@ -25,11 +25,11 @@ const { ACTIONS, OTHER_ACTIONS } = await import('../../../services/audit/actions
 const { audited } = await import('../../../services/audit/audited')
 const { runWithAuditContext } = await import('../../../services/audit/context')
 const { CLIENT_IP_HEADER, requestAddress } = await import('../../../services/clientIp')
-const { clientAddress } = await import('../../../services/loginGuard')
+const { clientAddress } = await import('../../../services/clientAddress')
 const audit = await import('../../../services/audit/index')
 const { sandboxOwner } = await import('../../../services/audit/owner')
 const { recordWake, recordRefusedWake, cleanUserAgent, _resetWakeFailures, _setWakeClock } = await import('../../../services/audit/wakeEvent')
-const { _resetTraefikAddresses } = await import('../../../services/loginGuard')
+const { _resetTraefikAddresses } = await import('../../../services/clientAddress')
 // No DNS lookup of Traefik here: today's rule (a private peer's X-Forwarded-For) stays
 _resetTraefikAddresses(async () => { throw new Error('no Traefik here') })
 

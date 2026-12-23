@@ -1,5 +1,5 @@
 import { requirePrincipal } from '../../../services/principal'
-import { MAX_SSH_KEY, parsePublicKey } from '../../../services/sshKeys'
+import { MAX_SSH_KEY, parsePublicKey } from '../../../services/sshKeyFormat'
 import { startSession, SESSION_TTL_MS } from '../../../services/desktopSessions'
 import { userUrl } from '../../../services/userHost'
 import { CLAUDE_CODE_SUBDOMAIN } from '../../../services/claudeCodeName'

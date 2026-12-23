@@ -2,7 +2,25 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import http from 'node:http'
 import net from 'node:net'
 import { attachTerminals } from '../../services/terminalServer'
+import { checkTerminalUpgrade } from '../../services/terminalGate'
+import { setLoginForTests } from '../../services/login/index'
+import { LoginDownError } from '../../services/login/client'
+import { proofFor } from '../../services/login/context'
+import { createSocketExecutor } from '../../services/executor/client'
+import { setExecutorForTests } from '../../services/executor/index'
+import type { Executor } from '../../services/executor/ops'
+import { checked } from '../../services/executor/checks'
+import { startExecutorServer } from '../../services/executor/server'
+import type { Caller } from '../../services/executor/types'
+import { PassThrough } from 'node:stream'
+import { WebSocket } from 'ws'
+import { testProofs } from '../helpers/proofs'
+import { testSocket } from '../helpers/testSocket'
 import { tempAuditLog } from '../helpers/auditLog'
+
+const container = vi.hoisted(() => ({ open: vi.fn() }))
+vi.mock('../../services/sandboxContainers', async orig => ({ ...(await orig<typeof import('../../services/sandboxContainers')>()), openContainerShell: container.open }))
+vi.mock('../../services/access', () => ({ getOwnedSandbox: vi.fn(async (_p: unknown, name: string) => ({ name })) }))
 
 const UPGRADE = 'GET /sandboxes/p9m-a1/terminal HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n'
 let server: http.Server | undefined
@@ -13,7 +31,7 @@ async function start(gateDelayMs = 0) {
   const run = vi.fn(async () => {})
   server = http.createServer((_req, res) => res.end('ok'))
   attachTerminals(server, {
-    check: async () => { await new Promise(r => setTimeout(r, gateDelayMs)); return { ok: true as const, name: 'p9m-a1', sub: 'alice', release } },
+    check: async () => { await new Promise(r => setTimeout(r, gateDelayMs)); return { ok: true as const, name: 'p9m-a1', sub: 'alice', by: { sub: 'alice', role: 'user' as const, via: 'session' as const }, release } },
     run,
   })
   await new Promise<void>(r => server!.listen(0, '127.0.0.1', r))
@@ -60,6 +78,146 @@ describe('attachTerminals', () => {
     expect(reply.split('\r\n')[0]).toBe('HTTP/1.1 403 Cross-site request rejected')
   })
 
+  describe('who opens it', () => {
+    const ask = vi.fn()
+    beforeEach(() => {
+      vi.stubEnv('PUBLIC_URL', 'http://p9m.lvh.me')
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+      ask.mockReset()
+      setLoginForTests({ call: (async (_op: string, a: unknown) => ask(a)) as never })
+    })
+    afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks() })
+    /** The first line of the answer to an upgrade with these headers, through the real gate */
+    async function upgrade(headers: string, run = vi.fn(async () => {}), path = '/sandboxes/p9m-a1/terminal') {
+      server = http.createServer((_req, res) => res.end('ok'))
+      attachTerminals(server, { check: checkTerminalUpgrade, run })
+      await new Promise<void>(r => server!.listen(0, '127.0.0.1', r))
+      const port = (server.address() as net.AddressInfo).port
+      return new Promise<string>(resolve => {
+        const c = net.connect(port, '127.0.0.1', () => c.write(UPGRADE.replace('/sandboxes/p9m-a1/terminal', path).replace('Host: a\r\n', `Host: a\r\n${headers}`)))
+        c.on('data', d => { resolve(String(d).split('\r\n')[0]); c.destroy() }); c.on('error', () => {})
+      })
+    }
+    const own = 'Origin: http://a\r\nCookie: p9m_session=s\r\n'
+
+    it('the login service down: 503; from another site it is a 403 all the same', async () => {
+      ask.mockRejectedValue(new LoginDownError())
+      expect(await upgrade(own)).toBe('HTTP/1.1 503 Sign-in is not available just now. Try again in a moment.')
+      await new Promise<void>(r => server!.close(() => r()))
+      expect(await upgrade(own.replace('http://a', 'https://evil.example'))).toBe('HTTP/1.1 403 Cross-site request rejected')
+    })
+
+    it('asks once, for the cookie alone (never the token beside it), and the shell is opened as that caller', async () => {
+      ask.mockResolvedValue({ signedIn: true, proof: 'the-proof', principal: { sub: 'alice', role: 'user', via: 'session' }, session: { exp: 2e9, idleLeft: null } })
+      const run = vi.fn(async () => { await new Promise(r => setTimeout(r, 5)); proofs.push(await proofFor({ sub: 'alice', role: 'user', via: 'session' })) })
+      const proofs: string[] = []
+      expect(await upgrade(`Authorization: Bearer p9m_x\r\n${own}`, run)).toBe('HTTP/1.1 101 Switching Protocols')
+      await vi.waitFor(() => expect(proofs).toEqual(['the-proof']))
+      expect(ask.mock.calls).toEqual([[{ session: 's' }]])
+    })
+
+    it('another address: 404 at once, the login service is not asked', async () => {
+      ask.mockRejectedValue(new LoginDownError())
+      for (const path of ['/', '/sandboxes/p9m-a1/terminal/x', '/sandboxes/p9m-a1/logs/stream', '/sandboxes/%zz/terminal']) {
+        expect(await upgrade(own, undefined, path), path).toBe('HTTP/1.1 404 Not found')
+        await new Promise<void>(r => server!.close(() => r()))
+      }
+      expect(ask).not.toHaveBeenCalled()
+    })
+
+    it('a token alone opens nothing', async () => {
+      expect(await upgrade('Origin: http://a\r\nAuthorization: Bearer p9m_x\r\n')).toBe('HTTP/1.1 401 Sign in first')
+      expect(ask).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('the shell, through the executor', () => {
+    const ALICE = { sub: 'alice', role: 'user', via: 'session' } as const
+    let close: (() => Promise<unknown>) | undefined
+    let log: ReturnType<typeof tempAuditLog>, clients: WebSocket[]
+    beforeEach(() => { log = tempAuditLog(); clients = [] })
+    afterEach(async () => {
+      vi.useRealTimers()
+      // Each one's end is written before the next test's own log is there
+      for (const c of clients) c.close()
+      await vi.waitFor(async () => expect((await log.events()).filter(e => e.action === 'terminal.close')).toHaveLength(clients.length), { timeout: 5000 })
+      log.close()
+      vi.unstubAllEnvs(); vi.restoreAllMocks(); setExecutorForTests(null); await close?.()
+    })
+
+    /** A sleeping sandbox whose start takes tookMs by the clock; what the executor was asked, and by whom */
+    async function open(tookMs: number, signedIn: () => boolean, query = '') {
+      vi.stubEnv('PUBLIC_URL', 'http://p9m.lvh.me')
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const l = testProofs()
+      const ran: string[] = []
+      let running = false
+      const inner = {
+        call: async (c: Caller, op: string) => {
+          ran.push(`${c.role === 'system' ? c.task : c.sub} ${op}`)
+          if (op === 'sandbox.state') return { status: running ? 'running' : 'exited' }
+          if (op === 'sandbox.start') { vi.setSystemTime(Date.now() + tookMs); running = true; return { result: 'running' } }
+          return null
+        },
+        shell: async (c: Caller) => { ran.push(`${c.sub} shell`); return { stream: new PassThrough(), resize: async () => {}, exitCode: async () => 0, kill: async () => {} } },
+      } as unknown as Executor
+      const path = testSocket()
+      const ex = await startExecutorServer({ path, exec: checked(inner, { ownerOf: () => 'alice' }), maxUpload: 1, proofs: l.proofs })
+      close = () => ex.close()
+      setExecutorForTests(createSocketExecutor({ path }))
+      const asked = vi.fn(async () => signedIn() ? { signedIn: true, proof: l.prove(ALICE), principal: ALICE, session: { exp: 2e9, idleLeft: null } } : { signedIn: false })
+      setLoginForTests({ call: asked } as never)
+      server = http.createServer((_req, res) => res.end('ok'))
+      attachTerminals(server)
+      await new Promise<void>(r => server!.listen(0, '127.0.0.1', r))
+      const at = `127.0.0.1:${(server.address() as net.AddressInfo).port}`
+      const ws = new WebSocket(`ws://${at}/sandboxes/p9m-a1/terminal${query}`, { headers: { origin: `http://${at}`, cookie: 'p9m_session=s' } })
+      const said: Array<{ type: string; text?: string }> = []
+      ws.on('message', d => { said.push(JSON.parse(String(d))) })
+      ws.on('error', () => {})
+      clients.push(ws)
+      return { ran, said, asked, ws }
+    }
+
+    it('is opened as the person: the state and the wake before it are not', async () => {
+      const t = await open(1000, () => true)
+      await vi.waitFor(() => expect(t.said).toContainEqual({ type: 'status', text: 'connected' }))
+      expect(t.ran.filter(r => !r.startsWith('tcp '))).toEqual(['alice shell'])
+      expect(t.asked).toHaveBeenCalledTimes(1)
+    })
+
+    it("after a wake longer than its proof's life: the login service is asked again", async () => {
+      const t = await open(70_000, () => true)
+      await vi.waitFor(() => expect(t.said).toContainEqual({ type: 'status', text: 'connected' }))
+      expect(t.ran).toContain('alice shell')
+      expect(t.asked).toHaveBeenCalledTimes(2)
+    })
+
+    it('signed out while it woke: no shell, and it says so', async () => {
+      let asks = 0
+      const t = await open(70_000, () => ++asks === 1)
+      await vi.waitFor(() => expect(t.said.at(-1)).toEqual({ type: 'error', text: 'You are signed out: sign in, then open the terminal again' }))
+      expect(t.ran).not.toContain('alice shell')
+      expect(t.asked).toHaveBeenCalledTimes(2)
+    })
+
+    it("a container's shell, which the web opens itself, asks the same: signed out while it woke, none", async () => {
+      container.open.mockReset().mockImplementation(async () => ({ stream: new PassThrough(), resize: async () => {}, exitCode: async () => 0, kill: async () => {} }))
+      let asks = 0
+      const out = await open(70_000, () => ++asks === 1, '?container=web')
+      await vi.waitFor(() => expect(out.said.at(-1)).toEqual({ type: 'error', text: 'You are signed out: sign in, then open the terminal again' }))
+      expect(container.open).not.toHaveBeenCalled()
+      out.ws.close(); await close?.(); await new Promise<void>(r => server!.close(() => r()))
+      vi.useRealTimers()
+      const stays = await open(70_000, () => true, '?container=web')
+      await vi.waitFor(() => expect(stays.said).toContainEqual({ type: 'status', text: 'connected' }))
+      expect(container.open).toHaveBeenCalledExactlyOnceWith('p9m-a1', 'web', 80, 24, undefined)
+      expect(stays.asked).toHaveBeenCalledTimes(2)
+    })
+  })
+
   describe('the audit log', () => {
     let log: ReturnType<typeof tempAuditLog>
     beforeEach(() => { log = tempAuditLog(); vi.spyOn(console, 'log').mockImplementation(() => {}) })
@@ -72,7 +230,7 @@ describe('attachTerminals', () => {
     it('terminal.open when the upgrade is accepted, terminal.close with its seconds', async () => {
       const release = vi.fn()
       server = http.createServer((_req, res) => res.end('ok'))
-      attachTerminals(server, { check: async () => ({ ok: true as const, name: 'p9m-a1', container: 'web', sub: 'alice@example.com', release }), run: vi.fn(async () => {}) })
+      attachTerminals(server, { check: async () => ({ ok: true as const, name: 'p9m-a1', container: 'web', sub: 'alice@example.com', by: { sub: 'alice@example.com', role: 'user' as const, via: 'session' as const }, release }), run: vi.fn(async () => {}) })
       await new Promise<void>(r => server!.listen(0, '127.0.0.1', r))
       const port = (server.address() as net.AddressInfo).port
       const c = net.connect(port, '127.0.0.1', () => c.write(UPGRADE.replace('Host: a\r\n', 'Host: a\r\nCookie: p9m_session=s3cret-cookie\r\nX-Forwarded-For: 203.0.113.4\r\n')))

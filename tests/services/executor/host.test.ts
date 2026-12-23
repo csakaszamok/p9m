@@ -37,6 +37,13 @@ describe('host.info', () => {
       os: { OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' }, apiVersion: '1.48', diskFree: 5e9, desktopWindows: false, kvm: 'no /dev/kvm', load: null,
     })
   })
+  it("everything, for anyone but the admin: without the whole server's use", async () => {
+    for (const c of [{ sub: 'ann@x.test', role: 'user', via: 'session' }, { sub: 'boss@x.test', role: 'admin', via: 'token', tokenId: 't9', sandbox: 'p9m-a' }, { sub: 'system', role: 'system', via: 'system', task: 'web-start' }] as const) {
+      const all = await executor().call(c, 'host.info', {})
+      expect(all).toHaveProperty('kvm')
+      expect(all).not.toHaveProperty('load')
+    }
+  })
   it('only what is asked for: no probe container for the size of the host', async () => {
     expect(await hostInfo(admin, ['resources'])).toEqual({ resources: { cpus: 8, memory: 16e9 } })
     for (const f of [dockerDiskFree, qemu.kvmProblem, qemu.onDockerDesktopWindows, defaults.runtimeMissing, docker.dockerRuntimes]) expect(f).not.toHaveBeenCalled()

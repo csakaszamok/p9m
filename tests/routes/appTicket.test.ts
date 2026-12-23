@@ -37,7 +37,7 @@ describe('POST /sandboxes/:name/app-ticket', () => {
   })
 
   it("the owner's token: a landing URL on the app's host, 60 s; redeeming it gives the owner and a 1 h cookie", async () => {
-    const r = await appTicket(bob, 'p9m-shop', 'shop-web.example.com', deps)
+    const r = await appTicket(bob, 'p9m-shop', 'shop-web.example.com', Date.now(), deps)
     expect(r.status).toBe(200)
     const body = r.body as { url: string; expires_in: number }
     expect(body.expires_in).toBe(60)
@@ -46,49 +46,49 @@ describe('POST /sandboxes/:name/app-ticket', () => {
   })
 
   it('a full address keeps its path in rd, and the host comes from it', async () => {
-    const r = await appTicket(bob, 'p9m-shop', 'https://Shop-Web.example.com/game?x=1', deps)
+    const r = await appTicket(bob, 'p9m-shop', 'https://Shop-Web.example.com/game?x=1', Date.now(), deps)
     const url = new URL((r.body as { url: string }).url)
     expect(url.host).toBe('shop-web.example.com')
     expect(url.searchParams.get('rd')).toBe('/game?x=1')
   })
 
   it("another sandbox's app: 404, no ticket", async () => {
-    const r = await appTicket(bob, 'p9m-shop', 'other-web.example.com', deps)
+    const r = await appTicket(bob, 'p9m-shop', 'other-web.example.com', Date.now(), deps)
     expect(r.status).toBe(404)
     expect(JSON.stringify(r.body)).not.toContain('ticket=')
     expect(log).not.toHaveBeenCalled()
   })
 
   it("a sandbox that is not the caller's: 404", async () => {
-    expect((await appTicket(bob, 'p9m-other', 'other-web.example.com', deps)).status).toBe(404)
+    expect((await appTicket(bob, 'p9m-other', 'other-web.example.com', Date.now(), deps)).status).toBe(404)
   })
 
   it("a token limited to one sandbox: 404 for another sandbox of the same owner, even if the ownership check let it by", async () => {
     // owned() here ignores the token's scope, as a future change to getOwnedSandbox might: the route must still refuse
-    const r = await appTicket(bob, 'p9m-shop2', 'shop2-web.example.com', deps)
+    const r = await appTicket(bob, 'p9m-shop2', 'shop2-web.example.com', Date.now(), deps)
     expect(r.status).toBe(404)
     expect(log).not.toHaveBeenCalled()
   })
 
   it("an admin may not get a ticket for a user's app: 404", async () => {
-    const r = await appTicket(admin, 'p9m-other', 'other-web.example.com', deps)
+    const r = await appTicket(admin, 'p9m-other', 'other-web.example.com', Date.now(), deps)
     expect(r.status).toBe(404)
     expect(log).not.toHaveBeenCalled()
   })
 
   it('a public app: 404, it needs no ticket', async () => {
-    const r = await appTicket(bob, 'p9m-shop', 'shop-pub.example.com', deps)
+    const r = await appTicket(bob, 'p9m-shop', 'shop-pub.example.com', Date.now(), deps)
     expect(r).toEqual({ status: 404, body: { error: 'a public app needs no ticket' } })
   })
 
   it('no app, or garbage: 400', async () => {
     for (const app of [undefined, '', 42, 'not a host', 'ftp://shop-web.example.com/']) {
-      expect((await appTicket(bob, 'p9m-shop', app, deps)).status).toBe(400)
+      expect((await appTicket(bob, 'p9m-shop', app, Date.now(), deps)).status).toBe(400)
     }
   })
 
   it('logs who, how, which sandbox and host; never the ticket or the token', async () => {
-    const r = await appTicket(bob, 'p9m-shop', 'shop-web.example.com', deps)
+    const r = await appTicket(bob, 'p9m-shop', 'shop-web.example.com', Date.now(), deps)
     expect(log).toHaveBeenCalledTimes(1)
     const line = String(log.mock.calls[0][0])
     expect(line).toBe('[app-ticket] bob@example.com via token (limited to p9m-shop): p9m-shop shop-web.example.com')

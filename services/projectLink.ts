@@ -13,22 +13,22 @@ import { rawNameOf } from './naming'
 /** How long a link works, from when it was made */
 export const PROJECT_LINK_TTL_MS = 5 * 60_000
 
-const links = new Map<string, { sandbox: string; of: WhichSandbox; withToken: { owner: string } | null; expires: number }>()
+const links = new Map<string, { sandbox: string; of: WhichSandbox; grant: string | null; expires: number }>()
 
-/** A new link's token for the sandbox's folder; of: the sandbox it is for, no later one of the name; withToken: the download also makes a sandbox token for the owner */
-export function issueProjectLink(sandbox: string, of: WhichSandbox, now = Date.now(), withToken?: { owner: string }): string {
+/** A new link's token for the sandbox's folder; of: the sandbox it is for, no later one of the name; grant: what was agreed to in the browser, for which the download also gets a token (the login service's code) */
+export function issueProjectLink(sandbox: string, of: WhichSandbox, now = Date.now(), grant?: string): string {
   for (const [t, l] of links) if (l.expires <= now) links.delete(t)
   const token = crypto.randomBytes(32).toString('base64url')
-  links.set(token, { sandbox, of, withToken: withToken ?? null, expires: now + PROJECT_LINK_TTL_MS })
+  links.set(token, { sandbox, of, grant: grant ?? null, expires: now + PROJECT_LINK_TTL_MS })
   return token
 }
 
-/** The link's sandbox (and whom its token is for), once; null when unknown, used or expired */
-export function takeProjectLink(token: string, now = Date.now()): { sandbox: string; of: WhichSandbox; withToken: { owner: string } | null } | null {
+/** The link's sandbox (and its approval's code), once; null when unknown, used or expired */
+export function takeProjectLink(token: string, now = Date.now()): { sandbox: string; of: WhichSandbox; grant: string | null } | null {
   const l = links.get(token)
   if (!l) return null
   links.delete(token)
-  return l.expires > now ? { sandbox: l.sandbox, of: l.of, withToken: l.withToken } : null
+  return l.expires > now ? { sandbox: l.sandbox, of: l.of, grant: l.grant } : null
 }
 
 /**

@@ -867,6 +867,9 @@ describe('usersTable (Overview, admin)', () => {
     expect(html).toContain('&lt;b&gt;x&lt;/b&gt;@example.com')
     expect(html).toMatch(/<button[^>]*data-user-delete="anna@example\.com"/)
   })
+  it('Sign everyone out: a dangerous action under the title', () => {
+    expect(html).toMatch(/<h2>Users<\/h2><p><button type="button" class="danger" data-sign-out-all>Sign everyone out<\/button>/)
+  })
   it('nothing to show: no table', () => {
     expect(P.usersTable([], now)).toBe('')
   })

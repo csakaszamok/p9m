@@ -1,4 +1,5 @@
 import { requirePrincipal } from '../../../../services/principal'
+import { throwSignIn } from '../../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../../services/access'
 import { sandboxService } from '../../../../services/sandbox'
 import { audited } from '../../../../services/audit/audited'
@@ -34,6 +35,7 @@ export default audited('POST sandboxes/[name]/start', async (req: Request): Prom
     await sandboxService.startSandbox(p, name, sleep ? { sleep } : {})
     return Response.json({ status: 'started', name })
   } catch (err) {
+    throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'error'
     const e = err as { code?: string; refusal?: { reason: string; limit: number; running: string[] } }
     if (e.code === 'LIMIT' && e.refusal) return Response.json({ error: msg, reason: e.refusal.reason, limit: e.refusal.limit, running: e.refusal.running }, { status: 409 })

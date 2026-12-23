@@ -32,6 +32,8 @@ What it changes: an `sshHostCommands` entry in `~/.claude/settings.json` (the fi
 
 Uninstalling revokes the item's token in Purgatorium itself, when the item signed in through the browser (a token given as `P9M_TOKEN` stays; delete it in Purgatorium). If revoking fails (Purgatorium is not running), it says so; ask your Purgatorium's admin to delete the token, or it expires by itself after 90 days. The sandboxes stay; the item's key goes out of their claude-code containers with the token. The sessions the app saved stay too: an `Include` of `~/.ssh/p9m-desktop-removed` on top of `~/.ssh/config` makes them fail with *p9m was removed from this computer: delete this saved session in the Claude app* instead of reaching anything else. Installing the item again takes it out.
 
+If the install line stops with an error right after you approved it in the browser, run it again: an approval counts once, and its answer may have been lost on the way.
+
 The install line from `main` needs a Purgatorium of the same release or newer. Against an older one it stops after the sign-in, changes nothing in the app (the item you have keeps working, with the new sign-in, which `-Action uninstall` revokes or which expires after 90 days), and prints the install line of that server's own release, with its version in the address (`…/csakaszamok/p9m/v<version>/scripts/p9m-desktop.ps1`); the version is also on the server's About page.
 
 ### A VPN on the same computer

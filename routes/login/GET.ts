@@ -1,17 +1,17 @@
 import { escapeHtml, html, pageSession, redirect } from '../../services/ui/layout'
 import { aboutFoot } from '../../services/ui/aboutFoot'
-import { oidcEnabled, providerName } from '../../services/oidc'
+import { login } from '../../services/login/index'
 import { capacityHtml, loginCapacity } from '../../services/loginCapacity'
 import { brandTitle, faviconTag, logoImg } from '../../services/ui/brand'
-import { adminLoginEnabled } from '../../services/loginGuard'
 import { isUserHost, userUrl } from '../../services/userHost'
 import { audited } from '../../services/audit/audited'
 
 export default audited('GET login', async (req: Request): Promise<Response> => {
   if (pageSession(req)) return redirect('/')
+  const { oidc, provider, adminLogin } = await login().call('info', {})
   const error = new URL(req.url).searchParams.get('error')
   // Off (the default): the form is not there at all; nor on the users' address (USER_HOST), the admin's is UI_HOST
-  const adminEnabled = adminLoginEnabled() && !isUserHost(req.headers.get('host'))
+  const adminEnabled = adminLogin && !isUserHost(req.headers.get('host'))
   const capacity = capacityHtml(await loginCapacity.get())
   const name = brandTitle()
   return html(`<!DOCTYPE html>
@@ -27,15 +27,15 @@ ${faviconTag()}</head>
   <p class="muted">Your own Docker sandboxes.</p>
   ${error ? `<p class="error">${escapeHtml(error)}</p>` : ''}
   ${capacity}
-  ${oidcEnabled() ? `<a class="primary wide" href="/auth/oidc">Sign in with ${escapeHtml(providerName())}</a>` : ''}
-  ${adminEnabled ? `<details${oidcEnabled() ? '' : ' open'}><summary>Administrator sign-in</summary>
+  ${oidc ? `<a class="primary wide" href="/auth/oidc">Sign in with ${escapeHtml(provider)}</a>` : ''}
+  ${adminEnabled ? `<details${oidc ? '' : ' open'}><summary>Administrator sign-in</summary>
   <form method="post" action="/login">
     <label>Username<input name="username" autocomplete="username" required></label>
     <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
     <button class="primary wide">Sign in</button>
   </form></details>` : ''}
-  ${oidcEnabled() ? claudeCodeHint() : ''}
-  ${!oidcEnabled() && !adminEnabled ? '<p class="error">No sign-in method is on: set up OIDC, or for the admin ADMIN_LOGIN=on.</p>' : ''}
+  ${oidc ? claudeCodeHint() : ''}
+  ${!oidc && !adminEnabled ? '<p class="error">No sign-in method is on: set up OIDC, or for the admin ADMIN_LOGIN=on.</p>' : ''}
 </div>
 ${aboutFoot()}
 <script src="/assets/embers.js" defer></script>

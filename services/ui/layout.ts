@@ -1,6 +1,7 @@
-import { readSession, getCookie, publicUrl, SESSION_COOKIE, type Session } from '../session'
+import type { Session } from '../session'
+import { provedOf } from '../login/context'
+import { publicUrl } from '../publicUrl'
 import { userConsoleMode, userUrl } from '../userHost'
-import { subAllowed, sessionRole } from '../allowlist'
 import { sandboxPrefix } from '../naming'
 import { repoInfo, type RepoInfo } from '../repoInfo'
 import { viewOf, canSwitchView, themeOf } from '../userPrefs'
@@ -11,12 +12,10 @@ export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
 }
 
-export function pageSession(req: Request): Session | null {
-  const session = readSession(getCookie(req, SESSION_COOKIE))
-  if (!session) return null
-  // Taken off OIDC_ADMIN_EMAILS: a user again at once; off OIDC_ALLOWED_DOMAINS / OIDC_ALLOWED_EMAILS: signed out
-  const role = sessionRole(session.sub, session.role)
-  return subAllowed(session.sub, role) ? { ...session, role } : null
+/** The browser session of a page's request, as the login service knows it (login/context.ts); at: when it was asked (ms). Throws LoginDownError */
+export function pageSession(req: Request): (Session & { at: number }) | null {
+  const p = provedOf(req)
+  return p?.session ? { sub: p.principal.sub, role: p.principal.role, exp: p.session.exp, at: p.at } : null
 }
 
 export function redirect(location: string): Response {

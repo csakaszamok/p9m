@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 /**
- * The user the web service runs as (WEB_USER, docker-compose.yml), and what the executor does so that it can read the
+ * The user the web service runs as (docker-compose.yml), always, and what the executor does so that it can read the
  * sandboxes' folders without being root. Standard library only: the one-shot p9m-web-data, the executor and the web
  * all use it.
  */
@@ -13,17 +13,9 @@ export const WEB_GID = 10001
 /** Mode of a file with something secret in it that the web reads: the owner's and the web's group's, nobody else's */
 export const WEB_READS = 0o640
 
-/** WEB_USER as compose reads it; default 0:0. Throws for anything but 0:0 and 10001:10001 */
-export function webUser(env: NodeJS.ProcessEnv = process.env): { uid: number; gid: number } {
-  const v = env.WEB_USER || '0:0'
-  if (v === '0:0') return { uid: 0, gid: 0 }
-  if (v === `${WEB_UID}:${WEB_GID}`) return { uid: WEB_UID, gid: WEB_GID }
-  throw new Error(`WEB_USER=${v} is not a user Purgatorium's web service can run as: set WEB_USER to ${WEB_UID}:${WEB_GID} (no root) or 0:0 in .env, then docker compose up -d`)
-}
-
 /**
  * Gives an open file to the web's group; false when the file system does not take it (some bind mounts on Docker
- * Desktop, a test that is not root). Never throws: the file itself is written, and a web that runs as root reads it.
+ * Desktop, a test that is not root). Never throws: the file itself is written, and there the web may well read it.
  */
 export function toWebGroup(fd: number): boolean {
   if (process.platform === 'win32') return false
@@ -39,13 +31,14 @@ export function webCanRead(st: fs.Stats): boolean {
 
 /**
  * What the web's modules read in a sandbox's folder (tests/services/webUser.test.ts). Not here: what only the executor
- * and the sandbox read (the server's private key, frpc's files, the claude-code container's keys, its system folders).
+ * and the sandbox read (the server's private key, the generated SSH key, frpc's files, the claude-code container's
+ * keys, its system folders).
  */
 export const READ_IN_SANDBOX = [
   'docker-compose.yml', 'instance-name', 'incarnation', 'created-in', 'frps.toml', 'extras.json', 'registry.hash', 'app-names.json', 'ports.json',
   'apps.json', 'access.json', 'allow.json', 'tcp.json', 'hub.json', 'last-running.json', 'slept-by-hand.json', 'claude-login.json',
   'egress.json', 'hold.json', 'lock.json', 'backup.json', 'copy-consent.json', 'copy-log.jsonl',
-  'ssh-key', 'authorized_keys', 'ssh-host-keys/ssh_host_ed25519_key.pub', 'ssh-host-keys/ssh_host_ecdsa_key.pub', 'ssh-host-keys/ssh_host_rsa_key.pub',
+  'authorized_keys', 'ssh-host-keys/ssh_host_ed25519_key.pub', 'ssh-host-keys/ssh_host_ecdsa_key.pub', 'ssh-host-keys/ssh_host_rsa_key.pub',
   'certs/client/ca.pem', 'certs/client/cert.pem', 'certs/client/key.pem', 'certs/server/ca.pem', 'certs/server/cert.pem',
   'inner/docker-compose.yml', 'inner/claude-code/ssh_host_ed25519_key.pub',
 ] as const
@@ -92,40 +85,68 @@ function letReadIn(fd: number, names: Tree): void {
   }
 }
 
-/** certs/server/key.pem 0600, no link followed on the way (the sandbox could write its certs before 0.12.22) */
-function closeServerKey(dir: number): void {
+/** Never the web's to read: it asks the executor for the SSH key as whoever wants it (sandbox.generatedKey), and has no use for the other */
+const CLOSED = [['ssh-key'], ['certs', 'server', 'key.pem']]
+
+/** One key 0600, no link followed on the way (the sandbox could write its certs before 0.12.22) */
+function closeKey(dir: number, folders: string[], name: string): void {
   const fds: number[] = []
   try {
     let at = dir
-    for (const d of ['certs', 'server']) {
+    for (const d of folders) {
       if (!fs.lstatSync(inside(at, d)).isDirectory()) return
       fds.push(at = openFolder(inside(at, d)))
     }
-    const st = fs.lstatSync(inside(at, 'key.pem'))
+    const st = fs.lstatSync(inside(at, name))
     if (!st.isFile() || !(st.mode & 0o077)) return
-    const key = fs.openSync(inside(at, 'key.pem'), O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    const key = fs.openSync(inside(at, name), O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     fds.push(key)
-    if (fs.fstatSync(key).isFile()) fs.fchmodSync(key, 0o600)
+    if (!fs.fstatSync(key).isFile()) return
+    fs.fchmodSync(key, 0o600)
+    // Some file systems take it and do nothing (Docker Desktop's folders)
+    if (fs.fstatSync(key).mode & 0o077) throw new Error('the chmod had no effect')
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err // a VM sandbox has none
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err // not every sandbox has both
   } finally { for (const fd of fds) fs.closeSync(fd) }
+}
+
+const text = (err: unknown) => err instanceof Error ? err.message : String(err)
+
+/** files: the keys in a sandbox's folder that could not be closed. also: what else went wrong there */
+export class KeysOpenError extends Error {
+  constructor(readonly files: string[], readonly why: string, public also?: unknown) { super(`p9m and others on the host may read its private keys (${files.join(', ')}): ${why}`) }
+}
+
+/** Each of them, also when another cannot be closed; null when all are */
+function closeKeys(dir: number): KeysOpenError | null {
+  const files: string[] = []
+  let why = ''
+  for (const key of CLOSED) try { closeKey(dir, key.slice(0, -1), key.at(-1)!) } catch (err) { files.push(key.join('/')); why ||= text(err) }
+  return files.length ? new KeysOpenError(files, why) : null
 }
 
 /**
  * The executor's: a sandbox's folder 0750 with the web's group, and in it what the web reads readable to that group;
  * the rest stays as it is. 0750 and not more: under Kata the guest writes ssh-host-keys as host root and may leave a
- * setuid file there, which this folder keeps out of other host users' reach. The server's private key, readable to all
- * in one made before 0.25, is closed: the web has no use for it. A stat per file when nothing has to change.
+ * setuid file there, which this folder keeps out of other host users' reach. The keys that are not the web's are closed
+ * first, whatever fails after that: the server's was readable to all in one made before 0.25, the generated SSH key to
+ * the web in one made before 0.26. A stat per file when nothing has to change.
  */
 export function letWebRead(dir: string): void {
   if (process.platform !== 'linux') return
   const fd = openFolder(dir)
   try {
-    const st = fs.fstatSync(fd)
-    if (st.gid !== WEB_GID) fs.fchownSync(fd, st.uid, WEB_GID)
-    if ((st.mode & 0o7777) !== 0o750) fs.fchmodSync(fd, 0o750)
-    letReadIn(fd, tree)
-    closeServerKey(fd)
+    const open = closeKeys(fd)
+    try {
+      const st = fs.fstatSync(fd)
+      if (st.gid !== WEB_GID) fs.fchownSync(fd, st.uid, WEB_GID)
+      if ((st.mode & 0o7777) !== 0o750) fs.fchmodSync(fd, 0o750)
+      letReadIn(fd, tree)
+    } catch (err) {
+      if (!open) throw err
+      open.also = err
+    }
+    if (open) throw open
   } finally { fs.closeSync(fd) }
 }
 
@@ -135,9 +156,16 @@ export function letWebRead(dir: string): void {
  */
 export function letWebReadAll(sandboxesDir: string, log: (s: string) => void = s => console.warn(s)): void {
   if (process.platform !== 'linux') return
-  const failed: string[] = []
-  let why = ''
-  const attempt = (p: string, work: () => void) => { try { work() } catch (err) { failed.push(p); why ||= err instanceof Error ? err.message : String(err) } }
+  const failed: string[] = [], keys: string[] = []
+  let why = '', whyKeys = ''
+  const attempt = (p: string, work: () => void) => {
+    try { work() } catch (err) {
+      if (err instanceof KeysOpenError) { keys.push(...err.files.map(f => path.join(p, f))); whyKeys ||= err.why }
+      const other = err instanceof KeysOpenError ? err.also : err
+      if (other !== undefined) { failed.push(p); why ||= text(other) }
+    }
+  }
+  const some = (list: string[]) => `${list.slice(0, 3).join(', ')}${list.length > 3 ? ', ...' : ''}`
   const folders = (p: string): string[] => {
     // Names with a dot first are the executor's own (the system folders' bases)
     try { return fs.readdirSync(p, { withFileTypes: true }).filter(d => d.isDirectory() && !d.name.startsWith('.')).map(d => path.join(p, d.name)) } catch { return [] }
@@ -147,5 +175,6 @@ export function letWebReadAll(sandboxesDir: string, log: (s: string) => void = s
     attempt(owner, () => giveRead(owner, fs.lstatSync(owner)))
     for (const dir of folders(owner)) attempt(dir, () => letWebRead(dir))
   }
-  if (failed.length) log(`[executor] ${failed.length} of the sandboxes' folders could not be given to the web's group ${WEB_GID} (${failed.slice(0, 3).join(', ')}${failed.length > 3 ? ', ...' : ''}: ${why}): with WEB_USER=${WEB_UID}:${WEB_GID} the web may not be able to read them; WEB_USER=0:0 in .env, then docker compose up -d, does without`)
+  if (failed.length) log(`[executor] ${failed.length} of the sandboxes' folders could not be given to the web's group ${WEB_GID} (${some(failed)}: ${why}): the web may not be able to read them. Fix their owner or mode on the host, then docker compose up -d`)
+  if (keys.length) log(`[executor] ${keys.length} private keys in the sandboxes' folders could not be closed (${some(keys)}: ${whyKeys}): p9m and others on the host may read them. Set their mode to 600 on the host; on a file system without modes, let no one else reach the folder`)
 }

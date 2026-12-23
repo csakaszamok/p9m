@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { recordSignOut, signedOutAt, _resetSignOuts } from '../../../services/appAccess/signouts'
+import { recordSignOut, recordSignOutAll, signedOutAt, _resetSignOuts } from '../../../services/appAccess/signouts'
 
 describe('sign-outs (they end the app cookies)', () => {
   let file: string
@@ -12,6 +12,23 @@ describe('sign-outs (they end the app cookies)', () => {
     _resetSignOuts()
   })
   it('none yet: null', () => { expect(signedOutAt('bob@example.com')).toBeNull() })
+  it('everyone: the later of the two dates counts, it never goes back, and it is kept', () => {
+    recordSignOut('bob@example.com', 1000)
+    recordSignOutAll(2000)
+    expect([signedOutAt('bob@example.com'), signedOutAt('ann@example.com')]).toEqual([2000, 2000])
+    recordSignOutAll(1500)
+    recordSignOut('bob@example.com', 3000)
+    _resetSignOuts()
+    expect([signedOutAt('bob@example.com'), signedOutAt('ann@example.com')]).toEqual([3000, 2000])
+  })
+  it('everyone: says whether it could be kept; it counts until a restart either way', () => {
+    expect(recordSignOutAll(1000)).toBe(true)
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.stubEnv('APP_SIGNOUTS_FILE', path.join(file, 'not-a-folder', 'x.json'))
+    expect(recordSignOutAll(2000)).toBe(false)
+    expect(signedOutAt('ann@example.com')).toBe(2000)
+    vi.restoreAllMocks()
+  })
   it('recorded per user, whatever the case; kept in the file', () => {
     recordSignOut('Bob@Example.com', 1000)
     expect(signedOutAt('bob@example.com')).toBe(1000)

@@ -1,4 +1,5 @@
 import { getOwnedSandbox } from './access'
+import { throwSignIn } from './login/asCaller'
 import { LockedError, lockView } from './lock'
 import { requirePrincipal, type Principal } from './principal'
 
@@ -14,6 +15,7 @@ export async function lockRoute(req: Request, change: (name: string, p: Principa
     const locked = lockView(name, p)
     return Response.json({ name, ...(locked ? { locked } : {}) })
   } catch (err) {
+    throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'error'
     if (err instanceof LockedError) return Response.json({ error: msg, reason: 'locked' }, { status: 403 })
     return Response.json({ error: msg }, { status: msg.includes('not found') ? 404 : msg.includes('Invalid sandbox name') ? 400 : 500 })

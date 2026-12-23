@@ -1,4 +1,5 @@
 import { requirePrincipal } from '../../../../../services/principal'
+import { throwSignIn } from '../../../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../../../services/access'
 import { hasDocker } from '../../../../../services/capabilities'
 import { noDockerResponse } from '../../../../../services/noDocker'
@@ -26,6 +27,7 @@ export default audited('GET sandboxes/[name]/logs/stream', async (req: Request):
   const name = new URL(req.url).pathname.split('/')[2]
   let sandbox
   try { sandbox = await getOwnedSandbox(p, name) } catch (err) {
+    throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'error'
     return Response.json({ error: msg }, { status: msg.includes('not found') ? 404 : 500 })
   }

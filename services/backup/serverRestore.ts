@@ -1,4 +1,3 @@
-import http from 'node:http'
 import { inactiveGrants, parseGrant } from '../appNames'
 import { takeDownNow } from '../executor/takeDown'
 import { hostResources } from '../docker'
@@ -12,9 +11,10 @@ import { listProjectVolumes } from '../project'
 import type { Limits } from '../resources'
 import { writeSandboxFileAtomic } from '../sandboxFs'
 import { EGRESS_FILE, parseState } from '../egress/state'
-import { listSandboxDirs, sandboxDir } from '../sandboxPaths'
-import { parsePublicKey } from '../sshKeys'
+import { listSandboxDirs, sandboxDir, unsureOwner } from '../sandboxPaths'
+import { parsePublicKey } from '../sshKeyFormat'
 import { WEB_READS } from '../webUser'
+import { NoProof, web } from '../../scripts/web-call.mjs'
 import { backupConfig, hideRepository, type BackupConfig } from './config'
 import { orAbort } from './limit'
 import { assertMakeable, load, matchSystemFolders, readManifest, volumesToLoad, type Manifest } from './restore'
@@ -62,28 +62,10 @@ function depsOf(deps: Partial<ServerRestoreDeps>): ServerRestoreDeps {
 }
 
 /**
- * Through the web's socket for the admin scripts (services/scriptSocket.ts: it makes the request the admin's), from
- * p9m-executor. Not fetch: it gives up after five minutes without an answer, and a first create may pull the sandbox
- * image for longer.
+ * Through the web's socket for the admin scripts (services/scriptSocket.ts), with a proof of the admin's, from
+ * p9m-executor. No time limit: a first create may pull the sandbox image for longer than any would allow.
  */
-function createByApi(body: Record<string, unknown>, signal: AbortSignal): ReturnType<ServerRestoreDeps['create']> {
-  const socketPath = process.env.P9M_WEB_SOCKET ?? '/run/p9m-web/web.sock'
-  const data = JSON.stringify(body)
-  return new Promise((resolve, reject) => {
-    const headers = { host: 'p9m', 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) }
-    const req = http.request({ socketPath, path: '/sandboxes', method: 'POST', headers, signal }, res => {
-      let text = ''
-      res.setEncoding('utf8').on('data', chunk => { text += chunk }).on('error', reject).on('end', () => {
-        let json: Record<string, unknown> = {}
-        try { const v: unknown = JSON.parse(text); if (typeof v === 'object' && v !== null) json = v as Record<string, unknown> } catch { /* no JSON */ }
-        resolve({ status: res.statusCode ?? 500, json })
-      })
-    })
-    req.on('error', (err: NodeJS.ErrnoException) => reject(err.code === 'ENOENT' || err.code === 'ECONNREFUSED'
-      ? new Error(`Purgatorium's web is not listening on ${socketPath}: run this in the p9m-executor container, with p9m running`) : err))
-    req.end(data)
-  })
-}
+const createByApi: ServerRestoreDeps['create'] = (body, signal) => web('POST', '/sandboxes', body, { signal })
 
 /** An error as it may be printed: where the storage is stays out of it. */
 const hidden = (err: unknown, config: BackupConfig) => hideRepository(textOf(err), config)
@@ -150,11 +132,11 @@ export interface Outcome { asked: string; name?: string; ok: boolean; message: s
 /**
  * Restores the newest backup of each sandbox asked for (its name, raw name or backup id), or of all of them, the newest
  * first. One that cannot be restored does not keep the others from it. oldServerIsGone: backups are turned on for those
- * whose backups were on. signal: the admin stops it; the one being loaded stays held, as failed. say: progress.
+ * whose backups were on. owner: whose it is, where the backup leaves it open (ownerFor). signal: the admin stops it; the one being loaded stays held, as failed. say: progress.
  */
 export async function restoreServerBackups(
   which: { names: string[] } | { all: true },
-  opts: { oldServerIsGone: boolean; signal?: AbortSignal; say?: (line: string) => void },
+  opts: { oldServerIsGone: boolean; owner?: string; signal?: AbortSignal; say?: (line: string) => void },
   deps: Partial<ServerRestoreDeps> = {},
 ): Promise<Outcome[]> {
   const d = depsOf(deps), signal = opts.signal ?? new AbortController().signal, say = opts.say ?? (() => {})
@@ -166,7 +148,7 @@ export async function restoreServerBackups(
   for (const a of asked) {
     if (!a.found) outcomes.push({ asked: a.asked, ok: false, message: a.refusal, notes: [] })
     else if (signal.aborted) outcomes.push({ asked: a.asked, ok: false, message: 'Not restored: stopped by the administrator', notes: [] })
-    else outcomes.push(await restoreOne(a.asked, a.found, opts.oldServerIsGone, d, signal, say))
+    else outcomes.push(await restoreOne(a.asked, a.found, opts, d, signal, say))
   }
   return outcomes
 }
@@ -200,10 +182,10 @@ interface Plan {
   notes: string[]
 }
 
-async function restoreOne(asked: string, found: Found, oldServerIsGone: boolean, d: ServerRestoreDeps, signal: AbortSignal, say: (line: string) => void): Promise<Outcome> {
+async function restoreOne(asked: string, found: Found, opts: LookOpts, d: ServerRestoreDeps, signal: AbortSignal, say: (line: string) => void): Promise<Outcome> {
   say(`${found.name || found.backupId}: reading its backup of ${found.at}`)
   let plan: Plan
-  try { plan = await look(found, oldServerIsGone, d, signal) } catch (err) {
+  try { plan = await look(found, opts, d, signal) } catch (err) {
     return { asked, ok: false, message: `Not restored: ${hidden(err, d.config)}`, notes: [] }
   }
   const { name, notes } = plan
@@ -222,8 +204,23 @@ async function restoreOne(asked: string, found: Found, oldServerIsGone: boolean,
   return { asked, name, ok: true, message: `Restored from its backup of ${found.at}, and left stopped`, notes }
 }
 
+interface LookOpts { oldServerIsGone: boolean; owner?: string }
+
+/** The backup's owner; where that may be one of two users (unsureOwner), the one of them the admin named */
+function ownerFor(written: string, named: string | undefined): string {
+  if (!unsureOwner(written)) {
+    if (named !== undefined && named !== written) throw new Error(`Its owner is ${JSON.stringify(written)}: --owner gives it to nobody else`)
+    return written
+  }
+  const either = [written, written.replaceAll('$$', '$')]
+  const which = `${either.map(o => JSON.stringify(o)).join(' or ')} (before 0.26 a $ could be written as $$)`
+  if (named === undefined) throw new Error(`Its owner may be ${which}: restore it alone, with --owner='<address>'`)
+  if (!either.includes(named)) throw new Error(`${JSON.stringify(named)} is not one of those who may be its owner: ${which}`)
+  return named
+}
+
 /** What can be wrong with the backup, or with this server for it. Nothing is made. */
-async function look(found: Found, oldServerIsGone: boolean, d: ServerRestoreDeps, signal: AbortSignal): Promise<Plan> {
+async function look(found: Found, { oldServerIsGone, owner: named }: LookOpts, d: ServerRestoreDeps, signal: AbortSignal): Promise<Plan> {
   const { backupId, snapshot } = found
   const read = (file: string) => d.restic.readConfig(snapshot, file, signal)
   const text = await read(MANIFEST_FILE)
@@ -234,9 +231,10 @@ async function look(found: Found, oldServerIsGone: boolean, d: ServerRestoreDeps
   const raw = rawNameOf(name)
   if (!raw || !RAW_NAME.test(raw)) throw new Error(`Its manifest names it ${JSON.stringify(name)}, not a sandbox name of this server (SANDBOX_PREFIX=${sandboxPrefix()}): set SANDBOX_PREFIX as on the old server`)
   if (name !== found.name) throw new Error(`Its manifest names it ${JSON.stringify(name)}, and its backup ${JSON.stringify(found.name)}`)
-  const { owner } = manifest
-  if (!owner || owner !== owner.trim() || /[\x00-\x1f\x7f-\x9f]/.test(owner)) throw new Error(`Its owner in the manifest, ${JSON.stringify(owner)}, is not one`)
-  if (owner !== found.owner) throw new Error(`Its manifest says its owner is ${JSON.stringify(owner)}, and its backup ${JSON.stringify(found.owner)}`)
+  const written = manifest.owner
+  if (!written || written !== written.trim() || /[\x00-\x1f\x7f-\x9f]/.test(written)) throw new Error(`Its owner in the manifest, ${JSON.stringify(written)}, is not one`)
+  if (written !== found.owner) throw new Error(`Its manifest says its owner is ${JSON.stringify(written)}, and its backup ${JSON.stringify(found.owner)}`)
+  const owner = ownerFor(written, named)
   const schedule = scheduleOf(more.schedule)
   const here = hereOf(backupId, name)
   if (here) throw new Error(here)
@@ -341,7 +339,10 @@ const wasEnabled = (text: string | null) => (json(text) as { enabled?: unknown }
 async function make({ name, body }: Plan, d: ServerRestoreDeps, signal: AbortSignal): Promise<void> {
   const halfMade = `${name} may have been made all the same: if it is there, delete it before restoring it again`
   let created: Awaited<ReturnType<ServerRestoreDeps['create']>>
-  try { created = await d.create(body, signal) } catch (err) { throw new Error(`${textOf(err)}. ${halfMade}`) }
+  try { created = await d.create(body, signal) } catch (err) {
+    // Without a proof the web was not asked: nothing was made
+    throw new Error(err instanceof NoProof ? textOf(err) : `${textOf(err)}. ${halfMade}`)
+  }
   if (created.status < 300) return
   const error = typeof created.json.error === 'string' ? created.json.error : `${name} could not be made (${created.status})`
   // Below 500 it was refused; 503: no free ports or subnets, before anything was made

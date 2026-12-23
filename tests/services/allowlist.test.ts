@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { signInAllowed, subAllowed, openSignInWarning, hubAllowed, viewerOnly, purgatoriumSignInRefusal, oidcAdmin, sessionRole, isAdminOwner } from '../../services/allowlist'
+import { signInAllowed, subAllowed, hubAllowed, viewerOnly, purgatoriumSignInRefusal, oidcAdmin, sessionRole, isAdminOwner } from '../../services/allowlist'
+import { openSignInWarning } from '../../services/login/config'
 
 const env = (over: Record<string, string>) => ({ ...over }) as NodeJS.ProcessEnv
 

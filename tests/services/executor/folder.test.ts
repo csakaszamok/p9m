@@ -16,6 +16,9 @@ const watch = vi.hoisted(() => ({ look: vi.fn(async () => {}), settled: vi.fn(as
 vi.mock('../../../services/lockWatch', () => ({ lockWatch: watch }))
 
 const { executor } = await import('../../../services/executor')
+const { checked } = await import('../../../services/executor/checks')
+const { createInProcessExecutor } = await import('../../../services/executor/inProcess')
+const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 const { LockedError, lockOf } = await import('../../../services/lock')
 const { setLock } = await import('../../../services/lockWrite')
 const { readGrants } = await import('../../../services/appNames')
@@ -70,18 +73,32 @@ it('sandbox.setAppNames writes the names', async () => {
 
 describe('the lock', () => {
   it('is set and taken away, and what waited for that is done', async () => {
-    expect(await executor().call(alice, 'sandbox.lock', { name: 'p9m-vm', by: 'alice', role: 'user' })).toMatchObject({ by: 'alice', role: 'user' })
+    expect(await executor().call(alice, 'sandbox.lock', { name: 'p9m-vm' })).toMatchObject({ by: 'alice', role: 'user' })
     expect(lockOf('p9m-vm')).toMatchObject({ by: 'alice' })
-    await executor().call(alice, 'sandbox.unlock', { name: 'p9m-vm', role: 'user' })
+    await executor().call(alice, 'sandbox.unlock', { name: 'p9m-vm' })
     expect(lockOf('p9m-vm')).toBeNull()
     await vi.waitFor(() => expect(migrateEgressOf).toHaveBeenCalledWith('p9m-vm'))
   })
   it('an admin\'s is not its owner\'s to take away or to take over, whatever the web looked at', async () => {
     setLock('p9m-vm', 'admin', 'admin')
-    await expect(executor().call(alice, 'sandbox.unlock', { name: 'p9m-vm', role: 'user' })).rejects.toThrow(LockedError)
-    await expect(executor().call(alice, 'sandbox.lock', { name: 'p9m-vm', by: 'alice', role: 'user' })).rejects.toThrow(LockedError)
+    await expect(executor().call(alice, 'sandbox.unlock', { name: 'p9m-vm' })).rejects.toThrow(LockedError)
+    await expect(executor().call(alice, 'sandbox.lock', { name: 'p9m-vm' })).rejects.toThrow(LockedError)
     expect(lockOf('p9m-vm')).toMatchObject({ by: 'admin', role: 'admin' })
     expect(migrateEgressOf).not.toHaveBeenCalled()
+  })
+  it('with an access token neither is done: 403; with a session, by the session\'s sub', async () => {
+    fs.writeFileSync(path.join(dir, 'docker-compose.yml'), 'services:\n  sandbox:\n    labels:\n      p9m.owner: "alice"\n')
+    forgetSandboxDir('p9m-vm')
+    const exec = checked(createInProcessExecutor())
+    const tokens = [{ sub: 'alice', role: 'user', via: 'token', tokenId: 't1' }, { sub: 'admin', role: 'admin', via: 'admin-token' }] as const
+    for (const t of tokens) await expect(exec.call(t, 'sandbox.lock', { name: 'p9m-vm' })).rejects.toMatchObject({ status: 403, rule: 'only from a browser session: sandbox.lock' })
+    expect(await exec.call(alice, 'sandbox.lock', { name: 'p9m-vm' })).toMatchObject({ by: 'alice', role: 'user' })
+    for (const t of tokens) await expect(exec.call(t, 'sandbox.unlock', { name: 'p9m-vm' })).rejects.toMatchObject({ status: 403 })
+    expect(lockOf('p9m-vm')).toMatchObject({ by: 'alice' })
+    // Who did it is not the web's to say
+    await expect(exec.call(alice, 'sandbox.unlock', { name: 'p9m-vm', role: 'admin' } as never)).rejects.toMatchObject({ status: 400 })
+    await exec.call(alice, 'sandbox.unlock', { name: 'p9m-vm' })
+    expect(lockOf('p9m-vm')).toBeNull()
   })
   it('unlocked, the web answers once a round of the watch that began meanwhile has ended', async () => {
     setLock('p9m-vm', 'alice', 'user')

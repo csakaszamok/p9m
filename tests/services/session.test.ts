@@ -3,7 +3,10 @@ import { describe, it, expect, vi } from 'vitest'
 vi.stubEnv('SESSION_SECRET', 'test-secret')
 vi.stubEnv('PUBLIC_URL', 'http://p9m.lvh.me')
 
-import { createSession, readSession, signValue, verifyValue, getCookie, cookieHeader, publicUrl, SESSION_MAX_AGE, idleTimeout, idleLeft, touchedSessionCookie, setsSessionCookie } from '../../services/session'
+import { createSession, signValue, verifyValue, idleTimeout, idleLeft, renewedSession } from '../../services/session'
+import { getCookie, cookieHeader, SESSION_MAX_AGE, setsSessionCookie } from '../../services/cookies'
+import { publicUrl } from '../../services/publicUrl'
+import { readSession } from '../helpers/readSession'
 
 describe('signed out for doing nothing (SESSION_IDLE_TIMEOUT)', () => {
   const now = Date.UTC(2026, 9, 26, 12)
@@ -17,19 +20,18 @@ describe('signed out for doing nothing (SESSION_IDLE_TIMEOUT)', () => {
   })
 
   it('a session ends 30 minutes after its user last did something; doing something starts the time again', () => {
+    const env = { SESSION_SECRET: 'test-secret' }
     const v = createSession('alice@example.com', 'user', now)
     expect(readSession(v, now + 29 * MIN, {})).not.toBeNull()
     expect(idleLeft(readSession(v, now + 29 * MIN, {})!, now + 29 * MIN, {})).toBe(60)
     expect(readSession(v, now + 30 * MIN, {})).toBeNull()
     // Active at minute 20: good until minute 50, still ending after 7 days at the latest
-    const touched = touchedSessionCookie(v, now + 20 * MIN, {})!
-    expect(touched).toMatch(/^p9m_session=[^;]+; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+/)
-    const renewed = touched.split(';')[0].slice('p9m_session='.length)
+    const renewed = renewedSession(v, now + 20 * MIN, env)!
     expect(readSession(renewed, now + 49 * MIN, {})).not.toBeNull()
     expect(readSession(renewed, now + 50 * MIN, {})).toBeNull()
     expect(readSession(renewed, now + 49 * MIN, {})!.exp).toBe(now / 1000 + SESSION_MAX_AGE)
     // An ended session cannot be renewed
-    expect(touchedSessionCookie(v, now + 31 * MIN, {})).toBeNull()
+    expect(renewedSession(v, now + 31 * MIN, env)).toBeNull()
   })
 
   it('a session made before this (no seen): as if last active when it was made', () => {

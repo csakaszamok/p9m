@@ -1,5 +1,7 @@
 // docker-compose.yml's one-shot p9m-executor-data: before p9m-executor starts, copies the executor's five files from
 // data/ (read-only at LEGACY_DATA_DIR) into data/executor. The executor itself never mounts data/: it is the web's.
+// First: with an old docker-compose.yml it stops here, before a file is touched
+import '../login/requiredOnce'
 import { moveExecutorData } from './data'
 
 try {

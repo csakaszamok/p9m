@@ -11,7 +11,7 @@ process.env.HUB_NAMES_FILE = path.join(tmp, 'hub-names.json')
 vi.mock('../../../services/oidc', async orig => ({ ...(await orig<object>()), finishLogin: vi.fn() }))
 
 const { tempAuditLog } = await import('../../helpers/auditLog')
-const { adminSignIn, LoginLimiter, FREE_FAILURES } = await import('../../../services/loginGuard')
+const { adminSignInEvent } = await import('../../../services/loginEvents')
 const { finishLogin, LoginError } = await import('../../../services/oidc')
 const callback = (await import('../../../routes/auth/callback/GET')).default
 const { OTHER_ACTIONS, ACTIONS } = await import('../../../services/audit/actions')
@@ -25,77 +25,48 @@ beforeEach(() => {
 })
 afterEach(() => { log.close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
-const ok = vi.fn(async () => true)
-const wrong = vi.fn(async () => false)
+const ok = { ok: true, cookie: 'the-cookie' } as const
+const no = (why: 'off' | 'throttled' | 'bad password' | 'unknown user') => ({ ok: false, why, ...(why === 'throttled' ? { waitMs: 61_000 } : {}) }) as const
 
-describe('login.admin (adminSignIn)', () => {
-  beforeEach(() => {
-    vi.stubEnv('ADMIN_LOGIN', 'on')
-    vi.stubEnv('ADMIN_USER', 'admin')
-    vi.stubEnv('ADMIN_PASSWORD', 'pw')
-  })
+describe('login.admin (adminSignInEvent)', () => {
+  beforeEach(() => { vi.stubEnv('ADMIN_USER', 'admin') })
 
   it('ok: the admin, as everything the admin does afterwards; via session, the address', async () => {
     vi.stubEnv('ADMIN_USER', 'root')
-    expect(await adminSignIn('203.0.113.9', 'root', 'the-password', ok, new LoginLimiter())).toBeNull()
+    expect(adminSignInEvent('203.0.113.9', 'root', ok)).toBeNull()
     const [ev] = await log.events()
     expect(ev).toMatchObject({ action: 'login.admin', outcome: 'ok', channel: 'api', actor: { sub: 'admin', role: 'admin', via: 'session' }, ip: '203.0.113.9' })
     expect(ev.detail).toBeUndefined()
-    expect(await log.text()).not.toContain('root')
+    expect(await log.text()).not.toMatch(/root|the-cookie/)
   })
 
-  it('a wrong password for the admin: the admin without a role, denied, bad password; the password typed is nowhere', async () => {
-    await adminSignIn('203.0.113.9', 'admin', 'hunter2-secret', wrong, new LoginLimiter())
-    const [ev] = await log.events()
-    expect(ev).toMatchObject({ action: 'login.admin', outcome: 'denied', actor: { sub: 'admin', via: 'session' }, detail: { why: 'bad password' } })
-    expect(ev.actor.role).toBeUndefined()
-    expect(await log.text()).not.toContain('hunter2-secret')
+  it('refused with ADMIN_USER: the admin without a role, denied, and why', async () => {
+    expect((['bad password', 'throttled', 'off'] as const).map(why => adminSignInEvent('203.0.113.9', 'admin', no(why))))
+      .toEqual(['Invalid username or password', 'Too many failed sign-ins: try again in 2 minutes', 'Administrator sign-in is turned off'])
+    const evs = await log.events()
+    expect(evs.map(e => [e.action, e.outcome, e.actor, e.detail?.why])).toEqual(['bad password', 'throttled', 'off'].map(why => ['login.admin', 'denied', { sub: 'admin', via: 'session' }, why]))
   })
 
-  it('any other user name: anonymous, unknown user; what was typed is written nowhere, the console line neither', async () => {
+  it('any other user name: anonymous; what was typed is written nowhere, the console line neither', async () => {
     const out = vi.spyOn(console, 'log').mockImplementation(() => {})
-    await adminSignIn('203.0.113.9', 'hunter2-typed-in-the-user-field', 'x', wrong, new LoginLimiter())
-    await adminSignIn('203.0.113.9', 'alice@corp.example', 'x', wrong, new LoginLimiter())
-    await adminSignIn('203.0.113.9', 'system', 'x', wrong, new LoginLimiter())
+    const typed = ['hunter2-typed-in-the-user-field', 'alice@corp.example', 'p9m_SECRETTOKEN', '']
+    for (const user of typed) for (const why of ['unknown user', 'throttled', 'off'] as const) adminSignInEvent('203.0.113.9', user, no(why))
     const evs = await log.events()
-    expect(evs.map(e => [e.outcome, e.actor, e.detail?.why])).toEqual([
-      ['denied', { sub: 'anonymous' }, 'unknown user'],
-      ['denied', { sub: 'anonymous' }, 'unknown user'],
-      ['denied', { sub: 'anonymous' }, 'unknown user'],
-    ])
-    const text = await log.text()
-    for (const typed of ['hunter2-typed', 'alice@corp', '"system"']) expect(text).not.toContain(typed)
-    expect(JSON.stringify(out.mock.calls)).not.toContain('hunter2-typed')
-  })
-
-  it('throttled, and off: denied with why', async () => {
-    const l = new LoginLimiter()
-    for (let i = 0; i < FREE_FAILURES; i++) await adminSignIn('1.1.1.1', 'admin', 'guess', wrong, l)
-    await adminSignIn('1.1.1.1', 'admin', 'pw', ok, l)
-    vi.stubEnv('ADMIN_LOGIN', 'off')
-    await adminSignIn('1.1.1.1', 'admin', 'pw', ok, l)
-    const evs = await log.events()
-    expect(evs.map(e => e.detail?.why)).toEqual([...Array(FREE_FAILURES).fill('bad password'), 'throttled', 'off'])
-    expect(evs.every(e => e.actor.sub === 'admin')).toBe(true)
-    expect(evs.every(e => e.outcome === 'denied')).toBe(true)
-  })
-
-  it('a user name that is a p9m token is never recorded: anonymous', async () => {
-    await adminSignIn('1.1.1.1', 'p9m_SECRETTOKEN', 'pw', wrong, new LoginLimiter())
-    const [ev] = await log.events()
-    expect(ev).toMatchObject({ action: 'login.admin', outcome: 'denied', actor: { sub: 'anonymous' } })
-    expect(await log.text()).not.toContain('p9m_SECRETTOKEN')
+    expect(evs).toHaveLength(12)
+    for (const e of evs) expect([e.outcome, e.actor]).toEqual(['denied', { sub: 'anonymous' }])
+    const text = await log.text() + JSON.stringify(out.mock.calls)
+    for (const t of ['hunter2-typed', 'alice@corp', 'p9m_SECRETTOKEN']) expect(text).not.toContain(t)
   })
 
   it('the channel is the request\'s', async () => {
-    await runWithAuditContext({ ip: '198.51.100.1', channel: 'mcp' }, () => adminSignIn('1.1.1.1', 'admin', 'pw', wrong, new LoginLimiter()))
+    await runWithAuditContext({ ip: '198.51.100.1', channel: 'mcp' }, () => adminSignInEvent('1.1.1.1', 'admin', no('bad password')))
     const [ev] = await log.events()
     expect(ev.channel).toBe('mcp')
   })
 
   it('refused sign-ins are limited per address, the first one written at once; sign-ins that work never are', async () => {
-    for (let i = 0; i < 35; i++) await adminSignIn('203.0.113.50', 'admin', 'guess', wrong, new LoginLimiter())
-    for (let i = 0; i < 35; i++) await adminSignIn('203.0.113.51', 'admin', 'pw', ok, new LoginLimiter())
+    for (let i = 0; i < 35; i++) adminSignInEvent('203.0.113.50', 'admin', no('bad password'))
+    for (let i = 0; i < 35; i++) adminSignInEvent('203.0.113.51', 'admin', ok)
     const evs = await log.events()
     expect(evs.filter(e => e.outcome === 'denied')).toHaveLength(30)
     expect(evs.filter(e => e.outcome === 'ok')).toHaveLength(35)
@@ -103,6 +74,7 @@ describe('login.admin (adminSignIn)', () => {
 })
 
 describe('login.oidc (the OIDC callback)', () => {
+  beforeEach(() => { for (const k of ['OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET']) vi.stubEnv(k, 'http://idp.test') })
   const req = () => new Request('http://p9m.test/auth/callback?code=c0de-secret&state=s', { headers: { 'x-p9m-client-ip': '203.0.113.5' } })
 
   it('ok: the e-mail is the actor', async () => {

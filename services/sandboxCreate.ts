@@ -6,19 +6,22 @@ import { normalizeIdleTimeout, normalizeDeepSleepAfter, sleepLimitError } from '
 import type { Principal } from './principal'
 import { listTemplates, loadTemplate } from './templateLoader'
 import { listRuntimes } from './runtimeLoader'
-import { parsePublicKey } from './sshKeys'
+import { parsePublicKey } from './sshKeyFormat'
 import { checkLimits, resourceDefaults, clampToHost } from './resources'
+import { systemCaller } from './executor'
 import { hostInfo } from './hostInfo'
 import { memoryTooSmall } from './capacity'
 import { recordSandboxCreated } from './userStats'
 import { isAdminOwner, signInAllowed } from './allowlist'
 import { defaultTemplateName } from './defaultTemplate'
-import { addCreatedSandbox } from './tokens'
-import { fullSandboxName } from './ui/activatePage'
+import { throwSignIn } from './login/asCaller'
+import { CREATOR_MAX } from './login/seal'
 
 /** POST /sandboxes for this principal and body; /activate creates a new sandbox for Claude Code through it too.
  * restoreJob: a restore as new's (services/restoreAsNew.ts), never from a request's body */
 export async function createSandboxRequest(p: Principal, body: Record<string, unknown>, { restoreJob }: { restoreJob?: string } = {}): Promise<Response> {
+  // A restore goes on when whoever asked for it signed out: only facts of the host are asked for here
+  const asks = restoreJob === undefined ? p : systemCaller('summary')
   const { name, runtime, template, ssh_keys, cpus, memory, create_inner_stack, idle_timeout, deep_sleep_after } = body as { name?: string; runtime?: unknown; template?: unknown; ssh_keys?: unknown; cpus?: unknown; memory?: unknown; create_inner_stack?: boolean; idle_timeout?: unknown; deep_sleep_after?: unknown }
 
   // The admin can make one for someone else (a copy of their sandbox, scripts/clone-sandbox.mjs); it counts as the admin's create
@@ -32,6 +35,9 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
 
   // The desktop app's token makes sandboxes with generated names only
   if (p.creator && name !== undefined && name !== null) return Response.json({ error: 'this token makes sandboxes with generated names: leave out name' }, { status: 400 })
+
+  // It could not reach one more, so none is made
+  if (p.creator && p.creator.length >= CREATOR_MAX) return Response.json({ error: `this token's list of sandboxes is full (${CREATOR_MAX}): delete one first` }, { status: 409 })
 
   // No name (omitted or null): one is generated right before the create
   const given = name === undefined || name === null ? undefined : name
@@ -74,7 +80,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
     return Response.json({ error: 'template must be a string' }, { status: 400 })
   }
   // The defaults are checked too: a stale DEFAULT_TEMPLATE (e.g. the removed dind-standard) is a 400, not a 500
-  const runtimeName = runtime ?? (await hostInfo(p, ['defaultRuntime'])).defaultRuntime
+  const runtimeName = runtime ?? (await hostInfo(asks, ['defaultRuntime'])).defaultRuntime
   const templateName = template ?? defaultTemplateName()
   if (!listRuntimes().some(r => r.name === runtimeName)) {
     return Response.json({ error: 'Unknown runtime' }, { status: 400 })
@@ -83,7 +89,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
     const why = runtime === undefined ? `the default runtime (${runtimeName}) is not allowed on this server` : `${runtimeName} is not allowed on this server`
     return Response.json({ error: `${why} (ALLOWED_RUNTIMES): pick one of GET /runtimes` }, { status: 400 })
   }
-  const missing = (await hostInfo(p, ['runtimeMissing'], runtimeName)).runtimeMissing
+  const missing = (await hostInfo(asks, ['runtimeMissing'], runtimeName)).runtimeMissing
   if (missing) return Response.json({ error: missing }, { status: 400 })
   if (!listTemplates().some(t => t.name === templateName)) {
     return Response.json({ error: 'Unknown template' }, { status: 400 })
@@ -110,7 +116,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
 
   // Users up to SANDBOX_MAX_*, the admin up to the host; what is not given gets the default
   const def = resourceDefaults()
-  const host = (await hostInfo(p, ['resources'])).resources
+  const host = (await hostInfo(asks, ['resources'])).resources
   const lim = checkLimits({ cpus, memory }, p.role, { ceiling: def.ceiling, host })
   if (!lim.ok) return Response.json({ error: lim.error }, { status: lim.status })
   const base = clampToHost(def.limits, host)
@@ -135,10 +141,6 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
       try {
         const result = await sandboxService.createSandbox(p, { rawName: chosen, innerStack, idleTimeout: idle, deepSleepAfter: deep, owner, template: templateName, runtime: runtimeName, sshKeys, limits, ...(restoreJob ? { restoreJob } : {}) })
         recordSandboxCreated(owner)
-        // A creator token keeps what it made: that list is all it reaches
-        if (p.creator && p.tokenId) {
-          try { addCreatedSandbox(p.tokenId, fullSandboxName(result.name)) } catch (e) { console.error('[POST /sandboxes] token list not updated:', e instanceof Error ? e.message : e) }
-        }
         return Response.json(result, { status: 201 })
       } catch (err) {
         const msg = err instanceof Error ? err.message : ''
@@ -147,6 +149,8 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
       }
     }
   } catch (err) {
+    // Before anything was made: a 503 or a 401 (webAnswer.ts)
+    throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'Unknown error'
     console.error('[POST /sandboxes] error:', err instanceof Error ? err.stack : err)
     if (msg.includes('already exists') || msg.includes('conflicts with an existing sandbox') || msg.includes("would take Purgatorium's own address") || (err as { code?: unknown } | null)?.code === 'CLEANING_UP') return Response.json({ error: msg }, { status: 409 })

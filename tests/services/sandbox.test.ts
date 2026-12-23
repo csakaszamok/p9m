@@ -52,7 +52,6 @@ vi.mock('../../services/appLinks', async orig => {
 })
 vi.mock('../../services/appNames', async orig => ({ ...(await orig<typeof import('../../services/appNames')>()), allGrants: vi.fn(() => []) }))
 vi.mock('../../services/executor/sshKeys', () => ({ writeAuthorizedKeys: vi.fn(() => 0), createGeneratedKey: vi.fn(() => '-----BEGIN OPENSSH PRIVATE KEY-----\nx\n') }))
-vi.mock('../../services/sshKeys', () => ({ sshKeysOf: vi.fn(() => []) }))
 // volumeExcludes and holdsDiskFile as they are: what an archive leaves out is part of what these tests check
 vi.mock('../../services/project', async (orig) => ({
   volumeExcludes: (await orig<typeof import('../../services/project')>()).volumeExcludes,
@@ -70,7 +69,10 @@ const BASE = vi.hoisted(() => ({ ref: 'ghcr.io/csakaszamok/foxglove@sha256:' + '
 vi.mock('../../services/executor/systemBase', async orig => ({ ...(await orig<typeof import('../../services/executor/systemBase')>()), ensureBase: vi.fn(async () => BASE), prepareUppers: vi.fn(), cleanUnusedBases: vi.fn(() => []) }))
 vi.mock('../../services/sandboxFs', async orig => ({ ...(await orig<typeof import('../../services/sandboxFs')>()), copySandboxDir: vi.fn(), copySandboxFiles: vi.fn() }))
 // Sandbox directories on the mocked fs: /opt/sandboxes/admin; new sandboxes are written to /opt/sandboxes/<owner>/<name>
-vi.mock('../../services/sandboxPaths', async orig => (await import('../helpers/flatSandboxPaths')).flatSandboxPaths(orig))
+vi.mock('../../services/sandboxPaths', async orig => {
+  const flat = await (await import('../helpers/flatSandboxPaths')).flatSandboxPaths(orig) as typeof import('../../services/sandboxPaths')
+  return { ...flat, ownerOfSandbox: vi.fn(flat.ownerOfSandbox) }
+})
 
 // Its removals file in memory: readFileSync is faked here. The web's event worker runs (a delete waits for its forget)
 vi.mock('../../services/executor/removals', async orig => (await import('../helpers/memoryRemovals')).memoryRemovals(orig))
@@ -120,7 +122,6 @@ vi.mock('../../services/egress/settings', async orig => ({ ...(await orig<typeof
 vi.mock('../../services/egress/seen', () => ({ forget: vi.fn() }))
 vi.mock('../../services/egress/beforeStart', () => ({ envoyBeforeStart: vi.fn(async () => {}) }))
 
-vi.mock('../../services/tokens', () => ({ forgetSandbox: vi.fn() }))
 vi.mock('../../services/sleptByHand', () => ({ markSleptByHand: vi.fn() }))
 // Its backups: whether one runs, and what there is (tests/services/backup)
 vi.mock('../../services/backup/run', () => ({ cancelBackup: vi.fn(async () => {}) }))
@@ -130,7 +131,6 @@ vi.mock('../../services/backup/stateWrite', () => ({ recordDeleted: vi.fn() }))
 import { cancelBackup } from '../../services/backup/run'
 import { backupState } from '../../services/backup/state'
 import { recordDeleted } from '../../services/backup/stateWrite'
-import { forgetSandbox } from '../../services/tokens'
 import { sandboxService } from '../../services/sandbox'
 import { sandboxOps, daemonJson, COREFILE, GATEWAY_COREFILE } from '../../services/executor/sandboxOps'
 import { diskDefault } from '../../services/diskUsage'
@@ -139,6 +139,7 @@ import { isRemoving } from '../../services/removing'
 const realFs = await vi.importActual<typeof import('fs')>('fs')
 import { listManagedContainers, dockerSubnets } from '../../services/docker'
 import { primeSablierSession, cancelSablierPrime, sablierStopDone } from '../../services/wake'
+import { ownerOfSandbox } from '../../services/sandboxPaths'
 import { writeAuthorizedKeys } from '../../services/executor/sshKeys'
 import { allGrants } from '../../services/appNames'
 import { composeUp, composeUpInner, composeDown, composeStart, composeStop } from '../../services/compose'
@@ -154,12 +155,27 @@ import { settings as egressSettings } from '../../services/egress/settings'
 import { forget as forgetSeen } from '../../services/egress/seen'
 import { withoutGateway, type ComposeDoc } from '../../services/egress/compose'
 import { announced } from '../helpers/executorEvents'
+import { newKeyPair, signKeys } from '../../services/login/seal'
+import { proofCheck, useProofs } from '../../services/executor/proof'
+import { setLoginForTests } from '../../services/login/index'
 import { startExecutorEvents, type EventWorker } from '../../services/executorEvents'
 
 // The web's event worker, as in the server: what it does after the executor's work happens here too
 let worker: EventWorker
 beforeAll(() => { worker = startExecutorEvents(undefined, { retryMs: 10 }) })
 afterAll(async () => { await worker.stop() })
+
+// The login service: the files it reads are faked here. ownerLines: the owner's SSH keys
+const ownerLines = vi.fn((): string[] => [])
+const forgetSandbox = vi.fn((_name: string) => {})
+const { privateKey, publicPem } = newKeyPair()
+beforeEach(() => {
+  useProofs(proofCheck({ keyFile: '(this test)', stat: () => 'one', read: () => publicPem }))
+  setLoginForTests({
+    proveNow: () => ({ signedIn: false }),
+    call: (async (op: string, a: { owner?: string; sandbox?: string }) => op === 'tokens.forget' ? forgetSandbox(a.sandbox!) : op === 'sshKeys.signed' ? signKeys(a.owner!, ownerLines(), privateKey) : op === 'prove' ? { signedIn: false } : null) as never,
+  })
+})
 
 describe('sandbox service', () => {
   beforeEach(() => {
@@ -937,18 +953,19 @@ describe('sandbox service', () => {
   }, 60000)
 
   it('refuses to create with an unreadable SSH key store before writing anything for the sandbox', async () => {
-    const { sshKeysOf } = await import('../../services/sshKeys')
-    vi.mocked(sshKeysOf).mockImplementationOnce(() => { throw new SyntaxError('Unexpected token n in JSON') })
+    ownerLines.mockImplementationOnce(() => { throw new SyntaxError('Unexpected token n in JSON') })
     vi.mocked(fs.writeFileSync).mockClear(); vi.mocked(fs.mkdirSync).mockClear()
-    await expect(createSandbox('ssh3', false)).rejects.toThrow('SSH key store unreadable')
+    // Where the login service keeps it is not the web's to say
+    await expect(createSandbox('ssh3', false)).rejects.toThrow(/^SSH key store unreadable: /)
     const touched = [...vi.mocked(fs.writeFileSync).mock.calls, ...vi.mocked(fs.mkdirSync).mock.calls].map(c => String(c[0]))
     expect(touched.filter(p => p.includes('p9m-ssh3'))).toEqual([])
   }, 60000)
 
   it('a key of the owner added or taken away while it is being made: its keys are written again', async () => {
-    const { sshKeysOf } = await import('../../services/sshKeys')
     vi.mocked(writeAuthorizedKeys).mockClear()
-    vi.mocked(sshKeysOf).mockReturnValueOnce([{ line: 'ssh-ed25519 AAAA', name: 'stolen' }])
+    ownerLines.mockReturnValueOnce(['ssh-ed25519 AAAA stolen'])
+    // Whose keys may go in is read from its compose file, which this file's fs does not keep
+    vi.mocked(ownerOfSandbox).mockReturnValueOnce('admin')
     await createSandbox('ssh4', false)
     expect(vi.mocked(writeAuthorizedKeys).mock.calls).toEqual([['p9m-ssh4', ['ssh-ed25519 AAAA stolen']], ['p9m-ssh4', []]])
   }, 60000)

@@ -27,7 +27,7 @@ describe('checkTerminalUpgrade', () => {
     expect(r).toMatchObject({ ok: true, name: 'p9m-a1', sub: 'admin' })
     if (r.ok) r.release()
     const own = await checkTerminalUpgrade('/sandboxes/p9m-a1/terminal?container=claude', h({ cookie: cookie('alice@example.com') }))
-    expect(own).toMatchObject({ ok: true, name: 'p9m-a1', container: 'claude', sub: 'alice@example.com' })
+    expect(own).toMatchObject({ ok: true, name: 'p9m-a1', container: 'claude', sub: 'alice@example.com', by: { sub: 'alice@example.com', role: 'user', via: 'session' } })
     if (own.ok) own.release()
     expect(await checkTerminalUpgrade('/sandboxes/p9m-b1/terminal', h({ cookie: cookie('alice@example.com') }))).toMatchObject({ ok: false, status: 404 })
     expect(await checkTerminalUpgrade('/sandboxes/p9m-zz/terminal', h({ cookie: admin }))).toMatchObject({ ok: false, status: 404 })

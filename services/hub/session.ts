@@ -1,26 +1,13 @@
-import { signValue, verifyValue, getCookie, cookieName, SESSION_MAX_AGE } from '../session'
-import { hubAllowed } from '../allowlist'
+import { getCookie, cookieName, HUB_COOKIE, SESSION_MAX_AGE } from '../cookies'
+import { login } from '../login/index'
+import { CallRefused, type LoginOps } from '../login/ops'
+import type { HubSession } from '../session'
 import { hubUrl } from './config'
 import { signedOutAt } from '../appAccess/signouts'
 
 /** The Hub's own sign-in: host-only to the Hub host, so Purgatorium's session never reaches it (nor the reverse). */
-export const HUB_COOKIE = 'p9m_hub'
-export const HUB_OIDC_COOKIE = 'p9m_hub_oidc'
-/** iat: when it was issued (ms), to compare with a sign-out; one from before 0.21.8 counts as issued SESSION_MAX_AGE before exp */
-export interface HubSession { sub: string; name: string | null; exp: number; iat: number }
-
-export function createHubSession(sub: string, name: string | null, now = Date.now()): string {
-  return signValue({ hub: true, sub, name, iat: now, exp: Math.floor(now / 1000) + SESSION_MAX_AGE })
-}
-
-export function readHubSession(value: string | undefined, now = Date.now()): HubSession | null {
-  const s = verifyValue<HubSession & { hub?: boolean }>(value)
-  // hub: true keeps a Purgatorium session value from being replayed here
-  if (!s || s.hub !== true || typeof s.sub !== 'string' || !s.sub || typeof s.exp !== 'number') return null
-  if (s.exp <= Math.floor(now / 1000)) return null
-  const iat = typeof s.iat === 'number' && Number.isFinite(s.iat) ? s.iat : (s.exp - SESSION_MAX_AGE) * 1000
-  return { sub: s.sub, name: typeof s.name === 'string' ? s.name : null, exp: s.exp, iat }
-}
+export { HUB_COOKIE, HUB_OIDC_COOKIE } from '../cookies'
+export type { HubSession } from '../session'
 
 export function hubCookieHeader(name: string, value: string, maxAgeSec: number): string {
   const secure = hubUrl().startsWith('https://')
@@ -28,13 +15,22 @@ export function hubCookieHeader(name: string, value: string, maxAgeSec: number):
 }
 
 /**
- * The signed-in Hub user, re-checked against the lists on every request (taken off a list: out at once). Signed in
- * before that person last signed out (of the Hub or of Purgatorium, on any device): over.
+ * The signed-in Hub user, as the login service says at every request: taken off a list, or signed out since (of the Hub
+ * or of Purgatorium, on any device), it is nobody. The web's own dates count too: a sign-out from before 0.26 is only
+ * there. at: when it was asked (ms). Throws LoginDownError.
  */
-export function hubViewer(req: Request): HubSession | null {
-  const s = readHubSession(getCookie(req, HUB_COOKIE))
+export async function hubViewer(req: Request): Promise<(HubSession & { at: number }) | null> {
+  const cookie = getCookie(req, HUB_COOKIE)
+  if (!cookie) return null
+  const at = Date.now()
+  let s: LoginOps['hub.session']['out']
+  try { s = await login().call('hub.session', { cookie }) } catch (err) {
+    // Too long to be one of ours
+    if (err instanceof CallRefused) return null
+    throw err
+  }
   if (!s) return null
   const out = signedOutAt(s.sub)
   if (out !== null && s.iat < out) return null
-  return s.sub === 'admin' || hubAllowed(s.sub) ? s : null
+  return { ...s, exp: Math.floor(s.iat / 1000) + SESSION_MAX_AGE, at }
 }

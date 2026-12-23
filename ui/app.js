@@ -171,6 +171,12 @@ async function loadOverview() {
 function initOverview() {
   redraw = renderOverview
   loadOverview()
+  // Above the Users table: everyone's sessions end, this one too, so on to the sign-in page
+  $('[data-overview]').addEventListener('click', async e => {
+    const b = e.target.closest('[data-sign-out-all]'); if (!b) return
+    if (!await confirmDialog('Everyone is signed out of Purgatorium, the Hub and the apps, you too. Access tokens keep working: revoke those under Access tokens. Terminals already open stay open until they are closed.', 'Sign everyone out')) return
+    try { await api('/users/sign-out-all', { method: 'POST' }); location.href = '/login' } catch (err) { if (err.message !== 'signed out') alert(err.message) }
+  })
   // Users table: forget a row (asked first; the account and its sandboxes stay)
   $('[data-overview]').addEventListener('click', async e => {
     const b = e.target.closest('[data-user-delete]'); if (!b) return

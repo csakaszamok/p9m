@@ -10,10 +10,10 @@ import type { Cursor } from './executor/journal'
 import type { Executor } from './executor/ops'
 import { forgetLastSeen } from './lastSeen'
 import { lockWatch } from './lockWatch'
+import { login } from './login/index'
 import { forgetSandboxDir } from './sandboxPaths'
 import { forgetRunPrime, primeRun, removeDynamicConfig } from './sleepSession'
 import { holdQuietEnded, quietForHold, quietHolds } from './wake'
-import { forgetSandbox } from './tokens'
 import { forgetWakeTimes } from './wakeTimes'
 
 /**
@@ -58,12 +58,12 @@ const forgottenWaiters = new Map<string, Set<() => void>>()
 /** When the web last finished forgetting a removal of each name */
 const forgottenAt = new Map<string, number>()
 
-/** Resolves once the web has forgotten a removal of the name finished since `since` (forgetClock(): its sandbox.removed
- * applied and acknowledged), or after ms */
 /** The time waitForgotten compares: finer than a millisecond, so an earlier forget of the name never counts for a later
  * delete begun in the same millisecond */
 export const forgetClock = (): number => performance.timeOrigin + performance.now()
 
+/** Resolves once the web has forgotten a removal of the name finished since `since` (forgetClock(): its sandbox.removed
+ * applied and acknowledged), or after ms */
 export function waitForgotten(name: string, since: number, ms: number): Promise<void> {
   if ((forgottenAt.get(name) ?? -1) >= since) return Promise.resolve()
   return new Promise(resolve => {
@@ -102,8 +102,8 @@ async function forgetRemoved(name: string, incarnation: string, deletionId: stri
     forgetWakeTimes(name)
     // A hold it had never ends with an event now
     holdQuietEnded(name)
-    // A creator token's list lets go of it
-    forgetSandbox(name)
+    // A creator token's list lets go of it: until the login service has done it, the name is not free for another
+    await login().call('tokens.forget', { sandbox: name })
     current.delete(name)
     // Whose it was: a new one's folder can be the same one, also another user's (ownerDirName)
     forgetSandboxDir(name)

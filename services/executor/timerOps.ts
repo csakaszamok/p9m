@@ -52,17 +52,23 @@ export function longStopped(states: { name: string; state: { running: boolean; f
 /** The containers beside the sandbox that sleep and wake with it; one it does not have is missing, and not counted. */
 export const companionsOf = (name: string): string[] => [`${name}-frps`, `${name}-socat`, `${name}-egress`]
 
-/** Starts the sandbox's stopped containers when some beside it have been stopped for long; which they were. */
+/**
+ * Starts the sandbox's stopped containers when some beside it have been stopped for long; which they were. Only of one
+ * that runs: this start starts the whole project, and one that sleeps wakes within its owner's limits (sandbox.start).
+ */
 export async function restartCompanionsOnce(name: string): Promise<{ stopped: string[] }> {
   const dir = sandboxDir(name)
   // Held (a backup, a restore) or on its way out: stopped on purpose
   const onPurpose = () => holdOf(name) !== null || isRemoving(name)
-  if (!dir || onPurpose()) return { stopped: [] }
+  const runs = async () => (await containerRunState(name))?.running === true
+  if (!dir || onPurpose() || !await runs()) return { stopped: [] }
   const stopped = longStopped(await Promise.all(companionsOf(name).map(async n => ({ name: n, state: await containerRunState(n) }))), Date.now())
   if (!stopped.length || onPurpose()) return { stopped: [] }
-  markWoken(name)
   // A stopped gateway among them starts with its Envoy file as the rules say now
   await envoyBeforeStart(name)
+  // Asked again, last: it may have been put to sleep meanwhile
+  if (!await runs() || onPurpose()) return { stopped: [] }
+  markWoken(name)
   await composeStart(`${dir}/docker-compose.yml`)
   return { stopped }
 }

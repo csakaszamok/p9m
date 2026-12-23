@@ -4,13 +4,12 @@ import { CERTS_COPY, pairProblem, tlsFiles, tlsPair, type TlsPair } from './tlsC
 import { inside, openFolder, WEB_GID, WEB_UID } from './webUser'
 
 /**
- * The web's own files belong to the user it runs as (WEB_USER). docker-compose.yml's one-shot p9m-web-data runs this as
- * root before every start of the web (webDataRun.ts), so an upgrade, a changed WEB_USER and a way back need no step by
+ * The web's own files belong to the user it runs as (webUser.ts). docker-compose.yml's one-shot p9m-web-data runs this as
+ * root before every start of the web (webDataRun.ts), so an upgrade from a release whose web was root needs no step by
  * hand. The web may be running meanwhile, and writes these folders: no path is walked twice, no link is followed
  * (folders are held open, names taken inside them). Standard library only.
  */
 
-type User = { uid: number; gid: number }
 type Log = (s: string) => void
 const say: Log = s => console.log(s)
 const linux = process.platform === 'linux'
@@ -22,16 +21,14 @@ const MAX_DEPTH = 32
 
 /**
  * data/ (never data/executor or data/login), dynamic/ and the p9m_web volume belong to that user: only what does not yet is changed.
- * For 0:0 that is what the web wrote as 10001 and nothing else: root writes any file, and an admin's own keep their
- * owner. failed: the places whose owner could not be changed, or stayed as it was (some Docker Desktop folders); said
+ * failed: the places whose owner could not be changed, or stayed as it was (some Docker Desktop folders); said
  * with what to do, never thrown: the web tries for itself whether it can write (unusable).
  */
-export function giveWebItsFiles(o: { roots: string[]; skip: string[]; user: User; log?: Log; chown?: (p: string, uid: number, gid: number) => void }): { changed: number; failed: string[] } {
+export function giveWebItsFiles(o: { roots: string[]; skip: string[]; log?: Log; chown?: (p: string, uid: number, gid: number) => void }): { changed: number; failed: string[] } {
   const log = o.log ?? say
   const chown = o.chown ?? fs.lchownSync
   const skip = new Set(o.skip.map(p => path.resolve(p)))
-  const { uid, gid } = o.user
-  const wrong = (st: fs.Stats) => uid === 0 ? st.uid === WEB_UID || st.gid === WEB_GID : st.uid !== uid || st.gid !== gid
+  const wrong = (st: fs.Stats) => st.uid !== WEB_UID || st.gid !== WEB_GID
   const failed: string[] = []
   let changed = 0
 
@@ -39,7 +36,7 @@ export function giveWebItsFiles(o: { roots: string[]; skip: string[]; user: User
   const give = (at: string, shown: string, st: fs.Stats): boolean => {
     if (!wrong(st)) return true
     try {
-      chown(at, uid, gid)
+      chown(at, WEB_UID, WEB_GID)
       if (!wrong(fs.lstatSync(at))) { changed++; return true }
       failed.push(shown)
     } catch (err) {
@@ -74,24 +71,26 @@ export function giveWebItsFiles(o: { roots: string[]; skip: string[]; user: User
     const n = failed.length - before
     if (n) {
       const some = failed.slice(before, before + 3).join(', ')
-      log(`[web-data] ${root}: ${n === 1 ? 'one place' : `${n} places`} could not be given to ${uid}:${gid} (${some}${n > 3 ? ', ...' : ''}). `
-        + `Purgatorium starts if it can write there all the same (Docker Desktop's folders); if its log says it cannot: chown -R ${uid}:${gid} that folder on the host, or WEB_USER=0:0 in .env, then docker compose up -d`)
+      // Theirs would be given to the web too
+      const others = o.skip.map(p => path.relative(root, p)).filter(p => p && !p.startsWith('..'))
+      const command = `find . ${others.map(p => `-path ./${p} -prune -o `).join('')}-exec chown -h ${WEB_UID}:${WEB_GID} {} +`
+      log(`[web-data] ${root}: ${n === 1 ? 'one place' : `${n} places`} could not be given to ${WEB_UID}:${WEB_GID} (${some}${n > 3 ? ', ...' : ''}). `
+        + `Purgatorium starts if it can write there all the same (Docker Desktop's folders); if its log says it cannot, in that folder on the host: ${command}, then docker compose up -d`)
     }
   }
-  if (changed) log(`[web-data] ${changed} files and folders given to ${uid}:${gid}`)
+  if (changed) log(`[web-data] ${changed} files and folders given to ${WEB_UID}:${WEB_GID}`)
   return { changed, failed }
 }
 
 /**
- * certs/ is the admin's: nothing in it is changed. A web without root gets a copy of the two files it reads there
+ * certs/ is the admin's: nothing in it is changed. The web, which is not root, gets a copy of the two files it reads there
  * (tlsPair in tlsConfig.ts), in a volume that only it and this one-shot mount, readable to its user alone. One file for
  * both, so that a key never stands beside another one's certificate; `null` in it: there was no certificate. When
  * certs/ cannot be read, an older copy stays, but not an older "none": the web must not take that for HTTPS off. Two
  * files that do not fit (the admin halfway through replacing them) do not take the place of a pair that does.
  */
-export function copyCerts(o: { certDir?: string; copy?: string; user: User; log?: Log }): void {
-  const { user: { uid, gid }, copy = CERTS_COPY, log = say } = o
-  if (uid === 0) { fs.rmSync(copy, { force: true }); return }
+export function copyCerts(o: { certDir?: string; copy?: string; log?: Log } = {}): void {
+  const { copy = CERTS_COPY, log = say } = o
   let old = ''
   try { old = fs.readFileSync(copy, 'utf8') } catch { /* none yet */ }
   const tmp = `${copy}.tmp`
@@ -104,11 +103,11 @@ export function copyCerts(o: { certDir?: string; copy?: string; user: User; log?
       if (keep) return
     }
     const text = JSON.stringify(pair)
-    fs.chownSync(path.dirname(copy), uid, gid)
+    fs.chownSync(path.dirname(copy), WEB_UID, WEB_GID)
     fs.chmodSync(path.dirname(copy), 0o700)
     fs.rmSync(tmp, { force: true })
     const fd = fs.openSync(tmp, 'wx', 0o400)
-    try { fs.writeFileSync(fd, text); fs.fchownSync(fd, uid, gid); fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
+    try { fs.writeFileSync(fd, text); fs.fchownSync(fd, WEB_UID, WEB_GID); fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
     fs.renameSync(tmp, copy)
     if (text !== old && pair && !problem) log('[web-data] certs/tls.crt and certs/tls.key copied for the web service, readable to it alone (docker compose restart p9m if it runs already)')
   } catch (err) {
@@ -126,7 +125,7 @@ function usable(copy: string): boolean {
 /** The web's own check at its start: a certificate that neither it nor its copy gives, as a sentence with what to do */
 export function certsUnreadable(certDir?: string, copy?: string): string[] {
   try { tlsPair(certDir, copy); return [] } catch (err) {
-    return [`the web service cannot read the certificate in certs/ (${err instanceof Error ? err.message : err}) and has no copy of it: docker compose up -d makes one (docker compose logs p9m-web-data says why it could not), or set WEB_USER=0:0 in .env, then docker compose up -d`]
+    return [`the web service cannot read the certificate in certs/ (${err instanceof Error ? err.message : err}) and has no copy of it: docker compose up -d makes one (docker compose logs p9m-web-data says why it could not)`]
   }
 }
 
@@ -139,7 +138,7 @@ export function unusable(o: { write: string[]; read: string[] }): string[] {
   const out: string[] = []
   const refused = (err: unknown) => ['EACCES', 'EPERM', 'EROFS'].includes((err as NodeJS.ErrnoException).code ?? '')
   const who = `${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`
-  const fix = (dir: string) => `docker compose up -d gives it what it needs (docker compose logs p9m-web-data p9m-executor says why it could not); else fix the owner or the mode of ${dir} on the host, or set WEB_USER=0:0 in .env, then docker compose up -d`
+  const fix = (dir: string) => `docker compose up -d gives it what it needs (docker compose logs p9m-web-data p9m-executor says why it could not); else fix the owner or the mode of ${dir} on the host, then docker compose up -d`
   for (const dir of o.write) {
     const probe = path.join(dir, `.web-write-${process.pid}`)
     try { fs.writeFileSync(probe, ''); fs.rmSync(probe, { force: true }) } catch (err) {

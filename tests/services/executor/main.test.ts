@@ -9,8 +9,10 @@ import { createSocketExecutor } from '../../../services/executor/client'
 import { systemCaller } from '../../../services/executor/index'
 import { socketPath, startExecutor, type Running } from '../../../services/executor/main'
 import type { Caller } from '../../../services/executor/types'
+import { testProofs } from '../../helpers/proofs'
 import { testSocket } from '../../helpers/testSocket'
 
+const { proofs, proofFor } = testProofs()
 const ADMIN: Caller = { sub: 'admin', role: 'admin', via: 'admin-token' }
 let running: Running | null = null
 afterEach(async () => { await running?.close(); running = null; useRangesStore(null); setAuditWriterForTests(null); vi.unstubAllEnvs(); vi.restoreAllMocks() })
@@ -32,9 +34,9 @@ describe("the executor's entry point", () => {
     const data = dataDir()
     fs.writeFileSync(path.join(data, 'registry-gc.json'), '{}')
     const at = testSocket()
-    running = await startExecutor({ path: at, background: false })
+    running = await startExecutor({ path: at, background: false, proofs })
     expect(fs.existsSync(path.join(data, 'executor', 'registry-gc.json'))).toBe(false)
-    const exec = createSocketExecutor({ path: at })
+    const exec = createSocketExecutor({ path: at, proofFor })
     // audit.event is the admin's; a user is refused before any handler runs
     await exec.call(ADMIN, 'audit.event', { event: { action: 'backup.restore', outcome: 'ok', channel: 'api', actor: { sub: 'admin' } } })
     await expect(exec.call({ sub: 'u@x.test', role: 'user', via: 'token' }, 'audit.event', { event: { action: 'backup.restore', outcome: 'ok', channel: 'api', actor: { sub: 'admin' } } })).rejects.toMatchObject({ status: 403 })
@@ -46,15 +48,20 @@ describe("the executor's entry point", () => {
   it('its background waits for the first egress.ready', async () => {
     dataDir()
     const at = testSocket()
-    running = await startExecutor({ path: at, background: false })
+    running = await startExecutor({ path: at, background: false, proofs })
     let ready = false
     void running.egressReady.then(() => { ready = true })
     await new Promise(r => setTimeout(r, 20))
     expect(ready).toBe(false)
-    await createSocketExecutor({ path: at }).call(systemCaller('egress'), 'egress.ready', { status: 'off' }).catch(() => {})
+    await createSocketExecutor({ path: at, proofFor }).call(systemCaller('egress'), 'egress.ready', { status: 'off' }).catch(() => {})
     await running.egressReady
     expect(ready).toBe(true)
   })
+})
+
+it("does not start without the login service's key: there is no way to do without proofs", async () => {
+  vi.stubEnv('P9M_LOGIN_KEY', '')
+  await expect(startExecutor({ path: testSocket(), background: false })).rejects.toThrow('P9M_LOGIN_KEY is not set')
 })
 
 describe('no network', () => {
@@ -76,8 +83,8 @@ describe('no network', () => {
     dataDir()
     vi.stubEnv('DOCKER_HOST', '')
     const at = testSocket()
-    running = await startExecutor({ path: at, background: false })
-    const exec = createSocketExecutor({ path: at })
+    running = await startExecutor({ path: at, background: false, proofs })
+    const exec = createSocketExecutor({ path: at, proofFor })
     // Operations that reach Docker, the host and the folders: they may fail here (no Docker), never by TCP
     for (const [op, args] of [['host.info', { want: ['defaultRuntime', 'kvm'] }], ['sandboxes.list', {}], ['sandbox.state', { name: 'p9m-nope' }], ['backup.config', {}]] as const)
       await exec.call(ADMIN, op as never, args as never).catch(() => {})

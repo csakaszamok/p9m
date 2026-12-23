@@ -2,11 +2,10 @@ import { systemCaller } from '../../../services/executor'
 import { issueToken, verifyPassword } from '../../../services/registryAuth'
 import { grantFor, publicPullOn, type Who } from '../../../services/registryAccess'
 import { registryHashOf } from '../../../services/registryPasswords'
-import { resolveToken } from '../../../services/tokens'
+import { proveAlso, type Proved } from '../../../services/login/context'
 import { publicPullAllowed } from '../../../services/registryScans'
 import { sandboxService } from '../../../services/sandbox'
 import { rawNameOf, sandboxName } from '../../../services/naming'
-import { isAdminToken } from '../../../services/principal'
 import { audited } from '../../../services/audit/audited'
 import { recordEvent, recordUnauthenticated } from '../../../services/audit/index'
 import { auditContext, auditIp } from '../../../services/audit/context'
@@ -22,24 +21,33 @@ const unauthorized = () => Response.json(
 /**
  * Who the Basic credentials are: the admin token, a p9m token (any user name), or a sandbox's registry password; and,
  * made only when an event is recorded, the actor for the audit log. Refused: the user name only when it is a registry
- * user, else anonymous (a client may put a token in the user field).
+ * user, else anonymous (a client may put a token in the user field). The login service down or broken: a registry
+ * password still works; anything else could be a good one, so its error goes on and it is no refusal.
  */
 async function whoIs(authHeader: string): Promise<{ who: Who | null; actor: () => Actor }> {
   const decoded = Buffer.from(authHeader.slice(6), 'base64').toString('utf8')
   const i = decoded.indexOf(':')
   if (i === -1) return { who: null, actor: () => ANONYMOUS }
   const user = decoded.slice(0, i), password = decoded.slice(i + 1)
-  const admin = process.env.ADMIN_TOKEN
-  if (admin && isAdminToken(password, admin)) return { who: { kind: 'admin' }, actor: () => ({ sub: 'admin', role: 'admin', via: 'admin-token' }) }
+  const isToken = password.startsWith('p9m_')
+  let proved: Proved | null = null
+  let failed: { err: unknown } | null = null
+  try { proved = await proveAlso({ authorization: `Bearer ${password}` }) } catch (err) {
+    if (isToken) throw err
+    failed = { err }
+  }
+  const p = proved?.principal
+  if (p?.via === 'admin-token') return { who: { kind: 'admin' }, actor: () => ({ sub: 'admin', role: 'admin', via: 'admin-token' }) }
   const refused = (via: 'token' | 'registry-password') => (): Actor => registryHashOf(user) ? { sub: user, via } : ANONYMOUS
-  if (password.startsWith('p9m_')) {
-    const t = resolveToken(password)
-    if (!t || t.creator) return { who: null, actor: refused('token') } // a creator token is no registry credential
-    const actor = (): Actor => ({ sub: t.owner, role: 'user', via: 'token', ...(t.id ? { token_id: t.id } : {}), ...(t.sandbox ? { scope: t.sandbox } : {}) })
-    return { who: t.sandbox ? { kind: 'sandbox', raw: rawNameOf(t.sandbox) ?? t.sandbox } : { kind: 'owner', owner: t.owner }, actor }
+  if (isToken) {
+    if (!p || p.creator) return { who: null, actor: refused('token') } // a creator token is no registry credential
+    const actor = (): Actor => ({ sub: p.sub, role: 'user', via: 'token', ...(p.tokenId ? { token_id: p.tokenId } : {}), ...(p.sandbox ? { scope: p.sandbox } : {}) })
+    return { who: p.sandbox ? { kind: 'sandbox', raw: rawNameOf(p.sandbox) ?? p.sandbox } : { kind: 'owner', owner: p.sub }, actor }
   }
   const hash = registryHashOf(user)
-  if (!(hash && await verifyPassword(password, hash))) return { who: null, actor: refused('registry-password') }
+  const good = !!hash && await verifyPassword(password, hash)
+  if (!good && failed) throw failed.err
+  if (!good) return { who: null, actor: refused('registry-password') }
   const sandbox = sandboxName(user)
   return { who: { kind: 'sandbox', raw: user }, actor: () => ({ sub: sandboxOwner(sandbox) ?? user, via: 'registry-password', scope: sandbox }) }
 }

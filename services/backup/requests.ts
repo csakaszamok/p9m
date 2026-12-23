@@ -1,6 +1,7 @@
 import { isAdminOwner } from '../allowlist'
 import { holdOf } from '../hold'
 import { RAW_NAME, rawNameOf, sandboxName } from '../naming'
+import type { Principal } from '../principal'
 import { isRemoving } from '../removing'
 import { sandboxDir } from '../sandboxPaths'
 import { isQemu, RefusedError, sandboxFor, sourceFor, sourceOf, type Actor, type BackupAction, type BackupSource } from './access'
@@ -116,9 +117,9 @@ function sourceOfSandbox(actor: Actor, name: string, action: BackupAction): Back
 /**
  * Begins a restore, of a sandbox's backup or of one found by its backup id (a deleted sandbox's). The name of the sandbox
  * that is restored, or made; jobId: of a restore as new, which the web goes on with (restoreJobs.ts). How it went is in
- * lastRestore (state.ts).
+ * lastRestore (state.ts). by: who asks, as their proof said (an Actor of a session is only its name).
  */
-export function askRestore(actor: Actor, of: { sandbox: string } | { backupId: string }, entryId: string, way: RestoreWay): { name: string; jobId?: string } {
+export function askRestore(actor: Actor, of: { sandbox: string } | { backupId: string }, entryId: string, way: RestoreWay, by?: Principal): { name: string; jobId?: string } {
   config()
   const source = 'sandbox' in of ? sourceOfSandbox(actor, of.sandbox, way.how === 'restore_in_place' ? way.how : 'see') : sourceFor(actor, of.backupId)
   if (!source.backups.some(b => b.id === entryId)) throw gone()
@@ -144,7 +145,7 @@ export function askRestore(actor: Actor, of: { sandbox: string } | { backupId: s
   }
   const owner = actor.kind === 'session' ? actor.sub : actor.p.sub
   // Before the claim: a full list of jobs refuses without using up the permission
-  const rj = inPlace ? null : newJob({ owner, backupId: source.backupId, entryId, raw, name })
+  const rj = inPlace ? null : newJob({ owner, backupId: source.backupId, entryId, raw, name, by })
   let backupId: string
   // Last, since it uses up the owner's permission
   try { ({ backupId } = claimRestore(actor, { backupId: source.backupId, entryId }, way.how)) } catch (err) {

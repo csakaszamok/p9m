@@ -5,7 +5,7 @@ import type { Principal } from './principal'
 
 /** Locks it, and lets the watch look at it: one that sleeps stays asleep from now on. LockedError: over an admin's lock. */
 export async function lockSandbox(caller: Principal, name: string): Promise<void> {
-  await executor().call(caller, 'sandbox.lock', { name, by: caller.sub, role: caller.role })
+  await executor().call(caller, 'sandbox.lock', { name })
   void lockWatch.look(name) // its containers go in the background
 }
 
@@ -15,6 +15,6 @@ export async function unlockSandbox(caller: Principal, name: string): Promise<vo
   if (lock?.role === 'admin' && caller.role !== 'admin') throw new LockedError(name, lock)
   // Its containers may be on their way out: a start must not meet that
   await lockWatch.settled(name)
-  await executor().call(caller, 'sandbox.unlock', { name, role: caller.role }) // it looks again: an admin's since
+  await executor().call(caller, 'sandbox.unlock', { name }) // it looks again: an admin's since
   await lockWatch.settled(name) // a round that began while it was being unlocked
 }

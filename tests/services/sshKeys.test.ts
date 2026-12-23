@@ -5,7 +5,7 @@ import path from 'path'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-sshkeys-'))
 process.env.SSH_KEYS_FILE = path.join(dir, 'ssh-keys.json')
-const { parsePublicKey, listSshKeys, addSshKey, removeSshKey, sshKeysOf, isShortRsa, ownersWithShortKeys } = await import('../../services/sshKeys')
+const { parsePublicKey, listSshKeys, addSshKey, removeSshKey, sshKeysOf, isShortRsa } = await import('../../services/sshKeys')
 
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILQbLq+klAOn7bvdZ+bf7t83dWYc3AfKM/YVFsjF6tLa test@p9m'
 const FP = 'SHA256:U+jnkCtA+IdjCA4MWWszk3VnBbSII8CpK7D8bzNUWXU'
@@ -106,7 +106,6 @@ describe('the per-user key store', () => {
     const store = JSON.parse(fs.readFileSync(process.env.SSH_KEYS_FILE!, 'utf8'))
     fs.writeFileSync(process.env.SSH_KEYS_FILE!, JSON.stringify([...store, { ...store[0], id: 'old', key: rsaLine(1024), type: 'ssh-rsa', fingerprint: 'SHA256:x' }]))
     expect(listSshKeys('a').map(k => k.problem)).toEqual([undefined, 'too short, not used'])
-    expect(ownersWithShortKeys()).toEqual(['a'])
   })
 
   it('throws on a corrupt store instead of overwriting it', () => {

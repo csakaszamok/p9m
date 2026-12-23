@@ -1,8 +1,7 @@
+import { getPrincipal } from './principal'
+
 export function isAdmin(req: Request): boolean {
-  const token = process.env.ADMIN_TOKEN
-  if (!token) return false
-  const auth = req.headers.get('Authorization') ?? ''
-  return auth === `Bearer ${token}`
+  return getPrincipal(req)?.via === 'admin-token'
 }
 
 export function adminGuard(req: Request): Response | null {

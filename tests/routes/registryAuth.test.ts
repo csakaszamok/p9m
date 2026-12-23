@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import { tempAuditLog } from '../helpers/auditLog'
@@ -10,6 +10,13 @@ vi.mock('../../services/sandbox', () => ({ sandboxService: { listSandboxStates: 
 vi.mock('../../services/registryAuth', async orig => ({ ...(await orig<object>()), verifyPassword: vi.fn(async (pw: string) => pw === 'regpw') }))
 vi.mock('../../services/registryPasswords', () => ({ registryHashOf: vi.fn((user: string) => (user === 'shop' ? 'salt:hash' : null)) }))
 const { default: get } = await import('../../routes/v2/auth/GET')
+const { login, proverForTests, setLoginForTests } = await import('../../services/login/index')
+const { LoginDownError } = await import('../../services/login/client')
+const { CallRefused } = await import('../../services/login/ops')
+const { withLogin } = await import('../../services/login/context')
+/** The setup's login service, to put back after a test with another */
+let tests: Parameters<typeof setLoginForTests>[0]
+beforeAll(() => { tests = { ...login(), proveNow: proverForTests()! } })
 const payload = async (res: Response) => JSON.parse(Buffer.from((await res.json()).token.split('.')[1], 'base64url').toString())
 const req = (scope: string, auth?: string) => new Request(`http://localhost/v2/auth?service=registry.lvh.me&scope=${encodeURIComponent(scope)}`, { headers: auth ? { Authorization: `Basic ${Buffer.from(auth).toString('base64')}` } : {} })
 
@@ -37,6 +44,50 @@ describe('GET /v2/auth', () => {
     expect((await get(req('repository:shop/todo:pull', 'x:p9m_unknown'))).status).toBe(401)
     // a creator token is no registry credential (it would pass as the owner)
     expect((await get(req('repository:shop/todo:pull', 'x:p9m_creator'))).status).toBe(401)
+  })
+})
+
+describe('GET /v2/auth and the login service', () => {
+  const scope = 'repository:shop/todo:pull,push'
+  it('docker login: the admin token, a personal, a scoped and a creator token (refused), a registry password', async () => {
+    const who = async (login: string) => { const res = await get(req(scope, login)); return res.status === 200 ? (await payload(res)).sub : res.status }
+    expect(await who('x:admin-secret')).toBe('admin')
+    expect(await who('x:p9m_alice')).toBe('alice')
+    expect(await who('x:p9m_scoped')).toBe('shop')
+    expect(await who('x:p9m_creator')).toBe(401)
+    expect(await who('shop:regpw')).toBe('shop')
+    expect(await who('x:regpw')).toBe(401)
+  })
+
+  it('down: the registry password works; a token, the admin token or a wrong password is no refusal but LoginDownError', async () => {
+    const calls: unknown[] = []
+    setLoginForTests({ call: async (_op, a) => { calls.push(a); throw new LoginDownError() } })
+    try {
+      await withLogin({}, async () => {
+        expect((await payload(await get(req(scope, 'shop:regpw')))).sub).toBe('shop')
+        expect((await get(req(scope))).status).toBe(200)
+        for (const login of ['x:p9m_alice', 'x:admin-secret', 'shop:wrong']) await expect(get(req(scope, login)), login).rejects.toBeInstanceOf(LoginDownError)
+      })
+      expect(calls[0]).toEqual({ authorization: 'Bearer regpw' })
+      expect(calls).toHaveLength(4)
+    } finally { setLoginForTests(tests) }
+  })
+
+  it('broken in another way: the same, and that error goes on', async () => {
+    setLoginForTests({ call: async () => { throw new Error('p9m-login: prove failed (500)') } })
+    try {
+      await withLogin({}, async () => {
+        expect((await payload(await get(req(scope, 'shop:regpw')))).sub).toBe('shop')
+        for (const login of ['x:p9m_alice', 'x:admin-secret', 'shop:wrong']) await expect(get(req(scope, login)), login).rejects.toThrow('prove failed (500)')
+      })
+    } finally { setLoginForTests(tests) }
+  })
+
+  it('a password too long for the login service: tried as a registry password, then 401', async () => {
+    setLoginForTests({ call: async () => { throw new CallRefused('authorization: too long') } })
+    try {
+      await withLogin({}, async () => { expect((await get(req(scope, `shop:${'x'.repeat(20_000)}`))).status).toBe(401) })
+    } finally { setLoginForTests(tests) }
   })
 })
 

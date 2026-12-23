@@ -13,7 +13,8 @@ vi.mock('../../services/tokens', () => ({
     : null)
 }))
 
-import { getPrincipal, requirePrincipal, checkAdminLogin, scopedTokenAllows, creatorTokenAllows } from '../../services/principal'
+import { getPrincipal, requirePrincipal, scopedTokenAllows, creatorTokenAllows } from '../../services/principal'
+import { checkAdminLogin } from '../../services/login/adminSecret'
 import { canAccess } from '../../services/access'
 import { createSession } from '../../services/session'
 
