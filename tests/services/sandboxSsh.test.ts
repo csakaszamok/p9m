@@ -195,6 +195,21 @@ describe('sandbox authorized_keys', () => {
     expect(fs.statSync(f).ino).toBe(ino)
     expect(fs.readFileSync(f, 'utf8')).toBe(`${LINE} laptop\n`)
   })
+  it('one more key, and the write fails half way: the keys given before stay, in both files', () => {
+    sandbox('p9m-xfull', { 'p9m.ssh': 'true' }, EXTRA)
+    writeAuthorizedKeys('p9m-xfull', [], users)
+    const texts = () => ['ssh-extra-keys', 'authorized_keys'].map(f => fs.readFileSync(path.join(users, 'p9m-xfull', f), 'utf8'))
+    const real = fs.writeSync
+    let calls = 0
+    const spy = vi.spyOn(fs, 'writeSync').mockImplementation(((fd: number, data: Buffer, at: number, length: number, position: number) => {
+      if (++calls === 2) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+      return real(fd, data, at, calls === 1 ? 20 : length, position)
+    }) as never)
+    try { expect(() => addSandboxKey('p9m-xfull', KEY, [], users)).toThrow('ENOSPC') } finally { spy.mockRestore() }
+    expect(texts()).toEqual([`${EXTRA}\n`, `${EXTRA}\n`])
+    expect(addSandboxKey('p9m-xfull', KEY, [], users)).toEqual({ added: true })
+    expect(texts()[1]).toContain(LINE)
+  })
   // Emptied first, a full disk would shut the owner out until the next change of their keys
   it.each([['longer', 'old key\n'], ['shorter', `${'old key\n'.repeat(40)}`]])('a write that fails half way (a full disk), the new text %s: the old keys stay, in the same file', (_, old) => {
     sandbox('p9m-full', { 'p9m.ssh': 'true' })

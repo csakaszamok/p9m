@@ -22,7 +22,7 @@ export function addSandboxKey(name: string, key: string, ownerKeys: string[], us
   const extra = fs.existsSync(extraFile) ? fs.readFileSync(extraFile, 'utf8').split('\n').map(l => l.trim()).filter(Boolean) : []
   if (extra.some(l => l === parsed.line || l.startsWith(`${parsed.line} `))) return { added: false }
   const line = parsed.comment ? `${parsed.line} ${parsed.comment}` : parsed.line
-  fs.writeFileSync(extraFile, [...extra, line].map(l => `${l}\n`).join(''))
+  overwriteSandboxFile(path.join(usersDir, name), 'ssh-extra-keys', [...extra, line].map(l => `${l}\n`).join(''))
   writeAuthorizedKeys(name, ownerKeys, usersDir)
   return { added: true }
 }
