@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+# Integration test: the registry with a real Docker client (this host's), now that p9m-executor signs its tokens
+# (docs/security.md):
+#   - docker login with a sandbox's registry password and with an access token; a wrong password and a made-up token not;
+#   - push and pull by both; what is pulled is what was pushed; another user's private image is refused, both ways, and
+#     to who has no login;
+#   - the secret scan, which pulls as Purgatorium itself: an image without a secret is clean, one with a .env is flagged;
+#   - after many wrong passwords no other is tried (429), but the one that was right before and a token still push;
+#   - after a restart of p9m-executor (its key pair kept, the registry not restarted) login, push and pull work;
+#   - a version deleted through the API is gone for every client, the others stay; the garbage collection frees it, asked
+#     for as p9m-executor asks (through docker-filter);
+#   - with REGISTRY_PUBLIC_PULL=true a clean image is pulled without a login, a flagged one is not, and nothing is pushed.
+# Not here: a token after its five minutes (docker gets a new one for each push and pull; the wait would be the test).
+# It sets REGISTRY_PUBLIC_PULL in .env, and puts .env back at the end.
+#
+# Run it from the root of the checkout the stack runs from (its .env names the compose files, COMPOSE_FILE), on the host
+# itself: Docker takes a registry without TLS only on 127.0.0.0/8, where registry.lvh.me is.
+# Usage: P9M_TOKEN=... bash tests/registry.sh
+# Env vars (optional): P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me)
+
+set -euo pipefail
+
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
+pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
+info() { echo -e "${YELLOW}----${RESET} $*"; }
+fail() {
+  echo -e "${RED}FAIL${RESET}: $*"
+  docker compose ps -a 2>&1 | cut -c1-200 || true
+  docker compose logs --no-color --tail 40 registry p9m p9m-login p9m-executor 2>&1 | cut -c1-400 | tail -130 || true
+  exit 1
+}
+
+P9M_API="${P9M_API:-http://localhost:8081}"
+HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
+# With its port: Docker asks by HTTPS first, and Traefik's 443 would answer that with a 404 of its own
+REG="registry.$HOST_DOMAIN:80"
+: "${P9M_TOKEN:?set P9M_TOKEN to the ADMIN_TOKEN of the stack}"
+[ -f .env ] && [ -f docker-compose.yml ] || { echo "run this from the root of the checkout the stack runs from"; exit 1; }
+
+hex() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+id=$(hex 3)
+# The admin's, and another user's
+ONE="rga$id"; OTHER="rgb$id"
+work=$(mktemp -d)
+cp .env "$work/env"
+scoped=''
+images=()
+
+api_up() { for _ in $(seq 1 90); do curl -sf -m 5 -o /dev/null -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes" && return 0; sleep 2; done; return 1; }
+said() { head -c 300 "$work/body"; }
+# with <token> <METHOD> <path> [curl args]: the status; the body is in $work/body
+with() { curl -s -m 600 -o "$work/body" -w '%{http_code}' -X "$2" -H "Authorization: Bearer $1" -H 'Content-Type: application/json' "$P9M_API$3" "${@:4}" || true; }
+cleanup() {
+  local r=$? n v
+  set +e
+  info "cleanup: .env put back"
+  cp "$work/env" .env
+  docker compose up -d --wait >/dev/null 2>&1 || docker compose up -d --wait || r=1
+  api_up || r=1
+  for n in "$ONE" "$OTHER"; do
+    with "$P9M_TOKEN" GET "/sandboxes/p9m-$n/registry" >/dev/null
+    for v in $(jq -r '.repos[]? | (.repo | split("/")[1]) as $app | .versions[] | $app + "/" + .digest' "$work/body" 2>/dev/null); do with "$P9M_TOKEN" DELETE "/sandboxes/p9m-$n/registry/$v" >/dev/null; done
+  done
+  [ -z "$scoped" ] || curl -s -m 30 -o /dev/null -X DELETE -H "Authorization: Bearer $scoped" "$P9M_API/tokens/self"
+  for n in "$ONE" "$OTHER"; do curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/p9m-$n"; done
+  [ "${#images[@]}" = 0 ] || docker rmi -f "${images[@]}" >/dev/null 2>&1
+  rm -rf "${work:?}"
+  exit "$r"
+}
+trap cleanup EXIT
+
+# ── Docker clients, each with sign-ins of its own ────────────────────────────
+# as <client> <docker arguments>: its output is in $work/out
+as() { DOCKER_CONFIG="$work/docker-$1" timeout 120 docker "${@:2}" > "$work/out" 2>&1; }
+out() { tail -4 "$work/out" | cut -c1-400; }
+# signin <client> <user> <password>
+signin() { printf '%s' "$3" | DOCKER_CONFIG="$work/docker-$1" timeout 60 docker login --username "$2" --password-stdin "$REG" > "$work/out" 2>&1; }
+# Refused, not only failed: a registry that is away takes nobody either
+denied() { grep -qiE 'unauthorized|denied|insufficient_scope|authorization failed' "$work/out" || fail "$1 fails, but is not refused: $(out)"; }
+# image <repository:tag> [file]: a new small image of one layer, unlike any other. file: one more in it, with a secret's name
+image() {
+  local d="$work/layer"
+  rm -rf "$d"; mkdir "$d"; hex 32 > "$d/hello"
+  [ -z "${2:-}" ] || echo 'COLOUR=blue' > "$d/$2"
+  tar -C "$d" -cf - . | docker import - "$REG/$1" >/dev/null || fail "docker import of $1"
+  images+=("$REG/$1")
+}
+# push <client> <repository:tag> <who>: $digest is the version it made
+push() {
+  as "$1" push "$REG/$2" || fail "$3 cannot push $2: $(out)"
+  digest=$(sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' "$work/out" | tail -1)
+  [ -n "$digest" ] || fail "docker push of $2 names no digest: $(out)"
+}
+push_refused() { if as "$1" push "$REG/$2"; then fail "$3 pushes $2"; fi; denied "$3 pushing $2"; }
+# Not from what this host has already
+forget() { docker rmi -f "$REG/$1" >/dev/null 2>&1 || true; ! docker image inspect "$REG/$1" >/dev/null 2>&1 || fail "$1 is still on this host"; }
+# pull <client> <repository:tag> <digest> <who>: it comes, and is that version
+pull() {
+  forget "$2"
+  as "$1" pull "$REG/$2" || fail "$4 cannot pull $2: $(out)"
+  docker image inspect --format '{{json .RepoDigests}}' "$REG/$2" | grep -qF "$3" || fail "$4 pulled another $2 than was pushed: $(docker image inspect --format '{{json .RepoDigests}}' "$REG/$2")"
+}
+pull_refused() { forget "$2"; if as "$1" pull "$REG/$2"; then fail "$3 pulls $2"; fi; denied "$3 pulling $2"; }
+# asked <user> <password>: the status of the registry's sign-in, without Docker
+asked() { curl -s -m 30 -o "$work/body" -w '%{http_code}' -G -u "$1:$2" --data-urlencode "service=registry.$HOST_DOMAIN" --data-urlencode "scope=repository:$1/app:pull,push" "$P9M_API/v2/auth" || true; }
+# state <raw name> <repository> <digest>: what the scan says
+state() {
+  local code
+  code=$(with "$P9M_TOKEN" GET "/sandboxes/p9m-$1/registry")
+  [ "$code" = 200 ] || { echo "($code)"; return; }
+  jq -r --arg r "$2" --arg d "$3" '[.repos[] | select(.repo == $r) | .versions[] | select(.digest == $d) | .state][0] // "not known"' "$work/body"
+}
+wait_state() { # wait_state <raw name> <repository> <digest> <state>
+  local is=''
+  for _ in $(seq 1 60); do is=$(state "$1" "$2" "$3"); [ "$is" = "$4" ] && return 0; sleep 1; done
+  fail "the scan of $2 says '$is' instead of '$4': $(said)"
+}
+
+echo ""
+echo "=== The registry ==="
+
+# public_pull <true|false>
+public_pull() {
+  { grep -v '^REGISTRY_PUBLIC_PULL=' "$work/env" || true; echo "REGISTRY_PUBLIC_PULL=$1"; } > .env
+  docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with REGISTRY_PUBLIC_PULL=$1"; }
+  api_up || fail "the API does not answer with REGISTRY_PUBLIC_PULL=$1"
+}
+public_pull false
+
+make() { # make <raw name> <owner>: its answer, with the registry password, is in $work/<raw name>.made
+  curl -s -m 600 -o "$work/$1.made" -w '%{http_code}' -X POST -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' \
+    -d "{\"name\":\"$1\",\"template\":\"empty\",\"owner\":\"$2\",\"idle_timeout\":\"2h\"}" "$P9M_API/sandboxes" > "$work/$1.code" || true
+}
+make "$ONE" admin & make "$OTHER" "registry-$id@example.com" & wait
+# Only a refusal is shown: the answer holds keys
+for n in "$ONE" "$OTHER"; do [ "$(cat "$work/$n.code")" = 201 ] || fail "POST /sandboxes ($n): $(cat "$work/$n.code") $(head -c 300 "$work/$n.made")"; done
+password=$(jq -r .registry_password "$work/$ONE.made"); other_password=$(jq -r .registry_password "$work/$OTHER.made")
+[ "${#password}" -ge 20 ] && [ "${#other_password}" -ge 20 ] || fail "a create gives no registry password"
+[ "$(jq -r .registry_username "$work/$ONE.made")" = "$ONE" ] || fail "the registry's user name is not $ONE but $(jq -r .registry_username "$work/$ONE.made")"
+code=$(with "$P9M_TOKEN" POST /tokens -d "{\"name\":\"registry-$id\",\"expires_in\":\"30d\",\"sandbox\":\"p9m-$ONE\"}"); [ "$code" = 201 ] || fail "POST /tokens: $code $(said)"
+scoped=$(jq -r .token "$work/body")
+pass "two sandboxes, $ONE the admin's and $OTHER another user's"
+
+# ── Signing in ───────────────────────────────────────────────────────────────
+signin password "$ONE" "$password" || fail "docker login with the sandbox's registry password: $(out)"
+signin token p9m "$scoped" || fail "docker login with an access token: $(out)"
+signin other "$OTHER" "$other_password" || fail "docker login with the other sandbox's registry password: $(out)"
+pass "docker login takes a sandbox's registry password and an access token"
+# As the other sandbox: the wrong ones of $ONE are counted further down
+if signin wrong "$OTHER" "$(hex 16)"; then fail "docker login takes a wrong password"; fi
+denied "docker login with a wrong password"
+if signin wrong "$OTHER" "$password"; then fail "docker login takes another sandbox's password"; fi
+denied "docker login with another sandbox's password"
+if signin wrong p9m "p9m_$(hex 20)"; then fail "docker login takes a made-up token"; fi
+denied "docker login with a made-up token"
+pass "a wrong password, another sandbox's and a made-up token are refused"
+
+# ── Push and pull ────────────────────────────────────────────────────────────
+image "$ONE/app:1"; push password "$ONE/app:1" "the password"; first=$digest
+image "$ONE/app:2"; push token "$ONE/app:2" "the token"; second=$digest
+image "$OTHER/app:1"; push other "$OTHER/app:1" "the other user"; others=$digest
+[ "$first" != "$second" ] || fail "two images are one version"
+pull token "$ONE/app:1" "$first" "the token"
+pull password "$ONE/app:2" "$second" "the password"
+pass "the password and the token push, and each pulls what the other pushed"
+
+pull_refused other "$ONE/app:1" "another user"
+pull_refused token "$OTHER/app:1" "a token for one sandbox"
+image "$ONE/app:evil"; push_refused other "$ONE/app:evil" "another user"
+image "$OTHER/app:evil"; push_refused token "$OTHER/app:evil" "a token for one sandbox"
+push_refused password "$OTHER/app:evil" "another sandbox's password"
+pull_refused nobody "$ONE/app:1" "who has no login"
+push_refused nobody "$ONE/app:evil" "who has no login"
+pull other "$OTHER/app:1" "$others" "its own user"
+pass "another user's private image is refused for pull and push, and without a login too"
+
+# ── The secret scan: Purgatorium pulls by itself ─────────────────────────────
+wait_state "$ONE" "$ONE/app" "$first" clean
+wait_state "$ONE" "$ONE/app" "$second" clean
+image "$ONE/secret:1" .env; push token "$ONE/secret:1" "the token"; flagged=$digest
+wait_state "$ONE" "$ONE/secret" "$flagged" flagged
+pass "the scan still reads what is pushed: two images clean, one with a .env flagged"
+# Only now: a refused push that had got in would have been scanned by now, too
+with "$P9M_TOKEN" GET "/sandboxes/p9m-$ONE/registry" >/dev/null
+[ "$(jq '[.repos[].versions[]] | length' "$work/body")" = 3 ] || fail "$ONE has other images than the three pushed: $(jq -c '[.repos[] | {repo, tags: [.versions[].tags]}]' "$work/body")"
+with "$P9M_TOKEN" GET "/sandboxes/p9m-$OTHER/registry" >/dev/null
+[ "$(jq '[.repos[].versions[]] | length' "$work/body")" = 1 ] || fail "$OTHER has other images than the one pushed: $(jq -c '[.repos[] | {repo, tags: [.versions[].tags]}]' "$work/body")"
+pass "nothing of the refused pushes is in the registry"
+
+# ── Many wrong passwords ─────────────────────────────────────────────────────
+wrong=0
+for _ in $(seq 1 25); do
+  code=$(asked "$ONE" "$(hex 8)")
+  [ "$code" = 429 ] && break
+  [ "$code" = 401 ] || fail "a wrong password is answered with $code: $(said)"
+  wrong=$((wrong + 1))
+done
+[ "$code" = 429 ] || fail "$wrong wrong passwords, and the next is still tried"
+[ "$wrong" -ge 10 ] || fail "after $wrong wrong passwords no other is tried: too soon"
+signin password "$ONE" "$password" || fail "docker login with the right password after $wrong wrong ones: $(out)"
+image "$ONE/app:3"; push password "$ONE/app:3" "the right password after $wrong wrong ones"; third=$digest
+pull token "$ONE/app:3" "$third" "the token after $wrong wrong passwords"
+signin other "$OTHER" "$other_password" || fail "docker login of another sandbox after $wrong wrong passwords for $ONE: $(out)"
+pass "after $wrong wrong passwords the next is a 429; the right one and a token still push and pull, another sandbox is not touched"
+
+# ── p9m-executor restarted ───────────────────────────────────────────────────
+steady() { docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$(docker compose ps -q registry)"; }
+before=$(steady)
+docker compose restart p9m-executor >/dev/null 2>&1 || fail "docker compose restart p9m-executor"
+docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "p9m-executor is not healthy after its restart"; }
+api_up || fail "the API does not answer after p9m-executor's restart"
+[ "$(steady)" = "$before" ] || fail "the registry was restarted too: this shows nothing about the kept key pair"
+signin password "$ONE" "$password" || fail "docker login with the password after p9m-executor's restart: $(out)"
+signin token p9m "$scoped" || fail "docker login with the token after p9m-executor's restart: $(out)"
+pull password "$ONE/app:1" "$first" "the password after p9m-executor's restart"
+image "$ONE/app:4"; push token "$ONE/app:4" "the token after p9m-executor's restart"; fourth=$digest
+pull_refused other "$ONE/app:4" "another user after p9m-executor's restart"
+pass "after a restart of p9m-executor login, push and pull work with the same registry"
+
+# ── Deleting ─────────────────────────────────────────────────────────────────
+blob() { docker compose exec -T registry test -e "/var/lib/registry/docker/registry/v2/blobs/sha256/${1:7:2}/${1#sha256:}"; }
+code=$(with "$scoped" DELETE "/sandboxes/p9m-$OTHER/registry/app/$others"); [ "$code" = 404 ] || fail "a token for $ONE deleting $OTHER's image: $code $(said)"
+code=$(with "$scoped" DELETE "/sandboxes/p9m-$ONE/registry/app/$second"); [ "$code" = 200 ] || fail "deleting a version through the API: $code $(said)"
+[ "$(jq -r .deleted "$work/body")" = "$second" ] || fail "the API deleted something else: $(said)"
+# gone <reference>
+gone() { forget "$1"; if as token pull "$REG/$1"; then fail "$1 can still be pulled"; fi; grep -qiE 'not found|manifest unknown' "$work/out" || fail "pulling the deleted $1 fails for another reason: $(out)"; }
+gone "$ONE/app:2"
+gone "$ONE/app@$second"
+[ "$(state "$ONE" "$ONE/app" "$second")" = "not known" ] || fail "the deleted version is still in the list: $(said)"
+pull token "$ONE/app:1" "$first" "the token, of another version of the same image"
+pull other "$OTHER/app:1" "$others" "the other user, after somebody else's try to delete it"
+pass "a version deleted through the API is gone, by its tag and by its digest; the others stay"
+
+# Its weekly work, now. Its events not: the running p9m-executor writes that log
+blob "$second" || fail "the deleted version's file is not there before the garbage collection: this shows nothing"
+docker compose exec -T -e AUDIT_LOG=off -e "REGISTRY_GC_FILE=/tmp/registry-gc-$id.json" p9m-executor node_modules/.bin/tsx -e "
+  Promise.all([import('./services/registryGc'), import('./services/dockerClient')]).then(async ([gc, docker]) => { await gc.checkRegistryGc(docker.dockerode()); process.exit(0) })" > "$work/out" 2>&1 \
+  || fail "the garbage collection: $(out)"
+grep -q 'garbage collection started' "$work/out" || fail "the garbage collection did not start: $(out)"
+for _ in $(seq 1 60); do blob "$second" || break; sleep 1; done
+if blob "$second"; then fail "the garbage collection left the deleted version"; fi
+for d in "$first" "$third" "$fourth" "$flagged" "$others"; do blob "$d" || fail "the garbage collection took $d, which was not deleted"; done
+pull password "$ONE/app:3" "$third" "the password after the garbage collection"
+pass "the garbage collection takes the deleted version and leaves the others"
+
+# ── Images for everybody ─────────────────────────────────────────────────────
+for d in "$third" "$fourth"; do wait_state "$ONE" "$ONE/app" "$d" clean; done
+public_pull true
+pull nobody "$ONE/app:1" "$first" "who has no login, with REGISTRY_PUBLIC_PULL=true"
+pull other "$ONE/app:3" "$third" "another user, with REGISTRY_PUBLIC_PULL=true"
+pull_refused nobody "$ONE/secret:1" "who has no login, of a flagged image,"
+push_refused nobody "$ONE/app:evil" "who has no login"
+push_refused other "$ONE/app:evil" "another user"
+pass "a public image is pulled without a login; a flagged one is not, and nobody else pushes"
+
+echo ""
+echo -e "${GREEN}The registry: passed${RESET}"
