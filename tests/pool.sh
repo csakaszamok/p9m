@@ -1,0 +1,450 @@
+#!/usr/bin/env bash
+# Integration test: ready sandboxes (SANDBOX_POOL). One that already runs, without an owner, is given to whoever creates
+# a sandbox without a name. In this order: nobody sees a ready one, the admin neither; it is given, and is its owner's
+# alone; no two share an identity, and no log had one's secrets; creates at once; a given one lives like any other (app,
+# sleep, deep sleep, backup, restore as new, delete); restarts; Purgatorium killed in a hand-out, right after one and in
+# a refill; SANDBOX_POOL=0. The times of creates with and without the pool are printed (docs/resources.md has them).
+#
+# Usage: sudo -E P9M_TOKEN=... bash tests/pool.sh   (from the root of the checkout the stack runs from; about 30 minutes)
+#
+# As root: it reads the sandboxes' folders. It changes .env (the pool, the console for users, backups to a local S3
+# server) and puts it back at the end. On a test stack only: it kills p9m-executor many times.
+#
+# Env vars (all optional): RUNTIME (the server's default runtime), ROUNDS (creates measured, 10), KILLS (10),
+# P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me), UI_HOST
+
+set -euo pipefail
+P9M_API="${P9M_API:-http://localhost:8081}"
+HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
+UI_HOST="${UI_HOST:-p9m.$HOST_DOMAIN}"
+ROUNDS="${ROUNDS:-10}"
+KILLS="${KILLS:-10}"
+: "${P9M_TOKEN:?set P9M_TOKEN to the ADMIN_TOKEN of the stack}"
+S3_IMAGE='ghcr.io/csakaszamok/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158'
+ALPINE=ghcr.io/csakaszamok/alpine:3.22
+export LC_ALL=C
+. tests/sandbox-exec.sh
+
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
+pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
+info() { echo -e "${YELLOW}----${RESET} $*"; }
+# To stderr: many are called inside $(...)
+fail() {
+  exec >&2
+  echo -e "${RED}FAIL${RESET}: $*"
+  for d in opt/sandboxes/Pool/*/; do [ ! -d "$d" ] || echo "$d $(jq -c '{state,failures,error}' "$d/pool.json" 2>/dev/null || echo 'no marker')"; done
+  docker ps -a --filter label=p9m.owner=p9m-pool --format '{{.Names}} {{.Status}}' || true
+  docker compose logs --no-color --no-log-prefix --timestamps --tail=100 p9m-executor p9m 2>&1 | cut -c1-400 || true
+  exit 1
+}
+
+[ "$(id -u)" = 0 ] || { echo "run it as root (sudo -E)"; exit 2; }
+[ -f .env ] || { echo "no .env here: run this from the root of the checkout the stack runs from"; exit 2; }
+[ -z "$(sed -n 's/^BACKUP_REPOSITORY=//p' .env | tail -1)" ] && [ ! -e backup/storage.env ] || { echo "this stack has backups set up already: run the test on a test stack"; exit 2; }
+SECRET=$(sed -n 's/^SESSION_SECRET=//p' .env | tail -1)
+[ -n "$SECRET" ] || { echo "SESSION_SECRET is not in .env"; exit 2; }
+
+ID=$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
+ANN="ann-$ID@example.com" BOB="bob-$ID@example.com"
+S3="p9m-test-s3-$ID"
+work=$(mktemp -d)
+cp -p .env "$work/env"
+POOL=opt/sandboxes/Pool
+
+# ---- Helpers
+
+now() { echo "$EPOCHREALTIME"; }
+since() { awk -v a="$1" -v b="$EPOCHREALTIME" 'BEGIN { printf "%.2f", b - a }'; }
+over() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a > b) }'; }
+median() { sort -n "$1" | awk '{ v[NR] = $1 } END { if (!NR) print "-"; else printf "%.2f (worst %.2f, of %d)", NR % 2 ? v[(NR + 1) / 2] : (v[NR / 2] + v[NR / 2 + 1]) / 2, v[NR], NR }'; }
+# with TOKEN METHOD PATH [BODY]: the status; the answer is in $work/body
+with() { curl -s -m 600 -o "$work/body" -w '%{http_code}' -X "$2" -H "Authorization: Bearer $1" -H 'Content-Type: application/json' ${4:+-d "$4"} "$P9M_API$3" || echo 000; }
+said() { head -c 400 "$work/body"; }
+admin() { with "$P9M_TOKEN" "$@"; }
+detail() { [ "$(admin GET "/sandboxes/$1")" = 200 ] && jq -r ".$2 // \"\"" "$work/body"; }
+api_up() { local i; for i in $(seq 1 100); do [ "$(admin GET /sandboxes/summary)" = 200 ] && return 0; sleep 2; done; return 1; }
+wait_for() { local end=$(($(date +%s) + $1)) what=$2; shift 2; until "$@"; do [ "$(date +%s)" -lt "$end" ] || fail "$what"; sleep 1; done; }
+# settings KEY=VALUE...: .env as it was, with these, and the stack brought up with it
+settings() {
+  local kv f="$work/new"
+  cp "$work/env" "$f"
+  for kv in "$@"; do { grep -v "^${kv%%=*}=" "$f" || true; } > "$f.2"; echo "$kv" >> "$f.2"; mv "$f.2" "$f"; done
+  cat "$f" > .env
+  docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d"; }
+  api_up || fail "the API does not answer"
+}
+
+raw() { echo "${1#p9m-}"; }
+dir() { ls -d "opt/sandboxes"/*/"$1" 2>/dev/null | head -1; }
+state() { jq -r .state "$POOL/$1/pool.json" 2>/dev/null || true; }
+# The ready one, or nothing
+ready() { local d; for d in "$POOL"/*/; do [ -d "$d" ] || continue; [ "$(state "$(basename "$d")")" = ready ] && { basename "$d"; return 0; }; done; return 1; }
+is_ready() { ready >/dev/null; }
+# Its executor has just started: it is in its folder at once, and in the executor's list a moment later
+listed() { wait_for 90 "no ready sandbox after 90 s" is_ready; sleep "${1:-0}"; ready; }
+owner_in_file() { sed -n '/^x-p9m:/,/^[^ ]/s/^  owner: "\(.*\)"$/\1/p' "$1/docker-compose.yml" 2>/dev/null | head -1; }
+all_run() { local s; s=$(docker ps -a --filter "label=com.docker.compose.project=$1" --format '{{.State}}'); [ -n "$s" ] && ! grep -qv running <<<"$s" && docker inspect -f '{{.State.Health.Status}}' "$1-socat" 2>/dev/null | grep -qx healthy; }
+
+# create TOKEN BODY FILE: the answer in FILE, its status in FILE.code, the seconds it took in FILE.time, its start in FILE.t0
+create() {
+  local t0; t0=$(now); echo "$t0" > "$3.t0"
+  curl -s -m 600 -o "$3" -w '%{http_code}' -X POST -H "Authorization: Bearer $1" -H 'Content-Type: application/json' -d "$2" "$P9M_API/sandboxes" > "$3.code" || true
+  since "$t0" > "$3.time"
+}
+made() { [ "$(cat "$1.code")" = 201 ] || fail "create: $(cat "$1.code") $(head -c 400 "$1")"; jq -r .name "$1"; }
+delete() { [ "$(admin DELETE "/sandboxes/$1")" = 200 ] || fail "deleting $1: $(said)"; }
+
+# login KEYFILE SANDBOX: over SSH, as its owner does, through Traefik
+login() {
+  timeout 15 ssh -i "$1" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 \
+    -o ProxyCommand='openssl s_client -quiet -connect 127.0.0.1:443 -servername %h' "root@$(raw "$2")-shell-tcp.$HOST_DOMAIN" true </dev/null >/dev/null 2>"$work/ssh.err"
+}
+# keys FILE: the Docker client's certificates out of a create's answer, into FILE.d
+keys() { mkdir -p "$1.d"; for k in ca:ca_cert cert:client_cert key:client_key; do jq -r ".${k#*:}" "$1" > "$1.d/${k%%:*}.pem"; done; }
+inner() { timeout 10 docker -H "tcp://$(raw "$2")-docker.$HOST_DOMAIN:443" --tlsverify --tlscacert "$1.d/ca.pem" --tlscert "$1.d/cert.pem" --tlskey "$1.d/key.pem" version --format '{{.Server.Version}}' >/dev/null 2>&1; }
+# answers FILE KEYFILE: until SSH and its Docker answer, both from the request on: FILE.ssh and FILE.docker
+answers() {
+  local n t0; n=$(made "$1"); t0=$(cat "$1.t0"); keys "$1"
+  # A try each 0.2 s only until the first login: sshd shuts an address out after a few refused ones, and none is refused here
+  ( for _ in $(seq 1 150); do login "$2" "$n" && { since "$t0" > "$1.ssh"; break; }; sleep 0.2; done ) &
+  local a=$!
+  ( for _ in $(seq 1 300); do inner "$1" "$n" && { since "$t0" > "$1.docker"; break; }; sleep 0.1; done ) &
+  wait $a $!
+  [ -s "$1.ssh" ] || fail "$n: no SSH login: $(cat "$work/ssh.err")"
+  [ -s "$1.docker" ] || fail "$n: its Docker does not answer"
+}
+# sample GROUP FILE
+sample() { local w; for w in time ssh docker; do cat "$2.$w" >> "$work/$1.$w"; done; echo "  $1: the answer $(cat "$2.time") s, SSH $(cat "$2.ssh") s, its Docker $(cat "$2.docker") s"; }
+
+# whole SANDBOX OWNER: everything of it is one owner's
+whole() {
+  local d own other; d=$(dir "$1")
+  own=$ANN other=$BOB; [ "$2" = "$ANN" ] || { own=$BOB other=$ANN; }
+  [ "$(detail "$1" owner)" = "$2" ] || fail "$1: Purgatorium says it is '$(jq -r .owner "$work/body" 2>/dev/null)', not $2's"
+  grep -qF "$(cut -d' ' -f2 "$work/$own.pub")" "$d/authorized_keys" || fail "$1: the key of $own is not in it"
+  ! grep -qF "$(cut -d' ' -f2 "$work/$other.pub")" "$d/authorized_keys" || fail "$1: the key of $other is in it"
+}
+
+cleanup() {
+  local r=$?
+  set +e
+  info "Cleanup"
+  cat "$work/env" > .env
+  rm -f backup/storage.env
+  docker compose up -d --wait >/dev/null 2>&1 || docker compose up -d --wait || r=1
+  api_up || r=1
+  admin GET /sandboxes >/dev/null
+  for n in $(jq -r --arg a "$ANN" --arg b "$BOB" '.[] | select(.owner == $a or .owner == $b) | .name' "$work/body"); do admin DELETE "/sandboxes/$n" >/dev/null; done
+  [ -z "${STRAY:-}" ] || docker volume rm $(docker volume ls -q --filter "label=com.docker.compose.project=$STRAY") >/dev/null 2>&1
+  docker rm -fv "$S3" >/dev/null 2>&1
+  rm -rf "${work:?}"
+  exit "$r"
+}
+trap cleanup EXIT
+
+# ---- The stack, two users, a storage for the backups
+
+info "Two users, and a local S3 server for the backups"
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+session() {
+  local t data; t=$(date +%s)
+  data=$(printf '{"sub":"%s","role":"user","exp":%s,"seen":%s}' "$1" $((t + 3600)) "$t" | b64url)
+  printf 'p9m_session=%s.%s' "$data" "$(printf '%s' "$data" | openssl dgst -sha256 -hmac "$SECRET" -binary | b64url)"
+}
+S3_KEY="p9mtest$ID" S3_SECRET=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+ROOT_ACCESS_KEY_ID=$S3_KEY ROOT_SECRET_ACCESS_KEY=$S3_SECRET docker run -d --name "$S3" --label p9m.test=pool -e ROOT_ACCESS_KEY_ID -e ROOT_SECRET_ACCESS_KEY -v /data "$S3_IMAGE" --port :9000 posix /data >/dev/null
+docker exec "$S3" mkdir /data/pool
+S3_IP=$(docker inspect -f '{{with index .NetworkSettings.Networks "bridge"}}{{.IPAddress}}{{end}}' "$S3")
+( umask 077; printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\n' "$S3_KEY" "$S3_SECRET" > backup/storage.env )
+# The disk: a runner has little free, and a ready one is made only where a whole one fits
+COMMON=(USER_CONSOLE=advanced SANDBOX_QUOTA=60 SANDBOX_DISK=5g SANDBOX_MEMORY=2g "BACKUP_REPOSITORY=s3:http://$S3_IP:9000/pool" "BACKUP_PASSWORD=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')")
+settings "${COMMON[@]}" SANDBOX_POOL=0
+RUNTIME_IS=$(curl -sf -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/runtimes" | jq -r '[.[] | select(.default)][0].name')
+RUNTIME="${RUNTIME:-$RUNTIME_IS}"
+[ "$RUNTIME" = "$RUNTIME_IS" ] || fail "RUNTIME=$RUNTIME, but new sandboxes are $RUNTIME_IS here"
+
+declare -A TOKEN
+for u in "$ANN" "$BOB"; do
+  ssh-keygen -q -t ed25519 -N '' -C "$u" -f "$work/$u"
+  code=$(curl -s -o "$work/body" -w '%{http_code}' -X POST -H "Host: $UI_HOST" -H "Origin: http://$UI_HOST" -H "Cookie: $(session "$u")" -H 'Content-Type: application/json' -d '{"name":"pool","expires_in":"30d"}' "$P9M_API/tokens")
+  [ "$code" = 201 ] || fail "a token for $u: $code $(said)"
+  TOKEN[$u]=$(jq -r .token "$work/body")
+  [ "$(with "${TOKEN[$u]}" POST /ssh-keys "{\"key\":$(jq -Rs 'rtrimstr("\n")' "$work/$u.pub")}")" = 201 ] || fail "the SSH key of $u: $(said)"
+done
+
+# ---- 0. Creates without a pool, to compare with
+
+info "0. Creates with SANDBOX_POOL=0 (the first one is not counted: it pulls images)"
+[ ! -d "$POOL" ] || [ -z "$(ls -A "$POOL")" ] || fail "opt/sandboxes/Pool is not empty"
+for i in $(seq 0 "$ROUNDS"); do
+  f="$work/plain$i"; create "${TOKEN[$ANN]}" '{}' "$f"; answers "$f" "$work/$ANN"
+  [ "$i" = 0 ] || sample plain "$f"
+  n=$(made "$f"); case "$(dir "$n")" in */Pool/*) fail "$n comes from a pool that is off" ;; esac
+  [ "$i" = "$ROUNDS" ] || delete "$n"
+done
+PLAIN=$n; whole "$PLAIN" "$ANN"
+
+# ---- 1. A ready one is there, and nobody sees it
+
+info "1. SANDBOX_POOL=1"
+admin GET /sandboxes/summary >/dev/null; COUNTS=$(jq -c '{total, running, asleep, deep_sleep}' "$work/body")
+settings "${COMMON[@]}" SANDBOX_POOL=1
+t=$(now); FIRST=$(listed); pass "A ready one, $(since "$t") s after the start: $FIRST"
+all_run "$FIRST" || fail "$FIRST does not run whole"
+admin GET /sandboxes >/dev/null; ! grep -qF "$(raw "$FIRST")" "$work/body" || fail "$FIRST is in the admin's list"
+admin GET /sandboxes/summary >/dev/null; [ "$(jq -c '{total, running, asleep, deep_sleep}' "$work/body")" = "$COUNTS" ] || fail "the counts were $COUNTS, and are $(said)"
+pass "It is in neither the list nor the counts of the admin"
+
+# ---- 2. Not even the admin gets at it
+
+info "2. A ready one is nobody's"
+for what in "GET /sandboxes/$FIRST" "GET /sandboxes/$FIRST/ssh-key" "GET /sandboxes/$FIRST/containers" "GET /sandboxes/$FIRST/files?path=/root" "GET /sandboxes/$FIRST/compose" "POST /sandboxes/$FIRST/start" "POST /sandboxes/$FIRST/stop" "POST /sandboxes/$FIRST/deep-sleep" "DELETE /sandboxes/$FIRST"; do
+  code=$(admin ${what% *} "${what#* }"); [ "$code" = 404 ] || fail "$what as the admin: $code $(said)"
+done
+code=$(admin GET "/sandboxes/$FIRST/terminal"); [[ "$code" == 4* ]] || fail "its terminal as the admin: $code"
+code=$(curl -s -m 20 -o /dev/null -w '%{http_code}' -H "Host: $(raw "$FIRST")-web-port8080.$HOST_DOMAIN" http://localhost/); [ "$code" = 404 ] || fail "its app address: $code"
+IP=$(docker inspect -f '{{(index .NetworkSettings.Networks "traefik-net").IPAddress}}' "$FIRST-frps")
+openssl s_client -connect "$IP:2376" </dev/null 2>/dev/null | grep -q 'BEGIN CERTIFICATE' || fail "its Docker's port does not answer: the next check would say nothing"
+! curl -sfk -m 10 "https://$IP:2376/_ping" >/dev/null 2>&1 || fail "its Docker answers without a client certificate"
+[ "$(state "$FIRST")" = ready ] && all_run "$FIRST" || fail "$FIRST is not as it was"
+pass "Details, SSH key, files, terminal, start, stop, delete and its app address: not found; its Docker wants a certificate"
+
+# Its secrets, and what was written down before it is somebody's
+env_of() { docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" | sed -n "s/^$2=//p"; }
+middle() { awk '{ l[NR] = $0 } END { print l[int(NR / 2) + 1] }' "$1"; }
+{ env_of "$FIRST" FRP_TOKEN; env_of "$FIRST-socat" FRPS_API_AUTH | cut -d: -f2-; for k in server client; do middle "$(dir "$FIRST")/certs/$k/key.pem"; done
+  for k in "$(dir "$FIRST")"/ssh-host-keys/*_key; do middle "$k"; done; } > "$work/secrets"
+[ "$(grep -cE '.{16,}' "$work/secrets")" -ge 5 ] && ! grep -qvE '.{16,}' "$work/secrets" || fail "its secrets were not found, so the logs say nothing"
+{ for c in $(docker ps -a --filter "label=com.docker.compose.project=$FIRST" --format '{{.Names}}'); do docker logs "$c" 2>&1; done; docker compose logs --no-color; } > "$work/logs"
+[ "$(wc -l < "$work/logs")" -gt 50 ] || fail "no logs"
+! grep -qFf "$work/secrets" "$work/logs" || fail "a secret of $FIRST is in a log"
+pass "None of its $(wc -l < "$work/secrets") secrets is in a log"
+
+# ---- 3. Given
+
+info "3. A create without a name"
+f="$work/first"; create "${TOKEN[$ANN]}" '{}' "$f"; G=$(made "$f"); [ "$G" = "$FIRST" ] || fail "got $G, not the ready $FIRST"
+answers "$f" "$work/$ANN"; whole "$G" "$ANN"
+echo "  the answer $(cat "$f.time") s, SSH $(cat "$f.ssh") s, its Docker $(cat "$f.docker") s"
+over "$(cat "$f.time")" 3 && fail "the answer took over 3 s"
+over "$(cat "$f.ssh")" 5 && fail "the SSH login took over 5 s"
+! login "$work/$BOB" "$G" || fail "another user's key logs in"
+jq -r .ssh_private_key "$f" > "$work/generated"; chmod 600 "$work/generated"
+login "$work/generated" "$G" || fail "the generated key does not log in: $(cat "$work/ssh.err")"
+signin() { curl -s -m 30 -o /dev/null -w '%{http_code}' -G -u "$1:$2" --data-urlencode "service=registry.$HOST_DOMAIN" --data-urlencode "scope=repository:$1/app:pull,push" "$P9M_API/v2/auth"; }
+[ "$(signin "$(jq -r .registry_username "$f")" "$(jq -r .registry_password "$f")")" = 200 ] || fail "the registry password does not work"
+[ "$(signin "$(jq -r .registry_username "$f")" wrong)" = 401 ] || fail "the registry takes a wrong password"
+[ "$(with "${TOKEN[$BOB]}" GET "/sandboxes/$G")" = 404 ] || fail "another user sees it"
+pass "$G is given: its owner's key, the generated one and the registry password work, another user's key does not"
+
+# ---- 4. The next one shares nothing with it
+
+info "4. Another ready one, and what the sandboxes share"
+t=$(now); SECOND=$(listed); pass "Another one is ready after $(since "$t") s: $SECOND"
+f="$work/second"; create "${TOKEN[$BOB]}" '{}' "$f"; [ "$(made "$f")" = "$SECOND" ] || fail "got $(made "$f"), not $SECOND"
+answers "$f" "$work/$BOB"; whole "$SECOND" "$BOB"
+in_it() { sbx "$1" sh -c "$2" 2>/dev/null | tr -d '\r' || true; }
+identity() {
+  local d; d=$(dir "$1")
+  echo "machine-id|$(in_it "$1" 'cat /etc/machine-id')"
+  echo "dbus machine-id|$(in_it "$1" 'cat /var/lib/dbus/machine-id')"
+  echo "random seed|$(in_it "$1" 'sha256sum < /var/lib/systemd/random-seed')"
+  echo "journal folder|$(in_it "$1" 'ls /var/log/journal /run/log/journal' | grep -E '^[0-9a-f]{32}$' | paste -sd ' ')"
+  echo "cloud-init instance|$(in_it "$1" 'cat /var/lib/cloud/data/instance-id')"
+  echo "DHCP leases|$(in_it "$1" 'cat /var/lib/dhcp/*.leases /run/systemd/netif/leases/*' | sha256sum | grep -v "$(sha256sum </dev/null | cut -c1-64)")"
+  echo "host name|$(in_it "$1" hostname)"
+  echo "Docker's ID|$(in_it "$1" 'docker info --format "{{.ID}}"')"
+  echo "frp token|$(env_of "$1" FRP_TOKEN)"
+  echo "password of frps's API|$(env_of "$1-socat" FRPS_API_AUTH)"
+  for k in ssh-key ssh-key.pub registry.hash incarnation certs/server/key.pem certs/server/cert.pem certs/client/key.pem certs/client/cert.pem certs/client/ca.pem $(cd "$d" && ls ssh-host-keys/*); do
+    echo "$k|$([ ! -s "$d/$k" ] || sha256sum < "$d/$k")"
+  done
+}
+for n in "$G" "$SECOND" "$PLAIN"; do identity "$n" > "$work/id-$n"; done
+SHARED=''
+while IFS='|' read -r what a; do
+  b=$(sed -n "s#^$what|##p" "$work/id-$SECOND"); c=$(sed -n "s#^$what|##p" "$work/id-$PLAIN")
+  if [ -z "$a$b$c" ]; then echo "  $what: there is none"
+  elif { [ -n "$a" ] && { [ "$a" = "$b" ] || [ "$a" = "$c" ]; }; } || { [ -n "$b" ] && [ "$b" = "$c" ]; }; then echo "  $what: SHARED"; SHARED="$SHARED, $what"
+  else echo "  $what: differs"; fi
+done < "$work/id-$G"
+[ -z "$SHARED" ] || fail "two sandboxes have the same${SHARED#,}"
+[ -n "$(sed -n "s/^Docker's ID|//p" "$work/id-$G")" ] && [ -n "$(sed -n 's/^frp token|//p' "$work/id-$G")" ] || fail "Docker's ID or the tunnel's token was not read"
+pass "Two from the pool and an ordinary one have nothing of these in common"
+
+# ---- 5. Several at once
+
+info "5. Three creates at once, one of them with a name, and one is ready"
+listed >/dev/null
+create "${TOKEN[$ANN]}" '{}' "$work/at1" & create "${TOKEN[$BOB]}" '{}' "$work/at2" & create "${TOKEN[$ANN]}" "{\"name\":\"named$ID\"}" "$work/at3" &
+wait %1 %2 %3 2>/dev/null || wait
+A1=$(made "$work/at1") A2=$(made "$work/at2") A3=$(made "$work/at3")
+[ "$A1" != "$A2" ] && [ "$A3" = "p9m-named$ID" ] || fail "they got $A1, $A2 and $A3"
+[ "$(ls -d "$POOL/$A1" "$POOL/$A2" 2>/dev/null | wc -l)" = 1 ] || fail "not exactly one of $A1 and $A2 is from the pool"
+answers "$work/at1" "$work/$ANN"; answers "$work/at2" "$work/$BOB"
+whole "$A1" "$ANN"; whole "$A2" "$BOB"; whole "$A3" "$ANN"
+info "...and two at once with two ready"
+settings "${COMMON[@]}" SANDBOX_POOL=2
+two() { [ "$(grep -l '"ready"' "$POOL"/*/pool.json 2>/dev/null | wc -l)" = 2 ]; }
+wait_for 180 "no two ready ones" two; sleep 5
+create "${TOKEN[$ANN]}" '{}' "$work/at4" & create "${TOKEN[$BOB]}" '{}' "$work/at5" & wait
+B1=$(made "$work/at4") B2=$(made "$work/at5")
+[ "$B1" != "$B2" ] && [ -d "$POOL/$B1" ] && [ -d "$POOL/$B2" ] || fail "two at once got $B1 and $B2, not two from the pool"
+answers "$work/at4" "$work/$ANN"; answers "$work/at5" "$work/$BOB"; whole "$B1" "$ANN"; whole "$B2" "$BOB"
+pass "Each got a sandbox of its own: $A1, $A2, $A3, then $B1 and $B2 from the pool"
+settings "${COMMON[@]}" SANDBOX_POOL=1
+for n in "$A1" "$A2" "$A3" "$B1" "$B2" "$SECOND" "$PLAIN"; do delete "$n"; done
+
+# ---- 6. A given one lives like any other
+
+info "6. The life of $G"
+HOST="$(raw "$G")-web-port8080.$HOST_DOMAIN"
+visit() { curl -s -m 20 -H "Host: ${1:-$HOST}" http://localhost/ 2>/dev/null || true; }
+says() { [ "$(visit "${2:-}")" = "$1" ]; }
+is() { [ "$(detail "$1" status)" = "$2" ]; }
+sbx "$G" docker volume create data >/dev/null
+sbx "$G" docker run --rm -v data:/d "$ALPINE" sh -c "echo pool-$ID > /d/index.html" >/dev/null 2>&1 || fail "its Docker runs nothing"
+sbx "$G" docker pull -q ghcr.io/csakaszamok/python:3-alpine >/dev/null 2>&1 || fail "its Docker pulls nothing"
+t=$(now); sbx "$G" docker run -d --restart unless-stopped --name web -l p9m.access=public -p 8080:8080 -v data:/www ghcr.io/csakaszamok/python:3-alpine python3 -m http.server 8080 -d /www >/dev/null
+for _ in $(seq 1 300); do says "pool-$ID" && break; sleep 0.1; done
+APP=$(since "$t"); over "$APP" 10 && fail "its first app answered after $APP s, or never: $(visit | head -c 200)"
+pass "Its first app answers $APP s after its start"
+C=$(docker inspect -f '{{.Id}}' "$G")
+same() { [ "$(docker inspect -f '{{.Id}}' "$G")" = "$C" ] || fail "$1 made its container anew"; whole "$G" "$ANN"; }
+[ "$(with "${TOKEN[$ANN]}" PATCH "/sandboxes/$G" '{"idle_timeout":"3h"}')" = 200 ] || fail "its idle time: $(said)"
+same "The changed idle time"
+docker compose exec -T p9m-executor docker compose -f "/opt/sandboxes/Pool/$G/docker-compose.yml" up -d > "$work/up" 2>&1 || fail "docker compose up -d of it: $(cat "$work/up")"
+same "docker compose up -d"
+pass "Its idle time is changed and its project brought up again, in the same container"
+[[ "$(with "${TOKEN[$ANN]}" POST "/sandboxes/$G/stop")" == 2* ]] || fail "stop: $(said)"
+wait_for 240 "it does not go to sleep" is "$G" stopped; whole "$G" "$ANN"
+wait_for 180 "a visit does not wake it" says "pool-$ID"; whole "$G" "$ANN"
+pass "Asleep, and awake after a visit"
+[[ "$(with "${TOKEN[$ANN]}" POST "/sandboxes/$G/deep-sleep")" == 2* ]] || fail "deep sleep: $(said)"
+wait_for 240 "it does not go to deep sleep" is "$G" deep_sleep
+[ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$G")" ] || fail "in deep sleep it has containers"
+whole "$G" "$ANN"
+# The pool's round goes by meanwhile, and touches nothing of it
+sleep 65; [ -f "$(dir "$G")/docker-compose.yml" ] || fail "its folder is gone in deep sleep"
+wait_for 240 "a visit does not wake it from deep sleep" says "pool-$ID"; whole "$G" "$ANN"
+wait_for 60 "no login after deep sleep" login "$work/$ANN" "$G"
+pass "In deep sleep, and awake after a visit, with its data and its owner's key"
+
+backups() { admin GET "/sandboxes/$G/backups" >/dev/null; jq -r "$1" "$work/body"; }
+ended() { [ "$(backups "$1 // \"\"")" != "$2" ] && [ "$(jq -r '.doing // ""' "$work/body")" = '' ] && [ "$(jq '.being_made | length' "$work/body")" = 0 ]; }
+B4=$(backups '.last.at // ""'); [ "$(admin POST "/sandboxes/$G/backups")" = 202 ] || fail "back up now: $(said)"
+wait_for 600 "the backup does not end" ended .last.at "$B4"
+[ "$(backups .last.result)" = ok ] || fail "the backup: $(said)"
+SNAP=$(backups '[.backups[] | select(.safety_until == null)][0].id')
+B4=$(backups '.last_restore.at // ""'); [ "$(admin POST "/sandboxes/$G/backups/$SNAP/restore" "{\"as\":\"back$ID\"}")" = 202 ] || fail "restore: $(said)"
+wait_for 900 "the restore does not end" ended .last_restore.at "$B4"
+[ "$(backups .last_restore.result)" = ok ] || fail "the restore: $(said)"
+NEW="p9m-back$ID"; [ "$(admin POST "/sandboxes/$NEW/start")" = 200 ] || fail "starting $NEW: $(said)"
+case "$(dir "$NEW")" in */Pool/*) fail "a restore took a ready sandbox" ;; esac
+wait_for 240 "the restored one's app does not answer" says "pool-$ID" "back$ID-web-port8080.$HOST_DOMAIN"
+whole "$NEW" "$ANN"; whole "$G" "$ANN"
+pass "Backed up, and restored as a new one of the same owner"
+delete "$NEW"; delete "$G"
+[ -z "$(dir "$G")" ] && [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$G")" ] && [ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$G")" ] || fail "something of $G is left"
+pass "Deleted, with nothing of it left"
+
+# ---- 7. Restarts
+
+info "7. Restarts"
+R=$(listed); docker compose restart p9m-executor >/dev/null 2>&1; api_up; sleep 10
+[ "$(ready)" = "$R" ] && all_run "$R" || fail "after a restart of p9m-executor $(ready || echo nothing) is ready, not $R"
+pass "p9m-executor restarted: the same one is ready"
+docker compose restart sablier >/dev/null 2>&1; sleep 15
+wait_for 90 "$R does not run 90 s after Sablier's restart" all_run "$R"
+[ "$(ready)" = "$R" ] || fail "after Sablier's restart $(ready || echo nothing) is ready, not $R"
+pass "Sablier restarted: it runs"
+docker compose down >/dev/null 2>&1 || true
+docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d"; }
+api_up; sleep 10
+[ "$(ready)" = "$R" ] && all_run "$R" || fail "after docker compose down and up -d $(ready || echo nothing) is ready, not $R"
+f="$work/after"; create "${TOKEN[$ANN]}" '{}' "$f"; [ "$(made "$f")" = "$R" ] || fail "got $(made "$f"), not $R"
+answers "$f" "$work/$ANN"; whole "$R" "$ANN"
+pass "docker compose down and up -d: the same one is ready, and is given"
+delete "$R"
+
+# ---- 8. p9m-executor killed
+
+revive() { docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "p9m-executor does not start again"; }; api_up || fail "the API does not come back"; }
+kill_it() { docker kill -s KILL "$(docker compose ps -q p9m-executor)" >/dev/null; }
+# each_is_one_owners: every sandbox in Pool is nobody's with a marker, or one user's and whole
+each_is_one_owners() {
+  local d n o
+  for d in "$POOL"/*/; do
+    [ -d "$d" ] || continue
+    n=$(basename "$d"); o=$(owner_in_file "$d")
+    [ ! -f "$d/pool.json" ] || { [ "$(state "$n")" != claimed ] || fail "$n still says claimed"; continue; }
+    [ -n "$o" ] || fail "$n has neither a marker nor an owner"
+    [ -s "$d/incarnation" ] && [ -s "$d/registry.hash" ] && [ -s "$d/ssh-key" ] || fail "$n is $o's, but not whole"
+    whole "$n" "$o"
+  done
+}
+info "8. p9m-executor killed during $KILLS creates"
+GAVE=0
+for i in $(seq 1 "$KILLS"); do
+  listed 5 >/dev/null; u=$ANN; [ $((i % 2)) = 1 ] || u=$BOB
+  W=$(ready); ms=$((RANDOM % 350)); f="$work/kill$i"
+  create "${TOKEN[$u]}" '{}' "$f" & sleep "$(printf '0.%03d' "$ms")"; kill_it; wait
+  revive; sleep 5
+  if [ -f "$POOL/$W/docker-compose.yml" ] && [ ! -f "$POOL/$W/pool.json" ]; then o=given; GAVE=$((GAVE + 1)); [ "$(owner_in_file "$POOL/$W")" = "$u" ] || fail "$W is not $u's"; else o="not given"; fi
+  echo "  killed after $ms ms: the answer $(cat "$f.code"), $W $o"
+  [ "$(cat "$f.code")" != 201 ] || { n=$(jq -r .name "$f"); [ -n "$(dir "$n")" ] || fail "$n was answered, and is gone"; }
+  each_is_one_owners
+done
+pass "Killed at $KILLS moments ($GAVE given all the same): none with two owners' keys, none without a marker and an owner"
+info "...right after a hand-out, and in the middle of the refill"
+for i in 1 2 3; do
+  W=$(listed 5); f="$work/right$i"; create "${TOKEN[$ANN]}" '{}' "$f"; [ "$i" = 1 ] || sleep $((i * 3)); kill_it
+  [ "$(made "$f")" = "$W" ] || fail "got $(made "$f"), not $W"
+  HALF=$(grep -l '"filling"' "$POOL"/*/pool.json 2>/dev/null | xargs -r -n1 dirname | xargs -r -n1 basename | paste -sd ' ')
+  [ "$i" = 1 ] || [ -n "$HALF" ] || fail "no refill was under way"
+  revive; whole "$W" "$ANN"; answers "$f" "$work/$ANN"
+  N=$(listed); for h in $HALF; do [ "$h" != "$N" ] && [ ! -d "$POOL/$h" ] && [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$h")" ] || fail "the half made $h is still there"; done
+  each_is_one_owners
+done
+pass "The given one is whole, the half made one is gone, and another is ready"
+admin GET /sandboxes >/dev/null; for n in $(jq -r --arg a "$ANN" --arg b "$BOB" --arg w "$W" '.[] | select((.owner == $a or .owner == $b) and .name != $w) | .name' "$work/body"); do delete "$n"; done
+
+# ---- The times
+
+info "Times of $ROUNDS creates each: a ready one, and right after it one while none is ready"
+for i in $(seq 1 "$ROUNDS"); do
+  R=$(listed); f="$work/pool$i" e="$work/empty$i"
+  create "${TOKEN[$ANN]}" '{}' "$f"; [ "$(made "$f")" = "$R" ] || fail "got $(made "$f"), not $R"; answers "$f" "$work/$ANN"; sample pool "$f"
+  listed >/dev/null
+  # Used up first: the one measured finds none
+  create "${TOKEN[$BOB]}" '{}' "$f.2"; create "${TOKEN[$ANN]}" '{}' "$e"; answers "$e" "$work/$ANN"; sample empty "$e"
+  [ ! -d "$POOL/$(made "$e")" ] || fail "$(made "$e") is from the pool, which was empty"
+  listed >/dev/null; for x in "$f" "$f.2" "$e"; do delete "$(made "$x")"; done
+done
+
+# ---- 9. A folder removed by hand, and SANDBOX_POOL=0
+
+info "9. A ready one's folder is removed by hand"
+STRAY=$(listed); rm -rf "${POOL:?}/$STRAY"
+no_containers() { [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$1")" ]; }
+wait_for 150 "the containers of $STRAY still run" no_containers "$STRAY"
+[ -n "$(docker volume ls -q --filter "label=com.docker.compose.project=$STRAY")" ] || fail "its volumes are gone too"
+! no_containers "$W" && whole "$W" "$ANN" || fail "$W, which was given, is not as it was"
+pass "Its containers are removed within two minutes, its volumes stay; the given one is untouched"
+info "...and SANDBOX_POOL=0"
+R=$(listed); settings "${COMMON[@]}" SANDBOX_POOL=0
+none_left() { ! ls "$POOL"/*/pool.json >/dev/null 2>&1 && no_containers "$R"; }
+wait_for 120 "a sandbox of the pool is left" none_left
+[ "$(ls "$POOL")" = "$W" ] || fail "in Pool are: $(ls "$POOL" | paste -sd ' ')"
+[ "$(docker ps -a --filter label=p9m.owner=p9m-pool --format '{{.Label "com.docker.compose.project"}}' | sort -u)" = "$W" ] || fail "containers of the pool are left"
+whole "$W" "$ANN"; login "$work/$ANN" "$W" || fail "$W: no login"
+f="$work/off"; create "${TOKEN[$ANN]}" '{}' "$f"; [ ! -d "$POOL/$(made "$f")" ] || fail "a create still takes from the pool"
+pass "Nothing of the pool is left but the given one, which works"
+
+echo
+echo "Seconds from the request, median ($RUNTIME)"
+{
+  echo '| | the answer | SSH login | its Docker answers |'; echo '|---|---|---|---|'
+  for g in plain:"SANDBOX_POOL=0" pool:"a ready one" empty:"none is ready"; do echo "| ${g#*:} | $(median "$work/${g%%:*}.time") | $(median "$work/${g%%:*}.ssh") | $(median "$work/${g%%:*}.docker") |"; done
+} | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+echo; pass "The pool"

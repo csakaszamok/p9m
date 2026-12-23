@@ -21,6 +21,8 @@ const OWN = [
   // A copy goes through the scripts' socket, each step with a proof of its own
   [/^services\/scriptSocket\.ts$|^services\/login\/(context|server)\.ts$|^scripts\/(web-call|clone-sandbox)\.mjs$/, 'clone-sandbox.sh'],
   [/^services\/audit\//, 'audit.sh'],
+  // The ready sandboxes: made for nobody, then given
+  [/^services\/executor\/pool\/|^services\/poolSetting\.ts$/, 'pool.sh'],
   [/^seccomp\//, 'seccomp.sh'],
   [/^services\/dockerFilter\//, 'docker-filter.sh'],
   [/^services\/lock\w*\.ts$/, 'lock.sh'],

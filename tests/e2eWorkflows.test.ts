@@ -172,6 +172,12 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     expect(runs('tests/archive.sh')).toEqual(['sysbox.yml archive.sh', 'sysbox.yml egress.sh'])
     for (const f of ['tests/egress-load.sh', 'tests/sysbox-upgrade.sh']) expect(runs(f), f).toEqual(['sysbox.yml egress.sh'])
   })
+  it('the ready sandboxes: made, given, and taken away', () => {
+    for (const f of ['services/executor/pool/keep.ts', 'services/executor/pool/runtimes.ts', 'services/poolSetting.ts', 'tests/pool.sh']) {
+      expect(fs.existsSync(path.join(root, f)), f).toBe(true)
+      expect(runs(f), f).toEqual(['sysbox.yml egress.sh', 'sysbox.yml pool.sh'])
+    }
+  })
   it("the admin scripts' way to the web, and the copy itself: a copy is made", () => {
     for (const f of ['services/scriptSocket.ts', 'services/login/context.ts', 'services/login/server.ts', 'scripts/web-call.mjs', 'scripts/clone-sandbox.mjs']) expect(runs(f), f).toContain('sysbox.yml clone-sandbox.sh')
   })

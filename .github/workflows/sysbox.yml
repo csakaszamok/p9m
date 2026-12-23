@@ -308,6 +308,12 @@ jobs:
         timeout-minutes: 15
         run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/inner-reader.sh
 
+      # It sets SANDBOX_POOL and turns backups on in .env, kills the executor many times, and puts .env back at the end
+      - name: tests/pool.sh (ready sandboxes given to whoever creates one without a name; the times it takes)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'pool.sh'
+        timeout-minutes: 45
+        run: sudo -E bash tests/pool.sh
+
       # It adds an OIDC provider of its own to the stack (tests/compose/oidc-provider.yml, .env), and puts .env back at the end
       - name: tests/login.sh (every way in, signing out, the login service stopped and started again)
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'login.sh'
