@@ -4,7 +4,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
-Upgrading from 0.25: read [Upgrading](docs/upgrading.md#to-0260-the-login-service) first. **You need this release's `docker-compose.yml`, and a `WEB_USER=0:0` line must go from `.env`; with either left as it was nothing starts.** Look at `SANDBOX_QUOTA_MAX` in `.env` too, which counts from now on. Going back to 0.25 needs a command, or no access token and no SSH key works there. From 0.24 or older go to the newest 0.25 first: 0.26 does not start on older data.
+Upgrading from 0.25: read [Upgrading](docs/upgrading.md#to-0260-the-login-service) first. **You need this release's `docker-compose.yml`, and a `WEB_USER=0:0` line must go from `.env`; with either left as it was nothing starts.** Look at `SANDBOX_PREFIX` and `SANDBOX_QUOTA_MAX` in `.env` too, which count from now on; with a prefix that is not your sandboxes' nothing starts either. Going back to 0.25 needs a command, or no access token and no SSH key works there. From 0.24 or older go to 0.25.1 first: 0.26 does not start on older data.
 
 ### Security
 
@@ -15,7 +15,7 @@ Upgrading from 0.25: read [Upgrading](docs/upgrading.md#to-0260-the-login-servic
 - **Update sysbox to 0.7.2 on your server.** It closes ways for root in a sandbox to write to what is mounted read-only into it, and to get at files of the host through symbolic links ([GHSA-2m3j-rq9r-wgjr](https://github.com/nestybox/sysbox/security/advisories/GHSA-2m3j-rq9r-wgjr), [GHSA-j5mr-7rj2-7p5x](https://github.com/nestybox/sysbox/security/advisories/GHSA-j5mr-7rj2-7p5x), [GHSA-x9jv-fw95-9w3q](https://github.com/nestybox/sysbox/security/advisories/GHSA-x9jv-fw95-9w3q)). Updating Purgatorium does not do it: [Update sysbox](docs/install.md#update-sysbox) has the steps; Purgatorium and all sandboxes are stopped meanwhile, your other containers run on. `check-host.sh` now warns below 0.7.2; 0.7.0 is still accepted.
 - **The web service always runs without root and without any capability.** `WEB_USER` is no setting any more; a line with `0:0` stops the start until you remove it.
 - **Signing out ends the session itself.** A copy of its cookie stops working too; until now it worked until it ran out.
-- **An SSH key must have at least 2048 bits if it is RSA.** A shorter one is refused when it is added, and one added before is marked *too short, not used* under **Settings → SSH keys** and is taken out of all sandboxes at the start. The claude-code container's sshd refuses it too. Make a new key with `ssh-keygen -t ed25519`.
+- **An SSH key must have at least 2048 bits if it is RSA.** A shorter one is refused when it is added, and one added before is marked *too short, not used* under **Settings → SSH keys** and is taken out of all sandboxes at the start (the log of `p9m-executor` names each). The claude-code container's sshd refuses it too. Make a new key with `ssh-keygen -t ed25519`.
 - **The archive of a half-deleted sandbox no longer holds a teleported project's secrets.** Every other archive left them out (`claude_secrets`); that of a sandbox whose directory was already gone did not. For admins: such archives made earlier may hold them, are those with `"leftover": true` and no `secrets_excluded` in `opt/archive/<owner>/<name>-<date>/manifest.json`, and can be deleted ([how to find them](docs/archive.md)).
 - **A link to a project's `.p9m` folder is for the sandbox it was made for only.** The link of `/p9m:init` and `project_dir_link` held only the sandbox's name: when that sandbox was deleted and another user made one of the same name within the link's few minutes, the old link gave the new sandbox's Docker keys. It now answers `410` then, before any key is read. So does an approval, also the Claude desktop app's, whose sandbox was deleted before the confirmation code was typed in.
 - **A sandbox in deep sleep is its owner's, also with a `$` in their address.** It was listed with each `$` doubled: its owner was refused it until it woke, and a user whose address has `$$` in that place could reach it, its Docker keys too. The same holds for what is decided by the sandbox's own files, awake or not: who may open its private apps, whose SSH keys get in, and what `p9m-executor` does for whom. What earlier releases wrote with `$$` is put right at the first start or held for the admin ([Upgrading](docs/upgrading.md#to-0260-the-login-service)).
@@ -54,6 +54,14 @@ Upgrading from 0.25: read [Upgrading](docs/upgrading.md#to-0260-the-login-servic
 - **A Claude desktop session no longer waits at each connection for an image its sandbox cannot pull.** After an upgrade to a new minor release a sandbox pulls the new claude-code image; where its outgoing firewall refused the registry, each connection waited about 20 seconds and left a failed event in the audit log, though the container it had worked. That container now goes on, only the first connection waits, and the pull is tried again after an hour. The log and the answer say why it failed, and what to allow if it was the firewall: `ghcr.io` and `pkg-containers.githubusercontent.com` ([Claude desktop app](docs/claude-desktop.md#the-claude-code-container)).
 - **A backup can be restored in place also when the owner's address has a `$`.** It was refused as another sandbox's, to the admin too, unless it was made in deep sleep.
 - **Loading a large image in a `qemu` sandbox no longer gets its VM killed for memory** (the VM then started again, and what ran in it was lost): foxglove 0.15.1. An existing `qemu` sandbox gets it by being restarted once at Purgatorium's first start; the containers in it come back only with a restart policy ([Upgrading](docs/upgrading.md#to-0260-the-login-service)).
+
+## [0.25.1] - 2026-12-23
+
+Recommended for every server where people you do not fully trust have a sandbox. From 0.25.0: download the new `docker-compose.yml` as in [Upgrading](docs/upgrading.md) and start it; running sandboxes go on running.
+
+### Security
+
+- **A sandbox's Docker can no longer stop the web service with a malformed answer.** Whoever has root in a sandbox decides what its Docker answers, and some answers ended the web service's process, or kept it from reading the other sandboxes' app access, for everyone on the server. Such an answer is now an error for that sandbox only. A log view follows at most 200 containers at once, and says when there are more.
 
 ## [0.25.0] - 2026-12-22
 

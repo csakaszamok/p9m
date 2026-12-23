@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Integration test: the upgrade from 0.25.0, the way back to it as docs/upgrading.md says it, and forward again.
-# The upgrade: a token, an SSH key and a browser session made under 0.25.0 work under this release, which moves the two
+# Integration test: the upgrade from 0.25.1, the way back to it as docs/upgrading.md says it, and forward again.
+# The upgrade: a token, an SSH key and a browser session made under 0.25.1 work under this release, which moves the two
 # lists out of data/ (.moved); with a damaged list it does not start, says which, and changes neither.
 # Then, with a sandbox that runs:
-#   - with 0.25.0's docker-compose.yml and its released image the web answers, sign-in and the settings made by this
+#   - with 0.25.1's docker-compose.yml and its released image the web answers, sign-in and the settings made by this
 #     release are there, and settings can be changed; the access tokens and the users' SSH keys once the lists were copied
 #     back, by the command of docs/upgrading.md;
-#   - what 0.25.0 does with data/login, which it does not know: its web can read and write it, as root and as 10001;
+#   - what 0.25.1 does with data/login, which it does not know: its web can read and write it, as root and as 10001;
 #   - the running sandbox runs on, its app answers; it falls asleep when idle, wakes at a visit, and comes back from
-#     deep sleep (its containers and network made by 0.25.0);
-#   - no file is refused to 0.25.0's web, no Docker call to its services;
-#   - with this checkout's files again data/login is closed again and the lists are its own: a token revoked under 0.25.0
+#     deep sleep (its containers and network made by 0.25.1);
+#   - no file is refused to 0.25.1's web, no Docker call to its services;
+#   - with this checkout's files again data/login is closed again and the lists are its own: a token revoked under 0.25.1
 #     works, one made there does not, and the log names the command (take-lists) after which it is the other way round;
 #     the settings changed meanwhile are there, the sandbox runs on, its generated SSH key is closed again.
 # The released image is pulled, and both images are told apart by their id, not by their name: until a release's own
@@ -20,7 +20,7 @@
 # Run it from the root of the checkout the stack runs from (its .env names the compose files, COMPOSE_FILE).
 # Usage: P9M_TOKEN=... P9M_PASSWORD=... (ADMIN_LOGIN=on) bash tests/rollback.sh
 # Env vars (optional): P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me), TRAEFIK_URL (http://localhost),
-#   OLD_TAG (v0.25.0: the release it goes back to)
+#   OLD_TAG (v0.25.1: the release it goes back to)
 
 set -euo pipefail
 
@@ -37,7 +37,7 @@ fail() {
 P9M_API="${P9M_API:-http://localhost:8081}"
 HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
 TRAEFIK_URL="${TRAEFIK_URL:-http://localhost}"
-OLD_TAG="${OLD_TAG:-v0.25.0}"
+OLD_TAG="${OLD_TAG:-v0.25.1}"
 : "${P9M_TOKEN:?set P9M_TOKEN to the ADMIN_TOKEN of the stack}"
 : "${P9M_PASSWORD:?set P9M_PASSWORD to the ADMIN_PASSWORD of the stack}"
 [ -f .env ] && [ -f docker-compose.yml ] || { echo "run this from the root of the checkout the stack runs from"; exit 1; }
@@ -255,7 +255,7 @@ opened() {
     || fail "$1: its web cannot read and write data/login: docs/upgrading.md says it can"
 }
 me_with() { curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Cookie: $1" "$P9M_API/me" || true; }
-# The upgrade itself: 0.25.0 with lists of its own and no data/login, then this release
+# The upgrade itself: 0.25.1 with lists of its own and no data/login, then this release
 upgrade() {
   local since log f old_cookie
   old_up

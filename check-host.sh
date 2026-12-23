@@ -3,7 +3,7 @@
 # Changes nothing on the host; the sysbox check runs one `docker run --rm ghcr.io/csakaszamok/alpine:3.22` (pulls it), the Kata check another,
 # and the egress firewall's check makes a test macvlan network and removes it.
 #
-#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.0/check-host.sh | bash -s -- [domain]
+#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.1/check-host.sh | bash -s -- [domain]
 #   ./check-host.sh [domain]     # domain: the HOST_DOMAIN you plan to use, e.g. dev.example.com (UI: p9m.dev.example.com)
 #
 # Exit code 1 if any check failed (✘), 0 otherwise (warnings ⚠ allowed). What is not secure (!) is listed again at the end.
@@ -672,6 +672,23 @@ if [ -f .env ]; then
     ""|10001:10001) ;;
     *) fail "WEB_USER=$web_user: Purgatorium 0.26.0 or later does not start with it, its web service always runs without root" "remove the WEB_USER line from .env, then docker compose up -d" ;;
   esac
+  # As services/otherPrefix.ts: by the name given at the create, else (or where only root may look) by the folder's
+  prefix=$(env_bare SANDBOX_PREFIX); prefix=${prefix:-p9m}
+  if [[ "$prefix" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+    others=''
+    for d in opt/sandboxes/*/*/; do
+      name=${d%/}; name=${name##*/}; given=''
+      [[ "$name" =~ ^[a-z0-9][a-z0-9_-]{0,70}$ ]] || continue
+      if [ -x "$d" ]; then
+        [ -e "${d}docker-compose.yml" ] || continue
+        [ ! -r "${d}instance-name" ] || read -r given < "${d}instance-name" || true
+      fi
+      if [ -n "$given" ]; then [ "$name" = "$prefix-$given" ] || others="$others $name"
+      else case "$name" in "$prefix"-*) ;; *) others="$others $name" ;; esac; fi
+    done
+    [ -z "$others" ] || fail "SANDBOX_PREFIX is $prefix, but these sandboxes were made with another one:$others: Purgatorium 0.26.0 or later does not start with them" "in .env set SANDBOX_PREFIX to what their names begin with (no such line for p9m-...), then docker compose up -d; with sandboxes of two prefixes, delete those of one before you upgrade"
+  else fail "SANDBOX_PREFIX=$prefix cannot begin a sandbox's name: Purgatorium 0.26.0 or later does not start with it" "lower-case letters, digits, _ and - only, a letter or digit first; remove the line from .env if the sandboxes' names begin with p9m-"
+  fi
   web_name=$(getent passwd 10001 2>/dev/null | cut -d: -f1 || true)
   [ -z "$web_name" ] || warn "user 10001 on this host is $web_name: it can read and change the web service's files in data/ (its keys)" "give $web_name another id (usermod -u), then docker compose up -d"
   login_name=$(getent passwd 10002 2>/dev/null | cut -d: -f1 || true)

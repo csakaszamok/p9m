@@ -68,6 +68,31 @@ describe('followLogs', () => {
     h.stop()
   })
 
+  it('follows at most 200 containers, says once that the rest is not shown, and goes on to the others as some end', async () => {
+    const all = Array.from({ length: 1000 }, (_, i): LogContainer => ({ Id: `m${i}`, Names: [`/m${i}`] }))
+    const f = fake(all)
+    const { events, h, lines } = run(f)
+    const following = () => [...f.streams.values()].filter(s => !s.destroyed).length
+    await h.ready
+    expect([f.source.logs.mock.calls.length, f.source.tty.mock.calls.length]).toEqual([200, 200])
+    await h.relist()
+    expect(f.source.logs).toHaveBeenCalledTimes(200)
+    expect(lines()).toEqual([expect.stringContaining('800 more containers are not shown')])
+    // Two of those followed end: as many others take their place, and those followed stay
+    f.set(all.slice(2))
+    await h.relist()
+    expect(events.filter(e => e.type === 'stopped')).toHaveLength(2)
+    expect(f.calls.slice(200).map(c => c[0])).toEqual(['m200', 'm201'])
+    expect(following()).toBe(200)
+    expect(lines()).toHaveLength(1)
+    // All fit, then too many again: said again
+    f.set(all.slice(0, 150)); await h.relist()
+    f.set(all); await h.relist()
+    expect(lines()).toHaveLength(2)
+    h.stop()
+    expect(following()).toBe(0)
+  })
+
   it('says when there are no apps yet, and follows them once they come', async () => {
     const f = fake([])
     const { events, h } = run(f)

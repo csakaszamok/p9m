@@ -7,13 +7,13 @@ Put it on a server (or VM) of its own, and keep to the release you installed unt
 First check the machine; it changes nothing (give it the `HOST_DOMAIN` you plan to use):
 
 ```bash
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.0/check-host.sh | bash -s -- dev.example.com
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.1/check-host.sh | bash -s -- dev.example.com
 ```
 
 Or download it, read it, then run it:
 
 ```bash
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.0/check-host.sh
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.1/check-host.sh
 less check-host.sh
 bash check-host.sh dev.example.com
 ```
@@ -24,8 +24,8 @@ Then, on a Linux host with Docker Engine, the compose plugin (Compose 2.17 or ne
 
 ```bash
 mkdir p9m && cd p9m
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.0/docker-compose.yml
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.0/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.1/docker-compose.yml
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.1/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
 docker compose up -d
 ```
 
@@ -62,7 +62,7 @@ Each sandbox's files (compose file, certificates, tunnel config) live in `opt/sa
 >         - subnet: 10.11.0.0/20
 > ```
 >
-> On a server already running, the network must be made again: take Purgatorium and the sandboxes' containers down (their data stays: they wake as from a deep sleep), remove the network, and start Purgatorium again:
+> On a server already running, the network must be made again: take Purgatorium and the sandboxes' containers down (their data stays: they wake as from a deep sleep), remove the network, and start Purgatorium again (`p9m-` in the second line is what the sandboxes' names begin with: your `SANDBOX_PREFIX`, if you set one):
 >
 > ```sh
 > docker compose down
@@ -109,7 +109,7 @@ grep -E '^ +"(bip": "[0-9]|default-address-pools")' /etc/docker/daemon.json
 
 Go on only if the second line said `OK` and the last one shows **two** lines, `bip` and `default-address-pools`. With one of them missing, sysbox's installer wants to restart Docker, and refuses to install while there is any container at all, stopped ones too.
 
-**2. Stop** Purgatorium, then the sandboxes. Nothing is removed. A sandbox may take up to 3 minutes to stop, all of them at about the same time:
+**2. Stop** Purgatorium, then the sandboxes. Nothing is removed. A sandbox may take up to 3 minutes to stop, all of them at about the same time. In the second line `p9m-` is what their names begin with: put your `SANDBOX_PREFIX` there if you set one.
 
 ```bash
 docker compose stop
@@ -145,7 +145,7 @@ For code you do not trust, the `kata` runtime puts each sandbox in its own VM ([
 - **Kata 4.3.1** with Cloud Hypervisor (or QEMU), set up for Purgatorium. Do not install Kata by hand: run the script from the release (from a clone, `sudo scripts/install-kata.sh` is the same); it changes the host:
 
 ```bash
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.0/install-kata.sh
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.1/install-kata.sh
 less install-kata.sh
 sudo bash install-kata.sh            # --hypervisor clh|qemu (default clh), --yes to allow stopping running containers
 ```

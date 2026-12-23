@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Integration test: this release with 0.25.0's docker-compose.yml, which has no login service, is refused, and nothing is
+# Integration test: this release with 0.25.1's docker-compose.yml, which has no login service, is refused, and nothing is
 # lost by it (docs/upgrading.md):
 #   - docker compose up -d fails, the one-shots' log says what to do, and Purgatorium does not run;
 #   - nothing in data/ changes, and a running sandbox is not touched;
@@ -12,7 +12,7 @@
 #
 # Run it from the root of the checkout the stack runs from (its .env names the compose files, COMPOSE_FILE).
 # Usage: P9M_TOKEN=… bash tests/old-compose.sh
-# Env vars (optional): P9M_API (http://localhost:8081), OLD_TAG (v0.25.0: the release whose compose file is used),
+# Env vars (optional): P9M_API (http://localhost:8081), OLD_TAG (v0.25.1: the release whose compose file is used),
 #   HOST_DOMAIN (lvh.me), TRAEFIK_URL (http://localhost)
 
 set -euo pipefail
@@ -23,7 +23,7 @@ fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
 P9M_API="${P9M_API:-http://localhost:8081}"
-OLD_TAG="${OLD_TAG:-v0.25.0}"
+OLD_TAG="${OLD_TAG:-v0.25.1}"
 HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
 TRAEFIK_URL="${TRAEFIK_URL:-http://localhost}"
 : "${P9M_TOKEN:?set P9M_TOKEN to the ADMIN_TOKEN of the stack}"
