@@ -20,7 +20,7 @@ const { publicTcpPorts } = await import('../../services/tcpNames')
 const { hubEntries, refreshHub } = await import('../../services/hub/list')
 const { sandboxContainers } = await import('../../services/sandboxContainers')
 const { sandboxVolumes } = await import('../../services/sandboxVolumes')
-const { innerLogSource } = await import('../../services/sandboxLogs')
+const { logsOf } = await import('../../services/executor/inner/logs')
 const { composeUpInner } = await import('../../services/compose')
 const { writePorts } = await import('../../services/declaredPorts')
 const { alsoHosts } = await import('../../services/appNames')
@@ -55,10 +55,9 @@ describe('readers of a sandbox without Docker', () => {
     expect(await sandboxVolumes(ANN, 'p9m-vm')).toEqual({ rows: [] })
     noneAsked()
   })
-  it('logs: no containers to follow', async () => {
+  it('logs: refused before its Docker is asked', async () => {
     const make = vi.fn(() => { throw new Error('the inner Docker was asked') })
-    const source = innerLogSource('p9m-vm', tmp(), make as never)
-    expect(await source.list()).toEqual([])
+    await expect(logsOf('p9m-vm', { tail: 100, follow: true }, new AbortController().signal, make)).rejects.toThrow('this sandbox runs no Docker')
     expect(make).not.toHaveBeenCalled()
   })
   it('compose in the sandbox: refused before any exec', async () => {

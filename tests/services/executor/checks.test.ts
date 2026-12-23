@@ -29,6 +29,7 @@ function fakeInner() {
     shell: vi.fn(async () => ({}) as never),
     download: vi.fn(async () => ({}) as never),
     upload: vi.fn(async () => undefined),
+    logs: vi.fn(async () => ({}) as never),
   }
   return { inner, calls }
 }
@@ -292,6 +293,18 @@ describe('what may never be done to the host', () => {
     expect(inner.shell).toHaveBeenCalledTimes(1)
   })
 
+  it("a sandbox's logs: whoever reaches it; no system task", async () => {
+    const { inner } = fakeInner()
+    const exec = checked(inner, deps())
+    const ask = (c: Caller, name = 'p9m-a') => exec.logs(c, name, { tail: 1, follow: true }, new AbortController().signal)
+    await expect(ask(CALLERS.other)).rejects.toThrow(/^Sandbox not found: /)
+    await expect(ask(CALLERS.owner, 'p9m-a-frps')).rejects.toThrow(/^Sandbox not found: /)
+    for (const t of TASKS) await expect(ask(sys(t)), t).rejects.toMatchObject({ status: 403 })
+    expect(inner.logs).not.toHaveBeenCalled()
+    await ask(CALLERS.owner)
+    expect(inner.logs).toHaveBeenCalledTimes(1)
+  })
+
   it('files: whoever reaches the sandbox; no system task', async () => {
     const { inner } = fakeInner()
     const exec = checked(inner, deps())
@@ -315,7 +328,7 @@ describe('the session watch through the checks', () => {
         seen.push(op)
         return op === 'sandbox.start' ? { result: 'started', from: 'sleep', ms: 1 } : null
       }) as never,
-      shell: vi.fn() as never, download: vi.fn() as never, upload: vi.fn() as never,
+      shell: vi.fn() as never, download: vi.fn() as never, upload: vi.fn() as never, logs: vi.fn() as never,
     }
     setExecutorForTests(checked(inner, deps()))
     try {

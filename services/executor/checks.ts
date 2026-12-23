@@ -181,7 +181,7 @@ export const ACCESS: Record<OpName, Who> = {
 const SESSION_ONLY: ReadonlySet<OpName> = new Set<OpName>(['sandbox.lock', 'sandbox.unlock', 'copyConsent.set'])
 
 /** What goes over the socket besides the operations (server.ts) */
-export const STREAM_OPS = ['sandbox.shell', 'sandbox.shellResize', 'sandbox.shellExit', 'sandbox.shellKill', 'files.download', 'files.upload', 'inner.dial', 'inner.carry'] as const
+export const STREAM_OPS = ['sandbox.shell', 'sandbox.shellResize', 'sandbox.shellExit', 'sandbox.shellKill', 'files.download', 'files.upload', 'inner.logs', 'inner.dial', 'inner.carry'] as const
 export type StreamOp = typeof STREAM_OPS[number]
 
 /**
@@ -192,7 +192,7 @@ export type StreamOp = typeof STREAM_OPS[number]
 export type CallerClass = 'user' | 'system' | 'none'
 const STREAM_CALLER: Record<StreamOp, CallerClass> = {
   'sandbox.shell': 'user', 'sandbox.shellResize': 'none', 'sandbox.shellExit': 'none', 'sandbox.shellKill': 'none',
-  'files.download': 'user', 'files.upload': 'user',
+  'files.download': 'user', 'files.upload': 'user', 'inner.logs': 'user',
   'inner.dial': 'none', 'inner.carry': 'none',
 }
 /** undefined: no such operation, or one nobody has given a class (the server takes that for user) */
@@ -325,10 +325,10 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
     return list.filter(s => { const owner = s.owner ?? deps.ownerOf(s.name); return owner !== null && canAccess(p, owner, s.name) })
   }
 
-  async function streamTarget(caller: Caller, name: string, doing: 'shell' | 'files'): Promise<void> {
+  async function streamTarget(caller: Caller, name: string, doing: 'open a shell' | 'reach files' | 'read logs'): Promise<void> {
     if (typeof name !== 'string' || !SANDBOX_NAME.test(name) || COMPANION.test(name)) throw notFound(String(name).slice(0, 80))
     // Only a person: no system task has a way into a sandbox
-    if (isSystem(caller)) throw refused(`system: ${caller.task} may not ${doing === 'shell' ? 'open a shell' : 'reach files'}`)
+    if (isSystem(caller)) throw refused(`system: ${caller.task} may not ${doing}`)
     await reach(caller, name)
   }
 
@@ -341,16 +341,20 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
       return answer
     },
     async shell(caller, name, size) {
-      await streamTarget(caller, name, 'shell')
+      await streamTarget(caller, name, 'open a shell')
       return inner.shell(caller, name, size)
     },
     async download(caller, name, path) {
-      await streamTarget(caller, name, 'files')
+      await streamTarget(caller, name, 'reach files')
       return inner.download(caller, name, path)
     },
     async upload(caller, name, path, data) {
-      await streamTarget(caller, name, 'files')
+      await streamTarget(caller, name, 'reach files')
       return inner.upload(caller, name, path, data)
+    },
+    async logs(caller, name, o, signal) {
+      await streamTarget(caller, name, 'read logs')
+      return inner.logs(caller, name, o, signal)
     },
   }
 }

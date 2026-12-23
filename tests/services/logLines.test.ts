@@ -48,10 +48,40 @@ describe('lineSplitter', () => {
   })
 })
 
+describe('lineSplitter, bytes no Docker sends', () => {
+  it('a frame of more than 1 MiB: nothing more is read, nor kept', () => {
+    const { got, s } = collect(false)
+    s.push(Buffer.concat([frame(1, 'one\n'), Buffer.from([1, 0, 0, 0, 255, 255, 255, 255])]))
+    for (let i = 0; i < 100; i++) s.push(Buffer.alloc(64 * 1024, '\n'))
+    s.push(frame(1, 'two\n'))
+    s.end()
+    expect(got).toEqual([['out', 'one']])
+  })
+  it('a frame that comes byte by byte, or a line of one-byte frames, takes no longer for its size', () => {
+    const slow = collect(false), tiny = collect(false), byte = frame(1, 'x')
+    const big = frame(1, `${'x'.repeat(1023)}\n`.repeat(1024))
+    const pieces = Buffer.concat(Array.from({ length: 200_000 }, () => byte))
+    const from = performance.now()
+    for (let i = 0; i < big.length; i++) slow.s.push(big.subarray(i, i + 1))
+    for (let i = 0; i < pieces.length; i += 64 * 1024) tiny.s.push(pieces.subarray(i, i + 64 * 1024))
+    expect(performance.now() - from).toBeLessThan(5000)
+    expect(slow.got).toHaveLength(1024)
+    expect(tiny.got.length).toBeGreaterThan(5)
+  }, 60_000)
+  it('empty frames, and a carriage return cut off from its line end', () => {
+    const { got, s } = collect(false)
+    s.push(Buffer.concat([frame(1, ''), frame(2, 'a\r'), frame(1, ''), frame(2, '\nb\r')]))
+    s.end()
+    expect(got).toEqual([['err', 'a'], ['err', 'b']])
+  })
+})
+
 describe('line parts', () => {
   it('splits the timestamp Docker puts in front', () => {
     expect(splitTimestamp('2026-10-02T09:00:00.123456789Z GET / 200')).toEqual({ t: '2026-10-02T09:00:00.123456789Z', text: 'GET / 200' })
     expect(splitTimestamp('no time here').text).toBe('no time here')
+    // Nine digits are all that Docker writes: a time is short, whatever the sandbox says
+    expect(splitTimestamp(`2026-10-02T09:00:00.${'1'.repeat(5000)}Z x`).t.length).toBeLessThan(40)
   })
 
   it('orders times by value although Docker trims trailing zeros', () => {

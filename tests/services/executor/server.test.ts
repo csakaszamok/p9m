@@ -25,6 +25,7 @@ function fakeExec(more: Partial<Executor> = {}): Executor {
     shell: vi.fn(async () => { throw new Error('no shell') }),
     download: vi.fn(async () => { throw new Error('no download') }),
     upload: vi.fn(async () => undefined),
+    logs: vi.fn(async () => { throw new Error('no logs') }),
     ...more,
   }
 }

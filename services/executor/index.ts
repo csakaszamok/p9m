@@ -12,6 +12,7 @@ const waiting = (p: Promise<Executor>): Executor => ({
   shell: async (...a) => (await p).shell(...a),
   download: async (...a) => (await p).download(...a),
   upload: async (...a) => (await p).upload(...a),
+  logs: async (...a) => (await p).logs(...a),
 })
 
 /** The executor the web calls. Without initExecutor (tests, scripts): the one in this process */

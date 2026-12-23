@@ -30,7 +30,7 @@ vi.mock('../../services/claudeCodeUp', () => ({ claudeCodeUp: vi.fn(async () => 
 vi.mock('../../services/sandboxContainers', () => ({ sandboxContainers: vi.fn(async () => ({ rows: [] })) }))
 vi.mock('../../services/sandboxVolumes', () => ({ sandboxVolumes: vi.fn(async () => ({ rows: [] })) }))
 vi.mock('../../services/sandboxLogs', () => ({
-  acquireViewer: vi.fn(() => () => {}), innerLogSource: vi.fn(), sseLogStream: vi.fn(() => new ReadableStream({ start: c => c.close() })),
+  acquireViewer: vi.fn(() => () => {}), sseLogStream: vi.fn(() => new ReadableStream({ start: c => c.close() })),
 }))
 
 type Handler = (r: Request) => Promise<Response>

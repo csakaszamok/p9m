@@ -11,7 +11,7 @@ import type { DroppedLine } from '../egress/dropped'
 import type { EgressStatus } from '../egress/gateways'
 import type { HostMount } from '../hostMounts'
 import type { Lock } from '../lock'
-import type { ContainerRow, Shown, VolumeRow } from '../innerTypes'
+import type { ContainerRow, LogEvent, Shown, VolumeRow } from '../innerTypes'
 import type { Limits } from '../resources'
 import type { FileEntry } from '../sandboxFiles'
 import type { Prune } from '../sleepPrune'
@@ -233,4 +233,9 @@ export interface Executor {
   shell(caller: Caller, name: string, size: { cols: number; rows: number }): Promise<ShellHandle>
   download(caller: Caller, name: string, path: string): Promise<Download>
   upload(caller: Caller, name: string, path: string, data: Buffer): Promise<void>
+  /**
+   * What the containers in its Docker write (inner/logs.ts): the last tail lines of each, or of the one named; with
+   * follow then new ones, until signal. Checked when it begins: it may go on for longer than the caller's proof
+   */
+  logs(caller: Caller, name: string, o: { container?: string; tail: number; follow: boolean }, signal: AbortSignal): Promise<AsyncIterable<LogEvent>>
 }

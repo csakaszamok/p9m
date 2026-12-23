@@ -14,9 +14,10 @@ const remove: Handler<'files.remove'> = async (_caller, { name, path }) => (awai
 
 export const fileOps = { 'files.list': list, 'files.readText': readText, 'files.mkdir': mkdir, 'files.remove': remove }
 
-/** What is no single answer: a shell, a download, an upload */
-export const streams: Pick<Executor, 'shell' | 'download' | 'upload'> = {
+/** What is no single answer: a shell, a download, an upload, logs */
+export const streams: Pick<Executor, 'shell' | 'download' | 'upload' | 'logs'> = {
   shell: async (_caller, name, { cols, rows }) => (await import('../../docker')).openShell(name, cols, rows),
   download: async (_caller, name, path) => (await files()).download(name, await checked(name, path)),
   upload: async (_caller, name, path, data) => (await files()).write(name, await checked(name, path), data),
+  logs: async (_caller, name, o, signal) => (await import('../inner/logs')).logsOf(name, o, signal),
 }

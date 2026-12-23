@@ -2,6 +2,8 @@ import http from 'node:http'
 import { addAuditDetail, auditContext } from '../audit/context'
 import { concurrency } from '../concurrency'
 import { finished, type Duplex } from 'node:stream'
+import { StringDecoder } from 'node:string_decoder'
+import type { LogEvent } from '../innerTypes'
 import { LoginDownError } from '../login/client'
 import { proofFor } from '../login/context'
 import type { Principal } from '../principal'
@@ -67,6 +69,19 @@ async function errorOf(res: http.IncomingMessage): Promise<Error> {
     if (typeof w?.name === 'string' && typeof w.message === 'string') return fromWireError(w)
   } catch { /* below */ }
   return new Unreadable(`executor: ${res.statusCode} ${body.toString('utf8').slice(0, 200)}`)
+}
+
+/** Ends quietly when signal ended it, with an error when it broke off */
+async function* jsonLines(res: http.IncomingMessage, signal: AbortSignal): AsyncGenerator<unknown> {
+  const decoder = new StringDecoder('utf8')
+  let rest = ''
+  try {
+    for await (const c of res as AsyncIterable<Buffer>) {
+      const lines = (rest + decoder.write(c)).split('\n')
+      rest = lines.pop()!
+      for (const l of lines) yield JSON.parse(l)
+    }
+  } catch (err) { if (!signal.aborted) throw err }
 }
 
 /** The executor did not take the proof: nothing of the call was done */
@@ -268,5 +283,15 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
     })
   }
 
-  return { call: call as Executor['call'], shell, download, upload }
+  /** A place among the calls only until it begins: followed logs stay open for hours */
+  async function logs(caller: Caller, name: string, what: { container?: string; tail: number; follow: boolean }, signal: AbortSignal): Promise<AsyncIterable<LogEvent>> {
+    const res = await as(caller, async who => {
+      const r = await post('/v1/inner.logs', headers(who, null, { 'content-type': 'application/json' }), JSON.stringify({ name, ...what }), signal)
+      if (r.statusCode !== 200) throw await errorOf(r)
+      return r
+    }, signal)
+    return jsonLines(res, signal) as AsyncIterable<LogEvent>
+  }
+
+  return { call: call as Executor['call'], shell, download, upload, logs }
 }

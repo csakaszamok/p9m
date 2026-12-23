@@ -13,11 +13,11 @@ import type { Executor, OpName } from './ops'
 import type { ProofCheck } from './proof'
 import type { Caller, ShellHandle } from './types'
 import { decodeSystem, OP_SCHEMAS, toWireError, type WireError } from './wire'
-import { int, name as nameCheck, object, str, type Check } from './schema'
+import { bool, int, name as nameCheck, object, str, type Check } from './schema'
 
 /**
  * The executor's server: typed operations over a Unix socket (a named pipe on Windows, in tests). POST /v1/<op> with
- * JSON; a terminal by an upgrade; files streamed both ways. Anything else is a 404 with an empty body: no Docker API, no
+ * JSON; a terminal by an upgrade; files streamed both ways, logs as a JSON line for each event. Anything else is a 404 with an empty body: no Docker API, no
  * path tricks. A user is who their proof says (X-P9m-Proof, proof.ts); X-P9m-Principal names a system task, nobody else.
  * It answers whatever `exec` answers: the checks are checked()'s (checks.ts), which the caller wraps it in.
  */
@@ -41,6 +41,10 @@ const shellArgs = object<{ name: string; cols: number; rows: number }>({ name: n
 const ID = str(/^[0-9a-f-]{36}$/, 36)
 const shellId = object<{ id: string }>({ id: ID })
 const resizeArgs = object<{ id: string; cols: number; rows: number }>({ id: ID, cols: int(1, 1000), rows: int(1, 1000) })
+
+const logsArgs = object<{ name: string; container?: string; tail: number; follow: boolean }>({
+  name: nameCheck, container: str(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/, 255), tail: int(0, 1000), follow: bool,
+}, { optional: ['container'] })
 
 /** error: why the web could not connect (an error's code) */
 const carryArgs = object<{ id: string; error?: string }>({ id: str(/^[0-9a-f]{32}$/, 32), error: str(/^[A-Z0-9_]+$/, 40) }, { optional: ['error'] })
@@ -87,6 +91,10 @@ async function readBytes(req: http.IncomingMessage, max: number): Promise<Buffer
 const header = (req: http.IncomingMessage, h: string): string | undefined => {
   const v = req.headers[h]
   return Array.isArray(v) ? v[0] : v
+}
+
+async function* jsonLines(events: AsyncIterable<unknown>): AsyncGenerator<string> {
+  for await (const e of events) yield `${JSON.stringify(e)}\n`
 }
 
 /** A header that says who it is: sent twice, it could be read as one here and as the other elsewhere */
@@ -183,6 +191,19 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
           res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-p9m-file-kind': d.kind, ...(d.size !== null ? { 'x-p9m-file-size': String(d.size) } : {}) })
           record({ op, caller, requestId, status: 200, target }, start)
           await pipeline(Readable.from(d.body), res).catch(() => res.destroy())
+          return
+        } else if (op === 'inner.logs') {
+          const shape = logsArgs(args, 'args')
+          if (!shape.ok) throw new ExecutorError(400, shape.rule)
+          const { name, ...what } = shape.value
+          // The web's end is theirs: also when nothing is written that would tell of it
+          const gone = new AbortController()
+          res.once('close', () => gone.abort())
+          if (res.destroyed) return
+          const events = await o.exec.logs(by, name, what, gone.signal)
+          res.writeHead(200, { 'content-type': 'application/x-ndjson' }).flushHeaders()
+          record({ op, caller, requestId, status: 200, target }, start)
+          await pipeline(Readable.from(jsonLines(events), { objectMode: false }), res).catch(() => res.destroy())
           return
         } else {
           // What the executor's own code adds to the web's audit event goes back with the answer
