@@ -15,7 +15,7 @@ import { selfContainerId } from '../selfContainer'
 import { listProjectVolumes } from '../project'
 import { isRemoving } from '../removing'
 import { writeFileAtomic, writeFileDurable } from '../atomicWrite'
-import { writeSandboxFileAtomic } from '../sandboxFs'
+import { rewriteSandboxFile, writeSandboxFileAtomic } from '../sandboxFs'
 import { isCreating } from './busy'
 import { ownStack, stackOfFiles } from './ownFolders'
 
@@ -875,7 +875,7 @@ export async function toNamedSystemVolumes(name: string, run: Docker = docker): 
   const own = usesSystemVolume(dir)
   if (own) delete doc.volumes?.system
   for (const volume of (await overlayVolumes(name, run)).keys()) await run(['volume', 'rm', volume])
-  fs.writeFileSync(composePath, yaml.dump(doc, { lineWidth: -1 }))
+  rewriteSandboxFile(composePath, yaml.dump(doc, { lineWidth: -1 }))
   if (own) await removeSystemVolume(name, run)
   fs.rmSync(`${dir}/${SYSTEM_FOLDER}`, { recursive: true, force: true })
   fs.rmSync(`${dir}/${BASE_FILE}`, { force: true })

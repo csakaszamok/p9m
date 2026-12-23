@@ -144,7 +144,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
     const msg = err instanceof Error ? err.message : 'Unknown error'
     console.error('[POST /sandboxes] error:', err instanceof Error ? err.stack : err)
     if (msg.includes('already exists') || msg.includes('conflicts with an existing sandbox') || msg.includes("would take Purgatorium's own address") || ['CLEANING_UP', 'NAME_OWNED'].includes((err as { code?: string } | null)?.code ?? '')) return Response.json({ error: msg }, { status: 409 })
-    if (msg.includes('No free ports') || msg.includes('No free subnet') || msg.includes('No free sandbox name')) return Response.json({ error: msg }, { status: 503 })
+    if ((err as { status?: unknown } | null)?.status === 503 || msg.includes('No free ports') || msg.includes('No free subnet') || msg.includes('No free sandbox name')) return Response.json({ error: msg }, { status: 503 })
     // The egress firewall wanted but not ready (gateways.ts egressPendingWhy): never made without its gateway
     if (msg.startsWith("Purgatorium's egress firewall is ")) return Response.json({ error: msg }, { status: 503 })
     if (msg.includes('fully subnetted')) return Response.json({ error: 'No free Docker networks available — run docker network prune' }, { status: 503 })

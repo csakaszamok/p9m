@@ -6,6 +6,7 @@ import { rawNameOf } from './naming'
 import { roundEntries } from './migrationRound'
 import { heldMeanwhile, skipHeld } from './hold'
 import { skipNotMadeAgain } from './executor/notMadeAgain'
+import { rewriteSandboxFile } from './sandboxFs'
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -55,7 +56,7 @@ export async function migrateAppsDomain(flatDir?: string, to = appsDomain()): Pr
     if (!from || from === to) continue
     if (skipHeld('apps-domain', name, dir) || skipNotMadeAgain('apps-domain', name)) continue
     try {
-      fs.writeFileSync(composePath, withAppsDomain(original, raw, from, to))
+      rewriteSandboxFile(composePath, withAppsDomain(original, raw, from, to))
       for (const what of REMEMBERED) {
         const file = `${dir}/${what}.json`
         try { fs.writeFileSync(file, withRememberedHosts(fs.readFileSync(file, 'utf8'), raw, from, to)) } catch { /* not remembered */ }
@@ -68,7 +69,7 @@ export async function migrateAppsDomain(flatDir?: string, to = appsDomain()): Pr
       migrated.push(name)
       console.log(`[apps-domain] ${name}: apps moved from ${from} to ${to}`)
     } catch (err) {
-      fs.writeFileSync(composePath, original) // retried on the next start
+      rewriteSandboxFile(composePath, original) // retried on the next start
       if (!heldMeanwhile('apps-domain', name, err)) console.error(`[apps-domain] ${name} failed:`, err instanceof Error ? err.message : err)
     }
   }

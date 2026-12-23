@@ -9,7 +9,7 @@ import type { LogEvent } from '../innerTypes'
 import { LoginDownError } from '../login/client'
 import { proofFor } from '../login/context'
 import type { Principal } from '../principal'
-import { ExecutorError } from './errors'
+import { ExecutorError, NO_LOGIN_YET } from './errors'
 import type { Executor, OpIn, OpName, OpOut } from './ops'
 import type { Caller, Download, ShellHandle } from './types'
 import { encodeCaller, fromWireError, type WireError } from './wire'
@@ -142,7 +142,7 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
   async function inTurn<T>(caller: Caller, send: (who: Record<string, string>) => Promise<T>): Promise<T> {
     const told = async (who: Record<string, string>) => {
       try { return await send(who) } catch (err) {
-        if (err instanceof ExecutorError && err.status === 503) throw new LoginDownError({ cause: err })
+        if (err instanceof ExecutorError && err.rule === NO_LOGIN_YET) throw new LoginDownError({ cause: err })
         throw err
       }
     }

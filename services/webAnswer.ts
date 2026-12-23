@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { ExecutorError } from './executor/errors'
 import { writeWebResponse } from './http'
 import { answerLoginDown, answerSignedOut, renewSession, signedIn } from './login/context'
 
@@ -37,6 +38,8 @@ export async function answerWith(req: IncomingMessage, res: ServerResponse, fail
     // Nobody is there to answer, and it is no fault
     if (res.destroyed && err instanceof Error && err.name === 'AbortError') return
     console.error(...failure.log, err)
+    // What the executor cannot do or tell just now, in its words
+    if (err instanceof ExecutorError && err.status === 503 && signedIn() && !res.headersSent) { res.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: err.message })); return }
     if (!res.headersSent) res.writeHead(500).end(signedIn() ? failure.body(err) : 'Internal Server Error')
   }
 }

@@ -234,11 +234,11 @@ describe('migrateSandboxImage', () => {
   it('a 0.13.0 sandbox gets the image, the grace period and SLEEP_PRUNE in one write; a stopped one is recreated, not started', async () => {
     const dir = usersDir(['p9m-s'], 'ghcr.io/csakaszamok/foxglove:0.13.0-sysbox')
     vi.mocked(getSandboxState).mockResolvedValue(state('exited'))
-    const spy = vi.spyOn(fs, 'writeFileSync')
+    const spy = vi.spyOn(fs, 'renameSync')
     spy.mockClear()
     try {
       expect(await migrateSandboxImage(dir, { ...images, sysbox: 'ghcr.io/csakaszamok/foxglove:0.13.2-sysbox' })).toEqual(['p9m-s'])
-      const composeWrites = spy.mock.calls.filter(c => String(c[0]).endsWith('docker-compose.yml'))
+      const composeWrites = spy.mock.calls.filter(c => String(c[1]).endsWith('docker-compose.yml'))
       expect(composeWrites).toHaveLength(1)
     } finally { spy.mockRestore() }
     const sb = sandboxOf(fs.readFileSync(`${dir}/p9m-s/docker-compose.yml`, 'utf8'))

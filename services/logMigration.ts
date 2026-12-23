@@ -6,6 +6,7 @@ import { roundEntries } from './migrationRound'
 import { heldMeanwhile, skipHeld } from './hold'
 import { skipNotMadeAgain } from './executor/notMadeAgain'
 import { COMPOSE_LOGGING, LOG_ROTATION } from './logRotation'
+import { rewriteSandboxFile } from './sandboxFs'
 
 export { COMPOSE_LOGGING, LOG_ROTATION }
 
@@ -52,7 +53,7 @@ export async function migrateLogLimits(flatDir?: string): Promise<string[]> {
     if (next === null) continue
     if (skipHeld('logs', name, dir) || skipNotMadeAgain('logs', name)) continue
     try {
-      fs.writeFileSync(composePath, next)
+      rewriteSandboxFile(composePath, next)
       const state = await getSandboxState(name)
       if (state) {
         if (state.status === 'running' || state.error) await composeUp(composePath)
@@ -61,7 +62,7 @@ export async function migrateLogLimits(flatDir?: string): Promise<string[]> {
       migrated.push(name)
       console.log(`[logs] ${name}: its containers' logs rotated`)
     } catch (err) {
-      fs.writeFileSync(composePath, original) // retried on the next start
+      rewriteSandboxFile(composePath, original) // retried on the next start
       if (!heldMeanwhile('logs', name, err)) console.error(`[logs] ${name} failed:`, err instanceof Error ? err.message : err)
     }
   }
