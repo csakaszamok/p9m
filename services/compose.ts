@@ -10,7 +10,6 @@ import { assertEnvoyFile } from './egress/envoyFile'
 import { hostFolderWords } from './hostMounts'
 import { ownFileWords } from './mountRefusal'
 import { assertFilesThere, usesSystemVolume } from './composeFiles'
-import { noteArchived } from './executor/archivedNote'
 import { notMadeAgain, assertMadeAgain } from './executor/notMadeAgain'
 
 const execAsync = promisify(exec)
@@ -41,7 +40,6 @@ async function startUnlessHeld(composePath: string, start: () => Promise<void>):
   assertNotHeld(composePath)
   assertEnvoyFile(composePath)
   assertFilesThere(composePath)
-  noteArchived(path.basename(path.dirname(composePath)), null) // of a delete that failed: it writes again
   const key = path.resolve(composePath)
   const underWay = starts.get(key) ?? new Set<Promise<void>>()
   starts.set(key, underWay)

@@ -16,7 +16,6 @@ import { listProjectVolumes } from '../project'
 import { isRemoving } from '../removing'
 import { writeFileAtomic, writeFileDurable } from '../atomicWrite'
 import { writeSandboxFileAtomic } from '../sandboxFs'
-import { archivedTo } from './archivedNote'
 import { isCreating } from './busy'
 import { ownStack, stackOfFiles } from './ownFolders'
 
@@ -403,8 +402,12 @@ function nameList(file: string) {
 const creates = nameList('creating.json')
 /** Their volume is a copy that no sandbox ran on: only such a one may be thrown away for the older folders */
 const copies = nameList('copying.json')
+/** Their archive is whole, and they are being removed: what is gone of them since is in it */
+const archived = nameList('archived.json')
 /** On the disk before the volume is there, and off it before a container could write in it */
 export const noteHalfMade = (name: string, on: boolean): void => creates.set(name, on)
+export const noteArchived = (name: string, on: boolean): void => archived.set(name, on)
+export const wasArchived = (name: string): boolean => archived.names().includes(name)
 
 /** At the executor's start: what is left of creates that never came to a container, with their folder */
 export async function cleanHalfMade(run: Docker = docker): Promise<void> {
@@ -791,7 +794,7 @@ async function toSave(name: string, run: Docker, toDelete: boolean): Promise<{ v
     const own = (await volumesNamed([volume], run)).has(volume)
     if (!bad.length && own) return
     // A delete that was cut short after its archive: what is left of it goes
-    if (!own && archivedTo(name) !== null) return
+    if (!own && wasArchived(name)) return
     if (!own) {
       if (toDelete && saidLost(dir)) {
         console.warn(`[base] ${name}: deleted without its system folders, as its file ${LOST_FILE} says`)
@@ -823,6 +826,7 @@ export const notNeeded = (name: string): string => `An admin who does not need t
 /** Before whatever makes or starts a sandbox's containers (services/compose.ts) */
 export const systemReady = (name: string, run: Docker = docker): Promise<void> => inTurn(name, async () => {
   await settle(name, run)
+  noteArchived(name, false) // of a delete that failed: it writes again
   // All of them are there: a later delete must not take an old word for it
   const dir = sandboxDir(name)
   if (dir) fs.rmSync(`${dir}/${LOST_FILE}`, { force: true })

@@ -40,6 +40,9 @@ Who is signed in is decided by a new service, `p9m-login`. It alone holds the ad
 4. Look whether one of these is yours, and do what it says **before you go on**. On most servers none is:
     - [an OIDC provider in a container of this host](#an-oidc-provider-on-this-host): without its new network nobody can sign in with it. Only prepare its lines now, and put them in at step 7: before that every `docker compose` command fails on them;
     - [a runtime of your own](#a-runtime-of-your-own) (a file you added to `runtimes/`): its mounts have to be changed, and what it does may have to move into its image. Prepare the changed file now, and put it in at step 7: 0.25 cannot use it;
+    - [a volume called `system`](#a-volume-called-system), or with a name that ends with `_system`, in such a runtime: give it another name and move its data now, while 0.25 runs. From 0.26 on its sandboxes cannot be made anew, backed up, copied or deleted;
+    - [RSA keys under 2048 bits](#rsa-keys-under-2048-bits): the first start takes them out of all sandboxes, so tell their users to add a new key now;
+    - [a sandbox named `internal`, `registry-cache` or `registry-cache-ghcr`](#sandboxes-named-internal-registry-cache-or-registry-cache-ghcr) (with the prefix: `p9m-internal`): copy it to another name;
     - [sandboxes of two prefixes](#sandbox_prefix), from before and after `SANDBOX_PREFIX` was changed: those of one have to go;
     - [containers of your own that Sablier starts and stops](#containers-of-your-own-on-purgatoriums-sablier): they need another one;
     - [a wide `HOST_MOUNT_ROOTS`](#a-wide-host_mount_roots), `/` or one that holds Purgatorium's own folder: it is not taken any more;
@@ -55,9 +58,18 @@ Who is signed in is decided by a new service, `p9m-login`. It alone holds the ad
     ```
 
 6. **Every sandbox is made anew at the first start.** On sysbox, Kata and qemu, `apt` packages and changes in `/etc`, `/usr` and `/var` are lost: tell your users, note them or put them into a script in `/root`. `sysbox-vm` keeps them, but needs twice their size free on the disk ([more](#every-sandbox-is-made-anew-once)).
-7. **Replace `docker-compose.yml`** with this release's and start it: the commands at the top of this page, which keep a copy of the old file. What you prepared for an OIDC provider goes in after the download, before `docker compose pull`.
-8. Run `sudo bash check-host.sh` once more: what it still names is open.
-9. Once it runs, look through what else is new for you: [sysbox 0.7.2](#sysbox-072), [RSA keys under 2048 bits](#rsa-keys-under-2048-bits), [three sandbox names](#sandboxes-named-internal-registry-cache-or-registry-cache-ghcr) and [owners with a `$` in their address](#owners-with-a-in-their-address).
+7. **Replace `docker-compose.yml`** with this release's and start it: the commands at the top of this page, which keep a copy of the old file. **What you prepared in step 4 goes in after the download, before `docker compose pull` and `up`:** the lines for an OIDC provider, and in `runtimes/` this release's files and your own changed one ([how](#a-runtime-of-your-own)).
+8. **Wait until the sandboxes are made anew:** watch the log until it says so. With no sandbox to make anew the first line does not come, only the second.
+
+    ```bash
+    docker compose logs -f p9m-executor
+    # [subpaths] done: 12 made anew, 1 failed (p9m-shop), 0 left for later
+    # [version] this version is recorded as run here ...
+    ```
+
+    Then look at those that were not: `docker compose logs p9m-executor | grep subpaths`. A line with `NOT made anew` says what is in the way: put that right, then **Restart** the sandbox. One with `made anew, but it did not start` has its data, and is tried again at its next start. Those `left for later` were held (by a backup, say), being started, or locked: they are made anew at their next start.
+9. Run `sudo bash check-host.sh` once more: what it still names is open.
+10. Only now the rest: see [which RSA keys went](#rsa-keys-under-2048-bits), update to [sysbox 0.7.2](#sysbox-072), look at [owners with a `$` in their address](#owners-with-a-in-their-address), and make [new Docker keys](#new-docker-keys-for-the-sandboxes) if you have a reason to.
 
 **If `docker compose up -d` fails**, Purgatorium does not start, and what a `FATAL` line refuses is refused before anything in `data/` is changed (but see `TOKEN` below). Running sandboxes run on meanwhile, but their apps do not answer, no sandbox wakes, and there is no web UI, no API, no registry and no SSH or TCP address. Look for the reason, mend it, and run `docker compose up -d` again:
 
@@ -115,7 +127,15 @@ Update sysbox on the host, after the upgrade or before it: 0.7.2 closes ways for
 
 #### RSA keys under 2048 bits
 
-They open no sandbox any more. The first start takes them out of all sandboxes. On their **SSH keys** page (Settings) users see theirs marked *too short, not used*, and add a new one (`ssh-keygen -t ed25519`). A key given to one sandbox only is on no such page: `docker compose logs p9m-executor | grep 'under 2048 bits'` names each key that went, by its fingerprint and comment, with its sandbox. Tell those who used them. A line with `may still open it` is a sandbox where it did not work, with the reason; mend that, then `docker compose restart p9m-executor`.
+They open no sandbox any more. The first start takes them out of all sandboxes. **Before you upgrade**, see who has one, in the install directory:
+
+```bash
+sudo sh -c 'for f in opt/sandboxes/*/*/authorized_keys; do ssh-keygen -lf "$f" 2>/dev/null | awk -v f="$f" "/\(RSA\)/ && \$1 < 2048 { print f \": \" \$0 }"; done'
+```
+
+Each line is a sandbox and a key, with its comment. A new key added now works at once, beside the old one.
+
+After the upgrade, on their **SSH keys** page (Settings) users see theirs marked *too short, not used*, and add a new one (`ssh-keygen -t ed25519`). A key given to one sandbox only is on no such page: `docker compose logs p9m-executor | grep 'under 2048 bits'` names each key that went, by its fingerprint and comment, with its sandbox. Tell those who used them. A line with `may still open it` is a sandbox where it did not work, with the reason; mend that, then `docker compose restart p9m-executor`.
 
 #### New Docker keys for the sandboxes
 
@@ -140,7 +160,7 @@ Only if you ever set it, in `.env` or in an override file. It is what a sandbox'
 
 #### Sandboxes named `internal`, `registry-cache` or `registry-cache-ghcr`
 
-No others. On the network they share with Purgatorium they have the name of one of its own services, and took part of its traffic. They run, sleep and wake on the containers they have, but once those are removed they cannot be made again, and no new sandbox gets such a name. So Purgatorium no longer puts them into deep sleep, does not move them (behind an egress gateway, to another install folder or apps domain), does not restore a backup in place, and refuses a new idle time or host folder for them; `p9m-executor` names them in its log at each start. [Copy each to a new sandbox](copy-sandbox.md) under another name, which works also when its containers are gone already, then delete it:
+No others; `sudo sh -c 'ls -d opt/sandboxes/*/*-internal opt/sandboxes/*/*-registry-cache*'` names yours. On the network they share with Purgatorium they have the name of one of its own services, and took part of its traffic. They run, sleep and wake on the containers they have, but once those are removed they cannot be made again, and no new sandbox gets such a name. So Purgatorium no longer puts them into deep sleep, does not move them (behind an egress gateway, to another install folder or apps domain), does not restore a backup in place, and refuses a new idle time or host folder for them; `p9m-executor` names them in its log at each start. [Copy each to a new sandbox](copy-sandbox.md) under another name, before the upgrade or after it, also when its containers are gone already, then delete it:
 
 ```bash
 docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs pack p9m-internal
@@ -151,7 +171,7 @@ The same goes for a sandbox whose app addresses match `UI_HOST`, `USER_HOST` or 
 
 #### A runtime of your own
 
-A file you added to `runtimes/`. **The files of a sandbox are no longer mounted by their path on the host.** A runtime file with `${sandbox_dir}` or `${host_users_dir}` is left out: no new sandbox can be made with it, the log names it, and Purgatorium and the other runtimes go on. Sandboxes made from it run on. `check-host.sh` names such a file before the upgrade. For the upgrade (step 7), after the download and before `docker compose up -d`:
+A file you added to `runtimes/`. **The files of a sandbox are no longer mounted by their path on the host.** A runtime file with `${sandbox_dir}` or `${host_users_dir}` is left out: no new sandbox can be made with it, the log names it, and Purgatorium and the other runtimes go on. Sandboxes made from it run on. `check-host.sh` names such a file before the upgrade. For the upgrade (step 7), after the download and before `docker compose pull`:
 
 1. Take the new shipped files into the folder, with [the `docker run` line](runtimes-templates.md#adding-a-runtime) and the new version. The old ones there have `${sandbox_dir}` too.
 2. In your own file, change each mount that has it, and add the volume. Keep the target; a mount without `:ro` has no `read_only: true`:
@@ -180,9 +200,20 @@ A file you added to `runtimes/`. **The files of a sandbox are no longer mounted 
     ```
 
     The mount of `frps.toml` in `frps` (and of `Corefile` in `dns`) changes in the same way. A file made from `sysbox-vm.yaml` also has `${sandbox_dir}/system/` in its `volumes:`: write `${system_dir}/` there. Leave the `volumes:` otherwise as they are: Purgatorium adds the volume `system`, which holds these folders, by itself.
-3. **No volume of your own is called `system`,** nor a name that ends with `_system`: `docker-filter` keeps those for the folders above. No new sandbox can be made with such a file, and one made from it runs on, but cannot be made anew, backed up, copied, archived or deleted. Give the volume another key before you upgrade. For the sandboxes that have it, back them up first, and copy its files into a volume that stays.
+3. **No volume of your own is called `system`,** nor a name that ends with `_system`: `docker-filter` keeps those for the folders above. No new sandbox can be made with such a file, and one made from it runs on, but cannot be made anew, backed up, copied, archived or deleted. Rename it and move its data [before you upgrade](#a-volume-called-system).
 
 **What such a file may have is less, too.** `docker-filter` now lets a sandbox have only the shipped runtimes' services, commands and health checks, and each image only on the OCI runtime its file names. A file with a service of its own, a `command`, an `entrypoint`, a `user`, a `hostname`, or other `traefik.*` or `sablier.*` labels or `traefik-net` aliases is refused, for the sandboxes made from it too: they run on, but cannot be made again after a deep sleep. Move what it does into the image before you upgrade ([what is allowed](runtimes-templates.md#adding-a-runtime)). With `DOCKER_RULES=report` in `.env`, `docker compose logs docker-filter` lists what would be refused, and nothing is.
+
+#### A volume called `system`
+
+Only in a [runtime of your own](#a-runtime-of-your-own). Do this while 0.25 runs, for each sandbox made from that file (here `p9m-shop`, and the volume's new name `tools`):
+
+1. Copy the sandbox: `docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs pack p9m-shop`. It says the copy's name.
+2. Once all of them are copied, rename the volume in your runtime file, where it is mounted and under `volumes:`, then `docker compose restart docker-filter p9m p9m-executor`.
+3. In `data/executor/copies/<copy>/manifest.json` change `"suffix": "system"` to `"suffix": "tools"`. Leave the name of its `file`.
+4. `docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs unpack <copy> shop2` makes a new sandbox with all the data. Look whether everything is there, then delete the old one and the copy.
+
+[Copy a sandbox](copy-sandbox.md) says what does not come along, and when its owner has to agree.
 
 #### Every sandbox is made anew once
 
