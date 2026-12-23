@@ -17,7 +17,7 @@ vi.mock('node:child_process', async importOriginal => {
 
 import yaml from 'js-yaml'
 import { hostRootVolume } from '../../../services/dockerFilter/volumeNames'
-import { brokenMounts, lookAtFolder, lookOf, type FolderLook } from '../../../services/executor/hostFolders'
+import { brokenMounts, lookAtFolder, lookOf, rememberLooks, type FolderLook } from '../../../services/executor/hostFolders'
 import { withMounts, type HostMount } from '../../../services/hostMounts'
 
 const V = (root: string) => `type=volume,src=${hostRootVolume('p9m', root)}`
@@ -51,6 +51,30 @@ describe('lookOf: the mounts of that container', () => {
   })
 })
 
+describe('rememberLooks: for the many sandboxes of one round', () => {
+  const words = (stderr: string, more: object = {}) => Object.assign(new Error('Command failed'), { stderr, ...more })
+  it('a folder is looked at once, until the look is old; another one by itself', async () => {
+    let now = 0
+    const ask = vi.fn(async (): Promise<FolderLook> => ({ options: [], below: [] })), look = rememberLooks(ask, () => now)
+    await Promise.all([look('/srv/a', '/srv', 'p9m'), look('/srv/a', '/srv', 'p9m')])
+    await look('/srv/b', '/srv', 'p9m')
+    expect(ask).toHaveBeenCalledTimes(2)
+    now = 5 * 60_000
+    await look('/srv/a', '/srv', 'p9m')
+    expect(ask).toHaveBeenCalledTimes(3)
+  })
+  it('an image that cannot be had, or a pull that hangs, costs its time once; a folder that is gone says nothing of the others', async () => {
+    for (const err of [words('Unable to find image'), words('', { killed: true })]) {
+      const ask = vi.fn(async () => { throw err }), look = rememberLooks(ask)
+      for (const f of ['/srv/a', '/srv/b', '/srv/c']) await expect(look(f, '/srv', 'p9m')).rejects.toBe(err)
+      expect(ask).toHaveBeenCalledTimes(1)
+    }
+    const ask = vi.fn(async () => { throw words(`lstat /var/lib/docker/volumes/${hostRootVolume('p9m', '/srv')}/_data/a: no such file or directory`) }), look = rememberLooks(ask)
+    for (const f of ['/srv/a', '/srv/b', '/srv/a']) await expect(look(f, '/srv', 'p9m')).rejects.toThrow()
+    expect(ask).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('brokenMounts: what a container made from this file would not have', () => {
   const FILE = yaml.dump({ services: { sandbox: { image: 'x' } } })
   const at = (host: string, target = '/mnt/x'): HostMount => ({ host, target, readonly: true })
@@ -81,10 +105,11 @@ describe('brokenMounts: what a container made from this file would not have', ()
   })
   it('the look itself fails (no image, a hung Docker): no reason to refuse', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    try { expect(await broken(text(['/srv/media/a'], ['/srv/media']), ['/srv/media'], said('Unable to find image'))).toEqual([]) } finally { warn.mockRestore() }
+    try { expect(await broken(text(['/srv/media/a'], ['/srv/media']), ['/srv/media'], said('Unable to find image'))).toEqual([])
+      expect(await broken(text(['/srv/media/a'], ['/srv/media']), ['/srv/media'], said('pull access denied for alpine, repository does not exist or may require docker login'))).toEqual([]) } finally { warn.mockRestore() }
   })
   it('a bind of 0.25: a root of now, and the folder is there; its links and its disks work as they did', async () => {
-    const gone = said('lstat /x: no such file or directory'), out = said('path concatenation escapes the base directory')
+    const gone = said(`lstat /var/lib/docker/volumes/${hostRootVolume('p9m', '/srv/media')}/_data/a: no such file or directory`), out = said('path concatenation escapes the base directory')
     expect(await broken(bind('/srv/media/a'), ['/srv/media'], gone)).toEqual([['/srv/media/a', expect.stringContaining('does not exist')]])
     for (const look of [out, async () => ({ options: [], below: ['/srv/media/a/d'] })]) expect(await broken(bind('/srv/media/a'), ['/srv/media'], look)).toEqual([])
     expect(await broken(bind('/etc'), ['/srv/media'])).toHaveLength(1)

@@ -388,11 +388,29 @@ describe('setMounts', () => {
       expect(await setMounts('p9m-shop', status, [y], { composePath: () => g, recreate: async () => {}, ownFolders, look: lookWithout(x.host, y.host) })).toEqual([y])
     }
   })
-  it('the root of one it has left the list: the same', async () => {
-    const f = having(x, { ...y, host: '/data/projects/y' }), recreate = vi.fn(async () => {})
-    vi.stubEnv('HOST_MOUNT_ROOTS', '/data/projects')
-    await expect(setMounts('p9m-shop', 'running', [x], { composePath: () => f, recreate, ownFolders })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/\/srv\/shared\/x is not at or under a folder of HOST_MOUNT_ROOTS/) })
-    expect(recreate).not.toHaveBeenCalled()
+  describe('the root of some it has is not taken any more', () => {
+    const inP = { host: '/data/projects/p', target: '/mnt/p', readonly: false }, inQ = { ...inP, host: '/data/projects/q', target: '/mnt/q' }
+    /** Docker as docker-filter lets it be: no container, not even a stopped one, with a folder that no root holds */
+    const docker = () => vi.fn(async (f: string) => { if (mountsOf('p9m-shop', f).some(m => m.host.startsWith('/srv/'))) throw new Error('docker-filter: refused') })
+    beforeEach(() => { vi.stubEnv('HOST_MOUNT_ROOTS', '/data/projects,/srv') }) // /srv holds /srv/p9m
+    it('another folder is added: refused before anything is changed, with what to unmount', async () => {
+      for (const status of ['running', 'exited']) {
+        const f = having(x, inP), before = fs.readFileSync(f, 'utf8'), recreate = docker()
+        await expect(setMounts('p9m-shop', status, [x, inP, inQ], { composePath: () => f, recreate, ownFolders })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/\/mnt\/x.*\/srv holds \/srv\/p9m.*unmount it first/) })
+        expect(recreate).not.toHaveBeenCalled()
+        expect(fs.readFileSync(f, 'utf8')).toBe(before)
+      }
+    })
+    it('one is taken away: all of them go together, since no container is made with any; the rest stays', async () => {
+      for (const status of ['running', 'exited']) for (const asked of [[y, inP], [x, y]]) {
+        const f = having(x, y, inP)
+        expect(await setMounts('p9m-shop', status, asked, { composePath: () => f, recreate: docker(), ownFolders })).toEqual(asked.filter(m => m === inP))
+      }
+    })
+    it('in deep sleep there is no container to lose: only what is asked', async () => {
+      const f = having(x, y, inP)
+      expect(await setMounts('p9m-shop', 'deep_sleep', [y, inP], { composePath: () => f, recreate: docker(), ownFolders })).toEqual([y, inP])
+    })
   })
   it("a root that holds Purgatorium's own folder: nothing below it is mounted, and what to name is said", async () => {
     vi.stubEnv('HOST_MOUNT_ROOTS', '/srv')
@@ -556,7 +574,7 @@ describe('addMount: Kata sandboxes', () => {
   it("says what Docker said when the host folder is missing, as a MountError", async () => {
     const f = file(kataCompose())
     const recreate = vi.fn(async () => {})
-    const missing = Object.assign(new Error('Command failed: docker run'), { stderr: 'docker: Error response from daemon: invalid mount config for type "bind": bind source path does not exist: /srv/shared/a' })
+    const missing = Object.assign(new Error('Command failed: docker run'), { stderr: `docker: Error response from daemon: cannot access path /var/lib/docker/volumes/${hostRootVolume('p9m', '/srv/shared')}/_data/a: no such file or directory` })
     const err = await addMount('p9m-shop', 'running', rw, { env, composePath: () => f, recreate, look: async () => { throw missing } }).catch(e => e)
     expect(err).toBeInstanceOf(MountError)
     expect(err.message).toContain('/srv/shared/a does not exist')

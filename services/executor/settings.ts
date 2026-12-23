@@ -136,6 +136,21 @@ function withoutOwnFolders(name: string, text: string, mounts: HostMount[], own:
   return kept
 }
 
+/**
+ * The same for those no folder of HOST_MOUNT_ROOTS holds any more: docker-filter lets no container be made with one,
+ * not even one that stays stopped, and the old one would be gone by then. In deep sleep there is none to lose.
+ */
+function withoutLostRoots(name: string, text: string, mounts: HostMount[], known: Omit<MountsOn, 'look'>, roots: string[]): HostMount[] {
+  const has = readMounts(text), isNew = (m: HostMount) => !has.some(sameMount(m)), adds = mounts.some(isNew)
+  return mounts.filter(m => {
+    if (isNew(m) || hostMountOf(m, { roots }) || !known.enforce) return true
+    const problem = noRootWords(m.host, known)
+    if (adds) throw new MountError(`nothing was changed: the sandbox could not be made anew with its mount on ${m.target}, since ${problem}. Do that, or unmount it first`, 400)
+    console.log(`[mounts] ${name}: ${m.target} unmounted too: ${problem}`)
+    return false
+  })
+}
+
 /** A running sandbox's container recreated: its address shows the waiting page meanwhile. */
 async function recreateSandbox(name: string, composePath: string, start: boolean): Promise<void> {
   if (start) markWoken(name)
@@ -162,6 +177,7 @@ export async function setMounts(name: string, status: string, asked: HostMount[]
     mounts = withoutOwnFolders(name, text, asked, own)
     to = { stack: await (deps.stack ?? (await import('./ownFolders')).stackOfFiles)(), roots: rootsBeside(hostMountRoots(), own).roots }
     known = { stack: to.stack, roots: hostMountRoots(), own, enforce: modeOf(process.env.DOCKER_RULES) === 'enforce' }
+    if (status !== 'deep_sleep') mounts = withoutLostRoots(name, text, mounts, known, to.roots)
   } catch (err) {
     if (err instanceof MountError || asked.some(isNew)) throw err
   }

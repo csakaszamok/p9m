@@ -685,11 +685,10 @@ if [ -f .env ]; then
   done < <({ echo runtimes; sed -n 's|^[^#]*[^A-Za-z0-9_./~-]\([A-Za-z0-9_./~-]*\):/app/runtimes.*|\1|p' docker-compose*.yml 2>/dev/null; } | sed 's|^[.]/||; s|/$||' | sort -u)
   # HOST_MOUNT_ROOTS as 0.26 takes it: no / and nothing that is, holds or is in Purgatorium's or Docker's own folders, since
   # a link put into such a folder could lead to them (services/dockerFilter/ownFolders.ts). P9M_MOUNTINFO: for the tests
-  disk_points=$(awk '{print $5}' "${P9M_MOUNTINFO:-/proc/self/mountinfo}" 2>/dev/null || true)
+  disk_points=$(printf '%b' "$(awk '{print $5}' "${P9M_MOUNTINFO:-/proc/self/mountinfo}" 2>/dev/null || true)") # a space is \040 there
   disks_below() { # disks_below FOLDER: what is mounted below it, one a line
     local at
     while IFS= read -r at; do
-      at=$(printf '%b' "$at")
       case "$at" in "$1"/*) printf '%s\n' "$at" ;; esac
     done <<< "$disk_points"
   }
@@ -697,6 +696,13 @@ if [ -f .env ]; then
   [ ! -d opt/sandboxes ] || own_dirs+=("$(cd opt/sandboxes && pwd -P)")
   docker_dir=''; ! $docker_ok || docker_dir=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)
   own_dirs+=("${docker_dir:-/var/lib/docker}")
+  # A local BACKUP_REPOSITORY, and what an override file mounts from elsewhere
+  own_backup=$(env_bare BACKUP_REPOSITORY); own_backup=${own_backup#local:}
+  case "$own_backup" in /*) own_dirs+=("${own_backup%/}") ;; esac
+  while IFS= read -r d; do
+    case "$d" in *'$'*|'') continue ;; esac
+    own_dirs+=("$(cd "$d" 2>/dev/null && pwd -P || printf '%s' "$d")")
+  done < <(sed -nE 's#^[^\#]*-[[:space:]]*["'"'"']?([./][^:"'"'"']*):/(opt/sandboxes|opt/archive|app/backup|app/data|app/data/executor|app/certs|app/traefik-dynamic)(:[a-z,]+)?["'"'"']?[[:space:]]*$#\1#p' docker-compose*.yml 2>/dev/null | sort -u)
   mounted_folders() { # mounted_folders COMPOSE_FILE: the host folders its sandbox mounts, one a line. YAML doubles an apostrophe
     grep '^ *p9m\.mounts:' "$1" 2>/dev/null | sed "s/''/'/g" | grep -o '"host":"[^"]*"' | sed 's/^"host":"//; s/"$//' || true
   }

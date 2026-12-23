@@ -10,6 +10,7 @@ vi.stubEnv('BACKUP_REPOSITORY', '/nas/backups')
 const { assertMountsAllowed, mountRootsNow, ownFolders } = await import('../../../services/executor/ownFolders')
 const { withOldMounts } = await import('../../helpers/composeBodies')
 const { withMounts } = await import('../../../services/hostMounts')
+const { hostRootVolume } = await import('../../../services/dockerFilter/volumeNames')
 
 describe('ownFolders: what the executor asks Docker', () => {
   it("its own stack's containers, stopped ones too, and its own settings", async () => {
@@ -44,7 +45,7 @@ describe('assertMountsAllowed: before a sandbox\'s containers are taken down to 
     await expect(assertMountsAllowed('p9m-a', text('/srv/media'), { ...own, folders: async () => { throw new Error('no list') } })).rejects.toThrow('no list')
   })
   it('a folder that is gone, or has a disk below it: the same, with what is wrong', async () => {
-    for (const look of [async () => { throw new Error('no such file or directory') }, async () => ({ options: [], below: ['/srv/media/a/d'] })]) await expect(assertMountsAllowed('p9m-a', text('/srv/media/a'), { ...own, look })).rejects.toThrow(/p9m-a.*\/mnt\/x.*\/srv\/media\/a.*unmount it/)
+    for (const look of [async () => { throw new Error(`lstat /var/lib/docker/volumes/${hostRootVolume('p9m', '/srv/media')}/_data/a: no such file or directory`) }, async () => ({ options: [], below: ['/srv/media/a/d'] })]) await expect(assertMountsAllowed('p9m-a', text('/srv/media/a'), { ...own, look })).rejects.toThrow(/p9m-a.*\/mnt\/x.*\/srv\/media\/a.*unmount it/)
   })
   it('mountRootsNow: without those that hold an own folder; none named: Docker is not asked', async () => {
     vi.stubEnv('HOST_MOUNT_ROOTS', '/srv,/srv/media,/srv/p9m/x')

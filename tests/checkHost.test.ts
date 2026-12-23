@@ -186,13 +186,13 @@ describe('check-host.sh: a runtime file from before 0.26, as services/runtimeLoa
 })
 
 /** What it says of the mounted host folders. make: the host, in $D, the compose file's mounts are of $D too */
-function ofHostFolders(make: string, hosts: string[], roots = '$D/root', disks: string[] = []): string {
+function ofHostFolders(make: string, hosts: string[], roots = '$D/root', disks: string[] = [], env2 = ''): string {
   const part = /^ {2}# HOST_MOUNT_ROOTS as 0\.26 takes it[^]*?(?=^ {2}# As services\/otherPrefix)/m.exec(script)![0]
   const env = /^env_get\(\).*\n[^]*?(?=^has\(\))/m.exec(script)![0]
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-')))
   const inDir = (s: string) => s.replace(/\$D/g, dir)
   fs.mkdirSync(path.join(dir, 'p9m/opt/sandboxes/admin/p9m-a'), { recursive: true })
-  fs.writeFileSync(path.join(dir, 'p9m/.env'), inDir(`HOST_MOUNT_ROOTS=${roots}\n`))
+  fs.writeFileSync(path.join(dir, 'p9m/.env'), inDir(`HOST_MOUNT_ROOTS=${roots}\n${env2}`))
   const label = JSON.stringify(hosts.map((h, i) => ({ host: inDir(h), target: `/mnt/${i}`, readonly: true })))
   fs.writeFileSync(path.join(dir, 'p9m/opt/sandboxes/admin/p9m-a/docker-compose.yml'), `services:\n  sandbox:\n    labels:\n      p9m.mounts: '${label.replace(/'/g, "''")}'\n`)
   fs.writeFileSync(path.join(dir, 'mountinfo'), disks.map(d => `1 1 8:1 / ${inDir(d).replace(/ /g, '\\040')} rw - ext4 /dev/x rw\n`).join(''))
@@ -235,6 +235,13 @@ describe('check-host.sh: what 0.26 does not take of HOST_MOUNT_ROOTS, and disks 
     expect(ofHostFolders(':', [], '$D/p9m/opt')).toContain('WARN HOST_MOUNT_ROOTS $D/p9m/opt')
     // A narrower one beside it has the folder
     expect(ofHostFolders(':', ['$D/root/real'], '$D,$D/root')).toMatch(/^WARN HOST_MOUNT_ROOTS \$D .*example \/srv\/shared\n$/)
+  })
+  it("a local BACKUP_REPOSITORY, and a folder an override file mounts from elsewhere, are Purgatorium's own too", () => {
+    for (const repo of ['$D/root/bk', 'local:$D/root/bk', '"$D/root/bk"']) expect(ofHostFolders(':', [], '$D/root', [], `BACKUP_REPOSITORY=${repo}\n`)).toContain('WARN HOST_MOUNT_ROOTS $D/root holds $D/root/bk')
+    expect(ofHostFolders(':', [], '$D/root', [], 'BACKUP_REPOSITORY=s3:https://example.com/root\n')).toBe('')
+    for (const mount of ['- $D/root/real:/opt/archive', '- "$D/root/real:/opt/archive:rw"', '- ../root/real:/app/data']) {
+      expect(ofHostFolders(`printf '%s\\n' '      ${mount}' | sed "s|[$]D|$D|" > docker-compose.override.yml`, [], '$D/root')).toContain('WARN HOST_MOUNT_ROOTS $D/root holds $D/root/real')
+    }
   })
   it('a disk mounted below a mounted folder: named; not one at the folder itself, and not below a root mounted whole', () => {
     expect(ofHostFolders(':', ['$D/root/real'], '$D/root', ['$D/root/real/my disk'])).toMatch(/WARN p9m-a mounts the host folder \$D\/root\/real, .*\$D\/root\/real\/my disk.* -> .*\$D\/root\/real.*HOST_MOUNT_ROOTS/)

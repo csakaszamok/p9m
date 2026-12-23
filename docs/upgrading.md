@@ -171,6 +171,10 @@ A host folder you mount into a sandbox is looked up inside the folder of `HOST_M
 
 A folder with a disk mounted somewhere below it (`/srv/media`, with a disk at `/srv/media/disk1`) is refused too: Docker would mount it without the disk, and the sandbox would write to the empty folder under it. Name that folder itself in `HOST_MOUNT_ROOTS`, beside the wider entry: an entry is mounted whole, with its disks. `check-host.sh` names these as well. A disk you mount below such a folder later is not seen by the sandbox.
 
+The folders of `HOST_MOUNT_ROOTS` are mounted once for all sandboxes that use them. If you rename one on the host and make a new folder of the old name, sandboxes see the new one only after the last of them that uses it has stopped.
+
+The same goes for `opt/sandboxes`: mount a disk at it, not below it. One mounted below it later is not noticed until `p9m-executor` restarts, and until then a backup can leave out the files on it.
+
 #### Containers of your own on Purgatorium's Sablier
 
 Only if you gave one `sablier.enable` labels yourself. `docker-filter` now lets Sablier start and stop the containers of sandboxes only, since whoever breaks into the web service can ask Sablier for any. Yours stays as it is, running or stopped: a request no longer wakes it, and Sablier can no longer stop it. `docker compose logs docker-filter` shows `refused sablier POST /containers/<name>/start: whose: container`. Run a Sablier of your own for them. Until then `DOCKER_RULES=report` in `.env` and `docker compose up -d` let it through, but that turns off the refusals for Purgatorium's own calls too.

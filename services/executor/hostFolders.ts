@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { unescaped } from '../diskInFolder'
+import { dockerode } from '../dockerClient'
 import { rootsBeside, rootRefusal, type OwnFolder } from '../dockerFilter/ownFolders'
 import { hostRootVolume } from '../dockerFilter/volumeNames'
 import { helperCommand } from '../helperCommands'
@@ -23,6 +24,33 @@ export type Look = (host: string, root: string, stack: string) => Promise<Folder
 const execFileAsync = promisify(execFile)
 const within = (p: string, dir: string) => p === dir || p.startsWith(dir === '/' ? '/' : `${dir}/`)
 
+/** How long one round takes a look for true: the admin may have put a folder right meanwhile */
+const LOOK_KEEP_MS = 5 * 60_000
+
+/**
+ * The same look for the many sandboxes of one round: a folder is looked at once, and what has nothing to do with the
+ * folder (no image, a pull that hangs for its whole minute) is not tried again for the next one.
+ */
+export function rememberLooks(ask: Look = lookAtFolder, now: () => number = Date.now): Look {
+  const looks = new Map<string, { at: number; look: Promise<FolderLook> }>()
+  let failed: { at: number; err: unknown } | null = null
+  return async (host, root, stack) => {
+    if (failed && now() - failed.at < LOOK_KEEP_MS) throw failed.err
+    const key = JSON.stringify([host, root, stack]), hit = looks.get(key)
+    if (hit && now() - hit.at < LOOK_KEEP_MS) return hit.look
+    const look = ask(host, root, stack)
+    looks.set(key, { at: now(), look })
+    try { return await look } catch (err) {
+      if (!aboutFolder(dockerWords(err), hostRootVolume(stack, root))) failed = { at: now(), err }
+      throw err
+    }
+  }
+}
+
+/** Whether Docker or docker-filter says it of the folder. A missing image or socket "does not exist" too: only with the volume's name */
+const aboutFolder = (words: string, volume: string): boolean =>
+  /\(rule: /.test(words) || words.includes(volume) || folderWords(words, { host: '', root: '' })?.missing === false
+
 /** From /proc/self/mountinfo of a container with the folder at /m and its root at /r; sub: the folder's way below the root */
 export function lookOf(mountinfo: string, root: string, sub: string): FolderLook {
   const mounts = mountinfo.split('\n').map(l => l.split(' ')).filter(f => f.length > 6)
@@ -41,6 +69,8 @@ export function lookOf(mountinfo: string, root: string, sub: string): FolderLook
 /** Mounts it as the sandbox would, in a throw-away container, so it fails where the sandbox's start would. The timeout keeps a pull or a hung Docker from hanging the request. */
 export async function lookAtFolder(host: string, root: string, stack: string): Promise<FolderLook> {
   const sub = host.slice(root.length + 1), volume = `type=volume,src=${hostRootVolume(stack, root)}`
+  // With docker-filter's rules off `docker run` would make a missing one itself, empty: asked for, it is made as it should be
+  await dockerode().getVolume(hostRootVolume(stack, root)).inspect().catch(() => {})
   const mounts = ['--mount', `${volume},dst=/m,readonly,volume-nocopy${sub && `,volume-subpath=${sub}`}`, ...(sub ? ['--mount', `${volume},dst=/r,readonly,volume-nocopy`] : [])]
   const { stdout } = await execFileAsync('docker', ['run', '--rm', '--label', 'p9m.helper=mount-options', '--network', 'none', ...mounts, HELPER_IMAGE, ...helperCommand('mount-options').cmd], { timeout: 60_000 })
   return lookOf(stdout, root, sub)
@@ -87,7 +117,7 @@ export async function brokenMounts(text: string, o: MountsOn, only: (m: HostMoun
       // A bind of 0.25 has them
       if (below.length && volume !== null) problem = `${below.join(', ')} ${below.length > 1 ? 'are disks' : 'is a disk'} mounted below the host folder ${mount.host}, which the sandbox would not see: name ${mount.host} itself in HOST_MOUNT_ROOTS too, it is then mounted whole`
     } catch (err) {
-      const words = dockerWords(err), said = folderWords(words, { host: mount.host, root })
+      const words = dockerWords(err), said = aboutFolder(words, hostRootVolume(o.stack, root)) ? folderWords(words, { host: mount.host, root }) : null
       if (volume === null) problem = said?.missing ? said.text : null // and follows links wherever they lead
       else problem = said?.text ?? (/\(rule: /.test(words) ? `docker-filter refuses the host folder ${mount.host}: ${words}` : null)
       if (!said && !problem) console.warn(`[mounts] ${mount.host} could not be looked at before it is mounted: ${words}`)

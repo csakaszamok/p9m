@@ -10,6 +10,7 @@ import { sandboxDir, sandboxesDir } from '../sandboxPaths'
 import { assertNoDiskIn } from '../diskInFolder'
 import { SYSTEM_FOLDER } from '../executor/systemBase'
 import { stackOfFiles } from '../executor/ownFolders'
+import { dockerode } from '../dockerClient'
 import { sandboxesVolume } from '../dockerFilter/volumeNames'
 import type { BackupConfig } from './config'
 
@@ -336,7 +337,10 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
       for (const v of volumes) mounts.push(...await mountOf(sandbox, v, suffixId(v.slice(sandbox.length + 1)), overlays.has(v), true))
       // By the folder, not by how the sandbox's own containers mount it: also for one made before 0.26. The place is the
       // one 0.25 used, so its backups restore and restic knows the files again
-      const config = `type=volume,src=${sandboxesVolume(await stackOfFiles())},dst=/data/_config,readonly,volume-nocopy,volume-subpath=${dir.slice(sandboxesDir().length + 1)}`
+      const files = sandboxesVolume(await stackOfFiles())
+      // With docker-filter's rules off `docker run` would make a missing one itself, empty
+      await dockerode().getVolume(files).inspect().catch(() => {})
+      const config = `type=volume,src=${files},dst=/data/_config,readonly,volume-nocopy,volume-subpath=${dir.slice(sandboxesDir().length + 1)}`
       const r = await run(command, [...SYS_ADMIN, ...mounts, '--mount', config], signal)
       const summary = jsonLines(r.stdout).find(l => l.message_type === 'summary')
       const id = typeof summary?.snapshot_id === 'string' ? summary.snapshot_id : null
