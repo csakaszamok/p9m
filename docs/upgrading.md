@@ -55,6 +55,7 @@ docker compose logs p9m-login-data
 ```
 
 - **A `WEB_USER=0:0` line, or the old `docker-compose.yml` with the new version:** the first command says so. Do steps 1 and 5.
+- **`TOKEN is not possible any more`:** `p9m` does not start, because an override file of yours sets `TOKEN` on it. That gate is gone; signing in and access tokens protect Purgatorium. Remove the line. The lists of tokens and SSH keys have moved by then, which does no harm.
 - **`SANDBOX_PREFIX is ...`, or `cannot begin a sandbox's name`:** `p9m-executor` does not start, and `p9m` waits for it. The log names the sandboxes. Do step 1; with sandboxes of two prefixes see [`SANDBOX_PREFIX`](#sandbox_prefix). The lists of tokens and SSH keys have moved by then, which does no harm; to go back to 0.25 instead, follow [Going back](#going-back-to-025).
 - **`Cannot find module` (`ERR_MODULE_NOT_FOUND`):** the new `docker-compose.yml` with an older version in `P9M_VERSION`, such as `0.25`. Do step 1.
 - **A list that cannot be read:** the second command names the file.

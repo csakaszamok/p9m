@@ -23,6 +23,7 @@ Upgrading from 0.25: read [Upgrading](docs/upgrading.md#to-0260-the-login-servic
 - **The SSH key Purgatorium generates for a sandbox can be read by `p9m-executor` only.** The internet-facing `p9m` could read the file of every sandbox; now it asks the executor for it in the name of whoever wants it, who must be allowed to have that sandbox. Who can download it, and how, is as before. Existing keys are closed at the first start.
 - **The API page (`/swagger`) loads nothing from other sites.** Its code came from unpkg.com, and could have acted as the signed-in user; now it is in the image, and works without internet. A token typed in there is no longer kept in the browser.
 - **An unforeseen error says nothing about the server to someone who is not signed in.** They get a general text; the whole error is in the log.
+- **`TOKEN` on the `p9m` service is refused.** This old gate, never in our `docker-compose.yml`, also took the token from the address (`?token=`), where logs keep it. It is gone, and with `TOKEN` set in an override file `p9m` does not start until you remove it; signing in and access tokens protect Purgatorium.
 
 ### Added
 
