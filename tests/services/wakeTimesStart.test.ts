@@ -22,6 +22,8 @@ vi.mock('node:child_process', async orig => ({
     setImmediate(() => docker.fail ? done(Object.assign(new Error('compose failed'), { stdout: '', stderr: 'compose failed' }), { stdout: '', stderr: 'compose failed' }) : done(null, { stdout: '', stderr: '' }))
   },
 }))
+// No container is made: compose starts them all itself
+vi.mock('../../services/dockerClient', async orig => ({ ...(await orig<object>()), dockerode: () => ({ listContainers: async () => [] }) }))
 let live: SandboxMeta[] = []
 vi.mock('../../services/docker', async orig => ({
   ...(await orig<typeof import('../../services/docker')>()),
