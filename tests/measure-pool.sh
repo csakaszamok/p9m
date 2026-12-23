@@ -13,7 +13,7 @@
 # $GITHUB_STEP_SUMMARY. Exit 0: all measured; 1: a part could not be (said, the rest printed); 2: could not start.
 #
 # Usage: sudo -E RUNTIME=sysbox P9M_TOKEN=... bash tests/measure-pool.sh
-#   RUNTIME (sysbox, sysbox-vm, kata, qemu), ROUNDS (ready sandboxes made, default 4), BUDGET (seconds, default 660:
+#   RUNTIME (sysbox, sysbox-vm, kata, qemu), ROUNDS (ready sandboxes made, default 4), BUDGET (seconds, default 780:
 #   parts that no longer fit are skipped and named), P9M_API, HOST_DOMAIN
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,7 +26,7 @@ import atexit, collections, glob, hashlib, http.client, json, os, re, secrets, s
 RUNTIME = os.environ['RUNTIME']
 VM = RUNTIME == 'sysbox-vm'  # a machine without Docker: its app is a declared port
 ROUNDS = int(os.environ.get('ROUNDS') or 4)
-BUDGET = int(os.environ.get('BUDGET') or 660)
+BUDGET = int(os.environ.get('BUDGET') or 780)
 API = urllib.parse.urlparse(os.environ.get('P9M_API') or 'http://localhost:8081')
 TOKEN = os.environ['P9M_TOKEN']
 DOMAIN = os.environ.get('HOST_DOMAIN') or 'lvh.me'
@@ -101,8 +101,11 @@ def inspect(c):
     s, d = dk('GET', f'/containers/{c}/json')
     return d if s == 200 else None
 def frps_ip(name):
+    """Raises while it has none: a connection to no address goes to this machine, whose own sshd would answer."""
     d = inspect(f'{name}-frps')
-    return d and d['State']['Running'] and d['NetworkSettings']['Networks'].get('traefik-net', {}).get('IPAddress') or None
+    ip = d and d['State']['Running'] and d['NetworkSettings']['Networks'].get('traefik-net', {}).get('IPAddress')
+    if not ip: raise RuntimeError(f'{name}-frps has no address')
+    return ip
 def folder(name): return next(iter(glob.glob(f'opt/sandboxes/*/{name}')), None)
 
 def banner(ip):
@@ -136,6 +139,7 @@ READY = 'systemd has started everything' if VM else 'inner Docker answers over T
 def login(name, key, ip=None):
     return sh('ssh', '-i', key, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null',
               '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=5', f'root@{ip or frps_ip(name)}', 'true', timeout=15)[0] == 0
+KEYS = '/etc/instance/authorized_keys'
 def new_key():
     f = f'{WORK}/{secrets.token_hex(4)}'
     sh('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', f)
@@ -148,6 +152,19 @@ def web(host, timeout=5):
     finally: c.close()
 def app_host(name, raw=None): return f"{raw or name.split('-', 1)[1]}-{'web' if VM else 'inner-http-echo-port5678'}.{DOMAIN}"
 def app(host): s, b = web(host); return s == 200 and b.startswith(b'hello')
+def app_answers(name, topic, timeout, stop=lambda: False):
+    """The moment its app answers; what its address said until then is kept, for where a long wait comes from."""
+    t0, said = time.time(), []
+    def ask():
+        if stop(): return True
+        try: s, b = web(app_host(name))
+        except OSError as e: s, b = type(e).__name__, b''
+        what = 'the app' if s == 200 and b.startswith(b'hello') else str(s)
+        if not said or said[-1][1] != what: said.append((time.time() - t0, what))
+        return what == 'the app'
+    t, _ = until(ask, timeout)
+    if said: fact('its address said', f"{topic}: " + ', '.join(f'{w} from {s:.1f} s' for s, w in said[:12]))
+    return None if stop() else t
 
 PERL = r'''use IO::Socket::INET; $s=IO::Socket::INET->new(LocalAddr=>"0.0.0.0",LocalPort=>8080,Listen=>20,ReuseAddr=>1) or die "listen: $!";
 while($c=$s->accept){ while(<$c>){ last if /^\r?\n$/ } print $c "HTTP/1.0 200 OK\r\nContent-Length: 6\r\n\r\nhello\n"; close $c }'''
@@ -211,7 +228,7 @@ def create(group, template='empty', want_app=False, keep=None):
         if VM and want_app:
             until(lambda: 'answer' in seen, 150, 0.02); until(lambda: refused() or booted(guess), 120, 0.2)
             if not refused(): start_app(guess)
-        watch('app', lambda: app(app_host(guess)))
+        seen['app'] = app_answers(guess, group, 150, refused)
     jobs = [threading.Thread(target=ask), threading.Thread(target=watch, args=('ssh', lambda: banner(frps_ip(guess)))),
             threading.Thread(target=watch, args=('ready', lambda: booted(guess), 0.2 if VM else 0.05))]  # a machine is asked with docker exec: not so often
     if want_app: jobs.append(threading.Thread(target=the_app))
@@ -297,9 +314,12 @@ def cost(topic, base, r, n):
     fact(topic, f"Docker's list of all containers: {base['list']:.1f} ms -> {r['list']:.1f} ms")
 
 # ------------------------------------------------------------------------------------------------------- 2. handing one out
-original = {}
+original, given_at = {}, {}
 def hand_out(name, group):
     """The design's hand-out: inspect, owner and dates in the compose file, incarnation, keys, the marker away."""
+    # A real one is given once. Again within a second or so, a VM may still have the keys' file as it was read last:
+    # that is measured apart (key_seen), not here
+    time.sleep(max(0, given_at.get(name, 0) + 4 - time.time()))
     d = folder(name); f = f'{d}/docker-compose.yml'; key, pub = new_key(); original.setdefault(name, open(f).read())
     open(f'{d}/pool.json', 'w').write('{}'); ip = frps_ip(name)
     t0 = time.time()
@@ -315,7 +335,14 @@ def hand_out(name, group):
     # In place, as p9m does: the sandbox has the file itself mounted
     with open(f'{d}/authorized_keys', 'r+') as o: old = o.read(); o.seek(0); o.write(old + pub); o.truncate()
     os.unlink(f'{d}/pool.json'); t2 = time.time()
-    t3, _ = until(lambda: login(name, key, ip), 60, 0.02)
+    # Few tries, far apart: sshd shuts an address out for 15 s and more after about three refused logins, and all
+    # come from one address here (the tunnel's end in the sandbox)
+    t3, refusals = None, 0
+    for pause in (1.2, 5, 20, 0):
+        if login(name, key, ip): t3 = time.time(); break
+        refusals += 1; time.sleep(pause)
+    given_at[name] = time.time()
+    if refusals: fact('refused logins', f'{group}: {name} refused the new key {refusals} times')
     if not t3: lost(f'{group}: {name} never took the new key'); return
     add(group, 'inspect of the sandbox', t1 - t0); add(group, 'files and marker', t2 - t1); add(group, 'TOTAL: given (the marker is gone)', t2 - t0)
     add(group, "TOTAL: SSH login with the owner's new key done", t3 - t0)
@@ -385,8 +412,9 @@ def shared():
         try: ok = inner_docker(a, frps_ip(a), cert=False)
         except Exception as e: why = type(e).__name__
         fact('known before', 'its Docker without a client certificate: ' + ('ANSWERS' if ok else f'refused ({why})'))
-    rc = sbx(b, 'bash', '-c', f'timeout 4 bash -c "</dev/tcp/{frps_ip(a)}/22"')[0]
-    fact('known before', f"another sandbox opens this one's SSH port at frps directly: {'YES' if rc == 0 else 'no'}")
+    # What it reads, not only that it connects: the egress gateway takes every connection first
+    out = sbx(b, 'bash', '-c', f'timeout 5 bash -c "exec 3<>/dev/tcp/{frps_ip(a)}/22; head -c 4 <&3"')[1]
+    fact('known before', f"another sandbox reaches this one's SSH port at frps directly: {'YES' if out.startswith('SSH-') else 'no'}")
 
 @section('The cost of ready ones, 40 s', 70)
 def at_rest():
@@ -418,11 +446,24 @@ def paused():
 def give():
     for n in ready:
         hand_out(n, POOL); t = time.time(); start_app(n); add(POOL, 'a first app: started', time.time() - t)
-        t2, _ = until(lambda: app(app_host(n)), 60)
+        t2 = app_answers(n, 'a first app in a ready one', 60)
         if t2: add(POOL, "a first app: from its start until its address answers", t2 - t)
         else: lost(f"{n}: its app's address never answered")
     for _ in range(4):
         for n in ready: hand_out(n, 'hand-out again, of the same ones')
+
+@section("How soon a sandbox sees its keys' file rewritten", 40)
+def key_seen():
+    n = ready[0]; f = f'{folder(n)}/authorized_keys'
+    sees = lambda word: sbx(n, 'grep', '-c', word, KEYS)[1].strip() == '1'
+    if sbx(n, 'test', '-r', KEYS)[0]: lost(f'{KEYS} is not in the sandbox'); return
+    for what, wait in (('read just before', 0), ('not read for 5 s', 5)):
+        for _ in range(4):
+            word = secrets.token_hex(8); sees(word); time.sleep(wait)
+            with open(f, 'r+') as o: old = o.read(); o.seek(0); o.write(f'{old}# {word}\n'); o.truncate()
+            t = time.time(); t1, _ = until(lambda: sees(word), 20, 0.02)
+            if t1: add("the keys' file rewritten", f'{what}: until the sandbox reads the new one (docker exec included)', t1 - t)
+            else: lost(f"the keys' file, {what}: not seen within 20 s")
 
 @section('Creates of today with a first app', 60)
 def cold_app():
@@ -438,7 +479,8 @@ def contention():
         jobs = [threading.Thread(target=lambda: made.append(create(group))) for _ in range(n)]
         for j in jobs: j.start()
         # Not after the last one answers everywhere: then the host is calm again
-        while any(j.is_alive() for j in jobs) and time.time() - BEGAN < BUDGET: hand_out(ready[-1], f'{LOAD} ({n})'); time.sleep(0.5)
+        turn = 0
+        while any(j.is_alive() for j in jobs) and time.time() - BEGAN < BUDGET: hand_out(ready[turn % len(ready)], f'{LOAD} ({n})'); turn += 1; time.sleep(0.5)
         for j in jobs: j.join()
         if len(made) < n: lost(f'{group}: {n - len(made)} failed')
         for m in made: kill(m)
@@ -468,7 +510,7 @@ def rename():
     n = ready[0]; raw = n.split('-', 1)[1]; new = 'mn' + secrets.token_hex(3); d = folder(n); f = f'{d}/docker-compose.yml'; text = original.get(n) or open(f).read()
     edits = [('nothing (the control)', lambda t: t),
              ('the owner label', lambda t: re.sub(r'(?m)^(\s*p9m\.owner:).*$', r'\1 "someone@example.test"', t)),
-             ("the router's rule (socat's label)", lambda t: re.sub(rf'(routers\.frps-{n}\.rule:.*){raw}', rf'\g<1>{new}', t)),
+             ("the router's rule (socat's label)", lambda t: re.sub(rf'(routers\.frps-{n}\.rule:.*){raw}', rf'\g<1>({raw}|{new})', t)),  # both names: the old address must go on
              ("an alias more on traefik-net (frps)", lambda t: re.sub(rf"(?m)^(\s*)- (['\"]?){n}\2$", rf'\1- {n}\n\1- {new}', t)),
              ("the sandbox's environment (FRP_SERVER_ADDR)", lambda t: t.replace(f'FRP_SERVER_ADDR: {n}', f'FRP_SERVER_ADDR: {new}'))]
     for what, edit in edits:
@@ -494,7 +536,7 @@ def rename():
         """The act, then until its SSH, itself and its app answer again."""
         t = time.time(); rc, out, err = act(); add(OTHER, f'{what}: the command', time.time() - t)
         if rc: fact('refused', f'{what}: exit {rc}, {last(err)}'); return False
-        t1, _ = until(lambda: banner(frps_ip(n)) and booted(n), 90); t2, _ = until(lambda: app(app_host(n)), 90)
+        t1, _ = until(lambda: banner(frps_ip(n)) and booted(n), 90); t2 = app_answers(n, what, 90)
         if t1: add(OTHER, f'{what}: until SSH and it answer again', t1 - t)
         if t2: add(OTHER, f'{what}: until its app answers again', t2 - t)
         if not (t1 and t2): lost(f'{what}: it did not come back whole within 90 s')
