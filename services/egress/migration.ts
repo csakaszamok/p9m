@@ -2,13 +2,13 @@ import fs from 'fs'
 import path from 'path'
 import yaml from 'js-yaml'
 import { composeCreate, composeDown, composeUp, composeUpService } from '../compose'
-import { projectContainers, resolveHostSandboxesDir, type ProjectContainer } from '../docker'
+import { projectContainers, type ProjectContainer } from '../docker'
 import { HeldError, holdIn, skipHeld } from '../hold'
 import { foxgloveVersion, imagesThisHostRuns, movedImage, older, withLogRotation } from '../imageMigration'
 import { lockIn } from '../lock'
 import { imageKind, isDindSandbox, runtimeImages, runtimeLabelOf } from '../networkMigration'
 import { isRemoving } from '../removing'
-import { loadRuntime, type RuntimeEgress } from '../runtimeLoader'
+import { readRuntime, type RuntimeEgress } from '../runtimeLoader'
 import { readSandboxFileIfAny, writeSandboxFileAtomic } from '../sandboxFs'
 import { WEB_READS } from '../webUser'
 import { listSandboxDirs, sandboxDir, sandboxesDir } from '../sandboxPaths'
@@ -20,7 +20,8 @@ import { serial } from '../executor/egress'
 import { applyMode, writeState } from '../executor/egressFiles'
 import { readMounts, withMounts } from '../hostMounts'
 import { assertMadeAgain } from '../executor/notMadeAgain'
-import { assertMountsAllowed } from '../executor/ownFolders'
+import { assertMountsAllowed, stackOfFiles } from '../executor/ownFolders'
+import { withFilesVolume } from '../composeFiles'
 import { EgressError, NOT_FILTERED } from './rules'
 import { GATEWAY_SERVICE, hasGateway, sandboxAddressesIn, withGateway, withoutGateway, type ComposeDoc } from './compose'
 import { egressNet, egressPendingWhy, egressStatus, firewallOn, forgetGateways, freeEgressIp } from './gateways'
@@ -66,7 +67,7 @@ const messageOf = (err: unknown) => err instanceof Error ? err.message : String(
 function runtimeEgress(sandbox: Service): RuntimeEgress | undefined {
   const name = runtimeLabelOf(sandbox) ?? imageKind(sandbox.image)
   if (!name) return undefined
-  try { return loadRuntime(name).egress } catch { return undefined }
+  try { return readRuntime(name).egress } catch { return undefined }
 }
 
 /** Whether its sandbox image is older than the gateway needs: the runtimes' images are asked for only then. */
@@ -109,7 +110,7 @@ export function planOf(text: string, state: EgressState | null, env: Env, images
  * no other compose file, and no other one takes them before this one is written. A sandbox that has its own /28 (Kata,
  * or one taken off its gateway before) keeps it.
  */
-async function build(plan: Exclude<Plan, { kind: 'none' | 'skip' }>, name: string, hostDir: string): Promise<string> {
+async function build(plan: Exclude<Plan, { kind: 'none' | 'skip' }>, name: string, files: { own: string; stack: string } | null): Promise<string> {
   const doc = load(plan.text)
   if (plan.kind === 'remove') withoutGateway(doc, name)
   else if (plan.kind === 'image') (doc.services![GATEWAY_SERVICE] as Service).image = EGRESS_IMAGE
@@ -117,7 +118,9 @@ async function build(plan: Exclude<Plan, { kind: 'none' | 'skip' }>, name: strin
     const own = sandboxAddressesIn(plan.text)
     const subnet = (doc as { networks?: { default?: { ipam?: { config?: Array<{ subnet?: string }> } } } }).networks?.default?.ipam?.config?.[0]?.subnet
     const block = own && subnet ? allocateSubnet(subnet, [])! : await freeSubnet()
-    withGateway(doc, name, { network: plan.network, block, egressIp: freeEgressIp(), via: egressNet().via, sandboxDir: hostDir })
+    withGateway(doc, name, { network: plan.network, block, egressIp: freeEgressIp(), via: egressNet().via, own: files!.own })
+    // Also for a sandbox whose other files are still binds: the gateway's one is in the new form
+    withFilesVolume(doc, files!.stack)
   }
   return dump(doc)
 }
@@ -266,7 +269,7 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
     const list = prior ? null : await projectContainers(name)
     const was = prior?.was ?? wasOf(list!)
     const note: Note = prior ?? { was, compose: fs.readFileSync(composePath, 'utf8'), daemon: readSandboxFileIfAny(dir, DAEMON), egress: readSandboxFileIfAny(dir, EGRESS_FILE) }
-    const hostDir = plan.kind === 'add' ? `${await resolveHostSandboxesDir()}${dir.slice(sandboxesDir().length)}` : ''
+    const files = plan.kind === 'add' ? { own: dir.slice(sandboxesDir().length + 1), stack: await stackOfFiles() } : null
     // A new gateway image: only the gateway's container is made anew (its address is fixed in the file, the sandbox's
     // route goes on to it); the sandbox runs on
     const gateway = plan.kind === 'image' ? list?.find(c => c.service === GATEWAY_SERVICE) : undefined
@@ -277,12 +280,12 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
     let noted = false
     try {
       await subnetLock(async () => {
-        const next = await build(plan, name, hostDir) // a throw here has changed nothing
+        const next = await build(plan, name, files) // a throw here has changed nothing
         writeNote(dir, note)
         noted = true
         if (wanted) writeState(name, wanted)
         else if (plan.kind === 'add' && !stateOf(name)) writeState(name, MOVED_STATE)
-        // Envoy's file before the gateway's container is made (a bind of a file not there would be made a directory)
+        // Envoy's file before the gateway's container is made (it is not made without)
         if (plan.kind !== 'remove') await applyMode(name)
         // dockerd reads it when the sandbox starts: with the new image, log rotation (as the image migration gives it)
         const rotated = plan.kind === 'add' && note.daemon !== null ? withLogRotation(note.daemon) : null

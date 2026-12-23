@@ -1,6 +1,6 @@
 import { executor } from '../executor'
 import type { Principal } from '../principal'
-import { loadRuntime } from '../runtimeLoader'
+import { readRuntime } from '../runtimeLoader'
 import { egressOffWhy, egressStatus, gatewayOf } from './gateways'
 import type { DroppedLine } from './dropped'
 import { destinationsOf, namesFor, refusedOf, waitingCount, waitingOf, type Destination, type Refused, type Waiting } from './seen'
@@ -33,7 +33,7 @@ export interface EgressView {
 /** Whether a sandbox of this runtime gets the gateway: one made before runtimes existed ("") does, after the upgrade. */
 function runtimeFiltered(runtime: string): boolean {
   if (runtime === '') return true
-  try { return loadRuntime(runtime).egress !== undefined } catch { return false }
+  try { return readRuntime(runtime).egress !== undefined } catch { return false }
 }
 
 function filteredOf(name: string, runtime: string, hasState: boolean, gatewayOn: boolean): EgressView['filtered'] {

@@ -7,6 +7,7 @@ import {
   containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, STACK_NAMES, OWN_FOLDER_RULE, type Host, type Labels,
 } from '../../../services/dockerFilter/p9mRules'
 import { createBodies } from '../../helpers/composeBodies'
+import { fileOf } from '../../../services/composeFiles'
 import { newCompose } from '../../helpers/sandboxCompose'
 import { SUBPATH_RULE } from '../../../services/dockerFilter/subpaths'
 import { fakeHost, OWN_IMAGE, PROFILE, SANDBOX, SANDBOX_LABELS } from '../../helpers/filterHost'
@@ -476,17 +477,17 @@ describe('p9m rules: a sandbox mounts its own files, by name', () => {
     return asBind.split(':')[0]
   }
 
-  // Read from the files: a new bind there without a rule fails here
-  for (const file of fs.readdirSync('runtimes').filter(f => f.endsWith('.yaml'))) it(`every bind of runtimes/${file} passes`, async () => {
-    type Volume = string | { type?: string }
+  // Read from the files: a new mount there without a rule fails here. As a bind, which the filter still takes (0.25's form)
+  for (const file of fs.readdirSync('runtimes').filter(f => f.endsWith('.yaml'))) it(`every file of runtimes/${file} passes as a bind`, async () => {
+    type Volume = string | { type?: string; target: string; read_only?: boolean }
     const doc = yaml.load(fs.readFileSync(path.join('runtimes', file), 'utf8')) as { docker_compose: { services: Record<string, { volumes?: Volume[] }> } }
     let binds = 0
     for (const [service, { volumes = [] }] of Object.entries(doc.docker_compose.services)) for (const v of volumes) {
-      if (typeof v !== 'string') { expect(v.type).toBe('volume'); continue }
-      if (/^[a-z_]+:/.test(v)) continue
-      const [source, target, mode] = v.replace('${sandbox_dir}', OWN).split(':')
-      expect(source.startsWith(`${OWN}/`), v).toBe(true)
-      expect(await both(source, target, mode === 'ro', { ...SANDBOX_LABELS, 'com.docker.compose.service': service }), v).toBe('passed')
+      if (typeof v === 'string') { expect(v).toMatch(/^[a-z_]+:/); continue }
+      expect(v.type).toBe('volume')
+      const f = fileOf(JSON.parse(JSON.stringify(v).replace('${sandbox_path}', 'admin/x')))
+      if (!f) continue
+      expect(await both(`${OWN}/${f.file}`, v.target, v.read_only === true, { ...SANDBOX_LABELS, 'com.docker.compose.service': service }), f.file).toBe('passed')
       binds++
     }
     expect(binds).toBeGreaterThan(3)

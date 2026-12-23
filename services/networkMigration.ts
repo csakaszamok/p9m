@@ -7,12 +7,13 @@ import { entriesIn, listSandboxDirs } from './sandboxPaths'
 import { skipHeld } from './hold'
 import { skipNotMadeAgain } from './executor/notMadeAgain'
 import { uiHost } from './uiHost'
-import { listRuntimes } from './runtimeLoader'
+import { listRuntimes, readRuntime } from './runtimeLoader'
 
 /** Each runtime's sandbox image by its kind (the tag's suffix): { dind: 'ghcr.io/…:0.11.0-dind', sysbox: … } */
 export function runtimeImages(): Record<string, string> {
   const images: Record<string, string> = {}
-  for (const r of listRuntimes()) {
+  // Also a file written for an earlier release: without it, its sandboxes would be moved to a shipped runtime's image
+  for (const r of listRuntimes(undefined, readRuntime)) {
     const image = (r.docker_compose.services as Record<string, { image?: string }> | undefined)?.sandbox?.image
     if (image) images[r.name] = image
   }

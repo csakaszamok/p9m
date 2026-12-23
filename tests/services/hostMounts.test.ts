@@ -10,12 +10,15 @@ import {
 import { setMounts, type MountDeps } from '../../services/executor/settings'
 // Where docker-compose.yml would have Purgatorium
 vi.mock('../../services/executor/ownFolders', () => ({ ownFolders: async () => [{ path: '/opt/p9m', what: 'its own' }] }))
+import { withBinds } from '../helpers/composeBodies'
 import { withUsersDir, mountedUsersDir } from '../../services/pathMigration'
 
 // The sandbox's compose file as created from runtimes/sysbox.yaml (its mounts are what the targets must keep clear of)
 const RUNTIME = yaml.load(fs.readFileSync(path.join(__dirname, '..', '..', 'runtimes', 'sysbox.yaml'), 'utf8')) as { docker_compose: unknown }
 const HOST = '/data/p9m/opt/sandboxes/admin'
-const compose = () => yaml.dump(RUNTIME.docker_compose, { lineWidth: -1 }).split('${sandbox_dir}').join(`${HOST}/p9m-shop`).split('${name}').join('p9m-shop')
+/** As 0.25 made it: its files as binds */
+const asBinds = (text: string, dir = `${HOST}/p9m-shop`) => withBinds(text.split('${sandbox_path}').join('admin/p9m-shop'), dir)
+const compose = () => asBinds(yaml.dump(RUNTIME.docker_compose, { lineWidth: -1 })).split('${name}').join('p9m-shop')
 const ctx = (existing: HostMount[] = [], text = compose()) => ({ roots: ['/srv/shared', '/data/projects'], existing, own: ownTargets(text) })
 
 /** As the web does it: checked, then the whole new list to the executor (routes/sandboxes/mounts.test.ts: through the routes) */
@@ -68,11 +71,13 @@ describe('a folder of the sandboxes', () => {
   it('is told from the compose file of any runtime', () => {
     for (const file of fs.readdirSync('runtimes').filter(f => f.endsWith('.yaml'))) {
       const doc = yaml.load(fs.readFileSync(path.join('runtimes', file), 'utf8')) as { docker_compose: unknown }
-      const text = (dir: string) => yaml.dump(doc.docker_compose, { lineWidth: -1 }).split('${sandbox_dir}').join(dir)
+      const text = (dir: string) => asBinds(yaml.dump(doc.docker_compose, { lineWidth: -1 }), dir)
       expect(hostSandboxesOf(text(`${HOST}/p9m-shop`)), file).toBe('/data/p9m/opt/sandboxes')
       expect(hostSandboxesOf(text('C:/p9m/opt/sandboxes/admin/p9m-shop')), file).toBe('C:/p9m/opt/sandboxes')
     }
     expect(hostSandboxesOf('services: {}')).toBeNull()
+    // One made since 0.26 names no path of the host
+    expect(hostSandboxesOf(yaml.dump(RUNTIME.docker_compose))).toBeNull()
     // The admin's own mount of a file so named does not count
     expect(hostSandboxesOf(withMounts('services: { sandbox: {} }', [{ host: '/a/b/c/instance-name', target: '/x', readonly: true }]))).toBeNull()
   })
@@ -280,7 +285,7 @@ describe('setMounts', () => {
 describe('qemu sandboxes: host mounts under the guest root', () => {
   // The runtime's guest root is /vm/rootfs in the container: the bind goes there, the mount stays /data for everything else
   const QEMU = yaml.load(fs.readFileSync(path.join(__dirname, '..', '..', 'runtimes', 'qemu.yaml'), 'utf8')) as { docker_compose: unknown }
-  const qemuCompose = () => yaml.dump(QEMU.docker_compose, { lineWidth: -1 }).split('${runtime_name}').join('qemu').split('${sandbox_dir}').join(`${HOST}/p9m-shop`).split('${name}').join('p9m-shop')
+  const qemuCompose = () => asBinds(yaml.dump(QEMU.docker_compose, { lineWidth: -1 }).split('${runtime_name}').join('qemu')).split('${name}').join('p9m-shop')
   type Bind = { type: string; source: string; target: string; read_only: boolean }
   const binds = (text: string) => (yaml.load(text) as { services: { sandbox: { volumes: Array<string | Bind> } } }).services.sandbox.volumes.filter((v): v is Bind => typeof v === 'object')
   const mount = { host: '/srv/shared/a', target: '/data', readonly: true }
@@ -329,7 +334,7 @@ describe('qemu sandboxes: host mounts under the guest root', () => {
 describe('addMount: Kata sandboxes', () => {
   // Guest root reaches a read-write host folder through virtiofsd as host root: only a nosuid,nodev host mount defuses setuid files left there
   const KATA = yaml.load(fs.readFileSync(path.join(__dirname, '..', '..', 'runtimes', 'kata.yaml'), 'utf8')) as { docker_compose: unknown }
-  const kataCompose = () => yaml.dump(KATA.docker_compose, { lineWidth: -1 }).split('${runtime_name}').join('kata').split('${sandbox_dir}').join(`${HOST}/p9m-shop`).split('${name}').join('p9m-shop')
+  const kataCompose = () => asBinds(yaml.dump(KATA.docker_compose, { lineWidth: -1 }).split('${runtime_name}').join('kata')).split('${name}').join('p9m-shop')
   const file = (text: string) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-kata-mounts-'))
     fs.writeFileSync(`${dir}/docker-compose.yml`, text)

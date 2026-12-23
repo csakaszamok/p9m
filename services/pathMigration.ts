@@ -13,9 +13,13 @@ import { overlayVolumes, type Docker } from './executor/systemBase'
 const MOUNTED = '(?:certs|daemon\\.json|frps\\.toml|inner|instance-name)'
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** The host directory the sandbox's bind mounts point into (the part before `/<name>/`), or null. */
+/**
+ * The host directory the sandbox's bind mounts point into (the part before `/<name>/`), or null. One made since 0.26 has no
+ * such mount: only a sysbox-vm sandbox still names the host's path then, in its overlays' options.
+ */
 export function mountedUsersDir(text: string, name: string): string | null {
   const m = text.match(new RegExp(`^\\s*-\\s*["']?(.+?)/${escapeRegExp(name)}/${MOUNTED}`, 'm'))
+    ?? text.match(new RegExp(`\\bupperdir=([^,\\n]+?)/${escapeRegExp(name)}/system/`))
   return m ? m[1] : null
 }
 

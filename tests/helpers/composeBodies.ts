@@ -36,19 +36,17 @@ function labels(v: unknown): Record<string, string> {
 /** The volume docker-filter makes of opt/sandboxes, for Purgatorium's own project p9m */
 export const SANDBOXES_VOLUME = 'p9m_sandboxes'
 
-/** A compose file with each mount of the sandbox's folder (on the host: dir) as a subpath of that volume, <owner>/<name>/… */
-export function withSubpaths(compose: string, dir: string): string {
+/** A new compose file as 0.25 wrote it: each file of the sandbox a bind of its folder (on the host: dir) */
+export function withBinds(compose: string, dir: string): string {
   const doc = yaml.load(compose, { schema: yaml.CORE_SCHEMA }) as { services: Record<string, Obj>; volumes?: Obj }
-  const own = dir.split('/').slice(-2).join('/')
   for (const s of Object.values(doc.services)) {
     if (!Array.isArray(s.volumes)) continue
     s.volumes = s.volumes.map((v: unknown) => {
-      const [src, target, mode] = isObj(v) ? [String(v.source), v.target, v.read_only ? 'ro' : ''] : String(v).split(':')
-      if (!String(src).startsWith(`${dir}/`)) return v
-      return { type: 'volume', source: 'sandboxes', target, ...(mode === 'ro' ? { read_only: true } : {}), volume: { nocopy: true, subpath: `${own}/${String(src).slice(dir.length + 1)}` } }
+      const sub = isObj(v) && v.source === 'p9m_files' ? String(mapOf(v.volume).subpath).split('/').slice(2).join('/') : null
+      return sub === null ? v : `${dir}/${sub}:${String((v as Obj).target)}${(v as Obj).read_only ? ':ro' : ''}`
     })
   }
-  doc.volumes = { ...doc.volumes, sandboxes: { external: true, name: SANDBOXES_VOLUME } }
+  delete doc.volumes?.p9m_files
   return yaml.dump(doc, { lineWidth: -1 })
 }
 

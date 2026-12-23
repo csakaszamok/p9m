@@ -434,11 +434,14 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   docker image inspect "$shipped" >/dev/null 2>&1 || docker pull -q "$shipped" >/dev/null || fail "cannot pull $shipped"
   docker tag "$shipped" "$own_image"
   sed "s#$shipped#$own_image#" "$own_work/runtimes/sysbox.yaml" > "$own_work/runtimes/my-runtime.yaml"
+  # One written for a release before 0.26, beside it
+  sed 's#^\( *\)- {.*target: /inner,.*#\1- "${sandbox_dir}/inner:/inner:ro"#' "$own_work/runtimes/my-runtime.yaml" > "$own_work/runtimes/old-runtime.yaml"
+  grep -q 'sandbox_dir' "$own_work/runtimes/old-runtime.yaml" || fail "runtimes/sysbox.yaml mounts no /inner to put back into its old form"
   chmod -R a+rX "$own_work/runtimes"
   tr -d '\r' < "$here/../docs/runtimes-templates.md" | sed -n '/^# docker-compose.override.yml/,/^```$/p' | sed '$d' | sed "s#\./runtimes:#$own_work/runtimes:#" > "$own_work/override.yml"
   [ "$(grep -c "$own_work/runtimes:/app/runtimes:ro" "$own_work/override.yml")" = 3 ] || { cat "$own_work/override.yml"; fail "the docs' docker-compose.override.yml does not mount the folder into three services"; }
   files=$(sed -n 's/^COMPOSE_FILE=//p' .env | tail -1)
-  { grep -v '^COMPOSE_FILE=\|^ALLOWED_RUNTIMES=\|^HOST_MOUNT_ROOTS=' "$own_work/env"; echo "COMPOSE_FILE=${files:-docker-compose.yml}:$own_work/override.yml"; echo 'ALLOWED_RUNTIMES=sysbox,sysbox-vm,my-runtime'; echo "HOST_MOUNT_ROOTS=$above"; } > .env
+  { grep -v '^COMPOSE_FILE=\|^ALLOWED_RUNTIMES=\|^HOST_MOUNT_ROOTS=' "$own_work/env"; echo "COMPOSE_FILE=${files:-docker-compose.yml}:$own_work/override.yml"; echo 'ALLOWED_RUNTIMES=sysbox,sysbox-vm,my-runtime,old-runtime'; echo "HOST_MOUNT_ROOTS=$above"; } > .env
   docker compose up -d --wait docker-filter p9m-executor p9m > "$own_work/up" 2>&1 \
     || { cat "$own_work/up"; docker compose logs --no-color --tail=50 docker-filter p9m-executor p9m; fail "the stack does not come up with the docs' docker-compose.override.yml"; }
   code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "${P9M_API:-http://localhost:8081}/sandboxes" -d "{\"name\":\"$own_sandbox\",\"runtime\":\"my-runtime\",\"template\":\"empty\"}")
@@ -449,6 +452,10 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   [ "$code" = 201 ] || fail "no sandbox from a runtime of one's own: $code $(head -c 300 "$own_work/body")"
   made=$(docker inspect --format '{{.Config.Image}} {{.State.Running}}' "p9m-$own_sandbox")
   [ "$made" = "$own_image true" ] || fail "the sandbox from a runtime of one's own is: $made"
+
+  code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "${P9M_API:-http://localhost:8081}/sandboxes" -d "{\"name\":\"$own_sandbox-old\",\"runtime\":\"old-runtime\",\"template\":\"empty\"}")
+  [ "$code" = 400 ] && has "$(cat "$own_work/body")" 'runtime old-runtime is written for a Purgatorium before 0.26' || fail "a runtime file from before 0.26: $code $(head -c 300 "$own_work/body")"
+  pass "a runtime file from before 0.26 is refused by its name; the others go on"
 
   # Host folders. From inside the executor's container, as a container of that sandbox
   with_folder() { # with_folder <host folder>: the create body of a container of the sandbox that mounts it read-only
@@ -569,6 +576,8 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   # (partial-session.sh tests that case by itself)
   if has "$(filter_log)" 'first sablier GET /events'; then info "Sablier listens already"; else info "Sablier does not listen yet"; fi
   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  # Without the volume its files are in, as after a docker volume prune -a: the create below must do all the same
+  if docker volume rm "${project}_sandboxes" >/dev/null 2>&1; then info "removed ${project}_sandboxes"; else info "${project}_sandboxes is in use: it stays"; fi
   # A new sandbox (Purgatorium), its route (Traefik), a stop when idle and a wake on a request (Sablier), all through
   # the new sockets. The deadline is shorter than the 5 minutes after which the watch finds a socat stopped alone
   IDLE_TIMEOUT=90s STOP_DEADLINE=280 bash "$here/sablier-wake.sh"

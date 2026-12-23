@@ -74,6 +74,7 @@ vi.mock('../../services/sandboxPaths', async orig => {
   return { ...flat, ownerOfSandbox: vi.fn(flat.ownerOfSandbox) }
 })
 
+vi.mock('../../services/executor/ownFolders', () => ({ stackOfFiles: vi.fn(async () => 'mystack') }))
 // Its removals file in memory: readFileSync is faked here. The web's event worker runs (a delete waits for its forget)
 vi.mock('../../services/executor/removals', async orig => (await import('../helpers/memoryRemovals')).memoryRemovals(orig))
 vi.mock('fs', async (orig) => {
@@ -134,6 +135,8 @@ import { recordDeleted } from '../../services/backup/stateWrite'
 import { sandboxService } from '../../services/sandbox'
 import { sandboxOps, daemonJson, COREFILE, GATEWAY_COREFILE } from '../../services/executor/sandboxOps'
 import { diskDefault } from '../../services/diskUsage'
+import { fileMount, fileOf } from '../../services/composeFiles'
+import { volumeTarget } from '../../services/dataVolumes'
 import { measureOnce } from '../../services/diskSampler'
 import { isRemoving } from '../../services/removing'
 const realFs = await vi.importActual<typeof import('fs')>('fs')
@@ -369,15 +372,17 @@ describe('sandbox service', () => {
     expect(compose).toMatch(/p9m\.owner: "alice@example\.com"/)
   }, 60000)
 
-  it("writes a new sandbox into its owner's directory, its bind mounts pointing there on the host", async () => {
+  it("writes a new sandbox into its owner's directory, and mounts its files from there", async () => {
     vi.mocked(fs.writeFileSync).mockClear()
     await createSandbox('dir1', false, undefined, undefined, 'Bob@Example.com')
     const compose = vi.mocked(fs.writeFileSync).mock.calls
       .find(c => c[0] === '/opt/sandboxes/bob@example.com/p9m-dir1/docker-compose.yml')?.[1] as string
-    const doc = yaml.load(compose) as { services: { sandbox: { volumes: string[] } } }
-    const binds = doc.services.sandbox.volumes.filter(v => v.startsWith('/'))
-    expect(binds.length).toBeGreaterThan(3)
-    for (const b of binds) expect(b).toMatch(/^\/host\/opt\/sandboxes\/bob@example\.com\/p9m-dir1\//)
+    const doc = yaml.load(compose) as { services: { sandbox: { volumes: unknown[] } }; volumes: Record<string, unknown> }
+    const files = doc.services.sandbox.volumes.map(fileOf).filter(f => f !== null)
+    expect(files.length).toBeGreaterThan(3)
+    for (const f of files) expect(f.own).toBe('bob@example.com/p9m-dir1')
+    expect(doc.volumes.p9m_files).toEqual({ external: true, name: 'mystack_sandboxes' })
+    expect(compose).not.toContain('/host/')
   }, 60000)
 
   it('refuses to create a sandbox when opt/sandboxes is not mounted from the host', async () => {
@@ -441,7 +446,7 @@ describe('sandbox service', () => {
   const written = (name: string, file: string) => vi.mocked(fs.writeFileSync).mock.calls
     .find(c => /^\/opt\/sandboxes\/[^/]+\//.test(String(c[0])) && String(c[0]).endsWith(`/${name}/${file}`))?.[1] as string | undefined
   // ${…} that Purgatorium itself fills in; anything else is left for docker compose
-  const OURS = /\$\{(name|raw_name|template_name|runtime_name|compose_source|created_at|host_users_dir|host_domain|frp_token|frps_api_auth|idle_timeout|deep_sleep_after|owner|demo_password|cpus|memory|disk_mb|sleep_prune|subnet|ip_range|dns_ip|portainer_[a-z_]+)\}/
+  const OURS = /\$\{(name|raw_name|template_name|runtime_name|compose_source|created_at|files_volume|sandbox_path|system_dir|system_base|host_domain|frp_token|frps_api_auth|idle_timeout|deep_sleep_after|owner|demo_password|cpus|memory|disk_mb|sleep_prune|subnet|ip_range|dns_ip|portainer_[a-z_]+)\}/
 
   // What its runtime provides, kept with the sandbox: an edited or removed runtime file does not change it
   it("stamps a new sandbox with its runtime's capabilities", async () => {
@@ -621,7 +626,7 @@ describe('sandbox service', () => {
     const outer = written('p9m-qm1', 'docker-compose.yml')!
     expect(outer).not.toMatch(OURS)
     expect(outer).not.toContain('${subnet}')
-    const doc = yaml.load(outer) as { services: Record<string, Record<string, unknown> & { labels: Record<string, string>; environment: Record<string, string>; volumes: string[] }>; networks: Record<string, unknown> }
+    const doc = yaml.load(outer) as { services: Record<string, Record<string, unknown> & { labels: Record<string, string>; environment: Record<string, string>; volumes: unknown[] }>; networks: Record<string, unknown> }
     const sb = doc.services.sandbox
     for (const key of ['privileged', 'runtime', 'cap_add', 'security_opt', 'device_cgroup_rules']) expect(sb[key], key).toBeUndefined()
     expect(sb.devices).toEqual(['/dev/kvm'])
@@ -633,10 +638,10 @@ describe('sandbox service', () => {
     expect(sb.labels['p9m.exec']).toBe('p9m-vm-exec')
     expect(sb.labels['p9m.guest-root']).toBe('/vm/rootfs')
     expect(String(sb.environment.VM_DOCKER_DISK_MB)).toBe(String(diskDefault().bytes / 1024 ** 2))
-    for (const v of sb.volumes) expect(v.split(':')[1], v).toMatch(/^\/vm\/rootfs\//)
+    for (const v of sb.volumes) expect(volumeTarget(v), JSON.stringify(v)).toMatch(/^\/vm\/rootfs\//)
     expect(sb.volumes).toEqual(expect.arrayContaining([
       'docker_data:/vm/rootfs/var/lib/docker',
-      expect.stringMatching(/\/certs\/server:\/vm\/rootfs\/certs\/server:ro$/),
+      { ...fileMount('admin/p9m-qm1', 'certs/server', '/vm/rootfs/certs/server', 'ro') },
     ]))
   }, 60000)
 
@@ -751,7 +756,7 @@ describe('sandbox service', () => {
       const doc = yaml.load(written('p9m-egw1', 'docker-compose.yml')!) as Doc
       expect(doc.services.egress.environment).toEqual({ SB_IP: '10.213.0.3', VIP: '10.213.0.1', OUT_IP: '10.214.1.0', OUT_VIA: '10.214.0.1' })
       // The host's path: the host's Docker resolves the bind
-      expect(doc.services.egress.volumes).toEqual(['/host/opt/sandboxes/admin/p9m-egw1/envoy.yaml:/etc/p9m/envoy.yaml:ro'])
+      expect(doc.services.egress.volumes).toEqual([fileMount('admin/p9m-egw1', 'envoy.yaml', '/etc/p9m/envoy.yaml', 'ro')])
       expect(doc.services.sandbox.environment!.EGRESS_GATEWAY).toBe('10.213.0.1')
       expect(doc.networks.default).toMatchObject({ driver: 'macvlan', internal: true })
       vi.mocked(egressSettings).mockClear()
@@ -785,6 +790,21 @@ describe('sandbox service', () => {
       await createSandbox('egk1', false, undefined, undefined, 'admin', 'starter', 'kata')
       expect(written('p9m-egk1', 'Corefile')).toBe(GATEWAY_COREFILE)
       expect(GATEWAY_COREFILE).toBe('.:53 {\n  forward . 127.0.0.11\n  cache 5 {\n    disable denial\n  }\n  errors\n}\n')
+    }, 60000)
+
+    it("a runtime of one's own that mounts none of the sandbox's files: its gateway's file has its volume all the same", async () => {
+      const real = await vi.importActual<typeof import('fs')>('fs')
+      const dir = real.mkdtempSync(require('path').join(require('os').tmpdir(), 'p9m-runtimes-'))
+      real.writeFileSync(`${dir}/bare.yaml`, real.readFileSync('./runtimes/sysbox.yaml', 'utf8').replace(/^.*p9m_files.*$/gm, ''))
+      vi.stubEnv('RUNTIMES_DIR', dir)
+      vi.mocked(egressActive).mockReturnValue(true)
+      try {
+        vi.mocked(fs.writeFileSync).mockClear()
+        await createSandbox('egb1', false, undefined, undefined, 'admin', 'starter', 'bare')
+        const doc = yaml.load(written('p9m-egb1', 'docker-compose.yml')!) as Doc & { volumes: Record<string, unknown> }
+        expect(fileOf(doc.services.egress.volumes![0])).toEqual({ own: 'admin/p9m-egb1', file: 'envoy.yaml' })
+        expect(doc.volumes.p9m_files).toEqual({ external: true, name: 'mystack_sandboxes' })
+      } finally { vi.stubEnv('RUNTIMES_DIR', './runtimes') }
     }, 60000)
 
     it('a runtime without an egress block gets no gateway, the firewall on or not', async () => {

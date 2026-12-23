@@ -2,6 +2,10 @@ import { afterAll, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import yaml from 'js-yaml'
+import { assertFilesThere, fileOf } from '../../../services/composeFiles'
+import { stackOfFiles } from '../../../services/executor/ownFolders'
+import { writePorts } from '../../../services/declaredPorts'
 
 // The real create on a real folder (Docker and compose faked): the modes of the keys it writes, which decide what the
 // web can read without root
@@ -13,10 +17,24 @@ vi.mock('../../../services/docker', () => ({
   getContainerStatus: vi.fn(async () => 'running'), engineApiVersion: vi.fn(async () => '1.48'), execRun: vi.fn(), listedSandboxState: vi.fn(async () => null), dockerSubnets: vi.fn(async () => []),
 }))
 vi.mock('../../../services/compose', () => ({
-  composeUp: vi.fn(async () => {}), startUnderWay: vi.fn(() => false), composeUpInner: vi.fn(async () => {}), composeStop: vi.fn(async () => {}), composeStart: vi.fn(async () => {}), composeDown: vi.fn(async () => {}),
+  composeUp: vi.fn(async (file: string) => { up(file) }), startUnderWay: vi.fn(() => false), composeUpInner: vi.fn(async () => {}), composeStop: vi.fn(async () => {}), composeStart: vi.fn(async () => {}), composeDown: vi.fn(async () => {}),
 }))
+/** What compose finds: the files the containers mount, each as it is at that moment */
+const seen = new Map<string, Record<string, string>>()
+function up(file: string): void {
+  const dir = path.dirname(file)
+  const doc = yaml.load(fs.readFileSync(file, 'utf8')) as { services: Record<string, { volumes?: unknown[] }> }
+  assertFilesThere(file)
+  seen.set(path.basename(dir), Object.fromEntries(Object.values(doc.services).flatMap(s => s.volumes ?? []).map(fileOf).filter(f => f !== null)
+    .map(f => [f.file, fs.lstatSync(path.join(root, 'sb', f.own, f.file)).isDirectory() ? 'folder' : 'file'])))
+}
+vi.mock('../../../services/executor/ownFolders', () => ({ stackOfFiles: vi.fn(async () => 'p9m') }))
+vi.mock('../../../services/executor/systemBase', async orig => ({ ...(await orig<typeof import('../../../services/executor/systemBase')>()),
+  ensureBase: vi.fn(async () => ({ ref: 'x', key: 'k', shift: { uid: 165536, gid: 165536 } })), prepareUppers: vi.fn() }))
 vi.mock('../../../services/quota', () => ({ reserveWake: vi.fn(async () => ({ ok: true, release: () => {} })) }))
 const { sandboxOps } = await import('../../../services/executor/sandboxOps')
+const { rotateDockerKeys } = await import('../../../services/executor/dockerKeys')
+const { addSandboxKey, writeAuthorizedKeys } = await import('../../../services/executor/sshKeys')
 afterAll(() => { vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true }) })
 
 describe.skipIf(process.getuid?.() !== 0)("a new sandbox's folder", () => {
@@ -28,5 +46,46 @@ describe.skipIf(process.getuid?.() !== 0)("a new sandbox's folder", () => {
     expect(of('certs/server/key.pem')).toBe('600 0:0')
     expect(of('certs/client/key.pem')).toBe('640 0:10001')
     expect(of('certs/server/cert.pem')).toBe('644 0:0')
+  }, 60_000)
+})
+
+describe('the files a sandbox mounts', () => {
+  const docker = { 'certs/server': 'folder', 'instance-name': 'file', authorized_keys: 'file', 'ssh-host-keys': 'folder', inner: 'folder', 'daemon.json': 'file', 'frps.toml': 'file' }
+  it.each([
+    ['sysbox', docker], ['qemu', docker], ['kata', { ...docker, Corefile: 'file' }],
+    ['sysbox-vm', { 'instance-name': 'file', authorized_keys: 'file', 'ssh-host-keys': 'folder', ports: 'folder', 'frps.toml': 'file' }],
+  ])('%s: all there before compose makes the containers, since Docker makes none', async (runtime, files) => {
+    await sandboxOps.createSandbox({ rawName: `${runtime.replace('-', '')}all`, owner: 'Ann@Example.com', innerStack: false, ownerKeys: [], runtime })
+    expect(seen.get(`p9m-${runtime.replace('-', '')}all`)).toEqual(files)
+  }, 60_000)
+
+  it("no compose project of Purgatorium's own to name the volume after: refused, nothing written", async () => {
+    vi.mocked(stackOfFiles).mockRejectedValueOnce(new Error('no compose project'))
+    await expect(sandboxOps.createSandbox({ rawName: 'nostack', owner: 'admin', innerStack: false, ownerKeys: [] })).rejects.toThrow('no compose project')
+    expect(fs.existsSync(path.join(root, 'sb', 'admin', 'p9m-nostack'))).toBe(false)
+  })
+
+  // A running container goes on seeing the file or folder it was started with: one put in its place would never reach it
+  it('a new SSH key, new Docker keys and other ports are written into the same file or folder', async () => {
+    await sandboxOps.createSandbox({ rawName: 'kept', owner: 'admin', innerStack: false, ownerKeys: [] })
+    const users = path.join(root, 'sb', 'admin'), dir = path.join(users, 'p9m-kept')
+    const files = Object.keys(docker)
+    const inodes = () => Object.fromEntries(files.map(f => [f, fs.statSync(path.join(dir, f)).ino]))
+    const before = inodes(), read = (f: string) => fs.readFileSync(path.join(dir, f), 'utf8')
+    const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILQbLq+klAOn7bvdZ+bf7t83dWYc3AfKM/YVFsjF6tLa'
+    const cert = read('certs/server/cert.pem')
+    expect(addSandboxKey('p9m-kept', KEY, [], users)).toEqual({ added: true })
+    expect(read('authorized_keys')).toContain(KEY)
+    writeAuthorizedKeys('p9m-kept', [`${KEY} again`], users)
+    fs.writeFileSync(path.join(dir, 'daemon.json'), '{}')
+    await rotateDockerKeys('p9m-kept', false, users)
+    expect(read('certs/server/cert.pem')).not.toBe(cert)
+    expect(read('daemon.json')).toContain('insecure-registries')
+    expect(inodes()).toEqual(before)
+
+    writePorts('p9m-kept', [], { dir, instance: 'kept', domain: 'example.com' })
+    const ports = fs.statSync(path.join(dir, 'ports')).ino
+    writePorts('p9m-kept', [], { dir, instance: 'kept', domain: 'other.example' })
+    expect(fs.statSync(path.join(dir, 'ports')).ino).toBe(ports)
   }, 60_000)
 })

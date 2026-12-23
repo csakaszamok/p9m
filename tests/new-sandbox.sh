@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A new sandbox, made as the UI makes it, must come up: running in the list and in its details (not deep_sleep), its
-# container not restarting, every bind mount's source there on the host, its app answering.
+# container not restarting, its files mounted as subpaths of one volume and by no path of the host, its app answering.
 # Against a running stack (sysbox.yml starts one; locally: docker compose up -d), as root or with docker access.
 # Usage: P9M_TOKEN=… [P9M_API=http://localhost:8081] [APP_BASE=http://localhost] bash tests/new-sandbox.sh
 set -euo pipefail
@@ -28,18 +28,17 @@ pass "created $full"
 sleep 30
 restarts=$(docker inspect -f '{{.RestartCount}}' "$full")
 [ "$restarts" = 0 ] && pass "the sandbox container has not restarted" || fail "the sandbox container restarted $restarts times: $(docker logs --tail 5 "$full" 2>&1)"
-sources=$(docker inspect -f '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}} {{end}}{{end}}' "$full")
-missing=
-for src in $sources; do
-  # Docker Desktop rewrites a distro path to where its own VM sees it, which the distro cannot look at;
-  # a source missing there would have shown as restarts above
-  case $src in /run/desktop/mnt/host/*) continue ;; esac
-  # a folder only root may enter, with no passwordless sudo: Docker refuses a --mount whose source is missing
-  test -e "$src" || sudo -n test -e "$src" 2>/dev/null \
-    || docker run --rm --network none --mount "type=bind,src=$src,dst=/x,readonly" ghcr.io/csakaszamok/alpine:3.22 true >/dev/null 2>&1 \
-    || missing="$missing $src"
+# Its files: subpaths of the volume of opt/sandboxes, none a path of the host. Docker makes no missing one: the container
+# would not run
+ids=$(docker ps -aq --filter "label=com.docker.compose.project=$full")
+binds=$(docker inspect -f '{{range .Mounts}}{{if eq .Type "bind"}}{{$.Name}}:{{.Source}} {{end}}{{end}}' $ids)
+[ -z "${binds//[[:space:]]/}" ] && pass "none of its containers mounts a path of the host" || fail "mounted from the host: $binds"
+files=$(docker inspect "$full" | jq -r '.[0].HostConfig.Mounts[]? | select(.VolumeOptions.Subpath) | .VolumeOptions.Subpath')
+for f in instance-name authorized_keys ssh-host-keys; do
+  grep -qE "^[^/]+/$full/$f$" <<<"$files" || fail "$f is not mounted from the volume of opt/sandboxes: $files"
 done
-if [ -z "$missing" ]; then pass "every bind mount source is on the host"; else fail "bind mounts from nowhere:$missing"; fi
+given=$(sbx "$full" cat /etc/instance/name 2>/dev/null || true)
+[ "$given" = "$raw" ] && pass "its files are in it, each as a subpath of the volume" || fail "/etc/instance/name in it is [$given]"
 
 list=$(api "$API/sandboxes" | jq -r --arg n "$full" '.[] | select(.name == $n) | .status')
 [ "$list" = running ] && pass "the list says running" || fail "the list says [$list]"

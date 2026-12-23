@@ -5,8 +5,8 @@ import { checkCreate, Refused, type Host } from '../../../services/dockerFilter/
 import { servicesIn } from '../../../services/dockerFilter/images'
 import { AUTH_RULE, COMMAND_RULE, ENV_RULE, IMAGE_RULE, MOUNT_RULE, RUNTIME_RULE, runtimesOf, SERVICE_RULE } from '../../../services/dockerFilter/sandboxShape'
 import { fakeHost, SANDBOX } from '../../helpers/filterHost'
-import { createBodies, type CreateBody } from '../../helpers/composeBodies'
-import { newCompose, oldCompose, RUNTIME_NAMES } from '../../helpers/sandboxCompose'
+import { createBodies, withBinds, type CreateBody } from '../../helpers/composeBodies'
+import { HOST_SANDBOXES, newCompose, oldCompose, RUNTIME_NAMES } from '../../helpers/sandboxCompose'
 import { withMounts } from '../../../services/hostMounts'
 import { withLimits } from '../../../services/resources'
 import { withDiskLimit } from '../../../services/diskUsage'
@@ -41,6 +41,9 @@ describe.each(RUNTIME_NAMES)('a sandbox made with runtimes/%s.yaml passes, whate
     expect(Object.keys(createBodies(plain, SANDBOX))).toEqual(expect.arrayContaining(['sandbox', 'frps', 'socat']))
     await passes(newCompose(rt, SANDBOX, { gateway: true }))
     await passes(newCompose(rt, SANDBOX, { gateway: true, oldEngine: true }))
+  })
+  it('as 0.25 made it, its files as binds', async () => {
+    await passes(withBinds(newCompose(rt, SANDBOX, { gateway: true }), `${HOST_SANDBOXES}/admin/${SANDBOX}`))
   })
   it('its resources, sleep settings and host folders changed', async () => {
     let text = withLimits(plain, { cpus: 1.5, memory: 2 * 1024 ** 3 } as Parameters<typeof withLimits>[1])
@@ -91,9 +94,9 @@ describe('what is not the shape of a runtime is refused', () => {
     ['frps on sysbox', 'sysbox', 'frps', b => { b.HostConfig.Runtime = 'sysbox-runc' }, `${RUNTIME_RULE}: HostConfig.Runtime`],
     ['a sandbox image as frps', 'qemu', 'frps', b => { b.Image = 'ghcr.io/csakaszamok/foxglove:0.15.0-qemu' }, `${IMAGE_RULE}: Image`],
     ["socat's image as the sandbox", 'sysbox', 'sandbox', b => { b.Image = 'ghcr.io/csakaszamok/socat:1.8.1.3' }, `${IMAGE_RULE}: Image`],
-    ['a service no runtime has', 'kata', 'dns', b => { b.Labels['com.docker.compose.service'] = 'other' }, `${SERVICE_RULE}: Labels.com.docker.compose.service`],
-    ['no service', 'kata', 'dns', b => { delete b.Labels['com.docker.compose.service'] }, `${SERVICE_RULE}: Labels.com.docker.compose.service`],
-    ['the service of another kind of object', 'kata', 'dns', b => { b.Labels['com.docker.compose.service'] = 'constructor' }, `${SERVICE_RULE}: Labels.com.docker.compose.service`],
+    ['a service no runtime has', 'kata', 'dns', b => { b.HostConfig.Mounts = []; b.Labels['com.docker.compose.service'] = 'other' }, `${SERVICE_RULE}: Labels.com.docker.compose.service`],
+    ['no service', 'kata', 'dns', b => { b.HostConfig.Mounts = []; delete b.Labels['com.docker.compose.service'] }, `${SERVICE_RULE}: Labels.com.docker.compose.service`],
+    ['the service of another kind of object', 'kata', 'dns', b => { b.HostConfig.Mounts = []; b.Labels['com.docker.compose.service'] = 'constructor' }, `${SERVICE_RULE}: Labels.com.docker.compose.service`],
 
     ['a command for the sandbox', 'sysbox', 'sandbox', b => { b.Cmd = ['sh'] }, `${COMMAND_RULE}: Cmd`],
     ['an entrypoint for the sandbox', 'qemu', 'sandbox', b => { b.Entrypoint = ['sh'] }, `${COMMAND_RULE}: Entrypoint`],
@@ -112,7 +115,7 @@ describe('what is not the shape of a runtime is refused', () => {
     ['another command for dns', 'kata', 'dns', b => { b.Cmd = ['-conf', '/x'] }, `${COMMAND_RULE}: Cmd`],
 
     ['a volume over a program of socat', 'sysbox', 'socat', b => { b.HostConfig.Binds = [`${SANDBOX}_x:/usr/bin`] }, `${MOUNT_RULE}: HostConfig.Binds[0]`],
-    ['one more folder in frps', 'sysbox', 'frps', b => { (b.HostConfig.Binds as string[]).push(`${SANDBOX}_x:/x`) }, `${MOUNT_RULE}: HostConfig.Binds[1]`],
+    ['one more folder in frps', 'sysbox', 'frps', b => { (b.HostConfig.Binds as string[]).push(`${SANDBOX}_x:/x`) }, `${MOUNT_RULE}: HostConfig.Binds[0]`],
     ['a tmpfs in frps', 'sysbox', 'frps', b => { b.HostConfig.Tmpfs = { '/usr': '' } }, `${MOUNT_RULE}: HostConfig.Tmpfs`],
     ['a volume over the program that starts the VM', 'qemu', 'sandbox', b => { (b.HostConfig.Binds as string[]).unshift(`${SANDBOX}_x:/usr/local/bin`) }, `${MOUNT_RULE}: HostConfig.Binds[0]`],
     ['the same, spelled through the VM\'s folder', 'qemu', 'sandbox', b => { b.HostConfig.Mounts = [{ Type: 'volume', Source: `${SANDBOX}_x`, Target: '/vm/rootfs/../../usr/local/bin' }] }, `${MOUNT_RULE}: HostConfig.Mounts[0]`],

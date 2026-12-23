@@ -14,7 +14,7 @@ import { portsOfText, writePorts } from '../declaredPorts'
 import { appsDomain } from '../domains'
 import { isRemoving, refuseIfRemoving } from '../removing'
 import { resourceDefaults, type Limits } from '../resources'
-import { listRuntimes } from '../runtimeLoader'
+import { listRuntimes, oldRuntime } from '../runtimeLoader'
 import { readSandboxFile, readSandboxFileIfAny } from '../sandboxFs'
 import { newSandboxDir, sandboxDir } from '../sandboxPaths'
 import { incarnationOf } from '../executor/runs'
@@ -478,7 +478,7 @@ function settingsFor(m: Manifest, owner: string, host: Limits): Record<string, u
 /** Throws when this server cannot make a sandbox the backup's data can be loaded into: its runtime, image and template. */
 export function assertMakeable(m: Pick<Manifest, 'runtime' | 'image' | 'template'>): void {
   const runtime = listRuntimes().find(r => r.name === m.runtime)
-  if (!runtime) throw new Error(`This backup is of a sandbox with the runtime ${JSON.stringify(m.runtime)}, which this server does not have`)
+  if (!runtime) throw new Error(oldRuntime(m.runtime) ?? `This backup is of a sandbox with the runtime ${JSON.stringify(m.runtime)}, which this server does not have`)
   const refusal = imageRefusal(m.image, imageIn(runtime.docker_compose))
   if (refusal) throw new Error(refusal)
   if (!listTemplates().some(t => t.name === m.template)) throw new Error(`This backup is of a sandbox made from the template ${JSON.stringify(m.template)}, which this server no longer has: the administrator has to put it back`)

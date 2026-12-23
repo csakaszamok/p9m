@@ -6,8 +6,8 @@ import { checkCreate, Refused, type Host } from '../../../services/dockerFilter/
 import { MODE_RULE, NOCOPY_RULE, SANDBOX_SUBPATHS, SUBPATH_RULE, subpathProblem } from '../../../services/dockerFilter/subpaths'
 import { MOUNT_RULE } from '../../../services/dockerFilter/sandboxShape'
 import { fakeHost } from '../../helpers/filterHost'
-import { createBodies, SANDBOXES_VOLUME, withSubpaths, type CreateBody } from '../../helpers/composeBodies'
-import { HOST_SANDBOXES, newCompose, RUNTIME_NAMES } from '../../helpers/sandboxCompose'
+import { createBodies, SANDBOXES_VOLUME, type CreateBody } from '../../helpers/composeBodies'
+import { newCompose, RUNTIME_NAMES } from '../../helpers/sandboxCompose'
 
 const NAME = 'p9m-x', OWN = `admin/${NAME}`
 const labels = { 'com.docker.compose.project': NAME }
@@ -55,10 +55,10 @@ describe.each(['2.26.0', '5.8.1'])('what Compose %s sends for the subpaths', com
       expect(ofSandboxes(kept), service).toEqual(ofSandboxes(body))
     }
   })
-  it('composeBodies.ts makes the same mounts', () => {
+  it("a new sandbox's compose file asks for the same mounts", () => {
     const sorted = (l: Mount[]) => [...l].sort((a, b) => (a.Target < b.Target ? -1 : 1))
     for (const rt of RUNTIME_NAMES) {
-      const made = createBodies(withSubpaths(newCompose(rt, NAME, { gateway: true }), `${HOST_SANDBOXES}/${OWN}`), NAME)
+      const made = createBodies(newCompose(rt, NAME, { gateway: true }), NAME)
       for (const r of RECORDED.filter(x => x.compose === compose && x.runtime === rt)) expect(sorted(ofSandboxes(made[r.service])), `${rt} ${r.service}`).toEqual(sorted(ofSandboxes(r.body)))
     }
   })

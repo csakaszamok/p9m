@@ -99,7 +99,8 @@ export function ownTargets(text: string): string[] {
 
 /**
  * opt/sandboxes as the host has it, from where the sandbox's own files are mounted
- * (<sandboxes>/<owner>/<name>/instance-name, in every runtime); null when its compose file does not say.
+ * (<sandboxes>/<owner>/<name>/instance-name, in every runtime); null when its compose file does not say, as one made since 0.26: then the executor and docker-filter
+ * refuse a folder of Purgatorium's.
  */
 export function hostSandboxesOf(text: string): string | null {
   for (const v of load(text)?.services?.sandbox?.volumes ?? []) {

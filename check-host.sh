@@ -670,6 +670,19 @@ if [ -f .env ]; then
     ""|10001:10001) ;;
     *) fail "WEB_USER=$web_user: Purgatorium 0.26.0 or later does not start with it, its web service always runs without root" "remove the WEB_USER line from .env, then docker compose up -d" ;;
   esac
+  # A runtime file for a release before 0.26 (services/runtimeLoader.ts), in the folder the docs give and any other that a
+  # compose file here mounts in its place. Comments do not count
+  while read -r dir; do
+    for f in "$dir"/*.yaml; do
+      old=$(grep -v '^[[:space:]]*#' "$f" 2>/dev/null | grep -oE '[$][{](sandbox_dir|host_users_dir)[}]' | head -1)
+      [ -n "$old" ] || continue
+      case "${f##*/}" in
+        sysbox.yaml|sysbox-vm.yaml|kata.yaml|qemu.yaml) how="take this release's file from its image: docs/runtimes-templates.md, Adding a runtime" ;;
+        *) how="change its mounts for the upgrade: docs/upgrading.md, A runtime of your own" ;;
+      esac
+      warn "$f has $old, from before 0.26: Purgatorium 0.26.0 or later makes no new sandbox with this runtime (those there run on)" "$how"
+    done
+  done < <({ echo runtimes; sed -n 's|^[^#]*[^A-Za-z0-9_./~-]\([A-Za-z0-9_./~-]*\):/app/runtimes.*|\1|p' docker-compose*.yml 2>/dev/null; } | sed 's|^[.]/||; s|/$||' | sort -u)
   # As services/otherPrefix.ts: by the name given at the create, else (or where only root may look) by the folder's
   prefix=$(env_bare SANDBOX_PREFIX); prefix=${prefix:-p9m}
   if [[ "$prefix" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then

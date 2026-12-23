@@ -62,6 +62,9 @@ import { applyMode, writeState } from './egressFiles'
 import { envoyBeforeStart } from '../egress/beforeStart'
 import { BASES_DIR } from '../dockerFilter/p9mRules'
 import { isStackName } from '../dockerFilter/sandboxLabels'
+import { sandboxesVolume } from '../dockerFilter/volumeNames'
+import { withFilesVolume } from '../composeFiles'
+import { stackOfFiles } from './ownFolders'
 import { cleanUnusedBases, ensureBase, ensurePinnedBase, prepareUppers, systemDirsOf, SYSTEM_FOLDER, type Base } from './systemBase'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
@@ -226,12 +229,14 @@ export const sandboxOps = {
     // Both before anything is written: an unknown name must not leave a half-made sandbox dir behind
     const runtime = loadRuntime(resolvedRuntimeName)
     const template = loadTemplate(resolvedTemplateName)
-    // Where opt/sandboxes is on the host, for the sandbox's bind mounts. /opt/sandboxes without HOST_SANDBOXES_DIR is
-    // resolveHostSandboxesDir's "cannot tell": a sandbox mounted under a guess restarts for ever, so none is made
+    // Where opt/sandboxes is on the host, for a sysbox-vm sandbox's overlays; docker-filter needs it for the volume the
+    // others mount their files from. /opt/sandboxes without HOST_SANDBOXES_DIR is resolveHostSandboxesDir's "cannot
+    // tell": a sandbox mounted under a guess restarts for ever, so none is made
     const hostSandboxesDir = await resolveHostSandboxesDir()
     if (hostSandboxesDir === '/opt/sandboxes' && !process.env.HOST_SANDBOXES_DIR) {
       throw new Error("Purgatorium cannot tell where opt/sandboxes is on the host (it could not inspect its own container): set HOST_SANDBOXES_DIR in .env to its full path (e.g. /opt/p9m/opt/sandboxes), then docker compose up -d")
     }
+    const stack = await stackOfFiles()
 
     const services = (runtime.docker_compose.services ?? {}) as Record<string, unknown>
     const hasFrps = 'frps' in services
@@ -249,7 +254,7 @@ export const sandboxOps = {
     const needsSubnet = egress !== null || JSON.stringify(runtime.docker_compose).includes('${subnet}')
     const likely = needsSubnet ? await freeSubnet() : null
     // A full egress-net, or a runtime file the gateway cannot make safe (withGateway refuses it): refused here too
-    if (egress) withGateway(structuredClone(runtime.docker_compose), name, { network: egress.network, block: likely!, egressIp: freeEgressIp(), via: egressNet().via, sandboxDir: '' })
+    if (egress) withGateway(structuredClone(runtime.docker_compose), name, { network: egress.network, block: likely!, egressIp: freeEgressIp(), via: egressNet().via, own: '' })
 
     // <raw>-docker.<domain>: where a Docker CLI reaches this dockerd through the gateway (TLS passed through)
     timer.lap('checks')
@@ -312,8 +317,7 @@ export const sandboxOps = {
       throw err
     }
     if (egress) {
-      // Its rules, then Envoy's file from them: both there before the gateway's container is made (a bind of a file
-      // that is not there would be made a directory)
+      // Its rules, then Envoy's file from them: both there before the gateway's container is made
       try {
         writeState(name, { mode: rangesStore.get().newMode, baseList: true, gateway: true, entries: [] })
         await applyMode(name)
@@ -328,9 +332,9 @@ export const sandboxOps = {
       // p9m.compose label: "edited" on sandboxes made from a changed compose text before it was removed
       compose_source: 'template',
       created_at: createdAt,
-      // ${host_users_dir}/${name} (custom runtimes) and ${sandbox_dir} both name the sandbox's own directory
-      host_users_dir: `${hostSandboxesDir}/${ownerDirName(owner)}`,
-      sandbox_dir: `${hostSandboxesDir}/${ownerDirName(owner)}/${name}`,
+      // Its files are subpaths of the volume of opt/sandboxes (services/composeFiles.ts)
+      files_volume: sandboxesVolume(stack),
+      sandbox_path: `${ownerDirName(owner)}/${name}`,
       host_domain: appDomain,
       frp_token: frpToken,
       frps_api_auth: `p9m:${frpsApiPassword}`,
@@ -348,8 +352,8 @@ export const sandboxOps = {
       disk_mb: String(Math.round(diskDefault().bytes / 1024 ** 2)),
       // SLEEP_PRUNE=off: the inner Docker keeps its dangling images and build cache when the sandbox stops
       sleep_prune: process.env.SLEEP_PRUNE === 'off' ? 'off' : 'on',
-      // Where the overlays' lower folders are: the base this sandbox is pinned to
-      ...(base ? { system_base: `${hostSandboxesDir}/${BASES_DIR}/${base.key}` } : {}),
+      // Where the overlays' lower folders are (the base this sandbox is pinned to), and its own upper ones
+      ...(base ? { system_base: `${hostSandboxesDir}/${BASES_DIR}/${base.key}`, system_dir: `${hostSandboxesDir}/${ownerDirName(owner)}/${name}/${SYSTEM_FOLDER}` } : {}),
     }
     const registryPassword = crypto.randomBytes(16).toString('hex')
     fs.writeFileSync(`${dir}/registry.hash`, await hashPassword(registryPassword))
@@ -374,7 +378,8 @@ export const sandboxOps = {
         if (!egress) { writeCompose(); return }
         // Its address on egress-net too: the first that no compose file names, taken before this one names it
         const gated = structuredClone(runtimeCompose)
-        withGateway(gated, name, { network: egress.network, block, egressIp: freeEgressIp(), via: egressNet().via, sandboxDir: vars.sandbox_dir })
+        withGateway(gated, name, { network: egress.network, block, egressIp: freeEgressIp(), via: egressNet().via, own: vars.sandbox_path })
+        withFilesVolume(gated, stack) // there already, but in a runtime of one's own that mounts none of the files
         writeCompose(gated)
         forgetGateways()
       }).catch(err => egress ? dropHalfMade(err) : Promise.reject(err))
@@ -386,8 +391,8 @@ export const sandboxOps = {
       innerText = inner
     }
 
-    // SSH (foxglove sshd reads these): host keys survive re-creation; authorized_keys must exist as a
-    // file before compose up, or Docker would create a directory in its place
+    // SSH (foxglove sshd reads these): host keys survive re-creation; authorized_keys must exist
+    // before compose up, or its container does not start
     fs.mkdirSync(`${dir}/ssh-host-keys`, { recursive: true })
     if (sshKeys?.length) fs.writeFileSync(`${dir}/ssh-extra-keys`, sshKeys.map(k => `${k}\n`).join(''))
     writeAuthorizedKeys(name, ownerKeys)

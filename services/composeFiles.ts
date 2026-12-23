@@ -1,0 +1,59 @@
+import fs from 'fs'
+import path from 'path'
+import yaml from 'js-yaml'
+import { sandboxesVolume } from './dockerFilter/volumeNames'
+
+/**
+ * A sandbox's own files in its compose file: each a subpath of the one volume docker-filter makes of opt/sandboxes, never
+ * a path of the host. Docker looks the subpath up inside the volume at every start, so a link in the folder cannot lead
+ * out of it. A file made before 0.26 has binds instead; readers take both until every sandbox was made anew.
+ */
+
+/** The volume's name inside a compose file (its own is <stack>_sandboxes, services/dockerFilter/volumeNames.ts) */
+const FILES_VOLUME = 'p9m_files'
+
+export interface ComposeMount { type: 'volume'; source: string; target: string; read_only: boolean; volume: { subpath: string; nocopy: true } }
+type Obj = Record<string, unknown>
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** One mount of a sandbox's file, as compose writes it. own: <owner>/<name> */
+export const fileMount = (own: string, file: string, target: string, mode: 'ro' | 'rw'): ComposeMount =>
+  ({ type: 'volume', source: FILES_VOLUME, target, read_only: mode === 'ro', volume: { subpath: `${own}/${file}`, nocopy: true } })
+
+/** The volume those mounts name, in place. stack: Purgatorium's own compose project */
+export function withFilesVolume(doc: Obj, stack: string): void {
+  doc.volumes = { ...(isObj(doc.volumes) ? doc.volumes : {}), [FILES_VOLUME]: { external: true, name: sandboxesVolume(stack) } }
+}
+
+const mountsIn = (doc: unknown): unknown[] =>
+  Object.values(isObj(doc) && isObj(doc.services) ? doc.services : {}).flatMap(s => isObj(s) && Array.isArray(s.volumes) ? s.volumes as unknown[] : [])
+
+/** Takes the volume out again, in place, when no service mounts it any more */
+export function withoutFilesVolume(doc: Obj): void {
+  if (!isObj(doc.volumes) || mountsIn(doc).some(m => isObj(m) && m.source === FILES_VOLUME)) return
+  delete doc.volumes[FILES_VOLUME]
+  if (!Object.keys(doc.volumes).length) delete doc.volumes
+}
+
+/** The file of a mount in this form, else null: for the readers that looked at bind sources */
+export function fileOf(mount: unknown): { own: string; file: string } | null {
+  if (!isObj(mount) || mount.type !== 'volume' || mount.source !== FILES_VOLUME || !isObj(mount.volume)) return null
+  const m = /^([^/]+\/[^/]+)\/(.+)$/.exec(String(mount.volume.subpath ?? ''))
+  return m ? { own: m[1], file: m[2] } : null
+}
+
+/**
+ * Before containers are made or started: every file they mount is there. Docker makes no missing subpath, as it did a
+ * missing bind, and its error does not say which file of whose sandbox it is.
+ */
+export function assertFilesThere(composePath: string): void {
+  let doc: unknown
+  try { doc = yaml.load(fs.readFileSync(composePath, 'utf8')) } catch { return } // compose says what is wrong with it
+  const dir = path.dirname(composePath)
+  for (const mount of mountsIn(doc)) {
+    const f = fileOf(mount)
+    if (f && !fs.existsSync(path.join(dir, f.file))) {
+      throw new Error(`${path.basename(dir)} is not started: its ${f.file} is missing from opt/sandboxes/${f.own}. Put it back, for example from a backup`)
+    }
+  }
+}

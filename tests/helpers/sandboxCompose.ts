@@ -15,7 +15,7 @@ const BLOCK = allocateSubnet('10.213.0.0/16', ['10.213.0.0/28'])!
 /** What the create puts in for a runtime file's ${…} */
 export const varsOf = (name: string, more: Record<string, string> = {}): Record<string, string> => ({
   name, raw_name: name.replace(/^p9m-/, ''), runtime_name: 'x', template_name: 'empty', compose_source: 'template', created_at: '2026-12-22T10:00:00.000Z',
-  host_users_dir: `${HOST_SANDBOXES}/admin`, sandbox_dir: `${HOST_SANDBOXES}/admin/${name}`, host_domain: 'apps.example.com', frp_token: 'aa', frps_api_auth: `p9m:${'0a'.repeat(16)}`,
+  sandbox_path: `admin/${name}`, files_volume: 'p9m_sandboxes', system_dir: `${HOST_SANDBOXES}/admin/${name}/system`, host_domain: 'apps.example.com', frp_token: 'aa', frps_api_auth: `p9m:${'0a'.repeat(16)}`,
   registry_host: 'registry.example.com', ui_host: 'console.example.com', user_host: 'sbx.example.com', idle_timeout: '30m', deep_sleep_after: '7d', owner: JSON.stringify('admin'),
   cpus: '2', memory: '4294967296', disk_mb: '20480', sleep_prune: 'on', system_base: `${HOST_SANDBOXES}/.Bases/sha256.${'a'.repeat(64)}.165536.165536`,
   ...BLOCK, ...more,
@@ -27,10 +27,11 @@ export function newCompose(runtimeName: string, name: string, o: { gateway?: boo
   const doc = structuredClone(withLogLimits(o.oldEngine ? withoutStartInterval(runtime.docker_compose) : runtime.docker_compose))
   stampCapabilities(doc, runtime.capabilities)
   const vars = varsOf(name, { runtime_name: runtimeName, ...o.vars })
-  if (o.gateway) withGateway(doc as ComposeDoc, name, { network: runtime.egress!.network, block: BLOCK, egressIp: '10.214.1.7', via: '10.214.0.1', sandboxDir: vars.sandbox_dir })
+  if (o.gateway) withGateway(doc as ComposeDoc, name, { network: runtime.egress!.network, block: BLOCK, egressIp: '10.214.1.7', via: '10.214.0.1', own: vars.sandbox_path })
   return applyVars(doc, vars)
 }
 
 /** One an earlier release made, from its runtime file's text */
 export const oldCompose = (runtimeText: string, name: string, vars: Record<string, string> = {}): string =>
-  applyVars((yaml.load(runtimeText) as { docker_compose: Record<string, unknown> }).docker_compose, varsOf(name, vars))
+  applyVars((yaml.load(runtimeText) as { docker_compose: Record<string, unknown> }).docker_compose,
+    varsOf(name, { host_users_dir: `${HOST_SANDBOXES}/admin`, sandbox_dir: `${HOST_SANDBOXES}/admin/${name}`, ...vars }))

@@ -15,6 +15,7 @@ import { startLockWatch } from "./services/lockWatch";
 import { startExecutorEvents } from "./services/executorEvents";
 import { startTrafficKeepAlive } from "./services/trafficKeepAlive";
 import { requestPath } from "./services/requestPath";
+import { listRuntimes } from "./services/runtimeLoader";
 import { insecureConfigWarnings, hostMountWarnings, auditWarnings, egressWarnings, egressSettingsWarnings, egressNetMovedWarnings } from "./services/configWarnings";
 import { egressActive, gatewayAddresses } from "./services/egress/gateways";
 import { expireEntries } from "./services/egress/actions";
@@ -390,6 +391,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => 
 void executorFound.then(() => startExecutorDrain(executor(), { onBoot: async () => { await egressReady; await announceToExecutor(); } }));
 // The audit log opens at once: it needs nothing the migrations touch
 startAudit();
+listRuntimes() // names a runtime file that cannot be used, once
 for (const warning of [...insecureConfigWarnings(process.env), ...hostMountWarnings(process.env), ...auditWarnings(process.env)]) console.warn(warning);
 
 

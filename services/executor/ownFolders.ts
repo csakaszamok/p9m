@@ -12,6 +12,13 @@ const PROJECT = 'com.docker.compose.project'
 export const ownStack = async (): Promise<string | undefined> =>
   (await dockerode().getContainer(selfContainerId()).inspect()).Config?.Labels?.[PROJECT]
 
+/** The same, for the compose file of a sandbox, whose files are mounted from a volume with that name. Throws without one */
+export async function stackOfFiles(): Promise<string> {
+  const stack = await ownStack()
+  if (!stack) throw new Error("Purgatorium's own container has no compose project, which the volume of opt/sandboxes is named after: start it with docker compose up -d")
+  return stack
+}
+
 /** The host folders no sandbox gets (dockerFilter/ownFolders.ts), as Docker tells them. Throws when it does not. */
 export async function ownFolders(): Promise<OwnFolder[]> {
   const docker = dockerode()

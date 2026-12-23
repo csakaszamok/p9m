@@ -63,7 +63,7 @@ vi.mock('../../../services/executor/egressFiles', async orig => {
 })
 vi.mock('../../../services/executor/ownFolders', async orig => {
   const real = await orig<typeof import('../../../services/executor/ownFolders')>()
-  return { ...real, assertMountsAllowed: (name: string, text: string) => real.assertMountsAllowed(name, text, async () => [{ path: '/srv/p9m', what: "Purgatorium's own folder" }]) }
+  return { ...real, stackOfFiles: vi.fn(async () => 'p9m'), assertMountsAllowed: (name: string, text: string) => real.assertMountsAllowed(name, text, async () => [{ path: '/srv/p9m', what: "Purgatorium's own folder" }]) }
 })
 let sysbox: number[] | null = [0, 7, 1]
 vi.mock('../../../services/sysboxVersion', async orig => ({ ...await orig<typeof import('../../../services/sysboxVersion')>(), sysboxVersion: vi.fn(async () => sysbox) }))
@@ -77,6 +77,9 @@ const { hasGateway } = await import('../../../services/egress/compose')
 const { EGRESS_IMAGE } = await import('../../../services/egress/image')
 const { egressView } = await import('../../../services/egress/view')
 const { EgressError } = await import('../../../services/egress/actions')
+const { stackOfFiles } = await import('../../../services/executor/ownFolders')
+const { fileMount } = await import('../../../services/composeFiles')
+const { withBinds } = await import('../../helpers/composeBodies')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 const { subnetLock, freeSubnet } = await import('../../../services/sandboxSubnet')
 const { subnetsInCompose } = await import('../../../services/subnetPool')
@@ -96,7 +99,7 @@ const NEW = 'ghcr.io/csakaszamok/foxglove:0.15.0-sysbox'
 function rendered(runtime: string, name: string, image?: string): string {
   const vars: Record<string, string> = {
     name, raw_name: name.replace(/^p9m-/, ''), runtime_name: runtime, template_name: 'starter', compose_source: 'template',
-    created_at: '2026-11-14T00:00:00.000Z', sandbox_dir: `/opt/p9m/opt/sandboxes/admin/${name}`, host_domain: 'lvh.me',
+    created_at: '2026-11-14T00:00:00.000Z', sandbox_path: `admin/${name}`, files_volume: 'p9m_sandboxes', system_dir: `/opt/p9m/opt/sandboxes/admin/${name}/system`, host_domain: 'lvh.me',
     frp_token: 'tok', frps_api_auth: 'p9m:pw', registry_host: 'registry.lvh.me', ui_host: 'console.lvh.me',
     user_host: 'console.lvh.me', idle_timeout: '30m', deep_sleep_after: '7d', owner: '"admin"', cpus: '2', memory: '4g',
     subnet: '10.213.0.0/28', ip_range: '10.213.0.8/29', dns_ip: '10.213.0.2', sleep_prune: 'on',
@@ -193,6 +196,30 @@ describe('migrateEgress', () => {
     expect(steps).toEqual(['down:p9m-a:orphans', 'up:p9m-a:gateway'])
     expect(markWoken).toHaveBeenCalledWith('p9m-a')
     expect(there('p9m-a', MOVE_FILE)).toBe(false)
+  })
+
+  // Until every sandbox is made anew with subpaths: its own files stay binds, only the gateway's is in the new form
+  it("one made by 0.25 gets its gateway's file from the volume, and loses the volume with the gateway", async () => {
+    const old = withBinds(rendered('sysbox', 'p9m-a', NEW), '/opt/p9m/opt/sandboxes/admin/p9m-a')
+    put('p9m-a', old)
+    await m.migrateEgress()
+    const doc = docOf('p9m-a') as unknown as { services: Record<string, { volumes: unknown[] }>; volumes: Record<string, unknown> }
+    expect(doc.services.egress.volumes).toEqual([fileMount('admin/p9m-a', 'envoy.yaml', '/etc/p9m/envoy.yaml', 'ro')])
+    expect(doc.services.sandbox.volumes).toContain('/opt/p9m/opt/sandboxes/admin/p9m-a/inner:/inner:ro')
+    expect(doc.volumes.p9m_files).toEqual({ external: true, name: 'p9m_sandboxes' })
+    vi.stubEnv('EGRESS_FIREWALL', 'off')
+    await m.migrateEgress()
+    const back = docOf('p9m-a') as unknown as typeof doc
+    expect([back.volumes, back.services]).toEqual([(yaml.load(old) as typeof doc).volumes, (yaml.load(old) as typeof doc).services])
+  })
+
+  it('no compose project to name the volume after: left as it is', async () => {
+    put('p9m-a', rendered('sysbox', 'p9m-a', NEW))
+    const before = fileOf(composeOf('p9m-a'))
+    vi.mocked(stackOfFiles).mockRejectedValueOnce(new Error('no compose project'))
+    expect(await m.migrateEgress()).toEqual([])
+    expect(fileOf(composeOf('p9m-a'))).toBe(before)
+    expect(steps).toEqual([])
   })
 
   it('an egress.json that exists is kept', async () => {

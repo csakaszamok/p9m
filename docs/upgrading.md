@@ -36,7 +36,7 @@ Who is signed in is decided by a new service, `p9m-login`. It alone holds the ad
 2. If you have a `docker-compose.override.yml`, look at what it gives `p9m` for signing in: `extra_hosts`, `dns`, `NODE_EXTRA_CA_CERTS`, `OIDC_*`, `SESSION_SECRET`, `ADMIN_*`. **Move all of that to `p9m-login`**, which signs people in now. Left at `p9m`, signing in with OIDC fails or is off without a word, and the secrets stay in the service that faces the internet. A `SANDBOX_PREFIX` there goes to `.env` ([more](#sandbox_prefix)).
 3. Look whether one of these is yours, and do what it says **before you go on**. On most servers none is:
     - [an OIDC provider in a container of this host](#an-oidc-provider-on-this-host): without its new network nobody can sign in with it. Only prepare its lines now, and put them in at step 5: before that every `docker compose` command fails on them;
-    - [a runtime of your own](#a-runtime-of-your-own) (a file you added to `runtimes/`): what it does may have to move into its image;
+    - [a runtime of your own](#a-runtime-of-your-own) (a file you added to `runtimes/`): its mounts have to be changed, and what it does may have to move into its image. Prepare the changed file now, and put it in at step 5: 0.25 cannot use it;
     - [sandboxes of two prefixes](#sandbox_prefix), from before and after `SANDBOX_PREFIX` was changed: those of one have to go;
     - [containers of your own that Sablier starts and stops](#containers-of-your-own-on-purgatoriums-sablier): they need another one;
     - a sandbox's folder you copied by hand inside `opt/sandboxes`: move the copy out. Purgatorium takes it for a sandbox, refuses all outgoing traffic of the original and closes its short app names. `check-host.sh` names it.
@@ -124,7 +124,37 @@ The same goes for a sandbox whose app addresses match `UI_HOST`, `USER_HOST` or 
 
 #### A runtime of your own
 
-A file you added to `runtimes/`; the shipped ones are not touched. `docker-filter` now lets a sandbox have only the shipped runtimes' services, commands and health checks, and each image only on the OCI runtime its file names. A file with a service of its own, a `command`, an `entrypoint`, a `user`, a `hostname`, or other `traefik.*` or `sablier.*` labels or `traefik-net` aliases is refused, for the sandboxes made from it too: they run on, but cannot be made again after a deep sleep. Move what it does into the image before you upgrade ([what is allowed](runtimes-templates.md#adding-a-runtime)). With `DOCKER_RULES=report` in `.env`, `docker compose logs docker-filter` lists what would be refused, and nothing is.
+A file you added to `runtimes/`. **The files of a sandbox are no longer mounted by their path on the host.** A runtime file with `${sandbox_dir}` or `${host_users_dir}` is left out: no new sandbox can be made with it, the log names it, and Purgatorium and the other runtimes go on. Sandboxes made from it run on. `check-host.sh` names such a file before the upgrade. For the upgrade (step 5), after the download and before `docker compose up -d`:
+
+1. Take the new shipped files into the folder, with [the `docker run` line](runtimes-templates.md#adding-a-runtime) and the new version. The old ones there have `${sandbox_dir}` too.
+2. In your own file, change each mount that has it, and add the volume. Keep the target; a mount without `:ro` has no `read_only: true`:
+
+    ```yaml
+    # before
+    services:
+      sandbox:
+        volumes:
+          - "${sandbox_dir}/inner:/inner:ro"
+          - "${sandbox_dir}/ssh-host-keys:/etc/ssh/host-keys"
+    volumes:
+      docker_data:
+    ```
+
+    ```yaml
+    # after
+    services:
+      sandbox:
+        volumes:
+          - { type: volume, source: p9m_files, target: /inner, read_only: true, volume: { subpath: "${sandbox_path}/inner", nocopy: true } }
+          - { type: volume, source: p9m_files, target: /etc/ssh/host-keys, volume: { subpath: "${sandbox_path}/ssh-host-keys", nocopy: true } }
+    volumes:
+      p9m_files: { external: true, name: "${files_volume}" }
+      docker_data:
+    ```
+
+    The mount of `frps.toml` in `frps` (and of `Corefile` in `dns`) changes in the same way. A file made from `sysbox-vm.yaml` also has `${sandbox_dir}/system/` in its `volumes:`: write `${system_dir}/` there.
+
+**What such a file may have is less, too.** `docker-filter` now lets a sandbox have only the shipped runtimes' services, commands and health checks, and each image only on the OCI runtime its file names. A file with a service of its own, a `command`, an `entrypoint`, a `user`, a `hostname`, or other `traefik.*` or `sablier.*` labels or `traefik-net` aliases is refused, for the sandboxes made from it too: they run on, but cannot be made again after a deep sleep. Move what it does into the image before you upgrade ([what is allowed](runtimes-templates.md#adding-a-runtime)). With `DOCKER_RULES=report` in `.env`, `docker compose logs docker-filter` lists what would be refused, and nothing is.
 
 #### Containers of your own on Purgatorium's Sablier
 

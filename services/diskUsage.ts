@@ -5,6 +5,7 @@ import { parseMemory } from './resources'
 import { writeFileAtomic } from './atomicWrite'
 import { composePathOf } from './sleepSettings'
 import { volumeTarget } from './dataVolumes'
+import { fileOf } from './composeFiles'
 import { parseComposeText } from './composeCache'
 
 /**
@@ -63,6 +64,7 @@ export function diskPaths(composeText: string): Record<string, string> {
   const out: Record<string, string> = {}
   const volumes = (parseComposeText(composeText) as Doc | null)?.services?.sandbox?.volumes
   for (const v of Array.isArray(volumes) ? volumes : []) {
+    if (fileOf(v)) continue // its settings and keys, not its data
     const source = typeof v === 'string' ? v.split(':')[0] : (v as { source?: unknown } | null)?.source
     const target = volumeTarget(v)
     if (typeof source !== 'string' || !/^[A-Za-z0-9][\w.-]*$/.test(source) || !target) continue

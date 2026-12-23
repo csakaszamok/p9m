@@ -146,6 +146,36 @@ describe('check-host.sh: WEB_USER as docker compose reads it', () => {
   })
 })
 
+/** What it says of the runtime files, name → text; more: other files of the install folder */
+function ofRuntimes(files: Record<string, string>): string {
+  const part = /^ {2}while read -r dir; do\n[^]*?^ {2}done < <.*\n/m.exec(script)![0]
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-'))
+  for (const [rel, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true })
+    fs.writeFileSync(path.join(dir, rel), text)
+  }
+  try { return execFileSync('bash', ['-c', `set -uo pipefail\nwarn() { echo "WARN $1 -> $2"; }\n${part}`], { cwd: dir, encoding: 'utf8' }) } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}
+
+describe('check-host.sh: a runtime file from before 0.26, as services/runtimeLoader.ts', () => {
+  const OLD = 'x:\n  - "${sandbox_dir}/inner:/inner:ro"\n'
+  it('is named with what to do, one of the user\'s own and a shipped one', () => {
+    const out = ofRuntimes({ 'runtimes/mine.yaml': OLD, 'runtimes/sysbox.yaml': OLD, 'runtimes/older.yaml': '- "${host_users_dir}/${name}/inner:/inner"\n' })
+    expect(out).toMatch(/^WARN runtimes\/mine\.yaml has \$\{sandbox_dir\}.* 0\.26\.0 .*-> .*docs\/upgrading\.md, A runtime of your own$/m)
+    expect(out).toMatch(/^WARN runtimes\/older\.yaml has \$\{host_users_dir\}/m)
+    expect(out).toMatch(/^WARN runtimes\/sysbox\.yaml .*-> .*from its image/m)
+    expect(out.trim().split('\n')).toHaveLength(3)
+  })
+  it('also in another folder that a compose file mounts in place of the shipped ones, once', () => {
+    const compose = 'services:\n  p9m:\n    volumes: ["./my/rt:/app/runtimes:ro"]\n  p9m-executor:\n    volumes:\n      - ./my/rt/:/app/runtimes:ro\n'
+    expect(ofRuntimes({ 'docker-compose.override.yml': compose, 'my/rt/mine.yaml': OLD }).match(/WARN my\/rt\/mine\.yaml/g)).toHaveLength(1)
+  })
+  it('nothing to say: none there, the new form, a comment, the files this release ships', () => {
+    const shipped = Object.fromEntries(fs.readdirSync('runtimes').map(f => [`runtimes/${f}`, fs.readFileSync(`runtimes/${f}`, 'utf8')]))
+    for (const files of [{}, { 'runtimes/a.yaml': 'subpath: "${sandbox_path}/inner"\n  # ${sandbox_dir} until 0.25\n' }, shipped]) expect(ofRuntimes(files)).toBe('')
+  })
+})
+
 /** What it says of SANDBOX_PREFIX: .env's line, and the sandboxes there, folder → the name given at the create (null: no such file) */
 function ofPrefix(line: string, sandboxes: Record<string, string | null>, more: Record<string, string> = {}): string {
   const reads = /^env_get\(\).*\n[^]*?(?=^has\(\))/m.exec(script)![0]

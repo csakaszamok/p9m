@@ -50,7 +50,7 @@ describe('withCurrentImage', () => {
 describe('a rendered runtimes/kata.yaml through the startup migrations', () => {
   const vars: Record<string, string> = {
     name: 'p9m-k1', raw_name: 'k1', runtime_name: 'kata', template_name: 'starter', compose_source: 'template',
-    created_at: '2026-11-14T00:00:00.000Z', sandbox_dir: '/opt/p9m/opt/sandboxes/admin/p9m-k1', host_domain: 'lvh.me',
+    created_at: '2026-11-14T00:00:00.000Z', sandbox_path: 'admin/p9m-k1', files_volume: 'p9m_sandboxes', host_domain: 'lvh.me',
     frp_token: 'tok', frps_api_auth: 'p9m:pw', registry_host: 'registry.lvh.me', ui_host: 'console.lvh.me',
     user_host: 'console.lvh.me', idle_timeout: '30m', deep_sleep_after: '7d', owner: '"admin"', cpus: '2', memory: '4g',
     subnet: '10.213.0.0/28', ip_range: '10.213.0.8/29', dns_ip: '10.213.0.2', sleep_prune: 'on',

@@ -44,7 +44,7 @@ vi.mock('../../services/egress/gateways', async orig => ({
 vi.mock('../../services/executor/egressFiles', async orig => ({ ...await orig<Record<string, unknown>>(), applyMode: gw.applyMode }))
 vi.mock('../../services/runtimeLoader', async orig => ({
   ...await orig<Record<string, unknown>>(),
-  loadRuntime: (name: string) => ({ name, egress: { network: 'macvlan' } }),
+  readRuntime: (name: string) => ({ name, egress: { network: 'macvlan' } }),
 }))
 const events = vi.hoisted(() => [] as Array<{ action: string; outcome: string; actor: { sub: string; via: string }; detail?: Record<string, unknown>; target?: { name: string } }>)
 vi.mock('../../services/audit/index', async orig => ({

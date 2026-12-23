@@ -5,7 +5,7 @@ import { reserveSandboxSlot } from './quota'
 import { normalizeIdleTimeout, normalizeDeepSleepAfter, sleepLimitError } from './sleepSettings'
 import type { Principal } from './principal'
 import { listTemplates, loadTemplate } from './templateLoader'
-import { listRuntimes } from './runtimeLoader'
+import { listRuntimes, oldRuntime } from './runtimeLoader'
 import { parsePublicKey } from './sshKeyFormat'
 import { checkLimits, resourceDefaults, clampToHost } from './resources'
 import { systemCaller } from './executor'
@@ -83,7 +83,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
   const runtimeName = runtime ?? (await hostInfo(asks, ['defaultRuntime'])).defaultRuntime
   const templateName = template ?? defaultTemplateName()
   if (!listRuntimes().some(r => r.name === runtimeName)) {
-    return Response.json({ error: 'Unknown runtime' }, { status: 400 })
+    return Response.json({ error: oldRuntime(runtimeName) ?? 'Unknown runtime' }, { status: 400 })
   }
   if (!runtimeAllowed(runtimeName)) {
     const why = runtime === undefined ? `the default runtime (${runtimeName}) is not allowed on this server` : `${runtimeName} is not allowed on this server`

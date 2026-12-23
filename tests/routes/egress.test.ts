@@ -48,7 +48,7 @@ vi.mock('../../services/egress/gateways', async orig => ({
 vi.mock('../../services/executor/egressFiles', async orig => ({ ...await orig<Record<string, unknown>>(), applyMode: gw.applyMode }))
 vi.mock('../../services/runtimeLoader', async orig => ({
   ...await orig<Record<string, unknown>>(),
-  loadRuntime: (name: string) => {
+  readRuntime: (name: string) => {
     if (name === 'sysbox') return { name, egress: { network: 'macvlan' } }
     if (name === 'mine') return { name }
     throw new Error(`Runtime not found: ${name}`)
