@@ -16,7 +16,8 @@ const { LoginDownError } = await import('../../services/login/client')
 const { createLoginCore } = await import('../../services/login/core')
 const { ExecutorError } = await import('../../services/executor/errors')
 const { peek } = await import('../../services/login/seal')
-const { createCreatorToken, createToken, listTokens } = await import('../../services/tokens')
+const { createToken, listTokens } = await import('../../services/tokens')
+const { createCreatorToken } = await import('../helpers/creatorToken')
 const { addSshKey } = await import('../../services/sshKeys')
 import type { Principal } from '../../services/principal'
 

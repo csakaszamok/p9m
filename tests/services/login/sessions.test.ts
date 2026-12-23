@@ -4,7 +4,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { checkSessions, endHubSession, hubSessionIsVoid, sessionIsVoid, voidAll, voidSession } from '../../../services/login/sessions'
-import { createHubSession, createSession, readHubSession, readSession, renewedSession, SESSION_MAX_AGE, signValue, signedSession } from '../../../services/session'
+import { createHubSession, createSession, readHubSession, renewedSession, signValue, signedSession } from '../../../services/session'
+import { SESSION_MAX_AGE } from '../../../services/cookies'
+import { readSession } from '../../helpers/readSession'
 
 const T = 1_800_000_000_000
 const S = T / 1000

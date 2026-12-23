@@ -4,7 +4,6 @@ import path from 'path'
 import { mcpCaller, mcpInclude, mcpToolsFor } from '../../services/mcp'
 
 vi.mock('../../services/tokens', () => ({ resolveToken: (t: string) => t === 'p9m_creator' ? { id: 't1', owner: 'alice@example.com', sandbox: null, creator: ['p9m-mine'] } : null }))
-vi.mock('../../services/session', async real => ({ ...(await real<object>()), readSession: (v?: string) => v === 'good' ? { sub: 'u@x', role: 'user' } : null }))
 
 const routesDir = path.join(__dirname, '..', '..', 'routes')
 const files = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e =>

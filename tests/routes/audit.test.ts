@@ -16,8 +16,10 @@ vi.stubEnv('SANDBOXES_DIR', path.join(tmp, 'sandboxes'))
 
 const { createAuditWriter } = await import('../../services/audit/writer')
 const { setAuditWriterForTests } = await import('../../services/audit/index')
-const { createToken, createCreatorToken } = await import('../../services/tokens')
-const { createSession, SESSION_COOKIE, cookieName } = await import('../../services/session')
+const { createToken } = await import('../../services/tokens')
+const { createCreatorToken } = await import('../helpers/creatorToken')
+const { createSession } = await import('../../services/session')
+const { SESSION_COOKIE, cookieName } = await import('../../services/cookies')
 const { scopedTokenAllows } = await import('../../services/principal')
 const { ACTIONS, OTHER_ACTIONS } = await import('../../services/audit/actions')
 const readLog = (await import('../../routes/audit/GET')).default

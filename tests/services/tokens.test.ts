@@ -6,7 +6,8 @@ import path from 'path'
 const FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ldr-tokens-')), 'access-tokens.json')
 process.env.ACCESS_TOKENS_FILE = FILE
 
-import { createToken, createCreatorToken, addCreatedSandbox, forgetSandbox, listTokens, revokeToken, resolveToken } from '../../services/tokens'
+import { createToken, addCreatedSandbox, forgetSandbox, listTokens, takeToken, resolveToken } from '../../services/tokens'
+import { createCreatorToken } from '../helpers/creatorToken'
 
 describe('token store', () => {
   beforeEach(() => { fs.rmSync(FILE, { force: true }) })
@@ -35,8 +36,8 @@ describe('token store', () => {
     const b = createToken('alice@example.com', 'forever', 'never', now)
     expect(resolveToken(a.token, new Date('2026-10-27T10:00:00Z'))).toBeNull()
     expect(resolveToken(b.token, new Date('2036-01-01T00:00:00Z'))).toEqual({ id: b.info.id, owner: 'alice@example.com', sandbox: null, creator: null })
-    expect(revokeToken(b.info.id, 'bob@example.com')).toBe(false) // not bob's
-    expect(revokeToken(b.info.id, 'alice@example.com')).toBe(true)
+    expect(takeToken(b.info.id, 'bob@example.com')).toBeNull() // not bob's
+    expect(takeToken(b.info.id, 'alice@example.com')).toMatchObject({ id: b.info.id })
     expect(resolveToken(b.token, now)).toBeNull()
   })
 

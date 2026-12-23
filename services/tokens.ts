@@ -61,13 +61,6 @@ export function createToken(owner: string, name: string, expiresIn: TokenExpiry,
   return { token, info: toInfo(record) }
 }
 
-export function createCreatorToken(owner: string, now = new Date(), inherit: string[] = [], file = tokensFile()): { token: string; info: TokenInfo } {
-  const list = load(file)
-  const { token, record } = creatorRecord(owner, inherit, now)
-  save([...list, record], file)
-  return { token, info: toInfo(record) }
-}
-
 function creatorRecord(owner: string, sandboxes: string[], now: Date, name = `Claude desktop ${now.toISOString().slice(0, 10)}`): { token: string; record: TokenRecord } {
   const token = `p9m_${crypto.randomBytes(32).toString('base64url')}`
   return { token, record: {
@@ -152,10 +145,6 @@ export function tokenIsLive(id: string, now = new Date(), file = tokensFile()): 
 
 export function listTokens(owner?: string, file = tokensFile()): TokenInfo[] {
   return load(file).filter(t => owner === undefined || t.owner === owner).map(toInfo)
-}
-
-export function revokeToken(id: string, owner?: string, file = tokensFile()): boolean {
-  return takeToken(id, owner, file) !== null
 }
 
 /** Revokes it, and says what it was; null when it is not there, or not this owner's */

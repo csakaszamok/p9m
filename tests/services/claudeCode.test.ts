@@ -21,7 +21,8 @@ const { ensureClaudeCode, prepareClaudeCode } = await import('../../services/exe
 const { systemCaller } = await import('../../services/executor')
 const { addClaudeCodeKey, moveClaudeCodeKeys, refreshClaudeCodeKeys, revokeTokenAndKeys } = await import('../../services/sandboxKeys')
 const { withLogin } = await import('../../services/login/context')
-const { createCreatorToken, createToken, revokeToken } = await import('../../services/tokens')
+const { createToken, takeToken } = await import('../../services/tokens')
+const { createCreatorToken } = await import('../helpers/creatorToken')
 const SELF = systemCaller('wake')
 const BOSS: Principal = { sub: 'admin', role: 'admin', via: 'admin-token' }
 /** As this token's request */
@@ -171,7 +172,7 @@ describe('claude-code container files', () => {
     await prepare()
     const t = item()
     await addKey(t, KEY)
-    revokeToken(t)
+    takeToken(t)
     expect(keyLines()).toEqual([KEY])
     await prepare()
     expect(read('authorized_keys')).toBe('')

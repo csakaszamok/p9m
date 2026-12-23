@@ -40,7 +40,8 @@ vi.mock('../../services/claudeCode', () => ({
 }))
 
 const { createSession } = await import('../../services/session')
-const { createToken, createCreatorToken, resolveToken, revokeToken } = await import('../../services/tokens')
+const { createToken, resolveToken, takeToken } = await import('../../services/tokens')
+const { createCreatorToken } = await import('../helpers/creatorToken')
 const { CREATOR_MAX } = await import('../../services/login/seal')
 const { sessionById, _resetSessions } = await import('../../services/desktopSessions')
 const { nextAfterSignIn } = await import('../../services/appAccess/start')
@@ -271,7 +272,7 @@ describe('POST /desktop/choose', () => {
 
   it('the menu item\'s token revoked or expired since it asked: 410 before anything is claimed or made', async () => {
     const s = await started()
-    revokeToken(s.tokenId)
+    takeToken(s.tokenId)
     for (const fields of [{ id: s.id, sandbox: 'p9m-shop' }, { id: s.id, new: '1' }] as Array<Record<string, string>>) {
       expect((await choose(fields)).status).toBe(410)
     }

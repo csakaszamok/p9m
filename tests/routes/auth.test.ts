@@ -27,7 +27,8 @@ vi.mock('openid-client', () => ({
   })
 }))
 
-const { readSession, getCookie } = await import('../../services/session')
+const { getCookie } = await import('../../services/cookies')
+const { readSession } = await import('../helpers/readSession')
 const { signNext } = await import('../../services/appAccess/sign')
 const loginPost = (await import('../../routes/login/POST')).default
 const logout = (await import('../../routes/logout/POST')).default
